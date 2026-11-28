@@ -6,6 +6,8 @@ mod guard;
 mod recovery;
 pub(crate) mod transducer;
 use crate::analysis_worker::{job_context::JobContext, runners::JobRunner};
+use crate::storage::model_profiles::jobs::FixedModel;
+use crate::storage::{NotificationCheck, NotificationOutput};
 pub(crate) use recovery::ReviewRange;
 pub(crate) mod input;
 pub(crate) mod vad;
@@ -695,6 +697,17 @@ pub(crate) fn enqueue_with_stamp(
 pub(crate) struct Runner;
 
 impl JobRunner for Runner {
+    fn fixed_model(&self) -> FixedModel {
+        FixedModel::Asr
+    }
+
+    fn notification_output(
+        &self,
+        check: NotificationCheck<'_>,
+    ) -> Result<NotificationOutput, String> {
+        check.analysis()
+    }
+
     fn run(&self, context: &JobContext<'_>) -> Result<(), ProcessingError> {
         run(context).map(|_| ())
     }

@@ -1,9 +1,17 @@
 use super::job_context::JobContext;
-use crate::storage::{JobKind, JobSnapshot};
+use crate::storage::model_profiles::jobs::FixedModel;
+use crate::storage::{JobKind, JobSnapshot, NotificationCheck, NotificationOutput};
 use mon_contracts::{JobState, ProcessingError};
 
 pub(crate) trait JobRunner {
     fn run(&self, context: &JobContext<'_>) -> Result<(), ProcessingError>;
+
+    fn fixed_model(&self) -> FixedModel;
+
+    fn notification_output(
+        &self,
+        check: NotificationCheck<'_>,
+    ) -> Result<NotificationOutput, String>;
 
     fn after_success(
         &self,
@@ -18,7 +26,7 @@ pub(crate) trait JobRunner {
     }
 }
 
-pub(super) fn get(kind: JobKind) -> &'static dyn JobRunner {
+pub(crate) fn get(kind: JobKind) -> &'static dyn JobRunner {
     match kind {
         JobKind::Transcription => &crate::transcription::Runner,
         JobKind::Diarization => &crate::diarization::Runner,

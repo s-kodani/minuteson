@@ -93,7 +93,8 @@ pub(crate) use draft_splits::DraftUtteranceAudioRequest;
 pub use drafts::{TranscriptDraft, TranscriptDraftPayload};
 pub(crate) use exports::ExportRecord;
 pub(crate) use jobs::{
-    ExecutionProgress, JobKind, JobSnapshot, JobSpec, NotificationJob, NotificationOutput,
+    ExecutionProgress, JobKind, JobSnapshot, JobSpec, NotificationCheck, NotificationJob,
+    NotificationOutput,
 };
 pub(crate) use meeting_playback::{
     MeetingAudioSummary, MeetingIntervalRequest, MeetingPlaybackMode, MeetingPlaybackRequest,

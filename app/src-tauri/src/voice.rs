@@ -4,7 +4,9 @@ use crate::analysis_worker::{
     runners::{FollowUpError, JobRunner},
 };
 use crate::diarization::{embedding, sherpa::SherpaConfig};
+use crate::storage::model_profiles::jobs::FixedModel;
 use crate::storage::{JobKind, JobSnapshot, Storage};
+use crate::storage::{NotificationCheck, NotificationOutput};
 use mon_contracts::ProcessingError;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -152,6 +154,17 @@ pub(crate) fn engine(storage: &Storage) -> Result<SherpaConfig, String> {
 pub(crate) struct Runner;
 
 impl JobRunner for Runner {
+    fn fixed_model(&self) -> FixedModel {
+        FixedModel::Sherpa("voice")
+    }
+
+    fn notification_output(
+        &self,
+        check: NotificationCheck<'_>,
+    ) -> Result<NotificationOutput, String> {
+        check.voice()
+    }
+
     fn run(&self, context: &JobContext<'_>) -> Result<(), ProcessingError> {
         run(context).map(|_| ()).map_err(ProcessingError::from)
     }

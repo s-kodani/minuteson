@@ -9,7 +9,9 @@ use crate::analysis_worker::{
     job_context::JobContext,
     runners::{FollowUpError, JobRunner},
 };
+use crate::storage::model_profiles::jobs::FixedModel;
 use crate::storage::model_profiles::jobs::{self as managed, Execution};
+use crate::storage::{NotificationCheck, NotificationOutput};
 use mon_contracts::ProcessingError;
 pub(crate) mod sherpa;
 pub(crate) mod timeline;
@@ -330,6 +332,17 @@ fn checked_checkpoint(
 pub(crate) struct Runner;
 
 impl JobRunner for Runner {
+    fn fixed_model(&self) -> FixedModel {
+        FixedModel::Sherpa("diarization")
+    }
+
+    fn notification_output(
+        &self,
+        check: NotificationCheck<'_>,
+    ) -> Result<NotificationOutput, String> {
+        check.analysis()
+    }
+
     fn run(&self, context: &JobContext<'_>) -> Result<(), ProcessingError> {
         known::run(context, &|runtime| {
             context.emit("diarization-runtime-progress", runtime);

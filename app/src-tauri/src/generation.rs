@@ -11,9 +11,11 @@ pub(crate) mod model_budget;
 mod optimization;
 pub(crate) mod runtime;
 use crate::analysis_worker::{job_context::JobContext, runners::JobRunner};
+use crate::storage::model_profiles::jobs::FixedModel;
 #[cfg(test)]
 use crate::storage::JobSpec;
 use crate::storage::{JobSnapshot, MinutesJobRequest, Storage};
+use crate::storage::{NotificationCheck, NotificationOutput};
 use mon_contracts::ProcessingError;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -184,6 +186,17 @@ fn verify_task_bytes(
 pub(crate) struct Runner;
 
 impl JobRunner for Runner {
+    fn fixed_model(&self) -> FixedModel {
+        FixedModel::Llama
+    }
+
+    fn notification_output(
+        &self,
+        check: NotificationCheck<'_>,
+    ) -> Result<NotificationOutput, String> {
+        check.minutes()
+    }
+
     fn run(&self, context: &JobContext<'_>) -> Result<(), ProcessingError> {
         run(context, &|runtime| {
             crate::internal_logs::runtime(&runtime);

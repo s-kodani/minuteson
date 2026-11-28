@@ -452,47 +452,51 @@ fn current(
     Ok(None)
 }
 
-// Decode just the engine used by the current native producers.
-fn with_execution<T>(
-    spec: &JobSpec,
-    run: impl FnOnce(Execution<'_>) -> Result<T, String>,
-) -> Result<T, String> {
-    match spec.kind {
-        JobKind::Transcription => {
-            let e: AsrConfig = serde_json::from_value(spec.parameters["engine"].clone())
-                .map_err(|e| e.to_string())?;
-            run(Execution::Asr(&e))
+/// 固定入力のどこにネイティブモデルの実行条件があるかを表す。
+#[derive(Clone, Copy)]
+pub(crate) enum FixedModel {
+    Asr,
+    Sherpa(&'static str),
+    Llama,
+}
+
+impl FixedModel {
+    fn parameters(self, parameters: &Value) -> &Value {
+        match self {
+            Self::Asr => parameters,
+            Self::Sherpa(group) => &parameters[group],
+            Self::Llama => &parameters["generation"],
         }
-        JobKind::VoiceRegistration | JobKind::VoiceMatching => {
-            let e: SherpaConfig =
-                serde_json::from_value(spec.parameters["voice"]["engine"].clone())
-                    .map_err(|e| e.to_string())?;
-            run(Execution::Sherpa(&e))
-        }
-        JobKind::SpeakerCompletion => {
-            let e: SherpaConfig =
-                serde_json::from_value(spec.parameters["completion"]["engine"].clone())
-                    .map_err(|e| e.to_string())?;
-            run(Execution::Sherpa(&e))
-        }
-        JobKind::Diarization => {
-            let e: SherpaConfig =
-                serde_json::from_value(spec.parameters["diarization"]["engine"].clone())
-                    .map_err(|e| e.to_string())?;
-            run(Execution::Sherpa(&e))
-        }
-        JobKind::MinutesGeneration => {
-            let e: LlamaConfig =
-                serde_json::from_value(spec.parameters["generation"]["engine"].clone())
-                    .map_err(|e| e.to_string())?;
-            let b = spec.parameters["generation"]["promptBudget"]
-                .as_u64()
-                .and_then(|b| usize::try_from(b).ok())
-                .ok_or("入力上限がありません")?;
-            run(Execution::Llama(&e, b))
+    }
+
+    fn with_execution<T>(
+        self,
+        parameters: &Value,
+        run: impl FnOnce(Execution<'_>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let parameters = self.parameters(parameters);
+        let engine = parameters["engine"].clone();
+        match self {
+            Self::Asr => {
+                let engine = serde_json::from_value(engine).map_err(|e| e.to_string())?;
+                run(Execution::Asr(&engine))
+            }
+            Self::Sherpa(_) => {
+                let engine = serde_json::from_value(engine).map_err(|e| e.to_string())?;
+                run(Execution::Sherpa(&engine))
+            }
+            Self::Llama => {
+                let engine = serde_json::from_value(engine).map_err(|e| e.to_string())?;
+                let budget = parameters["promptBudget"]
+                    .as_u64()
+                    .and_then(|b| usize::try_from(b).ok())
+                    .ok_or("入力上限がありません")?;
+                run(Execution::Llama(&engine, budget))
+            }
         }
     }
 }
+
 fn flow_selection(
     db: &Connection,
     meeting: &str,
@@ -576,9 +580,10 @@ impl Storage {
             {
                 return Err("同じ操作IDで異なる議事録生成が指定されました".into());
             }
-            let engine: LlamaConfig =
-                serde_json::from_value(spec.parameters["generation"]["engine"].clone())
-                    .map_err(|e| e.to_string())?;
+            let engine: LlamaConfig = serde_json::from_value(
+                FixedModel::Llama.parameters(&spec.parameters)["engine"].clone(),
+            )
+            .map_err(|e| e.to_string())?;
             let execution = Execution::Llama(&engine, request.prompt_budget);
             if execution.settings()? != requested {
                 return Err("同じ操作IDで異なるモデル条件が指定されました".into());
@@ -689,7 +694,9 @@ impl Storage {
                 let (spec, _) = super::super::jobs::read_fixed_input(&db, &id)?;
                 if spec.meeting_id != meeting
                     || spec.profile_snapshot["profile"] != profile
-                    || !with_execution(&spec, |e| Ok(execution.same_conditions(&e)))?
+                    || !crate::analysis_worker::runners::get(spec.kind)
+                        .fixed_model()
+                        .with_execution(&spec.parameters, |e| Ok(execution.same_conditions(&e)))?
                 {
                     return Err("同じ操作IDで異なるモデル条件が指定されました".into());
                 }
@@ -710,25 +717,18 @@ impl Storage {
 }
 
 pub(in crate::storage) fn gate(db: &Connection, spec: &JobSpec) -> Result<(), String> {
+    let model = crate::analysis_worker::runners::get(spec.kind).fixed_model();
     let native = matches!(
         spec.profile_snapshot["profile"].as_str(),
         Some("standard" | "high_accuracy")
-    ) && match spec.kind {
-        JobKind::Transcription => spec.parameters["engine"].is_object(),
-        JobKind::SpeakerCompletion => spec.parameters["completion"]["engine"].is_object(),
-        JobKind::Diarization => spec.parameters["diarization"]["engine"].is_object(),
-        JobKind::VoiceRegistration | JobKind::VoiceMatching => {
-            spec.parameters["voice"]["engine"].is_object()
-        }
-        JobKind::MinutesGeneration => spec.parameters["generation"]["engine"].is_object(),
-    };
+    ) && model.parameters(&spec.parameters)["engine"].is_object();
     if !native {
         if spec.profile_snapshot.get("managedModel").is_some() {
             return Err("管理モデルの固定条件が不足しています".into());
         }
         return Ok(());
     }
-    with_execution(spec, |e| {
+    model.with_execution(&spec.parameters, |e| {
         validate(&spec.profile_snapshot, e)?;
         let profile = spec.profile_snapshot["profile"]
             .as_str()
