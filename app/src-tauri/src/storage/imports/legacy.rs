@@ -4,7 +4,19 @@ use super::*;
 use crate::audio_import::{SavedAudio, VoiceWavWriter};
 use std::io::{Seek, Write};
 
-pub(super) fn upgrade(
+impl Storage {
+    pub(super) fn recover_audio_import_cancellable(
+        &self,
+        id: &str,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<ImportSnapshot, String> {
+        self.finalize_audio_import_with(id, cancelled, &|before, base| {
+            upgrade(self, before, base, cancelled)
+        })
+    }
+}
+
+fn upgrade(
     storage: &Storage,
     before: &ImportSnapshot,
     base: &Path,
