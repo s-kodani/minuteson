@@ -34,4 +34,34 @@ impl Artifacts<'_, '_> {
             .storage
             .read_analysis_result(self.0.meeting_id(), asset_id, hash)
     }
+
+    pub(crate) fn verify_cancellable(
+        &self,
+        asset_id: &str,
+        hash: &str,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<(), String> {
+        self.0.storage.verify_meeting_asset_cancellable(
+            self.0.meeting_id(),
+            asset_id,
+            hash,
+            cancelled,
+        )
+    }
+
+    pub(crate) fn read(
+        &self,
+        asset_id: &str,
+        hash: &str,
+        media_type: &str,
+        limit: u64,
+    ) -> Result<Vec<u8>, String> {
+        self.0.storage.read_inference_artifact(
+            self.0.meeting_id(),
+            asset_id,
+            hash,
+            media_type,
+            limit,
+        )
+    }
 }

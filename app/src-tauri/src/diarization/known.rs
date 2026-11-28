@@ -255,13 +255,12 @@ impl SavedLimits {
 }
 
 pub(super) fn checked_parameters(
-    storage: &Storage,
+    context: &JobContext<'_>,
     spec: &JobSpec,
-    job: &str,
 ) -> Result<Parameters, String> {
     let envelope = envelope(spec)?;
-    let input = storage.load_diarization_input(job)?;
-    if envelope.request.operation_id != storage.fixed_job_initial_operation(job)?
+    let input = context.diarization_inputs().load()?;
+    if envelope.request.operation_id != context.initial_operation()?
         || envelope.diarization.source.manifest_hash != input.audio_manifest_hash
         || envelope.diarization.manual_assignment_hash != input.manual_assignment_hash
     {
@@ -271,7 +270,7 @@ pub(super) fn checked_parameters(
 }
 
 pub(super) fn preflight(
-    storage: &Storage,
+    context: &JobContext<'_>,
     spec: &JobSpec,
     parameters: &Parameters,
     cancelled: &impl Fn() -> bool,
@@ -285,22 +284,21 @@ pub(super) fn preflight(
         cancelled,
     )?;
     let expected = (parameters.source.clone(), Some(known.clone()));
-    if storage.recorded_analysis_input(&spec.meeting_id)? != expected {
+    if context.audio().recorded_input()? != expected {
         return Err("固定した保存音声・欠損・時計が変更されています".into());
     }
-    storage.verify_meeting_asset(
-        &spec.meeting_id,
+    context.artifacts().verify(
         &parameters.source.manifest_asset_id,
         &parameters.source.manifest_hash,
     )?;
-    storage.verify_meeting_mix_sources(&spec.meeting_id, cancelled)?;
+    context.audio().verify_mix_sources(cancelled)?;
     let mut prepared = Vec::new();
     // Verify each physical source once at admission, not one open/hash scan for
     // every gap. A new unit opens only its restricted run, retaining bounded FDs.
     for track in &parameters.source.tracks {
-        prepared.push(storage.prepare_analysis_track(&spec.meeting_id, track, cancelled)?);
+        prepared.push(context.audio().prepare_track(track, cancelled)?);
     }
-    if storage.recorded_analysis_input(&spec.meeting_id)? != expected {
+    if context.audio().recorded_input()? != expected {
         return Err("準備中に固定保存区間が変更されています".into());
     }
     Ok(prepared)
@@ -339,7 +337,7 @@ fn validate_result(
 }
 
 pub(super) fn load_output(
-    storage: &Storage,
+    context: &JobContext<'_>,
     spec: &JobSpec,
     parameters: &Parameters,
     output: &UnitOutput,
@@ -351,24 +349,18 @@ pub(super) fn load_output(
         .get(output.index)
         .ok_or("再開保存区間の位置が不正です")?;
     let track = &parameters.source.tracks[run.track_index];
-    storage.verify_meeting_asset_cancellable(
-        &spec.meeting_id,
-        &output.wav_asset_id,
-        &output.wav_hash,
-        cancelled,
-    )?;
+    context
+        .artifacts()
+        .verify_cancellable(&output.wav_asset_id, &output.wav_hash, cancelled)?;
     if output.wav_asset_id != track.chunks[0].asset_id || output.wav_hash != track.chunks[0].hash {
         return Err("話者解析の共通音声参照が一致しません".into());
     }
-    let bytes = storage.read_analysis_result(
-        &spec.meeting_id,
-        &output.result_asset_id,
-        &output.result_hash,
-    )?;
+    let bytes = context
+        .artifacts()
+        .read_analysis(&output.result_asset_id, &output.result_hash)?;
     let result: ResultFile = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     validate_result(&result, spec, parameters, output.index, cancelled)?;
-    let bytes = storage.read_inference_artifact(
-        &spec.meeting_id,
+    let bytes = context.artifacts().read(
         &output.stdout_asset_id,
         &output.stdout_hash,
         "text/plain",
@@ -386,47 +378,31 @@ pub(super) fn load_output(
     Ok(result)
 }
 
-#[cfg(test)]
-pub(super) fn process(
-    storage: &Storage,
-    job_id: &str,
-    stopping: &impl Fn() -> bool,
-    progress: &impl Fn(JobSnapshot),
-) -> Result<Option<String>, String> {
-    process_observed(storage, job_id, stopping, progress, &|_| {})
-}
-
-pub(super) fn process_observed(
-    storage: &Storage,
-    job_id: &str,
-    stopping: &impl Fn() -> bool,
-    progress: &impl Fn(JobSnapshot),
+pub(super) fn run(
+    context: &JobContext<'_>,
     runtime_progress: &impl Fn(super::runtime::Progress),
 ) -> Result<Option<String>, String> {
-    let (spec, raw) = storage.fixed_job_input(job_id)?;
-    let parameters = checked_parameters(storage, &spec, job_id)?;
+    let (spec, raw) = context.fixed_input()?;
+    let parameters = checked_parameters(context, &spec)?;
     let optimization =
         crate::processing_optimization::Scope::enter(parameters.optimization_version)?;
-    let _resident = crate::local_engine::resident::Scope::enter(
-        storage.root(),
-        parameters.resident_runtime.as_ref(),
-    )?;
-    let job = storage.get_job(job_id)?;
+    let _resident = context.enter_resident_runtime(parameters.resident_runtime.as_ref())?;
+    let job = context.snapshot()?;
     let mut checkpoint = checked_checkpoint(&job, raw)?;
     let cancelled = || {
-        stopping()
-            || storage
-                .get_job(job_id)
+        context.stopping()
+            || context
+                .snapshot()
                 .map_or(true, |job| job.state != "running")
     };
     let attempt = (|| {
         let runtime = parameters.engine.clone();
-        preflight(storage, &spec, &parameters, &cancelled)?;
+        preflight(context, &spec, &parameters, &cancelled)?;
         let known = validate(&parameters)?;
         let mut results = Vec::new();
         let mut limits = SavedLimits::default();
         for output in &checkpoint.outputs {
-            let result = load_output(storage, &spec, &parameters, output, &cancelled)?;
+            let result = load_output(context, &spec, &parameters, output, &cancelled)?;
             limits.add(&result)?;
             results.push(result);
         }
@@ -435,8 +411,8 @@ pub(super) fn process_observed(
                 return Ok(None);
             }
             let track = &parameters.source.tracks[run.track_index];
-            let directory = storage.analysis_unit_directory(&spec.meeting_id, job_id, index)?;
-            let wave_path = storage.meeting_mix_path(&spec.meeting_id, track)?;
+            let directory = context.artifacts().unit_directory(index)?;
+            let wave_path = context.audio().mix_path(track)?;
             let input = crate::transcription::input::Input::new(
                 &wave_path,
                 run.first_frame,
@@ -522,13 +498,10 @@ pub(super) fn process_observed(
                 stdout_path = directory.join("logical-stdout.log");
                 crate::restored_processing::write_new(&stdout_path, &normalized)?;
             }
-            let stdout =
-                storage.register_analysis_artifact(&spec.meeting_id, &stdout_path, "text/plain")?;
-            let json = storage.register_analysis_artifact(
-                &spec.meeting_id,
-                &directory.join("result.json"),
-                "application/json",
-            )?;
+            let stdout = context.artifacts().register(&stdout_path, "text/plain")?;
+            let json = context
+                .artifacts()
+                .register(&directory.join("result.json"), "application/json")?;
             let output = UnitOutput {
                 index,
                 wav_asset_id: wav.asset_id.clone(),
@@ -538,10 +511,9 @@ pub(super) fn process_observed(
                 result_asset_id: json.id,
                 result_hash: json.content_hash,
             };
-            let verified = load_output(storage, &spec, &parameters, &output, &cancelled)?;
+            let verified = load_output(context, &spec, &parameters, &output, &cancelled)?;
             checkpoint.outputs.push(output);
-            let saved = match storage.save_job_checkpoint(
-                job_id,
+            let saved = match context.checkpoint(
                 index as i64,
                 index as i64 + 1,
                 serde_json::to_value(&checkpoint).map_err(|e| e.to_string())?,
@@ -554,7 +526,7 @@ pub(super) fn process_observed(
             };
             let paused = saved.state == "paused";
             results.push(verified);
-            progress(saved);
+            context.emit_job(saved);
             if paused {
                 return Ok(None);
             };
@@ -562,32 +534,28 @@ pub(super) fn process_observed(
         if cancelled() {
             return Ok(None);
         };
-        preflight(storage, &spec, &parameters, &cancelled)?;
+        preflight(context, &spec, &parameters, &cancelled)?;
         for (index, output) in checkpoint.outputs.iter().enumerate() {
-            if load_output(storage, &spec, &parameters, output, &cancelled)? != results[index] {
+            if load_output(context, &spec, &parameters, output, &cancelled)? != results[index] {
                 return Err("公開前に保存区間の話者・特徴量が変化しました".into());
             }
         }
         optimization.finish(&cancelled)?;
-        let input = storage.load_diarization_input(job_id)?;
+        let input = context.diarization_inputs().load()?;
         let candidate = build_candidate(&spec, &job, &parameters, &input, &results, &cancelled)?;
-        let id = storage.finish_diarization_candidate(
-            &spec.meeting_id,
-            job_id,
-            checkpoint.outputs.len() as i64,
-            candidate,
-        )?;
-        progress(storage.get_job(job_id)?);
+        let id = context
+            .diarization_result()
+            .finish(checkpoint.outputs.len() as i64, candidate)?;
+        context.emit_job(context.snapshot()?);
         Ok(Some(id))
     })();
     if cancelled() {
-        let current = storage.get_job(job_id)?;
-        if current.state == "running" && stopping() {
-            storage.request_job_pause(job_id, "exit")?;
+        let current = context.snapshot()?;
+        if current.state == "running" && context.stopping() {
+            context.request_exit_pause()?;
         }
-        if storage.get_job(job_id)?.state == "pausing" {
-            progress(storage.save_job_checkpoint(
-                job_id,
+        if context.snapshot()?.state == "pausing" {
+            context.emit_job(context.checkpoint(
                 checkpoint.outputs.len() as i64,
                 checkpoint.outputs.len() as i64,
                 serde_json::to_value(checkpoint).map_err(|e| e.to_string())?,

@@ -62,6 +62,7 @@ impl<'a> JobContext<'a> {
 
 mod artifacts;
 mod audio;
+mod diarization;
 mod transcription;
 
 impl<'a> JobContext<'a> {
@@ -84,6 +85,10 @@ impl<'a> JobContext<'a> {
 
     pub(crate) fn fixed_input(&self) -> Result<(JobSpec, Option<Value>), String> {
         self.storage.fixed_job_input(self.job_id)
+    }
+
+    pub(crate) fn initial_operation(&self) -> Result<String, String> {
+        self.storage.fixed_job_initial_operation(self.job_id)
     }
 
     pub(crate) fn is_running(&self) -> Result<bool, String> {

@@ -21,6 +21,7 @@ pub(crate) trait JobRunner {
 pub(super) fn get(kind: JobKind) -> Option<&'static dyn JobRunner> {
     match kind {
         JobKind::Transcription => Some(&crate::transcription::Runner),
+        JobKind::Diarization => Some(&crate::diarization::Runner),
         _ => None,
     }
 }

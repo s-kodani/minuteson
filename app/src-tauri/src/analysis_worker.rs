@@ -315,18 +315,6 @@ impl AnalysisController {
                                 &|job| context.emit_job(job),
                             )
                             .map_err(mon_contracts::ProcessingError::from),
-                            crate::storage::JobKind::Diarization => {
-                                crate::diarization::process_observed(
-                                    &app.state::<Storage>(),
-                                    &job.id,
-                                    &stopping,
-                                    &|job| emit(app, job),
-                                    &|runtime| {
-                                        let _ = app.emit("diarization-runtime-progress", runtime);
-                                    },
-                                )
-                                .map_err(mon_contracts::ProcessingError::from)
-                            }
                             _ => unreachable!("登録済みのジョブ種別"),
                         }
                         .map(|_| ())
@@ -346,27 +334,6 @@ impl AnalysisController {
                                         detail,
                                         message: None,
                                     })?;
-                            } else if job.kind == "diarization"
-                                && storage
-                                    .load_current_analysis(context.meeting_id())
-                                    .ok()
-                                    .flatten()
-                                    .is_some_and(|v| Some(v.id) == succeeded.output_analysis_id)
-                            {
-                                crate::speaker_completion::after_analysis(
-                                    &storage,
-                                    context.meeting_id(),
-                                )
-                                .map_err(|detail| {
-                                    runners::FollowUpError {
-                                        category: "speaker_completion",
-                                        message: Some(format!(
-                                            "話者補完の開始を確認できません：{}",
-                                            detail
-                                        )),
-                                        detail,
-                                    }
-                                })?;
                             } else if matches!(
                                 job.kind.as_str(),
                                 "voice_registration" | "voice_matching"

@@ -25,6 +25,12 @@ impl AudioInputs<'_, '_> {
             .verify_canonical_audio_retained(self.0.meeting_id(), cancelled)
     }
 
+    pub(crate) fn verify_mix_sources(&self, cancelled: &impl Fn() -> bool) -> Result<(), String> {
+        self.0
+            .storage
+            .verify_meeting_mix_sources(self.0.meeting_id(), cancelled)
+    }
+
     pub(crate) fn prepare_track(
         &self,
         track: &TrackPlan,
