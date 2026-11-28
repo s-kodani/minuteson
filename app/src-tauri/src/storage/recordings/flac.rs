@@ -1,5 +1,6 @@
 //! Completed and interrupted-prefix publication. Durable plans bind original evidence,
 //! output UUIDs and staging inodes; a DB rollback never removes raw audio.
+use super::manifest::{insert_capture_asset, CapturedFile};
 use super::*;
 use crate::audio::flac::{encode_segment_file_pending, SavedFlac};
 use crate::audio_clock::ClockSegment;

@@ -6,60 +6,56 @@ const MAX_CAPTURE_MANIFEST_BYTES: u64 = crate::capture_manifest::MAX_BYTES;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(in crate::storage::recordings) struct CaptureManifest {
-    pub(in crate::storage::recordings) schema_version: u32,
-    pub(in crate::storage::recordings) capture_mode: String,
-    pub(in crate::storage::recordings) backend: String,
+pub(super) struct CaptureManifest {
+    pub(super) schema_version: u32,
+    pub(super) capture_mode: String,
+    pub(super) backend: String,
     #[serde(rename = "targetPIDs")]
-    pub(in crate::storage::recordings) target_pids: Vec<i32>,
+    pub(super) target_pids: Vec<i32>,
     #[serde(default, rename = "microphoneDeviceUID")]
-    pub(in crate::storage::recordings) microphone_device_uid: Option<String>,
+    pub(super) microphone_device_uid: Option<String>,
     #[serde(default)]
-    pub(in crate::storage::recordings) target_application_identity:
-        Option<crate::capture_scope::ApplicationIdentity>,
-    pub(in crate::storage::recordings) state: String,
-    pub(in crate::storage::recordings) errors: Vec<String>,
-    pub(in crate::storage::recordings) microphone: CaptureTrack,
-    pub(in crate::storage::recordings) system: CaptureTrack,
+    pub(super) target_application_identity: Option<crate::capture_scope::ApplicationIdentity>,
+    pub(super) state: String,
+    pub(super) errors: Vec<String>,
+    pub(super) microphone: CaptureTrack,
+    pub(super) system: CaptureTrack,
     #[serde(default)]
-    pub(in crate::storage::recordings) system_audio_unreceived: bool,
+    pub(super) system_audio_unreceived: bool,
     #[serde(default)]
-    pub(in crate::storage::recordings) microphone_audio_unreceived: bool,
+    pub(super) microphone_audio_unreceived: bool,
     #[serde(default)]
-    pub(in crate::storage::recordings) capture_clock: Option<CaptureClock>,
+    pub(super) capture_clock: Option<CaptureClock>,
     #[serde(default)]
-    pub(in crate::storage::recordings) capture_end: Option<CaptureEnd>,
+    pub(super) capture_end: Option<CaptureEnd>,
     #[serde(default)]
-    pub(in crate::storage::recordings) recording_owner_id: Option<String>,
+    pub(super) recording_owner_id: Option<String>,
     #[serde(default)]
-    pub(in crate::storage::recordings) clock_mapping_source: Option<String>,
+    pub(super) clock_mapping_source: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(in crate::storage::recordings) struct CaptureTrack {
-    pub(in crate::storage::recordings) frames: i64,
-    pub(in crate::storage::recordings) sample_rate: Option<f64>,
-    pub(in crate::storage::recordings) channels: Option<i64>,
-    pub(in crate::storage::recordings) append_failures: i64,
+pub(super) struct CaptureTrack {
+    pub(super) frames: i64,
+    pub(super) sample_rate: Option<f64>,
+    pub(super) channels: Option<i64>,
+    pub(super) append_failures: i64,
     #[serde(default)]
-    pub(in crate::storage::recordings) callback_count: i64,
+    pub(super) callback_count: i64,
     #[serde(default)]
-    pub(in crate::storage::recordings) capture_failure: Option<String>,
+    pub(super) capture_failure: Option<String>,
     #[serde(default)]
-    pub(in crate::storage::recordings) capture_failure_detail: Option<String>,
+    pub(super) capture_failure_detail: Option<String>,
     #[serde(default)]
-    pub(in crate::storage::recordings) clock_segments:
-        Option<Vec<crate::audio_clock::ClockSegment>>,
+    pub(super) clock_segments: Option<Vec<crate::audio_clock::ClockSegment>>,
     #[cfg(any(unix, windows))]
     #[serde(default)]
-    pub(in crate::storage::recordings) raw_segments: Option<crate::recording_segments::Status>,
+    pub(super) raw_segments: Option<crate::recording_segments::Status>,
 }
 
 impl CaptureTrack {
-    pub(in crate::storage::recordings) fn validated_format(
-        &self,
-    ) -> Result<(i64, i64, i64), String> {
+    pub(super) fn validated_format(&self) -> Result<(i64, i64, i64), String> {
         let rate = self.sample_rate.ok_or("録音のサンプルレートがありません")?;
         let channels = self.channels.ok_or("録音のチャンネル数がありません")?;
         if self.frames <= 0
@@ -83,7 +79,7 @@ impl CaptureTrack {
 }
 
 impl Storage {
-    pub(in crate::storage::recordings) fn read_capture_manifest(
+    pub(super) fn read_capture_manifest(
         &self,
         proof: &CapturedFile,
     ) -> Result<CaptureManifest, String> {
@@ -114,7 +110,7 @@ impl Storage {
         serde_json::from_slice(&bytes).map_err(|error| error.to_string())
     }
 
-    pub(in crate::storage::recordings) fn checked_capture_file(
+    pub(super) fn checked_capture_file(
         &self,
         relative: &Path,
         caf: Option<&CaptureTrack>,
@@ -182,5 +178,97 @@ impl Storage {
             size_bytes,
             hash,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::recordings::tests::saved_probe_fixture;
+
+    #[test]
+    fn recording_duration_has_no_four_hour_cap_but_requires_an_exact_safe_timeline() {
+        let mut track = CaptureTrack {
+            frames: 8_000 * 14_460,
+            sample_rate: Some(8_000.0),
+            channels: Some(1),
+            append_failures: 0,
+            callback_count: 0,
+            capture_failure: None,
+            capture_failure_detail: None,
+            clock_segments: None,
+            #[cfg(any(unix, windows))]
+            raw_segments: None,
+        };
+        assert_eq!(track.validated_format().unwrap(), (8000, 1, 14_460_000_000));
+        track.frames = 8_000 * 86_400;
+        assert_eq!(track.validated_format().unwrap().2, 86_400_000_000);
+        // Largest complete frame count that fits the exact JS microsecond range.
+        track.frames = (9_007_199_254_740_991_i128 * 8000 / 1_000_000) as i64;
+        assert!(track.validated_format().is_ok());
+        track.frames += 1;
+        assert!(track.validated_format().is_err());
+        for frames in [0, -1, i64::MAX] {
+            track.frames = frames;
+            assert!(track.validated_format().is_err());
+        }
+        track.frames = 8000;
+        for rate in [
+            None,
+            Some(f64::NAN),
+            Some(f64::INFINITY),
+            Some(7999.0),
+            Some(8000.5),
+            Some(384001.0),
+        ] {
+            track.sample_rate = rate;
+            assert!(track.validated_format().is_err());
+        }
+        track.sample_rate = Some(8000.0);
+        for channels in [None, Some(0), Some(9)] {
+            track.channels = channels;
+            assert!(track.validated_format().is_err());
+        }
+        track.channels = Some(1);
+        track.append_failures = 1;
+        assert!(track.validated_format().is_err());
+    }
+
+    #[test]
+    fn parsed_capture_manifest_must_match_the_exact_registered_hash() {
+        let temp = tempfile::tempdir().unwrap();
+        let storage = Storage::open(temp.path().into()).unwrap();
+        let (_, _, output, mut manifest) = saved_probe_fixture(&storage);
+        let path = output.join("manifest.json");
+        let relative = path.strip_prefix(&storage.root).unwrap();
+        let proof = storage.checked_capture_file(relative, None).unwrap();
+        assert_eq!(
+            storage.read_capture_manifest(&proof).unwrap().state,
+            "saved"
+        );
+        manifest["state"] = serde_json::json!("ready");
+        let changed = serde_json::to_vec(&manifest).unwrap();
+        assert_eq!(changed.len() as i64, proof.size_bytes);
+        std::fs::write(&path, &changed).unwrap();
+        let error = storage.read_capture_manifest(&proof).err().unwrap();
+        assert!(error.contains("検証中に変更"), "{error}");
+        assert_eq!(std::fs::read(&path).unwrap(), changed);
+    }
+
+    #[test]
+    fn oversized_capture_manifest_is_rejected_before_hashing_and_after_a_prior_proof() {
+        let temp = tempfile::tempdir().unwrap();
+        let storage = Storage::open(temp.path().into()).unwrap();
+        let (_, _, output, _) = saved_probe_fixture(&storage);
+        let path = output.join("manifest.json");
+        let relative = path.strip_prefix(&storage.root).unwrap();
+        let proof = storage.checked_capture_file(relative, None).unwrap();
+        let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_len(1024 * 1024 * 1024).unwrap();
+        let error = storage.checked_capture_file(relative, None).err().unwrap();
+        assert!(error.contains("大きすぎ"), "{error}");
+        let error = storage.read_capture_manifest(&proof).err().unwrap();
+        assert!(error.contains("大きすぎ"), "{error}");
+        assert_eq!(file.metadata().unwrap().len(), 1024 * 1024 * 1024);
     }
 }

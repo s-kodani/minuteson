@@ -1,5 +1,7 @@
 //! 録音のファイル証拠と資産登録。
-use super::*;
+use rusqlite::{params, Connection};
+use std::path::PathBuf;
+use uuid::Uuid;
 
 pub(super) struct CapturedFile {
     pub(super) relative: PathBuf,

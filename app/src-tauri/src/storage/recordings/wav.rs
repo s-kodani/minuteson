@@ -1,5 +1,6 @@
 //! The native producer's single PCM file. Only advertised, hashed ranges may
 //! be repaired or published; a missing receipt never authorizes a guessed tail.
+use super::manifest::{insert_capture_asset, CapturedFile};
 use super::*;
 use crate::storage::publication_files::{Directory, Identity, Stamp};
 use std::io::{Read, Seek, SeekFrom, Write};

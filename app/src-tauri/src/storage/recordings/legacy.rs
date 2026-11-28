@@ -1,13 +1,14 @@
 //! 旧 CAF・FLAC 録音の救出と正式 WAV への移行。
+use self::manifest::CaptureManifest;
+use super::manifest::{insert_capture_asset, CapturedFile};
 use super::*;
-use manifest::CaptureManifest;
 
 mod clock;
 #[cfg(any(unix, windows))]
-pub(super) mod legacy_wav;
-pub(super) mod manifest;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
-pub(super) use legacy_wav::migrate_registered;
+mod legacy_wav;
+mod manifest;
+#[cfg(any(unix, windows))]
+pub(super) use legacy_wav::save as save_rescued_wav;
 
 fn require_unreceived_caf_absent(
     path: &Path,
@@ -39,9 +40,85 @@ fn require_unreceived_caf_absent(
     Ok(())
 }
 
+#[cfg(all(test, unix))]
+pub(super) fn completed_prefix_fixture(
+    storage: &Storage,
+    base: &Path,
+    owner: &str,
+) -> (CapturedFile, Vec<crate::recording_segments::Prefix>) {
+    let proof = storage
+        .checked_capture_file(&base.join("manifest.json"), None)
+        .unwrap();
+    let manifest = storage.read_capture_manifest(&proof).unwrap();
+    let prefixes = storage
+        .verify_completed_raw_prefixes(base, &manifest, owner)
+        .unwrap();
+    (proof, prefixes)
+}
+
 impl Storage {
+    #[cfg(test)]
+    pub(crate) fn finalize_available_recording(
+        &self,
+        session_id: &str,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<RecordingSession, String> {
+        self.recover_recording(session_id, false, cancelled)
+            .map(|(session, _)| session)
+    }
+
+    /// ヘルパー終了後に既存の確定範囲を救出する。未公表の末尾は採用しない。
+    pub(super) fn recover_recording(
+        &self,
+        session_id: &str,
+        recover_saved_owner: bool,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<(RecordingSession, Option<wav::CommittedAudio>), String> {
+        partial::check_cancel(cancelled)?;
+        self.require_data_writable()?;
+        let (session, registered) = self.recording_for_finalization(session_id)?;
+        if registered {
+            let _owner = self.begin_meeting_work(&session.meeting_id, "recording", None)?;
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            if let Some(saved) = legacy_wav::migrate_registered(self, &session, cancelled)? {
+                return Ok((saved, None));
+            }
+            self.publish_single_wav(&session.meeting_id, cancelled, &|_, _| {})?;
+            return Ok((session, None));
+        }
+        if self.has_single_wav(&session)? {
+            return self
+                .finalize_single_wav_recording(&session, recover_saved_owner, cancelled)
+                .map(|(saved, proof)| (saved, Some(proof)));
+        }
+        match self.finalize_legacy_recording(session_id) {
+            Ok(saved) => return Ok((saved, None)),
+            Err(error) => crate::internal_logs::report_error("recording_save", &error),
+        }
+        partial::check_cancel(cancelled)?;
+        if matches!(
+            session.state.as_str(),
+            "preparing" | "recording" | "stopping"
+        ) {
+            self.interrupt_recording(session_id)?;
+        }
+        let review = self.review_partial_recording_checked(session_id, cancelled)?;
+        if review
+            .summary
+            .lanes
+            .iter()
+            .all(|lane| lane.state == "empty")
+        {
+            return Err(NO_CAPTURED_AUDIO.into());
+        }
+        // The recording policy authorizes automatic salvage of verified audio.
+        // The existing generation/ownership checks remain unchanged.
+        self.recover_partial_recording_checked(&review, true, cancelled)
+            .map(|saved| (saved, None))
+    }
+
     #[cfg(any(unix, windows))]
-    pub(super) fn verify_completed_raw_prefixes(
+    fn verify_completed_raw_prefixes(
         &self,
         base: &Path,
         manifest: &CaptureManifest,
@@ -89,8 +166,12 @@ impl Storage {
         Ok(prefixes)
     }
 
-    #[allow(dead_code)]
-    pub fn finalize_recording(&self, session_id: &str) -> Result<RecordingSession, String> {
+    #[cfg(test)]
+    pub(crate) fn finalize_recording(&self, session_id: &str) -> Result<RecordingSession, String> {
+        self.finalize_legacy_recording(session_id)
+    }
+
+    fn finalize_legacy_recording(&self, session_id: &str) -> Result<RecordingSession, String> {
         crate::operation_observation::stage("checking_audio", None, "bytes");
         let session = {
             let connection = crate::operation_observation::lock(&self.connection)?;

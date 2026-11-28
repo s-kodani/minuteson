@@ -130,13 +130,7 @@ fn legacy_completed_publication(storage: &Storage, session: &str) -> Publication
         .join(&session.meeting_id)
         .join("audio")
         .join(&session.id);
-    let proof = storage
-        .checked_capture_file(&base.join("manifest.json"), None)
-        .unwrap();
-    let manifest = storage.read_capture_manifest(&proof).unwrap();
-    let prefixes = storage
-        .verify_completed_raw_prefixes(&base, &manifest, &session.id)
-        .unwrap();
+    let (proof, prefixes) = legacy::completed_prefix_fixture(storage, &base, &session.id);
     let origin = prefixes
         .iter()
         .filter(|prefix| prefix.frames() > 0)

@@ -18,9 +18,6 @@ pub(crate) mod wav;
 pub(crate) use flac::tests::{
     partial_fixture as partial_test_fixture, Fixture as PartialTestFixture,
 };
-#[cfg(test)]
-use legacy::manifest::CaptureTrack;
-use manifest::{insert_capture_asset, CapturedFile};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -293,7 +290,7 @@ impl Storage {
         progress: &impl Fn(crate::recording_recovery::Item),
     ) -> Result<Vec<String>, String> {
         self.finish_recordings_observed_for(session_id, inventory, progress, &|id| {
-            self.finalize_available_recording_checked(id, true, &|| self.data_write_blocked())
+            self.recover_recording(id, true, &|| self.data_write_blocked())
         })
     }
 
@@ -428,66 +425,6 @@ impl Storage {
             )
             .map_err(|e| e.to_string())?;
         Ok((session, registered))
-    }
-
-    /// Called only after the owned capture child has exited, or during startup
-    /// under the workspace instance lock. Never adopts unadvertised raw tails.
-    pub(crate) fn finalize_available_recording(
-        &self,
-        session_id: &str,
-        cancelled: &impl Fn() -> bool,
-    ) -> Result<RecordingSession, String> {
-        self.finalize_available_recording_checked(session_id, false, cancelled)
-            .map(|(session, _)| session)
-    }
-
-    fn finalize_available_recording_checked(
-        &self,
-        session_id: &str,
-        recover_saved_owner: bool,
-        cancelled: &impl Fn() -> bool,
-    ) -> Result<(RecordingSession, Option<wav::CommittedAudio>), String> {
-        partial::check_cancel(cancelled)?;
-        self.require_data_writable()?;
-        let (session, registered) = self.recording_for_finalization(session_id)?;
-        if registered {
-            let _owner = self.begin_meeting_work(&session.meeting_id, "recording", None)?;
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
-            if let Some(saved) = legacy::migrate_registered(self, &session, cancelled)? {
-                return Ok((saved, None));
-            }
-            self.publish_single_wav(&session.meeting_id, cancelled, &|_, _| {})?;
-            return Ok((session, None));
-        }
-        if self.has_single_wav(&session)? {
-            return self
-                .finalize_single_wav_recording(&session, recover_saved_owner, cancelled)
-                .map(|(saved, proof)| (saved, Some(proof)));
-        }
-        match self.finalize_recording(session_id) {
-            Ok(saved) => return Ok((saved, None)),
-            Err(error) => crate::internal_logs::report_error("recording_save", &error),
-        }
-        partial::check_cancel(cancelled)?;
-        if matches!(
-            session.state.as_str(),
-            "preparing" | "recording" | "stopping"
-        ) {
-            self.interrupt_recording(session_id)?;
-        }
-        let review = self.review_partial_recording_checked(session_id, cancelled)?;
-        if review
-            .summary
-            .lanes
-            .iter()
-            .all(|lane| lane.state == "empty")
-        {
-            return Err(NO_CAPTURED_AUDIO.into());
-        }
-        // The recording policy authorizes automatic salvage of verified audio.
-        // The existing generation/ownership checks remain unchanged.
-        self.recover_partial_recording_checked(&review, true, cancelled)
-            .map(|saved| (saved, None))
     }
 
     #[allow(dead_code)]
@@ -792,54 +729,6 @@ pub(in crate::storage) mod tests {
         assert!(reopened
             .recording_input_history(&meeting, &session)
             .is_err());
-    }
-
-    #[test]
-    fn recording_duration_has_no_four_hour_cap_but_requires_an_exact_safe_timeline() {
-        let mut track = CaptureTrack {
-            frames: 8_000 * 14_460,
-            sample_rate: Some(8_000.0),
-            channels: Some(1),
-            append_failures: 0,
-            callback_count: 0,
-            capture_failure: None,
-            capture_failure_detail: None,
-            clock_segments: None,
-            #[cfg(any(unix, windows))]
-            raw_segments: None,
-        };
-        assert_eq!(track.validated_format().unwrap(), (8000, 1, 14_460_000_000));
-        track.frames = 8_000 * 86_400;
-        assert_eq!(track.validated_format().unwrap().2, 86_400_000_000);
-        // Largest complete frame count that fits the exact JS microsecond range.
-        track.frames = (9_007_199_254_740_991_i128 * 8000 / 1_000_000) as i64;
-        assert!(track.validated_format().is_ok());
-        track.frames += 1;
-        assert!(track.validated_format().is_err());
-        for frames in [0, -1, i64::MAX] {
-            track.frames = frames;
-            assert!(track.validated_format().is_err());
-        }
-        track.frames = 8000;
-        for rate in [
-            None,
-            Some(f64::NAN),
-            Some(f64::INFINITY),
-            Some(7999.0),
-            Some(8000.5),
-            Some(384001.0),
-        ] {
-            track.sample_rate = rate;
-            assert!(track.validated_format().is_err());
-        }
-        track.sample_rate = Some(8000.0);
-        for channels in [None, Some(0), Some(9)] {
-            track.channels = channels;
-            assert!(track.validated_format().is_err());
-        }
-        track.channels = Some(1);
-        track.append_failures = 1;
-        assert!(track.validated_format().is_err());
     }
 
     #[test]
@@ -1676,27 +1565,6 @@ pub(in crate::storage) mod tests {
     }
 
     #[test]
-    fn parsed_capture_manifest_must_match_the_exact_registered_hash() {
-        let temp = tempfile::tempdir().unwrap();
-        let storage = Storage::open(temp.path().into()).unwrap();
-        let (_, _, output, mut manifest) = saved_probe_fixture(&storage);
-        let path = output.join("manifest.json");
-        let relative = path.strip_prefix(&storage.root).unwrap();
-        let proof = storage.checked_capture_file(relative, None).unwrap();
-        assert_eq!(
-            storage.read_capture_manifest(&proof).unwrap().state,
-            "saved"
-        );
-        manifest["state"] = serde_json::json!("ready");
-        let changed = serde_json::to_vec(&manifest).unwrap();
-        assert_eq!(changed.len() as i64, proof.size_bytes);
-        std::fs::write(&path, &changed).unwrap();
-        let error = storage.read_capture_manifest(&proof).err().unwrap();
-        assert!(error.contains("検証中に変更"), "{error}");
-        assert_eq!(std::fs::read(&path).unwrap(), changed);
-    }
-
-    #[test]
     fn five_second_test_manifest_is_never_adopted_as_a_meeting_or_analysis_job() {
         let temp = tempfile::tempdir().unwrap();
         let storage = Storage::open(temp.path().into()).unwrap();
@@ -1830,23 +1698,6 @@ pub(in crate::storage) mod tests {
             std::fs::read(output.join("manifest.json")).unwrap(),
             manifest_bytes
         );
-    }
-
-    #[test]
-    fn oversized_capture_manifest_is_rejected_before_hashing_and_after_a_prior_proof() {
-        let temp = tempfile::tempdir().unwrap();
-        let storage = Storage::open(temp.path().into()).unwrap();
-        let (_, _, output, _) = saved_probe_fixture(&storage);
-        let path = output.join("manifest.json");
-        let relative = path.strip_prefix(&storage.root).unwrap();
-        let proof = storage.checked_capture_file(relative, None).unwrap();
-        let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
-        file.set_len(1024 * 1024 * 1024).unwrap();
-        let error = storage.checked_capture_file(relative, None).err().unwrap();
-        assert!(error.contains("大きすぎ"), "{error}");
-        let error = storage.read_capture_manifest(&proof).err().unwrap();
-        assert!(error.contains("大きすぎ"), "{error}");
-        assert_eq!(file.metadata().unwrap().len(), 1024 * 1024 * 1024);
     }
 
     #[test]

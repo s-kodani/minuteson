@@ -31,7 +31,7 @@ fn read_canonical_document(directory: &Directory) -> Result<Option<Vec<u8>>, Str
 /// An old native save may have registered its FLAC tracks just before the
 /// application stopped. Prefer the still-verifiable capture prefix directly;
 /// an existing canonical commit or a different provenance is never rewritten.
-pub(in crate::storage::recordings) fn migrate_registered(
+pub(super) fn migrate_registered(
     storage: &Storage,
     session: &RecordingSession,
     cancelled: &impl Fn() -> bool,
