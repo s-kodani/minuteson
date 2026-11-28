@@ -127,6 +127,14 @@ impl Identity {
             cfg!(target_os = "macos"),
         )
     }
+    /// 保存済み証拠を照合し、操作中の厳密な再確認に使う現在値を返す。
+    fn admit(&self, metadata: &Metadata, changed: &str) -> Result<Self, String> {
+        let current = Self::read(metadata)?;
+        if !self.same_persistent(&current) {
+            return Err(changed.into());
+        }
+        Ok(current)
+    }
 }
 fn absolute(path: &Path) -> Result<(), String> {
     if !path.is_absolute()
@@ -210,6 +218,14 @@ impl Root {
         self.path == current.path
             && self.directory.same_persistent(&current.directory)
             && self.database.same_persistent(&current.database)
+    }
+
+    fn admit(&self) -> Result<Self, String> {
+        let current = Self::metadata(&self.path)?;
+        if !self.same_persistent(&current) {
+            return Err("登録したフォルダーまたは会議データのファイルが現在のものと一致しません。保存先を確認してください。".into());
+        }
+        Ok(current)
     }
 
     fn metadata(path: &Path) -> Result<Self, String> {
