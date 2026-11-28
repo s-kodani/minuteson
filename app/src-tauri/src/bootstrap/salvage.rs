@@ -55,12 +55,56 @@ impl SelectionRecord {
         }
         Ok(())
     }
+
+    pub(super) fn admit_models(&self) -> ModelBinding {
+        ModelBinding {
+            path: self.models.clone(),
+            identity: directory(&self.models).and_then(|m| {
+                self.models_identity
+                    .admit(&m, "復元したモデルのフォルダーが変わりました")
+            }),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct ModelBinding {
+    path: PathBuf,
+    identity: Result<Identity, String>,
+}
+
+impl ModelBinding {
+    pub(crate) fn models_root(&self) -> &Path {
+        &self.path
+    }
+
+    pub(crate) fn verify_models(&self) -> Result<(), String> {
+        let expected = self.identity.as_ref().map_err(Clone::clone)?;
+        if !expected.matches(&directory(&self.path)?) {
+            return Err("復元したモデルのフォルダーが変わりました".into());
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 struct SelectionFile {
     identity: Identity,
     digest: String,
+}
+
+impl SelectionFile {
+    fn admit(saved: Option<&Self>, current: Option<Self>) -> Result<Option<Self>, String> {
+        match (saved, current.as_ref()) {
+            (None, None) => Ok(current),
+            (Some(saved), Some(now))
+                if saved.digest == now.digest && saved.identity.same_persistent(&now.identity) =>
+            {
+                Ok(current)
+            }
+            _ => Err("起動設定が確認後に変更されています。元データを保持します".into()),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -80,6 +124,17 @@ impl OwnedDirectory {
         Self::bind(path)
     }
 
+    fn admit(&self) -> Result<Self, String> {
+        let identity = self.identity.admit(
+            &directory(&self.path)?,
+            "復元に使うフォルダーが変わりました。復元先を確認してください",
+        )?;
+        Ok(Self {
+            path: self.path.clone(),
+            identity,
+        })
+    }
+
     fn verify(&self) -> Result<(), String> {
         if !self.identity.matches(&directory(&self.path)?) {
             return Err("復元に使うフォルダーが変わりました。復元先を確認してください".into());
@@ -90,7 +145,11 @@ impl OwnedDirectory {
     fn remove_private_workspace(&self) -> Result<(), String> {
         self.verify()?;
         let m = native_fs::symlink_metadata(&self.path).map_err(err)?;
-        if m.uid() != native_fs::current_owner()? || m.mode() & 0o077 != 0 {
+        if !self.identity.matches(&m)
+            || !m.is_dir()
+            || m.uid() != native_fs::current_owner()?
+            || m.mode() & 0o077 != 0
+        {
             return Err("復元用フォルダーの所有を確認できません。内容を保持します".into());
         }
         // The root was created exclusively, identity-bound in the private journal,
@@ -159,6 +218,13 @@ impl Journal {
         }) {
             return Err("復元計画の確認記録が不正です".into());
         }
+        if self.source_snapshot.iter().flatten().flatten().any(|file| {
+            self.source
+                .as_ref()
+                .is_none_or(|source| source.identity.device != file.identity.device)
+        }) {
+            return Err("復元元と会議データの記録が一致しません".into());
+        }
         Ok(())
     }
 }
@@ -183,6 +249,124 @@ impl Observed {
             modified: (m.mtime(), m.mtime_nsec()),
             changed: (m.ctime(), m.ctime_nsec()),
         })
+    }
+
+    fn admits(&self, now: &Self) -> bool {
+        self.identity.same_persistent(&now.identity)
+            && self.len == now.len
+            && self.modified == now.modified
+            && self.changed == now.changed
+    }
+}
+
+type SourceSnapshot = Vec<Option<Observed>>;
+
+// 読み込んだ記録は Journal に保持し、操作に使う証拠だけを現在の実体に束縛する。
+struct JournalAdmission {
+    previous: Result<Option<SelectionFile>, String>,
+    source: Result<Option<OwnedDirectory>, String>,
+    parent: Result<Option<OwnedDirectory>, String>,
+    workspace: Result<Option<OwnedDirectory>, String>,
+    scratch: Result<Option<OwnedDirectory>, String>,
+    build: Result<Option<OwnedDirectory>, String>,
+    source_snapshot: Result<Option<SourceSnapshot>, String>,
+}
+
+impl JournalAdmission {
+    fn new(journal: &Journal) -> Self {
+        Self {
+            previous: Ok(journal.previous.clone()),
+            source: Ok(journal.source.clone()),
+            parent: Ok(journal.parent.clone()),
+            workspace: Ok(journal.workspace.clone()),
+            scratch: Ok(journal.scratch.clone()),
+            build: Ok(journal.build.clone()),
+            source_snapshot: Ok(journal.source_snapshot.clone()),
+        }
+    }
+
+    fn resume(journal: &Journal, current: Option<SelectionFile>) -> Self {
+        let bind = |directory: &Option<OwnedDirectory>| {
+            directory.as_ref().map(OwnedDirectory::admit).transpose()
+        };
+        let source = bind(&journal.source);
+        let source_snapshot = journal.source_snapshot.as_ref().map(|saved| {
+            let source = Self::directory(&source, "元の会議保存先を確認してください")?;
+            source.verify()?;
+            let now = controls(&source)?;
+            if saved.len() == now.len() && saved.iter().zip(&now).all(|(old, new)| {
+                match (old, new) {
+                    (Some(old), Some(new)) => old.admits(new),
+                    (None, None) => true,
+                    _ => false,
+                }
+            }) {
+                Ok(now)
+            } else {
+                Err("事前確認後に元の会議データが変更されています。復元計画を取り消して再確認してください".into())
+            }
+        }).transpose();
+        Self {
+            previous: SelectionFile::admit(journal.previous.as_ref(), current),
+            source,
+            parent: bind(&journal.parent),
+            workspace: bind(&journal.workspace),
+            scratch: bind(&journal.scratch),
+            build: bind(&journal.build),
+            source_snapshot,
+        }
+    }
+
+    fn update(&mut self, old: &Journal, next: &Journal) {
+        fn changed<T: Clone + Eq>(
+            current: &mut Result<Option<T>, String>,
+            old: &Option<T>,
+            next: &Option<T>,
+        ) {
+            if old != next {
+                *current = Ok(next.clone());
+            }
+        }
+        changed(&mut self.source, &old.source, &next.source);
+        changed(&mut self.parent, &old.parent, &next.parent);
+        changed(&mut self.workspace, &old.workspace, &next.workspace);
+        changed(&mut self.scratch, &old.scratch, &next.scratch);
+        changed(&mut self.build, &old.build, &next.build);
+        changed(
+            &mut self.source_snapshot,
+            &old.source_snapshot,
+            &next.source_snapshot,
+        );
+    }
+
+    fn directory(
+        admitted: &Result<Option<OwnedDirectory>, String>,
+        missing: &str,
+    ) -> Result<OwnedDirectory, String> {
+        admitted
+            .as_ref()
+            .map_err(Clone::clone)?
+            .clone()
+            .ok_or_else(|| missing.into())
+    }
+
+    fn verify_selection(&self, b: &Bootstrap, changed: &str) -> Result<(), String> {
+        if &read_selection(b)?.0 != self.previous.as_ref().map_err(Clone::clone)? {
+            return Err(changed.into());
+        }
+        Ok(())
+    }
+
+    fn remove_if_present(
+        saved: Option<&OwnedDirectory>,
+        admitted: &Result<Option<OwnedDirectory>, String>,
+    ) -> Result<(), String> {
+        if let Some(saved) = saved {
+            if exists(&saved.path)? {
+                Self::directory(admitted, "復元先がありません")?.remove_private_workspace()?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -321,34 +505,23 @@ pub(super) fn startup_intent(b: &Bootstrap) -> Result<bool, String> {
     let Some(journal) = read_journal(b)? else {
         return Ok(false);
     };
-    if read_selection(b)?.0 == journal.previous {
+    if SelectionFile::admit(journal.previous.as_ref(), read_selection(b)?.0).is_ok() {
         if let Some(workspace) = &journal.workspace {
             // A replaced workspace would make even a safe cancel impossible.
             // Source/destination choices can still be corrected in the session.
-            workspace.verify()?;
+            workspace.admit()?.verify()?;
         }
         return Ok(true);
     }
-    let record = b
-        .read()?
-        .ok_or("復元操作に対応する起動設定がありません")?
-        .record;
-    let build = journal
-        .build
-        .as_ref()
-        .ok_or("確定済み復元先の所有記録がありません")?;
-    if record.current.path != build.path.join("data")
-        || record.salvage.as_ref().is_none_or(|s| {
-            s.operation_id != journal.operation_id || s.models != build.path.join("models")
-        })
-    {
-        return Err("起動設定と復元操作の記録が一致しません".into());
-    }
-    let lease = reset::RootLease::acquire_for_salvage(&record.current.path)?;
-    build.verify()?;
-    record.current.verify()?;
-    let result = salvage::read_result_from_path(&record.current.path.join(CONTROL[0]))?;
-    lease.verify(&record.current.path)?;
+    let selection =
+        CommittedSelection::resume(b, &journal)?.ok_or("復元操作に対応する起動設定がありません")?;
+    selection.verify(b)?;
+    // 復元先のDBは直接組み立てるため、初回起動では排他ファイルがまだない。
+    let lease = reset::RootLease::acquire(&selection.root.path, true)?;
+    selection.verify(b)?;
+    let result = salvage::read_result_from_path(&selection.root.path.join(CONTROL[0]))?;
+    selection.verify(b)?;
+    lease.verify(&selection.root.path)?;
     if result.is_none_or(|r| r.operation_id != journal.operation_id) {
         return Err("確定した復元結果の操作IDを確認できません".into());
     }
@@ -409,17 +582,19 @@ fn save_journal(b: &Bootstrap, j: &Journal, previous: Option<&Journal>) -> Resul
     reset::rename(&temporary, &b.config.join(JOURNAL), previous.is_some())
 }
 
-fn initial(b: &Bootstrap, registered: Option<&Loaded>) -> Result<Journal, String> {
+fn initial(b: &Bootstrap, registered: Option<&Loaded>, from_disk: bool) -> Result<Journal, String> {
     let (previous, _) = read_selection(b)?;
     let source = registered.and_then(|loaded| {
         let current = &loaded.record.current;
-        directory(&current.path)
-            .ok()
-            .filter(|m| current.directory.matches(m))
-            .map(|_| OwnedDirectory {
-                path: current.path.clone(),
-                identity: current.directory.clone(),
-            })
+        let source = OwnedDirectory {
+            path: current.path.clone(),
+            identity: current.directory.clone(),
+        };
+        if from_disk {
+            source.admit().ok()
+        } else {
+            source.verify().ok().map(|()| source)
+        }
     });
     Ok(Journal {
         version: 1,
@@ -489,7 +664,7 @@ impl Bootstrap {
                     .into(),
             );
         }
-        save_journal(self, &initial(self, state.loaded.as_ref())?, None)
+        save_journal(self, &initial(self, state.loaded.as_ref(), false)?, None)
     }
 
     pub(crate) fn undo_salvage_request(&self) -> Result<(), String> {
@@ -527,9 +702,62 @@ pub(crate) struct View {
 pub(crate) struct Session {
     b: Bootstrap,
     source_models: Option<PathBuf>,
+    restored_models: Option<ModelBinding>,
     registered_source: Option<PathBuf>,
     journal: Journal,
+    admission: JournalAdmission,
+    publication: Result<Option<CommittedSelection>, String>,
     lease: Option<Arc<reset::RootLease>>,
+}
+
+struct CommittedSelection {
+    file: SelectionFile,
+    build: OwnedDirectory,
+    root: Root,
+    models: ModelBinding,
+}
+
+impl CommittedSelection {
+    fn resume(b: &Bootstrap, journal: &Journal) -> Result<Option<Self>, String> {
+        let Some(loaded) = b.read().ok().flatten() else {
+            return Ok(None);
+        };
+        let Some(models) = loaded
+            .record
+            .salvage
+            .as_ref()
+            .filter(|s| s.operation_id == journal.operation_id)
+        else {
+            return Ok(None);
+        };
+        let build = journal
+            .build
+            .as_ref()
+            .ok_or("確定済み復元先の所有記録がありません")?;
+        if loaded.record.current.path != build.path.join("data")
+            || models.models != build.path.join("models")
+        {
+            return Err("起動設定と確定済み復元先が一致しません".into());
+        }
+        Ok(Some(Self {
+            file: SelectionFile {
+                identity: loaded.identity,
+                digest: loaded.bytes_hash,
+            },
+            build: build.admit()?,
+            root: loaded.record.current.admit()?,
+            models: models.admit_models(),
+        }))
+    }
+
+    fn verify(&self, b: &Bootstrap) -> Result<(), String> {
+        if read_selection(b)?.0.as_ref() != Some(&self.file) {
+            return Err("起動設定と確定済み復元先が一致しません".into());
+        }
+        self.build.verify()?;
+        self.root.verify()?;
+        self.models.verify_models()
+    }
 }
 
 impl Session {
@@ -540,10 +768,14 @@ impl Session {
         } else {
             None
         };
-        let mut source_models = Some(b.models_root.clone());
-        if let Some(model) = registered.as_ref().and_then(|l| l.record.salvage.as_ref()) {
-            source_models = model.verify_models().ok().map(|_| model.models.clone());
-        }
+        let restored_models = registered
+            .as_ref()
+            .and_then(|l| l.record.salvage.as_ref())
+            .map(SelectionRecord::admit_models);
+        let mut source_models = match &restored_models {
+            Some(binding) => binding.verify_models().ok().map(|_| binding.path.clone()),
+            None => Some(b.models_root.clone()),
+        };
         if let Some(path) = &mut source_models {
             if let Ok(resolved) = path.canonicalize() {
                 *path = resolved;
@@ -552,19 +784,27 @@ impl Session {
         let registered_source = registered
             .as_ref()
             .map(|loaded| loaded.record.current.path.clone());
-        let journal = match read_journal(&b)? {
-            Some(journal) => journal,
+        let (journal, admission, publication) = match read_journal(&b)? {
+            Some(journal) => {
+                let admission = JournalAdmission::resume(&journal, read_selection(&b)?.0);
+                let publication = CommittedSelection::resume(&b, &journal);
+                (journal, admission, publication)
+            }
             None => {
-                let journal = initial(&b, registered.as_ref())?;
+                let journal = initial(&b, registered.as_ref(), true)?;
                 save_journal(&b, &journal, None)?;
-                journal
+                let admission = JournalAdmission::new(&journal);
+                (journal, admission, Ok(None))
             }
         };
         Ok(Self {
             b,
             source_models,
+            restored_models,
             registered_source,
             journal,
+            admission,
+            publication,
             lease: None,
         })
     }
@@ -573,43 +813,24 @@ impl Session {
         let mut next = self.journal.clone();
         change(&mut next);
         save_journal(&self.b, &next, Some(&self.journal))?;
+        self.admission.update(&self.journal, &next);
         self.journal = next;
         Ok(())
     }
 
-    fn committed(&self) -> Result<Option<Record>, String> {
-        let Some(current) = self.b.read().ok().flatten().map(|l| l.record) else {
-            return Ok(None);
-        };
-        if current
-            .salvage
-            .as_ref()
-            .is_none_or(|s| s.operation_id != self.journal.operation_id)
-        {
-            return Ok(None);
+    fn committed(&self) -> Result<Option<&CommittedSelection>, String> {
+        let selection = self.publication.as_ref().map_err(Clone::clone)?.as_ref();
+        if let Some(selection) = selection {
+            selection.verify(&self.b)?;
         }
-        let build = self
-            .journal
-            .build
-            .as_ref()
-            .ok_or("確定済み復元先の所有記録がありません")?;
-        if current.current.path != build.path.join("data")
-            || current
-                .salvage
-                .as_ref()
-                .is_none_or(|s| s.models != build.path.join("models"))
-        {
-            return Err("起動設定と確定済み復元先が一致しません".into());
-        }
-        current.current.verify()?;
-        Ok(Some(current))
+        Ok(selection)
     }
 
     fn result(&self) -> Result<Option<ResultSummary>, String> {
         let Some(record) = self.committed()? else {
             return Ok(None);
         };
-        let result = salvage::read_result_from_path(&record.current.path.join(CONTROL[0]))?
+        let result = salvage::read_result_from_path(&record.root.path.join(CONTROL[0]))?
             .ok_or("確定した復元結果が新DBにありません")?;
         if result.operation_id != self.journal.operation_id {
             return Err("確定した復元結果の操作IDが一致しません".into());
@@ -621,11 +842,7 @@ impl Session {
         let Some(digest) = self.journal.plan_sha256.as_ref() else {
             return Ok(None);
         };
-        let scratch = self
-            .journal
-            .scratch
-            .as_ref()
-            .ok_or("復元計画がありません")?;
+        let scratch = JournalAdmission::directory(&self.admission.scratch, "復元計画がありません")?;
         scratch.verify()?;
         let bytes = reset::read_private(&scratch.path.join("plan.json"), PLAN_LIMIT)?;
         if hash(&bytes) != *digest {
@@ -682,8 +899,10 @@ impl Session {
             if !exists(&selected.path.join(CONTROL[0]))? {
                 return Err("選んだフォルダーに会議データがありません".into());
             }
-            self.update(|j| j.source = Some(selected))?;
-        } else if self.journal.parent.as_ref() != Some(&selected) {
+            if self.admission.source.as_ref().ok().and_then(Option::as_ref) != Some(&selected) {
+                self.update(|j| j.source = Some(selected))?;
+            }
+        } else if self.admission.parent.as_ref().ok().and_then(Option::as_ref) != Some(&selected) {
             if let Some(original) = self.journal.source.as_ref() {
                 self.require_separate_destination(&selected, original)?;
             }
@@ -734,19 +953,18 @@ impl Session {
     }
 
     fn guard_inputs(&mut self) -> Result<(OwnedDirectory, OwnedDirectory), String> {
-        if read_selection(&self.b)?.0 != self.journal.previous {
-            return Err("起動設定が確認後に変更されています。元データを保持します".into());
-        }
-        let source = self
-            .journal
-            .source
-            .clone()
-            .ok_or("元の会議保存先を確認してください")?;
-        let parent = self
-            .journal
-            .parent
-            .clone()
-            .ok_or("新しい保存先の親フォルダーを選択してください")?;
+        self.admission.verify_selection(
+            &self.b,
+            "起動設定が確認後に変更されています。元データを保持します",
+        )?;
+        let source = JournalAdmission::directory(
+            &self.admission.source,
+            "元の会議保存先を確認してください",
+        )?;
+        let parent = JournalAdmission::directory(
+            &self.admission.parent,
+            "新しい保存先の親フォルダーを選択してください",
+        )?;
         source.verify()?;
         parent.verify()?;
         self.require_separate_destination(&parent, &source)?;
@@ -758,8 +976,10 @@ impl Session {
             .ok_or("復元元の排他がありません")?
             .verify(&source.path)?;
         if self
-            .journal
+            .admission
             .source_snapshot
+            .as_ref()
+            .map_err(Clone::clone)?
             .as_ref()
             .is_some_and(|snapshot| controls(&source).as_ref() != Ok(snapshot))
         {
@@ -792,15 +1012,14 @@ impl Session {
             )?;
             self.update(|j| j.workspace = Some(workspace))?;
         }
-        let workspace = self
-            .journal
-            .workspace
-            .as_ref()
-            .ok_or("復元先がありません")?
-            .clone();
+        let workspace =
+            JournalAdmission::directory(&self.admission.workspace, "復元先がありません")?;
         workspace.verify()?;
-        if let Some(scratch) = self.journal.scratch.as_ref() {
-            remove_if_present(scratch)?;
+        if self.journal.scratch.is_some() {
+            JournalAdmission::remove_if_present(
+                self.journal.scratch.as_ref(),
+                &self.admission.scratch,
+            )?;
             self.update(|j| j.scratch = None)?;
         }
         let scratch = OwnedDirectory::create(workspace.path.join("work"))?;
@@ -810,7 +1029,11 @@ impl Session {
         let plan = salvage::inspect(
             &self.journal.operation_id,
             &source.path,
-            self.source_models.as_deref(),
+            self.source_models.as_deref().filter(|_| {
+                self.restored_models
+                    .as_ref()
+                    .is_none_or(|models| models.verify_models().is_ok())
+            }),
             &source_db,
             &scratch.path,
             cancelled,
@@ -850,26 +1073,20 @@ impl Session {
         if movement::capacity(&parent.path)? < plan.preview.required_bytes {
             return Err("復元するデータを保存する空き容量が不足しています。空き容量の多い復元先を選んでください".into());
         }
-        let workspace = self
-            .journal
-            .workspace
-            .as_ref()
-            .ok_or("復元先がありません")?
-            .clone();
+        let workspace =
+            JournalAdmission::directory(&self.admission.workspace, "復元先がありません")?;
         workspace.verify()?;
         self.remove_owned_config_stage(&self.config_stage())?;
-        if let Some(attempt) = self.journal.build.as_ref() {
-            remove_if_present(attempt)?;
+        if self.journal.build.is_some() {
+            JournalAdmission::remove_if_present(
+                self.journal.build.as_ref(),
+                &self.admission.build,
+            )?;
             self.update(|j| j.build = None)?;
         }
         let build = OwnedDirectory::create(workspace.path.join("output"))?;
         self.update(|j| j.build = Some(build.clone()))?;
-        let scratch = self
-            .journal
-            .scratch
-            .as_ref()
-            .ok_or("復元計画がありません")?
-            .clone();
+        let scratch = JournalAdmission::directory(&self.admission.scratch, "復元計画がありません")?;
         scratch.verify()?;
         let root = build.path.join("data");
         let models = build.path.join("models");
@@ -889,7 +1106,7 @@ impl Session {
         let current = Root::inspect(&root)?;
         let models_identity = Identity::read(&directory(&models)?)?;
         let (original, original_bytes) = read_selection(&self.b)?;
-        if original != self.journal.previous {
+        if &original != self.admission.previous.as_ref().map_err(Clone::clone)? {
             return Err("起動設定が確認後に変更されています。元データを保持します".into());
         }
         let revision = self.b.read().ok().flatten().map_or(Ok(0), |loaded| {
@@ -900,7 +1117,12 @@ impl Session {
                 .ok_or("起動設定の版が上限です")
         })?;
         let source_cleanup_sha256 = match source_cleanup::prepare(
-            &self.journal,
+            operation_id,
+            self.admission
+                .source_snapshot
+                .as_ref()
+                .map_err(Clone::clone)?
+                .as_deref(),
             &source,
             &build,
             &current,
@@ -946,7 +1168,14 @@ impl Session {
         self.view()
     }
 
-    fn publish(&self, record: Record, cancelled: &impl Fn() -> bool) -> Result<(), String> {
+    fn publish(&mut self, record: Record, cancelled: &impl Fn() -> bool) -> Result<(), String> {
+        let expected_models = record.salvage.as_ref().unwrap();
+        let models = ModelBinding {
+            path: expected_models.models.clone(),
+            identity: Ok(expected_models.models_identity.clone()),
+        };
+        let root = record.current.clone();
+        let build = JournalAdmission::directory(&self.admission.build, "復元先がありません")?;
         let bytes = serde_json::to_vec(&Document {
             schema_version: 3,
             sha256: hash(&serde_json::to_vec(&record).map_err(err)?),
@@ -960,20 +1189,45 @@ impl Session {
         // A previous process may have staged the exact bytes without publishing.
         self.remove_owned_config_stage(&temp)?;
         reset::write_new(&temp, &bytes)?;
-        if read_selection(&self.b)?.0 != self.journal.previous {
-            return Err("切替直前に起動設定が変更されています".into());
-        }
+        let staged = Observed::new(
+            &native_fs::symlink_metadata(&temp).map_err(err)?,
+            self.b.identity.device,
+        )?;
+        self.admission
+            .verify_selection(&self.b, "切替直前に起動設定が変更されています")?;
         // If a rename took effect but its sync/response was lost, read the
         // replacement and sync it. Never roll the configuration back.
         publication_checkpoint("before")?;
         check_cancel(cancelled)?;
+        self.admission
+            .verify_selection(&self.b, "切替直前に起動設定が変更されています")?;
+        build.verify()?;
+        root.verify()?;
+        models.verify_models()?;
+        if Observed::new(
+            &native_fs::symlink_metadata(&temp).map_err(err)?,
+            self.b.identity.device,
+        )? != staged
+        {
+            return Err("切替用の起動設定が変更されています".into());
+        }
         let replaced = reset::rename(
             &temp,
             &self.b.config.join(NAME),
             self.journal.previous.is_some(),
         );
-        publication_checkpoint("after")?;
-        if self.committed()?.is_some() {
+        if let Some(file) = read_selection(&self.b)?
+            .0
+            .filter(|file| file.digest == hash(&bytes))
+        {
+            self.publication = Ok(Some(CommittedSelection {
+                file,
+                build,
+                root,
+                models,
+            }));
+            publication_checkpoint("after")?;
+            self.committed()?;
             return self.confirm_publication();
         }
         replaced?;
@@ -1024,9 +1278,14 @@ impl Session {
     pub(crate) fn leave(&self) -> Result<(), String> {
         if self.committed()?.is_some() {
             self.confirm_publication()?;
-            if let Some(scratch) = &self.journal.scratch {
-                remove_if_present(scratch)?;
+            if self.journal.scratch.is_some() {
+                JournalAdmission::directory(&self.admission.workspace, "復元先がありません")?
+                    .verify()?;
             }
+            JournalAdmission::remove_if_present(
+                self.journal.scratch.as_ref(),
+                &self.admission.scratch,
+            )?;
         } else {
             self.discard_unpublished_workspace()?;
         }
@@ -1034,10 +1293,10 @@ impl Session {
     }
 
     fn require_unpublished_selection(&self) -> Result<(), String> {
-        if read_selection(&self.b)?.0 != self.journal.previous {
-            return Err("切替結果を確認できません。元データと復元先を保持します".into());
-        }
-        Ok(())
+        self.admission.verify_selection(
+            &self.b,
+            "切替結果を確認できません。元データと復元先を保持します",
+        )
     }
 
     fn discard_unpublished_workspace(&self) -> Result<(), String> {
@@ -1046,12 +1305,15 @@ impl Session {
             let temp = self.config_stage();
             self.remove_owned_config_stage(&temp)?;
             if exists(&workspace.path)? {
+                let workspace =
+                    JournalAdmission::directory(&self.admission.workspace, "復元先がありません")?;
                 workspace.verify()?;
-                for owned in [self.journal.scratch.as_ref(), self.journal.build.as_ref()]
-                    .into_iter()
-                    .flatten()
-                {
-                    remove_if_present(owned)?;
+                for (saved, admitted) in [
+                    (self.journal.scratch.as_ref(), &self.admission.scratch),
+                    (self.journal.build.as_ref(), &self.admission.build),
+                ] {
+                    workspace.verify()?;
+                    JournalAdmission::remove_if_present(saved, admitted)?;
                 }
                 let report = workspace.path.join("result.json");
                 remove_matching_file(&report, |bytes| {
@@ -1305,6 +1567,151 @@ mod tests {
         let deletion = storage.list_model_deletion_items().unwrap();
         assert!(deletion.items.is_empty());
         assert!(!deletion.write_blocked);
+    }
+
+    #[cfg(target_os = "macos")]
+    fn interrupted_salvage(base: &Path) -> (PathBuf, PathBuf, Journal) {
+        let (config, app_data, _) = source(base);
+        let parent = base.join("destination");
+        reset::create_directory(&parent).unwrap();
+        let mut session = Session::open(&config, &app_data).unwrap();
+        session.select(parent, false).unwrap();
+        session.inspect(&|| false).unwrap();
+        INTERRUPT_AT.set(Some("before"));
+        let id = session.journal.operation_id.clone();
+        let result = session.commit(&id, &|| false);
+        INTERRUPT_AT.set(None);
+        assert!(result.err().unwrap().contains("simulated"));
+        (config, app_data, session.journal.clone())
+    }
+
+    #[cfg(target_os = "macos")]
+    fn shift_journal_devices(journal: &mut Journal) {
+        if let Some(previous) = &mut journal.previous {
+            previous.identity.device ^= 1;
+        }
+        for owned in [
+            &mut journal.source,
+            &mut journal.parent,
+            &mut journal.workspace,
+            &mut journal.scratch,
+            &mut journal.build,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            owned.identity.device ^= 1;
+        }
+        for file in journal.source_snapshot.iter_mut().flatten().flatten() {
+            file.identity.device ^= 1;
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn salvage_resumes_with_new_device_numbers_without_rewriting_saved_evidence() {
+        let temp = tempfile::tempdir().unwrap();
+        let (config, data, mut journal) = interrupted_salvage(&temp.path().canonicalize().unwrap());
+        shift_journal_devices(&mut journal);
+        let path = config.join(JOURNAL);
+        let saved = serde_json::to_vec(&journal).unwrap();
+        std::fs::write(&path, &saved).unwrap();
+        assert!(matches!(
+            Bootstrap::open_for_startup(&config, &data),
+            Err(StartupStorageError::PendingSalvage)
+        ));
+        let mut session = Session::open(&config, &data).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), saved);
+        session.view().unwrap().preview.unwrap();
+        let id = journal.operation_id.clone();
+        session.commit(&id, &|| false).unwrap().result.unwrap();
+        let after = read_journal(&session.b).unwrap().unwrap();
+        // ビルドだけが再作成され、そのほかの証拠と SHA は元の値を保つ。
+        journal.build = after.build.clone();
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            serde_json::to_vec(&journal).unwrap()
+        );
+        drop(session);
+
+        let bootstrap_path = config.join(NAME);
+        let mut document: Document =
+            serde_json::from_slice(&std::fs::read(&bootstrap_path).unwrap()).unwrap();
+        document.record.current.directory.device ^= 1;
+        document.record.current.database.device ^= 1;
+        document
+            .record
+            .salvage
+            .as_mut()
+            .unwrap()
+            .models_identity
+            .device ^= 1;
+        document.sha256 = hash(&serde_json::to_vec(&document.record).unwrap());
+        let selected = serde_json::to_vec(&document).unwrap();
+        std::fs::write(&bootstrap_path, &selected).unwrap();
+        assert!(matches!(
+            Bootstrap::open_for_startup(&config, &data),
+            Err(StartupStorageError::PendingSalvage)
+        ));
+        let session = Session::open(&config, &data).unwrap();
+        assert_eq!(session.view().unwrap().result.unwrap().operation_id, id);
+        session.leave().unwrap();
+        assert!(!path.exists());
+        assert_eq!(std::fs::read(bootstrap_path).unwrap(), selected);
+        drop(session);
+        let bootstrap = Bootstrap::open_for_startup(&config, &data).unwrap();
+        let storage = bootstrap.open_storage().unwrap();
+        assert!(storage.native_models_root().is_ok());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn salvage_rejects_different_persistent_objects_and_post_admission_device_changes() {
+        let temp = tempfile::tempdir().unwrap();
+        let (config, data, mut journal) = interrupted_salvage(&temp.path().canonicalize().unwrap());
+        let path = config.join(JOURNAL);
+        let original = journal.clone();
+        journal.scratch.as_mut().unwrap().identity.birth_ns ^= 1;
+        std::fs::write(&path, serde_json::to_vec(&journal).unwrap()).unwrap();
+        let session = Session::open(&config, &data).unwrap();
+        assert!(session.view().is_err());
+        assert!(session.leave().is_err());
+        drop(session);
+        std::fs::write(&path, serde_json::to_vec(&original).unwrap()).unwrap();
+        let mut session = Session::open(&config, &data).unwrap();
+        // 受付値と削除直前の現在値のデバイス番号だけが異なる状態を再現する。
+        session
+            .admission
+            .scratch
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .identity
+            .device ^= 1;
+        assert!(session.leave().is_err());
+        assert!(original.scratch.unwrap().path.join("plan.json").is_file());
+        assert!(path.exists());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn salvage_can_reselect_a_source_that_failed_admission() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let (config, data, source) = source(&base);
+        std::fs::remove_file(config.join(NAME)).unwrap();
+        let mut session = Session::open(&config, &data).unwrap();
+        session.select(source.clone(), true).unwrap();
+        let mut journal = session.journal.clone();
+        journal.source.as_mut().unwrap().identity.inode ^= 1;
+        drop(session);
+        std::fs::write(config.join(JOURNAL), serde_json::to_vec(&journal).unwrap()).unwrap();
+        let mut session = Session::open(&config, &data).unwrap();
+        assert!(session.admission.source.is_err());
+        session.select(source, true).unwrap();
+        assert!(session.admission.source.is_ok());
+        session.leave().unwrap();
     }
 
     #[test]

@@ -492,6 +492,7 @@ pub(crate) struct Bootstrap {
     selected_identity: Identity,
     initial_origin: Origin,
     models_root: PathBuf,
+    restored_models: Option<salvage::ModelBinding>,
     invalid_salvage_journal: Option<(String, Option<salvage::Observed>)>,
     state: Mutex<State>,
     restart_required: std::sync::atomic::AtomicBool,
@@ -621,6 +622,7 @@ impl Bootstrap {
         result.selected_identity = Identity::read(&directory(&selected)?)?;
         if let Some(selection) = loaded.as_ref().and_then(|l| l.record.salvage.as_ref()) {
             result.models_root = selection.models_root().to_owned();
+            result.restored_models = Some(selection.admit_models());
         }
         result.selected = selected;
         result.initial_origin = origin;
@@ -759,6 +761,7 @@ impl Bootstrap {
             },
             initial_origin: Origin::Default,
             models_root: app_data.join("models"),
+            restored_models: None,
             invalid_salvage_journal: None,
             state: Mutex::new(State {
                 loaded: None,
