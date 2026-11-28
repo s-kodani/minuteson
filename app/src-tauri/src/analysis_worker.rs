@@ -294,14 +294,6 @@ impl AnalysisController {
                                 )
                                 .map_err(mon_contracts::ProcessingError::from)
                             }
-                            crate::storage::JobKind::VoiceRegistration
-                            | crate::storage::JobKind::VoiceMatching => crate::voice::process(
-                                &app.state::<Storage>(),
-                                context.job_id(),
-                                &|| context.stopping(),
-                                &|job| context.emit_job(job),
-                            )
-                            .map_err(mon_contracts::ProcessingError::from),
                             _ => unreachable!("登録済みのジョブ種別"),
                         }
                         .map(|_| ())
@@ -321,11 +313,6 @@ impl AnalysisController {
                                         detail,
                                         message: None,
                                     })?;
-                            } else if matches!(
-                                job.kind.as_str(),
-                                "voice_registration" | "voice_matching"
-                            ) {
-                                context.emit("voice-identity-changed", context.meeting_id());
                             }
                             Ok(())
                         },

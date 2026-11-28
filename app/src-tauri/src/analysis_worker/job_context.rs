@@ -64,7 +64,9 @@ mod artifacts;
 mod audio;
 mod diarization;
 mod generation;
+mod speaker_features;
 mod transcription;
+mod voice;
 
 impl<'a> JobContext<'a> {
     #[cfg(test)]
