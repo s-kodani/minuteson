@@ -18,8 +18,11 @@ pub(crate) trait JobRunner {
     }
 }
 
-pub(super) fn get(_kind: JobKind) -> Option<&'static dyn JobRunner> {
-    None
+pub(super) fn get(kind: JobKind) -> Option<&'static dyn JobRunner> {
+    match kind {
+        JobKind::Transcription => Some(&crate::transcription::Runner),
+        _ => None,
+    }
 }
 
 pub(crate) struct FollowUpError {

@@ -5,6 +5,7 @@ pub(crate) mod commands;
 mod guard;
 mod recovery;
 pub(crate) mod transducer;
+use crate::analysis_worker::{job_context::JobContext, runners::JobRunner};
 pub(crate) use recovery::ReviewRange;
 pub(crate) mod input;
 pub(crate) mod vad;
@@ -31,8 +32,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn check_source(storage: &Storage, spec: &JobSpec, p: &Parameters) -> Result<(), String> {
-    let current = storage.recorded_analysis_input(&spec.meeting_id)?;
+fn check_source(context: &JobContext<'_>, p: &Parameters) -> Result<(), String> {
+    let current = context.audio().recorded_input()?;
     if current != (p.source.clone(), p.known_input.clone()) {
         return Err("固定した録音入力・欠損・時刻補正が変更されています".into());
     }
@@ -40,20 +41,19 @@ fn check_source(storage: &Storage, spec: &JobSpec, p: &Parameters) -> Result<(),
 }
 
 fn verify_sources(
-    storage: &Storage,
-    spec: &JobSpec,
+    context: &JobContext<'_>,
     p: &Parameters,
     cancelled: &impl Fn() -> bool,
 ) -> Result<RecordedAudioPlan, String> {
-    check_source(storage, spec, p)?;
+    check_source(context, p)?;
     // Keep this proof in the attempt's scope, from checkpoint validation
     // through worker input preparation and the final physical verification.
-    let plan = storage.verify_canonical_audio_retained(&spec.meeting_id, cancelled)?;
+    let plan = context.audio().verify_retained(cancelled)?;
     if plan != p.source {
         return Err("固定した会議音声が変更されています".into());
     }
-    storage.prepare_analysis_track(&spec.meeting_id, &plan.tracks[0], cancelled)?;
-    check_source(storage, spec, p)?;
+    context.audio().prepare_track(&plan.tracks[0], cancelled)?;
+    check_source(context, p)?;
     Ok(plan)
 }
 
@@ -156,7 +156,8 @@ pub(crate) fn retry_preflight(
     checkpoint: Option<&serde_json::Value>,
     cancelled: &impl Fn() -> bool,
 ) -> Result<(), String> {
-    let parameters = checked_parameters(storage, spec, &original.id)?;
+    let context = JobContext::for_test(storage, &original.id, cancelled, &|_| {})?;
+    let parameters = checked_parameters(&context, spec)?;
     let optimization =
         crate::processing_optimization::Scope::enter(parameters.optimization_version)?;
     let decoded = checked_checkpoint(original, checkpoint.cloned())?;
@@ -167,16 +168,13 @@ pub(crate) fn retry_preflight(
         Execution::Asr(&parameters.engine),
         cancelled,
     )?;
-    check_source(storage, spec, &parameters)?;
-    storage.verify_meeting_asset(
-        &spec.meeting_id,
-        &parameters.source.manifest_asset_id,
-        &spec.input_hash,
-    )?;
-    let verified_audio = verify_sources(storage, spec, &parameters, cancelled)?;
+    check_source(&context, &parameters)?;
+    context
+        .artifacts()
+        .verify(&parameters.source.manifest_asset_id, &spec.input_hash)?;
+    let verified_audio = verify_sources(&context, &parameters, cancelled)?;
     verify_saved_outputs(
-        storage,
-        spec,
+        &context,
         &parameters,
         &verified_audio,
         &decoded.outputs,
@@ -195,8 +193,7 @@ pub(crate) fn retry_preflight(
 }
 
 fn verify_saved_outputs(
-    storage: &Storage,
-    spec: &JobSpec,
+    context: &JobContext<'_>,
     parameters: &Parameters,
     verified_audio: &RecordedAudioPlan,
     outputs: &[UnitOutput],
@@ -216,7 +213,7 @@ fn verify_saved_outputs(
             .ok_or("再試行区間が範囲外です")?;
         let rate = parameters.source.tracks[unit.track_index].sample_rate;
         let duration = ((unit.window_end - unit.window_first) * 1_000_000 / u64::from(rate)) as i64;
-        saved_output(storage, spec, parameters, output, duration)?;
+        saved_output(context, parameters, output, duration)?;
     }
     Ok(())
 }
@@ -477,30 +474,30 @@ fn checked_output(
 }
 
 fn saved_output(
-    storage: &Storage,
-    spec: &JobSpec,
+    context: &JobContext<'_>,
     p: &Parameters,
     output: &UnitOutput,
     duration: i64,
 ) -> Result<SavedRecognition, String> {
-    let bytes =
-        storage.read_analysis_result(&spec.meeting_id, &output.json_asset_id, &output.json_hash)?;
+    let bytes = context
+        .artifacts()
+        .read_analysis(&output.json_asset_id, &output.json_hash)?;
     let rejected = output
         .recognition
         .as_ref()
         .and_then(|a| a.rejected.as_ref())
-        .map(|r| storage.read_analysis_result(&spec.meeting_id, &r.json_asset_id, &r.json_hash))
+        .map(|r| {
+            context
+                .artifacts()
+                .read_analysis(&r.json_asset_id, &r.json_hash)
+        })
         .transpose()?;
     checked_output(p, output, &bytes, rejected.as_deref(), duration)
 }
 
-fn checked_parameters(
-    storage: &Storage,
-    spec: &JobSpec,
-    job_id: &str,
-) -> Result<Parameters, String> {
+fn checked_parameters(context: &JobContext<'_>, spec: &JobSpec) -> Result<Parameters, String> {
     decode_parameters(spec, |snapshot| {
-        storage.verify_vocabulary_snapshot(&spec.meeting_id, job_id, snapshot)
+        context.transcription_inputs().verify_vocabulary(snapshot)
     })
 }
 
@@ -695,46 +692,56 @@ pub(crate) fn enqueue_with_stamp(
 
 // Run a claimed job on a blocking thread. Only completed, durable results move
 // the checkpoint forward. A pause kills/reaps the unfinished CLI before return.
+pub(crate) struct Runner;
+
+impl JobRunner for Runner {
+    fn run(&self, context: &JobContext<'_>) -> Result<(), ProcessingError> {
+        run(context).map(|_| ())
+    }
+
+    fn failure_code(&self, job: &JobSnapshot, error: &ProcessingError) -> &'static str {
+        if error.is_quality_rejection() {
+            "transcription_quality_failed"
+        } else {
+            job.kind.failure_code()
+        }
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn process(
     storage: &Storage,
     job_id: &str,
     stopping: &impl Fn() -> bool,
     progress: &impl Fn(JobSnapshot),
 ) -> Result<Option<String>, ProcessingError> {
-    let (spec, checkpoint) = storage.fixed_job_input(job_id)?;
-    let parameters = checked_parameters(storage, &spec, job_id)?;
+    run(&JobContext::for_test(storage, job_id, stopping, progress)?)
+}
+
+fn run(context: &JobContext<'_>) -> Result<Option<String>, ProcessingError> {
+    let (spec, checkpoint) = context.fixed_input()?;
+    let parameters = checked_parameters(context, &spec)?;
     let optimization =
         crate::processing_optimization::Scope::enter(parameters.optimization_version)?;
-    let _resident = crate::local_engine::resident::Scope::enter(
-        storage.root(),
-        parameters.resident_runtime.as_ref(),
-    )?;
-    let job = storage.get_job(job_id)?;
-    storage.clear_completion_progress(job_id);
-    struct ProgressScope<'a>(&'a Storage, &'a str);
-    impl Drop for ProgressScope<'_> {
-        fn drop(&mut self) {
-            self.0.clear_completion_progress(self.1);
-        }
-    }
-    let _progress_scope = ProgressScope(storage, job_id);
-    progress(storage.set_completion_progress(
-        job_id,
-        crate::storage::ExecutionProgress {
+    let _resident = context.enter_resident_runtime(parameters.resident_runtime.as_ref())?;
+    let job = context.snapshot()?;
+    let transient_progress = context.progress_scope();
+    context.emit_job(
+        transient_progress.update(crate::storage::ExecutionProgress {
             phase: "preparing".into(),
             completed: 0,
             total: 1,
             phase_completed: 0,
             phase_total: 0,
-        },
-    )?);
+        })?,
+    );
     let mut checkpoint = checked_checkpoint(&job, checkpoint)?;
     // Reads during hashing/worker polling need only the current run state.
     // Check immediately at unit boundaries and keep the durable commit guards.
     let last_running_check = Cell::new(None::<Instant>);
     let cancelled_by_db = Cell::new(false);
     let check_cancelled = |force| {
-        if stopping() || cancelled_by_db.get() {
+        if context.stopping() || cancelled_by_db.get() {
             return true;
         }
         if force
@@ -742,7 +749,7 @@ pub(crate) fn process(
                 .get()
                 .is_none_or(|checked| checked.elapsed() >= Duration::from_millis(50))
         {
-            cancelled_by_db.set(!storage.job_is_running(job_id).unwrap_or(false));
+            cancelled_by_db.set(!context.is_running().unwrap_or(false));
             last_running_check.set(Some(Instant::now()));
         }
         cancelled_by_db.get()
@@ -761,15 +768,14 @@ pub(crate) fn process(
                             .into(),
                     );
                 }
-                let directory = storage.analysis_unit_directory(&spec.meeting_id, job_id, 0)?;
+                let directory = context.artifacts().unit_directory(0)?;
                 let Some(resolved) =
                     windows_acceleration::resolve(&runtime, &directory, &cancelled)?
                 else {
                     return Ok(None);
                 };
                 checkpoint.acceleration = Some(resolved);
-                progress(storage.save_job_checkpoint(
-                    job_id,
+                context.emit_job(context.checkpoint(
                     job.completed_units,
                     job.completed_units,
                     serde_json::to_value(&checkpoint).map_err(|e| e.to_string())?,
@@ -787,31 +793,28 @@ pub(crate) fn process(
             Execution::Asr(&parameters.engine),
             &cancelled,
         )?;
-        check_source(storage, &spec, &parameters)?;
-        storage.verify_meeting_asset(
-            &spec.meeting_id,
-            &parameters.source.manifest_asset_id,
-            &spec.input_hash,
-        )?;
-        let verified_audio = verify_sources(storage, &spec, &parameters, &cancelled)?;
+        check_source(context, &parameters)?;
+        context
+            .artifacts()
+            .verify(&parameters.source.manifest_asset_id, &spec.input_hash)?;
+        let verified_audio = verify_sources(context, &parameters, &cancelled)?;
         verify_saved_outputs(
-            storage,
-            &spec,
+            context,
             &parameters,
             &verified_audio,
             &checkpoint.outputs,
             &cancelled,
         )?;
         for index in checkpoint.outputs.len()..parameters.units.len() {
-            storage.clear_completion_progress(job_id);
+            transient_progress.clear();
             if check_cancelled(true) {
                 return Ok(None);
             }
             let unit = &parameters.units[index];
-            let directory = storage.analysis_unit_directory(&spec.meeting_id, job_id, index)?;
+            let directory = context.artifacts().unit_directory(index)?;
             let track = &parameters.source.tracks[unit.track_index];
             let wav = &track.chunks[0];
-            let path = storage.meeting_mix_path(&spec.meeting_id, track)?;
+            let path = context.audio().mix_path(track)?;
             let input = input::Input::new(&path, unit.window_first, unit.window_end, &cancelled)?;
             if input.proof.path != path
                 || input.proof.sha256 != wav.hash
@@ -830,16 +833,15 @@ pub(crate) fn process(
                 index == checkpoint.outputs.len() && index == job.completed_units as usize;
             let loading = std::cell::Cell::new(first_native_unit);
             if first_native_unit {
-                progress(storage.set_completion_progress(
-                    job_id,
-                    crate::storage::ExecutionProgress {
+                context.emit_job(
+                    transient_progress.update(crate::storage::ExecutionProgress {
                         phase: "loading".into(),
                         completed: 0,
                         total: 1,
                         phase_completed: 0,
                         phase_total: 0,
-                    },
-                )?);
+                    })?,
+                );
             }
             let observed_cancelled = || {
                 if loading.get() {
@@ -858,9 +860,9 @@ pub(crate) fn process(
                         });
                     if ready {
                         loading.set(false);
-                        storage.clear_completion_progress(job_id);
-                        if let Ok(snapshot) = storage.get_job(job_id) {
-                            progress(snapshot);
+                        transient_progress.clear();
+                        if let Ok(snapshot) = context.snapshot() {
+                            context.emit_job(snapshot);
                         }
                     }
                 }
@@ -889,8 +891,7 @@ pub(crate) fn process(
                         .pending_recovery
                         .as_ref()
                         .map(|pending| {
-                            let bytes = storage.read_analysis_result(
-                                &spec.meeting_id,
+                            let bytes = context.artifacts().read_analysis(
                                 &pending.reference.json_asset_id,
                                 &pending.reference.json_hash,
                             )?;
@@ -916,11 +917,7 @@ pub(crate) fn process(
                                 &path,
                                 &serde_json::to_vec(state).map_err(|e| e.to_string())?,
                             )?;
-                            let asset = storage.register_analysis_artifact(
-                                &spec.meeting_id,
-                                &path,
-                                "application/json",
-                            )?;
+                            let asset = context.artifacts().register(&path, "application/json")?;
                             checkpoint.pending_recovery = Some(PendingRecovery {
                                 index,
                                 reference: ResultReference {
@@ -928,8 +925,7 @@ pub(crate) fn process(
                                     json_hash: asset.content_hash,
                                 },
                             });
-                            progress(storage.save_job_checkpoint(
-                                job_id,
+                            context.emit_job(context.checkpoint(
                                 index as i64,
                                 index as i64,
                                 serde_json::to_value(&checkpoint).map_err(|e| e.to_string())?,
@@ -951,7 +947,7 @@ pub(crate) fn process(
                 }
                 Err(error) => return Err(error),
             };
-            storage.clear_completion_progress(job_id);
+            transient_progress.clear();
             if check_cancelled(true) {
                 return Ok(None);
             }
@@ -974,11 +970,9 @@ pub(crate) fn process(
                     result_path = path.with_file_name("logical-result.json");
                     crate::restored_processing::write_new(&result_path, &normalized)?;
                 }
-                storage.register_analysis_artifact(
-                    &spec.meeting_id,
-                    &result_path,
-                    "application/json",
-                )
+                context
+                    .artifacts()
+                    .register(&result_path, "application/json")
             };
             let json = register_result(&outcome.selected)?;
             let rejected = outcome
@@ -1015,8 +1009,7 @@ pub(crate) fn process(
                 json_hash: json.content_hash,
                 recognition,
             });
-            let saved = storage.save_job_checkpoint(
-                job_id,
+            let saved = context.checkpoint(
                 index as i64,
                 index as i64 + 1,
                 serde_json::to_value(&checkpoint).map_err(|e| e.to_string())?,
@@ -1029,14 +1022,14 @@ pub(crate) fn process(
                 }
             };
             let paused = snapshot.state == "paused";
-            progress(snapshot);
+            context.emit_job(snapshot);
             if paused {
                 return Ok(None);
             }
         }
-        storage.clear_completion_progress(job_id);
+        transient_progress.clear();
         runtime.verify(&cancelled)?;
-        check_source(storage, &spec, &parameters)?;
+        check_source(context, &parameters)?;
         optimization.finish(&cancelled)?;
         let mut utterances = Vec::new();
         let mut ignored = Some(std::collections::BTreeMap::new());
@@ -1066,11 +1059,9 @@ pub(crate) fn process(
                 .as_ref()
                 .is_some_and(|a| a.mode == RecognitionMode::Recovered)
             {
-                let bytes = storage.read_analysis_result(
-                    &spec.meeting_id,
-                    &output.json_asset_id,
-                    &output.json_hash,
-                )?;
+                let bytes = context
+                    .artifacts()
+                    .read_analysis(&output.json_asset_id, &output.json_hash)?;
                 let rate = u64::from(track.sample_rate);
                 let (_, state) = recovery::checked(
                     &bytes,
@@ -1089,8 +1080,7 @@ pub(crate) fn process(
                     });
                 }
             }
-            let (segments, exclusions) =
-                saved_output(storage, &spec, &parameters, output, duration)?;
+            let (segments, exclusions) = saved_output(context, &parameters, output, duration)?;
             collect_ignored_hotwords(&mut ignored, exclusions);
             for segment in segments {
                 if let Some(utterance) = unit.utterance(
@@ -1111,8 +1101,8 @@ pub(crate) fn process(
                 right.end_us,
             ))
         });
-        check_source(storage, &spec, &parameters)?;
-        let mut config = serde_json::json!({"jobId":job_id,"specHash":job.spec_hash,"retryOfJobId":job.retry_of_job_id,"attempt":job.attempt,"diarization":"pending","timelineAlignment":"unverified","chunkSeconds":120,"contextSeconds":2,"ownership":"segment_midpoint","vocabulary":parameters.vocabulary});
+        check_source(context, &parameters)?;
+        let mut config = serde_json::json!({"jobId":context.job_id(),"specHash":job.spec_hash,"retryOfJobId":job.retry_of_job_id,"attempt":job.attempt,"diarization":"pending","timelineAlignment":"unverified","chunkSeconds":120,"contextSeconds":2,"ownership":"segment_midpoint","vocabulary":parameters.vocabulary});
         review_ranges.sort_by_key(|r| (r.track_id.clone(), r.start_us, r.end_us));
         let mut merged = Vec::<ReviewRange>::new();
         for range in review_ranges {
@@ -1150,9 +1140,7 @@ pub(crate) fn process(
         if check_cancelled(true) {
             return Ok(None);
         }
-        let candidate = storage.finish_transcription_candidate(
-            &spec.meeting_id,
-            job_id,
+        let candidate = context.transcription_result().finish(
             checkpoint.outputs.len() as i64,
             AnalysisInput {
                 audio_manifest_hash: spec.input_hash.clone(),
@@ -1168,17 +1156,16 @@ pub(crate) fn process(
                 .map(|(term, reason)| mon_contracts::IgnoredHotword { term, reason })
                 .collect::<Vec<_>>(),
         )?;
-        progress(storage.get_job(job_id)?);
+        context.emit_job(context.snapshot()?);
         Ok(Some(candidate))
     })();
     if check_cancelled(true) {
-        let job = storage.get_job(job_id)?;
-        if job.state == "running" && stopping() {
-            storage.request_job_pause(job_id, "exit")?;
+        let job = context.snapshot()?;
+        if job.state == "running" && context.stopping() {
+            context.request_exit_pause()?;
         }
-        if storage.get_job(job_id)?.state == "pausing" {
-            progress(storage.save_job_checkpoint(
-                job_id,
+        if context.snapshot()?.state == "pausing" {
+            context.emit_job(context.checkpoint(
                 checkpoint.outputs.len() as i64,
                 checkpoint.outputs.len() as i64,
                 serde_json::to_value(checkpoint).map_err(|e| e.to_string())?,

@@ -105,7 +105,7 @@ pub(crate) use recordings::valid_microphone_uid;
 pub use recordings::RecordingConfig;
 #[cfg(test)]
 pub(crate) use revisions::CommittedAnalysis;
-pub(crate) use transcription::RecordedAudioPlan;
+pub(crate) use transcription::{RecordedAudioPlan, TrackPlan};
 pub(crate) use ui_preferences::{UiPreferences, UiPreferencesSnapshot};
 pub(crate) use vocabulary::{
     VocabularyBook, VocabularyEntry, VocabularySnapshot, VocabularyStamp, VocabularyView,

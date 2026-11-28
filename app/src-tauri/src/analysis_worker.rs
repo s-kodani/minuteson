@@ -285,14 +285,6 @@ impl AnalysisController {
                         runner.run(&context)
                     } else {
                         match job.kind {
-                            crate::storage::JobKind::Transcription => {
-                                crate::transcription::process(
-                                    &app.state::<Storage>(),
-                                    context.job_id(),
-                                    &|| context.stopping(),
-                                    &|job| context.emit_job(job),
-                                )
-                            }
                             crate::storage::JobKind::MinutesGeneration => {
                                 crate::generation::process_observed(
                                     &app.state::<Storage>(),
@@ -335,6 +327,7 @@ impl AnalysisController {
                                 )
                                 .map_err(mon_contracts::ProcessingError::from)
                             }
+                            _ => unreachable!("登録済みのジョブ種別"),
                         }
                         .map(|_| ())
                     };
@@ -401,10 +394,6 @@ impl AnalysisController {
                                 "failed",
                                 Some(if let Some(runner) = runner {
                                     runner.failure_code(&job, &error)
-                                } else if job.kind == crate::storage::JobKind::Transcription
-                                    && error.is_quality_rejection()
-                                {
-                                    "transcription_quality_failed"
                                 } else {
                                     job.kind.failure_code()
                                 }),
