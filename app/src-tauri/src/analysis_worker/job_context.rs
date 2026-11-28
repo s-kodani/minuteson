@@ -63,6 +63,7 @@ impl<'a> JobContext<'a> {
 mod artifacts;
 mod audio;
 mod diarization;
+mod generation;
 mod transcription;
 
 impl<'a> JobContext<'a> {

@@ -285,19 +285,6 @@ impl AnalysisController {
                         runner.run(&context)
                     } else {
                         match job.kind {
-                            crate::storage::JobKind::MinutesGeneration => {
-                                crate::generation::process_observed(
-                                    &app.state::<Storage>(),
-                                    &job.id,
-                                    &stopping,
-                                    &|job| emit(app, job),
-                                    &|runtime| {
-                                        crate::internal_logs::runtime(&runtime);
-                                        let _ = app.emit("minutes-runtime-progress", runtime);
-                                    },
-                                )
-                                .map_err(mon_contracts::ProcessingError::from)
-                            }
                             crate::storage::JobKind::SpeakerCompletion => {
                                 crate::speaker_completion::process(
                                     &app.state::<Storage>(),
