@@ -160,3 +160,112 @@ fn retry_rollback_and_sql_guards_preserve_provenance() {
     assert!(storage.fixed_job_input(&next.id).is_err());
     assert_eq!(storage.get_job(&source.id).unwrap(), source);
 }
+
+#[test]
+fn every_job_kind_preserves_pause_reopen_resume_and_terminal_states() {
+    for &kind in JobKind::ALL {
+        let root = tempfile::tempdir().unwrap();
+        let storage = Storage::open(root.path().to_owned()).unwrap();
+        let meeting = storage.create_meeting("状態遷移").unwrap();
+        let mut spec = super::tests::audio_job(&meeting.id, "状態遷移を確認");
+        spec.kind = kind;
+        spec.parameters = json!({});
+        let mut version = &mut spec.parameters;
+        for key in kind.parameter_path() {
+            version = &mut version[*key];
+        }
+        *version = json!(kind.format());
+
+        if kind.needs_analysis() {
+            storage.connection.lock().unwrap().execute(
+                "INSERT INTO analysis_revisions (id, meeting_id, revision_no, origin, publication_state, audio_manifest_hash, profile_snapshot_json, config_json, content_hash, schema_version, created_at) VALUES ('lifecycle-input', ?1, 1, 'engine', 'candidate', ?2, '{}', '{}', ?3, 1, 0)",
+                params![meeting.id, spec.input_hash, "0".repeat(64)],
+            ).unwrap();
+            let committed = storage
+                .commit_analysis_candidate(&meeting.id, "lifecycle-input", 0, false)
+                .unwrap();
+            spec.input_analysis_id = Some("lifecycle-input".into());
+            spec.input_hash = committed.content_hash;
+        }
+
+        let job = storage.enqueue_job(spec.clone()).unwrap();
+        assert_eq!(job.state, JobState::Queued, "{kind}");
+        let running = storage.acquire_local_inference_job().unwrap().unwrap();
+        assert_eq!(running.id, job.id, "{kind}");
+        assert_eq!(running.state, JobState::Running, "{kind}");
+        assert_eq!(
+            storage.request_job_pause(&job.id, "user").unwrap().state,
+            JobState::Pausing,
+            "{kind}"
+        );
+        let checkpoint = json!({"unit": 1});
+        assert_eq!(
+            storage
+                .save_job_checkpoint(&job.id, 0, 1, checkpoint.clone())
+                .unwrap()
+                .state,
+            JobState::Paused,
+            "{kind}"
+        );
+        assert_eq!(
+            storage.resume_job(&job.id).unwrap().state,
+            JobState::Queued,
+            "{kind}"
+        );
+        assert_eq!(
+            storage
+                .acquire_local_inference_job()
+                .unwrap()
+                .unwrap()
+                .state,
+            JobState::Running,
+            "{kind}"
+        );
+        drop(storage);
+
+        let storage = Storage::open(root.path().to_owned()).unwrap();
+        assert_eq!(
+            storage.get_job(&job.id).unwrap().state,
+            JobState::Interrupted,
+            "{kind}"
+        );
+        assert_eq!(
+            storage.fixed_job_input(&job.id).unwrap(),
+            (spec.clone(), Some(checkpoint))
+        );
+        assert_eq!(
+            storage.resume_job(&job.id).unwrap().state,
+            JobState::Queued,
+            "{kind}"
+        );
+        assert_eq!(
+            storage
+                .acquire_local_inference_job()
+                .unwrap()
+                .unwrap()
+                .completed_units,
+            1
+        );
+        assert_eq!(
+            storage
+                .finish_job(&job.id, 1, "failed", Some(kind.failure_code()))
+                .unwrap()
+                .state,
+            JobState::Failed,
+            "{kind}"
+        );
+        assert!(storage.resume_job(&job.id).is_err(), "{kind}");
+
+        spec.operation_id = "取消を確認".into();
+        let cancellable = storage.enqueue_job(spec).unwrap();
+        assert_eq!(
+            storage
+                .finish_job(&cancellable.id, 0, "cancelled", None)
+                .unwrap()
+                .state,
+            JobState::Cancelled,
+            "{kind}"
+        );
+        assert!(storage.resume_job(&cancellable.id).is_err(), "{kind}");
+    }
+}
