@@ -24,7 +24,7 @@ pub(super) fn get(kind: JobKind) -> Option<&'static dyn JobRunner> {
         JobKind::Diarization => Some(&crate::diarization::Runner),
         JobKind::MinutesGeneration => Some(&crate::generation::Runner),
         JobKind::VoiceRegistration | JobKind::VoiceMatching => Some(&crate::voice::Runner),
-        _ => None,
+        JobKind::SpeakerCompletion => Some(&crate::speaker_completion::Runner),
     }
 }
 

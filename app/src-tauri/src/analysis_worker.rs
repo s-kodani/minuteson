@@ -284,19 +284,7 @@ impl AnalysisController {
                     let result = if let Some(runner) = runner {
                         runner.run(&context)
                     } else {
-                        match job.kind {
-                            crate::storage::JobKind::SpeakerCompletion => {
-                                crate::speaker_completion::process(
-                                    &app.state::<Storage>(),
-                                    &job.id,
-                                    &stopping,
-                                    &|job| emit(app, job),
-                                )
-                                .map_err(mon_contracts::ProcessingError::from)
-                            }
-                            _ => unreachable!("登録済みのジョブ種別"),
-                        }
-                        .map(|_| ())
+                        unreachable!("未登録のジョブ種別")
                     };
                     runners::after_success(
                         &result,
@@ -304,15 +292,6 @@ impl AnalysisController {
                         |succeeded| {
                             if let Some(runner) = runner {
                                 return runner.after_success(&context, succeeded);
-                            } else if job.kind == "speaker_completion" {
-                                context.emit("analysis-version-changed", context.meeting_id());
-                                storage
-                                    .drain_post_analysis(&|| context.stopping())
-                                    .map_err(|detail| runners::FollowUpError {
-                                        category: "voice_matching",
-                                        detail,
-                                        message: None,
-                                    })?;
                             }
                             Ok(())
                         },

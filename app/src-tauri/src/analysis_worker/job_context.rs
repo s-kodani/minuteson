@@ -64,6 +64,7 @@ mod artifacts;
 mod audio;
 mod diarization;
 mod generation;
+mod speaker_completion;
 mod speaker_features;
 mod transcription;
 mod voice;
