@@ -18,13 +18,13 @@ pub(crate) trait JobRunner {
     }
 }
 
-pub(super) fn get(kind: JobKind) -> Option<&'static dyn JobRunner> {
+pub(super) fn get(kind: JobKind) -> &'static dyn JobRunner {
     match kind {
-        JobKind::Transcription => Some(&crate::transcription::Runner),
-        JobKind::Diarization => Some(&crate::diarization::Runner),
-        JobKind::MinutesGeneration => Some(&crate::generation::Runner),
-        JobKind::VoiceRegistration | JobKind::VoiceMatching => Some(&crate::voice::Runner),
-        JobKind::SpeakerCompletion => Some(&crate::speaker_completion::Runner),
+        JobKind::Transcription => &crate::transcription::Runner,
+        JobKind::Diarization => &crate::diarization::Runner,
+        JobKind::MinutesGeneration => &crate::generation::Runner,
+        JobKind::VoiceRegistration | JobKind::VoiceMatching => &crate::voice::Runner,
+        JobKind::SpeakerCompletion => &crate::speaker_completion::Runner,
     }
 }
 

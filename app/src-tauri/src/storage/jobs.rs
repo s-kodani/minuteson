@@ -77,6 +77,17 @@ pub(crate) struct NotificationOutput {
     pub warnings: Vec<String>,
 }
 
+fn supports_execution_progress(kind: JobKind) -> bool {
+    matches!(
+        kind,
+        JobKind::SpeakerCompletion
+            | JobKind::VoiceMatching
+            | JobKind::VoiceRegistration
+            | JobKind::Transcription
+            | JobKind::Diarization
+    )
+}
+
 impl Storage {
     // Read the exact output, not the UI's bounded candidate history. One
     // transaction binds the immutable job, meeting ownership and stored hash.
@@ -119,7 +130,9 @@ impl Storage {
                 warnings: vec![],
             });
         }
-        if job.kind == "minutes_generation" && crate::generation::markdown_job::is_markdown(&spec) {
+        if job.kind == JobKind::MinutesGeneration
+            && crate::generation::markdown_job::is_markdown(&spec)
+        {
             verify_latest_checkpoint(&tx, job_id)?;
             if job.output_analysis_id.is_some()
                 || job.total_units != Some(job.completed_units)
@@ -173,42 +186,36 @@ impl Storage {
                 warnings,
             });
         }
-        let (id, table, computed) = match job.kind.as_str() {
-            "transcription" | "diarization" => {
-                let id = job
-                    .output_analysis_id
-                    .as_deref()
-                    .ok_or("保存結果の解析版がありません")?;
-                (
-                    id,
-                    "analysis_revisions",
-                    super::revisions::analysis_content_hash(&tx, id)?,
-                )
+        let id = match job.kind {
+            JobKind::Transcription | JobKind::Diarization => job
+                .output_analysis_id
+                .as_deref()
+                .ok_or("保存結果の解析版がありません")?,
+            JobKind::MinutesGeneration => {
+                return Err("旧形式の議事録生成結果には対応していません".into())
             }
-            "minutes_generation" => return Err("旧形式の議事録生成結果には対応していません".into()),
-            _ => return Err("通知対象の処理種別が不正です".into()),
+            JobKind::VoiceRegistration | JobKind::VoiceMatching | JobKind::SpeakerCompletion => {
+                return Err("通知対象の処理種別が不正です".into());
+            }
         };
-        // Table name comes only from the fixed match above, never caller input.
-        let query = format!("SELECT content_hash, publication_state FROM {table} WHERE id=?1 AND meeting_id=?2 AND publication_state IN ('candidate','committed')");
+        let computed = super::revisions::analysis_content_hash(&tx, id)?;
         let (content_hash, publication_state): (String, String) = tx
-            .query_row(&query, params![id, job.meeting_id], |row| {
-                Ok((row.get(0)?, row.get(1)?))
-            })
+            .query_row(
+                "SELECT content_hash, publication_state FROM analysis_revisions WHERE id=?1 AND meeting_id=?2 AND publication_state IN ('candidate','committed')",
+                params![id, job.meeting_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
             .optional()
             .map_err(|e| e.to_string())?
             .ok_or("ジョブと保存結果の会議または公開状態が一致しません")?;
         if !valid_hash(&content_hash) || content_hash != computed {
             return Err("保存結果の内容が変更されています。成功通知を保留します".into());
         }
-        let warnings = if matches!(job.kind.as_str(), "transcription" | "diarization") {
-            let count:i64=tx.query_row("SELECT coalesce(json_array_length(json_extract(config_json,'$.reviewRanges')),0) FROM analysis_revisions WHERE id=?1",params![id],|r|r.get(0)).map_err(|e|e.to_string())?;
-            if count > 0 {
-                vec![format!(
-                    "認識できない区間が{count}件あります。会議を開いて音声を確認してください。"
-                )]
-            } else {
-                vec![]
-            }
+        let count:i64=tx.query_row("SELECT coalesce(json_array_length(json_extract(config_json,'$.reviewRanges')),0) FROM analysis_revisions WHERE id=?1",params![id],|r|r.get(0)).map_err(|e|e.to_string())?;
+        let warnings = if count > 0 {
+            vec![format!(
+                "認識できない区間が{count}件あります。会議を開いて音声を確認してください。"
+            )]
         } else {
             vec![]
         };
@@ -593,15 +600,7 @@ impl Storage {
     }
 
     fn decorate_execution_progress(&self, job: &mut JobSnapshot) {
-        if matches!(
-            job.kind.as_str(),
-            "speaker_completion"
-                | "voice_matching"
-                | "voice_registration"
-                | "transcription"
-                | "diarization"
-        ) && job.state == "running"
-        {
+        if supports_execution_progress(job.kind) && job.state == "running" {
             job.execution_progress = self
                 .execution_progress
                 .lock()
@@ -621,15 +620,7 @@ impl Storage {
             return Err("話者補完の表示進捗が不正です".into());
         }
         let mut job = self.get_job(id)?;
-        if !matches!(
-            job.kind.as_str(),
-            "speaker_completion"
-                | "voice_matching"
-                | "voice_registration"
-                | "transcription"
-                | "diarization"
-        ) || job.state != "running"
-        {
+        if !supports_execution_progress(job.kind) || job.state != "running" {
             return Ok(job);
         }
         let mut map = self

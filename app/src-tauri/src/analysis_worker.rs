@@ -281,20 +281,11 @@ impl AnalysisController {
                     let context =
                         job_context::JobContext::new(&storage, &job, &stopping, &progress, app);
                     let runner = runners::get(job.kind);
-                    let result = if let Some(runner) = runner {
-                        runner.run(&context)
-                    } else {
-                        unreachable!("未登録のジョブ種別")
-                    };
+                    let result = runner.run(&context);
                     runners::after_success(
                         &result,
                         || context.snapshot(),
-                        |succeeded| {
-                            if let Some(runner) = runner {
-                                return runner.after_success(&context, succeeded);
-                            }
-                            Ok(())
-                        },
+                        |succeeded| runner.after_success(&context, succeeded),
                         |error| {
                             crate::internal_logs::report_error(error.category, &error.detail);
                             if let Some(message) = error.message {
@@ -312,11 +303,7 @@ impl AnalysisController {
                                 &job.id,
                                 current.completed_units,
                                 "failed",
-                                Some(if let Some(runner) = runner {
-                                    runner.failure_code(&job, &error)
-                                } else {
-                                    job.kind.failure_code()
-                                }),
+                                Some(runner.failure_code(&job, &error)),
                             )
                         });
                         // Retain detailed diagnostics locally, without transcript text.
