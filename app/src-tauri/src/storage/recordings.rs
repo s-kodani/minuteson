@@ -292,6 +292,18 @@ impl Storage {
         inventory: &impl Fn(Vec<crate::recording_recovery::Item>),
         progress: &impl Fn(crate::recording_recovery::Item),
     ) -> Result<Vec<String>, String> {
+        self.finish_recordings_observed_for(session_id, inventory, progress, &|id| {
+            self.finalize_available_recording_checked(id, true, &|| self.data_write_blocked())
+        })
+    }
+
+    fn finish_recordings_observed_for(
+        &self,
+        session_id: Option<&str>,
+        inventory: &impl Fn(Vec<crate::recording_recovery::Item>),
+        progress: &impl Fn(crate::recording_recovery::Item),
+        finalize: &impl Fn(&str) -> Result<(RecordingSession, Option<wav::CommittedAudio>), String>,
+    ) -> Result<Vec<String>, String> {
         if self.data_write_blocked() {
             return Err("保存先への書き込みが停止されています。音声は保持しています".into());
         }
@@ -365,10 +377,7 @@ impl Storage {
             item.started_at_ms = Some(now_ms()?);
             progress(item.clone());
             match crate::audio_finalization::complete(&|| self.data_write_blocked(), || {
-                let (saved, verified) =
-                    self.finalize_available_recording_checked(&item.session_id, true, &|| {
-                        self.data_write_blocked()
-                    })?;
+                let (saved, verified) = finalize(&item.session_id)?;
                 let complete = if let Some(verified) = verified {
                     verified.complete(self, &saved)?
                 } else {
@@ -402,6 +411,25 @@ impl Storage {
         Ok(recovered)
     }
 
+    fn recording_for_finalization(
+        &self,
+        session_id: &str,
+    ) -> Result<(RecordingSession, bool), String> {
+        let db = self
+            .connection
+            .lock()
+            .map_err(|_| "DBロックを取得できません")?;
+        let session = load_session(&db, session_id)?.ok_or("録音セッションが見つかりません")?;
+        let registered: bool = db
+            .query_row(
+                "SELECT audio_manifest_hash IS NOT NULL FROM recording_sessions WHERE id=?1",
+                [session_id],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        Ok((session, registered))
+    }
+
     /// Called only after the owned capture child has exited, or during startup
     /// under the workspace instance lock. Never adopts unadvertised raw tails.
     pub(crate) fn finalize_available_recording(
@@ -421,21 +449,7 @@ impl Storage {
     ) -> Result<(RecordingSession, Option<wav::CommittedAudio>), String> {
         partial::check_cancel(cancelled)?;
         self.require_data_writable()?;
-        let (session, registered) = {
-            let db = self
-                .connection
-                .lock()
-                .map_err(|_| "DBロックを取得できません")?;
-            let session = load_session(&db, session_id)?.ok_or("録音セッションが見つかりません")?;
-            let registered: bool = db
-                .query_row(
-                    "SELECT audio_manifest_hash IS NOT NULL FROM recording_sessions WHERE id=?1",
-                    [session_id],
-                    |r| r.get(0),
-                )
-                .map_err(|e| e.to_string())?;
-            (session, registered)
-        };
+        let (session, registered) = self.recording_for_finalization(session_id)?;
         if registered {
             let _owner = self.begin_meeting_work(&session.meeting_id, "recording", None)?;
             #[cfg(any(target_os = "macos", target_os = "windows"))]
