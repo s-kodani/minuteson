@@ -421,19 +421,34 @@ fn real_llama_completion_runs_local_schema_constrained_json() {
     };
     let dir = tempfile::tempdir().unwrap();
     let schema = crate::generation::markdown::schema();
-    let result = run_unit(
+    let output_samples = std::cell::RefCell::new(Vec::new());
+    let result = run_unit_observed(
         &config, dir.path(), crate::generation::markdown::system(),
         "点検日を確認することに決まりました。短いMarkdown議事録をJSONのmarkdownフィールドに返してください。",
         &schema, Duration::from_secs(180), &crate::test_support::never_cancelled,
+        &|sample| {
+            if let Some(bytes) = sample.output_bytes {
+                assert_eq!(sample.phase, Phase::Generating);
+                output_samples.borrow_mut().push(bytes);
+            }
+        },
     ).unwrap().unwrap();
     assert!(!crate::generation::markdown::text(result)
         .unwrap()
         .trim()
         .is_empty());
-    assert!(dir.path().join("result.json").is_file());
+    let stdout_bytes = std::fs::metadata(dir.path().join("result.json"))
+        .unwrap()
+        .len();
+    let output_samples = output_samples.borrow();
+    assert!(!output_samples.is_empty());
+    assert!(output_samples
+        .iter()
+        .all(|&bytes| bytes > 0 && bytes <= stdout_bytes));
+    assert!(output_samples.windows(2).all(|pair| pair[0] <= pair[1]));
     println!(
-        "real llama.cpp constrained JSON: CLI SHA {}, model SHA {}, CPU only, context {}",
-        config.executable.sha256, config.model.sha256, config.context_tokens
+        "llama.cpp の CPU 生成: 出力量の観測値 {:?}、最終 stdout {} B、コンテキスト {}",
+        output_samples, stdout_bytes, config.context_tokens,
     );
 }
 
@@ -496,10 +511,10 @@ fn measurements_observe_output_without_changing_json_or_disclosing_meeting_text(
         &json!({}),
         Duration::from_secs(5),
         &crate::test_support::never_cancelled,
-        &|phase| {
+        &|sample| {
             events
                 .borrow_mut()
-                .push(serde_json::to_value(phase).unwrap())
+                .push((sample.phase, sample.output_bytes))
         },
     )
     .unwrap()
@@ -514,10 +529,11 @@ fn measurements_observe_output_without_changing_json_or_disclosing_meeting_text(
     assert!(metrics["metalDevice"].is_null() && metrics["peakMemoryBytes"].is_null());
     assert!(metrics["firstOutputMs"].as_u64().unwrap() <= metrics["totalMs"].as_u64().unwrap());
     let events = events.borrow();
-    assert_eq!(events.first().unwrap(), "verifying");
-    assert!(events.iter().any(|v| v == "input"));
-    assert!(events.iter().any(|v| v == "generating"));
-    assert_eq!(events.last().unwrap(), "saving");
+    assert_eq!(events.first(), Some(&(Phase::Verifying, None)));
+    assert!(events.contains(&(Phase::Input, None)));
+    let bytes = std::fs::metadata(path.join("result.json")).unwrap().len();
+    assert!(events.contains(&(Phase::Generating, Some(bytes))));
+    assert_eq!(events.last(), Some(&(Phase::Saving, None)));
 }
 
 #[test]

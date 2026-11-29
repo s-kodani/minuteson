@@ -316,7 +316,8 @@ fn restore_rebinding_local_scope_crash_child() {
     let id = std::env::var("MON_RESTORE_REBINDING_ID").unwrap();
     let marker = std::env::var("MON_RESTORE_REBINDING_MARKER").unwrap();
     let s = Storage::open(PathBuf::from(root)).unwrap();
-    start_local_scope(&s.root, &s.connection.lock().unwrap(), &id).unwrap();
+    let current = Identity::read(&crate::native_fs::symlink_metadata(&s.root).unwrap()).unwrap();
+    start_local_scope(&s.root, &s.connection.lock().unwrap(), &id, &current).unwrap();
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)

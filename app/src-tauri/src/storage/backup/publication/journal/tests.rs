@@ -3,6 +3,47 @@ use super::*;
 
 #[cfg(target_os = "macos")]
 #[test]
+fn restore_journal_admits_saved_device_only_and_checks_live_parents_before_removal() {
+    use crate::test_support::relocation_identity::with_change;
+
+    for (scope, device_only, recovered) in [
+        ("restore-saved", true, true),
+        ("restore-saved", false, false),
+        ("restore-live", true, false),
+    ] {
+        let f = fixture();
+        let batch = Uuid::new_v4().to_string();
+        let ids = ids(&f, &batch);
+        let sealed = sealed(&f, &ids);
+        let root = f.target.root.clone();
+        let manifest = |db: &Connection| -> (String, String) {
+            db.query_row(
+                "SELECT target_manifest_json,target_hash FROM maintenance_operations WHERE restore_batch_id=?1",
+                [&batch],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            ).unwrap()
+        };
+        let original = {
+            let db = f.target.connection.lock().unwrap();
+            std::mem::forget(recorded(&f, &db, &sealed, &ids));
+            manifest(&db)
+        };
+        drop(f.target);
+        let target = with_change(scope, device_only, || Storage::open(root.clone())).unwrap();
+        let db = target.connection.lock().unwrap();
+        assert_eq!(
+            state(&db, &batch),
+            if recovered { "recovered" } else { "attention" }
+        );
+        assert!(paths(&sealed, &root)
+            .iter()
+            .all(|p| p.exists() != recovered));
+        assert_eq!(manifest(&db), original);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn history_install_preserves_restore_keep_receipt_on_destination_startup() {
     use crate::bootstrap::Bootstrap;
     use std::os::unix::fs::DirBuilderExt;

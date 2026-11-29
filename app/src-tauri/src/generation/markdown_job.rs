@@ -1,9 +1,13 @@
 //! Markdown-only generation. No candidate adoption or structured evidence.
+use super::runtime::Sample;
 use super::{markdown, markdown_plan as plan, model_budget::Capacity, Artifact, Task};
 use crate::analysis_worker::job_context::JobContext;
 use crate::storage::minutes_markdown::{content_hash, GenerationTarget, MarkdownStamp};
 use crate::storage::model_profiles::jobs::{self as managed, Execution};
 use crate::storage::{JobKind, JobSnapshot, JobSpec, MinutesInput, MinutesJobRequest, Storage};
+use mon_contracts::{
+    MinutesRuntimeBackend as Backend, MinutesRuntimePhase as Phase, MinutesRuntimeProgress,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::time::{Duration, Instant};
@@ -1028,7 +1032,7 @@ fn infer(
     task: Task,
     p: &Parameters,
     cancelled: &impl Fn() -> bool,
-    observe: &impl Fn(super::runtime::Progress),
+    observe: &impl Fn(MinutesRuntimeProgress),
     acceleration: Option<&super::acceleration::Resolved>,
     diagnostic_directory: &mut Option<std::path::PathBuf>,
 ) -> Result<Option<(String, bool, Vec<Artifact>)>, String> {
@@ -1041,13 +1045,13 @@ fn infer(
         observe,
     )
     .with_backend(match acceleration {
-        Some(super::acceleration::Resolved::Metal { .. }) => Some("metal"),
-        Some(super::acceleration::Resolved::Vulkan { .. }) => Some("vulkan"),
-        Some(super::acceleration::Resolved::Cpu { .. }) => Some("cpu"),
-        None if p.engine.gpu_layers == 0 => Some("cpu"),
+        Some(super::acceleration::Resolved::Metal { .. }) => Some(Backend::Metal),
+        Some(super::acceleration::Resolved::Vulkan { .. }) => Some(Backend::Vulkan),
+        Some(super::acceleration::Resolved::Cpu { .. }) => Some(Backend::Cpu),
+        None if p.engine.gpu_layers == 0 => Some(Backend::Cpu),
         _ => None,
     });
-    observer.emit(super::llama_metrics::Phase::Verifying);
+    observer.emit(Sample::phase(Phase::Verifying));
     let input_limit = p.capacity.input_limit(&p.engine, p.prompt_budget)?;
     if !plan::fits(&task.system, &task.prompt, input_limit) {
         return Err("議事録の入力が固定上限を超えています".into());
@@ -1089,7 +1093,7 @@ fn infer(
         &task.schema,
         Duration::from_secs(1800),
         cancelled,
-        &|phase| observer.emit(phase),
+        &|sample| observer.emit(sample),
         device,
     )?
     else {
@@ -1156,7 +1160,7 @@ pub(crate) fn process_observed(
     job_id: &str,
     stopping: &impl Fn() -> bool,
     progress: &impl Fn(JobSnapshot),
-    observe: &impl Fn(super::runtime::Progress),
+    observe: &impl Fn(MinutesRuntimeProgress),
 ) -> Result<Option<String>, String> {
     run(
         &JobContext::for_test(storage, job_id, stopping, progress)?,
@@ -1166,7 +1170,7 @@ pub(crate) fn process_observed(
 
 pub(super) fn run(
     context: &JobContext<'_>,
-    observe: &impl Fn(super::runtime::Progress),
+    observe: &impl Fn(MinutesRuntimeProgress),
 ) -> Result<Option<String>, String> {
     let started = Instant::now();
     let mut preflight_ms = None;
@@ -1198,7 +1202,7 @@ pub(super) fn run(
         ),
         observe,
     );
-    preflight.emit(super::llama_metrics::Phase::Verifying);
+    preflight.emit(Sample::phase(Phase::Verifying));
     let attempt = (|| {
         let runtime = p.engine.clone();
         runtime.verify(&cancelled)?;
