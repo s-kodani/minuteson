@@ -487,7 +487,13 @@ impl FixedModel {
         let engine = parameters["engine"].clone();
         match self {
             Self::Asr => {
-                let engine = serde_json::from_value(engine).map_err(|e| e.to_string())?;
+                let engine = if crate::current_formats::continuous_transcription(parameters)
+                    == Some(crate::current_formats::ContinuousMode::WhisperWholeInput)
+                {
+                    crate::transcription::whisper_whole_job::fixed_engine(parameters)?
+                } else {
+                    serde_json::from_value(engine).map_err(|e| e.to_string())?
+                };
                 run(Execution::Asr(&engine))
             }
             Self::Sherpa(_) => {

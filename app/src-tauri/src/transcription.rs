@@ -2,8 +2,6 @@
 //! substitutions are involved. The scheduler owns input/output provenance.
 pub(crate) mod asr;
 pub(crate) mod commands;
-// Whisper の全体入力も使う共有契約。
-#[allow(dead_code)]
 mod continuous;
 mod guard;
 pub(crate) mod reazon_continuous;
@@ -15,8 +13,8 @@ pub(crate) mod vad;
 #[cfg(test)]
 pub(crate) mod wave;
 pub(crate) mod whisper;
-#[cfg(test)]
 mod whisper_whole;
+pub(crate) mod whisper_whole_job;
 mod windowed_v4;
 mod windows_acceleration;
 
@@ -77,12 +75,19 @@ pub(crate) fn process(
 }
 
 fn run(context: &JobContext<'_>) -> Result<Option<String>, ProcessingError> {
+    use crate::current_formats::{continuous_transcription, ContinuousMode};
+
     let (spec, checkpoint) = context.fixed_input()?;
-    if crate::current_formats::is_continuous_transcription(&spec.parameters) {
-        if checkpoint.is_some_and(|data| data != serde_json::json!({"restart":true})) {
-            return Err("連続 VAD の再試行情報が不正です".into());
+    match continuous_transcription(&spec.parameters) {
+        Some(ContinuousMode::WhisperWholeInput) => {
+            whisper_whole_job::run(context, spec).map_err(Into::into)
         }
-        return reazon_continuous::run(context, spec).map_err(Into::into);
+        Some(ContinuousMode::ReazonSpeechContinuousVad) => {
+            if checkpoint.is_some_and(|data| data != serde_json::json!({"restart":true})) {
+                return Err("連続 VAD の再試行情報が不正です".into());
+            }
+            reazon_continuous::run(context, spec).map_err(Into::into)
+        }
+        None => windowed_v4::run(context, spec, checkpoint),
     }
-    windowed_v4::run(context, spec, checkpoint)
 }
