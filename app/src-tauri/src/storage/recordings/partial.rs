@@ -443,7 +443,7 @@ impl Storage {
         if reviewed.prefixes.is_empty() || reviewed.summary.duration_us <= 0 {
             return Err("部分救出できる確定済み音声がありません".into());
         }
-        super::legacy_wav::save(
+        super::legacy::save_rescued_wav(
             self,
             &reviewed.session,
             &reviewed.base,

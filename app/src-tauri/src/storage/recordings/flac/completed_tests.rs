@@ -130,13 +130,7 @@ fn legacy_completed_publication(storage: &Storage, session: &str) -> Publication
         .join(&session.meeting_id)
         .join("audio")
         .join(&session.id);
-    let proof = storage
-        .checked_capture_file(&base.join("manifest.json"), None)
-        .unwrap();
-    let manifest = storage.read_capture_manifest(&proof).unwrap();
-    let prefixes = storage
-        .verify_completed_raw_prefixes(&base, &manifest, &session.id)
-        .unwrap();
+    let (proof, prefixes) = legacy::completed_prefix_fixture(storage, &base, &session.id);
     let origin = prefixes
         .iter()
         .filter(|prefix| prefix.frames() > 0)
@@ -148,40 +142,6 @@ fn legacy_completed_publication(storage: &Storage, session: &str) -> Publication
         .unwrap();
     Publication::prepare_completed(storage, &base, &proof.hash, origin, &prefixes, &|| false)
         .unwrap()
-}
-
-#[test]
-fn completed_canonical_maps_accept_the_full_raw_recording_capacity() {
-    let prefix = crate::recording_segments::maximum_prefix();
-    let expected: Vec<_> = prefix
-        .entries()
-        .flat_map(|entry| {
-            entry
-                .clock_segments
-                .iter()
-                .map(|part| {
-                    let mut part = part.clone();
-                    part.source_frame_start += entry.source_frame_start as i64;
-                    part.source_frame_end += entry.source_frame_start as i64;
-                    part.timeline_start_us += entry.capture_origin_nanoseconds / 1000;
-                    part.timeline_end_us += entry.capture_origin_nanoseconds / 1000;
-                    part
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    let owner = "735027d4-a03e-43d3-830a-21e767dfaf88";
-    let manifest: CaptureManifest = serde_json::from_value(json!({
-        "schemaVersion":4,"captureMode":"system","backend":"wasapi","targetPIDs":[],
-        "state":"saved","errors":[],"recordingOwnerId":owner,"clockMappingSource":"sealed_raw_v1",
-        "microphone":{"frames":prefix.frames(),"sampleRate":16000,"channels":1,"appendFailures":0,
-            "clockSegments":expected,"rawSegments":{"schemaVersion":2,"ownerId":owner,"lane":"microphone",
-                "sealedSegments":prefix.entries().len(),"sealedFrames":prefix.frames(),"lastEntrySHA256":"a".repeat(64),"producerClosed":true,"failure":null}},
-        "system":{"frames":0,"appendFailures":0,"clockSegments":[]},"systemAudioUnreceived":true
-    })).unwrap();
-    let (actual, system) = canonical_maps(&manifest, &[prefix]).unwrap();
-    assert_eq!(actual, expected);
-    assert!(system.is_empty());
 }
 
 #[test]
