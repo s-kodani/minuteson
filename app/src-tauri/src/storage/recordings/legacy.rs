@@ -40,7 +40,7 @@ fn require_unreceived_caf_absent(
     Ok(())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 pub(super) fn completed_prefix_fixture(
     storage: &Storage,
     base: &Path,
