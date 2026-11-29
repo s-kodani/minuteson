@@ -36,6 +36,19 @@ test("recording save shows measured WAV frames and stays active until saving fin
 const importing: ImportSnapshot = { revision: 2, token: "audio", phase: "copying", busy: true, recordingBlocked: false, fileName: "会議.wav", completed: 50, sourceBytes: 200, requiredBytes: 1000, availableBytes: 2000, info: { schemaVersion: 1, detectedFormat: "wav", codec: "pcm", sampleRate: 16000, channels: 1, frames: 100, durationUs: 6250 }, saved: null, errorMessage: null };
 const job: NotificationJob = { id: "job-a", meetingId: "meeting-a", meetingTitle: "会議A", kind: "transcription", state: "running", completedUnits: 1, totalUnits: 4, errorCode: null, outputAnalysisId: null, pauseReason: null, specHash: "a".repeat(64), inputHash: "b".repeat(64), operationId: "operation", retryOfJobId: null, attempt: 1, createdAt: 10, updatedAt: 20 };
 
+test("Whisper whole input uses measured phase progress and announces a restart", () => {
+  const whole = { ...job, whisperWholeInput: true, completedUnits: 0, totalUnits: null };
+  const progress = { phase: "whisper_reading" as const, completed: 0, total: 1, phaseCompleted: 32000, phaseTotal: 64000 };
+  const reading = jobProgress({ ...whole, executionProgress: progress }, "会議A")!;
+  assert.equal(reading.label, "文字起こし · 音声を読み込み中");
+  assert.equal(progressPercent(reading.completed, reading.total), 50);
+  const verifying = jobProgress({ ...whole, executionProgress: { ...progress, phase: "whisper_verifying" } }, "会議A")!;
+  assert.equal(verifying.total, null);
+  const paused = jobProgress({ ...whole, state: "paused", executionProgress: progress }, "会議A")!;
+  assert.equal(paused.total, null);
+  assert.equal(paused.detail, "再開すると最初から文字起こしします。");
+});
+
 test("continuous ReazonSpeech shows real frames and finalized utterances", () => {
   const continuous = { ...job, completedUnits: 0, totalUnits: null };
   const executionProgress = { phase: "reazon_continuous" as const, completed: 16000, total: 32000, phaseCompleted: 2, phaseTotal: 32000 };

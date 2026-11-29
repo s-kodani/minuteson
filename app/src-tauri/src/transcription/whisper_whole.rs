@@ -19,11 +19,14 @@ use uuid::Uuid;
 
 const PROTOCOL: u32 = 1;
 const CAPABILITY: &str = "whisper_whole_input_v1";
+const DEVICE_CAPABILITY: &str = "whisper_whole_input_device_v1";
 const RESULT_VERSION: u32 = 1;
 const MAX_REQUEST: usize = 64 * 1024 + 1;
 const MAX_EVENT: usize = 4 * 1024;
 pub(super) const MAX_FRAMES: u64 = 2 * 3600 * 16_000;
 pub(super) const MAX_OUTPUT: u64 = 16 * 1024 * 1024;
+pub(super) const MAX_PROBE_FRAMES: u64 = 60 * 16_000;
+pub(super) const DEVICE_HEADROOM: u64 = 1024 * 1024 * 1024;
 const MAX_LOG: u64 = 128 * 1024;
 const HANDSHAKE: Duration = Duration::from_secs(5);
 const CANCEL_GRACE: Duration = Duration::from_secs(2);
@@ -37,6 +40,86 @@ pub(super) enum Backend {
     Vulkan,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub(super) enum Device {
+    Metal {
+        registry_id: String,
+        os_build: String,
+    },
+    Vulkan {
+        vendor_id: u32,
+        device_id: u32,
+        driver_id: u32,
+        driver_version: u32,
+        device_uuid: String,
+        driver_uuid: String,
+    },
+}
+
+impl Device {
+    pub(super) fn matches(&self, backend: Backend) -> bool {
+        let uuid = |value: &str| {
+            value.len() == 32
+                && value
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                && value.bytes().any(|b| b != b'0')
+        };
+        match self {
+            Self::Metal {
+                registry_id,
+                os_build,
+            } => {
+                backend == Backend::Metal
+                    && registry_id
+                        .parse::<u64>()
+                        .is_ok_and(|n| n > 0 && n.to_string() == *registry_id)
+                    && (1..=63).contains(&os_build.len())
+                    && os_build.bytes().all(|b| b.is_ascii_alphanumeric())
+            }
+            Self::Vulkan {
+                vendor_id,
+                driver_id,
+                driver_version,
+                device_uuid,
+                driver_uuid,
+                ..
+            } => {
+                backend == Backend::Vulkan
+                    && *vendor_id != 0
+                    && *driver_id != 0
+                    && *driver_version != 0
+                    && uuid(device_uuid)
+                    && uuid(driver_uuid)
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum DeviceCheck<'a> {
+    Legacy,
+    Measure,
+    Require(&'a Device),
+}
+
+impl DeviceCheck<'_> {
+    fn enabled(self) -> bool {
+        !matches!(self, Self::Legacy)
+    }
+}
+
+pub(super) struct DeviceEvidence {
+    pub device: Device,
+    pub available_bytes: u64,
+}
+
 pub(super) struct Request<'a> {
     pub worker: &'a Fingerprint,
     pub model: &'a Fingerprint,
@@ -46,6 +129,7 @@ pub(super) struct Request<'a> {
     pub max_output_bytes: NonZeroU64,
     pub threads: u32,
     pub backend: Backend,
+    pub device: DeviceCheck<'a>,
     pub vad: Option<(&'a Fingerprint, VadOptions)>,
     pub load_timeout: Duration,
     pub inference_timeout: Duration,
@@ -62,6 +146,7 @@ pub(super) enum Progress {
 pub(super) struct ResultFile {
     pub segments: Vec<Segment>,
     pub sha256: String,
+    pub device: Option<DeviceEvidence>,
 }
 
 #[derive(Serialize)]
@@ -91,6 +176,8 @@ enum Command<'a> {
         input_frames: u64,
         model_path: &'a Path,
         expected_backend: Backend,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        expected_device: Option<Option<&'a Device>>,
         threads: u32,
         vad: Option<Vad<'a>>,
         max_output_bytes: u64,
@@ -138,6 +225,10 @@ enum Reply {
         protocol: u32,
         attempt_id: Uuid,
         backend: Backend,
+        #[serde(default, deserialize_with = "some")]
+        device: Option<Device>,
+        #[serde(default, deserialize_with = "some")]
+        available_bytes: Option<u64>,
     },
     Progress {
         protocol: u32,
@@ -306,9 +397,12 @@ impl Request<'_> {
             })
             .collect::<Result<Vec<_>, String>>()?;
         let mut audio = File::open(&self.audio.path).map_err(|error| error.to_string())?;
-        if crate::audio::wave::inspect(&mut audio, self.audio.size)?.frames
-            != self.input_frames.get()
-        {
+        let frames = crate::audio::wave::inspect(&mut audio, self.audio.size)?.frames;
+        let expected = self.input_frames.get();
+        if match self.device {
+            DeviceCheck::Measure => expected > MAX_PROBE_FRAMES || frames < expected,
+            _ => frames != expected,
+        } {
             return Err("全体入力のWAVと固定フレーム数が一致しません".into());
         }
         Ok(watched)
@@ -322,6 +416,11 @@ impl Request<'_> {
             input_frames: self.input_frames.get(),
             model_path: &self.model.path,
             expected_backend: self.backend,
+            expected_device: match self.device {
+                DeviceCheck::Legacy => None,
+                DeviceCheck::Measure => Some(None),
+                DeviceCheck::Require(device) => Some(Some(device)),
+            },
             threads: self.threads,
             max_output_bytes: self.max_output_bytes.get(),
             vad: self.vad.map(|(model, options)| Vad {
@@ -451,6 +550,7 @@ fn result_file(
     Ok(ResultFile {
         segments,
         sha256: mon_core::hash::sha256_hex(bytes),
+        device: None,
     })
 }
 
@@ -463,12 +563,13 @@ fn receive_events(
     log: &Path,
     cancelled: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(Progress) -> Result<(), String>,
-) -> Result<Option<u64>, String> {
+) -> Result<Option<(u64, Option<DeviceEvidence>)>, String> {
     let mut stage = Stage::Starting;
     let mut terminal = None;
     let mut eof = false;
     let mut started = Instant::now();
     let mut cancel_at = None;
+    let mut device_evidence = None;
     loop {
         if cancel_at.is_none() && cancelled() {
             attempt.request_cancel();
@@ -507,7 +608,9 @@ fn receive_events(
                     return Ok(None);
                 }
                 return match terminal {
-                    Some(Terminal::Finished(size)) if exit.success() => Ok(Some(size)),
+                    Some(Terminal::Finished(size)) if exit.success() => {
+                        Ok(Some((size, device_evidence)))
+                    }
                     Some(Terminal::Failed(code)) => {
                         Err(format!("全体入力ワーカーが失敗しました（{code:?}）"))
                     }
@@ -546,7 +649,12 @@ fn receive_events(
                 result_schema_version,
                 ..
             } if stage == Stage::Starting
-                && capability == CAPABILITY
+                && capability
+                    == if request.device.enabled() {
+                        DEVICE_CAPABILITY
+                    } else {
+                        CAPABILITY
+                    }
                 && result_schema_version == RESULT_VERSION =>
             {
                 send(
@@ -556,9 +664,36 @@ fn receive_events(
                 stage = Stage::Ready;
                 started = Instant::now();
             }
-            Reply::BackendReady { backend, .. }
-                if stage == Stage::Loading && backend == request.backend =>
-            {
+            Reply::BackendReady {
+                backend,
+                device,
+                available_bytes,
+                ..
+            } if stage == Stage::Loading && backend == request.backend => {
+                device_evidence = match (request.device, device, available_bytes) {
+                    (DeviceCheck::Legacy, None, None) => None,
+                    (check, Some(device), Some(available_bytes))
+                        if check.enabled() && device.matches(backend) =>
+                    {
+                        if let DeviceCheck::Require(expected) = check {
+                            if *expected != device {
+                                return Err(
+                                    "準備したGPU・ドライバーと実際の選択が一致しません".into()
+                                );
+                            }
+                            if available_bytes < DEVICE_HEADROOM {
+                                return Err(
+                                    "Whisper 全体入力に使えるGPUメモリが不足しています".into()
+                                );
+                            }
+                        }
+                        Some(DeviceEvidence {
+                            device,
+                            available_bytes,
+                        })
+                    }
+                    _ => return Err(protocol_error()),
+                };
                 stage = Stage::BackendReady;
                 started = Instant::now();
             }
@@ -657,7 +792,11 @@ pub(super) fn run(
         Command::Init {
             protocol: PROTOCOL,
             attempt_id: attempt.id,
-            mode: "whisperWholeInput",
+            mode: if request.device.enabled() {
+                "whisperWholeInputDevice"
+            } else {
+                "whisperWholeInput"
+            },
         },
     )?;
 
@@ -689,7 +828,7 @@ pub(super) fn run(
     drop(child);
     writer.join().map_err(|_| protocol_error())?;
     reader.join().map_err(|_| protocol_error())?;
-    let Some(size) = received? else {
+    let Some((size, device)) = received? else {
         return Ok(None);
     };
     if cancelled() {
@@ -702,7 +841,10 @@ pub(super) fn run(
     if cancelled() {
         return Ok(None);
     }
-    result.map(Some)
+    result.map(|mut result| {
+        result.device = device;
+        Some(result)
+    })
 }
 
 #[cfg(test)]

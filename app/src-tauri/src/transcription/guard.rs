@@ -18,39 +18,41 @@ pub(super) fn normalized(text: &str) -> String {
         .collect()
 }
 
-fn repeated(items: &[(String, i64, i64)]) -> bool {
-    for first in 0..items.len() {
-        for width in 1..=3 {
-            if first + width * 3 > items.len() {
-                continue;
-            }
-            // Do not turn nine short acknowledgements into a qualifying
-            // three-segment phrase merely by grouping them in threes.
-            if (1..width).any(|p| {
-                width % p == 0 && (0..width).all(|i| items[first + i].0 == items[first + i % p].0)
-            }) {
-                continue;
-            }
-            let chars: usize = items[first..first + width]
-                .iter()
-                .map(|v| v.0.chars().count())
-                .sum();
-            if chars < 6 {
-                continue;
-            }
-            let mut end = first + width;
-            while end < items.len() && items[end].0 == items[first + (end - first) % width].0 {
-                end += 1;
-                let cycles = (end - first) / width;
-                if cycles >= 3
-                    && (chars * cycles >= 48 || items[end - 1].2 - items[first].1 >= 12_000_000)
-                {
-                    return true;
-                }
+fn repeated_at(items: &[(String, i64, i64)], first: usize) -> Option<usize> {
+    for width in 1..=3 {
+        if first + width * 3 > items.len() {
+            continue;
+        }
+        // Do not turn nine short acknowledgements into a qualifying
+        // three-segment phrase merely by grouping them in threes.
+        if (1..width).any(|p| {
+            width % p == 0 && (0..width).all(|i| items[first + i].0 == items[first + i % p].0)
+        }) {
+            continue;
+        }
+        let chars: usize = items[first..first + width]
+            .iter()
+            .map(|v| v.0.chars().count())
+            .sum();
+        if chars < 6 {
+            continue;
+        }
+        let mut end = first + width;
+        while end < items.len() && items[end].0 == items[first + (end - first) % width].0 {
+            end += 1;
+            let cycles = (end - first) / width;
+            if cycles >= 3
+                && (chars * cycles >= 48 || items[end - 1].2 - items[first].1 >= 12_000_000)
+            {
+                return Some(end);
             }
         }
     }
-    false
+    None
+}
+
+fn repeated(items: &[(String, i64, i64)]) -> bool {
+    (0..items.len()).any(|first| repeated_at(items, first).is_some())
 }
 
 // Catch a whole segment that repeats without punctuation as well.
@@ -97,6 +99,44 @@ pub(super) fn reasons(segments: &[Segment]) -> Vec<Reason> {
         result.push(Reason::Repetition);
     }
     result
+}
+
+pub(super) fn whole_input_review(segments: &[Segment], track: &str) -> Vec<super::ReviewRange> {
+    let whole: Vec<_> = segments
+        .iter()
+        .map(|s| (normalized(&s.text), s.start_us, s.end_us))
+        .filter(|item| !item.0.is_empty())
+        .collect();
+    let mut spans: Vec<_> = whole
+        .iter()
+        .filter(|item| periodic(&item.0, item.2 - item.1))
+        .map(|item| (item.1, item.2))
+        .collect();
+    let mut first = 0;
+    while first < whole.len() {
+        if let Some(end) = repeated_at(&whole, first) {
+            let last = whole[first..end].iter().map(|item| item.2).max().unwrap();
+            spans.push((whole[first].1, last));
+            first = end;
+        } else {
+            first += 1;
+        }
+    }
+    spans.sort_unstable();
+    let mut ranges: Vec<super::ReviewRange> = Vec::new();
+    for (start_us, end_us) in spans {
+        if let Some(last) = ranges.last_mut().filter(|last| start_us <= last.end_us) {
+            last.end_us = last.end_us.max(end_us);
+        } else {
+            ranges.push(super::ReviewRange {
+                track_id: track.to_owned(),
+                start_us,
+                end_us,
+                reason: "repetition_in_whole_input".into(),
+            });
+        }
+    }
+    ranges
 }
 
 pub(super) fn run(

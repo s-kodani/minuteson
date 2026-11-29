@@ -2,6 +2,9 @@
 #include "pcm-input.hpp"
 #include "whisper.h"
 #include "json.hpp"
+#ifdef MON_WHOLE_DEVICE
+#include "whisper-device.hpp"
+#endif
 
 #include <atomic>
 #include <iostream>
@@ -103,19 +106,31 @@ std::string absolute_path(const Json & value) {
 
 struct Request {
     std::string audio, model, backend, vad_model;
+    Json expected_device;
     uint64_t frames, bytes;
     int threads;
+    bool probe;
     whisper_vad_params vad = whisper_vad_default_params();
 };
 
-Request infer_request(const Json & message, const std::string & id) {
-    shape(message, {"protocol", "attemptId", "op", "inputPath", "inputFrames", "modelPath",
+Request infer_request(const Json & message, const std::string & id, bool identify) {
+    Json fields = message;
+    Json expected_device;
+    if (identify) {
+        expected_device = fields.at("expectedDevice");
+        fields.erase("expectedDevice");
+        if (!expected_device.is_null() && !expected_device.is_object()) throw Failure::protocol;
+    }
+    shape(fields, {"protocol", "attemptId", "op", "inputPath", "inputFrames", "modelPath",
                     "expectedBackend", "threads", "vad", "maxOutputBytes"});
     if (!envelope(message, id, "infer")) throw Failure::protocol;
     Request req{};
+    req.expected_device = std::move(expected_device);
+    req.probe = identify && req.expected_device.is_null();
     req.audio = absolute_path(message.at("inputPath"));
     req.model = absolute_path(message.at("modelPath"));
     req.frames = number(message.at("inputFrames"), 1, max_frames);
+    if (req.probe && req.frames > 60 * WHISPER_SAMPLE_RATE) throw Failure::protocol;
     req.bytes = number(message.at("maxOutputBytes"), 1, max_output);
     req.threads = int(number(message.at("threads"), 1, 64));
     req.backend = message.at("expectedBackend").get<std::string>();
@@ -166,6 +181,7 @@ FILE * protocol_output() {
 struct Attempt {
     FILE * out;
     std::string id;
+    bool identify = false;
     std::atomic<bool> stop{false}, bad_control{false}, terminal{false};
     int last_percent = -1;
 
@@ -226,17 +242,17 @@ std::vector<float> read_audio(const Request & req, const Attempt & attempt) {
     attempt.send("progress", {{"phase", "readingAudio"}, {"readFrames", 0}});
     try {
         MonWave wave(req.audio);
-        if (wave.frames != req.frames) throw Failure::input;
+        if (wave.frames < req.frames || (!req.probe && wave.frames != req.frames)) throw Failure::input;
         if (attempt.stop.load()) return {};
         std::vector<float> pcm;
-        pcm.reserve(size_t(wave.frames));
+        pcm.reserve(size_t(req.frames));
         constexpr uint64_t block = 32768;
         uint64_t notified = 0;
-        for (uint64_t first = 0; first < wave.frames && !attempt.stop.load();) {
-            const auto end = std::min(first + block, wave.frames);
+        for (uint64_t first = 0; first < req.frames && !attempt.stop.load();) {
+            const auto end = std::min(first + block, req.frames);
             const auto part = wave.read(first, end);
             pcm.insert(pcm.end(), part.begin(), part.end());
-            if (end - notified >= WHISPER_SAMPLE_RATE * 5 || end == wave.frames) {
+            if (end - notified >= WHISPER_SAMPLE_RATE * 5 || end == req.frames) {
                 attempt.send("progress", {{"phase", "readingAudio"}, {"readFrames", end}});
                 notified = end;
             }
@@ -296,6 +312,36 @@ uint64_t write_result(whisper_context * context, const Request & req, const Atte
     return written;
 }
 
+#ifdef MON_WHOLE_DEVICE
+template <size_t N> std::string hex(const uint8_t (&bytes)[N]) {
+    constexpr char digits[] = "0123456789abcdef";
+    std::string result;
+    for (const auto byte : bytes) {
+        result += digits[byte >> 4];
+        result += digits[byte & 15];
+    }
+    return result;
+}
+
+Json device_evidence(whisper_context * context, const Request & req) {
+    MonWhisperDevice info;
+    if (!mon_whisper_device(context, info)) throw Failure::backend;
+    Json identity;
+    if (req.backend == "metal" && info.registry != 0) {
+        identity = {{"kind", "metal"}, {"registryId", std::to_string(info.registry)},
+                    {"osBuild", info.os_build}};
+    } else if (req.backend == "vulkan" && info.vendor != 0) {
+        identity = {{"kind", "vulkan"}, {"vendorId", info.vendor}, {"deviceId", info.device},
+                    {"driverId", info.driver}, {"driverVersion", info.driver_version},
+                    {"deviceUuid", hex(info.uuid)}, {"driverUuid", hex(info.driver_uuid)}};
+    } else {
+        throw Failure::backend;
+    }
+    if (!req.expected_device.is_null() && req.expected_device != identity) throw Failure::backend;
+    return {{"backend", req.backend}, {"device", identity}, {"availableBytes", info.available_bytes}};
+}
+#endif
+
 uint64_t transcribe(const Request & req, Attempt & attempt) {
     BackendLog log;
     whisper_log_set(BackendLog::write, &log);
@@ -308,7 +354,14 @@ uint64_t transcribe(const Request & req, Attempt & attempt) {
     if (attempt.stop.load()) return 0;
     if (!context || !log.ready(req.backend)) throw Failure::backend;
     if (!whisper_is_multilingual(context.get())) throw Failure::input;
-    attempt.send("backendReady", {{"backend", req.backend}});
+#ifdef MON_WHOLE_DEVICE
+    if (attempt.identify) {
+        attempt.send("backendReady", device_evidence(context.get(), req));
+    } else
+#endif
+    {
+        attempt.send("backendReady", {{"backend", req.backend}});
+    }
     auto pcm = read_audio(req, attempt);
     if (attempt.stop.load()) return 0;
 
@@ -388,8 +441,14 @@ int mon_whisper_whole() {
         if (!valid_id(id)) return 2;
         attempt.id = id;
         shape(init, {"protocol", "attemptId", "op", "mode"});
-        if (!envelope(init, id, "init") || init.at("mode") != "whisperWholeInput") throw Failure::protocol;
-        attempt.send("ready", {{"capability", "whisper_whole_input_v1"}, {"resultSchemaVersion", 1}});
+        if (!envelope(init, id, "init")) throw Failure::protocol;
+#ifdef MON_WHOLE_DEVICE
+        attempt.identify = init.at("mode") == "whisperWholeInputDevice";
+#endif
+        if (!attempt.identify && init.at("mode") != "whisperWholeInput") throw Failure::protocol;
+        attempt.send("ready", {{"capability", attempt.identify ? "whisper_whole_input_device_v1"
+                                                              : "whisper_whole_input_v1"},
+                               {"resultSchemaVersion", 1}});
         Json infer;
         if (!receive(infer)) return 2;
         // 親はreadyの直後にも取り消せる。
@@ -397,7 +456,7 @@ int mon_whisper_whole() {
             attempt.send("cancelled");
             return 0;
         }
-        return run(attempt, infer_request(infer, id));
+        return run(attempt, infer_request(infer, id, attempt.identify));
     } catch (...) {
         if (!attempt.id.empty()) attempt.send("failed", {{"code", code(Failure::protocol)}});
         return 2;

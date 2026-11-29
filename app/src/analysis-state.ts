@@ -23,7 +23,8 @@ export interface MinutesSource {
 }
 
 export interface ExecutionProgress {
-  phase: "loading" | "preparing" | "references" | "matching" | "saving" | "reazon_continuous";
+  phase: "loading" | "preparing" | "references" | "matching" | "saving" | "reazon_continuous"
+    | "whisper_loading" | "whisper_reading" | "whisper_preprocessing" | "whisper_decoding" | "whisper_verifying" | "whisper_saving";
   completed: number;
   total: number;
   phaseCompleted: number;
@@ -31,6 +32,7 @@ export interface ExecutionProgress {
 }
 export interface AnalysisJob {
   executionProgress?: ExecutionProgress | null;
+  whisperWholeInput?: boolean;
   createdAt?: number;
   updatedAt?: number;
   id: string;

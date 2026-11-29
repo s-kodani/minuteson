@@ -71,7 +71,7 @@ impl Budget {
 }
 
 #[cfg(windows)]
-fn available() -> Result<u64, String> {
+pub(crate) fn available() -> Result<u64, String> {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
     status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
@@ -100,7 +100,7 @@ fn page_availability(free: u64, inactive: u64, page: u64, total: u64) -> Result<
 }
 
 #[cfg(target_os = "macos")]
-fn available() -> Result<u64, String> {
+pub(crate) fn available() -> Result<u64, String> {
     // Speculative pages are already part of free_count. Purgeable/compressed
     // pages must not be added separately to these reclaimable page counts.
     unsafe extern "C" {
@@ -160,7 +160,7 @@ fn available() -> Result<u64, String> {
     )
 }
 #[cfg(not(any(windows, target_os = "macos")))]
-fn available() -> Result<u64, String> {
+pub(crate) fn available() -> Result<u64, String> {
     Err(unavailable())
 }
 
