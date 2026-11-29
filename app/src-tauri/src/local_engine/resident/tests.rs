@@ -11,6 +11,7 @@ pub(crate) fn fixture(script: &str) -> (tempfile::TempDir, PathBuf, Snapshot) {
     let snapshot = Snapshot {
         gpu: None,
         continuous_vad: false,
+        windows_continuous_vad_libraries: None,
         protocol: 1,
         engine: "whisper".into(),
         name: "mon-whisper-worker".into(),
