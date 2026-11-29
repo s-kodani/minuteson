@@ -689,6 +689,7 @@ impl Storage {
                 "sourceRecognitionLineages",
                 "reviewRanges",
                 "completionStatus",
+                "transcriptionMode",
             ] {
                 if let Some(value) = original.get(key) {
                     stored[key] = value.clone();

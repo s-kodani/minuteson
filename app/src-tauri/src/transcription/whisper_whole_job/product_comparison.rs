@@ -47,8 +47,11 @@ fn contains_metal_log(directory: &Path) -> bool {
         } else {
             kind.is_file()
                 && entry.file_name() == "stderr.log"
-                && fs::read_to_string(entry.path())
-                    .is_ok_and(|log| log.contains("using MTL0 backend"))
+                && fs::read_to_string(entry.path()).is_ok_and(|log| {
+                    log.contains("whisper_backend_init_gpu: using MTL0 backend")
+                        && !log
+                            .contains("whisper_backend_init_gpu: failed to initialize MTL0 backend")
+                })
         }
     })
 }
@@ -118,18 +121,19 @@ fn whisper_whole_product_comparison() {
         "use the agreed synthetic corpus"
     );
     let mix_hash = capture(&meeting_wave).sha256;
-    let fixed_runtime_hash = RefCell::new(None);
     let started = Instant::now();
     let job = resident::with_test_bundle(&root, &bundle, || {
-        admission::FORCE_V4.with(|flag| flag.set(!expect_whole));
-        super::super::enqueue_cancellable(
+        let previous = admission::FORCE_V4.with(|flag| flag.replace(!expect_whole));
+        let job = super::super::enqueue_cancellable(
             &storage,
             &imported.meeting_id,
             "whisper-product-comparison",
             engine,
             "standard",
             &cancelled,
-        )
+        );
+        admission::FORCE_V4.with(|flag| flag.set(previous));
+        job
     })
     .unwrap()
     .unwrap();
@@ -147,6 +151,35 @@ fn whisper_whole_product_comparison() {
         storage.acquire_local_inference_job().unwrap().unwrap().id,
         job.id
     );
+    let pause = std::env::var_os("MON_WHOLE_PRODUCT_RECORDING_PAUSE").is_some();
+    if pause {
+        assert!(expect_whole);
+        let requested = Cell::new(false);
+        let outcome = super::super::process(&storage, &job.id, &cancelled, &|snapshot| {
+            if !requested.get()
+                && snapshot
+                    .execution_progress
+                    .is_some_and(|p| p.phase == "whisper_decoding")
+            {
+                assert!(storage.request_pause_for_recording().unwrap());
+                requested.set(true);
+            }
+        })
+        .unwrap();
+        assert!(requested.get() && outcome.is_none());
+        let paused = storage.get_job(&job.id).unwrap();
+        assert_eq!(paused.state, "paused");
+        assert_eq!(paused.completed_units, 0);
+        assert!(paused.output_analysis_id.is_none());
+        let (after_pause, checkpoint) = storage.fixed_job_input(&job.id).unwrap();
+        assert_eq!(checkpoint, Some(json!({"restart":true})));
+        assert_eq!(after_pause.parameters, spec.parameters);
+        storage.resume_recording_jobs().unwrap();
+        assert_eq!(
+            storage.acquire_local_inference_job().unwrap().unwrap().id,
+            job.id
+        );
+    }
     let phases = RefCell::new(BTreeMap::new());
     let candidate = super::super::process(&storage, &job.id, &cancelled, &|job| {
         if let Some(progress) = job.execution_progress {
@@ -166,28 +199,41 @@ fn whisper_whole_product_comparison() {
         Some(candidate.as_str())
     );
     let backend = if cfg!(windows) { "vulkan" } else { "metal" };
-    if expect_whole {
+    let (worker_hash, device) = if expect_whole {
         let fixed = Parameters::from_spec(&spec).unwrap();
         assert_eq!(json!(fixed.expected_backend), backend);
-        fixed_runtime_hash.replace(Some(fixed.resident_runtime.sha256));
+        (
+            fixed.resident_runtime.sha256,
+            spec.parameters["preparation"]["device"].clone(),
+        )
     } else if cfg!(windows) {
         let (_, checkpoint) = storage.fixed_job_input(&job.id).unwrap();
         let checkpoint = checkpoint.unwrap();
         assert_eq!(checkpoint["acceleration"]["backend"], "vulkan");
+        let log = checkpoint["acceleration"]["log"].as_str().unwrap();
+        assert!(!log.contains("whisper_backend_init_gpu: failed to initialize Vulkan0 backend"));
         let snapshot: Snapshot =
             serde_json::from_value(spec.parameters["residentRuntime"].clone()).unwrap();
-        fixed_runtime_hash.replace(Some(snapshot.accelerated().unwrap().sha256));
+        let uuid = checkpoint["acceleration"]["adapter"]["uuid"]
+            .as_str()
+            .unwrap();
+        (
+            snapshot.accelerated().unwrap().sha256,
+            json!({"kind":"vulkan","deviceUuid":uuid}),
+        )
     } else {
         assert!(
             contains_metal_log(&root),
             "v4 did not report successful Metal initialization"
         );
-        fixed_runtime_hash.replace(
+        (
             spec.parameters["residentRuntime"]["sha256"]
                 .as_str()
-                .map(str::to_owned),
-        );
-    }
+                .unwrap()
+                .to_owned(),
+            Value::Null,
+        )
+    };
     let lock = storage
         .get_meeting(&imported.meeting_id)
         .unwrap()
@@ -209,11 +255,12 @@ fn whisper_whole_product_comparison() {
         json!({"startUs":utterance.start_us,"endUs":utterance.end_us,"recognizedText":utterance.recognized_text})
     ).collect();
     let summary = json!({
-        "mode":which,"backend":backend,"device":spec.parameters["preparation"]["device"],
+        "mode":which,"backend":backend,"device":device,
         "inferenceTimeoutSeconds":spec.parameters["inferenceTimeoutSeconds"],
         "inputSha256":source_hash,"pcmSha256":pcm_sha,"storedWaveSha256":mix_hash,"frames":frames,
-        "workerSha256":fixed_runtime_hash.into_inner(),"modelSha256":model_hash,"vadSha256":vad_hash,
+        "workerSha256":worker_hash,"modelSha256":model_hash,"vadSha256":vad_hash,
         "threads":4,"jobId":job.id,"analysisId":reopened.id,
+        "recordingPauseExercised":pause,
         "registeredMs":registered_ms,"savedMs":saved_ms,"publishedMs":published_ms,
         "phasesMs":phases.into_inner(),"reviewRanges":reopened.review_ranges,"utterances":utterances,
     });
