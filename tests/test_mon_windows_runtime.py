@@ -32,11 +32,62 @@ class WindowsRuntimeRedistributableTests(unittest.TestCase):
                 self.assertEqual((package_root/'workers/mon-transducer-worker.exe').read_bytes(),b'fixed worker')
             modules={'mon_windows_workers':SimpleNamespace(prepare=workers),'mon_asr_bundle':SimpleNamespace(append_windows_choices=append)}
             self.enterContext(patch.object(runtime, 'visual_cpp_redistributable', return_value=root/'VC/Redist/MSVC/test/x64/Microsoft.VC143.CRT'))
+            unsigned = self.enterContext(patch.object(runtime, 'verify_unsigned_continuous_vad_libraries'))
+            record = self.enterContext(patch.object(runtime, 'record_continuous_vad'))
             with patch.dict(sys.modules,modules),patch.object(runtime,'os',SimpleNamespace(name='nt')),patch.object(runtime,'CACHE',root),patch.object(runtime,'PACKAGE',package),patch.object(runtime,'visual_cpp_runtime_files',return_value={}),patch.object(runtime,'build_whisper'),patch.object(runtime,'upstream_engines'),patch.object(runtime,'catalog'),patch.object(runtime,'build_embedding'):
                 runtime.main()
             self.assertEqual(len(destinations),2)
+            unsigned.assert_called_once_with(destinations[0])
+            record.assert_called_once_with(destinations[0])
             self.assertEqual((package/'workers/mon-transducer-worker.exe').read_bytes(),b'fixed worker')
             self.assertFalse((package/'old.txt').exists())
+
+    def test_continuous_vad_index_binds_final_worker_and_library_bytes(self):
+        package = self.root
+        worker = package / 'workers/mon-transducer-worker.exe'
+        worker.parent.mkdir()
+        worker.write_bytes(b'final worker')
+        index = worker.parent / 'runtime-index.json'
+        index.write_text(json.dumps([dict(
+            engine='asr-transducer', protocol=1, name=worker.name,
+            bytes=worker.stat().st_size, sha256=runtime.digest(worker),
+        )]), encoding='utf8')
+
+        digests = {}
+        (package / 'sherpa').mkdir()
+        with tarfile.open(package / 'runtime.tar', 'w') as archive:
+            for name in runtime.CONTINUOUS_VAD_DLLS:
+                library = package / 'sherpa' / name
+                library.write_bytes(('final:' + name).encode())
+                archive.add(library, arcname=f'sherpa/{name}')
+                digests[f'lib/{name}'] = runtime.digest(library)
+        files = [dict(relativePath=path, expectedHash=sha)
+                 for path, sha in runtime.CONTINUOUS_VAD_MODELS.items()]
+        files += [dict(relativePath=path, expectedHash=sha,
+                       expectedSize=(package / 'sherpa' / Path(path).name).stat().st_size)
+                  for path, sha in digests.items()]
+        (package / 'catalog.json').write_text(json.dumps([dict(
+            id='windows-reazonspeech-k2-v2-int8-fp32',
+            recipe=dict(manifest=dict(files=files)),
+        )]), encoding='utf8')
+
+        with self.assertRaisesRegex(ValueError, '署名前 DLL'):
+            runtime.verify_unsigned_continuous_vad_libraries(package)
+        before = index.read_bytes()
+        with patch.object(runtime.subprocess, 'run', return_value=SimpleNamespace(stdout=b'')):
+            with self.assertRaisesRegex(ValueError, '能力'):
+                runtime.record_continuous_vad(package)
+        self.assertEqual(index.read_bytes(), before)
+        with patch.object(runtime.subprocess, 'run', return_value=SimpleNamespace(stdout=b'continuous_vad_v1\r\n')) as run:
+            runtime.record_continuous_vad(package)
+        run.assert_called_once_with([str(worker), '--mon-capabilities'],
+                                    capture_output=True, check=True, timeout=10)
+        entry, = json.loads(index.read_bytes())
+        self.assertIs(entry['continuousVad'], True)
+        self.assertEqual(entry['windowsContinuousVadLibraries'], digests)
+        worker.write_bytes(b'other worker')
+        with self.assertRaisesRegex(ValueError, '索引'):
+            runtime.record_continuous_vad(package)
 
     def test_fixed_archives_replace_entire_engine_subtrees_and_filter_installer_dlls(self):
         with tempfile.TemporaryDirectory() as temporary:

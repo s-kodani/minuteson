@@ -11,3 +11,13 @@ condition = "AND"
 paths = ['^app/src-tauri/src/storage/meeting_mix_reset\.rs$']
 regexTarget = "secret"
 regexes = ['^meeting_mix_v1_initialized$']
+
+[[allowlists]]
+description = "公開配布物 sherpa-onnx C API DLL と ReazonSpeech の tokens.txt の固定 SHA-256"
+condition = "AND"
+paths = ['^tools/mon_windows_runtime\.py$']
+regexTarget = "secret"
+regexes = [
+    '^86c7807d12982aa31c5cae57c686f30df9e5d5db4309b314d1efd5c873a8333c$',
+    '^2c3ac659818a48a0c04010e0593bbc4d7c8a24a054340b01131499c05fd52def$',
+]

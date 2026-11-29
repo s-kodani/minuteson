@@ -31,6 +31,18 @@ LLAMA_12658 = ('https://github.com/ggml-org/llama.cpp/releases/download/b12658/l
 SHERPA = ('https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-v1.13.8-win-x64-shared-MT-Release-no-tts.tar.bz2',23271851,'4b0a94f7b5c606b1b64a19a831c2127559e4b3d34e195465ebc7be73d9ed4783')
 LLAMA_NATIVE_FILES = {'llama-completion.exe','llama-completion-impl.dll','llama-common.dll','llama.dll','ggml.dll','ggml-base.dll','libomp.dll','ggml-cpu-x64.dll','ggml-cpu-haswell.dll','ggml-cpu-skylakex.dll','ggml-cpu-zen4.dll','ggml-cpu-sapphirerapids.dll','vcruntime140.dll','vcruntime140_1.dll','msvcp140.dll'}
 VC_RUNTIME_FILES = ('vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll')
+CONTINUOUS_VAD_DLLS = {
+    'sherpa-onnx-c-api.dll': '86c7807d12982aa31c5cae57c686f30df9e5d5db4309b314d1efd5c873a8333c',
+    'onnxruntime.dll': '7f66f939a881baf4f46a2216496798edf4a1429878b646d12674aa62f27d8a25',
+    'onnxruntime_providers_shared.dll': '551d0e1fe4c227d8542314ba718d52f4379e0c7bfe729a37c59833a884e27b4d',
+}
+CONTINUOUS_VAD_MODELS = {
+    'models/encoder.int8.onnx': '2c7bd08a8a99f9ddd0d9e458456577b1f6279214e51426f114f9eced44c54e1d',
+    'models/decoder.onnx': '58b18211ae06265466bfa17172dab574df94f76c8bcb61a3640c28ba860e4124',
+    'models/joiner.int8.onnx': '49cc7ea1d3d35a40a27442db5e89996da64bf0e683a903dce76e99e57a12e4de',
+    'models/tokens.txt': '2c3ac659818a48a0c04010e0593bbc4d7c8a24a054340b01131499c05fd52def',
+    'models/silero_vad.onnx': '9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6',
+}
 
 
 def write_native_notices(redist_files, redist_source=None):
@@ -133,6 +145,55 @@ def visual_cpp_runtime_files():
 def digest(path):
     with path.open('rb') as stream:
         return hashlib.file_digest(stream,'sha256').hexdigest()
+
+def verify_unsigned_continuous_vad_libraries(package):
+    for name, expected in CONTINUOUS_VAD_DLLS.items():
+        if digest(package / 'sherpa' / name) != expected:
+            raise ValueError(f'連続 VAD の署名前 DLL が確認済みの版と一致しません: {name}')
+
+
+def record_continuous_vad(package):
+    index_path = package / 'workers/runtime-index.json'
+    index = json.loads(index_path.read_text(encoding='utf8'))
+    entries = [item for item in index if item['engine'] == 'asr-transducer']
+    name = 'mon-transducer-worker.exe'
+    if len(entries) != 1 or entries[0]['name'] != name or entries[0]['protocol'] != 1:
+        raise ValueError('連続 VAD ワーカーの索引が不正です')
+    entry = entries[0]
+    worker = package / 'workers' / name
+    if worker.stat().st_size != entry['bytes'] or digest(worker) != entry['sha256']:
+        raise ValueError('連続 VAD ワーカーのサイズまたはハッシュが索引と一致しません')
+
+    choices = json.loads((package / 'catalog.json').read_text(encoding='utf8'))
+    choice = next(item for item in choices if item['id'] == 'windows-reazonspeech-k2-v2-int8-fp32')
+    manifest = choice['recipe']['manifest']
+    files = {file['relativePath']: file for file in manifest['files']}
+    hashes = {path: file['expectedHash'] for path, file in files.items()}
+    if any(hashes.get(path) != value for path, value in CONTINUOUS_VAD_MODELS.items()):
+        raise ValueError('連続 VAD モデルのハッシュが確認済みの版と一致しません')
+
+    libraries = {}
+    with tarfile.open(package / 'runtime.tar') as archive:
+        for name in CONTINUOUS_VAD_DLLS:
+            relative = f'lib/{name}'
+            member = archive.getmember(f'sherpa/{name}')
+            expected = digest(package / member.name)
+            if (not member.isfile() or member.size != files[relative]['expectedSize']
+                    or expected != hashes.get(relative)):
+                raise ValueError(f'配布する連続 VAD DLL がモデル定義と一致しません: {name}')
+            with archive.extractfile(member) as stream:
+                if hashlib.file_digest(stream, 'sha256').hexdigest() != expected:
+                    raise ValueError(f'配布する連続 VAD DLL の実体が一致しません: {name}')
+            libraries[relative] = expected
+
+    # 署名後の、実際に配布するワーカーを起動する。
+    capabilities = subprocess.run([str(worker.resolve()), '--mon-capabilities'],
+                                  capture_output=True, check=True, timeout=10)
+    if capabilities.stdout.splitlines() != [b'continuous_vad_v1']:
+        raise ValueError('配布するワーカーで連続 VAD の能力を確認できません')
+    entry.update(continuousVad=True, windowsContinuousVadLibraries=libraries)
+    index_path.write_text(json.dumps(index, indent=2) + '\n', encoding='utf8')
+
 
 def sign(path):
     if os.environ.get('MON_WINDOWS_RELEASE_SIGNING')=='1':
@@ -276,6 +337,7 @@ def main():
     PACKAGE=pending
     try:
         build_whisper();upstream_engines()
+        verify_unsigned_continuous_vad_libraries(PACKAGE)
         redist_root = visual_cpp_redistributable()
         redist_source = '/'.join(redist_root.parts[-6:])
         catalog(redist_files, redist_source=redist_source);build_embedding()
@@ -284,6 +346,7 @@ def main():
         mon_windows_workers.prepare(vulkan=True,package_root=PACKAGE)
         from mon_asr_bundle import append_windows_choices
         append_windows_choices(PACKAGE)
+        record_continuous_vad(PACKAGE)
         if published.exists():published.rename(previous)
         try:pending.rename(published)
         except Exception:

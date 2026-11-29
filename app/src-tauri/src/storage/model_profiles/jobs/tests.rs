@@ -5,7 +5,7 @@ use crate::transcription::asr::{BackendBinding, TRANSDUCER};
 
 // Use the shipped model definitions, with synthetic worker/DLL identities.
 // These tests never load weights or run an executable.
-fn fixture(choice: usize, target: Target) -> (Snapshot, AsrConfig) {
+pub(crate) fn fixture(choice: usize, target: Target) -> (Snapshot, AsrConfig) {
     let catalog: Value = serde_json::from_str(include_str!(
         "../../../../../model-catalog/asr-transducer.json"
     ))
@@ -30,6 +30,7 @@ fn fixture(choice: usize, target: Target) -> (Snapshot, AsrConfig) {
         for path in [
             "lib/sherpa-onnx-c-api.dll",
             "lib/onnxruntime.dll",
+            "lib/onnxruntime_providers_shared.dll",
             "lib/msvcp140.dll",
         ] {
             manifest.files.push(file(path, Role::RuntimeLibrary));
