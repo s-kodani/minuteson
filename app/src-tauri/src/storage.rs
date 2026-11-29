@@ -142,9 +142,41 @@ pub struct FileAsset {
     pub state: String,
 }
 
+struct MeetingDb {
+    connection: Mutex<Connection>,
+}
+
+impl MeetingDb {
+    fn new(connection: Connection) -> Self {
+        Self {
+            connection: Mutex::new(connection),
+        }
+    }
+
+    fn lock(&self) -> std::sync::LockResult<std::sync::MutexGuard<'_, Connection>> {
+        self.connection.lock()
+    }
+
+    #[cfg(test)]
+    fn try_lock(&self) -> std::sync::TryLockResult<std::sync::MutexGuard<'_, Connection>> {
+        self.connection.try_lock()
+    }
+
+    #[cfg(all(test, unix))]
+    fn clear_poison(&self) {
+        self.connection.clear_poison();
+    }
+}
+
+impl crate::operation_observation::ConnectionLock for MeetingDb {
+    fn lock(&self) -> std::sync::LockResult<std::sync::MutexGuard<'_, Connection>> {
+        MeetingDb::lock(self)
+    }
+}
+
 pub struct Storage {
     root: PathBuf,
-    connection: Mutex<Connection>,
+    connection: MeetingDb,
     meeting_owners: meeting_access::Owners,
 
     pub(crate) feature_vectors: Mutex<crate::speaker_features::Cache>,
@@ -713,7 +745,7 @@ impl Storage {
         }
         Ok(Self {
             root,
-            connection: Mutex::new(connection),
+            connection: MeetingDb::new(connection),
             meeting_owners: Default::default(),
 
             feature_vectors: Mutex::default(),

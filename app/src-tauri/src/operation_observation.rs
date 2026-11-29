@@ -118,9 +118,11 @@ pub(crate) struct ConnectionGuard<'a> {
     guard: std::sync::MutexGuard<'a, rusqlite::Connection>,
     started: Instant,
 }
-pub(crate) fn lock(
-    connection: &std::sync::Mutex<rusqlite::Connection>,
-) -> Result<ConnectionGuard<'_>, String> {
+pub(crate) trait ConnectionLock {
+    fn lock(&self) -> std::sync::LockResult<std::sync::MutexGuard<'_, rusqlite::Connection>>;
+}
+
+pub(crate) fn lock(connection: &impl ConnectionLock) -> Result<ConnectionGuard<'_>, String> {
     let started = Instant::now();
     let guard = connection.lock().map_err(|_| "DBロックを取得できません")?;
     CURRENT.with(|c| {
