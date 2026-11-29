@@ -10,6 +10,7 @@ import os
 import platform
 from pathlib import Path, PurePosixPath
 import shutil
+import subprocess
 import tarfile
 import tempfile
 if os.name != 'nt':
@@ -26,6 +27,33 @@ SHERPA_COMMIT = "11afbd009a7f8c08f4bcf2fc1b265d0df4670fbf"
 SHERPA_LICENSE_SHA = "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
 HEADER_SHA = "2a1b95084be8fd1deb3228fcad2fd3f7f0258b64582f7402281ec174c7b7f4ce"
 NAMES = {"whisper": "mon-whisper-worker", "llama": "mon-llama-worker", "sherpa": "mon-sherpa-worker", "asr-transducer": "mon-transducer-worker"}
+WHISPER_WHOLE_INPUT_PROTOCOL = 1
+
+
+def verify_whisper_protocol(worker):
+    """Exercise both entries of the packaged worker without loading a model."""
+    worker = Path(worker).resolve(strict=True)
+    environment = {"LC_ALL": "C", "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}
+    if os.name == "nt":
+        environment = {key: os.environ[key] for key in ("SystemRoot", "WINDIR") if key in os.environ}
+    resident = {"protocol": 1, "id": 1}
+    whole = {"protocol": WHISPER_WHOLE_INPUT_PROTOCOL, "attemptId": "00000000-0000-4000-8000-000000000000"}
+    probes = (
+        ("--mon-resident-v1", [dict(resident, op="init"), dict(resident, id=2, op="shutdown")],
+         [dict(resident, op="ready", message="canonical_pcm_range_v1")]),
+        ("--mon-whisper-whole-v1", [dict(whole, op="init", mode="whisperWholeInput"), dict(whole, op="cancel")],
+         [dict(whole, op="ready", capability="whisper_whole_input_v1", resultSchemaVersion=1),
+          dict(whole, op="cancelled")]),
+    )
+    with tempfile.TemporaryDirectory(prefix="mon-whisper-protocol-") as cwd:
+        for flag, requests, expected in probes:
+            payload = "".join(json.dumps(message) + "\n" for message in requests).encode("utf-8")
+            result = subprocess.run([str(worker), flag], input=payload, stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, env=environment, cwd=cwd, timeout=15)
+            if result.returncode or len(result.stdout) > 4096:
+                raise ValueError(f"invalid packaged Whisper protocol: {flag} ({result.returncode})")
+            if [json.loads(line) for line in result.stdout.splitlines()] != expected:
+                raise ValueError(f"unexpected packaged Whisper handshake: {flag}")
 
 
 def checked(path, sha, size=None):
@@ -95,7 +123,7 @@ def patch_whisper(root):
     text = replace(text, "::read_audio_data(fname_inp, pcmf32, pcmf32s, params.diarize)", "mon_read_audio_data(fname_inp, pcmf32, pcmf32s, params.diarize)")
     source.write_text(text,encoding="utf8")
     with (root / "CMakeLists.txt").open("a") as output:
-        output.write('''\nadd_executable(mon-whisper-worker examples/cli/cli.cpp mon/whisper-main.cpp)
+        output.write('''\nadd_executable(mon-whisper-worker examples/cli/cli.cpp mon/whisper-main.cpp mon/whisper-whole.cpp)
 target_include_directories(mon-whisper-worker PRIVATE mon examples)
 target_link_libraries(mon-whisper-worker PRIVATE common whisper)
 target_compile_features(mon-whisper-worker PRIVATE cxx_std_17)
@@ -341,6 +369,8 @@ def prepare(cache, cmake, whisper_source=None, llama_source=None, sherpa_header=
             for item in index:
                 if item["engine"] == "asr-transducer":
                     item["continuousVad"] = True
+                if item["engine"] == "whisper":
+                    item["whisperWholeInput"] = WHISPER_WHOLE_INPUT_PROTOCOL
             (pending/"runtime-index.json").write_text(json.dumps(index,indent=2)+"\n")
             (pending/"build-info.json").write_text(json.dumps({"recipeSha256":stamp,"buildFingerprint":fingerprint,"whisperCommit":asr.COMMIT,"llamaCommit":LLAMA_COMMIT,"sherpaCommit":SHERPA_COMMIT,"protocol":1,"licenseReview":"not_verified","distributionReady":False},indent=2)+"\n")
             # Include the original source notices alongside the derived workers.
@@ -367,8 +397,16 @@ def verify(package):
     for item in index:
         if item["name"] != NAMES[item["engine"]] or item["protocol"] != 1:
             raise ValueError("invalid worker identity")
+        if item["engine"] == "whisper":
+            version = item.get("whisperWholeInput")
+            if type(version) is not int or version != WHISPER_WHOLE_INPUT_PROTOCOL:
+                raise ValueError("invalid Whisper whole-input capability")
+        elif "whisperWholeInput" in item:
+            raise ValueError("Whisper whole-input capability on another worker")
         checked(package/item["name"],item["sha256"],item["bytes"])
         asr.verify_binary(package/item["name"])
+        if item["engine"] == "whisper":
+            verify_whisper_protocol(package/item["name"])
     return index
 
 

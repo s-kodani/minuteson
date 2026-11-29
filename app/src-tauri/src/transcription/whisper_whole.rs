@@ -34,6 +34,7 @@ const POLL: Duration = Duration::from_millis(20);
 pub(super) enum Backend {
     Cpu,
     Metal,
+    Vulkan,
 }
 
 pub(super) struct Request<'a> {

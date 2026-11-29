@@ -134,6 +134,22 @@ def real(work, model, audio, backend):
     speech.mkdir()
     segments = real_audio(speech, model, audio, True, backend)
     print(f"{backend}: 合成音声で {len(segments)} 区間", flush=True)
+    if backend in {"metal", "vulkan"}:
+        opposite = "vulkan" if backend == "metal" else "metal"
+        unavailable = work / "wrong-gpu"
+        unavailable.mkdir()
+        with wave.open(str(audio), "rb") as wav:
+            frames = wav.getnframes()
+
+        def reject_other_backend(child):
+            ready(child)
+            send(child, infer(model, audio, frames, opposite))
+            assert receive(child) == message("progress", phase="loadingModel")
+            assert receive(child) == message("failed", code="backendUnavailable")
+            assert not (unavailable / "result.json").exists()
+            return 2
+
+        run(unavailable, reject_other_backend)
     cli = os.getenv("MON_WHISPER_WHOLE_CLI")
     if cli:
         args = [cli, "--model", str(model), "--file", str(audio), "--language", "ja",

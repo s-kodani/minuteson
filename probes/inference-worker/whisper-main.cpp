@@ -1,7 +1,10 @@
 #include "worker.hpp"
 #include "pcm-input.hpp"
+#include "whisper-whole.hpp"
+#include <string_view>
 int mon_whisper(int,char **);
 int main(int argc,char **argv) {
+    if (argc == 2 && std::string_view(argv[1]) == mon_whisper_whole_flag) return mon_whisper_whole();
     return mon_loop(argc,argv,[](const std::string &kind,int n,char **a) {
         if(kind!="whisper")return 2;
         mon_pcm_first=mon_pcm_end=0;
