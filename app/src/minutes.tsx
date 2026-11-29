@@ -9,7 +9,7 @@ import { IssueNotice, ToastNotice } from "./toast";
 import { useActionConfirmation } from "./confirmation-service";
 import { registerPendingEdits, type VersionedDraft } from "./draft-save";
 import { SavedEditsCancelled, withConfirmedEdits } from "./confirmed-action";
-import { jobLabel, type AnalysisJob, type MinutesSource } from "./analysis-state";
+import { jobLabel, type MinutesSource } from "./analysis-state";
 import { minutesConfigured, type MinutesPreferences } from "./minutes-state";
 import { MinutesMarkdownEditor } from "./minutes-markdown-editor";
 import { MinutesMarkdownPreview } from "./minutes-markdown-preview";
@@ -20,11 +20,11 @@ import { validateAudioSummary, type MeetingAudioSummary } from "./minutes-audio-
 import { useMeetingAudio } from "./meeting-audio";
 import { topOpenModal } from "./modal-state";
 import type { ConfirmationOptions } from "./confirmation-state";
-import { minutesAdmissions } from "./minutes-generation-admission";
+import { minutesAdmissions, type MinutesAdmissionJob } from "./minutes-generation-admission";
 import { readMeetingBodyForReview } from "./meeting-body-review";
 import type { MeetingBodyReview } from "./generated/contracts";
 
-type Job = AnalysisJob & { operationId: string };
+type Job = MinutesAdmissionJob;
 
 /** A single human-owned Markdown body, not a candidate or revision editor. */
 export function MinutesPanel({ meetingId, meetingTitle, sourceEpoch, recordingActive, locked, navigationLocked = false, withSavedEdits, visible = true }: {
@@ -51,7 +51,7 @@ export function MinutesPanel({ meetingId, meetingTitle, sourceEpoch, recordingAc
   const sourceAvailable = useRef(canInspectSource); sourceAvailable.current = canInspectSource;
   const audioSummary = canInspectSource ? storedAudioSummary : null;
   const [settings, setSettings] = useState<MinutesPreferences | null>(null);
-  const [jobs, setJobs] = useState<Job[]>([]);
+  const [listedJobs, setJobs] = useState<Job[]>([]);
   const [loaded, setLoaded] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [bodyError, setBodyError] = useState("");
   const [review, setReview] = useState<MeetingBodyReview | null>(null);
@@ -66,7 +66,10 @@ export function MinutesPanel({ meetingId, meetingTitle, sourceEpoch, recordingAc
   const previousSourceEpoch = useRef(sourceEpoch);
   const previousAudioAvailability = useRef(canInspectSource);
   const admissions = useSyncExternalStore(minutesAdmissions.subscribe, minutesAdmissions.getSnapshot);
-  const preparing = admissions.some(item => item.meetingId === meetingId && item.pending);
+  const admission = admissions.find(item => item.meetingId === meetingId);
+  const preparing = admission?.pending ?? false;
+  const jobs = admission?.job && !listedJobs.some(job => job.operationId === admission.operationId)
+    ? [...listedJobs, admission.job] : listedJobs;
   // Navigation/quit sets a main-window lock while awaiting this decision.
   // That lock must not disable the confirmation which resolves it.
   const confirm = useActionConfirmation(false);
@@ -160,7 +163,7 @@ export function MinutesPanel({ meetingId, meetingTitle, sourceEpoch, recordingAc
     const jobList = observe(subscribeJobs, async () => {
       const rows = await invoke<Job[]>("get_analysis_jobs", { meetingId });
       if (!Array.isArray(rows)) throw Error("議事録生成のジョブを確認できません。");
-      if (!disposed) { setJobs(rows); setJobsError(""); minutesAdmissions.observe(meetingId, rows.map(job => job.operationId)); }
+      if (!disposed) { setJobs(rows); setJobsError(""); }
     }, cause => { setJobsError(String(cause)); }, 3000);
     const audio = observe(subscribeVersion, async () => {
       const value = sourceAvailable.current ? validateAudioSummary(await invoke<MeetingAudioSummary>("get_meeting_audio_summary", { meetingId })) : null;
@@ -210,9 +213,8 @@ export function MinutesPanel({ meetingId, meetingTitle, sourceEpoch, recordingAc
       const expected = markdownStamp(saved), key = JSON.stringify({ base, expected });
       // Freeze the confirmed inputs while the edit barrier is held. The IPC
       // starts only after that barrier and the confirmation dialog are released.
-      submit = () => minutesAdmissions.start(meetingId, meetingTitle, key, async operationId => {
-        await invoke("start_markdown_minutes_generation", { request: { ...base, input: { ...base.input, operationId } }, expected });
-      });
+      submit = () => minutesAdmissions.start(meetingId, meetingTitle, key, operationId =>
+        invoke<Job>("start_markdown_minutes_generation", { request: { ...base, input: { ...base.input, operationId } }, expected }));
     };
     if (saved) await confirm({ title: "議事録を再生成", target: `会議「${meetingTitle}」`,
       message: "生成に成功すると保存済みの議事録を置き換えます。手動編集も置き換わり、旧版は保存しません。失敗した場合は現在の本文を保持します。",

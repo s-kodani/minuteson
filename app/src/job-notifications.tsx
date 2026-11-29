@@ -8,7 +8,7 @@ import { usePublishJobReadStatus, usePublishProgress } from "./operation-progres
 import { acceptMinutesRuntime, minutesRuntimeDetail, type MinutesRuntime } from "./minutes-runtime-state";
 import { acceptDiarizationRuntime, diarizationRuntimeProgress, type DiarizationRuntime } from "./diarization-runtime-state";
 import { jobProgress } from "./operation-progress-state";
-import { minutesAdmissions } from "./minutes-generation-admission";
+import { minutesAdmissions, minutesProgressId } from "./minutes-generation-admission";
 import { transcriptionAdmissions, type AnalysisPreparation } from "./transcription-admission";
 import { browserRecoveryFocus } from "./snapshot-browser";
 
@@ -52,18 +52,27 @@ export function JobNotifications({ locked, onOpen }: { locked: boolean; onOpen: 
     void refresh();const timer=window.setInterval(()=>void refresh(),1000);
     return()=>{stopped=true;window.clearInterval(timer);};
   },[]);
-  const admissions = useSyncExternalStore(minutesAdmissions.subscribe, minutesAdmissions.getSnapshot);
+  const admissionSnapshot = useSyncExternalStore(minutesAdmissions.subscribe, minutesAdmissions.getSnapshot);
+  const hasListedJob = (item: { meetingId: string; operationId: string }) =>
+    progressJobs.some(job => job.kind === "minutes_generation" && job.meetingId === item.meetingId && job.operationId === item.operationId);
+  const admissions = admissionSnapshot.filter(item => !hasListedJob(item));
+  useEffect(() => {
+    for (const job of progressJobs) if (job.kind === "minutes_generation") {
+      minutesAdmissions.observe(job.meetingId, [job.operationId]);
+    }
+  }, [progressJobs]);
   const admissionErrors = useRef(new Set<string>());
   useEffect(() => {
     const errors = new Set(admissions.filter(item => item.error).map(item => item.meetingId));
     for (const id of admissionErrors.current) if (!errors.has(id)) toasts.resolve(toastKey("minutes-admission", id));
     admissionErrors.current = errors;
   }, [admissions]);
-  usePublishProgress("minutes-admission", admissions.filter(item => item.pending).map(item => ({
-    id: `minutes-admission:${item.operationId}`, target: item.meetingTitle, meetingId: item.meetingId,
-    kind: "minutes_generation", state: "running", label: "議事録生成 · 開始準備中",
+  const preparing = admissions.filter(item => item.pending).map(item => ({
+    id: minutesProgressId(item.meetingId, item.operationId), target: item.meetingTitle, meetingId: item.meetingId,
+    startedAtMs: item.startedAtMs,
+    kind: "minutes_generation" as const, state: "running" as const, label: "議事録生成 · 開始準備中",
     completed: null, total: null, detail: "受付結果を確認しています。ほかの画面も操作できます。",
-  })));
+  }));
   const [tracker] = useState(() => new JobNotificationTracker(Date.now()));
   const [notices, setNotices] = useState(new Map<string, JobNotice | null>());
   const [issues, setIssues] = useState<NotificationJob[]>([]);
@@ -72,7 +81,16 @@ export function JobNotifications({ locked, onOpen }: { locked: boolean; onOpen: 
   const [runtime, setRuntime] = useState(new Map<string, MinutesRuntime>());
   const [diarizationRuntime, setDiarizationRuntime] = useState(new Map<string, DiarizationRuntime>());
   const retried = new Set(progressJobs.map(job => job.retryOfJobId));
-  usePublishProgress("analysis-jobs", progressJobs.filter(job => !retried.has(job.id)).map(job => { const progress = jobProgress(job, job.meetingTitle, job.meetingId); return progress ? diarizationRuntimeProgress(job, { ...progress, startedAtMs:job.analysisOperation ? transcriptionAdmissions.flowStarts.get(job.analysisOperation.id)??job.analysisOperation.startedAtMs : progress.startedAtMs, detail: minutesRuntimeDetail(job, runtime.get(job.id)) ?? progress.detail }, diarizationRuntime.get(job.id)) : null; }));
+  const acceptedJobs = admissions.flatMap(item => item.job ? [{ ...item.job, meetingTitle: item.meetingTitle, analysisOperation: null }] : []);
+  usePublishProgress("analysis-jobs", [...preparing, ...[...progressJobs, ...acceptedJobs].filter(job => !retried.has(job.id)).map(job => {
+    const progress = jobProgress(job, job.meetingTitle, job.meetingId);
+    if (!progress) return null;
+    if (job.kind === "minutes_generation") {
+      return { ...progress, id: minutesProgressId(job.meetingId, job.operationId), detail: minutesRuntimeDetail(job, runtime.get(job.id)) ?? progress.detail };
+    }
+    const startedAtMs = job.analysisOperation ? transcriptionAdmissions.flowStarts.get(job.analysisOperation.id) ?? job.analysisOperation.startedAtMs : progress.startedAtMs;
+    return diarizationRuntimeProgress(job, { ...progress, startedAtMs }, diarizationRuntime.get(job.id));
+  })]);
   const [workerError, setWorkerError] = useState("");
   const [reading, setReading] = useState(false);
   const guard = useRef({ locked, onOpen }); guard.current = { locked, onOpen };
@@ -106,10 +124,6 @@ export function JobNotifications({ locked, onOpen }: { locked: boolean; onOpen: 
             if (disposed) return;
             const state = tracker.ingest(rows);
             transcriptionAdmissions.observe(rows as NotificationJob[]);
-            for (const item of minutesAdmissions.getSnapshot()) {
-              minutesAdmissions.observe(item.meetingId, (rows as NotificationJob[])
-                .filter(job => job.meetingId === item.meetingId).map(job => job.operationId));
-            }
             setProgressJobs(state.jobs);
             setRuntime(prior => new Map([...prior].filter(([id, value]) => state.jobs.some(job => job.id === id && job.state === "running" && job.attempt === value.attempt && job.specHash === value.specHash && job.completedUnits <= value.unitIndex))));
             setDiarizationRuntime(prior => new Map([...prior].filter(([id, value]) => state.jobs.some(job => job.id === id && job.state === "running" && job.attempt === value.attempt && job.specHash === value.specHash && job.completedUnits <= value.unitIndex))));

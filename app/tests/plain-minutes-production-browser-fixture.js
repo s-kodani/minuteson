@@ -29,6 +29,15 @@ data.completePlain=()=>{
 };
 bridge.invoke=async(cmd,args={})=>{
   if (["get_minutes_markdown", "get_minutes_source", "get_minutes_preferences", "get_analysis_jobs", "get_meeting_audio_summary"].includes(cmd)) data.plainReads.push(cmd);
+  if (data.trackMinutesJobs && cmd === "get_analysis_notification_jobs") {
+    return data.hideMinutesJobs ? [] : data.jobs.map(job => ({
+      ...copy(job), meetingTitle: "議事録UI確認", inputHash: "e".repeat(64), analysisOperation: null,
+    }));
+  }
+  if (data.hideMinutesJobs && cmd === "get_analysis_jobs") return [];
+  if (data.trackMinutesJobs && cmd === "get_analysis_notification_output") {
+    return { job: { ...copy(data.jobs.find(job => job.id === args.jobId)), inputHash: "e".repeat(64) }, contentHash: "b".repeat(64), publicationState: "markdown", warnings: [] };
+  }
   if(data.health){
     if(cmd==="list_meetings" && data.health.listError)throw Error("合成の会議一覧取得失敗");
     if(cmd==="get_meeting_list_diagnostics" && data.health.diagnosticsReadFailure)throw Error("合成の会議の注意事項読込み失敗");
@@ -135,13 +144,16 @@ bridge.invoke=async(cmd,args={})=>{
   if(cmd==="start_markdown_minutes_generation"){
     if(data.startMode==="held")await new Promise(resolve=>{data.startRelease=resolve;});
     data.plainCalls.push({cmd,args:copy(args)});const r=args.request,saved=data.plain[r.input.meetingId]??null;
+    if(data.startMode==="failure")throw Error("合成の生成受付失敗");
     let job=data.jobs.find(j=>j.operationId===r.input.operationId);
     if(!job){
       if((saved?.lockVersion??null)!==(args.expected?.lockVersion??null)||(saved?.contentHash??null)!==(args.expected?.contentHash??null))throw Error("changed Markdown target");
-      job={id:`plain-job-${data.jobs.length+1}`,meetingId:r.input.meetingId,kind:"minutes_generation",state:"queued",completedUnits:0,totalUnits:3,errorCode:null,outputAnalysisId:null,pauseReason:null,specHash:"d".repeat(64),retryOfJobId:null,attempt:1,operationId:r.input.operationId,expected:copy(args.expected)};
+      job={id:`plain-job-${data.jobs.length+1}`,meetingId:r.input.meetingId,kind:"minutes_generation",state:"queued",completedUnits:0,totalUnits:data.minutesTotalUnits??3,errorCode:null,outputAnalysisId:null,pauseReason:null,specHash:"d".repeat(64),retryOfJobId:null,attempt:1,operationId:r.input.operationId,expected:copy(args.expected),createdAt:Date.now(),updatedAt:Date.now()};
       data.jobs.push(job);data.emitPlain("analysis-job-changed", copy(job));
     }
-    if(data.startMode==="lost")throw Error("合成の生成開始応答喪失");return copy(job);
+    const response = copy(job);
+    if (data.startMode === "held-after-commit") await new Promise(resolve=>{data.startRelease=resolve;});
+    if(data.startMode==="lost")throw Error("合成の生成開始応答喪失");return response;
   }
   if(["pause_analysis_job","resume_analysis_job","cancel_analysis_job"].includes(cmd)){
     data.plainCalls.push({cmd,args:copy(args)});const job=data.jobs.find(j=>j.id===args.jobId);if(!job)throw Error("job missing");

@@ -124,6 +124,7 @@ export const browserSuites = [
   ["plain-minutes-close", "plain-minutes-production-browser-fixture.js", "plain-minutes-close-browser-check.js"],
   ["global-minutes-model", "plain-minutes-production-browser-fixture.js", "global-minutes-model-browser-check.js"],
   ["minutes-progress-toast", "plain-minutes-production-browser-fixture.js", "minutes-progress-toast-browser-check.js"],
+  ["minutes-admission", "plain-minutes-production-browser-fixture.js", "minutes-admission-browser-check.js"],
   // Structured minutes/evidence/adoption suites no longer describe the product.
   // Plain-body saving, generation and leaving are covered above instead.
   ["toast", "toast-browser-fixture.tsx", "toast-browser-check.js"],
