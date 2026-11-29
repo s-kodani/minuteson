@@ -14,6 +14,8 @@ pub(crate) mod vad;
 #[cfg(test)]
 pub(crate) mod wave;
 pub(crate) mod whisper;
+#[cfg(test)]
+mod whisper_whole;
 mod windowed_v4;
 mod windows_acceleration;
 
