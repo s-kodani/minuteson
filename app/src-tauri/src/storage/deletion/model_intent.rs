@@ -208,7 +208,7 @@ impl Prepared {
             &|| check() || lease.cancelled(),
             self.snapshot.directory_scope,
         )?;
-        let mut db = crate::operation_observation::lock(&storage.connection)?;
+        let mut db = storage.connection.observed_lock()?;
         self.verify_saved(&db)?;
         super::super::database::stopped_for_model_consent(&db)?;
         if self.kept
@@ -357,7 +357,7 @@ pub(in crate::storage) fn mismatched_schema_header_fixture(db: &Connection, oper
 }
 
 pub(crate) fn authorize_review(storage: &Storage, operation: &str) -> Result<(), String> {
-    let mut db = crate::operation_observation::lock(&storage.connection)?;
+    let mut db = storage.connection.observed_lock()?;
     let state: String = db
         .query_row(
             "SELECT state FROM maintenance_operations WHERE id=?1",
@@ -427,7 +427,7 @@ pub(crate) fn prepare_mode(
         &|| check() || lease.cancelled(),
         directory_scope,
     )?;
-    let mut db = crate::operation_observation::lock(&storage.connection)?;
+    let mut db = storage.connection.observed_lock()?;
     if db
         .query_row(
             "SELECT id FROM maintenance_operations WHERE id=?1",
@@ -522,7 +522,7 @@ pub(crate) fn keep_unstarted(
     check: &impl Fn() -> bool,
 ) -> Result<(), String> {
     active(lease, check)?;
-    let mut db = crate::operation_observation::lock(&storage.connection)?;
+    let mut db = storage.connection.observed_lock()?;
     let saved = read(&db, operation)?;
     saved.verify_anchor(storage)?;
     if super::super::fence::other_pending(&db, Some(operation))? {

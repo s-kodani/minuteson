@@ -166,11 +166,9 @@ impl MeetingDb {
     fn clear_poison(&self) {
         self.connection.clear_poison();
     }
-}
 
-impl crate::operation_observation::ConnectionLock for MeetingDb {
-    fn lock(&self) -> std::sync::LockResult<std::sync::MutexGuard<'_, Connection>> {
-        MeetingDb::lock(self)
+    fn observed_lock(&self) -> Result<crate::operation_observation::ConnectionGuard<'_>, String> {
+        crate::operation_observation::lock(&self.connection)
     }
 }
 

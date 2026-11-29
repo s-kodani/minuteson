@@ -347,7 +347,7 @@ impl Receipt {
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
         active(lease, check)?;
-        let mut db = crate::operation_observation::lock(&storage.connection)?;
+        let mut db = storage.connection.observed_lock()?;
         verify_remaining(storage, &db, self, &|| check() || lease.cancelled())?;
         active(lease, check)
     }
@@ -635,7 +635,7 @@ fn verify_observation(
     r.verify_anchor(storage)
 }
 fn check_unlocked(storage: &Storage, r: &Receipt, check: &impl Fn() -> bool) -> Result<(), String> {
-    let mut db = crate::operation_observation::lock(&storage.connection)?;
+    let mut db = storage.connection.observed_lock()?;
     r.verify_saved(&db, check)?;
     r.metadata(storage, &db, check)
 }
@@ -645,7 +645,7 @@ fn verify_unlocked(
     check: &impl Fn() -> bool,
 ) -> Result<(), String> {
     if r.completed() {
-        let mut db = crate::operation_observation::lock(&storage.connection)?;
+        let mut db = storage.connection.observed_lock()?;
         return verify_remaining(storage, &db, r, check);
     }
     check_unlocked(storage, r, check)?;
@@ -666,7 +666,7 @@ fn save_unlocked(
     lease: &DataMaintenanceLease,
     check: &impl Fn() -> bool,
 ) -> Result<(), String> {
-    let mut db = crate::operation_observation::lock(&storage.connection)?;
+    let mut db = storage.connection.observed_lock()?;
     let writer =
         crate::storage::deletion::fence::write_audio_removal(storage, &mut db, r, lease, check)?;
     let conn = writer.connection();
@@ -734,7 +734,7 @@ pub(crate) fn start(
     check: &impl Fn() -> bool,
 ) -> Result<Receipt, String> {
     active(lease, check)?;
-    let mut db = crate::operation_observation::lock(&storage.connection)?;
+    let mut db = storage.connection.observed_lock()?;
     let saved = super::read(&db, operation, &|| check() || lease.cancelled())?;
     saved.verify_locked(storage, &db, lease, check)?;
     let targets = targets(&saved.snapshot)?;
@@ -813,7 +813,7 @@ fn run_inner(
 ) -> Result<Receipt, String> {
     active(lease, check)?;
     let mut r = {
-        let mut db = crate::operation_observation::lock(&storage.connection)?;
+        let mut db = storage.connection.observed_lock()?;
         Receipt::load(&db, operation, &|| check() || lease.cancelled())?
     };
     let cancelled = || check() || lease.cancelled();
