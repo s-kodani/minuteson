@@ -6,8 +6,6 @@ async (page) => {
   const owner = "会議管理・録音・解析操作", engine = "エンジン設定（端末内に保存）";
   await page.locator(".meeting-name").first().click();
   await page.getByRole("button", { name: owner, exact: true }).click();
-  const hint = modal(owner).getByRole("textbox", { name: "今回の用語ヒント（認識効果は未検証）", exact: true });
-  await hint.fill("設定と比較を往復しても保持するヒント");
   const entry = modal(owner).getByRole("button", { name: engine, exact: true });
   await entry.click();
   check(await page.locator("dialog[open]").count() === 1, "engine settings stacked native boundaries");
@@ -16,7 +14,6 @@ async (page) => {
   await modal(engine).getByRole("button", { name: "確認を閉じる", exact: true }).press("Escape");
   await modal(owner).waitFor();
   check(await entry.evaluate(e => e === document.activeElement), "engine dismissal lost its actual entry focus");
-  check(await hint.inputValue() === "設定と比較を往復しても保持するヒント", "settings erased the parent hint");
   results.push("one native boundary; Escape returns to the engine entry and retains parent inputs");
 
   await modal(owner).getByRole("button", { name: "内容を確認", exact: true }).click();

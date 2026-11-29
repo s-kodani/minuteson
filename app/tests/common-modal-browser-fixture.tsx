@@ -52,11 +52,11 @@ function Fixture() {
     <OptionsModal label="合成の全体設定"><div ref={setSettingsHost}/></OptionsModal>
     {!removed && <button ref={opener} disabled={blocked} onClick={() => setOpen(true)}>確認を開く</button>}
     <CommonModal open={open} blocked={blocked} onDismiss={dismiss} restoreReady={!blocked} restoreTarget={() => opener.current} aria-labelledby="fixture-title"
-      persistentReplacement={<><h2 id="stable-vocabulary-title">同じ確認内の用語設定</h2><label>切り替えで保持する用語<input aria-label="切り替えで保持する用語" defaultValue="初期用語"/></label><button type="button" onClick={event => void confirm({opener:event.currentTarget,title:"切り替え設定内の変更確認",target:"合成の用語のみ",message:"実ファイルは変更しません。",confirmLabel:"合成用語を変更する",validate:()=>true,action:async()=>{}})}>切り替え設定内で確認を開く</button></>}
-      replacement={stableOpen ? {key:"stable-vocabulary",labelledBy:"stable-vocabulary-title",content:null,blocked,dismissLabel:"閉じる",onDismiss:()=>setStableOpen(false),restoreTarget:()=>stableTrigger.current} : null}>
+      persistentReplacement={<><h2 id="stable-options-title">同じ確認内の追加設定</h2><label>切り替えで保持する入力<input aria-label="切り替えで保持する入力" defaultValue="初期入力"/></label><button type="button" onClick={event => void confirm({opener:event.currentTarget,title:"切り替え設定内の変更確認",target:"合成の入力のみ",message:"実ファイルは変更しません。",confirmLabel:"合成入力を変更する",validate:()=>true,action:async()=>{}})}>切り替え設定内で確認を開く</button></>}
+      replacement={stableOpen ? {key:"stable-options",labelledBy:"stable-options-title",content:null,blocked,dismissLabel:"閉じる",onDismiss:()=>setStableOpen(false),restoreTarget:()=>stableTrigger.current} : null}>
       <h2 id="fixture-title">対象の変更確認</h2><p>合成した対象です。実ファイルは変更しません。変更する内容と残す内容を確認してください。</p>
       <EscapeProbe/>
-      <button ref={stableTrigger} type="button" onClick={event=>{event.currentTarget.focus({preventScroll:true});setStableOpen(true);}}>同じ確認内の用語設定を開く</button>
+      <button ref={stableTrigger} type="button" onClick={event=>{event.currentTarget.focus({preventScroll:true});setStableOpen(true);}}>同じ確認内の追加設定を開く</button>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
         <button type="button" disabled={blocked} onClick={() => { window.modalFixture.commands++; setBlocked(true); }}>対象を変更する</button>
         <button type="button" className="small-secondary" onClick={() => setSecond(true)}>次の確認も要求</button>

@@ -30,14 +30,6 @@ async page => {
   await modal(changeTitle).getByRole("button", { name: "確認を閉じる", exact: true }).click();
   results.push("changed native review invalidates choice before selection without retry");
 
-  await failedMove(); await page.locator(".sidebar").getByRole("button", { name: "プロンプト", exact: true }).click();
-  await page.evaluate(() => window.dataFixture.failSave = true); await page.getByRole("button", { name: "用語を追加", exact: true }).click();
-  await page.getByRole("textbox", { name: "用語（必須）", exact: true }).fill("点検日");
-  await page.locator(".sidebar").getByRole("button", { name: "設定", exact: true }).click();
-  await page.getByRole("alert").filter({ hasText: "編集内容はこの画面に保持" }).waitFor();
-  check(await count("select_data_operation") === 1 && await page.getByRole("textbox", { name: "用語（必須）", exact: true }).inputValue() === "点検日", "failed save selected files or lost local input");
-  results.push("failed common-vocabulary save blocks navigation back to data actions and preserves input");
-
   await boot(); await chooseMove(); await page.evaluate(() => window.dataFixture.mode = "delay");
   await moving().getByRole("button", { name: "コピーして保存先を切替", exact: true }).click();
   const token = await page.evaluate(() => window.dataFixture.snapshot.token);

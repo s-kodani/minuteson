@@ -848,7 +848,7 @@ impl Session {
         if hash(&bytes) != *digest {
             return Err("確認済みの復元計画が変更されています".into());
         }
-        Ok(Some(serde_json::from_slice(&bytes).map_err(err)?))
+        crate::storage::schema_43::read_salvage_plan(&bytes).map(Some)
     }
 
     pub(crate) fn view(&self) -> Result<View, String> {

@@ -20,7 +20,6 @@ pub(in crate::storage) const TARGETS: &[(&str, &str)] = &[
     ("working_drafts", "meeting_id=?1"),
     ("export_records", "meeting_id=?1"),
     ("minutes_markdown", "meeting_id=?1"),
-    ("vocabulary_snapshots", "meeting_id=?1"),
     (
         "job_checkpoints",
         "job_id IN (SELECT id FROM processing_jobs WHERE meeting_id=?1)",
@@ -61,14 +60,19 @@ pub(in crate::storage) const TARGETS: &[(&str, &str)] = &[
     ("audio_imports", "meeting_id=?1"),
     ("recording_sessions", "meeting_id=?1"),
     ("file_assets", "meeting_id=?1"),
-    (
-        "vocabulary_entries",
-        "scope_id IN (SELECT id FROM vocabulary_scopes WHERE meeting_id=?1)",
-    ),
-    ("vocabulary_scopes", "meeting_id=?1"),
     ("restore_provenance", "meeting_id=?1"),
     ("meetings", "id=?1"),
 ];
+
+fn deletion_targets(legacy: bool) -> impl Iterator<Item = (&'static str, &'static str)> {
+    TARGETS.iter().flat_map(move |(table, predicate)| {
+        super::super::schema_43::OLD_DELETION_TABLES
+            .iter()
+            .filter(move |(before, _, _)| legacy && before == table)
+            .map(|(_, name, scope)| (*name, *scope))
+            .chain(std::iter::once((*table, *predicate)))
+    })
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -150,10 +154,10 @@ fn current_schema_for(
     };
     cache
         .get_or_init(|| {
-            use crate::storage::{schema_41, schema_42};
+            use crate::storage::{schema_41, schema_43};
             let expected = Connection::open_in_memory().map_err(|e| e.to_string())?;
             expected
-                .execute_batch(&schema_42::current_sql(layout))
+                .execute_batch(&schema_43::current_sql(layout))
                 .map_err(|e| e.to_string())?;
             let objects = schema(&expected)?;
             let hash = readonly_schema(schema_41::PREVIOUS_VERSION, layout)?
@@ -168,14 +172,18 @@ fn readonly_schema(
     version: usize,
     layout: crate::storage::schema_40::Layout,
 ) -> Result<&'static KnownSchema, String> {
-    use crate::storage::{schema_40, schema_40::Layout, schema_41, schema_42};
+    use crate::storage::{schema_40, schema_40::Layout, schema_41, schema_42, schema_43};
     static LF39: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
     static CRLF39: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
     static LF40: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
     static CRLF40: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
     static LF41: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
     static CRLF41: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
+    static LF42: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
+    static CRLF42: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
     let cache = match (version, layout) {
+        (schema_43::PREVIOUS_VERSION, Layout::Lf) => &LF42,
+        (schema_43::PREVIOUS_VERSION, Layout::Crlf) => &CRLF42,
         (schema_40::PREVIOUS_VERSION, Layout::Lf) => &LF39,
         (schema_40::PREVIOUS_VERSION, Layout::Crlf) => &CRLF39,
         (schema_41::PREVIOUS_VERSION, Layout::Lf) => &LF40,
@@ -188,6 +196,7 @@ fn readonly_schema(
         .get_or_init(|| {
             let expected = Connection::open_in_memory().map_err(|e| e.to_string())?;
             let sql = match version {
+                schema_43::PREVIOUS_VERSION => Ok(schema_42::current_sql(layout)),
                 schema_42::PREVIOUS_VERSION => Ok(schema_41::current_sql(layout)),
                 schema_41::PREVIOUS_VERSION => schema_40::current_sql(layout),
                 _ => schema_40::previous_sql_for(layout),
@@ -197,7 +206,7 @@ fn readonly_schema(
                 .map_err(|e| e.to_string())?;
             let objects = schema(&expected)?;
             let hash = match version {
-                schema_42::PREVIOUS_VERSION => {
+                schema_43::PREVIOUS_VERSION | schema_42::PREVIOUS_VERSION => {
                     readonly_schema(schema_41::PREVIOUS_VERSION, layout)?
                         .hash
                         .clone()
@@ -231,12 +240,12 @@ fn inspect_schema(db: &Connection) -> Result<&'static KnownSchema, String> {
     {
         return Err("削除対象DBに未対応の一時オブジェクトがあります".into());
     }
-    let expected = match crate::storage::schema_42::current_layout(db) {
+    let expected = match crate::storage::schema_43::current_layout(db) {
         Ok(layout) => current_schema_for(layout)?,
         Err(original) => {
             // A selected native history/rebinding image is inspected before
             // 読み取り専用の旧イメージを移行前に照合する。
-            let (version, layout) = crate::storage::schema_42::verify_readonly_previous(db)
+            let (version, layout) = crate::storage::schema_43::verify_readonly_previous(db)
                 .map_err(|_| original.to_string())?;
             readonly_schema(version, layout)?
         }
@@ -450,7 +459,12 @@ pub(super) fn detached_maintenance_hash(
 
 // Check every declared incoming FK, not just today's common rows. A valid
 // cross-meeting retry or future reference cannot be silently swept along.
-fn closed_scope(db: &Connection, meeting: &str, check: &impl Fn() -> bool) -> Result<(), String> {
+fn closed_scope(
+    db: &Connection,
+    meeting: &str,
+    legacy: bool,
+    check: &impl Fn() -> bool,
+) -> Result<(), String> {
     let names: Vec<String> = db
         .prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'")
         .map_err(|e| e.to_string())?
@@ -483,7 +497,8 @@ fn closed_scope(db: &Connection, meeting: &str, check: &impl Fn() -> bool) -> Re
                 .push((from, to));
         }
         for (_, (parent, action, columns)) in keys {
-            let Some((_, parent_scope)) = TARGETS.iter().find(|(n, _)| *n == parent) else {
+            let Some((_, parent_scope)) = deletion_targets(legacy).find(|(n, _)| *n == parent)
+            else {
                 continue;
             };
             if child == "maintenance_operations" && parent == "meetings" && action == "SET NULL" {
@@ -502,8 +517,7 @@ fn closed_scope(db: &Connection, meeting: &str, check: &impl Fn() -> bool) -> Re
             {
                 continue;
             }
-            let own = TARGETS
-                .iter()
+            let own = deletion_targets(legacy)
                 .find(|(n, _)| *n == child)
                 .map(|(_, scope)| {
                     format!(
@@ -582,9 +596,9 @@ impl Scope {
         if require_stopped {
             stopped_for_meeting(db, meeting)?;
         }
-        closed_scope(db, meeting, check)?;
-        let tables = TARGETS
-            .iter()
+        let legacy = super::super::schema_43::current_layout(db).is_err();
+        closed_scope(db, meeting, legacy, check)?;
+        let tables = deletion_targets(legacy)
             .map(|(name, predicate)| table(db, name, predicate, meeting, "", check))
             .collect::<Result<Vec<_>, _>>()?;
         let maintenance = table(
@@ -616,6 +630,23 @@ impl Scope {
     pub(super) fn validate_format(&self, db: &Connection) -> Result<(), String> {
         self.validate_schema(db).map(|_| ())
     }
+    // 旧同意のハッシュは保持し、移行で消えた行だけを現在の範囲との比較から外す。
+    pub(super) fn matches_current(&self, current: &Self) -> bool {
+        self.version == current.version
+            && self.meeting_id == current.meeting_id
+            && self.schema_hash == current.schema_hash
+            && self.maintenance_hash == current.maintenance_hash
+            && (self.tables == current.tables
+                || (current.tables.len() == TARGETS.len()
+                    && self.current_tables().eq(current.tables.iter())))
+    }
+    fn current_tables(&self) -> impl Iterator<Item = &Table> {
+        self.tables.iter().filter(|table| {
+            !super::super::schema_43::OLD_DELETION_TABLES
+                .iter()
+                .any(|(_, name, _)| *name == table.name)
+        })
+    }
     fn validate_schema(&self, db: &Connection) -> Result<(), String> {
         let valid_hash = |s: &str| {
             s.len() == 64
@@ -623,13 +654,17 @@ impl Scope {
                     .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         };
         verify_history_schema_hash(db, &self.schema_hash)?;
+        let names = self.tables.iter().map(|table| table.name.as_str());
+        let current = deletion_targets(false).map(|(name, _)| name);
+        let legacy = deletion_targets(true).map(|(name, _)| name);
         if self.version != 1
             || !uuid(&self.meeting_id)
             || !valid_hash(&self.maintenance_hash)
-            || self.tables.len() != TARGETS.len()
-            || self.tables.iter().zip(TARGETS).any(|(t, (name, _))| {
-                t.name != *name || t.rows > MAX_ROWS || !valid_hash(&t.sha256)
-            })
+            || !(names.clone().eq(current) || names.eq(legacy))
+            || self
+                .tables
+                .iter()
+                .any(|t| t.rows > MAX_ROWS || !valid_hash(&t.sha256))
             || self.tables.last().is_none_or(|t| t.rows != 1)
         {
             return Err("削除の確認対象が既知の形式と一致しません".into());
@@ -670,7 +705,12 @@ pub(super) fn erase_confirmed_rows(
         || manifest.len() > MAX_MANIFEST
         || digest(manifest.as_bytes()) != hash
         || serde_json::from_str::<Scope>(&manifest).map_err(|e| e.to_string())? != *expected
-        || Scope::capture(&tx, &expected.meeting_id, operation, check)? != *expected
+        || !expected.matches_current(&Scope::capture(
+            &tx,
+            &expected.meeting_id,
+            operation,
+            check,
+        )?)
     {
         return Err(
             "確認後に削除対象・依存関係・保守記録が変更されています。再確認してください".into(),
@@ -707,7 +747,7 @@ pub(super) fn erase_rows(
     )
     .map_err(|e| e.to_string())?;
     let mut erased = 0;
-    for ((name, predicate), table) in TARGETS.iter().zip(&expected.tables) {
+    for ((name, predicate), table) in TARGETS.iter().zip(expected.current_tables()) {
         cancel(check)?;
         let mut count = 0;
         if matches!(*name, "processing_jobs" | "analysis_revisions") {
@@ -779,7 +819,8 @@ pub(super) fn verify_rows_absent(
     check: &impl Fn() -> bool,
 ) -> Result<(), String> {
     expected.validate_schema(db)?;
-    for (name, predicate) in TARGETS {
+    let legacy = super::super::schema_43::current_layout(db).is_err();
+    for (name, predicate) in deletion_targets(legacy) {
         cancel(check)?;
         let exists: bool = db
             .query_row(

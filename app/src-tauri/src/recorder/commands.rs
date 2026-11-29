@@ -121,16 +121,12 @@ pub(crate) async fn start_recording(
     capture_scope: capture_scope::CaptureScope,
     new_title: Option<String>,
     num_speakers: Option<u32>,
-    meeting_vocabulary: Option<Vec<storage::VocabularyEntry>>,
 ) -> Result<RecordingSnapshot, mon_contracts::AppError> {
     async move {
         require_main_window(&window, "Only the main window can start recording")?;
         let app = window.app_handle().clone();
         let speaker_counts = storage::recordings::SpeakerCounts { num_speakers };
         speaker_counts.validate()?;
-        if new_title.is_none() && meeting_vocabulary.is_some() {
-            return Err("既存会議の用語は会議の用語画面で保存してください".into());
-        }
         tauri::async_runtime::spawn_blocking(move || {
             RecorderController::with_transition(&app, || {
                 Ok(
@@ -156,11 +152,7 @@ pub(crate) async fn start_recording(
                             recording_windows::prepare(&app)?;
                             if let Some(title) = new_title {
                                 app.state::<Storage>()
-                                    .create_recording_draft_with_vocabulary(
-                                        &meeting_id,
-                                        &title,
-                                        &meeting_vocabulary.unwrap_or_default(),
-                                    )?;
+                                    .create_recording_draft(&meeting_id, &title)?;
                             }
                             RecorderController::start(
                                 &app,

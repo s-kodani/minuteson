@@ -13,7 +13,6 @@ export interface RestorePreview {
   confirmationId: string; batchId: string; archiveId: string; meetingTitles: string[];
   deletedAudioMeetingCount: number; deletedAudioAssetCount: number;
   requiredBytes: number; availableBytes: number;
-  vocabularyAdded: number; vocabularyDeduplicated: number; vocabularyConflicts: string[];
 }
 export interface BackupReceipt {
   archiveId: string; meetingCount: number; assetCount: number;
@@ -23,7 +22,6 @@ export interface RestoreReceipt {
   registry?: RegistryCounts;
   batchId: string; archiveId: string; meetingIds: string[]; alreadyPublished: boolean;
   deletedAudioMeetingCount: number; deletedAudioAssetCount: number;
-  vocabularyAdded: number | null; vocabularyDeduplicated: number | null; vocabularyConflicts: string[] | null;
 }
 export interface DataSnapshot { progress?: StageProgress | null; modelDeletionPreview?: ModelDeletionPreview | null; modelDeletionReceipt?: ModelDeletionReceipt | null;
   revision: number; token: string | null; kind: DataKind | null; phase: string; busy: boolean;
@@ -88,7 +86,7 @@ export function assertDataSnapshot(s: DataSnapshot): void {
   if (s.restorePreview !== null) {
     const p = s.restorePreview;
     if (!p || s.kind !== "restore" || ![p.confirmationId, p.batchId, p.archiveId].every(id => typeof id === "string" && uuid.test(id))
-      || !texts(p.meetingTitles) || !integer(p.requiredBytes) || !integer(p.availableBytes) || !integer(p.vocabularyAdded) || !integer(p.vocabularyDeduplicated) || !texts(p.vocabularyConflicts)
+      || !texts(p.meetingTitles) || !integer(p.requiredBytes) || !integer(p.availableBytes)
       || ![p.deletedAudioMeetingCount, p.deletedAudioAssetCount].every(integer) || p.deletedAudioMeetingCount > p.meetingTitles.length
       || (p.deletedAudioMeetingCount === 0 && p.deletedAudioAssetCount !== 0)) fail();
   }
@@ -103,8 +101,6 @@ export function assertDataSnapshot(s: DataSnapshot): void {
       || new Set(r.meetingIds).size !== r.meetingIds.length || typeof r.alreadyPublished !== "boolean"
       || ![r.deletedAudioMeetingCount, r.deletedAudioAssetCount].every(integer) || r.deletedAudioMeetingCount > r.meetingIds.length
       || (r.deletedAudioMeetingCount === 0 && r.deletedAudioAssetCount !== 0)
-      || (r.vocabularyAdded !== null && !integer(r.vocabularyAdded)) || (r.vocabularyDeduplicated !== null && !integer(r.vocabularyDeduplicated))
-      || (r.vocabularyConflicts !== null && !texts(r.vocabularyConflicts))
       || (s.restorePreview && (r.batchId !== s.restorePreview.batchId || r.archiveId !== s.restorePreview.archiveId
         || r.deletedAudioMeetingCount !== s.restorePreview.deletedAudioMeetingCount || r.deletedAudioAssetCount !== s.restorePreview.deletedAudioAssetCount))) fail();
   }

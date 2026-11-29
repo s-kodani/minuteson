@@ -612,6 +612,7 @@ pub(super) fn copy_snapshot_with_update(
             |r| r.get(0),
         )
         .map_err(|e| e.to_string())?;
+    super::schema_43::remove_old_analysis_fields(&mut config);
     tx.execute("INSERT INTO analysis_revisions (id, meeting_id, parent_revision_id, parent_content_hash, revision_no, origin, publication_state, audio_manifest_hash, profile_snapshot_json, config_json, content_hash, schema_version, created_at) VALUES (?1,?2,?3,?4,?5,'manual_snapshot','building',?6,?7,?8,?9,1,?10)", params![id,source.meeting_id,source.id,source.content_hash,sequence,audio_hash,profile,config.to_string(),"0".repeat(64),now]).map_err(|e| e.to_string())?;
     let mut speaker_ids = HashMap::new();
     for speaker in &source.speakers {
@@ -738,7 +739,6 @@ pub(super) fn copy_snapshot_with_update(
     }
     let hash = super::revisions::analysis_content_hash(tx, &id)?;
     let state = if consolidation.is_some() || update.is_some() {
-        super::analysis_vocabulary::copy(tx, &source.id, &id)?;
         "committed"
     } else {
         "internal_snapshot"

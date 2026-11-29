@@ -18,7 +18,6 @@ fn whisper(f: &Fixture) -> AsrConfig {
         vad_options: p.vad_options,
         threads: p.threads,
         use_gpu: p.use_gpu,
-        prompt: String::new(),
     }
 }
 fn sherpa(f: &Fixture) -> SherpaConfig {

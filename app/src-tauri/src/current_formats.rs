@@ -11,7 +11,7 @@ pub(crate) const COMPLETION: u32 = mon_contracts::JobKind::SpeakerCompletion.for
 pub(crate) const CAPTURE: u32 = 5;
 pub(crate) const LEGACY_CAPTURE: u32 = 4;
 pub(crate) const TRANSCRIPT_DRAFT: u32 = 4;
-pub(crate) const BACKUP: u32 = 8;
+pub(crate) const BACKUP: u32 = 9;
 pub(crate) const OPTIMIZATION: u32 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

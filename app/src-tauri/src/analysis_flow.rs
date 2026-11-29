@@ -53,11 +53,10 @@ pub(crate) fn checked_speaker_counts(
 
 // Pure saved-plan decoding: never checks model availability or starts a CLI.
 pub(crate) fn saved_plan(value: serde_json::Value, profile: &str) -> Result<Plan, String> {
-    let plan: Plan = serde_json::from_value(value).map_err(|e| e.to_string())?;
+    let plan = crate::storage::schema_43::read_analysis_flow_plan(value)?;
     if plan.schema_version != 1
         || plan.profile != profile
         || !matches!(profile, "standard" | "high_accuracy")
-        || !plan.whisper.prompt.is_empty()
     {
         return Err("未対応の工程条件です".into());
     }
@@ -118,7 +117,6 @@ pub(crate) fn prepare(
         vad_options: w.vad_options,
         threads: w.threads,
         use_gpu: w.use_gpu,
-        prompt: String::new(),
         backend: w
             .backend
             .as_ref()
@@ -248,13 +246,12 @@ fn step(
                 let job = if let Some(job) = storage.flow_job_by_operation(&operation)? {
                     job
                 } else {
-                    crate::transcription::enqueue_with_stamp(
+                    crate::transcription::enqueue(
                         storage,
                         &flow.meeting_id,
                         &operation,
                         plan.whisper,
                         &plan.profile,
-                        None,
                     )?
                 };
                 return save("transcription", flow.plan.clone(), Some(&job), None);

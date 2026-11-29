@@ -185,7 +185,7 @@ case "$1" in
 esac
 shift
 done
-printf '{"schemaVersion":1,"backendId":"sherpa-onnx-transducer","models":{"model":"%s","decoder":"%s","joiner":"%s","library":"%s","tokens":"%s"},"durationUs":%s,"segments":[{"startUs":0,"endUs":500000,"text":"文字起こしテスト"}],"tokens":[],"ignoredHotwords":[]}' "$model" "$decoder" "$joiner" "$library" "$tokens" "$(( (end-first)*1000000/16000 ))" > "$output"
+printf '{"schemaVersion":1,"backendId":"sherpa-onnx-transducer","models":{"model":"%s","decoder":"%s","joiner":"%s","library":"%s","tokens":"%s"},"durationUs":%s,"segments":[{"startUs":0,"endUs":500000,"text":"文字起こしテスト"}],"tokens":[]}' "$model" "$decoder" "$joiner" "$library" "$tokens" "$(( (end-first)*1000000/16000 ))" > "$output"
 "#.into(),
             Engine::Whisper=>"model=; output=\nwhile [ \"$#\" -gt 0 ]; do case \"$1\" in --model) model=\"$2\"; shift;; --output-file) output=\"$2\"; shift;; esac; shift; done\nprintf '{\"model\":{\"multilingual\":true},\"params\":{\"model\":\"%s\",\"language\":\"ja\",\"translate\":false},\"transcription\":[]}' \"$model\" > \"$output.json\"".into(),
             Engine::Llama=>r#"predict=; gpu_layers=0; device=
@@ -445,8 +445,6 @@ fn profile_application_three_engines_keep_parameters_other_profiles_meetings_and
         threads: selected.threads,
         use_gpu: selected.use_gpu,
         profile: "standard".into(),
-        prompt: String::new(),
-        expected_vocabulary: None,
     }
     .enqueue(&f.storage)
     .unwrap();

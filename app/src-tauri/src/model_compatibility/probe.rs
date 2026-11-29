@@ -187,7 +187,6 @@ fn run(
                     .then(Default::default),
                 threads: 1,
                 use_gpu: false,
-                prompt: String::new(),
             };
             config.verify(cancelled)?;
             crate::transcription::whisper::run_standalone_unit(
@@ -216,7 +215,6 @@ fn run(
                 vad_options: Some(Default::default()),
                 threads: 1,
                 use_gpu: false,
-                prompt: String::new(),
                 backend: Some(crate::transcription::asr::BackendBinding {
                     id: backend.id.clone(),
                     files: backend

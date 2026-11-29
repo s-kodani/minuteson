@@ -35,7 +35,7 @@ fn rows(db: &Connection, table: &str) -> Vec<Vec<Value>> {
 }
 
 #[test]
-fn wal_snapshot_preserves_all_rows_markdown_transcript_edits_and_vocabulary() {
+fn wal_snapshot_preserves_all_rows_markdown_transcript_edits() {
     let root = tempfile::tempdir().unwrap();
     let storage = Storage::open(root.path().into()).unwrap();
     let (meeting, analysis, _) = super::playback::tests::fixture(&storage);
@@ -61,26 +61,6 @@ fn wal_snapshot_preserves_all_rows_markdown_transcript_edits_and_vocabulary() {
         });
     storage
         .save_transcript_draft(&draft.id, draft.lock_version, draft.payload)
-        .unwrap();
-    let entry = VocabularyEntry {
-        id: Uuid::new_v4().to_string(),
-        term: "点検日".into(),
-        reading: None,
-        note: None,
-        enabled: true,
-    };
-    storage
-        .save_vocabulary_book(None, 0, vec![entry.clone()])
-        .unwrap();
-    storage
-        .save_vocabulary_book(
-            Some(&meeting),
-            0,
-            vec![VocabularyEntry {
-                id: Uuid::new_v4().to_string(),
-                ..entry
-            }],
-        )
         .unwrap();
     let wal = storage.root.join("meetings.sqlite3-wal");
     assert!(wal.metadata().unwrap().len() > 0);
@@ -425,7 +405,7 @@ fn symlinked_parent_and_file_are_rejected_even_if_bytes_and_hash_match() {
 }
 
 #[test]
-fn schema_vocabulary_and_staged_bytes_corruption_are_detected() {
+fn schema_and_staged_bytes_corruption_are_detected() {
     let root = tempfile::tempdir().unwrap();
     let storage = Storage::open(root.path().into()).unwrap();
     let meeting = storage.create_meeting("破損検知").unwrap();
@@ -443,36 +423,6 @@ fn schema_vocabulary_and_staged_bytes_corruption_are_detected() {
         )
         .is_err());
     drop(snapshot);
-    storage
-        .save_vocabulary_book(
-            None,
-            0,
-            vec![VocabularyEntry {
-                id: Uuid::new_v4().to_string(),
-                term: "点検日".into(),
-                reading: None,
-                note: None,
-                enabled: true,
-            }],
-        )
-        .unwrap();
-    storage
-        .connection
-        .lock()
-        .unwrap()
-        .execute("UPDATE vocabulary_entries SET term='変更'", [])
-        .unwrap();
-    assert!(storage
-        .prepare_backup_snapshot(&crate::test_support::never_cancelled)
-        .err()
-        .unwrap()
-        .contains("用語"));
-    storage
-        .connection
-        .lock()
-        .unwrap()
-        .execute("UPDATE vocabulary_entries SET term='点検日'", [])
-        .unwrap();
     storage
         .connection
         .lock()

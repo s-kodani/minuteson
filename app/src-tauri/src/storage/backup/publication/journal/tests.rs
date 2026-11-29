@@ -719,16 +719,10 @@ fn restore_journal_drop_after_successful_publication_never_unlinks_committed_ass
     let guard = AppendOnly::new(&mut db).unwrap();
     let db = guard.connection();
     let install = recorded(&f, db, &sealed, &ids);
-    let merge = sealed
-        .global_merge(db, &crate::test_support::never_cancelled)
-        .unwrap();
     let mut tx = rusqlite::Transaction::new_unchecked(db, TransactionBehavior::Immediate).unwrap();
     tx.execute_batch("PRAGMA defer_foreign_keys=ON;").unwrap();
     guard
         .append(sealed.connection(), &crate::test_support::never_cancelled)
-        .unwrap();
-    merge
-        .apply(&mut tx, &crate::test_support::never_cancelled)
         .unwrap();
     tx.execute(
         "UPDATE restore_batches SET state='published',published_at=1 WHERE batch_id=?1",

@@ -489,15 +489,10 @@ fn identifier(id: &str) -> bool {
 
 fn validate_manifest(m: &Manifest) -> Result<(), String> {
     // 復元先のSQL定義は本体で管理し、アーカイブからは読み込まない。
-    if m.format_version != crate::current_formats::BACKUP
-        || ![
-            super::super::schema_40::PREVIOUS_VERSION,
-            super::super::schema_41::PREVIOUS_VERSION,
-            super::super::schema_42::PREVIOUS_VERSION,
-            SCHEMA_VERSION,
-        ]
-        .contains(&m.schema_version)
-    {
+    if !matches!(
+        (m.format_version, m.schema_version),
+        (8, 39..=42) | (crate::current_formats::BACKUP, SCHEMA_VERSION)
+    ) {
         return Err(
             "このバックアップ形式には対応していません。新しい形式で作成してください".into(),
         );
@@ -653,10 +648,13 @@ pub(crate) fn read(
     if manifest.entries[0].size > contents::MAX_BYTES {
         return Err("会議バックアップの内容が大きすぎます".into());
     }
-    let contents: contents::Contents = serde_json::from_reader(
-        File::open(stage.path().join("contents.json")).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
+    let contents_file =
+        File::open(stage.path().join("contents.json")).map_err(|e| e.to_string())?;
+    let contents: contents::Contents = if manifest.format_version == 8 {
+        super::super::schema_43::read_old_backup(contents_file)?
+    } else {
+        serde_json::from_reader(contents_file).map_err(|e| e.to_string())?
+    };
     contents.verify_audio(&assets, cancelled)?;
     let lookup = |_meeting: &str, id: &str| -> Result<String, String> {
         manifest

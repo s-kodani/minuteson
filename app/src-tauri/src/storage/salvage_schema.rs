@@ -98,6 +98,7 @@ impl MeetingRecord {
             || self.notes.iter().any(|(key, reason)| {
                 !matches!(
                     key.as_str(),
+                    // 旧版で確定した救出結果の照合に使う。
                     "meeting" | "transcript" | "draft" | "minutes" | "vocabulary"
                 ) || reason.is_empty()
                     || reason.len() > 2000
@@ -116,6 +117,7 @@ pub(super) fn insert_meeting(
 ) -> Result<(), String> {
     let mut current = record.clone();
     current.notes.remove("draft");
+    current.notes.remove("vocabulary");
     current.validate()?;
     validate_deleted_audio(db, id, &current)?;
     let json = serde_json::to_string(&current).map_err(|e| e.to_string())?;
@@ -139,6 +141,8 @@ pub(super) fn meeting(db: &Connection, id: &str) -> Result<Option<MeetingRecord>
             // A previous rescue report can mention an excluded draft. An
             // already recovered confirmed transcript has no draft to repair.
             record.notes.remove("draft");
+            // 旧版の記録から廃止済みの項目を表示や新しい保存形式へ引き継がない。
+            record.notes.remove("vocabulary");
             record.validate()?;
             validate_deleted_audio(db, id, &record)?;
             Ok(record)

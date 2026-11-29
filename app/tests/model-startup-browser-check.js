@@ -17,7 +17,7 @@ async (page) => {
     }, reason);
     await refresh().click();
     await region().getByText(/完了記録あり・対象確認が必要/u).waitFor();
-    check(await page.getByRole("button", { name: "用語を追加", exact: true }).isDisabled(), "startup hint released normal writes");
+    check(await page.getByRole("button", { name: "音声を取り込む", exact: true }).isDisabled(), "startup hint released normal writes");
     check(await page.evaluate(() => window.modelBodyFixture.deleted) === 0, "startup auto-deleted model");
   };
   await boot("model_completed_scope_reappeared");
@@ -36,7 +36,7 @@ async (page) => {
   await publish.click();
   await region().getByRole("status").filter({ hasText: "モデル本体を削除しました" }).waitFor();
   await region().getByText(/通常利用にはアプリの再起動が必要/u).waitFor();
-  check(await page.getByRole("button", { name: "用語を追加", exact: true }).isDisabled(), "completion skipped cold restart");
+  check(await page.getByRole("button", { name: "音声を取り込む", exact: true }).isDisabled(), "completion skipped cold restart");
   check(await page.evaluate(() => window.dataFixture.meetings.length === 1 && window.modelBodyFixture.deleted === 1), "meeting modified or duplicated deletion");
   results.push("completed reappearance retains source meaning, requires new separate consent and restart");
 

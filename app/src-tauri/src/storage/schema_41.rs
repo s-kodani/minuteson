@@ -4,18 +4,8 @@ use super::{schema_40::Layout, *};
 
 pub(super) const PREVIOUS_VERSION: usize = 40;
 pub(super) const TABLE: &str = "analysis_vocabulary_diagnostics";
-const START: &str = "CREATE TABLE analysis_vocabulary_diagnostics (";
-const END: &str = "CREATE TABLE analysis_flows (";
-
-fn addition() -> &'static str {
-    let sql = canonical_schema_sql();
-    let start = sql.find(START).expect("解析診断のSQL定義");
-    let end = sql.find(END).expect("解析フローのSQL定義");
-    &sql[start..end]
-}
-
 pub(super) fn schema_40_sql() -> String {
-    schema_42::schema_41_sql().replacen(addition(), "", 1)
+    schema_42::schema_41_sql().replacen(&schema_43::DIAGNOSTICS_SQL.replace("\r\n", "\n"), "", 1)
 }
 
 pub(super) fn current_sql(layout: Layout) -> String {
@@ -102,7 +92,7 @@ pub(super) fn migrate(db: &mut Connection) -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
     let layout = verify_40(&tx)?;
-    tx.execute_batch(&layout.with_line_endings(addition()))?;
+    tx.execute_batch(&layout.with_line_endings(schema_43::DIAGNOSTICS_SQL))?;
     tx.execute(
         "UPDATE schema_migrations SET version=?1,checksum=?2,applied_at=?3 WHERE version=?4",
         params![
@@ -176,12 +166,11 @@ mod tests {
                 .unwrap();
             assert_eq!(analysis.analysis.id, "analysis");
             assert_eq!(analysis.analysis.content_hash, hash);
-            assert!(analysis.ignored_hotwords.is_empty());
             let mut db = storage.connection.lock().unwrap();
-            assert_eq!(schema_42::current_layout(&db).unwrap(), layout);
+            assert_eq!(schema_43::current_layout(&db).unwrap(), layout);
             assert!(schema_40::verify_startup(&db).is_err());
-            schema_42::migrate(&mut db).unwrap();
-            verify_objects(&db, &schema_42::current_sql(layout)).unwrap();
+            schema_43::migrate(&mut db).unwrap();
+            verify_objects(&db, &schema_43::current_sql(layout)).unwrap();
             assert_eq!(
                 db.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r
                     .get::<_, i64>(

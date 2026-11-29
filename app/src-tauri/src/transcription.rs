@@ -19,17 +19,9 @@ mod windowed_v4;
 mod windows_acceleration;
 
 pub(crate) use mon_contracts::ProcessingError;
+pub(crate) use windowed_v4::{enqueue, RecognitionPolicy};
 #[cfg(test)]
-use windowed_v4::collect_ignored_hotwords;
-use windowed_v4::SavedRecognition;
-#[cfg(test)]
-pub(crate) use windowed_v4::{enqueue, RetryRequest, StartRequest};
-pub(crate) use windowed_v4::{enqueue_with_stamp, RecognitionPolicy};
-
-#[cfg(test)]
-pub(crate) fn reference_is_repetitive(segments: &[whisper::Segment]) -> bool {
-    !guard::reasons(segments, None).is_empty()
-}
+pub(crate) use windowed_v4::{RetryRequest, StartRequest};
 
 use crate::analysis_worker::{job_context::JobContext, runners::JobRunner};
 use crate::storage::model_profiles::jobs::FixedModel;

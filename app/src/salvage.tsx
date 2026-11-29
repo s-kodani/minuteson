@@ -64,7 +64,7 @@ const itemStates: Record<Item["status"], string> = {
 };
 const itemKinds: Record<string, string> = {
   meeting: "会議", transcript: "文字起こし", draft: "文字起こしの下書き", minutes: "議事録", audio: "音声",
-  voice_person: "登録した声", voice_sample: "声のサンプル", vocabulary: "用語", setting: "設定", model: "モデル", source: "復元元",
+  voice_person: "登録した声", voice_sample: "声のサンプル", setting: "設定", model: "モデル", source: "復元元",
 };
 
 const progressLabels: Record<string, string> = {

@@ -35,7 +35,6 @@ enum Rule {
     UtteranceLineage,
     Overlap,
     Operation,
-    VocabularyScope,
     ProvenanceEntity,
     VoiceSource(&'static str),
 }
@@ -72,7 +71,6 @@ fn rules(db: &Connection, table: &Table) -> Result<BTreeMap<String, Rule>, Strin
                 Some(Rule::VoiceSource("analysis_revisions"))
             }
             ("voice_samples", "source_track_id") => Some(Rule::VoiceSource("audio_tracks")),
-            ("vocabulary_scopes", "id") => Some(Rule::VocabularyScope),
             ("restore_provenance", "entity_key") => Some(Rule::ProvenanceEntity),
             (_, "id") => Some(Rule::Entity(entity_table(&table.name, "id")?)),
             ("speakers", "lineage_id") => Some(Rule::SpeakerLineage),
@@ -102,11 +100,7 @@ fn rules(db: &Connection, table: &Table) -> Result<BTreeMap<String, Rule>, Strin
         let target: String = row.get(2).map_err(|e| e.to_string())?;
         let column: String = row.get(3).map_err(|e| e.to_string())?;
         let to: String = row.get(4).map_err(|e| e.to_string())?;
-        let rule = if target == "vocabulary_scopes" && to == "id" {
-            Rule::VocabularyScope
-        } else {
-            Rule::Entity(entity_table(&target, &to)?)
-        };
+        let rule = Rule::Entity(entity_table(&target, &to)?);
         if result.insert(column, rule).is_some_and(|old| old != rule) {
             return Err("復元参照のID領域が一致しません".into());
         }
@@ -128,12 +122,11 @@ pub(super) fn owners_sql(table: &str) -> Result<String, String> {
     let sql = match table {
         "voice_people" | "voice_samples" | "voice_sample_audio" | "voice_policies" => format!("SELECT rowid,NULL AS meeting_id FROM {table}"),
         "meetings" => "SELECT rowid,id FROM meetings".into(),
-        "speakers" | "utterance_speakers" | "analysis_vocabulary_diagnostics" => format!("SELECT c.rowid,a.meeting_id FROM {table} c JOIN analysis_revisions a ON a.id=c.analysis_revision_id"),
+        "speakers" | "utterance_speakers" => format!("SELECT c.rowid,a.meeting_id FROM {table} c JOIN analysis_revisions a ON a.id=c.analysis_revision_id"),
         "track_clock_segments" | "audio_gaps" => format!("SELECT c.rowid,t.meeting_id FROM {table} c JOIN audio_tracks t ON t.id=c.track_id"),
         "job_checkpoints" => "SELECT c.rowid,j.meeting_id FROM job_checkpoints c JOIN processing_jobs j ON j.id=c.job_id".into(),
         "diarization_manual_assignments" => "SELECT c.rowid,a.meeting_id FROM diarization_manual_assignments c JOIN analysis_revisions a ON a.id=c.analysis_id".into(),
         "audio_import_options" => "SELECT c.rowid,i.meeting_id FROM audio_import_options c JOIN audio_imports i ON i.id=c.import_id".into(),
-        "vocabulary_entries" => "SELECT c.rowid,s.meeting_id FROM vocabulary_entries c JOIN vocabulary_scopes s ON s.id=c.scope_id".into(),
         table if portable::TABLES.contains(&table) => format!("SELECT rowid,meeting_id FROM {table}"),
         _ => return Err("未知の復元テーブルです".into()),
     };
@@ -602,16 +595,6 @@ impl<'a> RestoreIds<'a> {
         )
     }
 
-    fn map_scope(&self, old: &str) -> Result<String, String> {
-        if old == "global" {
-            return Ok(old.into());
-        }
-        let meeting = old
-            .strip_prefix("meeting:")
-            .ok_or("復元用語スコープが不正です")?;
-        Ok(format!("meeting:{}", self.get("meetings", "", meeting)?))
-    }
-
     fn mapped_row(
         &self,
         source: &Connection,
@@ -660,7 +643,6 @@ impl<'a> RestoreIds<'a> {
                 match value {
                     Value::Null => Ok(Value::Null),
                     Value::Text(old) => Ok(Value::Text(match rule {
-                        Rule::VocabularyScope => self.map_scope(&old)?,
                         Rule::ProvenanceEntity => {
                             let domain: String = source
                                 .query_row(
@@ -767,7 +749,7 @@ impl Rule {
             Self::UtteranceLineage => Some("utterance_lineage"),
             Self::Overlap => Some("overlap_group"),
             Self::Operation => Some("operation"),
-            Self::VocabularyScope | Self::ProvenanceEntity | Self::VoiceSource(_) => None,
+            Self::ProvenanceEntity | Self::VoiceSource(_) => None,
         }
     }
 }

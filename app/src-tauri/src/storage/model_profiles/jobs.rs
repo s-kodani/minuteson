@@ -185,8 +185,7 @@ impl Execution<'_> {
             }
         })
     }
-    // No host paths or vocabulary hint in the portable selection. The latter
-    // has its own immutable vocabulary snapshot in the transcription job.
+    // ポータブル選択にはホストのパスを含めない。
     fn configuration(&self) -> Value {
         match self {
             Self::Asr(e) => {
@@ -492,7 +491,11 @@ impl FixedModel {
                 {
                     crate::transcription::whisper_whole_job::fixed_engine(parameters)?
                 } else {
-                    serde_json::from_value(engine).map_err(|e| e.to_string())?
+                    serde_json::from_value(
+                        super::super::schema_43::transcription_parameters(parameters)?["engine"]
+                            .clone(),
+                    )
+                    .map_err(|e| e.to_string())?
                 };
                 run(Execution::Asr(&engine))
             }

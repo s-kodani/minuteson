@@ -7,7 +7,7 @@ const recording = { revision: 0, phase: "idle", elapsedMs: 0, microphoneConnecte
 const f = window.dataFixture = {
   snapshot: idle, jobs: [], calls: [], mode: "success", replacesExisting: false, blocker: null,
   readyBlocker: null, holdAvailability: false, availabilityComplete: null,
-  failRead: false, operationReadFailure: false, failSave: false, failCancel: false, cancelLost: false, failClose: false, saveDelay: 0, suppressEvents: false, selectLost: false, previewMode: "success", complete: () => {}, archiveId: crypto.randomUUID(),
+  failRead: false, operationReadFailure: false, failCancel: false, cancelLost: false, failClose: false, suppressEvents: false, selectLost: false, previewMode: "success", complete: () => {}, archiveId: crypto.randomUUID(),
   book: { id: "global", payload: [], lockVersion: 0 },
   meetings: [{ id: crypto.randomUUID(), title: "既存会議", lifecycle: "draft", createdAt: 1791160000000, updatedAt: 1791160000000, lockVersion: 0 }],
   restored: [], published: 0, lastRequest: null, pendingMove: null, keptMoves: [], resumeAllowed: true, reviewLost: false, deletedAudioMeetingCount: 0, deletedAudioAssetCount: 0,
@@ -90,7 +90,7 @@ export const dataSaveIPC = async (command, args) => {
       if (f.readyBlocker) f.blocker = f.readyBlocker;
       await f.changed({ phase: "ready", busy: false, retryAllowed: true,
         backupPreview: args.kind === "backup" ? { confirmationId, destination: "/safe/会議.monbackup", replacesExisting: f.replacesExisting } : null,
-        restorePreview: args.kind === "restore" ? { confirmationId, batchId: crypto.randomUUID(), archiveId: f.archiveId, meetingTitles: ["点検会議", "計画会議"], registry:{people:1,samples:2,audio:2,links:2}, deletedAudioMeetingCount: f.deletedAudioMeetingCount, deletedAudioAssetCount: f.deletedAudioAssetCount, requiredBytes: 32 * 1024 * 1024, availableBytes: f.previewMode === "capacity" ? 0 : 1024 * 1024 * 1024, vocabularyAdded: 1, vocabularyDeduplicated: 1, vocabularyConflicts: ["点検日"] } : null,
+        restorePreview: args.kind === "restore" ? { confirmationId, batchId: crypto.randomUUID(), archiveId: f.archiveId, meetingTitles: ["点検会議", "計画会議"], registry:{people:1,samples:2,audio:2,links:2}, deletedAudioMeetingCount: f.deletedAudioMeetingCount, deletedAudioAssetCount: f.deletedAudioAssetCount, requiredBytes: 32 * 1024 * 1024, availableBytes: f.previewMode === "capacity" ? 0 : 1024 * 1024 * 1024 } : null,
         relocationPreview: args.kind === "relocation" ? { confirmationId, operationId: crypto.randomUUID(), source: "/safe/root", destination: "/safe/chosen/MON-meetings-new", meetingCount: 3, fileCount: 8, requiredBytes: 64 * 1024 * 1024, availableBytes: f.previewMode === "capacity" ? 0 : 1024 * 1024 * 1024, pending: false, resumeAllowed: true, resumeReason: null, copiedPaths: null, expectedPaths: null } : null });
     };
     if (f.previewMode === "delay") f.complete = ready;
@@ -147,7 +147,7 @@ export const dataSaveIPC = async (command, args) => {
       else {
         const ids = p.meetingTitles.map(title => { const id = crypto.randomUUID(); f.meetings.push({ id, title, lifecycle: "imported", sourceType: "audio_import", createdAt: 1791160000000, updatedAt: 1791160000000, lockVersion: 1 }); return id; });
         f.restored.push(...ids);
-        await f.changed({ phase: "completed", busy: false, restoreReceipt: { batchId: p.batchId, archiveId: p.archiveId, meetingIds: ids, registry:p.registry, deletedAudioMeetingCount: p.deletedAudioMeetingCount, deletedAudioAssetCount: p.deletedAudioAssetCount, alreadyPublished: f.mode === "unknownStats", vocabularyAdded: f.mode === "unknownStats" ? null : 1, vocabularyDeduplicated: f.mode === "unknownStats" ? null : 1, vocabularyConflicts: f.mode === "unknownStats" ? null : ["点検日"] } });
+        await f.changed({ phase: "completed", busy: false, restoreReceipt: { batchId: p.batchId, archiveId: p.archiveId, meetingIds: ids, registry:p.registry, deletedAudioMeetingCount: p.deletedAudioMeetingCount, deletedAudioAssetCount: p.deletedAudioAssetCount, alreadyPublished: f.mode === "unknownStats" } });
       }
     };
     if (["delay", "cancelRace"].includes(f.mode)) f.complete = finish;
@@ -168,13 +168,6 @@ export const dataSaveIPC = async (command, args) => {
   if (command === "capture_available") return false;
   if (command === "list_meetings") return structuredClone(f.meetings);
   if (command === "get_meeting") return structuredClone(f.meetings.find(m => m.id === args.id) || null);
-  if (command === "get_vocabulary_book") return structuredClone(f.book);
-  if (command === "save_vocabulary_book") {
-    if (f.saveDelay) await new Promise(resolve => setTimeout(resolve, f.saveDelay));
-    if (f.failSave || args.payload.some(t => !t.term.trim())) throw Error("模擬用語保存失敗");
-    f.book = { id: "global", payload: structuredClone(args.payload), lockVersion: f.book.lockVersion + 1 };
-    return structuredClone(f.book);
-  }
   if (command === "get_model_download_catalog") return { supported: false, entries: [], unknownEntries: 0 };
   if (command === "get_model_placements") return [];
   if (command === "get_official_model_options") return [];

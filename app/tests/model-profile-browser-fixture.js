@@ -36,7 +36,6 @@ mockIPC(async (command, args) => {
   if (command === "get_recording_snapshot") return { revision: 1, phase: "idle", elapsedMs: 0, microphoneConnected: false, systemAudioConnected: false, meetingId: null, sessionId: null, errorMessage: null };
   if (command === "capture_available") return false;
   if (command === "list_meetings") return [];
-  if (command === "get_vocabulary_book") return { id: "global", payload: [], lockVersion: 0 };
   if (command === "get_audio_import") return { revision: 1, phase: "idle", busy: false, recordingBlocked: false, token: null, fileName: null, info: null, sourceBytes: null, requiredBytes: null, availableBytes: null, completed: 0, saved: null, errorMessage: null };
   if (command === "get_model_placements") return structuredClone(entries);
   if (command === "get_model_profiles") { if (data.failCatalog) throw Error("模擬構成再読込失敗"); return structuredClone(data.profiles); }

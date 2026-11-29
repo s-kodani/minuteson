@@ -78,8 +78,6 @@ fn vad_tuning_is_atomic_and_keeps_fixed_jobs_and_other_settings() {
         threads: p.threads,
         use_gpu: p.use_gpu,
         profile: "standard".into(),
-        prompt: String::new(),
-        expected_vocabulary: None,
     }
     .enqueue(&f.storage)
     .unwrap();

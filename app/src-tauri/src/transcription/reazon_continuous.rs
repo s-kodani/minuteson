@@ -12,7 +12,6 @@ use crate::{
     storage::{
         model_profiles::jobs::{self as managed, Execution},
         AnalysisInput, ExecutionProgress, JobSpec, KnownInput, RecordedAudioPlan, UtteranceInput,
-        VocabularySnapshot,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -200,7 +199,6 @@ pub(super) fn parameters(
     known_input: KnownInput,
     engine: AsrConfig,
     resident_runtime: Snapshot,
-    vocabulary: VocabularySnapshot,
     optimization_version: Option<u32>,
 ) -> Result<serde_json::Value, String> {
     required_vad(&engine)?;
@@ -213,7 +211,6 @@ pub(super) fn parameters(
         known_input,
         engine,
         resident_runtime,
-        vocabulary,
         optimization_version,
     })
     .map_err(|error| error.to_string())
@@ -229,13 +226,14 @@ struct Parameters {
     known_input: KnownInput,
     engine: AsrConfig,
     resident_runtime: Snapshot,
-    vocabulary: VocabularySnapshot,
     optimization_version: Option<u32>,
 }
 
 pub(super) fn run(context: &JobContext<'_>, spec: JobSpec) -> Result<Option<String>, String> {
-    let parameters: Parameters =
-        serde_json::from_value(spec.parameters).map_err(|e| e.to_string())?;
+    let parameters: Parameters = serde_json::from_value(
+        crate::storage::schema_43::transcription_parameters(&spec.parameters)?,
+    )
+    .map_err(|e| e.to_string())?;
     let snapshot = context.snapshot()?;
     let progress = context.progress_scope();
     let checked = Cell::new(None::<Instant>);
@@ -259,7 +257,6 @@ pub(super) fn run(context: &JobContext<'_>, spec: JobSpec) -> Result<Option<Stri
             known_input,
             engine,
             resident_runtime,
-            vocabulary,
             decode_seconds,
             optimization_version,
             ..
@@ -270,8 +267,6 @@ pub(super) fn run(context: &JobContext<'_>, spec: JobSpec) -> Result<Option<Stri
             || spec.input_hash != source.manifest_hash
             || spec.total_units.is_some()
             || snapshot.completed_units != 0
-            || engine.prompt != vocabulary.actual_prompt
-            || vocabulary.method != asr::adapter(&engine)?.descriptor().vocabulary_method
         {
             return Err("連続 VAD の固定条件が一致しません".into());
         }
@@ -291,9 +286,6 @@ pub(super) fn run(context: &JobContext<'_>, spec: JobSpec) -> Result<Option<Stri
             phase_completed: 0,
             phase_total: 0,
         })?);
-        context
-            .transcription_inputs()
-            .verify_vocabulary(&vocabulary)?;
         engine.verify(&cancelled)?;
         managed::verify(&spec.profile_snapshot, Execution::Asr(&engine), &cancelled)?;
         verify_source()?;
@@ -366,7 +358,7 @@ pub(super) fn run(context: &JobContext<'_>, spec: JobSpec) -> Result<Option<Stri
             "retryOfJobId": snapshot.retry_of_job_id, "attempt": snapshot.attempt,
             "transcriptionMode": REAZON_CONTINUOUS_MODE, "workerSha256": worker.sha256,
             "decodeLimitFrames": decode_seconds*RATE, "diarization": "pending",
-            "timelineAlignment":"unverified", "vocabulary": vocabulary,
+            "timelineAlignment":"unverified",
             "reviewRanges": [], "completionStatus": "complete",
             "audioCoverage": {"mode":"known_runs", "runCount":ranges.len(),
                 "missingRangeCount":known_input.gaps.iter().filter(|gap| !gap.recovered).count(),
@@ -393,7 +385,6 @@ pub(super) fn run(context: &JobContext<'_>, spec: JobSpec) -> Result<Option<Stri
                     })
                     .collect(),
             },
-            &output.ignored,
         )?;
         progress.clear();
         context.emit_job(context.snapshot()?);

@@ -210,7 +210,7 @@ fn active_plan(
         let transition_valid = !relocated
             || (record.previous_database_phase == Some(completion::Phase::Finished)
                 && record.previous_progress.removed());
-        if observations.scope() != original.scope()
+        if !original.scope().matches_current(observations.scope())
             || observations.manifest.meeting_id != original.manifest().meeting_id
             || !transition_valid
         {
@@ -545,7 +545,7 @@ fn accept_inner(
     // the stale cursor that was just archived in the immutable audit record.
     let saved = removal::Receipt::load(&tx, original.operation(), &check)?;
     let live = saved.current_census(storage, &tx, &check, &saved.manifest.reservation_roots)?;
-    if live.manifest() != review.manifest() || live.scope() != original.scope() {
+    if live.manifest() != review.manifest() || !original.scope().matches_current(live.scope()) {
         return Err("再確認の確定前に対象が変わりました".into());
     }
     cancel(&check)?;

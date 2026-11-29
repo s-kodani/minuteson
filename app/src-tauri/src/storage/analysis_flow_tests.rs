@@ -91,11 +91,7 @@ fn diarize(s: &Storage) -> String {
 fn imported_meeting_uses_global_settings_not_import_profile() {
     let root = tempfile::tempdir().unwrap();
     let (s, old) = fixture(root.path());
-    let options = crate::audio_import::ImportOptions {
-        meeting_vocabulary: vec![],
-        expected_global_version: Some(0),
-        num_speakers: None,
-    };
+    let options = crate::audio_import::ImportOptions { num_speakers: None };
     let (import, _, _) =
         super::super::imports::tests::pending_configured(&s, "global-import", &options);
     s.finalize_audio_import(&import.id).unwrap();
@@ -476,8 +472,6 @@ fn handoff_and_adoption_protect_existing_current_and_saved_edits() {
         threads: 1,
         use_gpu: false,
         profile: "standard".into(),
-        prompt: String::new(),
-        expected_vocabulary: None,
     }
     .enqueue(&s)
     .unwrap();
@@ -554,8 +548,6 @@ fn unrelated_candidate_cannot_be_a_fixed_input_without_a_flow_and_original_check
         threads: 1,
         use_gpu: false,
         profile: "standard".into(),
-        prompt: String::new(),
-        expected_vocabulary: None,
     }
     .enqueue(&s)
     .unwrap();

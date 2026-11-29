@@ -121,9 +121,6 @@ pub(crate) struct RestorePreview {
     pub required_bytes: u64,
     pub available_bytes: u64,
     pub registry: RegistryCounts,
-    pub vocabulary_added: usize,
-    pub vocabulary_deduplicated: usize,
-    pub vocabulary_conflicts: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -135,11 +132,7 @@ pub(crate) struct RestoreReceipt {
     pub deleted_audio_meeting_count: usize,
     pub deleted_audio_asset_count: usize,
     pub already_published: bool,
-    // A terminal replay must not invent the previous merge's counts.
     pub registry: RegistryCounts,
-    pub vocabulary_added: Option<usize>,
-    pub vocabulary_deduplicated: Option<usize>,
-    pub vocabulary_conflicts: Option<Vec<String>>,
 }
 
 pub(crate) struct PreparedRestore {
@@ -147,7 +140,6 @@ pub(crate) struct PreparedRestore {
     // Archive closes first, then every private validation copy is removed.
     scratch: scratch::Stage,
     preview: RestorePreview,
-    vocabulary_fingerprint: String,
     registry_fingerprint: String,
     destination_root: PathBuf,
 }
@@ -230,12 +222,10 @@ impl PreparedRestore {
             .lock()
             .map_err(|_| "DBロックを取得できません")?;
         validate_registry_addition(&db, sealed.connection())?;
-        let merge = sealed.global_merge(&db, cancelled)?;
         let required = required_bytes(&db, &sealed, &ids)?
             .checked_add(reservation_bytes(&ids, cancelled)?)
             .ok_or("復元確認容量が範囲外です")?;
         check_capacity(&storage.root, required)?;
-        let receipt = merge.receipt();
         let next = RestorePreview {
             confirmation_id: Uuid::new_v4().to_string(),
             batch_id: self.preview.batch_id.clone(),
@@ -254,13 +244,9 @@ impl PreparedRestore {
             deleted_audio_asset_count: self.archive.deleted_audio.asset_count(),
             available_bytes: crate::audio_import::available_bytes(&storage.root)?,
             registry: RegistryCounts::read(&self.archive.database)?,
-            vocabulary_added: receipt.added,
-            vocabulary_deduplicated: receipt.deduplicated,
-            vocabulary_conflicts: receipt.conflicts.iter().map(|c| c.term.clone()).collect(),
         };
         check_cancelled(cancelled)?;
         self.archive.verify_validation_database(cancelled)?;
-        self.vocabulary_fingerprint = merge.confirmation_fingerprint().into();
         self.registry_fingerprint = super::super::voice::book_hash(&db)?;
         self.preview = next;
         drop(db);
@@ -316,17 +302,10 @@ impl PreparedRestore {
         let outcome = storage.publish_restore_confirmed(
             &sealed,
             &ids,
-            (
-                &self.vocabulary_fingerprint,
-                self.preview.required_bytes,
-                &self.registry_fingerprint,
-            ),
+            (self.preview.required_bytes, &self.registry_fingerprint),
             cancelled,
         )?;
-        let (already_published, counts) = match outcome {
-            Publication::Published { vocabulary, .. } => (false, Some(vocabulary)),
-            Publication::AlreadyPublished => (true, None),
-        };
+        let already_published = matches!(outcome, Publication::AlreadyPublished);
         // No cancellation/error after commit can turn successful publication into
         // a cleanup path. Receipt construction uses only already owned values.
         Ok(RestoreReceipt {
@@ -337,9 +316,6 @@ impl PreparedRestore {
             deleted_audio_asset_count: self.archive.deleted_audio.asset_count(),
             already_published,
             registry: self.preview.registry.clone(),
-            vocabulary_added: counts.as_ref().map(|r| r.added),
-            vocabulary_deduplicated: counts.as_ref().map(|r| r.deduplicated),
-            vocabulary_conflicts: counts.map(|r| r.conflicts.into_iter().map(|c| c.term).collect()),
         })
     }
 
@@ -358,9 +334,6 @@ impl PreparedRestore {
             deleted_audio_asset_count: self.archive.deleted_audio.asset_count(),
             already_published: true,
             registry: self.preview.registry.clone(),
-            vocabulary_added: None,
-            vocabulary_deduplicated: None,
-            vocabulary_conflicts: None,
         })
     }
 }
@@ -432,11 +405,7 @@ impl Storage {
                 required_bytes: 0,
                 available_bytes: 0,
                 registry: RegistryCounts::default(),
-                vocabulary_added: 0,
-                vocabulary_deduplicated: 0,
-                vocabulary_conflicts: vec![],
             },
-            vocabulary_fingerprint: String::new(),
             registry_fingerprint: String::new(),
             destination_root: self.root.clone(),
         };
