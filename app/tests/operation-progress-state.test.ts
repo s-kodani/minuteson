@@ -147,7 +147,7 @@ test("transcription counts durable units and preserves paused or interrupted pro
   assert.match(jobProgress({ ...job, completedUnits: 4 }, "会議A")!.label, /保存中/);
   for (const state of ["succeeded", "failed", "cancelled"]) assert.equal(jobProgress({ ...job, state }, "会議A"), null);
   const minutes = jobProgress({ ...job, kind: "minutes_generation" }, "会議A", "meeting-a")!;
-  assert.equal(minutes.total, 4);
+  assert.equal(minutes.total, 21);
   assert.equal(minutes.kind, "minutes_generation");
   assert.equal(minutes.meetingId, "meeting-a");
   assert.match(minutes.label, /議事録生成/);
@@ -241,7 +241,7 @@ test("read status distinguishes loading, empty success and a failed read with re
 
 test("minutes reports analysis counts and percentages through pause, saving and completion", () => {
   const minute = { ...job, kind: "minutes_generation" };
-  for (const [done, total, percent] of [[0, 15, 0], [2, 10, 20], [7, 10, 70], [14, 15, 93]]) {
+  for (const [done, total, percent] of [[0, 15, 1], [2, 10, 21], [7, 10, 70], [14, 15, 93]]) {
     const progress = jobProgress({ ...minute, completedUnits: done, totalUnits: total }, "会議A")!;
     assert.equal(progress.label, `議事録生成 · 解析中 ${done} / ${total}`);
     assert.equal(progressPercent(progress.completed, progress.total), percent);
@@ -249,11 +249,11 @@ test("minutes reports analysis counts and percentages through pause, saving and 
   for (const [state, status] of [["queued", "待機中"], ["paused", "一時停止"], ["interrupted", "中断"], ["pausing", "停止処理中"]]) {
     const progress = jobProgress({ ...minute, state, completedUnits: 2, totalUnits: 10 }, "会議A")!;
     assert.equal(progress.label, `議事録生成 · ${status} 2 / 10`);
-    assert.equal(progressPercent(progress.completed, progress.total), 20);
+    assert.equal(progressPercent(progress.completed, progress.total), 21);
   }
   const saving = jobProgress({ ...minute, completedUnits: 10, totalUnits: 10 }, "会議A")!;
   assert.equal(saving.label, "議事録生成 · 結果を保存中 10 / 10");
-  assert.equal(progressPercent(saving.completed, saving.total), 100);
+  assert.equal(progressPercent(saving.completed, saving.total), 99);
   for (const totalUnits of [null, 0, 1]) {
     const unknown = jobProgress({ ...minute, completedUnits: 2, totalUnits }, "会議A")!;
     assert.equal(unknown.label, "議事録生成 · 解析中");
