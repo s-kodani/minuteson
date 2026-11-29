@@ -10,7 +10,13 @@ mod memory;
 pub(crate) mod model_budget;
 mod optimization;
 pub(crate) mod runtime;
-use crate::storage::{JobSnapshot, JobSpec, MinutesInput, MinutesJobRequest, Storage};
+use crate::analysis_worker::{job_context::JobContext, runners::JobRunner};
+use crate::storage::model_profiles::jobs::FixedModel;
+#[cfg(test)]
+use crate::storage::JobSpec;
+use crate::storage::{JobSnapshot, MinutesJobRequest, Storage};
+use crate::storage::{NotificationCheck, NotificationOutput};
+use mon_contracts::ProcessingError;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -132,9 +138,8 @@ fn artifact_type(name: &str) -> Result<&'static str, String> {
         _ => Err("未対応の生成結果ファイルです".into()),
     }
 }
-fn read_artifact(storage: &Storage, meeting: &str, artifact: &Artifact) -> Result<Vec<u8>, String> {
-    storage.read_inference_artifact(
-        meeting,
+fn read_artifact(context: &JobContext<'_>, artifact: &Artifact) -> Result<Vec<u8>, String> {
+    context.artifacts().read(
         &artifact.id,
         &artifact.hash,
         artifact_type(&artifact.name)?,
@@ -142,14 +147,11 @@ fn read_artifact(storage: &Storage, meeting: &str, artifact: &Artifact) -> Resul
     )
 }
 fn verify_task_artifacts(
-    storage: &Storage,
-    meeting: &str,
+    context: &JobContext<'_>,
     task: &Task,
     artifacts: &[Artifact],
 ) -> Result<Value, String> {
-    verify_task_bytes(task, artifacts, |artifact| {
-        read_artifact(storage, meeting, artifact)
-    })
+    verify_task_bytes(task, artifacts, |artifact| read_artifact(context, artifact))
 }
 // The restore codec must use the same prompt/schema/local-result checks as the
 // runtime without needing an available engine or a live Storage instance.
@@ -181,30 +183,50 @@ fn verify_task_bytes(
     llama::validate_markdown_bound(&raw, &task.schema)?;
     Ok(raw)
 }
-pub(crate) fn process_observed(
-    storage: &Storage,
-    job_id: &str,
-    stopping: &impl Fn() -> bool,
-    progress: &impl Fn(JobSnapshot),
+pub(crate) struct Runner;
+
+impl JobRunner for Runner {
+    fn fixed_model(&self) -> FixedModel {
+        FixedModel::Llama
+    }
+
+    fn notification_output(
+        &self,
+        check: NotificationCheck<'_>,
+    ) -> Result<NotificationOutput, String> {
+        check.minutes()
+    }
+
+    fn run(&self, context: &JobContext<'_>) -> Result<(), ProcessingError> {
+        run(context, &|runtime| {
+            crate::internal_logs::runtime(&runtime);
+            context.emit("minutes-runtime-progress", runtime);
+        })
+        .map(|_| ())
+        .map_err(ProcessingError::from)
+    }
+}
+
+fn run(
+    context: &JobContext<'_>,
     observe: &impl Fn(runtime::Progress),
 ) -> Result<Option<String>, String> {
-    let (spec, _) = storage.fixed_job_input(job_id)?;
+    let (spec, _) = context.fixed_input()?;
     if markdown_job::is_markdown(&spec) {
-        return markdown_job::process_observed(storage, job_id, stopping, progress, observe);
+        return markdown_job::run(context, observe);
     }
     Err(REMOVED_GENERATION.into())
 }
+
+#[cfg(test)]
 pub(crate) fn process(
     storage: &Storage,
     job_id: &str,
     stopping: &impl Fn() -> bool,
     progress: &impl Fn(JobSnapshot),
 ) -> Result<Option<String>, String> {
-    let (spec, _) = storage.fixed_job_input(job_id)?;
-    if !markdown_job::is_markdown(&spec) {
-        // Never launch an old structured worker, change its checkpoint, or
-        // create another candidate.
-        return Err(REMOVED_GENERATION.into());
-    }
-    markdown_job::process(storage, job_id, stopping, progress)
+    run(
+        &JobContext::for_test(storage, job_id, stopping, progress)?,
+        &|_| {},
+    )
 }

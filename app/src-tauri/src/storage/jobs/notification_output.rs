@@ -1,0 +1,163 @@
+use super::*;
+
+/// 一つの読取トランザクションで固定入力と公開済みの成果物を照合する。
+pub(crate) struct NotificationCheck<'a> {
+    transaction: &'a rusqlite::Transaction<'a>,
+    job: JobSnapshot,
+    spec: JobSpec,
+    checkpoint: Option<Value>,
+}
+
+impl<'a> NotificationCheck<'a> {
+    pub(super) fn new(
+        transaction: &'a rusqlite::Transaction<'a>,
+        job: JobSnapshot,
+        spec: JobSpec,
+        checkpoint: Option<Value>,
+    ) -> Self {
+        Self {
+            transaction,
+            job,
+            spec,
+            checkpoint,
+        }
+    }
+
+    pub(crate) fn completion(self) -> Result<NotificationOutput, String> {
+        let Self {
+            transaction,
+            job,
+            checkpoint,
+            ..
+        } = self;
+        let details = crate::speaker_completion::result::notification_summary(
+            &job,
+            checkpoint.as_ref(),
+            transaction,
+        )?;
+        Ok(NotificationOutput {
+            content_hash: job.spec_hash.clone(),
+            job,
+            publication_state: "completion".into(),
+            warnings: details,
+        })
+    }
+
+    pub(crate) fn voice(self) -> Result<NotificationOutput, String> {
+        let Self {
+            job, checkpoint, ..
+        } = self;
+        crate::voice::result::validate_notification(&job, checkpoint.as_ref())?;
+        Ok(NotificationOutput {
+            content_hash: job.spec_hash.clone(),
+            job,
+            publication_state: "voice".into(),
+            warnings: vec![],
+        })
+    }
+
+    pub(crate) fn minutes(self) -> Result<NotificationOutput, String> {
+        let Self {
+            transaction,
+            job,
+            spec,
+            checkpoint,
+        } = self;
+        if !crate::generation::markdown_job::is_markdown(&spec) {
+            return Err("旧形式の議事録生成結果には対応していません".into());
+        }
+        verify_latest_checkpoint(transaction, &job.id)?;
+        if job.output_analysis_id.is_some()
+            || job.total_units != Some(job.completed_units)
+            || job.completed_units < 1
+        {
+            return Err("議事録Markdownの完了状態が不正です".into());
+        }
+        let hash = checkpoint
+            .as_ref()
+            .and_then(|c| c["markdownHash"].as_str())
+            .filter(|h| valid_hash(h))
+            .ok_or("議事録の生成結果ハッシュがありません")?
+            .to_string();
+        let target: crate::storage::minutes_markdown::GenerationTarget =
+            serde_json::from_value(spec.parameters["generation"]["markdownTarget"].clone())
+                .map_err(|e| e.to_string())?;
+        let base = target.expected.as_ref().map_or(0, |s| s.lock_version);
+        if target.schema_version != 1
+            || base < 0
+            || target
+                .expected
+                .as_ref()
+                .is_some_and(|s| s.lock_version < 1 || !valid_hash(&s.content_hash))
+        {
+            return Err("議事録の固定保存条件が不正です".into());
+        }
+        let saved_lock = base.checked_add(1).ok_or("議事録の保存状態が不正です")?;
+        let current = crate::storage::minutes_markdown::read(transaction, &job.meeting_id)?
+            .ok_or("保存した議事録がありません")?;
+        if current.lock_version < saved_lock
+            || current.operation_id != job.operation_id && current.lock_version == saved_lock
+            || current.operation_id == job.operation_id
+                && (current.lock_version != saved_lock || current.content_hash != hash)
+        {
+            return Err("議事録の保存結果が一致しません。成功通知を保留します".into());
+        }
+        let publication_state = if current.operation_id == job.operation_id {
+            "markdown"
+        } else {
+            "superseded"
+        }
+        .to_string();
+        let warnings = crate::generation::markdown_job::notification_warnings(
+            &spec,
+            checkpoint.as_ref().ok_or("議事録の生成結果がありません")?,
+        )?;
+        Ok(NotificationOutput {
+            job,
+            content_hash: hash,
+            publication_state,
+            warnings,
+        })
+    }
+
+    pub(crate) fn analysis(self) -> Result<NotificationOutput, String> {
+        let Self {
+            transaction, job, ..
+        } = self;
+        let id = job
+            .output_analysis_id
+            .as_deref()
+            .ok_or("保存結果の解析版がありません")?;
+        let computed = crate::storage::revisions::analysis_content_hash(transaction, id)?;
+        let (content_hash, publication_state): (String, String) = transaction
+            .query_row(
+                "SELECT content_hash, publication_state FROM analysis_revisions WHERE id=?1 AND meeting_id=?2 AND publication_state IN ('candidate','committed')",
+                params![id, job.meeting_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .ok_or("ジョブと保存結果の会議または公開状態が一致しません")?;
+        if !valid_hash(&content_hash) || content_hash != computed {
+            return Err("保存結果の内容が変更されています。成功通知を保留します".into());
+        }
+        let count: i64 = transaction.query_row(
+            "SELECT coalesce(json_array_length(json_extract(config_json,'$.reviewRanges')),0) FROM analysis_revisions WHERE id=?1",
+            params![id],
+            |row| row.get(0),
+        ).map_err(|e| e.to_string())?;
+        let warnings = if count > 0 {
+            vec![format!(
+                "認識できない区間が{count}件あります。会議を開いて音声を確認してください。"
+            )]
+        } else {
+            vec![]
+        };
+        Ok(NotificationOutput {
+            job,
+            content_hash,
+            publication_state,
+            warnings,
+        })
+    }
+}

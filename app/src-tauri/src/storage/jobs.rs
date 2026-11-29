@@ -3,6 +3,9 @@ use rusqlite::{Row, TransactionBehavior};
 use serde::Deserialize;
 use serde_json::Value;
 
+mod notification_output;
+pub(crate) use notification_output::NotificationCheck;
+
 const MAX_CHECKPOINT_BYTES: usize = 1024 * 1024;
 
 pub use mon_contracts::{JobKind, JobState, PauseReason};
@@ -77,6 +80,17 @@ pub(crate) struct NotificationOutput {
     pub warnings: Vec<String>,
 }
 
+fn supports_execution_progress(kind: JobKind) -> bool {
+    matches!(
+        kind,
+        JobKind::SpeakerCompletion
+            | JobKind::VoiceMatching
+            | JobKind::VoiceRegistration
+            | JobKind::Transcription
+            | JobKind::Diarization
+    )
+}
+
 impl Storage {
     // Read the exact output, not the UI's bounded candidate history. One
     // transaction binds the immutable job, meeting ownership and stored hash.
@@ -94,130 +108,8 @@ impl Storage {
             return Err("通知対象の処理は成功していません".into());
         }
         let (spec, checkpoint) = read_fixed_input(&tx, job_id)?;
-        if spec.kind == JobKind::SpeakerCompletion {
-            let details = crate::speaker_completion::result::notification_summary(
-                &job,
-                checkpoint.as_ref(),
-                &tx,
-            )?;
-            return Ok(NotificationOutput {
-                content_hash: job.spec_hash.clone(),
-                job,
-                publication_state: "completion".into(),
-                warnings: details,
-            });
-        }
-        if matches!(
-            spec.kind,
-            JobKind::VoiceRegistration | JobKind::VoiceMatching
-        ) {
-            crate::voice::result::validate_notification(&job, checkpoint.as_ref())?;
-            return Ok(NotificationOutput {
-                content_hash: job.spec_hash.clone(),
-                job,
-                publication_state: "voice".into(),
-                warnings: vec![],
-            });
-        }
-        if job.kind == "minutes_generation" && crate::generation::markdown_job::is_markdown(&spec) {
-            verify_latest_checkpoint(&tx, job_id)?;
-            if job.output_analysis_id.is_some()
-                || job.total_units != Some(job.completed_units)
-                || job.completed_units < 1
-            {
-                return Err("議事録Markdownの完了状態が不正です".into());
-            }
-            let hash = checkpoint
-                .as_ref()
-                .and_then(|c| c["markdownHash"].as_str())
-                .filter(|h| valid_hash(h))
-                .ok_or("議事録の生成結果ハッシュがありません")?
-                .to_string();
-            let target: super::minutes_markdown::GenerationTarget =
-                serde_json::from_value(spec.parameters["generation"]["markdownTarget"].clone())
-                    .map_err(|e| e.to_string())?;
-            let base = target.expected.as_ref().map_or(0, |s| s.lock_version);
-            if target.schema_version != 1
-                || base < 0
-                || target
-                    .expected
-                    .as_ref()
-                    .is_some_and(|s| s.lock_version < 1 || !valid_hash(&s.content_hash))
-            {
-                return Err("議事録の固定保存条件が不正です".into());
-            }
-            let saved_lock = base.checked_add(1).ok_or("議事録の保存状態が不正です")?;
-            let current = super::minutes_markdown::read(&tx, &job.meeting_id)?
-                .ok_or("保存した議事録がありません")?;
-            if current.lock_version < saved_lock
-                || current.operation_id != job.operation_id && current.lock_version == saved_lock
-                || current.operation_id == job.operation_id
-                    && (current.lock_version != saved_lock || current.content_hash != hash)
-            {
-                return Err("議事録の保存結果が一致しません。成功通知を保留します".into());
-            }
-            let publication_state = if current.operation_id == job.operation_id {
-                "markdown"
-            } else {
-                "superseded"
-            }
-            .to_string();
-            let warnings = crate::generation::markdown_job::notification_warnings(
-                &spec,
-                checkpoint.as_ref().ok_or("議事録の生成結果がありません")?,
-            )?;
-            return Ok(NotificationOutput {
-                job,
-                content_hash: hash,
-                publication_state,
-                warnings,
-            });
-        }
-        let (id, table, computed) = match job.kind.as_str() {
-            "transcription" | "diarization" => {
-                let id = job
-                    .output_analysis_id
-                    .as_deref()
-                    .ok_or("保存結果の解析版がありません")?;
-                (
-                    id,
-                    "analysis_revisions",
-                    super::revisions::analysis_content_hash(&tx, id)?,
-                )
-            }
-            "minutes_generation" => return Err("旧形式の議事録生成結果には対応していません".into()),
-            _ => return Err("通知対象の処理種別が不正です".into()),
-        };
-        // Table name comes only from the fixed match above, never caller input.
-        let query = format!("SELECT content_hash, publication_state FROM {table} WHERE id=?1 AND meeting_id=?2 AND publication_state IN ('candidate','committed')");
-        let (content_hash, publication_state): (String, String) = tx
-            .query_row(&query, params![id, job.meeting_id], |row| {
-                Ok((row.get(0)?, row.get(1)?))
-            })
-            .optional()
-            .map_err(|e| e.to_string())?
-            .ok_or("ジョブと保存結果の会議または公開状態が一致しません")?;
-        if !valid_hash(&content_hash) || content_hash != computed {
-            return Err("保存結果の内容が変更されています。成功通知を保留します".into());
-        }
-        let warnings = if matches!(job.kind.as_str(), "transcription" | "diarization") {
-            let count:i64=tx.query_row("SELECT coalesce(json_array_length(json_extract(config_json,'$.reviewRanges')),0) FROM analysis_revisions WHERE id=?1",params![id],|r|r.get(0)).map_err(|e|e.to_string())?;
-            if count > 0 {
-                vec![format!(
-                    "認識できない区間が{count}件あります。会議を開いて音声を確認してください。"
-                )]
-            } else {
-                vec![]
-            }
-        } else {
-            vec![]
-        };
-        Ok(NotificationOutput {
-            job,
-            content_hash,
-            publication_state,
-            warnings,
-        })
+        crate::analysis_worker::runners::get(job.kind)
+            .notification_output(NotificationCheck::new(&tx, job, spec, checkpoint))
     }
 
     pub(crate) fn resume_recording_jobs(&self) -> Result<(), String> {
@@ -593,15 +485,7 @@ impl Storage {
     }
 
     fn decorate_execution_progress(&self, job: &mut JobSnapshot) {
-        if matches!(
-            job.kind.as_str(),
-            "speaker_completion"
-                | "voice_matching"
-                | "voice_registration"
-                | "transcription"
-                | "diarization"
-        ) && job.state == "running"
-        {
+        if supports_execution_progress(job.kind) && job.state == "running" {
             job.execution_progress = self
                 .execution_progress
                 .lock()
@@ -621,15 +505,7 @@ impl Storage {
             return Err("話者補完の表示進捗が不正です".into());
         }
         let mut job = self.get_job(id)?;
-        if !matches!(
-            job.kind.as_str(),
-            "speaker_completion"
-                | "voice_matching"
-                | "voice_registration"
-                | "transcription"
-                | "diarization"
-        ) || job.state != "running"
-        {
+        if !supports_execution_progress(job.kind) || job.state != "running" {
             return Ok(job);
         }
         let mut map = self

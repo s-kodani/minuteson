@@ -93,7 +93,8 @@ pub(crate) use draft_splits::DraftUtteranceAudioRequest;
 pub use drafts::{TranscriptDraft, TranscriptDraftPayload};
 pub(crate) use exports::ExportRecord;
 pub(crate) use jobs::{
-    ExecutionProgress, JobKind, JobSnapshot, JobSpec, NotificationJob, NotificationOutput,
+    ExecutionProgress, JobKind, JobSnapshot, JobSpec, NotificationCheck, NotificationJob,
+    NotificationOutput,
 };
 pub(crate) use meeting_playback::{
     MeetingAudioSummary, MeetingIntervalRequest, MeetingPlaybackMode, MeetingPlaybackRequest,
@@ -105,7 +106,7 @@ pub(crate) use recordings::valid_microphone_uid;
 pub use recordings::RecordingConfig;
 #[cfg(test)]
 pub(crate) use revisions::CommittedAnalysis;
-pub(crate) use transcription::RecordedAudioPlan;
+pub(crate) use transcription::{RecordedAudioPlan, TrackPlan};
 pub(crate) use ui_preferences::{UiPreferences, UiPreferencesSnapshot};
 pub(crate) use vocabulary::{
     VocabularyBook, VocabularyEntry, VocabularySnapshot, VocabularyStamp, VocabularyView,

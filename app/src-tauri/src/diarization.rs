@@ -5,7 +5,14 @@ pub(crate) mod runtime;
 // The feature extractor has its own fixed helper identity.
 pub(crate) mod embedding;
 pub(crate) mod known;
+use crate::analysis_worker::{
+    job_context::JobContext,
+    runners::{FollowUpError, JobRunner},
+};
+use crate::storage::model_profiles::jobs::FixedModel;
 use crate::storage::model_profiles::jobs::{self as managed, Execution};
+use crate::storage::{NotificationCheck, NotificationOutput};
+use mon_contracts::ProcessingError;
 pub(crate) mod sherpa;
 pub(crate) mod timeline;
 
@@ -115,13 +122,14 @@ pub(crate) fn retry_preflight(
     raw: Option<&serde_json::Value>,
     cancelled: &impl Fn() -> bool,
 ) -> Result<(), String> {
-    let parameters = checked_parameters(storage, spec, &job.id)?;
+    let context = JobContext::for_test(storage, &job.id, cancelled, &|_| {})?;
+    let parameters = known::checked_parameters(&context, spec)?;
     let optimization =
         crate::processing_optimization::Scope::enter(parameters.optimization_version)?;
     let checkpoint = checked_checkpoint(job, raw.cloned())?;
-    preflight(storage, spec, &parameters, cancelled)?;
+    known::preflight(&context, spec, &parameters, cancelled)?;
     for output in &checkpoint.outputs {
-        load_output(storage, spec, &parameters, output, cancelled)?;
+        known::load_output(&context, spec, &parameters, output, cancelled)?;
     }
     if cancelled() {
         return Err("話者分離再試行の照合を中断しました".into());
@@ -301,9 +309,6 @@ fn validate_attribution_policy(p: &Parameters) -> Result<(), String> {
     }
     Ok(())
 }
-fn checked_parameters(storage: &Storage, spec: &JobSpec, job: &str) -> Result<Parameters, String> {
-    known::checked_parameters(storage, spec, job)
-}
 fn checked_checkpoint(
     job: &JobSnapshot,
     raw: Option<serde_json::Value>,
@@ -324,22 +329,45 @@ fn checked_checkpoint(
     }
     Ok(checkpoint)
 }
-fn preflight(
-    storage: &Storage,
-    spec: &JobSpec,
-    parameters: &Parameters,
-    cancelled: &impl Fn() -> bool,
-) -> Result<Vec<crate::playback::PreparedAudio>, String> {
-    known::preflight(storage, spec, parameters, cancelled)
-}
-fn load_output(
-    storage: &Storage,
-    spec: &JobSpec,
-    parameters: &Parameters,
-    output: &UnitOutput,
-    cancelled: &impl Fn() -> bool,
-) -> Result<Vec<Segment>, String> {
-    known::load_output(storage, spec, parameters, output, cancelled).map(|r| r.segments)
+pub(crate) struct Runner;
+
+impl JobRunner for Runner {
+    fn fixed_model(&self) -> FixedModel {
+        FixedModel::Sherpa("diarization")
+    }
+
+    fn notification_output(
+        &self,
+        check: NotificationCheck<'_>,
+    ) -> Result<NotificationOutput, String> {
+        check.analysis()
+    }
+
+    fn run(&self, context: &JobContext<'_>) -> Result<(), ProcessingError> {
+        known::run(context, &|runtime| {
+            context.emit("diarization-runtime-progress", runtime);
+        })
+        .map(|_| ())
+        .map_err(ProcessingError::from)
+    }
+
+    fn after_success(
+        &self,
+        context: &JobContext<'_>,
+        job: &JobSnapshot,
+    ) -> Result<(), FollowUpError> {
+        let result = context.diarization_result();
+        if result.is_current(job.output_analysis_id.as_deref()) {
+            result
+                .schedule_follow_up()
+                .map_err(|detail| FollowUpError {
+                    category: "speaker_completion",
+                    message: Some(format!("話者補完の開始を確認できません：{}", detail)),
+                    detail,
+                })?;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -349,15 +377,8 @@ pub(crate) fn process(
     stopping: &impl Fn() -> bool,
     progress: &impl Fn(JobSnapshot),
 ) -> Result<Option<String>, String> {
-    process_observed(storage, job_id, stopping, progress, &|_| {})
-}
-
-pub(crate) fn process_observed(
-    storage: &Storage,
-    job_id: &str,
-    stopping: &impl Fn() -> bool,
-    progress: &impl Fn(JobSnapshot),
-    runtime_progress: &impl Fn(runtime::Progress),
-) -> Result<Option<String>, String> {
-    known::process_observed(storage, job_id, stopping, progress, runtime_progress)
+    known::run(
+        &JobContext::for_test(storage, job_id, stopping, progress)?,
+        &|_| {},
+    )
 }
