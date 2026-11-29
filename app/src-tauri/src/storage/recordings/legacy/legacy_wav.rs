@@ -130,7 +130,7 @@ pub(super) fn migrate_registered(
     if prefixes.is_empty() {
         return Ok(None);
     }
-    let (mic, system) = flac::canonical_maps(&manifest, &prefixes)?;
+    let (mic, system) = clock::canonical_maps(&manifest, &prefixes)?;
     if !mic_missing {
         manifest.microphone.clock_segments = Some(mic);
     }
@@ -224,7 +224,7 @@ pub(super) fn migrate_registered(
 /// The caller owns the closed recording and has already admitted its native
 /// manifest (normal completion) or exact partial-review generation.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn save(
+pub(in crate::storage::recordings) fn save(
     storage: &Storage,
     session: &RecordingSession,
     base: &Path,
@@ -719,7 +719,7 @@ pub(super) fn save(
         insert_capture_asset(&tx, &session.meeting_id, &manifest, "application/json", now)?;
     let audio_id = insert_capture_asset(&tx, &session.meeting_id, &wave, "audio/wav", now)?;
     let track = Uuid::new_v4().to_string();
-    let mut track_config = serde_json::json!({"policy":super::super::meeting_audio::POLICY,"legacyMixPolicy":"constant_gain_v1"});
+    let mut track_config = serde_json::json!({"policy":crate::storage::meeting_audio::POLICY,"legacyMixPolicy":"constant_gain_v1"});
     if partial {
         track_config["partial_recovery"] = document["partialRecovery"].clone();
     }
@@ -743,7 +743,7 @@ pub(super) fn save(
         params![session.meeting_id,duration_us,started,now,initial_version]).map_err(|error|error.to_string())?;
     tx.execute("INSERT INTO meeting_audio_commits(meeting_id,track_id,manifest_asset_id,manifest_hash,frames,source_json,cleanup_json,phase,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,'committed',?8)",
         params![session.meeting_id,track,manifest_id,manifest.hash,frames as i64,serde_json::json!({"legacyRecording":session.id,"inputHash":key,"policy":"legacy_capture_constant_gain_v1","partialRecovery":document["partialRecovery"]}).to_string(),serde_json::to_string(&retired).map_err(|error|error.to_string())?,now]).map_err(|error|error.to_string())?;
-    super::super::analysis_flows::ensure_flow(&tx, &session.meeting_id)?;
+    crate::storage::analysis_flows::ensure_flow(&tx, &session.meeting_id)?;
     let saved = load_session(&tx, &session.id)?.ok_or("旧録音WAVの保存結果がありません")?;
     tx.commit().map_err(|error| error.to_string())?;
     drop(db);
@@ -758,7 +758,7 @@ mod tests {
     #[test]
     fn damaged_legacy_suffix_saves_only_healthy_leading_audio_and_keeps_every_source() {
         for problem in ["receipt", "pcm", "clock"] {
-            let fixture = super::super::partial_test_fixture();
+            let fixture = crate::storage::recordings::partial_test_fixture();
             for lane in ["microphone", "system"] {
                 let receipt = fixture.base.join(format!("raw-{lane}-00000002.json"));
                 match problem {
@@ -827,7 +827,7 @@ mod tests {
 
     #[test]
     fn restored_legacy_session_cannot_mint_native_prefix_recovery_authority() {
-        let fixture = super::super::partial_test_fixture();
+        let fixture = crate::storage::recordings::partial_test_fixture();
         fixture.storage.connection.lock().unwrap().execute(
             "INSERT INTO restore_provenance(id,meeting_id,domain,entity_key,source_archive,source_scope,source_key,restore_batch,restored_at) VALUES(?1,?2,'meetings',?2,'archive','meetings','original-meeting','batch',0)",
             params![Uuid::new_v4().to_string(), fixture.session.meeting_id],
@@ -844,7 +844,7 @@ mod tests {
     #[test]
     fn failed_partial_new_source_generation_keeps_previous_pending_wav_unchanged() {
         use std::os::unix::fs::OpenOptionsExt;
-        let fixture = super::super::partial_test_fixture();
+        let fixture = crate::storage::recordings::partial_test_fixture();
         let review = fixture
             .storage
             .review_partial_recording(&fixture.session.id)
@@ -937,7 +937,7 @@ mod tests {
     fn registered_legacy_save_rescues_raw_without_recreating_flac() {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
         for damaged_derived in [false, true] {
-            let fixture = super::super::partial_test_fixture();
+            let fixture = crate::storage::recordings::partial_test_fixture();
             let write = |path: &Path, value: &serde_json::Value| {
                 let mut file = File::create(path).unwrap();
                 file.write_all(&serde_json::to_vec(value).unwrap()).unwrap();
@@ -1104,7 +1104,7 @@ mod tests {
 
     #[test]
     fn partial_legacy_prefix_goes_directly_to_wav_with_old_gain_and_keeps_originals() {
-        let fixture = super::super::partial_test_fixture();
+        let fixture = crate::storage::recordings::partial_test_fixture();
         let reviewed = fixture
             .storage
             .review_partial_recording(&fixture.session.id)
