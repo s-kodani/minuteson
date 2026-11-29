@@ -41,7 +41,7 @@ const automaticMergeChoices = [{value:500,label:"従来（分けやすい）"},{
 const engines = [{ engine: "asr", label: "文字起こし" }, { engine: "sherpa-onnx", label: "話者分離" }, { engine: "llama.cpp", label: "議事録生成" }];
 const recommendedModelIds = new Set([
   "reazonspeech-k2-v2-fp32",
-  "sherpa-1138-pyannote3-eres2net-base",
+  "sherpa-1138-pyannote3-int8-titanet-small",
   "llama-b11960-gemma4-e4b-it-q4km",
 ]);
 function modelOptionLabel(choice: ModelChoice): string {
