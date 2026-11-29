@@ -5,7 +5,7 @@ import { ToastNotice, toasts } from "./toast";
 import { toastKey } from "./toast-state";
 import { JobNotificationTracker, jobFailureDetail, jobGroup, jobName, verifiedJobOutput, type JobNotice, type NotificationJob } from "./job-notification-state";
 import { usePublishJobReadStatus, usePublishProgress } from "./operation-progress";
-import { acceptMinutesRuntime, minutesRuntimeDetail, type MinutesRuntime } from "./minutes-runtime-state";
+import { observeMinutesRuntime, reconcileMinutesRuntime, type MinutesRuntimeState } from "./minutes-runtime-state";
 import { acceptDiarizationRuntime, diarizationRuntimeProgress, type DiarizationRuntime } from "./diarization-runtime-state";
 import { jobProgress } from "./operation-progress-state";
 import { minutesAdmissions, minutesProgressId } from "./minutes-generation-admission";
@@ -78,15 +78,15 @@ export function JobNotifications({ locked, onOpen }: { locked: boolean; onOpen: 
   const [issues, setIssues] = useState<NotificationJob[]>([]);
   const [jobReadError, setJobReadError] = useState<string | null>(null);
   usePublishJobReadStatus(jobReadError);
-  const [runtime, setRuntime] = useState(new Map<string, MinutesRuntime>());
+  const [runtime, setRuntime] = useState(new Map<string, MinutesRuntimeState>());
   const [diarizationRuntime, setDiarizationRuntime] = useState(new Map<string, DiarizationRuntime>());
   const retried = new Set(progressJobs.map(job => job.retryOfJobId));
   const acceptedJobs = admissions.flatMap(item => item.job ? [{ ...item.job, meetingTitle: item.meetingTitle, analysisOperation: null }] : []);
   usePublishProgress("analysis-jobs", [...preparing, ...[...progressJobs, ...acceptedJobs].filter(job => !retried.has(job.id)).map(job => {
-    const progress = jobProgress(job, job.meetingTitle, job.meetingId);
+    const progress = jobProgress(job, job.meetingTitle, job.meetingId, runtime.get(job.id));
     if (!progress) return null;
     if (job.kind === "minutes_generation") {
-      return { ...progress, id: minutesProgressId(job.meetingId, job.operationId), detail: minutesRuntimeDetail(job, runtime.get(job.id)) ?? progress.detail };
+      return { ...progress, id: minutesProgressId(job.meetingId, job.operationId) };
     }
     const startedAtMs = job.analysisOperation ? transcriptionAdmissions.flowStarts.get(job.analysisOperation.id) ?? job.analysisOperation.startedAtMs : progress.startedAtMs;
     return diarizationRuntimeProgress(job, { ...progress, startedAtMs }, diarizationRuntime.get(job.id));
@@ -125,7 +125,19 @@ export function JobNotifications({ locked, onOpen }: { locked: boolean; onOpen: 
             const state = tracker.ingest(rows);
             transcriptionAdmissions.observe(rows as NotificationJob[]);
             setProgressJobs(state.jobs);
-            setRuntime(prior => new Map([...prior].filter(([id, value]) => state.jobs.some(job => job.id === id && job.state === "running" && job.attempt === value.attempt && job.specHash === value.specHash && job.completedUnits <= value.unitIndex))));
+            setRuntime(prior => {
+              const next = new Map(prior);
+              for (const job of state.jobs) if (job.kind === "minutes_generation") {
+                const value = reconcileMinutesRuntime(next.get(job.id), job);
+                if (value) next.set(job.id, value); else next.delete(job.id);
+              }
+              // 一覧より先に届く実行イベントも保持し、メモリ使用量に上限を設ける。
+              for (const [id] of next) {
+                if (next.size <= 128) break;
+                next.delete(id);
+              }
+              return next;
+            });
             setDiarizationRuntime(prior => new Map([...prior].filter(([id, value]) => state.jobs.some(job => job.id === id && job.state === "running" && job.attempt === value.attempt && job.specHash === value.specHash && job.completedUnits <= value.unitIndex))));
             setJobReadError("");
             setIssues(state.issues);
@@ -166,12 +178,11 @@ export function JobNotifications({ locked, onOpen }: { locked: boolean; onOpen: 
     void listen<unknown>("minutes-runtime-progress", event => {
       if (disposed) return;
       setRuntime(prior => {
-        const id = (event.payload as Partial<MinutesRuntime> | null)?.jobId;
+        const id = (event.payload as { jobId?: unknown } | null)?.jobId;
         if (typeof id !== "string") return prior;
-        const accepted = acceptMinutesRuntime(prior.get(id), event.payload);
+        const accepted = observeMinutesRuntime(prior.get(id), event.payload);
         if (!accepted || accepted === prior.get(id)) return prior;
         const next = new Map(prior); next.set(id, accepted);
-        // Authoritative job reads prune ended jobs every three seconds.
         if (next.size > 128) next.delete(next.keys().next().value!);
         return next;
       });
