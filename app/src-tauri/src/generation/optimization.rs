@@ -526,6 +526,7 @@ mod tests {
         let runtime = resident::Snapshot {
             gpu: None,
             continuous_vad: false,
+            windows_continuous_vad_libraries: None,
             protocol: 1,
             engine: "llama".into(),
             name: "mon-llama-worker".into(),
@@ -565,6 +566,7 @@ mod tests {
         let mut runtime = resident::Snapshot {
             gpu: None,
             continuous_vad: false,
+            windows_continuous_vad_libraries: None,
             protocol: 1,
             engine: "llama".into(),
             name: "mon-llama-worker".into(),
@@ -651,6 +653,7 @@ fn real_token_counter_builds_and_replays_complete_plans() {
     let snapshot = resident::Snapshot {
         gpu: None,
         continuous_vad: false,
+        windows_continuous_vad_libraries: None,
         protocol: 1,
         engine: "llama".into(),
         name: "mon-llama-worker".into(),

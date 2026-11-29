@@ -7,7 +7,7 @@
   ];
   const recommended = {
     "reazonspeech-k2-v2-fp32": "ReazonSpeech-k2-v2（FP32）",
-    "sherpa-1138-pyannote3-eres2net-base": "Pyannote + ERes2Net base",
+    "sherpa-1138-pyannote3-int8-titanet-small": "Pyannote int8 + TitaNet small",
     "llama-b11960-gemma4-e4b-it-q4km": "Gemma 4 E4B IT · Q4_K_M",
   };
   const prefix = "【おすすめ】";
@@ -106,6 +106,9 @@
   await page.getByRole("combobox").first().waitFor({ state: "hidden" });
   await page.evaluate(() => window.modelDownloadFixture.setVisible(true));
   await page.getByRole("region", { name: "導入済みモデル管理", exact: true }).waitFor();
+  const diarizationField = modelField("話者分離");
+  await modelRow(diarizationField).getByRole("button", { name: "使用中", exact: true }).waitFor();
+  check(await diarizationField.inputValue() === "official:sherpa-1138-pyannote3-eres2net-base", "reopening selected the recommendation instead of the active diarization model");
   check(await downloadCount() === 7, "remount downloaded again");
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 900 });
@@ -143,12 +146,12 @@
   results.push("duplicate packages and older recipe IDs reuse exact model bytes with one label and retain the active selection");
   await page.screenshot({ path: "output/playwright/model-choices.png" });
   await use("文字起こし", "asr", "reazonspeech-k2-v2-fp32");
-  results.push("all three recommendations retain their selected labels after installation, with the original names in license review and inventory");
   await use("話者分離", "sherpa-onnx", "sherpa-1138-pyannote3-int8-titanet-small");
+  results.push("all three recommendations retain their selected labels after installation, with the original names in license review and inventory");
   const titanet = await page.evaluate(() => JSON.parse(window.modelDownloadFixture.calls.filter(c => c.command === "start_model_download").at(-1).args.definition));
   check(titanet.manifest.files.find(file => file.role === "speaker_embedding").expectedHash === "ad4a1802485d8b34c722d2a9d04249662f2ece5d28a7a039063ca22f515a789e", "TitaNet weights not bound");
   check(titanet.manifest.files.some(file => file.relativePath === "notices/NeMo-Apache-2.0.txt"), "TitaNet notice missing");
   check(await inventory.getByText("Pyannote int8 + ERes2Net base", {exact:true}).count() === 1, "TitaNet removed the previous model");
-  results.push("optional TitaNet setup binds its own weights and NeMo notice while keeping the previous ERes2Net package");
+  results.push("TitaNet setup binds its own weights and NeMo notice while keeping the previous ERes2Net package");
   return { passed: results.length, results };
 })

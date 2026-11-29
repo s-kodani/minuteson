@@ -84,7 +84,7 @@ static void decode(const float *samples, int a, int b,
     if (result->count==0 && result->text && *result->text) throw std::runtime_error("ASR text without timing");
 }
 
-#ifdef __APPLE__
+#if defined(__APPLE__) || (defined(_WIN32) && defined(_M_X64))
 #include "transducer-continuous.hpp"
 #endif
 
@@ -134,7 +134,7 @@ static mon_json transcribe(const std::map<std::string,std::string> &o) {
 static int infer(const std::string &kind,int argc,char **argv) {
     if (kind!="asr-transducer") return 2;
     auto o=options(argc,argv);
-#ifdef __APPLE__
+#if defined(__APPLE__) || (defined(_WIN32) && defined(_M_X64))
     if (o.count("--mon-continuous-vad-v1")) return transcribe_continuous(o);
 #endif
     auto output=transcribe(o);
@@ -143,6 +143,11 @@ static int infer(const std::string &kind,int argc,char **argv) {
     return 0;
 }
 int main(int argc,char **argv) {
+#if defined(_WIN32) && defined(_M_X64)
+    if (argc == 2 && std::string(argv[1]) == "--mon-capabilities") {
+        return std::puts(mon_continuous::capability) < 0 ? 3 : 0;
+    }
+#endif
     int result=2;
     try {
         result=(argc==2 && std::string(argv[1])=="--mon-resident-v1")?mon_loop(argc,argv,infer):infer("asr-transducer",argc,argv);

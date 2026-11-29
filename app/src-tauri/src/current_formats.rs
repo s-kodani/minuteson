@@ -3,6 +3,7 @@ use serde_json::Value;
 pub(crate) const TRANSCRIPTION: u32 = mon_contracts::JobKind::Transcription.format();
 pub(crate) const CONTINUOUS_TRANSCRIPTION: u32 = 5;
 pub(crate) const REAZON_CONTINUOUS_MODE: &str = "reazonSpeechContinuousVad";
+pub(crate) const WHISPER_WHOLE_MODE: &str = "whisperWholeInput";
 pub(crate) const DIARIZATION: u32 = mon_contracts::JobKind::Diarization.format();
 pub(crate) const MINUTES: u32 = mon_contracts::JobKind::MinutesGeneration.format();
 pub(crate) const VOICE: u32 = mon_contracts::JobKind::VoiceMatching.format();
@@ -13,9 +14,21 @@ pub(crate) const TRANSCRIPT_DRAFT: u32 = 4;
 pub(crate) const BACKUP: u32 = 9;
 pub(crate) const OPTIMIZATION: u32 = 1;
 
-pub(crate) fn is_continuous_transcription(parameters: &Value) -> bool {
-    parameters["schemaVersion"] == CONTINUOUS_TRANSCRIPTION
-        && parameters["mode"] == REAZON_CONTINUOUS_MODE
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ContinuousMode {
+    WhisperWholeInput,
+    ReazonSpeechContinuousVad,
+}
+
+pub(crate) fn continuous_transcription(parameters: &Value) -> Option<ContinuousMode> {
+    if parameters["schemaVersion"].as_u64() != Some(u64::from(CONTINUOUS_TRANSCRIPTION)) {
+        return None;
+    }
+    match parameters["mode"].as_str() {
+        Some(WHISPER_WHOLE_MODE) => Some(ContinuousMode::WhisperWholeInput),
+        Some(REAZON_CONTINUOUS_MODE) => Some(ContinuousMode::ReazonSpeechContinuousVad),
+        _ => None,
+    }
 }
 
 pub(crate) fn job(kind: &str, parameters: &Value) -> Result<(), String> {
@@ -29,7 +42,7 @@ pub(crate) fn job(kind: &str, parameters: &Value) -> Result<(), String> {
         .fold(parameters, |value, key| &value[*key]);
     if value.as_u64() != Some(u64::from(expected))
         && !(kind == mon_contracts::JobKind::Transcription
-            && is_continuous_transcription(parameters))
+            && continuous_transcription(parameters).is_some())
     {
         return Err(format!(
             "非対応の{kind}ジョブ形式です。最新形式で新しく実行してください"
@@ -69,6 +82,19 @@ mod tests {
             }
             assert!(job(kind, &json!({})).is_err());
         }
+    }
+    #[test]
+    fn transcription_v5_requires_one_of_the_schema_42_modes() {
+        for mode in [WHISPER_WHOLE_MODE, REAZON_CONTINUOUS_MODE] {
+            assert!(job("transcription", &json!({"schemaVersion":5,"mode":mode})).is_ok());
+            assert!(job("transcription", &json!({"schemaVersion":5.0,"mode":mode})).is_err());
+            assert!(job("transcription", &json!({"schemaVersion":6,"mode":mode})).is_err());
+        }
+        assert!(job(
+            "transcription",
+            &json!({"schemaVersion":5,"mode":"unknown"})
+        )
+        .is_err());
     }
     #[test]
     fn fresh_database_and_current_draft_are_canonical() {

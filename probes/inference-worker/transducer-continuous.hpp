@@ -3,6 +3,7 @@
 #include <array>
 
 namespace mon_continuous {
+constexpr char capability[] = "continuous_vad_v1";
 constexpr uint64_t rate = 16000;
 constexpr uint64_t hop = 512;
 constexpr uint64_t max_input = ((INT32_MAX - rate) / hop) * hop;
@@ -215,7 +216,7 @@ static int transcribe_continuous(const std::map<std::string,std::string> &option
     prepare(options,static_cast<float>(seconds+4));
     if (std::string(API(SherpaOnnxGetGitSha1)()) != "11afbd00")
         throw std::runtime_error("unsupported continuous VAD runtime");
-    stage.append({{"type","started"},{"capability","continuous_vad_v1"},
+    stage.append({{"type","started"},{"capability",capability},
                   {"attemptId",options.at("--attempt-id")}});
     Scan scan(stage,seconds*rate,uint64_t(padding*rate),lookahead,uint64_t(minimum*rate));
     for (const auto &run : runs) {

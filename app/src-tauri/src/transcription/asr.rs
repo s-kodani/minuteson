@@ -542,6 +542,7 @@ mod tests {
                 sha256: binary.sha256.clone(),
                 gpu: None,
                 continuous_vad: false,
+                windows_continuous_vad_libraries: None,
             };
             let suffix = if variant == "fp32" { "" } else { ".int8" };
             let mut c = config(TRANSDUCER);

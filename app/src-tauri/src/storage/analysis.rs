@@ -416,8 +416,10 @@ impl Storage {
         let mut continuous_ranges = None;
         if let Some((job_id, completed_units)) = job {
             let (spec, _) = super::jobs::read_fixed_input(&transaction, job_id)?;
-            let continuous = spec.kind == JobKind::Transcription
-                && crate::current_formats::is_continuous_transcription(&spec.parameters);
+            use crate::current_formats::{continuous_transcription, ContinuousMode};
+            let continuous = (spec.kind == JobKind::Transcription)
+                .then(|| continuous_transcription(&spec.parameters))
+                .flatten();
             if spec.kind == JobKind::Diarization {
                 if spec.parameters["schemaVersion"] == crate::current_formats::DIARIZATION {
                     let known: super::transcription::known::KnownInput = serde_json::from_value(
@@ -504,7 +506,7 @@ impl Storage {
                     return Err("公開直前に固定した保存音声・欠損が変更されています".into());
                 }
                 known.validate(&source)?;
-                let run_count = if continuous {
+                let run_count = if continuous == Some(ContinuousMode::ReazonSpeechContinuousVad) {
                     let runs = crate::transcription::reazon_continuous::runs(&source, &known)?;
                     let count = runs.len();
                     continuous_ranges = Some(runs);
@@ -515,6 +517,15 @@ impl Storage {
                     }
                     count
                 } else {
+                    if continuous == Some(ContinuousMode::WhisperWholeInput) {
+                        let job = super::jobs::load_job(&transaction, job_id)?
+                            .ok_or("文字起こしジョブがありません")?;
+                        crate::transcription::whisper_whole_job::verify_candidate(
+                            &spec,
+                            &job,
+                            &input.config,
+                        )?;
+                    }
                     known.runs.len()
                 };
                 if input.config["audioCoverage"]
@@ -526,7 +537,7 @@ impl Storage {
             }
             let valid: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE id = ?1 AND meeting_id = ?2 AND kind IN ('transcription','diarization') AND state = 'running' AND completed_units = ?3 AND ((NOT ?6 AND total_units = ?3) OR (?6 AND ?3 = 0 AND total_units IS NULL)) AND input_hash = ?4 AND profile_snapshot_json = ?5 AND output_analysis_id IS NULL)",
-                params![job_id, meeting_id, completed_units, if fixed_source.is_some() { &spec.input_hash } else { &input.audio_manifest_hash }, profile, continuous], |row| row.get(0),
+                params![job_id, meeting_id, completed_units, if fixed_source.is_some() { &spec.input_hash } else { &input.audio_manifest_hash }, profile, continuous.is_some()], |row| row.get(0),
             ).map_err(|e| e.to_string())?;
             if !valid {
                 return Err("解析ジョブの状態・入力・完了位置が一致しません".into());

@@ -624,4 +624,4 @@ fn insert_asset(
 
 #[cfg(test)]
 #[path = "import_tests.rs"]
-pub(in crate::storage) mod tests;
+pub(crate) mod tests;

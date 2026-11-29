@@ -155,7 +155,10 @@ fn pending_with_info(
     (s.audio_import(&import.id).unwrap(), base, manifest)
 }
 
-fn pending_wav(s: &Storage, operation: &str) -> (ImportSnapshot, PathBuf, ImportManifest) {
+pub(crate) fn pending_wav(
+    s: &Storage,
+    operation: &str,
+) -> (ImportSnapshot, PathBuf, ImportManifest) {
     let (import, base, mut manifest) = pending(s, operation);
     let path = base.join("recording.wav");
     write_voice_wav(&path);

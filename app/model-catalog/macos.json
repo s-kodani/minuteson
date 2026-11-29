@@ -1426,7 +1426,7 @@
   {
     "id": "sherpa-1138-pyannote3-int8-titanet-small",
     "label": "Pyannote int8 + TitaNet small",
-    "description": "pyannote segmentation 3.0 int8・NVIDIA TitaNet small。CPUで動作します。人数は通常自動推定です。品質は評価前で、取得後にCPU動作確認と適用が必要です。",
+    "description": "pyannote segmentation 3.0 int8・NVIDIA TitaNet small。CPUで動作し、人数は通常自動推定です。WindowsとmacOSの比較試験ではERes2Net baseより処理時間が短くなりました。取得後にCPU動作確認と適用が必要です。",
     "recipe": {
       "schemaVersion": 4,
       "manifest": {

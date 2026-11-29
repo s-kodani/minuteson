@@ -10,6 +10,8 @@ use serde_json::{json, Value};
 
 #[cfg(test)]
 mod tests;
+#[cfg(all(test, windows, target_arch = "x86_64"))]
+pub(crate) use tests::fixture as asr_test_fixture;
 
 // Only explicit engine arguments have execution fingerprints. Other libraries
 // and notices remain sealed in the snapshot and verified with the whole package.
@@ -484,11 +486,17 @@ impl FixedModel {
         let engine = parameters["engine"].clone();
         match self {
             Self::Asr => {
-                let engine = serde_json::from_value(
-                    super::super::schema_43::transcription_parameters(parameters)?["engine"]
-                        .clone(),
-                )
-                .map_err(|e| e.to_string())?;
+                let engine = if crate::current_formats::continuous_transcription(parameters)
+                    == Some(crate::current_formats::ContinuousMode::WhisperWholeInput)
+                {
+                    crate::transcription::whisper_whole_job::fixed_engine(parameters)?
+                } else {
+                    serde_json::from_value(
+                        super::super::schema_43::transcription_parameters(parameters)?["engine"]
+                            .clone(),
+                    )
+                    .map_err(|e| e.to_string())?
+                };
                 run(Execution::Asr(&engine))
             }
             Self::Sherpa(_) => {

@@ -19,7 +19,7 @@ def canonical_hash(value):
 
 
 class ModelCatalogTests(unittest.TestCase):
-    def test_windows_packages_bind_all_llm_choices_to_the_fixed_runtime(self):
+    def test_windows_packages_preserve_model_descriptions_and_bind_llm_runtime(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             package = root / 'package'
@@ -39,6 +39,10 @@ class ModelCatalogTests(unittest.TestCase):
                     patch.object(windows_runtime, 'visual_cpp_redistributable', return_value=redist):
                 windows_runtime.catalog()
             choices = json.loads((package / 'catalog.json').read_text(encoding='utf8'))
+            titanet_id = 'sherpa-1138-pyannote3-int8-titanet-small'
+            mac_titanet = next(c for c in catalog.compile_target('macos_aarch64') if c['id'] == titanet_id)
+            windows_titanet = next(c for c in choices if c['id'] == 'windows-' + titanet_id)
+            self.assertEqual(windows_titanet['description'], mac_titanet['description'])
             llms = [c for c in choices if c['recipe']['manifest']['engine'] == 'llama.cpp']
             self.assertEqual(len(llms), 5)
             for choice in llms:
@@ -53,7 +57,7 @@ class ModelCatalogTests(unittest.TestCase):
 
     def test_generated_macos_recipes_bind_the_reviewed_runtime_and_preserve_asr(self):
         expected = {
-            'macos.json': ('base', '133bd1518bce9337ad50adb988476704b4e2cdec655b10d729cde92b3a3fb5ee'),
+            'macos.json': ('base', 'b5ead442ca6e1b7abc98744f28a8299d8a72030cd8fe7f6385cd61a873b2d30e'),
             'asr-transducer.json': ('asr', 'd72e39de3b7a96da478e4d267bf88f83400dee5fc64cb35d4deaade73eadc8a1'),
         }
         for name, (group, golden) in expected.items():

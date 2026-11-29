@@ -584,7 +584,10 @@ pub(crate) fn enqueue(
                 super::reazon_continuous::certified(&engine, runtime, selected.as_ref())
             })
         },
-        |(spec, _)| crate::current_formats::is_continuous_transcription(&spec.parameters),
+        |(spec, _)| {
+            crate::current_formats::continuous_transcription(&spec.parameters)
+                == Some(super::continuous::Mode::ReazonSpeechContinuousVad)
+        },
     );
     let profile_snapshot = managed::attach(
         serde_json::json!({"profile":profile,"engine":asr::engine(&engine),"backendId":descriptor.id,"adapterRevision":descriptor.revision,"modelSha256":engine.model.sha256,"qualityStatus":"unverified"}),
