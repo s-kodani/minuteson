@@ -85,3 +85,6 @@ impl Attempt {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
