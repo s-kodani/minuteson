@@ -7,14 +7,12 @@ use super::vad;
 use super::{
     asr, guard, input, recovery, transducer, whisper, windows_acceleration, ProcessingError,
 };
-use crate::analysis_worker::{job_context::JobContext, runners::JobRunner};
-use crate::storage::model_profiles::jobs::FixedModel;
+use crate::analysis_worker::job_context::JobContext;
 use crate::storage::model_profiles::jobs::{self as managed, Execution};
 use crate::storage::KnownInput;
 use crate::storage::{
     AnalysisInput, JobKind, JobSnapshot, JobSpec, RecordedAudioPlan, Storage, UtteranceInput,
 };
-use crate::storage::{NotificationCheck, NotificationOutput};
 use serde::{Deserialize, Serialize};
 use std::{
     cell::Cell,
@@ -647,7 +645,21 @@ pub(crate) fn enqueue_with_stamp(
     if !matches!(profile, "standard" | "high_accuracy") {
         return Err("解析プロファイルが不正です".into());
     }
-    engine.verify(&|| false)?;
+    if let Err(error) = engine.verify(&|| false) {
+        if engine
+            .backend
+            .as_ref()
+            .is_some_and(|backend| backend.id == asr::TRANSDUCER)
+            && engine.vad_options.unwrap_or_default().enabled
+            && engine
+                .vad_model
+                .as_ref()
+                .is_some_and(|model| model.verify(&|| false).is_err())
+        {
+            return Err(format!("Silero VAD を確認できません。ReazonSpeech のモデルを準備し直してください（{error}）"));
+        }
+        return Err(error);
+    }
     let selected =
         storage.job_model_selection(meeting_id, operation_id, profile, Execution::Asr(&engine))?;
     storage.ensure_meeting_mix(meeting_id, &|| false, &|_, _| {})?;
@@ -656,8 +668,6 @@ pub(crate) fn enqueue_with_stamp(
         return Err("共通会議音声が必要です".into());
     }
     storage.verify_meeting_asset(meeting_id, &source.manifest_asset_id, &source.manifest_hash)?;
-    let units = planned_units(&source, known_input.as_ref())?;
-    let total = units.len() as i64;
     let resident_runtime = crate::local_engine::resident::prepare_job(
         storage,
         meeting_id,
@@ -670,56 +680,47 @@ pub(crate) fn enqueue_with_stamp(
     audio_verification.verify()?;
     verification.finish(&|| false)?;
     let descriptor = asr::adapter(&engine)?.descriptor();
+    let replay = storage
+        .list_jobs(meeting_id)?
+        .into_iter()
+        .find(|job| job.operation_id == operation_id);
+    let existing = replay
+        .as_ref()
+        .map(|job| storage.fixed_job_input(&job.id))
+        .transpose()?;
+    let continuous = existing.as_ref().map_or_else(
+        || {
+            resident_runtime.as_ref().is_some_and(|runtime| {
+                super::reazon_continuous::certified(&engine, runtime, selected.as_ref())
+            })
+        },
+        |(spec, _)| crate::current_formats::is_continuous_transcription(&spec.parameters),
+    );
     storage.enqueue_with_vocabulary_method(meeting_id,operation_id,&extra,expected,descriptor.vocabulary_method,move |snapshot| {
         engine.prompt=snapshot.actual_prompt.clone();
+        let profile_snapshot = managed::attach(serde_json::json!({"profile":profile,"engine":asr::engine(&engine),"backendId":descriptor.id,"adapterRevision":descriptor.revision,"modelSha256":engine.model.sha256,"qualityStatus":"unverified"}), selected)?;
+        if continuous {
+            let input_hash = source.manifest_hash.clone();
+            let parameters = super::reazon_continuous::parameters(
+                source, known_input.ok_or("連続 VAD の保存区間がありません")?, engine,
+                resident_runtime.ok_or("連続 VAD のワーカーがありません")?, snapshot, optimization_version,
+            )?;
+            return Ok(JobSpec { meeting_id: meeting_id.into(), kind: JobKind::Transcription, operation_id: operation_id.into(), input_analysis_id: None, input_hash, profile_snapshot, parameters, total_units: None });
+        }
         let acceleration_policy=if !descriptor.supports_gpu {None}else if cfg!(target_os="macos"){Some(AccelerationPolicy::AutoMetalV1)}else if cfg!(windows)&&resident_runtime.as_ref().is_some_and(|r|r.gpu.is_some()){Some(AccelerationPolicy::AutoVulkanV1)}else{None};
         let recognition_policy=asr::adapter(&engine)?.recognition_policy();
+        let units = planned_units(&source, known_input.as_ref())?;
+        let total = units.len() as i64;
         let parameters=Parameters{optimization_version,resident_runtime,schema_version:crate::current_formats::TRANSCRIPTION,source,engine,units,vocabulary:Some(snapshot),known_input,recognition_policy:Some(recognition_policy),acceleration_policy};
-        Ok(JobSpec { meeting_id: meeting_id.into(), kind: JobKind::Transcription, operation_id: operation_id.into(), input_analysis_id: None, input_hash: parameters.source.manifest_hash.clone(), profile_snapshot: managed::attach(serde_json::json!({"profile":profile,"engine":asr::engine(&parameters.engine),"backendId":descriptor.id,"adapterRevision":descriptor.revision,"modelSha256":parameters.engine.model.sha256,"qualityStatus":"unverified"}), selected)?, parameters: serde_json::to_value(parameters).map_err(|e| e.to_string())?, total_units: Some(total) })
+        Ok(JobSpec { meeting_id: meeting_id.into(), kind: JobKind::Transcription, operation_id: operation_id.into(), input_analysis_id: None, input_hash: parameters.source.manifest_hash.clone(), profile_snapshot, parameters: serde_json::to_value(parameters).map_err(|e| e.to_string())?, total_units: Some(total) })
     })
 }
 
-// Run a claimed job on a blocking thread. Only completed, durable results move
-// the checkpoint forward. A pause kills/reaps the unfinished CLI before return.
-pub(crate) struct Runner;
-
-impl JobRunner for Runner {
-    fn fixed_model(&self) -> FixedModel {
-        FixedModel::Asr
-    }
-
-    fn notification_output(
-        &self,
-        check: NotificationCheck<'_>,
-    ) -> Result<NotificationOutput, String> {
-        check.analysis()
-    }
-
-    fn run(&self, context: &JobContext<'_>) -> Result<(), ProcessingError> {
-        run(context).map(|_| ())
-    }
-
-    fn failure_code(&self, job: &JobSnapshot, error: &ProcessingError) -> &'static str {
-        if error.is_quality_rejection() {
-            "transcription_quality_failed"
-        } else {
-            job.kind.failure_code()
-        }
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn process(
-    storage: &Storage,
-    job_id: &str,
-    stopping: &impl Fn() -> bool,
-    progress: &impl Fn(JobSnapshot),
+pub(super) fn run(
+    context: &JobContext<'_>,
+    spec: JobSpec,
+    checkpoint: Option<serde_json::Value>,
 ) -> Result<Option<String>, ProcessingError> {
-    run(&JobContext::for_test(storage, job_id, stopping, progress)?)
-}
-
-fn run(context: &JobContext<'_>) -> Result<Option<String>, ProcessingError> {
-    let (spec, checkpoint) = context.fixed_input()?;
     let parameters = checked_parameters(context, &spec)?;
     let optimization =
         crate::processing_optimization::Scope::enter(parameters.optimization_version)?;
@@ -1103,6 +1104,7 @@ fn run(context: &JobContext<'_>) -> Result<Option<String>, ProcessingError> {
         });
         check_source(context, &parameters)?;
         let mut config = serde_json::json!({"jobId":context.job_id(),"specHash":job.spec_hash,"retryOfJobId":job.retry_of_job_id,"attempt":job.attempt,"diarization":"pending","timelineAlignment":"unverified","chunkSeconds":120,"contextSeconds":2,"ownership":"segment_midpoint","vocabulary":parameters.vocabulary});
+        config["transcriptionMode"] = serde_json::json!("windowed_v4");
         review_ranges.sort_by_key(|r| (r.track_id.clone(), r.start_us, r.end_us));
         let mut merged = Vec::<ReviewRange>::new();
         for range in review_ranges {

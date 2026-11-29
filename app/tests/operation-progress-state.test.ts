@@ -36,6 +36,18 @@ test("recording save shows measured WAV frames and stays active until saving fin
 const importing: ImportSnapshot = { revision: 2, token: "audio", phase: "copying", busy: true, recordingBlocked: false, fileName: "会議.wav", completed: 50, sourceBytes: 200, requiredBytes: 1000, availableBytes: 2000, info: { schemaVersion: 1, detectedFormat: "wav", codec: "pcm", sampleRate: 16000, channels: 1, frames: 100, durationUs: 6250 }, saved: null, errorMessage: null };
 const job: NotificationJob = { id: "job-a", meetingId: "meeting-a", meetingTitle: "会議A", kind: "transcription", state: "running", completedUnits: 1, totalUnits: 4, errorCode: null, outputAnalysisId: null, pauseReason: null, specHash: "a".repeat(64), inputHash: "b".repeat(64), operationId: "operation", retryOfJobId: null, attempt: 1, createdAt: 10, updatedAt: 20 };
 
+test("continuous ReazonSpeech shows real frames and finalized utterances", () => {
+  const continuous = { ...job, completedUnits: 0, totalUnits: null };
+  const executionProgress = { phase: "reazon_continuous" as const, completed: 16000, total: 32000, phaseCompleted: 2, phaseTotal: 32000 };
+  const active = jobProgress({ ...continuous, executionProgress }, "会議A")!;
+  assert.equal(progressPercent(active.completed, active.total), 50);
+  assert.equal(active.detail, "16,000 / 32,000 フレーム · 発話 2 件確定");
+  const saving = jobProgress({ ...continuous, executionProgress: { ...executionProgress, completed: 32000 } }, "会議A")!;
+  assert.equal(saving.label, "文字起こし · 結果を保存中");
+  const paused = jobProgress({ ...continuous, state: "paused" }, "会議A")!;
+  assert.equal(paused.total, null);
+  assert.doesNotMatch(paused.detail ?? "", /約2分/);
+});
 test("percent handles unknown or invalid totals and never rounds unfinished work to 100", () => {
   assert.equal(progressPercent(0, 200), 0);
   assert.equal(progressPercent(50, 200), 25);

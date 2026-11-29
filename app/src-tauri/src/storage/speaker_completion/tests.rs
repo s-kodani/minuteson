@@ -672,6 +672,7 @@ else:
     plan.extractor.library = proof.clone();
     let runtime = crate::local_engine::resident::Snapshot {
         gpu: None,
+        continuous_vad: false,
         protocol: 1,
         engine: "sherpa".into(),
         name: "mon-sherpa-worker".into(),
