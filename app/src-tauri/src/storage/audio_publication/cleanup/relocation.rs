@@ -99,13 +99,13 @@ pub(in crate::storage) fn capture(
                     .ok_or("音声整理の移動元実体がありません")?,
             )?;
             let mut effective = recorded.clone();
-            crate::storage::recordings::flac::relocation::effective_cleanup_identity(
+            let copied = crate::storage::recordings::flac::relocation::effective_cleanup_identity(
                 storage,
                 &meeting,
                 &file,
                 &mut effective,
             )?;
-            if effective != observed {
+            if !recorded_matches(&effective, &observed, copied) {
                 return Err("音声整理の移動元実体が差し替えられています".into());
             }
             result.push(Claim {
@@ -145,6 +145,8 @@ pub(in crate::storage) fn admit(
     admission: &NativeHistoryAdmission<'_, '_>,
     claims: Vec<Claim>,
     bound: &[Bound],
+    saved_root: &Identity,
+    current_root: &Identity,
 ) -> Result<Aliases, String> {
     validate(&claims)?;
     if claims.len() != bound.len() {
@@ -158,9 +160,11 @@ pub(in crate::storage) fn admit(
         {
             return Err("音声整理の移動先は承認したコピーではありません".into());
         }
+        let mut current = target.identity.clone();
+        current.rebase_relocation_device(saved_root, current_root);
         aliases.insert(
             (claim.meeting.clone(), claim.path.clone()),
-            (claim, target.identity.clone()),
+            (claim, current),
         );
     }
     Ok(aliases)
@@ -171,13 +175,13 @@ pub(in crate::storage) fn effective(
     meeting: &str,
     file: &RetiredAudio,
     identity: &mut Identity,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let Some((claim, target)) = aliases.get(&(meeting.into(), file.relative.clone())) else {
-        return Ok(());
+        return Ok(false);
     };
     if file.bytes != claim.bytes || file.hash != claim.hash || file.identity != claim.recorded {
         return Err("音声整理の台帳が承認した移動元と一致しません".into());
     }
     *identity = target.clone();
-    Ok(())
+    Ok(true)
 }

@@ -347,6 +347,10 @@ fn quiet_drop_never_unlocks_a_retained_capture_writer_description() {
 }
 #[test]
 fn restored_record_keeps_exact_inputs_and_cannot_restart_capture() {
+    const TEST: &str = "capture_test::journal::tests::restored_record_keeps_exact_inputs_and_cannot_restart_capture";
+    if run_in_isolated_process(TEST) {
+        return;
+    }
     let fixture = tempfile::tempdir().unwrap();
     let registry = Registry::open(fixture.path()).unwrap();
     let original = registry.allocate(request()).unwrap();
@@ -484,54 +488,66 @@ fn journal_root_and_database_replacement_are_not_repaired_or_reclaimed() {
 }
 #[test]
 fn journal_rejects_schema_corruption_and_oversized_or_changed_record_hashes() {
-    for alteration in ["schema", "oversized", "digest", "identity"] {
+    {
         let fixture = tempfile::tempdir().unwrap();
         let registry = Registry::open(fixture.path()).unwrap();
         let area = registry.allocate(request()).unwrap();
         let db = Connection::open(registry.root.join("ownership.sqlite3")).unwrap();
-        if alteration == "schema" {
-            db.execute_batch("CREATE TABLE unknown(value TEXT)")
-                .unwrap();
-        } else {
-            db.execute_batch("DROP TRIGGER runs_fixed").unwrap();
-            let (proof, digest) = match alteration {
-                "oversized" => {
-                    let p = "x".repeat(RECORD_LIMIT + 1);
-                    (p.clone(), hash(&p))
-                }
-                "digest" => {
-                    let (p, _) = encode(&area.record).unwrap();
-                    (p, "wrong".into())
-                }
-                "identity" => {
-                    let mut changed = area.record.clone();
-                    changed.directory.inode += 1;
-                    encode(&changed).unwrap()
-                }
-                _ => unreachable!(),
-            };
-            db.execute("UPDATE runs SET proof=?1,hash=?2", params![proof, digest])
-                .unwrap();
-            // Restore the exact schema to isolate record integrity validation.
-            let trigger = registry
-                .expected_schema
-                .iter()
-                .find(|(_, name, _)| name == "runs_fixed")
-                .unwrap()
-                .2
-                .clone();
-            db.execute_batch(&trigger).unwrap();
-        }
+        db.execute_batch("CREATE TABLE unknown(value TEXT)")
+            .unwrap();
+        assert!(registry.pending().is_err());
+        assert!(area.quiet().is_err());
+        assert!(area.path().exists());
+    }
+    for alteration in ["oversized", "digest", "identity"] {
+        let fixture = tempfile::tempdir().unwrap();
+        let registry = Registry::open(fixture.path()).unwrap();
+        let request = request();
+        let id = request.run_id.clone();
+        let path = registry.root.join(payload_name(&id));
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&path)
+            .unwrap();
+        let lease = open_at(&registry.pin, &lease_name(&id), true, 0).unwrap();
+        let mut record = Pending {
+            schema_version: 1,
+            request,
+            directory: Identity::read(&directory(&path).unwrap()).unwrap(),
+            lease: Identity::read(&regular(&lease, 0).unwrap()).unwrap(),
+            proof_hash: String::new(),
+        };
+        let (proof, digest) = match alteration {
+            "oversized" => {
+                let proof = "x".repeat(RECORD_LIMIT + 1);
+                let digest = hash(&proof);
+                (proof, digest)
+            }
+            "digest" => {
+                let (proof, _) = encode(&record).unwrap();
+                (proof, "wrong".into())
+            }
+            "identity" => {
+                record.directory.inode += 1;
+                encode(&record).unwrap()
+            }
+            _ => unreachable!(),
+        };
+        // テスト用の初回割当てに異常な証拠を保存し、保護トリガーを維持する。
+        let db = Connection::open(registry.root.join("ownership.sqlite3")).unwrap();
+        db.execute(
+            "INSERT INTO runs VALUES(?1,?2,?3,'allocated')",
+            params![id, proof, digest],
+        )
+        .unwrap();
         if alteration == "identity" {
-            let restored = registry
+            assert!(registry
                 .restore(registry.pending().unwrap().pop().unwrap())
-                .unwrap();
-            assert!(restored.quiet().is_err());
+                .is_err());
         } else {
             assert!(registry.pending().is_err());
         }
-        assert!(area.quiet().is_err());
-        assert!(area.path().exists());
+        assert!(path.exists());
     }
 }
 #[test]
@@ -554,6 +570,11 @@ fn journal_never_scans_or_adopts_unregistered_empty_nodes() {
 }
 #[test]
 fn ownership_rows_and_completed_history_are_immutable() {
+    const TEST: &str =
+        "capture_test::journal::tests::ownership_rows_and_completed_history_are_immutable";
+    if run_in_isolated_process(TEST) {
+        return;
+    }
     let fixture = tempfile::tempdir().unwrap();
     let registry = Registry::open(fixture.path()).unwrap();
     let area = registry.allocate(request()).unwrap();

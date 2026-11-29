@@ -77,6 +77,7 @@ pub(crate) struct Review {
     base: PathBuf,
     origin: i64,
     prefixes: Vec<Prefix>,
+    directory: crate::native_fs::Metadata,
 }
 
 impl Review {
@@ -129,6 +130,45 @@ impl Review {
     pub(super) fn input_hash(&self) -> Result<String, String> {
         input_hash(&self.summary.review_hash, self.origin, &self.prefixes)
     }
+    fn calculate_review_hash(
+        &self,
+        device: u64,
+        generations: Vec<String>,
+    ) -> Result<String, String> {
+        let proof = serde_json::to_vec(&serde_json::json!({"version":1,
+            "session":self.session,"config":self.config_text,"meetingVersion":self.meeting_version,
+            "meetingState":self.meeting_state,"directory":[device,self.directory.ino(),self.directory.uid()],
+            "origin":self.origin,"lanes":self.summary.lanes,"generations":generations}))
+        .map_err(|e| e.to_string())?;
+        Ok(mon_core::hash::sha256_hex(&proof))
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn directory_identity(
+        &self,
+    ) -> Result<crate::storage::publication_files::Identity, String> {
+        crate::storage::publication_files::Identity::read(&self.directory)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn review_hash_at_saved_device(&self, saved: u64) -> Result<String, String> {
+        let generations = self
+            .prefixes
+            .iter()
+            .map(|prefix| prefix.review_hash_at_saved_device(self.directory.dev(), saved))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.calculate_review_hash(saved, generations)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn input_hash_for_review(&self, review_hash: &str) -> Result<String, String> {
+        input_hash(review_hash, self.origin, &self.prefixes)
+    }
+
+    pub(super) fn meeting_state(&self) -> (&str, i64) {
+        (&self.meeting_state, self.meeting_version)
+    }
+
     pub(super) fn document(&self) -> serde_json::Value {
         serde_json::json!({"schemaVersion":crate::current_formats::LEGACY_CAPTURE,"inputDiagnosticsState":"unavailable","state":"interrupted",
             "captureMode":self.config.mode,"backend":self.config.backend,
@@ -378,22 +418,16 @@ impl Storage {
             .iter()
             .map(Prefix::review_hash)
             .collect::<Result<Vec<_>, _>>()?;
-        let proof = serde_json::to_vec(&serde_json::json!({"version":1,
-            "session":session,"config":config_text,"meetingVersion":meeting_version,
-            "meetingState":meeting_state,"directory":[identity.dev(),identity.ino(),identity.uid()],
-            "origin":origin,"lanes":lanes,"generations":generations}))
-        .map_err(|e| e.to_string())?;
-        let review_hash = mon_core::hash::sha256_hex(&proof);
         self.managed_anchor.verify()?;
         for prefix in &prefixes {
             prefix.verify_at(&self.root.join(&base), cancelled)?;
         }
         check_cancel(cancelled)?;
-        Ok(Review {
+        let mut review = Review {
             summary: Summary {
                 session_id: session.id.clone(),
                 meeting_id: session.meeting_id.clone(),
-                review_hash,
+                review_hash: String::new(),
                 duration_us,
                 lanes,
                 acquisition_end_known: false,
@@ -407,7 +441,11 @@ impl Storage {
             base,
             origin,
             prefixes,
-        })
+            directory: identity,
+        };
+        review.summary.review_hash =
+            review.calculate_review_hash(review.directory.dev(), generations)?;
+        Ok(review)
     }
 
     #[cfg(test)]
@@ -453,7 +491,7 @@ impl Storage {
             reviewed.summary.duration_us,
             None,
             None,
-            Some((&reviewed.meeting_state, reviewed.meeting_version)),
+            Some(reviewed),
             None,
             cancelled,
         )

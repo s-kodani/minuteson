@@ -427,9 +427,10 @@ class DesktopWorkflowTests(unittest.TestCase):
         gate = self.workflow['jobs']['gate']
         self.assertEqual(gate['if'], 'always()')
         script = '\n'.join(gate['steps'][0]['run'].splitlines()[1:-1])
-        for affected in ((), ('PYTHON',), ('BROWSER',), ('NATIVE',), ('PYTHON', 'BROWSER', 'NATIVE')):
+        jobs = ('PYTHON', 'FRONTEND', 'BROWSER', 'NATIVE')
+        for affected in ((), ('PYTHON',), ('BROWSER',), ('NATIVE',), ('FRONTEND', 'NATIVE'), jobs):
             values = {'MON_CHANGES': 'success'}
-            for job in ('PYTHON', 'BROWSER', 'NATIVE'):
+            for job in jobs:
                 values['MON_REQUIRE_' + job] = str(job in affected).lower()
                 values['MON_' + job] = 'success' if job in affected else 'skipped'
             with patch.dict(os.environ, values): exec(compile(script, 'ci-gate', 'exec'), {})
@@ -441,10 +442,22 @@ class DesktopWorkflowTests(unittest.TestCase):
                 with self.assertRaises(SystemExit): exec(compile(script, 'ci-gate', 'exec'), {})
 
     def test_scoped_jobs_and_gate_use_the_same_classification_output(self):
-        for job in ('python', 'browser', 'native'):
-            self.assertEqual(self.workflow['jobs'][job]['if'], f"needs.changes.outputs.{job} == 'true'")
-            self.assertEqual(self.workflow['jobs']['gate']['env']['MON_REQUIRE_' + job.upper()],
-                             '${{ needs.changes.outputs.' + job + ' }}')
+        jobs = self.workflow['jobs']
+        gate = jobs['gate']
+        for job in ('python', 'frontend', 'browser', 'native'):
+            with self.subTest(job=job):
+                self.assertEqual(jobs['changes']['outputs'][job], f'${{{{ steps.scope.outputs.{job} }}}}')
+                self.assertEqual(jobs[job]['if'], f"needs.changes.outputs.{job} == 'true'")
+                self.assertIn(job, gate['needs'])
+                self.assertEqual(gate['env']['MON_' + job.upper()], f'${{{{ needs.{job}.result }}}}')
+                self.assertEqual(gate['env']['MON_REQUIRE_' + job.upper()],
+                                 f'${{{{ needs.changes.outputs.{job} }}}}')
+
+    def test_frontend_job_only_installs_dependencies_and_runs_unit_tests(self):
+        frontend = self.workflow['jobs']['frontend']
+        self.assertEqual(frontend['runs-on'], 'ubuntu-24.04')
+        self.assertEqual([step['run'] for step in frontend['steps'] if 'run' in step],
+                         ['npm ci --prefix app', 'npm --prefix app test'])
 
     def test_security_gate_rejects_scope_failure_and_unplanned_codeql_skips(self):
         workflow = yaml.safe_load((release.ROOT / '.github/workflows/security.yml').read_text())
@@ -539,7 +552,7 @@ class SecurityPolicyTests(unittest.TestCase):
     def test_scope_selects_components_and_unknown_changes_fail_closed(self):
         cases = [(['docs/guides/testing.md', 'README.md'], set()),
                  (['app/src/main.ts'], {'browser'}), (['tools/mon_release.py'], {'python'}),
-                 (['app/src-tauri/src/storage.rs'], {'native'}),
+                 (['app/src-tauri/src/storage.rs'], {'frontend', 'native'}),
                  (['crates/mon-contracts/src/model.rs'], {'browser', 'native'}),
                  (['.github/workflows/security.yml'], set(scope.CHECKS)),
                  (['new-directory/file.md'], set(scope.CHECKS)),
@@ -547,6 +560,29 @@ class SecurityPolicyTests(unittest.TestCase):
         for paths, expected in cases:
             self.assertEqual({key for key in scope.CHECKS if scope.select(paths)[key]}, expected, paths)
         self.assertTrue(all(scope.select(['app/src/main.ts'], main=True)[key] for key in scope.CHECKS))
+
+    def test_rust_source_regressions_and_other_native_inputs_select_frontend(self):
+        paths = (
+            'app/src-tauri/src/storage/backup/scratch.rs',
+            'app/src-tauri/src/generation.rs',
+            'app/src-tauri/release-entitlements/Info.plist',
+            'app/src-tauri/release-entitlements/main.plist',
+            'probes/macos-capture/Package.swift',
+            'probes/macos-capture/build-bundle.sh',
+            'probes/macos-capture/Sources/MONMacOSCapture/App.swift',
+            'probes/macos-capture/Sources/MONMacOSCapture/CaptureApplications.swift',
+            'probes/macos-capture/Sources/MONMacOSCaptureCLI/App.swift',
+        )
+        for path in paths:
+            with self.subTest(path=path):
+                result = scope.select([path])
+                self.assertEqual({key for key in scope.CHECKS if result[key]}, {'frontend', 'native'})
+        for path in ('probes/macos-capture/build-bundle.sh.bak', 'app/src-tauri/release-entitlements/other.plist'):
+            self.assertFalse(scope.select([path])['frontend'], path)
+
+    def test_browser_covers_frontend_tests_for_mixed_pr_changes(self):
+        result = scope.select(['app/src-tauri/src/generation.rs', 'app/src/main.tsx'])
+        self.assertEqual({key for key in scope.CHECKS if result[key]}, {'browser', 'native'})
 
 
 class DocumentationTests(unittest.TestCase):

@@ -605,6 +605,8 @@ pub(in crate::storage) fn admitted_history(
         admission,
         source.audio_cleanup.clone(),
         &destination.audio_cleanup,
+        &destination.root,
+        &root.identity,
     )?;
     let mut plans = BTreeMap::new();
     let mut checkpoints = BTreeMap::new();
@@ -715,9 +717,9 @@ pub(in crate::storage) fn effective_cleanup_identity(
     meeting: &str,
     file: &crate::storage::audio_publication::cleanup::RetiredAudio,
     identity: &mut Identity,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let Some(aliases) = &storage.flac_history else {
-        return Ok(());
+        return Ok(false);
     };
     aliases.verify(storage)?;
     cleanup_history::effective(&aliases.audio_cleanup, meeting, file, identity)
