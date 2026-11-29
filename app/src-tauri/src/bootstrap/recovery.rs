@@ -502,7 +502,7 @@ impl Bootstrap {
                     .load(std::sync::atomic::Ordering::Acquire)
                     .then(|| recovery.source_observation.clone()),
             };
-            (admission, record.salvage.clone())
+            (admission, self.restored_models.clone())
         };
         admission.verify()?;
         let storage = Storage::open_recovered(

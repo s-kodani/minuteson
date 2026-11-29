@@ -127,6 +127,14 @@ impl Identity {
             cfg!(target_os = "macos"),
         )
     }
+    /// 保存済み証拠を照合し、操作中の厳密な再確認に使う現在値を返す。
+    fn admit(&self, metadata: &Metadata, changed: &str) -> Result<Self, String> {
+        let current = Self::read(metadata)?;
+        if !self.same_persistent(&current) {
+            return Err(changed.into());
+        }
+        Ok(current)
+    }
 }
 fn absolute(path: &Path) -> Result<(), String> {
     if !path.is_absolute()
@@ -210,6 +218,14 @@ impl Root {
         self.path == current.path
             && self.directory.same_persistent(&current.directory)
             && self.database.same_persistent(&current.database)
+    }
+
+    fn admit(&self) -> Result<Self, String> {
+        let current = Self::metadata(&self.path)?;
+        if !self.same_persistent(&current) {
+            return Err("登録したフォルダーまたは会議データのファイルが現在のものと一致しません。保存先を確認してください。".into());
+        }
+        Ok(current)
     }
 
     fn metadata(path: &Path) -> Result<Self, String> {
@@ -476,6 +492,7 @@ pub(crate) struct Bootstrap {
     selected_identity: Identity,
     initial_origin: Origin,
     models_root: PathBuf,
+    restored_models: Option<salvage::ModelBinding>,
     invalid_salvage_journal: Option<(String, Option<salvage::Observed>)>,
     state: Mutex<State>,
     restart_required: std::sync::atomic::AtomicBool,
@@ -605,6 +622,7 @@ impl Bootstrap {
         result.selected_identity = Identity::read(&directory(&selected)?)?;
         if let Some(selection) = loaded.as_ref().and_then(|l| l.record.salvage.as_ref()) {
             result.models_root = selection.models_root().to_owned();
+            result.restored_models = Some(selection.admit_models());
         }
         result.selected = selected;
         result.initial_origin = origin;
@@ -743,6 +761,7 @@ impl Bootstrap {
             },
             initial_origin: Origin::Default,
             models_root: app_data.join("models"),
+            restored_models: None,
             invalid_salvage_journal: None,
             state: Mutex::new(State {
                 loaded: None,

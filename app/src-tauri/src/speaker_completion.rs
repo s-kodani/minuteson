@@ -1,10 +1,17 @@
 //! Conservative, track-local attribution for speech absent from detector output.
+use crate::analysis_worker::{
+    job_context::JobContext,
+    runners::{FollowUpError, JobRunner},
+};
 use crate::diarization::{embedding, sherpa::SherpaConfig};
 use crate::local_engine::Fingerprint;
+use crate::storage::model_profiles::jobs::FixedModel;
 use crate::storage::{
     completion_preferences::CompletionPreferences, ExecutionProgress, JobSnapshot, Storage,
 };
+use crate::storage::{NotificationCheck, NotificationOutput};
 use crate::voice::{self, Window};
+use mon_contracts::ProcessingError;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -130,30 +137,51 @@ fn extract_target_features(
     })
 }
 
-// Display progress is intentionally not a durable resume checkpoint.
-struct ProgressScope<'a>(&'a Storage, &'a str);
-impl Drop for ProgressScope<'_> {
-    fn drop(&mut self) {
-        self.0.clear_completion_progress(self.1);
+pub(crate) struct Runner;
+
+impl JobRunner for Runner {
+    fn fixed_model(&self) -> FixedModel {
+        FixedModel::Sherpa("completion")
+    }
+
+    fn notification_output(
+        &self,
+        check: NotificationCheck<'_>,
+    ) -> Result<NotificationOutput, String> {
+        check.completion()
+    }
+
+    fn run(&self, context: &JobContext<'_>) -> Result<(), ProcessingError> {
+        run(context).map(|_| ()).map_err(ProcessingError::from)
+    }
+
+    fn after_success(
+        &self,
+        context: &JobContext<'_>,
+        _job: &JobSnapshot,
+    ) -> Result<(), FollowUpError> {
+        context.emit("analysis-version-changed", context.meeting_id());
+        context
+            .completion_result()
+            .drain_follow_up()
+            .map_err(|detail| FollowUpError {
+                category: "voice_matching",
+                detail,
+                message: None,
+            })
     }
 }
 
-pub(crate) fn process(
-    storage: &Storage,
-    job_id: &str,
-    stopping: &impl Fn() -> bool,
-    progress: &impl Fn(JobSnapshot),
-) -> Result<Option<String>, String> {
-    let (spec, _) = storage.fixed_job_input(job_id)?;
+fn run(context: &JobContext<'_>) -> Result<Option<String>, String> {
+    let (spec, _) = context.fixed_input()?;
     let plan: Plan =
         serde_json::from_value(spec.parameters["completion"].clone()).map_err(|e| e.to_string())?;
-    storage.clear_completion_progress(job_id);
-    let _progress_scope = ProgressScope(storage, job_id);
+    let transient_progress = context.progress_scope();
     let started = Instant::now();
     let log_context = crate::internal_logs::Context {
         category: "speaker_completion".into(),
         meeting_id: Some(spec.meeting_id.clone()),
-        job_id: Some(job_id.into()),
+        job_id: Some(context.job_id().into()),
         operation_id: Some(spec.operation_id.clone()),
     };
     let log = |state: &str, level: &str, value: serde_json::Value| {
@@ -171,16 +199,13 @@ pub(crate) fn process(
                   phase_completed: usize,
                   phase_total: usize|
      -> Result<(), String> {
-        progress(storage.set_completion_progress(
-            job_id,
-            ExecutionProgress {
-                phase: phase.into(),
-                completed,
-                total,
-                phase_completed,
-                phase_total,
-            },
-        )?);
+        context.emit_job(transient_progress.update(ExecutionProgress {
+            phase: phase.into(),
+            completed,
+            total,
+            phase_completed,
+            phase_total,
+        })?);
         Ok(())
     };
     log(
@@ -188,23 +213,17 @@ pub(crate) fn process(
         "info",
         serde_json::json!({"event":"補完開始","algorithm":plan.algorithm,"referenceWindows":plan.references.len(),"contextExtractionEnabled":plan.algorithm!=ALGORITHM,"targetUtterances":plan.targets.len(),"excluded":plan.excluded,"options":plan.options,"embeddingModelSha256":plan.engine.embedding_model.sha256}),
     );
-    let cancelled = || {
-        stopping()
-            || storage
-                .get_job(job_id)
-                .map_or(true, |j| j.state != "running")
-    };
+    let cancelled =
+        || context.stopping() || context.snapshot().map_or(true, |j| j.state != "running");
     let result = (|| {
         update("preparing", 0, 0, 0)?;
-        storage.check_completion_plan(&spec, &plan)?;
+        context.completion_inputs().check_plan(&spec, &plan)?;
         crate::storage::model_profiles::jobs::verify(
             &spec.profile_snapshot,
             crate::storage::model_profiles::jobs::Execution::Sherpa(&plan.engine),
             &cancelled,
         )?;
-        let mut feature_session = crate::speaker_features::Session::new(
-            storage,
-            &spec.meeting_id,
+        let mut feature_session = context.speaker_features().session(
             &plan.engine,
             &plan.extractor,
             &plan.source,
@@ -306,11 +325,13 @@ pub(crate) fn process(
             serde_json::json!({"event":"補完結果保存開始"}),
         );
         feature_session.finish(&cancelled)?;
-        storage.check_completion_plan(&spec, &plan)?;
+        context.completion_inputs().check_plan(&spec, &plan)?;
         plan.engine.verify(&cancelled)?;
         plan.extractor.helper.verify(&cancelled)?;
         plan.extractor.library.verify(&cancelled)?;
-        let saved = storage.publish_completion_result(&spec, &plan, &decisions, job_id)?;
+        let saved = context
+            .completion_result()
+            .finish(&spec, &plan, &decisions)?;
         let mut reasons = BTreeMap::<String, usize>::new();
         for d in &decisions {
             *reasons.entry(d.reason.clone()).or_default() += 1;
@@ -320,14 +341,14 @@ pub(crate) fn process(
             "info",
             serde_json::json!({"event":"補完結果保存完了","updatedCount":decisions.iter().filter(|d|d.speaker_id.is_some()).count(),"needsReviewCount":decisions.iter().filter(|d|d.speaker_id.is_some() && d.needs_review).count(),"reasons":reasons,"outputAnalysisId":saved.output_analysis_id}),
         );
-        progress(saved);
+        context.emit_job(saved);
         Ok(Some(spec.meeting_id.clone()))
     })();
-    if storage.get_job(job_id)?.state == "succeeded" {
+    if context.snapshot()?.state == "succeeded" {
         return result;
     }
     if cancelled() {
-        let j = storage.get_job(job_id)?;
+        let j = context.snapshot()?;
         log(
             &j.state,
             "warn",
@@ -335,10 +356,9 @@ pub(crate) fn process(
         );
         if matches!(j.state.as_str(), "running" | "pausing") {
             if j.state == "running" {
-                storage.request_job_pause(job_id, "exit")?;
+                context.request_exit_pause()?;
             }
-            progress(storage.save_job_checkpoint(
-                job_id,
+            context.emit_job(context.checkpoint(
                 0,
                 0,
                 serde_json::json!({"completionResult":false}),

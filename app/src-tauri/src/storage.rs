@@ -93,7 +93,8 @@ pub(crate) use draft_splits::DraftUtteranceAudioRequest;
 pub use drafts::{TranscriptDraft, TranscriptDraftPayload};
 pub(crate) use exports::ExportRecord;
 pub(crate) use jobs::{
-    ExecutionProgress, JobKind, JobSnapshot, JobSpec, NotificationJob, NotificationOutput,
+    ExecutionProgress, JobKind, JobSnapshot, JobSpec, NotificationCheck, NotificationJob,
+    NotificationOutput,
 };
 pub(crate) use meeting_playback::{
     MeetingAudioSummary, MeetingIntervalRequest, MeetingPlaybackMode, MeetingPlaybackRequest,
@@ -105,7 +106,7 @@ pub(crate) use recordings::valid_microphone_uid;
 pub use recordings::RecordingConfig;
 #[cfg(test)]
 pub(crate) use revisions::CommittedAnalysis;
-pub(crate) use transcription::RecordedAudioPlan;
+pub(crate) use transcription::{RecordedAudioPlan, TrackPlan};
 pub(crate) use ui_preferences::{UiPreferences, UiPreferencesSnapshot};
 pub(crate) use vocabulary::{
     VocabularyBook, VocabularyEntry, VocabularySnapshot, VocabularyStamp, VocabularyView,
@@ -166,7 +167,7 @@ pub struct Storage {
     #[cfg(any(unix, windows))]
     native_models_root: PathBuf,
     #[cfg(any(target_os = "macos", windows))]
-    restored_models: Option<crate::bootstrap::salvage::SelectionRecord>,
+    restored_models: Option<crate::bootstrap::salvage::ModelBinding>,
     #[cfg(any(target_os = "macos", windows))]
     flac_history: Option<std::sync::Arc<recordings::flac::relocation::Aliases>>,
     #[cfg(any(target_os = "macos", windows))]
@@ -355,7 +356,7 @@ impl Storage {
     #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn open_with_model_binding(
         root: PathBuf,
-        binding: crate::bootstrap::salvage::SelectionRecord,
+        binding: crate::bootstrap::salvage::ModelBinding,
     ) -> Result<Self, Box<dyn Error>> {
         let models_root = binding.models_root().to_owned();
         Self::open_inner(
@@ -372,7 +373,7 @@ impl Storage {
     #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn open_with_history(
         admission: &crate::bootstrap::placement::NativeHistoryAdmission<'_, '_>,
-        restored_models: Option<crate::bootstrap::salvage::SelectionRecord>,
+        restored_models: Option<crate::bootstrap::salvage::ModelBinding>,
     ) -> Result<Self, Box<dyn Error>> {
         admission.verify()?;
         let flac_history = recordings::flac::relocation::admitted_history(admission)?;
@@ -398,7 +399,7 @@ impl Storage {
         root: PathBuf,
         models: PathBuf,
         admission: &crate::bootstrap::recovery::Admission,
-        restored_models: Option<crate::bootstrap::salvage::SelectionRecord>,
+        restored_models: Option<crate::bootstrap::salvage::ModelBinding>,
     ) -> Result<Self, Box<dyn Error>> {
         Self::open_inner(
             root,
@@ -521,7 +522,7 @@ impl Storage {
             std::sync::Arc<crate::bootstrap::reset::RootLease>,
         >,
         #[cfg(any(target_os = "macos", windows))] restored_models: Option<
-            crate::bootstrap::salvage::SelectionRecord,
+            crate::bootstrap::salvage::ModelBinding,
         >,
     ) -> Result<Self, Box<dyn Error>> {
         std::fs::create_dir_all(&root)?;

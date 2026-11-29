@@ -114,23 +114,23 @@ impl Manifest {
         Ok(())
     }
 
-    fn verify_model_boundary(&self, selection: &SelectionRecord) -> Result<(), String> {
-        if overlaps(&self.source.path, &selection.models) {
+    fn verify_model_boundary(&self, binding: &ModelBinding) -> Result<(), String> {
+        if overlaps(&self.source.path, &binding.path) {
             return Err(
                 "元の保存先と現在のモデルの保存先が重なっているため、削除できません".into(),
             );
         }
         self.folder.verify()?;
-        match native_fs::symlink_metadata(&selection.models) {
+        match native_fs::symlink_metadata(&binding.path) {
             Err(error)
                 if error.kind() == std::io::ErrorKind::NotFound
-                    && selection.models.parent() == Some(self.folder.path.as_path()) =>
+                    && binding.path.parent() == Some(self.folder.path.as_path()) =>
             {
                 // A missing sibling of the current meeting store cannot hold
                 // model files. Keep the parent bound while checking absence.
                 self.folder.verify()
             }
-            _ => selection.verify_models(),
+            _ => binding.verify_models(),
         }
     }
 
@@ -164,14 +164,15 @@ fn same_observation(proof: &Proof, observed: &Observed) -> bool {
 }
 
 pub(super) fn prepare(
-    journal: &Journal,
+    operation_id: &str,
+    snapshot: Option<&[Option<Observed>]>,
     source: &OwnedDirectory,
     folder: &OwnedDirectory,
     destination: &Root,
     plan: &Plan,
     cancelled: &impl Fn() -> bool,
 ) -> Result<Option<String>, String> {
-    let Some(snapshot) = &journal.source_snapshot else {
+    let Some(snapshot) = snapshot else {
         return Ok(None);
     };
     let mut targets = Vec::new();
@@ -202,14 +203,14 @@ pub(super) fn prepare(
     }
     let manifest = Manifest {
         version: 1,
-        operation: journal.operation_id.clone(),
+        operation: operation_id.into(),
         source: source.clone(),
         destination: destination.clone(),
         folder: folder.clone(),
         database_files,
         targets,
     };
-    manifest.validate(&journal.operation_id, destination)?;
+    manifest.validate(operation_id, destination)?;
     let bytes = serde_json::to_vec(&manifest).map_err(err)?;
     if bytes.len() as u64 > PLAN_LIMIT {
         return Ok(None);
@@ -343,7 +344,11 @@ impl Bootstrap {
         }
         let manifest: Manifest = serde_json::from_slice(&bytes).map_err(err)?;
         manifest.validate(operation_id, &record.current)?;
-        manifest.verify_model_boundary(selection)?;
+        let binding = self
+            .restored_models
+            .as_ref()
+            .ok_or("現在のモデル保存先を確認できません")?;
+        manifest.verify_model_boundary(binding)?;
         Ok(Some((manifest, digest.clone())))
     }
 
@@ -378,17 +383,16 @@ impl Bootstrap {
         check_cleanup_cancel(cancelled)?;
         manifest.source.verify()?;
         let lease = reset::RootLease::acquire_for_salvage(&manifest.source.path)?;
-        let selection = state
-            .loaded
+        let binding = self
+            .restored_models
             .as_ref()
-            .and_then(|loaded| loaded.record.salvage.as_ref())
-            .ok_or("現在の復元先を確認できません")?;
+            .ok_or("現在のモデル保存先を確認できません")?;
         let guard = || {
             self.guard(&state)?;
             manifest.destination.verify()?;
             manifest.folder.verify()?;
             manifest.source.verify()?;
-            manifest.verify_model_boundary(selection)?;
+            manifest.verify_model_boundary(binding)?;
             lease.verify(&manifest.source.path)
         };
         let mut cursor = if let Some(existing) = existing {

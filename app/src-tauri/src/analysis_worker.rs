@@ -9,8 +9,10 @@ use tauri::{AppHandle, Emitter, Manager};
 
 pub(crate) mod commands;
 pub(crate) mod data_maintenance;
+pub(crate) mod job_context;
 pub(crate) mod model_cleanup;
 mod model_preparation;
+pub(crate) mod runners;
 
 #[cfg(test)]
 #[path = "analysis_worker_tests.rs"]
@@ -274,103 +276,23 @@ impl AnalysisController {
                         });
                     emit(app, job.clone());
                     let stopping = || controller.shutdown.load(Ordering::SeqCst);
-                    let result = match job.kind {
-                        crate::storage::JobKind::Transcription => crate::transcription::process(
-                            &app.state::<Storage>(),
-                            &job.id,
-                            &stopping,
-                            &|job| emit(app, job),
-                        ),
-                        crate::storage::JobKind::MinutesGeneration => {
-                            crate::generation::process_observed(
-                                &app.state::<Storage>(),
-                                &job.id,
-                                &stopping,
-                                &|job| emit(app, job),
-                                &|runtime| {
-                                    crate::internal_logs::runtime(&runtime);
-                                    let _ = app.emit("minutes-runtime-progress", runtime);
-                                },
-                            )
-                            .map_err(mon_contracts::ProcessingError::from)
-                        }
-                        crate::storage::JobKind::SpeakerCompletion => {
-                            crate::speaker_completion::process(
-                                &app.state::<Storage>(),
-                                &job.id,
-                                &stopping,
-                                &|job| emit(app, job),
-                            )
-                            .map_err(mon_contracts::ProcessingError::from)
-                        }
-                        crate::storage::JobKind::VoiceRegistration
-                        | crate::storage::JobKind::VoiceMatching => crate::voice::process(
-                            &app.state::<Storage>(),
-                            &job.id,
-                            &stopping,
-                            &|job| emit(app, job),
-                        )
-                        .map_err(mon_contracts::ProcessingError::from),
-                        crate::storage::JobKind::Diarization => {
-                            crate::diarization::process_observed(
-                                &app.state::<Storage>(),
-                                &job.id,
-                                &stopping,
-                                &|job| emit(app, job),
-                                &|runtime| {
-                                    let _ = app.emit("diarization-runtime-progress", runtime);
-                                },
-                            )
-                            .map_err(mon_contracts::ProcessingError::from)
-                        }
-                    };
-                    if result.is_ok()
-                        && app
-                            .state::<Storage>()
-                            .get_job(&job.id)
-                            .is_ok_and(|j| j.state == "succeeded")
-                    {
-                        if job.kind == "speaker_completion" {
-                            let _ = app.emit("analysis-version-changed", &job.meeting_id);
-                            if let Err(e) = app.state::<Storage>().drain_post_analysis(&stopping) {
-                                crate::internal_logs::report_error("voice_matching", &e);
+                    let storage = app.state::<Storage>();
+                    let progress = |job| emit(app, job);
+                    let context =
+                        job_context::JobContext::new(&storage, &job, &stopping, &progress, app);
+                    let runner = runners::get(job.kind);
+                    let result = runner.run(&context);
+                    runners::after_success(
+                        &result,
+                        || context.snapshot(),
+                        |succeeded| runner.after_success(&context, succeeded),
+                        |error| {
+                            crate::internal_logs::report_error(error.category, &error.detail);
+                            if let Some(message) = error.message {
+                                context.emit("analysis-worker-error", message);
                             }
-                        } else if job.kind == "diarization"
-                            && app
-                                .state::<Storage>()
-                                .load_current_analysis(&job.meeting_id)
-                                .ok()
-                                .flatten()
-                                .is_some_and(|v| {
-                                    Some(v.id)
-                                        == app
-                                            .state::<Storage>()
-                                            .get_job(&job.id)
-                                            .ok()
-                                            .and_then(|j| j.output_analysis_id)
-                                })
-                        {
-                            if let Err(e) = crate::speaker_completion::after_analysis(
-                                &app.state::<Storage>(),
-                                &job.meeting_id,
-                            ) {
-                                crate::internal_logs::report_error("speaker_completion", &e);
-                                let _ = app.emit(
-                                    "analysis-worker-error",
-                                    format!("話者補完の開始を確認できません：{}", e),
-                                );
-                            }
-                        }
-                    }
-                    if result.is_ok()
-                        && matches!(job.kind.as_str(), "voice_registration" | "voice_matching")
-                        && app
-                            .state::<Storage>()
-                            .get_job(&job.id)
-                            .is_ok_and(|j| j.state == "succeeded")
-                    {
-                        let _ = app.emit("voice-identity-changed", &job.meeting_id);
-                    }
+                        },
+                    );
                     if let Err(error) = result {
                         let storage = app.state::<Storage>();
                         let failed = storage.get_job(&job.id).and_then(|current| {
@@ -381,15 +303,7 @@ impl AnalysisController {
                                 &job.id,
                                 current.completed_units,
                                 "failed",
-                                Some(
-                                    if job.kind == crate::storage::JobKind::Transcription
-                                        && error.is_quality_rejection()
-                                    {
-                                        "transcription_quality_failed"
-                                    } else {
-                                        job.kind.failure_code()
-                                    },
-                                ),
+                                Some(runner.failure_code(&job, &error)),
                             )
                         });
                         // Retain detailed diagnostics locally, without transcript text.

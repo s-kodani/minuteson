@@ -1,6 +1,13 @@
 //! Meeting-independent voice identities. Embeddings never establish authentication.
+use crate::analysis_worker::{
+    job_context::JobContext,
+    runners::{FollowUpError, JobRunner},
+};
 use crate::diarization::{embedding, sherpa::SherpaConfig};
+use crate::storage::model_profiles::jobs::FixedModel;
 use crate::storage::{JobKind, JobSnapshot, Storage};
+use crate::storage::{NotificationCheck, NotificationOutput};
+use mon_contracts::ProcessingError;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 pub(crate) mod commands;
@@ -144,13 +151,36 @@ pub(crate) fn engine(storage: &Storage) -> Result<SherpaConfig, String> {
     Ok(engine)
 }
 
-pub(crate) fn process(
-    storage: &Storage,
-    job_id: &str,
-    stopping: &impl Fn() -> bool,
-    progress: &impl Fn(JobSnapshot),
-) -> Result<Option<String>, String> {
-    let (spec, _) = storage.fixed_job_input(job_id)?;
+pub(crate) struct Runner;
+
+impl JobRunner for Runner {
+    fn fixed_model(&self) -> FixedModel {
+        FixedModel::Sherpa("voice")
+    }
+
+    fn notification_output(
+        &self,
+        check: NotificationCheck<'_>,
+    ) -> Result<NotificationOutput, String> {
+        check.voice()
+    }
+
+    fn run(&self, context: &JobContext<'_>) -> Result<(), ProcessingError> {
+        run(context).map(|_| ()).map_err(ProcessingError::from)
+    }
+
+    fn after_success(
+        &self,
+        context: &JobContext<'_>,
+        _job: &JobSnapshot,
+    ) -> Result<(), FollowUpError> {
+        context.emit("voice-identity-changed", context.meeting_id());
+        Ok(())
+    }
+}
+
+fn run(context: &JobContext<'_>) -> Result<Option<String>, String> {
+    let (spec, _) = context.fixed_input()?;
     let plan: Plan =
         serde_json::from_value(spec.parameters["voice"].clone()).map_err(|e| e.to_string())?;
     if plan.schema_version != crate::current_formats::VOICE
@@ -162,20 +192,9 @@ pub(crate) fn process(
     {
         return Err("声の処理条件が不正です".into());
     }
-    let cancelled = || {
-        stopping()
-            || storage
-                .get_job(job_id)
-                .map_or(true, |j| j.state != "running")
-    };
-    storage.clear_completion_progress(job_id);
-    struct ProgressScope<'a>(&'a Storage, &'a str);
-    impl Drop for ProgressScope<'_> {
-        fn drop(&mut self) {
-            self.0.clear_completion_progress(self.1);
-        }
-    }
-    let _progress_scope = ProgressScope(storage, job_id);
+    let cancelled =
+        || context.stopping() || context.snapshot().map_or(true, |j| j.state != "running");
+    let transient_progress = context.progress_scope();
     let speaker_count = plan
         .windows
         .iter()
@@ -188,30 +207,27 @@ pub(crate) fn process(
                   phase_completed: usize,
                   phase_total: usize|
      -> Result<(), String> {
-        progress(storage.set_completion_progress(
-            job_id,
-            crate::storage::ExecutionProgress {
+        context.emit_job(
+            transient_progress.update(crate::storage::ExecutionProgress {
                 phase: phase.into(),
                 completed,
                 total,
                 phase_completed,
                 phase_total,
-            },
-        )?);
+            })?,
+        );
         Ok(())
     };
     let result = (|| {
         update("preparing", 0, 0, 0)?;
-        storage.check_voice_plan(&spec, &plan)?;
+        context.voice_inputs().check_plan(&spec, &plan)?;
         crate::storage::model_profiles::jobs::verify(
             &spec.profile_snapshot,
             crate::storage::model_profiles::jobs::Execution::Sherpa(&plan.engine),
             &cancelled,
         )?;
-        let source = storage.recorded_analysis_input(&spec.meeting_id)?.0;
-        let mut feature_session = crate::speaker_features::Session::new(
-            storage,
-            &spec.meeting_id,
+        let source = context.audio().recorded_input()?.0;
+        let mut feature_session = context.speaker_features().session(
             &plan.engine,
             &plan.extractor,
             &source,
@@ -224,7 +240,7 @@ pub(crate) fn process(
                 }
                 .into(),
                 meeting_id: Some(spec.meeting_id.clone()),
-                job_id: Some(job_id.into()),
+                job_id: Some(context.job_id().into()),
                 operation_id: Some(spec.operation_id.clone()),
             },
             &cancelled,
@@ -242,23 +258,22 @@ pub(crate) fn process(
             update("references", i + 1, i + 1, plan.windows.len())?;
         }
         feature_session.finish(&cancelled)?;
-        storage.check_voice_plan(&spec, &plan)?;
+        context.voice_inputs().check_plan(&spec, &plan)?;
         plan.engine.verify(&cancelled)?;
-        let job = storage.publish_voice_result(&spec, &plan, features, job_id)?;
-        progress(job);
+        let job = context.voice_result().finish(&spec, &plan, features)?;
+        context.emit_job(job);
         Ok(Some(spec.meeting_id.clone()))
     })();
-    if storage.get_job(job_id)?.state == "succeeded" {
+    if context.snapshot()?.state == "succeeded" {
         return result;
     }
     if cancelled() {
-        let job = storage.get_job(job_id)?;
+        let job = context.snapshot()?;
         if matches!(job.state.as_str(), "running" | "pausing") {
             if job.state == "running" {
-                storage.request_job_pause(job_id, "exit")?;
+                context.request_exit_pause()?;
             }
-            progress(storage.save_job_checkpoint(
-                job_id,
+            context.emit_job(context.checkpoint(
                 job.completed_units,
                 job.completed_units,
                 serde_json::json!({"voiceResult":false}),

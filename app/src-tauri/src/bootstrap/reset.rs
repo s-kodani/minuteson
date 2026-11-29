@@ -4,7 +4,10 @@
 //! the commit point. Plain-reset archives exclude model payloads; recovery
 //! verifies and collects registered model files before moving any old data.
 use super::*;
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 const JOURNAL: &str = ".startup-reset.json";
 const PENDING: &str = ".mon-startup-reset.pending";
 const ROOT_LOCK: &str = ".mon-startup-reset.lock";
@@ -420,11 +423,11 @@ impl Journal {
             .ok_or("復元先の保存領域がありません")?;
         Ok(self.workspace(root).join(format!("new-{}", fresh.name)))
     }
-    fn matches_fresh(&self, fresh: &Fresh, metadata: &Metadata) -> bool {
+    fn matches_installed(&self, fresh: &Fresh, metadata: &Metadata, resuming: bool) -> bool {
         let Ok(actual) = Identity::read(metadata) else {
             return false;
         };
-        if actual == fresh.identity {
+        if actual == fresh.identity || resuming && fresh.identity.same_persistent(&actual) {
             return true;
         }
         // NTFS can give a renamed file the creation time of the previous
@@ -497,6 +500,32 @@ impl Journal {
         }
         Ok(())
     }
+    fn admit_roots(&mut self, lock: &BootstrapLock) -> Result<(), String> {
+        for location in [&mut self.config, &mut self.data, &mut self.meeting]
+            .into_iter()
+            .chain(self.model_parent.iter_mut())
+            .chain(self.roots.iter_mut())
+        {
+            location.identity = location.identity.admit(
+                &directory(&location.path)?,
+                "初期化の保存先が差し替えられています",
+            )?;
+        }
+        self.lock_identity = self.lock_identity.admit(
+            &crate::native_fs::metadata(lock).map_err(err)?,
+            "起動設定の排他ファイルが差し替えられています",
+        )?;
+        for index in 0..self.workspaces.len() {
+            let path = self.workspace(self.workspaces[index].root);
+            if exists(&path)? {
+                let workspace = &mut self.workspaces[index];
+                workspace.identity = workspace
+                    .identity
+                    .admit(&directory(&path)?, "初期化作業領域が差し替えられています")?;
+            }
+        }
+        self.verify_roots()
+    }
     fn validate(&self, config: &Path, data: &Path) -> Result<(), String> {
         if self.version != 1
             || !uuid(&self.id)
@@ -508,21 +537,14 @@ impl Journal {
         {
             return Err("初期化記録の対象が不正です".into());
         }
-        self.verify_roots()?;
-        let expected: BTreeSet<_> = [
-            self.config.path.clone(),
-            self.data.path.clone(),
-            self.meeting.path.clone(),
-        ]
-        .into_iter()
-        .chain(self.model_parent.iter().map(|p| p.path.clone()))
-        .collect();
-        if self
-            .roots
-            .iter()
-            .map(|r| r.path.clone())
-            .collect::<BTreeSet<_>>()
-            != expected
+        let expected = [&self.config, &self.data, &self.meeting]
+            .into_iter()
+            .chain(self.model_parent.iter());
+        if expected.clone().any(|saved| !self.roots.contains(saved))
+            || self
+                .roots
+                .iter()
+                .any(|root| !expected.clone().any(|saved| saved == root))
         {
             return Err("初期化記録の保存先が一致しません".into());
         }
@@ -1123,7 +1145,7 @@ pub(crate) fn execute(
         drop(storage);
         checkpoint("committed")?;
         progress("旧データとモデル本体を削除しています");
-        finish(&j)?;
+        finish(&j, &lease, &RecoveryEvidence::live(&j, meta(&j.path())?))?;
         Ok(())
     })();
     if let Err(error) = result {
@@ -1134,7 +1156,9 @@ pub(crate) fn execute(
         }
         progress("初期化の状態を確認しています");
         let was_committed = committed(&j).unwrap_or(false);
-        match recover_record(&j, &lease) {
+        match meta(&j.path()).and_then(|journal_file| {
+            recover_record(&j, &lease, &RecoveryEvidence::live(&j, journal_file))
+        }) {
             Ok(()) => {
                 if was_committed {
                     Ok(())
@@ -1173,30 +1197,105 @@ fn remove_owned(p: &Path, id: &Identity) -> Result<(), String> {
     }
     crate::native_fs::remove_owned(p, &m).map_err(err)
 }
-fn clear_record(j: &Journal) -> Result<(), String> {
+fn clear_record(j: &Journal, journal_file: &Metadata) -> Result<(), String> {
     let marker = j.meeting.path.join(PENDING);
     if exists(&marker)? {
+        let marker_file = meta(&marker)?;
         if read_private(&marker, 128)? != j.id.as_bytes() {
             return Err("初期化の受付記録が一致しません".into());
         }
-        std::fs::remove_file(marker).map_err(err)?;
+        crate::native_fs::remove_owned(&marker, &marker_file).map_err(err)?;
         crate::native_fs::sync_path(&j.meeting.path)?;
     }
-    std::fs::remove_file(j.path()).map_err(err)?;
+    crate::native_fs::remove_owned(&j.path(), journal_file).map_err(err)?;
     crate::native_fs::sync_path(&j.config.path)
 }
-fn finish(j: &Journal) -> Result<(), String> {
+struct RecoveryEvidence {
+    journal_file: Metadata,
+    saved_meeting: Identity,
+    resuming: bool,
+}
+
+impl RecoveryEvidence {
+    fn live(j: &Journal, journal_file: Metadata) -> Self {
+        Self {
+            journal_file,
+            saved_meeting: j.meeting.identity.clone(),
+            resuming: false,
+        }
+    }
+}
+
+fn finish(j: &Journal, lease: &RootLease, evidence: &RecoveryEvidence) -> Result<(), String> {
     j.verify_roots()?;
-    if !committed(j)? {
+    lease.verify(&j.meeting.path)?;
+    let selection = read_private(&j.config.path.join(NAME), LIMIT)?;
+    let digest = hash(&selection);
+    if j.new_bootstrap.as_deref() != Some(digest.as_str()) {
         return Err("新DBへの切替を確認できません".into());
     }
     // Bind to the committed DB identity without admitting an old schema.
-    let doc: Document =
-        serde_json::from_slice(&read_private(&j.config.path.join(NAME), LIMIT)?).map_err(err)?;
-    doc.record.current.verify()?;
+    let doc: Document = serde_json::from_slice(&selection).map_err(err)?;
+    if doc.record.current.path != j.meeting.path
+        || doc.record.current.directory != evidence.saved_meeting
+    {
+        return Err("初期化記録と確定済みの保存先が一致しません".into());
+    }
+    let root = if evidence.resuming {
+        doc.record.current.admit()?
+    } else {
+        doc.record.current
+    };
+    root.verify()?;
+    let models = doc
+        .record
+        .salvage
+        .as_ref()
+        .filter(|_| evidence.resuming)
+        .map(salvage::SelectionRecord::admit_models);
+    let verify_selection = || {
+        if read_private(&j.config.path.join(NAME), LIMIT)? != selection {
+            return Err("新DBへの切替を確認できません".into());
+        }
+        if let Some(binding) = &models {
+            binding.verify_models()?;
+        }
+        root.verify()
+    };
+    let staged = j
+        .entries
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| {
+            let path = j.target(index, entry);
+            if !exists(&path)? {
+                return Ok(None);
+            }
+            let identity = bind_identity(
+                &entry.identity,
+                &meta(&path)?,
+                evidence.resuming,
+                "退避作業領域が変更されています",
+            )?;
+            Ok(Some((entry.root, path, identity)))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    verify_selection()?;
     for w in &j.workspaces {
         let p = j.workspace(w.root);
         if exists(&p)? {
+            j.verify_roots()?;
+            lease.verify(&j.meeting.path)?;
+            verify_selection()?;
+            for (_, path, identity) in staged
+                .iter()
+                .flatten()
+                .filter(|(root, _, _)| *root == w.root)
+            {
+                if !identity.matches(&meta(path)?) {
+                    return Err("退避作業領域が変更されています".into());
+                }
+            }
             crate::storage::deletion::remove_reset_workspace(
                 &p,
                 (w.identity.device, w.identity.inode, w.identity.birth_ns),
@@ -1204,94 +1303,175 @@ fn finish(j: &Journal) -> Result<(), String> {
             checkpoint("cleanup")?;
         }
     }
-    clear_record(j)
+    verify_selection()?;
+    j.verify_roots()?;
+    lease.verify(&j.meeting.path)?;
+    clear_record(j, &evidence.journal_file)
 }
-fn recover_record(j: &Journal, lease: &RootLease) -> Result<(), String> {
+
+struct RollbackFiles {
+    old: BTreeMap<PathBuf, Identity>,
+    staged: Vec<Option<Identity>>,
+    installed: BTreeMap<PathBuf, Identity>,
+    reserved: BTreeMap<PathBuf, Identity>,
+}
+
+impl RollbackFiles {
+    fn admit(j: &Journal, resuming: bool) -> Result<Self, String> {
+        let mut files = Self {
+            old: BTreeMap::new(),
+            staged: Vec::with_capacity(j.entries.len()),
+            installed: BTreeMap::new(),
+            reserved: BTreeMap::new(),
+        };
+        for f in &j.fresh {
+            let path = j.fresh_path(f);
+            if exists(&path)? {
+                let metadata = meta(&path)?;
+                if j.matches_installed(f, &metadata, resuming) {
+                    files.installed.insert(path, Identity::read(&metadata)?);
+                }
+            }
+            for w in &j.workspaces {
+                let path = j.workspace(w.root).join(format!("new-{}", f.name));
+                if exists(&path)? {
+                    let metadata = meta(&path)?;
+                    // 途中まで作成したディレクトリは既存の退避処理で保持する。
+                    if !metadata.is_dir() {
+                        let identity = bind_identity(
+                            &f.identity,
+                            &metadata,
+                            resuming,
+                            "初期化ファイルが差し替えられています。保持します",
+                        )?;
+                        files.reserved.insert(path, identity);
+                    }
+                }
+            }
+        }
+        // 逆 rename を始める前に、全ての元データの所在と実体を確認する。
+        for (i, e) in j.entries.iter().enumerate() {
+            let old = j.source(e);
+            let staged = j.target(i, e);
+            if exists(&staged)? {
+                let identity = bind_identity(
+                    &e.identity,
+                    &meta(&staged)?,
+                    resuming,
+                    "退避作業領域が変更されています",
+                )?;
+                if exists(&old)? && !files.installed.contains_key(&old) {
+                    return Err("初期化後に別データが作られています。上書きしません".into());
+                }
+                files.staged.push(Some(identity));
+            } else {
+                if !exists(&old)? {
+                    return Err("元データの所在を確認できません".into());
+                }
+                let identity = bind_identity(
+                    &e.identity,
+                    &meta(&old)?,
+                    resuming,
+                    "元データの所在を確認できません",
+                )?;
+                files.old.insert(old, identity);
+                files.staged.push(None);
+            }
+        }
+        let candidates = fresh_names()
+            .into_iter()
+            .map(|name| j.meeting.path.join(name))
+            .chain([
+                j.meeting.path.join("meetings"),
+                j.meeting.path.join("voices"),
+                j.model_parent().join("models"),
+            ]);
+        for path in candidates {
+            if exists(&path)?
+                && !files.installed.contains_key(&path)
+                && !files.old.contains_key(&path)
+            {
+                return Err(
+                    "新しく作成されたDB関連ファイルを保持します。元データの切戻しは停止しました"
+                        .into(),
+                );
+            }
+        }
+        Ok(files)
+    }
+
+    fn rollback(&self, j: &Journal, lease: &RootLease) -> Result<(), String> {
+        for (path, identity) in &self.old {
+            if !identity.matches(&meta(path)?) {
+                return Err("元データの所在を確認できません".into());
+            }
+        }
+        for (p, identity) in &self.installed {
+            j.verify_roots()?;
+            lease.verify(&j.meeting.path)?;
+            let m = meta(p)?;
+            if !identity.matches(&m) {
+                return Err("新DBのファイルが差し替えられています。保持します".into());
+            }
+            if m.is_dir() {
+                let fresh = j
+                    .fresh
+                    .iter()
+                    .find(|f| j.fresh_path(f) == *p)
+                    .ok_or("新DBの作業対象がありません")?;
+                rename(p, &j.fresh_workspace(fresh)?, false)?;
+            } else {
+                remove_owned(p, identity)?;
+            }
+        }
+        for (p, identity) in &self.reserved {
+            j.verify_roots()?;
+            lease.verify(&j.meeting.path)?;
+            remove_owned(p, identity)?;
+        }
+        for (i, (e, identity)) in j.entries.iter().zip(&self.staged).enumerate().rev() {
+            let Some(identity) = identity else { continue };
+            j.verify_roots()?;
+            lease.verify(&j.meeting.path)?;
+            let p = j.target(i, e);
+            if !identity.matches(&meta(&p)?) {
+                return Err("退避作業領域が変更されています".into());
+            }
+            rename(&p, &j.source(e), false)?;
+        }
+        Ok(())
+    }
+}
+
+fn bind_identity(
+    saved: &Identity,
+    metadata: &Metadata,
+    resuming: bool,
+    changed: &str,
+) -> Result<Identity, String> {
+    if resuming {
+        saved.admit(metadata, changed)
+    } else if saved.matches(metadata) {
+        Ok(saved.clone())
+    } else {
+        Err(changed.into())
+    }
+}
+
+fn recover_record(
+    j: &Journal,
+    lease: &RootLease,
+    evidence: &RecoveryEvidence,
+) -> Result<(), String> {
     j.verify_roots()?;
     lease.verify(&j.meeting.path)?;
     if committed(j)? {
-        return finish(j);
+        return finish(j, lease, evidence);
     }
-    // Unexpected SQLite files could belong to a newer database generation.
-    // Leave the entire transaction intact rather than attach them to the old DB.
-    let candidates = fresh_names()
-        .into_iter()
-        .map(|name| j.meeting.path.join(name))
-        .chain([
-            j.meeting.path.join("meetings"),
-            j.meeting.path.join("voices"),
-            j.model_parent().join("models"),
-        ]);
-    for path in candidates {
-        if exists(&path)?
-            && !j.fresh.iter().any(|f| {
-                j.fresh_path(f) == path && meta(&path).is_ok_and(|m| j.matches_fresh(f, &m))
-            })
-            && !j
-                .entries
-                .iter()
-                .any(|e| j.source(e) == path && meta(&path).is_ok_and(|m| e.identity.matches(&m)))
-        {
-            return Err(
-                "新しく作成されたDB関連ファイルを保持します。元データの切戻しは停止しました".into(),
-            );
-        }
-    }
-    // Preflight every source/target BEFORE rolling back any rename.
-    for (i, e) in j.entries.iter().enumerate() {
-        let old = j.source(e);
-        let staged = j.target(i, e);
-        if exists(&staged)? {
-            if !e.identity.matches(&meta(&staged)?) {
-                return Err("退避作業領域が変更されています".into());
-            }
-            if exists(&old)?
-                && !j.fresh.iter().any(|f| {
-                    old == j.fresh_path(f) && meta(&old).is_ok_and(|m| j.matches_fresh(f, &m))
-                })
-            {
-                return Err("初期化後に別データが作られています。上書きしません".into());
-            }
-        } else if !exists(&old)? || !e.identity.matches(&meta(&old)?) {
-            return Err("元データの所在を確認できません".into());
-        }
-    }
-    for f in &j.fresh {
-        let p = j.fresh_path(f);
-        if exists(&p)? {
-            let metadata = meta(&p)?;
-            if j.matches_fresh(f, &metadata) {
-                if metadata.is_dir() {
-                    // Move only our recorded new tree out of the way. Rollback
-                    // retains it with the private workspace rather than erasing
-                    // any unconfirmed content while returning the originals.
-                    rename(&p, &j.fresh_workspace(f)?, false)?;
-                } else {
-                    remove_owned(&p, &Identity::read(&metadata)?)?;
-                }
-            } else if !j
-                .entries
-                .iter()
-                .any(|e| j.source(e) == p && meta(&p).is_ok_and(|m| e.identity.matches(&m)))
-            {
-                return Err("新DBのファイルが差し替えられています。保持します".into());
-            }
-        }
-        for w in &j.workspaces {
-            let reserved = j.workspace(w.root).join(format!("new-{}", f.name));
-            if exists(&reserved)? {
-                if !meta(&reserved)?.is_dir() {
-                    remove_owned(&reserved, &f.identity)?;
-                }
-            }
-        }
-    }
-    for (i, e) in j.entries.iter().enumerate().rev() {
-        let p = j.target(i, e);
-        if exists(&p)? {
-            rename(&p, &j.source(e), false)?;
-        }
-    }
+    let rollback = RollbackFiles::admit(j, evidence.resuming)?;
+    rollback.rollback(j, lease)?;
+    j.verify_roots()?;
+    lease.verify(&j.meeting.path)?;
     // Stamp may have been written immediately before an interrupted first publish.
     if j.old_bootstrap.is_none() {
         let mut lock = open_file(&j.config.path.join(LOCK), libc::O_RDWR)?;
@@ -1305,7 +1485,11 @@ fn recover_record(j: &Journal, lease: &RootLease) -> Result<(), String> {
             if !w.identity.matches(&directory(&p)?) {
                 return Err("作業領域が差し替えられています".into());
             }
-            if std::fs::read_dir(&p).map_err(err)?.next().is_some() {
+            let has_contents = std::fs::read_dir(&p).map_err(err)?.next().is_some();
+            if !w.identity.matches(&directory(&p)?) {
+                return Err("作業領域が差し替えられています".into());
+            }
+            if has_contents {
                 // An interrupted file allocation may precede its identity
                 // receipt. Preserve such unconfirmed files, never infer ownership.
                 let retained = p.with_file_name(format!("MON-reset-retained-{}", j.id));
@@ -1316,7 +1500,7 @@ fn recover_record(j: &Journal, lease: &RootLease) -> Result<(), String> {
             crate::native_fs::sync_path(p.parent().unwrap())?;
         }
     }
-    clear_record(j)
+    clear_record(j, &evidence.journal_file)
 }
 pub(crate) fn recover(config: &Path, data: &Path) -> Result<(), String> {
     let path = config.join(JOURNAL);
@@ -1336,14 +1520,27 @@ pub(crate) fn recover(config: &Path, data: &Path) -> Result<(), String> {
     let lock = BootstrapLock(lock);
     // The version-1 format also covered the retired full reconstruction.
     // Resolve its existing cutover from the same bootstrap/ownership evidence.
-    let (digest, j): (String, Journal) =
+    let path = config.join(JOURNAL);
+    let journal_file = meta(&path)?;
+    let identity = Identity::read(&journal_file)?;
+    let (digest, mut j): (String, Journal) =
         serde_json::from_slice(&read_private(&path, MAX_RECORD)?).map_err(err)?;
+    if !identity.matches(&meta(&path)?) {
+        return Err("初期化記録が差し替えられています".into());
+    }
     if digest != hash(&serde_json::to_vec(&j).map_err(err)?) {
         return Err("初期化記録のSHAが一致しません".into());
     }
     j.validate(&config, &data)?;
+    let evidence = RecoveryEvidence {
+        journal_file,
+        saved_meeting: j.meeting.identity.clone(),
+        resuming: true,
+    };
+    // 検証済みジャーナルを回復処理のメモリ上でだけ現在の実体に束縛する。
+    j.admit_roots(&lock)?;
     let lease = RootLease::acquire(&j.meeting.path, true)?;
-    let result = recover_record(&j, &lease);
+    let result = recover_record(&j, &lease, &evidence);
     drop(lock);
     result
 }

@@ -1,5 +1,6 @@
 //! Markdown-only generation. No candidate adoption or structured evidence.
 use super::{markdown, markdown_plan as plan, model_budget::Capacity, Artifact, Task};
+use crate::analysis_worker::job_context::JobContext;
 use crate::storage::minutes_markdown::{content_hash, GenerationTarget, MarkdownStamp};
 use crate::storage::model_profiles::jobs::{self as managed, Execution};
 use crate::storage::{JobKind, JobSnapshot, JobSpec, MinutesInput, MinutesJobRequest, Storage};
@@ -589,14 +590,6 @@ fn enqueue_with_selection(
         },
     )
 }
-fn checked_parameters(
-    storage: &Storage,
-    job_id: &str,
-    spec: &JobSpec,
-    input: &MinutesInput,
-) -> Result<Parameters, String> {
-    checked_fixed_parameters(spec, input, &storage.fixed_job_initial_operation(job_id)?)
-}
 // No filesystem access: the restore image intentionally has unavailable model
 // paths. Its coordinator has separately verified the input and retry lineage.
 fn checked_fixed_parameters(
@@ -893,15 +886,14 @@ struct Replayed {
 }
 
 fn replay(
-    storage: &Storage,
-    meeting: &str,
+    context: &JobContext<'_>,
     input: &MinutesInput,
     p: &Parameters,
     c: &Checkpoint,
     cancelled: &impl Fn() -> bool,
 ) -> Result<Option<Replayed>, String> {
     replay_with(input, p, c, cancelled, |task, artifacts| {
-        super::verify_task_artifacts(storage, meeting, task, artifacts)
+        super::verify_task_artifacts(context, task, artifacts)
     })
 }
 fn replay_with(
@@ -1006,8 +998,9 @@ pub(crate) fn retry_preflight(
     value: Option<&Value>,
     cancelled: &impl Fn() -> bool,
 ) -> Result<(), String> {
-    let input = storage.load_minutes_input(&job.id)?;
-    let p = checked_parameters(storage, &job.id, spec, &input)?;
+    let context = JobContext::for_test(storage, &job.id, cancelled, &|_| {})?;
+    let input = context.minutes_inputs().load()?;
+    let p = checked_fixed_parameters(spec, &input, &context.initial_operation()?)?;
     let c = checked_checkpoint(job, &p, value.cloned())?;
     let runtime = p.engine.clone();
     runtime.verify(cancelled)?;
@@ -1016,23 +1009,21 @@ pub(crate) fn retry_preflight(
         Execution::Llama(&p.engine, p.prompt_budget),
         cancelled,
     )?;
-    replay(storage, &spec.meeting_id, &input, &p, &c, cancelled)?
-        .ok_or("議事録の再試行検査が中断されました")?;
+    replay(&context, &input, &p, &c, cancelled)?.ok_or("議事録の再試行検査が中断されました")?;
     runtime.verify(cancelled)?;
     managed::verify(
         &spec.profile_snapshot,
         Execution::Llama(&p.engine, p.prompt_budget),
         cancelled,
     )?;
-    if storage.load_minutes_input(&job.id)? != input || cancelled() {
+    if context.minutes_inputs().load()? != input || cancelled() {
         return Err("議事録の再試行検査中に固定入力が変わったか、中断されました".into());
     }
     Ok(())
 }
 fn infer(
-    storage: &Storage,
+    context: &JobContext<'_>,
     spec: &JobSpec,
-    job_id: &str,
     index: usize,
     task: Task,
     p: &Parameters,
@@ -1042,7 +1033,7 @@ fn infer(
     diagnostic_directory: &mut Option<std::path::PathBuf>,
 ) -> Result<Option<(String, bool, Vec<Artifact>)>, String> {
     let started = Instant::now();
-    let current_job = storage.get_job(job_id)?;
+    let current_job = context.snapshot()?;
     let observer = super::runtime::Observer::new(
         &current_job,
         index,
@@ -1067,7 +1058,7 @@ fn infer(
         cancelled,
     )?;
     let actual_tokens = super::optimization::count(&task.system, &task.prompt).transpose()?;
-    let directory = storage.analysis_unit_directory(&spec.meeting_id, job_id, index)?;
+    let directory = context.artifacts().unit_directory(index)?;
     *diagnostic_directory = Some(directory.clone());
     let runtime = p.engine.clone();
     let mut execution = p.capacity.execution(&runtime, &task.system, &task.prompt)?;
@@ -1120,11 +1111,9 @@ fn infer(
     let saving = Instant::now();
     let mut artifacts = vec![];
     for name in ["system.txt", "prompt.txt", "schema.json", "result.json"] {
-        let asset = storage.register_analysis_artifact(
-            &spec.meeting_id,
-            &directory.join(name),
-            super::artifact_type(name)?,
-        )?;
+        let asset = context
+            .artifacts()
+            .register(&directory.join(name), super::artifact_type(name)?)?;
         artifacts.push(Artifact {
             name: name.into(),
             id: asset.id,
@@ -1134,12 +1123,12 @@ fn infer(
     // Re-read the registered bytes before accepting a durable unit.
     let (verified_text, verified_invalid) = task_text(
         &task,
-        super::verify_task_artifacts(storage, &spec.meeting_id, &task, &artifacts)?,
+        super::verify_task_artifacts(context, &task, &artifacts)?,
     )?;
     if verified_text != text || verified_invalid != invalid {
         return Err("生成結果が登録中に変更されています".into());
     }
-    let timings = serde_json::json!({"schemaVersion":1,"jobId":job_id,"attempt":current_job.attempt,"specHash":current_job.spec_hash,"unitIndex":index,"inputTokens":actual_tokens,"optimization":p.optimization,"preparationMs":prepare_ms,"inferenceMs":inference_ms,"resultVerificationMs":result_verification_ms,"artifactRegistrationMs":saving.elapsed().as_millis(),"totalMs":started.elapsed().as_millis()});
+    let timings = serde_json::json!({"schemaVersion":1,"jobId":context.job_id(),"attempt":current_job.attempt,"specHash":current_job.spec_hash,"unitIndex":index,"inputTokens":actual_tokens,"optimization":p.optimization,"preparationMs":prepare_ms,"inferenceMs":inference_ms,"resultVerificationMs":result_verification_ms,"artifactRegistrationMs":saving.elapsed().as_millis(),"totalMs":started.elapsed().as_millis()});
     if let Ok(bytes) = serde_json::to_vec_pretty(&timings) {
         use std::io::Write;
         if let Ok(mut file) = std::fs::OpenOptions::new()
@@ -1152,6 +1141,7 @@ fn infer(
     }
     Ok(Some((text, invalid, artifacts)))
 }
+#[cfg(test)]
 pub(crate) fn process(
     storage: &Storage,
     job_id: &str,
@@ -1160,11 +1150,22 @@ pub(crate) fn process(
 ) -> Result<Option<String>, String> {
     process_observed(storage, job_id, stopping, progress, &|_| {})
 }
+#[cfg(test)]
 pub(crate) fn process_observed(
     storage: &Storage,
     job_id: &str,
     stopping: &impl Fn() -> bool,
     progress: &impl Fn(JobSnapshot),
+    observe: &impl Fn(super::runtime::Progress),
+) -> Result<Option<String>, String> {
+    run(
+        &JobContext::for_test(storage, job_id, stopping, progress)?,
+        observe,
+    )
+}
+
+pub(super) fn run(
+    context: &JobContext<'_>,
     observe: &impl Fn(super::runtime::Progress),
 ) -> Result<Option<String>, String> {
     let started = Instant::now();
@@ -1173,26 +1174,21 @@ pub(crate) fn process_observed(
     let mut final_verification_ms = None;
     let mut publication_ms = None;
     let mut diagnostic_directory = None;
-    let (spec, value) = storage.fixed_job_input(job_id)?;
-    let input = storage.load_minutes_input(job_id)?;
-    let p = checked_parameters(storage, job_id, &spec, &input)?;
+    let (spec, value) = context.fixed_input()?;
+    let input = context.minutes_inputs().load()?;
+    let p = checked_fixed_parameters(&spec, &input, &context.initial_operation()?)?;
     let optimization = crate::processing_optimization::Scope::enter(p.optimization_version)?;
-    let _resident =
-        crate::local_engine::resident::Scope::enter(storage.root(), p.resident_runtime.as_ref())?;
+    let _resident = context.enter_resident_runtime(p.resident_runtime.as_ref())?;
     let token_engine = if p.optimization.as_ref().is_some_and(|p| p.token_packing) {
         p.capacity.token_configuration(&p.engine)?
     } else {
         p.engine.clone()
     };
     let tokens = super::optimization::Scope::enter(&token_engine, p.optimization.as_ref())?;
-    let mut checkpoint = checked_checkpoint(&storage.get_job(job_id)?, &p, value)?;
-    let cancelled = || {
-        stopping()
-            || storage
-                .get_job(job_id)
-                .map_or(true, |j| j.state != "running")
-    };
-    let current_job = storage.get_job(job_id)?;
+    let mut checkpoint = checked_checkpoint(&context.snapshot()?, &p, value)?;
+    let cancelled =
+        || context.stopping() || context.snapshot().map_or(true, |j| j.state != "running");
+    let current_job = context.snapshot()?;
     let preflight = super::runtime::Observer::new(
         &current_job,
         checkpoint.outputs.len(),
@@ -1215,14 +1211,7 @@ pub(crate) fn process_observed(
             mut outputs,
             pending: mut resumed,
             mut invalid_citations,
-        }) = replay(
-            storage,
-            &spec.meeting_id,
-            &input,
-            &p,
-            &checkpoint,
-            &cancelled,
-        )?
+        }) = replay(context, &input, &p, &checkpoint, &cancelled)?
         else {
             return Ok(None);
         };
@@ -1233,7 +1222,7 @@ pub(crate) fn process_observed(
             crate::local_engine::resident::discard_trial();
         }
         if p.acceleration_policy.is_some() && checkpoint.acceleration.is_none() {
-            let directory = storage.analysis_unit_directory(&spec.meeting_id, job_id, 0)?;
+            let directory = context.artifacts().unit_directory(0)?;
             diagnostic_directory = Some(directory.clone());
             let Some(choice) = super::acceleration::resolve(
                 p.acceleration_policy.ok_or("GPU選択の方針がありません")?,
@@ -1248,14 +1237,13 @@ pub(crate) fn process_observed(
             checkpoint.acceleration = Some(choice);
             // Pin CPU or concrete Metal configuration before any extract/merge.
             checkpoint.token_counts = super::optimization::counts();
-            let job = storage.save_job_checkpoint(
-                job_id,
+            let job = context.checkpoint(
                 0,
                 0,
                 serde_json::to_value(&checkpoint).map_err(|e| e.to_string())?,
             )?;
             let paused = job.state == "paused";
-            progress(job);
+            context.emit_job(job);
             if paused {
                 return Ok(None);
             }
@@ -1271,9 +1259,8 @@ pub(crate) fn process_observed(
             let (text, batches) = match &p.plan.nodes[index] {
                 plan::Node::Extract { slices } => {
                     let Some((text, invalid, artifacts)) = infer(
-                        storage,
+                        context,
                         &spec,
-                        job_id,
                         index,
                         extract_task(&input, slices, &p)?,
                         &p,
@@ -1304,9 +1291,8 @@ pub(crate) fn process_observed(
                             return Ok(None);
                         }
                         let Some((text, invalid, artifacts)) = infer(
-                            storage,
+                            context,
                             &spec,
-                            job_id,
                             index,
                             merge_task(&current)?,
                             &p,
@@ -1333,15 +1319,14 @@ pub(crate) fn process_observed(
                         }
                         let checkpoint_started = Instant::now();
                         checkpoint.token_counts = super::optimization::counts();
-                        let job = storage.save_job_checkpoint(
-                            job_id,
+                        let job = context.checkpoint(
                             index as i64,
                             index as i64,
                             serde_json::to_value(&checkpoint).map_err(|e| e.to_string())?,
                         )?;
                         checkpoint_ms += checkpoint_started.elapsed().as_millis();
                         let paused = job.state == "paused";
-                        progress(job);
+                        context.emit_job(job);
                         if paused {
                             return Ok(None);
                         }
@@ -1362,15 +1347,14 @@ pub(crate) fn process_observed(
             }
             let checkpoint_started = Instant::now();
             checkpoint.token_counts = super::optimization::counts();
-            let job = storage.save_job_checkpoint(
-                job_id,
+            let job = context.checkpoint(
                 index as i64,
                 index as i64 + 1,
                 serde_json::to_value(&checkpoint).map_err(|e| e.to_string())?,
             )?;
             checkpoint_ms += checkpoint_started.elapsed().as_millis();
             let paused = job.state == "paused";
-            progress(job);
+            context.emit_job(job);
             if paused {
                 return Ok(None);
             }
@@ -1387,7 +1371,7 @@ pub(crate) fn process_observed(
         )?;
         tokens.check(Ok(()))?;
         optimization.finish(&cancelled)?;
-        if storage.load_minutes_input(job_id)? != input {
+        if context.minutes_inputs().load()? != input {
             return Err("議事録の固定入力が変更されています".into());
         }
         final_verification_ms = Some(verification_started.elapsed().as_millis());
@@ -1399,13 +1383,13 @@ pub(crate) fn process_observed(
             outputs.pop().ok_or("生成結果がありません")?,
             invalid_citations,
         )?;
-        let document = storage.finish_minutes_markdown(job_id, completed_units, markdown)?;
+        let document = context.minutes_result().finish(completed_units, markdown)?;
         publication_ms = Some(publication_started.elapsed().as_millis());
-        progress(storage.get_job(job_id)?);
+        context.emit_job(context.snapshot()?);
         Ok(Some(document.meeting_id))
     })();
     if let Some(directory) = diagnostic_directory {
-        let value = serde_json::json!({"schemaVersion":1,"jobId":job_id,"attempt":current_job.attempt,"specHash":current_job.spec_hash,"completedUnits":checkpoint.outputs.len(),"totalMs":started.elapsed().as_millis(),"preflightMs":preflight_ms,"checkpointMs":checkpoint_ms,"finalVerificationMs":final_verification_ms,"publicationMs":publication_ms,"outcome":match &attempt { Ok(Some(_))=>"succeeded",Ok(None)=>"stopped",Err(_)=>"failed" }});
+        let value = serde_json::json!({"schemaVersion":1,"jobId":context.job_id(),"attempt":current_job.attempt,"specHash":current_job.spec_hash,"completedUnits":checkpoint.outputs.len(),"totalMs":started.elapsed().as_millis(),"preflightMs":preflight_ms,"checkpointMs":checkpoint_ms,"finalVerificationMs":final_verification_ms,"publicationMs":publication_ms,"outcome":match &attempt { Ok(Some(_))=>"succeeded",Ok(None)=>"stopped",Err(_)=>"failed" }});
         if let Ok(bytes) = serde_json::to_vec_pretty(&value) {
             use std::io::Write;
             if let Ok(mut file) = std::fs::OpenOptions::new()
@@ -1421,17 +1405,16 @@ pub(crate) fn process_observed(
         return attempt;
     }
     if cancelled() {
-        let job = storage.get_job(job_id)?;
-        if job.state == "running" && stopping() {
-            storage.request_job_pause(job_id, "exit")?;
+        let job = context.snapshot()?;
+        if job.state == "running" && context.stopping() {
+            context.request_exit_pause()?;
         }
-        if storage.get_job(job_id)?.state == "pausing" {
+        if context.snapshot()?.state == "pausing" {
             // Read back the last durable checkpoint, never the uncommitted
             // in-memory unit that failed or was cancelled during registration.
-            let job = storage.get_job(job_id)?;
-            let (_, saved) = storage.fixed_job_input(job_id)?;
-            progress(storage.save_job_checkpoint(
-                job_id,
+            let job = context.snapshot()?;
+            let (_, saved) = context.fixed_input()?;
+            context.emit_job(context.checkpoint(
                 job.completed_units,
                 job.completed_units,
                 saved.unwrap_or(
