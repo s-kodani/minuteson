@@ -28,11 +28,26 @@ pub(super) mod tests;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Plan {
+pub(super) struct Plan {
     schema_version: u32,
-    input_hash: String,
-    recording_directory: Identity,
+    pub(super) input_hash: String,
+    pub(super) recording_directory: Identity,
     tracks: Vec<TrackPlan>,
+}
+#[cfg(target_os = "macos")]
+impl Plan {
+    pub(super) fn has_review_shape(&self, lanes: usize) -> bool {
+        self.schema_version == 1
+            && inventory::valid_hash(&self.input_hash)
+            && self.tracks.len() == lanes
+            && self.tracks.iter().all(|track| {
+                uuid(&track.id)
+                    && track.directory.validate(true).is_ok()
+                    && !track.chunks.is_empty()
+                    && track.chunks.len() <= 1024
+                    && track.chunks.iter().all(|chunk| uuid(chunk))
+            })
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -97,7 +112,7 @@ pub(super) struct Publication {
     #[cfg(any(target_os = "macos", windows))]
     recovery_rebind: Option<relocation::RecoveryRebind>,
 }
-const PARTIAL_PLAN: &str = "partial-flac.json";
+pub(super) const PARTIAL_PLAN: &str = "partial-flac.json";
 const COMPLETED_PLAN: &str = "completed-flac.json";
 const LOCK: &str = ".final-flac.lock";
 

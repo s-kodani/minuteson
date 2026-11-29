@@ -155,6 +155,48 @@ fn deletion_interruption_resumes_from_receipt_after_cold_open() {
     assert_eq!(std::fs::read(wav(&storage, &meeting)).unwrap(), expected);
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn cleanup_admits_saved_device_only_and_checks_the_current_device_before_removal() {
+    use crate::test_support::relocation_identity::with_change;
+
+    for (scope, device_only, removed) in [
+        ("audio-cleanup-saved", true, true),
+        ("audio-cleanup-saved", false, false),
+        ("audio-cleanup-live", true, false),
+    ] {
+        let (temp, storage, meeting, originals) = tests::fixture();
+        let owner = storage.begin_meeting_work(&meeting, "job", None).unwrap();
+        let cancel = crate::test_support::never_cancelled;
+        assert!(storage
+            .publish_single_wav(&meeting, &cancel, &|_, _| {})
+            .is_err());
+        let receipt = |storage: &Storage| {
+            storage
+                .connection
+                .lock()
+                .unwrap()
+                .query_row(
+                    "SELECT cleanup_json FROM meeting_audio_commits WHERE meeting_id=?1",
+                    [&meeting],
+                    |r| r.get::<_, String>(0),
+                )
+                .unwrap()
+        };
+        let saved = receipt(&storage);
+        drop(owner);
+        drop(storage);
+
+        let storage = Storage::open(temp.path().to_path_buf()).unwrap();
+        let result = with_change(scope, device_only, || {
+            storage.finish_pending_meeting_audio()
+        });
+        assert_eq!(result.is_ok(), removed, "{scope}: {result:?}");
+        assert!(originals.iter().all(|p| p.exists() != removed));
+        assert_eq!(receipt(&storage), saved);
+    }
+}
+
 #[test]
 fn failed_database_completion_retries_without_requiring_deleted_inputs() {
     let (_temp, storage, meeting, originals) = tests::fixture();

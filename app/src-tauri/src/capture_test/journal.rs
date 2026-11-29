@@ -4,7 +4,6 @@
 use super::Request;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::fs::{File, Metadata, OpenOptions};
 use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
@@ -15,9 +14,8 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 
-mod retired;
 #[cfg(test)]
-mod retired_tests;
+mod admission_tests;
 #[cfg(test)]
 mod tests;
 
@@ -55,6 +53,21 @@ impl Identity {
             birth_nanos: birth.subsec_nanos(),
         })
     }
+    fn same_persistent(&self, current: &Self) -> bool {
+        mon_native::identity::matches_persistent_identity(
+            (
+                self.device,
+                self.inode,
+                (self.birth_seconds, self.birth_nanos),
+            ),
+            (
+                current.device,
+                current.inode,
+                (current.birth_seconds, current.birth_nanos),
+            ),
+            true,
+        )
+    }
     fn matches(&self, metadata: &Metadata) -> bool {
         Self::read(metadata).is_ok_and(|identity| identity == *self)
     }
@@ -69,6 +82,39 @@ struct RootProof {
     lock: Identity,
     certificate: Identity,
 }
+impl RootProof {
+    fn same_persistent(&self, current: &Self) -> bool {
+        self.schema_version == current.schema_version
+            && self.path == current.path
+            && self.directory.same_persistent(&current.directory)
+            && self.database.same_persistent(&current.database)
+            && self.lock.same_persistent(&current.lock)
+            && self.certificate.same_persistent(&current.certificate)
+    }
+
+    fn check_files(&self, pin: &File, proof: &(String, String)) -> Result<(), String> {
+        let file = open_at(pin, "root-proof.json", false, RECORD_LIMIT as u64)?;
+        if !self.directory.matches(&directory(&self.path)?)
+            || !self
+                .directory
+                .matches(&pin.metadata().map_err(|e| e.to_string())?)
+            || !self.database.matches(&regular(
+                &open_at(pin, "ownership.sqlite3", false, DATABASE_LIMIT)?,
+                DATABASE_LIMIT,
+            )?)
+            || !self
+                .lock
+                .matches(&regular(&open_at(pin, "owner.lock", false, 0)?, 0)?)
+            || !self
+                .certificate
+                .matches(&regular(&file, RECORD_LIMIT as u64)?)
+            || certificate(&file)? != *proof
+        {
+            return Err("テスト所有台帳の保存先が変更されています".into());
+        }
+        Ok(())
+    }
+}
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Pending {
@@ -76,11 +122,14 @@ pub(super) struct Pending {
     pub(super) request: Request,
     directory: Identity,
     lease: Identity,
+    #[serde(skip)]
+    proof_hash: String,
 }
 pub(super) struct Registry {
     root: PathBuf,
     pin: File,
-    proof: RootProof,
+    current: RootProof,
+    saved_proof: (String, String),
     expected_schema: Schema,
     db: Mutex<Option<Connection>>,
     // Keep the registry lock until the SQLite connection is closed. It is
@@ -103,6 +152,8 @@ impl Drop for Registry {
 pub(super) struct Area {
     registry: Arc<Registry>,
     record: Pending,
+    directory_identity: Option<Identity>,
+    lease_identity: Identity,
     // Closing, not LOCK_UN, relinquishes the parent's description: LOCK_UN
     // would incorrectly release a still-live helper's inherited flock too.
     lease: Mutex<Option<File>>,
@@ -203,7 +254,7 @@ fn schema(db: &Connection) -> Result<Schema, String> {
         .map_err(|e|e.to_string())?.query_map([],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))
         .map_err(|e|e.to_string())?.collect::<Result<_,_>>().map_err(|e|e.to_string())
 }
-fn certificate(file: &File) -> Result<RootProof, String> {
+fn certificate(file: &File) -> Result<(String, String), String> {
     regular(file, RECORD_LIMIT as u64)?;
     let mut bytes = Vec::new();
     file.take(RECORD_LIMIT as u64 + 1)
@@ -212,17 +263,17 @@ fn certificate(file: &File) -> Result<RootProof, String> {
     if bytes.len() > RECORD_LIMIT {
         return Err("テスト所有証明が大きすぎます".into());
     }
-    let (proof, digest): (String, String) =
-        serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-    decode(&proof, &digest)
+    serde_json::from_slice(&bytes).map_err(|e| e.to_string())
 }
-fn same_certificate(pin: &File, proof: &RootProof) -> Result<bool, String> {
-    let file = open_at(pin, "root-proof.json", false, RECORD_LIMIT as u64)?;
-    Ok(proof
-        .certificate
-        .matches(&regular(&file, RECORD_LIMIT as u64)?)
-        && certificate(&file)? == *proof)
+
+fn payload_identity(path: &Path) -> Result<Option<Identity>, String> {
+    match std::fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.to_string()),
+        Ok(_) => Identity::read(&directory(path)?).map(Some),
+    }
 }
+
 fn validate_request(request: &Request) -> Result<(), String> {
     request.validate()?;
     if request.expected_import.revision > 9_007_199_254_740_991
@@ -272,8 +323,9 @@ impl Registry {
             lock: Identity::read(&owner.metadata().map_err(|e| e.to_string())?)?,
             certificate: Identity::read(&certificate_file.metadata().map_err(|e| e.to_string())?)?,
         };
-        if new {
-            let proof = serde_json::to_vec(&encode(&actual)?).map_err(|e| e.to_string())?;
+        let saved_proof = if new {
+            let saved_proof = encode(&actual)?;
+            let proof = serde_json::to_vec(&saved_proof).map_err(|e| e.to_string())?;
             if proof.len() > RECORD_LIMIT {
                 return Err("テスト所有証明が大きすぎます".into());
             }
@@ -282,16 +334,18 @@ impl Registry {
                 .and_then(|_| certificate_file.sync_all())
                 .map_err(|e| e.to_string())?;
             pin.sync_all().map_err(|e| e.to_string())?;
+            saved_proof
         } else {
-            let saved = certificate(&certificate_file)?;
-            if saved != actual {
-                // Completed histories are retained verbatim. A changed device
-                // number never authorizes collecting old audio or rewriting
-                // its ownership proofs into authority over new objects.
-                retired::archive(&parent, &pin, &actual, &saved)?;
-                return Self::open(app_data);
+            let proof = certificate(&certificate_file)?;
+            let saved: RootProof = decode(&proof.0, &proof.1)?;
+            if !saved.same_persistent(&actual) {
+                return Err(
+                    "テスト所有証明と台帳の実体が一致しません。既存データを保持しています".into(),
+                );
             }
-        }
+            // 既存のアーカイブには触れず、受付済みの台帳を同じ場所で開く。
+            proof
+        };
         for name in ["ownership.sqlite3-wal", "ownership.sqlite3-shm"] {
             match std::fs::symlink_metadata(root.join(name)) {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -306,9 +360,19 @@ impl Registry {
                 open_at(&pin, "ownership.sqlite3-journal", false, DATABASE_LIMIT)?;
             }
         }
+        if !new {
+            use std::os::unix::fs::FileExt;
+            let mut format = [0; 2];
+            file.read_exact_at(&mut format, 18)
+                .map_err(|e| e.to_string())?;
+            if format != [1, 1] {
+                return Err("テスト所有台帳の保存方式が変更されています".into());
+            }
+        }
+        actual.check_files(&pin, &saved_proof)?;
         let db = Connection::open_with_flags(
             root.join("ownership.sqlite3"),
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )
         .map_err(|e| e.to_string())?;
         db.busy_timeout(std::time::Duration::from_secs(3))
@@ -322,12 +386,11 @@ impl Registry {
         db.execute_batch("PRAGMA synchronous=FULL;")
             .map_err(|e| e.to_string())?;
         if new {
-            let (proof, digest) = encode(&actual)?;
             db.execute_batch(&format!("BEGIN IMMEDIATE; {SCHEMA}"))
                 .map_err(|e| e.to_string())?;
             db.execute(
                 "INSERT INTO metadata VALUES(1,?1,?2)",
-                params![proof, digest],
+                params![saved_proof.0, saved_proof.1],
             )
             .map_err(|e| e.to_string())?;
             db.execute_batch("COMMIT").map_err(|e| e.to_string())?;
@@ -342,7 +405,8 @@ impl Registry {
         let registry = Arc::new(Self {
             root,
             pin,
-            proof: actual,
+            current: actual,
+            saved_proof,
             expected_schema,
             db: Mutex::new(Some(db)),
             _lock: owner,
@@ -351,24 +415,7 @@ impl Registry {
         Ok(registry)
     }
     fn check_files(&self) -> Result<(), String> {
-        if !self.proof.directory.matches(&directory(&self.root)?)
-            || !self
-                .proof
-                .directory
-                .matches(&self.pin.metadata().map_err(|e| e.to_string())?)
-            || !self.proof.database.matches(&regular(
-                &open_at(&self.pin, "ownership.sqlite3", false, DATABASE_LIMIT)?,
-                DATABASE_LIMIT,
-            )?)
-            || !self
-                .proof
-                .lock
-                .matches(&regular(&open_at(&self.pin, "owner.lock", false, 0)?, 0)?)
-            || !same_certificate(&self.pin, &self.proof)?
-        {
-            return Err("テスト所有台帳の保存先が変更されています".into());
-        }
-        Ok(())
+        self.current.check_files(&self.pin, &self.saved_proof)
     }
     fn with_db<T>(
         &self,
@@ -385,7 +432,7 @@ impl Registry {
                 Ok((r.get(0)?, r.get(1)?))
             })
             .map_err(|e| e.to_string())?;
-        if decode::<RootProof>(&proof, &digest)? != self.proof {
+        if (proof, digest) != self.saved_proof {
             return Err("テスト所有台帳の実体が一致しません".into());
         }
         let result = action(&db)?;
@@ -418,11 +465,12 @@ impl Registry {
                 .mode(0o700)
                 .create(&path)
                 .map_err(|e| e.to_string())?;
-            let record = Pending {
+            let mut record = Pending {
                 schema_version: 1,
                 directory: Identity::read(&directory(&path)?)?,
                 lease: Identity::read(&regular(&lease, 0)?)?,
                 request,
+                proof_hash: String::new(),
             };
             File::open(&path)
                 .and_then(|f| f.sync_all())
@@ -435,8 +483,11 @@ impl Registry {
                 params![record.request.run_id, proof, digest],
             )
             .map_err(|e| e.to_string())?;
+            record.proof_hash = digest;
             Ok(Area {
                 registry: self.clone(),
+                directory_identity: Some(record.directory.clone()),
+                lease_identity: record.lease.clone(),
                 record,
                 lease: Mutex::new(Some(lease)),
             })
@@ -464,24 +515,64 @@ impl Registry {
             }
             rows.into_iter()
                 .map(|(id, proof, digest)| {
-                    let record: Pending = decode(&proof, &digest)?;
+                    let mut record: Pending = decode(&proof, &digest)?;
                     validate_request(&record.request)?;
                     if record.schema_version != 1 || record.request.run_id != id {
                         return Err("テスト所有記録のID・版が不正です".into());
                     }
+                    record.proof_hash = digest;
                     Ok(record)
                 })
                 .collect()
         })
     }
     pub(super) fn restore(self: &Arc<Self>, record: Pending) -> Result<Area, String> {
+        self.require_record(&record)?;
+        let path = self.root.join(payload_name(&record.request.run_id));
+        let directory_identity = payload_identity(&path)?;
+        let lease = self.open_lease(&record.request.run_id)?;
+        let lease_identity = Identity::read(&regular(&lease, 0)?)?;
+        if directory_identity
+            .as_ref()
+            .is_some_and(|current| !record.directory.same_persistent(current))
+            || !record.lease.same_persistent(&lease_identity)
+        {
+            return Err("テスト音声または取得の所有実体が変更されています".into());
+        }
         let area = Area {
             registry: self.clone(),
             record,
+            directory_identity,
+            lease_identity,
             lease: Mutex::new(None),
         };
-        area.check_record()?;
+        area.check_payload()?;
+        area.lease_file()?;
+        self.check_files()?;
         Ok(area)
+    }
+    fn open_lease(&self, id: &str) -> Result<File, String> {
+        open_at(&self.pin, &lease_name(id), false, 0)
+    }
+    fn require_record(&self, record: &Pending) -> Result<(), String> {
+        self.with_db(|db| {
+            let row: Option<(String, String, String)> = db
+                .query_row(
+                    "SELECT proof,hash,state FROM runs WHERE id=?1",
+                    [&record.request.run_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            let (proof, digest, state) = row.ok_or("テスト所有記録がありません")?;
+            if state != "allocated"
+                || record.proof_hash != digest
+                || encode(record)?.0 != encode(&decode::<Pending>(&proof, &digest)?)?.0
+            {
+                return Err("テスト所有記録が変更されています".into());
+            }
+            Ok(())
+        })
     }
     pub(super) fn collect(self: &Arc<Self>, record: Pending) -> Result<(), String> {
         super::files::TestDirectory::recover_owned(self.restore(record)?)
@@ -505,7 +596,13 @@ impl Area {
             .open(self.path())
             .map_err(|e| e.to_string())?;
         let metadata = pin.metadata().map_err(|e| e.to_string())?;
-        if !metadata.is_dir() || !private(&metadata) || !self.record.directory.matches(&metadata) {
+        if !metadata.is_dir()
+            || !private(&metadata)
+            || !self
+                .directory_identity
+                .as_ref()
+                .is_some_and(|identity| identity.matches(&metadata))
+        {
             return Err("テスト音声の所有実体を固定できません".into());
         }
         self.check_payload()?;
@@ -524,48 +621,26 @@ impl Area {
             .join(payload_name(&self.record.request.run_id))
     }
     fn check_record(&self) -> Result<(), String> {
-        self.registry.with_db(|db| {
-            let row: Option<(String, String, String)> = db
-                .query_row(
-                    "SELECT proof,hash,state FROM runs WHERE id=?1",
-                    [&self.record.request.run_id],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-                )
-                .optional()
-                .map_err(|e| e.to_string())?;
-            let (proof, digest, state) = row.ok_or("テスト所有記録がありません")?;
-            if state != "allocated"
-                || encode(&self.record)?.0 != encode(&decode::<Pending>(&proof, &digest)?)?.0
-            {
-                return Err("テスト所有記録が変更されています".into());
-            }
-            Ok(())
-        })
+        self.registry.require_record(&self.record)
     }
     fn check_payload(&self) -> Result<(), String> {
-        match std::fs::symlink_metadata(self.path()) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error.to_string()),
-            Ok(_) => {
-                if self.record.directory.matches(&directory(&self.path())?) {
-                    Ok(())
-                } else {
-                    Err("テスト音声の保存先が差し替えられています".into())
-                }
+        if let Some(current) = payload_identity(&self.path())? {
+            if self.directory_identity.as_ref() != Some(&current) {
+                return Err("テスト音声の保存先が差し替えられています".into());
             }
         }
+        Ok(())
     }
     fn lease_file(&self) -> Result<File, String> {
-        let file = open_at(
-            &self.registry.pin,
-            &lease_name(&self.record.request.run_id),
-            false,
-            0,
-        )?;
-        if !self.record.lease.matches(&regular(&file, 0)?) {
+        let file = self.registry.open_lease(&self.record.request.run_id)?;
+        self.require_lease(&file)?;
+        Ok(file)
+    }
+    fn require_lease(&self, file: &File) -> Result<(), String> {
+        if !self.lease_identity.matches(&regular(file, 0)?) {
             return Err("テスト取得の所有ファイルが変更されています".into());
         }
-        Ok(file)
+        Ok(())
     }
     // A restored allocation cannot spawn capture. Only a new allocation owns
     // the original locked description, and this copy survives exec explicitly.
@@ -585,6 +660,7 @@ impl Area {
             .ok_or("回復したテストを再録音することはできません")?
             .try_clone()
             .map_err(|e| e.to_string())?;
+        self.require_lease(&retained)?;
         let fd = retained.as_raw_fd();
         unsafe {
             command.pre_exec(move || {
@@ -614,15 +690,17 @@ impl Area {
         // description must be released by Quiet, not just close one copy.
         self.check_payload()?;
         self.check_record()?;
+        self.require_lease(&quiet.lease)?;
+        self.lease_file()?;
         Ok(quiet)
     }
     pub(super) fn finish(&self, quiet: &Quiet) -> Result<(), String> {
         if !Arc::ptr_eq(&self.registry, &quiet.registry)
             || quiet.run_id != self.record.request.run_id
-            || !self.record.lease.matches(&regular(&quiet.lease, 0)?)
         {
             return Err("回収したテストの所有が一致しません".into());
         }
+        self.require_lease(&quiet.lease)?;
         self.check_record()?;
         self.check_payload()?;
         self.lease_file()?;

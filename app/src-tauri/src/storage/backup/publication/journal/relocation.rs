@@ -56,9 +56,6 @@ pub(super) fn effective(
         || p.created != created(db, id)?
         || p.paths.len() != saved.targets.len()
         || p.source_root != saved.manifest.root
-        || !p
-            .root
-            .matches(&crate::native_fs::symlink_metadata(root).map_err(|e| e.to_string())?)
     {
         return Err("復元所有対応表の対象・ルートが一致しません".into());
     }
@@ -87,19 +84,21 @@ pub(super) fn effective(
     saved.manifest.root = p.root;
     Ok(saved)
 }
-pub(super) fn start_local_scope(root: &Path, db: &Connection, id: &str) -> Result<(), String> {
+pub(super) fn start_local_scope(
+    root: &Path,
+    db: &Connection,
+    id: &str,
+    admitted: &Identity,
+) -> Result<(), String> {
     let raw = load(db, id)?;
     if raw.state != "recovered" || raw.targets.values().any(|(_, i)| i.is_some()) {
         return Err("復元所有の切替前に旧追加物の回収が完了していません".into());
     }
     let effective = effective(root, db, id, raw)?;
-    if !effective
-        .manifest
-        .root
-        .matches(&crate::native_fs::symlink_metadata(root).map_err(|e| e.to_string())?)
-    {
+    if !effective.manifest.root.same_persistent(admitted) {
         return Err("復元再開の保存先証拠が一致しません".into());
     }
+    require_directory(root, admitted)?;
     if let Some(registry) = scratch::Registry::known(root)? {
         registry.use_local_restore_scope(id, &manifest_hash(db, id)?)?;
     }
@@ -149,11 +148,9 @@ pub(in crate::storage::backup) fn build(
             Ok(s) => s,
             Err(_) => continue,
         };
-        if !source
-            .manifest
-            .root
-            .matches(&crate::native_fs::symlink_metadata(root).map_err(|e| e.to_string())?)
-        {
+        let source_root =
+            Identity::read(&crate::native_fs::symlink_metadata(root).map_err(|e| e.to_string())?)?;
+        if !source.manifest.root.same_persistent(&source_root) {
             continue;
         }
         let mut paths = Vec::new();
@@ -167,7 +164,9 @@ pub(in crate::storage::backup) fn build(
             let copied = if t.kind == "shared_directory" {
                 None
             } else if let Some(m) = snapshot.source_metadata(&path)? {
-                if source_owner.is_some_and(|i| i.matches(&m)) {
+                if source_owner.is_some_and(|i| {
+                    Identity::read(&m).is_ok_and(|current| i.same_persistent(&current))
+                }) {
                     let dest = placement
                         .owned_path(&path)?
                         .ok_or("所有対象のコピーが欠落しています")?;
