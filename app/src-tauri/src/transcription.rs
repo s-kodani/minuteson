@@ -2,6 +2,9 @@
 //! substitutions are involved. The scheduler owns input/output provenance.
 pub(crate) mod asr;
 pub(crate) mod commands;
+// 全体入力と連続VADのランナーを導入した時点で使用する。
+#[allow(dead_code)]
+mod continuous;
 mod guard;
 mod recovery;
 pub(crate) mod transducer;
