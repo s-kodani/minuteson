@@ -35,7 +35,7 @@ check-pc-only-capture: prepare-capture-core
 check-recording-raw-prefix: prepare-capture-core
 	python3 tools/mon_rust_tests.py swift_dense_capture_clock_roundtrip_finalizes_replays_and_restores_over_legacy_capacity -- --ignored
 	python3 tools/mon_rust_tests.py swift_generated_recording_segments_bind_actual_storage_and_encode_flac_without_rewriting_raw -- --ignored
-	python3 tools/mon_rust_tests.py partial_recovery_owned_sigkill_checkpoints_keep_interrupted_and_require_fresh_consent -- --ignored
+	python3 tools/mon_rust_tests.py partial_recovery_owned_sigkill_checkpoints_automatically_save_only_sealed_prefix -- --ignored
 	python3 tools/mon_rust_tests.py flac_relocation_owned_sigkill_cold_resume_keeps_receipts_and_unknown_files -- --ignored
 	python3 tools/mon_rust_tests.py flac_relocation_partial_owned_sigkill_resumes_with_fresh_consent_and_current_document -- --ignored
 
