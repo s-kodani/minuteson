@@ -41,14 +41,16 @@ async page => {
   await launch(1);
   await percent(16, /議事録生成 · 待機中/);
   await state("running", 0);
-  for (const [index, [phase, value, detail]] of [
-    ["verifying", 16, /モデルと入力を確認中/],
-    ["starting", 33, /エンジンを起動中/],
-    ["input", 50, /入力を解析中/],
-    ["generating", 66, /本文を生成中/],
-    ["saving", 83, /結果を確認・保存中/],
-  ].entries()) {
-    await event(phase, index + 1);
+  for (const [phase, sequence, value, detail, options] of [
+    ["verifying", 1, 16, /モデルと入力を確認中/],
+    ["starting", 2, 33, /エンジンを起動中/],
+    ["input", 3, 50, /入力を解析中/],
+    ["generating", 4, 66, /本文を生成中 · 全体の経過時間/],
+    ["generating", 5, 66, /出力量 600 B/, { outputBytes: 600 }],
+    ["generating", 6, 66, /出力量 12.3 KB/, { outputBytes: 12_345 }],
+    ["saving", 7, 83, /結果を確認・保存中/],
+  ]) {
+    await event(phase, sequence, options);
     await percent(value, detail);
   }
   await state("running", 1);
@@ -56,21 +58,23 @@ async page => {
   await page.evaluate(() => window.__mon.completePlain());
   await inactive(/議事録を保存しました/);
 
-  await page.reload();
+  await page.goto(new URL("?platform=windows", page.url()).href);
   await launch(3);
   await percent(6);
   await state("running", 0);
   await event("generating", 1);
-  await percent(25, /本文を生成中/);
+  await percent(25, /本文を生成中 · 全体の経過時間/);
   await state("running", 1);
   await percent(37);
-  await event("saving", 1, { invocationOrder: 2, merge: true });
+  await event("generating", 1, { invocationOrder: 2, merge: true, outputBytes: 1_234_000 });
+  await percent(56, /出力量 1.2 MB/);
+  await event("saving", 2, { invocationOrder: 2, merge: true });
   await percent(62, /結果を確認・保存中/);
   await event("verifying", 1, { invocationOrder: 3, merge: true });
   await percent(62, /モデルと入力を確認中/);
-  await event("generating", 2, { invocationOrder: 3, merge: true });
-  await event("saving", 2, { invocationOrder: 2, merge: true });
-  await percent(62, /下書きを統合中/);
+  await event("generating", 2, { invocationOrder: 3, merge: true, outputBytes: 30 });
+  await event("generating", 3, { invocationOrder: 2, merge: true, outputBytes: 1_240_000 });
+  await percent(62, /下書きを統合中 · 出力量 30 B/);
   await state("paused", 1);
   await percent(37, /議事録生成 · 一時停止/);
   await state("queued", 1);
@@ -90,5 +94,5 @@ async page => {
   await percent(16);
   await state("cancelled", 0);
   await inactive(/議事録生成を取り消しました/);
-  return { passed: 6, checks: ["1単位の全工程と最終保存99%", "複数単位と統合の繰り返し", "一時停止・再開・中断", "古いイベントを拒否", "失敗と取消", "上部とジョブ一覧に同じ操作を1件表示"] };
+  return { passed: 7, checks: ["1単位の全工程と最終保存99%", "複数単位と統合の繰り返し", "B・KB・MBの出力量更新とWindows／macOS設定での旧イベント", "一時停止・再開・中断", "古いイベントを拒否", "失敗と取消", "上部とジョブ一覧に同じ操作を1件表示"] };
 }

@@ -1,10 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { acceptMinutesRuntime, minutesRuntimeDetail, observeMinutesRuntime, reconcileMinutesRuntime, type MinutesRuntime, type MinutesRuntimeState } from "../src/minutes-runtime-state.ts";
+import { acceptMinutesRuntime, minutesRuntimeDetail, observeMinutesRuntime, reconcileMinutesRuntime, type MinutesRuntimeState } from "../src/minutes-runtime-state.ts";
+import type { MinutesRuntimeProgress } from "../src/generated/contracts.ts";
 import { jobProgress, progressPercent } from "../src/operation-progress-state.ts";
 import type { AnalysisJob } from "../src/analysis-state.ts";
 const job: AnalysisJob = { id: "job", specHash: "hash", attempt: 1, state: "running", kind: "minutes_generation", completedUnits: 2, totalUnits: 10, errorCode: null, outputAnalysisId: null, pauseReason: null, retryOfJobId: null };
-const runtime: MinutesRuntime = { jobId: "job", specHash: "hash", attempt: 1, unitIndex: 2, invocation: "unit-a", invocationOrder: 3, startedAtUtcMs: 100, sequence: 3, phase: "input", merge: false, elapsedMs: 320000 };
+const runtime: MinutesRuntimeProgress = { jobId: "job", specHash: "hash", attempt: 1, unitIndex: 2, invocation: "unit-a", invocationOrder: 3, startedAtUtcMs: 100, sequence: 3, phase: "input", merge: false, elapsedMs: 320000 };
 test("current unit details require a matching running job and omit per-unit elapsed time", () => {
   assert.equal(minutesRuntimeDetail(job,runtime), "3工程目：入力を解析中");
   assert.match(minutesRuntimeDetail(job,{...runtime,phase:"generating"})!, /本文を生成中/);
@@ -80,4 +81,24 @@ test("stale attempts, stages, invocations and malformed observations cannot repl
   assert.equal(acceptMinutesRuntime(runtime,{...runtime,invocation:"resumed",invocationOrder:4,startedAtUtcMs:100,sequence:1,phase:"verifying",elapsedMs:0})?.invocation,"resumed");
   // An accepted event from another attempt still cannot describe this job.
   assert.equal(minutesRuntimeDetail(job,acceptMinutesRuntime(runtime,{...runtime,attempt:2})),undefined);
+});
+
+test("current stdout bytes are optional and display independently of the stage percentage", () => {
+  const generating = { ...runtime, phase: "generating", merge: true } as const;
+  const legacy = observeMinutesRuntime(undefined, generating)!;
+  assert.doesNotMatch(minutesRuntimeDetail(job, legacy.current)!, /出力量/);
+  for (const [bytes, label] of [[999, "999 B"], [12_345, "12.3 KB"], [1_234_000, "1.2 MB"]] as const) {
+    const measured = observeMinutesRuntime(legacy, { ...generating, sequence: 4, outputBytes: bytes })!;
+    assert.equal(percent(job, measured), percent(job, legacy));
+    assert.ok(minutesRuntimeDetail(job, measured.current)!.endsWith(`出力量 ${label}`));
+    assert.equal(observeMinutesRuntime(measured, { ...generating, sequence: 5, outputBytes: bytes - 1 }), measured);
+    assert.equal(minutesRuntimeDetail({ ...job, state: "paused" }, measured.current), undefined);
+  }
+  for (const outputBytes of [-1, 1.5, Infinity, Number.MAX_SAFE_INTEGER + 1, "12"]) {
+    assert.equal(observeMinutesRuntime(legacy, { ...generating, sequence: 4, outputBytes }), legacy);
+  }
+  const finished = observeMinutesRuntime(legacy, { ...generating, phase: "saving", sequence: 4 })!;
+  const nextBatch = observeMinutesRuntime(finished, { ...generating, invocation: "batch-b", invocationOrder: 4, sequence: 1, outputBytes: 30 })!;
+  assert.equal(percent(job, nextBatch), percent(job, finished));
+  assert.ok(minutesRuntimeDetail(job, nextBatch.current)!.endsWith("出力量 30 B"));
 });

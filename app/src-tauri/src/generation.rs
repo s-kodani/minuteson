@@ -16,7 +16,7 @@ use crate::storage::model_profiles::jobs::FixedModel;
 use crate::storage::JobSpec;
 use crate::storage::{JobSnapshot, MinutesJobRequest, Storage};
 use crate::storage::{NotificationCheck, NotificationOutput};
-use mon_contracts::ProcessingError;
+use mon_contracts::{MinutesRuntimeProgress, ProcessingError};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -209,7 +209,7 @@ impl JobRunner for Runner {
 
 fn run(
     context: &JobContext<'_>,
-    observe: &impl Fn(runtime::Progress),
+    observe: &impl Fn(MinutesRuntimeProgress),
 ) -> Result<Option<String>, String> {
     let (spec, _) = context.fixed_input()?;
     if markdown_job::is_markdown(&spec) {

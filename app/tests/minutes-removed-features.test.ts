@@ -80,8 +80,7 @@ test("structured worker execution and candidate publication are removed from the
   const root=new URL("../src-tauri/src/",import.meta.url);
   const worker=readFileSync(new URL("generation.rs",root),"utf8");
   assert.doesNotMatch(worker,/fn (?:run_task|run_merge|save_items|save_task_output|enqueue_version|enqueue_previous|enqueue_legacy|enqueue_prompt_v3)\b|llama::run_unit|finish_minutes_candidate/);
-  assert.match(worker,/if !markdown_job::is_markdown\(&spec\)/);
-  assert.match(worker,/markdown_job::process\(storage, job_id, stopping, progress\)/);
+  assert.match(worker,/if markdown_job::is_markdown\(&spec\)\s*\{\s*return markdown_job::run\(context, observe\);\s*\}\s*Err\(REMOVED_GENERATION.into\(\)\)/);
   assert.equal(existsSync(new URL("generation/stored_fixture.rs",root)),false);
   assert.doesNotMatch(worker,/mod adaptive;|mod merge;|mod plan;|mod result;|struct Parameters|struct Checkpoint/);
   for(const path of ["storage/minutes.rs","storage/minutes_drafts.rs","minutes_document.rs","storage/stored_minutes_fixture.rs"]) assert.equal(existsSync(new URL(path,root)),false,path);

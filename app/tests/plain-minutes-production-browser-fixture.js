@@ -29,6 +29,9 @@ data.completePlain=()=>{
 };
 bridge.invoke=async(cmd,args={})=>{
   if (["get_minutes_markdown", "get_minutes_source", "get_minutes_preferences", "get_analysis_jobs", "get_meeting_audio_summary"].includes(cmd)) data.plainReads.push(cmd);
+  if (cmd === "get_window_environment" && new URLSearchParams(location.search).get("platform") === "windows") {
+    return { ...await originalInvoke(cmd, args), platform: "windows" };
+  }
   if (data.trackMinutesJobs && cmd === "get_analysis_notification_jobs") {
     return data.hideMinutesJobs ? [] : data.jobs.map(job => ({
       ...copy(job), meetingTitle: "議事録UI確認", inputHash: "e".repeat(64), analysisOperation: null,

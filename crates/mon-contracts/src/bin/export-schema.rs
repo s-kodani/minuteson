@@ -16,6 +16,7 @@ fn main() {
     entry::<AppUpdateStatus>("AppUpdateStatus", &mut entries);
     entry::<JobKind>("JobKind", &mut entries);
     entry::<JobState>("JobState", &mut entries);
+    entry::<MinutesRuntimeProgress>("MinutesRuntimeProgress", &mut entries);
     entry::<PauseReason>("PauseReason", &mut entries);
     entry::<Recipe>("Recipe", &mut entries);
     entry::<DownloadSource>("DownloadSource", &mut entries);
