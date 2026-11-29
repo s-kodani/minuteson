@@ -27,6 +27,7 @@ DOCUMENTATION_FILES = {
     "third-party/runtime-notices/README.md", "evaluation/runs/.gitkeep",
     # Local worktree setup only; neither CI nor the app reads these files.
     "orca.yaml", ".worktreeinclude",
+    "tools/orca-worktree-setup.mjs", "tools/orca-worktree-setup.sh",
 }
 
 
