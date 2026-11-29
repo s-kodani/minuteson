@@ -408,7 +408,7 @@ fn capture_snapshot(
 ) -> Result<Snapshot, String> {
     validate_root(storage, root, package)?;
     let metadata = || -> Result<_, String> {
-        let db = crate::operation_observation::lock(&storage.connection)?;
+        let db = storage.connection.observed_lock()?;
         Ok((
             storage::model_placements::load_history(&db, package)?
                 .ok_or("管理モデルの配置記録がありません")?,
