@@ -452,7 +452,7 @@ impl Census {
         storage.require_data_writable()?;
         cancel(check)?;
         let metadata = || -> Result<Records, String> {
-            let db = crate::operation_observation::lock(&storage.connection)?;
+            let db = storage.connection.observed_lock()?;
             if super::fence::other_pending(&db, None)? {
                 return Err(
                     "未完了の保存領域操作があります。音声の対象確認を開始できません".into(),

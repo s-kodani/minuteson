@@ -82,7 +82,7 @@ pub(super) fn run(
 
     active(storage, lease, check)?;
     {
-        let db = crate::operation_observation::lock(&storage.connection)?;
+        let db = storage.connection.observed_lock()?;
         scope(storage, &db, journal, check)?;
     }
     let root = Path::new(&journal.models_root);
@@ -146,7 +146,7 @@ pub(super) fn run(
                 next.pending.as_mut().unwrap().staged = Some(before.clone());
             })?;
         } else {
-            let db = crate::operation_observation::lock(&storage.connection)?;
+            let db = storage.connection.observed_lock()?;
             scope(storage, &db, journal, check)?;
         }
         let expected = journal
