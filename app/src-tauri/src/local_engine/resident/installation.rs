@@ -23,7 +23,15 @@ pub(crate) struct Snapshot {
     pub gpu: Option<Accelerated>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub continuous_vad: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub windows_continuous_vad_libraries: Option<std::collections::BTreeMap<String, String>>,
 }
+const WINDOWS_CONTINUOUS_VAD_LIBRARIES: [&str; 3] = [
+    "lib/sherpa-onnx-c-api.dll",
+    "lib/onnxruntime.dll",
+    "lib/onnxruntime_providers_shared.dll",
+];
+
 impl Snapshot {
     pub(crate) fn validate(&self) -> Result<(), String> {
         let asr_binary = crate::transcription::asr::worker_binary(&self.engine).map(|n| {
@@ -71,9 +79,23 @@ impl Snapshot {
             "sherpa" => "mon-sherpa-worker",
             _ => crate::transcription::asr::worker_binary(&self.engine).unwrap_or(""),
         };
+        let windows_vad = self.name == "mon-transducer-worker.exe";
+        let valid_vad = match &self.windows_continuous_vad_libraries {
+            Some(libraries) => {
+                self.continuous_vad
+                    && windows_vad
+                    && libraries.len() == WINDOWS_CONTINUOUS_VAD_LIBRARIES.len()
+                    && WINDOWS_CONTINUOUS_VAD_LIBRARIES.iter().all(|name| {
+                        libraries
+                            .get(*name)
+                            .is_some_and(|hash| crate::model_download_ipc::hash(hash))
+                    })
+            }
+            None => !self.continuous_vad || self.name == "mon-transducer-worker",
+        };
         if self.protocol != 1
-            || (self.continuous_vad
-                && (self.engine != "asr-transducer" || self.name != "mon-transducer-worker"))
+            || !valid_vad
+            || (self.continuous_vad && self.engine != "asr-transducer")
             || (self.name != name
                 && self.name != portable_name
                 && self.name != format!("{portable_name}.exe")
@@ -103,6 +125,7 @@ impl Snapshot {
             sha256: gpu.sha256.clone(),
             gpu: None,
             continuous_vad: false,
+            windows_continuous_vad_libraries: None,
         })
     }
     pub(crate) fn accepts(&self, kind: &str) -> Result<(), String> {
@@ -187,6 +210,46 @@ impl Snapshot {
 mod portable_metadata_tests {
     use super::*;
     #[test]
+    fn continuous_vad_requires_the_exact_windows_library_set() {
+        let mut snapshot: Snapshot = serde_json::from_value(serde_json::json!({
+            "protocol": 1,
+            "engine": "asr-transducer",
+            "name": "mon-transducer-worker.exe",
+            "bytes": 1024,
+            "sha256": "a".repeat(64)
+        }))
+        .unwrap();
+        snapshot.validate().unwrap();
+        assert!(!snapshot.continuous_vad);
+        snapshot.continuous_vad = true;
+        assert!(snapshot.validate().is_err());
+        snapshot.windows_continuous_vad_libraries = Some(
+            WINDOWS_CONTINUOUS_VAD_LIBRARIES
+                .into_iter()
+                .map(|path| (path.to_string(), "b".repeat(64)))
+                .collect(),
+        );
+        snapshot.validate().unwrap();
+        let bytes = serde_json::to_vec(&snapshot).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Snapshot>(&bytes).unwrap(),
+            snapshot
+        );
+        snapshot.continuous_vad = false;
+        assert!(snapshot.validate().is_err());
+        snapshot.continuous_vad = true;
+        snapshot
+            .windows_continuous_vad_libraries
+            .as_mut()
+            .unwrap()
+            .remove("lib/onnxruntime.dll");
+        assert!(snapshot.validate().is_err());
+        snapshot.name = "mon-transducer-worker".into();
+        snapshot.windows_continuous_vad_libraries = None;
+        snapshot.validate().unwrap();
+    }
+
+    #[test]
     fn cross_platform_worker_metadata_preserves_windows_gpu_and_rejects_protocol_two() {
         for engine in ["whisper", "llama", "sherpa"] {
             let mut saved = Snapshot {
@@ -197,6 +260,7 @@ mod portable_metadata_tests {
                 sha256: "a".repeat(64),
                 gpu: None,
                 continuous_vad: false,
+                windows_continuous_vad_libraries: None,
             };
             saved.validate().unwrap();
             if engine != "sherpa" {
@@ -387,6 +451,7 @@ fn synthetic(root: &Path, engine: &str) -> Result<Snapshot, String> {
         sha256: mon_core::hash::sha256_hex(SYNTHETIC),
         gpu: None,
         continuous_vad: false,
+        windows_continuous_vad_libraries: None,
     };
     snapshot.validate()?;
     let cache = root.join("inference-runtimes");
@@ -499,6 +564,7 @@ mod bundled_runtime_tests {
                     sha256: mon_core::hash::sha256_hex(bytes.as_bytes()),
                     gpu: None,
                     continuous_vad: false,
+                    windows_continuous_vad_libraries: None,
                 }
             })
             .collect::<Vec<_>>();
@@ -596,6 +662,7 @@ mod installation_tests {
             sha256: mon_core::hash::sha256_hex(bytes),
             gpu: None,
             continuous_vad: false,
+            windows_continuous_vad_libraries: None,
         };
         let scope = crate::local_engine::verification::Scope::enter(true).unwrap();
         let proof = snapshot

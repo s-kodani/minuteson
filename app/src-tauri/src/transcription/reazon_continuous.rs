@@ -41,19 +41,38 @@ pub(super) fn certified(
     runtime: &Snapshot,
     package: Option<&managed::Snapshot>,
 ) -> bool {
-    if !cfg!(all(target_os = "macos", target_arch = "aarch64")) || !runtime.continuous_vad {
+    if !runtime.continuous_vad {
         return false;
     }
-    let Some(backend) = &engine.backend else {
+    let (Some(backend), Some(package)) = (&engine.backend, package) else {
         return false;
     };
-    backend.id == asr::TRANSDUCER
-        && package.is_some_and(|package| {
-            package.has_file(
-                "lib/libonnxruntime.dylib",
-                "3567d114f7299d559993e536d605a6f46d7bc9d2542004accc80ee9bf5457f0b",
-            )
+    let library = backend.files.get("library");
+    let library_matches = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        package.has_file(
+            "lib/libonnxruntime.dylib",
+            "3567d114f7299d559993e536d605a6f46d7bc9d2542004accc80ee9bf5457f0b",
+        ) && library.is_some_and(|file| {
+            file.sha256 == "ae729669633008692c670d4e4c942db7ea5bdc38abc2f479516062d48849e9d1"
         })
+    } else if cfg!(all(windows, target_arch = "x86_64")) {
+        !engine.use_gpu
+            && runtime.validate().is_ok()
+            && runtime
+                .windows_continuous_vad_libraries
+                .as_ref()
+                .is_some_and(|libraries| {
+                    library.is_some_and(|file| {
+                        libraries.get("lib/sherpa-onnx-c-api.dll") == Some(&file.sha256)
+                    }) && libraries
+                        .iter()
+                        .all(|(name, hash)| package.has_file(name, hash))
+                })
+    } else {
+        false
+    };
+    backend.id == asr::TRANSDUCER
+        && library_matches
         && engine.model.sha256 == "2c7bd08a8a99f9ddd0d9e458456577b1f6279214e51426f114f9eced44c54e1d"
         && [
             (
@@ -67,10 +86,6 @@ pub(super) fn certified(
             (
                 "tokens",
                 "2c3ac659818a48a0c04010e0593bbc4d7c8a24a054340b01131499c05fd52def",
-            ),
-            (
-                "library",
-                "ae729669633008692c670d4e4c942db7ea5bdc38abc2f479516062d48849e9d1",
             ),
         ]
         .iter()
@@ -99,6 +114,49 @@ fn required_vad(engine: &AsrConfig) -> Result<VadOptions, String> {
         );
     }
     Ok(vad)
+}
+
+#[cfg(all(test, windows, target_arch = "x86_64"))]
+#[test]
+fn windows_continuous_vad_requires_the_certified_model_and_runtime() {
+    use crate::model_inspection::Target;
+
+    let (package, engine) = managed::asr_test_fixture(0, Target::WindowsX86_64);
+    let mut runtime: Snapshot = serde_json::from_value(json!({
+        "protocol": 1,
+        "engine": "asr-transducer",
+        "name": "mon-transducer-worker.exe",
+        "bytes": 1,
+        "sha256": "a".repeat(64)
+    }))
+    .unwrap();
+    assert!(!certified(&engine, &runtime, Some(&package)));
+    runtime.continuous_vad = true;
+    let libraries = [
+        "lib/sherpa-onnx-c-api.dll",
+        "lib/onnxruntime.dll",
+        "lib/onnxruntime_providers_shared.dll",
+    ];
+    runtime.windows_continuous_vad_libraries = Some(
+        libraries
+            .into_iter()
+            .map(|name| {
+                let bytes = serde_json::to_vec(&name).unwrap();
+                (name.to_string(), mon_core::hash::sha256_hex(&bytes))
+            })
+            .collect(),
+    );
+    assert!(certified(&engine, &runtime, Some(&package)));
+
+    let (fp32_package, fp32_engine) = managed::asr_test_fixture(1, Target::WindowsX86_64);
+    assert!(!certified(&fp32_engine, &runtime, Some(&fp32_package)));
+
+    runtime
+        .windows_continuous_vad_libraries
+        .as_mut()
+        .unwrap()
+        .insert("lib/onnxruntime.dll".into(), "b".repeat(64));
+    assert!(!certified(&engine, &runtime, Some(&package)));
 }
 
 pub(crate) type Runs = Vec<(u64, u64)>;

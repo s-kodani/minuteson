@@ -550,6 +550,94 @@ printf '{"type":"finished","frames":16000,"utterances":1,"emptyAfterCut":1}\n' >
         }
     }
 
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    #[test]
+    #[ignore = "Windows 用の固定実モデル・連続 VAD ワーカー・260 秒の合成 WAV が必要"]
+    fn transcription_continuous_real_windows() {
+        let path = |key| std::path::PathBuf::from(std::env::var_os(key).expect(key));
+        let package = path("MON_REAZON_CONTINUOUS_MODEL");
+        let fingerprint = |path: &Path| Fingerprint::capture(path, &|| false).unwrap();
+        let executable = fingerprint(&path("MON_REAZON_CONTINUOUS_WORKER"));
+        let model = |name| fingerprint(&package.join("models").join(name));
+        let engine = AsrConfig {
+            executable: executable.clone(),
+            model: model("encoder.int8.onnx"),
+            vad_model: Some(model("silero_vad.onnx")),
+            vad_options: Some(asr::find(asr::TRANSDUCER).unwrap().descriptor().default_vad),
+            threads: 4,
+            use_gpu: false,
+            prompt: String::new(),
+            backend: Some(asr::BackendBinding {
+                id: asr::TRANSDUCER.into(),
+                files: [
+                    ("decoder", model("decoder.onnx")),
+                    ("joiner", model("joiner.int8.onnx")),
+                    ("tokens", model("tokens.txt")),
+                    (
+                        "library",
+                        fingerprint(&package.join("lib/sherpa-onnx-c-api.dll")),
+                    ),
+                ]
+                .into_iter()
+                .map(|(slot, file)| (slot.into(), file))
+                .collect(),
+            }),
+        };
+        let frames = 260 * RATE;
+        let wave = super::super::super::input::Input::new(
+            &path("MON_REAZON_CONTINUOUS_WAV"),
+            0,
+            frames,
+            &|| false,
+        )
+        .unwrap();
+        let mut first_progress = None;
+        for cancel_after_progress in [true, false] {
+            let stage = tempfile::tempdir().unwrap();
+            let attempt = Attempt::new(
+                Mode::ReazonSpeechContinuousVad,
+                NonZeroU64::new(frames).unwrap(),
+                NonZeroU64::new(MAX_BYTES).unwrap(),
+            );
+            let cancel = std::cell::Cell::new(false);
+            let mut progress = None;
+            let result = run(
+                &engine,
+                &executable,
+                &wave,
+                stage.path(),
+                &[(0, frames)],
+                attempt,
+                DECODE_SECONDS,
+                &|| cancel.get(),
+                |input, utterances| {
+                    if progress.is_none() {
+                        if cancel_after_progress {
+                            first_progress = Some((input, utterances));
+                        } else {
+                            assert_eq!(first_progress, Some((input, utterances)));
+                        }
+                    }
+                    progress = Some((input, utterances));
+                    cancel.set(cancel_after_progress);
+                    Ok(())
+                },
+            )
+            .unwrap();
+            if cancel_after_progress {
+                assert!(result.is_none());
+            } else {
+                assert_eq!(progress, Some((frames, 3)));
+                let output = result.unwrap();
+                assert!(output.segments.len() >= 3);
+                assert!(output
+                    .segments
+                    .windows(2)
+                    .all(|pair| pair[0].end_us <= pair[1].start_us));
+            }
+        }
+    }
+
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     #[test]
     #[ignore = "macOS 用の固定実モデル・連続VADワーカー・日本語の合成音声が必要"]

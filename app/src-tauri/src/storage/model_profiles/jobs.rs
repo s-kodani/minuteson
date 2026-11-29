@@ -10,6 +10,8 @@ use serde_json::{json, Value};
 
 #[cfg(test)]
 mod tests;
+#[cfg(all(test, windows, target_arch = "x86_64"))]
+pub(crate) use tests::fixture as asr_test_fixture;
 
 // Only explicit engine arguments have execution fingerprints. Other libraries
 // and notices remain sealed in the snapshot and verified with the whole package.
