@@ -178,7 +178,7 @@ pub struct Storage {
     meeting_owners: meeting_access::Owners,
 
     pub(crate) feature_vectors: Mutex<crate::speaker_features::Cache>,
-    execution_progress: Mutex<std::collections::HashMap<String, jobs::ExecutionProgress>>,
+    job_store: jobs::JobStore,
     post_analysis_drain: Mutex<()>,
     voice_audio_lock: Mutex<()>,
     playback_wav: crate::audio::PlaybackWavCache,
@@ -747,7 +747,7 @@ impl Storage {
             meeting_owners: Default::default(),
 
             feature_vectors: Mutex::default(),
-            execution_progress: Mutex::default(),
+            job_store: jobs::JobStore::default(),
             post_analysis_drain: Mutex::default(),
             voice_audio_lock: Mutex::default(),
             playback_wav: Default::default(),

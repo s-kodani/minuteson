@@ -789,18 +789,14 @@ impl Storage {
             }
         } else {
             publish_matches_observed(&tx, spec, plan, features, &|done, total| {
-                if let Ok(mut map) = self.execution_progress.lock() {
-                    map.insert(
-                        job_id.into(),
-                        ExecutionProgress {
-                            phase: if done == total { "saving" } else { "matching" }.into(),
-                            completed: plan.windows.len() + done,
-                            total: plan.windows.len() + total + 1,
-                            phase_completed: done,
-                            phase_total: total,
-                        },
-                    );
-                }
+                self.job_store
+                    .record_voice_match_progress(job_id, || ExecutionProgress {
+                        phase: if done == total { "saving" } else { "matching" }.into(),
+                        completed: plan.windows.len() + done,
+                        total: plan.windows.len() + total + 1,
+                        phase_completed: done,
+                        phase_total: total,
+                    });
             })?;
         }
         for clip in &clips {
