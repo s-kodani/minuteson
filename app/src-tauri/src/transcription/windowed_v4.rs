@@ -694,7 +694,10 @@ pub(crate) fn enqueue_with_stamp(
                 super::reazon_continuous::certified(&engine, runtime, selected.as_ref())
             })
         },
-        |(spec, _)| crate::current_formats::is_continuous_transcription(&spec.parameters),
+        |(spec, _)| {
+            crate::current_formats::continuous_transcription(&spec.parameters)
+                == Some(super::continuous::Mode::ReazonSpeechContinuousVad)
+        },
     );
     storage.enqueue_with_vocabulary_method(meeting_id,operation_id,&extra,expected,descriptor.vocabulary_method,move |snapshot| {
         engine.prompt=snapshot.actual_prompt.clone();

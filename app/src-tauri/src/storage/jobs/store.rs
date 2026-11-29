@@ -1,4 +1,8 @@
 use super::{now_ms, ExecutionProgress, JobKind, JobSnapshot, JobSpec, MAX_CHECKPOINT_BYTES};
+use crate::current_formats::{
+    continuous_transcription, ContinuousMode, CONTINUOUS_TRANSCRIPTION, WHISPER_WHOLE_MODE,
+};
+use crate::transcription::whisper_whole_job;
 use rusqlite::{params, Connection, OptionalExtension, Row, Statement, Transaction};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -24,15 +28,16 @@ impl JobStore {
         completed_units: i64,
         checkpoint_json: &str,
     ) -> Result<JobSnapshot, String> {
-        let current: Option<(String, i64, Option<i64>)> = transaction
+        let current: Option<(String, i64, Option<i64>, bool)> = transaction
             .query_row(
-                "SELECT state, completed_units, total_units FROM processing_jobs WHERE id = ?1",
-                params![job_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                "SELECT state, completed_units, total_units, kind='transcription' AND json_extract(parameters_json,'$.schemaVersion') IS ?2 AND json_extract(parameters_json,'$.mode') IS ?3 FROM processing_jobs WHERE id = ?1",
+                params![job_id, CONTINUOUS_TRANSCRIPTION, WHISPER_WHOLE_MODE],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()
             .map_err(|error| error.to_string())?;
-        let (state, current_units, total_units) = current.ok_or("処理が見つかりません")?;
+        let (state, current_units, total_units, whisper_whole) =
+            current.ok_or("処理が見つかりません")?;
         if !matches!(state.as_str(), "running" | "pausing")
             || current_units != expected_completed_units
         {
@@ -40,6 +45,10 @@ impl JobStore {
         }
         if total_units.is_some_and(|total| completed_units > total) {
             return Err("再開位置が総単位数を超えています".into());
+        }
+        if whisper_whole {
+            let checkpoint = serde_json::from_str(checkpoint_json).map_err(|e| e.to_string())?;
+            whisper_whole_job::validate_restart(completed_units, Some(&checkpoint))?;
         }
         let sequence: i64 = transaction
             .query_row(
@@ -351,7 +360,8 @@ impl JobStore {
             return Err("再試行の固定条件が保存サイズ上限を超えています".into());
         }
         transaction.execute("INSERT INTO processing_jobs (id, meeting_id, kind, state, operation_id, retry_of_job_id, attempt, input_analysis_id, input_hash, profile_snapshot_json, parameters_json, spec_hash, total_units, created_at, updated_at) VALUES (?1, ?2, ?3, 'queued', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)", params![id, spec.meeting_id, spec.kind.as_str(), operation_id, original.id, attempt, spec.input_analysis_id, spec.input_hash, profile, parameters, hash, spec.total_units, now]).map_err(|e| e.to_string())?;
-        if let Some(checkpoint) = checkpoint {
+        // 全体入力の休止印に引き継ぐ途中結果はない。再試行先は空の状態で作る。
+        if let Some(checkpoint) = checkpoint.filter(|_| !is_whisper_whole(&spec)) {
             let json = serde_json::to_string(&checkpoint).map_err(|e| e.to_string())?;
             transaction.execute("INSERT INTO job_checkpoints (id, job_id, sequence, completed_units, checkpoint_json, checkpoint_hash, created_at) VALUES (?1, ?2, 1, ?3, ?4, ?5, ?6)", params![Uuid::new_v4().to_string(), id, original.completed_units, json, checkpoint_hash(&hash, original.completed_units, &json), now]).map_err(|e| e.to_string())?;
             transaction
@@ -549,6 +559,9 @@ pub(in crate::storage) fn enqueue_in_transaction(
         return Err("この会議は削除の確認・処理中です".into());
     }
     crate::current_formats::job(spec.kind.as_str(), &spec.parameters)?;
+    if is_whisper_whole(spec) {
+        whisper_whole_job::validate_spec(spec)?;
+    }
     require_audio_source(transaction, spec.kind.as_str(), &spec.meeting_id)?;
     if spec.operation_id.trim().is_empty() || spec.operation_id.len() > 128 {
         return Err("処理の操作IDが不正です".into());
@@ -686,6 +699,11 @@ pub(in crate::storage) fn read_fixed_input(
     ))
 }
 
+fn is_whisper_whole(spec: &JobSpec) -> bool {
+    spec.kind == JobKind::Transcription
+        && continuous_transcription(&spec.parameters) == Some(ContinuousMode::WhisperWholeInput)
+}
+
 fn retry_spec_hash(spec: &JobSpec, source: &str, attempt: i64) -> Result<String, String> {
     fixed_spec_hash(spec, Some(source), attempt)
 }
@@ -726,11 +744,11 @@ pub(in crate::storage) fn verify_latest_checkpoint(
     connection: &Connection,
     job_id: &str,
 ) -> Result<(), String> {
-    let job: (String, i64) = connection
+    let job: (String, i64, bool) = connection
         .query_row(
-            "SELECT spec_hash, completed_units FROM processing_jobs WHERE id = ?1",
-            params![job_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            "SELECT spec_hash, completed_units, kind='transcription' AND json_extract(parameters_json,'$.schemaVersion') IS ?2 AND json_extract(parameters_json,'$.mode') IS ?3 FROM processing_jobs WHERE id = ?1",
+            params![job_id, CONTINUOUS_TRANSCRIPTION, WHISPER_WHOLE_MODE],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .map_err(|error| error.to_string())?;
     let latest: Option<(i64, String, String)> = connection.query_row(
@@ -741,6 +759,10 @@ pub(in crate::storage) fn verify_latest_checkpoint(
         Some((units, json, hash))
             if units == job.1 && checkpoint_hash(&job.0, units, &json) == hash =>
         {
+            if job.2 {
+                let checkpoint = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+                whisper_whole_job::validate_restart(units, Some(&checkpoint))?;
+            }
             Ok(())
         }
         None if job.1 == 0 => Ok(()),
