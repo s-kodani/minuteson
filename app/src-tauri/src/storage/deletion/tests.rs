@@ -25,26 +25,6 @@ impl Fixture {
                 params!["a".repeat(64)],
             )
             .unwrap();
-            db.execute(
-                "INSERT INTO vocabulary_scopes VALUES('global',NULL,?1,0,1)",
-                params!["a".repeat(64)],
-            )
-            .unwrap();
-            db.execute(
-                "INSERT INTO vocabulary_scopes VALUES(?1,?2,?3,0,1)",
-                params![format!("meeting:{meeting}"), meeting, "a".repeat(64)],
-            )
-            .unwrap();
-            for (id, scope) in [
-                ("global-term".to_owned(), "global".to_owned()),
-                ("meeting-term".to_owned(), format!("meeting:{meeting}")),
-            ] {
-                db.execute(
-                    "INSERT INTO vocabulary_entries VALUES(?1,?2,0,'点検日',NULL,NULL,1,1,1,1)",
-                    params![id, scope],
-                )
-                .unwrap();
-            }
             db.execute("INSERT INTO restore_provenance VALUES('restored',?1,'meeting',?1,'archive','','original','batch',1)",params![meeting]).unwrap();
             // Generic older meeting-associated history for SET NULL checks,
             // not a malformed model-deletion receipt. Completed delete_assets
@@ -105,7 +85,7 @@ fn count(db: &Connection, name: &str) -> i64 {
 }
 
 #[test]
-fn deletion_scope_counts_current_markdown_transcript_and_vocabulary_without_copying_text() {
+fn deletion_scope_counts_current_markdown_transcript_without_copying_text() {
     let f = Fixture::new();
     let scope = f.scope();
     let rows = |name| scope.tables.iter().find(|t| t.name == name).unwrap().rows;
@@ -118,7 +98,6 @@ fn deletion_scope_counts_current_markdown_transcript_and_vocabulary_without_copy
     assert_eq!(rows("working_drafts"), 1);
 
     assert!(rows("utterances") > 0);
-    assert_eq!(rows("vocabulary_entries"), 1);
     let manifest = scope.encode().unwrap();
     assert!(!manifest.contains("削除対象の手動編集全文"));
     assert!(!manifest.contains("点検日"));
@@ -131,45 +110,13 @@ fn deletion_scope_counts_current_markdown_transcript_and_vocabulary_without_copy
 fn deletion_row_phase_clears_heads_then_dependencies_and_keeps_other_meetings_models_and_external_files(
 ) {
     let f = Fixture::new();
-    let candidate = {
+    {
         let db = f.storage.connection.lock().unwrap();
         let id = uuid::Uuid::new_v4().to_string();
         db.execute(
             "INSERT INTO analysis_revisions(id,meeting_id,revision_no,origin,publication_state,audio_manifest_hash,profile_snapshot_json,config_json,content_hash,schema_version,created_at) VALUES(?1,?2,2,'engine','candidate',?3,'{}','{}',?3,1,0)",
             params![id,f.meeting,"a".repeat(64)],
         ).unwrap();
-        crate::storage::analysis_vocabulary::insert(
-            &db,
-            &id,
-            &[mon_contracts::IgnoredHotword {
-                term: "C#".into(),
-                reason: mon_contracts::HotwordRejectionReason::ReservedSyntax,
-            }],
-            false,
-        )
-        .unwrap();
-        id
-    };
-    {
-        let db = f.storage.connection.lock().unwrap();
-        crate::storage::meeting_access::install(&db).unwrap();
-        db.execute(
-            "INSERT INTO temp.mon_meeting_deletion_guard VALUES(?1,0)",
-            [&f.meeting],
-        )
-        .unwrap();
-        let error = db
-            .execute(
-                "DELETE FROM analysis_vocabulary_diagnostics WHERE analysis_revision_id=?1",
-                [&candidate],
-            )
-            .unwrap_err();
-        assert!(error.to_string().contains("meeting_deletion_reserved"));
-        db.execute(
-            "DELETE FROM temp.mon_meeting_deletion_guard WHERE meeting_id=?1",
-            [&f.meeting],
-        )
-        .unwrap();
     }
     let scope = f.scope();
     let operation = f.consent(&scope);
@@ -194,7 +141,6 @@ fn deletion_row_phase_clears_heads_then_dependencies_and_keeps_other_meetings_mo
     assert_eq!(count(&db, "meetings"), 1);
     for name in [
         "analysis_revisions",
-        "analysis_vocabulary_diagnostics",
         "minutes_markdown",
         "working_drafts",
         "processing_jobs",
@@ -219,13 +165,6 @@ fn deletion_row_phase_clears_heads_then_dependencies_and_keeps_other_meetings_mo
         )
         .unwrap(),
         1
-    );
-    assert_eq!(count(&db, "vocabulary_entries"), 1);
-    assert_eq!(
-        db.query_row("SELECT term FROM vocabulary_entries", [], |r| r
-            .get::<_, String>(0))
-            .unwrap(),
-        "点検日"
     );
     let terminal: (Option<String>, String, String) = db
         .query_row(
@@ -551,7 +490,6 @@ fn deletion_database_purge_removes_unique_text_from_database_and_wal_without_rem
         Scope::capture(&db, &f.other, "", &crate::test_support::never_cancelled).unwrap(),
         other
     );
-    assert_eq!(count(&db, "vocabulary_entries"), 1);
     assert_eq!(count(&db, "model_packages"), 1);
     let after = std::fs::metadata(&path).unwrap();
     assert_eq!((original.dev(), original.ino()), (after.dev(), after.ino()));

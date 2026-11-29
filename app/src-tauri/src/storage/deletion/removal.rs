@@ -371,7 +371,7 @@ impl Receipt {
                 roots,
             )?
         };
-        if census.scope() != p.scope() {
+        if !p.scope().matches_current(census.scope()) {
             return Err("元のDB範囲・起動時実体を再確認で変更できません".into());
         }
         super::renewal::verify_review_identity(
@@ -566,7 +566,9 @@ pub(super) fn start(
     check: &impl Fn() -> bool,
 ) -> Result<Receipt, String> {
     cancel(check)?;
-    if confirmed.manifest() != &reviewed.manifest || confirmed.scope() != &reviewed.scope {
+    if confirmed.manifest() != &reviewed.manifest
+        || !confirmed.scope().matches_current(&reviewed.scope)
+    {
         return Err("削除可能範囲の確認対象が一致しません".into());
     }
     let mut db = storage.connection.observed_lock()?;
@@ -756,7 +758,7 @@ fn compare_census(storage: &Storage, receipt: &Receipt, current: Census) -> Resu
                 receipt.reserved()
             )
         });
-    if current.scope() != p.scope()
+    if !p.scope().matches_current(current.scope())
         || current.manifest().root != receipt.manifest.root
         || current.manifest().database != receipt.manifest.database
     {
@@ -886,13 +888,12 @@ fn verify_directory(
         .is_some_and(|phase| phase.rows_committed())
     {
         super::database::verify_rows_absent(db, p.scope(), check)?;
-    } else if super::database::Scope::capture(
+    } else if !p.scope().matches_current(&super::database::Scope::capture(
         db,
         &receipt.manifest.meeting_id,
         p.operation(),
         check,
-    )? != *p.scope()
-    {
+    )?) {
         return Err("会議の削除対象が変更されています".into());
     }
     let target = receipt

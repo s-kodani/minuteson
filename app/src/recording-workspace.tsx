@@ -9,11 +9,11 @@ import {RecordingWriteStatus,RecordingWriteValue,useRecordingWrites} from "./rec
 import {RecordingInputStatus} from "./recording-input-status";
 import {overlayOpen} from "./keyboard";
 
-export function RecordingWorkspace({preparation,title,snapshot,owner,locked,canStart,canStop,onTitle,onStart,onStop,onSettings,onConfirmResult,inputs,activeMicrophone,test,vocabulary,notices}:{
+export function RecordingWorkspace({preparation,title,snapshot,owner,locked,canStart,canStop,onTitle,onStart,onStop,onSettings,onConfirmResult,inputs,activeMicrophone,test,notices}:{
   preparation:Pick<RecordingPreparation,"id"|"title"|"submitted">|null;title:string;
   snapshot:Pick<RecordingSnapshot,"meetingId"|"sessionId"|"phase"|"elapsedMs">|null;owner:string|null;locked:boolean;canStart:boolean;canStop:boolean;
   onTitle:(title:string)=>void;onStart:()=>void;onStop:(source:HTMLButtonElement)=>void;onSettings:()=>void;onConfirmResult:()=>void;
-  inputs:ReactNode;activeMicrophone?:ReactNode;test?:ReactNode;vocabulary?:ReactNode;notices:ReactNode;
+  inputs:ReactNode;activeMicrophone?:ReactNode;test?:ReactNode;notices:ReactNode;
 }){
   const titleField=useRef<HTMLInputElement>(null);
   const titleFocusOwner=useRef<string|null>(null);
@@ -55,7 +55,6 @@ export function RecordingWorkspace({preparation,title,snapshot,owner,locked,canS
       {inputs}
       <div className="recording-preparation-options">
       {test}
-      {vocabulary}
       </div>
       <button type="button" className="recording-settings-link" data-screen-navigation="write" disabled={locked} onClick={onSettings}>AIモデルの設定<ActionIcon name="next"/></button>
     </>}

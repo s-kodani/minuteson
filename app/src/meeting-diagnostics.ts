@@ -39,7 +39,6 @@ const presentations: Record<string, DiagnosticPresentation> = {
   salvage_transcript: { label: "文字起こしを復元できませんでした", priority: 30, description: `保存済みの文字起こしを復元できませんでした。${restoredParts}` },
   salvage_draft: { label: "文字起こしの下書きを復元できませんでした", priority: 30, description: `保存済みの文字起こしの下書きを復元できませんでした。${restoredParts}` },
   salvage_minutes: { label: "議事録を復元できませんでした", priority: 30, description: `保存済みの議事録を復元できませんでした。${restoredParts}` },
-  salvage_vocabulary: { label: "会議用語を復元できませんでした", priority: 30, description: `保存済みの会議用語を復元できませんでした。${restoredParts}` },
 };
 
 // Presentation only: diagnostics must not grant write, recovery or deletion permission.

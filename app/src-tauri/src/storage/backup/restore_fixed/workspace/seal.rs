@@ -4,7 +4,6 @@ use super::super::super::restore_ids::RestoreIds;
 use super::super::super::*;
 #[cfg(test)]
 use super::super::FixedData;
-use crate::storage::vocabulary::GlobalMerge;
 
 pub(in crate::storage::backup) struct SealedWorkspace {
     database: Connection,
@@ -370,17 +369,6 @@ impl SealedWorkspace {
             return Err("復元再検査中にDBが変更されています".into());
         }
         Ok(())
-    }
-
-    pub(in crate::storage::backup) fn global_merge(
-        &self,
-        destination: &Connection,
-        check: &impl Fn() -> bool,
-    ) -> Result<GlobalMerge, String> {
-        self.verify(check)?;
-        let plan = GlobalMerge::plan(&self.database, destination, check)?;
-        self.verify(check)?;
-        Ok(plan)
     }
 
     pub(in crate::storage::backup) fn required_bytes(&self) -> u64 {

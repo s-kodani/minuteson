@@ -96,10 +96,8 @@ pub(super) fn valid_domain(domain: &str) -> bool {
         && !matches!(
             domain,
             "restore_provenance"
-                | "vocabulary_scopes"
                 | "track_inputs"
                 | "analysis_input_snapshots"
-                | "analysis_vocabulary_diagnostics"
                 | "audio_import_options"
                 | "diarization_manual_assignments"
                 | "utterance_speakers"
@@ -218,7 +216,8 @@ pub(super) fn validate_provenance(
         let source_scope: String = row.get(4).map_err(|e| e.to_string())?;
         let source: String = row.get(5).map_err(|e| e.to_string())?;
         let batch: String = row.get(6).map_err(|e| e.to_string())?;
-        if !valid_domain(&domain)
+        // 移行前に公開した由来レコードは、対象表の廃止後も履歴として保持する。
+        if !(valid_domain(&domain) || domain == "vocabulary_entries")
             || !uuid(&archive)
             || !uuid(&batch)
             || [&entity, &source]

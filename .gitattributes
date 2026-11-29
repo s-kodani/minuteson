@@ -7,3 +7,4 @@ third-party/model-licenses/*.txt -text -whitespace
 crates/mon-capture-ffi/include/mon_capture.h text eol=lf
 # Meeting database provenance hashes the exact embedded SQL bytes on both OSes.
 app/src-tauri/src/schema.sql text eol=lf
+app/src-tauri/src/storage/schema_43/*.sql text eol=lf

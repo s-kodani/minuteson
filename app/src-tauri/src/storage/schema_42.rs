@@ -2,6 +2,7 @@
 use super::{schema_40::Layout, *};
 
 pub(super) const PREVIOUS_VERSION: usize = 41;
+const SCHEMA_VERSION: usize = super::schema_43::PREVIOUS_VERSION;
 const TRIGGER: &str = "current_job_format";
 const V4_CONDITION: &str =
     "WHEN (NEW.kind='transcription' AND json_extract(NEW.parameters_json,'$.schemaVersion') IS NOT 4)";
@@ -18,8 +19,8 @@ pub(super) fn job_format_trigger(sql: &str) -> &str {
 }
 
 pub(super) fn schema_41_sql() -> String {
-    let sql = canonical_schema_sql();
-    let trigger = job_format_trigger(sql);
+    let sql = schema_43::schema_42_sql();
+    let trigger = job_format_trigger(&sql);
     let start = trigger.find("WHEN ").expect("ジョブ形式保護の条件");
     let end = trigger
         .find("\n OR (NEW.kind='diarization'")
@@ -28,13 +29,13 @@ pub(super) fn schema_41_sql() -> String {
 }
 
 pub(super) fn current_sql(layout: Layout) -> String {
-    layout.with_line_endings(canonical_schema_sql())
+    layout.with_line_endings(&schema_43::schema_42_sql())
 }
 
 pub(super) fn checksum_for(layout: Layout) -> String {
     match layout {
-        Layout::Lf => schema_checksum().to_owned(),
-        Layout::Crlf => mon_core::hash::sha256_hex(current_sql(layout).as_bytes()),
+        Layout::Lf => "682d519b86983c45bcf8291590c829cdf04e92ea8050a2bcf24f4be9736a8f25".into(),
+        Layout::Crlf => "30cd5d99d6a3881a7f4d2f3d79f12ae634c6b1e482270aa02e4c98feb5b16030".into(),
     }
 }
 
@@ -169,10 +170,12 @@ mod tests {
 
             migrate(&mut db).unwrap();
             assert_eq!(current_layout(&db).unwrap(), layout);
+            db.execute_batch("PRAGMA query_only=ON").unwrap();
             assert_eq!(
                 deletion::database::trusted_schema(&db).unwrap(),
                 history_hash
             );
+            db.execute_batch("PRAGMA query_only=OFF").unwrap();
             let database_after = schema_40::objects(&db).unwrap();
             let migration_after = schema_40::record(&db).unwrap();
             assert!(schema_41::verify_startup(&db)

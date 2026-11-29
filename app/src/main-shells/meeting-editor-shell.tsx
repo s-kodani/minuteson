@@ -4,7 +4,6 @@ import { CommonModal } from "../common-modal";
 import { RowMenu } from "../row-menu";
 import type { useSavedNavigation } from "../saved-navigation";
 import { IssueNotice } from "../toast";
-import { VocabularyEditor } from "../vocabulary";
 import { DeferredPanel } from "./deferred-panel";
 
 const TranscriptEditor = lazy(() => import("../transcript").then(module => ({ default: module.TranscriptEditor })));
@@ -55,7 +54,6 @@ export function MeetingEditorShell({
         <h2>{analysis.hasTranscript ? "発言一覧" : "文字起こし"}</h2>
         <div className="plain-minutes-primary-actions transcript-primary-actions">
           <div ref={setTranscriptEditorActionsHost} className="transcript-editor-actions" />
-          <VocabularyEditor compact key={meeting.id} meetingId={meeting.id} meetingTitle={meeting.title} locked={locks.write} />
           <div ref={setTranscriptActionsHost} className="transcript-generation-host" />
         </div>
       </div>

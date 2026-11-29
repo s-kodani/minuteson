@@ -8,51 +8,6 @@ use crate::window_environment::require_main_window;
 use tauri::{Emitter, Manager, State, WebviewWindow};
 
 #[tauri::command]
-pub(crate) fn get_vocabulary_book(
-    window: WebviewWindow,
-    meeting_id: Option<String>,
-) -> Result<storage::VocabularyBook, mon_contracts::AppError> {
-    let result: Result<storage::VocabularyBook, String> = (|| {
-        require_main_window(&window, "Only the main window can read vocabulary")?;
-        window
-            .state::<Storage>()
-            .vocabulary_book(meeting_id.as_deref())
-    })();
-    result.map_err(|message| mon_contracts::AppError::from_command("get_vocabulary_book", message))
-}
-
-#[tauri::command]
-pub(crate) fn get_meeting_vocabulary(
-    window: WebviewWindow,
-    meeting_id: String,
-) -> Result<storage::VocabularyView, mon_contracts::AppError> {
-    let result: Result<storage::VocabularyView, String> = (|| {
-        require_main_window(&window, "Only the main window can read vocabulary")?;
-        window.state::<Storage>().vocabulary_view(&meeting_id)
-    })();
-    result
-        .map_err(|message| mon_contracts::AppError::from_command("get_meeting_vocabulary", message))
-}
-
-#[tauri::command]
-pub(crate) fn save_vocabulary_book(
-    window: WebviewWindow,
-    meeting_id: Option<String>,
-    expected_lock_version: i64,
-    payload: Vec<storage::VocabularyEntry>,
-) -> Result<storage::VocabularyBook, mon_contracts::AppError> {
-    let result: Result<storage::VocabularyBook, String> = (|| {
-        require_main_window(&window, "Only the main window can edit vocabulary")?;
-        window.state::<Storage>().save_vocabulary_book(
-            meeting_id.as_deref(),
-            expected_lock_version,
-            payload,
-        )
-    })();
-    result.map_err(|message| mon_contracts::AppError::from_command("save_vocabulary_book", message))
-}
-
-#[tauri::command]
 pub(crate) fn get_ui_preferences(
     window: WebviewWindow,
 ) -> Result<storage::UiPreferencesSnapshot, mon_contracts::AppError> {

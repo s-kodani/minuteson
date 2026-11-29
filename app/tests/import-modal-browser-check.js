@@ -3,7 +3,6 @@ async (page) => {
   const results = [], check = (ok, message) => { if (!ok) throw Error(message); };
   const trigger = () => page.getByRole("button", { name: "音声を取り込む", exact: true });
   const modal = () => page.getByRole("dialog", { name: "音声を取り込む", exact: true });
-  const vocabulary = () => page.locator('dialog[open][aria-labelledby="import-vocabulary-title"]');
   const title = () => modal().getByRole("textbox", { name: "会議名", exact: true });
   const discard = () => page.getByRole("dialog", { name: "取り込み確認内容の破棄を確認", exact: true });
   const acceptDiscard = async () => { await discard().getByRole("button", { name: "確認内容を破棄して閉じる", exact: true }).click(); await closed(); };
@@ -78,7 +77,7 @@ async (page) => {
   await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
   await page.setViewportSize({ width: 1200, height: 900 });
   results.push("import title and info button share the standard gap and clear the close button in both themes and window sizes");
-  for (const label of ["音声の取り込み", "会議全体の話者数", "取り込みの用語"]) {
+  for (const label of ["音声の取り込み", "会議全体の話者数"]) {
     const before = await page.evaluate(() => JSON.stringify(window.monImportFixture.import));
     const icon = modal().getByRole("button", { name: `${label}の説明を開く`, exact: true });
     await icon.click(); const help = page.getByRole("dialog", { name: label, exact: true }); await help.waitFor();
@@ -137,38 +136,23 @@ async (page) => {
   await modal().waitFor({ state: "hidden" });
   check(await count("start_audio_import") === 1 && await page.evaluate(() => window.monImportFixture.meetings.length === 2 && !Object.hasOwn(window.monImportFixture.calls.find(c => c.command === "start_audio_import").args.request.options, "profile")), "lost response duplicated import or retained a meeting model profile");
   results.push("lost start response waits for saved native receipt; single admission and global model settings only");
-  await boot(); await open(); await modal().getByRole("button", { name:"会議の用語（任意）", exact: true }).click();
-  await vocabulary().getByRole("button", { name: "会議の用語を追加", exact: true }).click();
-  const term = vocabulary().getByRole("textbox", { name: "用語", exact: true }); await term.fill("点検日");
-  await vocabulary().getByRole("button", { name: "用語を削除", exact: true }).click();
-  const deletion = page.getByRole("dialog", { name: "取り込み用語の削除を確認", exact: true }); await deletion.waitFor();
-  await page.keyboard.press("Escape"); await vocabulary().waitFor(); check(await term.inputValue() === "点検日", "cancel removed import term");
-  await vocabulary().getByRole("button", { name: "用語を削除", exact: true }).click(); await deletion.getByRole("button", { name: "用語を削除する", exact: true }).click(); await deletion.waitFor({ state: "hidden" });
-  check(await vocabulary().getByRole("textbox", { name: "用語", exact: true }).count() === 0 && await count("cancel_audio_import") === 0 && await count("start_audio_import") === 0, "term removal changed native selection or imported");
-  await page.keyboard.press("Escape"); await modal().waitFor();
-  results.push("import-term deletion has explicit single confirmation; cancel keeps input and removal does not touch source/common books");
-
-  await modal().getByRole("textbox", { name: "会議名", exact: true }).fill("保持する会議名");
+  await boot(); await open();
+  await title().fill("保持する会議名");
   await modal().getByRole("button", { name: "音声を選び直す", exact: true }).click();
   const reselect = page.getByRole("dialog", { name: "音声の選び直しを確認", exact: true }); await reselect.waitFor();
   check(await page.locator("dialog[open]").count() === 1 && await count("select_audio_import") === 1, "reselect stacked or ran before decision");
   await page.keyboard.press("Escape"); await modal().waitFor(); check(await modal().getByRole("textbox", { name: "会議名", exact: true }).inputValue() === "保持する会議名", "cancel reselect discarded title");
   const speaker = () => modal().getByRole("combobox", { name: "会議全体の話者数", exact: true });
   await speaker().selectOption("2");
-  await modal().getByRole("button", { name:"会議の用語（任意）", exact: true }).click();
-  await vocabulary().getByRole("button", { name: "会議の用語を追加", exact: true }).click(); await term.fill("保持する用語");
-  await page.keyboard.press("Escape"); await modal().waitFor();
   const retainedToken = await page.evaluate(() => { window.monImportFixture.cancelPanel = true; return window.monImportFixture.import.token; });
   await modal().getByRole("button", { name: "音声を選び直す", exact: true }).click(); await reselect.getByRole("button", { name: "ファイル選択へ進む", exact: true }).click(); await reselect.waitFor({ state: "hidden" });
   check(await title().inputValue() === "保持する会議名" && await speaker().inputValue() === "2" && await page.evaluate(token => window.monImportFixture.import.token === token, retainedToken), "native picker cancellation dropped the input or replaced the selection");
-  await modal().getByRole("button", { name:"会議の用語（任意）", exact: true }).click(); check(await term.inputValue() === "保持する用語", "native picker cancellation dropped the vocabulary");
-  await page.keyboard.press("Escape"); await modal().waitFor();
   await page.evaluate(() => { window.monImportFixture.cancelPanel = false; });
   await modal().getByRole("button", { name: "音声を選び直す", exact: true }).click(); await reselect.getByRole("button", { name: "ファイル選択へ進む", exact: true }).click(); await reselect.waitFor({ state: "hidden" });
   await page.waitForFunction(token => window.monImportFixture.import.phase === "ready" && window.monImportFixture.import.token !== token, retainedToken);
   check(await count("select_audio_import") === 3 && await count("start_audio_import") === 0 && await title().inputValue() === "会議", "new selection retained previous input or duplicated admission");
   await modal().getByRole("button", { name: "閉じる", exact: true }).click(); await closed();
-  results.push("the native picker cancellation retains title, speakers, vocabulary and source token; replacing the source resets the draft");
+  results.push("the native picker cancellation retains title, speakers and source token; replacing the source resets the draft");
 
   await boot(); await open(); const originalToken = await page.evaluate(() => window.monImportFixture.import.token);
   await page.evaluate(() => window.monImportFixture.changed({ phase: "waiting", busy: true }));

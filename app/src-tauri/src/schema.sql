@@ -2,25 +2,6 @@
 
 CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, checksum TEXT NOT NULL, applied_at INTEGER NOT NULL);
 
-CREATE TABLE analysis_vocabulary_diagnostics (
-    analysis_revision_id TEXT PRIMARY KEY NOT NULL REFERENCES analysis_revisions(id) ON DELETE CASCADE,
-    ignored_hotwords_json TEXT NOT NULL CHECK (json_valid(ignored_hotwords_json)
-        AND json_type(ignored_hotwords_json) = 'array'
-        AND json_array_length(ignored_hotwords_json) BETWEEN 1 AND 1000
-        AND length(CAST(ignored_hotwords_json AS BLOB)) <= 2097152)
-);
-
-CREATE TRIGGER analysis_vocabulary_diagnostics_insert BEFORE INSERT ON analysis_vocabulary_diagnostics
-WHEN (SELECT publication_state FROM analysis_revisions WHERE id = NEW.analysis_revision_id) NOT IN ('building','candidate')
-BEGIN SELECT RAISE(ABORT, 'analysis vocabulary diagnostics are immutable'); END;
-
-CREATE TRIGGER analysis_vocabulary_diagnostics_update BEFORE UPDATE ON analysis_vocabulary_diagnostics
-BEGIN SELECT RAISE(ABORT, 'analysis vocabulary diagnostics are immutable'); END;
-
-CREATE TRIGGER analysis_vocabulary_diagnostics_delete BEFORE DELETE ON analysis_vocabulary_diagnostics
-WHEN (SELECT publication_state FROM analysis_revisions WHERE id = OLD.analysis_revision_id) IN ('committed','internal_snapshot')
-BEGIN SELECT RAISE(ABORT, 'analysis vocabulary diagnostics are immutable'); END;
-
 CREATE TABLE analysis_flows (
     id TEXT PRIMARY KEY,
     meeting_id TEXT NOT NULL UNIQUE REFERENCES meetings(id),
@@ -526,40 +507,6 @@ CREATE TABLE utterances (
     UNIQUE (analysis_revision_id, sequence),
     FOREIGN KEY (meeting_id, analysis_revision_id) REFERENCES analysis_revisions(meeting_id, id),
     FOREIGN KEY (meeting_id, track_id) REFERENCES audio_tracks(meeting_id, id)
-);
-
-CREATE TABLE vocabulary_entries (
-    id TEXT PRIMARY KEY NOT NULL,
-    scope_id TEXT NOT NULL REFERENCES vocabulary_scopes(id) ON DELETE RESTRICT,
-    position INTEGER NOT NULL CHECK(position >= 0),
-    term TEXT NOT NULL CHECK(length(term) BETWEEN 1 AND 200),
-    reading TEXT CHECK(reading IS NULL OR length(reading) BETWEEN 1 AND 200),
-    note TEXT CHECK(note IS NULL OR length(note) BETWEEN 1 AND 1000),
-    enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
-    lock_version INTEGER NOT NULL CHECK(lock_version > 0),
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL,
-    UNIQUE(scope_id, term),
-    UNIQUE(scope_id, position)
-);
-
-CREATE TABLE vocabulary_scopes (
-    id TEXT PRIMARY KEY NOT NULL,
-    meeting_id TEXT UNIQUE REFERENCES meetings(id) ON DELETE RESTRICT,
-    content_hash TEXT NOT NULL CHECK(length(content_hash) = 64),
-    lock_version INTEGER NOT NULL CHECK(lock_version >= 0),
-    updated_at INTEGER NOT NULL,
-    CHECK ((id = 'global' AND meeting_id IS NULL) OR (meeting_id IS NOT NULL AND id = 'meeting:' || meeting_id))
-);
-
-CREATE TABLE vocabulary_snapshots (
-    id TEXT PRIMARY KEY NOT NULL,
-    meeting_id TEXT NOT NULL,
-    job_id TEXT NOT NULL UNIQUE,
-    payload_json TEXT NOT NULL CHECK(json_valid(payload_json)),
-    content_hash TEXT NOT NULL CHECK(length(content_hash) = 64),
-    created_at INTEGER NOT NULL,
-    FOREIGN KEY(meeting_id, job_id) REFERENCES processing_jobs(meeting_id, id)
 );
 
 CREATE TABLE voice_audio_operations (
@@ -1122,6 +1069,3 @@ CREATE TRIGGER utterances_internal_update BEFORE UPDATE ON utterances
 WHEN (SELECT publication_state FROM analysis_revisions WHERE id = OLD.analysis_revision_id) = 'internal_snapshot'
   OR (SELECT publication_state FROM analysis_revisions WHERE id = NEW.analysis_revision_id) = 'internal_snapshot'
 BEGIN SELECT RAISE(ABORT, 'internal analysis content is immutable'); END;
-
-CREATE TRIGGER vocabulary_snapshot_no_update BEFORE UPDATE ON vocabulary_snapshots
-BEGIN SELECT RAISE(ABORT, 'vocabulary snapshot is immutable'); END;

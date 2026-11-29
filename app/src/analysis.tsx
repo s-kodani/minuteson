@@ -194,6 +194,8 @@ export function AnalysisPanel({ meetingId, meetingTitle, hasTranscript = false, 
       </div>}
   </>;
   return <>
+    {visible && flow?.transcriptionJob?.errorCode === "transcription_legacy_hints_removed" &&
+      <p role="status">{flow.errorMessage ?? "アプリの更新で以前の文字起こし条件が使えなくなりました。会議の音声から文字起こしを新しく実行してください。"}</p>}
     <IssueNotice scope={meetingId} type="analysis-operation" label="文字起こし" message={error || flow?.errorMessage} historyOnly={!error && flowHistoryOnly} />
     <LoadingOverlay active={visible && !!refreshError} label="文字起こしの状態を確認中です。" />
     {visible && (flow?.readyToPublish || flow?.replacementReady) && publicationReadStatus && <p role="status">{publicationReadStatus}</p>}

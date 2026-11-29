@@ -174,10 +174,7 @@ fn all_relational_ids_are_new_and_scoped_while_sources_and_live_data_stay_unchan
                 .unwrap();
             for (column, value) in table.columns.iter().zip(&mapped) {
                 if let Value::Text(new) = value {
-                    if bindings.contains_key(&column.name)
-                        && column.name != "scope_id"
-                        && table.name != "vocabulary_scopes"
-                    {
+                    if bindings.contains_key(&column.name) && column.name != "scope_id" {
                         let old: String = source
                             .database
                             .query_row(

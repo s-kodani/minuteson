@@ -109,9 +109,43 @@ fn history_scope_absence_checks_new_rows_without_authorizing_their_deletion() {
 }
 
 #[test]
+fn legacy_meeting_vocabulary_scope_is_verified_before_migration() {
+    use crate::storage::{schema_40::Layout, schema_42, schema_43};
+    let mut db = Connection::open_in_memory().unwrap();
+    let meeting = uuid::Uuid::new_v4().to_string();
+    db.execute_batch(&schema_42::current_sql(Layout::Lf))
+        .unwrap();
+    db.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+    db.execute(
+        "INSERT INTO schema_migrations VALUES(42,?1,0)",
+        [schema_42::checksum_for(Layout::Lf)],
+    )
+    .unwrap();
+    db.execute("INSERT INTO meetings(id,title,lifecycle,created_at,updated_at) VALUES(?1,'旧会議','draft',0,0)", [&meeting]).unwrap();
+    db.execute(
+        "INSERT INTO vocabulary_scopes VALUES('meeting:' || ?1,?1,?2,1,0)",
+        params![meeting, "0".repeat(64)],
+    )
+    .unwrap();
+    db.execute("INSERT INTO vocabulary_entries VALUES('term','meeting:' || ?1,0,'点検日',NULL,NULL,1,1,0,0)", [&meeting]).unwrap();
+    db.execute_batch("PRAGMA query_only=ON").unwrap();
+    let check = crate::test_support::never_cancelled;
+    let saved = Scope::capture(&db, &meeting, "", &check).unwrap();
+    assert!(saved
+        .tables
+        .iter()
+        .any(|table| table.name == "vocabulary_entries" && table.rows == 1));
+    db.execute_batch("PRAGMA query_only=OFF").unwrap();
+    schema_43::migrate(&mut db).unwrap();
+    let current = Scope::capture(&db, &meeting, "", &check).unwrap();
+    assert!(saved.matches_current(&current));
+    assert!(!current.matches_current(&saved));
+}
+
+#[test]
 fn history_schema_refuses_fk_corruption_and_any_unknown_temp_object() {
     let db = database();
-    db.execute_batch("PRAGMA foreign_keys=OFF; INSERT INTO vocabulary_scopes VALUES('meeting:00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000001','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',0,1); PRAGMA foreign_keys=ON;").unwrap();
+    db.execute_batch("PRAGMA foreign_keys=OFF; INSERT INTO restore_provenance VALUES('old','00000000-0000-0000-0000-000000000001','meetings','old','archive','','source','batch',0); PRAGMA foreign_keys=ON;").unwrap();
     assert!(trusted_schema(&db).is_err());
     let db = database();
     db.execute_batch("CREATE TEMP TABLE unknown_attention(id TEXT)")

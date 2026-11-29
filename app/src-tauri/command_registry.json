@@ -2180,12 +2180,6 @@
             "wireName": "numSpeakers",
             "type": "Option<u32>",
             "optional": true
-          },
-          {
-            "name": "meeting_vocabulary",
-            "wireName": "meetingVocabulary",
-            "type": "Option<Vec<storage::VocabularyEntry>>",
-            "optional": true
           }
         ],
         "response": {
@@ -4006,87 +4000,6 @@
         "response": {
           "type": "Result<storage::DiarizationPreferencesSnapshot,mon_contracts::AppError>",
           "ok": "storage::DiarizationPreferencesSnapshot",
-          "error": "mon_contracts::AppError"
-        }
-      }
-    },
-    {
-      "name": "get_vocabulary_book",
-      "handler": "get_vocabulary_book",
-      "roles": [
-        "main"
-      ],
-      "signature": {
-        "async": false,
-        "arguments": [
-          {
-            "name": "meeting_id",
-            "wireName": "meetingId",
-            "type": "Option<String>",
-            "optional": true
-          }
-        ],
-        "response": {
-          "type": "Result<storage::VocabularyBook,mon_contracts::AppError>",
-          "ok": "storage::VocabularyBook",
-          "error": "mon_contracts::AppError"
-        }
-      }
-    },
-    {
-      "name": "get_meeting_vocabulary",
-      "handler": "get_meeting_vocabulary",
-      "roles": [
-        "main"
-      ],
-      "signature": {
-        "async": false,
-        "arguments": [
-          {
-            "name": "meeting_id",
-            "wireName": "meetingId",
-            "type": "String",
-            "optional": false
-          }
-        ],
-        "response": {
-          "type": "Result<storage::VocabularyView,mon_contracts::AppError>",
-          "ok": "storage::VocabularyView",
-          "error": "mon_contracts::AppError"
-        }
-      }
-    },
-    {
-      "name": "save_vocabulary_book",
-      "handler": "save_vocabulary_book",
-      "roles": [
-        "main"
-      ],
-      "signature": {
-        "async": false,
-        "arguments": [
-          {
-            "name": "meeting_id",
-            "wireName": "meetingId",
-            "type": "Option<String>",
-            "optional": true
-          },
-          {
-            "name": "expected_lock_version",
-            "wireName": "expectedLockVersion",
-            "type": "i64",
-            "optional": false
-          },
-          {
-            "name": "payload",
-            "wireName": "payload",
-            "type": "Vec<storage::VocabularyEntry>",
-            "optional": false
-          }
-        ],
-        "response": {
-          "type": "Result<storage::VocabularyBook,mon_contracts::AppError>",
-          "ok": "storage::VocabularyBook",
           "error": "mon_contracts::AppError"
         }
       }

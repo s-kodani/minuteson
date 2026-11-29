@@ -100,8 +100,9 @@ async page => {
   results.push("unknown acceptance retains the original request; recovered readback proves acceptance without a second start");
 
   await page.reload();await page.waitForFunction(()=>!!window.monBrowserFixture);
-  await page.evaluate(()=>{const f=window.monBrowserFixture;f.seedRegeneration();f.currentId=null;f.candidateVisible=false;f.draft=null;f.jobs=[];f.preferences.payload.standard.threads=6;f.analysisFlow={...f.analysisFlow,stage:"attention",errorMessage:"模擬の初回生成失敗",transcriptionJob:{id:"first-failed",kind:"transcription",state:"failed"}};f.regenerationLostResponse=true;});
+  await page.evaluate(()=>{const f=window.monBrowserFixture;f.seedRegeneration();f.currentId=null;f.candidateVisible=false;f.draft=null;f.jobs=[];f.preferences.payload.standard.threads=6;f.analysisFlow={...f.analysisFlow,stage:"attention",errorMessage:null,transcriptionJob:{id:"first-failed",kind:"transcription",state:"failed",errorCode:"transcription_legacy_hints_removed"}};f.regenerationLostResponse=true;});
   await page.getByRole("button",{name:"会議A",exact:true}).click();
+  await page.getByRole("status").filter({hasText:"以前の文字起こし条件が使えなくなりました"}).waitFor();
   await page.getByRole("tabpanel",{name:"文字起こし",exact:true}).getByRole("button",{name:"文字起こしを生成",exact:true}).click();
   await page.getByRole("dialog",{name:"文字起こしを生成",exact:true}).getByRole("button",{name:"文字起こしを生成",exact:true}).click();
   await page.waitForFunction(()=>window.monBrowserFixture.analysisFlow.stage==="transcription");

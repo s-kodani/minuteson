@@ -516,15 +516,14 @@ function MainWindow() {
             onOpenModels: () => { if (!navigationLocked) void openSettings(); },
           }} /> : screen === "recording" ? <>
             <RecordingShell
-              preparation={preparation && { id: preparation.id, title: preparation.title, submitted: preparation.submitted, meetingVocabulary: preparation.meetingVocabulary }}
-              meeting={selectedMeeting && { id: selectedMeeting.id, title: selectedMeeting.title, canEditVocabulary: selectedMeeting.lifecycle === "draft" && selectedMeeting.sourceType == null }}
+              preparation={preparation && { id: preparation.id, title: preparation.title, submitted: preparation.submitted }}
+              meeting={selectedMeeting && { title: selectedMeeting.title }}
               snapshot={savingRecording && { meetingId: savingRecording.meetingId, sessionId: savingRecording.sessionId, phase: savingRecording.phase, elapsedMs: savingRecording.elapsedMs }}
-              owner={captureOwner} locked={selectedWriteLocked} vocabularyLocked={writeLocked}
+              owner={captureOwner} locked={selectedWriteLocked}
               canStart={!modelCleanupActive&&isTauri()&&captureAvailable&&!!captureInputs.selected&&!!captureScope.scope&&!selectedWriteLocked&&state.kind==="ready"&&["idle","error"].includes(state.snapshot.phase)&&(preparation?validRecordingPreparation(preparation):selectedMeeting?.lifecycle==="draft"&&selectedMeeting.sourceType==null)}
               canStop={!captureBusy&&!navigationBusy&&!recordingDecision.requestBusy&&!recordingDecision.visible&&recordingDecision.connected&&state.kind==="ready"&&["preparing","recording"].includes(state.snapshot.phase)}
               actions={{
                 setTitle: title => setPreparation(current => current && !current.submitted ? { ...current, title } : current),
-                setVocabulary: meetingVocabulary => setPreparation(current => current && !current.submitted ? { ...current, meetingVocabulary } : current),
                 start: () => void startRecording(), stop: source => void stopRecording(source),
                 openSettings,
                 confirmResult: () => void confirmPreparationResult(),

@@ -20,7 +20,6 @@ fn fixture(seconds: u64) -> (tempfile::TempDir, whisper::AsrConfig) {
         vad_options: Some(super::super::vad::VadOptions::default()),
         threads: 1,
         use_gpu: false,
-        prompt: "固定ヒント".into(),
     };
     (root, config)
 }
@@ -30,7 +29,6 @@ fn result(
     duration: i64,
     bad: bool,
 ) -> Result<Option<Vec<whisper::Segment>>, String> {
-    assert!(config.prompt.is_empty());
     let text = if bad {
         "繰り返しを検出するための文章。".repeat(4)
     } else {
@@ -228,7 +226,6 @@ fn private_meeting_transcription_reaches_the_last_unit() {
         vad_options: Some(super::super::vad::VadOptions::default()),
         threads: 8,
         use_gpu: true,
-        prompt: String::new(),
     };
     let wav = fs::read(&input).unwrap();
     let frames = (wav.len() as u64 - 44) / 2;
@@ -248,11 +245,9 @@ fn private_meeting_transcription_reaches_the_last_unit() {
         bytes.extend_from_slice(&wav[44 + window_first as usize * 2..44 + window_end as usize * 2]);
         fs::write(directory.join("input.wav"), bytes).unwrap();
         let duration = micros(window_end - window_first);
-        let segments = match guard::run(&config, &directory, duration, true, true, None, &|| false)
-        {
-            Ok(Some(outcome)) => {
-                whisper::parse_output(&fs::read(outcome.selected).unwrap(), &model, duration)
-                    .unwrap()
+        let segments = match guard::run(&config, &directory, duration, true, true, &|| false) {
+            Ok(Some(selected)) => {
+                whisper::parse_output(&fs::read(selected).unwrap(), &model, duration).unwrap()
             }
             Err(error) if error.is_quality_rejection() => {
                 let path = run(

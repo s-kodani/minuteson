@@ -121,7 +121,7 @@ impl State {
                 model,
                 micros(leaf.window_end - leaf.window_first),
             )?;
-            let bad = !guard::reasons(&parsed, None).is_empty();
+            let bad = !guard::reasons(&parsed).is_empty();
             if bad != leaf.review || (bad && r.depth < 4 && r.end - r.first > 8 * RATE) {
                 return Err("再認識の採用判定が不正です".into());
             }
@@ -253,7 +253,6 @@ fn run_with(
         fs::create_dir(&child).map_err(|e| e.to_string())?;
         input.slice(first, end)?.write(&child)?;
         let mut plain = config.clone();
-        plain.prompt.clear();
         if range.depth == 4 || range.end - range.first <= 8 * RATE {
             plain.vad_options = Some(super::vad::VadOptions {
                 enabled: false,
@@ -263,7 +262,7 @@ fn run_with(
         let Some(segments) = recognize(&plain, &child, micros(end - first), cancelled)? else {
             return Ok(None);
         };
-        let bad = !guard::reasons(&segments, None).is_empty();
+        let bad = !guard::reasons(&segments).is_empty();
         state.remaining.pop();
         state.attempts += 1;
         if bad && range.depth < 4 && range.end - range.first > 8 * RATE {

@@ -121,7 +121,6 @@ test("mixed action rows and select fields align without removing wrapping or che
   assert.match(css,/background-size:10px 5px; background-repeat:no-repeat;/);
   assert.match(css,/@media\(forced-colors:active\) \{\s*:root select:where\(:not\(\[multiple\]\)\) \{ -webkit-appearance:auto; appearance:auto; background-image:none;/);
   assert.match(css,/\.action-error:has\(>button\) \{ display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px;/);
-  assert.match(css,/\.vocabulary-list \.analysis-actions label \{ gap:8px;/);
   assert.match(css,/\.transcript-main>\.transcript-actions:first-child \{ min-height:32px;/);
   assert.doesNotMatch(css,/playback-follow-choice|text-size-choice/);
   assert.match(css,/\.import-term label:has\(>input\[type=checkbox\]\) \{ flex-direction:row; align-items:center; gap:8px;/);
@@ -135,25 +134,14 @@ test("minutes chrome keeps workspace insets and preview has one guarded dismiss 
   assert.doesNotMatch(minutes,/reviewContent|openPreview|議事録候補/);
 });
 
-test("secondary settings and vocabulary fields retain space between neighboring groups", () => {
+test("secondary settings retain space between neighboring groups", () => {
   const css=source("prototype-alignment.css");
-  assert.match(css,/\.vocabulary-list article \{ display:grid; gap:12px;/);
-  assert.match(css,/\.vocabulary-list label \{ min-width:0; gap:8px;/);
-  assert.match(css,/\.vocabulary-list article>\.analysis-actions \{ margin:0; align-items:center;/);
   assert.match(css,/\.options-dialog-content>:is\(p,\.analysis-actions,\.prompt-label,\.analysis-settings\) \{ margin-block:0; \}/);
   assert.match(css,/input\[type=file\]::file-selector-button \{ margin-right:12px;/);
   assert.match(css,/\.model-download-settings label:has\(>input\[type=file\]\) \{ display:grid; gap:8px; margin-block:0;/);
   assert.match(css,/\.model-download \[aria-label="未確定のモデル取得操作"\] \{ display:flex; align-items:center; flex-wrap:wrap; gap:10px;/);
-  assert.match(css,/\.import-dialog nav\[aria-label="取り込み用語のページ"\] \{ display:flex; align-items:center; flex-wrap:wrap; gap:10px 12px;/);
 });
 
-test("vocabulary fields match adjacent actions without resizing checkboxes or multiline notes", () => {
-  const css=source("prototype-alignment.css");
-  assert.match(css,/\.vocabulary-list label \{[^}]*font-size:13px; line-height:20px;/);
-  assert.match(css,/\.vocabulary-list :is\(input:not\(\[type=checkbox\]\),textarea\) \{[^}]*padding:9px 12px; font-size:13px; line-height:20px;/);
-  assert.match(css,/\.vocabulary-list input:not\(\[type=checkbox\]\) \{ min-height:40px; \}/);
-  assert.doesNotMatch(css,/\.vocabulary-list input\[type=checkbox\] \{[^}]*min-height:40px/);
-});
 
 test("workspace search fields override inherited input fonts and retain consistent insets", () => {
   const css=source("prototype-alignment.css");
@@ -250,7 +238,6 @@ test("import title uses the available width without a meeting model selector", (
   const css=source("prototype-alignment.css"), panel=source("audio-import.tsx");
   assert.match(css,/\.import-dialog fieldset \{ grid-template-columns:minmax\(0,1fr\); \}/);
   assert.doesNotMatch(panel,/import-analysis-profile|import-profile-field|options:.*profile/);
-  assert.match(panel,/>会議の用語（任意）<\/button><VocabularyHelp label="取り込みの用語"/);
 });
 
 test("pointer opening an import captures its actual entry point before the native file panel", () => {

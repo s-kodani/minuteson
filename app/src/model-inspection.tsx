@@ -20,7 +20,6 @@ import { assertOfficialModelOptions, assertDownloadReceipt, assertDownloadReadba
 import { assertProfileCatalog, assertApplicationPreview, assertApplicationResult, assertAppliedPreferences, canReviewApplication, type ModelApplicationPreview, type ModelProfileView } from "./model-profile-state";
 import type { DiarizationPreferences } from "./diarization-state";
 import { modelChoices, modelChoiceAction, modelDisplayName, installedModelGroups, canReuseOfficialModel, isAsrEngine, runtimeUpdateChoices } from "./model-selection-state";
-import { modelVocabularySupport } from "./model-vocabulary-support";
 import { ToastNotice } from "./toast";
 import { ModelLicenseDialog } from "./model-license";
 import { assertModelLicenseReview, sameModelLicenseTarget, type ModelLicenseReview, type ModelLicenseSummary, type ModelLicenseTarget } from "./model-license-state";
@@ -72,8 +71,8 @@ export function ModelInspectionPanel({ locked, recordingActive, refreshEpoch = 0
     });
     return () => cancelAnimationFrame(frame);
   }, [visible, runtimeUpdateEpoch, options, entries, profiles]);
-  const [backends, setBackends] = useState<{ id: string; vocabularyDescription: string; supportsVadOverlap: boolean; defaultVad: import("./vad-state").VadOptions }[]>([]);
-  useEffect(() => { if (visible && isTauri()) void invoke<{ id: string; vocabularyDescription: string; supportsVadOverlap: boolean; defaultVad: import("./vad-state").VadOptions }[]>("get_asr_backends").then(setBackends).catch(cause => { setBackends([]); setError(modelPreparationError(cause)); }); }, [visible]);
+  const [backends, setBackends] = useState<{ id: string; supportsVadOverlap: boolean; defaultVad: import("./vad-state").VadOptions }[]>([]);
+  useEffect(() => { if (visible && isTauri()) void invoke<{ id: string; supportsVadOverlap: boolean; defaultVad: import("./vad-state").VadOptions }[]>("get_asr_backends").then(setBackends).catch(cause => { setBackends([]); setError(modelPreparationError(cause)); }); }, [visible]);
   const [whisperPreferences, setWhisperPreferences] = useState<EnginePreferences | null>(null);
   const [selection, setSelection] = useState<Record<string, string>>(() => {
     const option = unresolved?.option;
@@ -426,7 +425,7 @@ export function ModelInspectionPanel({ locked, recordingActive, refreshEpoch = 0
   const selectedProfile = profiles.find(item => item.name === "standard");
   const modelStatus = (item: ModelPlacementEntry) => selectedProfile?.components.some(component => component.packageId === item.packageId) ? "使用中" : "導入済み";
   const purposeOf = (item: ModelPlacementEntry) => engines.find(e => e.engine === "asr" ? isAsrEngine(item.engine) : e.engine === item.engine)?.label ?? item.engine;
-  const renderModel = (item: ModelPlacementEntry) => <InstalledModel key={item.packageId} item={item} name={modelDisplayName(item, options)} status={modelStatus(item)} purpose={purposeOf(item)} vocabularySupport={modelVocabularySupport(item, backends)} disabled={disabled} deletion={deletion} />;
+  const renderModel = (item: ModelPlacementEntry) => <InstalledModel key={item.packageId} item={item} name={modelDisplayName(item, options)} status={modelStatus(item)} purpose={purposeOf(item)} disabled={disabled} deletion={deletion} />;
   return <><section className="analysis-card model-inspection" aria-label="AIモデル" hidden={!visible}>
     <h2>ローカルAI</h2>
     <div className="model-selection-list">{engines.map(({ engine, label }) => {
@@ -515,8 +514,8 @@ export function ModelInspectionPanel({ locked, recordingActive, refreshEpoch = 0
   </>;
 }
 
-function InstalledModel({ item, name, status, purpose, vocabularySupport, disabled, deletion }: {
-  item: ModelPlacementEntry; name: string; status: string; purpose: string; vocabularySupport: string | null; disabled: boolean; deletion?: ModelInventoryDeletion;
+function InstalledModel({ item, name, status, purpose, disabled, deletion }: {
+  item: ModelPlacementEntry; name: string; status: string; purpose: string; disabled: boolean; deletion?: ModelInventoryDeletion;
 }) {
   return <div className="installed-model" data-installed-model={item.packageId}><div className="model-inventory-summary">
     <strong>{name}</strong><span>{purpose} · {bytesLabel(item.totalBytes)} · {status}</span></div>
@@ -525,7 +524,6 @@ function InstalledModel({ item, name, status, purpose, vocabularySupport, disabl
         <dt>モデル名</dt><dd>{item.modelName || "不明"}</dd><dt>バージョン</dt><dd>{item.modelVersion || "不明"}</dd>
         <dt>量子化</dt><dd>{item.quantization || "不明"}</dd><dt>エンジン</dt><dd>{item.engine || "不明"} · {item.engineVersion || "不明"}</dd>
         <dt>発話検知モデル</dt><dd>{item.modelFiles?.some(file => file.role === "vad") ? "あり" : "なし"}</dd>
-        {vocabularySupport !== null && <><dt>用語辞書の対応</dt><dd>{vocabularySupport}</dd></>}
         <dt>容量</dt><dd>{bytesLabel(item.totalBytes)}</dd><dt>取得元</dt><dd>{item.sourceType === "download" ? "ダウンロード" : item.sourceType === "manual_import" ? "ローカルからの取り込み" : "不明"}</dd>
         <dt>選択状態</dt><dd>{status}</dd><dt>互換性確認</dt><dd>{placementLabel(item)}</dd>
         <dt>パッケージID</dt><dd className="data-path">{item.packageId}</dd></dl>

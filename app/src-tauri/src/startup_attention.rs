@@ -340,8 +340,6 @@ impl Startup {
                         | "get_speaker_completion_preferences"
                         | "get_voice_people"
                         | "get_voice_context"
-                        | "get_vocabulary_book"
-                        | "get_meeting_vocabulary"
                         | "get_model_profiles"
                         | "get_model_placements"
                         | "get_recording_microphone_selection"

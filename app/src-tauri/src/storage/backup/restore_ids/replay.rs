@@ -20,7 +20,6 @@ fn valid_map(map: &IdentityMap) -> bool {
             && !matches!(
                 map.domain.as_str(),
                 "meetings"
-                    | "vocabulary_entries"
                     | "restore_provenance"
                     | "voice_people"
                     | "voice_samples"

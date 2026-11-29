@@ -636,7 +636,6 @@ fn controller_restore_recovers_a_committed_batch_even_without_an_in_memory_recei
     assert!(replay.already_published);
     assert_eq!(replay.batch_id, receipt.batch_id);
     assert_eq!(replay.meeting_ids, receipt.meeting_ids);
-    assert!(replay.vocabulary_added.is_none());
     assert_eq!(target.list_meetings().unwrap().len(), 1);
 }
 

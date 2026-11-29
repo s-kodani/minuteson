@@ -486,21 +486,11 @@ fn count(s: &Storage, table: &str, meeting: &str) -> i64 {
 }
 
 fn options() -> audio_import::ImportOptions {
-    audio_import::ImportOptions {
-        meeting_vocabulary: vec![VocabularyEntry {
-            id: Uuid::new_v4().to_string(),
-            term: "点検日".into(),
-            reading: Some("てんけんび".into()),
-            note: None,
-            enabled: true,
-        }],
-        expected_global_version: Some(0),
-        num_speakers: None,
-    }
+    audio_import::ImportOptions { num_speakers: None }
 }
 
 #[test]
-fn import_options_and_initial_vocabulary_are_atomic_checked_and_idempotent() {
+fn import_options_are_atomic_checked_and_idempotent() {
     let root = tempfile::tempdir().unwrap();
     let s = Storage::open(root.path().into()).unwrap();
     let source = Fingerprint {
@@ -509,12 +499,6 @@ fn import_options_and_initial_vocabulary_are_atomic_checked_and_idempotent() {
         sha256: "a".repeat(64),
     };
     let chosen = options();
-    let mut stale = chosen.clone();
-    stale.expected_global_version = Some(1);
-    assert!(s
-        .begin_audio_import_configured("会議", "stale", "source.wav", &source, &info(), &stale)
-        .is_err());
-    assert!(s.list_meetings().unwrap().is_empty());
     s.connection.lock().unwrap().execute_batch("CREATE TRIGGER injected_options_failure BEFORE INSERT ON audio_import_options BEGIN SELECT RAISE(ABORT,'injected'); END;").unwrap();
     assert!(s
         .begin_audio_import_configured("会議", "rollback", "source.wav", &source, &info(), &chosen)
@@ -522,7 +506,7 @@ fn import_options_and_initial_vocabulary_are_atomic_checked_and_idempotent() {
     assert!(s.list_meetings().unwrap().is_empty());
     let db = s.connection.lock().unwrap();
     assert_eq!(
-        db.query_row("SELECT COUNT(*) FROM vocabulary_entries", [], |r| r
+        db.query_row("SELECT COUNT(*) FROM audio_import_options", [], |r| r
             .get::<_, i64>(0))
             .unwrap(),
         0
@@ -552,29 +536,11 @@ fn import_options_and_initial_vocabulary_are_atomic_checked_and_idempotent() {
             .source_type,
         Some("audio_import".into())
     );
-    let book = s.vocabulary_book(Some(&first.meeting_id)).unwrap();
-    assert_eq!(book.payload, chosen.meeting_vocabulary);
-    assert_eq!(book.lock_version, 1);
     let mut changed = chosen.clone();
-    changed.meeting_vocabulary[0].term = "変更した用語".into();
+    changed.num_speakers = Some(2);
     assert!(s
         .begin_audio_import_configured("会議", "op", "source.wav", &source, &info(), &changed)
         .is_err());
-    assert!(s
-        .connection
-        .lock()
-        .unwrap()
-        .execute(
-            "UPDATE audio_import_options SET options_hash=?1 WHERE import_id=?2",
-            params!["b".repeat(64), first.id]
-        )
-        .is_err());
-    drop(s);
-    let s = Storage::open(root.path().into()).unwrap();
-    assert_eq!(
-        s.vocabulary_book(Some(&first.meeting_id)).unwrap().payload,
-        chosen.meeting_vocabulary
-    );
 }
 
 #[test]

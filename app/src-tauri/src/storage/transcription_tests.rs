@@ -6,8 +6,6 @@ use crate::transcription::{
     RetryRequest,
 };
 use std::os::unix::fs::PermissionsExt;
-#[path = "transcription_tests/guard_tests.rs"]
-mod guard_tests;
 #[path = "transcription_tests/known_tests.rs"]
 pub(crate) mod known_tests;
 #[path = "transcription_tests/version_4.rs"]
@@ -63,7 +61,7 @@ fn transcription_continuous_publication_is_atomic_and_does_not_resume_staged_out
         utterances: vec![],
     };
     assert!(storage
-        .finish_transcription_candidate(&meeting, &job.id, 0, input.clone(), &[])
+        .finish_transcription_candidate(&meeting, &job.id, 0, input.clone())
         .is_err());
     let paused = storage
         .save_job_checkpoint(&job.id, 0, 0, serde_json::json!({"restart":true}))
@@ -83,10 +81,10 @@ fn transcription_continuous_publication_is_atomic_and_does_not_resume_staged_out
         confidence: None,
     });
     assert!(storage
-        .finish_transcription_candidate(&meeting, &job.id, 0, invalid, &[])
+        .finish_transcription_candidate(&meeting, &job.id, 0, invalid)
         .is_err());
     let id = storage
-        .finish_transcription_candidate(&meeting, &job.id, 0, input.clone(), &[])
+        .finish_transcription_candidate(&meeting, &job.id, 0, input.clone())
         .unwrap();
     assert_eq!(
         storage
@@ -97,7 +95,7 @@ fn transcription_continuous_publication_is_atomic_and_does_not_resume_staged_out
         Some(id.as_str())
     );
     assert!(storage
-        .finish_transcription_candidate(&meeting, &job.id, 0, input, &[])
+        .finish_transcription_candidate(&meeting, &job.id, 0, input)
         .is_err());
 }
 
@@ -107,6 +105,35 @@ pub(crate) fn fixture(root: &Path, seconds: i64) -> (Storage, String, AsrConfig)
         .publish_single_wav(&meeting, &|| false, &|_, _| {})
         .unwrap();
     (storage, meeting, config)
+}
+
+#[test]
+fn guarded_transcription_finishes_with_review_ranges_instead_of_publishing_repetition() {
+    let root = tempfile::tempdir().unwrap();
+    let (storage, meeting, mut config) = fixture(root.path(), 4);
+    let repeated = serde_json::json!({
+        "model": {"multilingual": true},
+        "params": {"model": config.model.path, "language": "ja", "translate": false},
+        "transcription": [{"offsets":{"from":500,"to":1000},
+            "text":"反復の検出を確かめるための発言です。".repeat(4)}],
+    });
+    std::fs::write(
+        &config.executable.path,
+        format!("#!/bin/sh\nprintf '%s' '{repeated}' > result.json\n"),
+    )
+    .unwrap();
+    config.executable = Fingerprint::capture(&config.executable.path, &|| false).unwrap();
+    let job = enqueue(&storage, &meeting, "guard", config, "standard").unwrap();
+    storage.acquire_next_job().unwrap().unwrap();
+    let candidate = process(&storage, &job.id, &|| false, &|_| {})
+        .unwrap()
+        .unwrap();
+    let view = storage
+        .load_visible_analysis(&meeting, &candidate)
+        .unwrap()
+        .unwrap();
+    assert!(view.utterances.is_empty());
+    assert_eq!(view.review_ranges.len(), 1);
 }
 
 /// Capture inputs before the explicit canonical-WAV publication boundary.
@@ -174,7 +201,6 @@ pub(crate) fn pending_fixture(root: &Path, seconds: i64) -> (Storage, String, As
         vad_options: None,
         threads: 1,
         use_gpu: false,
-        prompt: "点検日".into(),
     };
     (storage, meeting.id, config)
 }
@@ -343,9 +369,6 @@ fn retry_after_engine_failure_reuses_only_durable_units_and_preserves_edits() {
         .unwrap();
 
     std::fs::write(&gate, b"fail").unwrap();
-    storage
-        .save_vocabulary_book(None, 0, vec![vocabulary_entry("点検日")])
-        .unwrap();
     let failed = enqueue(&storage, &meeting, "first-attempt", config, "high_accuracy").unwrap();
     storage.acquire_next_job().unwrap().unwrap();
     assert!(process(
@@ -360,13 +383,6 @@ fn retry_after_engine_failure_reuses_only_durable_units_and_preserves_edits() {
         .finish_job(&failed.id, 1, "failed", Some("engine_failed"))
         .unwrap();
     let saved = storage.fixed_job_input(&failed.id).unwrap();
-    assert_eq!(
-        saved.0.parameters["vocabulary"]["entries"][0]["entry"]["term"],
-        "点検日"
-    );
-    storage
-        .save_vocabulary_book(None, 1, vec![vocabulary_entry("変更後")])
-        .unwrap();
     let calls_before = std::fs::read(&calls).unwrap().len();
     assert_eq!(calls_before, 4); // baseline 2 + first unit + failing second unit
     std::fs::remove_file(&gate).unwrap();
@@ -423,160 +439,6 @@ fn retry_after_engine_failure_reuses_only_durable_units_and_preserves_edits() {
     let config = candidate_config(&storage, &candidate);
     assert_eq!(config["retryOfJobId"], failed.id);
     assert_eq!(config["attempt"], 2);
-    assert_eq!(config["vocabulary"], saved.0.parameters["vocabulary"]);
-}
-
-fn vocabulary_entry(term: &str) -> VocabularyEntry {
-    VocabularyEntry {
-        id: Uuid::new_v4().to_string(),
-        term: term.into(),
-        reading: None,
-        note: None,
-        enabled: true,
-    }
-}
-
-#[test]
-fn vocabulary_start_rpc_rejects_stale_stamp_and_broken_snapshot_blocks_worker_and_retry() {
-    let root = tempfile::tempdir().unwrap();
-    let (storage, meeting, config) = fixture(root.path(), 4);
-    storage
-        .save_vocabulary_book(None, 0, vec![vocabulary_entry("点検日")])
-        .unwrap();
-    let request: crate::transcription::StartRequest = serde_json::from_value(serde_json::json!({
-        "meetingId":meeting, "operationId":"stale", "executablePath":config.executable.path,
-        "modelPath":config.model.path, "vadModelPath":null, "threads":1, "useGpu":false,
-        "profile":"standard", "prompt":"", "expectedVocabulary":{"globalVersion":0,"meetingVersion":0}
-    })).unwrap();
-    assert!(request.enqueue(&storage).is_err());
-    assert!(storage.list_jobs(&meeting).unwrap().is_empty());
-    let job = enqueue(&storage, &meeting, "valid", config, "standard").unwrap();
-    storage.acquire_next_job().unwrap().unwrap();
-    storage
-        .connection
-        .lock()
-        .unwrap()
-        .execute(
-            "DELETE FROM vocabulary_snapshots WHERE job_id=?1",
-            params![job.id],
-        )
-        .unwrap();
-    assert!(process(
-        &storage,
-        &job.id,
-        &crate::test_support::never_cancelled,
-        &|_| {}
-    )
-    .is_err());
-    let failed = storage
-        .finish_job(&job.id, 0, "failed", Some("snapshot_missing"))
-        .unwrap();
-    assert!(RetryRequest {
-        meeting_id: meeting.clone(),
-        job_id: failed.id.clone(),
-        operation_id: "retry".into(),
-        expected_spec_hash: failed.spec_hash.clone()
-    }
-    .enqueue(&storage)
-    .is_err());
-    assert_eq!(storage.list_jobs(&meeting).unwrap(), vec![failed]);
-    assert!(storage.load_current_analysis(&meeting).unwrap().is_none());
-}
-
-#[test]
-fn registered_vocabulary_reaches_cli_as_a_fixed_argument_without_text_substitution() {
-    let root = tempfile::tempdir().unwrap();
-    let (storage, meeting, mut config) = fixture(root.path(), 124);
-    let calls = root.path().join("prompt-calls.jsonl");
-    let model = &config.model.path;
-    let json = serde_json::json!({"model":{"multilingual":true},"params":{"model":model,"language":"ja","translate":false},"transcription":[{"offsets":{"from":2500,"to":3000},"text":"天気ビーです"}]}).to_string();
-    // This fake engine deliberately misrecognizes the registered term.
-    let script = format!("#!/usr/bin/env python3\nimport json,sys\nwith open({:?},'a') as f: f.write(json.dumps(sys.argv[1:],ensure_ascii=False)+'\\n')\nwith open('result.json','w') as f: f.write({json:?})\n", calls.to_str().unwrap());
-    std::fs::write(&config.executable.path, script).unwrap();
-    config.executable = Fingerprint::capture(
-        &config.executable.path,
-        &crate::test_support::never_cancelled,
-    )
-    .unwrap();
-    let mut e = vocabulary_entry("点検日");
-    e.reading = Some("てんけんび".into());
-    e.note = Some("天気ビーではない; $(false)".into());
-    storage.save_vocabulary_book(None, 0, vec![e]).unwrap();
-    let job = enqueue(&storage, &meeting, "terms", config, "standard").unwrap();
-    let spec = storage.fixed_job_input(&job.id).unwrap().0;
-    let prompt = spec.parameters["engine"]["prompt"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    assert_eq!(spec.parameters["schemaVersion"], 4);
-    assert_eq!(spec.parameters["recognitionPolicy"], "adaptiveRecoveryV3");
-    assert_eq!(
-        spec.parameters.get("accelerationPolicy"),
-        cfg!(target_os = "macos").then_some(&serde_json::json!("autoMetalV1"))
-    );
-    assert_eq!(spec.parameters["vocabulary"]["actualPrompt"], prompt);
-    storage.acquire_next_job().unwrap().unwrap();
-    assert!(process(
-        &storage,
-        &job.id,
-        &crate::test_support::never_cancelled,
-        &|snapshot| {
-            if snapshot.completed_units == 1 && snapshot.state == "running" {
-                storage.request_job_pause(&job.id, "user").unwrap();
-            }
-        }
-    )
-    .unwrap()
-    .is_none());
-    let checkpoint = storage.fixed_job_input(&job.id).unwrap().1;
-    storage.save_vocabulary_book(None, 1, vec![]).unwrap();
-    storage
-        .save_vocabulary_book(Some(&meeting), 0, vec![vocabulary_entry("別用語")])
-        .unwrap();
-    drop(storage);
-    let storage = Storage::open(root.path().into()).unwrap();
-    storage.resume_job(&job.id).unwrap();
-    storage.acquire_next_job().unwrap().unwrap();
-    let candidate = process(
-        &storage,
-        &job.id,
-        &crate::test_support::never_cancelled,
-        &|_| {},
-    )
-    .unwrap()
-    .unwrap();
-    let argv: Vec<Vec<String>> = std::fs::read_to_string(calls)
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
-    assert_eq!(argv.len(), 2);
-    for args in argv {
-        assert!(args.iter().any(|a| a == "--suppress-nst"));
-        assert_eq!(
-            args.iter().any(|a| a == "--no-gpu"),
-            !cfg!(target_os = "macos")
-        );
-        let at = args.iter().position(|a| a == "--prompt").unwrap();
-        assert_eq!(args[at + 1], prompt);
-    }
-    assert_eq!(
-        storage.fixed_job_input(&job.id).unwrap().1.unwrap()["outputs"][0],
-        checkpoint.unwrap()["outputs"][0]
-    );
-    let visible = storage
-        .load_visible_analysis(&meeting, &candidate)
-        .unwrap()
-        .unwrap();
-    assert!(visible
-        .utterances
-        .iter()
-        .all(|u| u.recognized_text == "天気ビーです" && u.effective_text == "天気ビーです"));
-    assert!(storage.load_current_analysis(&meeting).unwrap().is_none());
-    assert_eq!(
-        candidate_config(&storage, &candidate)["vocabulary"],
-        spec.parameters["vocabulary"]
-    );
 }
 
 #[test]
@@ -860,12 +722,8 @@ fn user_pause_is_not_resumed_by_recording_and_candidate_completion_is_atomic() {
         segments: vec![],
         utterances: vec![],
     };
-    let ignored = [mon_contracts::IgnoredHotword {
-        term: "C#".into(),
-        reason: mon_contracts::HotwordRejectionReason::ReservedSyntax,
-    }];
     assert!(storage
-        .finish_transcription_candidate(&meeting, &job.id, 0, input.clone(), &ignored)
+        .finish_transcription_candidate(&meeting, &job.id, 0, input.clone())
         .is_err());
     assert_eq!(
         storage
@@ -881,19 +739,15 @@ fn user_pause_is_not_resumed_by_recording_and_candidate_completion_is_atomic() {
         .save_job_checkpoint(&job.id, 0, 1, serde_json::json!({"outputs":[]}))
         .unwrap();
     let candidate = storage
-        .finish_transcription_candidate(&meeting, &job.id, 1, input.clone(), &ignored)
+        .finish_transcription_candidate(&meeting, &job.id, 1, input.clone())
         .unwrap();
     assert_eq!(
         storage.get_job(&job.id).unwrap().output_analysis_id,
         Some(candidate.clone())
     );
-    assert_eq!(
-        super::analysis_vocabulary::read(&storage.connection.lock().unwrap(), &candidate).unwrap(),
-        ignored,
-    );
     assert!(storage.notification_output(&job.id).is_ok());
     assert!(storage
-        .finish_transcription_candidate(&meeting, &job.id, 1, input, &[])
+        .finish_transcription_candidate(&meeting, &job.id, 1, input)
         .is_err());
     assert_eq!(
         storage
@@ -1002,8 +856,6 @@ fn real_whisper_worker_persists_output_checkpoint_and_candidate() {
     let edited = storage
         .save_transcript_draft(&draft.id, draft.lock_version, payload)
         .unwrap();
-    // A new operation must seal its own vocabulary snapshot. Copying another
-    // job's raw spec is not a retry and must fail the provenance check.
     let source = enqueue(
         &storage,
         &meeting,

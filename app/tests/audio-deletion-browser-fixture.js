@@ -33,7 +33,6 @@ d.draft = { id: crypto.randomUUID(), meetingId: analysis.meetingId, baseAnalysis
 export const audioDeletionIPC = async (command, args) => {
   // Meeting detail mounts these readers even when the test only deletes audio.
   if (command === "get_minutes_markdown") return null;
-  if (command === "get_meeting_vocabulary") return { global: structuredClone(f.book), meeting: { id: `meeting:${args.meetingId}`, payload: [], lockVersion: 0 } };
   if (command === "get_meeting_audio_summary") {
     if (d.deleted) throw Error("音声は削除済みです");
     return { schemaVersion: 1, durationUs: analysis.utterances[0].endUs, modes: ["mixed"] };

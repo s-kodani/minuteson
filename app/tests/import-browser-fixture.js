@@ -9,8 +9,7 @@ const importDurationUs = 4_000_000;
 const f = window.monImportFixture = {
   calls:[],failCancel:false,failStatus:false,deferCancel:false,failSelect:false,failOpen:false,loseStart:false,cancelPanel:false,insufficientSpace:false,saveDelayMs:200,
   import:{revision:0,phase:"idle",busy:false,recordingBlocked:false,token:null,fileName:null,info:null,sourceBytes:null,requiredBytes:null,availableBytes:null,completed:0,saved:null,errorMessage:null},
-  global:{id:"global",payload:[{id:crypto.randomUUID(),term:"MON",reading:null,note:null,enabled:true}],lockVersion:1},
-  meetings:[{id:"existing",title:"既存会議",lifecycle:"draft",sourceType:"recording",createdAt:1791115200000,updatedAt:1791115200000,lockVersion:0}],books:{},
+  meetings:[{id:"existing",title:"既存会議",lifecycle:"draft",sourceType:"recording",createdAt:1791115200000,updatedAt:1791115200000,lockVersion:0}],
   drop:paths=>emit("tauri://drag-drop",{paths,position:{x:30,y:30}}),
   hover:()=>emit("tauri://drag-enter",{paths:["/private/tmp/qa-synthetic-dropped-meeting.wav"],position:{x:300,y:200}}),
   over:()=>emit("tauri://drag-over",{position:{x:400,y:300}}),
@@ -50,12 +49,10 @@ mockIPC(async(command,args)=>{
       return structuredClone(f.import);
     case "start_audio_import":{
       if(args.request.token!==f.import.token||f.import.phase!=="ready")throw Error("確認した音声が変更されました");
-      if(args.request.options.expectedGlobalVersion!==f.global.lockVersion)throw Error("共通用語が確認後に変更されました");
       await f.changed({phase:"waiting",busy:true});
       setTimeout(async()=>{
         if(f.import.phase!=="waiting")return;
         const id=crypto.randomUUID();f.meetings.push({id,title:args.request.title,lifecycle:"imported",sourceType:"audio_import",createdAt:1791115200000,updatedAt:1791115200000,lockVersion:1});
-        f.books[id]={id:`meeting:${id}`,payload:structuredClone(args.request.options.meetingVocabulary),lockVersion:1};
         await f.changed({phase:"saved",busy:false,saved:{id:f.import.token,meetingId:id,state:"ready"}});
       },f.saveDelayMs);
       if(f.loseStart)throw Error("模擬開始応答喪失");
@@ -78,8 +75,6 @@ mockIPC(async(command,args)=>{
     case "get_asr_preferences":return {id:"whisper_profiles",lockVersion:0,payload:{standard:engine,highAccuracy:engine}};
     case "get_diarization_preferences":return {id:"sherpa_profiles",lockVersion:0,payload:{standard:diar,highAccuracy:diar}};
     case "get_minutes_preferences":return {id:"llama_profiles",lockVersion:0,payload:{standard:llama,highAccuracy:llama}};
-    case "get_vocabulary_book":return structuredClone(args.meetingId?f.books[args.meetingId]??{id:`meeting:${args.meetingId}`,payload:[],lockVersion:0}:f.global);
-    case "get_meeting_vocabulary":return {global:structuredClone(f.global),meeting:structuredClone(f.books[args.meetingId]??{id:`meeting:${args.meetingId}`,payload:[],lockVersion:0})};
     case "get_analysis_flow":return f.meetings.find(m=>m.id===args.meetingId)?.lifecycle==="imported"?{id:"flow",meetingId:args.meetingId,profile:"high_accuracy",stage:"configuration",lockVersion:1,transcriptionJob:null,diarizationJob:null,errorMessage:"高精度モデルが未準備です"}:null;
     case "get_analysis_jobs":case "get_minutes_exports":return [];
     case "get_meeting_analysis_audio":return {tracks:[{id:"imported-track",kind:"imported",startUs:0,endUs:importDurationUs,sampleRate:16000,channels:2}]};

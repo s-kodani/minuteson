@@ -11,15 +11,6 @@ else()
 endif()
 add_test(NAME canonical_pcm_range COMMAND mon_pcm_input_test)
 
-add_executable(mon_transducer_text_test transducer-text-test.cpp)
-target_compile_features(mon_transducer_text_test PRIVATE cxx_std_17)
-if(MSVC)
-  target_compile_options(mon_transducer_text_test PRIVATE /UNDEBUG /utf-8)
-else()
-  target_compile_options(mon_transducer_text_test PRIVATE -UNDEBUG)
-endif()
-add_test(NAME transducer_hotwords COMMAND mon_transducer_text_test)
-
 # Reuse the pinned nlohmann header already acquired for the production workers.
 # Tests never fetch dependencies or require model weights.
 set(MON_JSON_INCLUDE_DIR "" CACHE PATH "Directory containing the pinned json.hpp")

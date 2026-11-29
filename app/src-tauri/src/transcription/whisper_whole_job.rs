@@ -44,7 +44,6 @@ impl Engine {
             threads: self.threads,
             use_gpu: self.use_gpu,
             backend: None,
-            prompt: String::new(),
         }
     }
 }
@@ -329,7 +328,6 @@ fn run_with_worker(
                     })
                     .collect(),
             },
-            &[],
         )?;
         progress.clear();
         context.emit_job(context.snapshot()?);

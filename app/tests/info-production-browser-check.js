@@ -9,10 +9,6 @@ async (page,capturePath)=>{
     check((await popup.innerText()).includes(text),`${label}: missing current explanation`);
     const bounds=await popup.boundingBox(),width=await page.evaluate(()=>document.documentElement.clientWidth);
     check(bounds.x>=7.9&&bounds.y>=7.9&&bounds.x+bounds.width<=width-7.9&&bounds.y+bounds.height<=await page.evaluate(()=>window.innerHeight)-7.9,"clipped help");
-    if(details){
-      check(await popup.evaluate(e=>e.scrollWidth<=e.clientWidth+1),"detailed help overflows horizontally");
-      await popup.screenshot({path:capturePath("vocabulary-help-details.png")});
-    }
     await page.keyboard.press("Escape");await popup.waitFor({state:"hidden"});
     check(await info(label).evaluate(e=>e===document.activeElement),`${label}: opener focus lost`);
   };
@@ -34,12 +30,11 @@ async (page,capturePath)=>{
       page.locator('.sidebar').getByRole("button",{name:"プロンプト",exact:true}).click(),
     ]);
     await page.getByText("画面を読み込んでいます。", {exact:true}).waitFor();
-    check(await info("共通用語").count() === 0, "vocabulary help appeared before the section above it finished loading");
   } finally {
     allowModule();
   }
-  await visit("共通用語","次回",true);
-  results.push("vocabulary help opens and restores focus after the prompt sections appear together at 360px");
+  await visit("プロンプト","議事録の作成・統合");
+  results.push("prompt help opens and restores focus at 360px");
   await page.setViewportSize({width:1200,height:900});
   await page.locator('.sidebar').getByRole("button",{name:"設定",exact:true}).click();
   for(const label of ["要確認データ","モデル本体削除","モデル配置記録","プロファイル構成記録"]){

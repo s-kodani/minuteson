@@ -125,7 +125,6 @@ mod tests {
                 vad_options: options,
                 threads: 1,
                 use_gpu: false,
-                prompt: String::new(),
             };
             let before = serde_json::to_vec(&config).unwrap();
             assert!(
@@ -213,7 +212,6 @@ mod real_tests {
                     }),
                     threads: 2,
                     use_gpu: false,
-                    prompt: String::new(),
                 };
                 let start = std::time::Instant::now();
                 let segments =

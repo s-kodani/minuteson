@@ -11,7 +11,6 @@ async (page, capturePath, detailUI) => {
     await page.evaluate(() => {
       const f = window.monBrowserFixture;
       f.jobs.push({ ...f.jobs[0], id: "diar-paused", kind: "diarization" }, { ...f.jobs[1], id: "diar-failed", kind: "diarization" });
-      for (const key of ["global", "meeting-0"]) f.vocabulary[key] = { id: key, lockVersion: 0, payload: [{ id: `term-${key}`, term: "点検日", reading: "てんけんび", note: null, enabled: true }] };
     });
     await page.locator(".meeting-name").first().click(); await detailUI.openMeetingTools();
     await asr().getByRole("button", { name: "同じ条件で再試行", exact: true }).waitFor(); await detailUI.openDiarization();
@@ -67,32 +66,5 @@ async (page, capturePath, detailUI) => {
   check(await threads.inputValue() === "4" && (await calls("save_diarization_preferences")).length === 0, "explicit reload saved discarded input");
   results.push("diarization discard pauses autosave; cancel preserves input, explicit reload uses saved settings");
 
-  for (const scope of ["meeting", "global"]) {
-    await boot();
-    let panel;
-    if (scope === "global") { await page.getByRole("button", { name: "プロンプト", exact: true }).click(); panel = page.getByRole("region", { name: "共通用語", exact: true }); }
-    else { panel = page.locator("section").filter({ has: page.getByRole("heading", { name: "会議の用語", exact: true }) }); await panel.getByText("会議別用語（任意）", { exact: true }).click(); }
-    const term = panel.getByRole("textbox", { name: "用語（必須）", exact: true });
-    await term.fill("未保存の点検日"); await panel.getByRole("button", { name: "用語を再読込", exact: true }).click();
-    const title = "用語入力の破棄を確認"; await modal(title).waitFor();
-    await page.clock.runFor(900); check((await calls("save_vocabulary_book")).length === 0, `${scope} autosave ran while awaiting discard choice`);
-    await dismiss(title); check(await term.inputValue() === "未保存の点検日", `${scope} cancelled reload lost input`);
-    await panel.getByRole("button", { name: "用語を再読込", exact: true }).click();
-    await modal(title).getByRole("button", { name: "入力を破棄して再読込する", exact: true }).click(); await modal(title).waitFor({ state: "hidden" });
-    check(await term.inputValue() === "点検日" && (await calls("save_vocabulary_book")).length === 0, `${scope} reload saved discarded terms`);
-    results.push(`${scope} vocabulary: pending discard suspends autosave; cancel keeps input; acceptance reads saved book`);
-
-    const remove = panel.getByRole("button", { name: "用語を削除", exact: true });
-    await remove.click(); const deleteTitle = "用語の削除を確認"; await modal(deleteTitle).waitFor();
-    check((await modal(deleteTitle).innerText()).includes("点検日") && (await modal(deleteTitle).innerText()).includes("固定コピー"), "deletion loss scope omitted");
-    await dismiss(deleteTitle); check((await calls("save_vocabulary_book")).length === 0 && await term.inputValue() === "点検日", `${scope} cancel deleted term`);
-    await page.evaluate(() => window.monBrowserFixture.persistenceDelayMs = 500);
-    await remove.click(); await modal(deleteTitle).getByRole("button", { name: "用語を削除する", exact: true }).click();
-    check(await modal(deleteTitle).getByRole("button", { name: "確認をキャンセル", exact: true }).isDisabled(), "term deletion closed before actual save acknowledgement");
-    await modal(deleteTitle).waitFor({ state: "hidden" });
-    const writes = await calls("save_vocabulary_book"); const key = scope === "global" ? "global" : "meeting-0";
-    check(writes.length === 1 && writes[0].args.meetingId === (scope === "global" ? null : "meeting-0") && await page.evaluate(k => window.monBrowserFixture.vocabulary[k].payload.length === 0, key), `${scope} delete wrong book or repeated save`);
-    results.push(`${scope} vocabulary: cancelled deletion is read-only; one exact-book deletion waits for acknowledgement`);
-  }
   return { passed: results.length, results };
 }

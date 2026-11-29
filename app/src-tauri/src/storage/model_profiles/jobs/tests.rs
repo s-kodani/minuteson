@@ -101,7 +101,6 @@ pub(crate) fn fixture(choice: usize, target: Target) -> (Snapshot, AsrConfig) {
         vad_options: None,
         threads: 4,
         use_gpu: false,
-        prompt: String::new(),
         backend: Some(BackendBinding {
             id: TRANSDUCER.into(),
             files: package

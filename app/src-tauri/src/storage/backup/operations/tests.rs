@@ -1,6 +1,5 @@
 use super::*;
 use crate::exports::Destination;
-use crate::storage::VocabularyEntry;
 use publication::tests::all_rows;
 use std::cell::RefCell;
 
@@ -84,15 +83,6 @@ struct Fixture {
     target: Storage,
     path: PathBuf,
 }
-fn term(text: &str, reading: Option<&str>) -> VocabularyEntry {
-    VocabularyEntry {
-        id: Uuid::new_v4().to_string(),
-        term: text.into(),
-        reading: reading.map(str::to_owned),
-        note: None,
-        enabled: true,
-    }
-}
 fn fixture() -> Fixture {
     static ARCHIVE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
     let output = tempfile::tempdir().unwrap();
@@ -100,24 +90,10 @@ fn fixture() -> Fixture {
     archive::tests::cached_archive(&ARCHIVE, &path, |source| {
         archive::tests::meeting(source, "first");
         archive::tests::meeting(source, "second");
-        source
-            .save_vocabulary_book(
-                None,
-                0,
-                vec![term("一致", None), term("競合", None), term("新規", None)],
-            )
-            .unwrap();
     });
     let target_root = tempfile::tempdir().unwrap();
     let target = Storage::open(target_root.path().into()).unwrap();
     archive::tests::meeting(&target, "existing");
-    target
-        .save_vocabulary_book(
-            None,
-            0,
-            vec![term("一致", None), term("競合", Some("既存優先"))],
-        )
-        .unwrap();
     Fixture {
         output,
         target_root,
@@ -189,7 +165,7 @@ fn failed_and_cancelled_imports_do_not_block_restoring_other_meetings() {
 }
 
 #[test]
-fn restore_operation_preview_fully_reconstructs_read_only_reports_capacity_terms_and_cleans_owned_copies_on_drop(
+fn restore_operation_preview_fully_reconstructs_read_only_reports_capacity_and_cleans_owned_copies_on_drop(
 ) {
     let f = fixture();
     let before = rows(&f.target);
@@ -213,9 +189,6 @@ fn restore_operation_preview_fully_reconstructs_read_only_reports_capacity_terms
     assert_eq!(preview.meeting_titles.len(), 2);
     assert!(preview.required_bytes >= CAPACITY_RESERVE);
     assert!(preview.available_bytes >= preview.required_bytes);
-    assert_eq!(preview.vocabulary_added, 1);
-    assert_eq!(preview.vocabulary_deduplicated, 1);
-    assert_eq!(preview.vocabulary_conflicts, vec!["競合"]);
     assert_eq!(
         *phases.borrow(),
         vec!["reading", "reconstructing", "verifying"]
@@ -296,7 +269,6 @@ fn restore_operation_partial_publication_cancel_keeps_existing_and_reconfirms_sa
         .unwrap();
     let preview = selected.preview();
     let before = f.target.list_meetings().unwrap();
-    let book = f.target.vocabulary_book(None).unwrap();
     let existing = before
         .iter()
         .map(|m| m.id.clone())
@@ -323,10 +295,6 @@ fn restore_operation_partial_publication_cancel_keeps_existing_and_reconfirms_sa
         .is_err());
     assert!(cancelled.get());
     assert_eq!(f.target.list_meetings().unwrap(), before);
-    assert_eq!(
-        serde_json::to_value(f.target.vocabulary_book(None).unwrap()).unwrap(),
-        serde_json::to_value(book).unwrap()
-    );
     for entry in std::fs::read_dir(f.target_root.path().join("meetings"))
         .unwrap()
         .flatten()
@@ -396,8 +364,6 @@ fn restore_operation_exact_confirm_adds_and_replays_same_batch_after_source_move
         .unwrap();
     assert!(!receipt.already_published);
     assert_eq!(receipt.meeting_ids.len(), 2);
-    assert_eq!(receipt.vocabulary_added, Some(1));
-    assert_eq!(receipt.vocabulary_conflicts, Some(vec!["競合".into()]));
     for meeting in &keep {
         assert_eq!(
             f.target.get_meeting(&meeting.id).unwrap().as_ref(),
@@ -414,7 +380,6 @@ fn restore_operation_exact_confirm_adds_and_replays_same_batch_after_source_move
         )
         .unwrap();
     assert!(replay.already_published);
-    assert_eq!(replay.vocabulary_added, None);
     assert_eq!(rows(&f.target), before);
     assert_eq!(
         receipt
@@ -445,76 +410,6 @@ fn restore_operation_exact_confirm_adds_and_replays_same_batch_after_source_move
         .iter()
         .all(|id| !receipt.meeting_ids.contains(id)));
     assert_eq!(f.target.list_meetings().unwrap().len(), 5);
-    assert_eq!(next.vocabulary_added, Some(0));
-    let vocabulary = f.target.vocabulary_book(None).unwrap().payload;
-    assert_eq!(vocabulary.len(), 3);
-    assert_eq!(
-        vocabulary
-            .iter()
-            .filter(|entry| entry.term == "新規")
-            .count(),
-        1
-    );
-    assert_eq!(
-        vocabulary
-            .iter()
-            .find(|entry| entry.term == "競合")
-            .unwrap()
-            .reading
-            .as_deref(),
-        Some("既存優先")
-    );
-}
-
-#[test]
-fn restore_operation_rejects_changed_global_confirmation_before_reservation_and_refresh_invalidates_old_confirmation(
-) {
-    let f = fixture();
-    let mut selected = f
-        .target
-        .prepare_additive_restore(&f.path, &crate::test_support::never_cancelled, &|_| {})
-        .unwrap();
-    let old = selected.preview();
-    let book = f.target.vocabulary_book(None).unwrap();
-    let mut terms = book.payload;
-    terms.push(term("後から追加", None));
-    f.target
-        .save_vocabulary_book(None, book.lock_version, terms)
-        .unwrap();
-    let before = rows(&f.target);
-    assert!(selected
-        .publish(
-            &f.target,
-            &old.confirmation_id,
-            &crate::test_support::never_cancelled,
-            &|_| {}
-        )
-        .err()
-        .unwrap()
-        .contains("再確認"));
-    assert_eq!(rows(&f.target), before);
-    let refreshed = selected
-        .refresh(&f.target, &crate::test_support::never_cancelled, &|_| {})
-        .unwrap();
-    assert_eq!(refreshed.batch_id, old.batch_id);
-    assert_ne!(refreshed.confirmation_id, old.confirmation_id);
-    assert!(selected
-        .publish(
-            &f.target,
-            &old.confirmation_id,
-            &crate::test_support::never_cancelled,
-            &|_| {}
-        )
-        .is_err());
-    selected
-        .publish(
-            &f.target,
-            &refreshed.confirmation_id,
-            &crate::test_support::never_cancelled,
-            &|_| {},
-        )
-        .unwrap();
-    assert_eq!(f.target.list_meetings().unwrap().len(), 3);
 }
 
 #[test]

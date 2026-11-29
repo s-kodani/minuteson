@@ -58,7 +58,7 @@ class ModelCatalogTests(unittest.TestCase):
     def test_generated_macos_recipes_bind_the_reviewed_runtime_and_preserve_asr(self):
         expected = {
             'macos.json': ('base', 'b5ead442ca6e1b7abc98744f28a8299d8a72030cd8fe7f6385cd61a873b2d30e'),
-            'asr-transducer.json': ('asr', 'd72e39de3b7a96da478e4d267bf88f83400dee5fc64cb35d4deaade73eadc8a1'),
+            'asr-transducer.json': ('asr', '797e9ebfbb289e300af59d6a8fb551a7d83bb559cffa4dadaed23a0880f82971'),
         }
         for name, (group, golden) in expected.items():
             generated = catalog.compile_target('macos_aarch64', group)

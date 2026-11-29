@@ -33,7 +33,6 @@ const fixture = window.monBrowserFixture = { calls: [], failSave: false, failPla
   unknownAudioMeetingIds: [],
   lostRetryResponse: false,
   diarizationPreferences: { id: "sherpa_profiles", lockVersion: 0, payload: { standard: structuredClone(diarEngine), highAccuracy: structuredClone(diarEngine) } },
-  vocabulary: { global: { id: "global", payload: [], lockVersion: 0 } }, failVocabulary: false,
   preferences: { id: "whisper_profiles", payload: { standard: structuredClone(engine), highAccuracy: structuredClone(engine) }, lockVersion: 0 },
   jobs: [{ id: "job-existing", kind: "transcription", state: "paused", completedUnits: 1, totalUnits: 3, errorCode: null, outputAnalysisId: null, pauseReason: "user", specHash: "a".repeat(64), retryOfJobId: null, attempt: 1 },
     { id: "job-failed", kind: "transcription", state: "failed", completedUnits: 2, totalUnits: 3, errorCode: "engine_failed", outputAnalysisId: null, pauseReason: null, specHash: "b".repeat(64), retryOfJobId: null, attempt: 1 }],
@@ -49,12 +48,6 @@ fixture.failPromptSave = false;
 fixture.losePromptResponse = false;
 const currentAnalysis = () => fixture.currentId === null ? null : fixture.currentId === analysis.id ? analysis : fixture.candidate;
 fixture.setRecognitionReview=(ranges,empty=false)=>{const value=currentAnalysis();value.reviewRanges=structuredClone(ranges);if(empty)value.utterances=[];return fixture.emitTranscriptChange();};
-fixture.setIgnoredHotwords = terms => {
-  const value = currentAnalysis();
-  if (terms === null) delete value.ignoredHotwords;
-  else value.ignoredHotwords = structuredClone(terms);
-  return fixture.emitTranscriptChange();
-};
 const minutesSource = () => ({
   meetingLockVersion: meetings[0].lockVersion,
   currentId: fixture.currentId,
@@ -220,7 +213,6 @@ mockIPC(async (command, args) => {
       if(fixture.analysisFlow?.id===request.operationId)return structuredClone(fixture.analysisFlow);
       if(fixture.regenerationMissingModels)throw Error("設定のローカルAIでモデルを導入してください");
       if(JSON.stringify(request.expected)!==JSON.stringify(await fixture.regenerationTarget()))throw Error("確認後に文字起こしが変わりました");
-      fixture.regenerationVocabulary=structuredClone(fixture.vocabulary[request.meetingId]?.payload??[]);
       fixture.regenerationRequest=structuredClone(request);fixture.regenerationGlobalThreads=fixture.preferences.payload.standard.threads;
       fixture.analysisFlow={id:request.operationId,meetingId:request.meetingId,stage:"transcription",lockVersion:0,transcriptionJob:null,diarizationJob:null,errorMessage:null,replacementRequested:request.expected.target!==null,readyToPublish:false};
       if(fixture.regenerationLostResponse){fixture.regenerationLostResponse=false;fixture.regenerationReadFail=!!fixture.regenerationUnreadable;throw Error("模擬再生成受付応答喪失");}
@@ -271,26 +263,12 @@ mockIPC(async (command, args) => {
       if (fixture.lostTranscriptSaveResponse) { fixture.lostTranscriptSaveResponse = false; throw Error("模擬本文保存応答喪失"); }
       return stampFixtureDraft(fixture.draft);
     case "get_asr_preferences": return structuredClone(fixture.preferences);
-    case "get_vocabulary_book": return structuredClone(fixture.vocabulary[args.meetingId ?? "global"] ?? { id: `meeting:${args.meetingId}`, payload: [], lockVersion: 0 });
-    case "get_meeting_vocabulary": return { global: structuredClone(fixture.vocabulary.global), meeting: structuredClone(fixture.vocabulary[args.meetingId] ?? { id: `meeting:${args.meetingId}`, payload: [], lockVersion: 0 }) };
-    case "save_vocabulary_book": {
-      await new Promise((resolve) => setTimeout(resolve, fixture.persistenceDelayMs));
-      const key = args.meetingId ?? "global";
-      const book = fixture.vocabulary[key] ?? { id: `meeting:${key}`, payload: [], lockVersion: 0 };
-      if (fixture.failVocabulary || book.lockVersion !== args.expectedLockVersion) throw new Error("模擬用語保存競合");
-      const terms = new Set();
-      for (const entry of args.payload) { if (!entry.term.trim() || entry.term.trim() !== entry.term || terms.has(entry.term)) throw new Error("用語の空欄・重複を修正してください"); terms.add(entry.term); }
-      fixture.vocabulary[key] = { ...book, payload: structuredClone(args.payload), lockVersion: book.lockVersion + 1 };
-      return structuredClone(fixture.vocabulary[key]);
-    }
     case "get_analysis_jobs": return args.meetingId === meetings[0].id ? structuredClone(fixture.jobs) : [];
     case "get_minutes_source": return args.meetingId === meetings[0].id ? structuredClone(minutesSource()) : { meetingLockVersion: 1, currentId: null, contentHash: null, draft: null };
     case "get_analysis_preview": return structuredClone(args.analysisId === analysis.id ? analysis : fixture.candidate);
     case "get_analysis_version_draft": return structuredClone(fixture.draft?.baseAnalysisId === args.analysisId ? fixture.draft : fixture.archivedDrafts[args.analysisId] ?? null);
     case "start_transcription": {
       if (fixture.failStart) throw Error("模擬文字起こし開始失敗");
-      const book = fixture.vocabulary[args.request.meetingId] ?? { lockVersion: 0 };
-      if (args.request.expectedVocabulary.globalVersion !== fixture.vocabulary.global.lockVersion || args.request.expectedVocabulary.meetingVersion !== book.lockVersion) throw new Error("確認した用語リストが変更されました。用語を再確認して開始してください");
       fixture.jobs.unshift({ id: "job-started", kind: "transcription", state: "queued", completedUnits: 0, totalUnits: 3, errorCode: null, outputAnalysisId: null, pauseReason: null, specHash: "c".repeat(64), retryOfJobId: null, attempt: 1 });
       return structuredClone(fixture.jobs[0]);
     }

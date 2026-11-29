@@ -742,7 +742,6 @@ fn windows_real_worker_reuses_cpu_model_and_runs_available_vulkan() {
         vad_options: None,
         threads: 2,
         use_gpu: false,
-        prompt: String::new(),
     };
     let mut pcm = Vec::new();
     for n in 0..32000 {
