@@ -47,6 +47,10 @@ fn progress_and_output_require_supported_units_and_complete_bounded_data() {
     for progress in [
         Progress::InputFrames(16_001),
         Progress::WhisperDecodePercent(50),
+        Progress::ReazonSpeechVad {
+            consumed_input_frames: 16_001,
+            finalized_utterances: 1,
+        },
     ] {
         assert_eq!(
             attempt.validate(attempt.id, Event::Progress(progress)),
@@ -56,6 +60,22 @@ fn progress_and_output_require_supported_units_and_complete_bounded_data() {
     assert_eq!(
         attempt.validate(attempt.id, Event::Progress(Progress::InputFrames(16_000))),
         Ok(())
+    );
+    let whisper = Attempt::new(
+        Mode::WhisperWholeInput,
+        NonZeroU64::new(16_000).unwrap(),
+        NonZeroU64::new(4096).unwrap(),
+    );
+    let reazon = || {
+        Event::Progress(Progress::ReazonSpeechVad {
+            consumed_input_frames: 16_000,
+            finalized_utterances: 1,
+        })
+    };
+    assert_eq!(attempt.validate(attempt.id, reazon()), Ok(()));
+    assert_eq!(
+        whisper.validate(whisper.id, reazon()),
+        Err(InvalidEvent::InvalidProgress)
     );
     for (consumed_input_frames, output_bytes) in
         [(15_999, 42), (16_001, 42), (16_000, 0), (16_000, 4097)]

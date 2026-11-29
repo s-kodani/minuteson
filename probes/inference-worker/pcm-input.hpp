@@ -54,18 +54,26 @@ struct MonWave {
         }
         if(position!=size||!fmt||!data||(rf64&&!ds))throw std::runtime_error("incomplete WAV");
     }
-    std::vector<float> read(uint64_t first,uint64_t end) {
-        if(end<=first||end>frames||end-first>uint64_t(INT32_MAX))throw std::runtime_error("PCM range out of bounds");
-        std::vector<float> output(size_t(end-first));
+    void seek(uint64_t first) {
+        if(first>frames)throw std::runtime_error("PCM range out of bounds");
         file.clear();file.seekg(offset+first*2);
+        if(!file)throw std::runtime_error("cannot seek canonical PCM");
+    }
+    void read_next(float *output, size_t frames_to_read) {
         unsigned char bytes[8192];uint64_t done=0;
-        while(done<end-first) {
-            const size_t count=size_t(std::min<uint64_t>(4096,end-first-done));
+        while(done<frames_to_read) {
+            const size_t count=size_t(std::min<uint64_t>(4096,frames_to_read-done));
             file.read(reinterpret_cast<char*>(bytes),std::streamsize(count*2));
             if(!file)throw std::runtime_error("short PCM read");
             for(size_t i=0;i<count;++i)output[size_t(done)+i]=float(int16_t(uint16_t(bytes[2*i])|(uint16_t(bytes[2*i+1])<<8)))/32768.0f;
             done+=count;
         }
+    }
+    std::vector<float> read(uint64_t first,uint64_t end) {
+        if(end<=first||end>frames||end-first>uint64_t(INT32_MAX))throw std::runtime_error("PCM range out of bounds");
+        std::vector<float> output(size_t(end-first));
+        seek(first);
+        read_next(output.data(),output.size());
         return output;
     }
 };

@@ -644,6 +644,7 @@ mod tests {
                 bytes: binary.size,
                 sha256: binary.sha256.clone(),
                 gpu: None,
+                continuous_vad: false,
             };
             let suffix = if variant == "fp32" { "" } else { ".int8" };
             let mut c = config(TRANSDUCER);

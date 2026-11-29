@@ -217,6 +217,13 @@ fn name(value: &str) -> Result<ProfileName, String> {
 }
 
 impl Snapshot {
+    pub(crate) fn has_file(&self, relative: &str, hash: &str) -> bool {
+        self.package
+            .files
+            .iter()
+            .any(|file| file.relative_path == relative && file.actual_hash == hash)
+    }
+
     fn validate_provenance(&self) -> Result<(), String> {
         self.compatibility.validate_portable(&self.package)?;
         if self.schema_version != 1

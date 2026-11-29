@@ -137,7 +137,6 @@ pub(crate) fn run(
         return Ok(None);
     }
     config.validate_settings()?;
-    let backend = config.backend.as_ref().ok_or("ASR構成がありません")?;
     let directory = directory.canonicalize().map_err(|e| e.to_string())?;
     let input = Input::load(&directory, cancelled)?;
     if input.frames() > 124 * 16000
@@ -149,7 +148,14 @@ pub(crate) fn run(
         StableFile::watch(&config.executable)?,
         StableFile::watch(&config.model)?,
     ];
-    for file in backend.files.values().chain(config.vad_model.iter()) {
+    for file in config
+        .backend
+        .as_ref()
+        .ok_or("ASR構成がありません")?
+        .files
+        .values()
+        .chain(config.vad_model.iter())
+    {
         watched.push(StableFile::watch(file)?);
     }
     let result = directory.join("result.json");
@@ -183,47 +189,15 @@ pub(crate) fn run(
         &["stdout.log", "stderr.log"],
         "transcription",
     );
-    c.arg("--model")
-        .arg(&config.model.path)
-        .arg("--file")
+    engine_args(c, config)?;
+    c.arg("--file")
         .arg(&input.proof.path)
         .arg("--mon-first-frame")
         .arg(input.first_frame.to_string())
         .arg("--mon-end-frame")
         .arg(input.end_frame.to_string())
         .arg("--output")
-        .arg(&result)
-        .arg("--threads")
-        .arg(config.threads.to_string())
-        .arg("--hotwords")
-        .arg(&config.prompt);
-    for (key, file) in &backend.files {
-        c.arg(format!("--{key}")).arg(&file.path);
-    }
-    let vad = config.vad_options.unwrap_or_default();
-    if vad.enabled && config.vad_model.is_none() {
-        return Err("VADモデルがありません".into());
-    }
-    c.arg("--vad-enabled")
-        .arg(if vad.enabled { "1" } else { "0" })
-        .arg("--vad")
-        .arg(
-            config
-                .vad_model
-                .as_ref()
-                .map(|f| f.path.as_os_str())
-                .unwrap_or_default(),
-        )
-        .arg("--vad-threshold")
-        .arg((vad.threshold_milli as f64 / 1000.0).to_string())
-        .arg("--vad-min-speech")
-        .arg((vad.min_speech_duration_ms as f64 / 1000.0).to_string())
-        .arg("--vad-min-silence")
-        .arg((vad.min_silence_duration_ms as f64 / 1000.0).to_string())
-        .arg("--vad-max-speech")
-        .arg(vad.max_speech_duration_s.to_string())
-        .arg("--vad-pad")
-        .arg((vad.speech_pad_ms as f64 / 1000.0).to_string());
+        .arg(&result);
     crate::local_engine::native_environment(c);
     let mut child = crate::local_engine::resident::Run::spawn(
         &mut launch,
@@ -264,4 +238,42 @@ pub(crate) fn run(
     }
     input.proof.verify(cancelled)?;
     Ok(Some(parse(&bytes, config, duration)?))
+}
+
+pub(super) fn engine_args(c: &mut std::process::Command, config: &AsrConfig) -> Result<(), String> {
+    let backend = config.backend.as_ref().ok_or("ASR構成がありません")?;
+    c.arg("--model")
+        .arg(&config.model.path)
+        .arg("--threads")
+        .arg(config.threads.to_string())
+        .arg("--hotwords")
+        .arg(&config.prompt);
+    for (key, file) in &backend.files {
+        c.arg(format!("--{key}")).arg(&file.path);
+    }
+    let vad = config.vad_options.unwrap_or_default();
+    if vad.enabled && config.vad_model.is_none() {
+        return Err("VADモデルがありません".into());
+    }
+    c.arg("--vad-enabled")
+        .arg(if vad.enabled { "1" } else { "0" })
+        .arg("--vad")
+        .arg(
+            config
+                .vad_model
+                .as_ref()
+                .map(|f| f.path.as_os_str())
+                .unwrap_or_default(),
+        )
+        .arg("--vad-threshold")
+        .arg((vad.threshold_milli as f64 / 1000.0).to_string())
+        .arg("--vad-min-speech")
+        .arg((vad.min_speech_duration_ms as f64 / 1000.0).to_string())
+        .arg("--vad-min-silence")
+        .arg((vad.min_silence_duration_ms as f64 / 1000.0).to_string())
+        .arg("--vad-max-speech")
+        .arg(vad.max_speech_duration_s.to_string())
+        .arg("--vad-pad")
+        .arg((vad.speech_pad_ms as f64 / 1000.0).to_string());
+    Ok(())
 }

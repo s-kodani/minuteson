@@ -1,6 +1,8 @@
 //! The only writable/readable application contracts. No implicit upgrades.
 use serde_json::Value;
 pub(crate) const TRANSCRIPTION: u32 = mon_contracts::JobKind::Transcription.format();
+pub(crate) const CONTINUOUS_TRANSCRIPTION: u32 = 5;
+pub(crate) const REAZON_CONTINUOUS_MODE: &str = "reazonSpeechContinuousVad";
 pub(crate) const DIARIZATION: u32 = mon_contracts::JobKind::Diarization.format();
 pub(crate) const MINUTES: u32 = mon_contracts::JobKind::MinutesGeneration.format();
 pub(crate) const VOICE: u32 = mon_contracts::JobKind::VoiceMatching.format();
@@ -11,6 +13,11 @@ pub(crate) const TRANSCRIPT_DRAFT: u32 = 4;
 pub(crate) const BACKUP: u32 = 8;
 pub(crate) const OPTIMIZATION: u32 = 1;
 
+pub(crate) fn is_continuous_transcription(parameters: &Value) -> bool {
+    parameters["schemaVersion"] == CONTINUOUS_TRANSCRIPTION
+        && parameters["mode"] == REAZON_CONTINUOUS_MODE
+}
+
 pub(crate) fn job(kind: &str, parameters: &Value) -> Result<(), String> {
     let kind = kind
         .parse::<mon_contracts::JobKind>()
@@ -20,7 +27,10 @@ pub(crate) fn job(kind: &str, parameters: &Value) -> Result<(), String> {
         .parameter_path()
         .iter()
         .fold(parameters, |value, key| &value[*key]);
-    if value.as_u64() != Some(u64::from(expected)) {
+    if value.as_u64() != Some(u64::from(expected))
+        && !(kind == mon_contracts::JobKind::Transcription
+            && is_continuous_transcription(parameters))
+    {
         return Err(format!(
             "非対応の{kind}ジョブ形式です。最新形式で新しく実行してください"
         ));

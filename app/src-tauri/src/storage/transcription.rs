@@ -206,6 +206,23 @@ impl Storage {
         job_id: &str,
         index: usize,
     ) -> Result<PathBuf, String> {
+        let parent = self.analysis_job_directory(meeting_id, job_id)?;
+        let path = parent.join(format!("unit-{index}-{}", Uuid::new_v4()));
+        std::fs::create_dir(&path).map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(path)
+    }
+
+    pub(crate) fn analysis_job_directory(
+        &self,
+        meeting_id: &str,
+        job_id: &str,
+    ) -> Result<PathBuf, String> {
         // Validate IDs against the DB and the managed path before creating files.
         if self.get_job(job_id)?.meeting_id != meeting_id {
             return Err("別会議の処理領域は作成できません".into());
@@ -213,8 +230,7 @@ impl Storage {
         let relative = PathBuf::from("meetings")
             .join(meeting_id)
             .join("analysis")
-            .join(job_id)
-            .join(format!("unit-{index}-{}", Uuid::new_v4()));
+            .join(job_id);
         let path = self.managed_path(&relative)?;
         let root = self.root.canonicalize().map_err(|e| e.to_string())?;
         let meeting = root.join("meetings").join(meeting_id);
