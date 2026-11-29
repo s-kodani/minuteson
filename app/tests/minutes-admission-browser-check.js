@@ -38,12 +38,16 @@ async page => {
   check(await sidebar.getByRole("button", { name: "設定", exact: true }).isEnabled(), "settings remain globally locked");
   await showJobs();
   await oneJob("議事録生成 · 開始準備中");
+  check(await rows.getByRole("progressbar").getAttribute("value") === null, "受付前の開始準備に進捗率が表示されました");
+  check(await common.locator(".progress-ring").getAttribute("data-spinning") === "true", "開始準備中の上部表示が不定進捗になりませんでした");
   await showMeetings();
   await open();
   check(await panel().getByRole("button", { name: "議事録を生成", exact: true }).isDisabled(), "remount allowed duplicate admission");
   await showJobs();
   await page.evaluate(() => { window.__mon.startMode = "success"; window.__mon.startRelease(); });
   await oneJob(/議事録生成 · 待機中/);
+  await rows.locator('progress[value="6"]').waitFor();
+  await common.locator('.progress-ring[data-value="6%"]').waitFor();
   check((await calls()).length === 1, "admission was duplicated");
   await page.evaluate(() => { window.__mon.hideMinutesJobs = false; });
   await changeJob("running");

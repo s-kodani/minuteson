@@ -190,42 +190,53 @@ async (page, capturePath, { approveModelLicense }) => {
 
   await page.evaluate(async () => {
     const f = window.monBrowserFixture, now = Date.now();
-    const job = { ...f.notificationJobs[0], id: crypto.randomUUID(), operationId: crypto.randomUUID(), kind: "minutes_generation", state: "running", completedUnits: 0, totalUnits: 10, errorCode: null, createdAt: now - 600000, updatedAt: now };
+    const job = { ...f.notificationJobs[0], id: crypto.randomUUID(), operationId: crypto.randomUUID(), kind: "minutes_generation", state: "queued", completedUnits: 0, totalUnits: 10, errorCode: null, createdAt: now - 600000, updatedAt: now };
     f.notificationJobs = [job]; await f.emitNotification();
   });
-  await expand(); await common().getByText("議事録生成 · 解析中 0 / 10", { exact: true }).waitFor();
-  check(await common().getByRole("progressbar").getAttribute("value") === "0", "minutes did not start at 0%");
-  for (const [state, done, label] of [["running", 2, "解析中"], ["paused", 2, "一時停止"], ["running", 7, "解析中"], ["running", 10, "結果を保存中"]]) {
+  const minutesPercent = async percent => {
+    await expand(); await common().getByText(`${percent}%`, { exact: true }).waitFor();
+    check(await common().getByRole("progressbar").getAttribute("value") === String(percent), `minutes progress bar did not show ${percent}%`);
+  };
+  await expand(); await common().getByText("議事録生成 · 待機中 0 / 10", { exact: true }).waitFor();
+  await minutesPercent(1);
+  for (const [state, done, label, percent] of [
+    ["running", 0, "解析中", 1],
+    ["running", 2, "解析中", 21],
+    ["paused", 2, "一時停止", 21],
+    ["running", 7, "解析中", 70],
+    ["running", 10, "結果を保存中", 99],
+  ]) {
     await page.evaluate(async ({ state, done }) => {
       const f = window.monBrowserFixture;
       f.notificationJobs = [{ ...f.notificationJobs[0], state, completedUnits: done, updatedAt: f.notificationJobs[0].updatedAt + 1 }];
       await f.emitNotification();
     }, { state, done });
     await expand(); await common().getByText(`議事録生成 · ${label} ${done} / 10`, { exact: true }).waitFor();
-    await expand(); await common().getByText(`${done * 10}%`, { exact: true }).waitFor();
-    check(await common().getByRole("progressbar").getAttribute("value") === String(done * 10), "minutes progress differs from its completed units");
+    await minutesPercent(percent);
     await expand(); await common().getByText(/全体の経過時間 10分0秒/).waitFor();
     if (state === "paused") check(await common().getByText(/工程目：/).count() === 0, "paused job retained a running phase");
     if (state === "running" && done === 2) {
       await page.evaluate(async () => {
         const f=window.monBrowserFixture, job=f.notificationJobs[0];
-        const event={jobId:job.id,specHash:job.specHash,attempt:job.attempt,unitIndex:2,invocation:crypto.randomUUID(),invocationOrder:1,startedAtUtcMs:Date.now(),sequence:1,phase:"input",merge:false,elapsedMs:320000};
+        const event={jobId:job.id,specHash:job.specHash,attempt:job.attempt,unitIndex:2,invocation:crypto.randomUUID(),invocationOrder:1,startedAtUtcMs:job.updatedAt,sequence:1,phase:"input",merge:false,elapsedMs:320000};
         f.runtimeEvent=event; await f.emitMinutesRuntime(event);
       });
       await expand(); await common().getByText(/3工程目：入力を解析中 · 全体の経過時間 10分0秒/).waitFor();
-      check(await common().getByRole("progressbar").getAttribute("value")==="20","elapsed time advanced completed progress");
+      await minutesPercent(25);
       await common().screenshot({path:"output/playwright/minutes-performance-input.png"});
       await page.evaluate(async () => { const f=window.monBrowserFixture; await f.emitMinutesRuntime({...f.runtimeEvent,sequence:2,phase:"generating",elapsedMs:321000}); });
       await expand(); await common().getByText(/3工程目：本文を生成中/).waitFor();
       await page.evaluate(async () => { const f=window.monBrowserFixture; await f.emitMinutesRuntime({...f.runtimeEvent,sequence:1,elapsedMs:1}); await f.emitMinutesRuntime({...f.runtimeEvent,jobId:"other-job",sequence:99}); });
       check(await common().getByText(/3工程目：本文を生成中/).count()===1,"stale or foreign runtime event replaced current phase");
+      await minutesPercent(27);
     }
     if (state === "running" && done === 7) {
       await page.evaluate(async () => {
         const f = window.monBrowserFixture;
-        await f.emitMinutesRuntime({ ...f.runtimeEvent, unitIndex: 7, invocation: crypto.randomUUID(), invocationOrder: 2, sequence: 1, phase: "input", elapsedMs: 0 });
+        await f.emitMinutesRuntime({ ...f.runtimeEvent, unitIndex: 7, invocation: crypto.randomUUID(), invocationOrder: 2, startedAtUtcMs: f.notificationJobs[0].updatedAt, sequence: 1, phase: "input", elapsedMs: 0 });
       });
       await expand(); await common().getByText(/8工程目：入力を解析中 · 全体の経過時間 10分0秒/).waitFor();
+      await minutesPercent(74);
     }
   }
   await page.evaluate(async () => {
@@ -234,7 +245,7 @@ async (page, capturePath, { approveModelLicense }) => {
     await f.emitNotification();
   });
   await common().waitFor({ state: "hidden" });
-  results.push("minutes analysis counts: 0%, 20%, pause, 70%, saving 100% and terminal cleanup");
+  results.push("minutes progress after admission: 1% queued and running, 21% after two saved units, 25% and 27% by phase, 21% paused, 70% and 74% resumed, 99% final saving and terminal cleanup");
 
   await page.evaluate(async () => {
     const f = window.monBrowserFixture, now = Date.now();
