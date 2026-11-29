@@ -11,6 +11,7 @@ export function validateJobKind(value: unknown): value is Contract.JobKind;
 export function validateJobState(value: unknown): value is Contract.JobState;
 export function validateMeetingBodyPart(value: unknown): value is Contract.MeetingBodyPart;
 export function validateMeetingBodyReview(value: unknown): value is Contract.MeetingBodyReview;
+export function validateMinutesRuntimeProgress(value: unknown): value is Contract.MinutesRuntimeProgress;
 export function validatePackageFile(value: unknown): value is Contract.PackageFile;
 export function validatePackageManifest(value: unknown): value is Contract.PackageManifest;
 export function validatePauseReason(value: unknown): value is Contract.PauseReason;

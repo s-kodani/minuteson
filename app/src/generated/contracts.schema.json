@@ -335,6 +335,111 @@
       "title": "MeetingBodyReview",
       "type": "object"
     },
+    "MinutesRuntimeProgress": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "definitions": {
+        "MinutesRuntimeBackend": {
+          "enum": [
+            "cpu",
+            "metal",
+            "vulkan"
+          ],
+          "type": "string"
+        },
+        "MinutesRuntimePhase": {
+          "enum": [
+            "verifying",
+            "starting",
+            "input",
+            "generating",
+            "saving"
+          ],
+          "type": "string"
+        }
+      },
+      "properties": {
+        "attempt": {
+          "format": "int64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "backend": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MinutesRuntimeBackend"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "elapsedMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "invocation": {
+          "type": "string"
+        },
+        "invocationOrder": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "jobId": {
+          "type": "string"
+        },
+        "merge": {
+          "type": "boolean"
+        },
+        "outputBytes": {
+          "description": "現在の実行回の標準出力に書かれた生バイト数。JSON の構文も含む。",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "phase": {
+          "$ref": "#/definitions/MinutesRuntimePhase"
+        },
+        "sequence": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "specHash": {
+          "type": "string"
+        },
+        "startedAtUtcMs": {
+          "format": "int64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unitIndex": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "attempt",
+        "elapsedMs",
+        "invocation",
+        "invocationOrder",
+        "jobId",
+        "merge",
+        "phase",
+        "sequence",
+        "specHash",
+        "startedAtUtcMs",
+        "unitIndex"
+      ],
+      "title": "MinutesRuntimeProgress",
+      "type": "object"
+    },
     "PackageFile": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,

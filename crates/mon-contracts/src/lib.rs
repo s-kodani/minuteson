@@ -89,6 +89,32 @@ wire_enum!(PauseReason { User => "user", Recording => "recording", Exit => "exit
 wire_enum!(WindowRole { Main => "main", Recorder => "recorder", RecordingConfirmation => "recording-confirmation", StartupAttention => "startup-attention" });
 wire_enum!(Platform { Macos => "macos", Windows => "windows", Other => "other" });
 wire_enum!(MeetingBodyPart { Transcript => "transcript", Minutes => "minutes" });
+wire_enum!(MinutesRuntimePhase {
+    Verifying => "verifying", Starting => "starting", Input => "input", Generating => "generating", Saving => "saving"
+});
+wire_enum!(MinutesRuntimeBackend { Cpu => "cpu", Metal => "metal", Vulkan => "vulkan" });
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct MinutesRuntimeProgress {
+    pub job_id: String,
+    pub spec_hash: String,
+    #[schemars(range(min = 0))]
+    pub attempt: i64,
+    pub unit_index: u64,
+    pub invocation: String,
+    pub invocation_order: u64,
+    #[schemars(range(min = 0))]
+    pub started_at_utc_ms: i64,
+    pub sequence: u64,
+    pub phase: MinutesRuntimePhase,
+    pub merge: bool,
+    pub backend: Option<MinutesRuntimeBackend>,
+    pub elapsed_ms: u64,
+    /// 現在の実行回の標準出力に書かれた生バイト数。JSON の構文も含む。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_bytes: Option<u64>,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -279,6 +305,19 @@ pub struct WindowEnvironment {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn minutes_runtime_accepts_legacy_payloads_and_serializes_measured_bytes() {
+        let legacy = serde_json::json!({
+            "jobId": "job", "specHash": "hash", "attempt": 1, "unitIndex": 2,
+            "invocation": "unit", "invocationOrder": 3, "startedAtUtcMs": 4, "sequence": 5,
+            "phase": "generating", "merge": true, "backend": "cpu", "elapsedMs": 500,
+        });
+        let mut event: MinutesRuntimeProgress = serde_json::from_value(legacy.clone()).unwrap();
+        assert_eq!(event.output_bytes, None);
+        assert_eq!(serde_json::to_value(&event).unwrap(), legacy);
+        event.output_bytes = Some(12_345);
+        assert_eq!(serde_json::to_value(event).unwrap()["outputBytes"], 12_345);
+    }
     #[test]
     fn admission_evidence_survives_translation_and_display_text_cannot_forge_it() {
         for (kind, code) in [
