@@ -673,6 +673,7 @@ else:
     let runtime = crate::local_engine::resident::Snapshot {
         gpu: None,
         continuous_vad: false,
+        whisper_whole_input: None,
         windows_continuous_vad_libraries: None,
         protocol: 1,
         engine: "sherpa".into(),

@@ -48,10 +48,20 @@ class WindowsRuntimeRedistributableTests(unittest.TestCase):
         worker.parent.mkdir()
         worker.write_bytes(b'final worker')
         index = worker.parent / 'runtime-index.json'
+        whisper = worker.parent / 'mon-whisper-worker.exe'
+        vulkan = worker.parent / 'mon-whisper-vulkan-worker.exe'
+        whisper.write_bytes(b'final CPU worker')
+        vulkan.write_bytes(b'final Vulkan worker')
+        whisper_entry = dict(
+            engine='whisper', protocol=1, name=whisper.name, whisperWholeInput=1,
+            bytes=whisper.stat().st_size, sha256=runtime.digest(whisper),
+            gpu=dict(name=vulkan.name, bytes=vulkan.stat().st_size,
+                     sha256=runtime.digest(vulkan), whisperWholeInput=1),
+        )
         index.write_text(json.dumps([dict(
             engine='asr-transducer', protocol=1, name=worker.name,
             bytes=worker.stat().st_size, sha256=runtime.digest(worker),
-        )]), encoding='utf8')
+        ), whisper_entry]), encoding='utf8')
 
         digests = {}
         (package / 'sherpa').mkdir()
@@ -82,9 +92,10 @@ class WindowsRuntimeRedistributableTests(unittest.TestCase):
             runtime.record_continuous_vad(package)
         run.assert_called_once_with([str(worker), '--mon-capabilities'],
                                     capture_output=True, check=True, timeout=10)
-        entry, = json.loads(index.read_bytes())
+        entry, retained_whisper = json.loads(index.read_bytes())
         self.assertIs(entry['continuousVad'], True)
         self.assertEqual(entry['windowsContinuousVadLibraries'], digests)
+        self.assertEqual(retained_whisper, whisper_entry)
         worker.write_bytes(b'other worker')
         with self.assertRaisesRegex(ValueError, '索引'):
             runtime.record_continuous_vad(package)

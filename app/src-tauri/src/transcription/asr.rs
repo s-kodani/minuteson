@@ -645,6 +645,7 @@ mod tests {
                 sha256: binary.sha256.clone(),
                 gpu: None,
                 continuous_vad: false,
+                whisper_whole_input: None,
                 windows_continuous_vad_libraries: None,
             };
             let suffix = if variant == "fp32" { "" } else { ".int8" };
