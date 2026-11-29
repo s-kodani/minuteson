@@ -1,18 +1,20 @@
 //! version 4 の文字起こし計画、チェックポイント、窓処理。
 
+use super::asr::AsrConfig;
+use super::recovery::ReviewRange;
 #[cfg(test)]
 use super::vad;
-use super::{asr, guard, input, recovery, transducer, whisper, windows_acceleration, ProcessingError};
-use super::recovery::ReviewRange;
+use super::{
+    asr, guard, input, recovery, transducer, whisper, windows_acceleration, ProcessingError,
+};
 use crate::analysis_worker::{job_context::JobContext, runners::JobRunner};
 use crate::storage::model_profiles::jobs::FixedModel;
-use crate::storage::{NotificationCheck, NotificationOutput};
 use crate::storage::model_profiles::jobs::{self as managed, Execution};
 use crate::storage::KnownInput;
 use crate::storage::{
     AnalysisInput, JobKind, JobSnapshot, JobSpec, RecordedAudioPlan, Storage, UtteranceInput,
 };
-use super::asr::AsrConfig;
+use crate::storage::{NotificationCheck, NotificationOutput};
 use serde::{Deserialize, Serialize};
 use std::{
     cell::Cell,

@@ -14,16 +14,16 @@ pub(crate) mod vad;
 #[cfg(test)]
 pub(crate) mod wave;
 pub(crate) mod whisper;
-mod windows_acceleration;
 mod windowed_v4;
+mod windows_acceleration;
 
-use windowed_v4::SavedRecognition;
+pub(crate) use mon_contracts::ProcessingError;
 #[cfg(test)]
 use windowed_v4::collect_ignored_hotwords;
+use windowed_v4::SavedRecognition;
 #[cfg(test)]
 pub(crate) use windowed_v4::{enqueue, process, RetryRequest, StartRequest};
 pub(crate) use windowed_v4::{enqueue_with_stamp, RecognitionPolicy, Runner};
-pub(crate) use mon_contracts::ProcessingError;
 
 #[cfg(test)]
 pub(crate) fn reference_is_repetitive(segments: &[whisper::Segment]) -> bool {
