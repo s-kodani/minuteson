@@ -143,13 +143,43 @@ pub struct FileAsset {
     pub state: String,
 }
 
+struct MeetingDb {
+    connection: Mutex<Connection>,
+}
+
+impl MeetingDb {
+    fn new(connection: Connection) -> Self {
+        Self {
+            connection: Mutex::new(connection),
+        }
+    }
+
+    fn lock(&self) -> std::sync::LockResult<std::sync::MutexGuard<'_, Connection>> {
+        self.connection.lock()
+    }
+
+    #[cfg(test)]
+    fn try_lock(&self) -> std::sync::TryLockResult<std::sync::MutexGuard<'_, Connection>> {
+        self.connection.try_lock()
+    }
+
+    #[cfg(all(test, unix))]
+    fn clear_poison(&self) {
+        self.connection.clear_poison();
+    }
+
+    fn observed_lock(&self) -> Result<crate::operation_observation::ConnectionGuard<'_>, String> {
+        crate::operation_observation::lock(&self.connection)
+    }
+}
+
 pub struct Storage {
     root: PathBuf,
-    connection: Mutex<Connection>,
+    connection: MeetingDb,
     meeting_owners: meeting_access::Owners,
 
     pub(crate) feature_vectors: Mutex<crate::speaker_features::Cache>,
-    execution_progress: Mutex<std::collections::HashMap<String, jobs::ExecutionProgress>>,
+    job_store: jobs::JobStore,
     post_analysis_drain: Mutex<()>,
     voice_audio_lock: Mutex<()>,
     playback_wav: crate::audio::PlaybackWavCache,
@@ -714,11 +744,11 @@ impl Storage {
         }
         Ok(Self {
             root,
-            connection: Mutex::new(connection),
+            connection: MeetingDb::new(connection),
             meeting_owners: Default::default(),
 
             feature_vectors: Mutex::default(),
-            execution_progress: Mutex::default(),
+            job_store: jobs::JobStore::default(),
             post_analysis_drain: Mutex::default(),
             voice_audio_lock: Mutex::default(),
             playback_wav: Default::default(),

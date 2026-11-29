@@ -539,7 +539,7 @@ impl Census {
         meeting: &str,
         check: &impl Fn() -> bool,
     ) -> Result<Self, String> {
-        let db = crate::operation_observation::lock(&storage.connection)?;
+        let db = storage.connection.observed_lock()?;
         Self::capture_directory_locked(storage, &db, meeting, "", check)
     }
     pub(super) fn capture_directory_locked(
@@ -811,7 +811,7 @@ impl Census {
             return Err("削除対象の保存領域・予約状態が一致しません".into());
         }
         let metadata = || -> Result<_, String> {
-            let db = crate::operation_observation::lock(&storage.connection)?;
+            let db = storage.connection.observed_lock()?;
             Ok((capture_scope(&db)?, Records::read(&db, meeting)?))
         };
         let (scope, mut records) = metadata()?;
@@ -945,7 +945,7 @@ impl Census {
         reserved: Option<&str>,
     ) -> Result<Self, String> {
         let source = {
-            let db = crate::operation_observation::lock(&storage.connection)?;
+            let db = storage.connection.observed_lock()?;
             receipt.reconfirmation_source(&db, check)?
         };
         let saved = receipt.source_saved();

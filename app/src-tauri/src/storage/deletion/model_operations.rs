@@ -133,7 +133,7 @@ impl Target {
                     &|| check() || lease.cancelled(),
                     s.directory_scope,
                 )?;
-                let db = crate::operation_observation::lock(&storage.connection)?;
+                let db = storage.connection.observed_lock()?;
                 super::super::database::stopped_for_model_consent(&db)?;
                 if current != *s {
                     return Err("モデル削除の確認後に対象が変わりました。再確認してください".into());
@@ -180,7 +180,7 @@ pub(crate) fn authorize_review(storage: &Storage, operation: Option<&str>) -> Re
         intent::authorize_review(storage, id)
     } else {
         storage.require_data_writable()?;
-        let db = crate::operation_observation::lock(&storage.connection)?;
+        let db = storage.connection.observed_lock()?;
         storage.managed_anchor.verify()?;
         if super::super::fence::other_pending(&db, None)? {
             Err("別の未完了保守操作を先に確認してください".into())
@@ -193,7 +193,7 @@ fn load(storage: &Storage, root: &Path, operation: &str) -> Result<Target, Strin
     if !Uuid::parse_str(operation).is_ok_and(|id| id.to_string() == operation) {
         return Err("モデル削除の操作IDが不正です".into());
     }
-    let db = crate::operation_observation::lock(&storage.connection)?;
+    let db = storage.connection.observed_lock()?;
     storage.managed_anchor.verify()?;
     let state: String = db
         .query_row(
@@ -240,7 +240,7 @@ impl Storage {
 
 pub(crate) fn listing(storage: &Storage, root: &Path) -> Result<Listing, String> {
     let rows = {
-        let db = crate::operation_observation::lock(&storage.connection)?;
+        let db = storage.connection.observed_lock()?;
         storage.managed_anchor.verify()?;
         // Routing only: audio rows remain visible in the audio list, including
         // invalid/restored receipts. No hint exempts them from the global fence.
@@ -260,7 +260,7 @@ pub(crate) fn listing(storage: &Storage, root: &Path) -> Result<Listing, String>
         .into_iter()
         .map(|(operation_id, state)| -> Result<Item, String> {
             let (startup_reason, other_pending) = {
-                let db = crate::operation_observation::lock(&storage.connection)?;
+                let db = storage.connection.observed_lock()?;
                 let reason = super::super::startup::reason(&db, &operation_id)?.filter(|reason| {
                     matches!(
                         reason.as_str(),
@@ -464,7 +464,7 @@ impl Prepared {
         let target = Target::Fresh(s);
         active(lease, check)?;
         {
-            let db = crate::operation_observation::lock(&storage.connection)?;
+            let db = storage.connection.observed_lock()?;
             super::super::database::stopped_for_model_consent(&db)?;
         }
         let mut preview = Self::static_preview(storage, root, &operation, &target)?;

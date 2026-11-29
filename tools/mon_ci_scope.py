@@ -13,7 +13,16 @@ LANGUAGES = {
     "c-cpp": ("windows-2022", "none"),
     "swift": ("macos-15-intel", "manual"),
 }
-CHECKS = ("python", "browser", "native", "dependencies")
+CHECKS = ("python", "frontend", "browser", "native", "dependencies")
+FRONTEND_TEST_INPUTS = {
+    "app/src-tauri/release-entitlements/Info.plist",
+    "app/src-tauri/release-entitlements/main.plist",
+    "probes/macos-capture/Package.swift",
+    "probes/macos-capture/build-bundle.sh",
+    "probes/macos-capture/Sources/MONMacOSCapture/App.swift",
+    "probes/macos-capture/Sources/MONMacOSCapture/CaptureApplications.swift",
+    "probes/macos-capture/Sources/MONMacOSCaptureCLI/App.swift",
+}
 NATIVE_TOOLS = ("mon_ci_", "mon_rust_", "mon_contracts", "mon_model_catalog",
                 "mon_inference_", "mon_llama_", "mon_whisper_", "mon_windows_",
                 "mon_macos_", "mon_owned_engine", "mon_minutes_models_native")
@@ -27,6 +36,7 @@ DOCUMENTATION_FILES = {
     "third-party/runtime-notices/README.md", "evaluation/runs/.gitkeep",
     # Local worktree setup only; neither CI nor the app reads these files.
     "orca.yaml", ".worktreeinclude",
+    "tools/orca-worktree-setup.mjs", "tools/orca-worktree-setup.sh",
 }
 
 
@@ -46,6 +56,7 @@ def documentation(name):
 
 def select(names, *, full=False, main=False):
     checks, languages = set(), set()
+    frontend_inputs_changed = False
     for name in filter(None, names):
         path = PurePosixPath(name)
         if documentation(name):
@@ -69,6 +80,8 @@ def select(names, *, full=False, main=False):
         elif name.startswith(("app/src-tauri/", "crates/", "probes/", ".cargo/")) or name in ("Cargo.toml", "Cargo.lock"):
             checks.add("native")
             languages.add("rust")
+            if name.startswith("app/src-tauri/src/") or name in FRONTEND_TEST_INPUTS:
+                frontend_inputs_changed = True
             if path.suffix == ".swift" or name.startswith("probes/macos-"):
                 languages.add("swift")
             if path.suffix in (".c", ".cpp", ".h", ".hpp") or name.startswith("probes/windows-"):
@@ -85,6 +98,9 @@ def select(names, *, full=False, main=False):
             # newly introduced directories until an explicit scope is reviewed.
             checks.update(CHECKS)
             languages.update(LANGUAGES)
+    # browser でも同じ単体テストを実行する。
+    if frontend_inputs_changed and "browser" not in checks:
+        checks.add("frontend")
     code = bool(checks)
     if full or (main and code):
         checks.update(CHECKS)

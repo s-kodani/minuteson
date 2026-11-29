@@ -21,6 +21,53 @@ for line in sys.stdin:
  print(json.dumps({'protocol':1,'id':r['id'],'op':'done'}),flush=True)
 "#;
 
+#[test]
+fn new_jobs_still_freeze_v4_for_whisper_and_reazon_speech() {
+    use crate::transcription::asr::{BackendBinding, TRANSDUCER};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let (storage, meeting, mut config) = fixture(&root, 124);
+    let whisper = enqueue(
+        &storage,
+        &meeting,
+        "whole-test-whisper",
+        config.clone(),
+        "standard",
+    )
+    .unwrap();
+    assert_eq!(whisper.total_units, Some(2));
+    let (spec, checkpoint) = storage.fixed_job_input(&whisper.id).unwrap();
+    assert_eq!(spec.parameters["schemaVersion"], 4);
+    assert_eq!(spec.parameters["residentRuntime"]["engine"], "whisper");
+    assert_eq!(spec.parameters["vocabulary"]["actualPrompt"], "点検日");
+    assert!(spec.parameters.get("executionMode").is_none() && checkpoint.is_none());
+    storage
+        .finish_job(&whisper.id, 0, "cancelled", None)
+        .unwrap();
+
+    config.backend = Some(BackendBinding {
+        id: TRANSDUCER.into(),
+        files: ["decoder", "joiner", "library", "tokens"]
+            .into_iter()
+            .map(|slot| (slot.to_owned(), config.model.clone()))
+            .collect(),
+    });
+    let reazon = enqueue(&storage, &meeting, "whole-test-reazon", config, "standard").unwrap();
+    assert_eq!(reazon.total_units, Some(2));
+    let (spec, checkpoint) = storage.fixed_job_input(&reazon.id).unwrap();
+    assert_eq!(spec.parameters["schemaVersion"], 4);
+    assert_eq!(
+        spec.parameters["residentRuntime"]["engine"],
+        "asr-transducer"
+    );
+    assert_eq!(
+        spec.parameters["vocabulary"]["method"],
+        "transducer-hotwords-v1"
+    );
+    assert!(spec.parameters.get("executionMode").is_none() && checkpoint.is_none());
+}
+
 fn stored_spec(storage: &Storage, id: &str) -> (String, String, String) {
     storage.connection.lock().unwrap().query_row(
         "SELECT profile_snapshot_json, parameters_json, spec_hash FROM processing_jobs WHERE id = ?1",
