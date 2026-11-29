@@ -558,7 +558,7 @@ fn display_progress_survives_reads_without_changing_durable_receipts() {
         "completion"
     );
     s.clear_completion_progress(&job.id);
-    assert!(s.execution_progress.lock().unwrap().is_empty());
+    assert!(s.job_store.execution_progress_is_empty());
 }
 
 #[test]

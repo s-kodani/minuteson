@@ -174,7 +174,7 @@ impl Storage {
     fn finalize_legacy_recording(&self, session_id: &str) -> Result<RecordingSession, String> {
         crate::operation_observation::stage("checking_audio", None, "bytes");
         let session = {
-            let connection = crate::operation_observation::lock(&self.connection)?;
+            let connection = self.connection.observed_lock()?;
             load_session(&connection, session_id)?.ok_or("録音セッションが見つかりません")?
         };
         let _meeting_owner = self.begin_meeting_work(&session.meeting_id, "recording", None)?;
@@ -198,7 +198,9 @@ impl Storage {
         ) {
             return Err("録音が確定可能な状態ではありません".into());
         }
-        let already_registered: bool = crate::operation_observation::lock(&self.connection)?
+        let already_registered: bool = self
+            .connection
+            .observed_lock()?
             .query_row(
                 "SELECT audio_manifest_hash IS NOT NULL FROM recording_sessions WHERE id=?1",
                 [session_id],
@@ -220,15 +222,15 @@ impl Storage {
         {
             return Err("録音manifestは保存完了を示していません".into());
         }
-        let (stored_mode, stored_config): (String, String) = crate::operation_observation::lock(
-            &self.connection,
-        )?
-        .query_row(
-            "SELECT capture_mode, capture_config_json FROM recording_sessions WHERE id = ?1",
-            params![session_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .map_err(|error| error.to_string())?;
+        let (stored_mode, stored_config): (String, String) = self
+            .connection
+            .observed_lock()?
+            .query_row(
+                "SELECT capture_mode, capture_config_json FROM recording_sessions WHERE id = ?1",
+                params![session_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .map_err(|error| error.to_string())?;
         let config: RecordingConfig =
             serde_json::from_str(&stored_config).map_err(|error| error.to_string())?;
         config.validate()?;
@@ -401,7 +403,7 @@ impl Storage {
             return Err("原音声の検証中に録音manifestが変更されました".into());
         }
         self.require_data_writable()?;
-        let mut connection = crate::operation_observation::lock(&self.connection)?;
+        let mut connection = self.connection.observed_lock()?;
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|error| error.to_string())?;

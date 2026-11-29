@@ -207,7 +207,7 @@ fn save(
     if json.len() > MAX_JOURNAL {
         return Err("モデル整理記録が上限を超えています".into());
     }
-    let db = crate::operation_observation::lock(&storage.connection)?;
+    let db = storage.connection.observed_lock()?;
     let old = read(&db, &journal.source.record.package_id)?;
     if old
         .as_ref()
@@ -416,7 +416,7 @@ fn verify_remaining(
     check: &impl Fn() -> bool,
 ) -> Result<Directory, String> {
     {
-        let db = crate::operation_observation::lock(&storage.connection)?;
+        let db = storage.connection.observed_lock()?;
         scope(storage, &db, j, check)?;
     }
     let models = Directory::root(Path::new(&j.models_root))?;
@@ -617,7 +617,7 @@ pub(crate) fn plan(
 ) -> Result<Vec<Target>, String> {
     let mut targets = Vec::new();
     if applied_package.is_none() {
-        let db = crate::operation_observation::lock(&storage.connection)?;
+        let db = storage.connection.observed_lock()?;
         for id in journal_ids(&db)? {
             let journal = read(&db, &id)?.ok_or("整理記録がありません")?;
             if !journal.complete() {
@@ -638,7 +638,7 @@ pub(crate) fn plan(
     if !groups.values().any(|group| group.len() > 1) {
         return Ok(targets);
     }
-    let db = crate::operation_observation::lock(&storage.connection)?;
+    let db = storage.connection.observed_lock()?;
     let selected = super::super::super::model_profiles::current_packages(&db)?;
     let pending = pending_keepers(&db)?;
     for group in groups.values().filter(|group| group.len() > 1) {
