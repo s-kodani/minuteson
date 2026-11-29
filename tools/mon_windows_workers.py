@@ -76,6 +76,23 @@ def extract(archive,target):
         (target/'.complete').write_text('verified source\n',encoding='utf8')
     return target/'tree'
 
+def worker_index(package, vulkan):
+    index = []
+    for engine, name in shared.NAMES.items():
+        primary = package / (name + '.exe')
+        item = dict(protocol=1, engine=engine, name=primary.name,
+                    bytes=primary.stat().st_size, sha256=runtime.digest(primary))
+        if engine == 'whisper':
+            item['whisperWholeInput'] = shared.WHISPER_WHOLE_INPUT_PROTOCOL
+        if vulkan and engine in ('whisper', 'llama'):
+            accelerated = package / (name.replace('-worker', '-vulkan-worker') + '.exe')
+            item['gpu'] = dict(name=accelerated.name, bytes=accelerated.stat().st_size,
+                               sha256=runtime.digest(accelerated))
+            if engine == 'whisper':
+                item['gpu']['whisperWholeInput'] = shared.WHISPER_WHOLE_INPUT_PROTOCOL
+        index.append(item)
+    return index
+
 def prepare(vulkan=False, jobs=4, package_root=None):
     if not isinstance(jobs,int) or not 1 <= jobs <= 64:raise ValueError('worker build jobs must be between 1 and 64')
     if vulkan:
@@ -120,6 +137,17 @@ def prepare(vulkan=False, jobs=4, package_root=None):
     for engine,source in roots.items():
         build=(ROOT/'.cache'/('vk'+engine[0]+'-'+source_stamp[:6])) if vulkan else CACHE/f'workers-build-{source_stamp}'/engine
         options=OPTIONS+['-DGGML_VULKAN='+('ON' if vulkan else 'OFF')]
+        if vulkan:
+            # MSBuild のコンパイラー検査が MAX_PATH を超えないようにする。
+            vulkan_cmake = source / 'ggml/src/ggml-vulkan/CMakeLists.txt'
+            text = vulkan_cmake.read_text(encoding='utf8')
+            shader_project = '    ExternalProject_Add(\n        vulkan-shaders-gen\n'
+            short_build = '        BINARY_DIR "${CMAKE_BINARY_DIR}/vsg"\n'
+            if shader_project + short_build not in text:
+                vulkan_cmake.write_text(
+                    shared.replace(text, shader_project, shader_project + short_build),
+                    encoding='utf8',
+                )
         if engine=='whisper':options+=['-DWHISPER_BUILD_TESTS=OFF','-DWHISPER_BUILD_EXAMPLES=ON']
         else:options+=['-DLLAMA_BUILD_COMMON=ON','-DLLAMA_BUILD_TESTS=OFF','-DLLAMA_BUILD_TOOLS=OFF','-DLLAMA_BUILD_EXAMPLES=OFF','-DLLAMA_BUILD_APP=OFF','-DLLAMA_BUILD_MTMD=OFF','-DLLAMA_OPENSSL=OFF']
         subprocess.run(['cmake','-S',str(source),'-B',str(build),'-G','Visual Studio 17 2022','-A','x64',*options],check=True)
@@ -129,13 +157,16 @@ def prepare(vulkan=False, jobs=4, package_root=None):
             candidates=list(build.rglob(name+'.exe'));candidates=[p for p in candidates if p.parent.name=='Release']
             if len(candidates)!=1:raise ValueError('worker output missing or ambiguous')
             output=name.replace('-worker','-vulkan-worker') if vulkan else name
-            shutil.copyfile(candidates[0],package/(output+'.exe'));runtime.sign(package/(output+'.exe'))
-    index=[dict(protocol=1,engine=engine,name=name+'.exe',bytes=(package/(name+'.exe')).stat().st_size,sha256=runtime.digest(package/(name+'.exe'))) for engine,name in shared.NAMES.items()]
-    if vulkan:
-        for item in index:
-            if item['engine'] in ('sherpa','asr-transducer'):continue
-            path=package/(shared.NAMES[item['engine']].replace('-worker','-vulkan-worker')+'.exe')
-            item['gpu']=dict(name=path.name,bytes=path.stat().st_size,sha256=runtime.digest(path))
+            binary=package/(output+'.exe')
+            shutil.copyfile(candidates[0],binary)
+            runtime.sign(binary)
+    # The Vulkan-only entry point reuses the packaged CPU worker. Check its
+    # actual bytes before advertising a capability for either package build.
+    shared.verify_whisper_protocol(package/'mon-whisper-worker.exe')
+    # Vulkan links the system loader, which may be absent on the build host.
+    if vulkan and (Path(os.environ['SystemRoot'])/'System32'/'vulkan-1.dll').is_file():
+        shared.verify_whisper_protocol(package/'mon-whisper-vulkan-worker.exe')
+    index=worker_index(package,vulkan)
     (package/'runtime-index.json').write_text(json.dumps(index,indent=2)+'\n',encoding='utf8')
     (package/('build-info-vulkan.json' if vulkan else 'build-info.json')).write_text(json.dumps(dict(recipeSha256=stamp,whisperSource=definition['sourceSha256'],llamaCommit=shared.LLAMA_COMMIT,sherpaCommit=shared.SHERPA_COMMIT,vulkan=vulkan,protocol=1),indent=2)+'\n',encoding='utf8')
     for engine,source in roots.items():shutil.copyfile(source/'LICENSE',package/(engine+'-MIT.txt'))

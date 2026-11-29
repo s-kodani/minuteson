@@ -14,7 +14,7 @@ set(WHISPER_BUILD_TESTS OFF)
 set(WHISPER_BUILD_EXAMPLES OFF)
 set(WHISPER_BUILD_SERVER OFF)
 add_subdirectory("${MON_WHISPER_SOURCE_DIR}" pinned-whisper EXCLUDE_FROM_ALL)
-add_executable(mon_whisper_whole_test_worker main.cpp)
+add_executable(mon_whisper_whole_test_worker main.cpp ../inference-worker/whisper-whole.cpp)
 target_include_directories(mon_whisper_whole_test_worker PRIVATE
   "${MON_JSON_INCLUDE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../inference-worker")
 target_compile_features(mon_whisper_whole_test_worker PRIVATE cxx_std_17)

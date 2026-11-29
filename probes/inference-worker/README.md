@@ -59,6 +59,27 @@ and `/usr/bin/time -l` in an environment allowing its resource queries. The test
 records actual load counts, stable worker PIDs, output equality, elapsed time,
 peak RSS and RSS after each unit. Smoke timings are not a controlled benchmark.
 
+## Whisper whole-input worker
+
+The bundled Whisper worker accepts `--mon-whisper-whole-v1` alongside
+`--mon-resident-v1`. The standalone whole-input CMake test builds the same
+implementation. The runtime index records `whisperWholeInput: 1` against the
+digest of each bundled Whisper executable, including the Windows Vulkan
+variant. Release signing refreshes the digest of the signed copy. The
+application's saved resident snapshot continues to record the worker identity
+used by the job.
+
+The macOS and Windows package builders verify both entry points before
+packaging. The Windows Vulkan handshake runs when the system loader is
+available. Verify inference on a device with a Vulkan driver by setting
+`MON_WHISPER_WHOLE_MODEL`, `MON_WHISPER_WHOLE_AUDIO` (a short synthetic mono
+PCM16 16 kHz WAV), and
+`MON_WHISPER_WHOLE_BACKEND=vulkan`, then running
+`python -X utf8 tests/check_whisper_whole.py <mon-whisper-vulkan-worker.exe>`.
+Record the device and driver version along with the model, worker, and audio
+digests. The same test accepts `cpu` and `metal` for those builds. These
+checks exercise the runtime; normal Whisper job registration still uses v4.
+
 ## Evaluated minutes optimizations
 
 The pinned llama worker additionally accepts `llama_tokenize` (vocabulary-only

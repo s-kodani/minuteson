@@ -86,7 +86,7 @@ impl Parameters {
             || parameters.resident_runtime.gpu.is_some()
             || parameters.resident_runtime.continuous_vad
             || parameters.optimization_version != Some(crate::current_formats::OPTIMIZATION)
-            || (parameters.expected_backend == Backend::Metal && !parameters.engine.use_gpu)
+            || (parameters.expected_backend != Backend::Cpu && !parameters.engine.use_gpu)
             || (parameters.engine.vad_model.is_some() && parameters.engine.vad_options.is_none())
             || (parameters
                 .engine

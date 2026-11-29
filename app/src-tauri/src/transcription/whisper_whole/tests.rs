@@ -195,9 +195,12 @@ fn native_whisper_whole_adapter() {
     let mut params = request(&worker, &model, &audio, &root, frames);
     params.load_timeout = Duration::from_secs(60);
     params.inference_timeout = Duration::from_secs(90);
-    if std::env::var("MON_WHISPER_WHOLE_BACKEND").as_deref() == Ok("metal") {
-        params.backend = Backend::Metal;
-    }
+    params.backend = match std::env::var("MON_WHISPER_WHOLE_BACKEND").as_deref() {
+        Ok("cpu") | Err(std::env::VarError::NotPresent) => Backend::Cpu,
+        Ok("metal") => Backend::Metal,
+        Ok("vulkan") => Backend::Vulkan,
+        other => panic!("unknown whole-input backend: {other:?}"),
+    };
     let result = run(&params, params.attempt(), &DENY_CANCEL, &mut |_| Ok(()))
         .unwrap()
         .unwrap();

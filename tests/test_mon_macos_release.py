@@ -181,6 +181,8 @@ class ReleaseTests(unittest.TestCase):
             binary = self.file(workers / name, ("synthetic " + name).encode())
             binary.chmod(0o755)
             entries.append({"protocol":1,"engine":engine,"name":name,"bytes":binary.stat().st_size,"sha256":release.digest(binary)})
+            if engine == "whisper":
+                entries[-1]["whisperWholeInput"] = 1
         self.file(workers / "runtime-index.json", json.dumps(entries).encode())
         for name in ("whisper-MIT.txt", "llama-MIT.txt", "nlohmann-MIT.txt", "sherpa-Apache-2.0.txt", "build-info.json"):
             self.file(workers / name)
@@ -552,6 +554,16 @@ class ReleaseTests(unittest.TestCase):
         index.write_text(json.dumps(entries))
         with self.assertRaises(ValueError):
             release.verify_inference_runtime(self.app)
+
+    def test_worker_index_requires_exact_whisper_whole_input_version(self):
+        index = self.app / "Contents/Resources/inference-runtime/runtime-index.json"
+        entries = json.loads(index.read_text())
+        for unsupported in (True, 2, None):
+            with self.subTest(unsupported=unsupported):
+                entries[0]["whisperWholeInput"] = unsupported
+                index.write_text(json.dumps(entries))
+                with self.assertRaisesRegex(ValueError, "whole-input capability"):
+                    release.verify_inference_runtime(self.app)
 
     def test_changed_asr_archive_refuses_release_before_sign_or_upload(self):
         archive = self.app / "Contents/Resources/asr-runtime/whisper-runtime.tar"

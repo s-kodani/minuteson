@@ -14,6 +14,23 @@ import mon_windows_workers as workers
 
 
 class WorkerExtractionTests(unittest.TestCase):
+    def test_whisper_capability_is_bound_to_each_packaged_binary(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            package = Path(temporary)
+            for name in (*workers.shared.NAMES.values(), 'mon-whisper-vulkan-worker', 'mon-llama-vulkan-worker'):
+                (package / (name + '.exe')).write_bytes(name.encode('ascii'))
+            cpu = {item['engine']: item for item in workers.worker_index(package, False)}
+            self.assertEqual(cpu['whisper']['whisperWholeInput'], 1)
+            self.assertNotIn('gpu', cpu['whisper'])
+            index = {item['engine']: item for item in workers.worker_index(package, True)}
+            self.assertEqual(index['whisper']['whisperWholeInput'], 1)
+            self.assertEqual(index['whisper']['gpu']['whisperWholeInput'], 1)
+            for entry in (index['whisper'], index['whisper']['gpu']):
+                binary = package / entry['name']
+                self.assertEqual(entry['sha256'], hashlib.sha256(binary.read_bytes()).hexdigest())
+            self.assertNotIn('whisperWholeInput', index['llama'])
+            self.assertNotIn('whisperWholeInput', index['llama']['gpu'])
+
     @unittest.skipIf(os.name == 'nt', 'directory links require Windows privileges')
     def test_sync_rejects_linked_destination_parent_before_copying(self):
         with tempfile.TemporaryDirectory() as temporary:

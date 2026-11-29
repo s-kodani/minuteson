@@ -40,6 +40,7 @@ class PersistentWorkerBuildTests(unittest.TestCase):
                      patch.object(runtime, 'patch_llama', side_effect=self.patch_source),
                      patch.object(runtime.asr, 'command', side_effect=self.command),
                      patch.object(runtime.asr, 'verify_binary'),
+                     patch.object(runtime, 'verify_whisper_protocol'),
                      patch.object(bundle, 'assemble', side_effect=self.assemble)):
             mock.start()
             self.addCleanup(mock.stop)
@@ -112,6 +113,8 @@ class PersistentWorkerBuildTests(unittest.TestCase):
         packaged = (package / compiled.name).read_bytes()
         self.assertEqual(packaged, unsigned + b' stripped signed')
         index = json.loads((package / 'runtime-index.json').read_text())
+        whisper = next(item for item in index if item['engine'] == 'whisper')
+        self.assertEqual(whisper['whisperWholeInput'], 1)
         llama = next(item for item in index if item['name'] == compiled.name)
         self.assertEqual(llama['bytes'], len(packaged))
         self.assertEqual(llama['sha256'], hashlib.sha256(packaged).hexdigest())

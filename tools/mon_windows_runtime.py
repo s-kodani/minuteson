@@ -214,15 +214,12 @@ def dump(data,path):
     path.write_bytes(data)
 
 def build_whisper():
+    from mon_windows_workers import extract
+
     definition=json.loads((ROOT/'app/model-catalog/whisper-runtime-build.json').read_text(encoding="utf8"))
     archive=acquire(definition['sourceUrl'],definition['sourceBytes'],definition['sourceSha256'])
-    source=CACHE/'whisper-source'
-    if not source.exists():
-        with tarfile.open(archive) as tar:
-            if any(not (m.isdir() or m.isfile()) or '..' in Path(m.name).parts or Path(m.name).is_absolute() for m in tar.getmembers()):
-                raise ValueError('unsafe source archive')
-            tar.extractall(source,filter='data')
-    source=next(source.iterdir())
+    # CLI のビルドに不要なモバイルサンプルを除き、展開パスを短縮する。
+    source=extract(archive,CACHE/'whisper-source')
     build=CACHE/'whisper-build'
     options=['-DBUILD_SHARED_LIBS=OFF','-DGGML_NATIVE=OFF','-DGGML_OPENMP=OFF','-DGGML_VULKAN=OFF','-DGGML_BACKEND_DL=OFF','-DWHISPER_BUILD_TESTS=OFF','-DWHISPER_BUILD_EXAMPLES=ON','-DGGML_AVX=OFF','-DGGML_AVX2=OFF','-DGGML_FMA=OFF','-DGGML_F16C=OFF','-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded']
     subprocess.run(['cmake','-S',str(source),'-B',str(build),'-G','Visual Studio 17 2022','-A','x64',*options],check=True)

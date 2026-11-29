@@ -319,6 +319,10 @@ def verify_inference_runtime(app, team=None):
         fields = {"protocol", "engine", "name", "bytes", "sha256"}
         if item["engine"] == "asr-transducer" and item.get("continuousVad") is True:
             fields.add("continuousVad")
+        if item["engine"] == "whisper":
+            fields.add("whisperWholeInput")
+            if type(item.get("whisperWholeInput")) is not int or item["whisperWholeInput"] != 1:
+                raise ValueError("Whisper whole-input capability is missing or unsupported")
         if (set(item) != fields
                 or item["protocol"] != 1 or item["name"] != expected[item["engine"]]):
             raise ValueError("worker identity is invalid")
