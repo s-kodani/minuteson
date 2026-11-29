@@ -66,6 +66,16 @@ impl Storage {
         cancelled: &impl Fn() -> bool,
         progress: &impl Fn(u64, u64),
     ) -> Result<(), String> {
+        self.publish_wav_with_cleanup(meeting, cancelled, progress, true)
+    }
+
+    pub(super) fn publish_wav_with_cleanup(
+        &self,
+        meeting: &str,
+        cancelled: &impl Fn() -> bool,
+        progress: &impl Fn(u64, u64),
+        resume: bool,
+    ) -> Result<(), String> {
         let _owner = self.begin_meeting_work(meeting, "audio_cleanup", None)?;
         let existing = {
             let db = self
@@ -142,16 +152,8 @@ impl Storage {
             None,
             "files",
         );
-        self.finish_single_wav_cleanup(meeting, cancelled)?;
+        cleanup::finish(self, meeting, resume && existing.is_some(), cancelled)?;
         self.clear_startup_diagnostic(meeting, "audio_recovery");
         Ok(())
-    }
-
-    fn finish_single_wav_cleanup(
-        &self,
-        meeting: &str,
-        cancelled: &impl Fn() -> bool,
-    ) -> Result<(), String> {
-        cleanup::finish(self, meeting, cancelled)
     }
 }

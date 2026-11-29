@@ -445,7 +445,6 @@ impl TestDirectory {
         if entries.len() > FILES.len() {
             return Err("一時保存先に未登録のファイルがあります。削除していません".into());
         }
-        #[cfg(windows)]
         let mut identities = std::collections::BTreeMap::new();
         for entry in &entries {
             let name = entry.file_name();
@@ -469,16 +468,36 @@ impl TestDirectory {
                 entry.file_name(),
                 crate::windows_files::Identity::file(&validated)?,
             );
-            #[cfg(not(windows))]
+            #[cfg(unix)]
+            identities.insert(
+                entry.file_name(),
+                validated.metadata().map_err(|e| e.to_string())?,
+            );
+            #[cfg(not(any(windows, unix)))]
             let _ = validated;
         }
         #[cfg(unix)]
         {
             use std::os::fd::AsRawFd;
+            use std::os::unix::fs::MetadataExt;
             for entry in entries {
                 self.check_owner()?;
-                let name = std::ffi::CString::new(entry.file_name().as_encoded_bytes())
+                let leaf = entry.file_name();
+                let observed = &identities[&leaf];
+                let name = leaf.to_str().ok_or("一時ファイル名が不正です")?;
+                let current = self
+                    .open(name, observed.len())?
+                    .metadata()
                     .map_err(|e| e.to_string())?;
+                if current.dev() != observed.dev()
+                    || current.ino() != observed.ino()
+                    || current.created().map_err(|e| e.to_string())?
+                        != observed.created().map_err(|e| e.to_string())?
+                {
+                    return Err("回収対象の一時ファイルが変更されています".into());
+                }
+                let name =
+                    std::ffi::CString::new(leaf.as_encoded_bytes()).map_err(|e| e.to_string())?;
                 if unsafe { libc::unlinkat(self.pin.as_raw_fd(), name.as_ptr(), 0) } != 0 {
                     return Err(std::io::Error::last_os_error().to_string());
                 }
