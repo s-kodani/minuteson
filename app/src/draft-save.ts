@@ -152,7 +152,7 @@ export type PendingEditReason = "leave" | "tab" | "transcription";
 export class TranscriptOperationBusy extends Error {}
 type FlushEdits = (reason: PendingEditReason) => Promise<void>;
 type HasPendingEdits = (reason: PendingEditReason) => boolean;
-type PendingEditExport = { kind: "minutes" | "transcript" | "minutes_prompts" | "vocabulary"; meetingId?: string; input: unknown };
+type PendingEditExport = { kind: "minutes" | "transcript" | "minutes_prompts"; meetingId?: string; input: unknown };
 const pendingEdits = new Map<FlushEdits, { hasPending: HasPendingEdits; exportPending?: () => PendingEditExport }>();
 
 export function registerPendingEdits(flush: FlushEdits, hasPending: HasPendingEdits = () => true, exportPending?: () => PendingEditExport): () => void {

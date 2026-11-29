@@ -497,24 +497,6 @@ impl Fixture {
                 .unwrap(),
             1
         );
-        assert_eq!(
-            db.query_row(
-                "SELECT count(*) FROM vocabulary_entries WHERE scope_id='global'",
-                [],
-                |r| r.get::<_, i64>(0),
-            )
-            .unwrap(),
-            1
-        );
-        assert_eq!(
-            db.query_row(
-                "SELECT term FROM vocabulary_entries WHERE id='global-term' AND scope_id='global'",
-                [],
-                |r| r.get::<_, String>(0),
-            )
-            .unwrap(),
-            "点検日"
-        );
     }
 }
 #[test]

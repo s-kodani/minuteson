@@ -16,7 +16,6 @@ pub struct AsrConfig {
     pub vad_options: Option<super::vad::VadOptions>,
     pub threads: u32,
     pub use_gpu: bool,
-    pub prompt: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend: Option<BackendBinding>,
 }
@@ -31,8 +30,8 @@ impl AsrConfig {
                 return Err("このバックエンドはVAD区間の重なりに対応していません".into());
             }
         }
-        if !(1..=64).contains(&self.threads) || self.prompt.chars().count() > 8000 {
-            return Err("文字起こしのスレッド数または用語ヒントが不正です".into());
+        if !(1..=64).contains(&self.threads) {
+            return Err("文字起こしのスレッド数が不正です".into());
         }
         Ok(())
     }
@@ -119,8 +118,6 @@ pub(crate) struct Descriptor {
     pub supports_vad: bool,
     pub supports_vad_overlap: bool,
     pub default_vad: super::vad::VadOptions,
-    pub vocabulary_method: &'static str,
-    pub vocabulary_description: &'static str,
     pub max_input_seconds: u32,
 }
 
@@ -146,31 +143,17 @@ pub(crate) trait AsrAdapter: Sync {
         config: &AsrConfig,
         duration: i64,
     ) -> Result<Vec<Segment>, String>;
-    fn parse_saved_result(
-        &self,
-        bytes: &[u8],
-        config: &AsrConfig,
-        duration: i64,
-    ) -> Result<super::SavedRecognition, String> {
-        Ok((self.parse_result(bytes, config, duration)?, Vec::new()))
-    }
     fn guarded(
         &self,
         config: &AsrConfig,
         directory: &Path,
         duration: i64,
         _check: bool,
-        _hinted: bool,
-        _vocabulary: Option<&crate::storage::VocabularySnapshot>,
         cancelled: &dyn Fn() -> bool,
-    ) -> Result<Option<super::guard::Outcome>, mon_contracts::ProcessingError> {
+    ) -> Result<Option<std::path::PathBuf>, mon_contracts::ProcessingError> {
         Ok(self
             .recognize(config, directory, duration, cancelled)?
-            .map(|_| super::guard::Outcome {
-                selected: directory.join("result.json"),
-                rejected: None,
-                reasons: vec![],
-            }))
+            .map(|_| directory.join("result.json")))
     }
     fn logical_output(
         &self,
@@ -277,9 +260,6 @@ impl AsrAdapter for WhisperAdapter {
             supports_vad: true,
             supports_vad_overlap: true,
             default_vad: Default::default(),
-            vocabulary_method: "whisper-vocabulary-v2",
-            vocabulary_description:
-                "対応：表記・読み。用語と読みを文章のヒントとして渡します。補足は保存・表示用です。",
             max_input_seconds: 30,
         }
     }
@@ -306,11 +286,9 @@ impl AsrAdapter for WhisperAdapter {
         d: &Path,
         t: i64,
         check: bool,
-        hinted: bool,
-        vocabulary: Option<&crate::storage::VocabularySnapshot>,
         cancelled: &dyn Fn() -> bool,
-    ) -> Result<Option<super::guard::Outcome>, mon_contracts::ProcessingError> {
-        super::guard::run(c, d, t, check, hinted, vocabulary, &|| cancelled())
+    ) -> Result<Option<std::path::PathBuf>, mon_contracts::ProcessingError> {
+        super::guard::run(c, d, t, check, check, &|| cancelled())
     }
     fn logical_output(
         &self,
@@ -341,8 +319,6 @@ impl AsrAdapter for TransducerAdapter {
                 samples_overlap_ms: 0,
                 ..Default::default()
             },
-            vocabulary_method: "transducer-hotwords-v1",
-            vocabulary_description: "対応：表記のみ。登録した表記で文字起こしされやすくします。読み・補足は保存・表示用です。",
             max_input_seconds: 30,
         }
     }
@@ -366,14 +342,6 @@ impl AsrAdapter for TransducerAdapter {
     }
     fn parse_result(&self, b: &[u8], c: &AsrConfig, t: i64) -> Result<Vec<Segment>, String> {
         super::transducer::parse(b, c, t)
-    }
-    fn parse_saved_result(
-        &self,
-        bytes: &[u8],
-        config: &AsrConfig,
-        duration: i64,
-    ) -> Result<super::SavedRecognition, String> {
-        super::transducer::parse_with_diagnostics(bytes, config, duration)
     }
 }
 
@@ -405,7 +373,6 @@ mod tests {
             vad_options: None,
             threads: 4,
             use_gpu: false,
-            prompt: String::new(),
             backend: if id == WHISPER {
                 None
             } else {
@@ -421,71 +388,6 @@ mod tests {
                 })
             },
         }
-    }
-    #[test]
-    fn transcription_saved_result_supports_old_and_new_hotword_diagnostics() {
-        use mon_contracts::HotwordRejectionReason::{
-            OutsideVocabulary, ReservedSyntax, Unknown, Whitespace,
-        };
-        let config = config(TRANSDUCER);
-        let adapter = adapter(&config).unwrap();
-        let mut models = config
-            .backend
-            .as_ref()
-            .unwrap()
-            .files
-            .iter()
-            .map(|(slot, proof)| (slot.clone(), proof.path.clone()))
-            .collect::<BTreeMap<_, _>>();
-        models.insert("model".into(), config.model.path.clone());
-        let mut output = json!({
-            "schemaVersion":1, "backendId":TRANSDUCER, "models":models, "durationUs":1_000_000,
-            "segments":[], "tokens":[], "ignoredHotwords":["C#","A/B","New York","𠮷","?"]
-        });
-        let parse = |value: &serde_json::Value| {
-            adapter
-                .parse_saved_result(&serde_json::to_vec(value).unwrap(), &config, 1_000_000)
-                .map(|(_, ignored)| ignored)
-        };
-        let legacy = parse(&output).unwrap();
-        assert_eq!(
-            legacy.iter().map(|word| word.reason).collect::<Vec<_>>(),
-            vec![Unknown; 5]
-        );
-        output["ignoredHotwordDetails"] = json!([
-            {"term":"C#","reason":"reservedSyntax"}, {"term":"A/B","reason":"reservedSyntax"},
-            {"term":"New York","reason":"whitespace"}, {"term":"𠮷","reason":"outsideVocabulary"},
-            {"term":"?","reason":"futureReason"}
-        ]);
-        let current = parse(&output).unwrap();
-        assert_eq!(
-            current.iter().map(|word| word.reason).collect::<Vec<_>>(),
-            [
-                ReservedSyntax,
-                ReservedSyntax,
-                Whitespace,
-                OutsideVocabulary,
-                Unknown
-            ]
-        );
-        let mut merged = Some(BTreeMap::new());
-        super::super::collect_ignored_hotwords(&mut merged, legacy);
-        super::super::collect_ignored_hotwords(&mut merged, current.clone());
-        super::super::collect_ignored_hotwords(&mut merged, current);
-        let merged = merged.unwrap();
-        assert_eq!(merged.len(), 5);
-        assert_eq!(merged["C#"], ReservedSyntax);
-
-        output["ignoredHotwordDetails"][0]["term"] = json!("different");
-        assert!(parse(&output).is_err());
-        output
-            .as_object_mut()
-            .unwrap()
-            .remove("ignoredHotwordDetails");
-        output["ignoredHotwords"] = json!(vec!["MON"; 1001]);
-        assert!(parse(&output).is_err());
-        output["ignoredHotwords"] = json!(["界".repeat(267)]);
-        assert!(parse(&output).is_err());
     }
 
     #[test]
@@ -506,7 +408,7 @@ mod tests {
                     .map(|(k, f)| (k.clone(), f.path.clone()))
                     .collect::<BTreeMap<_, _>>();
                 models.insert("model".into(), c.model.path.clone());
-                json!({"schemaVersion":1,"backendId":id,"models":models,"durationUs":1_000_000,"segments":[{"startUs":100_000,"endUs":500_000,"text":"確認します"}],"tokens":[],"ignoredHotwords":[]})
+                json!({"schemaVersion":1,"backendId":id,"models":models,"durationUs":1_000_000,"segments":[{"startUs":100_000,"endUs":500_000,"text":"確認します"}],"tokens":[]})
             };
             let result = a
                 .parse_result(&serde_json::to_vec(&value).unwrap(), &c, 1_000_000)
@@ -519,11 +421,6 @@ mod tests {
                     text: "確認します".into()
                 }]
             );
-            assert!(a
-                .parse_saved_result(&serde_json::to_vec(&value).unwrap(), &c, 1_000_000)
-                .unwrap()
-                .1
-                .is_empty());
             if id == WHISPER {
                 value["params"]["language"] = json!("en");
             } else {

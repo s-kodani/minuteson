@@ -40,7 +40,8 @@ fn new_jobs_still_freeze_v4_for_whisper_and_reazon_speech() {
     let (spec, checkpoint) = storage.fixed_job_input(&whisper.id).unwrap();
     assert_eq!(spec.parameters["schemaVersion"], 4);
     assert_eq!(spec.parameters["residentRuntime"]["engine"], "whisper");
-    assert_eq!(spec.parameters["vocabulary"]["actualPrompt"], "点検日");
+    assert!(spec.parameters.get("vocabulary").is_none());
+    assert!(spec.parameters["engine"].get("prompt").is_none());
     assert!(spec.parameters.get("executionMode").is_none() && checkpoint.is_none());
     storage
         .finish_job(&whisper.id, 0, "cancelled", None)
@@ -61,10 +62,8 @@ fn new_jobs_still_freeze_v4_for_whisper_and_reazon_speech() {
         spec.parameters["residentRuntime"]["engine"],
         "asr-transducer"
     );
-    assert_eq!(
-        spec.parameters["vocabulary"]["method"],
-        "transducer-hotwords-v1"
-    );
+    assert!(spec.parameters.get("vocabulary").is_none());
+    assert!(spec.parameters["engine"].get("prompt").is_none());
     assert!(spec.parameters.get("executionMode").is_none() && checkpoint.is_none());
 }
 
@@ -80,24 +79,10 @@ fn fingerprint_bytes(fingerprint: &Fingerprint) -> serde_json::Value {
     json!({"path": fingerprint.path, "size": fingerprint.size, "sha256": fingerprint.sha256})
 }
 
-// 移動前の origin/main (062caa06) が保存する v4 の内容を組み立てる。
-// 音声・スナップショットのIDやパスは、このテストで払い出された値を使う。
+// 現行の v4 固定条件を組み立て、保存されたバイト列と照合する。
+// 音声のIDやパスは、このテストで払い出された値を使う。
 fn assert_original_spec(storage: &Storage, meeting: &str, config: &AsrConfig, job: &JobSnapshot) {
     let (source, known) = storage.recorded_analysis_input(meeting).unwrap();
-    let vocabulary: String = storage
-        .connection
-        .lock()
-        .unwrap()
-        .query_row(
-            "SELECT payload_json FROM vocabulary_snapshots WHERE job_id = ?1",
-            [&job.id],
-            |row| row.get(0),
-        )
-        .unwrap();
-    let vocabulary: serde_json::Value = serde_json::from_str(&vocabulary).unwrap();
-    assert_eq!(vocabulary["actualPrompt"], "点検日");
-    assert_eq!(vocabulary["method"], "whisper-vocabulary-v2");
-
     let worker_file = format!("#!/usr/bin/python3\n{WORKER}");
     let worker = json!({
         "protocol": 1,
@@ -117,7 +102,6 @@ fn assert_original_spec(storage: &Storage, meeting: &str, config: &AsrConfig, jo
             "vadModel": null,
             "threads": 1,
             "useGpu": false,
-            "prompt": "点検日",
         },
         "units": [
             {"trackIndex": 0, "coreFirst": 0, "coreEnd": 1_920_000,
@@ -125,7 +109,6 @@ fn assert_original_spec(storage: &Storage, meeting: &str, config: &AsrConfig, jo
             {"trackIndex": 0, "coreFirst": 1_920_000, "coreEnd": 1_984_000,
              "windowFirst": 1_888_000, "windowEnd": 1_984_000, "runIndex": 0},
         ],
-        "vocabulary": vocabulary,
         "knownInput": known.unwrap(),
         "recognitionPolicy": "adaptiveRecoveryV3",
     });

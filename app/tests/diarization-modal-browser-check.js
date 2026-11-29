@@ -22,10 +22,6 @@ async (page) => {
   check(await page.locator("dialog[open]").count() === 0, "count dismissal left its owner open");
   check(await entry.evaluate(e => e === document.activeElement), "count dismissal lost the speaker-list entry");
   await page.getByRole("button", { name: owner, exact: true }).click();
-  await modal(owner).getByRole("button", { name: "会議別用語（任意）", exact: true }).click();
-  await modal("会議別用語（任意）").waitFor();
-  check(await page.locator("dialog[open]").count() === 1, "vocabulary opened another boundary");
-  await close("会議別用語（任意）");
   await close(owner);
   await page.getByRole("tab", { name: "議事録", exact: true }).click();
   await page.getByRole("tab", { name: "文字起こし", exact: true }).click();
@@ -33,5 +29,5 @@ async (page) => {
   await entry.click();
   check(await number.inputValue() === "7", "owner and tab roundtrip remounted count state");
   await close(counts);
-  return { passed: 3, results: ["same native boundary and parent focus", "owner and vocabulary roundtrip", "tab return retains counts without automatic opening"] };
+  return { passed: 3, results: ["same native boundary and parent focus", "owner roundtrip", "tab return retains counts without automatic opening"] };
 }

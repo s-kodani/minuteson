@@ -125,9 +125,6 @@ button:disabled { opacity:.5; }
 .analysis-engine-view :is(input:not([type=checkbox]),select,textarea) { width:100%; min-width:0; min-height:40px; padding:9px 12px; border:1px solid var(--input-border); border-radius:8px; background:var(--surface); color:var(--text); font-family:inherit; font-size:13px; line-height:20px; }
 .analysis-engine-view textarea { min-height:80px; resize:vertical; }
 .analysis-engine-view input[type=number] { max-width:110px; }
-.meeting-vocabulary-view:not([hidden]) { display:grid; gap:16px; min-width:0; }
-.meeting-vocabulary-view>h2 { margin:0; font-size:19px; }
-.meeting-vocabulary-view .vocabulary-list { margin:0; }
 .options-dialog .issue-status { max-height:none; overflow:visible; }
 .options-dialog label { font-size:13px; }
 .options-dialog input:not([type=checkbox]):not([type=radio]),.options-dialog select { max-width:100%; }
@@ -406,7 +403,6 @@ button:disabled { opacity:.5; }
 .preview-columns>section { min-width:0; }
 .card-actions { flex-wrap:wrap; }
 .analysis-actions>span,.transcript-actions>span { align-self:center; }
-.vocabulary-list .analysis-actions label { gap:8px; }
 .action-error:has(>button) { display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; }
 .action-error>button { flex:none; max-width:100%; }
 .meeting-search,.meeting-form-row input { min-height:40px; padding:9px 12px; font-size:13px; line-height:20px; }
@@ -432,7 +428,6 @@ button:disabled { opacity:.5; }
 @media(forced-colors:active) {
   :root select:where(:not([multiple])) { -webkit-appearance:auto; appearance:auto; background-image:none; }
 }
-.vocabulary-list input[type=checkbox] { margin:0; flex:none; }
 .meeting-detail-content .minutes-card { padding:var(--tab-header-padding-top) var(--tab-content-padding-inline) 24px; gap:12px; }
 .meeting-detail-content .minutes-card>.card-head { gap:12px; }
 .transcript-main>.transcript-actions:first-child { min-height:32px; }
@@ -456,18 +451,12 @@ button:disabled { opacity:.5; }
 .version-row { flex-wrap:wrap; gap:12px; }
 .version-row>div { min-width:0; overflow-wrap:anywhere; }
 .version-row>.analysis-actions { margin:0; }
-.vocabulary-list article { display:grid; gap:12px; }
-.vocabulary-list label { min-width:0; gap:8px; font-size:13px; line-height:20px; }
-.vocabulary-list :is(input:not([type=checkbox]),textarea) { min-width:0; max-width:100%; padding:9px 12px; font-size:13px; line-height:20px; }
-.vocabulary-list input:not([type=checkbox]) { min-height:40px; }
-.vocabulary-list article>.analysis-actions { margin:0; align-items:center; }
 .options-dialog-content>:is(p,.analysis-actions,.prompt-label,.analysis-settings) { margin-block:0; }
 .model-download-settings label:has(>input[type=file]) { display:grid; gap:8px; margin-block:0; }
 .model-download-settings input[type=file] { min-width:0; max-width:100%; font-size:13px; }
 .model-download-settings input[type=file]::file-selector-button { margin-right:12px; padding:8px 12px; border:1px solid var(--border); border-radius:8px; background:var(--surface); color:var(--text); font:inherit; }
 .model-download [aria-label="未確定のモデル取得操作"] { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
 .model-download [aria-label="未確定のモデル取得操作"]>p { flex-basis:100%; margin:0; }
-.import-dialog nav[aria-label="取り込み用語のページ"] { display:flex; align-items:center; flex-wrap:wrap; gap:10px 12px; margin-block:12px; }
 .transcript-pages { flex-wrap:wrap; gap:10px 12px; }
 .transcript-pages :is(form,label) { min-width:0; flex-wrap:wrap; gap:8px; }
 .transcript-pages input[type=number] { min-height:var(--action-height,40px); padding:calc((var(--action-height,40px) - var(--action-line-height,20px) - 2px) / 2) 10px; font-size:var(--action-font-size,13px); line-height:var(--action-line-height,20px); border-radius:8px; }
@@ -497,19 +486,10 @@ button:disabled { opacity:.5; }
 .import-dialog .import-profile-field { display:grid; gap:8px; min-width:0; }
 .import-dialog .import-profile-field label { margin:0; font-size:13px; }
 .import-dialog .import-profile-field select { width:100%; min-width:0; }
-.import-dialog .import-vocabulary-entry { display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-width:0; }
-.import-dialog.import-vocabulary-view>.common-modal-replacement:not([hidden]) { display:grid; gap:16px; min-width:0; }
-.import-dialog.import-vocabulary-view .common-modal-replacement>h2 { margin:0; font-size:19px; }
-.import-dialog fieldset.import-vocabulary-fields { grid-template-columns:minmax(0,1fr); }
-.import-vocabulary-fields .import-term { display:grid; gap:12px; min-width:0; }
-.import-vocabulary-fields .import-term label { min-width:0; margin:0; gap:8px; font-size:13px; line-height:20px; }
-.import-vocabulary-fields .import-term :is(input:not([type=checkbox]),textarea) { min-width:0; width:100%; padding:9px 12px; border:1px solid var(--input-border); border-radius:8px; background:var(--surface); color:var(--text); font-size:13px; line-height:20px; }
-.import-vocabulary-fields .import-term input:not([type=checkbox]) { min-height:40px; }
-.import-vocabulary-fields .import-term textarea { resize:vertical; }
 .import-dialog .analysis-actions { margin:0; padding:16px 0 0; }
 @media(min-width:600px) {
   .import-dialog fieldset { grid-template-columns:minmax(0,2fr) minmax(0,1fr); align-items:start; }
-  .import-dialog fieldset>:is(p,.import-vocabulary-entry) { grid-column:1 / -1; }
+  .import-dialog fieldset>p { grid-column:1 / -1; }
 }
 @media(max-width:480px) {
   .common-modal.import-dialog .import-info { grid-template-columns:minmax(0,1fr); row-gap:4px; }

@@ -67,7 +67,6 @@ export async function installPlainMinutesWindowFixture(page) {
         if (cmd === "get_asr_preferences") return {id:"whisper_profiles",lockVersion:0,payload:{standard:copy(analysisEngine),highAccuracy:copy(analysisEngine)}};
         if (cmd === "get_meeting_analysis_audio") return {tracks:[]};
         if (cmd === "get_diarization_preferences") {const engine={executablePath:"",segmentationModelPath:"",embeddingModelPath:"",runtimeLibraryPaths:[],threads:4,clusterThresholdMilli:800,windowShiftMilli:500,minDurationOnMs:0,minDurationOffMs:0};return {id:"sherpa_profiles",lockVersion:0,payload:{standard:copy(engine),highAccuracy:copy(engine)}};}
-        if (cmd === "get_meeting_vocabulary") return {global:{id:"global",lockVersion:0,payload:[]},meeting:{id:`meeting:${args.meetingId}`,lockVersion:0,payload:[]}};
         if (cmd === "get_minutes_preferences") return copy(data.pref);
         if (cmd === "save_minutes_preferences") { if(data.failPreferences)throw Error("模擬議事録設定保存失敗");if (data.pref.lockVersion!==args.expectedLockVersion) throw Error("stale preferences"); data.pref.payload=copy(args.payload); data.pref.lockVersion++; return copy(data.pref); }
         if (cmd === "get_minutes_source") return {meetingLockVersion:data.lock,currentId:args.meetingId === "m2" ? null : "analysis",contentHash:args.meetingId === "m2" ? null : analysis.contentHash,draft:args.meetingId === "m2" ? null : {id:data.td.id,lockVersion:data.td.lockVersion}};

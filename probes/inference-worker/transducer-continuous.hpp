@@ -65,7 +65,6 @@ static std::vector<Run> read_runs(const std::string &path, uint64_t frames) {
 
 class Scan {
     Stage &stage;
-    const std::string &hotwords;
     const uint64_t limit, pad, lookahead, preroll;
     std::vector<float> history, pcm;
     uint64_t accepted = 0, finalized = 0, empty_after_cut = 0;
@@ -77,9 +76,9 @@ class Scan {
     }
 
 public:
-    Scan(Stage &stage, const std::string &hotwords, uint64_t limit, uint64_t pad,
+    Scan(Stage &stage, uint64_t limit, uint64_t pad,
          uint64_t lookahead, uint64_t minimum_speech)
-        : stage(stage), hotwords(hotwords), limit(limit), pad(pad), lookahead(lookahead),
+        : stage(stage), limit(limit), pad(pad), lookahead(lookahead),
           preroll(2*(hop+lookahead)+minimum_speech), history(limit+preroll+2*pad+2*hop) {
         if (limit <= preroll+2*pad+hop) throw std::runtime_error("invalid ASR decoder limit");
         pcm.reserve(limit);
@@ -127,7 +126,7 @@ public:
                 pcm.clear();
                 for (auto i = first; i < last; ++i) pcm.push_back(history[i % history.size()]);
                 auto segments = mon_json::array();
-                decode(hotwords,pcm.data(),0,static_cast<int>(pcm.size()),segments,nullptr);
+                decode(pcm.data(),0,static_cast<int>(pcm.size()),segments,nullptr);
                 if (stage.cancelled()) return false;
                 stage.append({{"type","utterance"},{"index",finalized},{"first",run.first+first},
                               {"end",run.first+last},{"segments",std::move(segments)}});
@@ -213,12 +212,12 @@ static int transcribe_continuous(const std::map<std::string,std::string> &option
     const auto runs = read_runs(options.at("--runs"),wave.frames);
     Stage stage(options);
     if (stage.cancelled()) return 4;
-    const auto hints = prepare(options,static_cast<float>(seconds+4));
+    prepare(options,static_cast<float>(seconds+4));
     if (std::string(API(SherpaOnnxGetGitSha1)()) != "11afbd00")
         throw std::runtime_error("unsupported continuous VAD runtime");
     stage.append({{"type","started"},{"capability","continuous_vad_v1"},
-                  {"attemptId",options.at("--attempt-id")},{"ignoredHotwordDetails",hints.details}});
-    Scan scan(stage,hints.accepted,seconds*rate,uint64_t(padding*rate),lookahead,uint64_t(minimum*rate));
+                  {"attemptId",options.at("--attempt-id")}});
+    Scan scan(stage,seconds*rate,uint64_t(padding*rate),lookahead,uint64_t(minimum*rate));
     for (const auto &run : runs) {
         if (!scan.run(wave,run)) return 4;
     }

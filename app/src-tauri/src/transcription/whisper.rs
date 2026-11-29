@@ -289,9 +289,6 @@ fn run(
     if !config.use_gpu {
         command.arg("--no-gpu");
     }
-    if !config.prompt.is_empty() {
-        command.arg("--prompt").arg(&config.prompt);
-    }
     if config.vad_options.is_none_or(|v| v.enabled) {
         if let Some(vad) = &config.vad_model {
             command.arg("--vad").arg("--vad-model").arg(&vad.path);
@@ -400,7 +397,6 @@ mod tests {
                 vad_options: None,
                 threads: 1,
                 use_gpu: false,
-                prompt: "登録用語".into(),
             };
             let unit = root.path().join("unit");
             std::fs::create_dir(&unit).unwrap();
@@ -422,7 +418,6 @@ mod tests {
             );
             let args = std::fs::read_to_string(unit.join("args.log")).unwrap();
             assert_eq!(args.lines().any(|a| a == "--suppress-nst"), suppress);
-            assert!(args.contains("--prompt\n登録用語\n"));
             assert!(!args.contains("--suppress-regex"));
             let raw: serde_json::Value =
                 serde_json::from_slice(&std::fs::read(unit.join("result.json")).unwrap()).unwrap();
@@ -597,7 +592,6 @@ mod tests {
             vad_options: None,
             threads: 1,
             use_gpu: false,
-            prompt: String::new(),
         };
         let wav = root.path().join("source.wav");
         crate::test_support::write_wave(&wav);
@@ -646,7 +640,6 @@ mod tests {
             vad_options: Some(Default::default()),
             threads: 1,
             use_gpu: false,
-            prompt: String::new(),
         };
         let root = tempfile::tempdir().unwrap();
         let unit = root.path().join("model-check-standalone");
@@ -711,7 +704,6 @@ mod tests {
             vad_options: None,
             threads: 4,
             use_gpu: false,
-            prompt: String::new(),
         };
         config
             .verify(&crate::test_support::never_cancelled)
@@ -782,7 +774,6 @@ mod tests {
             vad_options: None,
             threads: 1,
             use_gpu: false,
-            prompt: String::new(),
         };
         let unit = directory.path().join("unit");
         std::fs::create_dir(&unit).unwrap();
@@ -817,7 +808,6 @@ mod tests {
             vad_options: None,
             threads: 1,
             use_gpu: false,
-            prompt: "点検日; $(false)".into(),
         };
         config
             .verify(&crate::test_support::never_cancelled)

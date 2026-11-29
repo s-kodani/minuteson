@@ -16,7 +16,6 @@ pub(super) const TABLES: &[&str] = &[
     "track_inputs",
     "meeting_audio_commits",
     "analysis_revisions",
-    "analysis_vocabulary_diagnostics",
     "speakers",
     "speaker_segments",
     "utterances",
@@ -27,9 +26,6 @@ pub(super) const TABLES: &[&str] = &[
     "processing_jobs",
     "job_checkpoints",
     "export_records",
-    "vocabulary_scopes",
-    "vocabulary_entries",
-    "vocabulary_snapshots",
     "diarization_manual_assignments",
     "analysis_flows",
     "post_analysis_intents",
@@ -147,7 +143,6 @@ pub(super) fn validate_scopes(db: &Connection) -> Result<(), String> {
         "SELECT EXISTS(SELECT 1 FROM analysis_flows f JOIN processing_jobs j ON j.id=f.transcription_job_id WHERE j.meeting_id!=f.meeting_id OR j.kind!='transcription')",
         "SELECT EXISTS(SELECT 1 FROM analysis_flows f JOIN processing_jobs j ON j.id=f.diarization_job_id WHERE j.meeting_id!=f.meeting_id OR j.kind!='diarization')",
         "SELECT EXISTS(SELECT 1 FROM audio_import_commits p JOIN file_assets f ON f.id=p.manifest_asset_id WHERE f.meeting_id!=p.meeting_id OR f.content_hash!=p.manifest_hash)",
-        "SELECT EXISTS(SELECT 1 FROM vocabulary_scopes WHERE (meeting_id IS NULL AND id!='global') OR (meeting_id IS NOT NULL AND id!='meeting:'||meeting_id))",
     ] {
         if db.query_row(sql, [], |r| r.get::<_, bool>(0)).map_err(|e| e.to_string())? {
             return Err("バックアップの会議・入力の参照が不正です".into());

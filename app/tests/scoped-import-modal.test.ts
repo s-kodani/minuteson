@@ -32,7 +32,7 @@ test("a closed retained import descriptor receives readiness without reopening i
   state.remove(view.id); assert.equal(state.getView(view.id), null);
 });
 
-test("import and vocabulary use the same persistent native boundary as meeting settings", () => {
+test("imports use the same persistent native boundary as meeting settings", () => {
   const importPanel = source("audio-import.tsx"), modal = source("scoped-modal.tsx"), scope = source("settings-modal-scope.tsx");
   assert.match(importPanel, /<ScopedModal title="音声を取り込む"/);
   assert.match(importPanel, /dialog=scope\?\.dialog\?\?ownDialog/);
@@ -60,10 +60,9 @@ test("import admission, input preservation and cancellation remain owned by the 
   assert.match(panel, /blocked=\{busy \|\| !!snapshot\?\.busy\}/);
   assert.match(panel, /restoreReady=\{!busy && !snapshot\?\.busy\}/);
   assert.match(panel, /if\(snapshotRef.current\?\.busy\|\|busy\)/);
-  assert.match(panel, /canStartImport\(snapshot,title,terms,common\?\.lockVersion\?\?null,recordingActive\)/);
+  assert.match(panel, /canStartImport\(snapshot,title,recordingActive\)/);
+  assert.match(panel, /invoke<ImportSnapshot>\("start_audio_import",\{request:\{token:snapshot.token,title:title.trim\(\),options:\{numSpeakers\}\}\}\)/);
   assert.match(panel, /JSON.stringify\(inputRef.current\) === expected && snapshotRef.current\?\.token === s.token/);
-  assert.match(panel, /persistentReplacement=\{vocabularyContent\}/);
-  assert.match(panel, /aria-controls=\{scope\?\.id\?\?"audio-import-dialog"\}/);
 });
 
 test("portaled import fields keep the same grid spacing without overriding hidden views", () => {

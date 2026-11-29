@@ -800,8 +800,6 @@ fn real_voiced_transcription(
         threads: engine.threads,
         use_gpu: engine.use_gpu,
         profile: "standard".into(),
-        prompt: String::new(),
-        expected_vocabulary: None,
     }
     .enqueue(&storage)
     .unwrap();

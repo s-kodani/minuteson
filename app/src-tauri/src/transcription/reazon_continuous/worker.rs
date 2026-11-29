@@ -1,6 +1,5 @@
 use super::*;
 use crate::{local_engine::Fingerprint, transcription::asr::Segment};
-use mon_contracts::{HotwordRejectionReason, IgnoredHotword};
 use uuid::Uuid;
 
 const POLICY: mon_native::process::Policy = mon_native::process::Purpose::Inference.policy();
@@ -16,7 +15,6 @@ enum Record {
     Started {
         capability: String,
         attempt_id: Uuid,
-        ignored_hotword_details: Vec<IgnoredHotword>,
     },
     Utterance {
         index: u64,
@@ -37,13 +35,11 @@ enum Record {
 
 pub(super) struct Output {
     pub(super) segments: Vec<Segment>,
-    pub(super) ignored: Vec<IgnoredHotword>,
 }
 
 struct Staged<'a> {
     attempt: Attempt,
     ranges: &'a [(u64, u64)],
-    prompt: &'a str,
     cap: u64,
     count: u64,
     last_end: u64,
@@ -65,30 +61,13 @@ impl Staged<'_> {
         if let Record::Started {
             capability,
             attempt_id,
-            ignored_hotword_details,
         } = record
         {
-            if self.output.is_some()
-                || capability != CAPABILITY
-                || attempt_id != self.attempt.id
-                || ignored_hotword_details.len() > transducer::MAX_IGNORED_HOTWORDS
-                || ignored_hotword_details.iter().any(|term| {
-                    term.term.len() > transducer::MAX_HOTWORD_BYTES
-                        || term.reason == HotwordRejectionReason::Unknown
-                        || !self.prompt.lines().any(|line| line == term.term)
-                })
-            {
-                return Err("連続 VAD の試行または用語診断が一致しません".into());
-            }
-            let mut ignored = ignored_hotword_details;
-            ignored.sort_by(|left, right| left.term.cmp(&right.term));
-            ignored.dedup_by(|left, right| left.term == right.term && left.reason == right.reason);
-            if ignored.windows(2).any(|pair| pair[0].term == pair[1].term) {
-                return Err("連続 VAD の用語診断が重複しています".into());
+            if self.output.is_some() || capability != CAPABILITY || attempt_id != self.attempt.id {
+                return Err("連続 VAD の試行が一致しません".into());
             }
             self.output = Some(Output {
                 segments: Vec::new(),
-                ignored,
             });
             return Ok(());
         }
@@ -240,7 +219,6 @@ pub(super) fn run(
     let mut staged = Staged {
         attempt,
         ranges,
-        prompt: &engine.prompt,
         cap: seconds * RATE,
         count: 0,
         last_end: 0,
@@ -363,7 +341,6 @@ mod tests {
         let mut staged = Staged {
             attempt,
             ranges: &[(0, 1000), (2000, 3000)],
-            prompt: "",
             cap: 1000,
             count: 0,
             last_end: 0,
@@ -378,7 +355,6 @@ mod tests {
                 Record::Started {
                     capability: CAPABILITY.into(),
                     attempt_id: id,
-                    ignored_hotword_details: vec![],
                 },
                 progress,
             )
@@ -477,15 +453,14 @@ while [ "$#" -ge 2 ]; do
   case "$1" in
     --output) output="$2";;
     --attempt-id) attempt="$2";;
-    --hotwords) hotwords="$2";;
   esac
   shift 2
 done
-printf '{"type":"started","capability":"continuous_vad_v1","attemptId":"%s","ignoredHotwordDetails":[]}\n' "$attempt" > "$output"
+printf '{"type":"started","capability":"continuous_vad_v1","attemptId":"%s"}\n' "$attempt" > "$output"
 printf 'sherpa-onnx circular-buffer.cc:Get Invalid n: -1\n' >&2
 printf '{"type":"utterance","index":0,"first":0,"end":8000,"segments":[]}\n' >> "$output"
 printf '{"type":"progress","frames":8000,"utterances":1}\n' >> "$output"
-if [ "$hotwords" = stall ]; then
+if [ -f "$(dirname "$0")/stall" ]; then
   sleep 30
 fi
 printf '{"type":"progress","frames":16000,"utterances":1}\n' >> "$output"
@@ -496,14 +471,13 @@ printf '{"type":"finished","frames":16000,"utterances":1,"emptyAfterCut":1}\n' >
         crate::test_support::write_wave(&wave);
         let cancelled = Cell::new(false);
         let fingerprint = Fingerprint::capture(&path, &|| false).unwrap();
-        let mut engine = AsrConfig {
+        let engine = AsrConfig {
             executable: fingerprint.clone(),
             model: fingerprint.clone(),
             vad_model: Some(fingerprint.clone()),
             vad_options: None,
             threads: 1,
             use_gpu: false,
-            prompt: String::new(),
             backend: Some(asr::BackendBinding {
                 id: asr::TRANSDUCER.into(),
                 files: ["decoder", "joiner", "tokens", "library"]
@@ -514,9 +488,14 @@ printf '{"type":"finished","frames":16000,"utterances":1,"emptyAfterCut":1}\n' >
         };
         let wave = super::super::super::input::Input::new(&wave, 0, 16000, &|| false).unwrap();
         for stall in [false, true, false] {
+            let marker = root.join("stall");
+            if stall {
+                std::fs::write(&marker, []).unwrap();
+            } else if marker.exists() {
+                std::fs::remove_file(&marker).unwrap();
+            }
             cancelled.set(false);
             let mut last = (0, 0);
-            engine.prompt = if stall { "stall".into() } else { String::new() };
             let stage = tempfile::tempdir_in(&root).unwrap();
             let attempt = Attempt::new(
                 Mode::ReazonSpeechContinuousVad,
@@ -567,7 +546,6 @@ printf '{"type":"finished","frames":16000,"utterances":1,"emptyAfterCut":1}\n' >
             vad_options: Some(asr::find(asr::TRANSDUCER).unwrap().descriptor().default_vad),
             threads: 4,
             use_gpu: false,
-            prompt: "確認\n漢字🙂".into(),
             backend: Some(asr::BackendBinding {
                 id: asr::TRANSDUCER.into(),
                 files: [
@@ -611,7 +589,6 @@ printf '{"type":"finished","frames":16000,"utterances":1,"emptyAfterCut":1}\n' >
             )
             .unwrap()
             .unwrap();
-            assert_eq!(result.ignored.len(), 1);
             assert!(result
                 .segments
                 .windows(2)

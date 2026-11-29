@@ -46,7 +46,7 @@ pub(super) fn read_options(db: &Connection, id: &str) -> Result<ImportOptions, S
     if json.len() > 1048576 || mon_core::hash::sha256_hex(json.as_bytes()) != hash {
         return Err("取り込み条件のハッシュが一致しません".into());
     }
-    let options: ImportOptions = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+    let options: ImportOptions = super::schema_43::read_import_options(&json)?;
     options.validate()?;
     Ok(options)
 }
@@ -130,12 +130,6 @@ impl Storage {
         tx.execute("INSERT INTO meetings(id,title,source_type,lifecycle,created_at,updated_at) VALUES(?1,?2,'audio_import','draft',?3,?3)",params![meeting,title,now]).map_err(|e|e.to_string())?;
         tx.execute("INSERT INTO audio_imports(id,meeting_id,state,original_file_name,detected_format,duration_us,created_at,updated_at) VALUES(?1,?2,'copying',?3,?4,?5,?6,?6)",params![id,meeting,file_name,info.detected_format,info.duration_us,now]).map_err(|e|e.to_string())?;
         tx.execute("INSERT INTO audio_import_commits(import_id,meeting_id,operation_id,source_size,source_hash,info_json) VALUES(?1,?2,?3,?4,?5,?6)",params![id,meeting,operation,source.size as i64,source.sha256,text]).map_err(|e|e.to_string())?;
-        super::vocabulary::save_initial_vocabulary(
-            &tx,
-            &meeting,
-            &options.meeting_vocabulary,
-            options.expected_global_version,
-        )?;
         let options_json = serde_json::to_string(options).map_err(|e| e.to_string())?;
         let options_hash = mon_core::hash::sha256_hex(options_json.as_bytes());
         tx.execute("INSERT INTO audio_import_options(import_id,options_json,options_hash) VALUES(?1,?2,?3)",params![id,options_json,options_hash]).map_err(|e|e.to_string())?;

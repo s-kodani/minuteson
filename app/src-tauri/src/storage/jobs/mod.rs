@@ -155,8 +155,7 @@ impl Storage {
         let audio = unreserved_audio_job_sql(&db, "processing_jobs")?;
         JobStore::pause_running_for_exit(&db, &unreserved, &audio)
     }
-    #[cfg(test)]
-    pub fn enqueue_job(&self, spec: JobSpec) -> Result<JobSnapshot, String> {
+    pub(crate) fn enqueue_job(&self, spec: JobSpec) -> Result<JobSnapshot, String> {
         let mut connection = self
             .connection
             .lock()
@@ -506,6 +505,9 @@ impl Storage {
     ) -> Result<JobSnapshot, String> {
         if operation_id.trim().is_empty() || operation_id.len() > 128 {
             return Err("再試行の操作IDが不正です".into());
+        }
+        if verified_spec.kind == JobKind::Transcription {
+            super::schema_43::verify_transcription_can_run(&verified_spec.parameters)?;
         }
         if crate::generation::markdown_job::is_markdown(verified_spec)
             && !super::minutes_markdown::uuid(operation_id)

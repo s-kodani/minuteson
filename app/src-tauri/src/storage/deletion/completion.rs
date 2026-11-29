@@ -99,7 +99,7 @@ impl Receipt {
                 &roots,
             )?
         };
-        if census.scope() != self.confirmed.scope() {
+        if !self.confirmed.scope().matches_current(census.scope()) {
             return Err("元のDB範囲・起動時実体を再確認で変更できません".into());
         }
         super::renewal::verify_review_identity(

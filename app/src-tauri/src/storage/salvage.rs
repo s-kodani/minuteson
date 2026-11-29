@@ -89,6 +89,16 @@ pub(crate) struct Plan {
     assets: BTreeMap<String, Staged>,
 }
 
+impl Plan {
+    pub(super) fn remove_legacy_vocabulary(&mut self) {
+        self.preview.items.retain(|item| item.kind != "vocabulary");
+        self.preview.recoverable_count = self.contents.meetings.len()
+            + self.contents.people.len()
+            + self.models.len()
+            + self.settings.len();
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Setting {
@@ -433,7 +443,6 @@ fn validate_destination(
         return Err("復元先DBの整合性または外部キーを確認できません".into());
     }
     voice::validate_registry(db)?;
-    vocabulary::verify_saved_books(db)?;
     let tx = db.transaction().map_err(err)?;
     for meeting in &plan.contents.meetings {
         check(cancelled)?;
@@ -475,7 +484,12 @@ impl Storage {
 pub(crate) fn read_result(db: &Connection) -> Result<Option<ResultSummary>, String> {
     db.query_row("SELECT CASE WHEN length(CAST(result_json AS BLOB))<=33554432 THEN result_json END FROM salvage_receipt WHERE singleton=1",
         [], |r| r.get::<_, String>(0)).optional().map_err(err)?
-        .map(|json| serde_json::from_str(&json).map_err(err)).transpose()
+        .map(|json| {
+            let mut result: ResultSummary = serde_json::from_str(&json).map_err(err)?;
+            // 旧版の確定済みの結果は保存したまま、廃止済みの項目を表示から外す。
+            result.items.retain(|item| item.kind != "vocabulary");
+            Ok(result)
+        }).transpose()
 }
 
 pub(crate) fn read_result_from_path(path: &Path) -> Result<Option<ResultSummary>, String> {

@@ -172,7 +172,7 @@ fn notification_output_checks_exact_hash_and_ownership_beyond_visible_candidate_
         .save_job_checkpoint(&job.id, 0, 1, json!({"outputs":[]}))
         .unwrap();
     let id = storage
-        .finish_transcription_candidate(&meeting.id, &job.id, 1, input.clone(), &[])
+        .finish_transcription_candidate(&meeting.id, &job.id, 1, input.clone())
         .unwrap();
     for _ in 0..25 {
         storage

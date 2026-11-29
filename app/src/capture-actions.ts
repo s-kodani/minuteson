@@ -133,7 +133,7 @@ export function useCaptureActions(dependencies: CaptureDependencies) {
         if((currentTest?.runId??null)!==(expectedTest?.runId??null)||currentTest?.busy)throw Error("録音前テストの対象・状態が変更されました。録音は開始していません。");
         await captureTest.finish();
         if(local)setPreparation(current=>current?.id===local.id?{...current,submitted:true,numSpeakers}:current);
-        await invoke("start_recording", { meetingId: expected.id, microphoneUid:microphoneUID, captureScope:scope, newTitle:local?expected.title:null, numSpeakers, meetingVocabulary:local?local.meetingVocabulary:null });
+        await invoke("start_recording", { meetingId: expected.id, microphoneUid:microphoneUID, captureScope:scope, newTitle:local?expected.title:null, numSpeakers });
         const accepted=await invoke<CaptureMeeting | null>("get_meeting", { id: expected.id });
         if(!accepted||accepted.id!==expected.id)throw Error("録音の会議保存結果を確認できません。開始は再送していません。");
         setSelectedMeeting(accepted);setRenameTitle(accepted.title);setPreparation(null);setScreen("recording");

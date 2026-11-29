@@ -34,7 +34,7 @@ async (page, capturePath, detailUI) => {
   check((await preview()).operationId === original.operationId && await understand().isDisabled(), "refresh silently created deletion consent");
   await dialog().getByRole("button", { name: "閉じる（元の利用不可記録は残る）", exact: true }).click();
   await dialog().waitFor({ state: "hidden" });
-  check(await page.getByRole("button", { name: "用語を追加", exact: true }).isDisabled() && await page.evaluate(() => window.audioDeletionFixture.deleted === 0 && window.audioDeletionFixture.items.length === 1), "dismiss removed original fence/history");
+  check(await page.getByRole("button", { name: "音声を取り込む", exact: true }).isDisabled() && await page.evaluate(() => window.audioDeletionFixture.deleted === 0 && window.audioDeletionFixture.items.length === 1), "dismiss removed original fence/history");
   results.push("readonly restored baseline, no deletion/keep, refresh keeps source, dismiss keeps cold fence");
 
   await boot({ unknownCount: 1, restart: true });
@@ -45,7 +45,7 @@ async (page, capturePath, detailUI) => {
   check((await calls()).length === 1 && (await calls())[0].args.request.action === "review_remaining" && await page.evaluate(() => window.audioDeletionFixture.deleted === 0), "scope review deleted audio");
   await understand().check(); check(await publish().isDisabled(), "new unregistered scope implicitly accepted");
   await unknown().check(); await publish().click(); await done();
-  check((await calls())[1].args.request.action === "delete_including_unregistered" && await page.getByRole("button", { name: "用語を追加", exact: true }).isDisabled(), "new policy or cold restart fence lost");
+  check((await calls())[1].args.request.action === "delete_including_unregistered" && await page.getByRole("button", { name: "音声を取り込む", exact: true }).isDisabled(), "new policy or cold restart fence lost");
   check(await page.evaluate(() => window.dataFixture.meetings.length === 1), "new audio consent deleted meeting");
   results.push("distinct source/new IDs, no old deletion claim, separate unknown consent, receipt-only success and restart fence");
 
@@ -80,7 +80,7 @@ async (page, capturePath, detailUI) => {
   await dialog().getByRole("button", { name: "音声を未開始のまま保持して中止", exact: true }).click();
   await region().getByRole("status").filter({ hasText: "削除を開始せず保持して中止" }).waitFor();
   await region().getByText(/復元後に音声が再出現しました/u).waitFor();
-  check(await page.evaluate(id => window.audioDeletionFixture.deleted === 0 && window.audioDeletionFixture.kept === 1 && window.audioDeletionFixture.items.length === 1 && window.audioDeletionFixture.items[0].operationId === id && window.audioDeletionFixture.blocked, baseline.operationId) && await page.getByRole("button", { name: "用語を追加", exact: true }).isDisabled(), "keeping child falsely resolved original source attention");
+  check(await page.evaluate(id => window.audioDeletionFixture.deleted === 0 && window.audioDeletionFixture.kept === 1 && window.audioDeletionFixture.items.length === 1 && window.audioDeletionFixture.items[0].operationId === id && window.audioDeletionFixture.blocked, baseline.operationId) && await page.getByRole("button", { name: "音声を取り込む", exact: true }).isDisabled(), "keeping child falsely resolved original source attention");
   results.push("keeping saved unstarted child retains original restored attention, audio and normal write fence");
 
   await boot(); await renew();

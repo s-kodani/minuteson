@@ -1,7 +1,7 @@
-//! Format 8 carries current, typed application content, never a table dump.
+//! アーカイブに格納する現在の会議内容。
 //! The same constructor builds a trusted source image and the remapped restore.
 use super::*;
-use crate::storage::{analysis::AnalysisView, vocabulary::VocabularyEntry};
+use crate::storage::analysis::AnalysisView;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Seek};
@@ -13,7 +13,6 @@ pub(super) const MAX_BYTES: u64 = 256 * 1024 * 1024;
 pub(in crate::storage) struct Contents {
     pub(in crate::storage) version: u32,
     pub(in crate::storage) meetings: Vec<MeetingContents>,
-    pub(in crate::storage) vocabulary: Vec<VocabularyEntry>,
     pub(in crate::storage) people: Vec<Person>,
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -71,12 +70,9 @@ pub(in crate::storage) struct MeetingContents {
     pub(in crate::storage) manifest: Asset,
     pub(in crate::storage) audio: Option<Audio>,
     pub(in crate::storage) transcript: Option<AnalysisView>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(in crate::storage) ignored_hotwords: Vec<mon_contracts::IgnoredHotword>,
     pub(in crate::storage) manual_assignment_lineages: Vec<String>,
     pub(in crate::storage) segments: Vec<Segment>,
     pub(in crate::storage) markdown: Option<String>,
-    pub(in crate::storage) vocabulary: Vec<VocabularyEntry>,
     pub(in crate::storage) matches: Vec<Match>,
     // Even a document-only transcript needs a scoped track for timed utterances.
     pub(in crate::storage) track: String,
@@ -138,13 +134,6 @@ fn id() -> String {
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
-pub(in crate::storage) fn vocabulary(
-    db: &Connection,
-    scope: &str,
-) -> Result<Vec<VocabularyEntry>, String> {
-    // Verify the current book, including its ordering and persisted hash.
-    Ok(super::super::vocabulary::load(db, scope)?.0.payload)
-}
 pub(in crate::storage) fn manifest_bytes() -> &'static [u8] {
     br#"{"version":1,"kind":"meeting_snapshot","audioPolicy":"meeting_wav_pcm16_16000_v1"}"#
 }
@@ -185,26 +174,24 @@ impl Contents {
             let (started_at, duration, current): (Option<i64>, i64, Option<String>) = db.query_row(
                 "SELECT started_at_utc_ms,duration_us,current_analysis_id FROM meetings WHERE id=?1", [&meeting.id],
                 |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(err)?;
-            let (transcript, manual_assignment_lineages, ignored_hotwords) =
-                if let Some(current) = current {
-                    let tx = db.unchecked_transaction().map_err(err)?;
-                    let transcript = super::super::voice::working(&tx, &meeting.id)?.0;
-                    let manual =
-                        super::super::speaker_assignment_update::manual_lineages(&tx, &current)?;
-                    let lineages =
-                        super::super::minutes_input::lineage_map(&tx, "utterances", &current)?;
-                    let mut markers: Vec<_> = transcript
-                        .utterances
-                        .iter()
-                        .filter(|u| manual.contains(lineages.get(&u.id).unwrap_or(&u.id)))
-                        .map(|u| u.id.clone())
-                        .collect();
-                    markers.sort_unstable();
-                    let ignored = super::super::analysis_vocabulary::read(&tx, &current)?;
-                    (Some(transcript), markers, ignored)
-                } else {
-                    (None, Vec::new(), Vec::new())
-                };
+            let (transcript, manual_assignment_lineages) = if let Some(current) = current {
+                let tx = db.unchecked_transaction().map_err(err)?;
+                let transcript = super::super::voice::working(&tx, &meeting.id)?.0;
+                let manual =
+                    super::super::speaker_assignment_update::manual_lineages(&tx, &current)?;
+                let lineages =
+                    super::super::minutes_input::lineage_map(&tx, "utterances", &current)?;
+                let mut markers: Vec<_> = transcript
+                    .utterances
+                    .iter()
+                    .filter(|u| manual.contains(lineages.get(&u.id).unwrap_or(&u.id)))
+                    .map(|u| u.id.clone())
+                    .collect();
+                markers.sort_unstable();
+                (Some(transcript), markers)
+            } else {
+                (None, Vec::new())
+            };
             let salvage = super::super::salvage_schema::meeting(db, &meeting.id)?;
             let rescued_without_audio = salvage
                 .as_ref()
@@ -308,7 +295,6 @@ impl Contents {
             }
             let markdown =
                 super::super::minutes_markdown::read(db, &meeting.id)?.map(|m| m.markdown);
-            let vocabulary = vocabulary(db, &format!("meeting:{}", meeting.id))?;
             let track = audio.as_ref().map(|a| a.track.clone()).unwrap_or_else(id);
             meetings.push(MeetingContents {
                 meeting,
@@ -319,11 +305,9 @@ impl Contents {
                 manifest,
                 audio,
                 transcript,
-                ignored_hotwords,
                 manual_assignment_lineages,
                 segments,
                 markdown,
-                vocabulary,
                 matches,
                 track,
                 salvage,
@@ -403,7 +387,6 @@ impl Contents {
             Self {
                 version: 1,
                 meetings,
-                vocabulary: vocabulary(db, "global")?,
                 people,
             },
             manifests,
@@ -525,9 +508,6 @@ impl Contents {
             return Err("未対応の会議バックアップ形式です".into());
         }
         for m in &self.meetings {
-            if m.transcript.is_none() && !m.ignored_hotwords.is_empty() {
-                return Err("除外用語の診断に対応する文字起こしがありません".into());
-            }
             if m.transcript
                 .as_ref()
                 .is_some_and(|t| t.meeting_id != m.meeting.id)
@@ -549,7 +529,6 @@ impl Contents {
         let tx = db.transaction().map_err(err)?;
         tx.execute_batch("PRAGMA defer_foreign_keys=ON")
             .map_err(err)?;
-        write_book(&tx, None, &self.vocabulary, identity)?;
         for p in &self.people {
             check_cancelled(cancelled)?;
             let person = identity("voice_people", "", &p.id)?;
@@ -756,12 +735,6 @@ impl Contents {
                 }
                 config["speakerIdentification"] = serde_json::Value::Object(identifications);
                 tx.execute("INSERT INTO analysis_revisions(id,meeting_id,revision_no,origin,publication_state,audio_manifest_hash,profile_snapshot_json,config_json,content_hash,schema_version,created_at) VALUES(?1,?2,1,'manual_snapshot','building',?3,'{}',?4,?5,1,?6)",params![analysis,mid,m.manifest.hash,config.to_string(),"0".repeat(64),m.meeting.created_at]).map_err(err)?;
-                super::super::analysis_vocabulary::insert(
-                    &tx,
-                    &analysis,
-                    &m.ignored_hotwords,
-                    false,
-                )?;
                 let speakers: BTreeSet<_> = t.speakers.iter().map(|s| s.id.as_str()).collect();
                 for s in &t.speakers {
                     tx.execute("INSERT INTO speakers(id,analysis_revision_id,lineage_id,label,display_name,input_scope,identification_state,created_at) VALUES(?1,?2,?3,?4,?5,'all','unknown',?6)",params![get("speakers",&s.id)?,analysis,get("speaker_lineage",&s.id)?,s.label,s.display_name,m.meeting.created_at]).map_err(err)?;
@@ -804,7 +777,6 @@ impl Contents {
             {
                 return Err("人物対応・音声区間の文字起こしがありません".into());
             }
-            write_book(&tx, Some((old, &mid)), &m.vocabulary, identity)?;
             if let Some(record) = &m.salvage {
                 super::super::salvage_schema::insert_meeting(&tx, &mid, record)?;
             }
@@ -834,27 +806,6 @@ fn insert_asset(
     db.execute("INSERT INTO file_assets(id,meeting_id,storage_scope,relative_path,media_type,size_bytes,hash_algorithm,content_hash,state,created_at,updated_at) VALUES(?1,?2,'meeting',?3,?4,?5,'sha256',?6,?7,0,0)",params![id,meeting,path,media,a.size,a.hash,if missing{"missing"}else{"ready"}]).map_err(err)?;
     Ok(())
 }
-fn write_book(
-    db: &Connection,
-    meeting: Option<(&str, &str)>,
-    entries: &[VocabularyEntry],
-    identity: &impl Fn(&str, &str, &str) -> Result<String, String>,
-) -> Result<(), String> {
-    super::super::vocabulary::validate(entries)?;
-    let scope = meeting.map_or_else(|| "global".into(), |(_, new)| format!("meeting:{new}"));
-    db.execute("INSERT INTO vocabulary_scopes(id,meeting_id,content_hash,lock_version,updated_at) VALUES(?1,?2,?3,1,0)",params![scope,meeting.map(|(_,new)|new),"0".repeat(64)]).map_err(err)?;
-    for (position, e) in entries.iter().enumerate() {
-        db.execute("INSERT INTO vocabulary_entries(id,scope_id,position,term,reading,note,enabled,lock_version,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,1,0,0)",params![identity("vocabulary_entries",meeting.map_or("",|(old,_)|old),&e.id)?,scope,position as i64,e.term,e.reading,e.note,e.enabled]).map_err(err)?;
-    }
-    let hash = super::super::vocabulary::stored_book_hash(db, &scope)?;
-    db.execute(
-        "UPDATE vocabulary_scopes SET content_hash=?1 WHERE id=?2",
-        params![hash, scope],
-    )
-    .map_err(err)?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

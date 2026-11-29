@@ -461,15 +461,6 @@ impl<F: Fn() -> bool> Inspection<'_, F> {
             minutes_markdown::read(tx, key).map(|doc| doc.map(|v| v.markdown)),
             &mut notes,
         );
-        let vocabulary = self
-            .part(
-                "vocabulary",
-                Some(key),
-                label,
-                contents::vocabulary(tx, &format!("meeting:{key}")).map(present_vec),
-                &mut notes,
-            )
-            .unwrap_or_default();
         let status = self.audio_was_deleted(tx, key);
         let audio_deleted = status.as_ref().is_ok_and(|deleted| *deleted);
         let (audio, audio_unavailable) = match status.and_then(|deleted| {
@@ -537,9 +528,7 @@ impl<F: Fn() -> bool> Inspection<'_, F> {
             manifest,
             audio,
             transcript,
-            ignored_hotwords: Vec::new(),
             markdown,
-            vocabulary,
             track,
             manual_assignment_lineages: Vec::new(),
             segments: Vec::new(),
@@ -950,7 +939,6 @@ pub(crate) fn inspect(
             version: 1,
             meetings: Vec::new(),
             people: Vec::new(),
-            vocabulary: Vec::new(),
         },
         models: Vec::new(),
         settings: Vec::new(),
@@ -989,10 +977,6 @@ pub(crate) fn inspect(
             Some(&reason),
         ),
     }
-    let words = contents::vocabulary(&tx, "global").map(present_vec);
-    scan_state.plan.contents.vocabulary = scan_state
-        .part("vocabulary", None, "共通用語", words, &mut BTreeMap::new())
-        .unwrap_or_default();
     crate::operation_observation::stage("inspecting_salvage_voices", None, "items");
     if let Err(reason) = scan_state.people(&tx) {
         check(cancelled)?;
@@ -1027,7 +1011,6 @@ pub(crate) fn inspect(
     let mut plan = scan_state.plan;
     plan.preview.recoverable_count = plan.contents.meetings.len()
         + plan.contents.people.len()
-        + plan.contents.vocabulary.len()
         + plan.models.len()
         + plan.settings.len();
     // Source size is a conservative allowance for the rebuilt DB; include

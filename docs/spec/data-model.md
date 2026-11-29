@@ -1,7 +1,7 @@
 ---
 type: "Specification"
 title: "データモデルとER図"
-description: "会議・音声・解析・ジョブ・登録した声・用語の主要テーブルと関連。"
+description: "会議・音声・解析・ジョブ・登録した声の主要テーブルと関連。"
 tags: ["storage", "schema", "er"]
 status: "stable"
 sources:
@@ -9,7 +9,6 @@ sources:
   - resource: "https://github.com/s-kodani/minuteson/blob/2d4d96801cdb1b6f849f20d370aa295905409cec/app/src-tauri/src/migrations/0004_audio.sql"
   - resource: "https://github.com/s-kodani/minuteson/blob/2d4d96801cdb1b6f849f20d370aa295905409cec/app/src-tauri/src/migrations/0005_content.sql"
   - resource: "https://github.com/s-kodani/minuteson/blob/2d4d96801cdb1b6f849f20d370aa295905409cec/app/src-tauri/src/migrations/0010_draft_history.sql"
-  - resource: "https://github.com/s-kodani/minuteson/blob/2d4d96801cdb1b6f849f20d370aa295905409cec/app/src-tauri/src/migrations/0016_vocabulary.sql"
   - resource: "https://github.com/s-kodani/minuteson/blob/2d4d96801cdb1b6f849f20d370aa295905409cec/app/src-tauri/src/migrations/0031_minutes_markdown.sql"
   - resource: "https://github.com/s-kodani/minuteson/blob/2d4d96801cdb1b6f849f20d370aa295905409cec/app/src-tauri/src/migrations/0032_voice_identity.sql"
   - resource: "https://github.com/s-kodani/minuteson/blob/2d4d96801cdb1b6f849f20d370aa295905409cec/app/src-tauri/src/migrations/0033_speaker_completion.sql"
@@ -191,7 +190,7 @@ erDiagram
 
 解析結果の保存時に`post_analysis_intents`を同じトランザクションで記録します。元の`analysis_id`は一意で、補完後の現在版と補完・照合のジョブIDを別に保持し、再起動後も同じ意図を確認します。
 
-## 登録した声と用語
+## 登録した声
 
 ```mermaid
 erDiagram
@@ -199,8 +198,6 @@ erDiagram
     voice_people |o..o{ voice_matches : "person_id"
     speakers ||..o| voice_matches : "speaker_id"
     meetings ||..o{ voice_matches : "meeting_id"
-    meetings |o..o| vocabulary_scopes : "meeting_id"
-    vocabulary_scopes ||..o{ vocabulary_entries : "scope_id"
 
     voice_people {
         TEXT id PK
@@ -229,21 +226,9 @@ erDiagram
     meetings {
         TEXT id PK
     }
-    vocabulary_scopes {
-        TEXT id PK
-        TEXT meeting_id FK,UK
-    }
-    vocabulary_entries {
-        TEXT id PK
-        TEXT scope_id FK
-        TEXT term
-        TEXT reading
-        TEXT note
-    }
 ```
 
 人物と登録特徴量は会議内の話者から独立しています。`voice_samples.source_meeting_id`等は由来の値として保持し、会議への外部キーにはしません。元音声を削除しても登録特徴量と独立保存した登録音声は残ります。`voice_sample_audio.id`は`voice_samples.id`への外部キーで、保存パス・容量・SHA-256・フレーム数・保存状態を管理します。登録区間の削除で音声管理行も削除し、ファイル削除は端末内の`voice_audio_operations`に記録して回収します。人物削除後は照合記録の`person_id`をNULLにし、名前のスナップショットを保持します。
 
-用語のスコープは`global`と会議別です。共通スコープだけは`meeting_id`を持たず、各会議には最大1件のスコープを作ります。実行時に固定する辞書内容は別の`vocabulary_snapshots`に保持します。
 
 モデルパッケージ・端末設定・復元・削除の台帳など、図で省略した領域は[モデル仕様](models.md)・[保存仕様](storage.md)と[初期化SQL](../../app/src-tauri/src/schema.sql)を参照してください。

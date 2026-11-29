@@ -518,7 +518,9 @@ impl Prepared {
             &self.operation,
             check,
         )?;
-        if current.scope() != &self.intent.scope || current.manifest() != &self.manifest {
+        if !self.intent.scope.matches_current(current.scope())
+            || current.manifest() != &self.manifest
+        {
             return Err("確認後にDB・ファイル・実体が変更されています。再確認してください".into());
         }
         Ok(())

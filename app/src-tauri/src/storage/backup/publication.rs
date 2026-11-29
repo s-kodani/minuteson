@@ -1,5 +1,5 @@
 //! Additive publication of a sealed reconstruction. Not yet a UI controller.
-//! A single mutex and IMMEDIATE transaction cover append, global merge and the
+//! A single mutex and IMMEDIATE transaction cover append and the
 //! terminal batch state. Never execute SQL or overwrite files from an archive.
 use super::*;
 use ledger::{BatchPlan, BatchState};
@@ -16,10 +16,7 @@ use files::Installed;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Publication {
-    Published {
-        meetings: usize,
-        vocabulary: crate::storage::vocabulary::MergeReceipt,
-    },
+    Published { meetings: usize },
     AlreadyPublished,
 }
 
@@ -141,14 +138,9 @@ fn append_portable(
             .map(|c| format!("\"{}\"", c.name))
             .collect::<Vec<_>>()
             .join(",");
-        let filter = match table.name.as_str() {
-            "vocabulary_scopes" => " WHERE id<>'global'",
-            "vocabulary_entries" => " WHERE scope_id<>'global'",
-            _ => "",
-        };
         let mut query = source
             .prepare(&format!(
-                "SELECT {columns} FROM \"{}\"{filter} ORDER BY rowid",
+                "SELECT {columns} FROM \"{}\" ORDER BY rowid",
                 table.name
             ))
             .map_err(|e| e.to_string())?;
@@ -192,7 +184,7 @@ impl Storage {
         &self,
         sealed: &SealedWorkspace,
         ids: &RestoreIds<'_>,
-        confirmation: (&str, u64, &str),
+        confirmation: (u64, &str),
         check: &impl Fn() -> bool,
     ) -> Result<Publication, String> {
         let result = self.publish_restore_inner(sealed, ids, Some(confirmation), check)?;
@@ -206,7 +198,7 @@ impl Storage {
         &self,
         sealed: &SealedWorkspace,
         ids: &RestoreIds<'_>,
-        confirmation: Option<(&str, u64, &str)>,
+        confirmation: Option<(u64, &str)>,
         check: &impl Fn() -> bool,
     ) -> Result<Publication, String> {
         check_cancelled(check)?;
@@ -253,7 +245,7 @@ impl Storage {
             .map_err(|e| e.to_string())?;
         if plan.reserve(&mut tx, check)? == BatchState::Published {
             // A retry is terminal even if the restored meeting was since deleted.
-            // Do not remerge global terms or install anything in this branch.
+            // Do not install anything in this branch.
             tx.rollback().map_err(|e| e.to_string())?;
             return Ok(Publication::AlreadyPublished);
         }
@@ -266,18 +258,16 @@ impl Storage {
         };
         ids.check_publication_destination(&tx, sealed.connection(), check)?;
         operations::validate_registry_addition(&tx, sealed.connection())?;
-        let merge = sealed.global_merge(&tx, check)?;
         let required = required_bytes(&tx, sealed, ids)?;
-        if let Some((vocabulary, maximum_bytes, registry)) = confirmation {
+        if let Some((maximum_bytes, registry)) = confirmation {
             if super::super::voice::book_hash(&tx)? != registry
-                || merge.confirmation_fingerprint() != vocabulary
                 || required
                     .checked_add(CAPACITY_RESERVE)
                     .ok_or("追加復元容量が範囲外です")?
                     > maximum_bytes
             {
                 return Err(
-                    "確認後に共通用語・人物の登録または必要容量が変更されています。再確認してください".into(),
+                    "確認後に人物の登録または必要容量が変更されています。再確認してください".into(),
                 );
             }
         }
@@ -300,7 +290,6 @@ impl Storage {
             tx.execute_batch("PRAGMA defer_foreign_keys=ON;")
                 .map_err(|e| e.to_string())?;
             append.append(sealed.connection(), check)?;
-            let vocabulary = merge.apply(&mut tx, check)?;
             portable::validate_scopes(&tx)?;
             ledger::validate_provenance(&tx, check)?;
             if tx
@@ -353,19 +342,18 @@ impl Storage {
                 )?;
             }
             check_cancelled(check)?;
-            Ok(vocabulary)
+            Ok(())
         })();
-        let vocabulary = match operation {
-            Ok(receipt) => receipt,
-            Err(error) => {
-                if let Err(rollback) = tx.rollback() {
-                    installed.keep();
-                    maintenance.fail_closed();
-                    return Err(format!("追加復元の巻き戻し結果が未確定です。追加物を保持します: {error}; {rollback}"));
-                }
-                return Err(error);
+        if let Err(error) = operation {
+            if let Err(rollback) = tx.rollback() {
+                installed.keep();
+                maintenance.fail_closed();
+                return Err(format!(
+                    "追加復元の巻き戻し結果が未確定です。追加物を保持します: {error}; {rollback}"
+                ));
             }
-        };
+            return Err(error);
+        }
         match tx.commit() {
             Ok(()) => {}
             Err(error) => {
@@ -396,10 +384,7 @@ impl Storage {
         }
         // No cancellation/error after commit may convert a success into cleanup.
         installed.keep();
-        Ok(Publication::Published {
-            meetings,
-            vocabulary,
-        })
+        Ok(Publication::Published { meetings })
     }
 }
 

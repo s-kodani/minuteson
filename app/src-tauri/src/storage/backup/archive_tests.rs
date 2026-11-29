@@ -25,28 +25,13 @@ pub(in crate::storage::backup) fn cached_archive(
 }
 
 pub(in crate::storage) fn meeting(storage: &Storage, operation: &str) -> String {
-    meeting_source(storage, operation, false, &[])
+    meeting_source(storage, operation, false)
 }
 pub(in crate::storage::backup) fn meeting_with_mix(storage: &Storage, operation: &str) -> String {
-    meeting_source(storage, operation, true, &[])
+    meeting_source(storage, operation, true)
 }
-fn meeting_source(
-    storage: &Storage,
-    operation: &str,
-    mixed: bool,
-    ignored: &[mon_contracts::IgnoredHotword],
-) -> String {
-    let options = ImportOptions {
-        meeting_vocabulary: vec![VocabularyEntry {
-            id: Uuid::new_v4().to_string(),
-            term: "点検日".into(),
-            reading: Some("てんけんび".into()),
-            note: None,
-            enabled: true,
-        }],
-        expected_global_version: None,
-        num_speakers: None,
-    };
+fn meeting_source(storage: &Storage, operation: &str, mixed: bool) -> String {
+    let options = ImportOptions::default();
     let (import, _, _) =
         super::super::super::imports::tests::pending_configured(storage, operation, &options);
     let saved = storage.finalize_audio_import(&import.id).unwrap();
@@ -81,13 +66,6 @@ fn meeting_source(
         config:json!({"executable":{"path":"C:\\Users\\source-machine\\llama.exe","size":9,"sha256":"c".repeat(64)}}),
         speakers:vec![],segments:vec![],utterances:vec![UtteranceInput {track_id:track,start_us:0,end_us:1_000_000,text:"点検日を確認する。発言に含まれる /Users/fictional はそのまま保持。".into(),speaker_keys:vec![],confidence:None}],
     }).unwrap();
-    super::super::super::analysis_vocabulary::insert(
-        &storage.connection.lock().unwrap(),
-        &analysis,
-        ignored,
-        false,
-    )
-    .unwrap();
     let version = storage
         .get_meeting(&saved.meeting_id)
         .unwrap()
@@ -144,7 +122,7 @@ fn payloads(archive: &VerifiedArchive) -> Vec<Vec<u8>> {
 }
 
 #[test]
-fn format8_schema39_40_and_41_portable_contents_restore_then_export_as_current() {
+fn format8_schemas_39_through_42_portable_contents_restore_then_export_as_current() {
     let root = tempfile::tempdir().unwrap();
     let source = Storage::open(root.path().into()).unwrap();
     meeting(&source, "portable-schema39");
@@ -153,13 +131,30 @@ fn format8_schema39_40_and_41_portable_contents_restore_then_export_as_current()
     let archive = verified(&current, out.path());
     assert_eq!(archive.manifest.schema_version, SCHEMA_VERSION);
     let mut old = archive.manifest.clone();
-    // この会議のポータブルレコードは3つの旧形式でも同じ。SQL DB は復元先で作る。
-    for old_version in [39, 40, 41] {
+    old.format_version = 8;
+    let mut old_payloads = payloads(&archive);
+    let mut old_contents: Value = serde_json::from_slice(&old_payloads[0]).unwrap();
+    let terms =
+        json!([{"id":Uuid::new_v4(),"term":"点検日","reading":null,"note":null,"enabled":true}]);
+    old_contents["vocabulary"] = terms.clone();
+    old_contents["meetings"][0]["vocabulary"] = terms;
+    for old_version in [39, 40, 41, 42] {
         old.schema_version = old_version;
+        if old_version >= 41 {
+            old_contents["meetings"][0]["ignoredHotwords"] =
+                json!([{"term":"C#","reason":"reservedSyntax"}]);
+        }
+        old_payloads[0] = serde_json::to_vec(&old_contents).unwrap();
+        old.entries[0].size = old_payloads[0].len() as u64;
+        old.entries[0].sha256 = mon_core::hash::sha256_hex(&old_payloads[0]);
         let old_path = out.path().join(format!("schema{old_version}.monbackup"));
-        pack(&old_path, &old, &payloads(&archive));
+        pack(&old_path, &old, &old_payloads);
         let target_root = tempfile::tempdir().unwrap();
         let target = Storage::open(target_root.path().into()).unwrap();
+        target.connection.lock().unwrap().execute(
+            "INSERT INTO restore_provenance VALUES(?1,NULL,'vocabulary_entries','old-term',?2,'','old-source',?3,0)",
+            params![Uuid::new_v4().to_string(), Uuid::new_v4().to_string(), Uuid::new_v4().to_string()],
+        ).unwrap();
         let selection = target
             .prepare_additive_restore(&old_path, &|| false, &|_| {})
             .unwrap();
@@ -181,8 +176,12 @@ fn format8_schema39_40_and_41_portable_contents_restore_then_export_as_current()
             .join(format!("schema{old_version}-upgraded.monbackup"));
         target.create_backup_archive(&new_path, &|| false).unwrap();
         let new_archive = verified(&new_path, out.path());
-        assert_eq!(new_archive.manifest.format_version, 8);
+        assert_eq!(
+            new_archive.manifest.format_version,
+            crate::current_formats::BACKUP
+        );
         assert_eq!(new_archive.manifest.schema_version, SCHEMA_VERSION);
+        assert!(!String::from_utf8_lossy(&payloads(&new_archive)[0]).contains("vocabulary"));
         verify_database_schema(&new_archive.database).unwrap();
     }
 }
@@ -191,27 +190,15 @@ fn format8_schema39_40_and_41_portable_contents_restore_then_export_as_current()
 fn current_contents_roundtrip_has_one_baseline_and_no_jobs_or_edits() {
     let root = tempfile::tempdir().unwrap();
     let storage = Storage::open(root.path().into()).unwrap();
-    let ignored = [mon_contracts::IgnoredHotword {
-        term: "C#".into(),
-        reason: mon_contracts::HotwordRejectionReason::ReservedSyntax,
-    }];
-    let meeting = meeting_source(&storage, "current-content", false, &ignored);
+    meeting_source(&storage, "current-content", false);
     let out = tempfile::tempdir().unwrap();
     let (path, _) = write(&storage, out.path());
     let archive = verified(&path, out.path());
-    assert_eq!(archive.manifest.format_version, 8);
-    assert_eq!(archive.manifest.schema_version, SCHEMA_VERSION);
-    let restored_revision: String = archive
-        .database
-        .query_row("SELECT current_analysis_id FROM meetings", [], |row| {
-            row.get(0)
-        })
-        .unwrap();
     assert_eq!(
-        super::super::super::analysis_vocabulary::read(&archive.database, &restored_revision)
-            .unwrap(),
-        ignored,
+        archive.manifest.format_version,
+        crate::current_formats::BACKUP
     );
+    assert_eq!(archive.manifest.schema_version, SCHEMA_VERSION);
     for table in [
         "processing_jobs",
         "job_checkpoints",
@@ -246,17 +233,6 @@ fn current_contents_roundtrip_has_one_baseline_and_no_jobs_or_edits() {
             .unwrap(),
         "点検日を確認する。発言に含まれる /Users/fictional はそのまま保持。"
     );
-    assert_eq!(
-        archive
-            .database
-            .query_row(
-                "SELECT term FROM vocabulary_entries WHERE scope_id=?1",
-                [format!("meeting:{meeting}")],
-                |r| r.get::<_, String>(0)
-            )
-            .unwrap(),
-        "点検日"
-    );
     let body = std::fs::read(&path).unwrap();
     assert!(!String::from_utf8_lossy(&body).contains("source-machine"));
     assert!(!serde_json::to_value(&archive.manifest)
@@ -281,10 +257,10 @@ fn current_contents_roundtrip_has_one_baseline_and_no_jobs_or_edits() {
         .load_current_analysis_presentation(&receipt.meeting_ids[0])
         .unwrap()
         .unwrap();
-    assert_eq!(published.ignored_hotwords, ignored);
+    assert_eq!(published.analysis.utterances.len(), 1);
 }
 #[test]
-fn format8_reader_rejects_corruption_truncation_extra_bytes_and_old_versions() {
+fn archive_reader_rejects_corruption_truncation_extra_bytes_and_old_versions() {
     let root = tempfile::tempdir().unwrap();
     let storage = Storage::open(root.path().into()).unwrap();
     meeting(&storage, "corruption");

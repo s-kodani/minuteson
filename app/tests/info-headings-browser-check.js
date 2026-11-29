@@ -19,7 +19,7 @@ async (page, capturePath) => {
   check(await page.getByText("YOUR WORKSPACE", { exact: true }).count() === 0, "workspace eyebrow remains");
   check(await page.getByText("会話を記録して、次のアクションにつなげる。", { exact: true }).count() === 0, "meeting tagline remains");
   check(await page.getByRole("heading", { name: "会議一覧", exact: true }).isVisible(), "meeting list title missing");
-  for (const [screen, text] of [["ジョブ一覧", "処理中・待機中"], ["ボイス一覧", "声の特徴量"], ["プロンプト", "共通用語"], ["内部ログ", "最大30日"], ["設定", "録音環境"]]) {
+  for (const [screen, text] of [["ジョブ一覧", "処理中・待機中"], ["ボイス一覧", "声の特徴量"], ["プロンプト", "議事録の作成・統合"], ["内部ログ", "最大30日"], ["設定", "録音環境"]]) {
     await page.locator(".sidebar").getByRole("button", { name: screen, exact: true }).click();
     await page.getByRole("heading", { name: screen, exact: true }).waitFor();
     check(await page.locator(".content > .lead, .page-heading > .lead").count() === 0, `${screen}: inline description remains`);

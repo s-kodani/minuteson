@@ -5,49 +5,21 @@
 #include "worker.hpp"
 #include "pcm-input.hpp"
 #include "sherpa-api.hpp"
-#include "transducer-text.hpp"
 #ifdef _WIN32
 // worker.hpp maps the POSIX descriptor API; this file closes a C++ stream.
 #undef close
 #endif
-#include <set>
-#include <sstream>
 
 static const SherpaOnnxOfflineRecognizer *recognizer = nullptr;
 static const SherpaOnnxVoiceActivityDetector *vad = nullptr;
 static std::string model_key;
 
-struct Hotwords {
-    std::string accepted;
-    mon_json ignored, details;
-};
-
-static Hotwords prepare(const std::map<std::string,std::string> &o, float vad_buffer_seconds) {
+static void prepare(const std::map<std::string,std::string> &o, float vad_buffer_seconds) {
     load(o.at("--library"));
     auto stable=o;
     for (const auto *key : {"wave","--file","--mon-first-frame","--mon-end-frame","--output"}) stable.erase(key);
     const std::string key=mon_json(stable).dump();
     if (recognizer && key!=model_key) throw std::runtime_error("ASR session configuration changed");
-    std::set<std::string> vocabulary;
-    std::ifstream tokens(std::filesystem::u8path(o.at("--tokens"))); std::string row;
-    if (!tokens) throw std::runtime_error("cannot read ASR tokens");
-    while (std::getline(tokens,row)) {
-        const auto piece=mon_asr::token_piece(row);
-        if(!piece.empty()) vocabulary.insert(piece);
-    }
-    std::istringstream words(o.at("--hotwords")); std::string word, hotwords;
-    mon_json ignored=mon_json::array(), ignored_details=mon_json::array();
-    while (std::getline(words,word)) {
-        const auto rejection=mon_asr::hotword_rejection(word,vocabulary);
-        if (rejection == mon_asr::HotwordRejection::none) {
-            if (!hotwords.empty()) hotwords+='\n';
-            hotwords+=word;
-        } else {
-            ignored.push_back(word);
-            ignored_details.push_back({{"term",word},{"reason",mon_asr::hotword_reason(rejection)}});
-        }
-    }
-    const char *method=o.at("--hotwords").empty()?"greedy_search":"modified_beam_search";
     if (!recognizer) {
         SherpaOnnxOfflineRecognizerConfig c{};
         c.model_config.transducer.encoder=o.at("--model").c_str();
@@ -58,8 +30,8 @@ static Hotwords prepare(const std::map<std::string,std::string> &o, float vad_bu
         c.model_config.num_threads=std::stoi(o.at("--threads"));
         c.model_config.modeling_unit="cjkchar";
         c.feat_config.sample_rate=16000; c.feat_config.feature_dim=80;
-        c.decoding_method=method;
-        c.max_active_paths=4; c.hotwords_score=1.5f;
+        c.decoding_method="greedy_search";
+        c.max_active_paths=4;
         recognizer=API(SherpaOnnxCreateOfflineRecognizer)(&c);
         if (!recognizer) throw std::runtime_error("cannot create ASR recognizer");
         model_key=key;
@@ -76,12 +48,11 @@ static Hotwords prepare(const std::map<std::string,std::string> &o, float vad_bu
         }
         fprintf(stderr,"mon_model_load: asr-transducer=1\n");
     }
-    return {std::move(hotwords),std::move(ignored),std::move(ignored_details)};
 }
 
-static void decode(const std::string &hotwords, const float *samples, int a, int b,
+static void decode(const float *samples, int a, int b,
                    mon_json &segments, mon_json *tokens) {
-    auto stream=hotwords.empty()?API(SherpaOnnxCreateOfflineStream)(recognizer):API(SherpaOnnxCreateOfflineStreamWithHotwords)(recognizer,hotwords.c_str());
+    auto stream=API(SherpaOnnxCreateOfflineStream)(recognizer);
     if (!stream) throw std::runtime_error("cannot create ASR stream");
     const auto destroy_stream=[](const SherpaOnnxOfflineStream *s){API(SherpaOnnxDestroyOfflineStream)(s);};
     std::unique_ptr<const SherpaOnnxOfflineStream,decltype(destroy_stream)> owned_stream(stream,destroy_stream);
@@ -118,7 +89,7 @@ static void decode(const std::string &hotwords, const float *samples, int a, int
 #endif
 
 static mon_json transcribe(const std::map<std::string,std::string> &o) {
-    const auto hints=prepare(o,130.f);
+    prepare(o,130.f);
     MonWave wave(o.at("--file"));
     const uint64_t first=std::stoull(o.at("--mon-first-frame")), end=std::stoull(o.at("--mon-end-frame"));
     if (end<=first || end-first>124ULL*16000) throw std::runtime_error("ASR input range exceeded");
@@ -152,12 +123,12 @@ static mon_json transcribe(const std::map<std::string,std::string> &o) {
     constexpr int segment_frames=30*16000;
     for (auto range:ranges) for (int a=range.first;a<range.second;a+=segment_frames) {
         const int b=std::min(range.second,a+segment_frames);
-        decode(hints.accepted,pcm.data()+a,a,b,segments,&result_tokens);
+        decode(pcm.data()+a,a,b,segments,&result_tokens);
     }
     mon_json models={{"model",o.at("--model")}};
     for (auto slot:{"decoder","joiner","library","tokens"})models[slot]=o.at(std::string("--")+slot);
     mon_json output={{"schemaVersion",1},{"backendId","sherpa-onnx-transducer"},{"models",models},
-        {"durationUs",int64_t(pcm.size())*1000000/16000},{"segments",segments},{"tokens",result_tokens},{"ignoredHotwords",hints.ignored},{"ignoredHotwordDetails",hints.details}};
+        {"durationUs",int64_t(pcm.size())*1000000/16000},{"segments",segments},{"tokens",result_tokens}};
     return output;
 }
 static int infer(const std::string &kind,int argc,char **argv) {

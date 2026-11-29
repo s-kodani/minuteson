@@ -78,7 +78,6 @@ pub(crate) use transcription::known::{KnownInput, Run as KnownRun};
 pub(crate) use transcription::tests::known_tests::split_fixture as split_audio_fixture;
 pub(crate) mod model_download_guidance;
 mod ui_preferences;
-pub(crate) mod vocabulary;
 pub(crate) mod voice;
 pub(crate) use analysis::AnalysisPresentation;
 pub use analysis::AnalysisView;
@@ -108,15 +107,12 @@ pub use recordings::RecordingConfig;
 pub(crate) use revisions::CommittedAnalysis;
 pub(crate) use transcription::{RecordedAudioPlan, TrackPlan};
 pub(crate) use ui_preferences::{UiPreferences, UiPreferencesSnapshot};
-pub(crate) use vocabulary::{
-    VocabularyBook, VocabularyEntry, VocabularySnapshot, VocabularyStamp, VocabularyView,
-};
 
-pub(crate) const SCHEMA_VERSION: usize = 42;
-mod analysis_vocabulary;
+pub(crate) const SCHEMA_VERSION: usize = 43;
 mod schema_40;
 mod schema_41;
 mod schema_42;
+pub(crate) mod schema_43;
 const SCHEMA_SQL: &str = include_str!("schema.sql");
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1201,7 +1197,7 @@ fn empty_or_current_database(connection: &Connection) -> Result<bool, Box<dyn Er
         |row| row.get(0),
     )?;
     if !empty {
-        schema_42::verify_startup(connection)?;
+        schema_43::verify_startup(connection)?;
     }
     Ok(empty)
 }
@@ -1215,7 +1211,7 @@ fn initialize_database_with_guidance(
     guidance: bool,
 ) -> Result<(), Box<dyn Error>> {
     if !empty_or_current_database(connection)? {
-        schema_42::migrate(connection)?;
+        schema_43::migrate(connection)?;
         return salvage_schema::migrate(connection);
     }
     let transaction =
@@ -1247,7 +1243,7 @@ fn schema_checksum() -> &'static str {
 }
 
 pub(crate) fn verify_database_schema(connection: &Connection) -> Result<(), Box<dyn Error>> {
-    schema_42::current_layout(connection).map(|_| ())
+    schema_43::current_layout(connection).map(|_| ())
 }
 
 fn hash_file(path: &Path) -> Result<(i64, String), String> {

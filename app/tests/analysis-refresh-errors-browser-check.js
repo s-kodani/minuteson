@@ -84,7 +84,6 @@ async (page, _capturePath, { applyPlaybackTheme }) => {
   const title=heading.getByRole("heading",{name:"発言一覧",exact:true});
   const copy=heading.getByRole("button",{name:"文字起こしをコピー",exact:true});
   const jump=heading.getByRole("button",{name:"再生位置へ移動",exact:true});
-  const vocabulary=heading.getByRole("button",{name:"会議の用語",exact:true});
   const originalViewport=page.viewportSize();
   for(const [theme,width,height] of [["dark",1280,820],["light",960,640]]){
     await page.setViewportSize({width,height});
@@ -93,7 +92,7 @@ async (page, _capturePath, { applyPlaybackTheme }) => {
     check(box&&Math.abs(box.x+box.width/2-width/2)<=1&&Math.abs(box.y+box.height/2-height/2)<=1,`loading panel is off center at ${width}px`);
     const titleBox=await title.boundingBox();
     let previousBox=titleBox;
-    for(const button of [copy,jump,vocabulary,regen]){
+    for(const button of [copy,jump,regen]){
       const actionBox=await button.boundingBox();
       check(actionBox&&actionBox.height===32&&Math.abs(actionBox.y+actionBox.height/2-titleBox.y-titleBox.height/2)<=1,`header action is misaligned at ${width}px`);
       check(actionBox.x>=previousBox.x+previousBox.width,`header actions are out of order at ${width}px`);

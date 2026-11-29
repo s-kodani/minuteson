@@ -20,7 +20,7 @@ impl Fixture {
         if layout == crate::storage::schema_40::Layout::Crlf {
             let path = root.path().join("meetings.sqlite3");
             drop(private_file(&path).unwrap());
-            let sql = crate::storage::schema_42::current_sql(layout);
+            let sql = crate::storage::schema_43::current_sql(layout);
             let db = Connection::open(&path).unwrap();
             db.execute_batch(&sql).unwrap();
             db.execute(
@@ -133,6 +133,12 @@ fn first_placement_schema39_and_41_validation_keeps_original_census_and_bytes() 
         .unwrap();
         db.execute_batch(crate::storage::schema_42::job_format_trigger(&sql))
             .unwrap();
+        db.execute_batch(&layout.with_line_endings(crate::storage::schema_43::DICTIONARY_SQL))
+            .unwrap();
+        db.execute_batch(
+            &layout.with_line_endings(crate::storage::schema_43::SNAPSHOT_TRIGGER_SQL),
+        )
+        .unwrap();
         if version == 39 {
             let start = sql
                 .find("CREATE TRIGGER audio_import_ready_assets ")
@@ -141,7 +147,11 @@ fn first_placement_schema39_and_41_validation_keeps_original_census_and_bytes() 
                 + sql[start..]
                     .find(&layout.with_line_endings("\n\n"))
                     .unwrap();
-            db.execute_batch(&format!("DROP TABLE analysis_vocabulary_diagnostics; DROP TABLE IF EXISTS salvage_meetings; DROP TABLE IF EXISTS salvage_receipt; DROP TRIGGER audio_import_ready_assets; {}",&sql[start..end])).unwrap();
+            db.execute_batch(&format!("DROP TABLE IF EXISTS salvage_meetings; DROP TABLE IF EXISTS salvage_receipt; DROP TRIGGER audio_import_ready_assets; {}",&sql[start..end])).unwrap();
+        }
+        if version >= 41 {
+            db.execute_batch(&layout.with_line_endings(crate::storage::schema_43::DIAGNOSTICS_SQL))
+                .unwrap();
         }
         db.execute(
             "UPDATE schema_migrations SET version=?1,checksum=?2",

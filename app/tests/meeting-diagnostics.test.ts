@@ -53,7 +53,7 @@ test("meeting protection wins over audio-only notices independently of diagnosti
 });
 
 test("partial salvage describes the past result without forbidding new document use", () => {
-  for (const reason of ["salvage_meeting", "salvage_transcript", "salvage_draft", "salvage_minutes", "salvage_vocabulary"]) {
+  for (const reason of ["salvage_meeting", "salvage_transcript", "salvage_draft", "salvage_minutes"]) {
     const presentation = meetingDiagnosticPresentation(issue(reason));
     assert.match(presentation.label, /復元できませんでした/);
     assert.match(presentation.description, /復元できたデータは引き続き利用できます/);

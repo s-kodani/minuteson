@@ -9,15 +9,6 @@ pub(super) struct Fixture {
     pub(super) target_root: tempfile::TempDir,
     pub(super) target: Storage,
 }
-fn entry(term: &str) -> VocabularyEntry {
-    VocabularyEntry {
-        id: Uuid::new_v4().to_string(),
-        term: term.into(),
-        reading: None,
-        note: None,
-        enabled: true,
-    }
-}
 pub(super) fn fixture() -> Fixture {
     static ARCHIVE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
     let output = tempfile::tempdir().unwrap();
@@ -40,13 +31,6 @@ pub(super) fn fixture() -> Fixture {
             .save_transcript_draft(&draft.id, draft.lock_version, draft.payload)
             .unwrap();
         archive::tests::meeting(source_storage, "source-two");
-        source_storage
-            .save_vocabulary_book(
-                None,
-                0,
-                vec![entry("完全一致"), entry("競合"), entry("新規")],
-            )
-            .unwrap();
     });
     let source = archive::read(
         &mut File::open(path).unwrap(),
@@ -57,15 +41,6 @@ pub(super) fn fixture() -> Fixture {
     let target_root = tempfile::tempdir().unwrap();
     let target = Storage::open(target_root.path().into()).unwrap();
     archive::tests::meeting(&target, "existing");
-    let mut conflict = entry("競合");
-    conflict.reading = Some("既存を保持".into());
-    target
-        .save_vocabulary_book(
-            None,
-            0,
-            vec![entry("完全一致"), conflict, entry("既存のみ")],
-        )
-        .unwrap();
     Fixture {
         output,
         source,
@@ -137,7 +112,7 @@ fn triggers_enabled(target: &Storage) {
         .is_err());
 }
 #[test]
-fn restore_publication_adds_sealed_meetings_files_and_global_terms_atomically_and_retries_once() {
+fn restore_publication_adds_sealed_meetings_files_atomically_and_retries_once() {
     let f = fixture();
     let batch = Uuid::new_v4().to_string();
     let ids = ids(&f, &batch);
@@ -148,26 +123,16 @@ fn restore_publication_adds_sealed_meetings_files_and_global_terms_atomically_an
         .target
         .publish_restore(&sealed, &ids, &crate::test_support::never_cancelled)
         .unwrap();
-    let Publication::Published {
-        meetings,
-        vocabulary,
-    } = result
-    else {
+    let Publication::Published { meetings } = result else {
         panic!("not published")
     };
     assert_eq!(meetings, 2);
-    assert_eq!(vocabulary.added, 1);
-    assert_eq!(vocabulary.deduplicated, 1);
-    assert_eq!(vocabulary.conflicts.len(), 1);
     assert_eq!(f.target.list_meetings().unwrap().len(), 3);
     {
         let mut db = f.target.connection.lock().unwrap();
         validate_database(&mut db, &crate::test_support::never_cancelled).unwrap();
         assert_eq!(schema(&db).unwrap(), old_schema);
         for (index, table) in portable::TABLES.iter().enumerate() {
-            if *table == "vocabulary_scopes" {
-                continue;
-            }
             assert!(
                 dump(&db, table).starts_with(&old[index]),
                 "changed existing {table}"
@@ -388,7 +353,7 @@ fn restore_append_capability_denies_update_delete_ddl_and_restores_triggers_on_e
 }
 
 #[test]
-fn restore_publication_commit_failure_rolls_back_meetings_merge_and_batch_and_removes_new_files() {
+fn restore_publication_commit_failure_rolls_back_meetings_and_batch_and_removes_new_files() {
     let f = fixture();
     let ids = ids(&f, &Uuid::new_v4().to_string());
     let sealed = sealed(&f, &ids);

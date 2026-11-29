@@ -100,7 +100,6 @@ pub(super) fn resolve(
         config.use_gpu = true;
         config.vad_model = None;
         config.vad_options = None;
-        config.prompt.clear();
         let Some(_) = whisper::run_unit(
             &config,
             directory,

@@ -2,7 +2,7 @@
   {
     "id": "reazonspeech-k2-v2-int8-fp32",
     "label": "ReazonSpeech-k2-v2（軽量）",
-    "description": "日本語専用・CPU動作。Encoder/Joiner INT8・Decoder FP32。用語ヒントは表記のみを使用します。",
+    "description": "日本語専用・CPU動作。Encoder/Joiner INT8・Decoder FP32。",
     "recipe": {
       "schemaVersion": 4,
       "manifest": {
@@ -165,7 +165,7 @@
   {
     "id": "reazonspeech-k2-v2-fp32",
     "label": "ReazonSpeech-k2-v2（FP32）",
-    "description": "日本語専用・CPU動作。Encoder/Decoder/Joiner FP32。用語ヒントは表記のみを使用します。",
+    "description": "日本語専用・CPU動作。Encoder/Decoder/Joiner FP32。",
     "recipe": {
       "schemaVersion": 4,
       "manifest": {

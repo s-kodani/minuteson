@@ -91,7 +91,7 @@ export interface CommandArguments {
   "capture_available": Record<string, never>;
   "get_capture_inputs": Record<string, never>;
   "get_capture_applications": Record<string, never>;
-  "start_recording": { "meetingId": string; "microphoneUid"?: (string) | null; "captureScope": unknown; "newTitle"?: (string) | null; "numSpeakers"?: (number) | null; "meetingVocabulary"?: (Array<unknown>) | null };
+  "start_recording": { "meetingId": string; "microphoneUid"?: (string) | null; "captureScope": unknown; "newTitle"?: (string) | null; "numSpeakers"?: (number) | null };
   "select_recording_microphone": { "sessionId": string; "microphoneUid"?: (string) | null };
   "get_recording_microphone_selection": { "sessionId": string };
   "get_recording_confirmation": Record<string, never>;
@@ -166,9 +166,6 @@ export interface CommandArguments {
   "get_ui_preferences": Record<string, never>;
   "save_ui_preferences": { "expectedLockVersion": number; "payload": unknown };
   "get_diarization_preferences": Record<string, never>;
-  "get_vocabulary_book": { "meetingId"?: (string) | null };
-  "get_meeting_vocabulary": { "meetingId": string };
-  "save_vocabulary_book": { "meetingId"?: (string) | null; "expectedLockVersion": number; "payload": Array<unknown> };
   "get_minutes_source": { "meetingId": string };
   "get_model_download_guidance": Record<string, never>;
   "dismiss_model_download_guidance": Record<string, never>;
@@ -1706,12 +1703,6 @@ export const commandContracts = {
         "wireName": "numSpeakers",
         "type": "Option<u32>",
         "optional": true
-      },
-      {
-        "name": "meeting_vocabulary",
-        "wireName": "meetingVocabulary",
-        "type": "Option<Vec<storage::VocabularyEntry>>",
-        "optional": true
       }
     ],
     "response": {
@@ -3006,66 +2997,6 @@ export const commandContracts = {
     "response": {
       "type": "Result<storage::DiarizationPreferencesSnapshot,mon_contracts::AppError>",
       "ok": "storage::DiarizationPreferencesSnapshot",
-      "error": "mon_contracts::AppError"
-    }
-  },
-  "get_vocabulary_book": {
-    "async": false,
-    "arguments": [
-      {
-        "name": "meeting_id",
-        "wireName": "meetingId",
-        "type": "Option<String>",
-        "optional": true
-      }
-    ],
-    "response": {
-      "type": "Result<storage::VocabularyBook,mon_contracts::AppError>",
-      "ok": "storage::VocabularyBook",
-      "error": "mon_contracts::AppError"
-    }
-  },
-  "get_meeting_vocabulary": {
-    "async": false,
-    "arguments": [
-      {
-        "name": "meeting_id",
-        "wireName": "meetingId",
-        "type": "String",
-        "optional": false
-      }
-    ],
-    "response": {
-      "type": "Result<storage::VocabularyView,mon_contracts::AppError>",
-      "ok": "storage::VocabularyView",
-      "error": "mon_contracts::AppError"
-    }
-  },
-  "save_vocabulary_book": {
-    "async": false,
-    "arguments": [
-      {
-        "name": "meeting_id",
-        "wireName": "meetingId",
-        "type": "Option<String>",
-        "optional": true
-      },
-      {
-        "name": "expected_lock_version",
-        "wireName": "expectedLockVersion",
-        "type": "i64",
-        "optional": false
-      },
-      {
-        "name": "payload",
-        "wireName": "payload",
-        "type": "Vec<storage::VocabularyEntry>",
-        "optional": false
-      }
-    ],
-    "response": {
-      "type": "Result<storage::VocabularyBook,mon_contracts::AppError>",
-      "ok": "storage::VocabularyBook",
       "error": "mon_contracts::AppError"
     }
   },
