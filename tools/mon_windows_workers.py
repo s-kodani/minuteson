@@ -137,6 +137,17 @@ def prepare(vulkan=False, jobs=4, package_root=None):
     for engine,source in roots.items():
         build=(ROOT/'.cache'/('vk'+engine[0]+'-'+source_stamp[:6])) if vulkan else CACHE/f'workers-build-{source_stamp}'/engine
         options=OPTIONS+['-DGGML_VULKAN='+('ON' if vulkan else 'OFF')]
+        if vulkan:
+            # MSBuild のコンパイラー検査が MAX_PATH を超えないようにする。
+            vulkan_cmake = source / 'ggml/src/ggml-vulkan/CMakeLists.txt'
+            text = vulkan_cmake.read_text(encoding='utf8')
+            shader_project = '    ExternalProject_Add(\n        vulkan-shaders-gen\n'
+            short_build = '        BINARY_DIR "${CMAKE_BINARY_DIR}/vsg"\n'
+            if shader_project + short_build not in text:
+                vulkan_cmake.write_text(
+                    shared.replace(text, shader_project, shader_project + short_build),
+                    encoding='utf8',
+                )
         if engine=='whisper':options+=['-DWHISPER_BUILD_TESTS=OFF','-DWHISPER_BUILD_EXAMPLES=ON']
         else:options+=['-DLLAMA_BUILD_COMMON=ON','-DLLAMA_BUILD_TESTS=OFF','-DLLAMA_BUILD_TOOLS=OFF','-DLLAMA_BUILD_EXAMPLES=OFF','-DLLAMA_BUILD_APP=OFF','-DLLAMA_BUILD_MTMD=OFF','-DLLAMA_OPENSSL=OFF']
         subprocess.run(['cmake','-S',str(source),'-B',str(build),'-G','Visual Studio 17 2022','-A','x64',*options],check=True)
