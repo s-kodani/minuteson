@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 const source = readFileSync(new URL("../src-tauri/src/storage.rs", import.meta.url), "utf8");
 const adapter = readFileSync(new URL("../src-tauri/src/storage/schema_40.rs", import.meta.url), "utf8");
 const diagnostics = readFileSync(new URL("../src-tauri/src/storage/schema_41.rs", import.meta.url), "utf8");
+const jobFormat = readFileSync(new URL("../src-tauri/src/storage/schema_42.rs", import.meta.url), "utf8");
 
 test("database startup admits only current or exact prior layouts before journal and recovery writes", () => {
   const journal = source.search(/connection\s*\.execute_batch\(\s*"PRAGMA journal_mode = WAL;/u);
@@ -11,13 +12,13 @@ test("database startup admits only current or exact prior layouts before journal
   const initialization = source.indexOf("initialize_database_with_guidance(&mut connection, true)");
   assert(journal >= 0 && admission >= 0 && admission < journal);
   assert(initialization >= 0 && initialization < source.indexOf("deletion::startup::inspect(&connection"));
-  assert.match(source, /schema_41::verify_startup\(connection\)\?/);
-  assert.doesNotMatch(source + adapter, /apply_migrations|skip\(applied\)|pending upgrade|PRAGMA writable_schema/);
+  assert.match(source, /schema_42::verify_startup\(connection\)\?/);
+  assert.doesNotMatch(source + adapter + diagnostics + jobFormat, /apply_migrations|skip\(applied\)|pending upgrade|PRAGMA writable_schema/);
 });
 
-test("fresh schema41 is canonical and both legacy upgrades are atomic and verified", () => {
-  assert.match(source, /SCHEMA_VERSION: usize = 41/);
-  assert.match(source, /schema_41::current_layout\(connection\)\.map\(\|_\| \(\)\)/);
+test("fresh schema42 is canonical and legacy upgrades are atomic and verified", () => {
+  assert.match(source, /SCHEMA_VERSION: usize = 42/);
+  assert.match(source, /schema_42::current_layout\(connection\)\.map\(\|_\| \(\)\)/);
   assert.match(source, /transaction\.execute_batch\(canonical_schema_sql\(\)\)\?/);
   assert.match(source, /if !empty_or_current_database\(&transaction\)\?/);
   assert.match(source, /transaction\.commit\(\)\?/);
@@ -38,5 +39,12 @@ test("fresh schema41 is canonical and both legacy upgrades are atomic and verifi
   assert.match(diagnostics, /let layout = verify_40\(&tx\)\?/);
   assert.match(diagnostics, /verify_objects\(&tx, &current_sql\(layout\)\)\?/);
   assert.match(diagnostics, /tx\.commit\(\)\?/);
+  assert.match(jobFormat, /PREVIOUS_VERSION: usize = 41/);
+  assert.match(jobFormat, /transaction_with_behavior\(rusqlite::TransactionBehavior::Immediate\)/);
+  assert.match(jobFormat, /let layout = verify_41\(&tx\)\?/);
+  assert.match(jobFormat, /DROP TRIGGER \{TRIGGER\}/);
+  assert.match(jobFormat, /tx\.execute_batch\(job_format_trigger\(&sql\)\)\?/);
+  assert.match(jobFormat, /schema_41::verify_objects\(&tx, &sql\)\?/);
+  assert.match(jobFormat, /tx\.commit\(\)\?/);
   assert.doesNotMatch(source + adapter, /schema_upgrade|MIGRATIONS|upgrade_voice_registry|upgrade_speaker_completion/);
 });

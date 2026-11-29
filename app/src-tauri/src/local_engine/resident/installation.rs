@@ -21,6 +21,8 @@ pub(crate) struct Snapshot {
     pub sha256: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gpu: Option<Accelerated>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub continuous_vad: bool,
 }
 impl Snapshot {
     pub(crate) fn validate(&self) -> Result<(), String> {
@@ -70,6 +72,8 @@ impl Snapshot {
             _ => crate::transcription::asr::worker_binary(&self.engine).unwrap_or(""),
         };
         if self.protocol != 1
+            || (self.continuous_vad
+                && (self.engine != "asr-transducer" || self.name != "mon-transducer-worker"))
             || (self.name != name
                 && self.name != portable_name
                 && self.name != format!("{portable_name}.exe")
@@ -98,6 +102,7 @@ impl Snapshot {
             bytes: gpu.bytes,
             sha256: gpu.sha256.clone(),
             gpu: None,
+            continuous_vad: false,
         })
     }
     pub(crate) fn accepts(&self, kind: &str) -> Result<(), String> {
@@ -191,6 +196,7 @@ mod portable_metadata_tests {
                 bytes: 1024,
                 sha256: "a".repeat(64),
                 gpu: None,
+                continuous_vad: false,
             };
             saved.validate().unwrap();
             if engine != "sherpa" {
@@ -380,6 +386,7 @@ fn synthetic(root: &Path, engine: &str) -> Result<Snapshot, String> {
         bytes: SYNTHETIC.len() as u64,
         sha256: mon_core::hash::sha256_hex(SYNTHETIC),
         gpu: None,
+        continuous_vad: false,
     };
     snapshot.validate()?;
     let cache = root.join("inference-runtimes");
@@ -491,6 +498,7 @@ mod bundled_runtime_tests {
                     bytes: bytes.len() as u64,
                     sha256: mon_core::hash::sha256_hex(bytes.as_bytes()),
                     gpu: None,
+                    continuous_vad: false,
                 }
             })
             .collect::<Vec<_>>();
@@ -587,6 +595,7 @@ mod installation_tests {
             bytes: bytes.len() as u64,
             sha256: mon_core::hash::sha256_hex(bytes),
             gpu: None,
+            continuous_vad: false,
         };
         let scope = crate::local_engine::verification::Scope::enter(true).unwrap();
         let proof = snapshot

@@ -20,7 +20,7 @@ impl Fixture {
         if layout == crate::storage::schema_40::Layout::Crlf {
             let path = root.path().join("meetings.sqlite3");
             drop(private_file(&path).unwrap());
-            let sql = crate::storage::schema_41::current_sql(layout);
+            let sql = crate::storage::schema_42::current_sql(layout);
             let db = Connection::open(&path).unwrap();
             db.execute_batch(&sql).unwrap();
             db.execute(
@@ -90,10 +90,13 @@ fn placed_old_database_schema_is_rejected_without_mutation() {
 }
 
 #[test]
-fn first_placement_schema39_validation_keeps_original_census_and_bytes() {
-    for layout in [
-        crate::storage::schema_40::Layout::Lf,
-        crate::storage::schema_40::Layout::Crlf,
+fn first_placement_schema39_and_41_validation_keeps_original_census_and_bytes() {
+    use crate::storage::schema_40::Layout;
+    for (version, layout) in [
+        (39, Layout::Lf),
+        (39, Layout::Crlf),
+        (41, Layout::Lf),
+        (41, Layout::Crlf),
     ] {
         let f = Fixture::with_current_layout(layout);
         let saved = snapshot(&f);
@@ -117,30 +120,37 @@ fn first_placement_schema39_validation_keeps_original_census_and_bytes() {
         std::fs::copy(saved.image.join("meetings.sqlite3"), &database).unwrap();
         let mut expected = saved.manifest.clone();
         drop(saved);
-        // Simulate the exact sealed image produced by1.0.7. This fixture does not
-        // expose a production path that creates old-schema live snapshots.
-        let sql = crate::storage::schema_40::previous_sql_for(layout).unwrap();
-        let start = sql
-            .find("CREATE TRIGGER audio_import_ready_assets ")
-            .unwrap();
-        let end = start
-            + sql[start..]
-                .find(if layout == crate::storage::schema_40::Layout::Lf {
-                    "\n\n"
-                } else {
-                    "\r\n\r\n"
-                })
-                .unwrap();
+        // 旧版の確定済みイメージを再現するため、試験用のコピーだけを組み替える。
+        let sql = if version == 39 {
+            crate::storage::schema_40::previous_sql_for(layout).unwrap()
+        } else {
+            crate::storage::schema_41::current_sql(layout)
+        };
         let mut db = Connection::open(&database).unwrap();
-        db.execute_batch(&format!("PRAGMA journal_mode=DELETE; PRAGMA foreign_keys=ON; DROP TABLE analysis_vocabulary_diagnostics; DROP TABLE IF EXISTS salvage_meetings; DROP TABLE IF EXISTS salvage_receipt; DROP TRIGGER audio_import_ready_assets; {}",&sql[start..end])).unwrap();
+        db.execute_batch(
+            "PRAGMA journal_mode=DELETE; PRAGMA foreign_keys=ON; DROP TRIGGER current_job_format;",
+        )
+        .unwrap();
+        db.execute_batch(crate::storage::schema_42::job_format_trigger(&sql))
+            .unwrap();
+        if version == 39 {
+            let start = sql
+                .find("CREATE TRIGGER audio_import_ready_assets ")
+                .unwrap();
+            let end = start
+                + sql[start..]
+                    .find(&layout.with_line_endings("\n\n"))
+                    .unwrap();
+            db.execute_batch(&format!("DROP TABLE analysis_vocabulary_diagnostics; DROP TABLE IF EXISTS salvage_meetings; DROP TABLE IF EXISTS salvage_receipt; DROP TRIGGER audio_import_ready_assets; {}",&sql[start..end])).unwrap();
+        }
         db.execute(
-            "UPDATE schema_migrations SET version=39,checksum=?1",
-            [digest(sql.as_bytes())],
+            "UPDATE schema_migrations SET version=?1,checksum=?2",
+            params![version, digest(sql.as_bytes())],
         )
         .unwrap();
         assert!(
             validate_placed_database(&mut db, &|| false).is_err(),
-            "writable39 must stay unsupported"
+            "旧形式のイメージは読み取り専用で照合する"
         );
         drop(db);
         let mut db = read_only(&database).unwrap();

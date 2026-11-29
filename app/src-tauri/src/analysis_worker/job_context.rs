@@ -132,6 +132,13 @@ impl<'a> JobContext<'a> {
     ) -> Result<resident::Scope, String> {
         resident::Scope::enter(self.storage.root(), runtime)
     }
+
+    pub(crate) fn resolve_worker(
+        &self,
+        runtime: &resident::Snapshot,
+    ) -> Result<crate::local_engine::Fingerprint, String> {
+        runtime.resolve(self.storage.root())
+    }
 }
 
 pub(crate) struct ProgressScope<'a> {

@@ -86,6 +86,6 @@ ASRは共通の`AsrAdapter`へ登録し、選択・準備・取消・チェッ�
 - 既存バックエンドへのモデル追加は`model-definitions.json`に固定出典・容量・SHAを定義し、`python3 tools/mon_model_catalog.py`でプラットフォームカタログを再生成します。
 - 新バックエンドはID・revision・worker・必須スロット・GPU/VAD能力・入力上限・辞書方式を宣言し、入力検証・推論・共通Segmentへの変換を実装します。
 - 実行ファイルとモデルの役割・全構成を検査します。モデル本体は`asr`、付属資材は`asr_asset`、実行依存は`runtime_library`を使います。
-- ReazonSpeechは最大30秒の復号区間を扱い、登録した表記を復号時のヒントに使います。
+- ReazonSpeechは登録した表記を復号時のヒントに使います。macOS の確認済み軽量版を連続 VAD で使うときの1回の復号は最大15秒です。従来方式（version 4）は最大30秒の復号区間を使います。
 
 確認手順は[テスト運用](../guides/testing.md)を参照してください。

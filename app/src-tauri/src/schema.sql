@@ -803,7 +803,11 @@ WHEN NOT EXISTS (SELECT 1 FROM file_assets WHERE id = NEW.file_asset_id AND meet
 BEGIN SELECT RAISE(ABORT, 'chunk asset is not ready'); END;
 
 CREATE TRIGGER current_job_format BEFORE INSERT ON processing_jobs
-WHEN (NEW.kind='transcription' AND json_extract(NEW.parameters_json,'$.schemaVersion') IS NOT 4)
+WHEN (NEW.kind='transcription' AND json_extract(NEW.parameters_json,'$.schemaVersion') IS NOT 4
+      AND (json_extract(NEW.parameters_json,'$.schemaVersion') IS NOT 5
+           OR json_type(NEW.parameters_json,'$.schemaVersion') IS NOT 'integer'
+           OR COALESCE(json_extract(NEW.parameters_json,'$.mode'),'')
+              NOT IN ('whisperWholeInput','reazonSpeechContinuousVad')))
  OR (NEW.kind='diarization' AND json_extract(NEW.parameters_json,'$.schemaVersion') IS NOT 3)
  OR (NEW.kind='minutes_generation' AND json_extract(NEW.parameters_json,'$.generation.schemaVersion') IS NOT 9)
  OR (NEW.kind IN ('voice_registration','voice_matching') AND json_extract(NEW.parameters_json,'$.voice.schemaVersion') IS NOT 4)

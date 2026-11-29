@@ -20,6 +20,10 @@ pub(super) struct Attempt {
 pub(super) enum Progress {
     Preparing,
     InputFrames(u64),
+    ReazonSpeechVad {
+        consumed_input_frames: u64,
+        finalized_utterances: u64,
+    },
     // VADの使用時は、無音を除いたデコーダー内での進捗になり得る。
     WhisperDecodePercent(u8),
 }
@@ -66,6 +70,14 @@ impl Attempt {
         }
         match event {
             Event::Progress(Progress::InputFrames(frames)) if frames > self.input_frames.get() => {
+                Err(InvalidEvent::InvalidProgress)
+            }
+            Event::Progress(Progress::ReazonSpeechVad {
+                consumed_input_frames,
+                ..
+            }) if self.mode != Mode::ReazonSpeechContinuousVad
+                || consumed_input_frames > self.input_frames.get() =>
+            {
                 Err(InvalidEvent::InvalidProgress)
             }
             Event::Progress(Progress::WhisperDecodePercent(percent))

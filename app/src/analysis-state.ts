@@ -23,7 +23,7 @@ export interface MinutesSource {
 }
 
 export interface ExecutionProgress {
-  phase: "loading" | "preparing" | "references" | "matching" | "saving";
+  phase: "loading" | "preparing" | "references" | "matching" | "saving" | "reazon_continuous";
   completed: number;
   total: number;
   phaseCompleted: number;

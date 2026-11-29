@@ -423,8 +423,11 @@ impl Storage {
             .map_err(|e| e.to_string())?;
         let mut fixed_source = None;
         let mut fixed_known = None;
+        let mut continuous_ranges = None;
         if let Some((job_id, completed_units)) = job {
             let (spec, _) = super::jobs::read_fixed_input(&transaction, job_id)?;
+            let continuous = spec.kind == JobKind::Transcription
+                && crate::current_formats::is_continuous_transcription(&spec.parameters);
             if spec.kind == JobKind::Diarization {
                 if spec.parameters["schemaVersion"] == crate::current_formats::DIARIZATION {
                     let known: super::transcription::known::KnownInput = serde_json::from_value(
@@ -498,7 +501,7 @@ impl Storage {
                 fixed_source = Some(source);
             } else if spec.kind != JobKind::Transcription {
                 return Err("未対応の解析候補ジョブです".into());
-            } else if spec.parameters["schemaVersion"] == crate::current_formats::TRANSCRIPTION {
+            } else {
                 let known: super::transcription::known::KnownInput =
                     serde_json::from_value(spec.parameters["knownInput"].clone())
                         .map_err(|e| e.to_string())?;
@@ -511,16 +514,29 @@ impl Storage {
                     return Err("公開直前に固定した保存音声・欠損が変更されています".into());
                 }
                 known.validate(&source)?;
+                let run_count = if continuous {
+                    let runs = crate::transcription::reazon_continuous::runs(&source, &known)?;
+                    let count = runs.len();
+                    continuous_ranges = Some(runs);
+                    if input.config["transcriptionMode"]
+                        != crate::current_formats::REAZON_CONTINUOUS_MODE
+                    {
+                        return Err("連続 VAD の結果に処理方式がありません".into());
+                    }
+                    count
+                } else {
+                    known.runs.len()
+                };
                 if input.config["audioCoverage"]
-                    != serde_json::json!({"mode":"known_runs","runCount":known.runs.len(),"missingRangeCount":known.gaps.iter().filter(|gap|!gap.recovered).count(),"timeBase":"meeting"})
+                    != serde_json::json!({"mode":"known_runs","runCount":run_count,"missingRangeCount":known.gaps.iter().filter(|gap|!gap.recovered).count(),"timeBase":"meeting"})
                 {
                     return Err("保存区間別の候補と固定した音声範囲が一致しません".into());
                 }
                 fixed_known = Some((source, known));
             }
             let valid: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE id = ?1 AND meeting_id = ?2 AND kind IN ('transcription','diarization') AND state = 'running' AND completed_units = ?3 AND total_units = ?3 AND input_hash = ?4 AND profile_snapshot_json = ?5 AND output_analysis_id IS NULL)",
-                params![job_id, meeting_id, completed_units, if fixed_source.is_some() { &spec.input_hash } else { &input.audio_manifest_hash }, profile], |row| row.get(0),
+                "SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE id = ?1 AND meeting_id = ?2 AND kind IN ('transcription','diarization') AND state = 'running' AND completed_units = ?3 AND ((NOT ?6 AND total_units = ?3) OR (?6 AND ?3 = 0 AND total_units IS NULL)) AND input_hash = ?4 AND profile_snapshot_json = ?5 AND output_analysis_id IS NULL)",
+                params![job_id, meeting_id, completed_units, if fixed_source.is_some() { &spec.input_hash } else { &input.audio_manifest_hash }, profile, continuous], |row| row.get(0),
             ).map_err(|e| e.to_string())?;
             if !valid {
                 return Err("解析ジョブの状態・入力・完了位置が一致しません".into());
@@ -577,7 +593,21 @@ impl Storage {
         }
         let mut last_start = -1;
         let mut total_text_bytes = 0_usize;
+        let mut continuous_run = 0;
         for utterance in &input.utterances {
+            if let Some(runs) = &continuous_ranges {
+                while runs.get(continuous_run).is_some_and(|&(_, end)| {
+                    utterance.start_us >= (end * 1_000_000 / 16_000) as i64
+                }) {
+                    continuous_run += 1;
+                }
+                if !runs.get(continuous_run).is_some_and(|&(first, end)| {
+                    utterance.start_us >= (first * 1_000_000 / 16_000) as i64
+                        && utterance.end_us <= (end * 1_000_000 / 16_000) as i64
+                }) {
+                    return Err("連続 VAD の結果が音声の欠損にまたがっています".into());
+                }
+            }
             if let Some((source, known)) = &fixed_known {
                 if !known.runs.iter().any(|run| {
                     source.tracks[run.track_index].id == utterance.track_id

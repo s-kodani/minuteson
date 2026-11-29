@@ -11,6 +11,34 @@ impl<'a, 'job> JobContext<'job> {
 }
 
 impl Artifacts<'_, '_> {
+    pub(crate) fn attempt_directory(&self, id: &uuid::Uuid) -> Result<tempfile::TempDir, String> {
+        let job = self
+            .0
+            .storage
+            .analysis_job_directory(self.0.meeting_id(), self.0.job_id())?;
+        // ジョブはスケジューラーが排他的に所有する。前回の未確定領域を回収してから試行する。
+        for entry in std::fs::read_dir(&job).map_err(|error| error.to_string())? {
+            let entry = entry.map_err(|error| error.to_string())?;
+            if entry
+                .file_name()
+                .to_str()
+                .and_then(|name| name.strip_prefix("vad-"))
+                .and_then(|suffix| suffix.get(..36))
+                .is_some_and(|uuid| uuid::Uuid::parse_str(uuid).is_ok())
+                && entry
+                    .file_type()
+                    .map_err(|error| error.to_string())?
+                    .is_dir()
+            {
+                std::fs::remove_dir_all(entry.path()).map_err(|error| error.to_string())?;
+            }
+        }
+        tempfile::Builder::new()
+            .prefix(&format!("vad-{id}-"))
+            .tempdir_in(job)
+            .map_err(|error| error.to_string())
+    }
+
     pub(crate) fn unit_directory(&self, index: usize) -> Result<PathBuf, String> {
         self.0
             .storage

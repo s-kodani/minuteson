@@ -316,7 +316,10 @@ def verify_inference_runtime(app, team=None):
         raise ValueError("worker index engines differ")
     runtime = asr_module()
     for item in index:
-        if (set(item) != {"protocol", "engine", "name", "bytes", "sha256"}
+        fields = {"protocol", "engine", "name", "bytes", "sha256"}
+        if item["engine"] == "asr-transducer" and item.get("continuousVad") is True:
+            fields.add("continuousVad")
+        if (set(item) != fields
                 or item["protocol"] != 1 or item["name"] != expected[item["engine"]]):
             raise ValueError("worker identity is invalid")
         binary = private_path(root / item["name"])

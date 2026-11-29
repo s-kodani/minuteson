@@ -1,4 +1,4 @@
-import type { AnalysisJob } from "./analysis-state.ts";
+import type { AnalysisJob, ExecutionProgress } from "./analysis-state.ts";
 import type { RecordingSnapshot } from "./session.ts";
 import { stageLabel, stageDetail } from "./stage-progress.ts";
 import type { DataSnapshot, DataJob } from "./data-operation-state.ts";
@@ -117,6 +117,15 @@ export function jobProgress(job: AnalysisJob, target: string, meetingId?: string
   if(kind==="transcription" && job.state==="running" && ["loading","preparing"].includes(job.executionProgress?.phase??"")) {
     return {id:`job:${job.id}`,target,kind,state,meetingId,startedAtMs:job.createdAt,label:job.executionProgress?.phase==="loading"?"文字起こし · モデルを読み込み中":"文字起こし · モデルを検証中",completed:null,total:null};
   }
+  if (kind === "transcription" && state === "running" && job.executionProgress?.phase === "reazon_continuous") {
+    const p = job.executionProgress;
+    return {
+      id: `job:${job.id}`, target, kind, state, meetingId, startedAtMs: job.createdAt,
+      label: p.completed === p.total ? "文字起こし · 結果を保存中" : "文字起こし · 発話を認識中",
+      completed: p.completed, total: p.total,
+      detail: `${p.completed.toLocaleString("ja-JP")} / ${p.total.toLocaleString("ja-JP")} フレーム · 発話 ${p.phaseCompleted.toLocaleString("ja-JP")} 件確定`,
+    };
+  }
   if((kind==="voice_matching" || kind==="voice_registration") && job.state==="running" && job.executionProgress) {
     const p=job.executionProgress;
     const matching=p.phase==="matching";
@@ -129,7 +138,8 @@ export function jobProgress(job: AnalysisJob, target: string, meetingId?: string
     const valid = job.state === "running" && p && ["preparing", "references", "matching", "saving"].includes(p.phase)
       && [p.completed, p.total, p.phaseCompleted, p.phaseTotal].every(v => Number.isSafeInteger(v) && v >= 0)
       && p.total > 0 && p.completed < p.total && p.phaseCompleted <= p.phaseTotal;
-    const stage = valid ? ({ loading:"モデルを読み込み中", preparing: "準備中", references: "参照音声を準備中", matching: "発言照合中", saving: "結果を保存中" })[p.phase] : operationStatus(state);
+    const completionLabels: Partial<Record<ExecutionProgress["phase"], string>> = { preparing: "準備中", references: "参照音声を準備中", matching: "発言照合中", saving: "結果を保存中" };
+    const stage = (valid && completionLabels[p.phase]) || operationStatus(state);
     const detail = valid ? p.phase === "references" ? `参照音声 ${p.phaseCompleted}／${p.phaseTotal}区間`
       : p.phase === "matching" ? `発言照合 ${p.phaseCompleted}／${p.phaseTotal}件` : undefined : undefined;
     return { id: `job:${job.id}`, target, label: `${name} · ${stage}`, kind, state, meetingId,
@@ -148,7 +158,7 @@ export function jobProgress(job: AnalysisJob, target: string, meetingId?: string
     id: `job:${job.id}`, target, label: `${name} · ${finishing ? "結果を保存中" : status}`,
     kind, state, meetingId, startedAtMs: job.createdAt,
     completed: counting ? job.completedUnits : null, total: counting ? job.totalUnits : null, paused,
-    detail: kind==="diarization"?"会議全体の音声を処理しています。" : [count, job.kind === "transcription" ? "約2分の音声区間が完了するごとに更新" : ""].filter(Boolean).join(" · "),
+    detail: kind==="diarization"?"会議全体の音声を処理しています。" : [count, kind === "transcription" && known ? "約2分の音声区間が完了するごとに更新" : ""].filter(Boolean).join(" · "),
   };
 }
 

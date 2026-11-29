@@ -235,7 +235,8 @@ impl JobStore {
 
     pub(super) fn validate_execution_progress(value: &ExecutionProgress) -> Result<(), String> {
         if value.total == 0
-            || value.completed >= value.total
+            || value.completed > value.total
+            || (value.completed == value.total && value.phase != "reazon_continuous")
             || value.phase_completed > value.phase_total
         {
             return Err("話者補完の表示進捗が不正です".into());

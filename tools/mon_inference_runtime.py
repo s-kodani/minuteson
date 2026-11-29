@@ -338,6 +338,9 @@ def prepare(cache, cmake, whisper_source=None, llama_source=None, sherpa_header=
                     asr.command(["/usr/bin/codesign","--force","--sign","-",str(worker)])
                     asr.verify_binary(worker)
             index = [{"protocol":1,"engine":engine,"name":name,"bytes":(pending/name).stat().st_size,"sha256":asr.digest(pending/name)} for engine,name in NAMES.items()]
+            for item in index:
+                if item["engine"] == "asr-transducer":
+                    item["continuousVad"] = True
             (pending/"runtime-index.json").write_text(json.dumps(index,indent=2)+"\n")
             (pending/"build-info.json").write_text(json.dumps({"recipeSha256":stamp,"buildFingerprint":fingerprint,"whisperCommit":asr.COMMIT,"llamaCommit":LLAMA_COMMIT,"sherpaCommit":SHERPA_COMMIT,"protocol":1,"licenseReview":"not_verified","distributionReady":False},indent=2)+"\n")
             # Include the original source notices alongside the derived workers.

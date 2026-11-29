@@ -525,6 +525,7 @@ mod tests {
         .unwrap();
         let runtime = resident::Snapshot {
             gpu: None,
+            continuous_vad: false,
             protocol: 1,
             engine: "llama".into(),
             name: "mon-llama-worker".into(),
@@ -563,6 +564,7 @@ mod tests {
         let capacity = super::super::model_budget::Capacity::reviewed(&engine.model).unwrap();
         let mut runtime = resident::Snapshot {
             gpu: None,
+            continuous_vad: false,
             protocol: 1,
             engine: "llama".into(),
             name: "mon-llama-worker".into(),
@@ -648,6 +650,7 @@ fn real_token_counter_builds_and_replays_complete_plans() {
     let worker = Fingerprint::capture(&worker, &|| false).unwrap();
     let snapshot = resident::Snapshot {
         gpu: None,
+        continuous_vad: false,
         protocol: 1,
         engine: "llama".into(),
         name: "mon-llama-worker".into(),

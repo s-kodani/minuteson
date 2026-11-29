@@ -13,6 +13,94 @@ pub(crate) mod known_tests;
 #[path = "transcription_tests/version_4.rs"]
 mod version_4;
 
+#[test]
+fn transcription_continuous_publication_is_atomic_and_does_not_resume_staged_output() {
+    let temp = tempfile::tempdir().unwrap();
+    let (storage, meeting, _) = fixture(temp.path(), 4);
+    storage
+        .ensure_meeting_mix(&meeting, &|| false, &|_, _| {})
+        .unwrap();
+    let (source, _) = storage.recorded_analysis_input(&meeting).unwrap();
+    let track = &source.tracks[0].id;
+    storage.connection.lock().unwrap().execute(
+        "INSERT INTO audio_gaps(id,track_id,start_us,end_us,reason_code,recovered) VALUES(?1,?2,1000000,2000000,'meeting_input_missing',0)",
+        params![uuid::Uuid::new_v4().to_string(),track],
+    ).unwrap();
+    let (source, known) = storage.recorded_analysis_input(&meeting).unwrap();
+    let known = known.unwrap();
+    assert_eq!(
+        crate::transcription::reazon_continuous::runs(&source, &known).unwrap(),
+        [(0, 16_000), (32_000, 64_000)]
+    );
+    let profile = serde_json::json!({"profile":"standard"});
+    let job = storage
+        .enqueue_job(JobSpec {
+            meeting_id: meeting.clone(),
+            kind: JobKind::Transcription,
+            operation_id: "continuous".into(),
+            input_analysis_id: None,
+            input_hash: source.manifest_hash.clone(),
+            profile_snapshot: profile.clone(),
+            total_units: None,
+            parameters: serde_json::json!({
+                "schemaVersion":crate::current_formats::CONTINUOUS_TRANSCRIPTION,
+                "mode":crate::current_formats::REAZON_CONTINUOUS_MODE,
+                "source":source,"knownInput":known,
+            }),
+        })
+        .unwrap();
+    assert_eq!(storage.acquire_next_job().unwrap().unwrap().id, job.id);
+    assert!(storage.request_pause_for_recording().unwrap());
+    let input = AnalysisInput {
+        audio_manifest_hash: source.manifest_hash,
+        profile_snapshot: profile,
+        config: serde_json::json!({
+            "transcriptionMode":crate::current_formats::REAZON_CONTINUOUS_MODE,
+            "audioCoverage":{"mode":"known_runs","runCount":2,"missingRangeCount":1,"timeBase":"meeting"},
+        }),
+        speakers: vec![],
+        segments: vec![],
+        utterances: vec![],
+    };
+    assert!(storage
+        .finish_transcription_candidate(&meeting, &job.id, 0, input.clone(), &[])
+        .is_err());
+    let paused = storage
+        .save_job_checkpoint(&job.id, 0, 0, serde_json::json!({"restart":true}))
+        .unwrap();
+    assert_eq!(paused.state, "paused");
+    assert_eq!(paused.completed_units, 0);
+    assert!(paused.output_analysis_id.is_none());
+    storage.resume_job(&job.id).unwrap();
+    assert_eq!(storage.acquire_next_job().unwrap().unwrap().id, job.id);
+    let mut invalid = input.clone();
+    invalid.utterances.push(UtteranceInput {
+        track_id: track.clone(),
+        start_us: 900_000,
+        end_us: 2_100_000,
+        text: "欠損と重なる出力".into(),
+        speaker_keys: vec![],
+        confidence: None,
+    });
+    assert!(storage
+        .finish_transcription_candidate(&meeting, &job.id, 0, invalid, &[])
+        .is_err());
+    let id = storage
+        .finish_transcription_candidate(&meeting, &job.id, 0, input.clone(), &[])
+        .unwrap();
+    assert_eq!(
+        storage
+            .get_job(&job.id)
+            .unwrap()
+            .output_analysis_id
+            .as_deref(),
+        Some(id.as_str())
+    );
+    assert!(storage
+        .finish_transcription_candidate(&meeting, &job.id, 0, input, &[])
+        .is_err());
+}
+
 pub(crate) fn fixture(root: &Path, seconds: i64) -> (Storage, String, AsrConfig) {
     let (storage, meeting, config) = pending_fixture(root, seconds);
     storage
