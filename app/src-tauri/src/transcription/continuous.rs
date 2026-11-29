@@ -3,17 +3,13 @@
 use std::num::NonZeroU64;
 use uuid::Uuid;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Mode {
-    WhisperWholeInput,
-    ReazonSpeechContinuousVad,
-}
+pub(super) use crate::current_formats::ContinuousMode as Mode;
 
 pub(super) struct Attempt {
     pub(super) id: Uuid,
     pub(super) mode: Mode,
-    input_frames: NonZeroU64,
-    max_output_bytes: NonZeroU64,
+    pub(super) input_frames: NonZeroU64,
+    pub(super) max_output_bytes: NonZeroU64,
     cancel_requested: bool,
 }
 
@@ -22,6 +18,7 @@ pub(super) enum Progress {
     InputFrames(u64),
     ReazonSpeechVad {
         consumed_input_frames: u64,
+        #[allow(dead_code)] // 発話数は ReazonSpeech アダプターの通知検査で扱う。
         finalized_utterances: u64,
     },
     // VADの使用時は、無音を除いたデコーダー内での進捗になり得る。

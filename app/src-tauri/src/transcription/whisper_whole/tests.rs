@@ -120,13 +120,19 @@ sys.exit(2 if fault=='exit' else 0)
         let audio = proof(&audio);
         let params = request(&worker, &model, &audio, &directory, 16_000);
         let cancel_at = Cell::new(None);
-        let result = run(&params, &|| cancel_at.get().is_some(), &|progress| {
-            if matches!(fault, "cooperate" | "unresponsive" | "late")
-                && progress == Progress::LoadingModel
-            {
-                cancel_at.set(Some(Instant::now()));
-            }
-        });
+        let result = run(
+            &params,
+            params.attempt(),
+            &|| cancel_at.get().is_some(),
+            &mut |progress| {
+                if matches!(fault, "cooperate" | "unresponsive" | "late")
+                    && progress == Progress::LoadingModel
+                {
+                    cancel_at.set(Some(Instant::now()));
+                }
+                Ok(())
+            },
+        );
         let elapsed = cancel_at.get().map_or(Duration::ZERO, |at| at.elapsed());
         if cancel_at.get().is_some() {
             let pid = std::fs::read_to_string(directory.join("worker-pid"))
@@ -192,7 +198,9 @@ fn native_whisper_whole_adapter() {
     if std::env::var("MON_WHISPER_WHOLE_BACKEND").as_deref() == Ok("metal") {
         params.backend = Backend::Metal;
     }
-    let result = run(&params, &DENY_CANCEL, &|_| {}).unwrap().unwrap();
+    let result = run(&params, params.attempt(), &DENY_CANCEL, &mut |_| Ok(()))
+        .unwrap()
+        .unwrap();
     assert!(!result.segments.is_empty());
     let bytes = std::fs::read(root.join("result.json")).unwrap();
     assert_eq!(result.sha256, mon_core::hash::sha256_hex(&bytes));

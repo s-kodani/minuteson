@@ -22,8 +22,8 @@ const CAPABILITY: &str = "whisper_whole_input_v1";
 const RESULT_VERSION: u32 = 1;
 const MAX_REQUEST: usize = 64 * 1024 + 1;
 const MAX_EVENT: usize = 4 * 1024;
-const MAX_FRAMES: u64 = 2 * 3600 * 16_000;
-const MAX_OUTPUT: u64 = 16 * 1024 * 1024;
+pub(super) const MAX_FRAMES: u64 = 2 * 3600 * 16_000;
+pub(super) const MAX_OUTPUT: u64 = 16 * 1024 * 1024;
 const MAX_LOG: u64 = 128 * 1024;
 const HANDSHAKE: Duration = Duration::from_secs(5);
 const CANCEL_GRACE: Duration = Duration::from_secs(2);
@@ -259,6 +259,15 @@ fn send(output: &SyncSender<Vec<u8>>, command: Command<'_>) -> Result<(), String
 }
 
 impl Request<'_> {
+    #[cfg(test)]
+    fn attempt(&self) -> Attempt {
+        Attempt::new(
+            Mode::WhisperWholeInput,
+            self.input_frames,
+            self.max_output_bytes,
+        )
+    }
+
     fn validate(&self, cancelled: &impl Fn() -> bool) -> Result<Vec<StableFile>, String> {
         if !(1..=64).contains(&self.threads)
             || self.input_frames.get() > MAX_FRAMES
@@ -451,8 +460,8 @@ fn receive_events(
     mut output: Option<SyncSender<Vec<u8>>>,
     child: &mut std::process::Child,
     log: &Path,
-    cancelled: &impl Fn() -> bool,
-    progress: &impl Fn(Progress),
+    cancelled: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(Progress) -> Result<(), String>,
 ) -> Result<Option<u64>, String> {
     let mut stage = Stage::Starting;
     let mut terminal = None;
@@ -569,7 +578,7 @@ fn receive_events(
                     .validate(attempt.id, Event::Progress(measured))
                     .map_err(|_| protocol_error())?;
                 stage = next;
-                progress(observation);
+                progress(observation)?;
             }
             Reply::Finished {
                 consumed_input_frames,
@@ -601,13 +610,20 @@ fn receive_events(
 
 pub(super) fn run(
     request: &Request<'_>,
-    cancelled: &impl Fn() -> bool,
-    progress: &impl Fn(Progress),
+    mut attempt: Attempt,
+    cancelled: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(Progress) -> Result<(), String>,
 ) -> Result<Option<ResultFile>, String> {
+    if attempt.mode != Mode::WhisperWholeInput
+        || attempt.input_frames != request.input_frames
+        || attempt.max_output_bytes != request.max_output_bytes
+    {
+        return Err(protocol_error());
+    }
     if cancelled() {
         return Ok(None);
     }
-    let watched = match request.validate(cancelled) {
+    let watched = match request.validate(&cancelled) {
         Ok(watched) => watched,
         Err(_) if cancelled() => return Ok(None),
         Err(error) => return Err(error),
@@ -635,11 +651,6 @@ pub(super) fn run(
     let mut stdout = BufReader::new(child.child.stdout.take().ok_or_else(protocol_error)?);
     let (requests, queued) = mpsc::sync_channel::<Vec<u8>>(2);
     let (replies, messages) = mpsc::sync_channel(16);
-    let mut attempt = Attempt::new(
-        Mode::WhisperWholeInput,
-        request.input_frames,
-        request.max_output_bytes,
-    );
     send(
         &requests,
         Command::Init {
@@ -686,7 +697,7 @@ pub(super) fn run(
     for file in watched {
         file.verify()?;
     }
-    let result = result_file(request, attempt.id, size, cancelled);
+    let result = result_file(request, attempt.id, size, &cancelled);
     if cancelled() {
         return Ok(None);
     }
