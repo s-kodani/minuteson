@@ -37,6 +37,7 @@ jobs:
       native: ${{ steps.scope.outputs.native }}
       browser: ${{ steps.scope.outputs.browser }}
       python: ${{ steps.scope.outputs.python }}
+      frontend: ${{ steps.scope.outputs.frontend }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -76,6 +77,23 @@ jobs:
       - run: python -m pip install -r tools/requirements-security.txt
       - name: Common tooling tests
         run: python -m unittest discover -s tests -v
+  frontend:
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci --prefix app
+      - run: npm --prefix app test
   browser:
     needs: changes
     env:
@@ -595,15 +613,17 @@ jobs:
   gate:
     name: CI gate
     if: always()
-    needs: [changes, python, browser, native]
+    needs: [changes, python, frontend, browser, native]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
       MON_CHANGES: ${{ needs.changes.result }}
       MON_PYTHON: ${{ needs.python.result }}
+      MON_FRONTEND: ${{ needs.frontend.result }}
       MON_BROWSER: ${{ needs.browser.result }}
       MON_NATIVE: ${{ needs.native.result }}
       MON_REQUIRE_PYTHON: ${{ needs.changes.outputs.python }}
+      MON_REQUIRE_FRONTEND: ${{ needs.changes.outputs.frontend }}
       MON_REQUIRE_BROWSER: ${{ needs.changes.outputs.browser }}
       MON_REQUIRE_NATIVE: ${{ needs.changes.outputs.native }}
     steps:
@@ -612,7 +632,7 @@ jobs:
           import os
           if os.environ['MON_CHANGES'] != 'success':
               raise SystemExit('Change classification failed')
-          for job in ('PYTHON', 'BROWSER', 'NATIVE'):
+          for job in ('PYTHON', 'FRONTEND', 'BROWSER', 'NATIVE'):
               planned = os.environ['MON_REQUIRE_' + job]
               expected = {'true': 'success', 'false': 'skipped'}.get(planned)
               if expected is None or os.environ['MON_' + job] != expected:
