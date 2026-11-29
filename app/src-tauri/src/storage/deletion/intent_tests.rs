@@ -410,6 +410,48 @@ fn deletion_intent_cancellation_and_unwind_before_commit_roll_back_every_path() 
 }
 
 #[test]
+fn deletion_consent_commit_fences_writes_and_backup_only_after_success() {
+    let f = Fixture::new();
+    let cancelled = Cell::new(false);
+    let never_cancelled = crate::test_support::never_cancelled;
+    assert!(prepare_observed(
+        &f.storage,
+        &f.operation,
+        &f.census(),
+        &|| cancelled.get(),
+        &|point| {
+            if point == "beforeCommit" {
+                cancelled.set(true);
+            }
+        },
+    )
+    .is_err());
+    assert!(cancelled.get());
+    assert_eq!(f.counts(), (0, 0));
+    assert!(!f.storage.data_write_blocked());
+    let updated = f.storage.rename_meeting(&f.other, "確認取消後", 0).unwrap();
+    drop(f.storage.prepare_backup_snapshot(&never_cancelled).unwrap());
+
+    f.prepare();
+    let (intents, paths) = f.counts();
+    assert_eq!(intents, 1);
+    assert!(paths > 0);
+    assert!(f.storage.data_write_blocked());
+    assert!(f
+        .storage
+        .rename_meeting(&f.other, "確認確定後", updated.lock_version)
+        .is_err());
+    assert_eq!(f.storage.get_meeting(&f.other).unwrap(), Some(updated));
+    let error = f
+        .storage
+        .prepare_backup_snapshot(&never_cancelled)
+        .err()
+        .expect("未完了の削除があるためバックアップを受け付けない");
+    assert!(error.contains("未完了の会議削除"));
+    f.untouched();
+}
+
+#[test]
 fn deletion_intent_file_change_during_path_persistence_rolls_back_not_adopts() {
     let f = Fixture::new();
     let census = f.census();
