@@ -144,7 +144,7 @@ fn payloads(archive: &VerifiedArchive) -> Vec<Vec<u8>> {
 }
 
 #[test]
-fn format8_schema39_and_40_portable_contents_restore_then_export_as_current() {
+fn format8_schema39_40_and_41_portable_contents_restore_then_export_as_current() {
     let root = tempfile::tempdir().unwrap();
     let source = Storage::open(root.path().into()).unwrap();
     meeting(&source, "portable-schema39");
@@ -153,9 +153,8 @@ fn format8_schema39_and_40_portable_contents_restore_then_export_as_current() {
     let archive = verified(&current, out.path());
     assert_eq!(archive.manifest.schema_version, SCHEMA_VERSION);
     let mut old = archive.manifest.clone();
-    // Schema40 changes no portable column or record. This envelope is the
-    // exact format8/schema39 contract, not an executable old SQL database.
-    for old_version in [39, 40] {
+    // この会議のポータブルレコードは3つの旧形式でも同じ。SQL DB は復元先で作る。
+    for old_version in [39, 40, 41] {
         old.schema_version = old_version;
         let old_path = out.path().join(format!("schema{old_version}.monbackup"));
         pack(&old_path, &old, &payloads(&archive));

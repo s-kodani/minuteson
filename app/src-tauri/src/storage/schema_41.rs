@@ -1,4 +1,5 @@
 //! 解析診断を追加する会議DBの移行。
+use super::schema_42::PREVIOUS_VERSION as SCHEMA_VERSION;
 use super::{schema_40::Layout, *};
 
 pub(super) const PREVIOUS_VERSION: usize = 40;
@@ -14,11 +15,11 @@ fn addition() -> &'static str {
 }
 
 pub(super) fn schema_40_sql() -> String {
-    canonical_schema_sql().replacen(addition(), "", 1)
+    schema_42::schema_41_sql().replacen(addition(), "", 1)
 }
 
 pub(super) fn current_sql(layout: Layout) -> String {
-    layout.with_line_endings(canonical_schema_sql())
+    layout.with_line_endings(&schema_42::schema_41_sql())
 }
 
 pub(super) fn current_layout(db: &Connection) -> Result<Layout, Box<dyn Error>> {
@@ -35,8 +36,8 @@ pub(super) fn current_layout(db: &Connection) -> Result<Layout, Box<dyn Error>> 
 
 pub(super) fn checksum_for(layout: Layout) -> String {
     match layout {
-        Layout::Lf => schema_checksum().to_owned(),
-        Layout::Crlf => mon_core::hash::sha256_hex(current_sql(layout).as_bytes()),
+        Layout::Lf => "63a84e0bf26f177fc0d43f8879e9bfd4b055688a56f67e43a78fd26d2a7674e8".into(),
+        Layout::Crlf => "55e1f9774f9632f36b30239f406ba6c2b1d218e9024d42c8f0a2f31b5cfcccbb".into(),
     }
 }
 
@@ -46,7 +47,7 @@ fn verify_40(db: &Connection) -> Result<Layout, Box<dyn Error>> {
     Ok(layout)
 }
 
-fn verify_objects(db: &Connection, sql: &str) -> Result<(), Box<dyn Error>> {
+pub(super) fn verify_objects(db: &Connection, sql: &str) -> Result<(), Box<dyn Error>> {
     let expected = Connection::open_in_memory()?;
     expected.execute_batch(sql)?;
     salvage_schema::verify(db)?;
@@ -177,10 +178,10 @@ mod tests {
             assert_eq!(analysis.analysis.content_hash, hash);
             assert!(analysis.ignored_hotwords.is_empty());
             let mut db = storage.connection.lock().unwrap();
-            assert_eq!(current_layout(&db).unwrap(), layout);
+            assert_eq!(schema_42::current_layout(&db).unwrap(), layout);
             assert!(schema_40::verify_startup(&db).is_err());
-            migrate(&mut db).unwrap();
-            verify_objects(&db, &current_sql(layout)).unwrap();
+            schema_42::migrate(&mut db).unwrap();
+            verify_objects(&db, &schema_42::current_sql(layout)).unwrap();
             assert_eq!(
                 db.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r
                     .get::<_, i64>(
