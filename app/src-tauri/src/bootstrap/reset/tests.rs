@@ -247,6 +247,107 @@ fn interruption_recovers_before_normal_admission_at_every_transaction_stage() {
         recover(&f.config, &f.data).unwrap();
     }
 }
+
+#[cfg(target_os = "macos")]
+fn interrupted_reset(f: &Fixture, stage: &str) -> Journal {
+    let (b, selection, id) = f.prepare();
+    FAIL.with(|failure| *failure.borrow_mut() = Some(stage.into()));
+    let result = execute(b, &selection, &id, None, &|_| {});
+    FAIL.with(|failure| *failure.borrow_mut() = None);
+    assert_eq!(result.unwrap_err(), "reset test interruption");
+    serde_json::from_slice::<(String, Journal)>(&std::fs::read(f.config.join(JOURNAL)).unwrap())
+        .unwrap()
+        .1
+}
+
+#[cfg(target_os = "macos")]
+fn write_test_journal(journal: &Journal) -> Vec<u8> {
+    let digest = hash(&serde_json::to_vec(journal).unwrap());
+    let bytes = serde_json::to_vec(&(digest, journal)).unwrap();
+    std::fs::write(journal.path(), &bytes).unwrap();
+    bytes
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn reset_resumes_with_new_device_numbers_before_and_after_publication() {
+    for stage in ["move", "fresh_reserved", "database", "published"] {
+        let f = Fixture::new(false);
+        let mut journal = interrupted_reset(&f, stage);
+        for location in [&mut journal.config, &mut journal.data, &mut journal.meeting]
+            .into_iter()
+            .chain(journal.roots.iter_mut())
+        {
+            location.identity.device ^= 1;
+        }
+        journal.lock_identity.device ^= 1;
+        for workspace in &mut journal.workspaces {
+            workspace.identity.device ^= 1;
+        }
+        for entry in &mut journal.entries {
+            entry.identity.device ^= 1;
+        }
+        for fresh in &mut journal.fresh {
+            fresh.identity.device ^= 1;
+        }
+        if stage == "published" {
+            let selection_path = f.config.join(NAME);
+            let mut document: Document =
+                serde_json::from_slice(&std::fs::read(&selection_path).unwrap()).unwrap();
+            document.record.current.directory.device ^= 1;
+            document.record.current.database.device ^= 1;
+            document.sha256 = hash(&serde_json::to_vec(&document.record).unwrap());
+            let selection = serde_json::to_vec(&document).unwrap();
+            std::fs::write(&selection_path, &selection).unwrap();
+            journal.new_bootstrap = Some(hash(&selection));
+            let bytes = write_test_journal(&journal);
+            FAIL.with(|failure| *failure.borrow_mut() = Some("cleanup".into()));
+            let result = recover(&f.config, &f.data);
+            FAIL.with(|failure| *failure.borrow_mut() = None);
+            assert_eq!(result.unwrap_err(), "reset test interruption");
+            assert_eq!(std::fs::read(journal.path()).unwrap(), bytes);
+            recover(&f.config, &f.data).unwrap();
+            assert_eq!(std::fs::read(selection_path).unwrap(), selection);
+            f.fresh();
+        } else {
+            write_test_journal(&journal);
+            recover(&f.config, &f.data).unwrap_or_else(|error| panic!("{stage}: {error}"));
+            f.old();
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn reset_rejects_different_persistent_objects_and_post_admission_device_changes() {
+    let f = Fixture::new(false);
+    let mut journal = interrupted_reset(&f, "staged");
+    let path = journal.target(0, &journal.entries[0]);
+    journal.entries[0].identity.inode ^= 1;
+    let invalid = write_test_journal(&journal);
+    assert!(recover(&f.config, &f.data)
+        .unwrap_err()
+        .contains("退避作業領域が変更"));
+    assert_eq!(std::fs::read(journal.path()).unwrap(), invalid);
+    journal.entries[0].identity.inode ^= 1;
+    write_test_journal(&journal);
+
+    let lease = RootLease::acquire(&f.root, true).unwrap();
+    let mut rollback = RollbackFiles::admit(&journal, true).unwrap();
+    // 受付後、最初の逆 rename の直前にデバイス番号だけが異なる状態を再現する。
+    let last = rollback.staged.iter().rposition(Option::is_some).unwrap();
+    rollback.staged[last].as_mut().unwrap().device ^= 1;
+    assert!(rollback
+        .rollback(&journal, &lease)
+        .unwrap_err()
+        .contains("退避作業領域が変更"));
+    assert!(journal.target(last, &journal.entries[last]).exists());
+    assert!(path.exists());
+    assert!(journal.path().exists());
+    drop(lease);
+    recover(&f.config, &f.data).unwrap();
+    f.old();
+}
 #[test]
 fn archive_error_and_bad_destinations_leave_the_old_data_untouched() {
     let f = Fixture::new(true);
@@ -431,7 +532,11 @@ fn rollback_itself_can_be_interrupted_without_deleting_restored_data() {
         let path = f.root.join(&fresh.name);
         if exists(&path).unwrap() {
             let metadata = meta(&path).unwrap();
-            assert!(j.matches_fresh(fresh, &metadata), "{}", fresh.name);
+            assert!(
+                j.matches_installed(fresh, &metadata, false),
+                "{}",
+                fresh.name
+            );
             remove_owned(&path, &Identity::read(&metadata).unwrap()).unwrap();
         }
     }

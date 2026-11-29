@@ -484,7 +484,7 @@ impl Bootstrap {
             self.initialize(&storage)?;
             return Ok(storage);
         }
-        let restored_models = record.as_ref().and_then(|record| record.salvage.clone());
+        let restored_models = self.restored_models.clone();
         let storage =
             match record.and_then(|record| record.activation.map(|a| (record.current, a))) {
                 None => match restored_models {
