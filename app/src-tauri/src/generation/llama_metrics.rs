@@ -3,15 +3,6 @@ use super::llama::LlamaConfig;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
-#[derive(Clone, Copy, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) enum Phase {
-    Verifying,
-    Starting,
-    Input,
-    Generating,
-    Saving,
-}
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Evaluation {

@@ -1,4 +1,6 @@
+use super::runtime::Sample;
 use crate::local_engine::{Fingerprint, OwnedCommand, StableFile};
+use mon_contracts::MinutesRuntimePhase as Phase;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs::{File, OpenOptions};
@@ -296,7 +298,7 @@ pub(crate) fn run_unit_observed(
     schema: &Value,
     idle_timeout: Duration,
     cancelled: &impl Fn() -> bool,
-    observe: &impl Fn(super::llama_metrics::Phase),
+    observe: &impl Fn(Sample),
 ) -> Result<Option<Value>, String> {
     run_unit_observed_on_device(
         config,
@@ -318,7 +320,7 @@ pub(crate) fn run_unit_observed_on_device(
     schema: &Value,
     idle_timeout: Duration,
     cancelled: &impl Fn() -> bool,
-    observe: &impl Fn(super::llama_metrics::Phase),
+    observe: &impl Fn(Sample),
     device: Option<&str>,
 ) -> Result<Option<Value>, String> {
     run_unit_with_purpose(
@@ -343,11 +345,11 @@ fn run_unit_with_purpose(
     schema: &Value,
     idle_timeout: Duration,
     cancelled: &impl Fn() -> bool,
-    observe: &impl Fn(super::llama_metrics::Phase),
+    observe: &impl Fn(Sample),
     device: Option<&str>,
     purpose: super::memory::MemoryCheckPurpose,
 ) -> Result<Option<Value>, String> {
-    use super::llama_metrics::{Metrics, Phase};
+    use super::llama_metrics::Metrics;
     // Explicit layer settings historically allowed the backend's default
     // device. Pin that default so admission and inference inspect the same GPU.
     let device = device.or_else(|| {
@@ -357,7 +359,7 @@ fn run_unit_with_purpose(
         return Err("GPUデバイスの固定条件が不正です".into());
     }
     let started = Instant::now();
-    observe(Phase::Verifying);
+    observe(Sample::phase(Phase::Verifying));
     if cancelled() {
         return Ok(None);
     }
@@ -494,7 +496,7 @@ fn run_unit_with_purpose(
         return Ok(None);
     }
     let verification = started.elapsed();
-    observe(Phase::Starting);
+    observe(Sample::phase(Phase::Starting));
     let spawning = Instant::now();
     crate::local_engine::native_environment(command);
     let mut child = crate::local_engine::resident::Run::spawn(
@@ -509,7 +511,7 @@ fn run_unit_with_purpose(
     // output, not total wall time; --predict and byte limits still bound work.
     // Only result growth counts: a noisy stderr must not keep a stuck job alive.
     let spawn = spawning.elapsed();
-    observe(Phase::Input);
+    observe(Sample::phase(Phase::Input));
     let mut first_output = None;
     let mut notified = Instant::now();
     let mut last_output = Instant::now();
@@ -518,29 +520,32 @@ fn run_unit_with_purpose(
         if cancelled() {
             return Ok(None);
         }
+        // 終了を確認したあとも出力を調べ、短時間の生成で最初の出力を見落とさない。
+        let status = child.try_wait().map_err(|e| e.to_string())?;
         for (path, limit) in [(&result_path, MAX_OUTPUT_BYTES), (&log_path, MAX_LOG_BYTES)] {
             let meta = path.symlink_metadata().map_err(|e| e.to_string())?;
             if !meta.is_file() || meta.len() > limit {
                 return Err("議事録の出力・ログが上限を超えたか通常ファイルではありません".into());
             }
             if path == &result_path && meta.len() > output_bytes {
+                output_bytes = meta.len();
                 if first_output.is_none() {
                     first_output = Some(started.elapsed());
-                    observe(Phase::Generating);
+                    observe(Sample::output(output_bytes));
+                    notified = Instant::now();
                 }
-                output_bytes = meta.len();
                 last_output = Instant::now();
             }
         }
         if notified.elapsed() >= Duration::from_secs(1) {
             observe(if first_output.is_some() {
-                Phase::Generating
+                Sample::output(output_bytes)
             } else {
-                Phase::Input
+                Sample::phase(Phase::Input)
             });
             notified = Instant::now();
         }
-        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+        if let Some(status) = status {
             if !status.success() {
                 return Err(format!("llama.cppが失敗しました: {status}"));
             }
@@ -554,7 +559,7 @@ fn run_unit_with_purpose(
     if cancelled() {
         return Ok(None);
     }
-    observe(Phase::Saving);
+    observe(Sample::phase(Phase::Saving));
     let validating = Instant::now();
     for file in &watched {
         file.verify()?;

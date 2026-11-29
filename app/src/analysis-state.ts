@@ -32,6 +32,7 @@ export interface ExecutionProgress {
 export interface AnalysisJob {
   executionProgress?: ExecutionProgress | null;
   createdAt?: number;
+  updatedAt?: number;
   id: string;
   kind: JobKind;
   state: JobState;

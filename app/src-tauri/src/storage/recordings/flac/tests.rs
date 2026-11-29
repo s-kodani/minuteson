@@ -1290,7 +1290,7 @@ fn partial_recovery_crash_child() {
 #[test]
 #[cfg(unix)]
 #[ignore = "Dedicated owned-child crash/restart verification; synthetic PCM only, no capture devices"]
-fn partial_recovery_owned_sigkill_checkpoints_keep_interrupted_and_require_fresh_consent() {
+fn partial_recovery_owned_sigkill_checkpoints_automatically_save_only_sealed_prefix() {
     use std::os::unix::process::ExitStatusExt;
     for phase in [
         "reserved",
@@ -1306,7 +1306,19 @@ fn partial_recovery_owned_sigkill_checkpoints_keep_interrupted_and_require_fresh
             session,
             base,
         } = partial_fixture();
-        let original = std::fs::read(base.join("raw-microphone-00000001.caf")).unwrap();
+        // Give the unadvertised tail valid PCM so it is excluded by the
+        // producer's committed range even if the file itself can be read.
+        for lane in ["microphone", "system"] {
+            write(&base.join(format!("raw-{lane}-00000003.caf")), &caf(2000));
+        }
+        let originals: Vec<_> = std::fs::read_dir(&base)
+            .unwrap()
+            .map(|entry| {
+                let path = entry.unwrap().path();
+                let bytes = std::fs::read(&path).unwrap();
+                (path, bytes)
+            })
+            .collect();
         drop(storage);
         let child = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
@@ -1328,11 +1340,6 @@ fn partial_recovery_owned_sigkill_checkpoints_keep_interrupted_and_require_fresh
             String::from_utf8_lossy(&child.stderr)
         );
         let reopened = Storage::open(temp.path().to_owned()).unwrap();
-        assert!(reopened.recover_completed_recordings().unwrap().is_empty());
-        assert_eq!(
-            std::fs::read(base.join("raw-microphone-00000001.caf")).unwrap(),
-            original
-        );
         let plan_bytes = std::fs::read(base.join(PARTIAL_PLAN)).unwrap();
         let _: Plan = serde_json::from_slice(&plan_bytes).unwrap();
         {
@@ -1356,24 +1363,58 @@ fn partial_recovery_owned_sigkill_checkpoints_keep_interrupted_and_require_fresh
                 );
             }
         }
-        let review = reopened.review_partial_recording(&session.id).unwrap();
-        assert!(reopened.recover_partial_recording(&review, false).is_err());
-        let result = reopened.recover_partial_recording(&review, true).unwrap();
+        assert_eq!(
+            reopened.recover_completed_recordings().unwrap(),
+            vec![session.id.clone()],
+            "{phase}"
+        );
+        let result = load_session(&reopened.connection.lock().unwrap(), &session.id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.meeting_id, session.meeting_id, "{phase}");
         assert_eq!(result.state, "interrupted");
         assert_eq!(result.ended_at_utc_ms, None);
+        assert_eq!(result.duration_us, 5_000_000);
+        let document = published_document(&reopened, &result.meeting_id);
+        let recovery = &document["partialRecovery"];
+        assert_eq!(recovery["acquisitionEndKnown"], false);
+        assert!(recovery["tailLossUs"].is_null());
+        let lanes = recovery["lanes"].as_array().unwrap();
+        assert_eq!(lanes.len(), 2);
+        for (lane, name, start_us, end_us) in [
+            (&lanes[0], "microphone", 0, 4_950_000),
+            (&lanes[1], "system", 50_000, 5_000_000),
+        ] {
+            assert_eq!(lane["lane"], name);
+            assert_eq!(lane["state"], "available");
+            assert_eq!(lane["sealedSegments"], 2);
+            assert_eq!(lane["frames"], 34_000);
+            assert_eq!(lane["startUs"], start_us);
+            assert_eq!(lane["endUs"], end_us);
+        }
         assert_eq!(std::fs::read(base.join(PARTIAL_PLAN)).unwrap(), plan_bytes);
+        for (path, original) in originals {
+            assert_eq!(std::fs::read(&path).unwrap(), original, "{phase}: {path:?}");
+        }
         let (source, known) = reopened
             .pending_capture_input_for_test(&result.meeting_id)
             .unwrap();
         known.unwrap().validate(&source).unwrap();
         assert_eq!(source.tracks.len(), 1);
         assert_eq!(source.tracks[0].kind, "processed");
-        assert!(base.join("raw-microphone-00000001.caf").exists());
-        assert_eq!(
-            std::fs::read(base.join("raw-system-00000003.caf")).unwrap(),
-            b"unfinished tail"
-        );
+        assert_eq!(source.tracks[0].chunks.len(), 1);
+        assert_eq!(source.tracks[0].chunks[0].frames, 80_000);
         assert_partial_whole_meeting_playback(&reopened, &result.meeting_id, result.duration_us);
+        drop(reopened);
+        let restarted = Storage::open(temp.path().to_owned()).unwrap();
+        assert!(restarted.recover_completed_recordings().unwrap().is_empty());
+        assert_eq!(
+            restarted
+                .pending_capture_audio_for_test(&result.meeting_id)
+                .unwrap(),
+            source,
+            "{phase}"
+        );
     }
 }
 
