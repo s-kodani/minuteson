@@ -101,6 +101,7 @@ class ScopeTests(unittest.TestCase):
             'third-party/runtime-notices/README.md',
             'evaluation/runs/.gitkeep',
             'orca.yaml', '.worktreeinclude',
+            'tools/orca-worktree-setup.mjs', 'tools/orca-worktree-setup.sh',
         )
         for path in paths:
             for on_main in (False, True):
