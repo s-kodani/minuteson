@@ -38,6 +38,29 @@ fn same(before: &Metadata, after: &Metadata) -> Result<bool, String> {
         && after.nlink() == 1)
 }
 
+fn recorded_matches(saved: &Identity, current: &Identity, strict: bool) -> bool {
+    #[cfg(target_os = "macos")]
+    if !strict {
+        return saved.matches_relocation_history(current);
+    }
+    let _ = strict;
+    saved == current
+}
+
+fn remove_admitted(path: &Path, observed: &Metadata) -> Result<(), String> {
+    let current = crate::native_fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    #[cfg(all(test, target_os = "macos"))]
+    if Identity::read(observed)?
+        != Identity::read(&current)?.perturb_relocation_identity("audio-cleanup-live")
+    {
+        return Err("整理予定の原音声が変更されています".into());
+    }
+    if path.canonicalize().map_err(|e| e.to_string())? != path || !same(observed, &current)? {
+        return Err("整理予定の原音声が変更されています".into());
+    }
+    crate::native_fs::remove_owned(path, observed).map_err(|e| e.to_string())
+}
+
 fn scoped_path(storage: &Storage, meeting: &str, relative: &str) -> Result<PathBuf, String> {
     let relative = Path::new(relative);
     if !relative.starts_with(Path::new("meetings").join(meeting)) {
@@ -354,6 +377,7 @@ pub(in crate::storage) fn inventory(
 pub(super) fn finish(
     storage: &Storage,
     meeting: &str,
+    resume: bool,
     cancelled: &impl Fn() -> bool,
 ) -> Result<(), String> {
     check(storage, cancelled)?;
@@ -404,22 +428,30 @@ pub(super) fn finish(
         }
         crate::local_engine::verification::release(&path)?;
         let (actual, observed) = snapshot(storage, meeting, &expected.relative, cancelled)?;
-        let mut identity = expected.identity.clone();
+        let identity = expected.identity.clone();
         #[cfg(any(target_os = "macos", windows))]
-        crate::storage::recordings::flac::relocation::effective_cleanup_identity(
+        let mut identity = identity;
+        #[cfg(all(test, target_os = "macos"))]
+        if resume {
+            identity = identity.perturb_relocation_identity("audio-cleanup-saved");
+        }
+        #[cfg(any(target_os = "macos", windows))]
+        let copied = crate::storage::recordings::flac::relocation::effective_cleanup_identity(
             storage,
             meeting,
             expected,
             &mut identity,
         )?;
+        #[cfg(not(any(target_os = "macos", windows)))]
+        let copied = false;
         if actual.bytes != expected.bytes
             || actual.hash != expected.hash
-            || identity != actual.identity
+            || !recorded_matches(&identity, &actual.identity, copied || !resume)
         {
             return Err("整理予定の原音声が変更されています".into());
         }
         check(storage, cancelled)?;
-        crate::native_fs::remove_owned(&path, &observed).map_err(|e| e.to_string())?;
+        remove_admitted(&path, &observed)?;
         crate::native_fs::sync_directory(path.parent().ok_or("音声整理先が不正です")?)?;
     }
     let mut db = storage
