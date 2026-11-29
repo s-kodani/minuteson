@@ -5,6 +5,7 @@ import type { DataSnapshot, DataJob } from "./data-operation-state.ts";
 import { displayNativePath } from "./native-path.ts";
 import { bytesLabel, importLabel, type ImportSnapshot } from "./import-state.ts";
 import type { ModelCleanupJob } from "./model-cleanup.ts";
+import { minutesRuntimeDetail, minutesRuntimeForJob, type MinutesRuntimeState } from "./minutes-runtime-state.ts";
 
 export interface OperationProgress {
   id: string;
@@ -58,7 +59,7 @@ export function progressPercent(completed: number | null, total: number | null):
   if (completed === null || total === null || !Number.isSafeInteger(completed) || !Number.isSafeInteger(total)
     || completed < 0 || total <= 0 || completed > total) return null;
   // Do not round an unfinished operation up to 100%.
-  return Math.floor(completed / total * 100);
+  return Math.floor(completed * 100 / total);
 }
 
 export function operationElapsed(progress: OperationProgress, nowMs: number): string | undefined {
@@ -94,10 +95,25 @@ export function recordingSaveProgress(snapshot: RecordingSnapshot | null, title?
   };
 }
 
-export function jobProgress(job: AnalysisJob, target: string, meetingId?: string): OperationProgress | null {
+export function jobProgress(job: AnalysisJob, target: string, meetingId?: string, minutesRuntime?: MinutesRuntimeState): OperationProgress | null {
   if (!["transcription", "diarization", "minutes_generation", "voice_registration", "voice_matching", "speaker_completion"].includes(job.kind) || !["queued", "running", "pausing", "paused", "interrupted"].includes(job.state)) return null;
   const kind = job.kind as OperationProgress["kind"], state = job.state as OperationProgress["state"];
   const name = operationName(kind);
+  if (kind === "minutes_generation") {
+    const runtime = minutesRuntimeForJob(job, minutesRuntime);
+    const known = job.totalUnits !== null && progressPercent(job.completedUnits, job.totalUnits) !== null;
+    const allUnitsSaved = known && job.completedUnits === job.totalUnits;
+    const phase = state === "running" ? allUnitsSaved ? "結果を保存中" : "解析中" : operationStatus(state);
+    const count = known ? `${job.completedUnits} / ${job.totalUnits}` : "";
+    return {
+      id: `job:${job.id}`, target, kind, state, meetingId, startedAtMs: job.createdAt,
+      label: `${name} · ${phase}${count ? ` ${count}` : ""}`,
+      completed: allUnitsSaved ? 99 : known ? 1 + 5 * job.completedUnits + (runtime?.reached ?? 0) : null,
+      total: allUnitsSaved ? 100 : known ? 1 + 5 * job.totalUnits! : null,
+      paused: state === "paused" || state === "interrupted",
+      detail: minutesRuntimeDetail(job, runtime?.current) ?? (count ? `${count} 処理単位完了` : undefined),
+    };
+  }
   if(kind==="transcription" && job.state==="running" && ["loading","preparing"].includes(job.executionProgress?.phase??"")) {
     return {id:`job:${job.id}`,target,kind,state,meetingId,startedAtMs:job.createdAt,label:job.executionProgress?.phase==="loading"?"文字起こし · モデルを読み込み中":"文字起こし · モデルを検証中",completed:null,total:null};
   }
@@ -122,20 +138,17 @@ export function jobProgress(job: AnalysisJob, target: string, meetingId?: string
       total: valid && (p.phase === "references" || p.phase === "matching") ? p.phaseTotal : null, detail };
   }
   const paused = ["paused", "interrupted"].includes(job.state);
-  const minutes = kind === "minutes_generation";
-  const status = minutes && state === "running" ? "解析中" : operationStatus(state);
-  // Completed analysis/merge units advance minutes progress; the running
-  // unit contributes no estimated progress until its result is durable.
+  const status = operationStatus(state);
   const known = progressPercent(job.completedUnits, job.totalUnits) !== null;
   const finishing = job.state === "running" && known && job.completedUnits === job.totalUnits;
   const unit = job.kind === "transcription" ? "区間" : "処理単位";
   const count = known ? `${job.completedUnits} / ${job.totalUnits} ${unit}完了` : "";
-  const counting = known && kind !== "diarization" && (minutes || !finishing);
+  const counting = known && kind !== "diarization" && !finishing;
   return {
-    id: `job:${job.id}`, target, label: `${name} · ${finishing ? "結果を保存中" : status}${minutes && known ? ` ${job.completedUnits} / ${job.totalUnits}` : ""}`,
+    id: `job:${job.id}`, target, label: `${name} · ${finishing ? "結果を保存中" : status}`,
     kind, state, meetingId, startedAtMs: job.createdAt,
     completed: counting ? job.completedUnits : null, total: counting ? job.totalUnits : null, paused,
-    detail: kind==="diarization"?"会議全体の音声を処理しています。":minutes ? known ? "解析が完了するごとに更新" : "" : [count, job.kind === "transcription" ? "約2分の音声区間が完了するごとに更新" : ""].filter(Boolean).join(" · "),
+    detail: kind==="diarization"?"会議全体の音声を処理しています。" : [count, job.kind === "transcription" ? "約2分の音声区間が完了するごとに更新" : ""].filter(Boolean).join(" · "),
   };
 }
 

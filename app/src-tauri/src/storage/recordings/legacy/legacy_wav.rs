@@ -28,6 +28,110 @@ fn read_canonical_document(directory: &Directory) -> Result<Option<Vec<u8>>, Str
     Ok(Some(bytes))
 }
 
+#[cfg(target_os = "macos")]
+const PARTIAL_DOCUMENT: &str = "partial-recovery.json";
+
+#[cfg(target_os = "macos")]
+struct SavedPartialReview {
+    document: Option<Stamp>,
+    plan: Option<Stamp>,
+}
+
+#[cfg(target_os = "macos")]
+impl SavedPartialReview {
+    fn admit(
+        storage: &Storage,
+        base: &Path,
+        directory: &Directory,
+        reviewed: &partial::Review,
+        current: &serde_json::Value,
+    ) -> Result<Self, String> {
+        if reviewed.directory_identity()? != directory.identity {
+            return Err("旧録音の保存先が確認後に変更されました".into());
+        }
+        let Some((bytes, document)) = directory.read_json(PARTIAL_DOCUMENT)? else {
+            return Ok(Self {
+                document: None,
+                plan: None,
+            });
+        };
+        let changed = || "保存済みの旧録音の部分救出確認と現在の証拠が一致しません".to_string();
+        let original: serde_json::Value =
+            serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+        let saved_hash = original["partialRecovery"]["reviewHash"]
+            .as_str()
+            .ok_or_else(changed)?;
+        let plan = if saved_hash == reviewed.summary.review_hash {
+            if original != *current {
+                return Err(changed());
+            }
+            None
+        } else {
+            let (plan_bytes, stamp) = directory
+                .read_json(flac::PARTIAL_PLAN)?
+                .ok_or_else(changed)?;
+            let plan: flac::Plan =
+                serde_json::from_slice(&plan_bytes).map_err(|error| error.to_string())?;
+            let lanes = reviewed
+                .summary
+                .lanes
+                .iter()
+                .filter(|lane| lane.state == "available")
+                .count();
+            if !plan.has_review_shape(lanes) {
+                return Err(changed());
+            }
+            if plan
+                .recording_directory
+                .matches_relocation_history(&directory.identity)
+            {
+                // 保存済みの録音先証拠にある番号で元のハッシュを再現する。
+                // tip と各セグメントの inode・時刻・権限等は現在値で照合する。
+                let (saved_device, _, _) = plan.recording_directory.registered()?;
+                if reviewed.review_hash_at_saved_device(saved_device)? != saved_hash
+                    || reviewed.input_hash_for_review(saved_hash)? != plan.input_hash
+                {
+                    return Err(changed());
+                }
+                let mut expected = current.clone();
+                expected["partialRecovery"]["reviewHash"] = saved_hash.into();
+                if original != expected {
+                    return Err(changed());
+                }
+            } else {
+                let proof =
+                    flac::relocation::recovery_input(storage, base, &reviewed.content_hash()?)?
+                        .ok_or_else(changed)?;
+                proof.verify_plan(&plan_bytes)?;
+                proof.require_document(directory, &bytes, current)?;
+                if reviewed.input_hash_for_review(saved_hash)? != plan.input_hash {
+                    return Err(changed());
+                }
+            }
+            Some(stamp)
+        };
+        let admitted = Self {
+            document: Some(document),
+            plan,
+        };
+        admitted.require(directory)?;
+        Ok(admitted)
+    }
+
+    fn require(&self, directory: &Directory) -> Result<(), String> {
+        directory.verify()?;
+        match (&self.document, directory.optional(PARTIAL_DOCUMENT, false)?) {
+            (Some(stamp), Some(file)) => stamp.require(&file)?,
+            (None, None) => {}
+            _ => return Err("保存済みの旧録音の部分救出確認が変更されました".into()),
+        }
+        if let Some(stamp) = &self.plan {
+            stamp.require(&directory.required(flac::PARTIAL_PLAN, false)?)?;
+        }
+        Ok(())
+    }
+}
+
 /// An old native save may have registered its FLAC tracks just before the
 /// application stopped. Prefer the still-verifiable capture prefix directly;
 /// an existing canonical commit or a different provenance is never rewritten.
@@ -234,7 +338,7 @@ pub(in crate::storage::recordings) fn save(
     duration_us: i64,
     started: Option<i64>,
     ended: Option<i64>,
-    expected_meeting: Option<(&str, i64)>,
+    reviewed: Option<&partial::Review>,
     expected_manifest: Option<&CapturedFile>,
     cancelled: &impl Fn() -> bool,
 ) -> Result<RecordingSession, String> {
@@ -249,12 +353,16 @@ pub(in crate::storage::recordings) fn save(
         .query_row("SELECT r.capture_config_json,m.lifecycle,m.lock_version FROM recording_sessions r JOIN meetings m ON m.id=r.meeting_id WHERE r.id=?1 AND r.meeting_id=?2",
             params![session.id,session.meeting_id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)))
         .map_err(|error| error.to_string())?;
-    if expected_meeting
-        .is_some_and(|expected| expected != (initial_state.as_str(), initial_version))
+    if reviewed
+        .is_some_and(|review| review.meeting_state() != (initial_state.as_str(), initial_version))
     {
         return Err("旧録音の会議状態が確認後に変更されました".into());
     }
     let partial = !document["partialRecovery"].is_null();
+    #[cfg(target_os = "macos")]
+    let saved_review = reviewed
+        .map(|review| SavedPartialReview::admit(storage, base, &directory, review, &document))
+        .transpose()?;
     // A previous application may already have registered its derived FLAC
     // inputs. They are cleanup candidates, never the source of this rescue.
     let registered_source = if !partial {
@@ -662,13 +770,19 @@ pub(in crate::storage::recordings) fn save(
         let expected = document["partialRecovery"]["reviewHash"]
             .as_str()
             .ok_or("旧録音の部分救出確認がありません")?;
-        if storage
-            .review_partial_recording_checked(&session.id, cancelled)?
-            .summary
-            .review_hash
-            != expected
-        {
+        let current = storage.review_partial_recording_checked(&session.id, cancelled)?;
+        if current.summary.review_hash != expected {
             return Err("旧録音の部分救出対象がWAV作成中に変更されました".into());
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let current_directory = current.directory_identity()?;
+            #[cfg(test)]
+            let current_directory =
+                current_directory.perturb_relocation_identity("legacy-partial-live");
+            if current_directory != directory.identity {
+                return Err("旧録音の保存先がWAV作成中に変更されました".into());
+            }
         }
     }
     if cancelled() {
@@ -707,6 +821,10 @@ pub(in crate::storage::recordings) fn save(
         if crate::storage::audio_publication::inputs::read(&tx, &session.meeting_id)? != *source {
             return Err("旧録音の登録済み入力がWAV作成中に変更されました".into());
         }
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(saved) = &saved_review {
+        saved.require(&directory)?;
     }
     for (asset, relative, size, hash, _) in &corrupt_assets {
         if tx.execute("UPDATE file_assets SET state='corrupt' WHERE id=?1 AND meeting_id=?2 AND relative_path=?3 AND size_bytes=?4 AND content_hash=?5 AND state='ready'",
@@ -747,13 +865,123 @@ pub(in crate::storage::recordings) fn save(
     let saved = load_session(&tx, &session.id)?.ok_or("旧録音WAVの保存結果がありません")?;
     tx.commit().map_err(|error| error.to_string())?;
     drop(db);
-    storage.publish_single_wav(&session.meeting_id, cancelled, &|_, _| {})?;
+    storage.publish_wav_with_cleanup(&session.meeting_id, cancelled, &|_, _| {}, false)?;
     Ok(saved)
 }
 
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn legacy_partial_migration_resumes_with_proven_device_change() {
+        historical_partial_migration_case("device", true);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn legacy_partial_migration_holds_unproven_historical_hashes() {
+        for case in ["plan_missing", "review_hash", "input_hash"] {
+            historical_partial_migration_case(case, false);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn legacy_partial_migration_holds_changed_inode_or_birth() {
+        for case in ["inode", "birth"] {
+            historical_partial_migration_case(case, false);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn legacy_partial_migration_rejects_device_change_before_commit() {
+        historical_partial_migration_case("live_device", false);
+    }
+
+    #[cfg(target_os = "macos")]
+    fn historical_partial_migration_case(case: &str, expected: bool) {
+        use crate::test_support::relocation_identity::with_change;
+
+        let fixture = crate::storage::recordings::partial_test_fixture();
+        let storage = &fixture.storage;
+        let id = &fixture.session.id;
+        let reviewed = storage.review_partial_recording(id).unwrap();
+        let directory = Directory::open(&fixture.base).unwrap();
+        let (device, inode, _) = directory.identity.registered().unwrap();
+        let old_device = device ^ 1;
+        let historical_hash = reviewed.review_hash_at_saved_device(old_device).unwrap();
+        assert_ne!(historical_hash, reviewed.summary.review_hash);
+        let mut historical = reviewed.document();
+        historical["partialRecovery"]["reviewHash"] = if case == "review_hash" {
+            "a".repeat(64).into()
+        } else {
+            historical_hash.clone().into()
+        };
+        directory.json(PARTIAL_DOCUMENT, &historical, None).unwrap();
+        let document_bytes = std::fs::read(fixture.base.join(PARTIAL_DOCUMENT)).unwrap();
+        let mut historical_directory = serde_json::to_value(&directory.identity).unwrap();
+        historical_directory["device"] = old_device.into();
+        match case {
+            "inode" => historical_directory["inode"] = (inode ^ 1).into(),
+            "birth" => {
+                let birth = historical_directory["birth"][0].as_u64().unwrap();
+                historical_directory["birth"][0] = (birth + 1).into();
+            }
+            _ => {}
+        }
+        let plan_path = fixture.base.join(flac::PARTIAL_PLAN);
+        let plan_bytes = if case == "plan_missing" {
+            None
+        } else {
+            let tracks: Vec<_> = reviewed.summary.lanes.iter().filter(|lane| lane.state == "available")
+                .map(|_| {
+                    let id = Uuid::new_v4().to_string();
+                    let parent = Directory::open(directory.path.parent().unwrap()).unwrap();
+                    let track = parent.create_child(&id).unwrap();
+                    serde_json::json!({"id":id,"directory":track.identity,"chunks":[Uuid::new_v4()]})
+                })
+                .collect();
+            let hash = if case == "input_hash" {
+                "f".repeat(64)
+            } else {
+                reviewed.input_hash_for_review(&historical_hash).unwrap()
+            };
+            directory
+                .json(
+                    flac::PARTIAL_PLAN,
+                    &serde_json::json!({
+                        "schema_version":1,"input_hash":hash,
+                        "recording_directory":historical_directory,"tracks":tracks
+                    }),
+                    None,
+                )
+                .unwrap();
+            Some(std::fs::read(&plan_path).unwrap())
+        };
+
+        let recover = || storage.recover_partial_recording(&reviewed, true);
+        let result = if case == "live_device" {
+            with_change("legacy-partial-live", true, recover)
+        } else {
+            recover()
+        };
+        assert_eq!(result.is_ok(), expected, "{case}: {result:?}");
+        assert_eq!(
+            std::fs::read(fixture.base.join(PARTIAL_DOCUMENT)).unwrap(),
+            document_bytes
+        );
+        assert_eq!(std::fs::read(&plan_path).ok(), plan_bytes);
+        assert_eq!(
+            storage
+                .partial_recovery_result(id, &reviewed.summary.review_hash)
+                .unwrap()
+                .is_some(),
+            expected,
+        );
+    }
 
     #[test]
     fn damaged_legacy_suffix_saves_only_healthy_leading_audio_and_keeps_every_source() {

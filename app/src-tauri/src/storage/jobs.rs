@@ -1491,6 +1491,60 @@ mod tests {
     }
 
     #[test]
+    fn checkpoint_insert_and_job_update_roll_back_together() {
+        let temp = tempfile::tempdir().unwrap();
+        let storage = Storage::open(temp.path().to_owned()).unwrap();
+        let meeting = storage.create_meeting("処理").unwrap();
+        let job = storage
+            .enqueue_job(audio_job(&meeting.id, "checkpoint-rollback"))
+            .unwrap();
+        assert_eq!(storage.acquire_next_job().unwrap().unwrap().id, job.id);
+        storage
+            .save_job_checkpoint(&job.id, 0, 2, json!({"part": 2}))
+            .unwrap();
+        let before = storage.request_job_pause(&job.id, "user").unwrap();
+        assert_eq!(before.state, "pausing");
+        {
+            let db = storage.connection.lock().unwrap();
+            db.execute_batch(
+                "CREATE TEMP TRIGGER reject_checkpoint_job_update
+                 BEFORE UPDATE OF completed_units ON main.processing_jobs
+                 WHEN EXISTS (SELECT 1 FROM main.job_checkpoints
+                              WHERE job_id=NEW.id AND completed_units=NEW.completed_units)
+                 BEGIN SELECT RAISE(ABORT, 'チェックポイント後のジョブ更新に失敗'); END;",
+            )
+            .unwrap();
+        }
+        let error = storage
+            .save_job_checkpoint(&job.id, 2, 3, json!({"part": 3}))
+            .unwrap_err();
+        assert!(error.contains("チェックポイント後のジョブ更新に失敗"));
+        assert_eq!(storage.get_job(&job.id).unwrap(), before);
+        {
+            let db = storage.connection.lock().unwrap();
+            let (sequence, units, count): (i64, i64, i64) = db
+                .query_row(
+                    "SELECT max(sequence), max(completed_units), count(*)
+                     FROM job_checkpoints WHERE job_id=?1",
+                    [&job.id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .unwrap();
+            assert_eq!((sequence, units, count), (1, 2, 1));
+            db.execute_batch("DROP TRIGGER temp.reject_checkpoint_job_update")
+                .unwrap();
+        }
+        let retry = storage
+            .save_job_checkpoint(&job.id, 2, 3, json!({"part": 3}))
+            .unwrap();
+        assert_eq!((retry.state.as_str(), retry.completed_units), ("paused", 3));
+        assert_eq!(
+            storage.fixed_job_input(&job.id).unwrap().1,
+            Some(json!({"part": 3}))
+        );
+    }
+
+    #[test]
     fn running_job_is_interrupted_on_reopen_and_corrupt_checkpoint_blocks_resume() {
         let temp = tempfile::tempdir().unwrap();
         let storage = Storage::open(temp.path().to_owned()).unwrap();

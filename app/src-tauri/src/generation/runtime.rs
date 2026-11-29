@@ -1,26 +1,31 @@
 //! Ephemeral observations. A unit only completes through its durable checkpoint.
-use super::llama_metrics::Phase;
 use crate::storage::JobSnapshot;
-use serde::Serialize;
+use mon_contracts::{MinutesRuntimeBackend, MinutesRuntimePhase, MinutesRuntimeProgress};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
+
 static NEXT_INVOCATION: AtomicU64 = AtomicU64::new(1);
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Progress {
-    job_id: String,
-    spec_hash: String,
-    attempt: i64,
-    unit_index: usize,
-    invocation: String,
-    invocation_order: u64,
-    started_at_utc_ms: i64,
-    sequence: u64,
-    phase: Phase,
-    merge: bool,
-    backend: Option<&'static str>,
-    elapsed_ms: u128,
+
+pub(crate) struct Sample {
+    pub(super) phase: MinutesRuntimePhase,
+    pub(super) output_bytes: Option<u64>,
+}
+
+impl Sample {
+    pub(super) fn phase(phase: MinutesRuntimePhase) -> Self {
+        Self {
+            phase,
+            output_bytes: None,
+        }
+    }
+
+    pub(super) fn output(bytes: u64) -> Self {
+        Self {
+            phase: MinutesRuntimePhase::Generating,
+            output_bytes: Some(bytes),
+        }
+    }
 }
 pub(super) struct Observer<'a> {
     job: &'a JobSnapshot,
@@ -31,15 +36,15 @@ pub(super) struct Observer<'a> {
     sequence: Cell<u64>,
     index: usize,
     merge: bool,
-    backend: Option<&'static str>,
-    publish: &'a dyn Fn(Progress),
+    backend: Option<MinutesRuntimeBackend>,
+    publish: &'a dyn Fn(MinutesRuntimeProgress),
 }
 impl<'a> Observer<'a> {
     pub(super) fn new(
         job: &'a JobSnapshot,
         index: usize,
         merge: bool,
-        publish: &'a dyn Fn(Progress),
+        publish: &'a dyn Fn(MinutesRuntimeProgress),
     ) -> Self {
         Self {
             job,
@@ -54,25 +59,26 @@ impl<'a> Observer<'a> {
             publish,
         }
     }
-    pub(super) fn with_backend(mut self, backend: Option<&'static str>) -> Self {
+    pub(super) fn with_backend(mut self, backend: Option<MinutesRuntimeBackend>) -> Self {
         self.backend = backend;
         self
     }
-    pub(super) fn emit(&self, phase: Phase) {
+    pub(super) fn emit(&self, sample: Sample) {
         self.sequence.set(self.sequence.get() + 1);
-        (self.publish)(Progress {
+        (self.publish)(MinutesRuntimeProgress {
             job_id: self.job.id.clone(),
             spec_hash: self.job.spec_hash.clone(),
             attempt: self.job.attempt,
-            unit_index: self.index,
+            unit_index: self.index as u64,
             invocation: self.invocation.clone(),
             invocation_order: self.invocation_order,
             started_at_utc_ms: self.started_at,
             sequence: self.sequence.get(),
-            phase,
+            phase: sample.phase,
             merge: self.merge,
             backend: self.backend,
-            elapsed_ms: self.started.elapsed().as_millis(),
+            elapsed_ms: self.started.elapsed().as_millis() as u64,
+            output_bytes: sample.output_bytes,
         });
     }
 }

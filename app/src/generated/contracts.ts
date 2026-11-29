@@ -11,6 +11,7 @@ export type NativeContract =
   | JobState
   | MeetingBodyPart
   | MeetingBodyReview
+  | MinutesRuntimeProgress
   | PackageFile
   | PackageManifest
   | PauseReason
@@ -45,6 +46,8 @@ export type JobKind =
 export type JobState =
   "queued" | "running" | "pausing" | "paused" | "succeeded" | "failed" | "cancelled" | "interrupted";
 export type MeetingBodyPart = "transcript" | "minutes";
+export type MinutesRuntimeBackend = "cpu" | "metal" | "vulkan";
+export type MinutesRuntimePhase = "verifying" | "starting" | "input" | "generating" | "saving";
 export type Role =
   | "executable"
   | "runtime_library"
@@ -109,6 +112,24 @@ export interface IgnoredHotword {
 export interface MeetingBodyReview {
   complete: boolean;
   text: string;
+}
+export interface MinutesRuntimeProgress {
+  attempt: number;
+  backend?: MinutesRuntimeBackend | null;
+  elapsedMs: number;
+  invocation: string;
+  invocationOrder: number;
+  jobId: string;
+  merge: boolean;
+  /**
+   * 現在の実行回の標準出力に書かれた生バイト数。JSON の構文も含む。
+   */
+  outputBytes?: number | null;
+  phase: MinutesRuntimePhase;
+  sequence: number;
+  specHash: string;
+  startedAtUtcMs: number;
+  unitIndex: number;
 }
 export interface PackageFile {
   expectedHash?: string | null;

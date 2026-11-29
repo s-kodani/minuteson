@@ -10,6 +10,8 @@ use std::os::unix::fs::PermissionsExt;
 mod guard_tests;
 #[path = "transcription_tests/known_tests.rs"]
 pub(crate) mod known_tests;
+#[path = "transcription_tests/version_4.rs"]
+mod version_4;
 
 pub(crate) fn fixture(root: &Path, seconds: i64) -> (Storage, String, AsrConfig) {
     let (storage, meeting, config) = pending_fixture(root, seconds);
