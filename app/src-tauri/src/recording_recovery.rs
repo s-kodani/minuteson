@@ -241,12 +241,12 @@ fn observe_recorder_state(
 pub(crate) fn run(app: &tauri::AppHandle) -> Result<(), String> {
     let recovery = app.state::<Recovery>();
     let _reservation = recovery.reserve()?;
-    run_reserved(app, None, "startup")
+    run_reserved(app, SaveRequest::Startup)
 }
 pub(crate) fn save_closed(app: &tauri::AppHandle, session: &str) -> Result<(), String> {
     let recovery = app.state::<Recovery>();
     let _reservation = recovery.reserve()?;
-    run_reserved(app, Some(session), "stop")?;
+    run_reserved(app, SaveRequest::Stop(session))?;
     let snapshot = recovery.snapshot();
     let item = snapshot
         .items
@@ -261,7 +261,37 @@ pub(crate) fn save_closed(app: &tauri::AppHandle, session: &str) -> Result<(), S
     }
     Ok(())
 }
-fn run_reserved(app: &tauri::AppHandle, session: Option<&str>, origin: &str) -> Result<(), String> {
+enum SaveRequest<'a> {
+    Startup,
+    Stop(&'a str),
+    Retry(&'a str),
+}
+
+impl SaveRequest<'_> {
+    fn finish(
+        self,
+        storage: &crate::storage::Storage,
+        inventory: &impl Fn(Vec<Item>),
+        progress: &impl Fn(Item),
+    ) -> Result<Vec<String>, String> {
+        match self {
+            Self::Stop(session) => {
+                storage.save_closed_recording_observed(session, inventory, progress)
+            }
+            Self::Startup => storage.recover_recordings_observed_for(None, inventory, progress),
+            Self::Retry(session) => {
+                storage.recover_recordings_observed_for(Some(session), inventory, progress)
+            }
+        }
+    }
+}
+
+fn run_reserved(app: &tauri::AppHandle, request: SaveRequest<'_>) -> Result<(), String> {
+    let (session, origin) = match &request {
+        SaveRequest::Startup => (None, "startup"),
+        SaveRequest::Stop(session) => (Some(*session), "stop"),
+        SaveRequest::Retry(session) => (Some(*session), "retry"),
+    };
     let progress_app = app.clone();
     let _observations =
         crate::operation_observation::Scope::enter("recording_save", move |value| {
@@ -278,55 +308,49 @@ fn run_reserved(app: &tauri::AppHandle, session: Option<&str>, origin: &str) -> 
         s.error = None;
     });
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        app.state::<crate::storage::Storage>()
-            .recover_recordings_observed_for(
-                session,
-                &|mut items| {
-                    publish(app, |s| {
-                        s.phase = "running".into();
-                        for item in &mut items {
-                            if let Some(prior) =
-                                s.items.iter().find(|p| p.session_id == item.session_id)
-                            {
-                                item.started_at_ms = prior.started_at_ms.or(item.started_at_ms);
-                                if origin == "stop" {
-                                    item.phase = "running".into();
-                                }
-                            }
-                        }
-                        if session.is_some() {
-                            s.items.retain(|prior| {
-                                !items.iter().any(|item| item.session_id == prior.session_id)
-                            });
-                            s.items.extend(items);
-                        } else {
-                            s.items = items;
-                        }
-                    })
-                },
-                &|mut item| {
-                    if item.phase == "succeeded" {
-                        match app
-                            .state::<crate::storage::Storage>()
-                            .recording_save_warning(&item.session_id)
-                        {
-                            Ok(warning) => item.warning = warning,
-                            Err(error) => crate::internal_logs::report_error("recovery", &error),
+        let storage = app.state::<crate::storage::Storage>();
+        let inventory = |mut items: Vec<Item>| {
+            publish(app, |s| {
+                s.phase = "running".into();
+                for item in &mut items {
+                    if let Some(prior) = s.items.iter().find(|p| p.session_id == item.session_id) {
+                        item.started_at_ms = prior.started_at_ms.or(item.started_at_ms);
+                        if origin == "stop" {
+                            item.phase = "running".into();
                         }
                     }
-                    publish(app, |s| {
-                        if let Some(prior) =
-                            s.items.iter_mut().find(|p| p.session_id == item.session_id)
-                        {
-                            item.started_at_ms = prior.started_at_ms.or(item.started_at_ms);
-                            if item.phase == "running" {
-                                item.progress = prior.progress.clone();
-                            }
-                            *prior = item;
-                        }
-                    })
-                },
-            )
+                }
+                if session.is_some() {
+                    s.items.retain(|prior| {
+                        !items.iter().any(|item| item.session_id == prior.session_id)
+                    });
+                    s.items.extend(items);
+                } else {
+                    s.items = items;
+                }
+            })
+        };
+        let progress = |mut item: Item| {
+            if item.phase == "succeeded" {
+                match app
+                    .state::<crate::storage::Storage>()
+                    .recording_save_warning(&item.session_id)
+                {
+                    Ok(warning) => item.warning = warning,
+                    Err(error) => crate::internal_logs::report_error("recovery", &error),
+                }
+            }
+            publish(app, |s| {
+                if let Some(prior) = s.items.iter_mut().find(|p| p.session_id == item.session_id) {
+                    item.started_at_ms = prior.started_at_ms.or(item.started_at_ms);
+                    if item.phase == "running" {
+                        item.progress = prior.progress.clone();
+                    }
+                    *prior = item;
+                }
+            })
+        };
+        request.finish(&storage, &inventory, &progress)
     }))
     .unwrap_or_else(|_| Err("録音の保存処理が停止しました。音声を保持しています".into()));
     let error = result.err().or_else(|| {
@@ -458,7 +482,7 @@ fn retry_recording_recovery_blocking(
         tauri::async_runtime::spawn_blocking(move || {
             let recovery = app.state::<Recovery>();
             let _reservation = Reservation(&recovery);
-            if let Err(error) = run_reserved(&app, Some(&session_id), "retry") {
+            if let Err(error) = run_reserved(&app, SaveRequest::Retry(&session_id)) {
                 crate::internal_logs::report_error("recording_save", &error);
             }
         });
@@ -494,6 +518,74 @@ mod tests {
             warning: None,
             progress: None,
             no_audio: false,
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn closed_recording_without_wav_proof_preserves_legacy_inputs_for_recovery() {
+        use crate::storage::recordings::{partial_test_fixture, PartialTestFixture};
+        use crate::storage::Storage;
+
+        for reopen in [false, true] {
+            let PartialTestFixture {
+                temp,
+                mut storage,
+                session,
+                base,
+            } = partial_test_fixture();
+            let evidence = || {
+                std::fs::read_dir(&base)
+                    .unwrap()
+                    .map(|entry| {
+                        let entry = entry.unwrap();
+                        (entry.file_name(), std::fs::read(entry.path()).unwrap())
+                    })
+                    .collect::<std::collections::BTreeMap<_, _>>()
+            };
+            let before = evidence();
+            let events = std::cell::RefCell::new(Vec::new());
+            assert!(SaveRequest::Stop(&session.id)
+                .finish(&storage, &|_| {}, &|item| {
+                    events.borrow_mut().push(item)
+                })
+                .unwrap()
+                .is_empty());
+            let events = events.into_inner();
+            let failed = events.last().unwrap();
+            assert_eq!(failed.phase, "failed");
+            assert!(!failed.no_audio);
+            assert_eq!(
+                failed.error.as_deref(),
+                Some("録音WAVの確定範囲がないため、音声の取得を確認できませんでした。元音声は保持しています")
+            );
+            assert_eq!(evidence(), before);
+            assert!(storage.canonical_audio_plan(&session.meeting_id).is_err());
+            let diagnostics =
+                serde_json::to_value(storage.meeting_list_diagnostics().unwrap()).unwrap();
+            let recovery_targets: Vec<_> = diagnostics["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|item| item["reason"] == "audio_recovery")
+                .map(|item| item["meetingId"].as_str().unwrap())
+                .collect();
+            assert_eq!(recovery_targets, [session.meeting_id.as_str()]);
+
+            let request = if reopen {
+                drop(storage);
+                storage = Storage::open(temp.path().to_owned()).unwrap();
+                SaveRequest::Startup
+            } else {
+                SaveRequest::Retry(&session.id)
+            };
+            assert_eq!(
+                request.finish(&storage, &|_| {}, &|_| {}).unwrap(),
+                [session.id]
+            );
+            assert!(storage
+                .verify_canonical_audio(&session.meeting_id, &|| false)
+                .is_ok());
         }
     }
 

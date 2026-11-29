@@ -188,6 +188,35 @@ fn write_voice_wav(path: &Path) {
 }
 
 #[test]
+fn new_import_finalizer_leaves_legacy_audio_for_recovery() {
+    let root = tempfile::tempdir().unwrap();
+    let storage = Storage::open(root.path().to_owned()).unwrap();
+    let (import, base, _) = pending(&storage, "legacy-import-recovery");
+    let manifest = std::fs::read(base.join("manifest.json")).unwrap();
+    let caf = std::fs::read(base.join("decoded.caf")).unwrap();
+
+    assert_eq!(
+        storage
+            .finalize_audio_import_cancellable(&import.id, &|| false)
+            .unwrap_err(),
+        "取り込みmanifestの音声形式・形式版が不正です"
+    );
+    assert_eq!(storage.audio_import(&import.id).unwrap(), import);
+    assert_eq!(std::fs::read(base.join("manifest.json")).unwrap(), manifest);
+    assert_eq!(std::fs::read(base.join("decoded.caf")).unwrap(), caf);
+    assert!(!base.join("recording.wav").exists());
+
+    let saved = storage
+        .reconcile_audio_import_operation("legacy-import-recovery", &|| false)
+        .unwrap();
+    assert_eq!(saved.id, import.id);
+    assert_eq!(saved.state, "ready");
+    assert!(storage
+        .verify_canonical_audio(&import.meeting_id, &|| false)
+        .is_ok());
+}
+
+#[test]
 fn canonical_import_adopts_the_decoded_wav_without_copying_pcm() {
     let root = tempfile::tempdir().unwrap();
     let s = Storage::open(root.path().into()).unwrap();
@@ -199,7 +228,12 @@ fn canonical_import_adopts_the_decoded_wav_without_copying_pcm() {
     let identity = publication_files::Identity::file(&file).unwrap();
     drop(file);
 
-    assert_eq!(s.finalize_audio_import(&import.id).unwrap().state, "ready");
+    assert_eq!(
+        s.finalize_audio_import_cancellable(&import.id, &|| false)
+            .unwrap()
+            .state,
+        "ready"
+    );
     let plan = s
         .verify_canonical_audio(&import.meeting_id, &|| false)
         .unwrap();

@@ -44,5 +44,5 @@ sources:
 - [録音仕様](../spec/recording.md)・[保存仕様](../spec/storage.md)
 - [共通WAV・ミックス・確定記録](../../crates/mon-core/src/capture/wav.rs)
 - [単一WAVの検証と公開](../../app/src-tauri/src/storage/recordings/wav.rs)
-- [旧録音の直接WAV救出](../../app/src-tauri/src/storage/recordings/legacy_wav.rs)
+- [旧録音の直接WAV救出](../../app/src-tauri/src/storage/recordings/legacy/legacy_wav.rs)
 - [録音保存の検査](../guides/testing.md#単一wav録音と旧音声の救出)

@@ -1,5 +1,6 @@
 //! The native producer's single PCM file. Only advertised, hashed ranges may
 //! be repaired or published; a missing receipt never authorizes a guessed tail.
+use super::manifest::{insert_capture_asset, CapturedFile};
 use super::*;
 use crate::storage::publication_files::{Directory, Identity, Stamp};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -334,6 +335,29 @@ fn valid_ending(document: &serde_json::Value, duration: i64) -> bool {
 }
 
 impl Storage {
+    pub(crate) fn save_closed_recording_observed(
+        &self,
+        session_id: &str,
+        inventory: &impl Fn(Vec<crate::recording_recovery::Item>),
+        progress: &impl Fn(crate::recording_recovery::Item),
+    ) -> Result<Vec<String>, String> {
+        self.finish_recordings_observed_for(Some(session_id), inventory, progress, &|id| {
+            self.require_data_writable()?;
+            let (session, registered) = self.recording_for_finalization(id)?;
+            let cancelled = || self.data_write_blocked();
+            if registered {
+                // 単一WAVの登録と整理完了は同じトランザクションで記録する。
+                // 再試行時は共通の完了確認で正式WAVを検証する。
+                return Ok((session, None));
+            }
+            if !self.has_single_wav(&session)? {
+                return Err("録音WAVの確定範囲がないため、音声の取得を確認できませんでした。元音声は保持しています".into());
+            }
+            self.finalize_single_wav_recording(&session, true, &cancelled)
+                .map(|(saved, proof)| (saved, Some(proof)))
+        })
+    }
+
     pub(super) fn has_single_wav(&self, session: &RecordingSession) -> Result<bool, String> {
         let base = self
             .root
@@ -992,8 +1016,12 @@ mod tests {
             String::from_utf8_lossy(&result.stderr)
         );
         let original = std::fs::read(base.join("recording.wav")).unwrap();
-        s.finalize_available_recording(&session.id, &|| false)
-            .unwrap();
+        s.interrupt_recording(&session.id).unwrap();
+        assert_eq!(
+            s.save_closed_recording_observed(&session.id, &|_| {}, &|_| {})
+                .unwrap(),
+            [session.id.clone()]
+        );
         assert_eq!(std::fs::read(base.join("recording.wav")).unwrap(), original);
         s.verify_canonical_audio(&session.meeting_id, &|| false)
             .unwrap();

@@ -271,17 +271,26 @@ impl Storage {
             return Err(error.into());
         }
         crate::audio_finalization::complete(&|| cancelled() || self.data_write_blocked(), || {
-            self.finalize_audio_import_cancellable(&id, cancelled)
+            self.recover_audio_import_cancellable(&id, cancelled)
         })
     }
     #[cfg(test)]
     pub(crate) fn finalize_audio_import(&self, id: &str) -> Result<ImportSnapshot, String> {
-        self.finalize_audio_import_cancellable(id, &crate::test_support::never_cancelled)
+        self.recover_audio_import_cancellable(id, &crate::test_support::never_cancelled)
     }
     pub(crate) fn finalize_audio_import_cancellable(
         &self,
         id: &str,
         cancelled: &impl Fn() -> bool,
+    ) -> Result<ImportSnapshot, String> {
+        self.finalize_audio_import_with(id, cancelled, &|_, _| Ok(()))
+    }
+
+    fn finalize_audio_import_with(
+        &self,
+        id: &str,
+        cancelled: &impl Fn() -> bool,
+        prepare: &impl Fn(&ImportSnapshot, &Path) -> Result<(), String>,
     ) -> Result<ImportSnapshot, String> {
         crate::operation_observation::stage("import_checking_audio", None, "bytes");
         if cancelled() {
@@ -299,7 +308,7 @@ impl Storage {
             return Err("この取り込みは保存確定可能な状態ではありません".into());
         }
         let base = self.audio_import_directory(&before)?;
-        legacy::upgrade(self, &before, &base, cancelled)?;
+        prepare(&before, &base)?;
         let manifest_path = base.join("manifest.json");
         let evidence = self.checked_import_file(&manifest_path, None, cancelled)?;
         if evidence.size > 16384 {
@@ -568,7 +577,7 @@ impl Storage {
                 {
                     match crate::audio_finalization::complete(
                         &|| cancelled() || self.data_write_blocked(),
-                        || self.finalize_audio_import_cancellable(&id, cancelled),
+                        || self.recover_audio_import_cancellable(&id, cancelled),
                     ) {
                         Ok(saved) => Ok(Some(saved)),
                         Err(error) => {

@@ -1,5 +1,10 @@
-use super::{CaptureManifest, CaptureTrack};
+use super::manifest::{CaptureManifest, CaptureTrack};
+
+#[cfg(any(unix, windows))]
+mod raw;
 use crate::audio_clock::{ClockChunk, ClockLayout, ClockSegment};
+#[cfg(any(unix, windows))]
+pub(super) use raw::canonical_maps;
 use rusqlite::{params, Transaction};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
