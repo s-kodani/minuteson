@@ -49,8 +49,20 @@ impl Identity {
             Err("Windowsの復元回収は未検証です".into())
         }
     }
-    fn matches(&self, metadata: &Metadata) -> bool {
-        Self::read(metadata).is_ok_and(|identity| identity == *self)
+    fn same_persistent(&self, current: &Self) -> bool {
+        mon_native::identity::matches_persistent_identity(
+            (
+                self.device,
+                self.inode,
+                (self.birth_seconds, self.birth_nanos),
+            ),
+            (
+                current.device,
+                current.inode,
+                (current.birth_seconds, current.birth_nanos),
+            ),
+            cfg!(target_os = "macos"),
+        )
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +95,8 @@ pub(super) struct Journal<'a> {
     db: &'a Connection,
     root: PathBuf,
     id: String,
+    recorded_root: Identity,
+    root_identity: Identity,
 }
 fn hash(text: &[u8]) -> String {
     mon_core::hash::sha256_hex(text)
@@ -353,15 +367,20 @@ impl<'a> Journal<'a> {
             )
             .optional()
             .map_err(|e| e.to_string())?;
-        let id = if let Some(id) = old {
-            recover_one(root, db, &id)?;
-            let saved = load_effective(root, db, &id)?;
+        let (id, recorded_root) = if let Some(id) = old {
+            recover_one(root, db, &id, None)?;
+            let mut saved = load_effective(root, db, &id)?;
+            if !saved.manifest.root.same_persistent(&manifest.root) {
+                return Err("復元再開の保存先証拠が一致しません".into());
+            }
+            require_directory(root, &manifest.root)?;
+            let recorded_root = std::mem::replace(&mut saved.manifest.root, manifest.root.clone());
             if saved.state != "recovered" || saved.manifest != manifest {
                 return Err("前回の復元追加物の確認・回収が必要です".into());
             }
             #[cfg(any(target_os = "macos", windows))]
-            relocation::start_local_scope(root, db, &id)?;
-            id
+            relocation::start_local_scope(root, db, &id, &manifest.root)?;
+            (id, recorded_root)
         } else {
             let id = Uuid::new_v4().to_string();
             let json = serde_json::to_string(&manifest).map_err(|e| e.to_string())?;
@@ -374,13 +393,15 @@ impl<'a> Journal<'a> {
                 tx.execute("INSERT INTO maintenance_paths(operation_id,relative_path,kind,size_bytes,content_hash) VALUES(?1,?2,?3,?4,?5)",params![id,target.path,target.kind,target.size,target.hash]).map_err(|e|e.to_string())?;
             }
             tx.commit().map_err(|e| e.to_string())?;
-            id
+            (id, manifest.root.clone())
         };
         db.execute("UPDATE maintenance_operations SET state='installing',error_code=NULL,updated_at=?1 WHERE id=?2 AND state IN ('prepared','recovered')",params![now_ms()?,id]).map_err(|e|e.to_string())?;
         Ok(Self {
             db,
             root: root.into(),
             id,
+            recorded_root,
+            root_identity: manifest.root,
         })
     }
     pub(super) fn record(&self, path: &Path, metadata: &Metadata) -> Result<(), String> {
@@ -409,45 +430,112 @@ impl<'a> Journal<'a> {
         Ok(())
     }
     pub(super) fn recover(&self) -> Result<(), String> {
-        recover_one(&self.root, self.db, &self.id)
+        recover_one(
+            &self.root,
+            self.db,
+            &self.id,
+            Some((&self.recorded_root, &self.root_identity)),
+        )
     }
 }
 fn attention(db: &Connection, id: &str, code: &str) -> Result<(), String> {
     db.execute("UPDATE maintenance_operations SET state='attention',error_code=?1,updated_at=?2 WHERE id=?3 AND state!='completed'",params![code,now_ms()?,id]).map_err(|e|e.to_string())?;
     Ok(())
 }
-fn parents(root: &Path, target: &str, saved: &Saved) -> Result<(), String> {
-    let mut current = root.to_path_buf();
-    let parts: Vec<_> = target.split('/').collect();
-    for part in &parts[..parts.len() - 1] {
-        current.push(part);
-        match crate::native_fs::symlink_metadata(&current) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(e.to_string()),
-            Ok(metadata) => {
-                directory(&current)?;
-                let relative = current
-                    .strip_prefix(root)
-                    .map_err(|e| e.to_string())?
-                    .to_str()
-                    .ok_or("復元回収パスが不正です")?
-                    .replace('\\', "/");
-                if relative != "meetings"
-                    && relative != "voices"
-                    && !saved
-                        .targets
-                        .get(&relative)
-                        .and_then(|(_, i)| i.as_ref())
-                        .is_some_and(|i| i.matches(&metadata))
-                {
-                    return Err("復元回収の親実体が変更されています".into());
-                }
-            }
-        }
+fn require_directory(path: &Path, admitted: &Identity) -> Result<(), String> {
+    directory(path)?;
+    let current =
+        Identity::read(&crate::native_fs::symlink_metadata(path).map_err(|e| e.to_string())?)?;
+    #[cfg(all(test, target_os = "macos"))]
+    let current = {
+        let mut current = current;
+        crate::test_support::relocation_identity::perturb(
+            "restore-live",
+            &mut current.device,
+            &mut current.inode,
+        );
+        current
+    };
+    if current != *admitted {
+        return Err("復元回収の親実体が変更されています".into());
     }
     Ok(())
 }
-fn recover_one(root: &Path, db: &Connection, id: &str) -> Result<(), String> {
+
+fn parents(
+    root: &Path,
+    root_identity: &Identity,
+    target: &str,
+    admitted: &BTreeMap<&str, Option<Metadata>>,
+) -> Result<(), String> {
+    require_directory(root, root_identity)?;
+    for (end, _) in target.match_indices('/') {
+        let relative = &target[..end];
+        let parent = admitted
+            .get(relative)
+            .and_then(Option::as_ref)
+            .ok_or("復元回収の親実体が変更されています")?;
+        require_directory(&root.join(relative), &Identity::read(parent)?)?;
+    }
+    Ok(())
+}
+
+fn admit_targets<'a>(
+    root: &Path,
+    saved: &'a Saved,
+    resume: bool,
+) -> BTreeMap<&'a str, Option<Metadata>> {
+    let mut admitted = BTreeMap::new();
+    for (path, (target, identity)) in &saved.targets {
+        // 親を先に受付け、未確認の親やリンクをたどらない。
+        if let Some((parent, _)) = path.rsplit_once('/') {
+            match admitted.get(parent) {
+                Some(Some(_)) => {}
+                Some(None) => {
+                    admitted.insert(path.as_str(), None);
+                    continue;
+                }
+                None => continue,
+            }
+        }
+        let full = root.join(path);
+        let metadata = match crate::native_fs::symlink_metadata(&full) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                admitted.insert(path.as_str(), None);
+                continue;
+            }
+            Err(_) => continue,
+        };
+        if (target.kind == "file" && !metadata.is_file())
+            || (target.kind != "file" && !metadata.is_dir())
+            || full.canonicalize().ok().as_ref() != Some(&full)
+        {
+            continue;
+        }
+        if target.kind == "shared_directory"
+            || identity.as_ref().is_some_and(|identity| {
+                Identity::read(&metadata).is_ok_and(|current| {
+                    if resume {
+                        identity.same_persistent(&current)
+                    } else {
+                        identity == &current
+                    }
+                })
+            })
+        {
+            admitted.insert(path.as_str(), Some(metadata));
+        }
+    }
+    admitted
+}
+
+fn recover_one(
+    root: &Path,
+    db: &Connection,
+    id: &str,
+    live_root: Option<(&Identity, &Identity)>,
+) -> Result<(), String> {
     if let Some(registry) = scratch::Registry::known(root)? {
         let evidence = recovery_evidence(db, id)?;
         if registry.retained("restore_addition", id, &evidence.intent_hash)? {
@@ -476,11 +564,33 @@ fn recover_one(root: &Path, db: &Connection, id: &str) -> Result<(), String> {
         return attention(db, id, "restore_batch_state_invalid");
     }
     directory(root)?;
-    if !saved
-        .manifest
-        .root
-        .matches(&crate::native_fs::symlink_metadata(root).map_err(|e| e.to_string())?)
-    {
+    let current =
+        Identity::read(&crate::native_fs::symlink_metadata(root).map_err(|e| e.to_string())?)?;
+    #[cfg(all(test, target_os = "macos"))]
+    let saved = {
+        let mut saved = saved;
+        if live_root.is_none() {
+            let perturb = |identity: &mut Identity| {
+                crate::test_support::relocation_identity::perturb(
+                    "restore-saved",
+                    &mut identity.device,
+                    &mut identity.inode,
+                );
+            };
+            perturb(&mut saved.manifest.root);
+            for (_, identity) in saved.targets.values_mut() {
+                if let Some(identity) = identity {
+                    perturb(identity);
+                }
+            }
+        }
+        saved
+    };
+    let root_matches = match live_root {
+        Some((recorded, admitted)) => saved.manifest.root == *recorded && current == *admitted,
+        None => saved.manifest.root.same_persistent(&current),
+    };
+    if !root_matches {
         return attention(db, id, "restore_root_changed");
     }
     for (target, _) in saved.targets.values() {
@@ -515,36 +625,33 @@ fn recover_one(root: &Path, db: &Connection, id: &str) -> Result<(), String> {
     }
     // Intent/ownership is already durable. Cleanup can safely replay installing
     // markers after a crash. Clear identities only AFTER unlinks are synced.
-    let mut ordered: Vec<_> = saved.targets.values().collect();
-    ordered.sort_by(|(a, _), (b, _)| b.path.len().cmp(&a.path.len()).then(b.path.cmp(&a.path)));
+    let admitted = admit_targets(root, &saved, live_root.is_none());
     let mut changed = false;
-    for (target, identity) in ordered {
+    for (target, _) in saved.targets.values().rev() {
         if target.kind == "shared_directory" {
             continue;
         }
-        if parents(root, &target.path, &saved).is_err() {
+        let metadata = match admitted.get(target.path.as_str()) {
+            Some(Some(metadata)) => metadata,
+            Some(None) => {
+                if !matches!(crate::native_fs::symlink_metadata(&root.join(&target.path)),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+                {
+                    changed = true;
+                }
+                continue;
+            }
+            None => {
+                changed = true;
+                continue;
+            }
+        };
+        if parents(root, &current, &target.path, &admitted).is_err() {
             changed = true;
             continue;
         }
         let path = root.join(&target.path);
-        let metadata = match crate::native_fs::symlink_metadata(&path) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(_) => {
-                changed = true;
-                continue;
-            }
-            Ok(metadata) => metadata,
-        };
-        if !identity
-            .as_ref()
-            .is_some_and(|identity| identity.matches(&metadata))
-            || (target.kind == "file" && !metadata.is_file())
-            || (target.kind == "directory" && !metadata.is_dir())
-        {
-            changed = true;
-            continue;
-        }
-        let removal = crate::native_fs::remove_owned(&path, &metadata);
+        let removal = crate::native_fs::remove_owned(&path, metadata);
         if removal.is_err() {
             changed = true;
             continue;
@@ -554,6 +661,7 @@ fn recover_one(root: &Path, db: &Connection, id: &str) -> Result<(), String> {
     if changed {
         return attention(db, id, "restore_paths_changed");
     }
+    require_directory(root, &current)?;
     sync(root)?;
     let tx = rusqlite::Transaction::new_unchecked(db, TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
@@ -603,7 +711,7 @@ pub(in crate::storage::backup) fn recover_with_policy(
                     return Ok(());
                 }
             }
-            recover_one(root, db, &id).map_err(|error| format!("{id}: {error}"))
+            recover_one(root, db, &id, None).map_err(|error| format!("{id}: {error}"))
         })();
         if let Err(error) = result {
             errors.push(error);
@@ -706,7 +814,9 @@ pub(in crate::storage::backup) fn source_record_valid(
     id: &str,
 ) -> bool {
     load_effective(root, db, id).is_ok_and(|s| {
-        crate::native_fs::symlink_metadata(root).is_ok_and(|m| s.manifest.root.matches(&m))
+        crate::native_fs::symlink_metadata(root).is_ok_and(|m| {
+            Identity::read(&m).is_ok_and(|current| s.manifest.root.same_persistent(&current))
+        })
     })
 }
 pub(in crate::storage::backup) fn recover_selected(
@@ -719,7 +829,7 @@ pub(in crate::storage::backup) fn recover_selected(
     if evidence.live || registry.retained("restore_addition", id, &evidence.intent_hash)? {
         return Err("公開済みまたは保持して確認済みの対象は回収しません".into());
     }
-    recover_one(root, db, id)
+    recover_one(root, db, id, None)
 }
 
 #[cfg(test)]
