@@ -194,6 +194,10 @@ pub(crate) fn validate_registry(db: &Connection) -> Result<(), String> {
 }
 pub(super) fn book_hash(db: &Connection) -> Result<String, String> {
     validate_registry(db)?;
+    legacy_book_hash(db)
+}
+
+fn legacy_book_hash(db: &Connection) -> Result<String, String> {
     let mut bytes = serde_json::to_vec(&people(db)?).map_err(|e| e.to_string())?;
     for sql in ["SELECT id,hex(vector) FROM voice_samples ORDER BY id","SELECT id,model_hash,extractor_version,threshold,margin,evaluation_hash FROM voice_policies ORDER BY id"] {
         let mut q=db.prepare(sql).map_err(|e|e.to_string())?;let n=q.column_count();let mut rows=q.query([]).map_err(|e|e.to_string())?;
@@ -204,15 +208,77 @@ pub(super) fn book_hash(db: &Connection) -> Result<String, String> {
     }
     Ok(jobs::hash_bytes(b"mon-voice-book-v1", &bytes))
 }
+
+pub(super) fn matching_book_hash(db: &Connection) -> Result<String, String> {
+    validate_registry(db)?;
+    matching_book_hash_validated(db)
+}
+
+pub(super) fn matching_book_hash_matches(db: &Connection, expected: &str) -> Result<bool, String> {
+    validate_registry(db)?;
+    if matching_book_hash_validated(db)? == expected {
+        return Ok(true);
+    }
+    // 保存済みの意図とジョブは、受付時のハッシュで引き続き照合する。
+    Ok(legacy_book_hash(db)? == expected)
+}
+
+fn matching_book_hash_validated(db: &Connection) -> Result<String, String> {
+    let mut hash = Sha256::new();
+    hash.update(b"mon-voice-book-v2\0people\0");
+    // 名前の表示は確定時に解決する。人物の版は利用者による登録編集を検出する。
+    let mut query = db
+        .prepare("SELECT id,version FROM voice_people ORDER BY id")
+        .map_err(|e| e.to_string())?;
+    let mut rows = query.query([]).map_err(|e| e.to_string())?;
+    while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+        let person: (String, i64) = (
+            row.get(0).map_err(|e| e.to_string())?,
+            row.get(1).map_err(|e| e.to_string())?,
+        );
+        hash.update(serde_json::to_vec(&person).map_err(|e| e.to_string())?);
+    }
+    hash.update(b"\0samples\0");
+    let mut query = db.prepare(
+        "SELECT id,person_id,model_hash,extractor_version,dimension,vector FROM voice_samples ORDER BY id",
+    ).map_err(|e| e.to_string())?;
+    let samples = query
+        .query_map([], |row| {
+            let metadata = (
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, u32>(4)?,
+            );
+            Ok((metadata, row.get::<_, Vec<u8>>(5)?))
+        })
+        .map_err(|e| e.to_string())?;
+    for sample in samples {
+        let (metadata, vector) = sample.map_err(|e| e.to_string())?;
+        hash.update(serde_json::to_vec(&metadata).map_err(|e| e.to_string())?);
+        // 検証済みの特徴量は次元数 × 4 バイトの固定長。
+        hash.update(vector);
+    }
+    Ok(mon_core::hash::sha256_output_hex(hash.finalize()))
+}
+
+pub(super) fn working_hash(
+    view: &AnalysisView,
+    draft: Option<&TranscriptDraft>,
+) -> Result<String, String> {
+    Ok(jobs::hash_bytes(
+        b"mon-voice-working-v1",
+        &serde_json::to_vec(&(view, draft)).map_err(|e| e.to_string())?,
+    ))
+}
+
 pub(super) fn working(
     tx: &Transaction<'_>,
     meeting: &str,
 ) -> Result<(AnalysisView, Option<TranscriptDraft>, String), String> {
     let (mut view, draft, _, _, _) = minutes_input::current_working(tx, meeting)?;
-    let hash = jobs::hash_bytes(
-        b"mon-voice-working-v1",
-        &serde_json::to_vec(&(&view, &draft)).map_err(|e| e.to_string())?,
-    );
+    let hash = working_hash(&view, draft.as_ref())?;
     if let Some(d) = &draft {
         minutes_input::apply_edits(&mut view, &d.payload);
     }
@@ -386,7 +452,7 @@ impl Storage {
             supported: cfg!(any(target_os = "macos", windows)),
             analysis_id: view.id.clone(),
             working_hash,
-            book_hash: book_hash(&tx)?,
+            book_hash: matching_book_hash(&tx)?,
             people: people(&tx)?,
             matches: matches(&tx, &view.id)?,
             windows: windows(&tx, &view)?,
@@ -538,7 +604,10 @@ impl Storage {
         }
         if view.id != request.analysis_id
             || hash != request.working_hash
-            || book_hash(&tx)? != request.book_hash
+            || match intent {
+                Some(intent) => request.book_hash != intent.policy.book_hash,
+                None => !matching_book_hash_matches(&tx, &request.book_hash)?,
+            }
         {
             return Err("会議または人物登録が変更されています。再確認してください".into());
         }
@@ -892,7 +961,7 @@ fn check_plan(tx: &Transaction<'_>, spec: &JobSpec, plan: &Plan) -> Result<(), S
     if Some(&view.id) != spec.input_analysis_id.as_ref()
         || view.content_hash != spec.input_hash
         || hash != plan.working_hash
-        || book_hash(tx)? != plan.book_hash
+        || !matching_book_hash_matches(tx, &plan.book_hash)?
     {
         return Err("会議・編集・人物登録が変更されています。新しく照合してください".into());
     }

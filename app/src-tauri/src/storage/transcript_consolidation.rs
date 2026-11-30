@@ -429,6 +429,7 @@ impl Storage {
         )
         .map_err(|e| e.to_string())?;
         tx.execute("UPDATE meetings SET current_analysis_id=?1,lock_version=lock_version+1,updated_at=?3 WHERE id=?4 AND current_analysis_id=?2",params![id,source.id,now_ms()?,request.meeting_id]).map_err(|e|e.to_string())?;
+        super::post_analysis::handoff_after_consolidation(&tx, &source, draft.as_ref())?;
         // The snapshot writer finalized this hash in the same transaction.
         let hash: String = tx
             .query_row(
@@ -453,9 +454,9 @@ impl Storage {
 }
 
 #[cfg(all(test, any(unix, windows)))]
-mod tests {
+pub(super) mod tests {
     use super::*;
-    fn fixture() -> (tempfile::TempDir, Storage, Request) {
+    pub(in crate::storage) fn fixture() -> (tempfile::TempDir, Storage, Request) {
         let root = tempfile::tempdir().unwrap();
         let s = Storage::open(root.path().into()).unwrap();
         let (meeting, _, _) = super::super::playback::tests::fixture(&s);
