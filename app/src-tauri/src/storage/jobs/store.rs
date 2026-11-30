@@ -197,7 +197,7 @@ impl JobStore {
     ) -> Result<Vec<JobSnapshot>, String> {
         // Retain retired jobs in storage, but exclude them before applying the
         // current history limit and decoding executable job kinds.
-        let mut query = connection.prepare("SELECT id, meeting_id, kind, state, operation_id, input_hash, spec_hash, completed_units, total_units, error_code, created_at, updated_at, output_analysis_id, pause_reason, retry_of_job_id, attempt FROM processing_jobs WHERE meeting_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 100").map_err(|e| e.to_string())?;
+        let mut query = connection.prepare("SELECT id, meeting_id, kind, state, operation_id, input_hash, spec_hash, completed_units, total_units, error_code, created_at, updated_at, output_analysis_id, pause_reason, retry_of_job_id, attempt, kind='transcription' AND json_extract(parameters_json,'$.mode') IS 'whisperWholeInput' FROM processing_jobs WHERE meeting_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 100").map_err(|e| e.to_string())?;
         let rows = query
             .query_map(params![meeting_id], job_from_row)
             .map_err(|e| e.to_string())?;
@@ -513,6 +513,7 @@ pub(super) fn job_from_row(row: &Row<'_>) -> rusqlite::Result<JobSnapshot> {
             .transpose()?,
         retry_of_job_id: row.get(14)?,
         attempt: row.get(15)?,
+        whisper_whole_input: row.get(16)?,
     })
 }
 
@@ -584,7 +585,7 @@ pub(in crate::storage) fn enqueue_in_transaction(
     }
     let spec_hash = fixed_spec_hash(spec, None, 1)?;
     if let Some(existing) = transaction.query_row(
-            "SELECT id, meeting_id, kind, state, operation_id, input_hash, spec_hash, completed_units, total_units, error_code, created_at, updated_at, output_analysis_id, pause_reason, retry_of_job_id, attempt FROM processing_jobs WHERE operation_id = ?1",
+            "SELECT id, meeting_id, kind, state, operation_id, input_hash, spec_hash, completed_units, total_units, error_code, created_at, updated_at, output_analysis_id, pause_reason, retry_of_job_id, attempt, kind='transcription' AND json_extract(parameters_json,'$.mode') IS 'whisperWholeInput' FROM processing_jobs WHERE operation_id = ?1",
             params![spec.operation_id],
             job_from_row,
         ).optional().map_err(|error| error.to_string())? {
@@ -666,7 +667,7 @@ pub(in crate::storage) fn load_job(
     id: &str,
 ) -> Result<Option<JobSnapshot>, String> {
     connection.query_row(
-        "SELECT id, meeting_id, kind, state, operation_id, input_hash, spec_hash, completed_units, total_units, error_code, created_at, updated_at, output_analysis_id, pause_reason, retry_of_job_id, attempt FROM processing_jobs WHERE id = ?1",
+        "SELECT id, meeting_id, kind, state, operation_id, input_hash, spec_hash, completed_units, total_units, error_code, created_at, updated_at, output_analysis_id, pause_reason, retry_of_job_id, attempt, kind='transcription' AND json_extract(parameters_json,'$.mode') IS 'whisperWholeInput' FROM processing_jobs WHERE id = ?1",
         params![id], job_from_row,
     ).optional().map_err(|error| error.to_string())
 }

@@ -63,11 +63,18 @@ peak RSS and RSS after each unit. Smoke timings are not a controlled benchmark.
 
 The bundled Whisper worker accepts `--mon-whisper-whole-v1` alongside
 `--mon-resident-v1`. The standalone whole-input CMake test builds the same
-implementation. The runtime index records `whisperWholeInput: 1` against the
+implementation. The runtime index records `whisperWholeInput: 2` against the
 digest of each bundled Whisper executable, including the Windows Vulkan
 variant. Release signing refreshes the digest of the signed copy. The
 application's saved resident snapshot continues to record the worker identity
-used by the job.
+used by the job. Protocol 1 keeps its original `whisperWholeInput` handshake
+and also negotiates `whisperWholeInputDevice` on the same entry point. The
+new mode reports the initialized device and remaining device memory before
+reading audio. A null `expectedDevice` measures a prefix of up to 60 seconds.
+An infer request with a fixed identity requires an exact match before reading
+the complete input. The fixed whisper.cpp/ggml sources receive read-only
+accessors for the initialized backend. The accessors use the Vulkan physical
+device and the actual Metal device instead of GPU names or enumeration order.
 
 The macOS and Windows package builders verify both entry points before
 packaging. The Windows Vulkan handshake runs when the system loader is

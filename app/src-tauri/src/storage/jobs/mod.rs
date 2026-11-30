@@ -45,6 +45,8 @@ pub struct ExecutionProgress {
 pub struct JobSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub execution_progress: Option<ExecutionProgress>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whisper_whole_input: bool,
     pub id: String,
     pub meeting_id: String,
     pub kind: JobKind,
@@ -435,7 +437,8 @@ impl Storage {
             )
             SELECT j.id, j.meeting_id, j.kind, j.state, j.operation_id, j.input_hash, j.spec_hash,
                 j.completed_units, j.total_units, j.error_code, j.created_at, j.updated_at,
-                j.output_analysis_id, j.pause_reason, j.retry_of_job_id, j.attempt, m.title
+                j.output_analysis_id, j.pause_reason, j.retry_of_job_id, j.attempt,
+                j.kind='transcription' AND json_extract(j.parameters_json, '$.mode') IS 'whisperWholeInput', m.title
             FROM processing_jobs j JOIN meetings m ON m.id = j.meeting_id
             WHERE j.kind IN ('transcription', 'diarization', 'minutes_generation', 'voice_registration', 'voice_matching', 'speaker_completion') AND (
                 j.state IN ('queued', 'running', 'pausing', 'paused', 'interrupted')
@@ -447,7 +450,7 @@ impl Storage {
             .query_map(params![watched], |row| {
                 Ok(NotificationJob {
                     job: job_from_row(row)?,
-                    meeting_title: row.get(16)?,
+                    meeting_title: row.get(17)?,
                     analysis_operation: None,
                 })
             })

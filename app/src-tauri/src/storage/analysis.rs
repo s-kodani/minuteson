@@ -265,7 +265,12 @@ pub(super) fn read_stored_analysis_content(
     .map_err(|e| e.to_string())?;
     if review_ranges.len() > 100_000
         || review_ranges.iter().any(|r| {
-            r.start_us < 0 || r.end_us <= r.start_us || r.reason != "repetition_after_recovery"
+            r.start_us < 0
+                || r.end_us <= r.start_us
+                || !matches!(
+                    r.reason.as_str(),
+                    "repetition_after_recovery" | "repetition_in_whole_input"
+                )
         })
     {
         return Err("文字起こしの要確認範囲が不正です".into());
@@ -684,6 +689,7 @@ impl Storage {
                 "sourceRecognitionLineages",
                 "reviewRanges",
                 "completionStatus",
+                "transcriptionMode",
             ] {
                 if let Some(value) = original.get(key) {
                     stored[key] = value.clone();

@@ -3,7 +3,7 @@
 use super::asr::AsrConfig;
 use super::continuous::{Attempt, Mode};
 use super::vad::VadOptions;
-use super::whisper_whole::{self, Backend, Progress, Request, ResultFile};
+use super::whisper_whole::{self, Backend, Device, DeviceCheck, Progress, Request, ResultFile};
 use crate::analysis_worker::job_context::JobContext;
 use crate::current_formats::{CONTINUOUS_TRANSCRIPTION, WHISPER_WHOLE_MODE};
 use crate::local_engine::{resident::Snapshot, Fingerprint};
@@ -21,6 +21,8 @@ const RATE: u64 = 16_000;
 const POLICY_VERSION: u32 = 1;
 const MAX_LOAD_SECONDS: u64 = 120;
 const MAX_INFERENCE_SECONDS: u64 = 4 * 3600;
+
+pub(super) mod admission;
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -64,6 +66,8 @@ struct Parameters {
     load_timeout_seconds: u64,
     inference_timeout_seconds: u64,
     optimization_version: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    preparation: Option<admission::Preparation>,
 }
 
 impl Parameters {
@@ -79,14 +83,25 @@ impl Parameters {
             || parameters.source.manifest_hash != spec.input_hash
             || spec.total_units.is_some()
             || parameters.input_frames != frames
-            || parameters.policy_version != POLICY_VERSION
+            || match parameters.preparation.as_ref() {
+                Some(preparation) => {
+                    parameters.policy_version != 2
+                        || !preparation.device.matches(parameters.expected_backend)
+                        || admission::deadline(preparation, frames)
+                            != Some(parameters.inference_timeout_seconds)
+                }
+                None => {
+                    parameters.policy_version != POLICY_VERSION
+                        || (parameters.expected_backend != Backend::Cpu
+                            && !parameters.engine.use_gpu)
+                }
+            }
             || parameters.max_output_bytes.get() > whisper_whole::MAX_OUTPUT
             || !(1..=MAX_LOAD_SECONDS).contains(&parameters.load_timeout_seconds)
             || !(1..=MAX_INFERENCE_SECONDS).contains(&parameters.inference_timeout_seconds)
             || parameters.resident_runtime.gpu.is_some()
             || parameters.resident_runtime.continuous_vad
             || parameters.optimization_version != Some(crate::current_formats::OPTIMIZATION)
-            || (parameters.expected_backend != Backend::Cpu && !parameters.engine.use_gpu)
             || (parameters.engine.vad_model.is_some() && parameters.engine.vad_options.is_none())
             || (parameters
                 .engine
@@ -161,6 +176,10 @@ pub(crate) fn verify_candidate(
         || config["workerSha256"] != parameters.resident_runtime.sha256
         || config["backend"] != json!(parameters.expected_backend)
         || config["inputFrames"] != parameters.input_frames.get()
+        || parameters
+            .preparation
+            .as_ref()
+            .is_some_and(|p| config["device"] != json!(p.device))
         || !config["resultSha256"]
             .as_str()
             .is_some_and(crate::model_download_ipc::hash)
@@ -238,6 +257,9 @@ fn run_with_worker(
             return Err("文字起こしに使う会議音声が固定した入力と一致しません".into());
         }
         let worker = context.resolve_worker(&parameters.resident_runtime)?;
+        if parameters.preparation.is_some() && !admission::has_host_headroom() {
+            return Err("Whisper 全体入力に使えるメモリが不足しています".into());
+        }
         let attempt = Attempt::new(
             Mode::WhisperWholeInput,
             parameters.input_frames,
@@ -259,6 +281,10 @@ fn run_with_worker(
             max_output_bytes: parameters.max_output_bytes,
             threads: engine.threads,
             backend: parameters.expected_backend,
+            device: parameters
+                .preparation
+                .as_ref()
+                .map_or(DeviceCheck::Legacy, |p| DeviceCheck::Require(&p.device)),
             vad,
             load_timeout: Duration::from_secs(parameters.load_timeout_seconds),
             inference_timeout: Duration::from_secs(parameters.inference_timeout_seconds),
@@ -296,6 +322,7 @@ fn run_with_worker(
         if cancelled() || !context.is_running()? {
             return Ok(None);
         }
+        let review = super::guard::whole_input_review(&output.segments, &track.id);
         report("whisper_saving", 0, 0)?;
         let candidate = context.transcription_result().finish(
             0,
@@ -307,9 +334,10 @@ fn run_with_worker(
                     "retryOfJobId":snapshot.retry_of_job_id, "attempt":snapshot.attempt,
                     "transcriptionMode":WHISPER_WHOLE_MODE, "workerSha256":worker.sha256,
                     "backend":parameters.expected_backend, "resultSha256":output.sha256,
+                    "device":parameters.preparation.as_ref().map(|p| &p.device),
                     "inputFrames":parameters.input_frames, "diarization":"pending",
-                    "timelineAlignment":"unverified", "reviewRanges":[],
-                    "completionStatus":"complete",
+                    "timelineAlignment":"unverified", "reviewRanges":review,
+                    "completionStatus":if review.is_empty() { "complete" } else { "needs_review" },
                     "audioCoverage":{"mode":"known_runs", "runCount":1,
                         "missingRangeCount":0, "timeBase":"meeting"},
                 }),
@@ -348,5 +376,7 @@ fn run_with_worker(
     result
 }
 
+#[cfg(all(test, any(windows, target_os = "macos")))]
+mod product_comparison;
 #[cfg(test)]
 mod tests;

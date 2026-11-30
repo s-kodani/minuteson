@@ -24,6 +24,23 @@ thread_local! { static ADMISSION: RefCell<Option<Snapshot>> = const { RefCell::n
 #[cfg(test)]
 thread_local! { static INSTALLED_ADMISSION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 
+#[cfg(test)]
+pub(crate) fn with_test_bundle<T>(
+    root: &Path,
+    bundle: &Path,
+    run: impl FnOnce() -> T,
+) -> Result<T, String> {
+    struct Restore(Option<Snapshot>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            ADMISSION.with(|cell| cell.replace(self.0.take()));
+        }
+    }
+    let snapshot = installation::use_test_bundle(root, bundle)?;
+    let _restore = Restore(ADMISSION.with(|cell| cell.replace(Some(snapshot))));
+    Ok(run())
+}
+
 /// Explicit admission boundary for tests that exercise installed runtimes
 /// through product job preparation instead of a single supplied snapshot.
 #[cfg(test)]
