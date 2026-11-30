@@ -1,6 +1,25 @@
 #pragma once
 // Included inside namespace product after the native ownership/durability API.
 // The session thread owns DSP; only this worker touches the recording file.
+class WavInputError : public std::runtime_error {
+ public:
+  const MonWavInputCode code;
+  explicit WavInputError(MonWavInputCode result)
+    :std::runtime_error(result==MonWavCapacity?"録音音声の合成待ちが上限に達しました":
+      result==MonWavOrder?"録音音声の入力順序が不正です":"録音音声を合成に渡せません"),code(result){}
+};
+
+class WavWriteError : public std::exception {
+  std::exception_ptr cause_;
+ public:
+  explicit WavWriteError(std::exception_ptr cause) noexcept:cause_(std::move(cause)){}
+  const char* what()const noexcept override{
+    try{std::rethrow_exception(cause_);}
+    catch(const std::exception& error){return error.what();}
+    catch(...){return "録音WAVを書き込めません";}
+  }
+};
+
 class LiveWav {
  public:
   using Hook=std::function<void(const char*,std::uint64_t)>;
@@ -21,6 +40,7 @@ class LiveWav {
   std::shared_ptr<StoragePending> pending_;
   std::array<std::deque<Credit>,2> credits_;
   std::array<std::uint64_t,2> source_ends_{};
+  std::array<std::uint64_t,2> seen_source_ends_{};
   std::array<std::uint64_t,2> sequence_{};
   std::array<std::int64_t,2> frontiers_{};
   MonWavPrefix planned_=mon_wav_prefix_empty(),durable_=mon_wav_prefix_empty();
@@ -103,7 +123,10 @@ class LiveWav {
         pending_->committed_wav(job.source_ends,job.charged_bytes);
         {std::lock_guard lock(mutex_);durable_=job.after;in_flight_.reset();working_=false;changed_.notify_all();}
       }
-    }catch(...){auto error=std::current_exception();pending_->fail(error);std::lock_guard lock(mutex_);error_=error;ready_=true;working_=false;changed_.notify_all();}
+    }catch(...){
+      auto error=std::make_exception_ptr(WavWriteError(std::current_exception()));
+      pending_->fail(error);std::lock_guard lock(mutex_);error_=error;ready_=true;working_=false;changed_.notify_all();
+    }
   }
   void enqueue(Job job,bool next_active){
     std::lock_guard lock(mutex_);if(error_)std::rethrow_exception(error_);
@@ -155,12 +178,22 @@ class LiveWav {
   LiveWav(const LiveWav&)=delete;
   std::shared_ptr<StoragePending> pending()const{return pending_;}
   void check(){std::lock_guard lock(mutex_);if(error_)std::rethrow_exception(error_);}
-  void push(unsigned lane,std::uint64_t epoch,const std::int16_t* pcm,std::size_t count,std::int64_t start,std::int64_t end,std::uint64_t source_end){
+  MonWavInputResult push(unsigned lane,std::uint64_t epoch,const std::int16_t* pcm,std::size_t count,std::int64_t start,std::int64_t end,std::uint64_t source_end){
     check();const auto sequence=sequence_.at(lane)+1;
-    if(!mon_wav_mixer_push(mixer_.get(),lane,epoch,sequence,pcm,count,start,end))throw std::runtime_error("録音音声の時刻順序が不正です");
-    sequence_[lane]=sequence;frontiers_[lane]=std::max(frontiers_[lane],end);credits_[lane].push_back({end,source_end});
+    const auto outcome=mon_wav_mixer_push_recording(mixer_.get(),lane,epoch,sequence,pcm,count,start,end,static_cast<std::int64_t>(qpc()*100));
+    if(outcome.code>=MonWavInvalidInput)throw WavInputError(outcome.code);
+    if(source_end<seen_source_ends_[lane])throw std::logic_error("WAV source credit reversed");
+    const auto acquired=source_end-seen_source_ends_[lane];
+    const auto discarded=acquired*outcome.discarded/count;
+    const auto credited=pending_->wav_source_end(lane,source_end,discarded);
+    seen_source_ends_[lane]=source_end;sequence_[lane]=sequence;
+    frontiers_[lane]=outcome.through_ns;
+    if(outcome.kept_from_ns>=0){
+      if(acquired>discarded)credits_[lane].push_back({end,credited});
+    }
+    return outcome;
   }
-  void advance(unsigned lane,std::int64_t through){through=std::max(frontiers_.at(lane),through);if(!mon_wav_mixer_advance(mixer_.get(),lane,sequence_.at(lane),through))throw std::runtime_error("録音音声の確定順序が不正です");frontiers_[lane]=through;}
+  void advance(unsigned lane,std::int64_t through){through=std::max(frontiers_.at(lane),through);if(!mon_wav_mixer_advance(mixer_.get(),lane,sequence_.at(lane),through))throw WavInputError(MonWavOrder);frontiers_[lane]=through;}
   void drain(std::int64_t through){check();Sink sink{this,{}};const auto ok=mon_wav_mixer_drain(mixer_.get(),through,&sink,Sink::write);if(sink.error)std::rethrow_exception(sink.error);if(!ok)throw std::runtime_error("録音音声の合成に失敗しました");}
   void finish(){if(closed_)return;Sink sink{this,{}};const auto ok=mon_wav_mixer_finish(mixer_.get(),&sink,Sink::write);if(sink.error)std::rethrow_exception(sink.error);if(!ok)throw std::runtime_error("録音音声の合成を終了できません");seal(true);wait();closed_=true;}
   // Commit accepted mixed PCM after a non-storage failure without advertising
@@ -202,7 +235,13 @@ class WavInput {
   void converted(const std::int16_t* pcm,std::size_t count,std::int64_t start,std::int64_t end){
     if(!count)return;
     converted_+=count;const auto source_end=std::min(submitted_,source_base_+converted_*3);
-    if(recording_)recording_->push(lane_,epoch_,pcm,count,start,end,source_end);
+    if(recording_){
+      const auto outcome=recording_->push(lane_,epoch_,pcm,count,start,end,source_end);
+      boundary_|=outcome.discarded!=0;
+      count-=outcome.discarded;
+      if(!count)return;
+      start=outcome.kept_from_ns;
+    }
     else{
       if(test_file_.value==INVALID_HANDLE_VALUE){test_file_.value=CreateFileW(path_.c_str(),GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);if(test_file_.value==INVALID_HANDLE_VALUE)throw std::runtime_error("テストWAVを新規作成できません");auto h=VoicePCM::wave_header(0);write_all(test_file_.value,h.data(),h.size());}
       write_all(test_file_.value,pcm,count*2);

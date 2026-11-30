@@ -12,7 +12,7 @@ parse_deps = true
 include = ["mon-core"]
 
 [export]
-item_types = ["structs", "typedefs", "functions"]
+item_types = ["enums", "structs", "typedefs", "functions"]
 
 [export.rename]
 InputLifecycle = "MonCaptureLifecycle"

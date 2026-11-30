@@ -14,6 +14,19 @@
 struct VoiceConverter;
 struct LiveMixer;
 
+typedef enum MonWavInputCode {
+  MonWavAccepted = 0,
+  MonWavMixedFrontier = 1,
+  MonWavLaneOverlap = 2,
+  MonWavInvalidTime = 3,
+  MonWavFutureTime = 4,
+  MonWavClockRatio = 5,
+  MonWavInvalidInput = 6,
+  MonWavOrder = 7,
+  MonWavCapacity = 8,
+  MonWavUnavailable = 9,
+} MonWavInputCode;
+
 typedef struct MonCaptureInputRetry {
   uint32_t failures;
   uint32_t reserved;
@@ -27,6 +40,13 @@ typedef struct MonCaptureInputRetry {
  * the converter terminal; native IO failures must never drop audio silently.
  */
 typedef bool (*MonVoiceWrite)(void*, const int16_t*, size_t, int64_t, int64_t);
+
+typedef struct MonWavInputResult {
+  enum MonWavInputCode code;
+  size_t discarded;
+  int64_t kept_from_ns;
+  int64_t through_ns;
+} MonWavInputResult;
 
 /**
  * Borrowed mixed PCM belongs to the DSP call. Copy it to the bounded native
@@ -113,6 +133,16 @@ bool mon_wav_mixer_push(struct LiveMixer *value,
                         size_t count,
                         int64_t start_ns,
                         int64_t end_ns);
+
+struct MonWavInputResult mon_wav_mixer_push_recording(struct LiveMixer *value,
+                                                      uint32_t lane,
+                                                      uint64_t epoch,
+                                                      uint64_t sequence,
+                                                      const int16_t *samples,
+                                                      size_t count,
+                                                      int64_t start_ns,
+                                                      int64_t end_ns,
+                                                      int64_t observed_ns);
 
 bool mon_wav_mixer_advance(struct LiveMixer *value,
                            uint32_t lane,

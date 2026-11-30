@@ -14,6 +14,23 @@ struct SingleWavStatus: Codable {
   let producerClosed: Bool
 }
 
+private struct WavInputError: Error, CustomStringConvertible {
+  let code: MonWavInputCode
+
+  var description: String {
+    switch code {
+    case MonWavCapacity: "録音音声の合成待ちが上限に達しました"
+    case MonWavOrder: "録音音声の入力順序が不正です"
+    default: "録音音声を合成に渡せません"
+    }
+  }
+}
+
+private struct WavWriteError: Error, CustomStringConvertible {
+  let detail: String
+  var description: String { detail }
+}
+
 /// The DSP owner never waits for disk. Immutable mixed blocks are handed to
 /// the existing bounded commit worker; receipts advertise only read-back PCM.
 final class LiveWavSession: @unchecked Sendable {
@@ -38,7 +55,7 @@ final class LiveWavSession: @unchecked Sendable {
   private var tip: InputEventJournalFile?
   private var prefix = mon_wav_prefix_empty()
   private var status: SingleWavStatus
-  private var failure: String?
+  private var failure: WavWriteError?
   private var sequence = [UInt64(0), UInt64(0)]
   private var ends = [Int64(0), Int64(0)]
   private var closed = [false, false]
@@ -102,54 +119,77 @@ final class LiveWavSession: @unchecked Sendable {
     mon_wav_mixer_free(mixer)
   }
 
-  var failureDetail: String? { lock.withLock { failure } }
+  var failureDetail: String? { lock.withLock { failure?.detail } }
   func snapshot() -> SingleWavStatus { lock.withLock { status } }
   func requireHealthy() throws {
-    if let failure = failureDetail { throw ProbeError.capture(failure) }
+    if let failure = lock.withLock({ failure }) { throw failure }
   }
   private func failed(_ error: Error) {
-    lock.withLock { if failure == nil { failure = String(describing: error) } }
+    lock.withLock { if failure == nil { failure = WavWriteError(detail: String(describing: error)) } }
   }
   private func index(_ lane: String) -> UInt32 { lane == "microphone" ? 0 : 1 }
 
   /// Called only after the lane's admitted PCM has passed its serial converter.
+  @discardableResult
   func append(
     lane: String, epoch: UInt64, pcm: [Int16], start: Int64, end: Int64,
     acquiredNanoseconds: Int64
-  ) throws {
+  ) throws -> (keptFrom: Int64?, discarded: Int) {
     try dsp.sync {
       try requireHealthy()
       let lane = index(lane)
       guard !finished, !closed[Int(lane)], onlyLane.map({ $0 == lane }) ?? true else {
         throw ProbeError.capture("PCM entered a closed WAV lane")
       }
-      sequence[Int(lane)] += 1
-      let accepted = pcm.withUnsafeBufferPointer {
-        mon_wav_mixer_push(
-          mixer, lane, epoch, sequence[Int(lane)], $0.baseAddress, $0.count, start, end)
+      let next = sequence[Int(lane)] + 1
+      let outcome: (keptFrom: Int64?, discarded: Int, through: Int64) = try pcm.withUnsafeBufferPointer {
+        if !persistent {
+          guard mon_wav_mixer_push(
+            mixer, lane, epoch, next, $0.baseAddress, $0.count, start, end)
+          else { throw ProbeError.capture("WAV input order or capture clock is invalid") }
+          return (start, 0, end)
+        }
+        let result = mon_wav_mixer_push_recording(
+          mixer, lane, epoch, next, $0.baseAddress, $0.count, start, end,
+          PCMInputLevel.nowNanoseconds() ?? -1)
+        switch result.code {
+        case MonWavAccepted, MonWavMixedFrontier, MonWavLaneOverlap, MonWavInvalidTime,
+          MonWavFutureTime, MonWavClockRatio:
+          return (result.kept_from_ns >= 0 ? result.kept_from_ns : nil, result.discarded, result.through_ns)
+        default:
+          throw WavInputError(code: result.code)
+        }
       }
-      guard accepted else {
-        throw ProbeError.capture("WAV input order or capture clock is invalid")
+      sequence[Int(lane)] = next
+      let discarded = acquiredNanoseconds * Int64(outcome.discarded) / Int64(pcm.count)
+      if discarded > 0 { commits.releaseAcquired(lane: laneName(lane), nanoseconds: discarded) }
+      ends[Int(lane)] = max(ends[Int(lane)], outcome.through)
+      guard let keptFrom = outcome.keptFrom else {
+        try drain(through: min(ends[0], ends[1]))
+        return (nil, outcome.discarded)
       }
-      firstInputStart = firstInputStart.map { min($0, start) } ?? start
-      ends[Int(lane)] = end
-      credits.append(
-        Credit(
-          lane: lane == 0 ? "microphone" : "system", through: end,
-          nanoseconds: acquiredNanoseconds))
-      guard mon_wav_mixer_advance(mixer, lane, sequence[Int(lane)], end) else {
-        throw ProbeError.capture("WAV conversion frontier is invalid")
+      firstInputStart = firstInputStart.map { min($0, keptFrom) } ?? keptFrom
+      if acquiredNanoseconds > discarded {
+        credits.append(
+          Credit(
+            lane: laneName(lane), through: end, nanoseconds: acquiredNanoseconds - discarded))
+      }
+      guard mon_wav_mixer_advance(mixer, lane, next, ends[Int(lane)]) else {
+        throw WavInputError(code: MonWavOrder)
       }
       if onlyLane != nil {
         let peer = 1 - lane
         ends[Int(peer)] = end
         guard mon_wav_mixer_advance(mixer, peer, 0, end) else {
-          throw ProbeError.capture("single-input WAV frontier is invalid")
+          throw WavInputError(code: MonWavOrder)
         }
       }
       try drain(through: min(ends[0], ends[1]))
+      return (keptFrom, outcome.discarded)
     }
   }
+
+  private func laneName(_ index: UInt32) -> String { index == 0 ? "microphone" : "system" }
 
   /// A FIFO observation follows every PCM callback already admitted by this
   /// lane. It must never be issued by a timer directly against the mixer.
@@ -160,7 +200,7 @@ final class LiveWavSession: @unchecked Sendable {
       let lane = index(lane)
       let through = max(through, ends[Int(lane)])
       guard mon_wav_mixer_advance(mixer, lane, sequence[Int(lane)], through) else {
-        throw ProbeError.capture("WAV observation overtook accepted PCM")
+        throw WavInputError(code: MonWavOrder)
       }
       ends[Int(lane)] = through
       try drain(through: min(ends[0], ends[1]))
@@ -186,7 +226,7 @@ final class LiveWavSession: @unchecked Sendable {
         for lane in UInt32(0)...UInt32(1) {
           let end = max(endNanoseconds, ends[Int(lane)])
           guard mon_wav_mixer_advance(mixer, lane, sequence[Int(lane)], end) else {
-            throw ProbeError.capture("WAV closure frontier is invalid")
+            throw WavInputError(code: MonWavOrder)
           }
           ends[Int(lane)] = end
         }

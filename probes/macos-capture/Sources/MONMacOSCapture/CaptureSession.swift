@@ -278,7 +278,7 @@ enum CaptureSession {
               let detail = "microphone selection request was rejected"
               if manifest.microphoneSelectionError != detail {
                 manifest.microphoneSelectionError = detail
-                try write(manifest, using: manifestFile)
+                try? write(manifest, using: manifestFile)
               }
             }
           }
@@ -303,7 +303,7 @@ enum CaptureSession {
               let detail = "microphone selection status could not be confirmed"
               if manifest.microphoneSelectionError != detail {
                 manifest.microphoneSelectionError = detail
-                try write(manifest, using: manifestFile)
+                try? write(manifest, using: manifestFile)
               }
             }
           }
