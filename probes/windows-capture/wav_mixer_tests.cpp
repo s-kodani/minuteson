@@ -1,4 +1,5 @@
 #include "../../crates/mon-capture-ffi/include/mon_capture.h"
+#include "packet_clock.h"
 #include <algorithm>
 #include <cstdint>
 #include <iostream>
@@ -7,16 +8,57 @@
 
 static void require(bool value,const char* message){if(!value)throw std::runtime_error(message);}
 struct Output {
+  std::int64_t origin=1000000000LL;
   std::vector<std::int16_t> pcm;
   std::vector<std::uint32_t> coverage;
   static bool write(void* context,const std::int16_t* pcm,std::size_t count,std::uint64_t first,std::int64_t origin,std::uint32_t mask){
     auto& output=*static_cast<Output*>(context);
-    if(first!=output.pcm.size()||origin!=1000000000LL)return false;
+    if(first!=output.pcm.size()||origin!=output.origin)return false;
     output.pcm.insert(output.pcm.end(),pcm,pcm+count);
     output.coverage.insert(output.coverage.end(),count,mask);
     return true;
   }
 };
+
+static void disparate_wasapi_clocks_keep_live_wav_progressing(LiveMixer* mixer,unsigned switch_at){
+  // マイクの診断値と同じ時刻差・デバイス位置の刻みを使う。
+  // PC 音声は QA と同様、全パケットのタイムスタンプにエラーフラグを付ける。
+  constexpr std::uint64_t raw_mic=773964608388,arrival=4463315295673,step=100000;
+  constexpr std::uint64_t pc_qpc_lag=4463383743008ULL-4463381017084ULL;
+  constexpr unsigned packets=4500;
+  product::PacketClock mic,pc;
+  mic.begin_stream(false);
+  pc.begin_stream();
+  std::vector<std::int16_t> mic_pcm(160,10000),pc_pcm(160,20000);
+  Output output;
+  for(unsigned packet=0;packet<packets;++packet){
+    const auto observed=arrival+packet*step;
+    const auto raw=packet<switch_at?observed-step:raw_mic+(packet==switch_at+1?packet-1:packet)*step;
+    const auto mt=mic.observe(480,raw,10584+packet*441,0,observed);
+    const auto pt=pc.observe(480,observed-pc_qpc_lag,21424228882ULL+packet*480,4,observed);
+    if(!packet)output.origin=static_cast<std::int64_t>(mt.start*100);
+    const auto push=[&](unsigned lane,product::PacketTime time,const auto& pcm){
+      return mon_wav_mixer_push_recording(mixer,lane,1,packet+1,pcm.data(),pcm.size(),
+        static_cast<std::int64_t>(time.start*100),static_cast<std::int64_t>(time.end*100),
+        static_cast<std::int64_t>(observed*100));
+    };
+    const auto a=push(0,mt,mic_pcm),b=push(1,pt,pc_pcm);
+    if(a.code==MonWavCapacity||b.code==MonWavCapacity)
+      throw std::runtime_error("disparate WASAPI clocks saturated the live WAV span budget");
+    require(a.code==MonWavAccepted&&b.code==MonWavAccepted,"live WAV rejected clock-mapped PCM");
+    require(mon_wav_mixer_drain(mixer,static_cast<std::int64_t>(observed*100),&output,Output::write),
+      "live WAV drain failed with disparate WASAPI clocks");
+  }
+  require(mon_wav_mixer_finish(mixer,&output,Output::write),"clock-mapped WAV could not finish");
+  require(output.origin==static_cast<std::int64_t>((arrival-step)*100)&&output.pcm.size()==packets*160,
+    "clock mapping changed WAV duration or host origin");
+  require(std::all_of(output.pcm.begin(),output.pcm.end(),[](auto n){return n==15000;})
+    &&std::all_of(output.coverage.begin(),output.coverage.end(),[](auto mask){return mask==3;}),
+    "clock-mapped WAV lost simultaneous input coverage");
+  require(mic.host_rebases==(switch_at==0?1:0)&&pc.timestamp_errors==packets,
+    "stream clock reset reapplied a host anchor or lost the PC timestamp errors");
+}
+
 int main(){try{
   auto* mixer=mon_wav_mixer_new();require(mixer,"mixer unavailable");
   struct Free {LiveMixer* value;~Free(){mon_wav_mixer_free(value);}} free{mixer};
@@ -35,6 +77,11 @@ int main(){try{
   require(std::all_of(output.pcm.begin()+320,output.pcm.end(),[](auto n){return n==0;}),"unreceived gap was squeezed out");
   require(output.coverage[0]==1&&output.coverage[160]==3&&output.coverage[320]==0,"silence/gap provenance missing");
   require(!mon_wav_mixer_push(mixer,0,1,2,mic.data(),1,1030000000LL,1030062500LL),"closed mixer accepted PCM");
+  for(unsigned switch_at:{0U,100U}){
+    Free clock_mixer{mon_wav_mixer_new()};
+    require(clock_mixer.value,"clock mixer unavailable");
+    disparate_wasapi_clocks_keep_live_wav_progressing(clock_mixer.value,switch_at);
+  }
   std::cout<<"live WAV C ABI: ordered barriers, interval gain, gap provenance and closure passed\n";
   return 0;
 }catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}}

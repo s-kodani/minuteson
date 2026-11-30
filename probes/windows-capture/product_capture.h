@@ -313,9 +313,11 @@ class Lane {
         count=UINT32(std::min<std::uint64_t>(count,(window_end-time)*48000/10000000));
       }
     }
-    Json entry={{"packet",++observed},{"streamEpoch",clock.stream_epoch},{"rawQpc100ns",raw},{"previousRawQpc100ns",previous},{"devicePositionFrames",position},{"previousDevicePositionFrames",previous_position},{"previousMappedEnd100ns",previous_end},{"flags",flags},{"arrivalQpc100ns",arrival},{"packetFrames",original_count},{"minimumMappedStart100ns",minimum_start},{"beforeFrontierStart100ns",packet.before_frontier},{"mappedStart100ns",packet.start},{"mappedEnd100ns",packet.end},{"frontierAdjustment100ns",packet.frontier_adjustment},{"correctionReason",packet.correction},{"source",packet.source},{"reason",packet.reason},{"selectedFrames",count},{"skippedFrames",skipped}};
+    Json entry={{"packet",++observed},{"streamEpoch",clock.stream_epoch},{"rawQpc100ns",raw},{"previousRawQpc100ns",previous},{"devicePositionFrames",position},{"previousDevicePositionFrames",previous_position},{"previousMappedEnd100ns",previous_end},{"flags",flags},{"arrivalQpc100ns",arrival},{"packetFrames",original_count},{"minimumMappedStart100ns",minimum_start},{"beforeFrontierStart100ns",packet.before_frontier},{"mappedStart100ns",packet.start},{"mappedEnd100ns",packet.end},{"frontierAdjustment100ns",packet.frontier_adjustment},{"correctionReason",packet.correction},
+      {"hostClockAdjustment100ns",packet.host_adjustment},{"beforeHostRebaseStart100ns",packet.before_host_rebase},
+      {"hostRebaseGap100ns",packet.host_rebase_gap},{"source",packet.source},{"reason",packet.reason},{"selectedFrames",count},{"skippedFrames",skipped}};
     if(recent.size()==32)recent.erase(recent.begin());recent.push_back(entry);
-    if((std::string_view(packet.reason)!="none"||packet.frontier_adjustment!=0)&&anomalies.size()<16)anomalies.push_back(entry);
+    if((std::string_view(packet.reason)!="none"||packet.frontier_adjustment!=0||packet.host_adjustment!=0)&&anomalies.size()<16)anomalies.push_back(entry);
     if(!count)return;if(!first)first=time;if(!this->raw&&!wav&&file.value==INVALID_HANDLE_VALUE)begin_file();
     std::vector<float> zeros;if(silent){zeros.assign(std::size_t(count)*channels,0);samples=zeros.data();}
     double sum=0,maximum=0;for(std::size_t i=0;i<std::size_t(count)*channels;++i){if(!std::isfinite(samples[i])||std::abs(samples[i])>16)throw std::runtime_error("invalid captured PCM amplitude");sum+=double(samples[i])*samples[i];maximum=std::max(maximum,double(std::abs(samples[i])));}
@@ -352,7 +354,9 @@ class Lane {
     if(preparation&&!preparation_schedule.cancelled)return std::nullopt;
     return no_source_through;
   }
-  Json diagnostics(){return Json{{"observedPackets",observed},{"savedFrames",frames},{"discontinuityPackets",discontinuities},{"acquisitionQueuePeakFrames",std::max(peak_queued_frames,reader?reader->queue.peak():0ULL)},{"acquisitionQueueLimitFrames",PacketQueue::max_frames},{"equalTimestampPackets",clock.equal_timestamps},{"reversedTimestampPackets",clock.reversed_timestamps},{"timestampErrorPackets",clock.timestamp_errors},{"devicePositionFallbackPackets",clock.device_fallbacks},{"sampleCountFallbackPackets",clock.frame_fallbacks},{"estimatedPackets",clock.estimated_packets},{"wavFrontierRebases",clock.frontier_rebases},{"maxWavFrontierAdjustment100ns",clock.max_frontier_adjustment_ticks},{"timingEstimated",clock.estimated_packets!=0},{"firstAnomalies",anomalies},{"recentPackets",recent}};}
+  Json diagnostics(){return Json{{"observedPackets",observed},{"savedFrames",frames},{"discontinuityPackets",discontinuities},{"acquisitionQueuePeakFrames",std::max(peak_queued_frames,reader?reader->queue.peak():0ULL)},{"acquisitionQueueLimitFrames",PacketQueue::max_frames},{"equalTimestampPackets",clock.equal_timestamps},{"reversedTimestampPackets",clock.reversed_timestamps},{"timestampErrorPackets",clock.timestamp_errors},{"devicePositionFallbackPackets",clock.device_fallbacks},{"sampleCountFallbackPackets",clock.frame_fallbacks},{"estimatedPackets",clock.estimated_packets},{"wavFrontierRebases",clock.frontier_rebases},{"maxWavFrontierAdjustment100ns",clock.max_frontier_adjustment_ticks},
+    {"hostClockRebases",clock.host_rebases},{"maxHostClockAdjustment100ns",clock.max_host_adjustment_ticks},
+    {"timingEstimated",clock.estimated_packets!=0},{"firstAnomalies",anomalies},{"recentPackets",recent}};}
   void close(std::uint64_t wait_ms=PreparationSchedule::timeout_ms){stop_acquisition();
     const auto deadline=GetTickCount64()+wait_ms;
     while(retirement||(preparation&&!preparation->finished())){
