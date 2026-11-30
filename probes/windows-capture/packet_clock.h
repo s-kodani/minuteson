@@ -16,6 +16,9 @@ struct PacketTime {
   std::uint64_t frontier_adjustment=0;
   std::uint64_t before_frontier=0;
   const char* correction="none";
+  std::uint64_t host_adjustment=0;
+  std::uint64_t before_host_rebase=0;
+  std::uint64_t host_rebase_gap=0;
 };
 
 // GetBuffer reports the first frame's QPC timestamp in 100 ns units. A
@@ -35,11 +38,12 @@ class PacketClock {
   std::uint64_t equal_timestamps=0, reversed_timestamps=0, timestamp_errors=0,
     device_fallbacks=0, frame_fallbacks=0, estimated_packets=0, stream_epoch=0;
   std::uint64_t frontier_rebases=0,max_frontier_adjustment_ticks=0;
+  std::uint64_t host_rebases=0,max_host_adjustment_ticks=0;
 
   // Device positions are correlated only within one uninterrupted stream.
   // Once QPC becomes unreliable, retain a sample-driven clock until reopen;
   // accepting the next raw QPC again could introduce another jump or overlap.
-  void begin_stream(bool matching_position_rate=true){have_observation_=false;estimated_=false;remainder_=0;matching_position_rate_=matching_position_rate;++stream_epoch;}
+  void begin_stream(bool matching_position_rate=true){have_observation_=false;estimated_=false;host_rebased_=false;remainder_=0;matching_position_rate_=matching_position_rate;++stream_epoch;}
   PacketTime observe(std::uint32_t frames,std::uint64_t raw,
                      std::uint64_t position,std::uint32_t flags,std::uint64_t arrival,
                      std::uint64_t minimum_start=0,bool preserve_late_time=false) {
@@ -55,9 +59,17 @@ class PacketClock {
     // disconnection. It cannot place new PCM behind an already emitted WAV.
     // Establish one estimated clock for the new stream, retaining every frame.
     const bool behind_frontier=!have_observation_&&raw<minimum_start;
+    // GetBuffer 直後の到着時刻で比較する。DSP キューでの待ち時間は含まれない。
+    // パケット長と通常の取得遅延を許容し、大幅に古い別の時計を検出する。
+    const auto duration=std::uint64_t(frames)*10000000/rate_;
+    const auto host_start=arrival>=duration?arrival-duration:0;
+    const bool stale=raw&&!timestamp_error&&raw<host_start&&host_start-raw>max_host_lag_ticks;
+    const bool overlaps_saved=!have_observation_&&!parts.empty()&&raw<parts.back().last_end;
     const bool unusable=timestamp_error||!raw||equal||reversed||overlap||raw>arrival||behind_frontier
-      ||(!have_observation_&&!parts.empty()&&raw<parts.back().last_end);
-    const char* reason=timestamp_error?"timestamp_error":!raw?"zero_timestamp":equal?"equal_timestamp":reversed?"reversed_timestamp":raw>arrival?"future_timestamp":overlap?"overlapping_timestamp":behind_frontier?"stream_restart_behind_wav_frontier":unusable?"stream_restart_overlap":"none";
+      ||stale||overlaps_saved;
+    const char* reason=timestamp_error?"timestamp_error":!raw?"zero_timestamp":equal?"equal_timestamp":reversed?"reversed_timestamp":
+      raw>arrival?"future_timestamp":!host_rebased_&&stale?"stale_timestamp":overlap?"overlapping_timestamp":
+      behind_frontier?"stream_restart_behind_wav_frontier":overlaps_saved?"stream_restart_overlap":"none";
     const bool entering=unusable&&!estimated_;estimated_|=unusable;
     std::uint64_t time=raw;
     bool recovered_gap=false;
@@ -73,15 +85,28 @@ class PacketClock {
           // Larger/unknown gaps remain explicitly estimated in diagnostics.
           if(missing<=std::uint64_t(rate_)*60
             &&missing*10000000/rate_<=std::max(arrival,previous_end_)-previous_end_) {
-            time=add(time,frame_ticks(missing));recovered_gap=missing!=0;source="device_position";++device_fallbacks;
-          } else {source="sample_count";++frame_fallbacks;reason="device_position_jump";}
-        } else {source="sample_count";++frame_fallbacks;if(std::string_view(reason)=="none")reason="device_position_uncorrelated";}
+            time=add(time,frame_ticks(missing));recovered_gap=missing!=0;source="device_position";
+          } else {source="sample_count";reason="device_position_jump";}
+        } else {source="sample_count";if(std::string_view(reason)=="none")reason="device_position_uncorrelated";}
       } else {
-        const auto duration=std::uint64_t(frames)*10000000/rate_;
-        time=arrival>=duration?arrival-duration:0;
+        time=host_start;
         if(!parts.empty())time=std::max(time,parts.back().last_end);
         source="host_arrival";
       }
+    }
+    // 既存のサンプル時計がホストと揃っていれば、壊れた生 QPC を無視するだけでよい。
+    // 基準も遅れている場合は一度だけ合わせ、以降はパケット到着の揺れを取り込まない。
+    const auto before_host_rebase=have_observation_?time:raw;
+    const auto host_adjustment=stale&&!host_rebased_&&before_host_rebase<host_start
+      &&host_start-before_host_rebase>max_host_lag_ticks?host_start-before_host_rebase:0;
+    const auto host_rebase_gap=host_adjustment&&have_observation_?host_start-previous_end_:0;
+    if(host_adjustment){
+      time=std::max(time,host_start);
+      remainder_=0;host_rebased_=true;source="host_arrival";
+      ++host_rebases;max_host_adjustment_ticks=std::max(max_host_adjustment_ticks,host_adjustment);
+    }else if(estimated_&&have_observation_){
+      device_fallbacks+=std::string_view(source)=="device_position";
+      frame_fallbacks+=std::string_view(source)=="sample_count";
     }
     // A Bluetooth profile can resume on the same native stream after silence
     // with a discontinuity and an unusable device counter. The sample-clock
@@ -98,7 +123,9 @@ class PacketClock {
     const auto end=add(time,frame_ticks(frames));
     previous_raw_=raw;previous_position_=position;previous_frames_=frames;
     previous_end_=end;have_observation_=true;
-    return {time,end,source,reason,entering||recovered_gap||frontier_adjustment!=0||(!estimated_&&discontinuity),frontier_adjustment,before_frontier,frontier_adjustment?"wav_frontier_rebased":"none"};
+    return {time,end,source,reason,entering||recovered_gap||host_adjustment!=0||frontier_adjustment!=0||(!estimated_&&discontinuity),
+      frontier_adjustment,before_frontier,host_adjustment?"host_clock_rebased":frontier_adjustment?"wav_frontier_rebased":"none",
+      host_adjustment,before_host_rebase,host_rebase_gap};
   }
 
   void append(std::uint64_t first_frame, std::uint32_t frames,
@@ -134,11 +161,12 @@ class PacketClock {
     have_packet_=true;
   }
  private:
+  static constexpr std::uint64_t max_host_lag_ticks=5*10000000ULL;
   std::size_t capacity_;
   std::uint32_t rate_;
   bool have_packet_=false;
   std::uint64_t last_packet_start_=0;
-  bool have_observation_=false,estimated_=false,matching_position_rate_=true;
+  bool have_observation_=false,estimated_=false,host_rebased_=false,matching_position_rate_=true;
   std::uint64_t previous_raw_=0,previous_position_=0,previous_frames_=0,previous_end_=0,remainder_=0;
   static std::uint64_t add(std::uint64_t a,std::uint64_t b) {
     if(b>std::numeric_limits<std::uint64_t>::max()-a)throw std::runtime_error("recording clock overflow");

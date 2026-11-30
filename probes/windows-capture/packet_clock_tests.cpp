@@ -64,6 +64,47 @@ int main() {
     require(first.start==start-100000&&std::string(first.source)=="host_arrival","initial invalid timestamp lacks arrival anchor");
     PacketClock future;
     require(std::string(future.observe(480,start+1,0,0,start).source)=="host_arrival","future QPC accepted");
+    // QA の診断値を使い、巻き戻りが起きる前からホスト時計に揃うことを確認する。
+    constexpr std::uint64_t qa_raw=773964608388,qa_arrival=4463315295673;
+    PacketClock qa_mic;
+    qa_mic.begin_stream(false);
+    const auto qa_first=qa_mic.observe(480,qa_raw,10584,0,qa_arrival);
+    require(qa_first.start==qa_arrival-100000&&qa_first.end==qa_arrival&&qa_first.boundary
+      &&std::string(qa_first.correction)=="host_clock_rebased"&&std::string(qa_first.reason)=="stale_timestamp",
+      "stale first QPC did not anchor to host arrival");
+    require(qa_first.before_host_rebase==qa_raw&&qa_first.host_adjustment==qa_first.start-qa_raw
+      &&qa_first.host_rebase_gap==0,"initial clock adjustment was reported as missing PCM");
+    const auto qa_next=qa_mic.observe(480,qa_raw-100,11025,0,qa_arrival+126);
+    require(qa_next.start==qa_first.end&&qa_next.end==qa_first.end+100000
+      &&std::string(qa_next.source)=="sample_count"&&!qa_next.host_adjustment
+      &&qa_mic.host_rebases==1&&qa_mic.max_host_adjustment_ticks==qa_first.host_adjustment,
+      "arrival jitter moved the fallback sample clock");
+    qa_mic.begin_stream(false);
+    require(qa_mic.observe(480,qa_raw,0,0,qa_arrival+300000).start==qa_arrival+200000
+      &&qa_mic.host_rebases==2,"reopened stream did not validate its own clock");
+
+    PacketClock late_within_tolerance;
+    // RDP の配送遅延が 100 ms から 5 秒まで増えても、ホスト時計上の QPC は維持する。
+    for(std::uint64_t index=0;index<=490;++index){
+      const auto raw=start+index*100000;
+      const auto delayed=late_within_tolerance.observe(480,raw,index*480,0,raw+100000+1000000+index*100000);
+      require(delayed.start==raw&&std::string(delayed.source)=="wasapi_qpc",
+        "valid delayed QPC was retimed within the lag limit");
+    }
+    require(!late_within_tolerance.host_rebases&&!late_within_tolerance.estimated_packets,
+      "delivery lag was treated as a capture clock fault");
+    PacketClock reset_qpc;
+    const auto normal=reset_qpc.observe(480,qa_arrival-100000,0,0,qa_arrival);
+    const auto broken=reset_qpc.observe(480,qa_raw,480,0,qa_arrival+100000);
+    require(broken.start==normal.end&&!broken.host_adjustment&&std::string(broken.source)=="device_position",
+      "native clock reset moved a sample clock already aligned with the host");
+    const auto resumed=reset_qpc.observe(480,qa_raw+100000,0,1,qa_arrival+60000000);
+    require(resumed.start==qa_arrival+59900000&&resumed.before_host_rebase==broken.end
+      &&resumed.host_rebase_gap==resumed.start-broken.end&&resumed.boundary,
+      "stalled sample clock did not rebase or report its gap");
+    const auto after_gap=reset_qpc.observe(480,qa_raw+200000,480,0,qa_arrival+120000000);
+    require(after_gap.start==resumed.end&&!after_gap.host_adjustment&&reset_qpc.host_rebases==1,
+      "a subsequent arrival moved an already rebased clock");
     PacketClock corrupt_position;
     corrupt_position.observe(480,start,0,0,start+100000);
     auto huge=corrupt_position.observe(480,start,UINT64_MAX,0,start+200000);
