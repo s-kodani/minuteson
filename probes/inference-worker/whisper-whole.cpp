@@ -266,8 +266,16 @@ std::vector<float> read_audio(const Request & req, const Attempt & attempt) {
 
 FILE * create_result() {
 #ifdef _WIN32
+    // 相対パスは試行ディレクトリと結合した長さが MAX_PATH を超えると開けない。
+    std::error_code error;
+    auto path = (std::filesystem::current_path(error) / L"result.json").native();
+    if (error) return nullptr;
+    if (path.rfind(L"\\\\?\\", 0) != 0) {
+        if (path.rfind(L"\\\\", 0) == 0) path = L"\\\\?\\UNC\\" + path.substr(2);
+        else path = L"\\\\?\\" + path;
+    }
     int fd = -1;
-    if (_wsopen_s(&fd, L"result.json", _O_CREAT | _O_EXCL | _O_WRONLY | _O_BINARY | _O_NOINHERIT,
+    if (_wsopen_s(&fd, path.c_str(), _O_CREAT | _O_EXCL | _O_WRONLY | _O_BINARY | _O_NOINHERIT,
                  _SH_DENYWR, _S_IREAD | _S_IWRITE) != 0) return nullptr;
     if (auto * out = _fdopen(fd, "wb")) return out;
     _close(fd);
