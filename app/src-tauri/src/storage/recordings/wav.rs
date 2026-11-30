@@ -27,9 +27,14 @@ pub(crate) struct Tip {
     last_entry_sha256: Option<String>,
     capture_origin_nanoseconds: Option<i64>,
     producer_closed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    has_omissions: bool,
 }
 impl Tip {
     pub(crate) fn audio_point(&self, end: bool) -> Option<u64> {
+        if self.has_omissions {
+            return None;
+        }
         let start = u64::try_from(self.capture_origin_nanoseconds?).ok()?;
         if end {
             start.checked_add(self.frames.checked_mul(62_500)?)
@@ -65,6 +70,8 @@ struct Receipt {
     missing_ranges: Vec<[u64; 2]>,
     #[serde(default)]
     coverage_frames: [u64; 2],
+    #[serde(default)]
+    omitted_capture: Option<mon_core::capture::wav::WavOmission>,
 }
 fn hash_valid(value: &str) -> bool {
     value.len() == 64
@@ -112,6 +119,7 @@ pub(crate) struct Cursor {
     pub(crate) missing: Vec<[u64; 2]>,
     pub(crate) coverage: [u64; 2],
     pub(crate) coverage_modified: [Option<SystemTime>; 2],
+    has_omissions: bool,
     owner: Option<String>,
     identity: Option<Identity>,
     metadata_bytes: usize,
@@ -175,6 +183,7 @@ impl Cursor {
         let mut missing = Vec::new();
         let mut coverage = self.coverage;
         let mut coverage_modified = self.coverage_modified;
+        let mut has_omissions = self.has_omissions;
         let mut metadata = self.metadata_bytes;
         for sequence in self.sequence + 1..=tip.checkpoints {
             if cancelled() {
@@ -192,7 +201,7 @@ impl Cursor {
                 || receipt.owner_id != owner
                 || receipt.sequence != sequence
                 || receipt.frame_start != frames
-                || receipt.frames == 0
+                || (receipt.frames == 0 && receipt.omitted_capture.is_none())
                 || receipt.frames > mon_core::capture::wav::MAX_CHECKPOINT_FRAMES
                 || receipt.capture_origin_nanoseconds < 0
                 || origin.is_some_and(|v| v != receipt.capture_origin_nanoseconds)
@@ -206,6 +215,13 @@ impl Cursor {
             let end = frames
                 .checked_add(receipt.frames)
                 .ok_or("録音WAVの範囲が大きすぎます")?;
+            if receipt
+                .omitted_capture
+                .is_some_and(|gap| !gap.valid_at(end))
+            {
+                return Err("録音WAVの省略範囲が不正です".into());
+            }
+            has_omissions |= receipt.omitted_capture.is_some();
             let mut last = frames;
             for range in &receipt.missing_ranges {
                 if range[0] < last || range[1] <= range[0] || range[1] > end {
@@ -214,8 +230,10 @@ impl Cursor {
                 last = range[1];
             }
             let mut pcm = vec![0; receipt.frames as usize * 2];
-            crate::native_fs::read_exact_at(&file, &mut pcm, 80 + frames * 2)
-                .map_err(|e| e.to_string())?;
+            if !pcm.is_empty() {
+                crate::native_fs::read_exact_at(&file, &mut pcm, 80 + frames * 2)
+                    .map_err(|e| e.to_string())?;
+            }
             if mon_core::hash::sha256_hex(&pcm) != receipt.pcm_sha256 {
                 return Err("録音WAVの確定PCMが変更されています".into());
             }
@@ -240,6 +258,7 @@ impl Cursor {
         if frames != tip.frames
             || chain != tip.last_entry_sha256
             || origin != tip.capture_origin_nanoseconds
+            || has_omissions != tip.has_omissions
         {
             return Err("録音WAVの確定ポインターと音声が一致しません".into());
         }
@@ -258,6 +277,7 @@ impl Cursor {
         self.chain = chain;
         self.origin = origin;
         self.metadata_bytes = metadata;
+        self.has_omissions = has_omissions;
         self.missing.extend(missing);
         self.coverage = coverage;
         self.coverage_modified = coverage_modified;
@@ -463,7 +483,7 @@ impl Storage {
                     == tip.capture_origin_nanoseconds
             })
             .and_then(valid_clock)
-            .filter(|_| tip.capture_origin_nanoseconds.is_some());
+            .filter(|_| tip.audio_point(false).is_some());
         let normal = source.original_closed
             && source_document.is_some_and(|document| {
                 document["singleWav"] == serde_json::to_value(tip).unwrap_or_default()
@@ -679,6 +699,10 @@ impl Storage {
         if let Some(boundaries) = source_document.and_then(|doc| doc.get("unknownGapFrames")) {
             document["wavPublication"]["unknownGapFrames"] = boundaries.clone();
             document["wavRecovery"]["unknownGapFrames"] = boundaries.clone();
+        }
+        if !source.omissions.is_empty() {
+            document["wavPublication"]["omittedCaptureRanges"] =
+                serde_json::json!(source.omissions);
         }
         // Descriptive metadata is frozen only after selecting the same audio
         // evidence. Earlier unregistered documents never block another result.

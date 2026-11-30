@@ -17,6 +17,8 @@ struct Advertised {
     capture_origin_nanoseconds: serde_json::Value,
     #[serde(default)]
     producer_closed: serde_json::Value,
+    #[serde(default)]
+    has_omissions: serde_json::Value,
 }
 
 #[derive(Deserialize)]
@@ -37,6 +39,8 @@ struct AudioReceipt {
     missing_ranges: serde_json::Value,
     #[serde(default)]
     coverage_frames: serde_json::Value,
+    #[serde(default)]
+    omitted_capture: serde_json::Value,
 }
 
 pub(super) struct Verified {
@@ -49,6 +53,7 @@ pub(super) struct Verified {
     pub original_closed: bool,
     pub truncated: bool,
     pub missing: Vec<[u64; 2]>,
+    pub omissions: Vec<mon_core::capture::wav::WavOmission>,
     pub diagnostics_known: bool,
     pub pcm_hash: String,
     pub full_hash: Option<String>,
@@ -134,6 +139,8 @@ pub(super) fn inspect(
     let mut origin = None;
     let mut origin_known = true;
     let mut missing = Vec::new();
+    let mut omissions = Vec::new();
+    let mut has_omissions = advertised.has_omissions == true;
     let mut diagnostics_known = true;
     let mut metadata_bytes = 0_u64;
     let mut fault = None;
@@ -166,7 +173,7 @@ pub(super) fn inspect(
                 || receipt.owner_id != owner
                 || receipt.sequence != sequence
                 || receipt.frame_start != frames
-                || receipt.frames == 0
+                || (receipt.frames == 0 && (frames == 0 || receipt.omitted_capture.is_null()))
                 || receipt.frames > mon_core::capture::wav::MAX_CHECKPOINT_FRAMES
                 || receipt.previous_entry_sha256 != chain
                 || !hash_valid(&receipt.pcm_sha256)
@@ -176,8 +183,10 @@ pub(super) fn inspect(
                 return Err("録音WAVの確定記録と音声が一致しません".into());
             }
             let mut pcm = vec![0; receipt.frames as usize * 2];
-            crate::native_fs::read_exact_at(&file, &mut pcm, 80 + frames * 2)
-                .map_err(|error| error.to_string())?;
+            if !pcm.is_empty() {
+                crate::native_fs::read_exact_at(&file, &mut pcm, 80 + frames * 2)
+                    .map_err(|error| error.to_string())?;
+            }
             if mon_core::hash::sha256_hex(&pcm) != receipt.pcm_sha256 {
                 return Err("録音WAVの確定PCMが変更されています".into());
             }
@@ -221,6 +230,15 @@ pub(super) fn inspect(
             .is_ok_and(|counts| counts.iter().all(|count| *count <= receipt.frames))
         {
             diagnostics_known = false;
+        }
+        if !receipt.omitted_capture.is_null() {
+            has_omissions = true;
+            match serde_json::from_value::<mon_core::capture::wav::WavOmission>(
+                receipt.omitted_capture,
+            ) {
+                Ok(gap) if gap.valid_at(end) => omissions.push(gap),
+                _ => diagnostics_known = false,
+            }
         }
         pcm_hash.update(&pcm);
         full_hash.update(&pcm);
@@ -266,10 +284,12 @@ pub(super) fn inspect(
             last_entry_sha256: chain,
             capture_origin_nanoseconds: origin,
             producer_closed: original_closed,
+            has_omissions,
         },
         original_closed,
         truncated,
         missing,
+        omissions,
         diagnostics_known: diagnostics_known && origin.is_some() && claimed_frames == Some(frames),
         pcm_hash: mon_core::hash::sha256_output_hex(pcm_hash.finalize()),
         full_hash: (claimed_frames == Some(frames))

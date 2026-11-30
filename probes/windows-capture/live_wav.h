@@ -48,6 +48,8 @@ class LiveWav {
   std::vector<std::pair<std::uint64_t,std::uint64_t>> missing_;
   std::array<std::uint64_t,2> coverage_frames_{};
   std::int64_t origin_=0;
+  std::int64_t omitted_ns_=0;
+  const std::optional<std::uint64_t> recording_started_;
   bool has_origin_=false,active_=true,closed_=false;
   std::mutex mutex_;std::condition_variable changed_;
   std::deque<Job> jobs_;
@@ -108,6 +110,8 @@ class LiveWav {
           if(!capture_flush(file.value,"wav_pcm_sync"))throw std::runtime_error("録音WAVを同期できません");
           // The app independently checks each published range against the
           // receipt's PCM hash. Avoid a second, cached read on this IO worker.
+        }
+        if(!job.receipt.empty()){
           std::ostringstream name;name<<"wav-"<<std::setw(8)<<std::setfill('0')<<job.after.checkpoints<<".json";
           stage("receipt",job);atomic_json(directory_/wide(name.str()),Json::parse(job.receipt));
         }
@@ -135,21 +139,22 @@ class LiveWav {
     try{pending_->replace_active(jobs_.back().charged_bytes,next_active);}catch(...){jobs_.pop_back();throw;}
     changed_.notify_one();
   }
-  void seal(bool final=false){
-    if(pcm_.empty()&&!final)return;
+  void seal(bool final=false,const Json& omission=nullptr){
+    if(pcm_.empty()&&!final&&omission.is_null())return;
     Job job;job.first=planned_.frames;job.after=planned_;job.final=final;job.pcm=pcm_;
-    if(!pcm_.empty()){
+    if(!pcm_.empty()||!omission.is_null()){
       auto previous=Json::parse(tip(planned_,false))["lastEntrySHA256"];
       Json missing=Json::array();for(const auto& gap:missing_)missing.push_back(Json::array({gap.first,gap.second}));
       Json entry={{"schemaVersion",1},{"ownerId",owner_},{"sequence",planned_.checkpoints+1},
         {"frameStart",planned_.frames},{"frames",pcm_.size()/2},{"captureOriginNanoseconds",origin_},
         {"pcmSHA256",sha256_bytes(pcm_.data(),pcm_.size())},{"previousEntrySHA256",previous},{"missingRanges",missing},
         {"coverageFrames",Json::array({coverage_frames_[0],coverage_frames_[1]})}};
+      if(!omission.is_null())entry["omittedCapture"]=omission;
       job.receipt=entry.dump();std::uint8_t bytes[2048];
       const auto count=mon_wav_prepare_commit(&planned_,reinterpret_cast<const std::uint8_t*>(job.receipt.data()),job.receipt.size(),&job.after,bytes,sizeof(bytes));
       if(count<0)throw std::runtime_error("録音WAVの保存範囲が不正です");
     }
-    const auto end=origin_+static_cast<std::int64_t>(job.after.frames*1000000000ULL/16000);
+    const auto end=mixed_through();
     for(unsigned lane=0;lane<2;++lane)while(!credits_[lane].empty()&&credits_[lane].front().end<=end){source_ends_[lane]=credits_[lane].front().source_end;credits_[lane].pop_front();}
     job.source_ends=source_ends_;job.tip=tip(job.after,final);const auto after=job.after;
     enqueue(std::move(job),!final);planned_=after;pcm_.clear();missing_.clear();coverage_frames_={};if(final)active_=false;
@@ -157,7 +162,26 @@ class LiveWav {
   struct Sink {LiveWav* self;std::exception_ptr error;
     static bool write(void* context,const std::int16_t* samples,std::size_t count,std::uint64_t first,std::int64_t origin,std::uint32_t coverage)noexcept{
       auto& sink=*static_cast<Sink*>(context);try{sink.self->mixed(samples,count,first,origin,coverage);return true;}catch(...){sink.error=std::current_exception();return false;}}
+    static bool omit(void* context,std::uint64_t frame,std::int64_t start,std::int64_t end)noexcept{
+      auto& sink=*static_cast<Sink*>(context);
+      try{sink.self->omitted(frame,start,end);return true;}
+      catch(...){sink.error=std::current_exception();return false;}
+    }
   };
+  void omitted(std::uint64_t frame,std::int64_t start,std::int64_t end){
+    if(!has_origin_||frame!=planned_.frames+pcm_.size()/2||start!=mixed_through()||end<=start)
+      throw std::logic_error("録音WAVの省略範囲が不正です");
+    omitted_ns_+=end-start;
+    seal(false,Json{{"frame",frame},{"startNanoseconds",start},{"endNanoseconds",end}});
+  }
+  std::uint64_t elapsed_ns()const{
+    const auto now=qpc();
+    return (now-std::min(now,*recording_started_))*100;
+  }
+  bool finish_mixer(Sink& sink){
+    return recording_started_?mon_wav_mixer_finish_recording(mixer_.get(),elapsed_ns(),&sink,Sink::write,Sink::omit)
+      :mon_wav_mixer_finish(mixer_.get(),&sink,Sink::write);
+  }
   void mixed(const std::int16_t* samples,std::size_t count,std::uint64_t first,std::int64_t origin,std::uint32_t coverage){
     if(has_origin_&&origin_!=origin)throw std::logic_error("録音WAVの時刻原点が変更されました");
     origin_=origin;has_origin_=true;
@@ -168,8 +192,10 @@ class LiveWav {
       const auto* bytes=reinterpret_cast<const BYTE*>(samples);pcm_.insert(pcm_.end(),bytes,bytes+n*2);samples+=n;count-=n;if(pcm_.size()==128000)seal();}
   }
  public:
-  LiveWav(fs::path directory,std::string owner,std::shared_ptr<StoragePending> pending,Hook hook={})
-    :directory_(std::move(directory)),owner_(std::move(owner)),mixer_(mon_wav_mixer_new(),mon_wav_mixer_free),pending_(std::move(pending)),hook_(std::move(hook)){
+  LiveWav(fs::path directory,std::string owner,std::shared_ptr<StoragePending> pending,Hook hook={},
+          std::optional<std::uint64_t> recording_started=std::nullopt)
+    :directory_(std::move(directory)),owner_(std::move(owner)),mixer_(mon_wav_mixer_new(),mon_wav_mixer_free),
+     pending_(std::move(pending)),recording_started_(recording_started),hook_(std::move(hook)){
     if(!mixer_)throw std::runtime_error("WAV mixer unavailable");pending_->active();pcm_.reserve(128000);
     worker_=std::thread([this]{run();});std::unique_lock lock(mutex_);changed_.wait(lock,[&]{return ready_;});
     if(error_){auto error=error_;lock.unlock();stop();if(active_){pending_->abandon_active();active_=false;}mixer_.reset();std::rethrow_exception(error);}
@@ -194,13 +220,19 @@ class LiveWav {
     return outcome;
   }
   void advance(unsigned lane,std::int64_t through){through=std::max(frontiers_.at(lane),through);if(!mon_wav_mixer_advance(mixer_.get(),lane,sequence_.at(lane),through))throw WavInputError(MonWavOrder);frontiers_[lane]=through;}
-  void drain(std::int64_t through){check();Sink sink{this,{}};const auto ok=mon_wav_mixer_drain(mixer_.get(),through,&sink,Sink::write);if(sink.error)std::rethrow_exception(sink.error);if(!ok)throw std::runtime_error("録音音声の合成に失敗しました");}
-  void finish(){if(closed_)return;Sink sink{this,{}};const auto ok=mon_wav_mixer_finish(mixer_.get(),&sink,Sink::write);if(sink.error)std::rethrow_exception(sink.error);if(!ok)throw std::runtime_error("録音音声の合成を終了できません");seal(true);wait();closed_=true;}
+  void drain(std::int64_t through){
+    check();Sink sink{this,{}};
+    const auto ok=recording_started_?mon_wav_mixer_drain_recording(mixer_.get(),through,elapsed_ns(),&sink,Sink::write,Sink::omit)
+      :mon_wav_mixer_drain(mixer_.get(),through,&sink,Sink::write);
+    if(sink.error)std::rethrow_exception(sink.error);
+    if(!ok)throw std::runtime_error("録音音声の合成に失敗しました");
+  }
+  void finish(){if(closed_)return;Sink sink{this,{}};const auto ok=finish_mixer(sink);if(sink.error)std::rethrow_exception(sink.error);if(!ok)throw std::runtime_error("録音音声の合成を終了できません");seal(true);wait();closed_=true;}
   // Commit accepted mixed PCM after a non-storage failure without advertising
   // acquisition closure. A poisoned mixer may still have a valid active block.
   void preserve_prefix(){
     check();if(closed_)return;Sink sink{this,{}};
-    mon_wav_mixer_finish(mixer_.get(),&sink,Sink::write);
+    finish_mixer(sink);
     if(sink.error)std::rethrow_exception(sink.error);
     seal();wait();
   }
@@ -213,9 +245,9 @@ class LiveWav {
   std::int64_t mixed_through()const{
     if(!has_origin_)return 0;
     const auto frames=planned_.frames+pcm_.size()/2;
-    if(frames>std::uint64_t((std::numeric_limits<std::int64_t>::max()-origin_)/62500))
+    if(frames>std::uint64_t((std::numeric_limits<std::int64_t>::max()-origin_-omitted_ns_)/62500))
       throw std::runtime_error("recording WAV clock overflow");
-    return origin_+static_cast<std::int64_t>(frames)*62500;
+    return origin_+static_cast<std::int64_t>(frames)*62500+omitted_ns_;
   }
 };
 

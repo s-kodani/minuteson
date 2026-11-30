@@ -19,6 +19,7 @@ const MAX_BLOCK: usize = 4096;
 pub const MAX_CHECKPOINT_FRAMES: u64 = RATE as u64 * 4 + MAX_BLOCK as u64;
 const MAX_HALO: usize = 1100;
 const FRAME_NANOSECONDS: i64 = 1_000_000_000 / RATE as i64;
+const RECORDING_GRACE_FRAMES: u64 = 5 * RATE as u64;
 const MAX_CLOCK_LEAD_NANOSECONDS: i64 = 60_000_000_000;
 const INVALID_CLOCK_HOLDBACK_NANOSECONDS: i64 = 250_000_000;
 
@@ -73,6 +74,26 @@ pub struct WavReceipt {
     /// Captured output-frame counts for microphone and system respectively.
     #[serde(default)]
     pub coverage_frames: [u64; 2],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub omitted_capture: Option<WavOmission>,
+}
+
+/// WAV に無音を書かなかった捕捉時刻の区間。直後の PCM は同じ WAV 位置から始まる。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct WavOmission {
+    pub frame: u64,
+    pub start_nanoseconds: i64,
+    pub end_nanoseconds: i64,
+}
+
+impl WavOmission {
+    pub fn valid_at(self, frame: u64) -> bool {
+        self.frame == frame
+            && frame > 0
+            && self.start_nanoseconds >= 0
+            && self.end_nanoseconds > self.start_nanoseconds
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,6 +108,8 @@ pub struct WavTip {
     pub last_entry_sha256: Option<String>,
     pub capture_origin_nanoseconds: Option<i64>,
     pub producer_closed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_omissions: bool,
 }
 
 #[repr(C)]
@@ -98,6 +121,7 @@ pub struct WavPrefix {
     pub origin_nanoseconds: i64,
     pub last_hash: [u8; 32],
     pub owner: [u8; 36],
+    pub has_omissions: bool,
 }
 
 impl Default for WavPrefix {
@@ -109,6 +133,7 @@ impl Default for WavPrefix {
             origin_nanoseconds: 0,
             last_hash: [0; 32],
             owner: [0; 36],
+            has_omissions: false,
         }
     }
 }
@@ -162,6 +187,7 @@ impl WavPrefix {
             last_entry_sha256: self.hash(),
             capture_origin_nanoseconds: (self.checkpoints > 0).then_some(self.origin_nanoseconds),
             producer_closed: closed,
+            has_omissions: self.has_omissions,
         })
         .map_err(|_| INVALID)
     }
@@ -189,7 +215,12 @@ impl WavPrefix {
             || !valid_owner(&receipt.owner_id)
             || receipt.sequence != self.checkpoints + 1
             || receipt.frame_start != self.frames
-            || receipt.frames == 0
+            || (receipt.frames == 0
+                && (receipt.omitted_capture.is_none()
+                    || receipt.pcm_sha256 != crate::hash::sha256_hex([])))
+            || receipt
+                .omitted_capture
+                .is_some_and(|gap| !gap.valid_at(frames))
             || receipt.frames > MAX_CHECKPOINT_FRAMES
             || frames > limits::SAFE_INTEGER
             || receipt.capture_origin_nanoseconds < 0
@@ -217,6 +248,7 @@ impl WavPrefix {
             origin_nanoseconds: receipt.capture_origin_nanoseconds,
             last_hash: Sha256::digest(bytes).into(),
             owner,
+            has_omissions: self.has_omissions || receipt.omitted_capture.is_some(),
         };
         let tip = next.tip(&receipt.owner_id, false)?;
         Ok(PreparedWavCommit { next, tip })
@@ -271,6 +303,7 @@ pub struct LiveMixer {
     lanes: [Lane; 2],
     origin: Option<i64>,
     emitted: u64,
+    capture_frame: u64,
     buffered_samples: usize,
     buffered_spans: usize,
     failed: bool,
@@ -289,6 +322,7 @@ impl LiveMixer {
             lanes: [Lane::default(), Lane::default()],
             origin: None,
             emitted: 0,
+            capture_frame: 0,
             buffered_samples: 0,
             buffered_spans: 0,
             failed: false,
@@ -364,14 +398,15 @@ impl LiveMixer {
                 } else if !Self::valid_clock_ratio(count, width) {
                     (count, None, Some(Issue::ClockRatio))
                 } else {
-                    let mixed = self
-                        .origin
-                        .filter(|_| self.emitted > 0)
-                        .map_or(0, |origin| {
-                            let end = i128::from(origin)
-                                + i128::from(self.emitted) * i128::from(FRAME_NANOSECONDS);
-                            i64::try_from(end).unwrap_or(i64::MAX)
-                        });
+                    let mixed =
+                        self.origin
+                            .filter(|_| self.capture_frame > 0)
+                            .map_or(0, |origin| {
+                                let end = i128::from(origin)
+                                    + i128::from(self.capture_frame)
+                                        * i128::from(FRAME_NANOSECONDS);
+                                i64::try_from(end).unwrap_or(i64::MAX)
+                            });
                     let lane_end = source.last_end.unwrap_or(0);
                     let boundary = mixed.max(lane_end);
                     let skipped = ((boundary.saturating_sub(start).max(0) as u128) * count as u128)
@@ -435,9 +470,10 @@ impl LiveMixer {
             return Err("invalid live WAV PCM");
         }
         let origin = self.origin.unwrap_or(start);
-        if self.emitted > 0
+        if self.capture_frame > 0
             && i128::from(start) * i128::from(RATE)
-                < i128::from(origin) * i128::from(RATE) + i128::from(self.emitted) * 1_000_000_000
+                < i128::from(origin) * i128::from(RATE)
+                    + i128::from(self.capture_frame) * 1_000_000_000
         {
             return Err("live WAV PCM predates mixed frontier");
         }
@@ -497,7 +533,7 @@ impl LiveMixer {
         source.epoch = epoch;
         source.last_end = Some(end);
         source.through = source.through.max(end);
-        self.origin = Some(if self.emitted == 0 {
+        self.origin = Some(if self.capture_frame == 0 {
             self.origin.map_or(start, |origin| origin.min(start))
         } else {
             self.origin.unwrap_or(start)
@@ -528,6 +564,26 @@ impl LiveMixer {
         through: i64,
         write: &mut impl FnMut(&[i16], u64, i64, u32) -> Result<(), &'static str>,
     ) -> Result<(), &'static str> {
+        self.drain_bounded(through, u64::MAX, write, &mut |_| Ok(()))
+    }
+
+    pub fn drain_recording(
+        &mut self,
+        through: i64,
+        elapsed_ns: u64,
+        write: &mut impl FnMut(&[i16], u64, i64, u32) -> Result<(), &'static str>,
+        omit: &mut impl FnMut(WavOmission) -> Result<(), &'static str>,
+    ) -> Result<(), &'static str> {
+        self.drain_bounded(through, Self::recording_budget(elapsed_ns), write, omit)
+    }
+
+    fn drain_bounded(
+        &mut self,
+        through: i64,
+        budget: u64,
+        write: &mut impl FnMut(&[i16], u64, i64, u32) -> Result<(), &'static str>,
+        omit: &mut impl FnMut(WavOmission) -> Result<(), &'static str>,
+    ) -> Result<(), &'static str> {
         if self.failed || self.finished || through < 0 {
             return Err("invalid live WAV drain");
         }
@@ -537,18 +593,37 @@ impl LiveMixer {
         let safe = through
             .min(self.lanes[0].through)
             .min(self.lanes[1].through);
-        let limit = ((safe.saturating_sub(origin).max(0) as u128) * u128::from(RATE)
-            / 1_000_000_000) as u64;
-        let result = self.emit_to(limit, false, write);
-        if result.is_err() {
-            self.failed = true;
-        }
+        let limit = safe.saturating_sub(origin).max(0) as u64 / FRAME_NANOSECONDS as u64;
+        let result = self.emit_to(limit, budget, false, write, omit);
+        self.failed |= result.is_err();
         result
     }
 
     pub fn finish(
         &mut self,
         write: &mut impl FnMut(&[i16], u64, i64, u32) -> Result<(), &'static str>,
+    ) -> Result<(), &'static str> {
+        self.finish_bounded(u64::MAX, write, &mut |_| Ok(()))
+    }
+
+    pub fn finish_recording(
+        &mut self,
+        elapsed_ns: u64,
+        write: &mut impl FnMut(&[i16], u64, i64, u32) -> Result<(), &'static str>,
+        omit: &mut impl FnMut(WavOmission) -> Result<(), &'static str>,
+    ) -> Result<(), &'static str> {
+        self.finish_bounded(Self::recording_budget(elapsed_ns), write, omit)
+    }
+
+    fn recording_budget(elapsed_ns: u64) -> u64 {
+        elapsed_ns / FRAME_NANOSECONDS as u64 + RECORDING_GRACE_FRAMES
+    }
+
+    fn finish_bounded(
+        &mut self,
+        budget: u64,
+        write: &mut impl FnMut(&[i16], u64, i64, u32) -> Result<(), &'static str>,
+        omit: &mut impl FnMut(WavOmission) -> Result<(), &'static str>,
     ) -> Result<(), &'static str> {
         if self.failed {
             return Err("live WAV mixer failed");
@@ -564,9 +639,9 @@ impl LiveMixer {
                 .max()
                 .unwrap_or(origin);
             let safe = self.lanes[0].through.min(self.lanes[1].through).max(end);
-            let limit = ((safe.saturating_sub(origin).max(0) as u128) * u128::from(RATE))
-                .div_ceil(1_000_000_000) as u64;
-            if let Err(error) = self.emit_to(limit, true, write) {
+            let limit =
+                (safe.saturating_sub(origin).max(0) as u64).div_ceil(FRAME_NANOSECONDS as u64);
+            if let Err(error) = self.emit_to(limit, budget, true, write, omit) {
                 self.failed = true;
                 return Err(error);
             }
@@ -578,74 +653,133 @@ impl LiveMixer {
     fn emit_to(
         &mut self,
         limit: u64,
+        budget: u64,
         finalizing: bool,
         write: &mut impl FnMut(&[i16], u64, i64, u32) -> Result<(), &'static str>,
+        omit: &mut impl FnMut(WavOmission) -> Result<(), &'static str>,
     ) -> Result<(), &'static str> {
+        static SILENCE: [i16; MAX_BLOCK] = [0; MAX_BLOCK];
         let origin = self.origin.ok_or("live WAV origin missing")?;
         if limit > limits::SAFE_INTEGER {
             return Err("live WAV output overflow");
         }
-        while self.emitted < limit {
-            let first = self.emitted;
-            let mut pcm = Vec::with_capacity(MAX_BLOCK);
-            let mut coverage = None;
-            while first + (pcm.len() as u64) < limit && pcm.len() < MAX_BLOCK {
-                let frame = first + pcm.len() as u64;
-                let time = origin as u128 * u128::from(RATE) + u128::from(frame) * 1_000_000_000;
-                let left = self.lanes[0].sample(time, finalizing)?;
-                let right = self.lanes[1].sample(time, finalizing)?;
-                if matches!(left, Sample::Pending) || matches!(right, Sample::Pending) {
-                    break;
-                }
-                let mask = u32::from(matches!(left, Sample::Value(_)))
-                    | (u32::from(matches!(right, Sample::Value(_))) << 1);
-                if coverage.is_some_and(|old| old != mask) {
-                    break;
-                }
-                coverage = Some(mask);
-                let mut sum = 0.0;
-                let mut count = 0;
-                for value in [left, right] {
-                    if let Sample::Value(value) = value {
-                        sum += value;
-                        count += 1;
-                    }
-                }
-                let value = if count == 0 {
-                    0.0
-                } else {
-                    sum / f64::from(count)
-                };
-                pcm.push(
-                    value
-                        .round()
-                        .clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16,
-                );
-            }
-            if pcm.is_empty() {
+        while self.capture_frame < limit {
+            let start = self.capture_frame;
+            let available = budget.saturating_sub(self.emitted);
+            let Some((value, mask)) = self.mix_frame(origin, start, finalizing)? else {
                 break;
-            }
-            write(&pcm, first, origin, coverage.unwrap())?;
-            self.emitted += pcm.len() as u64;
-            let next_time =
-                origin as u128 * u128::from(RATE) + u128::from(self.emitted) * 1_000_000_000;
-            for lane in &mut self.lanes {
-                while lane.spans.len() > 1 {
-                    let first = &lane.spans[0];
-                    // Keep a bounded left filter halo across packet boundaries,
-                    // even when much later input has already been queued.
-                    if first.end as u128 * u128::from(RATE) + MAX_HALO as u128 * 1_000_000_000
-                        > next_time
-                    {
+            };
+            if mask == 0 {
+                let next = self
+                    .lanes
+                    .iter()
+                    .flat_map(|lane| &lane.spans)
+                    .filter_map(|span| {
+                        let relative = u64::try_from(span.start.checked_sub(origin)?).ok()?;
+                        let frame = relative.div_ceil(FRAME_NANOSECONDS as u64);
+                        (frame > start).then_some(frame)
+                    })
+                    .min()
+                    .map_or(limit, |frame| frame.min(limit));
+                // 確定できる残り区間が経過時間の予算に収まるよう、空白の先頭から余分な分を飛ばす。
+                let excess = (limit - start).saturating_sub(available);
+                let skipped = (next - start).min(excess);
+                if skipped > 0 {
+                    self.omit_to(origin, start + skipped, omit)?;
+                    continue;
+                }
+                let count = (next - start).min(MAX_BLOCK as u64) as usize;
+                write(&SILENCE[..count], self.emitted, origin, 0)?;
+                self.emitted += count as u64;
+                self.advance_capture(start + count as u64, origin);
+            } else {
+                if available == 0 {
+                    // 次回の観測で予算が増えるまでは、受理済みの入力を手元に残す。
+                    if finalizing {
+                        self.omit_to(origin, limit, omit)?;
+                    }
+                    break;
+                }
+                let count = (limit - start).min(available).min(MAX_BLOCK as u64) as usize;
+                let mut pcm = Vec::with_capacity(count);
+                pcm.push(value);
+                while pcm.len() < count {
+                    let Some((sample, coverage)) =
+                        self.mix_frame(origin, start + pcm.len() as u64, finalizing)?
+                    else {
+                        break;
+                    };
+                    if coverage != mask {
                         break;
                     }
-                    let removed = lane.spans.pop_front().unwrap();
-                    self.buffered_samples -= removed.samples.len();
-                    self.buffered_spans -= 1;
+                    pcm.push(sample);
                 }
+                write(&pcm, self.emitted, origin, mask)?;
+                self.emitted += pcm.len() as u64;
+                self.advance_capture(start + pcm.len() as u64, origin);
             }
         }
         Ok(())
+    }
+
+    fn mix_frame(
+        &mut self,
+        origin: i64,
+        frame: u64,
+        finalizing: bool,
+    ) -> Result<Option<(i16, u32)>, &'static str> {
+        let time = origin as u128 * u128::from(RATE) + u128::from(frame) * 1_000_000_000;
+        let left = self.lanes[0].sample(time, finalizing)?;
+        let right = self.lanes[1].sample(time, finalizing)?;
+        let (sample, mask) = match (left, right) {
+            (Sample::Pending, _) | (_, Sample::Pending) => return Ok(None),
+            (Sample::Value(left), Sample::Value(right)) => ((left + right) / 2.0, 3),
+            (Sample::Value(value), Sample::Missing) => (value, 1),
+            (Sample::Missing, Sample::Value(value)) => (value, 2),
+            (Sample::Missing, Sample::Missing) => (0.0, 0),
+        };
+        let sample = sample
+            .round()
+            .clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16;
+        Ok(Some((sample, mask)))
+    }
+
+    fn omit_to(
+        &mut self,
+        origin: i64,
+        end: u64,
+        omit: &mut impl FnMut(WavOmission) -> Result<(), &'static str>,
+    ) -> Result<(), &'static str> {
+        let time = |frame| {
+            i64::try_from(i128::from(origin) + i128::from(frame) * i128::from(FRAME_NANOSECONDS))
+                .map_err(|_| "live WAV capture time overflow")
+        };
+        omit(WavOmission {
+            frame: self.emitted,
+            start_nanoseconds: time(self.capture_frame)?,
+            end_nanoseconds: time(end)?,
+        })?;
+        self.advance_capture(end, origin);
+        Ok(())
+    }
+
+    fn advance_capture(&mut self, frame: u64, origin: i64) {
+        self.capture_frame = frame;
+        let next_time = origin as u128 * u128::from(RATE) + u128::from(frame) * 1_000_000_000;
+        for lane in &mut self.lanes {
+            while lane.spans.len() > 1 {
+                let first = &lane.spans[0];
+                // コンバーターが境界をまたいで参照する左側のサンプルを保持する。
+                if first.end as u128 * u128::from(RATE) + MAX_HALO as u128 * 1_000_000_000
+                    > next_time
+                {
+                    break;
+                }
+                let removed = lane.spans.pop_front().unwrap();
+                self.buffered_samples -= removed.samples.len();
+                self.buffered_spans -= 1;
+            }
+        }
     }
 }
 
@@ -773,8 +907,120 @@ mod tests {
             previous_entry_sha256: prefix.hash(),
             missing_ranges: vec![],
             coverage_frames: [0, 0],
+            omitted_capture: None,
         })
         .unwrap()
+    }
+
+    #[test]
+    fn recording_budget_skips_the_four_day_gap_without_losing_the_next_input() {
+        const MIC: i64 = 77_478_006_215_000;
+        const HOST: i64 = 446_413_058_500_100;
+        const ELAPSED: u64 = 10_000_000_000;
+        const PACKET_NS: i64 = 10_000_000;
+        let through = MIC + (HOST + ELAPSED as i64 - MIC) / FRAME_NANOSECONDS * FRAME_NANOSECONDS;
+        let budget = 15 * u64::from(RATE);
+        let mut mixer = LiveMixer::new();
+        mixer
+            .push(0, 1, 1, &[1000; 160], MIC, MIC + PACKET_NS)
+            .unwrap();
+        mixer
+            .push(1, 1, 1, &[2000; 160], HOST, HOST + PACKET_NS)
+            .unwrap();
+        mixer.advance(0, 1, through).unwrap();
+        mixer.advance(1, 1, through).unwrap();
+        let mut total = 0;
+        let mut covered = [0; 2];
+        let mut omissions = Vec::new();
+        let mut write = |pcm: &[i16], first, _, mask| {
+            assert_eq!(first, total);
+            total += pcm.len() as u64;
+            assert!(total <= budget);
+            for (lane, count) in covered.iter_mut().enumerate() {
+                if mask == 1 << lane {
+                    *count += pcm.len();
+                }
+            }
+            Ok(())
+        };
+        let mut omit = |gap| {
+            omissions.push(gap);
+            Ok(())
+        };
+        mixer
+            .drain_recording(through, ELAPSED, &mut write, &mut omit)
+            .unwrap();
+        mixer
+            .finish_recording(ELAPSED, &mut write, &mut omit)
+            .unwrap();
+        assert_eq!(total, budget);
+        assert_eq!(covered[0], 160);
+        assert!(covered[1] >= 159);
+        assert_eq!(omissions.len(), 1);
+        let gap = omissions[0];
+        assert_eq!(gap.frame, 160);
+        assert_eq!(gap.start_nanoseconds, MIC + PACKET_NS);
+        assert!(gap.end_nanoseconds > HOST - 5_000_000_000 && gap.end_nanoseconds <= HOST);
+    }
+
+    #[test]
+    fn a_real_two_minute_gap_is_kept_and_written_in_blocks() {
+        let mut mixer = LiveMixer::new();
+        let origin = 1_000_000_000;
+        let packet = 10_000_000;
+        let gap = 120_000_000_000;
+        let resumed = origin + packet + gap;
+        let through = resumed + packet;
+        mixer
+            .push(0, 1, 1, &[1000; 160], origin, origin + packet)
+            .unwrap();
+        mixer.push(0, 1, 2, &[2000; 160], resumed, through).unwrap();
+        mixer.advance(1, 0, through).unwrap();
+        let mut silence = 0;
+        let mut blocks = 0;
+        mixer
+            .drain_recording(
+                through,
+                (through - origin) as u64,
+                &mut |pcm, _, _, coverage| {
+                    if coverage == 0 {
+                        assert!(pcm.iter().all(|value| *value == 0));
+                        silence += pcm.len();
+                        blocks += 1;
+                    }
+                    Ok(())
+                },
+                &mut |_| panic!("実経過に収まる空白が省略されました"),
+            )
+            .unwrap();
+        assert_eq!(silence, 120 * RATE as usize);
+        assert_eq!(blocks, silence.div_ceil(MAX_BLOCK));
+    }
+
+    #[test]
+    fn omission_after_a_full_checkpoint_has_its_own_hashed_receipt() {
+        let initial = WavPrefix::default();
+        let prefix = initial.prepare(&receipt(&initial, 64_000)).unwrap().next;
+        let mut entry: WavReceipt = serde_json::from_slice(&receipt(&prefix, 0)).unwrap();
+        let frame = prefix.frames;
+        entry.pcm_sha256 = hex(&Sha256::digest([]));
+        entry.omitted_capture = Some(WavOmission {
+            frame,
+            start_nanoseconds: 4_001_000_000,
+            end_nanoseconds: 446_413_058_500_100,
+        });
+        let next = prefix
+            .prepare(&serde_json::to_vec(&entry).unwrap())
+            .unwrap()
+            .next;
+        assert_eq!(next.frames, frame);
+        assert_eq!(next.checkpoints, prefix.checkpoints + 1);
+        assert!(next.has_omissions);
+        assert_ne!(next.hash(), prefix.hash());
+        entry.omitted_capture.as_mut().unwrap().frame -= 1;
+        assert!(prefix
+            .prepare(&serde_json::to_vec(&entry).unwrap())
+            .is_err());
     }
 
     #[test]
@@ -818,6 +1064,7 @@ mod tests {
                 previous_entry_sha256: previous,
                 missing_ranges: vec![],
                 coverage_frames: [BLOCK_FRAMES; 2],
+                omitted_capture: None,
             })
             .unwrap()
         };
