@@ -3,6 +3,8 @@ project(mon_windows_capture LANGUAGES CXX)
 if(MSVC)
   # Shared Rust staticlib uses the static CRT; native contract tests must agree.
   set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  # ソースは UTF-8。日本語の既定コードページ（932）で読むと、日本語のコメントが次の行を巻き込む。
+  add_compile_options(/utf-8)
 endif()
 
 find_program(MON_CARGO cargo REQUIRED)
