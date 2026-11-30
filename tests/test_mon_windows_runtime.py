@@ -17,6 +17,36 @@ runtime = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(runtime)
 
 
+class StaleCMakeBuildTests(unittest.TestCase):
+    def configured(self, root, source):
+        build = root / 'whisper-build'
+        build.mkdir()
+        (build / 'CMakeCache.txt').write_text(
+            'CMAKE_HOME_DIRECTORY:INTERNAL=' + source.as_posix() + '\n', encoding='utf8')
+        (build / 'artifact.obj').write_bytes(b'x')
+        return build
+
+    def test_build_configured_for_an_old_extraction_directory_is_removed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            old, new = root / 'whisper.cpp-old', root / 'tree'
+            old.mkdir()
+            new.mkdir()
+            build = self.configured(root, old)
+            self.assertTrue(runtime.discard_stale_cmake_build(build, new))
+            self.assertFalse(build.exists())
+
+    def test_build_for_the_same_source_and_missing_cache_are_kept(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / 'tree'
+            source.mkdir()
+            build = self.configured(root, source)
+            self.assertFalse(runtime.discard_stale_cmake_build(build, source))
+            self.assertTrue((build / 'artifact.obj').exists())
+            self.assertFalse(runtime.discard_stale_cmake_build(root / 'absent', source))
+
+
 class WindowsRuntimeRedistributableTests(unittest.TestCase):
     def test_worker_destination_is_explicit_even_for_a_separately_imported_builder(self):
         import sys
