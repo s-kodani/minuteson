@@ -84,7 +84,7 @@ class SystemCapture final : public CaptureReader {
       if(stream.clock.estimated_packets)flags|=AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR;
       const auto result=mixer.add(stream.cursor,first,packet->frames,packet->samples.data(),flags,packet->arrival,
         [&](CapturePacket mixed){queue.push_wait(std::move(mixed));});
-      if(result.adjusted||result.pressure)observe_alignment(mixer);
+      if(result.adjusted||result.pressure||result.discarded)observe_alignment(mixer);
     }
     return stream.reader->queue.pending_frames()!=0;
   }
@@ -162,9 +162,8 @@ class SystemCapture final : public CaptureReader {
           const auto now=qpc(),frame=EndpointMixer::frame_at(now);
           auto through=frame>EndpointMixer::latency_frames?frame-EndpointMixer::latency_frames:0;
           auto constrain=[&](Stream& stream){
-            // After output backpressure, an old arrival time does not grant
-            // permission to flush across this endpoint's unread PCM. Drain
-            // and flush each round, keeping the bounded mixer below capacity.
+            // 到着時刻が古くても、通常の排出はこの端点の未処理 PCM を追い越さない。
+            // 整列バッファの上限に達した場合の出力は EndpointMixer が扱う。
             if(stream.reader->queue.pending_frames())through=std::min(through,stream.cursor.next.value_or(0));
             else through=stream.cursor.safe_through(now,through);
           };
@@ -223,9 +222,9 @@ class SystemCapture final : public CaptureReader {
             bool backlog=poll_retirements(false);
             for(const auto& [id,device]:desired)if(!streams.count(id)&&!openings.count(id)&&!retirements.count(id)
                 &&now_ms*1000000ULL>=retries[id].retry_at&&streams.size()+openings.size()+retirements.size()<128){
-              openings.emplace(id,std::make_unique<Opening>([device,ingress](auto cancelled){
+              openings.emplace(id,std::make_unique<Opening>([device,ingress,id](auto cancelled){
                 if(cancelled())return std::unique_ptr<Stream>{};auto stream=open(device.Get(),ingress);
-                if(cancelled())return std::unique_ptr<Stream>{};return stream;
+                if(cancelled())return std::unique_ptr<Stream>{};stream->cursor.endpoint_uid=utf8(id);return stream;
               }));
             }
             for(auto it=streams.begin();it!=streams.end();){

@@ -9,6 +9,8 @@
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 #include <vector>
 #include "../../crates/mon-capture-ffi/include/mon_capture.h"
 #include "storage_pending.h"
@@ -31,22 +33,23 @@ struct AlignmentLoss {
   std::uint64_t first=0,frames=0;
   const char* reason="late";
   std::uint64_t mapped_first=0;
+  std::string endpoint_uid;
 };
 struct AlignmentDiagnostics {
-  std::uint64_t late_packets=0,late_frames=0,capacity_frames=0,reset_frames=0;
+  std::uint64_t late_packets=0,late_frames=0,discarded_frames=0,capacity_frames=0,reset_frames=0;
   std::uint64_t retimed_packets=0,retimed_frames=0,clock_adjustment_frames=0,pressure_flushes=0;
   std::vector<AlignmentLoss> losses;
   bool truncated=false;
-  void loss(std::uint64_t first,std::uint64_t frames,const char* reason,std::uint64_t mapped_first=0){
+  void loss(std::uint64_t first,std::uint64_t frames,const char* reason,std::uint64_t mapped_first=0,std::string_view endpoint_uid={}){
     if(!frames)return;
-    if(losses.size()<32)losses.push_back({first,frames,reason,mapped_first});else truncated=true;
+    if(losses.size()<32)losses.push_back({first,frames,reason,mapped_first,std::string(endpoint_uid)});else truncated=true;
   }
   void merge(const AlignmentDiagnostics& other){
-    late_packets+=other.late_packets;late_frames+=other.late_frames;
+    late_packets+=other.late_packets;late_frames+=other.late_frames;discarded_frames+=other.discarded_frames;
     capacity_frames+=other.capacity_frames;reset_frames+=other.reset_frames;
     retimed_packets+=other.retimed_packets;retimed_frames+=other.retimed_frames;
     clock_adjustment_frames+=other.clock_adjustment_frames;pressure_flushes+=other.pressure_flushes;
-    for(const auto& entry:other.losses)loss(entry.first,entry.frames,entry.reason,entry.mapped_first);
+    for(const auto& entry:other.losses)loss(entry.first,entry.frames,entry.reason,entry.mapped_first,entry.endpoint_uid);
     truncated|=other.truncated;
   }
 };
