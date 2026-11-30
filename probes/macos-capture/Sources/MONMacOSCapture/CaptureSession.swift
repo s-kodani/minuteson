@@ -103,11 +103,17 @@ enum CaptureSession {
     var publishedMicrophoneSelection: MicrophoneSelectionStatus?
     defer { journalStatus?.removeIfOwned() }
     let segmentCommits = RawSegmentCommitWorker()
-    let liveWav =
-      try options.writesWav && options.publishesInputStatus
-      ? LiveWavSession(
-        output: options.output, owner: options.inputLevelOwner!, commits: segmentCommits)
-      : nil
+    let liveWav: LiveWavSession?
+    if options.writesWav && options.publishesInputStatus {
+      guard let recordingStarted = PCMInputLevel.nowNanoseconds() else {
+        throw ProbeError.capture("録音開始時刻を確認できません")
+      }
+      liveWav = try LiveWavSession(
+        output: options.output, owner: options.inputLevelOwner!, commits: segmentCommits,
+        recordingStarted: recordingStarted)
+    } else {
+      liveWav = nil
+    }
     let testMicWav =
       try options.writesWav && testWindow != nil
       ? LiveWavSession(

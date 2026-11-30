@@ -1,6 +1,6 @@
 use super::*;
 use crate::storage::recording_generations::{Ledger, SOURCES};
-use mon_core::capture::wav::{WavPrefix, WavReceipt};
+use mon_core::capture::wav::{WavOmission, WavPrefix, WavReceipt};
 
 const BLOCK_FRAMES: u64 = 64_000;
 const FRAME_NS: u64 = 62_500;
@@ -410,14 +410,25 @@ impl<'a> Assembly<'a> {
     fn copy(&mut self, source: &Source, cancelled: &impl Fn() -> bool) -> Result<(), String> {
         let mut at = 0;
         let mut next_gap = 0;
+        let mut omissions = source.audio.omissions.iter().peekable();
         let mut hash = Sha256::new();
         let mut buffer = [0; 16_384];
-        while at < source.audio.tip.frames {
+        loop {
             if cancelled() {
                 return Err("録音の確定を中断しました".into());
             }
+            while let Some(omission) = omissions.next_if(|gap| gap.frame == at) {
+                let frame = self.prefix.frames + self.pcm.len() as u64 / 2;
+                self.flush_with_omission(Some(WavOmission { frame, ..*omission }))?;
+            }
+            if at == source.audio.tip.frames {
+                break;
+            }
             let filled = self.pcm.len() as u64 / 2;
-            let count = (source.audio.tip.frames - at)
+            let through = omissions
+                .peek()
+                .map_or(source.audio.tip.frames, |gap| gap.frame);
+            let count = (through - at)
                 .min(BLOCK_FRAMES - filled)
                 .min(buffer.len() as u64 / 2);
             let len = (count * 2) as usize;
@@ -462,7 +473,11 @@ impl<'a> Assembly<'a> {
     }
 
     fn flush(&mut self) -> Result<(), String> {
-        if self.pcm.is_empty() {
+        self.flush_with_omission(None)
+    }
+
+    fn flush_with_omission(&mut self, omission: Option<WavOmission>) -> Result<(), String> {
+        if self.pcm.is_empty() && omission.is_none() {
             return Ok(());
         }
         let receipt = WavReceipt {
@@ -476,6 +491,7 @@ impl<'a> Assembly<'a> {
             previous_entry_sha256: self.prefix.hash(),
             missing_ranges: std::mem::take(&mut self.missing),
             coverage_frames: [0, 0],
+            omitted_capture: omission,
         };
         let bytes = serde_json::to_vec(&receipt).map_err(|error| error.to_string())?;
         let prepared = self.prefix.prepare(&bytes)?;
@@ -517,13 +533,22 @@ mod tests {
             .is_err());
     }
 
-    fn write_generation(path: &Path, owner: &str, origin: i64, sample: i16) {
+    fn write_generation(
+        path: &Path,
+        owner: &str,
+        origin: i64,
+        sample: i16,
+        omission: Option<WavOmission>,
+    ) {
         let directory = Directory::open(path).unwrap();
         let mut assembly = Assembly::new(&directory, owner, origin, 16).unwrap();
         assembly
             .pcm
             .extend_from_slice(&sample.to_le_bytes().repeat(16));
         assembly.flush().unwrap();
+        if let Some(omission) = omission {
+            assembly.flush_with_omission(Some(omission)).unwrap();
+        }
         let metadata = crate::native_fs::metadata(&assembly.file).unwrap();
         let birth = metadata
             .created()
@@ -558,8 +583,14 @@ mod tests {
         let base = Directory::open(&path).unwrap();
         let ledger = Ledger::read(&base, &session.id).unwrap().unwrap();
         let origin = ledger.generations[1].started_ns.unwrap_or(1_000_000_000);
-        write_generation(&first, &session.id, origin as i64, 1200);
-        write_generation(&second, &session.id, (origin + 2_000_000) as i64, 3200);
+        write_generation(&first, &session.id, origin as i64, 1200, None);
+        write_generation(
+            &second,
+            &session.id,
+            (origin + 2_000_000) as i64,
+            3200,
+            None,
+        );
         let result = assemble(&storage, &session.id, &session.meeting_id, &base, &|| false)
             .unwrap()
             .unwrap();
@@ -586,5 +617,43 @@ mod tests {
         assert_eq!(again.relative, leaf);
         assert!(first.join("recording.wav").exists());
         assert!(second.join("recording.wav").exists());
+    }
+
+    #[test]
+    fn recovery_keeps_omissions_without_reinserting_silence_between_generations() {
+        let (_root, storage, session, path) = super::super::tests::fixture(true);
+        let first = generations::allocate(&path, &session.id).unwrap();
+        generations::finish(&path, &session.id, false, true).unwrap();
+        let second = generations::allocate(&path, &session.id).unwrap();
+        let base = Directory::open(&path).unwrap();
+        let ledger = Ledger::read(&base, &session.id).unwrap().unwrap();
+        let origin = ledger.generations[1].started_ns.unwrap_or(1_000_000_000) as i64;
+        let omission = WavOmission {
+            frame: 16,
+            start_nanoseconds: origin + 1_000_000,
+            end_nanoseconds: origin + 368_935_000_000_000,
+        };
+        write_generation(&first, &session.id, origin, 1200, Some(omission));
+        write_generation(&second, &session.id, origin + 2_000_000, 3200, None);
+        let tip = Cursor::default()
+            .read(&first, &session.id, &|| false)
+            .unwrap()
+            .unwrap();
+        assert!(tip.audio_point(true).is_none());
+        let selection = assemble(&storage, &session.id, &session.meeting_id, &base, &|| false)
+            .unwrap()
+            .unwrap();
+        let dir = Directory::open(&path.join(&selection.relative)).unwrap();
+        let audio = recovery::inspect(&storage, &dir, &session.id, false, &|| false).unwrap();
+        assert_eq!(audio.tip.frames, 32);
+        assert!(audio.tip.audio_point(false).is_none());
+        assert_eq!(audio.omissions, [omission]);
+        assert!(audio.missing.is_empty());
+        let expected = [
+            1200_i16.to_le_bytes().repeat(16),
+            3200_i16.to_le_bytes().repeat(16),
+        ]
+        .concat();
+        assert_eq!(audio.pcm_hash, mon_core::hash::sha256_hex(expected));
     }
 }

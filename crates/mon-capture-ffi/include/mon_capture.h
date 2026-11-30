@@ -41,18 +41,20 @@ typedef struct MonCaptureInputRetry {
  */
 typedef bool (*MonVoiceWrite)(void*, const int16_t*, size_t, int64_t, int64_t);
 
+/**
+ * Borrowed mixed PCM belongs to the DSP call. Copy it to the bounded native
+ * save queue; returning false makes the mixer permanently failed.
+ */
+typedef bool (*MonWavWrite)(void*, const int16_t*, size_t, uint64_t, int64_t, uint32_t);
+
+typedef bool (*WavOmit)(void*, uint64_t, int64_t, int64_t);
+
 typedef struct MonWavInputResult {
   enum MonWavInputCode code;
   size_t discarded;
   int64_t kept_from_ns;
   int64_t through_ns;
 } MonWavInputResult;
-
-/**
- * Borrowed mixed PCM belongs to the DSP call. Copy it to the bounded native
- * save queue; returning false makes the mixer permanently failed.
- */
-typedef bool (*MonWavWrite)(void*, const int16_t*, size_t, uint64_t, int64_t, uint32_t);
 
 typedef struct MonWavPrefix {
   uint64_t frames;
@@ -61,6 +63,7 @@ typedef struct MonWavPrefix {
   int64_t origin_nanoseconds;
   uint8_t last_hash[32];
   uint8_t owner[36];
+  bool has_omissions;
 } MonWavPrefix;
 
 /**
@@ -120,6 +123,19 @@ ptrdiff_t mon_voice_caf_header(uint64_t frames, uint8_t *output, size_t capacity
  * Fixed-offset mono PCM16 WAV header, also used by native import/test writers.
  */
 ptrdiff_t mon_voice_wav_header(uint64_t frames, uint8_t *output, size_t capacity);
+
+bool mon_wav_mixer_drain_recording(struct LiveMixer *value,
+                                   int64_t through_ns,
+                                   uint64_t elapsed_ns,
+                                   void *context,
+                                   MonWavWrite write,
+                                   WavOmit omit);
+
+bool mon_wav_mixer_finish_recording(struct LiveMixer *value,
+                                    uint64_t elapsed_ns,
+                                    void *context,
+                                    MonWavWrite write,
+                                    WavOmit omit);
 
 struct LiveMixer *mon_wav_mixer_new(void);
 

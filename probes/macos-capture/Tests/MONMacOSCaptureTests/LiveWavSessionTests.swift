@@ -92,6 +92,39 @@ final class LiveWavSessionTests: XCTestCase {
       FileManager.default.fileExists(atPath: root.appendingPathComponent("wav-00000001.json").path))
   }
 
+  func testElapsedBudgetCommitsTheGapAtACheckpointBoundary() throws {
+    let root = try directory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let started = try XCTUnwrap(PCMInputLevel.nowNanoseconds())
+    let writer = try LiveWavSession(
+      output: root, owner: UUID().uuidString.lowercased(), commits: RawSegmentCommitWorker(),
+      recordingStarted: started)
+    let origin: Int64 = 1_000_000_000
+    let microphoneEnd = origin + 4_000_000_000
+    let through = origin + 368_935_000_000_000
+    try append(writer, lane: "microphone", value: 3200, frames: 64_000, start: origin)
+    try writer.observeUnreceived(lane: "system", through: microphoneEnd)
+    try writer.observeUnreceived(lane: "microphone", through: through)
+    try writer.observeUnreceived(lane: "system", through: through)
+    try writer.closeLane("microphone")
+    try writer.closeLane("system")
+    try writer.finish()
+
+    let saved = writer.snapshot()
+    let now = try XCTUnwrap(PCMInputLevel.nowNanoseconds())
+    XCTAssertTrue(saved.producerClosed)
+    XCTAssertEqual(saved.hasOmissions, true)
+    XCTAssertLessThanOrEqual(saved.frames * 62_500, UInt64(now - started) + 5_000_000_000)
+    let entry = try Data(contentsOf: root.appendingPathComponent("wav-00000002.json"))
+    let value = try XCTUnwrap(JSONSerialization.jsonObject(with: entry) as? [String: Any])
+    let omission = try XCTUnwrap(value["omittedCapture"] as? [String: Any])
+    XCTAssertEqual(value["frames"] as? Int, 0)
+    XCTAssertEqual(omission["frame"] as? Int, 64_000)
+    XCTAssertEqual(omission["startNanoseconds"] as? Int64, microphoneEnd)
+    let wav = try Data(contentsOf: root.appendingPathComponent("recording.wav"))
+    XCTAssertEqual(UInt64(wav.count), 80 + saved.frames * 2)
+  }
+
   func testLateAudioKeepsVerifiedPrefixAndBothLanesContinue() throws {
     let root = try directory()
     defer { try? FileManager.default.removeItem(at: root) }

@@ -15,6 +15,39 @@ static std::vector<BYTE> bytes(const fs::path& path){std::ifstream file(path,std
 static product::Json json(const fs::path& path){const auto value=bytes(path);return product::Json::parse(value.begin(),value.end());}
 static constexpr auto recording_owner="735027d4-a03e-43d3-830a-21e767dfaf88";
 
+static void elapsed_budget_commits_the_gap_at_a_checkpoint_boundary(){
+  Directory directory;
+  auto pending=std::make_shared<product::StoragePending>();
+  const auto started=product::qpc();
+  product::LiveWav recording(directory.path,recording_owner,pending,{},started);
+  constexpr std::int64_t origin=1000000000LL;
+  constexpr std::int64_t mic_end=origin+4000000000LL, through=origin+368935000000000LL;
+  std::vector<std::int16_t> pcm(160,10000);
+  for(unsigned packet=0;packet<400;++packet){
+    const auto start=origin+packet*10000000LL;
+    // 時刻の差だけを合成し、実際の入力デバイスは使わない。
+    recording.push(0,1,pcm.data(),pcm.size(),start,start+10000000LL,pending->acquire(0,480));
+  }
+  recording.advance(1,mic_end);
+  recording.drain(mic_end);
+  recording.advance(0,through);
+  recording.advance(1,through);
+  recording.drain(through);
+  recording.finish();
+  const auto tip=recording.status();
+  const auto budget=(product::qpc()-started)*100+5000000000ULL;
+  const auto frames=tip["frames"].get<std::uint64_t>();
+  require(tip["producerClosed"]==true&&tip["hasOmissions"]==true&&frames*62500<=budget,
+    "live WAV persisted more PCM than the elapsed budget");
+  const auto omission=json(directory.path/L"wav-00000002.json");
+  require(omission["frames"]==0&&omission["omittedCapture"]["frame"]==64000
+    &&omission["omittedCapture"]["startNanoseconds"]==mic_end
+    &&omission["omittedCapture"]["endNanoseconds"].get<std::int64_t>()>through-5000000000LL,
+    "checkpoint boundary lost the omitted capture interval");
+  require(bytes(directory.path/L"recording.wav").size()==80+frames*2,
+    "omission changed the WAV file offset");
+}
+
 static void feed(product::LiveWav& recording,const std::shared_ptr<product::StoragePending>& pending,unsigned seconds){
   std::vector<std::int16_t> pcm(160,10000);
   for(unsigned packet=0;packet<seconds*100;++packet){
@@ -436,6 +469,7 @@ static void explicit_stop_bounds_bluetooth_cleanup_and_preserves_tail(){
 
 int main(){try{
   late_pcm_preserves_committed_audio_and_continues();
+  elapsed_budget_commits_the_gap_at_a_checkpoint_boundary();
   using namespace product;constexpr auto owner="735027d4-a03e-43d3-830a-21e767dfaf88";
   Directory directory;auto pending=std::make_shared<StoragePending>();
   auto recording=std::make_shared<LiveWav>(directory.path,owner,pending);

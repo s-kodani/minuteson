@@ -12,6 +12,7 @@ struct SingleWavStatus: Codable {
   let lastEntrySHA256: String?
   let captureOriginNanoseconds: Int64?
   let producerClosed: Bool
+  let hasOmissions: Bool?
 }
 
 private struct WavInputError: Error, CustomStringConvertible {
@@ -44,6 +45,7 @@ final class LiveWavSession: @unchecked Sendable {
   private let fileName: String
   private let persistent: Bool
   private let onlyLane: UInt32?
+  private let recordingStarted: Int64?
   private let commits: RawSegmentCommitWorker
   private let directory: Int32
   private let dsp = DispatchQueue(label: "app.mon.capture.wav-dsp")
@@ -60,6 +62,7 @@ final class LiveWavSession: @unchecked Sendable {
   private var ends = [Int64(0), Int64(0)]
   private var closed = [false, false]
   private var emittedFrames: UInt64 = 0
+  private var omittedNanoseconds: Int64 = 0
   private var origin: Int64?
   private var firstInputStart: Int64?
   private var active = Data()
@@ -73,7 +76,7 @@ final class LiveWavSession: @unchecked Sendable {
 
   init(
     output: URL, owner: String, commits: RawSegmentCommitWorker,
-    fileName: String = "recording.wav", onlyLane: UInt32? = nil
+    fileName: String = "recording.wav", onlyLane: UInt32? = nil, recordingStarted: Int64? = nil
   ) throws {
     guard InputLevelReport.validOwner(owner), onlyLane.map({ $0 < 2 }) ?? true,
       ["recording.wav", "microphone.wav", "system.wav"].contains(fileName),
@@ -83,6 +86,7 @@ final class LiveWavSession: @unchecked Sendable {
     self.owner = owner
     self.fileName = fileName
     self.onlyLane = onlyLane
+    self.recordingStarted = recordingStarted
     self.persistent = onlyLane == nil
     self.commits = commits
     self.mixer = mixer
@@ -92,7 +96,8 @@ final class LiveWavSession: @unchecked Sendable {
     }
     status = SingleWavStatus(
       schemaVersion: 1, ownerId: owner, fileName: fileName, frames: 0, checkpoints: 0,
-      lastEntrySHA256: nil, captureOriginNanoseconds: nil, producerClosed: false)
+      lastEntrySHA256: nil, captureOriginNanoseconds: nil, producerClosed: false,
+      hasOmissions: nil)
     if persistent {
       try openFile()
       let birth =
@@ -233,8 +238,7 @@ final class LiveWavSession: @unchecked Sendable {
         try drain(through: min(ends[0], ends[1]))
       }
       callbackError = nil
-      let success = mon_wav_mixer_finish(
-        mixer, Unmanaged.passUnretained(self).toOpaque(), Self.receive)
+      let success = try finishMixer()
       if let callbackError { throw callbackError }
       guard success else { throw ProbeError.capture("WAV mixer finalization failed") }
       try flush()
@@ -271,8 +275,7 @@ final class LiveWavSession: @unchecked Sendable {
       try requireHealthy()
       if finished { return }
       callbackError = nil
-      _ = mon_wav_mixer_finish(
-        mixer, Unmanaged.passUnretained(self).toOpaque(), Self.receive)
+      _ = try finishMixer()
       if let callbackError { throw callbackError }
       // A rejected later input can poison the mixer while already emitted
       // PCM is still valid. Its active block remains eligible for a receipt.
@@ -286,10 +289,70 @@ final class LiveWavSession: @unchecked Sendable {
   private func drain(through: Int64) throws {
     guard through > 0 else { return }
     callbackError = nil
-    let success = mon_wav_mixer_drain(
-      mixer, through, Unmanaged.passUnretained(self).toOpaque(), Self.receive)
+    let context = Unmanaged.passUnretained(self).toOpaque()
+    let success =
+      if let elapsed = try elapsedNanoseconds() {
+        mon_wav_mixer_drain_recording(mixer, through, elapsed, context, Self.receive, Self.omit)
+      } else {
+        mon_wav_mixer_drain(mixer, through, context, Self.receive)
+      }
     if let callbackError { throw callbackError }
     guard success else { throw ProbeError.capture("WAV timestamp ordering failed") }
+  }
+
+  private func elapsedNanoseconds() throws -> UInt64? {
+    guard let recordingStarted else { return nil }
+    guard let now = PCMInputLevel.nowNanoseconds(), now >= recordingStarted else {
+      throw ProbeError.capture("録音開始からの経過時間を確認できません")
+    }
+    return UInt64(now - recordingStarted)
+  }
+
+  private func finishMixer() throws -> Bool {
+    let context = Unmanaged.passUnretained(self).toOpaque()
+    if let elapsed = try elapsedNanoseconds() {
+      return mon_wav_mixer_finish_recording(mixer, elapsed, context, Self.receive, Self.omit)
+    }
+    return mon_wav_mixer_finish(mixer, context, Self.receive)
+  }
+
+  private static let omit:
+    @convention(c) (UnsafeMutableRawPointer?, UInt64, Int64, Int64) -> Bool = {
+      context, frame, start, end in
+      guard let context else { return false }
+      let session = Unmanaged<LiveWavSession>.fromOpaque(context).takeUnretainedValue()
+      do {
+        try session.omitted(frame: frame, start: start, end: end)
+        return true
+      } catch {
+        session.callbackError = error
+        return false
+      }
+    }
+
+  private struct Omission: Sendable {
+    let frame: UInt64
+    let start: Int64
+    let end: Int64
+  }
+
+  private func omitted(frame: UInt64, start: Int64, end: Int64) throws {
+    guard let origin, frame == emittedFrames, end > start,
+      start == origin + Int64(emittedFrames * 62_500) + omittedNanoseconds
+    else { throw ProbeError.capture("録音WAVの省略範囲が不正です") }
+    if active.isEmpty {
+      try commits.beginSegment()
+      activeFirst = emittedFrames
+    }
+    omittedNanoseconds += end - start
+    collectCredits(through: end)
+    try flush(omission: Omission(frame: frame, start: start, end: end))
+  }
+
+  private func collectCredits(through end: Int64) {
+    while let credit = credits.first, credit.through <= end {
+      activeCredits.append(credits.removeFirst())
+    }
   }
 
   private static let receive:
@@ -332,22 +395,23 @@ final class LiveWavSession: @unchecked Sendable {
           activeMissing.append([emittedFrames, emittedFrames + UInt64(count)])
         }
       }
-      for sample in pcm[consumed..<(consumed + count)] {
-        var value = sample.littleEndian
-        withUnsafeBytes(of: &value) { active.append(contentsOf: $0) }
+      if coverage == 0 {
+        active.append(Data(count: count * 2))
+      } else {
+        for sample in pcm[consumed..<(consumed + count)] {
+          var value = sample.littleEndian
+          withUnsafeBytes(of: &value) { active.append(contentsOf: $0) }
+        }
       }
       emittedFrames += UInt64(count)
       consumed += count
-      let end = origin + Int64(emittedFrames * 1_000_000_000 / 16000)
-      while let credit = credits.first, credit.through <= end {
-        activeCredits.append(credits.removeFirst())
-      }
+      collectCredits(through: origin + Int64(emittedFrames * 62_500) + omittedNanoseconds)
       if active.count == 128_000 { try flush() }
     }
   }
 
-  private func flush() throws {
-    guard !active.isEmpty, let origin else { return }
+  private func flush(omission: Omission? = nil) throws {
+    guard !active.isEmpty || omission != nil, let origin else { return }
     let data = active
     let first = activeFirst
     let releases = activeCredits
@@ -368,8 +432,7 @@ final class LiveWavSession: @unchecked Sendable {
           let actual = try Self.read(descriptor, at: 80 + first * 2, count: data.count)
           guard actual == data else { throw ProbeError.capture("WAV saved PCM differs from input") }
           let sequence = snapshot().checkpoints + 1
-          let entry = try JSONSerialization.data(
-            withJSONObject: [
+          var receipt: [String: Any] = [
               "schemaVersion": 1, "ownerId": owner, "sequence": sequence,
               "frameStart": first, "frames": data.count / 2,
               "captureOriginNanoseconds": origin,
@@ -377,7 +440,13 @@ final class LiveWavSession: @unchecked Sendable {
               "missingRanges": missing,
               "coverageFrames": coverage,
               "previousEntrySHA256": snapshot().lastEntrySHA256 as Any? ?? NSNull(),
-            ], options: [.sortedKeys])
+          ]
+          if let omission {
+            receipt["omittedCapture"] = [
+              "frame": omission.frame, "startNanoseconds": omission.start, "endNanoseconds": omission.end,
+            ] as [String: Any]
+          }
+          let entry = try JSONSerialization.data(withJSONObject: receipt, options: [.sortedKeys])
           var next = prefix
           var bytes = [UInt8](repeating: 0, count: 4096)
           let count = entry.withUnsafeBytes { input in

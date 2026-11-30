@@ -156,6 +156,81 @@ pub unsafe extern "C" fn mon_voice_wav_header(
 pub type WavWrite =
     Option<unsafe extern "C" fn(*mut std::ffi::c_void, *const i16, usize, u64, i64, u32) -> bool>;
 
+pub type WavOmit = Option<unsafe extern "C" fn(*mut std::ffi::c_void, u64, i64, i64) -> bool>;
+
+unsafe fn publish_wav_omission(
+    context: *mut std::ffi::c_void,
+    callback: unsafe extern "C" fn(*mut std::ffi::c_void, u64, i64, i64) -> bool,
+    gap: mon_core::capture::wav::WavOmission,
+) -> Result<(), &'static str> {
+    use std::io::Write;
+    let (frame, start, end) = (gap.frame, gap.start_nanoseconds, gap.end_nanoseconds);
+    if !callback(context, frame, start, end) {
+        return Err("live WAV gap sink failed");
+    }
+    let _ = writeln!(
+        std::io::stderr().lock(),
+        "mon_capture_wav_gap: reason=elapsed_budget frame={frame} startNs={start} endNs={end}"
+    );
+    Ok(())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mon_wav_mixer_drain_recording(
+    value: *mut LiveMixer,
+    through_ns: i64,
+    elapsed_ns: u64,
+    context: *mut std::ffi::c_void,
+    write: WavWrite,
+    omit: WavOmit,
+) -> bool {
+    catch_unwind(AssertUnwindSafe(|| {
+        let (Some(value), Some(write), Some(omit)) = (value.as_mut(), write, omit) else {
+            return false;
+        };
+        value
+            .drain_recording(
+                through_ns,
+                elapsed_ns,
+                &mut |pcm, first, origin, coverage| {
+                    write(context, pcm.as_ptr(), pcm.len(), first, origin, coverage)
+                        .then_some(())
+                        .ok_or("live WAV sink failed")
+                },
+                &mut |gap| publish_wav_omission(context, omit, gap),
+            )
+            .is_ok()
+    }))
+    .unwrap_or(false)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mon_wav_mixer_finish_recording(
+    value: *mut LiveMixer,
+    elapsed_ns: u64,
+    context: *mut std::ffi::c_void,
+    write: WavWrite,
+    omit: WavOmit,
+) -> bool {
+    catch_unwind(AssertUnwindSafe(|| {
+        let (Some(value), Some(write), Some(omit)) = (value.as_mut(), write, omit) else {
+            return false;
+        };
+        value
+            .finish_recording(
+                elapsed_ns,
+                &mut |pcm, first, origin, coverage| {
+                    write(context, pcm.as_ptr(), pcm.len(), first, origin, coverage)
+                        .then_some(())
+                        .ok_or("live WAV sink failed")
+                },
+                &mut |gap| publish_wav_omission(context, omit, gap),
+            )
+            .is_ok()
+    }))
+    .unwrap_or(false)
+}
+
 #[no_mangle]
 pub extern "C" fn mon_wav_mixer_new() -> *mut LiveMixer {
     catch_unwind(|| Box::into_raw(Box::new(LiveMixer::new()))).unwrap_or(std::ptr::null_mut())

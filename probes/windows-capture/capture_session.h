@@ -47,7 +47,7 @@ struct CaptureSession {
     auto attributes=GetFileAttributesW(s.output.c_str());if(attributes==INVALID_FILE_ATTRIBUTES||!(attributes&FILE_ATTRIBUTE_DIRECTORY)||(attributes&FILE_ATTRIBUTE_REPARSE_POINT)||!fs::is_empty(s.output))throw std::runtime_error("capture destination must be an empty ordinary directory");
     mic_lane=std::make_unique<Lane>(s.output/L"microphone.wav",1,s.test);system_lane=std::make_unique<Lane>(s.output/L"system.wav",2,s.test);auto& mic=*mic_lane;auto& system=*system_lane;
     mic.holding_for_window=system.holding_for_window=s.test;
-    if(!s.test)live_wav=std::make_shared<LiveWav>(s.output,s.owner,storage_pending);
+    if(!s.test)live_wav=std::make_shared<LiveWav>(s.output,s.owner,storage_pending,LiveWav::Hook{},qpc());
     mic.wav=std::make_unique<WavInput>(mic.path,0,1,live_wav);system.wav=std::make_unique<WavInput>(system.path,1,2,live_wav);
     manifest=Json{{"schemaVersion",5},{"audioFormat","wav"},{"captureMode",s.mode},{"backend","wasapi"},{"targetPIDs",s.pid?Json::array({s.pid}):Json::array()},{"targetApplicationIdentity",nullptr},{"microphoneDeviceUID",s.uid.empty()?Json(nullptr):Json(s.uid)},{"recordingOwnerId",s.owner},{"inputDiagnosticsState","reported"},{"state","starting"},{"errors",Json::array()}, {"microphone",mic.track(0)}, {"system",system.track(0)}};
     if(live_wav){manifest["singleWav"]=live_wav->status();manifest["clockMappingSource"]="single_wav_v1";}
