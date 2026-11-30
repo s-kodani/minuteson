@@ -213,6 +213,28 @@ def dump(data,path):
     path.parent.mkdir(parents=True,exist_ok=True)
     path.write_bytes(data)
 
+def discard_stale_cmake_build(build,source):
+    """Remove a CMake build directory configured for a different source tree.
+
+    CMake refuses to reuse a cache whose source differs, for example after the
+    pinned archive's extraction directory changed. The directory is a
+    regenerable build cache owned by this script.
+    """
+    cache=build/'CMakeCache.txt'
+    if build.is_symlink():
+        raise ValueError('CMake build directory must not be a link')
+    if not cache.is_file():
+        return False
+    configured=None
+    for line in cache.read_text(encoding='utf8',errors='replace').splitlines():
+        if line.startswith('CMAKE_HOME_DIRECTORY:'):
+            configured=line.split('=',1)[1].strip()
+            break
+    if configured is not None and os.path.normcase(os.path.realpath(configured))==os.path.normcase(os.path.realpath(source)):
+        return False
+    shutil.rmtree(build)
+    return True
+
 def build_whisper():
     from mon_windows_workers import extract
 
@@ -221,6 +243,8 @@ def build_whisper():
     # CLI のビルドに不要なモバイルサンプルを除き、展開パスを短縮する。
     source=extract(archive,CACHE/'whisper-source')
     build=CACHE/'whisper-build'
+    # 展開先の変更前に作られたビルドキャッシュは、別のソースを指すため作り直す。
+    discard_stale_cmake_build(build,source)
     options=['-DBUILD_SHARED_LIBS=OFF','-DGGML_NATIVE=OFF','-DGGML_OPENMP=OFF','-DGGML_VULKAN=OFF','-DGGML_BACKEND_DL=OFF','-DWHISPER_BUILD_TESTS=OFF','-DWHISPER_BUILD_EXAMPLES=ON','-DGGML_AVX=OFF','-DGGML_AVX2=OFF','-DGGML_FMA=OFF','-DGGML_F16C=OFF','-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded']
     subprocess.run(['cmake','-S',str(source),'-B',str(build),'-G','Visual Studio 17 2022','-A','x64',*options],check=True)
     subprocess.run(['cmake','--build',str(build),'--config','Release','--target','whisper-cli','--parallel','4'],check=True)
