@@ -20,11 +20,11 @@ class WorkerExtractionTests(unittest.TestCase):
             for name in (*workers.shared.NAMES.values(), 'mon-whisper-vulkan-worker', 'mon-llama-vulkan-worker'):
                 (package / (name + '.exe')).write_bytes(name.encode('ascii'))
             cpu = {item['engine']: item for item in workers.worker_index(package, False)}
-            self.assertEqual(cpu['whisper']['whisperWholeInput'], 1)
+            self.assertEqual(cpu['whisper']['whisperWholeInput'], 2)
             self.assertNotIn('gpu', cpu['whisper'])
             index = {item['engine']: item for item in workers.worker_index(package, True)}
-            self.assertEqual(index['whisper']['whisperWholeInput'], 1)
-            self.assertEqual(index['whisper']['gpu']['whisperWholeInput'], 1)
+            self.assertEqual(index['whisper']['whisperWholeInput'], 2)
+            self.assertEqual(index['whisper']['gpu']['whisperWholeInput'], 2)
             for entry in (index['whisper'], index['whisper']['gpu']):
                 binary = package / entry['name']
                 self.assertEqual(entry['sha256'], hashlib.sha256(binary.read_bytes()).hexdigest())

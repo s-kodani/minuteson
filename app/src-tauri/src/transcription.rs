@@ -19,9 +19,9 @@ mod windowed_v4;
 mod windows_acceleration;
 
 pub(crate) use mon_contracts::ProcessingError;
-pub(crate) use windowed_v4::{enqueue, RecognitionPolicy};
 #[cfg(test)]
-pub(crate) use windowed_v4::{RetryRequest, StartRequest};
+pub(crate) use windowed_v4::{enqueue, RetryRequest, StartRequest};
+pub(crate) use windowed_v4::{enqueue_cancellable, RecognitionPolicy};
 
 use crate::analysis_worker::{job_context::JobContext, runners::JobRunner};
 use crate::storage::model_profiles::jobs::FixedModel;

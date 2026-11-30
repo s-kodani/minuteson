@@ -114,6 +114,29 @@ export function jobProgress(job: AnalysisJob, target: string, meetingId?: string
       detail: minutesRuntimeDetail(job, runtime?.current) ?? (count ? `${count} 処理単位完了` : undefined),
     };
   }
+  if (kind === "transcription" && job.whisperWholeInput) {
+    const progress = job.state === "running" ? job.executionProgress : null;
+    const labels: Partial<Record<ExecutionProgress["phase"], string>> = {
+      preparing: "入力を検証中",
+      whisper_loading: "モデルを読み込み中",
+      whisper_reading: "音声を読み込み中",
+      whisper_preprocessing: "音声を前処理中",
+      whisper_decoding: "認識中",
+      whisper_verifying: "結果を検証中",
+      whisper_saving: "結果を保存中",
+    };
+    const measuring = progress && ["whisper_reading", "whisper_decoding"].includes(progress.phase)
+      && progressPercent(progress.phaseCompleted, progress.phaseTotal) !== null;
+    const paused = job.state === "paused" || job.state === "interrupted";
+    const label = progress && labels[progress.phase] || operationStatus(state);
+    return {
+      id: `job:${job.id}`, target, kind, state, meetingId, startedAtMs: job.createdAt,
+      label: `文字起こし · ${label}`, paused,
+      completed: measuring ? progress.phaseCompleted : null,
+      total: measuring ? progress.phaseTotal : null,
+      detail: paused ? "再開すると最初から文字起こしします。" : undefined,
+    };
+  }
   if(kind==="transcription" && job.state==="running" && ["loading","preparing"].includes(job.executionProgress?.phase??"")) {
     return {id:`job:${job.id}`,target,kind,state,meetingId,startedAtMs:job.createdAt,label:job.executionProgress?.phase==="loading"?"文字起こし · モデルを読み込み中":"文字起こし · モデルを検証中",completed:null,total:null};
   }

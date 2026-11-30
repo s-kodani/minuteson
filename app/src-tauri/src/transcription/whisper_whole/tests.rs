@@ -38,6 +38,7 @@ fn request<'a>(
     frames: u64,
 ) -> Request<'a> {
     Request {
+        device: DeviceCheck::Legacy,
         worker,
         model,
         audio,

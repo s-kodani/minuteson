@@ -188,6 +188,38 @@ async (page, capturePath, { approveModelLicense }) => {
   await common().waitFor({ state: "hidden" });
   results.push("transcription header units, no inline duplicate, pause/resume, navigation, finalization, diarization and terminal cleanup");
 
+  for (const [state, phase, done, total, label] of [
+    ["running", "whisper_reading", 32000, 64000, "音声を読み込み中"],
+    ["running", "whisper_preprocessing", 0, 0, "音声を前処理中"],
+    ["running", "whisper_decoding", 80, 100, "認識中"],
+    ["paused", null, 0, 0, "一時停止"],
+    ["running", "whisper_saving", 0, 0, "結果を保存中"],
+  ]) {
+    await page.evaluate(async ({ state, phase, done, total }) => {
+      const f = window.monBrowserFixture;
+      const previous = f.wholeWhisperJob;
+      const time = Math.max(Date.now(), (previous?.updatedAt ?? 0) + 1);
+      const job = { ...previous, id: previous?.id ?? crypto.randomUUID(), operationId: previous?.operationId ?? crypto.randomUUID(), kind: "transcription", meetingId: "meeting-0",
+        meetingTitle: "会議A", createdAt: previous?.createdAt ?? time, updatedAt: time, state, completedUnits: 0, totalUnits: null,
+        errorCode: null, outputAnalysisId: null, pauseReason: state === "paused" ? "recording" : null,
+        specHash: "a".repeat(64), inputHash: "b".repeat(64), attempt: 1, retryOfJobId: null, whisperWholeInput: true,
+        executionProgress: phase ? { phase, completed: 0, total: 1, phaseCompleted: done, phaseTotal: total } : null };
+      f.wholeWhisperJob = job; f.jobs = [job]; f.notificationJobs = [job]; await f.emitNotification();
+    }, { state, phase, done, total });
+    await expand();
+    await common().getByText(`文字起こし · ${label}`, { exact: true }).waitFor();
+    if (state === "paused") await common().getByText(/^再開すると最初から文字起こしします。/).waitFor();
+    if (total > 0) await common().getByText(`${done * 100 / total}%`, { exact: true }).waitFor();
+    else check(await common().getByRole("progressbar").getAttribute("value") === null, "unmeasured Whisper phase displayed a percentage");
+  }
+  await page.evaluate(async () => {
+    const f = window.monBrowserFixture;
+    f.notificationJobs = [{ ...f.wholeWhisperJob, state: "cancelled", updatedAt: f.wholeWhisperJob.updatedAt + 1 }];
+    await f.emitNotification();
+  });
+  await common().waitFor({ state: "hidden" });
+  results.push("whole Whisper measured phases, restart notice and indeterminate saving");
+
   await page.evaluate(async () => {
     const f = window.monBrowserFixture, now = Date.now();
     const job = { ...f.notificationJobs[0], id: crypto.randomUUID(), operationId: crypto.randomUUID(), kind: "minutes_generation", state: "queued", completedUnits: 0, totalUnits: 10, errorCode: null, createdAt: now - 600000, updatedAt: now };

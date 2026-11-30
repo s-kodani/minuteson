@@ -523,6 +523,7 @@ fn planned_units(
     Ok(units)
 }
 
+#[cfg(test)]
 pub(crate) fn enqueue(
     storage: &Storage,
     meeting_id: &str,
@@ -530,13 +531,26 @@ pub(crate) fn enqueue(
     engine: AsrConfig,
     profile: &str,
 ) -> Result<JobSnapshot, String> {
+    enqueue_cancellable(storage, meeting_id, operation_id, engine, profile, &|| {
+        false
+    })
+}
+
+pub(crate) fn enqueue_cancellable(
+    storage: &Storage,
+    meeting_id: &str,
+    operation_id: &str,
+    engine: AsrConfig,
+    profile: &str,
+    cancelled: &impl Fn() -> bool,
+) -> Result<JobSnapshot, String> {
     storage.require_model_storage()?;
     let verification = crate::local_engine::verification::Scope::join_or_enter(true)?;
     let audio_verification = crate::audio::reuse::Scope::join_or_enter()?;
     if !matches!(profile, "standard" | "high_accuracy") {
         return Err("解析プロファイルが不正です".into());
     }
-    if let Err(error) = engine.verify(&|| false) {
+    if let Err(error) = engine.verify(cancelled) {
         if engine
             .backend
             .as_ref()
@@ -553,7 +567,7 @@ pub(crate) fn enqueue(
     }
     let selected =
         storage.job_model_selection(meeting_id, operation_id, profile, Execution::Asr(&engine))?;
-    storage.ensure_meeting_mix(meeting_id, &|| false, &|_, _| {})?;
+    storage.ensure_meeting_mix(meeting_id, cancelled, &|_, _| {})?;
     let (source, known_input) = storage.recorded_analysis_input(meeting_id)?;
     if source.tracks.len() != 1 || source.tracks[0].kind != "processed" {
         return Err("共通会議音声が必要です".into());
@@ -568,7 +582,7 @@ pub(crate) fn enqueue(
     let optimization_version =
         storage.optimization_version_for_operation(meeting_id, operation_id)?;
     audio_verification.verify()?;
-    verification.finish(&|| false)?;
+    verification.finish(cancelled)?;
     let descriptor = asr::adapter(&engine)?.descriptor();
     let replay = storage
         .list_jobs(meeting_id)?
@@ -578,6 +592,16 @@ pub(crate) fn enqueue(
         .as_ref()
         .map(|job| storage.fixed_job_input(&job.id))
         .transpose()?;
+    if let Some((spec, _)) = &existing {
+        if crate::current_formats::continuous_transcription(&spec.parameters)
+            == Some(super::continuous::Mode::WhisperWholeInput)
+        {
+            if spec.input_hash != source.manifest_hash {
+                return Err("同じ操作IDで会議音声が変更されています".into());
+            }
+            return storage.enqueue_job(spec.clone());
+        }
+    }
     let continuous = existing.as_ref().map_or_else(
         || {
             resident_runtime.as_ref().is_some_and(|runtime| {
@@ -612,6 +636,32 @@ pub(crate) fn enqueue(
             parameters,
             total_units: None,
         });
+    }
+    if existing.is_none() {
+        if let Some(parameters) = super::whisper_whole_job::admission::parameters(
+            storage,
+            meeting_id,
+            &source,
+            known_input.as_ref(),
+            &engine,
+            resident_runtime.as_ref(),
+            optimization_version,
+            cancelled,
+        )? {
+            return storage.enqueue_job(JobSpec {
+                meeting_id: meeting_id.into(),
+                kind: JobKind::Transcription,
+                operation_id: operation_id.into(),
+                input_analysis_id: None,
+                input_hash: source.manifest_hash,
+                profile_snapshot,
+                parameters,
+                total_units: None,
+            });
+        }
+    }
+    if cancelled() {
+        return Err("文字起こしの準備を中断しました".into());
     }
     let acceleration_policy = if !descriptor.supports_gpu {
         None

@@ -182,7 +182,7 @@ class ReleaseTests(unittest.TestCase):
             binary.chmod(0o755)
             entries.append({"protocol":1,"engine":engine,"name":name,"bytes":binary.stat().st_size,"sha256":release.digest(binary)})
             if engine == "whisper":
-                entries[-1]["whisperWholeInput"] = 1
+                entries[-1]["whisperWholeInput"] = 2
         self.file(workers / "runtime-index.json", json.dumps(entries).encode())
         for name in ("whisper-MIT.txt", "llama-MIT.txt", "nlohmann-MIT.txt", "sherpa-Apache-2.0.txt", "build-info.json"):
             self.file(workers / name)
@@ -558,7 +558,7 @@ class ReleaseTests(unittest.TestCase):
     def test_worker_index_requires_exact_whisper_whole_input_version(self):
         index = self.app / "Contents/Resources/inference-runtime/runtime-index.json"
         entries = json.loads(index.read_text())
-        for unsupported in (True, 2, None):
+        for unsupported in (True, 1, 3, None):
             with self.subTest(unsupported=unsupported):
                 entries[0]["whisperWholeInput"] = unsupported
                 index.write_text(json.dumps(entries))
