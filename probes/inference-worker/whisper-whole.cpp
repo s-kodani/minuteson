@@ -160,7 +160,9 @@ using File = std::unique_ptr<FILE, decltype(&fclose)>;
 FILE * protocol_output() {
     // ライブラリの標準出力と、プロトコル用の複製を分離する。
 #ifdef _WIN32
-    if (_setmode(0, _O_BINARY) < 0 || _setmode(1, _O_BINARY) < 0) return nullptr;
+    // 診断ログの書き込みも、改行変換なしで親と同じバイト数を数える。
+    if (_setmode(0, _O_BINARY) < 0 || _setmode(1, _O_BINARY) < 0
+        || _setmode(2, _O_BINARY) < 0) return nullptr;
     const auto fd = _dup(1);
     if (fd < 0) return nullptr;
     if (_dup2(2, 1) == 0) {
