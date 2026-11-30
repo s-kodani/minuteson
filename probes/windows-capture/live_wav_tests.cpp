@@ -81,6 +81,49 @@ static void late_pcm_preserves_committed_audio_and_continues(){
   require(!left.frames[0]&&!left.frames[1]&&!left.bytes&&!left.jobs,"discarded PCM leaked storage credits");
 }
 
+static void endpoint_pressure_preserves_live_wav_checkpoint(){
+  Directory directory;auto pending=std::make_shared<product::StoragePending>();
+  auto recording=std::make_shared<product::LiveWav>(directory.path,recording_owner,pending);
+  feed(*recording,pending,4);recording->wait();
+  const auto first_receipt=bytes(directory.path/L"wav-00000001.json");
+  const auto prefix=bytes(directory.path/L"recording.wav");
+  product::Lane system(directory.path/L"system.wav",2);
+  system.wav=std::make_unique<product::WavInput>(system.path,1,2,recording);
+  product::EndpointMixer mixer(true);product::EndpointCursor active,delayed;
+  delayed.endpoint_uid="synthetic-delayed-output";
+  constexpr std::uint64_t first=5*48000,held=product::EndpointMixer::max_blocks+1;
+  const auto arrival=product::EndpointMixer::ticks_at(first+held*480);
+  std::vector<float> a(960,0.25f),b(960,0.5f);
+  auto emit=[&](product::CapturePacket packet){
+    system.append(packet.samples.data(),packet.frames,packet.time,packet.position,packet.flags,packet.arrival);
+  };
+  for(std::uint64_t i=0;i<held;++i)mixer.add(active,first+i*480,480,a.data(),0,arrival,emit);
+  const auto late=mixer.add(delayed,first+240,480,b.data(),0,arrival,emit);
+  require(late.discarded==240&&late.accepted==240&&!late.adjusted,"endpoint pressure lost the unsealed suffix");
+  mixer.flush(first+held*480,arrival,emit);
+  system.previous_alignment=mixer.diagnostics();
+  const auto alignment=system.alignment_diagnostics();
+  require(alignment["pressureFlushes"]==1&&alignment["discardedFrames"]==240&&alignment["ranges"].size()==1,
+    "single WAV lost endpoint pressure counters");
+  const auto& loss=alignment["ranges"][0];
+  require(loss["reason"]=="alignment_pressure_overlap"&&loss["endpointUid"]==delayed.endpoint_uid
+    &&loss["startQpc100ns"]==product::EndpointMixer::ticks_at(first+240)&&loss["frames"]==240,
+    "single WAV lost the delayed endpoint or exact loss range");
+  system.close();recording->advance(0,system.wav->normalized_through());recording->finish();
+  const auto saved=bytes(directory.path/L"recording.wav");
+  const auto tip=recording->status();
+  require(tip["producerClosed"]==true&&tip["frames"]==64000+held*160
+    &&saved.size()==80+(64000+held*160)*2&&prefix.size()==80+64000*2,"endpoint pressure changed WAV coverage or closure");
+  require(std::equal(prefix.begin()+80,prefix.end(),saved.begin()+80)
+    &&bytes(directory.path/L"wav-00000001.json")==first_receipt,"endpoint pressure rewrote the durable prefix");
+  // 変換フィルターの過渡区間から離れたサンプルで、遅着の後半だけが混ざったことを確認する。
+  for(const auto index:{80u,200u,280u}){
+    std::int16_t sample;
+    std::memcpy(&sample,saved.data()+80+(64000+index)*2,2);
+    require(sample==(index==200?24575:8192),"endpoint pressure changed saved PCM outside the overlap");
+  }
+}
+
 static void slow_storage_keeps_dsp_independent(){
   Directory directory;auto pending=std::make_shared<product::StoragePending>();
   std::mutex mutex;std::condition_variable changed;bool entered=false,released=false;
@@ -437,6 +480,7 @@ int main(){try{
   slow_storage_keeps_dsp_independent();
   unproven_stop_commits_the_accepted_tail();
   auxiliary_clock_capacity_does_not_reject_shared_pcm();
+  endpoint_pressure_preserves_live_wav_checkpoint();
   fractional_lane_boundaries_keep_every_sample();
   repeated_microphone_gaps_and_reconnects_preserve_live_wav();
   repeated_same_stream_system_gaps_preserve_live_wav();

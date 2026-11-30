@@ -78,16 +78,93 @@ int main(){
     frames=0;for(const auto& p:output){require(p.position==first+frames,"pressure created a gap");frames+=p.frames;}
     require(frames==125*480&&bounded.diagnostics().pressure_flushes==25&&bounded.diagnostics().reset_frames==0,"pressure discarded a pending buffer");
 
-    // New live-WAV acquisition must not promote buffer pressure to a sealing
-    // decision: another endpoint can still have unread older packets.
-    EndpointMixer ordered(true);EndpointCursor ordered_source;output.clear();
-    for(unsigned i=0;i<EndpointMixer::max_blocks;++i)
-      ordered.add(ordered_source,first+i*480,480,a.data(),0,100000000,emit);
-    bool pressure_rejected=false;
-    try{ordered.add(ordered_source,first+EndpointMixer::max_blocks*480,480,a.data(),0,100000000,emit);}
-    catch(const std::runtime_error&){pressure_rejected=true;}
-    require(pressure_rejected&&output.empty()&&ordered.pending_blocks()==EndpointMixer::max_blocks,
-      "ordered acquisition sealed unread peer audio under pressure");
+    // 後着する端点の未処理 PCM が通常の整列を止めている間に、
+    // 先行する端点から1秒を超える音声が届く。
+    EndpointMixer ordered(true);EndpointCursor ahead,behind;output.clear();
+    behind.endpoint_uid="delayed-output";
+    constexpr std::uint64_t pressure_blocks=2;
+    constexpr auto total_blocks=EndpointMixer::max_blocks+pressure_blocks;
+    const auto arrival=EndpointMixer::ticks_at(first+total_blocks*480);
+    ordered.add(behind,first,480,b.data(),0,arrival,emit);
+    for(std::uint64_t i=0;i<total_blocks;++i){
+      ordered.add(ahead,first+i*480,480,a.data(),0,arrival,emit);
+      ordered.flush(*behind.next,arrival,emit);
+      require(ordered.pending_blocks()<=EndpointMixer::max_blocks,"ordered alignment exceeded its bound");
+    }
+    const auto boundary=first+pressure_blocks*480;
+    const auto old=ordered.add(behind,first+480,240,b.data(),0,arrival,emit);
+    for(unsigned i=0;i<480;++i)b[i*2]=b[i*2+1]=i<240?0.625f:0.5f;
+    const auto overlap=ordered.add(behind,boundary-240,480,b.data(),0,arrival,emit);
+    const auto following=ordered.add(behind,boundary+240,480,a.data(),0,arrival,emit);
+    const auto normal_end=first+(total_blocks+1)*480;
+    auto follow=[&](EndpointCursor& source,std::uint64_t start,std::uint32_t count){
+      const auto result=ordered.add(source,start,count,a.data(),0,EndpointMixer::ticks_at(normal_end),emit);
+      require(result.accepted==count&&!result.adjusted&&!result.discarded&&!result.pressure,
+        "endpoint did not resume its normal clock after catching up");
+    };
+    follow(behind,boundary+720,240);
+    for(auto start=boundary+960;start<first+total_blocks*480;start+=480){
+      follow(behind,start,480);
+      ordered.flush(start+480,arrival,emit);
+    }
+    follow(ahead,first+total_blocks*480,480);
+    follow(behind,first+total_blocks*480,480);
+    ordered.flush(std::numeric_limits<std::uint64_t>::max(),arrival,emit);
+    require(old.accepted==0&&overlap.accepted==240&&following.accepted==480
+      &&!old.adjusted&&!overlap.adjusted&&!following.adjusted,"pressure did not trim only the committed overlap");
+    require(output.size()==total_blocks+1,"ordered pressure lost a block or emitted it twice");
+    for(std::uint64_t i=0;i<output.size();++i){
+      const auto& packet=output[i];
+      require(packet.position==first+i*480&&packet.frames==480&&packet.samples.size()==960,
+        "ordered pressure changed output continuity");
+      for(unsigned frame=0;frame<480;++frame){
+        auto sample=0.25f;
+        if(i==0||(i==pressure_blocks&&frame<240))sample+=0.5f;
+        else if(i>=pressure_blocks)sample+=0.25f;
+        require(packet.samples[frame*2]==sample&&packet.samples[frame*2+1]==sample,"ordered pressure changed the PCM");
+      }
+    }
+    const auto& pressure_diagnostics=ordered.diagnostics();
+    require(pressure_diagnostics.pressure_flushes==pressure_blocks-1
+      &&pressure_diagnostics.late_packets==2&&pressure_diagnostics.late_frames==480
+      &&pressure_diagnostics.discarded_frames==480&&pressure_diagnostics.losses.size()==2
+      &&pressure_diagnostics.losses[0].first==first+480&&pressure_diagnostics.losses[0].frames==240
+      &&pressure_diagnostics.losses[1].first==boundary-240&&pressure_diagnostics.losses[1].frames==240,
+      "ordered pressure did not diagnose the exact discarded overlap");
+    for(const auto& loss:pressure_diagnostics.losses)
+      require(loss.endpoint_uid=="delayed-output"&&loss.first==loss.mapped_first
+        &&std::string_view(loss.reason)=="alignment_pressure_overlap","late pressure diagnosis lost its endpoint or clock");
+
+    // 遅れが続いても、先行する端点を順に出力し、遅着分だけを診断に加える。
+    EndpointMixer sustained(true);EndpointCursor steady,lagging;output.clear();
+    lagging.endpoint_uid="lagging-output";
+    const auto first_arrival=EndpointMixer::ticks_at(first+480);
+    sustained.add(lagging,first,480,b.data(),0,first_arrival,emit);
+    sustained.flush(first+480,first_arrival,emit);
+    constexpr unsigned rounds=40;
+    for(std::uint64_t i=1;i<=EndpointMixer::max_blocks+rounds;++i){
+      const auto now=EndpointMixer::ticks_at(first+(i+1)*480);
+      const auto active_result=sustained.add(steady,first+i*480,480,a.data(),0,now,emit);
+      require(active_result.accepted==480&&!active_result.adjusted,"pressure lost the active endpoint");
+      if(i>EndpointMixer::max_blocks){
+        const auto late_result=sustained.add(lagging,first+(i-EndpointMixer::max_blocks)*480,480,b.data(),0,now,emit);
+        require(active_result.pressure&&late_result.accepted==0&&late_result.discarded==480
+          &&!late_result.adjusted,"sustained pressure did not isolate the late endpoint");
+      }
+      sustained.flush(*lagging.next,now,emit);
+      require(sustained.pending_blocks()<=EndpointMixer::max_blocks,"sustained pressure exceeded the alignment bound");
+    }
+    sustained.flush(std::numeric_limits<std::uint64_t>::max(),EndpointMixer::ticks_at(first+(EndpointMixer::max_blocks+rounds+1)*480),emit);
+    require(output.size()==1+EndpointMixer::max_blocks+rounds,"sustained pressure stopped the active endpoint early");
+    for(std::uint64_t i=1;i<output.size();++i){
+      const auto& packet=output[i];
+      require(packet.position==first+i*480&&packet.frames==480&&packet.samples==a,
+        "sustained pressure changed or duplicated accepted PCM");
+    }
+    const auto& sustained_diagnostics=sustained.diagnostics();
+    require(sustained_diagnostics.pressure_flushes==rounds&&sustained_diagnostics.late_packets==rounds
+      &&sustained_diagnostics.discarded_frames==rounds*480&&sustained_diagnostics.truncated,
+      "sustained pressure lost diagnostic counts after the range limit");
 
     // A control timer can see an empty output FIFO while native alignment
     // still retains an older partial block. Only the acquisition observation
