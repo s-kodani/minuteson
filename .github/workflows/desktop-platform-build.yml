@@ -402,6 +402,13 @@ jobs:
         run: npm ci --prefix app
       - name: Rust formatting
         run: cargo fmt --all --check
+      - name: Enable and report NTFS last-access updates on Windows
+        if: runner.os == 'Windows'
+        run: |
+          fsutil behavior set disablelastaccess 0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          fsutil behavior query disablelastaccess
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Shared Rust core tests
         run: cargo test --workspace --exclude mon-desktop --locked --lib
       - name: macOS Swift compiler and capture regression tests

@@ -289,11 +289,17 @@ fn same_invocation_completion_reuses_evidence_but_detects_file_changes() {
     assert_eq!(checked, (64000, 1));
     assert!(proof.complete(&storage, &saved).unwrap());
     assert_eq!(crate::operation_observation::measurements(), checked);
-    let mut file = File::options()
-        .write(true)
-        .open(base.join("recording.wav"))
-        .unwrap();
-    file.seek(SeekFrom::Start(80)).unwrap();
-    file.write_all(&[99]).unwrap();
-    assert!(proof.complete(&storage, &saved).is_err());
+    let writable = File::options().write(true).open(base.join("recording.wav"));
+    #[cfg(not(windows))]
+    {
+        let mut file = writable.unwrap();
+        file.seek(SeekFrom::Start(80)).unwrap();
+        file.write_all(&[99]).unwrap();
+        assert!(proof.complete(&storage, &saved).is_err());
+    }
+    #[cfg(windows)]
+    {
+        assert_eq!(writable.unwrap_err().raw_os_error(), Some(32));
+        assert!(proof.complete(&storage, &saved).unwrap());
+    }
 }
