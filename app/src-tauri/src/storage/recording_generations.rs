@@ -239,13 +239,14 @@ mod tests {
     #[test]
     fn closed_generation_is_required_for_next_intent() {
         let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
         let owner = uuid::Uuid::new_v4().to_string();
-        let first = allocate(directory.path(), &owner).unwrap();
+        let first = allocate(&root, &owner).unwrap();
         assert!(first.read_dir().unwrap().next().is_none());
-        assert!(allocate(directory.path(), &owner).is_err());
-        finish(directory.path(), &owner, false, true).unwrap();
-        let second = allocate(directory.path(), &owner).unwrap();
-        let parent = Directory::open(directory.path()).unwrap();
+        assert!(allocate(&root, &owner).is_err());
+        finish(&root, &owner, false, true).unwrap();
+        let second = allocate(&root, &owner).unwrap();
+        let parent = Directory::open(&root).unwrap();
         let ledger = Ledger::read(&parent, &owner).unwrap().unwrap();
         assert_eq!(ledger.generations.len(), 2);
         assert!(matches!(ledger.generations[0].ended, Some(End::Exited)));
