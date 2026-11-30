@@ -131,6 +131,7 @@ final class RawRecordingSegments: @unchecked Sendable {
   private var sourceEnd: Int64?
   private var sourceCaptureEnd: Int64?
   private var compactCaptureEnd: Int64?
+  private var normalizedFrames: Int64 = 0
   private let allowsClockRebasing: Bool
   private var alignment = CapturePCMAlignment()
   private var plannedPrefix = CaptureRawPrefix()
@@ -569,7 +570,7 @@ final class RawRecordingSegments: @unchecked Sendable {
     if converter == nil {
       converter = try VoicePCM(rate: rate, channels: channels)
       converterInputFrames = 0
-      converterOutputBase = lock.withLock { compactStats.frames }
+      converterOutputBase = wavSession == nil ? lock.withLock { compactStats.frames } : normalizedFrames
     }
     let mapped =
       try allowsClockRebasing
@@ -599,10 +600,10 @@ final class RawRecordingSegments: @unchecked Sendable {
     guard !pcm.isEmpty else { return }
     let frames = Int64(pcm.count)
     if let wavSession {
-      let saved = lock.withLock { compactStats.frames } + frames
-      let acquired = sourceCredits.prefix { $0.frameEnd <= saved }
+      let normalized = normalizedFrames + frames
+      let acquired = sourceCredits.prefix { $0.frameEnd <= normalized }
         .reduce(Int64(0)) { $0 + $1.nanoseconds }
-      try wavSession.append(
+      let outcome = try wavSession.append(
         lane: lane, epoch: outputEpoch, pcm: pcm, start: start, end: end,
         acquiredNanoseconds: acquired)
       lock.withLock {
@@ -610,21 +611,22 @@ final class RawRecordingSegments: @unchecked Sendable {
         compactStats.channels = 1
         // The shared mixer validates PCM order and timestamps. This separate
         // whole-track map serves diagnostics only and must not revoke audio.
-        if compactStats.clockFailure == nil {
+        if compactStats.clockFailure == nil, let keptFrom = outcome.keptFrom {
           do {
             if compactStats.timing == nil {
               compactStats.timing = try CaptureTrackTiming(
                 sampleRate: 16000, maximumSegments: maximumTotalClockSegments)
             }
             try compactStats.timing?.recordSaved(
-              frames: frames, observation: .timestamp(start), sourceFrame: nil,
+              frames: frames - Int64(outcome.discarded), observation: .timestamp(keptFrom), sourceFrame: nil,
               sourceEpoch: outputEpoch, captureEndNanoseconds: end)
           } catch { compactStats.clockFailure = String(describing: error) }
         }
-        compactStats.frames = saved
+        compactStats.frames += frames - Int64(outcome.discarded)
       }
-      compactCaptureEnd = end
-      while let first = sourceCredits.first, first.frameEnd <= saved {
+      if outcome.keptFrom != nil { compactCaptureEnd = end }
+      normalizedFrames = normalized
+      while let first = sourceCredits.first, first.frameEnd <= normalized {
         sourceCredits.removeFirst()
       }
       return

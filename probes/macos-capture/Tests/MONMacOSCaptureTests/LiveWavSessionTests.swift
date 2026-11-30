@@ -92,6 +92,56 @@ final class LiveWavSessionTests: XCTestCase {
       FileManager.default.fileExists(atPath: root.appendingPathComponent("wav-00000001.json").path))
   }
 
+  func testLateAudioKeepsVerifiedPrefixAndBothLanesContinue() throws {
+    let root = try directory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let writer = try LiveWavSession(
+      output: root, owner: UUID().uuidString.lowercased(), commits: RawSegmentCommitWorker())
+    let start: Int64 = 1_000_000_000
+    let edge = start + 4_000_000_000
+    let frame: Int64 = 62_500
+    try append(writer, lane: "microphone", value: 10_000, frames: 64_000, start: start)
+    try append(writer, lane: "system", value: 10_000, frames: 64_000, start: start)
+    let late = try writer.append(
+      lane: "system", epoch: 0, pcm: [Int16](repeating: 30_000, count: 16),
+      start: edge - 16 * frame, end: edge, acquiredNanoseconds: 0)
+    XCTAssertNil(late.keptFrom)
+    XCTAssertEqual(late.discarded, 16)
+    let partial = try writer.append(
+      lane: "system", epoch: 0, pcm: [Int16](repeating: 5000, count: 24),
+      start: edge - 16 * frame, end: edge + 8 * frame, acquiredNanoseconds: 0)
+    XCTAssertEqual(partial.keptFrom, edge)
+    XCTAssertEqual(partial.discarded, 16)
+    let future = try XCTUnwrap(PCMInputLevel.nowNanoseconds()) + 120_000_000_000
+    let invalid = try writer.append(
+      lane: "system", epoch: 0, pcm: [Int16](repeating: 30_000, count: 16),
+      start: future, end: future + 16 * frame, acquiredNanoseconds: 0)
+    XCTAssertNil(invalid.keptFrom)
+    try append(writer, lane: "microphone", value: 1000, frames: 12, start: edge)
+    try writer.observeUnreceived(lane: "system", through: edge + 16 * frame)
+    try writer.observeUnreceived(lane: "microphone", through: edge + 16 * frame)
+    try writer.closeLane("microphone")
+    try writer.closeLane("system")
+    try writer.finish()
+    XCTAssertTrue(writer.snapshot().producerClosed)
+    XCTAssertEqual(writer.snapshot().frames, 64_016)
+    let wav = try Data(contentsOf: root.appendingPathComponent("recording.wav"))
+    let expected = [Int16](repeating: 10_000, count: 64_000)
+      + [Int16](repeating: 3000, count: 8) + [Int16](repeating: 1000, count: 4) + [0, 0, 0, 0]
+    let sampleBytes = expected.map(\.littleEndian).withUnsafeBytes { Data($0) }
+    XCTAssertEqual(wav.dropFirst(80), sampleBytes)
+    let first = try Data(contentsOf: root.appendingPathComponent("wav-00000001.json"))
+    let second = try Data(contentsOf: root.appendingPathComponent("wav-00000002.json"))
+    let receipt = try XCTUnwrap(JSONSerialization.jsonObject(with: second) as? [String: Any])
+    func hash(_ data: Data) -> String {
+      SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+    XCTAssertEqual(receipt["pcmSHA256"] as? String, hash(Data(sampleBytes.suffix(32))))
+    XCTAssertEqual(receipt["previousEntrySHA256"] as? String, hash(first))
+    XCTAssertEqual(receipt["missingRanges"] as? [[Int]], [[64_012, 64_016]])
+    XCTAssertEqual(writer.snapshot().lastEntrySHA256, hash(second))
+  }
+
   func testUnprovenStopPreservesAcceptedTailWithoutPublishingClosure() throws {
     let root = try directory()
     defer { try? FileManager.default.removeItem(at: root) }

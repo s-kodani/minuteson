@@ -4,6 +4,7 @@ import { useTranscriptAudio } from "./transcript-audio";
 import { meetingPlaybackModes, preferredMeetingPlaybackMode, type MeetingPlaybackMode, type MeetingPlaybackStartReference } from "./meeting-playback-state";
 import { validateAudioSummary, type MeetingAudioSummary } from "./minutes-audio-state";
 import { IssueNotice } from "./toast";
+import { formatElapsed } from "./session";
 
 type MeetingAudio = ReturnType<typeof useTranscriptAudio> & {
   meetingId: string | null; mode: MeetingPlaybackMode; modes: MeetingPlaybackMode[];
@@ -59,6 +60,14 @@ export function MeetingAudioProvider({ meetingId, sourceType, active, navigation
   const playReference = (reference: MeetingPlaybackStartReference) => available && summary
     ? audio.startMeetingAt(mode, reference, summary.durationUs) : Promise.resolve();
   return <MeetingAudioContext.Provider value={{ ...audio, meetingId, mode, modes, canPlay:available && !storageReadOnly, canInspectSource, locked, summaryError, durationUs, changeMode, playReference }}>
-    {children}{active && <><IssueNotice scope={meetingId ?? "meeting"} type="meeting-audio-summary" label="保存音声の確認" message={summaryError} />{audio.controls}</>}
+    {children}{active && <><IssueNotice scope={meetingId ?? "meeting"} type="meeting-audio-summary" label="保存音声の確認" message={summaryError} />
+      {matchingSummary && !!summary.interruptions?.length && <details>
+        <summary>録音音声の欠落箇所</summary>
+        <ul>{summary.interruptions.map(({ startUs, endUs }, index) => <li key={index}>
+          {formatElapsed(startUs / 1000)}{endUs === null
+            ? "（欠けた時間を確認できません）" : " ～ " + formatElapsed(Math.ceil(endUs / 1_000_000) * 1000)}
+        </li>)}</ul>
+      </details>}
+      {audio.controls}</>}
   </MeetingAudioContext.Provider>;
 }

@@ -194,14 +194,32 @@ impl Storage {
         if self.closed_input_recording(meeting, owner)?.is_none() {
             return Err("保存後通知の対象が見つからないか録音が終了していません".into());
         }
-        let directory = crate::input_levels::open_capture_directory(
-            &self
-                .root
-                .join("meetings")
-                .join(meeting)
-                .join("audio")
-                .join(owner),
-        )?;
+        let base = self
+            .root
+            .join("meetings")
+            .join(meeting)
+            .join("audio")
+            .join(owner);
+        let session = super::publication_files::Directory::open(&base)?;
+        let mut directory = session
+            .file
+            .try_clone()
+            .map_err(|error| error.to_string())?;
+        if let Some(ledger) = super::recording_generations::Ledger::read(&session, owner)? {
+            for generation in ledger.generations.iter().rev() {
+                let path = base
+                    .join(super::recording_generations::SOURCES)
+                    .join(generation.leaf());
+                if !path.try_exists().map_err(|error| error.to_string())? {
+                    continue;
+                }
+                let generation = super::publication_files::Directory::open(&path)?;
+                if generation.optional("input-events.json", false)?.is_some() {
+                    directory = generation.file;
+                    break;
+                }
+            }
+        }
         self.verify_closed_input_storage()?;
         Ok(directory)
     }

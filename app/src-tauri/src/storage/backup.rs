@@ -223,7 +223,13 @@ impl Storage {
              OR EXISTS(SELECT 1 FROM analysis_revisions WHERE publication_state='building')",
             [], |r| r.get(0),
         ).map_err(|e| e.to_string())?;
-        if active {
+        let recording_owner = self
+            .meeting_owners
+            .lock()
+            .map_err(|error| error.to_string())?
+            .values()
+            .any(|work| work.values().any(|owner| owner.kind == "recording"));
+        if active || recording_owner {
             return Err(
                 "録音・AI処理・モデル準備・取り込み・書き出しが停止してから保存領域を操作してください".into(),
             );

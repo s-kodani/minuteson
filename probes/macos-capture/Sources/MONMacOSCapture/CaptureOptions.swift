@@ -38,6 +38,7 @@ struct Options {
   var captureTestOwner: String? = nil
   var captureTestLeaseFD: Int32? = nil
   var captureFormat: String? = nil
+  var generationLease = false
   var writesWav: Bool { captureFormat == "wav-v1" }
 
   static func parse(_ arguments: [String]) throws -> Self {
@@ -57,6 +58,7 @@ struct Options {
     var captureTestOwner: String?
     var captureTestLeaseFD: Int32?
     var captureFormat: String?
+    var generationLease = false
     var seen = Set<String>()
     var index = 0
     while index < arguments.count {
@@ -65,6 +67,8 @@ struct Options {
         throw ProbeError.usage("duplicate argument: \(argument)")
       }
       switch argument {
+      case "--generation-lease":
+        generationLease = true
       case "--capture-format":
         index += 1
         guard index < arguments.count, arguments[index] == "wav-v1" else {
@@ -213,6 +217,9 @@ struct Options {
         throw ProbeError.usage("wav-v1 requires an owned recording or five-second test")
       }
     }
+    if generationLease && (!untilStopped || inputLevelOwner == nil || captureFormat != "wav-v1") {
+      throw ProbeError.usage("録音世代の書込み権には録音セッションが必要です")
+    }
     return Self(
       // Foundation rewrites /private/tmp and /private/var into symlink aliases
       // even when the native owner supplied a canonical path. Ordinary owned
@@ -225,7 +232,8 @@ struct Options {
       mode: mode, backend: backend, targetPIDs: targetPIDs, stopOnFile: stopOnFile,
       parentPID: parentPID, microphoneUID: microphoneUID, applicationIdentity: applicationIdentity,
       inputLevelOwner: inputLevelOwner, captureTestOwner: captureTestOwner,
-      captureTestLeaseFD: captureTestLeaseFD, captureFormat: captureFormat)
+      captureTestLeaseFD: captureTestLeaseFD, captureFormat: captureFormat,
+      generationLease: generationLease)
   }
 
   func shouldContinueRecording(

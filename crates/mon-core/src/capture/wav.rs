@@ -18,6 +18,9 @@ const INVALID: &str = "invalid single WAV recording evidence";
 const MAX_BLOCK: usize = 4096;
 pub const MAX_CHECKPOINT_FRAMES: u64 = RATE as u64 * 4 + MAX_BLOCK as u64;
 const MAX_HALO: usize = 1100;
+const FRAME_NANOSECONDS: i64 = 1_000_000_000 / RATE as i64;
+const MAX_CLOCK_LEAD_NANOSECONDS: i64 = 60_000_000_000;
+const INVALID_CLOCK_HOLDBACK_NANOSECONDS: i64 = 250_000_000;
 
 /// Reserve ds64's complete footprint from the start, keeping PCM at offset 80
 /// when an initially ordinary RIFF crosses the 32-bit size limit.
@@ -238,6 +241,30 @@ struct Lane {
     filter: Option<((usize, i64), Filter)>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RecordingInputIssue {
+    MixedFrontier,
+    LaneOverlap,
+    InvalidTime,
+    FutureTime,
+    ClockRatio,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum RecordingInputError {
+    InvalidInput,
+    Order,
+    Capacity,
+    Unavailable,
+}
+
+pub struct RecordingInput {
+    pub discarded: usize,
+    pub kept_from: Option<i64>,
+    pub issue: Option<RecordingInputIssue>,
+    pub through: i64,
+}
+
 /// Ordered normalized PCM enters on one DSP owner; completed mixed blocks
 /// leave through a borrowed callback for the independent native save worker.
 pub struct LiveMixer {
@@ -285,6 +312,109 @@ impl LiveMixer {
         result
     }
 
+    /// 収録済みの区間を保持し、遅着した入力のうち重ならないサンプルを受け入れる。
+    /// 時刻を信用できない入力はシーケンスだけ進め、確定位置や時刻原点には反映しない。
+    pub fn push_recording(
+        &mut self,
+        lane: u32,
+        epoch: u64,
+        sequence: u64,
+        samples: &[i16],
+        start: i64,
+        end: i64,
+        observed: i64,
+    ) -> Result<RecordingInput, RecordingInputError> {
+        let result =
+            self.push_recording_inner(lane, epoch, sequence, samples, start, end, observed);
+        if result.is_err() {
+            self.failed = true;
+        }
+        result
+    }
+
+    fn push_recording_inner(
+        &mut self,
+        lane: u32,
+        epoch: u64,
+        sequence: u64,
+        samples: &[i16],
+        start: i64,
+        end: i64,
+        observed: i64,
+    ) -> Result<RecordingInput, RecordingInputError> {
+        use RecordingInputError as Error;
+        use RecordingInputIssue as Issue;
+
+        if self.failed || self.finished {
+            return Err(Error::Unavailable);
+        }
+        if lane > 1 || samples.is_empty() || samples.len() > MAX_BLOCK {
+            return Err(Error::InvalidInput);
+        }
+        let source = &self.lanes[lane as usize];
+        if source.sequence.checked_add(1) != Some(sequence) || epoch < source.epoch {
+            return Err(Error::Order);
+        }
+        let width = end.checked_sub(start);
+        let count = samples.len();
+        let (discarded, kept_from, issue) = match width {
+            Some(width) if start >= 0 && width > 0 => {
+                if observed >= 0 && end > observed.saturating_add(MAX_CLOCK_LEAD_NANOSECONDS) {
+                    (count, None, Some(Issue::FutureTime))
+                } else if !Self::valid_clock_ratio(count, width) {
+                    (count, None, Some(Issue::ClockRatio))
+                } else {
+                    let mixed = self
+                        .origin
+                        .filter(|_| self.emitted > 0)
+                        .map_or(0, |origin| {
+                            let end = i128::from(origin)
+                                + i128::from(self.emitted) * i128::from(FRAME_NANOSECONDS);
+                            i64::try_from(end).unwrap_or(i64::MAX)
+                        });
+                    let lane_end = source.last_end.unwrap_or(0);
+                    let boundary = mixed.max(lane_end);
+                    let skipped = ((boundary.saturating_sub(start).max(0) as u128) * count as u128)
+                        .div_ceil(width as u128)
+                        .min(count as u128) as usize;
+                    let kept = (skipped < count)
+                        .then(|| start + (width as u128 * skipped as u128 / count as u128) as i64);
+                    let issue = (skipped != 0).then_some(if mixed >= lane_end {
+                        Issue::MixedFrontier
+                    } else {
+                        Issue::LaneOverlap
+                    });
+                    (skipped, kept, issue)
+                }
+            }
+            _ => (count, None, Some(Issue::InvalidTime)),
+        };
+
+        if let Some(start) = kept_from {
+            self.admit_pcm(lane, epoch, sequence, &samples[discarded..], start, end)
+                .map_err(|_| Error::Capacity)?;
+        } else {
+            let other_through = self.lanes[1 - lane as usize].through;
+            let source = &mut self.lanes[lane as usize];
+            source.sequence = sequence;
+            source.epoch = epoch;
+            if matches!(
+                issue,
+                Some(Issue::InvalidTime | Issue::FutureTime | Issue::ClockRatio)
+            ) {
+                // 無効な時計が続いても、相手の入力と観測時刻が裏付ける範囲を混合できる。
+                let observed_through = observed.saturating_sub(INVALID_CLOCK_HOLDBACK_NANOSECONDS);
+                source.through = source.through.max(other_through.min(observed_through));
+            }
+        }
+        Ok(RecordingInput {
+            discarded,
+            kept_from,
+            issue,
+            through: self.lanes[lane as usize].through,
+        })
+    }
+
     fn push_inner(
         &mut self,
         lane: u32,
@@ -311,19 +441,10 @@ impl LiveMixer {
         {
             return Err("live WAV PCM predates mixed frontier");
         }
-        let width = (end - start) as u128 * u128::from(RATE);
-        let signal = samples.len() as u128 * 1_000_000_000;
-        if signal > width * 64
-            || width > signal * 64
-            || self
-                .buffered_samples
-                .checked_add(samples.len())
-                .is_none_or(|n| n * 2 > limits::MAX_STORAGE_PENDING_BYTES as usize)
-            || self.buffered_spans >= limits::MAX_STORAGE_PENDING_JOBS as usize
-        {
+        if !Self::valid_clock_ratio(samples.len(), end - start) {
             return Err("live WAV PCM capacity exceeded");
         }
-        let source = &mut self.lanes[lane as usize];
+        let source = &self.lanes[lane as usize];
         if sequence
             != source
                 .sequence
@@ -334,6 +455,33 @@ impl LiveMixer {
         {
             return Err("live WAV input order mismatch");
         }
+        self.admit_pcm(lane, epoch, sequence, samples, start, end)
+    }
+
+    fn valid_clock_ratio(count: usize, width: i64) -> bool {
+        let width = width as u128 * u128::from(RATE);
+        let signal = count as u128 * 1_000_000_000;
+        signal <= width * 64 && width <= signal * 64
+    }
+
+    fn admit_pcm(
+        &mut self,
+        lane: u32,
+        epoch: u64,
+        sequence: u64,
+        samples: &[i16],
+        start: i64,
+        end: i64,
+    ) -> Result<(), &'static str> {
+        if self
+            .buffered_samples
+            .checked_add(samples.len())
+            .is_none_or(|n| n * 2 > limits::MAX_STORAGE_PENDING_BYTES as usize)
+            || self.buffered_spans >= limits::MAX_STORAGE_PENDING_JOBS as usize
+        {
+            return Err("live WAV PCM capacity exceeded");
+        }
+        let source = &mut self.lanes[lane as usize];
         let received = source
             .received
             .checked_add(samples.len() as u64)
@@ -350,9 +498,9 @@ impl LiveMixer {
         source.last_end = Some(end);
         source.through = source.through.max(end);
         self.origin = Some(if self.emitted == 0 {
-            origin.min(start)
+            self.origin.map_or(start, |origin| origin.min(start))
         } else {
-            origin
+            self.origin.unwrap_or(start)
         });
         self.buffered_samples += samples.len();
         self.buffered_spans += 1;
@@ -778,6 +926,70 @@ mod tests {
             .push(1, 1, 1, &[1000; 16], 1_000_000, 2_000_000)
             .is_err());
         assert_eq!(output, [9000; 16]);
+    }
+
+    #[test]
+    fn recording_discards_invalid_clock_without_advancing_the_origin_or_lanes() {
+        let mut mixer = LiveMixer::new();
+        let invalid = mixer.push_recording(0, 1, 1, &[200; 16], 1, 0, 0).unwrap();
+        assert_eq!(invalid.issue, Some(RecordingInputIssue::InvalidTime));
+        assert_eq!(invalid.discarded, 16);
+        let future = mixer
+            .push_recording(0, 2, 2, &[200; 16], 120_000_000_000, 120_001_000_000, 0)
+            .unwrap();
+        assert_eq!(future.issue, Some(RecordingInputIssue::FutureTime));
+        assert_eq!(future.kept_from, None);
+        let ratio = mixer.push_recording(1, 1, 1, &[200; 16], 0, 1, 0).unwrap();
+        assert_eq!(ratio.issue, Some(RecordingInputIssue::ClockRatio));
+        mixer
+            .push_recording(0, 2, 3, &[100; 16], 2_000_000, 3_000_000, 3_000_000)
+            .unwrap();
+        mixer.advance(1, 1, 3_000_000).unwrap();
+        mixer
+            .finish(&mut |pcm, first, origin, coverage| {
+                assert_eq!((first, origin, coverage), (0, 2_000_000, 1));
+                assert_eq!(pcm, &[100; 16]);
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn recording_admission_distinguishes_capacity_and_sequence_contract() {
+        let mut out_of_order = LiveMixer::new();
+        assert!(matches!(
+            out_of_order.push_recording(0, 0, 2, &[1], 0, FRAME_NANOSECONDS, 0),
+            Err(RecordingInputError::Order)
+        ));
+        let mut at_capacity = LiveMixer::new();
+        for block in 0..limits::MAX_STORAGE_PENDING_JOBS {
+            let start = i64::from(block) * FRAME_NANOSECONDS;
+            at_capacity
+                .push_recording(
+                    0,
+                    0,
+                    u64::from(block) + 1,
+                    &[1],
+                    start,
+                    start + FRAME_NANOSECONDS,
+                    start,
+                )
+                .unwrap();
+        }
+        let blocks = limits::MAX_STORAGE_PENDING_JOBS;
+        let start = i64::from(blocks) * FRAME_NANOSECONDS;
+        assert!(matches!(
+            at_capacity.push_recording(
+                0,
+                0,
+                u64::from(blocks) + 1,
+                &[1],
+                start,
+                start + FRAME_NANOSECONDS,
+                start
+            ),
+            Err(RecordingInputError::Capacity)
+        ));
     }
 
     #[test]

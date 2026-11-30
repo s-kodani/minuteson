@@ -42,7 +42,7 @@ class PacketClock {
   void begin_stream(bool matching_position_rate=true){have_observation_=false;estimated_=false;remainder_=0;matching_position_rate_=matching_position_rate;++stream_epoch;}
   PacketTime observe(std::uint32_t frames,std::uint64_t raw,
                      std::uint64_t position,std::uint32_t flags,std::uint64_t arrival,
-                     std::uint64_t minimum_start=0) {
+                     std::uint64_t minimum_start=0,bool preserve_late_time=false) {
     const bool discontinuity=(flags&1)!=0, timestamp_error=(flags&4)!=0;
     const bool equal=have_observation_&&raw==previous_raw_;
     const bool reversed=have_observation_&&raw<previous_raw_;
@@ -71,7 +71,8 @@ class PacketClock {
           const auto missing=position-previous_position_-previous_frames_;
           // A corrupted device counter must not generate an unbounded gap.
           // Larger/unknown gaps remain explicitly estimated in diagnostics.
-          if(missing<=std::uint64_t(rate_)*60) {
+          if(missing<=std::uint64_t(rate_)*60
+            &&missing*10000000/rate_<=std::max(arrival,previous_end_)-previous_end_) {
             time=add(time,frame_ticks(missing));recovered_gap=missing!=0;source="device_position";++device_fallbacks;
           } else {source="sample_count";++frame_fallbacks;reason="device_position_jump";}
         } else {source="sample_count";++frame_fallbacks;if(std::string_view(reason)=="none")reason="device_position_uncorrelated";}
@@ -87,7 +88,8 @@ class PacketClock {
     // fallback then lags WAV output from the other lane. Rebase this complete
     // packet once, and carry the corrected end into subsequent observations.
     const auto before_frontier=time;
-    const auto frontier_adjustment=time<minimum_start?minimum_start-time:0;
+    // 信頼できる WASAPI 時刻を残し、ミキサーで出力済みの範囲だけを除く。
+    const auto frontier_adjustment=time<minimum_start&&(!preserve_late_time||estimated_)?minimum_start-time:0;
     if(frontier_adjustment){
       if(!estimated_)++estimated_packets;
       estimated_=true;time=minimum_start;++frontier_rebases;

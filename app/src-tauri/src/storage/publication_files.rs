@@ -388,16 +388,24 @@ impl Directory {
         &self,
         leaf: &str,
     ) -> Result<Option<(Vec<u8>, Stamp)>, String> {
+        self.read_json_with_limit(leaf, 512 * 1024)
+    }
+
+    pub(in crate::storage) fn read_json_with_limit(
+        &self,
+        leaf: &str,
+        limit: u64,
+    ) -> Result<Option<(Vec<u8>, Stamp)>, String> {
         let Some(mut file) = self.optional(leaf, false)? else {
             return Ok(None);
         };
         let stamp = Stamp::read(&file)?;
-        if stamp.size == 0 || stamp.size > 512 * 1024 {
+        if stamp.size == 0 || stamp.size > limit {
             return Err("音声保存確定記録が容量上限外です".into());
         }
         let mut bytes = Vec::new();
         (&mut file)
-            .take(512 * 1024 + 1)
+            .take(limit + 1)
             .read_to_end(&mut bytes)
             .map_err(|e| e.to_string())?;
         if bytes.len() as u64 != stamp.size {
@@ -518,8 +526,18 @@ impl Directory {
         value: &impl Serialize,
         previous: Option<&Stamp>,
     ) -> Result<(), String> {
+        self.json_with_limit(leaf, value, previous, 512 * 1024)
+    }
+
+    pub(in crate::storage) fn json_with_limit(
+        &self,
+        leaf: &str,
+        value: &impl Serialize,
+        previous: Option<&Stamp>,
+        limit: u64,
+    ) -> Result<(), String> {
         let bytes = serde_json::to_vec(value).map_err(|e| e.to_string())?;
-        if bytes.len() > 512 * 1024 {
+        if bytes.len() as u64 > limit {
             return Err("音声保存確定記録が大きすぎます".into());
         }
         self.json_bytes(leaf, &bytes, previous)
