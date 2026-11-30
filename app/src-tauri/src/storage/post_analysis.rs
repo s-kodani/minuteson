@@ -10,6 +10,8 @@ use crate::{
     local_engine::resident,
 };
 
+const INPUT_CHANGED: &str = "編集内容や人物登録が変わったため、後続処理を停止しました。保存済みの文字起こしと編集は保持されています。発言一覧の「声の登録・照合」で最新の内容を照合できます。話者補完からやり直すには「文字起こしを再生成」を選んでください。";
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct Execution {
@@ -124,7 +126,7 @@ fn record_fixed(
         completion_enabled: enabled,
         completion: completion_preferences::load(tx)?.payload,
         matching: voice_preferences::load(tx)?.payload,
-        book_hash: voice::book_hash(tx)?,
+        book_hash: voice::matching_book_hash(tx)?,
         execution: result.ok(),
     };
     let text = serde_json::to_string(&policy).map_err(|e| e.to_string())?;
@@ -134,6 +136,39 @@ fn record_fixed(
     let now = now_ms()?;
     tx.execute("INSERT INTO post_analysis_intents(id,meeting_id,analysis_id,current_analysis_id,working_hash,spec_json,spec_hash,phase,completion_operation_id,matching_operation_id,error_message,created_at,updated_at) VALUES(?1,?2,?3,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11) ON CONFLICT(analysis_id) DO NOTHING",
         params![Uuid::new_v4().to_string(),meeting,analysis,working_hash,text,mon_core::hash::sha256_hex(text.as_bytes()),phase,Uuid::new_v4().to_string(),Uuid::new_v4().to_string(),error,now]).map_err(|e|e.to_string())?;
+    Ok(())
+}
+
+pub(super) fn handoff_after_consolidation(
+    tx: &rusqlite::Transaction<'_>,
+    source: &AnalysisView,
+    draft: Option<&TranscriptDraft>,
+) -> Result<(), String> {
+    let pending: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM post_analysis_intents WHERE meeting_id=?1 AND current_analysis_id=?2 AND phase IN ('completion_pending','matching_pending'))",
+        params![source.meeting_id, source.id],
+        |row| row.get(0),
+    ).map_err(|e| e.to_string())?;
+    if !pending {
+        return Ok(());
+    }
+    let previous = voice::working_hash(source, draft)?;
+    let (current, _, working) = voice::working(tx, &source.meeting_id)?;
+    // 統合前の確定版と下書きが固定条件に一致する場合だけ、統合後の版を引き継ぐ。
+    tx.execute(
+        "UPDATE post_analysis_intents SET current_analysis_id=?1,working_hash=?2,updated_at=?3
+         WHERE meeting_id=?4 AND current_analysis_id=?5 AND working_hash=?6
+           AND phase IN ('completion_pending','matching_pending')",
+        params![
+            current.id,
+            working,
+            now_ms()?,
+            source.meeting_id,
+            source.id,
+            previous
+        ],
+    )
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 pub(super) fn record_after_completion(
@@ -205,12 +240,14 @@ impl Intent {
         working: &str,
     ) -> Result<(), String> {
         let current = read(tx, &self.id)?;
-        if current.current_analysis_id != analysis
-            || current.working_hash != working
+        if self.current_analysis_id != analysis
+            || self.working_hash != working
+            || current.current_analysis_id != self.current_analysis_id
+            || current.working_hash != self.working_hash
             || current.phase != self.phase
-            || voice::book_hash(tx)? != self.policy.book_hash
+            || !voice::matching_book_hash_matches(tx, &self.policy.book_hash)?
         {
-            return Err("保存確定後に会議・人物登録または後続処理が変更されています".into());
+            return Err(INPUT_CHANGED.into());
         }
         Ok(())
     }
@@ -253,27 +290,61 @@ impl Intent {
     }
 }
 
+#[cfg(all(test, any(target_os = "macos", windows)))]
+#[path = "post_analysis_voice_tests.rs"]
+mod voice_tests;
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
     fn saved(root: &Path) -> (Storage, String) {
         let (storage, meeting) = crate::storage::analysis_flows::tests::fixture(root);
-        storage.ensure_analysis_flow(&meeting).unwrap();
+        save_analysis(&storage, &meeting);
+        (storage, meeting)
+    }
+
+    fn save_analysis(storage: &Storage, meeting: &str) {
+        storage.ensure_analysis_flow(meeting).unwrap();
         for _ in 0..2 {
-            crate::analysis_flow::advance(&storage, &|| false, &|_| {}).unwrap();
+            crate::analysis_flow::advance(storage, &|| false, &|_| {}).unwrap();
             let job = storage.acquire_local_inference_job().unwrap().unwrap();
             match job.kind {
                 JobKind::Transcription => {
-                    crate::transcription::process(&storage, &job.id, &|| false, &|_| {}).unwrap();
+                    crate::transcription::process(storage, &job.id, &|| false, &|_| {}).unwrap();
                 }
                 JobKind::Diarization => {
-                    crate::diarization::process(&storage, &job.id, &|| false, &|_| {}).unwrap();
+                    crate::diarization::process(storage, &job.id, &|| false, &|_| {}).unwrap();
                 }
                 _ => panic!("unexpected fixture job"),
             }
         }
-        crate::analysis_flow::advance(&storage, &|| false, &|_| {}).unwrap();
-        (storage, meeting)
+        crate::analysis_flow::advance(storage, &|| false, &|_| {}).unwrap();
+    }
+
+    #[test]
+    fn automatic_analysis_saves_followup_for_an_existing_voice_registry() {
+        let root = tempfile::tempdir().unwrap();
+        let (storage, meeting) = crate::storage::analysis_flows::tests::fixture(root.path());
+        crate::storage::voice::tests::seed_person(&storage, &meeting);
+        save_analysis(&storage, &meeting);
+        let context = storage.voice_context(&meeting).unwrap();
+        assert_eq!(context.people[0].samples.len(), 1);
+        storage.drain_post_analysis(&|| false).unwrap();
+        let db = storage.connection.lock().unwrap();
+        let id: String = db
+            .query_row(
+                "SELECT id FROM post_analysis_intents WHERE meeting_id=?1",
+                [&meeting],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let intent = read(&db, &id).unwrap();
+        assert_eq!(intent.current_analysis_id, context.analysis_id);
+        assert_eq!(intent.working_hash, context.working_hash);
+        assert_eq!(intent.policy.book_hash, context.book_hash);
+        // 既存の文字起こしフィクスチャの発言は照合に必要な1秒に満たない。
+        assert!(context.windows.is_empty());
+        assert_eq!(intent.phase, "completed");
     }
     #[test]
     fn saved_transcript_and_one_frozen_intent_survive_reopen_without_callback() {
@@ -835,23 +906,31 @@ impl Storage {
         intent: &Intent,
         phase: &str,
         error: Option<&str>,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let id = &intent.id;
-        let db = self
+        let mut db = self
             .connection
             .lock()
             .map_err(|_| "DBロックを取得できません")?;
-        // Another producer may atomically publish completion while this drain
-        // is inspecting its old job snapshot. Never overwrite that handoff.
-        let changed=db.execute(
+        let tx = db.transaction().map_err(|e| e.to_string())?;
+        // 補完や自動発言統合が引き継いだ意図を、古い状態から上書きしない。
+        let changed=tx.execute(
             "UPDATE post_analysis_intents SET phase=?1,error_message=?2,updated_at=?3 WHERE id=?4 AND phase=?5 AND current_analysis_id=?6 AND working_hash=?7",
             params![phase, error, now_ms()?, id,intent.phase,intent.current_analysis_id,intent.working_hash],
         )
         .map_err(|e| e.to_string())?;
-        if phase == "blocked" && changed == 1 {
-            db.execute("UPDATE analysis_flows SET error_message=?1 WHERE stage='review' AND meeting_id=(SELECT meeting_id FROM post_analysis_intents WHERE id=?2)",params![error,id]).map_err(|e|e.to_string())?;
+        if error.is_some() && changed == 1 {
+            tx.execute(
+                "UPDATE analysis_flows SET error_message=?1 WHERE stage='review' AND meeting_id=(
+                   SELECT i.meeting_id FROM post_analysis_intents i WHERE i.id=?2 AND NOT EXISTS(
+                     SELECT 1 FROM post_analysis_intents newer WHERE newer.meeting_id=i.meeting_id AND newer.rowid>i.rowid
+                   )
+                 )",
+                params![error,id],
+            ).map_err(|e|e.to_string())?;
         }
-        Ok(())
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(changed == 1)
     }
     pub(crate) fn drain_post_analysis(&self, cancelled: &impl Fn() -> bool) -> Result<(), String> {
         // Publication callbacks and the worker can both request a drain. A
@@ -932,9 +1011,15 @@ impl Storage {
                     break;
                 }
                 if let Err(error) = self.advance_followup(&intent) {
-                    self.followup_phase(&intent, "blocked", Some(&error))?;
-                    crate::internal_logs::report_error("post_analysis", &error);
-                    break;
+                    let phase = if error == INPUT_CHANGED {
+                        "stale"
+                    } else {
+                        "blocked"
+                    };
+                    if self.followup_phase(&intent, phase, Some(&error))? {
+                        crate::internal_logs::report_error("post_analysis", &error);
+                        break;
+                    }
                 }
                 let next = {
                     let db = self
@@ -943,13 +1028,27 @@ impl Storage {
                         .map_err(|_| "DBロックを取得できません")?;
                     read(&db, &id)?
                 };
-                if next.phase == intent.phase {
+                if next.phase == intent.phase
+                    && next.current_analysis_id == intent.current_analysis_id
+                    && next.working_hash == intent.working_hash
+                {
                     break;
                 }
             }
         }
         Ok(())
     }
+
+    fn check_followup_inputs(&self, intent: &Intent) -> Result<(), String> {
+        let mut db = self
+            .connection
+            .lock()
+            .map_err(|_| "DBロックを取得できません")?;
+        let tx = db.transaction().map_err(|e| e.to_string())?;
+        let (view, _, hash) = voice::working(&tx, &intent.meeting_id)?;
+        intent.check(&tx, &view.id, &hash)
+    }
+
     fn advance_followup(&self, intent: &Intent) -> Result<(), String> {
         if matches!(
             intent.phase.as_str(),
@@ -964,6 +1063,10 @@ impl Storage {
                 }
                 .ok_or("後続ジョブの参照がありません")?,
             )?;
+            if job.state == "failed" {
+                // 実行中に編集・登録が変わった場合も、最新の条件でやり直す案内を出す。
+                self.check_followup_inputs(intent)?;
+            }
             if matches!(job.state.as_str(), "failed" | "cancelled") {
                 return Err(
                     "後続処理が完了していません。通常の再生成で対象を再確認してください".into(),
@@ -973,7 +1076,8 @@ impl Storage {
                 return Ok(());
             }
             if !completion {
-                return self.followup_phase(intent, "completed", None);
+                self.followup_phase(intent, "completed", None)?;
+                return Ok(());
             }
             let mut db = self
                 .connection
@@ -990,33 +1094,14 @@ impl Storage {
             {
                 drop(tx);
                 drop(db);
-                return self.followup_phase(
-                    intent,
-                    "stale",
-                    Some("補完後に会議が変更されています"),
-                );
+                self.followup_phase(intent, "stale", Some(INPUT_CHANGED))?;
+                return Ok(());
             }
             tx.execute("UPDATE post_analysis_intents SET phase='matching_pending',current_analysis_id=?1,working_hash=?2,updated_at=?3 WHERE id=?4 AND phase='completion_enqueued'",params![view.id,hash,now_ms()?,intent.id]).map_err(|e|e.to_string())?;
             tx.commit().map_err(|e| e.to_string())?;
             return Ok(());
         }
-        {
-            let mut db = self
-                .connection
-                .lock()
-                .map_err(|_| "DBロックを取得できません")?;
-            let tx = db.transaction().map_err(|e| e.to_string())?;
-            let (view, _, hash) = voice::working(&tx, &intent.meeting_id)?;
-            if intent.check(&tx, &view.id, &hash).is_err() {
-                drop(tx);
-                drop(db);
-                return self.followup_phase(
-                    intent,
-                    "stale",
-                    Some("保存確定後に会議または人物登録が変更されています"),
-                );
-            }
-        }
+        self.check_followup_inputs(intent)?;
         if intent.phase == "completion_pending" {
             if self.enqueue_completion_intent(intent)?.is_none() {
                 self.followup_phase(intent, "matching_pending", None)?;
@@ -1024,7 +1109,8 @@ impl Storage {
         } else if intent.phase == "matching_pending" {
             let context = self.voice_context(&intent.meeting_id)?;
             if context.windows.is_empty() || context.people.iter().all(|p| p.samples.is_empty()) {
-                return self.followup_phase(intent, "completed", None);
+                self.followup_phase(intent, "completed", None)?;
+                return Ok(());
             }
             self.start_automatic_voice_intent(
                 voice::Start {
