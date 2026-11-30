@@ -27,7 +27,7 @@ SHERPA_COMMIT = "11afbd009a7f8c08f4bcf2fc1b265d0df4670fbf"
 SHERPA_LICENSE_SHA = "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
 HEADER_SHA = "2a1b95084be8fd1deb3228fcad2fd3f7f0258b64582f7402281ec174c7b7f4ce"
 NAMES = {"whisper": "mon-whisper-worker", "llama": "mon-llama-worker", "sherpa": "mon-sherpa-worker", "asr-transducer": "mon-transducer-worker"}
-WHISPER_WHOLE_INPUT_PROTOCOL = 1
+WHISPER_WHOLE_INPUT_PROTOCOL = 2
 
 
 def verify_whisper_protocol(worker):
@@ -37,12 +37,15 @@ def verify_whisper_protocol(worker):
     if os.name == "nt":
         environment = {key: os.environ[key] for key in ("SystemRoot", "WINDIR") if key in os.environ}
     resident = {"protocol": 1, "id": 1}
-    whole = {"protocol": WHISPER_WHOLE_INPUT_PROTOCOL, "attemptId": "00000000-0000-4000-8000-000000000000"}
+    whole = {"protocol": 1, "attemptId": "00000000-0000-4000-8000-000000000000"}
     probes = (
         ("--mon-resident-v1", [dict(resident, op="init"), dict(resident, id=2, op="shutdown")],
          [dict(resident, op="ready", message="canonical_pcm_range_v1")]),
         ("--mon-whisper-whole-v1", [dict(whole, op="init", mode="whisperWholeInput"), dict(whole, op="cancel")],
          [dict(whole, op="ready", capability="whisper_whole_input_v1", resultSchemaVersion=1),
+          dict(whole, op="cancelled")]),
+        ("--mon-whisper-whole-v1", [dict(whole, op="init", mode="whisperWholeInputDevice"), dict(whole, op="cancel")],
+         [dict(whole, op="ready", capability="whisper_whole_input_device_v1", resultSchemaVersion=1),
           dict(whole, op="cancelled")]),
     )
     with tempfile.TemporaryDirectory(prefix="mon-whisper-protocol-") as cwd:
@@ -122,9 +125,17 @@ def patch_whisper(root):
     text = text.replace('#include "whisper.h"', '#include "whisper.h"\n#include <chrono>\n#include "pcm-input.hpp"')
     text = replace(text, "::read_audio_data(fname_inp, pcmf32, pcmf32s, params.diarize)", "mon_read_audio_data(fname_inp, pcmf32, pcmf32s, params.diarize)")
     source.write_text(text,encoding="utf8")
+    for filename, include in (
+        ("src/whisper.cpp", "../mon/whisper-device-whisper.inc"),
+        ("ggml/src/ggml-vulkan/ggml-vulkan.cpp", "../../../mon/whisper-device-vulkan.inc"),
+        ("ggml/src/ggml-metal/ggml-metal.cpp", "../../../mon/whisper-device-metal.inc"),
+    ):
+        with (root / filename).open("a", encoding="utf8") as output:
+            output.write(f'\n#include "{include}"\n')
     with (root / "CMakeLists.txt").open("a") as output:
         output.write('''\nadd_executable(mon-whisper-worker examples/cli/cli.cpp mon/whisper-main.cpp mon/whisper-whole.cpp)
 target_include_directories(mon-whisper-worker PRIVATE mon examples)
+target_compile_definitions(mon-whisper-worker PRIVATE MON_WHOLE_DEVICE)
 target_link_libraries(mon-whisper-worker PRIVATE common whisper)
 target_compile_features(mon-whisper-worker PRIVATE cxx_std_17)
 ''')
@@ -232,7 +243,7 @@ def recipe_hash():
     # The pinned whisper source and shared CMake options are compiler inputs.
     h.update(Path(__file__).with_name("mon_whisper_runtime.py").read_bytes())
     for p in sorted((ROOT / "probes/inference-worker").iterdir()):
-        if p.is_file() and p.suffix in (".cpp", ".hpp"):
+        if p.is_file() and p.suffix in (".cpp", ".hpp", ".inc"):
             h.update(p.name.encode()); h.update(p.read_bytes())
     h.update((ROOT/"third-party/notices/spdx-MIT-template.txt").read_bytes())
     return h.hexdigest()

@@ -246,12 +246,13 @@ fn step(
                 let job = if let Some(job) = storage.flow_job_by_operation(&operation)? {
                     job
                 } else {
-                    crate::transcription::enqueue(
+                    crate::transcription::enqueue_cancellable(
                         storage,
                         &flow.meeting_id,
                         &operation,
                         plan.whisper,
                         &plan.profile,
+                        cancelled,
                     )?
                 };
                 return save("transcription", flow.plan.clone(), Some(&job), None);
