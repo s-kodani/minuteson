@@ -5,6 +5,7 @@ struct CaptureSession {
   Settings s;
   explicit CaptureSession(Settings settings):s(std::move(settings)){}
   int run(){
+    Handle generation_lease;
   ScopedAudioPriority audio_priority;
   Json manifest,journal_persistence=nullptr;std::unique_ptr<MetadataWorker> metadata;
   auto storage_pending=std::make_shared<StoragePending>();std::shared_ptr<RawCommitWorker> commits;
@@ -15,6 +16,17 @@ struct CaptureSession {
     if(mic_lane&&system_lane){auto diagnostic=Json{{"schemaVersion",1},{"ownerId",s.owner},{"state",state},{"error",error},{"qpcUnit","100ns"},{"sampleRate",48000},{"microphone",mic_lane->diagnostics()},{"system",system_lane->diagnostics()},{"endpointAlignment",system_lane->alignment_diagnostics()}};if(metadata)metadata->observe(L"capture-clock.json",std::move(diagnostic));else atomic_json(s.output/L"capture-clock.json",diagnostic,false);}
   };
   try {
+    if(s.generation_lease){
+      const auto lease=s.output.parent_path()/(s.output.filename().wstring()+L".lease");
+      generation_lease.value=CreateFileW(lease.c_str(),GENERIC_READ|GENERIC_WRITE,
+        FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+      BY_HANDLE_FILE_INFORMATION info{};OVERLAPPED region{};
+      if(s.test||generation_lease.value==INVALID_HANDLE_VALUE||
+        !GetFileInformationByHandle(generation_lease.value,&info)||info.nNumberOfLinks!=1||
+        (info.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))||
+        !LockFileEx(generation_lease.value,LOCKFILE_EXCLUSIVE_LOCK|LOCKFILE_FAIL_IMMEDIATELY,0,MAXDWORD,MAXDWORD,&region))
+        throw std::runtime_error("録音世代の書込み権を取得できません");
+    }
     if(s.lease_stdin){
       auto handle=GetStdHandle(STD_INPUT_HANDLE);BY_HANDLE_FILE_INFORMATION info{};wchar_t path[32768];
       auto size=GetFinalPathNameByHandleW(handle,path,32768,0);
@@ -126,6 +138,7 @@ struct CaptureSession {
     std::unique_ptr<SelectionPreparation> selection_preparation;
     PreparationSchedule selection_schedule;
     std::uint64_t next_status=0;
+    std::string selection_error;
     while(true){
       if(commits)commits->check();
       if(WaitForSingleObject(parent.value,0)!=WAIT_TIMEOUT)throw std::runtime_error("capture parent exited");
@@ -225,11 +238,23 @@ struct CaptureSession {
         publish_status(false);selection();
       }
       auto request=s.output/L"microphone-selection.request";
-      if(fs::exists(request)){
-        auto bytes=selection_request(request);
-        if(!mon_capture_valid_selection(reinterpret_cast<const std::uint8_t*>(bytes.data()),bytes.size(),
-          reinterpret_cast<const std::uint8_t*>(s.owner.data()),s.owner.size()))throw std::runtime_error("invalid microphone selection policy");
-        Json next=Json::parse(bytes);
+      std::optional<Json> requested_selection;
+      try{
+        if(fs::exists(request)){
+          auto bytes=selection_request(request);
+          if(!mon_capture_valid_selection(reinterpret_cast<const std::uint8_t*>(bytes.data()),bytes.size(),
+            reinterpret_cast<const std::uint8_t*>(s.owner.data()),s.owner.size()))throw std::runtime_error("invalid microphone selection policy");
+          requested_selection=Json::parse(bytes);
+        }
+        selection_error.clear();
+      }catch(const std::runtime_error& error){
+        if(selection_error!=error.what()){
+          selection_error=error.what();
+          std::cerr<<"mon_capture_selection: "<<selection_error<<std::endl;
+        }
+      }
+      if(requested_selection){
+        const auto& next=*requested_selection;
         auto next_revision=next.at("revision").get<std::uint64_t>();if(next_revision>selection_revision){
           std::string uid=next.at("uid").is_null()?"":next.at("uid").get<std::string>();
           // A running lane keeps its file and timeline. Restart only its input.
@@ -246,7 +271,12 @@ struct CaptureSession {
     if(selection_preparation)selection_preparation->cancel();
     // Stop both native owners before draining or waiting for any disk job.
     mic.stop_acquisition();system.stop_acquisition();
-    mic.close();auto mic_closed=std::max(qpc(),mic.clock.parts.empty()?0ULL:mic.clock.parts.back().last_end);system.close();auto closed=std::max(qpc(),system.clock.parts.empty()?0ULL:system.clock.parts.back().last_end);closed=std::max(closed,mic_closed);
+    const auto closed_through=[&](const Lane& lane){
+      if(live_wav)return static_cast<std::uint64_t>(lane.wav->normalized_through()/100);
+      return lane.clock.parts.empty()?std::uint64_t(0):lane.clock.parts.back().last_end;
+    };
+    mic.close();const auto mic_closed=std::max(qpc(),closed_through(mic));
+    system.close();const auto closed=std::max({qpc(),closed_through(system),mic_closed});
     // Preserve the buffered tail even when an unreturned native preparation
     // prevents producer-closure proof. Only finish() may publish closed=true.
     if(mic.raw){mic.raw->seal();system.raw->seal();}
@@ -254,10 +284,12 @@ struct CaptureSession {
     if(mic.raw){mic.raw->finish();system.raw->finish();commits->wait();}
     if(live_wav){live_wav->advance(0,static_cast<std::int64_t>(closed*100));live_wav->advance(1,static_cast<std::int64_t>(closed*100));live_wav->drain(static_cast<std::int64_t>(closed*100));live_wav->finish();}
     mic.binding.stopped();system.binding.stopped();publish_status(true);metadata->finish();journal_persistence=metadata->persistence();if(!metadata->error().empty()){manifest["inputDiagnosticsState"]="unconfirmed";manifest["inputEventJournalError"]=metadata->error();}metadata.reset();
-    if(!mic.frames&&!system.frames)throw std::runtime_error("マイク・PC音声を取得できませんでした。Windowsのマイク権限と入力機器を確認してください");
+    const auto mic_received=live_wav?mic.wav->frames:mic.frames;
+    const auto system_received=live_wav?system.wav->frames:system.frames;
+    if(!mic_received&&!system_received)throw std::runtime_error("マイク・PC音声を取得できませんでした。Windowsのマイク権限と入力機器を確認してください");
     auto origin=live_wav?static_cast<std::uint64_t>(live_wav->origin()/100):mic.frames?(system.frames?std::min(mic.first,system.first):mic.first):system.first;
-    manifest["microphone"]=mic.track(origin);manifest["system"]=system.track(origin);manifest["systemAudioUnreceived"]=system.frames==0;
-    manifest["microphoneAudioUnreceived"]=mic.frames==0;
+    manifest["microphone"]=mic.track(origin);manifest["system"]=system.track(origin);manifest["systemAudioUnreceived"]=system_received==0;
+    manifest["microphoneAudioUnreceived"]=mic_received==0;
     if(mic.raw){manifest["microphone"]["rawSegments"]=mic.raw->status();manifest["system"]["rawSegments"]=system.raw->status();manifest["clockMappingSource"]="sealed_raw_v1";}
     if(live_wav)manifest["singleWav"]=live_wav->status();
     auto uncertainty=std::max(1000000ULL,std::max(mic.clock.max_boundary_adjustment_ticks,system.clock.max_boundary_adjustment_ticks)*100);

@@ -40,8 +40,11 @@ struct AudioReceipt {
 }
 
 pub(super) struct Verified {
+    #[cfg(not(windows))]
     pub file: File,
-    pub stamp: Stamp,
+    #[cfg(windows)]
+    pub file: PinnedWav,
+    pub stamp: AudioStamp,
     pub tip: Tip,
     pub original_closed: bool,
     pub truncated: bool,
@@ -92,7 +95,8 @@ pub(super) fn inspect(
     }
     #[cfg(any(target_os = "macos", windows))]
     if let Some(aliases) = &storage.wav_history {
-        if let Some((device, inode, birth)) = aliases.effective_identity(
+        if let Some((device, inode, birth)) = aliases.effective_identity_at(
+            &directory.path,
             owner,
             &mon_core::hash::sha256_hex(&reservation_bytes),
             (
@@ -106,9 +110,14 @@ pub(super) fn inspect(
             reservation.birth_nanoseconds = birth;
         }
     }
+    #[cfg(windows)]
+    let pinned = PinnedWav::open(directory, &advertised.file_name, false)?;
+    #[cfg(windows)]
+    let file = &pinned.file;
+    #[cfg(not(windows))]
     let file = directory.required(&advertised.file_name, false)?;
     identity_matches(&file, &reservation, recover_saved_owner)?;
-    let stamp = Stamp::read(&file)?;
+    let stamp = AudioStamp::read(&file)?;
     crate::operation_observation::file_check();
     let claimed_frames = advertised
         .frames
@@ -243,7 +252,10 @@ pub(super) fn inspect(
         && claimed_frames == Some(frames)
         && origin.is_some();
     Ok(Verified {
+        #[cfg(not(windows))]
         file,
+        #[cfg(windows)]
+        file: pinned,
         stamp,
         tip: Tip {
             schema_version: 1,

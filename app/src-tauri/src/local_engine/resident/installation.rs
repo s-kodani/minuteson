@@ -69,7 +69,7 @@ impl Snapshot {
         };
         if self
             .whisper_whole_input
-            .is_some_and(|version| self.engine != "whisper" || version != 1)
+            .is_some_and(|version| self.engine != "whisper" || !matches!(version, 1 | 2))
         {
             return Err("Whisper 全体入力ワーカーのプロトコルが不正です".into());
         }
@@ -81,7 +81,7 @@ impl Snapshot {
                 || !crate::model_download_ipc::hash(&gpu.sha256)
                 || gpu
                     .whisper_whole_input
-                    .is_some_and(|version| self.engine != "whisper" || version != 1)
+                    .is_some_and(|version| self.engine != "whisper" || !matches!(version, 1 | 2))
             {
                 return Err("固定Vulkanワーカーの定義が不正です".into());
             }
@@ -253,11 +253,11 @@ mod portable_metadata_tests {
             None
         );
 
-        index["gpu"]["whisperWholeInput"] = json!(1);
+        index["gpu"]["whisperWholeInput"] = json!(2);
         let installed: Snapshot = serde_json::from_value(index).unwrap();
         installed.validate().unwrap();
         let accelerated = installed.accelerated().unwrap();
-        assert_eq!(accelerated.whisper_whole_input, Some(1));
+        assert_eq!(accelerated.whisper_whole_input, Some(2));
         assert_eq!(
             serde_json::to_vec(&installed).unwrap(),
             serde_json::to_vec(&saved).unwrap()
@@ -268,10 +268,10 @@ mod portable_metadata_tests {
         );
 
         let mut invalid = installed;
-        invalid.whisper_whole_input = Some(2);
+        invalid.whisper_whole_input = Some(3);
         assert!(invalid.validate().is_err());
         invalid.whisper_whole_input = None;
-        invalid.gpu.as_mut().unwrap().whisper_whole_input = Some(2);
+        invalid.gpu.as_mut().unwrap().whisper_whole_input = Some(3);
         assert!(invalid.validate().is_err());
         invalid.gpu.as_mut().unwrap().whisper_whole_input = Some(1);
         invalid.engine = "llama".into();
@@ -470,6 +470,16 @@ fn prepare_bundled(root: &Path, engine: &str, bundle: &Path) -> Result<Snapshot,
         .find(|s| s.engine == engine)
         .ok_or("推論ランタイムがありません")?;
     snapshot.resolve_from(root, || Ok(bundle.join(&snapshot.name)))?;
+    Ok(snapshot)
+}
+
+#[cfg(test)]
+pub(super) fn use_test_bundle(root: &Path, bundle: &Path) -> Result<Snapshot, String> {
+    let snapshot = prepare_bundled(root, "whisper", bundle)?;
+    if snapshot.gpu.is_some() {
+        let accelerated = snapshot.accelerated()?;
+        accelerated.resolve_from(root, || Ok(bundle.join(&accelerated.name)))?;
+    }
     Ok(snapshot)
 }
 

@@ -114,7 +114,7 @@ class PersistentWorkerBuildTests(unittest.TestCase):
         self.assertEqual(packaged, unsigned + b' stripped signed')
         index = json.loads((package / 'runtime-index.json').read_text())
         whisper = next(item for item in index if item['engine'] == 'whisper')
-        self.assertEqual(whisper['whisperWholeInput'], 1)
+        self.assertEqual(whisper['whisperWholeInput'], 2)
         llama = next(item for item in index if item['name'] == compiled.name)
         self.assertEqual(llama['bytes'], len(packaged))
         self.assertEqual(llama['sha256'], hashlib.sha256(packaged).hexdigest())

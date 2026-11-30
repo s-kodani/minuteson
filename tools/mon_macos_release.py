@@ -321,7 +321,7 @@ def verify_inference_runtime(app, team=None):
             fields.add("continuousVad")
         if item["engine"] == "whisper":
             fields.add("whisperWholeInput")
-            if type(item.get("whisperWholeInput")) is not int or item["whisperWholeInput"] != 1:
+            if type(item.get("whisperWholeInput")) is not int or item["whisperWholeInput"] != 2:
                 raise ValueError("Whisper whole-input capability is missing or unsupported")
         if (set(item) != fields
                 or item["protocol"] != 1 or item["name"] != expected[item["engine"]]):

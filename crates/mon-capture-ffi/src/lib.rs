@@ -1,7 +1,7 @@
 //! Versioned C ABI for shared capture decisions. Borrowed inputs are read only
 //! for the duration of a call. No allocator ownership crosses this boundary.
 use mon_core::capture::commit::RawPrefix;
-use mon_core::capture::wav::{LiveMixer, WavPrefix};
+use mon_core::capture::wav::{LiveMixer, RecordingInputError, RecordingInputIssue, WavPrefix};
 use mon_core::capture::{limits, request, supervisor::InputLifecycle};
 use mon_core::media::voice::VoiceConverter;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -188,6 +188,113 @@ pub unsafe extern "C" fn mon_wav_mixer_push(
         if let Err(error) = result { eprintln!("mon_wav_mixer_push: {error}; lane={lane}; sequence={sequence}; start={start_ns}; end={end_ns}"); }
         result.is_ok()
     })).unwrap_or(false)
+}
+
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub enum MonWavInputCode {
+    MonWavAccepted = 0,
+    MonWavMixedFrontier = 1,
+    MonWavLaneOverlap = 2,
+    MonWavInvalidTime = 3,
+    MonWavFutureTime = 4,
+    MonWavClockRatio = 5,
+    MonWavInvalidInput = 6,
+    MonWavOrder = 7,
+    MonWavCapacity = 8,
+    MonWavUnavailable = 9,
+}
+
+#[repr(C)]
+pub struct MonWavInputResult {
+    pub code: MonWavInputCode,
+    pub discarded: usize,
+    // -1 は受理したサンプルがないことを表す。
+    pub kept_from_ns: i64,
+    pub through_ns: i64,
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mon_wav_mixer_push_recording(
+    value: *mut LiveMixer,
+    lane: u32,
+    epoch: u64,
+    sequence: u64,
+    samples: *const i16,
+    count: usize,
+    start_ns: i64,
+    end_ns: i64,
+    observed_ns: i64,
+) -> MonWavInputResult {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use MonWavInputCode::*;
+
+    static REPORTS: [[AtomicU64; 5]; 2] = [const { [const { AtomicU64::new(0) }; 5] }; 2];
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let value = value.as_mut().ok_or(RecordingInputError::Unavailable)?;
+        if samples.is_null() || count == 0 || count > mon_core::media::voice::MAX_OUTPUT_FRAMES {
+            return Err(RecordingInputError::InvalidInput);
+        }
+        value.push_recording(
+            lane,
+            epoch,
+            sequence,
+            std::slice::from_raw_parts(samples, count),
+            start_ns,
+            end_ns,
+            observed_ns,
+        )
+    }))
+    .unwrap_or(Err(RecordingInputError::Unavailable));
+
+    let (code, reason, discarded, kept_from_ns, through_ns) = match outcome {
+        Ok(result) => {
+            let (code, reason) = match result.issue {
+                None => (MonWavAccepted, "accepted"),
+                Some(RecordingInputIssue::MixedFrontier) => (MonWavMixedFrontier, "mixed_frontier"),
+                Some(RecordingInputIssue::LaneOverlap) => (MonWavLaneOverlap, "lane_overlap"),
+                Some(RecordingInputIssue::InvalidTime) => (MonWavInvalidTime, "invalid_time"),
+                Some(RecordingInputIssue::FutureTime) => (MonWavFutureTime, "future_time"),
+                Some(RecordingInputIssue::ClockRatio) => (MonWavClockRatio, "clock_ratio"),
+            };
+            (
+                code,
+                reason,
+                result.discarded,
+                result.kept_from.unwrap_or(-1),
+                result.through,
+            )
+        }
+        Err(error) => {
+            let (code, reason) = match error {
+                RecordingInputError::InvalidInput => (MonWavInvalidInput, "invalid_input"),
+                RecordingInputError::Order => (MonWavOrder, "input_order"),
+                RecordingInputError::Capacity => (MonWavCapacity, "capacity"),
+                RecordingInputError::Unavailable => (MonWavUnavailable, "mixer_unavailable"),
+            };
+            (code, reason, 0, -1, -1)
+        }
+    };
+    let index = code as usize;
+    if index != 0 {
+        let occurrence = if index <= 5 {
+            REPORTS[lane as usize][index - 1].fetch_add(1, Ordering::Relaxed) + 1
+        } else {
+            1
+        };
+        if occurrence <= 16 || occurrence.is_power_of_two() {
+            let _ = std::io::Write::write_fmt(
+                &mut std::io::stderr().lock(),
+                format_args!("mon_capture_wav_input: reason={reason} lane={lane} epoch={epoch} sequence={sequence} startNs={start_ns} endNs={end_ns} observedNs={observed_ns} frames={count} discardedFrames={discarded} keptFromNs={kept_from_ns} throughNs={through_ns} occurrence={occurrence}\n"),
+            );
+        }
+    }
+    MonWavInputResult {
+        code,
+        discarded,
+        kept_from_ns,
+        through_ns,
+    }
 }
 
 #[no_mangle]

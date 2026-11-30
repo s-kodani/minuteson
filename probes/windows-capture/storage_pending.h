@@ -12,7 +12,7 @@ namespace product {
 // Compact bytes/jobs include both assemblers and the in-flight disk job.
 class StoragePending {
   mutable std::mutex mutex_;
-  std::array<std::uint64_t,2> acquired_{},committed_{};
+  std::array<std::uint64_t,2> acquired_{},committed_{},discarded_{};
   std::uint64_t bytes_=0;
   std::uint32_t jobs_=0;
   std::exception_ptr error_;
@@ -21,7 +21,7 @@ class StoragePending {
   static constexpr std::uint64_t active_bytes=256*1024;
   std::uint64_t acquire(unsigned lane,std::uint64_t frames){
     std::lock_guard lock(mutex_);check_locked();
-    const auto pending=acquired_.at(lane)-committed_.at(lane);
+    const auto pending=acquired_.at(lane)-discarded_.at(lane)-committed_.at(lane);
     const auto limit=mon_capture_limit(12)*48000/1000000000;
     if(frames>limit||pending>limit-frames)
       throw std::runtime_error("保存先への書込みが遅れ、未保存音声が120秒の上限に達しました。確定済み音声を保持しています");
@@ -43,10 +43,19 @@ class StoragePending {
     bytes_=base+job_bytes+(next_active?active_bytes:0);jobs_=jobs+1+(next_active?1:0);
   }
   void abandon_active(){std::lock_guard lock(mutex_);bytes_-=active_bytes;--jobs_;}
+  std::uint64_t wav_source_end(unsigned lane,std::uint64_t end,std::uint64_t discarded){
+    std::lock_guard lock(mutex_);
+    // 保存済みジョブの累積番号は維持し、欠落した入力分だけ今後の番号から除く。
+    if(end>acquired_.at(lane)||end<discarded_.at(lane)||discarded>end-discarded_[lane]
+      ||end-discarded_[lane]-discarded<committed_[lane])
+      throw std::logic_error("invalid WAV input accounting");
+    discarded_[lane]+=discarded;
+    return end-discarded_[lane];
+  }
   void committed_wav(const std::array<std::uint64_t,2>& source_ends,std::uint64_t job_bytes){
     std::lock_guard lock(mutex_);
     for(unsigned lane=0;lane<2;++lane)
-      if(source_ends[lane]<committed_[lane]||source_ends[lane]>acquired_[lane])
+      if(source_ends[lane]<committed_[lane]||source_ends[lane]>acquired_[lane]-discarded_[lane])
         throw std::logic_error("invalid WAV recording acknowledgement");
     if(job_bytes>bytes_||!jobs_)throw std::logic_error("invalid WAV recording reservation");
     committed_=source_ends;bytes_-=job_bytes;--jobs_;
@@ -60,6 +69,6 @@ class StoragePending {
   void fail(std::exception_ptr error){std::lock_guard lock(mutex_);if(!error_)error_=error;}
   void check()const{std::lock_guard lock(mutex_);check_locked();}
   struct Snapshot {std::array<std::uint64_t,2> frames;std::uint64_t bytes;std::uint32_t jobs;};
-  Snapshot snapshot()const{std::lock_guard lock(mutex_);return {{{acquired_[0]-committed_[0],acquired_[1]-committed_[1]}},bytes_,jobs_};}
+  Snapshot snapshot()const{std::lock_guard lock(mutex_);return {{{acquired_[0]-discarded_[0]-committed_[0],acquired_[1]-discarded_[1]-committed_[1]}},bytes_,jobs_};}
 };
 } // namespace product

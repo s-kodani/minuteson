@@ -206,6 +206,7 @@ class Lane {
     detach("invalid_audio_data",true);
   }
   std::uint64_t peak_queued_frames=0,discontinuities=0;
+  std::string capture_clock_error;
   Json recent=Json::array(),anomalies=Json::array();std::uint64_t observed=0;
   AlignmentDiagnostics previous_alignment;
   Json alignment_diagnostics(){
@@ -287,7 +288,7 @@ class Lane {
     auto previous_position=recent.empty()?Json(nullptr):recent.back()["devicePositionFrames"];
     auto previous_end=recent.empty()?Json(nullptr):recent.back()["mappedEnd100ns"];
     const auto minimum_start=wav?wav->minimum_start_100ns():0;
-    const auto packet=clock.observe(count,raw,position,flags,arrival,minimum_start);
+    const auto packet=clock.observe(count,raw,position,flags,arrival,minimum_start,wav&&wav->pending());
     auto time=packet.start;const auto original_count=count;UINT32 skipped=0;
     if(window_end){
       if(wav){
@@ -315,7 +316,15 @@ class Lane {
     double sum=0,maximum=0;for(std::size_t i=0;i<std::size_t(count)*channels;++i){if(!std::isfinite(samples[i])||std::abs(samples[i])>16)throw std::runtime_error("invalid captured PCM amplitude");sum+=double(samples[i])*samples[i];maximum=std::max(maximum,double(std::abs(samples[i])));}
     const auto previous_maps=clock.parts.size();
     const auto selected_end=packet.start+(packet.end-packet.start)*(std::uint64_t(skipped)+count)/original_count;
-    clock.append(frames,count,time,packet.boundary,wav?selected_end:0);
+    if(capture_clock_error.empty()){
+      try{clock.append(frames,count,time,packet.boundary,wav?selected_end:0);}
+      catch(const std::runtime_error& error){
+        if(!wav||!wav->pending())throw;
+        capture_clock_error=error.what();
+        std::cerr<<"mon_capture_clock: lane="<<(channels==1?0:1)<<" startQpc100ns="<<time
+          <<" endQpc100ns="<<selected_end<<" reason="<<capture_clock_error<<std::endl;
+      }
+    }
     if(this->raw)this->raw->append(samples,count,clock.parts.back().last_end-std::uint64_t(count)*10000000/48000,packet.boundary||clock.parts.size()!=previous_maps||clock.stream_epoch!=converted_epoch,storage_end);
     else if(wav)wav->append(samples,count,time,selected_end,packet.boundary||clock.parts.size()!=previous_maps||clock.stream_epoch!=converted_epoch,storage_end);
     converted_epoch=clock.stream_epoch;

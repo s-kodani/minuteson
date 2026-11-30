@@ -68,6 +68,9 @@ int main() {
     corrupt_position.observe(480,start,0,0,start+100000);
     auto huge=corrupt_position.observe(480,start,UINT64_MAX,0,start+200000);
     require(huge.start==start+100000&&std::string(huge.source)=="sample_count","corrupt device position generated huge gap");
+    auto jump=corrupt_position.observe(480,start,0,1,start+300000);
+    auto ahead=corrupt_position.observe(480,start,48000,0,start+400000);
+    require(ahead.start==jump.end&&std::string(ahead.reason)=="device_position_jump","unobserved future device position poisoned the clock anchor");
     PacketClock converted;
     std::uint64_t converted_end=0;
     for(std::uint64_t i=0;i<1000;++i) {

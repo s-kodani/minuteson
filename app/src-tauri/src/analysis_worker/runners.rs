@@ -65,6 +65,7 @@ mod tests {
 
     fn snapshot(kind: JobKind, state: JobState) -> JobSnapshot {
         JobSnapshot {
+            whisper_whole_input: false,
             id: "job".into(),
             meeting_id: "meeting".into(),
             kind,

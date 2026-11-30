@@ -36,6 +36,20 @@ enum CaptureSession {
 
   @MainActor
   static func run(_ options: Options) async throws {
+    if options.generationLease {
+      guard options.parentPID == getppid() else {
+        throw ProbeError.capture("録音の親プロセスが終了しました")
+      }
+      let lease = options.output.deletingLastPathComponent()
+        .appendingPathComponent(options.output.lastPathComponent + ".lease")
+      // 非同期の終了処理を含め、プロセスが終了するまで書込み権を持つ。
+      let generationLease = open(lease.path, O_RDWR | O_NOFOLLOW | O_CLOEXEC)
+      var info = stat()
+      guard generationLease >= 0, fstat(generationLease, &info) == 0,
+        info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
+        flock(generationLease, LOCK_EX | LOCK_NB) == 0
+      else { throw ProbeError.capture("録音世代の書込み権を取得できません") }
+    }
     if let descriptor = options.captureTestLeaseFD, let owner = options.captureTestOwner {
       // Validate before inspecting inputs or opening any audio. Do not close
       // or unlock the inherited description: the kernel retains it through
@@ -250,7 +264,8 @@ enum CaptureSession {
         while options.shouldContinueRecording(
           startedAt: startedAt, now: .now,
           stopRequested: FileManager.default.fileExists(atPath: stopRequest.path),
-          parentExited: parentHasExited(options.parentPID))
+          parentExited: parentHasExited(options.parentPID)
+            || (options.generationLease && options.parentPID != getppid()))
         {
           if let clock, let request = try clock.recoveryRequest() {
             let micQuiescence = try mic.suspendForClockRecovery(request)
@@ -263,7 +278,8 @@ enum CaptureSession {
               options.shouldContinueRecording(
                 startedAt: startedAt, now: .now,
                 stopRequested: FileManager.default.fileExists(atPath: stopRequest.path),
-                parentExited: parentHasExited(options.parentPID))
+                parentExited: parentHasExited(options.parentPID)
+                  || (options.generationLease && options.parentPID != getppid()))
             else { break }
             try system.resumeAfterClockRecovery(request)
           }
@@ -278,7 +294,7 @@ enum CaptureSession {
               let detail = "microphone selection request was rejected"
               if manifest.microphoneSelectionError != detail {
                 manifest.microphoneSelectionError = detail
-                try write(manifest, using: manifestFile)
+                try? write(manifest, using: manifestFile)
               }
             }
           }
@@ -303,7 +319,7 @@ enum CaptureSession {
               let detail = "microphone selection status could not be confirmed"
               if manifest.microphoneSelectionError != detail {
                 manifest.microphoneSelectionError = detail
-                try write(manifest, using: manifestFile)
+                try? write(manifest, using: manifestFile)
               }
             }
           }

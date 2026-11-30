@@ -21,6 +21,7 @@ struct ActiveCapture {
     writes: Arc<Mutex<crate::recording_writes::WriteReader>>,
     input_status: Arc<Mutex<crate::input_status::StatusReader>>,
     selection_revision: u64,
+    microphone_uid: Option<String>,
     #[cfg(windows)]
     _job: crate::local_engine::windows::Job,
 }
@@ -118,6 +119,96 @@ fn recording_command(
             .arg(serde_json::to_string(identity).map_err(|e| e.to_string())?);
     }
     Ok(command)
+}
+
+fn spawn_capture(
+    binary: &Path,
+    output: &Path,
+    microphone_uid: Option<&str>,
+    scope: &crate::capture_scope::CaptureScope,
+    session_id: &str,
+    meeting_id: &str,
+) -> Result<ActiveCapture, String> {
+    let writes = crate::recording_writes::WriteReader::pin(output)?;
+    let input_status = crate::input_status::StatusReader::pin(output)?;
+    let mut command = recording_command(
+        binary,
+        output,
+        std::process::id(),
+        microphone_uid,
+        scope,
+        session_id,
+    )?;
+    command.arg("--generation-lease");
+    #[cfg(windows)]
+    let job = {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
+        crate::local_engine::windows::initialize().map_err(|e| e.to_string())?;
+        command.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
+        crate::local_engine::windows::Job::new().map_err(|e| e.to_string())?
+    };
+    #[cfg(not(windows))]
+    let job = ();
+    let mut child = command.spawn().map_err(|error| error.to_string())?;
+    if let Some(stderr) = child.stderr.take() {
+        let context = crate::internal_logs::Context {
+            category: "recording".into(),
+            meeting_id: Some(meeting_id.to_owned()),
+            operation_id: Some(session_id.to_owned()),
+            ..Default::default()
+        };
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            let mut input = std::io::BufReader::new(stderr);
+            let mut line = Vec::new();
+            loop {
+                line.clear();
+                match std::io::Read::by_ref(&mut input)
+                    .take(mon_native::process::Purpose::Capture.policy().stderr_bytes + 1)
+                    .read_until(b'\n', &mut line)
+                {
+                    Ok(0) | Err(_) => break,
+                    _ => {}
+                }
+                if line.len() as u64 > mon_native::process::Purpose::Capture.policy().stderr_bytes {
+                    continue;
+                }
+                if let Ok(value) = std::str::from_utf8(&line) {
+                    if value.starts_with("mon_capture_") {
+                        crate::internal_logs::detail(
+                            context.clone(),
+                            "recording",
+                            "info",
+                            Duration::ZERO,
+                            value.trim(),
+                        );
+                    }
+                }
+            }
+        });
+    }
+
+    #[cfg(windows)]
+    if let Err(error) = job.assign_and_resume(&child) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(error.to_string());
+    }
+    Ok(ActiveCapture {
+        session_id: session_id.to_owned(),
+        output: output.to_owned(),
+        child: Arc::new(Mutex::new(child)),
+        stop_operation_id: None,
+        level_directory: output.to_owned(),
+        levels: Default::default(),
+        writes: Arc::new(Mutex::new(writes)),
+        input_status: Arc::new(Mutex::new(input_status)),
+        selection_revision: 0,
+        microphone_uid: microphone_uid.map(str::to_owned),
+        #[cfg(windows)]
+        _job: job,
+    })
 }
 
 pub(crate) fn capture_backend() -> &'static str {
@@ -617,96 +708,30 @@ impl RecorderController {
             {
                 return Err("録音先に既存ファイルがあります".into());
             }
-            let writes = crate::recording_writes::WriteReader::pin(&root.join(&relative))?;
-            let input_status = crate::input_status::StatusReader::pin(&root.join(&relative))?;
-            let mut command = recording_command(
+            let generation = crate::storage::recording_generations::allocate(&output, &session.id)?;
+            spawn_capture(
                 &binary,
-                &output,
-                std::process::id(),
+                &generation,
                 microphone_uid,
                 scope,
                 &session.id,
-            )?;
-            #[cfg(windows)]
-            let job = {
-                use std::os::windows::process::CommandExt;
-                use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
-                crate::local_engine::windows::initialize().map_err(|e| e.to_string())?;
-                command.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
-                crate::local_engine::windows::Job::new().map_err(|e| e.to_string())?
-            };
-            #[cfg(not(windows))]
-            let job = ();
-            let mut child = command.spawn().map_err(|error| error.to_string())?;
-            if let Some(stderr) = child.stderr.take() {
-                let context = crate::internal_logs::Context {
-                    category: "recording".into(),
-                    meeting_id: Some(session.meeting_id.clone()),
-                    operation_id: Some(session.id.clone()),
-                    ..Default::default()
-                };
-                std::thread::spawn(move || {
-                    use std::io::BufRead;
-                    let mut input = std::io::BufReader::new(stderr);
-                    let mut line = Vec::new();
-                    loop {
-                        line.clear();
-                        match std::io::Read::by_ref(&mut input)
-                            .take(mon_native::process::Purpose::Capture.policy().stderr_bytes + 1)
-                            .read_until(b'\n', &mut line)
-                        {
-                            Ok(0) | Err(_) => break,
-                            _ => {}
-                        }
-                        if line.len() as u64
-                            > mon_native::process::Purpose::Capture.policy().stderr_bytes
-                        {
-                            continue;
-                        }
-                        if let Ok(value) = std::str::from_utf8(&line) {
-                            if value.starts_with("mon_capture_") {
-                                crate::internal_logs::detail(
-                                    context.clone(),
-                                    "recording",
-                                    "info",
-                                    Duration::ZERO,
-                                    value.trim(),
-                                );
-                            }
-                        }
-                    }
-                });
-            }
-
-            #[cfg(windows)]
-            if let Err(error) = job.assign_and_resume(&child) {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(error.to_string());
-            }
-            Ok::<_, String>((child, root.join(&relative), writes, input_status, job))
+                meeting_id,
+            )
         })();
-        let (child, level_directory, writes, input_status, job) = match launch {
-            Ok(child) => child,
+        let capture = match launch {
+            Ok(capture) => capture,
             Err(error) => {
+                let _ = crate::storage::recording_generations::finish(
+                    &output,
+                    &session.id,
+                    false,
+                    false,
+                );
                 let _ = storage.fail_recording(&session.id);
-                return Err(format!("録音プローブを起動できません: {error}"));
+                return Err(format!("録音プロセスを起動できません: {error}"));
             }
         };
-        let child = Arc::new(Mutex::new(child));
-        *active = Some(ActiveCapture {
-            session_id: session.id.clone(),
-            output: output.clone(),
-            child: child.clone(),
-            stop_operation_id: None,
-            level_directory,
-            levels: Default::default(),
-            writes: Arc::new(Mutex::new(writes)),
-            input_status: Arc::new(Mutex::new(input_status)),
-            selection_revision: 0,
-            #[cfg(windows)]
-            _job: job,
-        });
+        *active = Some(capture);
         let snapshot = publish_after_unlock(
             active,
             || {
@@ -718,17 +743,27 @@ impl RecorderController {
                     state.meeting_id = Some(meeting_id.to_owned());
                     state.session_id = Some(session.id.clone());
                     state.error_message = None;
+                    state.restart_notice = None;
                 })
             },
             |_| notify_session(app),
         );
         let worker_app = app.clone();
         let worker_session = session.id.clone();
+        let scope = scope.clone();
+        let meeting_id = meeting_id.to_owned();
         // Supervision starts independently of the focus-driven panel. A
         // delayed/failed UI must not leave an exited helper unobserved.
         std::thread::spawn(move || {
             let _meeting_owner = meeting_owner;
-            watch_probe(worker_app, child, worker_session, output)
+            watch_probe(
+                worker_app,
+                worker_session,
+                output,
+                binary,
+                scope,
+                meeting_id,
+            )
         });
         Ok(snapshot)
     }
@@ -784,6 +819,7 @@ impl RecorderController {
             microphone_uid,
         )?;
         current.selection_revision = revision;
+        current.microphone_uid = microphone_uid.map(str::to_owned);
         Ok(revision)
     }
 
@@ -870,24 +906,32 @@ impl RecorderController {
         }
         let operation = current
             .stop_operation_id
-            .get_or_insert_with(|| Uuid::new_v4().to_string())
-            .clone();
+            .clone()
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
         app.state::<Storage>()
             .request_recording_stop(&current.session_id, &operation)?;
-        let request = current.output.join("stop.request");
-        if let Err(error) = File::create(&request) {
-            let _ = current
-                .child
-                .lock()
-                .map_err(|_| "録音プロセスのロックに失敗しました".to_string())?
-                .kill();
-            return Err(format!("録音停止要求を書き込めません: {error}"));
+        current.stop_operation_id = Some(operation);
+        let mut child = current
+            .child
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if !matches!(child.try_wait(), Ok(Some(_))) {
+            if let Err(error) = File::create(current.output.join("stop.request")) {
+                crate::internal_logs::report_error(
+                    "recording",
+                    &format!("録音停止要求を書き込めません: {error}"),
+                );
+                let _ = child.kill();
+            }
         }
+        drop(child);
         let snapshot = publish_after_unlock(
             active,
             || {
-                app.state::<SessionStore>()
-                    .update(|state| state.phase = RecordingPhase::Stopping)
+                app.state::<SessionStore>().update(|state| {
+                    state.phase = RecordingPhase::Stopping;
+                    state.restart_notice = None;
+                })
             },
             |snapshot| {
                 crate::recording_recovery::observe_recorder(app, snapshot, snapshot);
@@ -1048,6 +1092,7 @@ mod tests {
                 )),
                 input_status: reader.clone(),
                 selection_revision: 0,
+                microphone_uid: None,
             })),
             Mutex::new(()),
         );
@@ -1503,63 +1548,265 @@ fn manifest_bytes(output: &Path) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-fn watch_probe(app: AppHandle, child: Arc<Mutex<Child>>, session_id: String, output: PathBuf) {
+fn update_restart_notice(app: &AppHandle, owner: &str, notice: Option<String>) -> bool {
+    let changed = app
+        .state::<SessionStore>()
+        .update_if(|state| {
+            if state.session_id.as_deref() != Some(owner)
+                || !matches!(
+                    state.phase,
+                    RecordingPhase::Preparing | RecordingPhase::Recording
+                )
+                || state.restart_notice == notice
+            {
+                return false;
+            }
+            state.restart_notice = notice;
+            true
+        })
+        .is_some();
+    if changed {
+        notify_session(app);
+    }
+    changed
+}
+
+fn watch_probe(
+    app: AppHandle,
+    session_id: String,
+    output: PathBuf,
+    binary: PathBuf,
+    scope: crate::capture_scope::CaptureScope,
+    meeting_id: String,
+) {
+    use crate::storage::recording_generations as generations;
     let started = Instant::now();
+    let controller = app.state::<RecorderController>();
     let mut announced = false;
     let mut last_second = 0;
-    let exit = loop {
-        let status = child
-            .lock()
-            .map_err(|_| "録音プロセスのロックに失敗しました".to_string())
-            .and_then(|mut process| process.try_wait().map_err(|error| error.to_string()));
-        match status {
-            Ok(Some(status)) => break Ok(status.success()),
-            Err(error) => {
-                if let Ok(mut process) = child.lock() {
-                    let _ = process.kill();
-                    let _ = process.wait();
+    let mut retries = 0_usize;
+    let mut retrying = false;
+    let mut previous_audio: Option<std::sync::mpsc::Receiver<Option<u64>>> = None;
+    let exit = 'generations: loop {
+        let (child, generation) = {
+            let active = controller
+                .0
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            let Some(active) = active
+                .as_ref()
+                .filter(|capture| capture.session_id == session_id)
+            else {
+                return;
+            };
+            (active.child.clone(), active.output.clone())
+        };
+        let mut cursor = crate::storage::recordings::wav::Cursor::default();
+        let mut next_verification = Instant::now();
+        let mut resumed_at = None;
+        let mut notice_hidden = false;
+        let result = loop {
+            let status = child
+                .lock()
+                .map_err(|_| "録音プロセスのロックに失敗しました".to_string())
+                .and_then(|mut process| process.try_wait().map_err(|error| error.to_string()));
+            match status {
+                Ok(Some(status)) => break Ok(status.success()),
+                Err(error) => {
+                    crate::internal_logs::report_error("recording", &error);
+                    if let Ok(mut process) = child.lock() {
+                        let _ = process.kill();
+                        if process.wait().is_ok() {
+                            break Ok(false);
+                        }
+                    }
+                    break Err(error);
                 }
-                break Err(error);
+                Ok(None) => {}
             }
-            Ok(None) => {}
-        }
-        if !announced && manifest_state(&output).as_deref() == Some("recording") {
-            let state = app.state::<SessionStore>().snapshot();
-            if state.phase == RecordingPhase::Preparing {
-                if app
-                    .state::<Storage>()
-                    .mark_recording_started(&session_id)
-                    .is_ok()
-                {
+            if !announced && manifest_state(&generation).as_deref() == Some("recording") {
+                let state = app.state::<SessionStore>().snapshot();
+                if state.phase == RecordingPhase::Preparing {
+                    if app
+                        .state::<Storage>()
+                        .mark_recording_started(&session_id)
+                        .is_ok()
+                    {
+                        announced = true;
+                        if mark_started(&app.state::<SessionStore>(), &session_id) {
+                            notify_session(&app);
+                        }
+                    }
+                } else if state.phase == RecordingPhase::Stopping {
                     announced = true;
-                    if mark_started(&app.state::<SessionStore>(), &session_id) {
-                        notify_session(&app);
+                }
+            }
+            if retrying
+                && Instant::now() >= next_verification
+                && (resumed_at.is_none() || retries > 0)
+            {
+                next_verification = Instant::now() + Duration::from_secs(1);
+                if let Ok(Some(tip)) = cursor.read(&generation, &session_id, &|| false) {
+                    if tip.frames >= 30 * 16_000 {
+                        retries = 0;
+                    }
+                    if resumed_at.is_none() && tip.frames > 0 {
+                        let previous = previous_audio
+                            .take()
+                            .and_then(|result| result.try_recv().ok().flatten());
+                        let start = generations::verified_point(
+                            &output,
+                            &generation,
+                            &session_id,
+                            &tip,
+                            false,
+                        );
+                        let gap = previous
+                            .zip(start)
+                            .map(|(end, start)| start.saturating_sub(end));
+                        let message = match gap {
+                            Some(ns) if ns > 0 => format!(
+                                "録音を再開しました。約{}秒の音声が欠けています。",
+                                ns.div_ceil(1_000_000_000)
+                            ),
+                            Some(_) => "録音を再開しました。".into(),
+                            None => "録音を再開しました。欠けた時間を確認できません。".into(),
+                        };
+                        update_restart_notice(&app, &session_id, Some(message));
+                        resumed_at = Some(Instant::now());
                     }
                 }
-            } else if state.phase == RecordingPhase::Stopping {
-                announced = true;
             }
-        }
-        let status = RecorderController::input_status(&app, &session_id).ok();
-        let connected = status.as_ref().is_some_and(|status| status.connected());
-        let system_connected = status
+            if resumed_at.is_some_and(|at| at.elapsed() >= Duration::from_secs(10))
+                && !notice_hidden
+            {
+                notice_hidden = true;
+                update_restart_notice(&app, &session_id, None);
+            }
+            let status = RecorderController::input_status(&app, &session_id).ok();
+            let connected = status.as_ref().is_some_and(|status| status.connected());
+            let system_connected = status
+                .as_ref()
+                .is_some_and(|status| status.system_connected());
+            if app
+                .state::<SessionStore>()
+                .update_input_connections(&session_id, connected, system_connected)
+                .is_some()
+            {
+                notify_session(&app);
+            }
+            let seconds = started.elapsed().as_secs();
+            if seconds > last_second {
+                last_second = seconds;
+                publish(&app, |snapshot| {
+                    snapshot.elapsed_ms = seconds.saturating_mul(1000)
+                });
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        };
+        let stopped = controller
+            .0
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
             .as_ref()
-            .is_some_and(|status| status.system_connected());
+            .is_some_and(|capture| capture.stop_operation_id.is_some());
+        if result.is_err() {
+            break result;
+        }
+        if let Err(error) = generations::finish(&output, &session_id, stopped, true) {
+            crate::internal_logs::report_error("recording", &error);
+        }
+        if stopped {
+            break result;
+        }
+        if let Some(error) = manifest_error(&generation) {
+            crate::internal_logs::report_error("capture", &error);
+        }
+        let (result, previous) = std::sync::mpsc::sync_channel(1);
+        let (base, owner) = (output.clone(), session_id.clone());
+        std::thread::spawn(move || {
+            let end = cursor
+                .read(&generation, &owner, &|| false)
+                .ok()
+                .flatten()
+                .and_then(|tip| {
+                    generations::verified_point(&base, &generation, &owner, &tip, true)
+                });
+            let _ = result.send(end);
+        });
+        previous_audio = Some(previous);
+        retrying = true;
         if app
             .state::<SessionStore>()
-            .update_input_connections(&session_id, connected, system_connected)
+            .update_input_connections(&session_id, false, false)
             .is_some()
         {
             notify_session(&app);
         }
-        let seconds = started.elapsed().as_secs();
-        if seconds > last_second {
-            last_second = seconds;
-            publish(&app, |snapshot| {
-                snapshot.elapsed_ms = seconds.saturating_mul(1000)
-            });
+        loop {
+            let delay = generations::retry_delay(retries);
+            let notice = if delay == Duration::from_secs(30) {
+                "録音を再開できません。30秒ごとに再試行しています。"
+            } else {
+                "録音を再開しています。"
+            };
+            update_restart_notice(&app, &session_id, Some(notice.into()));
+            let waiting = Instant::now();
+            loop {
+                let active = controller
+                    .0
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                let Some(current) = active
+                    .as_ref()
+                    .filter(|capture| capture.session_id == session_id)
+                else {
+                    return;
+                };
+                if current.stop_operation_id.is_some() {
+                    break 'generations Ok(false);
+                }
+                if waiting.elapsed() >= delay {
+                    break;
+                }
+                drop(active);
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            let mut active = controller
+                .0
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            let Some(current) = active
+                .as_mut()
+                .filter(|capture| capture.session_id == session_id)
+            else {
+                return;
+            };
+            if current.stop_operation_id.is_some() {
+                break 'generations Ok(false);
+            }
+            retries = retries.saturating_add(1);
+            match generations::allocate(&output, &session_id).and_then(|generation| {
+                spawn_capture(
+                    &binary,
+                    &generation,
+                    current.microphone_uid.as_deref(),
+                    &scope,
+                    &session_id,
+                    &meeting_id,
+                )
+            }) {
+                Ok(next) => {
+                    *current = next;
+                    continue 'generations;
+                }
+                Err(error) => {
+                    drop(active);
+                    let _ = generations::finish(&output, &session_id, false, false);
+                    crate::internal_logs::report_error("recording", &error);
+                }
+            }
         }
-        std::thread::sleep(Duration::from_millis(200));
     };
     let storage = app.state::<Storage>();
     let (result, recoverable) = match exit {
@@ -1567,7 +1814,10 @@ fn watch_probe(app: AppHandle, child: Arc<Mutex<Child>>, session_id: String, out
             if !announced {
                 let _ = storage.mark_recording_started(&session_id);
             }
-            publish(&app, |snapshot| snapshot.phase = RecordingPhase::Saving);
+            publish(&app, |snapshot| {
+                snapshot.phase = RecordingPhase::Saving;
+                snapshot.restart_notice = None;
+            });
             let progress_app = app.clone();
             let progress_id = session_id.clone();
             let _observations =

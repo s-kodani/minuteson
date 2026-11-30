@@ -24,6 +24,63 @@ static void feed(product::LiveWav& recording,const std::shared_ptr<product::Stor
   }
 }
 
+static void late_pcm_preserves_committed_audio_and_continues(){
+  Directory directory;
+  auto pending=std::make_shared<product::StoragePending>();
+  product::LiveWav recording(directory.path,recording_owner,pending);
+  feed(recording,pending,4);
+  recording.wait();
+  const auto first_receipt=bytes(directory.path/L"wav-00000001.json");
+  const auto edge=recording.mixed_through();
+  constexpr std::int64_t frame=62500;
+  auto push=[&](unsigned lane,std::int64_t start,std::size_t count,std::int16_t value){
+    std::vector<std::int16_t> pcm(count,value);
+    return recording.push(lane,1,pcm.data(),count,start,start+static_cast<std::int64_t>(count)*frame,
+      pending->acquire(lane,count*3));
+  };
+  const auto full=push(1,edge-16*frame,16,30000);
+  require(full.code==MonWavMixedFrontier&&full.discarded==16,"1 ms late PCM poisoned recording");
+  const auto partial=push(1,edge-16*frame,24,5000);
+  require(partial.discarded==16&&partial.kept_from_ns==edge,"mixed frontier removed uncommitted PCM");
+  const auto overlap=push(1,edge+4*frame,12,7000);
+  require(overlap.code==MonWavLaneOverlap&&overlap.discarded==4,"lane overlap changed accepted PCM");
+  const auto future=push(1,static_cast<std::int64_t>(product::qpc()*100)+120000000000LL,16,30000);
+  require(future.code==MonWavFutureTime&&future.discarded==16,"future timestamp moved the mix clock");
+  require(push(0,edge,16,1000).code==MonWavAccepted,"peer lane stopped after recoverable PCM");
+  recording.drain(edge+16*frame);
+  for(unsigned packet=0;packet<4200;++packet){
+    const auto start=edge+static_cast<std::int64_t>(20+packet)*frame;
+    require(push(0,start,1,1000).code==MonWavAccepted,"single-input backlog grew despite a sequenced observation");
+    if(packet==0)recording.advance(1,start+frame);
+    else{
+      const std::int16_t invalid=30000;
+      const auto lost=recording.push(1,1,&invalid,1,start,start,pending->acquire(1,3));
+      require(lost.code==MonWavInvalidTime&&lost.through_ns==start+frame,"invalid clock blocked the healthy input");
+    }
+    recording.drain(start+frame);
+  }
+  recording.finish();
+  const auto pcm=bytes(directory.path/L"recording.wav");
+  require(recording.status()["producerClosed"]==true&&pcm.size()==80+(64000+4220)*2,"recovery did not finalize bounded WAV");
+  for(std::size_t i=0;i<64000+4220;++i){
+    std::int16_t actual;
+    std::memcpy(&actual,pcm.data()+80+i*2,2);
+    const auto expected=i<64000?10000:i<64008?3000:i<64016?4000:i<64020?0:1000;
+    require(actual==expected,"recovery changed PCM outside the discarded input");
+  }
+  const auto second_receipt=bytes(directory.path/L"wav-00000002.json");
+  const auto entry=product::Json::parse(second_receipt);
+  require(bytes(directory.path/L"wav-00000001.json")==first_receipt,"late PCM modified a committed receipt");
+  require(entry["previousEntrySHA256"]==product::sha256_bytes(first_receipt.data(),first_receipt.size())&&
+    entry["pcmSHA256"]==product::sha256_bytes(pcm.data()+80+64000*2,4220*2)&&
+    recording.status()["lastEntrySHA256"]==product::sha256_bytes(second_receipt.data(),second_receipt.size()),
+    "recovered PCM did not match its checkpoint chain");
+  require(entry["missingRanges"]==product::Json::array({product::Json::array({64016,64020})})&&
+    entry["coverageFrames"]==product::Json::array({4216,16}),"missing input advertised incorrect coverage");
+  const auto left=pending->snapshot();
+  require(!left.frames[0]&&!left.frames[1]&&!left.bytes&&!left.jobs,"discarded PCM leaked storage credits");
+}
+
 static void slow_storage_keeps_dsp_independent(){
   Directory directory;auto pending=std::make_shared<product::StoragePending>();
   std::mutex mutex;std::condition_variable changed;bool entered=false,released=false;
@@ -133,15 +190,17 @@ struct ReconnectWav {
     product::PreparedInput prepared;prepared.matching_position_rate=true;prepared.reader=std::make_unique<ManualWavReader>();
     lane.adopt(std::move(prepared));position[lane.channels==1?0:1]=0;
   }
-  void feed(product::Lane& lane,std::uint64_t raw,std::uint64_t arrival,std::uint64_t mapped,DWORD extra_flags=0,bool reset_position=false){
+  void feed(product::Lane& lane,std::uint64_t raw,std::uint64_t arrival,std::uint64_t mapped,DWORD extra_flags=0,bool reset_position=false,bool keep=true){
     const unsigned index=lane.channels==1?0:1;
     if(reset_position)position[index]=0;
     product::CapturePacket packet;packet.frames=480;packet.time=raw;packet.arrival=arrival;packet.position=position[index];
     packet.flags=extra_flags|(index?AUDCLNT_BUFFERFLAGS_SILENT:0);
     if(!index)packet.samples.assign(480,0.25f);
-    lane.reader->queue.push(std::move(packet));lane.pump();position[index]+=480;++packets[index];
+    lane.reader->queue.push(std::move(packet));lane.pump();position[index]+=480;
     lane.reader->queue.observe(mapped+packet_ticks);
     require(lane.recent.back()["mappedStart100ns"]==mapped&&lane.recent.back()["mappedEnd100ns"]==mapped+packet_ticks,"reconnect changed an expected full-packet map");
+    if(!keep)return;
+    ++packets[index];
     const auto first=(mapped-origin)/625,last=first+160;
     require(mapped>=origin&&(mapped-origin)%625==0,"test PCM does not lie on normalized sample grid");
     if(expected.size()<last)expected.resize(static_cast<std::size_t>(last));
@@ -235,26 +294,24 @@ static void repeated_same_stream_system_gaps_preserve_live_wav(){
   test.finish();
 }
 
-static void valid_qpc_frontier_correction_remains_in_diagnostics(){
+static void valid_late_qpc_keeps_its_original_timing(){
   ReconnectWav test;std::uint64_t mic_time=ReconnectWav::origin;
   auto mic_tick=[&]{test.feed(test.mic,mic_time,mic_time+100000,mic_time);mic_time+=100000;test.flush(mic_time);};
   test.feed(test.pc,mic_time,mic_time+100000,mic_time);mic_tick();
   for(unsigned packet=0;packet<88;++packet)mic_tick();
   const auto floor=mic_time-2500000,raw=ReconnectWav::origin+100000;
   test.pc.reader->queue.observe(floor);test.idle(test.pc,floor);test.flush(mic_time);
-  test.feed(test.pc,raw,mic_time,floor);
-  const auto corrected=test.pc.recent.back();
-  require(corrected["streamEpoch"]==1&&corrected["reason"]=="none"&&corrected["source"]=="wasapi_qpc","valid delayed QPC was misreported as a native clock fault");
-  require(corrected["rawQpc100ns"]==raw&&corrected["beforeFrontierStart100ns"]==raw&&corrected["mappedStart100ns"]==floor&&corrected["frontierAdjustment100ns"]==floor-raw&&corrected["correctionReason"]=="wav_frontier_rebased","valid-QPC correction lost its original and corrected timing evidence");
+  test.feed(test.pc,raw,mic_time,raw,0,false,false);
+  const auto delayed=test.pc.recent.back();
+  require(delayed["streamEpoch"]==1&&delayed["reason"]=="none"&&delayed["source"]=="wasapi_qpc","valid delayed QPC was misreported as a native clock fault");
+  require(delayed["rawQpc100ns"]==raw&&delayed["mappedStart100ns"]==raw&&delayed["frontierAdjustment100ns"]==0,"valid-QPC packet was moved behind earlier PCM");
   for(unsigned packet=1;packet<=35;++packet){
     const auto next=floor+packet*100000;
     test.feed(test.pc,next,next+100000,next);test.flush(next+100000);
     require(test.pc.recent.back()["reason"]=="none"&&test.pc.recent.back()["frontierAdjustment100ns"]==0,"normal packets reapplied a frontier correction");
   }
   const auto diagnostic=test.pc.diagnostics();
-  require(diagnostic["recentPackets"].size()==32&&diagnostic["recentPackets"][0]["packet"].get<unsigned>()>corrected["packet"].get<unsigned>(),"diagnostic regression did not age the corrected packet out of recent history");
-  require(diagnostic["firstAnomalies"].size()==1&&diagnostic["firstAnomalies"][0]==corrected,"valid-QPC frontier correction disappeared after the recent packet window");
-  require(diagnostic["wavFrontierRebases"]==1&&diagnostic["timingEstimated"]==true,"valid-QPC correction lost its persistent estimate summary");
+  require(diagnostic["wavFrontierRebases"]==0&&diagnostic["timingEstimated"]==false,"valid-QPC timing must not be estimated");
   test.finish();
 }
 
@@ -335,6 +392,7 @@ static void explicit_stop_bounds_bluetooth_cleanup_and_preserves_tail(){
 }
 
 int main(){try{
+  late_pcm_preserves_committed_audio_and_continues();
   using namespace product;constexpr auto owner="735027d4-a03e-43d3-830a-21e767dfaf88";
   Directory directory;auto pending=std::make_shared<StoragePending>();
   auto recording=std::make_shared<LiveWav>(directory.path,owner,pending);
@@ -382,7 +440,7 @@ int main(){try{
   fractional_lane_boundaries_keep_every_sample();
   repeated_microphone_gaps_and_reconnects_preserve_live_wav();
   repeated_same_stream_system_gaps_preserve_live_wav();
-  valid_qpc_frontier_correction_remains_in_diagnostics();
+  valid_late_qpc_keeps_its_original_timing();
   stop_waits_for_cancelled_preparation_cleanup();
   explicit_stop_bounds_bluetooth_cleanup_and_preserves_tail();
   for(const auto* stage:{"pcm_write","pcm_sync","receipt","tip","close"})failed_checkpoint_preserves_prior_prefix(stage);

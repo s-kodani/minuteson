@@ -25,6 +25,7 @@ pub struct RecordingSnapshot {
     pub meeting_id: Option<String>,
     pub session_id: Option<String>,
     pub error_message: Option<String>,
+    pub restart_notice: Option<String>,
     pub progress: Option<crate::operation_observation::Progress>,
 }
 
@@ -39,6 +40,7 @@ impl Default for RecordingSnapshot {
             meeting_id: None,
             session_id: None,
             error_message: None,
+            restart_notice: None,
             progress: None,
         }
     }

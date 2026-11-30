@@ -40,6 +40,7 @@ fn fixed_job(storage: &Storage, meeting: &str, name: &str) -> JobSpec {
         load_timeout_seconds: MAX_LOAD_SECONDS,
         inference_timeout_seconds: MAX_INFERENCE_SECONDS,
         optimization_version: Some(crate::current_formats::OPTIMIZATION),
+        preparation: None,
     };
     JobSpec {
         meeting_id: meeting.into(),
@@ -55,6 +56,7 @@ fn fixed_job(storage: &Storage, meeting: &str, name: &str) -> JobSpec {
 
 fn output() -> ResultFile {
     ResultFile {
+        device: None,
         sha256: "a".repeat(64),
         segments: vec![super::super::asr::Segment {
             start_us: 200_000,
@@ -62,6 +64,37 @@ fn output() -> ResultFile {
             text: "会議の発言".into(),
         }],
     }
+}
+
+#[test]
+fn whole_input_review_preserves_the_recognized_segments() {
+    let repeated = "再確認が必要です";
+    let segments: Vec<_> = (0..5)
+        .map(|index| super::super::asr::Segment {
+            start_us: index * 5_000_000,
+            end_us: (index + 1) * 5_000_000,
+            text: if (1..=3).contains(&index) {
+                repeated
+            } else {
+                "通常の発言"
+            }
+            .into(),
+        })
+        .collect();
+    let ranges = super::super::guard::whole_input_review(&segments, "track");
+    assert_eq!(ranges.len(), 1);
+    assert_eq!(
+        (ranges[0].start_us, ranges[0].end_us),
+        (5_000_000, 20_000_000)
+    );
+    assert_eq!(ranges[0].reason, "repetition_in_whole_input");
+    assert_eq!(
+        segments
+            .iter()
+            .filter(|segment| segment.text == repeated)
+            .count(),
+        3
+    );
 }
 
 #[test]

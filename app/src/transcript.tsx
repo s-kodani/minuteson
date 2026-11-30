@@ -437,7 +437,7 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
         {!!analysis.reviewRanges?.length && <section className="recognition-review" aria-label="文字起こしの要確認区間">
           <p role="status">完了・要確認あり（{analysis.reviewRanges.length}区間）{!analysis.utterances.length && "。認識できた本文はありません。"}</p>
           <ul>{analysis.reviewRanges.map((range,index)=><li key={`${range.trackId}:${range.startUs}:${index}`}>
-            <button type="button" className="utterance-stamp" disabled={viewDisabled||!audio?.canPlay||audio.locked||audio.durationUs===null} onClick={()=>void audio?.playReference({kind:"interval",startUs:range.startUs,endUs:range.endUs,expectedDurationUs:audio.durationUs!})}>{timeLabel(range.startUs)}–{timeLabel(range.endUs)}</button> 認識できませんでした
+            <button type="button" className="utterance-stamp" disabled={viewDisabled||!audio?.canPlay||audio.locked||audio.durationUs===null} onClick={()=>void audio?.playReference({kind:"interval",startUs:range.startUs,endUs:range.endUs,expectedDurationUs:audio.durationUs!})}>{timeLabel(range.startUs)}–{timeLabel(range.endUs)}</button> {range.reason === "repetition_in_whole_input" ? "認識結果に反復の可能性があります" : "認識できませんでした"}
           </li>)}</ul>
         </section>}
 
