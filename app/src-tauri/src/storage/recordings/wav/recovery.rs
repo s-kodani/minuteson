@@ -92,7 +92,8 @@ pub(super) fn inspect(
     }
     #[cfg(any(target_os = "macos", windows))]
     if let Some(aliases) = &storage.wav_history {
-        if let Some((device, inode, birth)) = aliases.effective_identity(
+        if let Some((device, inode, birth)) = aliases.effective_identity_at(
+            &directory.path,
             owner,
             &mon_core::hash::sha256_hex(&reservation_bytes),
             (

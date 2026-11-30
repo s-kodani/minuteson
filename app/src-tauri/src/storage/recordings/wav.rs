@@ -6,6 +6,7 @@ use crate::storage::publication_files::{Directory, Identity, Stamp};
 use std::io::{Read, Seek, SeekFrom, Write};
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
+pub(in crate::storage) mod generations;
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -19,6 +20,16 @@ pub(crate) struct Tip {
     last_entry_sha256: Option<String>,
     capture_origin_nanoseconds: Option<i64>,
     producer_closed: bool,
+}
+impl Tip {
+    pub(crate) fn audio_point(&self, end: bool) -> Option<u64> {
+        let start = u64::try_from(self.capture_origin_nanoseconds?).ok()?;
+        if end {
+            start.checked_add(self.frames.checked_mul(62_500)?)
+        } else {
+            Some(start)
+        }
+    }
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -365,9 +376,11 @@ impl Storage {
             .join(&session.meeting_id)
             .join("audio")
             .join(&session.id);
-        Ok(Directory::open(&base)?
-            .optional("single-wav.json", false)?
-            .is_some())
+        let directory = Directory::open(&base)?;
+        Ok(directory.optional("single-wav.json", false)?.is_some()
+            || directory
+                .optional(crate::storage::recording_generations::LEDGER, false)?
+                .is_some())
     }
 
     pub(super) fn finalize_single_wav_recording(
@@ -379,10 +392,16 @@ impl Storage {
         self.require_data_writable()?;
         crate::operation_observation::stage("checking_audio", None, "bytes");
         let _owner = self.begin_meeting_work(&session.meeting_id, "recording", None)?;
-        let relative = Path::new("meetings")
+        let mut relative = Path::new("meetings")
             .join(&session.meeting_id)
             .join("audio")
             .join(&session.id);
+        let root = Directory::open(&self.managed_path(&relative)?)?;
+        let selection =
+            generations::assemble(self, &session.id, &session.meeting_id, &root, cancelled)?;
+        if let Some(selection) = &selection {
+            relative.push(&selection.relative);
+        }
         let base = self.managed_path(&relative)?;
         let directory = Directory::open(&base)?;
         let source = recovery::inspect(
@@ -597,7 +616,10 @@ impl Storage {
             "captureEnd":if normal {source_document.map(|value|value["captureEnd"].clone()).unwrap_or_default()}else{serde_json::Value::Null},
             "wavPublication":{"schemaVersion":1,"policy":"meeting_live_wav_interval_gain_v1","frames":tip.frames,"sha256":hash,"missingRanges":source.missing,"acquisitionEndKnown":normal},
             "wavRecovery":{"schemaVersion":1,"inputHash":key,"partial":source.truncated,"diagnosticsKnown":source.diagnostics_known,"metadataIssues":metadata_issues,"failure":source.fault}});
-        let recovery_result = document["wavRecovery"].clone();
+        if let Some(boundaries) = source_document.and_then(|doc| doc.get("unknownGapFrames")) {
+            document["wavPublication"]["unknownGapFrames"] = boundaries.clone();
+            document["wavRecovery"]["unknownGapFrames"] = boundaries.clone();
+        }
         // Descriptive metadata is frozen only after selecting the same audio
         // evidence. Earlier unregistered documents never block another result.
         let mut manifest_name = "canonical-wav.json".to_owned();
@@ -644,6 +666,12 @@ impl Storage {
             None
         };
         let normal = normal && ended.is_some();
+        let recovery_result = document["wavRecovery"].clone();
+        let retired = selection
+            .as_ref()
+            .map(|value| value.retired.as_slice())
+            .unwrap_or_default();
+        let cleanup = serde_json::to_string(retired).map_err(|error| error.to_string())?;
         let proof = CapturedFile {
             relative: relative.join(&manifest_name),
             size_bytes: canonical_bytes.len() as i64,
@@ -702,10 +730,14 @@ impl Storage {
         }
         tx.execute("UPDATE recording_sessions SET state=?7,duration_us=?2,last_committed_us=?2,audio_manifest_hash=?3,started_at_utc_ms=?4,ended_at_utc_ms=?5,updated_at=?6 WHERE id=?1",params![session.id,duration,proof.hash,started,ended,now,if normal{"saved"}else{"interrupted"}]).map_err(|error|error.to_string())?;
         if tx.execute("UPDATE meetings SET lifecycle='recorded',duration_us=?2,started_at_utc_ms=?3,lock_version=lock_version+1,updated_at=?4 WHERE id=?1 AND source_type='recording' AND lifecycle IN ('recording','draft')",params![session.meeting_id,duration,started,now]).map_err(|error|error.to_string())?!=1 {return Err("録音WAVの会議状態を確定できません".into());}
-        tx.execute("INSERT INTO meeting_audio_commits(meeting_id,track_id,manifest_asset_id,manifest_hash,frames,source_json,cleanup_json,phase,created_at) VALUES(?1,?2,?3,?4,?5,?6,'[]','cleaned',?7)",params![session.meeting_id,track,manifest_id,proof.hash,tip.frames as i64,serde_json::json!({"singleWav":tip,"liveMixPolicy":"interval_gain_v1","wavRecovery":recovery_result}).to_string(),now]).map_err(|error|error.to_string())?;
+        tx.execute("INSERT INTO meeting_audio_commits(meeting_id,track_id,manifest_asset_id,manifest_hash,frames,source_json,cleanup_json,phase,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",params![session.meeting_id,track,manifest_id,proof.hash,tip.frames as i64,serde_json::json!({"singleWav":tip,"liveMixPolicy":"interval_gain_v1","wavRecovery":recovery_result}).to_string(),cleanup,if retired.is_empty(){"cleaned"}else{"committed"},now]).map_err(|error|error.to_string())?;
         super::super::analysis_flows::ensure_flow(&tx, &session.meeting_id)?;
         let saved = load_session(&tx, &session.id)?.ok_or("録音セッションがありません")?;
         tx.commit().map_err(|error| error.to_string())?;
+        drop(db);
+        if !retired.is_empty() {
+            self.publish_wav_with_cleanup(&session.meeting_id, cancelled, &|_, _| {}, false)?;
+        }
         Ok((
             saved,
             CommittedAudio {

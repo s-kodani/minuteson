@@ -100,7 +100,7 @@ fn validate(source: &SourceFacts) -> Result<(), String> {
         || source
             .claims
             .windows(2)
-            .any(|pair| pair[0].owner >= pair[1].owner)
+            .any(|pair| (&pair[0].owner, &pair[0].base) >= (&pair[1].owner, &pair[1].base))
         || serde_json::to_vec(source).map_err(|e| e.to_string())?.len() > MAX_BYTES
     {
         return Err("WAVの移動由来の範囲・形式が不正です".into());
@@ -108,7 +108,18 @@ fn validate(source: &SourceFacts) -> Result<(), String> {
     for claim in &source.claims {
         let parts: Vec<_> = claim.base.split('/').collect();
         if !uuid(&claim.owner)
-            || parts.len() != 4
+            || !(parts.len() == 4
+                || (parts.len() == 5
+                    && parts[4]
+                        .strip_prefix(
+                            crate::storage::recordings::wav::generations::ASSEMBLED_PREFIX,
+                        )
+                        .is_some_and(sha))
+                || (parts.len() == 6
+                    && parts[4] == crate::storage::recording_generations::SOURCES
+                    && parts[5].strip_prefix("generation-").is_some_and(|number| {
+                        number.len() == 8 && number.bytes().all(|byte| byte.is_ascii_digit())
+                    })))
             || parts[0] != "meetings"
             || parts[2] != "audio"
             || !uuid(parts[1])
@@ -173,70 +184,113 @@ impl Source {
             if crate::storage::deletion::audio::source_deleted(&db, &meeting)? {
                 continue;
             }
-            let base = format!("meetings/{meeting}/audio/{owner}");
-            let reservation_path = format!("{base}/single-wav-owner.json");
-            if snapshot.source_metadata(&reservation_path)?.is_none() {
-                continue;
-            }
-            let directory = Directory::open(&storage.root.join(&base))?;
-            let (bytes, stamp) = directory
-                .read_json("single-wav-owner.json")?
-                .ok_or("WAVの所有予約が消失しました")?;
-            if bytes.len() > 4096 {
-                return Err("WAVの所有予約が大きすぎます".into());
-            }
-            let reservation: Reservation =
-                serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-            if reservation.schema_version != 1
-                || reservation.owner_id != owner
-                || reservation.file_name != "recording.wav"
-                || reservation.birth_nanoseconds < 0
+            let session_base = format!("meetings/{meeting}/audio/{owner}");
+            let mut bases = vec![session_base.clone()];
+            if snapshot
+                .source_metadata(&format!(
+                    "{session_base}/{}",
+                    crate::storage::recording_generations::LEDGER
+                ))?
+                .is_some()
             {
-                return Err("WAVの移動元の所有予約が不正です".into());
+                let directory = Directory::open(&storage.root.join(&session_base))?;
+                if let Some(ledger) =
+                    crate::storage::recording_generations::Ledger::read(&directory, &owner)?
+                {
+                    bases.extend(ledger.generations.iter().map(|entry| {
+                        format!(
+                            "{session_base}/{}/{}",
+                            crate::storage::recording_generations::SOURCES,
+                            entry.leaf()
+                        )
+                    }));
+                }
+                let prefix = format!("{session_base}/");
+                bases.extend(snapshot.manifest().entries.iter().filter_map(|entry| {
+                    let leaf = entry
+                        .relative_path
+                        .strip_prefix(&prefix)?
+                        .strip_suffix("/single-wav-owner.json")?;
+                    leaf.strip_prefix(
+                        crate::storage::recordings::wav::generations::ASSEMBLED_PREFIX,
+                    )
+                    .filter(|key| sha(key))?;
+                    Some(format!("{session_base}/{leaf}"))
+                }));
             }
-            let reservation_hash = hash(&bytes);
-            if !snapshot.manifest().entries.iter().any(|entry| {
-                entry.relative_path == reservation_path
-                    && entry.hash.as_deref() == Some(&reservation_hash)
-            }) {
-                return Err("WAVの所有予約は固定した移動対象ではありません".into());
-            }
-            let file = directory.required("recording.wav", false)?;
-            let observed = Identity::file(&file)?;
-            let path = format!("{base}/recording.wav");
-            let expected = Identity::read(
-                &snapshot
-                    .source_metadata(&path)?
-                    .ok_or("WAVの元の実体がありません")?,
-            )?;
-            if observed != expected {
-                return Err("WAVの元の実体が変更されています".into());
-            }
-            let recorded = (
-                reservation.device,
-                reservation.inode,
-                reservation.birth_nanoseconds,
-            );
-            let effective = storage
-                .wav_history
-                .as_ref()
-                .map(|aliases| aliases.effective_identity(&owner, &reservation_hash, recorded))
-                .transpose()?
-                .flatten()
-                .unwrap_or(recorded);
-            if effective != file_identity(&observed)? {
-                return Err("WAVの所有予約と元の実体が一致しません".into());
-            }
-            stamp.require(&directory.required("single-wav-owner.json", false)?)?;
-            claims.push(Claim {
-                owner,
-                base,
-                reservation_hash,
-                recorded,
-                observed,
-            });
-            if claims.len() > MAX_CLAIMS {
-                return Err("WAV移動対象が安全件数を超えています".into());
+            bases.sort_unstable();
+            for base in bases {
+                let reservation_path = format!("{base}/single-wav-owner.json");
+                if snapshot.source_metadata(&reservation_path)?.is_none() {
+                    continue;
+                }
+                let directory = Directory::open(&storage.root.join(&base))?;
+                let (bytes, stamp) = directory
+                    .read_json("single-wav-owner.json")?
+                    .ok_or("WAVの所有予約が消失しました")?;
+                if bytes.len() > 4096 {
+                    return Err("WAVの所有予約が大きすぎます".into());
+                }
+                let reservation: Reservation =
+                    serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                if reservation.schema_version != 1
+                    || reservation.owner_id != owner
+                    || reservation.file_name != "recording.wav"
+                    || reservation.birth_nanoseconds < 0
+                {
+                    return Err("WAVの移動元の所有予約が不正です".into());
+                }
+                let reservation_hash = hash(&bytes);
+                if !snapshot.manifest().entries.iter().any(|entry| {
+                    entry.relative_path == reservation_path
+                        && entry.hash.as_deref() == Some(&reservation_hash)
+                }) {
+                    return Err("WAVの所有予約は固定した移動対象ではありません".into());
+                }
+                let file = directory.required("recording.wav", false)?;
+                let observed = Identity::file(&file)?;
+                let path = format!("{base}/recording.wav");
+                let expected = Identity::read(
+                    &snapshot
+                        .source_metadata(&path)?
+                        .ok_or("WAVの元の実体がありません")?,
+                )?;
+                if observed != expected {
+                    return Err("WAVの元の実体が変更されています".into());
+                }
+                let recorded = (
+                    reservation.device,
+                    reservation.inode,
+                    reservation.birth_nanoseconds,
+                );
+                let effective = storage
+                    .wav_history
+                    .as_ref()
+                    .map(|aliases| {
+                        aliases.effective_identity_at(
+                            &directory.path,
+                            &owner,
+                            &reservation_hash,
+                            recorded,
+                        )
+                    })
+                    .transpose()?
+                    .flatten()
+                    .unwrap_or(recorded);
+                if effective != file_identity(&observed)? {
+                    return Err("WAVの所有予約と元の実体が一致しません".into());
+                }
+                stamp.require(&directory.required("single-wav-owner.json", false)?)?;
+                claims.push(Claim {
+                    owner: owner.clone(),
+                    base,
+                    reservation_hash,
+                    recorded,
+                    observed,
+                });
+                if claims.len() > MAX_CLAIMS {
+                    return Err("WAV移動対象が安全件数を超えています".into());
+                }
             }
         }
         if claims.is_empty() {
@@ -418,7 +472,7 @@ pub(in crate::storage) fn admitted_history(
         bound
             .observed
             .rebase_relocation_device(&destination.root, &root.identity);
-        claims.insert(claim.owner.clone(), (claim, bound.observed));
+        claims.insert(claim.base.clone(), (claim, bound.observed));
     }
     let after: String = registry
         .query_row(
@@ -444,8 +498,27 @@ pub(in crate::storage) fn admitted_history(
     })))
 }
 impl Aliases {
+    #[cfg(test)]
     pub(crate) fn effective_identity(
         &self,
+        owner: &str,
+        reservation_sha256: &str,
+        source: FileIdentity,
+    ) -> Result<Option<FileIdentity>, String> {
+        let path = self
+            .claims
+            .values()
+            .find(|(claim, _)| claim.owner == owner)
+            .map(|(claim, _)| self.root.join(&claim.base));
+        match path {
+            Some(path) => self.effective_identity_at(&path, owner, reservation_sha256, source),
+            None => Ok(None),
+        }
+    }
+
+    pub(crate) fn effective_identity_at(
+        &self,
+        path: &Path,
         owner: &str,
         reservation_sha256: &str,
         source: FileIdentity,
@@ -458,10 +531,19 @@ impl Aliases {
         {
             return Err("WAVの承認済み保存先・DBが変更されています".into());
         }
-        let Some((claim, copied)) = self.claims.get(owner) else {
+        let base = path
+            .strip_prefix(&self.root)
+            .map_err(|error| error.to_string())?
+            .to_str()
+            .ok_or("WAV の移動先が不正です")?
+            .replace('\\', "/");
+        let Some((claim, copied)) = self.claims.get(&base) else {
             return Ok(None);
         };
-        if claim.reservation_hash != reservation_sha256 || claim.recorded != source {
+        if claim.owner != owner
+            || claim.reservation_hash != reservation_sha256
+            || claim.recorded != source
+        {
             return Err("WAVの移動元の所有予約が変更されています".into());
         }
         let directory = Directory::open(&self.root.join(&claim.base))?;

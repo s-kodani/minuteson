@@ -1,6 +1,6 @@
 #pragma once
 // Included inside namespace product after native metadata adapters.
-struct Settings {fs::path output;std::string owner,mode="system",uid,scenario,identity,capture_format;DWORD pid=0,parent=0,synthetic_startup_delay_ms=0;bool test=false,synthetic=false,synthetic_clock_overlap=false,synthetic_clock_cases=false,synthetic_clock_resampling=false,synthetic_clock_drift=false,lease_stdin=false;};
+struct Settings {fs::path output;std::string owner,mode="system",uid,scenario,identity,capture_format;DWORD pid=0,parent=0,synthetic_startup_delay_ms=0;bool test=false,synthetic=false,synthetic_clock_overlap=false,synthetic_clock_cases=false,synthetic_clock_resampling=false,synthetic_clock_drift=false,lease_stdin=false,generation_lease=false;};
 std::string selection_request(const fs::path& path){
   Handle file(CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_SEQUENTIAL_SCAN,nullptr));
   if(file.value==INVALID_HANDLE_VALUE)throw std::runtime_error("microphone selection request cannot be opened");
@@ -29,6 +29,7 @@ Settings parse(int argc,wchar_t** argv) {
     std::wstring flag=argv[i];
     if(!seen.insert(flag).second)throw std::runtime_error("duplicate product capture argument");
     if(flag==L"--stop-on-file"||flag==L"--until-stopped")continue;
+    if(flag==L"--generation-lease"){s.generation_lease=true;continue;}
     if(flag==L"--synthetic"){s.synthetic=true;continue;}
     if(flag==L"--synthetic-clock-overlap"){s.synthetic_clock_overlap=true;continue;}
     if(flag==L"--synthetic-clock-cases"){s.synthetic_clock_cases=true;continue;}

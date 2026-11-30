@@ -17,6 +17,7 @@ export interface RecordingSnapshot {
   meetingId: string | null;
   sessionId: string | null;
   errorMessage: string | null;
+  restartNotice?: string | null;
 }
 
 export type BridgeState =
@@ -33,7 +34,7 @@ const recordingResource = new SnapshotResource<RecordingSnapshot>({
       || !["idle", "preparing", "recording", "stopping", "saving", "error"].includes(value.phase)
       || !Number.isFinite(value.elapsedMs) || value.elapsedMs < 0
       || typeof value.microphoneConnected !== "boolean" || typeof value.systemAudioConnected !== "boolean"
-      || ![value.meetingId, value.sessionId, value.errorMessage].every(field => field === null || typeof field === "string")) {
+      || ![value.meetingId, value.sessionId, value.errorMessage, value.restartNotice ?? null].every(field => field === null || typeof field === "string")) {
       throw Error("録音状態の形式を確認できません。");
     }
     return current && current.revision > value.revision ? current : value;

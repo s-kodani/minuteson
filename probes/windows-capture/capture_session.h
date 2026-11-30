@@ -5,6 +5,7 @@ struct CaptureSession {
   Settings s;
   explicit CaptureSession(Settings settings):s(std::move(settings)){}
   int run(){
+    Handle generation_lease;
   ScopedAudioPriority audio_priority;
   Json manifest,journal_persistence=nullptr;std::unique_ptr<MetadataWorker> metadata;
   auto storage_pending=std::make_shared<StoragePending>();std::shared_ptr<RawCommitWorker> commits;
@@ -15,6 +16,17 @@ struct CaptureSession {
     if(mic_lane&&system_lane){auto diagnostic=Json{{"schemaVersion",1},{"ownerId",s.owner},{"state",state},{"error",error},{"qpcUnit","100ns"},{"sampleRate",48000},{"microphone",mic_lane->diagnostics()},{"system",system_lane->diagnostics()},{"endpointAlignment",system_lane->alignment_diagnostics()}};if(metadata)metadata->observe(L"capture-clock.json",std::move(diagnostic));else atomic_json(s.output/L"capture-clock.json",diagnostic,false);}
   };
   try {
+    if(s.generation_lease){
+      const auto lease=s.output.parent_path()/(s.output.filename().wstring()+L".lease");
+      generation_lease.value=CreateFileW(lease.c_str(),GENERIC_READ|GENERIC_WRITE,
+        FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+      BY_HANDLE_FILE_INFORMATION info{};OVERLAPPED region{};
+      if(s.test||generation_lease.value==INVALID_HANDLE_VALUE||
+        !GetFileInformationByHandle(generation_lease.value,&info)||info.nNumberOfLinks!=1||
+        (info.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))||
+        !LockFileEx(generation_lease.value,LOCKFILE_EXCLUSIVE_LOCK|LOCKFILE_FAIL_IMMEDIATELY,0,MAXDWORD,MAXDWORD,&region))
+        throw std::runtime_error("録音世代の書込み権を取得できません");
+    }
     if(s.lease_stdin){
       auto handle=GetStdHandle(STD_INPUT_HANDLE);BY_HANDLE_FILE_INFORMATION info{};wchar_t path[32768];
       auto size=GetFinalPathNameByHandleW(handle,path,32768,0);
