@@ -23,6 +23,8 @@ async (page, capturePath, detailUI) => {
   check(await menu.getByRole("menuitem", { name: "削除可否を再確認", exact: true }).evaluate(e => e === document.activeElement), "keyboard did not skip disabled items");
   await page.evaluate(() => { window.dataFixture.blocker = null; window.dataFixture.meetingBlockers = {}; });
   await page.waitForFunction(() => !document.querySelector('[role="menuitem"][aria-label="既存会議を削除"]').disabled);
+  await audio.and(page.locator(":enabled")).waitFor();
+  await menu.locator(".meeting-row-menu-note").waitFor({ state: "detached" });
   check(await menu.locator('.meeting-row-menu-note').count() === 0, "idle retains stale disabled reason");
   await audio.click();
   const dialog = page.getByRole("dialog", { name: "音声だけを削除", exact: true });

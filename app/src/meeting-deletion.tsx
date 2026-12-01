@@ -13,6 +13,8 @@ import { stopMeetingPlayback } from "./playback-barrier";
 import { useMeetingDeletionAvailability } from "./meeting-deletion-availability";
 import { deletionReviewReason, permitsDeletionRecovery } from "./deletion-review-reason";
 
+const checkingDeletion = "削除できる状態か確認しています。";
+
 export function useMeetingDeletion({ operation, locked, withSavedEdits, onDeleted, detailId, menuId, recordingContext }: {
   detailId: string | null; menuId: string | null; recordingContext: string;
   operation: DataOperation; locked: boolean;
@@ -44,9 +46,14 @@ export function useMeetingDeletion({ operation, locked, withSavedEdits, onDelete
   const canReviewMeeting = canInspect && !listing?.writeBlocked && !operation.modelDeletionListing?.writeBlocked && !operation.audioDeletionListing?.writeBlocked && !s?.audioDeletionPreview?.pending && !s?.restartRequired && !preview?.pending;
   const canReviewMeetingId = (id: string) => canReviewMeeting && availability.checkedRows.get(id)?.available === true;
   const reviewUnavailableReason = canReviewMeeting ? null : deletionReviewReason(operation, { native: isTauri(), supported: operation.deletionSupported, locked, protectedNow, sharedAvailable, listingError: operation.listingErrors.meetings });
-  const targetReviewReason = (id: string) => availability.error || availability.checkedRows.get(id)?.blockers.map(b => b.reason).join(" ") || (availability.checkedRows.has(id) ? null : "削除できる状態か確認しています。");
+  const targetReviewReason = (id: string) => availability.error || availability.checkedRows.get(id)?.blockers.map(b => b.reason).join(" ") || (availability.checkedRows.has(id) ? null : checkingDeletion);
   const meetingReviewReason = (id: string) => !canReviewMeeting ? reviewUnavailableReason : targetReviewReason(id);
   const canResolve = canReviewPending && !!preview && !receipt && (!s?.restartRequired || preview.pending);
+  // 共有状態の読戻しで対象会議の確認も更新されるため、両方が揃うまで実行ボタンを有効にしない。
+  const targetUnavailableReason = preview && !preview.pending
+    ? operation.availability ? targetReviewReason(preview.meetingId) : checkingDeletion
+    : null;
+  const canDelete = preview?.scopeMode === "directory" && canResolve && open && s?.phase === "ready" && !!preview.executeAllowed && !targetUnavailableReason;
   const protect = async (action: () => Promise<void>) => {
     // Pending receipts already fenced writes. Initial review/publication flush
     // edits before that fence; recovery never attempts to rewrite deleted rows.
@@ -70,10 +77,9 @@ export function useMeetingDeletion({ operation, locked, withSavedEdits, onDelete
     }, () => { void availability.refresh(); });
   };
   const submit = async (action: DataRequest["action"]) => {
-    if (!canResolve || (preview?.scopeMode === "directory" && action === "publish" && !open)) return;
+    if (!canResolve || (action === "publish" && !canDelete)) return;
     const confirmation = preview?.confirmationId;
     if (!confirmation) return;
-    if (action === "publish" && (preview?.scopeMode !== "directory" || !open || s?.phase !== "ready" || !preview.executeAllowed)) return;
     await protect(async () => {
       await stopMeetingPlayback(preview?.meetingId ?? "");
       const now = latest.current.operation.getSnapshot(); if (!now) throw Error("削除状態を再確認してください。");
@@ -113,8 +119,6 @@ export function useMeetingDeletion({ operation, locked, withSavedEdits, onDelete
       void latest.current.operation.refresh().catch(cause => setError(String(cause)));
     }
   }, [s, rpcBusy, locked, unknown]);
-  const targetUnavailableReason = preview && !preview.pending ? targetReviewReason(preview.meetingId) : null;
-  const canDelete = preview?.scopeMode === "directory" && canResolve && open && s?.phase === "ready" && !!preview.executeAllowed && !targetUnavailableReason;
   return { reviewMeeting: (id: string) => review(id, false), reviewPending: (id: string) => review(id, true), canReviewMeeting, canReviewPending, canResolve,
     audioAvailability: availability,
     canReviewMeetingId, meetingReviewReason, targetUnavailableReason, meetingBlockers: (id: string) => availability.checkedRows.get(id)?.blockers ?? [], retryAvailability: availability.refresh,

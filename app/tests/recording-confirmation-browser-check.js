@@ -8,7 +8,12 @@ async (page, capturePath = path => path)=>{
  const command=(name,args,label)=>{
   const s=backend,d=s.decision;
   if(name==="fixture-read")return s;
-  if(name==="fixture-reset"){const r=s.recording.revision+1,v=d.revision+1;backend=initial();backend.recording.revision=r;backend.decision.revision=v;return null;}
+  if(name==="fixture-reset"){
+   backend=initial();backend.recording.revision=s.recording.revision+1;backend.decision.revision=d.revision+1;
+   // ウィンドウが保持する通知の版を巻き戻さず、前のシナリオの通知を解決する。
+   backend.operations=s.operations.map(({source,revision})=>({source,revision:revision+1,eventId:null,message:null,dismissed:false}));
+   return null;
+  }
   if(name==="fixture-configure"){Object.assign(s,args);return null;}
   if(name==="fixture-phase"){s.recording.phase=args.phase;s.recording.revision++;if(args.phase==="recording"&&d.phase==="confirming"){d.preparing=false;d.revision++;}return null;}
   if(name==="fixture-finish"){s.recording.phase=args.failed?"error":"idle";s.recording.revision++;s.recording.errorMessage=args.failed?"合成録音の保存失敗。元ファイルを保持しています":null;if(!args.failed){s.recording.sessionId=null;s.recording.meetingId=null;}d.phase=args.failed?"failed":"completed";d.errorMessage=s.recording.errorMessage;d.revision++;return null;}
@@ -47,6 +52,10 @@ async (page, capturePath = path => path)=>{
  await context.route(/^http:\/\/127\.0\.0\.1:1420\/(?:\?.*)?$/,async route=>{const response=await route.fetch();const body=(await response.text()).replace(/<script type="module" src="\/src\/bootstrap\.tsx[^"]*"><\/script>/u,'<script type="module">await import("/tests/recording-confirmation-browser-fixture.js");</script>');await route.fulfill({response,body});});
  await page.goto("http://127.0.0.1:1420/");await page.waitForFunction(()=>!!window.recordingFixture);
  const mini=await context.newPage(), modal=await context.newPage();
+ for(const popup of [mini,modal]){
+  popup.setDefaultTimeout(10_000);
+  popup.setDefaultNavigationTimeout(30_000);
+ }
  let stage="setup";
  try{
   await mini.setViewportSize({width:227,height:101});await mini.goto("http://127.0.0.1:1420/?window=recorder");
@@ -104,11 +113,25 @@ async (page, capturePath = path => path)=>{
   await dialog().waitFor({state:"hidden"});await page.getByLabel("共通録音状態",{exact:true}).getByText("待機中",{exact:true}).waitFor();
   results.push("missed confirmation events recover by canonical focus reads, not fabricated completion");
 
-  await reset();await page.evaluate(()=>window.recordingFixture.phase("preparing"));await mini.getByRole("button",{name:"中止",exact:true}).click();await modal.getByRole("heading",{name:"録音準備を中止しますか？",exact:true}).waitFor();await page.evaluate(()=>window.recordingFixture.configure({transitionAtStop:true}));await modal.getByRole("button",{name:"録音準備を中止する",exact:true}).click();await page.getByRole("complementary",{name:"通知",exact:true}).getByRole("alert").waitFor();check(await dialog().getByRole("alert").count()===0,"confirmation error leaked into popup body");
+  await reset();await page.evaluate(()=>window.recordingFixture.phase("preparing"));await mini.getByRole("button",{name:"中止",exact:true}).click();await modal.getByRole("heading",{name:"録音準備を中止しますか？",exact:true}).waitFor();await page.evaluate(()=>window.recordingFixture.configure({transitionAtStop:true}));await modal.getByRole("button",{name:"録音準備を中止する",exact:true}).click();
+  await page.getByRole("complementary",{name:"通知",exact:true}).getByRole("alert").filter({hasText:"準備の状態が変更されています"}).waitFor();
+  check(await dialog().getByRole("alert").count()===0,"confirmation error leaked into popup body");
   check(!(await state()).calls.some(c=>c.command==="synthetic-stop"),"outdated preparation consent stopped recording");await modal.getByRole("heading",{name:"録音を終了しますか？",exact:true}).waitFor();await end().click();check((await state()).calls.filter(c=>c.command==="synthetic-stop").length===1,"updated explicit consent repeated or failed stop");await page.evaluate(()=>window.recordingFixture.finish(false));await dialog().waitFor({state:"hidden"});
   results.push("preparation becoming recording invalidates old consent and requires a fresh explicit decision with updated loss warning");
 
-  await reset();await mainStop().click();await dialog().waitFor();await page.evaluate(()=>window.recordingFixture.configure({failRead:true,suppressEvents:true}));await modal.evaluate(()=>window.dispatchEvent(new Event("focus")));await modal.waitForFunction(()=>document.querySelector('.analysis-actions .stop-button')?.disabled===true);check(await page.locator(".toast-card").filter({hasText:"読戻し失敗"}).count()===0,"automatic confirmation read notified");check(await end().isDisabled(),"failed canonical read allowed stopping");await modal.keyboard.press("Escape");check(await dialog().isVisible(),"unknown read dismissed pending confirmation");await page.evaluate(()=>window.recordingFixture.configure({failRead:false}));await modal.waitForFunction(()=>document.querySelector('.analysis-actions .stop-button')?.disabled===false);await modal.keyboard.press("Escape");await dialog().waitFor({state:"hidden"});check(!(await state()).calls.some(c=>c.command==="synthetic-stop"),"read recovery sent stop");
+  await reset();await mainStop().click();await dialog().waitFor();
+  await page.evaluate(()=>window.recordingFixture.configure({failRead:true,suppressEvents:true}));
+  await modal.evaluate(()=>window.dispatchEvent(new Event("focus")));
+  await modal.waitForFunction(()=>document.querySelector('.analysis-actions .stop-button')?.disabled===true);
+  check(await page.locator(".toast-card").filter({hasText:"読戻し失敗"}).count()===0,"automatic confirmation read notified");
+  check(await end().isDisabled(),"failed canonical read allowed stopping");
+  await modal.keyboard.press("Escape");
+  check(await dialog().isVisible()&&(await state()).decision.phase==="confirming","unknown read dismissed pending confirmation");
+  await page.evaluate(()=>window.recordingFixture.configure({failRead:false}));
+  await end().and(modal.locator(":enabled")).waitFor();
+  await continued().press("Escape");
+  await dialog().waitFor({state:"hidden"});
+  check(!(await state()).calls.some(c=>c.command==="synthetic-stop"),"read recovery sent stop");
   results.push("lost canonical reads protect decisions; verified recovery clears read errors and declining never stops");
 
   await reset();await page.evaluate(()=>window.recordingFixture.configure({failStop:true}));await mini.getByRole("button",{name:"停止",exact:true}).click();await end().click();await page.getByRole("alert").filter({hasText:"模擬停止失敗"}).first().waitFor();const failedId=(await state()).decision.id;check(!(await state()).calls.some(c=>c.command==="synthetic-stop")&&!await dialog().isVisible(),"failed stop was replayed or popup stayed open");await dialog().waitFor({state:"hidden"});await page.evaluate(()=>window.recordingFixture.configure({failStop:false}));await mini.getByRole("button",{name:"停止",exact:true}).click();await dialog().waitFor();check((await state()).decision.id!==failedId&&await dialog().getByRole("alert").count()===0,"new explicit confirmation reused failed identity or stale error");await end().click();await page.evaluate(()=>window.recordingFixture.finish(false));await dialog().waitFor({state:"hidden"});
@@ -167,13 +190,15 @@ async (page, capturePath = path => path)=>{
    check(JSON.stringify(after.recording)===JSON.stringify(before.recording)&&JSON.stringify(after.decision)===JSON.stringify(before.decision),"mini close changed canonical recording or decision");
    check(added.length===1&&added[0].command==="hide_recorder_panel"&&added[0].label==="recorder","mini close requested stop or application exit");
   };
+  // ミニパネルを閉じる検証は、先行ケースの通知にポインターを遮られずに開始する。
+  const stopFromMain=()=>mainStop().and(page.locator(":enabled")).press("Enter");
   stage="hide-confirming";await reset();await mini.getByRole("button",{name:"停止",exact:true}).click();await dialog().waitFor();
   await hideWithoutMutation();check(await dialog().isVisible(),"hiding mini dismissed separate confirmation");
   await modal.keyboard.press("Escape");await dialog().waitFor({state:"hidden"});
   check((await state()).recording.phase==="recording"&&!(await state()).calls.some(c=>c.command==="synthetic-stop"),"decline after hiding stopped recording");
   results.push("mini close stays enabled during confirmation, hides exactly once and declining still preserves recording");
 
-  stage="hide-stopping-saving";await reset();await mainStop().click();await end().click();
+  stage="hide-stopping-saving";await reset();await stopFromMain();await end().click();
   await dialog().waitFor({state:"hidden"});await hideWithoutMutation();
   await mini.reload();await mini.getByRole("button",{name:"ミニパネルを閉じる",exact:true}).waitFor();
   check(await mini.getByRole("button",{name:"ミニパネルを閉じる",exact:true}).isEnabled()&&!await dialog().isVisible(),"remount lost independent close or reopened popup");
@@ -182,7 +207,7 @@ async (page, capturePath = path => path)=>{
   await page.evaluate(()=>window.recordingFixture.finish(false));await dialog().waitFor({state:"hidden"});
   results.push("mini hide and remount during stopping/saving preserve one accepted stop and observe canonical completion without blocking the workspace");
 
-  stage="hide-unreadable-decision";await reset();await mainStop().click();await dialog().waitFor();
+  stage="hide-unreadable-decision";await reset();await stopFromMain();await dialog().waitFor();
   await page.evaluate(()=>window.recordingFixture.configure({failRead:true,suppressEvents:true}));
   await Promise.all([mini,modal].map(p=>p.evaluate(()=>window.dispatchEvent(new Event("focus")))));
   await modal.waitForFunction(()=>document.querySelector('.analysis-actions .stop-button')?.disabled===true);check(await page.locator(".toast-card").filter({hasText:"読戻し失敗"}).count()===0,"automatic confirmation read notified");
@@ -194,7 +219,7 @@ async (page, capturePath = path => path)=>{
   check(!(await state()).calls.some(c=>c.command==="synthetic-stop"),"read recovery or hide stopped recording");
   results.push("canonical decision read failure blocks stopping but not mini close; recovery and decline do not send stop");
 
-  stage="hide-failed-save";await reset();await mainStop().click();await end().click();
+  stage="hide-failed-save";await reset();await stopFromMain();await end().click();
   await page.evaluate(()=>window.recordingFixture.finish(true));await page.getByRole("alert").filter({hasText:"保存失敗"}).first().waitFor();
   await hideWithoutMutation();check(!await dialog().isVisible()&&(await state()).decision.phase==="failed","mini hide erased save failure");
   await dialog().waitFor({state:"hidden"});
