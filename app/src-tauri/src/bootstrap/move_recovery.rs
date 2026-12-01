@@ -456,6 +456,7 @@ impl Review {
         if !self.preview.resume_allowed || b.read_kept(&self.pending.operation_id)?.is_some() {
             return Err("この途中コピーは続行できません。保持または再確認してください".into());
         }
+        progress("verifying");
         let snapshot = s.prepare_relocation_snapshot(cancelled)?;
         if snapshot.manifest_hash() != self.pending.manifest_hash {
             return Err("旧保存先が確認後に変わっています。再確認してください".into());

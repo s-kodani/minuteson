@@ -9,7 +9,7 @@ import { withConfirmedEdits } from "./confirmed-action";
 import { waitForDataStop } from "./data-stop";
 import { InfoPopover } from "./info-popover";
 import { IssueNotice, ToastNotice } from "./toast";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { DataOperation } from "./data-operation";
 import { dataPhaseLabel, dataRequest, type DataKind, type DataRequest, type DataSnapshot, type RestoreReceipt } from "./data-operation-state";
 import { bytesLabel } from "./import-state";
@@ -17,6 +17,24 @@ import { assertStorageView, type StorageView } from "./storage-placement-state";
 import { topOpenModal } from "./modal-state";
 
 type DataProtection = "operation" | "navigation";
+
+function RelocationProgress({ snapshot }: { snapshot: DataSnapshot }) {
+  const id = useId();
+  const stopping = snapshot.phase === "cancelling" || snapshot.phase === "discarding";
+  const progress = stopping ? null : snapshot.progress;
+  const total = progress?.total || undefined;
+  const label = progress?.stage === "relocation_verify_target" ? "移動先の内容を検証中"
+    : progress?.stage === "relocation_copy" ? dataPhaseLabel("copying")
+    : dataPhaseLabel(snapshot.phase);
+  const amount = (count: number) => progress?.unit === "files" ? `${count.toLocaleString("ja-JP")} 件` : bytesLabel(count);
+  return <div className="operation-progress">
+    <div id={id} role="status">{label}。未完成ファイルは利用できません。</div>
+    <progress aria-labelledby={id} max={total} value={total ? progress?.completed : undefined} />
+    {progress && (total || progress.completed > 0) && <small>
+      {amount(progress.completed)}{total ? ` / ${amount(total)}` : " 処理済み"}
+    </small>}
+  </div>;
+}
 
 export function DataSavePanel({ operation, visible, locked, withSavedEdits, onProtectionChange, onRestored, onShowMeetings }: {
   operation: DataOperation; visible: boolean; locked: boolean;
@@ -211,7 +229,8 @@ export function DataSavePanel({ operation, visible, locked, withSavedEdits, onPr
       {(s?.restartRequired || storage?.restartRequired) && <button type="button" disabled={rpcBusy || confirm.pending || !!s?.busy} onClick={() => void restart()}>終了する（再起動は手動）</button>}
       {!connected && <p role="status">データ操作の状態を確認できるまで変更操作を停止しています。</p>}
       {availability?.reason && !s?.busy && <p role="status">{availability.reason}。停止・完了後にバックアップ／復元できます。</p>}
-      {s?.token && !(s.kind === "backup" && s.phase === "completed") && s.kind !== "deletion" && s.kind !== "audio_deletion" && s.kind !== "model_deletion" && <p role="status">{dataPhaseLabel(s.phase)}{s.busy && "。未完成ファイルは利用できません。"}</p>}
+      {s?.kind === "relocation" && s.busy ? <RelocationProgress snapshot={s} />
+        : s?.token && !(s.kind === "backup" && s.phase === "completed") && s.kind !== "deletion" && s.kind !== "audio_deletion" && s.kind !== "model_deletion" && <p role="status">{dataPhaseLabel(s.phase)}{s.busy && "。未完成ファイルは利用できません。"}</p>}
       <div className="analysis-actions">
         {unknown && <><button type="button" disabled={rpcBusy || locked || !!s?.busy} onClick={() => void retryUnknown()}>同じ操作の結果を確認</button><button type="button" className="small-secondary" disabled={rpcBusy || !s?.token} onClick={() => void cancel()}>同じ操作を取り消して確認</button></>}
         {s?.busy && s.kind !== "deletion" && s.kind !== "audio_deletion" && s.kind !== "model_deletion" && <button type="button" className="stop-button" disabled={rpcBusy || ["cancelling", "discarding"].includes(s.phase)} onClick={() => void cancel()}>処理を取り消す</button>}

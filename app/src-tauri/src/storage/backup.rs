@@ -722,17 +722,32 @@ fn stream_observed(
 }
 fn stream_inner(
     file: &mut File,
-    mut output: Option<&mut File>,
+    output: Option<&mut File>,
     expected: u64,
     cancelled: &impl Fn() -> bool,
     observed: bool,
 ) -> Result<(u64, String), String> {
     let mut buffer = [0_u8; BUFFER_BYTES];
+    stream_buffered(file, output, expected, cancelled, &mut buffer, |count| {
+        if observed {
+            crate::operation_observation::advance(count as u64);
+        }
+    })
+}
+
+fn stream_buffered(
+    file: &mut File,
+    mut output: Option<&mut File>,
+    expected: u64,
+    cancelled: &impl Fn() -> bool,
+    buffer: &mut [u8],
+    progress: impl Fn(usize),
+) -> Result<(u64, String), String> {
     let mut hash = Sha256::new();
     let mut size = 0_u64;
     loop {
         check_cancelled(cancelled)?;
-        let count = file.read(&mut buffer).map_err(|e| e.to_string())?;
+        let count = file.read(buffer).map_err(|e| e.to_string())?;
         if count == 0 {
             break;
         }
@@ -744,14 +759,12 @@ fn stream_inner(
             return Err("管理ファイルのサイズが変更されています".into());
         }
         hash.update(&buffer[..count]);
-        if observed {
-            crate::operation_observation::advance(count as u64);
-        }
         if let Some(destination) = output.as_deref_mut() {
             destination
                 .write_all(&buffer[..count])
                 .map_err(|e| e.to_string())?;
         }
+        progress(count);
     }
     if size != expected {
         return Err("管理ファイルのサイズが変更されています".into());
@@ -806,8 +819,15 @@ fn copy_asset_inner(
 }
 
 fn digest_file(path: &Path, cancelled: &impl Fn() -> bool) -> Result<(u64, String), String> {
+    digest_file_with(path, |file, size| stream(file, None, size, cancelled))
+}
+
+fn digest_file_with(
+    path: &Path,
+    read: impl FnOnce(&mut File, u64) -> Result<(u64, String), String>,
+) -> Result<(u64, String), String> {
     let (mut file, before) = open_source(path)?;
-    let result = stream(&mut file, None, before.len(), cancelled)?;
+    let result = read(&mut file, before.len())?;
     if !same_file(
         &before,
         &crate::native_fs::metadata(&file).map_err(|e| e.to_string())?,

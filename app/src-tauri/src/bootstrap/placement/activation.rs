@@ -371,8 +371,6 @@ impl Placement<'_> {
         {
             return Err("保存先切替の確認が古くなっています".into());
         }
-        handoff.verify(cancelled)?;
-        self.verify(handoff.snapshot(), cancelled)?;
         let (control_json, control_hash, _) = history::installed_control(self)?;
         handoff.check_compatible(control_json.as_bytes())?;
         self.inspect_deletion_handoff(handoff, cancelled)?

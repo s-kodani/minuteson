@@ -1273,4 +1273,75 @@ mod windows_tests {
         assert!(storage.get_meeting(&meeting.id).unwrap().is_some());
         assert!(app_data.join("meetings.sqlite3").is_file());
     }
+
+    #[test]
+    fn windows_parity_move_resumes_owned_copy_after_reopen() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let config = root.join("config");
+        let data = root.join("data");
+        let parent = root.join("target");
+        std::fs::create_dir(&parent).unwrap();
+
+        let bootstrap = Bootstrap::open(&config, &data).unwrap();
+        let storage = bootstrap.open_storage().unwrap();
+        let meeting = storage.create_meeting("途中までコピーする会議").unwrap();
+        let mut prepared = bootstrap
+            .prepare_move(&storage, &parent, &|| false, &|_| {})
+            .unwrap();
+        let preview = prepared.preview();
+        let cancelled = std::cell::Cell::new(false);
+        assert!(prepared
+            .publish(
+                &bootstrap,
+                &storage,
+                &preview.confirmation_id,
+                &|| cancelled.get(),
+                &|phase| {
+                    if phase == "handoff" {
+                        cancelled.set(true);
+                    }
+                },
+            )
+            .is_err());
+        assert!(cancelled.get());
+        assert!(preview.destination.join("meetings.sqlite3").is_file());
+        assert_eq!(bootstrap.view().unwrap().meeting_root, storage.root());
+        drop(storage);
+        drop(bootstrap);
+
+        let bootstrap = Bootstrap::open(&config, &data).unwrap();
+        let storage = bootstrap.open_storage().unwrap();
+        assert!(storage.get_meeting(&meeting.id).unwrap().is_some());
+        let review = bootstrap
+            .prepare_pending_move(&storage, &|| false, &|_| {})
+            .unwrap();
+        let resumed = review.preview();
+        assert_eq!(resumed.operation_id, preview.operation_id);
+        assert!(resumed.resume_allowed, "{:?}", resumed.resume_reason);
+        let updates = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let captured = updates.clone();
+        let observation = crate::operation_observation::Scope::enter("data", move |progress| {
+            captured.borrow_mut().push(progress);
+        });
+        let receipt = review
+            .resume(&bootstrap, &storage, &resumed.confirmation_id, &|| false, &|_| {})
+            .unwrap();
+        drop(observation);
+        assert!(updates.borrow().iter().any(|progress| {
+            progress.stage == "relocation_copy"
+                && progress.completed > 0
+                && progress.total == Some(progress.completed)
+        }));
+        assert_eq!(receipt.destination, preview.destination);
+        assert!(receipt.restart_required);
+        drop(storage);
+        drop(bootstrap);
+
+        let bootstrap = Bootstrap::open(&config, &data).unwrap();
+        let storage = bootstrap.open_storage().unwrap();
+        assert_eq!(storage.root(), receipt.destination);
+        assert!(storage.get_meeting(&meeting.id).unwrap().is_some());
+        assert!(data.join("meetings.sqlite3").is_file());
+    }
 }

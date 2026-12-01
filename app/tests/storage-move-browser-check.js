@@ -50,10 +50,25 @@ async (page) => {
   results.push("lost response and suppressed events recover through snapshot without duplicate");
 
   await boot(); await set({ mode: "delay" }); await choose(); await publish();
+  const copyBar = region().getByRole("progressbar", { name: /コピー中/ });
+  await copyBar.waitFor();
+  check(await copyBar.getAttribute("value") === null, "unknown copy total was shown as a percentage");
+  await page.evaluate(() => window.dataFixture.changed({
+    progress: { stage: "relocation_copy", completed: 4 * 1024 * 1024, total: 16 * 1024 * 1024, unit: "bytes" },
+  }));
+  await page.waitForFunction(() => document.querySelector(".data-save progress")?.getAttribute("value") === String(4 * 1024 * 1024));
+  check((await region().innerText()).includes("4 MiB / 16 MiB"), "copy byte counts missing");
+  await page.evaluate(() => window.dataFixture.changed({
+    progress: { stage: "relocation_verify_target", completed: 0, total: null, unit: "bytes" },
+  }));
+  const verifyBar = region().getByRole("progressbar", { name: /移動先の内容を検証中/ });
+  await verifyBar.waitFor();
+  check(await verifyBar.getAttribute("value") === null, "verification reused the copy percentage");
   await stop();
   check(await page.getByRole("region", { name: "登録した声の自動適用", exact: true }).getByRole("spinbutton", { name: "類似度の下限", exact: true }).isDisabled(), "cancellation unlocked running copy");
   await page.evaluate(() => window.dataFixture.complete()); await stopChoice().waitFor({ state: "hidden" });
   await region().getByRole("alert").filter({ hasText: "未完了の保存先変更があります" }).waitFor();
+  check(await region().getByRole("progressbar").count() === 0, "finished cancellation left a progress bar");
   await page.getByRole("complementary", { name: "通知", exact: true }).getByRole("alert").filter({ hasText: "旧保存先と途中コピーを保持します" }).waitFor();
   check(await region().getByRole("button", { name: "会議保存先を変更", exact: true }).isDisabled(), "unresolved copy admitted new move");
   check(await page.evaluate(() => window.dataFixture.published) === 0, "cancel selected partial target");

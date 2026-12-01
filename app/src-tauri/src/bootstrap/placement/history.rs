@@ -358,7 +358,7 @@ impl Placement<'_> {
         }
         let mut output = local.registry_file(self, &saved)?;
         check(cancelled)?;
-        handoff.verify(cancelled)?;
+        // 台帳イメージの構築は入口で引継ぎを照合する。
         let image = handoff.build_registry_image(
             &self.pending.operation_id,
             &self.pending.target,
@@ -413,9 +413,8 @@ impl Placement<'_> {
         handoff: &ControlHandoff<'_, '_>,
         cancelled: &impl Fn() -> bool,
     ) -> Result<crate::storage::deletion::relocation::receiver::Report, String> {
-        handoff.verify(cancelled)?;
-        self.verify(handoff.snapshot(), cancelled)?;
         let (control, hash, _) = installed_control(self)?;
+        // 受け手が引継ぎと配置の全量を照合してから履歴を読む。
         let report = crate::storage::deletion::relocation::receiver::inspect(
             handoff, self, &control, &hash, cancelled,
         )?;

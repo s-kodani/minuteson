@@ -775,6 +775,11 @@ impl Placement<'_> {
                 .iter()
                 .map(|e| e.relative_path.clone()),
         );
+        let total = self.nodes.values().try_fold(0u64, |sum, node| {
+            sum.checked_add(node.entry.size).ok_or("配置容量が範囲外です")
+        })?;
+        let mut completed = 0;
+        crate::operation_observation::stage_for("data", "relocation_copy", Some(total), "bytes");
         for name in order {
             check(cancelled)?;
             let node = self.nodes.get(&name).ok_or("配置対象がありません")?.clone();
@@ -782,6 +787,8 @@ impl Placement<'_> {
                 self.node_path(&node)?;
                 if !node.entry.directory {
                     self.check_file(&node, cancelled)?;
+                    completed += node.entry.size;
+                    crate::operation_observation::report("relocation_copy", completed, total, "bytes");
                 }
                 continue;
             }
@@ -850,7 +857,10 @@ impl Placement<'_> {
             }
             crate::native_fs::sync_handle(&parent).map_err(|e| e.to_string())?;
             self.record_copied(&name)?;
+            completed += node.entry.size;
+            crate::operation_observation::report("relocation_copy", completed, total, "bytes");
         }
+        crate::operation_observation::stage_for("data", "relocation_verify_target", None, "bytes");
         self.verify(snapshot, cancelled)?;
         crate::native_fs::sync_handle(&self.root).map_err(|e| e.to_string())?;
         if self.progress()?.state != "ready" {
@@ -881,7 +891,7 @@ impl Placement<'_> {
             node,
             &crate::native_fs::metadata(&fd).map_err(|e| e.to_string())?,
         )?;
-        let mut buffer = [0u8; 65536];
+        let mut buffer = crate::storage::backup::relocation::relocation_buffer(node.entry.size);
         let mut sha = Sha256::new();
         let mut size = 0u64;
         loop {
