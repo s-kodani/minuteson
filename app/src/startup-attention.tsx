@@ -52,7 +52,7 @@ function useStartupReport() {
   useEffect(() => { active.current = true; void read(); return () => { active.current = false; }; }, []);
   useEffect(() => {
     if (busy || error || (retryDelay === null && report?.phase !== "starting")) return;
-    const timer = window.setTimeout(() => void read(), retryDelay ?? 200);
+    const timer = window.setTimeout(() => void read(), retryDelay ?? 250);
     return () => window.clearTimeout(timer);
   }, [report, busy, error, retryDelay]);
   const retry = async () => {
@@ -101,7 +101,7 @@ export function StartupGate({ children }: { children: ReactNode }) {
       <button type="button" onClick={() => setRecoveryDismissed(true)}>閉じる</button>
     </CommonModal>}
   </> : !state.error && (!state.report || state.report.phase === "starting")
-    ? <><ToastHost /><ResidencyNotifications scope="startup"/><StartupLoading /></>
+    ? <><ToastHost /><ResidencyNotifications scope="startup"/><StartupLoading recordingRecovery={state.report?.recordingRecovery} /></>
     : <StartupAttention state={state} />;
 }
 function StartupAttention({ state }: { state: ReturnType<typeof useStartupReport> }) {

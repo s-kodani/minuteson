@@ -24,6 +24,17 @@ test("canonicalized field order preserves the same confirmed process report", ()
   const shuffled = { failure: { configRoot: "/safe/config", messageTruncated: false, message: "台帳を保持", stage: "storage_admission", meetingRoot: "/safe/root" }, phase: "blocked", schemaVersion: 1 };
   assert.deepEqual(acceptStartupReport(blocked, shuffled), blocked);
 });
+test("recording recovery progress belongs only to pending startup", () => {
+  const starting: StartupReport = { schemaVersion: 1, phase: "starting", failure: null };
+  const progress = { stage: "assembling_recording", completed: 40, total: 80, unit: "frames" } as const;
+  const pending = { ...starting, recordingRecovery: progress };
+  assert.deepEqual(acceptStartupReport(starting, pending), pending);
+  assert.deepEqual(acceptStartupReport(pending, ready), ready);
+  for (const report of [ready, blocked]) assert.throws(() => checkedStartupReport({ ...report, recordingRecovery: progress }));
+  for (const value of [null, { ...progress, completed: 81 }, { ...progress, unit: "percent" }, { ...progress, meetingId: "meeting" }]) {
+    assert.throws(() => checkedStartupReport({ ...starting, recordingRecovery: value }));
+  }
+});
 test("partial salvage needs explicit native eligibility", () => {
   const eligible = { ...blocked, failure: { ...blocked.failure!, salvageAvailable: true } };
   const denied = { ...blocked, failure: { ...blocked.failure!, salvageAvailable: false } };

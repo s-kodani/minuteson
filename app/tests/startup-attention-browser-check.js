@@ -168,10 +168,26 @@ async (page, capturePath = path => path) => {
       "normal pending startup showed the diagnostic page");
     check(await page.getByRole("main", { name: "通常画面", exact: true }).count() === 0,
       "workspace mounted before confirmed admission");
+    if (phase === "ready") {
+      await page.evaluate(() => {
+        window.startupFixture.report.recordingRecovery = { stage:"checking_recording_receipts", completed:75, total:300, unit:"files" };
+      });
+      const checking = page.getByRole("progressbar", { name:"録音の確定記録を照合中", exact:true });
+      await checking.waitFor();
+      check(await checking.getAttribute("aria-valuenow") === "25", "startup verification did not show its confirmed progress");
+      await page.evaluate(() => {
+        window.startupFixture.report.recordingRecovery = { stage:"assembling_recording", completed:600, total:1000, unit:"frames" };
+      });
+      const assembly = page.getByRole("progressbar", { name:"録音を結合中", exact:true });
+      await assembly.waitFor();
+      check(await assembly.getAttribute("aria-valuenow") === "60" && await page.getByText("60%", { exact:true }).isVisible(),
+        "startup assembly did not show its measured percentage");
+      check(await page.getByRole("main", { name:"通常画面", exact:true }).count() === 0, "workspace mounted during recovery");
+    }
     await page.evaluate(() => window.startupFixture.completeStartup());
     if (phase === "ready") await page.getByRole("main", { name: "通常画面", exact: true }).waitFor();
     else { await quit().waitFor(); await noWorkspace(); }
-    check(await page.getByRole("progressbar", { name:"起動処理中", exact:true }).count() === 0, "startup progress remained after ready/blocked settled");
+    check(await page.locator(".startup-loading-progress:visible").count() === 0, "startup progress remained after ready/blocked settled");
     const settled = await commands();
     check(settled.filter(command => command === "get_startup_report").length >= 2,
       "startup did not reread the pending report");

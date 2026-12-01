@@ -93,6 +93,8 @@ pub(crate) struct Report {
     #[serde(skip_serializing_if = "Option::is_none")]
     recovery: Option<Recovery>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    recording_recovery: Option<crate::operation_observation::Progress>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     reset: Option<crate::startup_reset::Availability>,
 }
 pub(crate) struct Startup(Mutex<Report>);
@@ -111,6 +113,7 @@ impl Default for Startup {
             failure: None,
             common_write_hold: false,
             recovery: None,
+            recording_recovery: None,
             reset: None,
         }))
     }
@@ -412,7 +415,14 @@ pub(crate) fn get_startup_report(
 ) -> Result<Report, mon_contracts::AppError> {
     let result: Result<Report, String> = (|| {
         startup.admit_command(window.label(), "get_startup_report")?;
-        startup.snapshot()
+        let mut report = startup.snapshot()?;
+        if report.phase == Phase::Starting {
+            report.recovery = None;
+            report.recording_recovery = window
+                .state::<crate::recording_recovery::Recovery>()
+                .startup_progress();
+        }
+        Ok(report)
     })();
     result.map_err(|message| mon_contracts::AppError::from_command("get_startup_report", message))
 }

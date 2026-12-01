@@ -76,6 +76,26 @@ impl Recovery {
         self.1.load(Ordering::Acquire)
             || matches!(self.snapshot().phase.as_str(), "scanning" | "running")
     }
+    pub(crate) fn startup_progress(&self) -> Option<crate::operation_observation::Progress> {
+        let snapshot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if snapshot.origin != "startup" || snapshot.phase != "running" {
+            return None;
+        }
+        snapshot
+            .items
+            .iter()
+            .find(|item| item.phase == "running")
+            .map(|item| {
+                item.progress
+                    .clone()
+                    .unwrap_or_else(|| crate::operation_observation::Progress {
+                        stage: "preparing".into(),
+                        completed: 0,
+                        total: None,
+                        unit: "files",
+                    })
+            })
+    }
     #[cfg(test)]
     fn update(&self, change: impl FnOnce(&mut Snapshot)) -> Snapshot {
         let mut s = self.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -519,6 +539,27 @@ mod tests {
             progress: None,
             no_audio: false,
         }
+    }
+
+    #[test]
+    fn startup_progress_reports_only_the_active_startup_save() {
+        let recovery = Recovery::default();
+        assert!(recovery.startup_progress().is_none());
+        recovery.update(|snapshot| {
+            snapshot.phase = "running".into();
+            snapshot.items = vec![item("finished", "succeeded"), item("active", "running")];
+        });
+        assert_eq!(recovery.startup_progress().unwrap().stage, "preparing");
+        let progress = crate::operation_observation::Progress {
+            stage: "assembling_recording".into(),
+            completed: 10,
+            total: Some(20),
+            unit: "frames",
+        };
+        recovery.update(|snapshot| snapshot.items[1].progress = Some(progress.clone()));
+        assert_eq!(recovery.startup_progress(), Some(progress));
+        recovery.update(|snapshot| snapshot.origin = "retry".into());
+        assert!(recovery.startup_progress().is_none());
     }
 
     #[cfg(target_os = "macos")]

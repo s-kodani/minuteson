@@ -59,7 +59,7 @@ pub(super) fn assemble(
         }
         leases.push(lease);
         let directory = Directory::open(&path)?;
-        let audio = match recovery::inspect(storage, &directory, owner, false, cancelled) {
+        let audio = match recovery::inspect_for_assembly(storage, &directory, owner, cancelled) {
             Ok(audio) => audio,
             Err(error) if !cancelled() => {
                 diagnostics
@@ -189,7 +189,8 @@ pub(super) fn assemble(
         {
             return Err("録音世代の結合証跡が一致しません".into());
         }
-        let saved = recovery::inspect(storage, &existing, owner, false, cancelled)?;
+        let saved = recovery::inspect_for_assembly(storage, &existing, owner, cancelled)?;
+        crate::operation_observation::stage("verifying_audio", Some(frame_count), "frames");
         if saved.tip.frames != frame_count
             || saved.pcm_hash != expected_pcm_hash(&verified, cancelled)?
         {
@@ -221,6 +222,7 @@ pub(super) fn assemble(
         .and_then(|value| i64::try_from(value).ok())
         .unwrap_or(0);
     let mut output = Assembly::new(&staged, owner, origin, frame_count)?;
+    crate::operation_observation::stage("assembling_recording", Some(frame_count), "frames");
     let result = (|| {
         for source in &verified {
             output.add_gap(source.gap, cancelled)?;
@@ -279,6 +281,7 @@ fn expected_pcm_hash(sources: &[Source], cancelled: &impl Fn() -> bool) -> Resul
             let bytes = gap.min(buffer.len() as u64) as usize;
             digest.update(&buffer[..bytes]);
             gap -= bytes as u64;
+            crate::operation_observation::advance((bytes / 2) as u64);
         }
         let mut offset = source.skip * 2;
         let end = source.audio.tip.frames * 2;
@@ -291,6 +294,7 @@ fn expected_pcm_hash(sources: &[Source], cancelled: &impl Fn() -> bool) -> Resul
                 .map_err(|error| error.to_string())?;
             digest.update(&buffer[..bytes]);
             offset += bytes as u64;
+            crate::operation_observation::advance((bytes / 2) as u64);
         }
         source
             .audio
@@ -501,6 +505,7 @@ impl<'a> Assembly<'a> {
         self.directory
             .json(&format!("wav-{:08}.json", receipt.sequence), &receipt, None)?;
         self.prefix = prepared.next;
+        crate::operation_observation::advance(receipt.frames);
         self.pcm.clear();
         Ok(())
     }
