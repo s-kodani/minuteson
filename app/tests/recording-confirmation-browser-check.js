@@ -8,7 +8,12 @@ async (page, capturePath = path => path)=>{
  const command=(name,args,label)=>{
   const s=backend,d=s.decision;
   if(name==="fixture-read")return s;
-  if(name==="fixture-reset"){const r=s.recording.revision+1,v=d.revision+1;backend=initial();backend.recording.revision=r;backend.decision.revision=v;return null;}
+  if(name==="fixture-reset"){
+   backend=initial();backend.recording.revision=s.recording.revision+1;backend.decision.revision=d.revision+1;
+   // ウィンドウが保持する通知の版を巻き戻さず、前のシナリオの通知を解決する。
+   backend.operations=s.operations.map(({source,revision})=>({source,revision:revision+1,eventId:null,message:null,dismissed:false}));
+   return null;
+  }
   if(name==="fixture-configure"){Object.assign(s,args);return null;}
   if(name==="fixture-phase"){s.recording.phase=args.phase;s.recording.revision++;if(args.phase==="recording"&&d.phase==="confirming"){d.preparing=false;d.revision++;}return null;}
   if(name==="fixture-finish"){s.recording.phase=args.failed?"error":"idle";s.recording.revision++;s.recording.errorMessage=args.failed?"合成録音の保存失敗。元ファイルを保持しています":null;if(!args.failed){s.recording.sessionId=null;s.recording.meetingId=null;}d.phase=args.failed?"failed":"completed";d.errorMessage=s.recording.errorMessage;d.revision++;return null;}
@@ -104,7 +109,9 @@ async (page, capturePath = path => path)=>{
   await dialog().waitFor({state:"hidden"});await page.getByLabel("共通録音状態",{exact:true}).getByText("待機中",{exact:true}).waitFor();
   results.push("missed confirmation events recover by canonical focus reads, not fabricated completion");
 
-  await reset();await page.evaluate(()=>window.recordingFixture.phase("preparing"));await mini.getByRole("button",{name:"中止",exact:true}).click();await modal.getByRole("heading",{name:"録音準備を中止しますか？",exact:true}).waitFor();await page.evaluate(()=>window.recordingFixture.configure({transitionAtStop:true}));await modal.getByRole("button",{name:"録音準備を中止する",exact:true}).click();await page.getByRole("complementary",{name:"通知",exact:true}).getByRole("alert").waitFor();check(await dialog().getByRole("alert").count()===0,"confirmation error leaked into popup body");
+  await reset();await page.evaluate(()=>window.recordingFixture.phase("preparing"));await mini.getByRole("button",{name:"中止",exact:true}).click();await modal.getByRole("heading",{name:"録音準備を中止しますか？",exact:true}).waitFor();await page.evaluate(()=>window.recordingFixture.configure({transitionAtStop:true}));await modal.getByRole("button",{name:"録音準備を中止する",exact:true}).click();
+  await page.getByRole("complementary",{name:"通知",exact:true}).getByRole("alert").filter({hasText:"準備の状態が変更されています"}).waitFor();
+  check(await dialog().getByRole("alert").count()===0,"confirmation error leaked into popup body");
   check(!(await state()).calls.some(c=>c.command==="synthetic-stop"),"outdated preparation consent stopped recording");await modal.getByRole("heading",{name:"録音を終了しますか？",exact:true}).waitFor();await end().click();check((await state()).calls.filter(c=>c.command==="synthetic-stop").length===1,"updated explicit consent repeated or failed stop");await page.evaluate(()=>window.recordingFixture.finish(false));await dialog().waitFor({state:"hidden"});
   results.push("preparation becoming recording invalidates old consent and requires a fresh explicit decision with updated loss warning");
 

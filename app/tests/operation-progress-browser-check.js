@@ -109,7 +109,9 @@ async (page, capturePath, { approveModelLicense }) => {
   await page.evaluate(() => window.monImportFixture.changed({ phase: "converting", completed: 16000 }));
   await dialog.getByText("25%", { exact: true }).waitFor();
   await page.evaluate(() => window.monImportFixture.changed({ phase: "decoding", completed: 0 }));
-  check(await dialog.getByRole("progressbar").getAttribute("value") === null, "decode used a fake percentage");
+  const decoding = dialog.getByRole("progressbar", { name: "会議.wav 音声を復号中", exact: true });
+  await decoding.waitFor();
+  check(await decoding.getAttribute("value") === null, "decode used a fake percentage");
   const sharedImportProgress = async (label, percent = null) => {
     await dialog.getByText(label, { exact: true }).waitFor();
     await page.waitForFunction(({ label, percent }) => {

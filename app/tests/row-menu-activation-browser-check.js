@@ -63,9 +63,11 @@ async (page, capturePath, detailUI) => {
   await page.screenshot({ path: capturePath("row-menu-delete-confirmation.png") });
   await dialog().getByRole("button", { name: "削除", exact: true }).click();
   await page.waitForFunction(() => window.deletionFixture.deleted === 1 && window.dataFixture.meetings.length === 1);
+  await page.getByRole("heading", { name: "会議一覧", exact: true }).waitFor();
   await trigger().waitFor({ state: "hidden" });
-  check((await calls("start_data_operation")).length === 1 && await page.getByRole("button", { name: "残す会議の操作", exact: true }).isVisible(), "confirmed deletion repeated or removed another meeting");
-    await page.getByRole("heading",{name:"会議一覧",exact:true}).waitFor();
+  const remaining = page.getByRole("button", { name: "残す会議の操作", exact: true });
+  await remaining.waitFor();
+  check((await calls("start_data_operation")).length === 1 && await remaining.isVisible(), "confirmed deletion repeated or removed another meeting");
   check(await page.getByRole("tab",{name:"文字起こし",exact:true}).count()===0,"deleted meeting detail stayed open");
   results.push("detail delete executes once, removes only the target and returns to the meeting list");
   return { passed: results.length, results };
