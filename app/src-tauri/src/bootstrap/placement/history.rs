@@ -309,9 +309,8 @@ impl Placement<'_> {
     ) -> Result<HistoryReceipt, String> {
         check(cancelled)?;
         let snapshot = handoff.snapshot();
-        handoff.verify(cancelled)?;
         self.require_pending()?;
-        self.verify(snapshot, cancelled)?;
+        self.verify_handoff(handoff, cancelled)?;
         let mut local = Local::open(self, true)?.ok_or("移行先台帳を作成できません")?;
         let mut saved = local.saved()?;
         if saved.state == "installed" {
@@ -386,8 +385,7 @@ impl Placement<'_> {
         {
             return Err("配置した端末内台帳のSHAが一致しません".into());
         }
-        handoff.verify(cancelled)?;
-        self.verify_native(snapshot, cancelled, &[JOURNAL, REGISTRY])?;
+        self.verify_handoff_with_controls(handoff, cancelled, &[JOURNAL, REGISTRY])?;
         local.guard(self)?;
         local
             .db

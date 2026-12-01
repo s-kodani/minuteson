@@ -2,6 +2,7 @@
 //! Activation uses owned placement evidence; old-data deletion is separate.
 use super::*;
 use crate::storage::backup::relocation::{
+    control::ControlHandoff,
     verify_placed_image_with_controls, Entry, Manifest, NativeSnapshot,
 };
 use rusqlite::{params, Connection, OpenFlags};
@@ -935,12 +936,51 @@ impl Placement<'_> {
         controls: &[&str],
     ) -> Result<(), String> {
         check(cancelled)?;
+        self.require_snapshot(snapshot)?;
+        snapshot.verify_source(cancelled)?;
+        self.verify_placed_payload(cancelled, controls)?;
+        snapshot.verify(cancelled)?;
+        snapshot.verify_source(cancelled)?;
+        self.guard()
+    }
+
+    pub(crate) fn verify_handoff(
+        &self,
+        handoff: &ControlHandoff<'_, '_>,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<(), String> {
+        let controls = history::allowed(self)?;
+        self.verify_handoff_with_controls(handoff, cancelled, &controls)
+    }
+
+    fn verify_handoff_with_controls(
+        &self,
+        handoff: &ControlHandoff<'_, '_>,
+        cancelled: &impl Fn() -> bool,
+        controls: &[&str],
+    ) -> Result<(), String> {
+        check(cancelled)?;
+        self.require_snapshot(handoff.snapshot())?;
+        self.verify_placed_payload(cancelled, controls)?;
+        // 配置先の確認と同じ読取区間で、元・一時コピー・引継ぎを確認する。
+        handoff.verify(cancelled)?;
+        self.guard()
+    }
+
+    fn require_snapshot(&self, snapshot: &NativeSnapshot<'_>) -> Result<(), String> {
         if snapshot.source_root() != self.pending.source.path
             || snapshot.manifest_hash() != self.pending.manifest_hash
         {
             return Err("配置の確認対象が一致しません".into());
         }
-        snapshot.verify_source(cancelled)?;
+        Ok(())
+    }
+
+    fn verify_placed_payload(
+        &self,
+        cancelled: &impl Fn() -> bool,
+        controls: &[&str],
+    ) -> Result<(), String> {
         self.guard()?;
         for node in self.nodes.values() {
             check(cancelled)?;
@@ -955,8 +995,6 @@ impl Placement<'_> {
             cancelled,
             controls,
         )?;
-        snapshot.verify(cancelled)?;
-        snapshot.verify_source(cancelled)?;
         self.guard()
     }
 }
