@@ -1,12 +1,10 @@
 // Native IPC is synthetic. Cleanup status stays backend-only; no actual recording.
-async page=>{
+async (page, _capturePath, detailUI) => {
   const results=[],check=(v,m)=>{if(!v)throw Error(m);};
-  await page.context().route(/^http:\/\/127\.0\.0\.1:1420\/(?:\?.*)?$/,async route=>{
-    const response=await route.fetch(),body=(await response.text()).replace(/<script type="module" src="\/src\/bootstrap\.tsx[^"]*"><\/script>/u,'<script type="module">await import("/tests/application-close-browser-fixture.js");</script>');
-    await route.fulfill({response,body});
-  });
+  await detailUI.routeFixture(page.context(), "application-close-browser-fixture.js");
   const boot=async phase=>{
     await page.goto("http://127.0.0.1:1420/");await page.waitForFunction(()=>!!window.closeFixture);
+    await page.getByRole("navigation",{name:"メインナビゲーション",exact:true}).waitFor();
     await page.evaluate(phase=>sessionStorage.setItem("MON_CAPTURE_TEST_RECOVERY_FIXTURE",JSON.stringify({schemaVersion:1,revision:2,phase,runId:null,errorMessage:phase==="attention"?"synthetic owned cleanup pending":null})),phase);
     await page.reload();await page.waitForFunction(()=>!!window.closeFixture);
     await page.waitForFunction(()=>{const b=[...document.querySelectorAll("button")].find(b=>b.textContent.trim().endsWith("新しい録音"));return b&&!b.disabled;});

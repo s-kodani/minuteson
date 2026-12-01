@@ -1,10 +1,6 @@
-// CLI-first production windows with synthetic IPC; no real capture or audio.
+// Production windows with synthetic IPC; no real capture or audio.
 async (page,capturePath=path=>path)=>{
   const results=[],check=(ok,message)=>{if(!ok)throw Error(message);};
-  await page.context().route(/^http:\/\/127\.0\.0\.1:1420\/(?:\?.*)?$/u,async route=>{
-    const response=await route.fetch(),body=(await response.text()).replace(/<script type="module" src="\/src\/bootstrap\.tsx[^"]*"><\/script>/u,'<script type="module">await import("/tests/application-close-browser-fixture.js");</script>');
-    await route.fulfill({response,body});
-  });
   const set=(state,requestedRevision,committedRevision)=>page.evaluate(p=>{window.closeFixture.journalStatus={...p,closed:false};},{state,requestedRevision,committedRevision});
   const calls=command=>page.evaluate(command=>window.closeFixture.calls.filter(c=>c.command===command).length,command);
   const writerLogs=()=>page.evaluate(()=>window.closeFixture.calls.filter(c=>c.command==="record_input_diagnostic_log"&&c.args.stage==="live-journal-notice").map(c=>c.args));
@@ -15,7 +11,6 @@ async (page,capturePath=path=>path)=>{
     check(await page.evaluate(()=>window.closeFixture.notificationHistory().length===0),"journal diagnostics entered the notification list");
   };
   try{
-    await page.goto("http://127.0.0.1:1420/");await page.waitForFunction(()=>!!window.closeFixture);
     await page.getByRole("button",{name:"新しい録音",exact:true}).click();await page.locator("#recording-title").waitFor();
     check(await calls("get_recording_input_history_status")===0,"unowned preparation polled journal result");
     await page.getByRole("button",{name:"録音を開始",exact:true}).click();
@@ -76,5 +71,4 @@ async (page,capturePath=path=>path)=>{
     results.push("mini reports writer failure and invalidity internally and stays within its native geometry");
     return {passed:results.length,results};
   }catch(cause){throw Error("after "+results.length+" cases: "+cause+"; body="+await page.locator("body").innerText());}
-  finally{await page.context().unrouteAll();}
 }

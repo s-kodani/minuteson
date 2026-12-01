@@ -25,17 +25,30 @@ for (const [name, fixture, source] of suites) {
     }
     const port = new URL(baseURL).port;
     const localPort = value => value.replaceAll("1420", port);
-    if (fixture) {
-      const index = new RegExp(`^${baseURL.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/(?:\\?.*)?$`);
-      // Fetch Vite's transformed document once, outside navigation handlers.
-      // Repeated fixture reloads must not fetch through a WebKit request whose
-      // connection can be reset as that navigation is replaced or cancelled.
+    const index = url => url.origin === baseURL && url.pathname === "/";
+    // Fetch the transformed document once per test. Root navigations and
+    // reloads use the prepared HTML without opening another Vite connection.
+    const loadIndex = async () => {
       const response = await request.get(`${baseURL}/`);
-      expect(response.ok()).toBe(true);
-      const body = (await response.text()).replace(/<script type="module" src="\/src\/(?:main|bootstrap)\.tsx[^"]*"><\/script>/u,
-        `<script type="module">await import("/tests/${fixture}");</script>`);
-      await response.dispose();
-      await page.context().route(index, route => route.fulfill({ status: 200, contentType: "text/html", body }));
+      try {
+        expect(response.ok()).toBe(true);
+        return await response.text();
+      } finally {
+        await response.dispose();
+      }
+    };
+    let indexHTML;
+    const routeFixture = async (target, fixtureFile, { externalModule = false } = {}) => {
+      indexHTML ??= await loadIndex();
+      const script = externalModule
+        ? `<script type="module" src="/tests/${fixtureFile}$1"></script>`
+        : `<script type="module">await import("/tests/${fixtureFile}");</script>`;
+      const body = indexHTML.replace(/<script type="module" src="\/src\/(?:main|bootstrap)\.tsx([^"]*)"><\/script>/u, script);
+      expect(body, "Vite's test document must have an application entry script").not.toBe(indexHTML);
+      await target.route(index, route => route.fulfill({ status: 200, contentType: "text/html", body }));
+    };
+    if (fixture) {
+      await routeFixture(page.context(), fixture);
       await page.goto(`${baseURL}/${["vad-settings", "all-model-choices", "whisper-variants", "qwen35-models"].includes(name) ? "?official=1" : ""}`);
       if (fixtureReadiness[fixture]) await page.waitForFunction(key => !!window[key], fixtureReadiness[fixture]);
     }
@@ -43,6 +56,7 @@ for (const [name, fixture, source] of suites) {
     const screenshot = page.screenshot.bind(page);
     page.screenshot = options => screenshot({ ...options, path: capturePath(options.path) });
     const detailUI = {
+      routeFixture,
       approveModelLicense: async () => {
         const dialog = page.getByRole("dialog", { name: "利用条件を確認", exact: true });
         const checkbox = dialog.getByRole("checkbox", { name: "モデルと実行エンジンの利用条件を確認しました。", exact: true });

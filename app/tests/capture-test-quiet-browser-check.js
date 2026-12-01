@@ -1,9 +1,7 @@
 // Production UI with synthetic test ownership and no device capture.
-async page => {
+async (page, _capturePath, detailUI) => {
   const results=[],check=(ok,message)=>{if(!ok)throw Error(message);};
-  await page.context().route(/^http:\/\/127\.0\.0\.1:1420\/(?:\?.*)?$/,async route=>{
-    const response=await route.fetch();await route.fulfill({response,body:(await response.text()).replace('/src/bootstrap.tsx','/tests/application-close-browser-fixture.js')});
-  });
+  await detailUI.routeFixture(page.context(), "application-close-browser-fixture.js", { externalModule: true });
   await page.goto('http://127.0.0.1:1420/');
   await page.getByRole('button',{name:'新しい録音',exact:true}).click();
   const panel=page.getByRole('dialog',{name:'録音前の入力確認',exact:true});

@@ -1,5 +1,5 @@
 // Production UI with synthetic IPC. No capture device or real meeting access.
-async (page) => {
+async (page, _capturePath, detailUI) => {
   const results=[], check=(value,message)=>{if(!value)throw Error(message);};
   const out="output/playwright/initial-speaker-count";
   const imported=()=>page.locator("dialog[open]").filter({has:page.getByRole("heading",{name:"音声を取り込む",exact:true})});
@@ -34,11 +34,7 @@ async (page) => {
   check(await importCount().inputValue()==="","import count leaked into a new file");
   results.push("new import resets to automatic");
 
-  await page.context().route(/^http:\/\/127\.0\.0\.1:1420\/(?:\?.*)?$/,async route=>{
-    const response=await route.fetch();
-    const body=(await response.text()).replace(/<script type="module" src="\/src\/bootstrap\.tsx[^"]*"><\/script>/u,'<script type="module">await import("/tests/application-close-browser-fixture.js");</script>');
-    await route.fulfill({response,body});
-  });
+  await detailUI.routeFixture(page.context(), "application-close-browser-fixture.js");
   const workspace=()=>page.getByRole("region",{name:"録音状態",exact:true});
   const bootRecording=async()=>{
     await page.goto("http://127.0.0.1:1420/");

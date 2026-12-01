@@ -92,7 +92,7 @@ export const browserSuites = [
   ["input-levels", null, "input-level-browser-check.js"],
   ["recording-writes", null, "recording-write-browser-check.js"],
   ["current-input-status", null, "current-input-browser-check.js"],
-  ["input-journal-save", null, "input-journal-browser-check.js"],
+  ["input-journal-save", "application-close-browser-fixture.js", "input-journal-browser-check.js"],
   ["input-diagnostic-history", null, "input-diagnostic-history-browser-check.js"],
   ["capture-test", null, "capture-test-browser-check.js"],
   ["capture-test-recovery", null, "capture-test-recovery-browser-check.js"],
@@ -136,6 +136,7 @@ export const browserSuites = [
 ];
 
 export const fixtureReadiness = {
+  "application-close-browser-fixture.js": "closeFixture",
   "canonical-playback-browser-fixture.tsx": "canonicalPlaybackFixture",
   "voice-browser-fixture.js": "monVoiceFixture",
   "common-modal-browser-fixture.tsx": "modalFixture", "action-confirmation-browser-fixture.tsx": "actionFixture",

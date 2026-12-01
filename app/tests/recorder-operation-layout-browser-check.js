@@ -1,12 +1,11 @@
 // Production layout with synthetic notices only; never start capture or playback.
 async page => {
   const check = (ok, message) => { if (!ok) throw Error(message); };
-  await page.context().route(/^http:\/\/127\.0\.0\.1:1420\/(?:\?.*)?$/, async route => {
-    const response = await route.fetch();
-    const body = (await response.text()).replace(/<script type="module" src="\/src\/bootstrap\.tsx[^"]*"><\/script>/u,
-      '<script type="module">await import("/tests/application-close-browser-fixture.js");</script>');
-    await route.fulfill({ response, body });
-  });
+  const response = await page.request.get("http://127.0.0.1:1420/", { failOnStatusCode: true });
+  const body = (await response.text()).replace(/<script type="module" src="\/src\/bootstrap\.tsx[^"]*"><\/script>/u,
+    '<script type="module">await import("/tests/application-close-browser-fixture.js");</script>');
+  await response.dispose();
+  await page.context().route(/^http:\/\/127\.0\.0\.1:1420\/(?:\?.*)?$/, route => route.fulfill({ contentType: "text/html", body }));
   try {
     await page.setViewportSize({ width:1280, height:820 });
     await page.goto("http://127.0.0.1:1420/");

@@ -1,12 +1,11 @@
 // Production UI, synthetic closed recordings only. No native files or audio.
 async page => {
   const check = (ok, message) => { if (!ok) throw Error(message); };
-  await page.context().route(/^http:\/\/127\.0\.0\.1:1420\/(?:\?.*)?$/, async route => {
-    const response = await route.fetch();
-    const body = (await response.text()).replace(/<script type="module" src="\/src\/bootstrap\.tsx[^"]*"><\/script>/u,
-      '<script type="module">await import("/tests/application-close-browser-fixture.js");</script>');
-    await route.fulfill({ response, body });
-  });
+  const response = await page.request.get("http://127.0.0.1:1420/", { failOnStatusCode: true });
+  const body = (await response.text()).replace(/<script type="module" src="\/src\/bootstrap\.tsx[^"]*"><\/script>/u,
+    '<script type="module">await import("/tests/application-close-browser-fixture.js");</script>');
+  await response.dispose();
+  await page.context().route(/^http:\/\/127\.0\.0\.1:1420\/(?:\?.*)?$/, route => route.fulfill({ contentType: "text/html", body }));
   try {
     await page.goto("http://127.0.0.1:1420/");
     await page.waitForFunction(() => !!window.closeFixture);

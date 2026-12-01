@@ -6,8 +6,10 @@ async(page,capturePath)=>{
   const color=()=>settings().getByRole("combobox",{name:"カラー",exact:true});
   const waitTheme=theme=>page.waitForFunction(theme=>document.documentElement.dataset.theme===theme,theme);
   const count=()=>page.evaluate(()=>window.themeFixture.calls.filter(c=>c.command==="save_ui_preferences").length);
-  const openSettings=async()=>{await page.locator('.sidebar').getByRole("button",{name:"設定",exact:true}).click();await select().waitFor();};
+  const settingsButton=()=>page.locator('.sidebar').getByRole("button",{name:"設定",exact:true});
+  const openSettings=async()=>{await settingsButton().click();await select().waitFor();};
   const issue=()=>page.locator('.toast-host').getByRole("alert").filter({hasText:"表示設定の読込・保存"});
+  await settingsButton().waitFor();
   await page.evaluate(()=>window.themeFixture.reset());await page.reload();await openSettings();
   check(await color().inputValue()==="monochrome","initial color is not monochrome");
   await page.emulateMedia({colorScheme:"light"});await waitTheme("light");
@@ -79,7 +81,6 @@ async(page,capturePath)=>{
   await select().selectOption("dark");await waitTheme("dark");
   const mini=await page.context().newPage();
   try{
-    await mini.route(/^http:\/\/127\.0\.0\.1:1420\/(?:\?.*)?$/,async route=>{const response=await route.fetch(),body=(await response.text()).replace(/<script type="module" src="\/src\/bootstrap\.tsx[^"]*"><\/script>/u,'<script type="module">await import("/tests/theme-browser-fixture.js");</script>');await route.fulfill({response,body});});
     await mini.goto("http://127.0.0.1:1420/?window=recorder");await mini.waitForFunction(()=>document.documentElement.dataset.theme==="dark");
     check(await mini.evaluate(()=>{const p=window.themeFixture.stored().payload;return p.schemaVersion===1&&Object.keys(p).sort().join(',')==="colorTheme,schemaVersion,theme"&&document.documentElement.dataset.colorTheme==="monochrome";}),"mini adopted wrong color/preferences");
     await color().selectOption("purple");await mini.waitForFunction(()=>document.documentElement.dataset.colorTheme==="purple");

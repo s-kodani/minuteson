@@ -1,11 +1,8 @@
 // Production shared provider under synthetic IPC; no native recording.
-async page=>{
+async (page, _capturePath, detailUI) => {
   const results=[],check=(ok,message)=>{if(!ok)throw Error(message);};
   await page.addInitScript(()=>Object.defineProperty(navigator,"platform",{configurable:true,get:()=>new URLSearchParams(location.search).get("resident")==="macos"?"MacIntel":"Win32"}));
-  await page.context().route(/^http:\/\/127\.0\.0\.1:1420\/(?:\?.*)?$/,async route=>{
-    const response=await route.fetch(),body=(await response.text()).replace(/<script type="module" src="\/src\/bootstrap\.tsx[^"]*"><\/script>/u,'<script type="module">await import("/tests/application-close-browser-fixture.js");</script>');
-    await route.fulfill({response,body});
-  });
+  await detailUI.routeFixture(page.context(), "application-close-browser-fixture.js");
   const logged=(stage,message)=>page.waitForFunction(({stage,message})=>window.closeFixture.calls.some(c=>c.command==="record_input_diagnostic_log"&&c.args.stage===stage&&(message===null?c.args.message===null:!!c.args.message)),{stage,message});
   try{
     for(const platform of ["windows","macos"]){

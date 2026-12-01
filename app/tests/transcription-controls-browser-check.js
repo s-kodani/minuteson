@@ -1,12 +1,6 @@
 // Production UI with synthetic IPC; no recording or inference is started.
 async page => {
   const check = (ok, message) => { if (!ok) throw Error(message); };
-  await page.unrouteAll({ behavior: "wait" });
-  await page.route("http://127.0.0.1:1420/", async route => {
-    const response = await route.fetch();
-    await route.fulfill({ response, body: (await response.text()).replace("/src/bootstrap.tsx", "/tests/browser-fixture.js") });
-  });
-  await page.goto("http://127.0.0.1:1420/");
   await page.getByRole("button", { name: "会議A", exact: true }).click();
   await page.getByRole("button", { name: "文字起こしをコピー", exact: true }).waitFor();
   await page.evaluate(() => {

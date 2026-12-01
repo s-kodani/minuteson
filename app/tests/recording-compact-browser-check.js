@@ -1,10 +1,7 @@
 // Production UI with synthetic IPC. Never launches a native recorder.
-async page=>{
+async (page, _capturePath, detailUI) => {
   const results=[],check=(ok,message)=>{if(!ok)throw Error(message);};
-  await page.context().route(/^http:\/\/127\.0\.0\.1:1420\/(?:\?.*)?$/,async route=>{
-    const response=await route.fetch();
-    await route.fulfill({response,body:(await response.text()).replace(/<script type="module" src="\/src\/bootstrap\.tsx[^"]*"><\/script>/u,'<script type="module">await import("/tests/application-close-browser-fixture.js");</script>')});
-  });
+  await detailUI.routeFixture(page.context(), "application-close-browser-fixture.js");
   const workspace=()=>page.getByRole('region',{name:'録音状態',exact:true});
   const count=command=>page.evaluate(command=>window.closeFixture.calls.filter(c=>c.command===command).length,command);
   const testDialog=()=>page.getByRole('dialog',{name:'録音前の入力確認',exact:true});
