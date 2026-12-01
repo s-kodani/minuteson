@@ -2,7 +2,7 @@ import { observeSnapshots } from "./snapshot-resource";
 import { browserFocus, browserSchedule } from "./snapshot-browser";
 import { invoke, isTauri } from "./ipc.ts";
 import { listen } from "@tauri-apps/api/event";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { acceptRecordingDecision, recordingDecisionVisible, type RecordingDecision } from "./recording-confirmation-state";
 import { useRecorderOperationPublisher } from "./recorder-operation-notices";
 
@@ -77,7 +77,8 @@ export function RecordingConfirmationWindow() {
     focusedId.current=value.id;
     cancelButton.current?.focus({preventScroll:true});
   },[decision.visible,value?.id]);
-  useEffect(()=>{
+  // 確認ボタンの有効・無効と同じ描画で Escape の受付条件を更新する。
+  useLayoutEffect(()=>{
     if(!decision.visible)return;
     const onKeyDown=(event:KeyboardEvent)=>{
       if(event.key!=="Escape"||event.isComposing)return;

@@ -126,10 +126,10 @@ async (page, capturePath = path => path)=>{
   check(await page.locator(".toast-card").filter({hasText:"読戻し失敗"}).count()===0,"automatic confirmation read notified");
   check(await end().isDisabled(),"failed canonical read allowed stopping");
   await modal.keyboard.press("Escape");
-  check(await dialog().isVisible(),"unknown read dismissed pending confirmation");
+  check(await dialog().isVisible()&&(await state()).decision.phase==="confirming","unknown read dismissed pending confirmation");
   await page.evaluate(()=>window.recordingFixture.configure({failRead:false}));
   await end().and(modal.locator(":enabled")).waitFor();
-  await continued().click();
+  await continued().press("Escape");
   await dialog().waitFor({state:"hidden"});
   check(!(await state()).calls.some(c=>c.command==="synthetic-stop"),"read recovery sent stop");
   results.push("lost canonical reads protect decisions; verified recovery clears read errors and declining never stops");
