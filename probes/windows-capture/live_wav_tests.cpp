@@ -7,9 +7,14 @@
 
 static void require(bool ok,const char* message){if(!ok)throw std::runtime_error(message);}
 struct Directory {
-  fs::path path=fs::temp_directory_path()/(L"mon-live-wav-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(product::qpc()));
-  Directory(){if(!fs::create_directory(path))throw std::runtime_error("test directory exists");}
-  ~Directory(){std::error_code error;fs::remove_all(path,error);}
+  fs::path path;
+  bool temporary;
+  explicit Directory(const fs::path& parent={},const wchar_t* name=nullptr)
+    :path(parent.empty()?fs::temp_directory_path()/(L"mon-live-wav-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(product::qpc())):parent/name),
+     temporary(parent.empty()){
+    if(!fs::create_directory(path))throw std::runtime_error("test directory exists");
+  }
+  ~Directory(){if(temporary){std::error_code error;fs::remove_all(path,error);}}
 };
 static std::vector<BYTE> bytes(const fs::path& path){std::ifstream file(path,std::ios::binary);if(!file)throw std::runtime_error("saved fixture missing");return {std::istreambuf_iterator<char>(file),{}};}
 static product::Json json(const fs::path& path){const auto value=bytes(path);return product::Json::parse(value.begin(),value.end());}
@@ -55,6 +60,169 @@ static void feed(product::LiveWav& recording,const std::shared_ptr<product::Stor
     for(unsigned lane=0;lane<2;++lane){const auto source_end=pending->acquire(lane,480);recording.push(lane,1,pcm.data(),pcm.size(),start,end,source_end);}
     recording.advance(0,end);recording.advance(1,end);recording.drain(end);
   }
+}
+
+// 確定記録を救出側と同じ Rust 検証器で組み直し、ファイルの PCM も個別に照合する。
+static product::Json verify_pressure_prefix(const Directory& directory,std::uint64_t frames){
+  const auto tip=json(directory.path/L"single-wav.json");
+  const auto wav=bytes(directory.path/L"recording.wav");
+  const auto header=VoicePCM::wave_header(frames);
+  require(tip["producerClosed"]==true&&tip["frames"]==frames&&wav.size()==80+frames*2
+    &&std::equal(header.begin(),header.end(),wav.begin()),"pressure changed final WAV geometry");
+  auto prefix=mon_wav_prefix_empty();
+  product::Json last;
+  for(unsigned i=1;i<=tip["checkpoints"].get<unsigned>();++i){
+    std::ostringstream name;name<<"wav-"<<std::setw(8)<<std::setfill('0')<<i<<".json";
+    const auto receipt=bytes(directory.path/product::wide(name.str()));
+    last=product::Json::parse(receipt);
+    const auto first=last["frameStart"].get<std::uint64_t>(),count=last["frames"].get<std::uint64_t>();
+    require(first<=frames&&count<=frames-first&&last["pcmSHA256"]==product::sha256_bytes(wav.data()+80+first*2,count*2),
+      "pressure checkpoint did not hash its WAV interval");
+    MonWavPrefix next{};std::uint8_t checked[2048];
+    require(mon_wav_prepare_commit(&prefix,receipt.data(),receipt.size(),&next,checked,sizeof(checked))>0,
+      "pressure broke checkpoint recovery validation");
+    prefix=next;
+    if(i==tip["checkpoints"])require(tip["lastEntrySHA256"]==product::sha256_bytes(receipt.data(),receipt.size()),
+      "pressure tip did not link the last receipt");
+  }
+  require(prefix.frames==frames,"replayed prefix disagreed with final WAV");
+  return last;
+}
+
+static void mixer_capacity_preserves_the_healthy_input(const fs::path& fixtures){
+  Directory directory(fixtures,L"mixer");auto pending=std::make_shared<product::StoragePending>();
+  product::LiveWav recording(directory.path,recording_owner,pending);
+  feed(recording,pending,4);recording.wait();
+  constexpr std::int64_t base=5000000000LL,step=10000000LL;
+  std::vector<std::int16_t> pcm(160,2000);
+  auto push=[&](unsigned lane,std::int64_t start){
+    return recording.push(lane,1,pcm.data(),pcm.size(),start,start+step,pending->acquire(lane,480));
+  };
+  for(unsigned packet=0;packet<4200;++packet)require(push(1,base+packet*step).code==MonWavAccepted,
+    "mixer pressure discarded the healthy input");
+  require(push(0,base).code==MonWavMixedFrontier,"mixer pressure failed to keep the already emitted prefix");
+  const auto resume=base+4200*step;
+  require(push(0,resume).code==MonWavAccepted&&push(1,resume).code==MonWavAccepted,
+    "both microphone and PC audio failed to resume");
+  recording.finish();
+  const auto last=verify_pressure_prefix(directory,(400+4200+1)*160);
+  require(last["coverageFrames"][0]==160&&last["coverageFrames"][1]==last["frames"]
+    &&last["missingRanges"].empty(),"single-input pressure was saved as loss of the healthy input");
+}
+
+static void storage_time_pressure_keeps_the_generation_open(const fs::path& fixtures){
+  Directory directory(fixtures,L"storage-time");auto pending=std::make_shared<product::StoragePending>();
+  std::atomic<bool> released=false;
+  product::LiveWav recording(directory.path,recording_owner,pending,[&](const char* stage,std::uint64_t frames){
+    if(std::string_view(stage)!="pcm_sync"||frames<=64000)return;
+    const auto deadline=GetTickCount64()+10000;
+    while(!released&&GetTickCount64()<deadline)Sleep(1);
+    if(!released)throw std::runtime_error("storage pressure gate timed out");
+  });
+  feed(recording,pending,4);recording.wait();
+  std::array<product::PacketQueue,2> queues;
+  for(unsigned lane=0;lane<2;++lane)queues[lane].attach_storage(pending,lane,true);
+  constexpr std::int64_t base=5000000000LL,step=10000000LL;
+  std::vector<std::int16_t> pcm(160,3000);
+  auto enqueue=[&](unsigned lane,std::int64_t start){
+    product::CapturePacket packet;packet.frames=480;packet.flags=2;packet.time=start/100;packet.arrival=packet.time+100000;
+    queues[lane].push(std::move(packet));return queues[lane].pop();
+  };
+  auto push=[&](unsigned lane,const product::CapturePacket& packet){
+    const auto start=static_cast<std::int64_t>(packet.time*100);
+    recording.push(lane,1,pcm.data(),pcm.size(),start,start+step,packet.storage_end);
+  };
+  for(unsigned packet=0;packet<12000;++packet){
+    const auto start=base+packet*step;
+    for(unsigned lane=0;lane<2;++lane){
+      const auto admitted=enqueue(lane,start);require(admitted.has_value(),"storage credit was lost before the limit");push(lane,*admitted);
+    }
+    recording.drain(start+step);
+  }
+  const auto gap=base+12000*step;
+  require(!enqueue(0,gap)&&!enqueue(1,gap),"120 seconds of unconfirmed audio failed to limit admission");
+  require(recording.status()["frames"]==64000,"unconfirmed storage appeared in the durable tip");
+  released=true;recording.wait();
+  for(unsigned lane=0;lane<2;++lane){
+    const auto resumed=enqueue(lane,gap+step);
+    require(resumed&&resumed->follows_storage_gap,"credit did not resume with a clock boundary");push(lane,*resumed);
+  }
+  recording.finish();
+  const auto last=verify_pressure_prefix(directory,124*16000+320);
+  require(last["missingRanges"]==product::Json::array({product::Json::array({124*16000,124*16000+160})})
+    &&last["coverageFrames"]==product::Json::array({160,160}),"storage pressure compressed the capture timeline");
+}
+
+static void storage_reservation_pressure_pauses_output(const fs::path& fixtures,bool job_limit){
+  Directory directory(fixtures,job_limit?L"storage-jobs":L"storage-bytes");auto pending=std::make_shared<product::StoragePending>();
+  product::LiveWav recording(directory.path,recording_owner,pending);
+  feed(recording,pending,4);recording.wait();
+  const auto jobs=static_cast<unsigned>(mon_capture_limit(13))-1;
+  const auto active=static_cast<unsigned>(mon_capture_limit(11)/product::StoragePending::active_bytes);
+  if(job_limit){
+    pending->active();
+    for(unsigned i=0;i<jobs;++i)pending->replace_active(1,true);
+  }else for(unsigned i=0;i<active;++i)pending->active();
+  constexpr std::int64_t base=5000000000LL,step=10000000LL;
+  std::vector<std::int16_t> pcm(160,4000);
+  for(unsigned packet=0;packet<400;++packet){
+    const auto start=base+packet*step;
+    for(unsigned lane=0;lane<2;++lane)recording.push(lane,1,pcm.data(),pcm.size(),start,start+step,pending->acquire(lane,480));
+    recording.drain(start+step);
+  }
+  require(recording.mixed_through()==base&&recording.status()["frames"]==64000,"reservations were bypassed or lost the prefix");
+  if(job_limit){
+    for(unsigned i=0;i<jobs;++i)pending->committed(0,48000*4,1);
+    pending->abandon_active();
+  }else for(unsigned i=0;i<active;++i)pending->abandon_active();
+  recording.drain(base+400*step);recording.finish();
+  const auto last=verify_pressure_prefix(directory,128000);
+  require(last["coverageFrames"]==product::Json::array({64000,64000})&&last["missingRanges"].empty(),
+    "reservation pressure changed retained PCM");
+}
+
+static void acquisition_pressure_preserves_accepted_order_and_leaves_the_gap(const fs::path& fixtures){
+  Directory directory(fixtures,L"acquisition");auto pending=std::make_shared<product::StoragePending>();
+  product::LiveWav recording(directory.path,recording_owner,pending);
+  feed(recording,pending,4);recording.wait();
+  constexpr std::int64_t base=5000000000LL,step=62500;
+  const auto limit=mon_capture_limit(8);
+  product::PacketQueue first;
+  auto push=[](product::PacketQueue& queue,unsigned index){
+    product::CapturePacket packet;packet.frames=3;packet.flags=2;packet.position=index*3;
+    queue.push(std::move(packet));
+  };
+  for(unsigned i=0;i<limit;++i)push(first,i);
+  bool overload=false;
+  try{push(first,static_cast<unsigned>(limit));}
+  catch(const product::InputOverload& error){
+    overload=std::string_view(error.what()).find("取得待ち")!=std::string_view::npos;
+    first.fail(std::current_exception());
+  }
+  require(overload,"acquisition overload was not reported as an input-specific failure");
+  const std::int16_t pcm=6000;
+  auto receive=[&](const product::CapturePacket& packet){
+    const auto start=base+static_cast<std::int64_t>(packet.position/3)*step;
+    recording.push(0,1,&pcm,1,start,start+step,pending->acquire(0,3));
+    recording.advance(1,start+step);recording.drain(start+step);
+  };
+  for(unsigned i=0;i<limit;++i){
+    auto packet=first.pop();require(packet&&packet->sequence==i+1,"acquisition overload discarded the accepted FIFO");receive(*packet);
+  }
+  try{first.pop();require(false,"acquisition discontinuity was lost");}catch(const product::InputOverload&){}
+  product::PacketQueue replacement;push(replacement,static_cast<unsigned>(limit+1));receive(*replacement.pop());
+  recording.finish();
+  const auto last=verify_pressure_prefix(directory,64000+limit+2);
+  require(last["missingRanges"]==product::Json::array({product::Json::array({64000+limit,64001+limit})})
+    &&last["coverageFrames"]==product::Json::array({limit+1,0}),"reacquisition compressed its missing input");
+}
+
+static void pressure_tests(const fs::path& fixtures={}){
+  mixer_capacity_preserves_the_healthy_input(fixtures);
+  storage_time_pressure_keeps_the_generation_open(fixtures);
+  storage_reservation_pressure_pauses_output(fixtures,false);
+  storage_reservation_pressure_pauses_output(fixtures,true);
+  acquisition_pressure_preserves_accepted_order_and_leaves_the_gap(fixtures);
 }
 
 static void late_pcm_preserves_committed_audio_and_continues(){
@@ -169,7 +337,7 @@ static void slow_storage_keeps_dsp_independent(){
   {std::unique_lock lock(mutex);require(changed.wait_for(lock,std::chrono::seconds(5),[&]{return entered;}),"WAV IO worker missed gate");}
   const auto snapshot=pending->snapshot();
   require(snapshot.frames[0]==48000*100&&snapshot.frames[1]==48000*100,"dequeued WAV job released unsynced source audio");
-  require(snapshot.bytes<=mon_capture_limit(11)&&snapshot.jobs==26,"slow storage escaped bounded compact queues");
+  require(snapshot.bytes<=mon_capture_limit(11)&&snapshot.jobs==25,"slow storage escaped bounded compact queues");
   require(recording.status()["frames"]==0,"unwritten PCM was advertised durable");
   {std::lock_guard lock(mutex);released=true;changed.notify_all();}
   recording.finish();
@@ -467,9 +635,18 @@ static void explicit_stop_bounds_bluetooth_cleanup_and_preserves_tail(){
   require(late->disposed==1,"owned Stop worker outlived Lane without safely releasing its source");
 }
 
-int main(){try{
+int wmain(int argc,wchar_t** argv){try{
+  if(argc==3&&std::wstring_view(argv[1])==L"--pressure-fixtures"){
+    const fs::path fixtures=argv[2];
+    require(fixtures.is_absolute()&&fs::is_directory(fixtures)&&fs::is_empty(fixtures),
+      "pressure fixtures require an empty absolute directory");
+    pressure_tests(fixtures);
+    return 0;
+  }
+  require(argc==1,"unknown WAV test option");
   late_pcm_preserves_committed_audio_and_continues();
   elapsed_budget_commits_the_gap_at_a_checkpoint_boundary();
+  pressure_tests();
   using namespace product;constexpr auto owner="735027d4-a03e-43d3-830a-21e767dfaf88";
   Directory directory;auto pending=std::make_shared<StoragePending>();
   auto recording=std::make_shared<LiveWav>(directory.path,owner,pending);

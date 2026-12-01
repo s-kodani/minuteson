@@ -157,6 +157,88 @@ pub type WavWrite =
     Option<unsafe extern "C" fn(*mut std::ffi::c_void, *const i16, usize, u64, i64, u32) -> bool>;
 
 pub type WavOmit = Option<unsafe extern "C" fn(*mut std::ffi::c_void, u64, i64, i64) -> bool>;
+pub type WavSpace = Option<unsafe extern "C" fn(*mut std::ffi::c_void) -> isize>;
+
+#[repr(C)]
+pub struct MonWavIncoming {
+    pub lane: u32,
+    pub samples: usize,
+    pub start_ns: i64,
+    pub end_ns: i64,
+}
+
+#[no_mangle]
+pub extern "C" fn mon_capture_pressure(
+    reason: u32,
+    lane: u32,
+    start_ns: i64,
+    end_ns: i64,
+    frames: u64,
+) {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static REPORTS: [[AtomicU64; 2]; 4] = [const { [const { AtomicU64::new(0) }; 2] }; 4];
+    let Some(counter) = REPORTS
+        .get(reason as usize)
+        .and_then(|r| r.get(lane as usize))
+    else {
+        return;
+    };
+    let occurrence = counter.fetch_add(1, Ordering::Relaxed) + 1;
+    if occurrence <= 16 || occurrence.is_power_of_two() {
+        let reason = [
+            "acquisition_queue",
+            "storage_time",
+            "storage_reservation",
+            "mixer_capacity",
+        ][reason as usize];
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "mon_capture_pressure: reason={reason} lane={lane} startNs={start_ns} endNs={end_ns} frames={frames} occurrence={occurrence}"
+        );
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn mon_wav_mixer_drain_available(
+    value: *mut LiveMixer,
+    through_ns: i64,
+    elapsed_ns: u64,
+    incoming: MonWavIncoming,
+    context: *mut std::ffi::c_void,
+    space: WavSpace,
+    write: WavWrite,
+    omit: WavOmit,
+) -> bool {
+    catch_unwind(AssertUnwindSafe(|| {
+        let (Some(value), Some(space), Some(write), Some(omit)) =
+            (value.as_mut(), space, write, omit)
+        else {
+            return false;
+        };
+        value
+            .drain_recording_available(
+                through_ns,
+                elapsed_ns,
+                (incoming.samples != 0).then_some(mon_core::capture::wav::PendingRecordingInput {
+                    lane: incoming.lane,
+                    samples: incoming.samples,
+                    start: incoming.start_ns,
+                    end: incoming.end_ns,
+                }),
+                &mut || usize::try_from(space(context)).map_err(|_| "live WAV sink failed"),
+                &mut |pcm, first, origin, coverage| {
+                    write(context, pcm.as_ptr(), pcm.len(), first, origin, coverage)
+                        .then_some(())
+                        .ok_or("live WAV sink failed")
+                },
+                &mut |gap| publish_wav_omission(context, omit, gap),
+                &mut |lane, start, end, frames| mon_capture_pressure(3, lane, start, end, frames),
+            )
+            .is_ok()
+    }))
+    .unwrap_or(false)
+}
 
 unsafe fn publish_wav_omission(
     context: *mut std::ffi::c_void,
@@ -278,6 +360,7 @@ pub enum MonWavInputCode {
     MonWavOrder = 7,
     MonWavCapacity = 8,
     MonWavUnavailable = 9,
+    MonWavCapacityDropped = 10,
 }
 
 #[repr(C)]
@@ -331,6 +414,9 @@ pub unsafe extern "C" fn mon_wav_mixer_push_recording(
                 Some(RecordingInputIssue::InvalidTime) => (MonWavInvalidTime, "invalid_time"),
                 Some(RecordingInputIssue::FutureTime) => (MonWavFutureTime, "future_time"),
                 Some(RecordingInputIssue::ClockRatio) => (MonWavClockRatio, "clock_ratio"),
+                Some(RecordingInputIssue::CapacityDropped) => {
+                    (MonWavCapacityDropped, "capacity_dropped")
+                }
             };
             (
                 code,
@@ -351,7 +437,9 @@ pub unsafe extern "C" fn mon_wav_mixer_push_recording(
         }
     };
     let index = code as usize;
-    if index != 0 {
+    if matches!(code, MonWavCapacityDropped) {
+        mon_capture_pressure(3, lane, start_ns, end_ns, discarded as u64);
+    } else if index != 0 {
         let occurrence = if index <= 5 {
             REPORTS[lane as usize][index - 1].fetch_add(1, Ordering::Relaxed) + 1
         } else {

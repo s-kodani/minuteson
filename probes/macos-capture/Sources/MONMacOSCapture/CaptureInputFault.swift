@@ -6,7 +6,7 @@ import MONCaptureCore
 /// Only rejected source data is recoverable. Writer, allocator and converter
 /// errors retain their original fatal path, including errors from sink callbacks.
 enum CaptureInputFault: String, Error, Sendable {
-  case invalidPCM, invalidFormat, invalidClock, sourceCounter
+  case invalidPCM, invalidFormat, invalidClock, sourceCounter, acquisitionOverload
 
   static func requireFormat(_ format: AVAudioFormat, frames: Int) throws {
     guard format.commonFormat == .pcmFormatFloat32, format.sampleRate.isFinite,

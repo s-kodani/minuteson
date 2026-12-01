@@ -40,6 +40,132 @@ final class LiveWavSessionTests: XCTestCase {
     }
   }
 
+  private func verifiedLastCheckpoint(_ root: URL, writer: LiveWavSession, frames: Int) throws
+    -> [String: Any]
+  {
+    let saved = writer.snapshot()
+    XCTAssertEqual(saved.frames, UInt64(frames))
+    XCTAssertTrue(saved.producerClosed)
+    let wav = try Data(contentsOf: root.appendingPathComponent("recording.wav"))
+    XCTAssertEqual(wav.count, 80 + frames * 2)
+    XCTAssertEqual(wav.prefix(80), try VoicePCM.wavHeader(frames: Int64(frames)))
+    var previous: String?
+    var end = 0
+    var last: [String: Any] = [:]
+    XCTAssertGreaterThan(saved.checkpoints, 0)
+    for sequence in 0..<saved.checkpoints {
+      let file = root.appendingPathComponent(String(format: "wav-%08u.json", sequence + 1))
+      let receipt = try Data(contentsOf: file)
+      last = try XCTUnwrap(JSONSerialization.jsonObject(with: receipt) as? [String: Any])
+      let start = try XCTUnwrap(last["frameStart"] as? Int)
+      let count = try XCTUnwrap(last["frames"] as? Int)
+      XCTAssertEqual(start, end)
+      XCTAssertEqual(last["previousEntrySHA256"] as? String, previous)
+      end += count
+      XCTAssertEqual(
+        last["pcmSHA256"] as? String,
+        SHA256.hash(data: wav[(80 + start * 2)..<(80 + end * 2)])
+          .map { String(format: "%02x", $0) }.joined())
+      previous = SHA256.hash(data: receipt).map { String(format: "%02x", $0) }.joined()
+    }
+    XCTAssertEqual(end, frames)
+    XCTAssertEqual(saved.lastEntrySHA256, previous)
+    return last
+  }
+
+  func testMixerCapacityKeepsTheOtherLaneAndBothInputsResume() throws {
+    let root = try directory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let writer = try LiveWavSession(
+      output: root, owner: UUID().uuidString.lowercased(), commits: RawSegmentCommitWorker())
+    for lane in ["microphone", "system"] {
+      try append(writer, lane: lane, value: 3000, frames: 64_000, start: 1_000_000_000)
+    }
+    let base: Int64 = 5_000_000_000
+    for index in 0..<4200 {
+      try append(writer, lane: "system", value: 6000, frames: 1, start: base + Int64(index) * 62_500)
+    }
+    let resumed = base + 4200 * 62_500
+    for lane in ["microphone", "system"] {
+      try append(writer, lane: lane, value: 3000, frames: 160, start: resumed)
+      try writer.closeLane(lane)
+    }
+    try writer.finish()
+    let last = try verifiedLastCheckpoint(root, writer: writer, frames: 64_000 + 4200 + 160)
+    XCTAssertEqual(last["coverageFrames"] as? [Int], [160, try XCTUnwrap(last["frames"] as? Int)])
+    XCTAssertEqual(last["missingRanges"] as? [[Int]], [])
+  }
+
+  func testStorageReservationsPauseAndResumeWavOutput() throws {
+    try verifyStorageReservationPressure(jobLimit: false)
+    try verifyStorageReservationPressure(jobLimit: true)
+  }
+
+  private func verifyStorageReservationPressure(jobLimit: Bool) throws {
+    let root = try directory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let commits = RawSegmentCommitWorker()
+    let writer = try LiveWavSession(output: root, owner: UUID().uuidString.lowercased(), commits: commits)
+    for lane in ["microphone", "system"] {
+      try append(writer, lane: lane, value: 3000, frames: 64_000, start: 1_000_000_000)
+    }
+    commits.drain(lane: "system")
+    var reservations = 0
+    if jobLimit {
+      reservations = CaptureCore.maximumStoragePendingJobs
+      for _ in 0..<reservations { try commits.beginControl() }
+    } else {
+      while commits.tryBeginSegment() { reservations += 1 }
+    }
+    for lane in ["microphone", "system"] {
+      try append(writer, lane: lane, value: 6000, frames: 64_000, start: 5_000_000_000)
+    }
+    XCTAssertEqual(writer.snapshot().frames, 64_000)
+    if jobLimit {
+      for _ in 0..<reservations {
+        commits.submit(lane: "system", bytes: RawSegmentCommitWorker.controlReserveBytes) {}
+      }
+      commits.drain(lane: "system")
+    } else {
+      for _ in 0..<reservations { commits.abandonSegment() }
+    }
+    try writer.observeUnreceived(lane: "system", through: 9_000_000_000)
+    for lane in ["microphone", "system"] { try writer.closeLane(lane) }
+    try writer.finish()
+    let last = try verifiedLastCheckpoint(root, writer: writer, frames: 128_000)
+    XCTAssertEqual(last["coverageFrames"] as? [Int], [64_000, 64_000])
+    XCTAssertEqual(last["missingRanges"] as? [[Int]], [])
+  }
+
+  func testStorageTimeBoundLeavesAnExactGapAndResumes() throws {
+    let root = try directory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let owner = UUID().uuidString.lowercased()
+    let commits = RawSegmentCommitWorker()
+    let writer = try LiveWavSession(output: root, owner: owner, commits: commits)
+    let input = try RawRecordingSegments(
+      output: root, owner: owner, lane: "microphone", commits: commits, wavSession: writer)
+    let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+    let pcm = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 480))
+    pcm.frameLength = 480
+    pcm.floatChannelData?[0].initialize(repeating: 0.125, count: 480)
+    let start: Int64 = 1_000_000_000
+    try input.enqueue(pcm, observation: .timestamp(start), sourceFrame: 0)
+    try input.drainNormalization()
+    let remaining = CaptureCore.maximumStoragePendingNanoseconds
+      - commits.pending(lane: "microphone").nanoseconds
+    XCTAssertTrue(commits.reserveAcquired(lane: "microphone", nanoseconds: remaining))
+    try input.enqueue(pcm, observation: .timestamp(start + 10_000_000), sourceFrame: 480)
+    commits.releaseAcquired(lane: "microphone", nanoseconds: remaining)
+    try input.enqueue(pcm, observation: .timestamp(start + 20_000_000), sourceFrame: 960)
+    try input.finish()
+    try writer.closeLane("system")
+    try writer.finish()
+    let last = try verifiedLastCheckpoint(root, writer: writer, frames: 480)
+    XCTAssertEqual(last["missingRanges"] as? [[Int]], [[160, 320]])
+    XCTAssertEqual(last["coverageFrames"] as? [Int], [320, 0])
+  }
+
   func testSingleWavPublishesVerifiedMixedPrefixAndTrailingGap() throws {
     let root = try directory()
     defer { try? FileManager.default.removeItem(at: root) }

@@ -229,7 +229,7 @@ class Lane {
   }
   void cancel_preparation(){if(preparation){preparation->cancel();preparation_schedule.cancel();}}
   bool is_recording()const{return raw||(wav&&wav->pending());}
-  void adopt(PreparedInput input){if(reader||retirement||retiring_reader)throw std::logic_error("input handoff overlaps owned retirement");if(wav)wav->drain_converter();if(raw)input.reader->queue.attach_storage(raw->writer->pending(),raw->lane_index);else if(wav&&wav->pending())input.reader->queue.attach_storage(wav->pending(),wav->lane_index());clock.begin_stream(input.matching_position_rate);admitted_sequence=0;reader=std::move(input.reader);started=true;binding.connected();preparation_schedule.accept();}
+  void adopt(PreparedInput input){if(reader||retirement||retiring_reader)throw std::logic_error("input handoff overlaps owned retirement");if(wav)wav->drain_converter();if(raw)input.reader->queue.attach_storage(raw->writer->pending(),raw->lane_index);else if(wav&&wav->pending())input.reader->queue.attach_storage(wav->pending(),wav->lane_index(),true);clock.begin_stream(input.matching_position_rate);admitted_sequence=0;reader=std::move(input.reader);started=true;binding.connected();preparation_schedule.accept();}
   void stop_acquisition(bool input_fault=false){
     cancel_preparation();
     started=false;
@@ -338,7 +338,7 @@ class Lane {
     if(!this->raw&&!wav)write_all(file.value,samples,std::size_t(count)*channels*4);frames+=count;++packets;rms=std::sqrt(sum/(double(count)*channels));peak=maximum;window_frames=count;measured=qpc();
     if(started)mon_capture_input_valid(&input_retry,GetTickCount64()*1000000ULL);
   }
-  void pump(std::uint64_t budget=4800){auto* source=reader?reader.get():retiring_reader.get();if(!source)return;std::uint64_t frames_written=0;while(frames_written<budget){auto packet=source->queue.pop();if(!packet)break;if(packet->sequence!=admitted_sequence+1)throw InputDataFault("capture ingress order changed");admitted_sequence=packet->sequence;append(packet->samples.data(),packet->frames,packet->time,packet->position,packet->flags,packet->arrival,packet->storage_end);frames_written+=packet->frames;}}
+  void pump(std::uint64_t budget=4800){auto* source=reader?reader.get():retiring_reader.get();if(!source)return;std::uint64_t frames_written=0;while(frames_written<budget){auto packet=source->queue.pop();if(!packet)break;if(packet->sequence!=admitted_sequence+1)throw InputDataFault("capture ingress order changed");admitted_sequence=packet->sequence;if(packet->follows_storage_gap)clock.resume_after_loss();append(packet->samples.data(),packet->frames,packet->time,packet->position,packet->flags,packet->arrival,packet->storage_end);frames_written+=packet->frames;}}
   bool queued(){return (reader&&reader->queue.pending_frames()!=0)||(retiring_reader&&retiring_reader->queue.pending_frames()!=0);}
   std::optional<std::uint64_t> idle_frontier(std::uint64_t no_source_through){
     auto* source=reader?reader.get():retiring_reader.get();

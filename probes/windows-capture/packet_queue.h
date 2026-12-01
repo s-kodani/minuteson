@@ -59,6 +59,7 @@ struct CapturePacket {
   std::uint64_t time=0,position=0,arrival=0;
   std::uint64_t storage_end=0;
   std::uint64_t sequence=0;
+  bool follows_storage_gap=false;
 };
 // Render endpoints have independent native owners, but share one transient
 // ingress allowance. This is not durable-storage credit: a pop releases it.
@@ -120,13 +121,33 @@ class PacketQueue {
       }
       if(discarded_)throw std::runtime_error("capture output consumer was discarded");
     }
-    if(!permits())
-      throw InputOverload("音声の保存待ちが上限に達しました。入力を取得し直します。保存先の負荷を確認してください。確定済み音声は保持しています");
-    if(ingress_)ingress_->acquire(bytes,duration);
+    const auto rejected=[&](unsigned reason){
+      const auto duration_ticks=duration/100;
+      const auto start=packet.time?packet.time:packet.arrival>duration_ticks?packet.arrival-duration_ticks:0;
+      mon_capture_pressure(reason,lane_,static_cast<std::int64_t>(start*100),
+        static_cast<std::int64_t>(start*100+duration),packet.frames);
+    };
+    if(!permits()){
+      rejected(0);
+      throw InputOverload("音声の取得待ちが上限に達しました。入力を取得し直します。確定済み音声は保持しています");
+    }
+    if(ingress_){
+      try{ingress_->acquire(bytes,duration);}
+      catch(const InputOverload&){rejected(0);throw;}
+    }
     try{
-      if(storage_)packet.storage_end=storage_->acquire(lane_,packet.frames);
+      if(storage_&&recover_storage_){
+        if(const auto end=storage_->try_acquire(lane_,packet.frames))packet.storage_end=*end;
+        else{
+          if(ingress_)ingress_->release(bytes,duration);
+          storage_gap_=true;
+          rejected(1);
+          return;
+        }
+      }else if(storage_)packet.storage_end=storage_->acquire(lane_,packet.frames);
+      packet.follows_storage_gap=storage_gap_;
       const auto frames=packet.frames;packet.sequence=sequence_+1;
-      packets_.push_back(std::move(packet));++sequence_;
+      packets_.push_back(std::move(packet));++sequence_;storage_gap_=false;
       bytes_+=bytes;nanoseconds_+=duration;frames_+=frames;peak_=std::max(peak_,frames_);
     }catch(...){if(ingress_)ingress_->release(bytes,duration);throw;}
   }
@@ -134,12 +155,40 @@ class PacketQueue {
   // Preparation may be cancelled before adoption, so only product-owned
   // ingress is charged. Stamp the already bounded preparation queue atomically
   // before any of its packets can enter the recording converter.
-  void attach_storage(std::shared_ptr<StoragePending> storage,unsigned lane){
+  void set_lane(unsigned lane){std::lock_guard lock(mutex_);lane_=lane;}
+  void attach_storage(std::shared_ptr<StoragePending> storage,unsigned lane,bool recover_storage=false){
     std::lock_guard lock(mutex_);
     if(storage_)throw std::logic_error("recording ingress already adopted");
-    auto end=storage->acquire(lane,frames_);auto cursor=end-frames_;
-    for(auto& packet:packets_){cursor+=packet.frames;packet.storage_end=cursor;}
-    storage_=std::move(storage);lane_=lane;
+    const auto end=recover_storage?storage->try_acquire(lane,frames_)
+      :std::optional<std::uint64_t>(storage->acquire(lane,frames_));
+    if(end){
+      auto cursor=*end-frames_;
+      for(auto& packet:packets_){cursor+=packet.frames;packet.storage_end=cursor;}
+    }else{
+      // 準備中に受信した PCM は、保存枠を取得できた先頭分から録音に引き渡す。
+      auto first_rejected=packets_.begin();
+      for(;first_rejected!=packets_.end();++first_rejected){
+        const auto credit=storage->try_acquire(lane,first_rejected->frames);
+        if(!credit)break;
+        first_rejected->storage_end=*credit;
+      }
+      if(first_rejected!=packets_.end()){
+        sequence_=first_rejected->sequence-1;
+        storage_gap_=true;
+        for(auto i=first_rejected;i!=packets_.end();++i){
+          const auto bytes=std::uint64_t(i->samples.size())*sizeof(float);
+          const auto duration=(std::uint64_t(i->frames)*1000000000+47999)/48000;
+          frames_-=i->frames;bytes_-=bytes;nanoseconds_-=duration;
+          if(ingress_)ingress_->release(bytes,duration);
+          mon_capture_pressure(1,lane,static_cast<std::int64_t>(i->time*100),
+            static_cast<std::int64_t>(i->time*100+duration),i->frames);
+        }
+        packets_.erase(first_rejected,packets_.end());
+        observation_.reset();
+        space_.notify_all();
+      }
+    }
+    storage_=std::move(storage);lane_=lane;recover_storage_=recover_storage;
   }
   std::optional<CapturePacket> pop() {
     std::lock_guard lock(mutex_);
@@ -173,6 +222,7 @@ class PacketQueue {
   std::optional<Observation> observation_;
   std::exception_ptr failure_;
   std::shared_ptr<StoragePending> storage_;unsigned lane_=0;
+  bool recover_storage_=false,storage_gap_=false;
   std::shared_ptr<PacketIngressBudget> ingress_;
 };
 class CaptureReader {

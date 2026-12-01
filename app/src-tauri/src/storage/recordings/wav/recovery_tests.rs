@@ -39,6 +39,63 @@ pub(super) fn chain(base: &Path, owner: &str, auxiliary_invalid: bool) {
     json(&base.join("single-wav.json"), &tip);
 }
 
+#[cfg(windows)]
+#[test]
+#[ignore = "Windows のネイティブ合成試験の実行ファイルが必要"]
+fn recovery_verifies_native_capacity_pressure_recordings() {
+    let (_root, storage, _, recording) = fixture(true);
+    let fixtures = tempfile::tempdir_in(recording).unwrap();
+    let binary = std::env::var_os("MON_CAPTURE_PRESSURE_TEST_BINARY").unwrap();
+    let result = std::process::Command::new(binary)
+        .arg("--pressure-fixtures")
+        .arg(fixtures.path())
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    for (name, frames, missing) in [
+        ("mixer", 736_160, None),
+        ("storage-time", 1_984_320, Some([1_984_000, 1_984_160])),
+        ("storage-bytes", 128_000, None),
+        ("storage-jobs", 128_000, None),
+        ("acquisition", 68_098, Some([68_096, 68_097])),
+    ] {
+        let base = fixtures.path().join(name);
+        let tip = value(&base.join("single-wav.json"));
+        let directory = Directory::open(&base).unwrap();
+        let verified = recovery::inspect(
+            &storage,
+            &directory,
+            tip["ownerId"].as_str().unwrap(),
+            true,
+            &|| false,
+        )
+        .unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert!(verified.original_closed && !verified.truncated && verified.diagnostics_known);
+        assert_eq!(verified.tip.frames, frames, "{name}");
+        assert_eq!(
+            verified.missing,
+            missing.into_iter().collect::<Vec<_>>(),
+            "{name}"
+        );
+        assert!(verified.omissions.is_empty(), "{name}");
+        let wav = std::fs::read(base.join("recording.wav")).unwrap();
+        assert_eq!(
+            verified.pcm_hash,
+            mon_core::hash::sha256_hex(&wav[80..]),
+            "{name}"
+        );
+        assert_eq!(
+            verified.full_hash,
+            Some(mon_core::hash::sha256_hex(&wav)),
+            "{name}"
+        );
+    }
+}
+
 #[test]
 fn saved_wav_owner_allows_only_a_macos_device_number_change_during_recovery() {
     let (_root, storage, session, base) = fixture(true);

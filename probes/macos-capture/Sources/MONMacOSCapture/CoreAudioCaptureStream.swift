@@ -1,5 +1,6 @@
 import CoreMedia
 import Foundation
+import MONCaptureCore
 import ScreenCaptureKit
 
 /// Driver calls are serialized away from the helper's main actor. Native stop
@@ -26,7 +27,9 @@ final class CoreAudioCaptureStream: SystemCaptureStream, @unchecked Sendable {
   private let driver: any CoreAudioCaptureDriver
   private let operationQueue = DispatchQueue(label: "app.mon.capture.tap-control")
   private let deliveryQueue = DispatchQueue(label: "app.mon.capture.tap-delivery")
-  private let pending = DispatchSemaphore(value: 64)
+  private var pendingPackets = 0
+  private var pendingBytes = 0
+  private var pendingNanoseconds: Int64 = 0
   private let lock = NSLock()
   private var stopRequested = false
   private var started = false
@@ -34,6 +37,7 @@ final class CoreAudioCaptureStream: SystemCaptureStream, @unchecked Sendable {
   private var detached = false
   private var acceptsSamples = false
   private var failureReported = false
+  private var drainsOnFailure = false
   private let mayContinue: @Sendable () -> Bool
   private let deliver: @Sendable (CoreAudioCaptureStream, CMSampleBuffer) -> Void
   private let ended: @Sendable (CoreAudioCaptureStream, Error) -> Void
@@ -139,29 +143,75 @@ final class CoreAudioCaptureStream: SystemCaptureStream, @unchecked Sendable {
     }
   }
 
+  // 型推論の時間を抑えるため、サンプルの量と時刻の計算を分けて書く。
+  private static func byteCount(_ sample: CMSampleBuffer) -> Int {
+    if let block = sample.dataBuffer {
+      return CMBlockBufferGetDataLength(block)
+    }
+    return CMSampleBufferGetTotalSampleSize(sample)
+  }
+
+  private static func durationNanoseconds(_ sample: CMSampleBuffer, frames: Int) -> Int64 {
+    guard let format = sample.formatDescription,
+      let description = CMAudioFormatDescriptionGetStreamBasicDescription(format)
+    else { return 0 }
+    let rate: Double = description.pointee.mSampleRate
+    guard rate > 0 else { return 0 }
+    let nanoseconds: Double = (Double(frames) * 1_000_000_000 / rate).rounded(.up)
+    return Int64(exactly: nanoseconds) ?? 0
+  }
+
+  private static func presentationNanoseconds(_ sample: CMSampleBuffer) -> Int64 {
+    let seconds: Double = CMTimeGetSeconds(sample.presentationTimeStamp)
+    let nanoseconds: Double = (seconds * 1_000_000_000).rounded()
+    return Int64(exactly: nanoseconds) ?? -1
+  }
+
   private func receive(_ sample: CMSampleBuffer) {
+    let frames = sample.numSamples
+    let bytes = Self.byteCount(sample)
+    let duration = Self.durationNanoseconds(sample, frames: frames)
     let overflow = lock.withLock {
       guard acceptsSamples && !detached && !failureReported else { return false }
-      guard pending.wait(timeout: .now()) == .success else { return true }
+      guard pendingPackets < 64,
+        CaptureCore.permitsPending(
+          bytes: pendingBytes, nanoseconds: pendingNanoseconds, packets: pendingPackets,
+          nextBytes: bytes, nextNanoseconds: duration)
+      else { return true }
+      pendingPackets += 1
+      pendingBytes += bytes
+      pendingNanoseconds += duration
       let owned = OwnedSample(value: sample)
       deliveryQueue.async { [self] in
-        defer { pending.signal() }
+        defer {
+          lock.withLock {
+            pendingPackets -= 1
+            pendingBytes -= bytes
+            pendingNanoseconds -= duration
+          }
+        }
         // Samples admitted before the actual OS stop are drained, not replaced
         // with invented silence. Recorder ownership still rejects retired epochs.
-        if lock.withLock({ !detached && !failureReported }) { deliver(self, owned.value) }
+        if lock.withLock({ !detached && (!failureReported || drainsOnFailure) }) {
+          deliver(self, owned.value)
+        }
       }
       return false
     }
     if overflow {
-      fail(ProbeError.capture("tap delivery queue exceeded its bounded capacity"))
+      let start = Self.presentationNanoseconds(sample)
+      let (end, overflow) = start.addingReportingOverflow(duration)
+      mon_capture_pressure(0, 1, start, overflow ? -1 : end, UInt64(max(0, frames)))
+      fail(CaptureInputFault.acquisitionOverload, drain: true)
     }
   }
 
-  private func fail(_ error: Error) {
+  private func fail(_ error: Error, drain: Bool = false) {
     let notify = lock.withLock {
       guard !detached, !failureReported else { return false }
       failureReported = true
       acceptsSamples = false
+      drainsOnFailure = drain
       return true
     }
     if notify {

@@ -3,6 +3,7 @@ import CoreMedia
 import CryptoKit
 import Darwin
 import Foundation
+import MONCaptureCore
 
 struct RawSegmentStatus: Encodable {
   let schemaVersion = 2
@@ -290,11 +291,19 @@ final class RawRecordingSegments: @unchecked Sendable {
           bytes: pendingBytes, nanoseconds: pendingNanoseconds,
           packets: pendingPackets, nextBytes: bytes, nextNanoseconds: duration)
       else {
+        if wavSession?.recoversCapacity == true {
+          mon_capture_pressure(0, lane == "microphone" ? 0 : 1, timestamp, timestamp + duration, UInt64(frames))
+          throw CaptureInputFault.acquisitionOverload
+        }
         accepting = false
         admissionFailure = "raw_segment_callback_rejected"
         throw ProbeError.capture("raw segment writer exceeded its admission capacity")
       }
       guard commits.reserveAcquired(lane: lane, nanoseconds: duration) else {
+        if wavSession?.recoversCapacity == true {
+          mon_capture_pressure(1, lane == "microphone" ? 0 : 1, timestamp, timestamp + duration, UInt64(frames))
+          return
+        }
         accepting = false
         admissionFailure = "raw_segment_callback_rejected"
         throw ProbeError.capture("recording storage is more than 120 seconds behind acquisition")

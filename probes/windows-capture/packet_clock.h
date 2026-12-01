@@ -44,6 +44,7 @@ class PacketClock {
   // Once QPC becomes unreliable, retain a sample-driven clock until reopen;
   // accepting the next raw QPC again could introduce another jump or overlap.
   void begin_stream(bool matching_position_rate=true){have_observation_=false;estimated_=false;host_rebased_=false;remainder_=0;matching_position_rate_=matching_position_rate;++stream_epoch;}
+  void resume_after_loss(){begin_stream(matching_position_rate_);}
   PacketTime observe(std::uint32_t frames,std::uint64_t raw,
                      std::uint64_t position,std::uint32_t flags,std::uint64_t arrival,
                      std::uint64_t minimum_start=0,bool preserve_late_time=false) {

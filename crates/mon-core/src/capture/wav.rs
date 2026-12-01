@@ -280,6 +280,7 @@ pub enum RecordingInputIssue {
     InvalidTime,
     FutureTime,
     ClockRatio,
+    CapacityDropped,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -295,6 +296,13 @@ pub struct RecordingInput {
     pub kept_from: Option<i64>,
     pub issue: Option<RecordingInputIssue>,
     pub through: i64,
+}
+
+pub struct PendingRecordingInput {
+    pub lane: u32,
+    pub samples: usize,
+    pub start: i64,
+    pub end: i64,
 }
 
 /// Ordered normalized PCM enters on one DSP owner; completed mixed blocks
@@ -426,6 +434,20 @@ impl LiveMixer {
         };
 
         if let Some(start) = kept_from {
+            if !self.permits_pcm(count - discarded) {
+                // 排出先が詰まっている間も、受理済み音声と取得時刻を保持する。
+                let source = &mut self.lanes[lane as usize];
+                source.sequence = sequence;
+                source.epoch = epoch;
+                source.last_end = Some(end);
+                source.through = source.through.max(end);
+                return Ok(RecordingInput {
+                    discarded: count,
+                    kept_from: None,
+                    issue: Some(Issue::CapacityDropped),
+                    through: source.through,
+                });
+            }
             self.admit_pcm(lane, epoch, sequence, &samples[discarded..], start, end)
                 .map_err(|_| Error::Capacity)?;
         } else {
@@ -509,12 +531,7 @@ impl LiveMixer {
         start: i64,
         end: i64,
     ) -> Result<(), &'static str> {
-        if self
-            .buffered_samples
-            .checked_add(samples.len())
-            .is_none_or(|n| n * 2 > limits::MAX_STORAGE_PENDING_BYTES as usize)
-            || self.buffered_spans >= limits::MAX_STORAGE_PENDING_JOBS as usize
-        {
+        if !self.permits_pcm(samples.len()) {
             return Err("live WAV PCM capacity exceeded");
         }
         let source = &mut self.lanes[lane as usize];
@@ -541,6 +558,13 @@ impl LiveMixer {
         self.buffered_samples += samples.len();
         self.buffered_spans += 1;
         Ok(())
+    }
+
+    fn permits_pcm(&self, samples: usize) -> bool {
+        self.buffered_samples
+            .checked_add(samples)
+            .is_some_and(|n| n <= limits::MAX_STORAGE_PENDING_BYTES as usize / 2)
+            && self.buffered_spans < limits::MAX_STORAGE_PENDING_JOBS as usize
     }
 
     /// A barrier is sequenced after all PCM it covers, including converter
@@ -594,9 +618,89 @@ impl LiveMixer {
             .min(self.lanes[0].through)
             .min(self.lanes[1].through);
         let limit = safe.saturating_sub(origin).max(0) as u64 / FRAME_NANOSECONDS as u64;
-        let result = self.emit_to(limit, budget, false, write, omit);
+        let result = self.emit_to(
+            limit,
+            budget,
+            false,
+            &mut || Ok(MAX_BLOCK),
+            write,
+            omit,
+            None,
+        );
         self.failed |= result.is_err();
         result
+    }
+
+    /// 空きが生まれるまで保存先の上限で排出を保留する。入力の上限が近い場合だけ、
+    /// 古いスパンを解放できる位置まで進め、遅れている入力には通常の遅着判定を適用する。
+    pub fn drain_recording_available(
+        &mut self,
+        through: i64,
+        elapsed_ns: u64,
+        incoming: Option<PendingRecordingInput>,
+        writable: &mut impl FnMut() -> Result<usize, &'static str>,
+        write: &mut impl FnMut(&[i16], u64, i64, u32) -> Result<(), &'static str>,
+        omit: &mut impl FnMut(WavOmission) -> Result<(), &'static str>,
+        report_pressure: &mut dyn FnMut(u32, i64, i64, u64),
+    ) -> Result<(), &'static str> {
+        if self.failed || self.finished || through < 0 {
+            return Err("invalid live WAV drain");
+        }
+        let Some(origin) = self.origin else {
+            return Ok(());
+        };
+        loop {
+            let safe = if let Some(input) = incoming.as_ref() {
+                let Some(lane) = self.lanes.get(input.lane as usize) else {
+                    return Ok(());
+                };
+                let mixed = origin
+                    .saturating_add((self.capture_frame as i64).saturating_mul(FRAME_NANOSECONDS));
+                // 検査で除かれる入力のために、相手の音声を待つ区間を先に確定しない。
+                if self.permits_pcm(input.samples)
+                    || input.samples > MAX_BLOCK
+                    || input.start < 0
+                    || input.end <= input.start.max(mixed).max(lane.last_end.unwrap_or(0))
+                    || input.end > through.saturating_add(MAX_CLOCK_LEAD_NANOSECONDS)
+                    || !Self::valid_clock_ratio(input.samples, input.end - input.start)
+                {
+                    return Ok(());
+                }
+                // 片側が再開すると、その入力に残していた最後の古いスパンを解放できる。
+                self.advance_capture(self.capture_frame, origin);
+                if self.permits_pcm(input.samples) {
+                    return Ok(());
+                }
+                let Some(end) = self
+                    .lanes
+                    .iter()
+                    .filter_map(|lane| (lane.spans.len() > 1).then(|| lane.spans[0].end))
+                    .min()
+                else {
+                    return Ok(());
+                };
+                end.saturating_add((MAX_HALO as i64 + 1) * FRAME_NANOSECONDS)
+            } else {
+                self.lanes[0].through.min(self.lanes[1].through)
+            };
+            let limit =
+                safe.min(through).saturating_sub(origin).max(0) as u64 / FRAME_NANOSECONDS as u64;
+            let before = self.capture_frame;
+            let result = self.emit_to(
+                limit,
+                Self::recording_budget(elapsed_ns),
+                false,
+                writable,
+                write,
+                omit,
+                incoming.is_some().then_some(&mut *report_pressure),
+            );
+            self.failed |= result.is_err();
+            result?;
+            if incoming.is_none() || self.capture_frame == before {
+                return Ok(());
+            }
+        }
     }
 
     pub fn finish(
@@ -641,7 +745,15 @@ impl LiveMixer {
             let safe = self.lanes[0].through.min(self.lanes[1].through).max(end);
             let limit =
                 (safe.saturating_sub(origin).max(0) as u64).div_ceil(FRAME_NANOSECONDS as u64);
-            if let Err(error) = self.emit_to(limit, budget, true, write, omit) {
+            if let Err(error) = self.emit_to(
+                limit,
+                budget,
+                true,
+                &mut || Ok(MAX_BLOCK),
+                write,
+                omit,
+                None,
+            ) {
                 self.failed = true;
                 return Err(error);
             }
@@ -655,8 +767,10 @@ impl LiveMixer {
         limit: u64,
         budget: u64,
         finalizing: bool,
+        writable: &mut impl FnMut() -> Result<usize, &'static str>,
         write: &mut impl FnMut(&[i16], u64, i64, u32) -> Result<(), &'static str>,
         omit: &mut impl FnMut(WavOmission) -> Result<(), &'static str>,
+        mut pressure: Option<&mut dyn FnMut(u32, i64, i64, u64)>,
     ) -> Result<(), &'static str> {
         static SILENCE: [i16; MAX_BLOCK] = [0; MAX_BLOCK];
         let origin = self.origin.ok_or("live WAV origin missing")?;
@@ -666,9 +780,15 @@ impl LiveMixer {
         while self.capture_frame < limit {
             let start = self.capture_frame;
             let available = budget.saturating_sub(self.emitted);
-            let Some((value, mask)) = self.mix_frame(origin, start, finalizing)? else {
+            let Some((value, mask)) =
+                self.mix_frame(origin, start, finalizing || pressure.is_some())?
+            else {
                 break;
             };
+            let space = writable()?.min(MAX_BLOCK);
+            if space == 0 {
+                break;
+            }
             if mask == 0 {
                 let next = self
                     .lanes
@@ -688,7 +808,7 @@ impl LiveMixer {
                     self.omit_to(origin, start + skipped, omit)?;
                     continue;
                 }
-                let count = (next - start).min(MAX_BLOCK as u64) as usize;
+                let count = (next - start).min(space as u64) as usize;
                 write(&SILENCE[..count], self.emitted, origin, 0)?;
                 self.emitted += count as u64;
                 self.advance_capture(start + count as u64, origin);
@@ -700,12 +820,15 @@ impl LiveMixer {
                     }
                     break;
                 }
-                let count = (limit - start).min(available).min(MAX_BLOCK as u64) as usize;
+                let count = (limit - start).min(available).min(space as u64) as usize;
                 let mut pcm = Vec::with_capacity(count);
                 pcm.push(value);
                 while pcm.len() < count {
-                    let Some((sample, coverage)) =
-                        self.mix_frame(origin, start + pcm.len() as u64, finalizing)?
+                    let Some((sample, coverage)) = self.mix_frame(
+                        origin,
+                        start + pcm.len() as u64,
+                        finalizing || pressure.is_some(),
+                    )?
                     else {
                         break;
                     };
@@ -715,6 +838,14 @@ impl LiveMixer {
                     pcm.push(sample);
                 }
                 write(&pcm, self.emitted, origin, mask)?;
+                if let Some(report) = pressure.as_deref_mut() {
+                    let from =
+                        origin.saturating_add((start as i64).saturating_mul(FRAME_NANOSECONDS));
+                    let end = from.saturating_add(pcm.len() as i64 * FRAME_NANOSECONDS);
+                    if mask == 1 || mask == 2 {
+                        report(u32::from(mask == 1), from, end, pcm.len() as u64);
+                    }
+                }
                 self.emitted += pcm.len() as u64;
                 self.advance_capture(start + pcm.len() as u64, origin);
             }
@@ -1225,18 +1356,67 @@ mod tests {
         }
         let blocks = limits::MAX_STORAGE_PENDING_JOBS;
         let start = i64::from(blocks) * FRAME_NANOSECONDS;
-        assert!(matches!(
-            at_capacity.push_recording(
+        let dropped = at_capacity
+            .push_recording(
                 0,
                 0,
                 u64::from(blocks) + 1,
                 &[1],
                 start,
                 start + FRAME_NANOSECONDS,
-                start
-            ),
-            Err(RecordingInputError::Capacity)
-        ));
+                start,
+            )
+            .unwrap();
+        assert_eq!(dropped.issue, Some(RecordingInputIssue::CapacityDropped));
+        assert_eq!(dropped.discarded, 1);
+        assert_eq!(dropped.through, start + FRAME_NANOSECONDS);
+
+        let mut samples = Vec::new();
+        at_capacity
+            .drain_recording_available(
+                start,
+                0,
+                Some(PendingRecordingInput {
+                    lane: 0,
+                    samples: 1,
+                    start: start + FRAME_NANOSECONDS,
+                    end: start + 2 * FRAME_NANOSECONDS,
+                }),
+                &mut || Ok(MAX_BLOCK),
+                &mut |pcm, _, _, mask| {
+                    assert_eq!(mask, 1);
+                    samples.extend_from_slice(pcm);
+                    Ok(())
+                },
+                &mut |_| panic!("unexpected omission"),
+                &mut |lane, _, _, _| assert_eq!(lane, 1),
+            )
+            .unwrap();
+        assert!(!samples.is_empty());
+        let resumed = at_capacity
+            .push_recording(
+                0,
+                0,
+                u64::from(blocks) + 2,
+                &[2],
+                start + FRAME_NANOSECONDS,
+                start + 2 * FRAME_NANOSECONDS,
+                start,
+            )
+            .unwrap();
+        assert_eq!(resumed.issue, None);
+        at_capacity
+            .finish_recording(
+                0,
+                &mut |pcm, _, _, _| {
+                    samples.extend_from_slice(pcm);
+                    Ok(())
+                },
+                &mut |_| panic!("unexpected omission"),
+            )
+            .unwrap();
+        assert_eq!(samples.len(), blocks as usize + 2);
+        assert_eq!(&samples[blocks as usize - 1..], &[1, 0, 2]);
     }
 
     #[test]
