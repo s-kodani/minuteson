@@ -105,7 +105,7 @@ async (page, capturePath, { approveModelLicense }) => {
   await page.waitForFunction(() => window.monImportFixture.import.phase === "ready");
   await page.evaluate(() => window.monImportFixture.changed({ phase: "copying", busy: true, completed: 128022 }));
   await dialog.getByText("50%", { exact: true }).waitFor();
-  check(await page.locator(".common-operation-progress progress").getAttribute("value") === "50", "common import progress differs from modal");
+  await page.locator('.common-operation-progress progress[value="50"]').waitFor();
   await page.evaluate(() => window.monImportFixture.changed({ phase: "converting", completed: 16000 }));
   await dialog.getByText("25%", { exact: true }).waitFor();
   await page.evaluate(() => window.monImportFixture.changed({ phase: "decoding", completed: 0 }));
