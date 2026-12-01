@@ -119,7 +119,10 @@ fn guarded_transcription_finishes_with_review_ranges_instead_of_publishing_repet
     });
     std::fs::write(
         &config.executable.path,
-        format!("#!/bin/sh\nprintf '%s' '{repeated}' > result.json\n"),
+        crate::test_support::worker_script(
+            "--output-file",
+            &format!("printf '%s' '{repeated}' > \"$worker_file.json\""),
+        ),
     )
     .unwrap();
     config.executable = Fingerprint::capture(&config.executable.path, &|| false).unwrap();
@@ -189,7 +192,10 @@ pub(crate) fn pending_fixture(root: &Path, seconds: i64) -> (Storage, String, As
     // A protocol fixture, not a speech recognizer or a quality claim.
     std::fs::write(
         &cli_path,
-        format!("#!/bin/sh\nprintf '%s' '{json}' > result.json\n"),
+        crate::test_support::worker_script(
+            "--output-file",
+            &format!("printf '%s' '{json}' > \"$worker_file.json\""),
+        ),
     )
     .unwrap();
     std::fs::set_permissions(&cli_path, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -334,7 +340,7 @@ fn retry_after_engine_failure_reuses_only_durable_units_and_preserves_edits() {
     let calls = root.path().join("cli-calls");
     let original_script = std::fs::read_to_string(&config.executable.path).unwrap();
     let body = original_script.strip_prefix("#!/bin/sh\n").unwrap();
-    std::fs::write(&config.executable.path, format!("#!/bin/sh\nprintf x >> '{}'\ncase \"$PWD\" in */unit-1-*) if test -f '{}'; then exit 42; fi;; esac\n{body}", calls.display(), gate.display())).unwrap();
+    std::fs::write(&config.executable.path, format!("#!/bin/sh\nprintf x >> '{}'\ncase \"$*\" in */unit-1-*) if test -f '{}'; then exit 42; fi;; esac\n{body}", calls.display(), gate.display())).unwrap();
     config.executable = Fingerprint::capture(
         &config.executable.path,
         &crate::test_support::never_cancelled,

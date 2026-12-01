@@ -63,14 +63,15 @@ import json,os,pathlib,sys,time
 init=json.loads(sys.stdin.readline())
 i=init['attemptId']
 fault=pathlib.Path(sys.argv[0]).name
+print(json.dumps([os.getpid(), os.getcwd()]), file=sys.stderr, flush=True)
 def emit(op, **fields):
  print(json.dumps(dict(protocol=1,attemptId=i,op=op)|fields),flush=True)
 emit('ready',capability='wrong' if fault=='capability' else 'whisper_whole_input_v1',resultSchemaVersion=1)
 req=json.loads(sys.stdin.readline())
 assert req['op']=='infer' and req['attemptId']==i and 'prompt' not in req and 'offset' not in req
+assert pathlib.Path(req['inputPath']).is_absolute() and pathlib.Path(req['modelPath']).is_absolute()
 emit('progress',phase='loadingModel')
 if fault in ('cooperate','unresponsive','late'):
- pathlib.Path('worker-pid').write_text(str(os.getpid()))
  cancel=json.loads(sys.stdin.readline())
  assert cancel==dict(protocol=1,attemptId=i,op='cancel')
  if fault=='unresponsive': time.sleep(60)
@@ -114,7 +115,8 @@ sys.exit(2 if fault=='exit' else 0)
         let mut wav = crate::audio::wave::header(16_000).unwrap();
         wav.resize(wav.len() + 32_000, 0);
         std::fs::write(&audio, wav).unwrap();
-        let directory = root.join("run");
+        let directory = root.join("run".repeat(65)).join("artifacts");
+        std::fs::create_dir(directory.parent().unwrap()).unwrap();
         crate::native_fs::private_directories(&directory, false).unwrap();
         let worker = proof(&worker);
         let model = proof(&model);
@@ -135,13 +137,12 @@ sys.exit(2 if fault=='exit' else 0)
             },
         );
         let elapsed = cancel_at.get().map_or(Duration::ZERO, |at| at.elapsed());
-        if cancel_at.get().is_some() {
-            let pid = std::fs::read_to_string(directory.join("worker-pid"))
-                .unwrap()
-                .parse::<i32>()
-                .unwrap();
-            assert_ne!(unsafe { libc::kill(pid, 0) }, 0, "子プロセスが残っています");
-        }
+        let log = std::fs::read_to_string(directory.join("worker.log")).unwrap();
+        let (pid, result_directory): (i32, std::path::PathBuf) =
+            serde_json::from_str(log.lines().next().expect("missing worker observation")).unwrap();
+        assert_ne!(result_directory, directory);
+        assert!(!result_directory.exists(), "一時ディレクトリが残っています");
+        assert_ne!(unsafe { libc::kill(pid, 0) }, 0, "子プロセスが残っています");
         (result, elapsed)
     }
 
@@ -193,7 +194,12 @@ fn native_whisper_whole_adapter() {
         .frames;
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
-    let mut params = request(&worker, &model, &audio, &root, frames);
+    let artifacts = root
+        .join("long".repeat(45))
+        .join("analysis")
+        .join("attempt");
+    std::fs::create_dir_all(&artifacts).unwrap();
+    let mut params = request(&worker, &model, &audio, &artifacts, frames);
     params.load_timeout = Duration::from_secs(60);
     params.inference_timeout = Duration::from_secs(90);
     params.backend = match std::env::var("MON_WHISPER_WHOLE_BACKEND").as_deref() {
@@ -206,10 +212,35 @@ fn native_whisper_whole_adapter() {
         .unwrap()
         .unwrap();
     assert!(!result.segments.is_empty());
-    let bytes = std::fs::read(root.join("result.json")).unwrap();
-    assert_eq!(result.sha256, mon_core::hash::sha256_hex(&bytes));
-    assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["inputFrames"],
-        json!(frames)
-    );
+    assert_eq!(result.sha256.len(), 64);
+    assert!(!artifacts.join("result.json").exists());
+
+    let cancelled_directory = root.join("cancelled");
+    std::fs::create_dir(&cancelled_directory).unwrap();
+    params.directory = &cancelled_directory;
+    let stopping = std::cell::Cell::new(false);
+    assert!(run(
+        &params,
+        params.attempt(),
+        &|| stopping.get(),
+        &mut |event| {
+            if event == Progress::LoadingModel {
+                stopping.set(true);
+            }
+            Ok(())
+        }
+    )
+    .unwrap()
+    .is_none());
+    assert!(stopping.get());
+
+    let invalid_model = root.join("invalid-model");
+    std::fs::write(&invalid_model, b"invalid ggml").unwrap();
+    let invalid_model = proof(&invalid_model);
+    let failed_directory = root.join("failed");
+    std::fs::create_dir(&failed_directory).unwrap();
+    params.directory = &failed_directory;
+    params.model = &invalid_model;
+    assert!(run(&params, params.attempt(), &DENY_CANCEL, &mut |_| Ok(())).is_err());
+    assert!(failed_directory.join("worker.log").is_file());
 }

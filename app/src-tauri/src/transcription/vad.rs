@@ -100,7 +100,7 @@ mod tests {
         let cli = root.path().canonicalize().unwrap().join("cli");
         std::fs::write(&model, b"synthetic model").unwrap();
         std::fs::write(&vad, b"synthetic vad").unwrap();
-        std::fs::write(&cli, format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > args.log\nprintf '%s' '{}' > result.json\n", serde_json::json!({"model":{"multilingual":true},"params":{"model":model,"language":"ja","translate":false},"transcription":[]}))).unwrap();
+        std::fs::write(&cli, crate::test_support::worker_script("--output-file", &format!("printf '%s\\n' \"$@\" > \"$unit_dir/args.log\"\nprintf '%s' '{}' > \"$worker_file.json\"", serde_json::json!({"model":{"multilingual":true},"params":{"model":model,"language":"ja","translate":false},"transcription":[]})))).unwrap();
         std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
         for (index, options) in [
             Some(VadOptions::default()),

@@ -44,7 +44,15 @@ fn fixture(engine: Engine, script: Option<&str>) -> Fixture {
             format!("printf '%s\\nStarted\\n' '{}'",config.expected_header(None))
         },
     };
-    let body=format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > args.log\n/usr/bin/env > env.log\necho ran >> executed.marker\n{}\n",script.unwrap_or(&native));
+    let path_option = match engine {
+        Engine::Whisper | Engine::Asr => "--output-file",
+        Engine::Llama => "--file",
+        Engine::Sherpa => "wave",
+    };
+    let body = crate::test_support::worker_script(path_option, &format!(
+        "printf '%s\\n' \"$@\" > \"$unit_dir/args.log\"\n/usr/bin/env > \"$unit_dir/env.log\"\necho ran >> \"$unit_dir/executed.marker\"\n{}",
+        script.unwrap_or(&native)
+    ));
     std::fs::write(source.path().join("engine-cli"), body).unwrap();
     std::fs::set_permissions(
         source.path().join("engine-cli"),
@@ -241,7 +249,7 @@ fn compatibility_three_adapters_preserve_data_store_exact_cpu_evidence_and_repea
 fn compatibility_failure_and_new_explicit_retry_keep_completed_history_fixed() {
     let f = fixture(
         Engine::Llama,
-        Some("if [ -f ../permit ]; then printf '{\"ok\":true}'; else exit 7; fi"),
+        Some("if [ -f \"$unit_dir/../permit\" ]; then printf '{\"ok\":true}'; else exit 7; fi"),
     );
     let first = uuid::Uuid::new_v4().to_string();
     assert_eq!(trial(&f, &first).state, CheckState::Failed);
@@ -296,7 +304,10 @@ fn compatibility_failure_and_new_explicit_retry_keep_completed_history_fixed() {
 
 #[test]
 fn compatibility_cancel_waits_for_the_actual_native_child_and_retains_partial_logs() {
-    let f = fixture(Engine::Llama, Some("echo $$ > pid; exec /bin/sleep 10"));
+    let f = fixture(
+        Engine::Llama,
+        Some("echo $$ > \"$unit_dir/pid\"; exec /bin/sleep 10"),
+    );
     let operation = uuid::Uuid::new_v4().to_string();
     let path = directory(&f, &operation);
     let result = check(
@@ -329,7 +340,10 @@ fn compatibility_cancel_waits_for_the_actual_native_child_and_retains_partial_lo
 
 #[test]
 fn compatibility_timeout_is_failed_not_success_and_native_child_is_reaped() {
-    let f = fixture(Engine::Llama, Some("echo $$ > pid; exec /bin/sleep 10"));
+    let f = fixture(
+        Engine::Llama,
+        Some("echo $$ > \"$unit_dir/pid\"; exec /bin/sleep 10"),
+    );
     let operation = uuid::Uuid::new_v4().to_string();
     let summary = probe::check(
         &f.storage,

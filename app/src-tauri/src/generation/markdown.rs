@@ -157,10 +157,12 @@ mod tests {
         let model = root.path().join("model.gguf");
         std::fs::write(
             &executable,
-            r#"#!/bin/sh
-printf '%s\n' "$@" > args.log
+            crate::test_support::worker_script(
+                "--file",
+                r#"printf '%s\n' "$@" > "$unit_dir/args.log"
 printf '%s\n' '{"markdown":" \n# 会議\n- 点検日\n"}' '[end of text]'
 "#,
+            ),
         )
         .unwrap();
         std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();

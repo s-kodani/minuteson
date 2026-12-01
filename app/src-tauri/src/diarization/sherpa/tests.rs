@@ -448,7 +448,11 @@ fn excessive_clusters_report_count_without_inventing_a_speaker_number() {
 #[cfg(unix)]
 fn executable(config: &mut SherpaConfig, body: &str) {
     use std::os::unix::fs::PermissionsExt;
-    std::fs::write(&config.executable.path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::write(
+        &config.executable.path,
+        crate::test_support::worker_script("wave", body),
+    )
+    .unwrap();
     std::fs::set_permissions(
         &config.executable.path,
         std::fs::Permissions::from_mode(0o700),
@@ -479,7 +483,7 @@ fn native_process_gets_literal_frozen_arguments_and_does_not_overwrite_outputs()
     executable(
         &mut config,
         &format!(
-            "printf '%s\\n' \"$@\" > args.txt\nprintf '%s' {}",
+            "printf '%s\\n' \"$@\" > \"$unit_dir/args.txt\"\nprintf '%s' {}",
             shell_quote(std::str::from_utf8(&bytes).unwrap())
         ),
     );
@@ -653,7 +657,7 @@ fn final_log_growth_after_last_poll_is_rejected_before_accepting_exit() {
         executable(
             &mut config,
             &format!(
-                "printf '%s' \"$PPID\" > guardian.pid\nprintf '%s' {}\nprintf 'progress 25.00%%\\n' >&2\nwhile [ ! -e release ]; do /bin/sleep 0.01; done\nexec /usr/bin/head -c {} /dev/zero {redirect}",
+                "printf '%s' \"$PPID\" > \"$unit_dir/guardian.pid\"\nprintf '%s' {}\nprintf 'progress 25.00%%\\n' >&2\nwhile [ ! -e \"$unit_dir/release\" ]; do /bin/sleep 0.01; done\nexec /usr/bin/head -c {} /dev/zero {redirect}",
                 shell_quote(std::str::from_utf8(&bytes).unwrap()),
                 limit + 1,
             ),
@@ -719,7 +723,7 @@ fn pause_and_timeout_reap_native_process_and_emit_no_result() {
     let mut config = config(directory.path());
     executable(
         &mut config,
-        "printf '%s' $$ > child.pid\n: > child.ready\nexec /bin/sleep 30",
+        "printf '%s' $$ > \"$unit_dir/child.pid\"\n: > \"$unit_dir/child.ready\"\nexec /bin/sleep 30",
     );
     let preflight = directory.path().join("preflight");
     std::fs::create_dir(&preflight).unwrap();
@@ -859,7 +863,7 @@ fn native_progress_streams_before_exit_without_completing_or_checkpointing_infer
     let mut config = config(directory.path());
     let bytes = output(&config, None, "0.000 -- 0.500 speaker_00\n");
     executable(&mut config, &format!(
-        "printf 'progress 25.00%%\\n' >&2\n/bin/sleep 0.4\nprintf 'progress 12.50%%\\rprogress 75.' >&2\n/bin/sleep 0.2\nprintf '00%%\\r\\nprogress 100.00%%\\n' >&2\nprintf '%s' {}\ntouch finished",
+        "printf 'progress 25.00%%\\n' >&2\n/bin/sleep 0.4\nprintf 'progress 12.50%%\\rprogress 75.' >&2\n/bin/sleep 0.2\nprintf '00%%\\r\\nprogress 100.00%%\\n' >&2\nprintf '%s' {}\n/usr/bin/touch \"$unit_dir/finished\"",
         shell_quote(std::str::from_utf8(&bytes).unwrap())
     ));
     let unit = directory.path().join("unit");

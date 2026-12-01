@@ -331,7 +331,6 @@ fn run_inner(
         .command
         .env_clear()
         .env("LC_ALL", "C")
-        .current_dir(&directory)
         .stdin(Stdio::null())
         .stdout(stdout.file.try_clone().map_err(|e| e.to_string())?)
         .stderr(stderr.file.try_clone().map_err(|e| e.to_string())?)

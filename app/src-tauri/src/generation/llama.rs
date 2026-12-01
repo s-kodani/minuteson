@@ -430,7 +430,6 @@ fn run_unit_with_purpose(
     )?;
     let command = &mut launch.command;
     command
-        .current_dir(&directory)
         // Do not inherit LLAMA_ARG_RPC, model URLs, credentials or options that
         // could silently override the fixed job or enable remote execution.
         .env_clear()
