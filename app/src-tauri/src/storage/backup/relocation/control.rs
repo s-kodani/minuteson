@@ -281,9 +281,8 @@ impl ControlHandoff<'_, '_> {
             &bindings,
         )?;
         drop(db);
-        crate::native_fs::sync_handle(&file).map_err(|e| e.to_string())?;
+        let proof = seal_written_file(&path, file)?;
         crate::native_fs::sync_path(&self.snapshot.stage.path())?;
-        let proof = Proof::read(&crate::native_fs::metadata(&file).map_err(|e| e.to_string())?)?;
         let (size, hash) = digest_file(&path, cancelled)?;
         self.verify(cancelled)?;
         Ok(RegistryImage {

@@ -61,11 +61,27 @@ impl Local {
         let expected = Connection::open_in_memory().map_err(|e| e.to_string())?;
         expected.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
         let expected_schema = schema(&expected)?;
-        let db = Connection::open_with_flags(
-            &path,
-            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-        )
-        .map_err(|e| e.to_string())?;
+        let open = |access| {
+            Connection::open_with_flags(&path, access | OpenFlags::SQLITE_OPEN_NOFOLLOW)
+                .map_err(|e| e.to_string())
+        };
+        let db = if create {
+            open(OpenFlags::SQLITE_OPEN_READ_WRITE)?
+        } else {
+            // 読み取り用のハンドルを閉じても、別の接続が保持するNTFSの更新証明を変えない。
+            let db = open(OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            match db.query_row("PRAGMA schema_version", [], |row| row.get::<_, i64>(0)) {
+                Err(rusqlite::Error::SqliteFailure(error, _))
+                    if error.extended_code == rusqlite::ffi::SQLITE_READONLY_ROLLBACK =>
+                {
+                    // 中断で残ったロールバックは、従来どおりSQLiteに回復させる。
+                    drop(db);
+                    open(OpenFlags::SQLITE_OPEN_READ_WRITE)?
+                }
+                Err(error) => return Err(error.to_string()),
+                Ok(_) => db,
+            }
+        };
         if !initial
             .identity
             .matches(&crate::native_fs::symlink_metadata(&path).map_err(|e| e.to_string())?)
