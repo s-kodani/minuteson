@@ -27,7 +27,7 @@ function RelocationProgress({ snapshot }: { snapshot: DataSnapshot }) {
     : progress?.stage === "relocation_copy" ? dataPhaseLabel("copying")
     : dataPhaseLabel(snapshot.phase);
   const amount = (count: number) => progress?.unit === "files" ? `${count.toLocaleString("ja-JP")} 件` : bytesLabel(count);
-  return <div className="operation-progress">
+  return <div className="operation-progress relocation-progress">
     <div id={id} role="status">{label}。未完成ファイルは利用できません。</div>
     <progress aria-labelledby={id} max={total} value={total ? progress?.completed : undefined} />
     {progress && (total || progress.completed > 0) && <small>

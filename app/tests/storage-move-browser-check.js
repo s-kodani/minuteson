@@ -53,11 +53,24 @@ async (page) => {
   const copyBar = region().getByRole("progressbar", { name: /コピー中/ });
   await copyBar.waitFor();
   check(await copyBar.getAttribute("value") === null, "unknown copy total was shown as a percentage");
+  const cancelButton = region().getByRole("button", { name: "処理を取り消す", exact: true });
+  const gapBeforeCancel = () => cancelButton.evaluate(button => {
+    const progress = button.closest(".data-save").querySelector(".relocation-progress");
+    const bottom = (progress.querySelector("small") ?? progress.querySelector("progress")).getBoundingClientRect().bottom;
+    return button.getBoundingClientRect().top - bottom;
+  });
+  await cancelButton.scrollIntoViewIfNeeded();
+  const unknownGap = await gapBeforeCancel();
+  check(unknownGap === 18, "unknown copy total did not use the existing 18px spacing");
+  await page.screenshot({ path: "output/playwright/storage-move-progress-without-capacity.png" });
   await page.evaluate(() => window.dataFixture.changed({
     progress: { stage: "relocation_copy", completed: 4 * 1024 * 1024, total: 16 * 1024 * 1024, unit: "bytes" },
   }));
   await page.waitForFunction(() => document.querySelector(".data-save progress")?.getAttribute("value") === String(4 * 1024 * 1024));
   check((await region().innerText()).includes("4 MiB / 16 MiB"), "copy byte counts missing");
+  await cancelButton.scrollIntoViewIfNeeded();
+  check(await gapBeforeCancel() === unknownGap, "byte counts changed the spacing before cancel");
+  await page.screenshot({ path: "output/playwright/storage-move-progress-with-capacity.png" });
   await page.evaluate(() => window.dataFixture.changed({
     progress: { stage: "relocation_verify_target", completed: 0, total: null, unit: "bytes" },
   }));
