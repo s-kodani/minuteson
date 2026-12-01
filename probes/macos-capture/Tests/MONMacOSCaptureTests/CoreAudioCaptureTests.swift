@@ -52,40 +52,48 @@ private final class SilentTapDriver: CoreAudioCaptureDriver, @unchecked Sendable
 }
 
 final class CoreAudioCaptureTests: XCTestCase, @unchecked Sendable {
-  func testTapQueueOverloadDeliversAcceptedSamplesBeforeEndingInput() async throws {
+  func testTapQueueOverloadDrainsOnlyAcceptedSamplesBeforeReacquisition() async throws {
     let driver = SilentTapDriver()
     let events = TapTestState()
     let entered = DispatchSemaphore(value: 0)
     let release = DispatchSemaphore(value: 0)
-    let ended = DispatchSemaphore(value: 0)
+    let ended = expectation(description: "overload reported after draining admitted PCM")
     defer { release.signal() }
+    let samples = try (480..<551).map { try sample(frames: $0) }
+    let first = try XCTUnwrap(samples.first)
     let original = source(
-      driver, deliver: { _, _ in
-        if events.events.isEmpty {
+      driver, deliver: { _, buffer in
+        if buffer.numSamples == 480 {
           entered.signal()
-          guard release.wait(timeout: .now() + 5) == .success else { return }
+          XCTAssertEqual(release.wait(timeout: .now() + 5), .success)
         }
-        events.append("sample")
+        events.append("\(ObjectIdentifier(buffer))")
       }, ended: { _, error in
-        events.append((error as? CaptureInputFault) == .acquisitionOverload ? "overload" : "error")
-        ended.signal()
+        XCTAssertEqual(error as? CaptureInputFault, .acquisitionOverload)
+        XCTAssertEqual(driver.state.events, ["start-background", "stop"])
+        events.append("overload")
+        ended.fulfill()
       })
     try await original.start()
-    let pcm = try sample()
-    driver.emit(pcm)
-    XCTAssertEqual(entered.wait(timeout: .now() + 1), .success)
-    for _ in 0..<64 { driver.emit(pcm) }
+    driver.emit(first)
+    XCTAssertEqual(entered.wait(timeout: .now() + 2), .success)
+    // Fill the 64 slots, including the in-flight delivery, then overflow.
+    for buffer in samples.dropFirst() { driver.emit(buffer) }
     release.signal()
-    XCTAssertEqual(ended.wait(timeout: .now() + 5), .success)
-    XCTAssertEqual(events.events, Array(repeating: "sample", count: 64) + ["overload"])
+    await fulfillment(of: [ended], timeout: 5)
+    driver.emit(first)
     try original.detach()
+    XCTAssertEqual(driver.state.events, ["start-background", "stop", "stop", "detach"])
+    let accepted = samples.prefix(64).map { "\(ObjectIdentifier($0))" }
+    XCTAssertEqual(events.events, accepted + ["overload"])
+
     let replacementDriver = SilentTapDriver()
     let replacement = source(replacementDriver, state: events)
     try await replacement.start()
-    replacementDriver.emit(pcm)
+    replacementDriver.emit(first)
     try await replacement.stop()
     try replacement.detach()
-    XCTAssertEqual(Array(events.events.suffix(2)), ["overload", "sample"])
+    XCTAssertEqual(events.events, accepted + ["overload", "sample"])
   }
 
   func testIdleObservationWaitsForAcceptedTapDeliveryBeforeAdvancingWav() async throws {
@@ -217,8 +225,8 @@ final class CoreAudioCaptureTests: XCTestCase, @unchecked Sendable {
     return time
   }
 
-  private func sample() throws -> CMSampleBuffer {
-    let buffer = try pcm()
+  private func sample(frames: Int = 480) throws -> CMSampleBuffer {
+    let buffer = try pcm(frames: frames)
     return try CoreAudioTapSample.copy(
       buffer.audioBufferList, time: timestamp(), format: buffer.format)
   }
@@ -425,35 +433,6 @@ final class CoreAudioCaptureTests: XCTestCase, @unchecked Sendable {
     try source.detach()
     XCTAssertEqual(state.events, ["ended"])
     XCTAssertEqual(driver.state.events.last, "detach")
-  }
-
-  func testBoundedDeliveryBacklogFailsWithoutInventingAudio() async throws {
-    let driver = SilentTapDriver()
-    let state = TapTestState()
-    let entered = DispatchSemaphore(value: 0)
-    let release = DispatchSemaphore(value: 0)
-    let ended = expectation(description: "bounded capacity failure")
-    let source = source(
-      driver,
-      deliver: { _, _ in
-        entered.signal()
-        _ = release.wait(timeout: .now() + 5)
-        state.append("sample")
-      },
-      ended: { _, error in
-        XCTAssertTrue(String(describing: error).contains("bounded capacity"))
-        state.append("ended")
-        ended.fulfill()
-      })
-    try await source.start()
-    let value = try sample()
-    driver.emit(value)
-    XCTAssertEqual(entered.wait(timeout: .now() + 2), .success)
-    for _ in 0..<70 { driver.emit(value) }
-    release.signal()
-    await fulfillment(of: [ended], timeout: 2)
-    try source.detach()
-    XCTAssertEqual(state.events, ["sample", "ended"])
   }
 
   func testOwnedTapPCMUsesSharedFiveSecondWindowAndCAFWriterWithoutHardware() async throws {
