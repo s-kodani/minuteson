@@ -71,10 +71,13 @@ async page => {
   await page.evaluate(() => { window.monBrowserFixture.failSave = false; });
   await editor.getByRole("button", { name: "保存を再試行", exact: true }).click();
   await page.waitForFunction(() => window.monBrowserFixture.draft.payload.utterances.some(u => u.effective_text === "未保存の点検日を保持します。"));
+  await page.getByRole("button", { name: "文字起こし保存を再試行", exact: true }).waitFor({ state: "hidden" });
   await editor.getByRole("button", { name: "00:00:00の発言を編集", exact: true }).click();
   // 保存要求が届いてから、応答を返す前に録音セッションを切り替える。
   await page.evaluate(() => { window.monBrowserFixture.holdTranscriptSave = true; });
-  await text.fill("遅い保存中も点検日を保持します。"); await open().click();
+  await text.fill("遅い保存中も点検日を保持します。");
+  // 通知の重なりから独立して、録音リンクの移動処理を検証する。
+  await open().and(page.locator(":enabled")).press("Enter");
   await page.waitForFunction(() => !!window.monBrowserFixture.releaseTranscriptSave);
   await update({ ...session, revision: ++session.revision, sessionId: "different-synthetic-session" });
   await page.evaluate(() => {
