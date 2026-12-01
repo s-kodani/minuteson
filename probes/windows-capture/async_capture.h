@@ -54,6 +54,7 @@ class AsyncCapture final : public CaptureReader {
   }
  public:
   AsyncCapture(ComPtr<IAudioClient> client,UINT32 channels,bool microphone=false,std::string uid={},std::shared_ptr<EndpointLifetime> lifetime={},std::shared_ptr<PacketIngressBudget> ingress={}):channels_(channels) {
+    queue.set_lane(microphone?0:1);
     if(ingress)queue.attach_ingress(std::move(ingress));
     thread_=std::thread([this,client=std::move(client),microphone,uid=std::move(uid),lifetime=std::move(lifetime)]() mutable {
       const auto initialized=CoInitializeEx(nullptr,COINIT_MULTITHREADED);

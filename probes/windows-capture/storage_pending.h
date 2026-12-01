@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <exception>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 
 namespace product {
@@ -19,19 +20,26 @@ class StoragePending {
   void check_locked() const {if(error_)std::rethrow_exception(error_);}
  public:
   static constexpr std::uint64_t active_bytes=256*1024;
-  std::uint64_t acquire(unsigned lane,std::uint64_t frames){
+  std::optional<std::uint64_t> try_acquire(unsigned lane,std::uint64_t frames){
     std::lock_guard lock(mutex_);check_locked();
     const auto pending=acquired_.at(lane)-discarded_.at(lane)-committed_.at(lane);
     const auto limit=mon_capture_limit(12)*48000/1000000000;
     if(frames>limit||pending>limit-frames)
-      throw std::runtime_error("保存先への書込みが遅れ、未保存音声が120秒の上限に達しました。確定済み音声を保持しています");
+      return std::nullopt;
     acquired_[lane]+=frames;return acquired_[lane];
   }
-  void active(){
+  std::uint64_t acquire(unsigned lane,std::uint64_t frames){
+    if(const auto end=try_acquire(lane,frames))return *end;
+    throw std::runtime_error("保存先への書込みが遅れ、未保存音声が120秒の上限に達しました。確定済み音声を保持しています");
+  }
+  bool try_active(){
     std::lock_guard lock(mutex_);check_locked();
     if(!mon_capture_permits_storage_pending(bytes_,0,jobs_,active_bytes,0))
-      throw std::runtime_error("未保存音声のメモリ上限に達しました。確定済み音声を保持しています");
-    bytes_+=active_bytes;++jobs_;
+      return false;
+    bytes_+=active_bytes;++jobs_;return true;
+  }
+  void active(){
+    if(!try_active())throw std::runtime_error("未保存音声のメモリ上限に達しました。確定済み音声を保持しています");
   }
   void replace_active(std::uint64_t job_bytes,bool next_active){
     std::lock_guard lock(mutex_);check_locked();

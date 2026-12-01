@@ -25,6 +25,7 @@ typedef enum MonWavInputCode {
   MonWavOrder = 7,
   MonWavCapacity = 8,
   MonWavUnavailable = 9,
+  MonWavCapacityDropped = 10,
 } MonWavInputCode;
 
 typedef struct MonCaptureInputRetry {
@@ -40,6 +41,15 @@ typedef struct MonCaptureInputRetry {
  * the converter terminal; native IO failures must never drop audio silently.
  */
 typedef bool (*MonVoiceWrite)(void*, const int16_t*, size_t, int64_t, int64_t);
+
+typedef struct MonWavIncoming {
+  uint32_t lane;
+  size_t samples;
+  int64_t start_ns;
+  int64_t end_ns;
+} MonWavIncoming;
+
+typedef ptrdiff_t (*WavSpace)(void*);
 
 /**
  * Borrowed mixed PCM belongs to the DSP call. Copy it to the bounded native
@@ -123,6 +133,21 @@ ptrdiff_t mon_voice_caf_header(uint64_t frames, uint8_t *output, size_t capacity
  * Fixed-offset mono PCM16 WAV header, also used by native import/test writers.
  */
 ptrdiff_t mon_voice_wav_header(uint64_t frames, uint8_t *output, size_t capacity);
+
+void mon_capture_pressure(uint32_t reason,
+                          uint32_t lane,
+                          int64_t start_ns,
+                          int64_t end_ns,
+                          uint64_t frames);
+
+bool mon_wav_mixer_drain_available(struct LiveMixer *value,
+                                   int64_t through_ns,
+                                   uint64_t elapsed_ns,
+                                   struct MonWavIncoming incoming,
+                                   void *context,
+                                   WavSpace space,
+                                   MonWavWrite write,
+                                   WavOmit omit);
 
 bool mon_wav_mixer_drain_recording(struct LiveMixer *value,
                                    int64_t through_ns,
