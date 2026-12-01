@@ -143,13 +143,34 @@ final class CoreAudioCaptureStream: SystemCaptureStream, @unchecked Sendable {
     }
   }
 
+  // 型推論の時間を抑えるため、サンプルの量と時刻の計算を分けて書く。
+  private static func byteCount(_ sample: CMSampleBuffer) -> Int {
+    if let block = sample.dataBuffer {
+      return CMBlockBufferGetDataLength(block)
+    }
+    return CMSampleBufferGetTotalSampleSize(sample)
+  }
+
+  private static func durationNanoseconds(_ sample: CMSampleBuffer, frames: Int) -> Int64 {
+    guard let format = sample.formatDescription,
+      let description = CMAudioFormatDescriptionGetStreamBasicDescription(format)
+    else { return 0 }
+    let rate: Double = description.pointee.mSampleRate
+    guard rate > 0 else { return 0 }
+    let nanoseconds: Double = (Double(frames) * 1_000_000_000 / rate).rounded(.up)
+    return Int64(exactly: nanoseconds) ?? 0
+  }
+
+  private static func presentationNanoseconds(_ sample: CMSampleBuffer) -> Int64 {
+    let seconds: Double = CMTimeGetSeconds(sample.presentationTimeStamp)
+    let nanoseconds: Double = (seconds * 1_000_000_000).rounded()
+    return Int64(exactly: nanoseconds) ?? -1
+  }
+
   private func receive(_ sample: CMSampleBuffer) {
     let frames = sample.numSamples
-    let bytes = sample.dataBuffer.map(CMBlockBufferGetDataLength) ?? CMSampleBufferGetTotalSampleSize(sample)
-    let duration = sample.formatDescription
-      .flatMap { CMAudioFormatDescriptionGetStreamBasicDescription($0)?.pointee.mSampleRate }
-      .flatMap { $0 > 0 ? Int64(exactly: (Double(frames) * 1_000_000_000 / $0).rounded(.up)) : nil }
-      ?? 0
+    let bytes = Self.byteCount(sample)
+    let duration = Self.durationNanoseconds(sample, frames: frames)
     let overflow = lock.withLock {
       guard acceptsSamples && !detached && !failureReported else { return false }
       guard pendingPackets < 64,
@@ -178,7 +199,7 @@ final class CoreAudioCaptureStream: SystemCaptureStream, @unchecked Sendable {
       return false
     }
     if overflow {
-      let start = Int64(exactly: (CMTimeGetSeconds(sample.presentationTimeStamp) * 1_000_000_000).rounded()) ?? -1
+      let start = Self.presentationNanoseconds(sample)
       let (end, overflow) = start.addingReportingOverflow(duration)
       mon_capture_pressure(0, 1, start, overflow ? -1 : end, UInt64(max(0, frames)))
       fail(CaptureInputFault.acquisitionOverload, drain: true)
