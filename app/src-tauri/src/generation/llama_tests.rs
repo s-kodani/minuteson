@@ -157,7 +157,11 @@ fn fake(script: &str) -> (tempfile::TempDir, LlamaConfig) {
     let dir = tempfile::tempdir().unwrap();
     let executable = dir.path().join("llama-completion");
     let model = dir.path().join("model.gguf");
-    std::fs::write(&executable, format!("#!/bin/sh\n{script}\n")).unwrap();
+    std::fs::write(
+        &executable,
+        crate::test_support::worker_script("--file", script),
+    )
+    .unwrap();
     std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
     std::fs::write(&model, b"test GGUF identity").unwrap();
     let config = LlamaConfig {
@@ -183,7 +187,7 @@ fn unit(dir: &Path, name: &str) -> std::path::PathBuf {
 #[test]
 #[cfg(unix)]
 fn fixed_arguments_inputs_and_existing_artifacts_are_protected() {
-    let (dir, config) = fake("printf '%s\\n' \"$@\" > args.log\n/usr/bin/env > env.log\nprintf '{\"items\":[]}\\n [end of text]\\n'");
+    let (dir, config) = fake("printf '%s\\n' \"$@\" > \"$unit_dir/args.log\"\n/usr/bin/env > \"$unit_dir/env.log\"\nprintf '{\"items\":[]}\\n [end of text]\\n'");
     let path = unit(dir.path(), "unit");
     assert_eq!(
         run_unit(
@@ -257,7 +261,8 @@ fn fixed_arguments_inputs_and_existing_artifacts_are_protected() {
 #[test]
 #[cfg(unix)]
 fn long_context_input_reaches_completion_without_truncation() {
-    let (dir, mut config) = fake("printf '%s\\n' \"$@\" > args.log\nprintf '{\"items\":[]}'");
+    let (dir, mut config) =
+        fake("printf '%s\\n' \"$@\" > \"$unit_dir/args.log\"\nprintf '{\"items\":[]}'");
     config.context_tokens = 262144;
     config.prediction_tokens = 32768;
     let path = unit(dir.path(), "long-context");
@@ -287,7 +292,7 @@ fn long_context_input_reaches_completion_without_truncation() {
 #[cfg(unix)]
 fn explicit_gpu_selection_is_not_silently_overridden_by_cpu_flags() {
     let (dir, mut config) = fake(
-        "printf '%s\\n' \"$@\" > args.log\nprintf '%s\\n' 'llama_prepare_model_devices: using device MTL0 (Apple GPU)' 'load_tensors: offloaded 3/3 layers to GPU' >&2\nprintf '{\"items\":[]}'",
+        "printf '%s\\n' \"$@\" > \"$unit_dir/args.log\"\nprintf '%s\\n' 'llama_prepare_model_devices: using device MTL0 (Apple GPU)' 'load_tensors: offloaded 3/3 layers to GPU' >&2\nprintf '{\"items\":[]}'",
     );
     config.gpu_layers = 3;
     let path = unit(dir.path(), "gpu-argument-contract-only");
@@ -332,7 +337,8 @@ fn failure_pause_timeout_and_log_overflow_never_return_a_result_and_reap_child()
         .is_err());
     }
     for pause in [true, false] {
-        let (dir, config) = fake("printf '%s' \"$$\" > child.pid\nwhile :; do :; done");
+        let (dir, config) =
+            fake("printf '%s' \"$$\" > \"$unit_dir/child.pid\"\nwhile :; do :; done");
         let path = unit(dir.path(), "running");
         let started = Instant::now();
         let pause_requested = std::cell::Cell::new(None::<Instant>);
@@ -472,7 +478,7 @@ fn growing_result_can_finish_after_the_idle_deadline_but_stderr_cannot_extend_it
     assert!(started.elapsed() > Duration::from_secs(1));
     assert_eq!(value, json!({"markdown":"abcde"}));
 
-    let (dir, config) = fake("printf '%s' \"$$\" > child.pid\nprintf '{'\nwhile :; do printf 'still waiting\\n' >&2; /bin/sleep 0.1; done");
+    let (dir, config) = fake("printf '%s' \"$$\" > \"$unit_dir/child.pid\"\nprintf '{'\nwhile :; do printf 'still waiting\\n' >&2; /bin/sleep 0.1; done");
     let path = unit(dir.path(), "stalled-with-logs");
     let error = run_unit(
         &config,
@@ -540,7 +546,7 @@ fn measurements_observe_output_without_changing_json_or_disclosing_meeting_text(
 #[cfg(unix)]
 fn pinned_metal_requires_actual_offload_and_explicit_local_device() {
     for layers in [2, 3] {
-        let script=format!("printf '%s\\n' \"$@\" > args.log\nprintf '%s\\n' 'llama_prepare_model_devices: using device MTL0 (Apple M1 Max)' 'load_tensors: offloaded {layers}/3 layers to GPU' >&2\nprintf '%s' '{{\"markdown\":\"GPU result\"}}'");
+        let script=format!("printf '%s\\n' \"$@\" > \"$unit_dir/args.log\"\nprintf '%s\\n' 'llama_prepare_model_devices: using device MTL0 (Apple M1 Max)' 'load_tensors: offloaded {layers}/3 layers to GPU' >&2\nprintf '%s' '{{\"markdown\":\"GPU result\"}}'");
         let (root, mut config) = fake(&script);
         config.gpu_layers = 3;
         let dir = unit(root.path(), "metal");

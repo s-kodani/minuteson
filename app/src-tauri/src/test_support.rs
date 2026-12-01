@@ -6,6 +6,33 @@ pub(crate) fn never_cancelled() -> bool {
     false
 }
 
+#[cfg(unix)]
+pub(crate) fn worker_script(path_option: &str, body: &str) -> String {
+    // テストの観測ファイルも、実際のワーカーと同様に絶対パスから配置先を決める。
+    format!(
+        r#"#!/bin/sh
+set -e
+test "$PWD" = /
+worker_file=
+previous=
+for argument in "$@"; do
+    if [ "$previous" = '{path_option}' ]; then
+        worker_file=$argument
+        break
+    fi
+    case "$argument" in
+        /*.wav) if [ '{path_option}' = wave ]; then worker_file=$argument; break; fi ;;
+    esac
+    previous=$argument
+done
+case "$worker_file" in /*) ;; *) exit 2 ;; esac
+unit_dir=$(/usr/bin/dirname "$worker_file")
+test "$unit_dir" != /
+{body}
+"#
+    )
+}
+
 /// One second of canonical audio for protocol-only CLI tests.
 pub(crate) fn write_wave(path: &std::path::Path) {
     let mut bytes = crate::audio::wave::header(16_000).unwrap();

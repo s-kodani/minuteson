@@ -220,7 +220,11 @@ fn automatic_config(root: &Path, script: &str) -> LlamaConfig {
     use std::os::unix::fs::PermissionsExt;
     let executable = root.join("engine");
     let model = root.join("model.gguf");
-    std::fs::write(&executable, format!("#!/bin/sh\n{script}\n")).unwrap();
+    std::fs::write(
+        &executable,
+        crate::test_support::worker_script("--file", script),
+    )
+    .unwrap();
     std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
     std::fs::write(&model, b"different model bytes").unwrap();
     let mut c = config();
@@ -240,7 +244,7 @@ fn auto_trial_pins_actual_model_layers_and_works_below_the_old_memory_floor() {
     let root = tempfile::tempdir().unwrap();
     let c = automatic_config(
         root.path(),
-        r#"printf '%s\n' "$@" > args.log
+        r#"printf '%s\n' "$@" > "$unit_dir/args.log"
 printf '%s\n' 'using device MTL0 (Apple GPU)' 'load_tensors: offloaded 29/29 layers to GPU' >&2
 printf '%s' '{"ok":true}'"#,
     );

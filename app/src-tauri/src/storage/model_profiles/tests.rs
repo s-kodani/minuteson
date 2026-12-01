@@ -216,7 +216,15 @@ printf 'OfflineSpeakerDiarizationConfig(segmentation=OfflineSpeakerSegmentationM
         };
         std::fs::write(
             source.path().join("engine-cli"),
-            format!("#!/bin/sh\necho ran >> executed.marker\n{body}\n"),
+            crate::test_support::worker_script(
+                match engine {
+                    Engine::Whisper => "--output-file",
+                    Engine::Asr => "--output",
+                    Engine::Llama => "--file",
+                    Engine::Sherpa => "wave",
+                },
+                &format!("echo ran >> \"$unit_dir/executed.marker\"\n{body}"),
+            ),
         )
         .unwrap();
         std::fs::set_permissions(

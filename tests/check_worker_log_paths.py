@@ -31,7 +31,7 @@ def receive(process):
 
 
 def request(process, directory, index=1, stdout="stdout.log"):
-    send(process, {"id": index, "op": "infer", "kind": "test", "args": [],
+    send(process, {"id": index, "op": "infer", "kind": "test", "args": [str(Path.cwd())],
                    "directory": str(directory), "stdout": stdout, "stderr": "stderr.log"})
     while True:
         reply = receive(process)
@@ -70,8 +70,9 @@ def check(exe):
             for index in range(1, 9):
                 prefix = f"日本語-{index}-"
                 namespace = 4 if os.name == "nt" else 0
-                unit = root / (prefix + "x" * max(1, 251 + namespace - len(str(root)) - 1 - len(prefix)))
-                unit.mkdir()
+                unit = root / (prefix + "x" * 60)
+                unit = unit / ("x" * max(1, 300 + namespace - len(str(unit)) - 1))
+                unit.mkdir(parents=True)
                 out = unit / "stdout.log"
                 err = unit / "stderr.log"
                 out.write_bytes(b"prefix\n")
@@ -81,7 +82,7 @@ def check(exe):
                     assert request(process, unit, index)["op"] == "done"
                     assert observer.read() == b"prefix\ntest unit completed\n"
                 assert "using device protocol-test" in err.read_text(encoding="utf-8")
-                assert len(str(out)) - namespace > 260
+                assert len(str(unit)) - namespace >= 300
         finally:
             stop(process)
 

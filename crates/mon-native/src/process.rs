@@ -130,6 +130,7 @@ impl Purpose {
     }
 }
 fn default_directory() -> PathBuf {
+    // ワーカーの起動は、会議やモデルを保存するパスの長さに依存させない。
     #[cfg(windows)]
     {
         std::env::var_os("SystemRoot")

@@ -314,7 +314,7 @@ pub(in crate::storage) fn fixture(
     let rows="0.000 -- 4.000 speaker_00\n2.000 -- 3.000 speaker_01\n5.000 -- 6.000 speaker_01\n7.000 -- 8.000 speaker_00\n";
     let auto = format!("{}\nStarted\n{rows}", config.expected_header(None));
     let fixed = format!("{}\nStarted\n{rows}", config.expected_header(Some(3)));
-    std::fs::write(&cli,format!("#!/bin/sh\nprintf x >> {}\ncase \"$PWD\" in */unit-1-*) if test -f {}; then exit 42; fi;; esac\nfor arg in \"$@\"; do if test \"$arg\" = '--clustering.num-clusters=3'; then printf '%s' {};exit 0;fi;done\nprintf '%s' {}\n",quote(root.join("cli-calls").to_str().unwrap()),quote(root.join("fail-second").to_str().unwrap()),quote(&fixed),quote(&auto))).unwrap();
+    std::fs::write(&cli,format!("#!/bin/sh\nprintf x >> {}\nfor arg in \"$@\"; do if test \"$arg\" = '--clustering.num-clusters=3'; then printf '%s' {};exit 0;fi;done\nprintf '%s' {}\n",quote(root.join("cli-calls").to_str().unwrap()),quote(&fixed),quote(&auto))).unwrap();
     std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
     config.executable = Fingerprint::capture(&cli, &crate::test_support::never_cancelled).unwrap();
     (storage, meeting, config, request)

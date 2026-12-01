@@ -129,7 +129,6 @@ pub(crate) fn run(
     c.env_clear()
         .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
         .env("LANG", "en_US.UTF-8")
-        .current_dir(&directory)
         .stdin(Stdio::null());
     for (name, is_out) in [("stdout.log", true), ("stderr.log", false)] {
         let file = OpenOptions::new()
