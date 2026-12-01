@@ -42,15 +42,29 @@ final class RawSegmentCommitWorker: @unchecked Sendable {
     condition.unlock()
   }
 
-  func beginSegment() throws {
+  func tryBeginSegment() -> Bool {
     condition.lock()
     defer { condition.unlock() }
     guard CaptureCore.permitsStoragePending(
       bytes: compactBytes, nanoseconds: 0, jobs: compactJobs,
       nextBytes: Self.segmentReserveBytes, nextNanoseconds: 0)
-    else { throw ProbeError.capture("compact segment queue exceeded its bounded capacity") }
+    else { return false }
     compactJobs += 1
     compactBytes += Self.segmentReserveBytes
+    return true
+  }
+
+  func beginSegment() throws {
+    guard tryBeginSegment() else {
+      throw ProbeError.capture("compact segment queue exceeded its bounded capacity")
+    }
+  }
+
+  func abandonSegment() {
+    condition.lock()
+    defer { condition.unlock() }
+    compactJobs -= 1
+    compactBytes -= Self.segmentReserveBytes
   }
 
   func beginControl() throws {

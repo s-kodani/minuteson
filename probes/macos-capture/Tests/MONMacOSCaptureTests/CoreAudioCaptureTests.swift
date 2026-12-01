@@ -52,6 +52,42 @@ private final class SilentTapDriver: CoreAudioCaptureDriver, @unchecked Sendable
 }
 
 final class CoreAudioCaptureTests: XCTestCase, @unchecked Sendable {
+  func testTapQueueOverloadDeliversAcceptedSamplesBeforeEndingInput() async throws {
+    let driver = SilentTapDriver()
+    let events = TapTestState()
+    let entered = DispatchSemaphore(value: 0)
+    let release = DispatchSemaphore(value: 0)
+    let ended = DispatchSemaphore(value: 0)
+    defer { release.signal() }
+    let original = source(
+      driver, deliver: { _, _ in
+        if events.events.isEmpty {
+          entered.signal()
+          guard release.wait(timeout: .now() + 5) == .success else { return }
+        }
+        events.append("sample")
+      }, ended: { _, error in
+        events.append((error as? CaptureInputFault) == .acquisitionOverload ? "overload" : "error")
+        ended.signal()
+      })
+    try await original.start()
+    let pcm = try sample()
+    driver.emit(pcm)
+    XCTAssertEqual(entered.wait(timeout: .now() + 1), .success)
+    for _ in 0..<64 { driver.emit(pcm) }
+    release.signal()
+    XCTAssertEqual(ended.wait(timeout: .now() + 5), .success)
+    XCTAssertEqual(events.events, Array(repeating: "sample", count: 64) + ["overload"])
+    try original.detach()
+    let replacementDriver = SilentTapDriver()
+    let replacement = source(replacementDriver, state: events)
+    try await replacement.start()
+    replacementDriver.emit(pcm)
+    try await replacement.stop()
+    try replacement.detach()
+    XCTAssertEqual(Array(events.events.suffix(2)), ["overload", "sample"])
+  }
+
   func testIdleObservationWaitsForAcceptedTapDeliveryBeforeAdvancingWav() async throws {
     let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: false)

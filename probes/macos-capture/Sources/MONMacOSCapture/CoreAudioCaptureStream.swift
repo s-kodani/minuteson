@@ -1,5 +1,6 @@
 import CoreMedia
 import Foundation
+import MONCaptureCore
 import ScreenCaptureKit
 
 /// Driver calls are serialized away from the helper's main actor. Native stop
@@ -26,7 +27,9 @@ final class CoreAudioCaptureStream: SystemCaptureStream, @unchecked Sendable {
   private let driver: any CoreAudioCaptureDriver
   private let operationQueue = DispatchQueue(label: "app.mon.capture.tap-control")
   private let deliveryQueue = DispatchQueue(label: "app.mon.capture.tap-delivery")
-  private let pending = DispatchSemaphore(value: 64)
+  private var pendingPackets = 0
+  private var pendingBytes = 0
+  private var pendingNanoseconds: Int64 = 0
   private let lock = NSLock()
   private var stopRequested = false
   private var started = false
@@ -34,6 +37,7 @@ final class CoreAudioCaptureStream: SystemCaptureStream, @unchecked Sendable {
   private var detached = false
   private var acceptsSamples = false
   private var failureReported = false
+  private var drainsOnFailure = false
   private let mayContinue: @Sendable () -> Bool
   private let deliver: @Sendable (CoreAudioCaptureStream, CMSampleBuffer) -> Void
   private let ended: @Sendable (CoreAudioCaptureStream, Error) -> Void
@@ -140,28 +144,53 @@ final class CoreAudioCaptureStream: SystemCaptureStream, @unchecked Sendable {
   }
 
   private func receive(_ sample: CMSampleBuffer) {
+    let frames = sample.numSamples
+    let bytes = sample.dataBuffer.map(CMBlockBufferGetDataLength) ?? CMSampleBufferGetTotalSampleSize(sample)
+    let duration = sample.formatDescription
+      .flatMap { CMAudioFormatDescriptionGetStreamBasicDescription($0)?.pointee.mSampleRate }
+      .flatMap { $0 > 0 ? Int64(exactly: (Double(frames) * 1_000_000_000 / $0).rounded(.up)) : nil }
+      ?? 0
     let overflow = lock.withLock {
       guard acceptsSamples && !detached && !failureReported else { return false }
-      guard pending.wait(timeout: .now()) == .success else { return true }
+      guard pendingPackets < 64,
+        CaptureCore.permitsPending(
+          bytes: pendingBytes, nanoseconds: pendingNanoseconds, packets: pendingPackets,
+          nextBytes: bytes, nextNanoseconds: duration)
+      else { return true }
+      pendingPackets += 1
+      pendingBytes += bytes
+      pendingNanoseconds += duration
       let owned = OwnedSample(value: sample)
       deliveryQueue.async { [self] in
-        defer { pending.signal() }
+        defer {
+          lock.withLock {
+            pendingPackets -= 1
+            pendingBytes -= bytes
+            pendingNanoseconds -= duration
+          }
+        }
         // Samples admitted before the actual OS stop are drained, not replaced
         // with invented silence. Recorder ownership still rejects retired epochs.
-        if lock.withLock({ !detached && !failureReported }) { deliver(self, owned.value) }
+        if lock.withLock({ !detached && (!failureReported || drainsOnFailure) }) {
+          deliver(self, owned.value)
+        }
       }
       return false
     }
     if overflow {
-      fail(ProbeError.capture("tap delivery queue exceeded its bounded capacity"))
+      let start = Int64(exactly: (CMTimeGetSeconds(sample.presentationTimeStamp) * 1_000_000_000).rounded()) ?? -1
+      let (end, overflow) = start.addingReportingOverflow(duration)
+      mon_capture_pressure(0, 1, start, overflow ? -1 : end, UInt64(max(0, frames)))
+      fail(CaptureInputFault.acquisitionOverload, drain: true)
     }
   }
 
-  private func fail(_ error: Error) {
+  private func fail(_ error: Error, drain: Bool = false) {
     let notify = lock.withLock {
       guard !detached, !failureReported else { return false }
       failureReported = true
       acceptsSamples = false
+      drainsOnFailure = drain
       return true
     }
     if notify {

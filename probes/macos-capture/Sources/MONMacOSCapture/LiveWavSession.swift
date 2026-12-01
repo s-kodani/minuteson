@@ -66,6 +66,7 @@ final class LiveWavSession: @unchecked Sendable {
   private var origin: Int64?
   private var firstInputStart: Int64?
   private var active = Data()
+  private var activeReserved = false
   private var activeFirst: UInt64 = 0
   private var activeCredits: [Credit] = []
   private var activeMissing: [[UInt64]] = []
@@ -119,12 +120,14 @@ final class LiveWavSession: @unchecked Sendable {
   }
 
   deinit {
+    if activeReserved { commits.abandonSegment() }
     if descriptor >= 0 { close(descriptor) }
     close(directory)
     mon_wav_mixer_free(mixer)
   }
 
   var failureDetail: String? { lock.withLock { failure?.detail } }
+  var recoversCapacity: Bool { persistent }
   func snapshot() -> SingleWavStatus { lock.withLock { status } }
   func requireHealthy() throws {
     if let failure = lock.withLock({ failure }) { throw failure }
@@ -147,6 +150,12 @@ final class LiveWavSession: @unchecked Sendable {
         throw ProbeError.capture("PCM entered a closed WAV lane")
       }
       let next = sequence[Int(lane)] + 1
+      let observed = PCMInputLevel.nowNanoseconds() ?? -1
+      if persistent && observed >= 0 {
+        try drain(
+          through: observed,
+          incoming: MonWavIncoming(lane: lane, samples: pcm.count, start_ns: start, end_ns: end))
+      }
       let outcome: (keptFrom: Int64?, discarded: Int, through: Int64) = try pcm.withUnsafeBufferPointer {
         if !persistent {
           guard mon_wav_mixer_push(
@@ -156,10 +165,10 @@ final class LiveWavSession: @unchecked Sendable {
         }
         let result = mon_wav_mixer_push_recording(
           mixer, lane, epoch, next, $0.baseAddress, $0.count, start, end,
-          PCMInputLevel.nowNanoseconds() ?? -1)
+          observed)
         switch result.code {
         case MonWavAccepted, MonWavMixedFrontier, MonWavLaneOverlap, MonWavInvalidTime,
-          MonWavFutureTime, MonWavClockRatio:
+          MonWavFutureTime, MonWavClockRatio, MonWavCapacityDropped:
           return (result.kept_from_ns >= 0 ? result.kept_from_ns : nil, result.discarded, result.through_ns)
         default:
           throw WavInputError(code: result.code)
@@ -286,13 +295,15 @@ final class LiveWavSession: @unchecked Sendable {
     try requireHealthy()
   }
 
-  private func drain(through: Int64) throws {
+  private func drain(through: Int64, incoming: MonWavIncoming = MonWavIncoming()) throws {
     guard through > 0 else { return }
     callbackError = nil
     let context = Unmanaged.passUnretained(self).toOpaque()
     let success =
-      if let elapsed = try elapsedNanoseconds() {
-        mon_wav_mixer_drain_recording(mixer, through, elapsed, context, Self.receive, Self.omit)
+      if persistent {
+        mon_wav_mixer_drain_available(
+          mixer, through, try elapsedNanoseconds() ?? UInt64.max, incoming, context,
+          Self.space, Self.receive, Self.omit)
       } else {
         mon_wav_mixer_drain(mixer, through, context, Self.receive)
       }
@@ -336,14 +347,42 @@ final class LiveWavSession: @unchecked Sendable {
     let end: Int64
   }
 
+  private func reserveOutput() -> Bool {
+    if !activeReserved, commits.tryBeginSegment() {
+      activeFirst = emittedFrames
+      activeReserved = true
+    }
+    return activeReserved
+  }
+
+  private func requireOutput() throws {
+    if reserveOutput() { return }
+    // 通常の排出は空きを待たず、取得停止後の確定処理だけ待つ。
+    if persistent { commits.drain(lane: "system") }
+    try requireHealthy()
+    try commits.beginSegment()
+    activeFirst = emittedFrames
+    activeReserved = true
+  }
+
+  private static let space: @convention(c) (UnsafeMutableRawPointer?) -> Int = { context in
+    guard let context else { return -1 }
+    let session = Unmanaged<LiveWavSession>.fromOpaque(context).takeUnretainedValue()
+    do { try session.requireHealthy() } catch {
+      session.callbackError = error
+      return -1
+    }
+    if session.reserveOutput() { return 64_000 - session.active.count / 2 }
+    let edge = (session.origin ?? 0) + Int64(session.emittedFrames * 62_500) + session.omittedNanoseconds
+    mon_capture_pressure(2, 0, edge, edge, 0)
+    return 0
+  }
+
   private func omitted(frame: UInt64, start: Int64, end: Int64) throws {
     guard let origin, frame == emittedFrames, end > start,
       start == origin + Int64(emittedFrames * 62_500) + omittedNanoseconds
     else { throw ProbeError.capture("録音WAVの省略範囲が不正です") }
-    if active.isEmpty {
-      try commits.beginSegment()
-      activeFirst = emittedFrames
-    }
+    try requireOutput()
     omittedNanoseconds += end - start
     collectCredits(through: end)
     try flush(omission: Omission(frame: frame, start: start, end: end))
@@ -381,10 +420,7 @@ final class LiveWavSession: @unchecked Sendable {
     self.origin = origin
     var consumed = 0
     while consumed < pcm.count {
-      if active.isEmpty {
-        try commits.beginSegment()
-        activeFirst = emittedFrames
-      }
+      try requireOutput()
       let count = min(pcm.count - consumed, 64_000 - active.count / 2)
       if coverage & 1 != 0 { activeCoverage[0] += UInt64(count) }
       if coverage & 2 != 0 { activeCoverage[1] += UInt64(count) }
@@ -418,6 +454,7 @@ final class LiveWavSession: @unchecked Sendable {
     let missing = activeMissing
     let coverage = activeCoverage
     active = Data()
+    activeReserved = false
     activeCredits = []
     activeMissing = []
     activeCoverage = [0, 0]
