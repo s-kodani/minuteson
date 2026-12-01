@@ -164,6 +164,13 @@ pub(crate) fn advance(count: u64) {
         }
     });
 }
+pub(crate) fn advance_for(category: &str, count: u64) {
+    let active = CURRENT.with(|c| c.borrow().as_ref().is_some_and(|o| o.category == category));
+    if active {
+        advance(count);
+    }
+}
+
 pub(crate) fn read(count: usize) {
     let bytes = CURRENT.with(|c| {
         if let Some(o) = c.borrow_mut().as_mut() {
