@@ -657,7 +657,7 @@ fn final_log_growth_after_last_poll_is_rejected_before_accepting_exit() {
         executable(
             &mut config,
             &format!(
-                "printf '%s' \"$PPID\" > guardian.pid\nprintf '%s' {}\nprintf 'progress 25.00%%\\n' >&2\nwhile [ ! -e release ]; do /bin/sleep 0.01; done\nexec /usr/bin/head -c {} /dev/zero {redirect}",
+                "printf '%s' \"$PPID\" > \"$unit_dir/guardian.pid\"\nprintf '%s' {}\nprintf 'progress 25.00%%\\n' >&2\nwhile [ ! -e \"$unit_dir/release\" ]; do /bin/sleep 0.01; done\nexec /usr/bin/head -c {} /dev/zero {redirect}",
                 shell_quote(std::str::from_utf8(&bytes).unwrap()),
                 limit + 1,
             ),
@@ -863,7 +863,7 @@ fn native_progress_streams_before_exit_without_completing_or_checkpointing_infer
     let mut config = config(directory.path());
     let bytes = output(&config, None, "0.000 -- 0.500 speaker_00\n");
     executable(&mut config, &format!(
-        "printf 'progress 25.00%%\\n' >&2\n/bin/sleep 0.4\nprintf 'progress 12.50%%\\rprogress 75.' >&2\n/bin/sleep 0.2\nprintf '00%%\\r\\nprogress 100.00%%\\n' >&2\nprintf '%s' {}\ntouch finished",
+        "printf 'progress 25.00%%\\n' >&2\n/bin/sleep 0.4\nprintf 'progress 12.50%%\\rprogress 75.' >&2\n/bin/sleep 0.2\nprintf '00%%\\r\\nprogress 100.00%%\\n' >&2\nprintf '%s' {}\n/usr/bin/touch \"$unit_dir/finished\"",
         shell_quote(std::str::from_utf8(&bytes).unwrap())
     ));
     let unit = directory.path().join("unit");

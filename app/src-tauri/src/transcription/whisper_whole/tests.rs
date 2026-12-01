@@ -137,8 +137,9 @@ sys.exit(2 if fault=='exit' else 0)
             },
         );
         let elapsed = cancel_at.get().map_or(Duration::ZERO, |at| at.elapsed());
+        let log = std::fs::read_to_string(directory.join("worker.log")).unwrap();
         let (pid, result_directory): (i32, std::path::PathBuf) =
-            serde_json::from_slice(&std::fs::read(directory.join("worker.log")).unwrap()).unwrap();
+            serde_json::from_str(log.lines().next().expect("missing worker observation")).unwrap();
         assert_ne!(result_directory, directory);
         assert!(!result_directory.exists(), "一時ディレクトリが残っています");
         assert_ne!(unsafe { libc::kill(pid, 0) }, 0, "子プロセスが残っています");

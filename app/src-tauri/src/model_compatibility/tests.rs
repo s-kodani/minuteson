@@ -249,7 +249,7 @@ fn compatibility_three_adapters_preserve_data_store_exact_cpu_evidence_and_repea
 fn compatibility_failure_and_new_explicit_retry_keep_completed_history_fixed() {
     let f = fixture(
         Engine::Llama,
-        Some("if [ -f ../permit ]; then printf '{\"ok\":true}'; else exit 7; fi"),
+        Some("if [ -f \"$unit_dir/../permit\" ]; then printf '{\"ok\":true}'; else exit 7; fi"),
     );
     let first = uuid::Uuid::new_v4().to_string();
     assert_eq!(trial(&f, &first).state, CheckState::Failed);

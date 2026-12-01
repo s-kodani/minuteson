@@ -321,7 +321,7 @@ fn auto_trial_without_device_uses_cpu_and_cancellation_never_pins_cpu() {
     let root = tempfile::tempdir().unwrap();
     let c = automatic_config(
         root.path(),
-        "touch stopped; printf 'using device MTL0\\n' >&2; /bin/sleep 2; exit 1",
+        "/usr/bin/touch \"$unit_dir/stopped\"; printf 'using device MTL0\\n' >&2; /bin/sleep 2; exit 1",
     );
     assert!(resolve(Policy::AutoMetalV2, &c, 8192, root.path(), &|| root
         .path()
