@@ -188,13 +188,19 @@ export function jobProgress(job: AnalysisJob, target: string, meetingId?: string
 export interface TransferProgress { receivedBytes: number; totalBytes: number }
 export function acceptTransferProgress(current: TransferProgress | null, value: unknown, operationId: string, recipeHash: string, expectedTotal: number): TransferProgress | null {
   if (!value || typeof value !== "object") return current;
-  const next = value as TransferProgress & { operationId: string; recipeHash: string };
+  const next = value as TransferProgress & { operationId: string; recipeHash: string; reset?: boolean };
   if (next.operationId !== operationId || next.recipeHash !== recipeHash || next.totalBytes !== expectedTotal
-    || progressPercent(next.receivedBytes, next.totalBytes) === null || next.receivedBytes < (current?.receivedBytes ?? 0)) return current;
+    || progressPercent(next.receivedBytes, next.totalBytes) === null
+    || (next.receivedBytes < (current?.receivedBytes ?? 0) && next.reset !== true)) return current;
   return { receivedBytes: next.receivedBytes, totalBytes: next.totalBytes };
 }
 
-export function modelProgress(target: string, stage: string | undefined, transfer: TransferProgress | null, state: "running" | "queued" | "interrupted" | "recovering" = "running", startedAtMs?: number): OperationProgress {
+export function modelProgress(target: string, stage: string | undefined, transfer: TransferProgress | null, state: "running" | "queued" | "paused" | "interrupted" | "recovering" = "running", startedAtMs?: number): OperationProgress {
+  if (state === "paused") return {
+    id: "model-preparation", target, kind: "model", state, startedAtMs, paused: true,
+    label: "録音・保存のため一時停止中", completed: transfer?.receivedBytes ?? null, total: transfer?.totalBytes ?? null,
+    detail: "録音の保存処理が終わると自動で再開します。",
+  };
   if (state === "recovering") return {
     id: "model-preparation", target, kind: "model", state: "running", startedAtMs,
     label: "モデル準備 · 再試行を準備中", completed: null, total: null, paused: false,

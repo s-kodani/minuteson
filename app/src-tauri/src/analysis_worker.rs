@@ -28,6 +28,8 @@ struct State {
     recording_intent: bool,
     import_intent: bool,
     model_preparation: Option<std::sync::Arc<AtomicBool>>,
+    model_download_resumable: bool,
+    model_download_parked: bool,
     data_maintenance: Option<std::sync::Arc<AtomicBool>>,
     model_deletion: Option<std::sync::Arc<AtomicBool>>,
     model_cleanup: model_cleanup::Snapshot,
@@ -99,6 +101,13 @@ impl State {
     fn cancel_model_preparation(&self) {
         if let Some(cancel) = &self.model_preparation {
             cancel.store(true, Ordering::SeqCst);
+        }
+    }
+
+    fn reserve_recording(&mut self) {
+        self.recording_intent = true;
+        if !self.model_download_resumable {
+            self.cancel_model_preparation();
         }
     }
 
@@ -372,15 +381,14 @@ impl AnalysisController {
                 return Err("録音開始・取り込み・バックアップ・復元・終了処理が進行中です".into());
             }
             app.state::<Storage>().request_pause_for_recording()?;
-            state.recording_intent = true;
-            state.cancel_model_preparation();
+            state.reserve_recording();
             Ok(())
         })();
         if let Err(error) = reserved {
             crate::import_controller::ImportController::recording_finished(app);
             return Err(error);
         }
-        if let Err(error) = controller.wait_idle(Duration::from_secs(15)) {
+        if let Err(error) = controller.wait_for_recording(Duration::from_secs(15)) {
             Self::recording_finished(app);
             return Err(error.into());
         }
@@ -393,10 +401,8 @@ impl AnalysisController {
             crate::internal_logs::report_error("analysis", &error.to_string());
             let _ = app.emit("analysis-worker-error", error.to_string());
         }
-        if let Ok(mut state) = controller.state.lock() {
-            state.recording_intent = false;
-        }
         crate::import_controller::ImportController::recording_finished(app);
+        controller.release_recording();
         let _ = Self::kick(app);
     }
 
@@ -470,18 +476,9 @@ impl AnalysisController {
             if !preserve_source && !app.state::<Storage>().data_write_blocked() {
                 app.state::<Storage>().pause_for_exit()?;
             }
-            controller.shutdown.store(true, Ordering::SeqCst);
-            for cancel in state.meeting_deletions.values() {
-                cancel.store(true, Ordering::SeqCst);
-            }
-            state.cancel_notice_writers();
-            state.cancel_model_preparation();
-            state.cancel_model_deletion();
-            if let Some(cancel) = &state.data_maintenance {
-                cancel.store(true, Ordering::SeqCst);
-            }
+            controller.request_shutdown(&state, true);
         }
-        let result = controller.wait_idle_inner(Duration::from_secs(15), &|| false, true);
+        let result = controller.wait_idle_inner(Duration::from_secs(15), &|| false, true, false);
         if result.is_err() {
             // The app remains open on timeout. Jobs stay explicitly paused;
             // clear the exit gate so their eventual stop can be inspected/retried.
@@ -548,6 +545,11 @@ impl AnalysisController {
         {
             return Err("書き出し・録音開始・終了処理が進行中です".into());
         }
+        self.request_shutdown(&state, cancel_work);
+        Ok(())
+    }
+
+    fn request_shutdown(&self, state: &State, cancel_work: bool) {
         self.shutdown.store(true, Ordering::SeqCst);
         state.cancel_notice_writers();
         if cancel_work {
@@ -560,13 +562,14 @@ impl AnalysisController {
                 cancel.store(true, Ordering::SeqCst);
             }
         }
-        Ok(())
+        self.idle.notify_all();
     }
 
     pub(crate) fn abort_shutdown(&self) {
         self.shutdown.store(false, Ordering::SeqCst);
     }
 
+    #[cfg(test)]
     fn wait_idle(&self, timeout: Duration) -> Result<(), String> {
         self.wait_idle_cancellable(timeout, &|| false)
     }
@@ -575,13 +578,26 @@ impl AnalysisController {
         timeout: Duration,
         cancelled: &impl Fn() -> bool,
     ) -> Result<(), String> {
-        self.wait_idle_inner(timeout, cancelled, false)
+        self.wait_idle_inner(timeout, cancelled, false, false)
     }
+
+    fn wait_for_recording(&self, timeout: Duration) -> Result<(), String> {
+        self.wait_idle_inner(timeout, &|| false, false, true)
+    }
+
+    fn release_recording(&self) {
+        if let Ok(mut state) = self.state.lock() {
+            state.recording_intent = false;
+            self.idle.notify_all();
+        }
+    }
+
     fn wait_idle_inner(
         &self,
         timeout: Duration,
         cancelled: &impl Fn() -> bool,
         include_notices: bool,
+        allow_parked_download: bool,
     ) -> Result<(), String> {
         let started = Instant::now();
         let mut state = self
@@ -590,7 +606,8 @@ impl AnalysisController {
             .map_err(|_| "解析ロックを取得できません")?;
         while state.busy
             || !state.meeting_deletions.is_empty()
-            || state.model_preparation.is_some()
+            || (state.model_preparation.is_some()
+                && !(allow_parked_download && state.model_download_parked))
             || state.data_maintenance.is_some()
             || state.model_deletion.is_some()
             || (include_notices && !state.notice_writers.is_empty())

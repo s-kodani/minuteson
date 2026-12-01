@@ -1,6 +1,6 @@
 //! Shared bounded TAR/gzip/bzip2 reader. Only this adapter opens pinned,
 //! create-new destination handles; archive metadata never grants filesystem IO.
-use super::{check, Recipe, Source};
+use super::{check, DownloadControl, Recipe, Source};
 use crate::model_placement::fs::Directory;
 use mon_native::archive::{Member, Policy, Target};
 use sha2::{Digest, Sha256};
@@ -38,11 +38,18 @@ pub(super) fn extract(
     payload: &Directory,
     recipe: &Recipe,
     indices: &[usize],
-    cancelled: &impl Fn() -> bool,
+    control: &DownloadControl<'_>,
 ) -> Result<(), String> {
+    let cancelled = &|| (control.checkpoint)();
     check(cancelled)?;
     let started = std::time::Instant::now();
-    let mut policy = Policy::default();
+    let paused_before = (control.paused_time)();
+    let elapsed = || {
+        started
+            .elapsed()
+            .saturating_sub((control.paused_time)() - paused_before)
+    };
+    let policy = Policy::default();
     let first = &recipe.sources[*indices.first().ok_or("展開対象がありません")?];
     let archive = first.archive.as_ref().ok_or("アーカイブ指定がありません")?;
     let mut source = Source::open(directory.path(), relative)?;
@@ -51,7 +58,7 @@ pub(super) fn extract(
     let mut buffer = [0u8; 65_536];
     loop {
         check(cancelled)?;
-        if started.elapsed() >= policy.deadline {
+        if elapsed() >= policy.deadline {
             return Err("アーカイブ読取の時間上限を超えました".into());
         }
         let n = source
@@ -96,11 +103,11 @@ pub(super) fn extract(
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
-    policy.deadline = policy.deadline.saturating_sub(started.elapsed());
     mon_native::archive::extract(
         input,
         &members,
         cancelled,
+        &elapsed,
         &mut || {
             source.verify()?;
             directory.verify()?;

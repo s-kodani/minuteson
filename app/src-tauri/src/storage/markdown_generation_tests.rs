@@ -23,9 +23,10 @@ kind={kind:?}
 if kind in ('citations', 'citation_warnings'):
     system=pathlib.Path(arg('--system-prompt-file')).read_text()
     assert 'citationId' in system and 'sourceCitationIds' in system
+    assert '[[A2]]' in system and '{{{{A2}}}}' in system
     if kind=='citation_warnings':
         assert system.startswith('CUSTOM_CITATION_MERGE' if 'drafts' in p else 'CUSTOM_CITATION_EXTRACT')
-    marker=lambda id:chr(123)*2+id+chr(125)*2
+    marker=lambda id:'[['+id+']]'
     if 'utterances' in p:
         assert all('citationId' in u and 'audioLink' not in u for u in p['utterances'])
         ids=list(dict.fromkeys(u['citationId'] for u in p['utterances']))
@@ -857,6 +858,11 @@ fn citation_generation_saves_links_and_warning_after_a_completed_checkpoint_resu
             None,
         )
         .unwrap();
+        let (spec, _) = storage.fixed_job_input(&job.id).unwrap();
+        assert_eq!(
+            spec.parameters["generation"]["promptVersion"],
+            "citationIdsV7"
+        );
         assert_eq!(job.total_units.unwrap() > 1, warnings);
         claim(&storage, &job);
         let result = process(
@@ -898,7 +904,7 @@ fn citation_generation_saves_links_and_warning_after_a_completed_checkpoint_resu
         assert!(saved
             .markdown
             .contains("[00:00:00–00:00:01](audio:00:00:00-00:00:01)"));
-        assert!(!saved.markdown.contains("{{A"));
+        assert!(!saved.markdown.contains("[[A"));
         assert_eq!(
             saved.markdown.contains("[00:01:14–00:01:25] を確認。"),
             warnings

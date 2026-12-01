@@ -227,7 +227,8 @@ function MainWindow() {
   const writeNavigationArrow = navigationArrow && !deletionBlocked && !dataOperation.snapshot?.restartRequired;
   // Navigation saves and close confirmation temporarily lock writes without
   // cancelling background preparation. Explicit quit stops it in native shutdown.
-  const modelPreparationStopRequested = recordingDecision.visible || recordingDecision.requestBusy || dataPending || deletion.protectedNow || audioDeletion.protectedNow || modelDeletion.protectedNow || !dataOperation.connected || !!dataOperation.snapshot?.busy || captureTest.blocked || confirmedWriteBlocked || !!dataOperation.snapshot?.restartRequired || captureBusy || startConfirm.pending;
+  const modelDownloadStopRequested = dataPending || deletion.protectedNow || audioDeletion.protectedNow || modelDeletion.protectedNow || !dataOperation.connected || !!dataOperation.snapshot?.busy || confirmedWriteBlocked || !!dataOperation.snapshot?.restartRequired;
+  const modelPreparationStopRequested = modelDownloadStopRequested || recordingDecision.visible || recordingDecision.requestBusy || captureTest.blocked || captureBusy || startConfirm.pending;
   const publication = useAnalysisPublication(writeLocked, action => withSavedEdits(action, "transcription"));
   const { root, startRecording, selectRecordingMicrophone, startCaptureTest, cancelCaptureTest, finishCaptureTest, stopRecording, prepareNewRecording, confirmPreparationResult } = useCaptureActions({
     context: { selectedMeeting, preparation, screen, baseWriteLocked: baseWriteLocked || (screen === "recording" && selectedProtected), modelCleanupActive, reconcileModelCleanup: modelCleanup.reconcile, captureAvailable, captureInputs, captureScope, captureTest, state },
@@ -488,7 +489,7 @@ function MainWindow() {
             model={{
               cleanup: modelCleanup.active, onProgressOwnerReady: setModelProgressOwnerReady,
               refreshEpoch: modelRefreshEpoch, runtimeUpdateEpoch: modelRuntimeEpoch,
-              stopRequested: modelPreparationStopRequested, recordingActive: recordingBlocksPanelActions,
+              stopRequested: modelPreparationStopRequested, downloadStopRequested: modelDownloadStopRequested, recordingActive: recordingBlocksPanelActions,
               deletion: {
                 canReviewModel: modelDeletion.canReviewModel, reviewUnavailableReason: modelDeletion.reviewUnavailableReason,
                 listing: modelDeletion.listing, canReviewPending: modelDeletion.canReviewPending, reviewPending: modelDeletion.reviewPending,

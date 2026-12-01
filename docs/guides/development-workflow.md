@@ -131,10 +131,10 @@ Actionsの**Desktop platform validation → Run workflow**では`quick`／`full`
 1. `app/package.json`、同ロックファイルのルート版、Tauri設定、Rustの`mon-desktop`の版を揃えたPRをmainへマージします。例は`1.2.3`です。
 2. そのコミットの**Main build**が成功するまで待ちます。全件検証済みの正式DMG・EXE・MSIXを作成し、manifest・SBOM・SHA256SUMS・来歴証明とともにActionsに30日保存します。MSIX原本はStore送信用の`release-store`で保持し、Releasesの一般公開には含めません。
 3. 実行サマリーの「最終ローカル検証用の配布物」からダウンロードして手元で確認します。署名・公証済みDMGと正式EXEをそのまま使います。MSIXの手元での確認は[同一原本からのローカル検証](distribution-store.md)に従い、送信には未署名原本を使います。
-4. 同サマリーの「このコミットのRelease下書きを作成」を開きます。`v1.2.3`と確認した完全SHAが入力されています。ノートを編集して**Save draft**します。開始チェックボックスは不要です。
+4. 同サマリーの「このコミットのRelease下書きを作成」を開きます。`v1.2.3`と確認した完全SHAが入力されています。GitHub向けの本文と[Microsoft Store向けの文面](../../.agents/skills/github-release-notes/SKILL.md#microsoft-store向けの文面を作る)を用意して**Save draft**します。Store向けの文面はPartner Centerに登録済みの掲載言語すべてに用意します。開始チェックボックスは不要です。
 5. 約5分間隔のcontrollerが保存済み成果物を下書きへ添付します。GitHubのスケジュールは混雑で遅れる場合があります。急ぐ場合は**Release draft controller → Run workflow**をmainで実行します。再ビルド・再署名は行いません。
-6. 添付完了と対象SHAを確認して**Publish release**を押します。新規タグはこの公開時に作成され、添付済みのバイナリが公開されます。ローカルでのタグpushを通常手順に含めません。タグをpushするだけではReleaseを公開しません。
-7. **Microsoft Store submission**がmainで承認待ちになります。Actions → 対象実行 → **Review deployments** → `release-store` → **Approve and deploy**で承認すると、同じmain実行のMSIXを送信します。却下した場合は送信しません。
+6. 添付完了、対象SHA、掲載言語ごとのStore向け文面を確認して**Publish release**を押します。新規タグはこの公開時に作成され、添付済みのバイナリが公開されます。ローカルでのタグpushを通常手順に含めません。タグをpushするだけではReleaseを公開しません。
+7. Actionsの**Microsoft Store submission**で、mainの対象実行の**Summary**を開きます。`preview`のサマリーで言語ごとの全文を確認し、**Review deployments** → `release-store` → **Approve and deploy**で承認します。同じmainビルドのMSIXと確認した文面がStoreへ送信されます。却下した場合は送信しません。
 
 Targetを`main`にして手動作成した下書きは、最初の検出時のSHAへ固定します。手元で確認したコミットからmainが進んでいる可能性があるため、通常はサマリーのリンクを使ってください。既存タグを選んだ場合は実際のタグの解決先を採用し、そのSHAの保存済み正式ビルドを要求します。
 

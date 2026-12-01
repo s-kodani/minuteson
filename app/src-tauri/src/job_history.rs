@@ -431,12 +431,15 @@ fn query(
 }
 impl Service {
     fn start(root: PathBuf, app: Option<tauri::AppHandle>) -> Self {
+        Self::spawn(root, app).0
+    }
+    fn spawn(root: PathBuf, app: Option<tauri::AppHandle>) -> (Self, std::thread::JoinHandle<()>) {
         let (tx, rx) = mpsc::sync_channel(4096);
         let error = Arc::new(Mutex::new(None));
         let worker_error = error.clone();
         let backfill = Arc::new(Mutex::new(BackfillStatus::NotStarted));
         let worker_backfill = backfill.clone();
-        std::thread::spawn(move || {
+        let worker = std::thread::spawn(move || {
             let mut database = open(&root);
             let mut last_prune = 0;
             loop {
@@ -544,13 +547,14 @@ impl Service {
                 }
             }
         });
-        Self {
+        let service = Self {
             tx,
             error,
             last: Arc::new(Mutex::new(BTreeMap::new())),
             backfill,
             stopping: Arc::new(AtomicBool::new(false)),
-        }
+        };
+        (service, worker)
     }
     fn record(&self, entry: Entry) {
         // Progress measurements do not create disk work or fill the queue.
@@ -716,13 +720,17 @@ pub(crate) fn flush() -> Result<(), String> {
         return Ok(());
     };
     service.stopping.store(true, Ordering::Release);
-    let (tx, rx) = mpsc::sync_channel(1);
-    service
-        .tx
-        .try_send(Message::Flush(tx))
-        .map_err(|_| "ジョブ履歴の保存完了を確認できません")?;
-    rx.recv_timeout(Duration::from_secs(5))
-        .map_err(|_| "ジョブ履歴の保存待ちがタイムアウトしました")?
+    service.wait_written()
+}
+impl Service {
+    fn wait_written(&self) -> Result<(), String> {
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.tx
+            .try_send(Message::Flush(tx))
+            .map_err(|_| "ジョブ履歴の保存完了を確認できません")?;
+        rx.recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "ジョブ履歴の保存待ちがタイムアウトしました")?
+    }
 }
 pub(crate) fn analysis(job: &crate::storage::JobSnapshot) {
     let mut entry = Entry::new(
@@ -782,6 +790,16 @@ pub(crate) fn model_stage<T: Serialize>(
     complete: bool,
     work: impl FnOnce() -> Result<T, String>,
 ) -> Result<T, String> {
+    model_stage_with_history(group, target, complete, work, record)
+}
+
+fn model_stage_with_history<T: Serialize>(
+    group: Option<&str>,
+    target: &str,
+    complete: bool,
+    work: impl FnOnce() -> Result<T, String>,
+    record: impl Fn(Entry),
+) -> Result<T, String> {
     let Some(group) = group else { return work() };
     uuid::Uuid::parse_str(group).map_err(|_| "モデル準備の履歴IDが不正です")?;
     record(Entry::new("model", group, target, None, "running"));
@@ -794,6 +812,44 @@ pub(crate) fn model_stage<T: Serialize>(
         record(Entry::new("model", group, target, None, "succeeded"));
     }
     result
+}
+
+#[cfg(test)]
+pub(crate) struct ModelHistoryFixture(Service, std::thread::JoinHandle<()>);
+
+#[cfg(test)]
+impl ModelHistoryFixture {
+    pub(crate) fn new(root: PathBuf) -> Self {
+        let (service, worker) = Service::spawn(root, None);
+        Self(service, worker)
+    }
+
+    pub(crate) fn run<T: Serialize>(
+        &self,
+        id: &str,
+        work: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        model_stage_with_history(Some(id), "合成モデル", false, work, |entry| {
+            self.0.record(entry)
+        })
+    }
+
+    pub(crate) fn persisted_state(&self, root: &Path, id: &str) -> String {
+        self.0.wait_written().unwrap();
+        open(root)
+            .unwrap()
+            .query_row(
+                "SELECT state FROM history WHERE id=?1",
+                [format!("model:{id}")],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
+    pub(crate) fn close(self) {
+        drop(self.0);
+        self.1.join().unwrap();
+    }
 }
 
 #[tauri::command]
