@@ -265,6 +265,26 @@ fn inspect_file(
     }
     Ok((proof, size, hash))
 }
+
+fn seal_written_file(path: &Path, file: File) -> Result<Proof, String> {
+    crate::native_fs::sync_handle(&file).map_err(|e| e.to_string())?;
+    let written = Proof::read(&crate::native_fs::metadata(&file).map_err(|e| e.to_string())?)?;
+    drop(file);
+    // Windows では書込ハンドルを閉じると更新時刻が確定することがある。
+    let metadata = crate::native_fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    if !metadata.is_file() || metadata.nlink() != 1 {
+        return Err("書き込んだ移動用ファイルの実体が変更されています".into());
+    }
+    let sealed = Proof::read(&metadata)?;
+    if written.identity != sealed.identity
+        || written.mode != sealed.mode
+        || written.links != sealed.links
+        || written.size != sealed.size
+    {
+        return Err("書き込んだ移動用ファイルの実体が変更されています".into());
+    }
+    Ok(sealed)
+}
 fn inventory(root: &Path, cancelled: &impl Fn() -> bool) -> Result<Vec<Observed>, String> {
     directory(root)?;
     let mut queue = Vec::new();
@@ -489,9 +509,7 @@ impl Storage {
         let path = stage.path().join("relocation-manifest.json");
         let mut saved = private_file(&path)?;
         saved.write_all(&bytes).map_err(|e| e.to_string())?;
-        crate::native_fs::sync_handle(&saved).map_err(|e| e.to_string())?;
-        let manifest_proof =
-            Proof::read(&crate::native_fs::metadata(&saved).map_err(|e| e.to_string())?)?;
+        let manifest_proof = seal_written_file(&path, saved)?;
         crate::native_fs::sync_path(&stage.path())?;
         let database_proof = Proof::read(
             &crate::native_fs::symlink_metadata(&database).map_err(|e| e.to_string())?,

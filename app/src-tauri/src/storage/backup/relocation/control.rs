@@ -110,8 +110,7 @@ impl<'storage> NativeSnapshot<'storage> {
         let path = self.stage.path().join("relocation-control.json");
         let mut file = private_file(&path)?;
         file.write_all(&bytes).map_err(|e| e.to_string())?;
-        crate::native_fs::sync_handle(&file).map_err(|e| e.to_string())?;
-        let proof = Proof::read(&crate::native_fs::metadata(&file).map_err(|e| e.to_string())?)?;
+        let proof = seal_written_file(&path, file)?;
         crate::native_fs::sync_path(&self.stage.path())?;
         let result = ControlHandoff {
             snapshot: self,
