@@ -1,10 +1,7 @@
 // Production main window with synthetic recovery and closed-input events.
-async page=>{
+async (page, _capturePath, detailUI) => {
   const results=[],check=(ok,message)=>{if(!ok)throw Error(message);};
-  await page.context().route(/^http:\/\/127\.0\.0\.1:1420\/(?:\?.*)?$/,async route=>{
-    const response=await route.fetch(),body=(await response.text()).replace(/<script type="module" src="\/src\/bootstrap\.tsx[^"]*"><\/script>/u,'<script type="module">await import("/tests/application-close-browser-fixture.js");</script>');
-    await route.fulfill({response,body});
-  });
+  await detailUI.routeFixture(page.context(), "application-close-browser-fixture.js");
   try{
     await page.goto("http://127.0.0.1:1420/");await page.waitForFunction(()=>!!window.closeFixture);
     await page.getByRole("navigation",{name:"メインナビゲーション",exact:true}).waitFor();

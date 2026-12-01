@@ -1,4 +1,4 @@
-async (page, capturePath = path => path)=>{
+async (page, capturePath = path => path, detailUI) => {
  const context=page.context(), results=[], check=(ok,message)=>{if(!ok)throw Error(message);};
  let sequence=0;
  const id=()=>"00000000-0000-4000-8000-"+(++sequence).toString().padStart(12,"0");
@@ -49,7 +49,7 @@ async (page, capturePath = path => path)=>{
   if(notifyQuit)await page.evaluate(id=>window.__TAURI_INTERNALS__.invoke("plugin:event|emit",{event:"main-close-requested",payload:{quit:true,afterRecording:id}}),frozen.decision.id);
   await route.fulfill({contentType:"application/json",body:JSON.stringify(error?{error}:{value})});
  });
- await context.route(/^http:\/\/127\.0\.0\.1:1420\/(?:\?.*)?$/,async route=>{const response=await route.fetch();const body=(await response.text()).replace(/<script type="module" src="\/src\/bootstrap\.tsx[^"]*"><\/script>/u,'<script type="module">await import("/tests/recording-confirmation-browser-fixture.js");</script>');await route.fulfill({response,body});});
+ await detailUI.routeFixture(context, "recording-confirmation-browser-fixture.js");
  await page.goto("http://127.0.0.1:1420/");await page.waitForFunction(()=>!!window.recordingFixture);
  const mini=await context.newPage(), modal=await context.newPage();
  for(const popup of [mini,modal]){

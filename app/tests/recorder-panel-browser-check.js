@@ -1,5 +1,5 @@
 // Production mini component with synthetic IPC. No native windows or capture.
-async (page, capturePath = path => `output/playwright/tap-panel-20261012/${path}`) => {
+async (page, capturePath = path => `output/playwright/tap-panel-20261012/${path}`, detailUI) => {
   const check = (ok, message) => { if (!ok) throw Error(message); };
   let readFailure = false, heldMain = false, releaseMain;
   let snapshot = { revision: 1, phase: "idle", elapsedMs: 45_000, microphoneConnected: true, systemAudioConnected: true, sessionId: null, meetingId: null, errorMessage: null };
@@ -17,11 +17,7 @@ async (page, capturePath = path => `output/playwright/tap-panel-20261012/${path}
     } else error = `unexpected synthetic command: ${command}`;
     await route.fulfill({ contentType: "application/json", body: JSON.stringify(error ? { error } : { value }) });
   });
-  await page.context().route(/^http:\/\/127\.0\.0\.1:1420\/(?:\?.*)?$/, async route => {
-    const response = await route.fetch();
-    const body = (await response.text()).replace(/<script type="module" src="\/src\/bootstrap\.tsx[^"]*"><\/script>/u, '<script type="module">await import("/tests/recording-confirmation-browser-fixture.js");</script>');
-    await route.fulfill({ response, body });
-  });
+  await detailUI.routeFixture(page.context(), "recording-confirmation-browser-fixture.js");
   await page.setViewportSize({ width: 227, height: 101 });
   const boot = async () => {
     await page.goto("http://127.0.0.1:1420/?window=recorder");

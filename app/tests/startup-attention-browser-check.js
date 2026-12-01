@@ -1,9 +1,6 @@
-async (page, capturePath = path => path) => {
+async (page, capturePath = path => path, detailUI) => {
   const results = [], check = (ok, msg) => { if (!ok) throw Error(msg); };
-  await page.context().route(/^http:\/\/127\.0\.0\.1:1420\/(?:\?.*)?$/, async route => {
-    const response = await route.fetch(); const body = (await response.text()).replace(/<script type="module" src="\/src\/bootstrap\.tsx[^"]*"><\/script>/u, '<script type="module">await import("/tests/startup-attention-browser-fixture.js");</script>');
-    await route.fulfill({ response, body });
-  });
+  await detailUI.routeFixture(page.context(), "startup-attention-browser-fixture.js");
   const boot = async (variant = "blocked", dedicated = false) => { await page.goto(`http://127.0.0.1:1420/?fixture=${variant}${dedicated ? "&window=startup-attention" : ""}`); await page.getByRole("main", { name: "起動時の案内", exact: true }).waitFor(); await page.waitForFunction(() => window.startupFixture?.calls.length > 0); };
   const quit = () => page.getByRole("button", { name: "このアプリを終了", exact: true });
   const openSalvage = () => page.getByRole("button", { name: "データ復元", exact: true });

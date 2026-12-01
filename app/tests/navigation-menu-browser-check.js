@@ -1,11 +1,6 @@
-async page => {
+async (page, _capturePath, detailUI) => {
   const results = [], check = (condition, message) => { if (!condition) throw Error(message); };
-  const route = /^http:\/\/127\.0\.0\.1:1420\/(?:\?.*)?$/;
-  await page.context().route(route, async request => {
-    const response = await request.fetch();
-    const body = (await response.text()).replace(/<script type="module" src="\/src\/bootstrap\.tsx[^"]*"><\/script>/u, '<script type="module">await import("/tests/application-close-browser-fixture.js");</script>');
-    await request.fulfill({ response, body });
-  });
+  await detailUI.routeFixture(page.context(), "application-close-browser-fixture.js");
   await page.goto("http://127.0.0.1:1420/"); await page.waitForFunction(() => !!window.closeFixture);
   const back = () => page.getByRole("navigation", { name: "画面の移動" }).getByRole("button", { name: "前の画面へ戻る", exact: true });
   await page.getByRole("button", { name: "新しい録音", exact: true }).click();

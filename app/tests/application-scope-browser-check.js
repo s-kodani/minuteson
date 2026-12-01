@@ -1,10 +1,6 @@
 async (page, capturePath, detailUI) => {
   const results=[],check=(ok,message)=>{if(!ok)throw Error(message);},context=page.context();
-  await context.route(/^http:\/\/127\.0\.0\.1:1420\/(?:\?.*)?$/,async route=>{
-    const response=await route.fetch();
-    const body=(await response.text()).replace(/<script type="module" src="\/src\/bootstrap\.tsx[^"]*"><\/script>/u,'<script type="module">await import("/tests/application-close-browser-fixture.js");</script>');
-    await route.fulfill({response,body});
-  });
+  await detailUI.routeFixture(context, "application-close-browser-fixture.js");
   const mode=()=>page.getByRole("combobox",{name:"PC音声の取得範囲",exact:true,includeHidden:true});
   const app=()=>page.getByRole("combobox",{name:"録音するアプリ",exact:true,includeHidden:true});
   const start=()=>page.getByRole("button",{name:"録音を開始",exact:true});

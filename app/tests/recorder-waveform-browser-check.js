@@ -1,13 +1,10 @@
 // Production mini panel, synthetic telemetry only; no native audio capture.
-async (page,capturePath=path=>`output/recorder-panel-ui/${path}`)=>{
+async (page, capturePath=path=>`output/recorder-panel-ui/${path}`, detailUI) => {
   const results=[],check=(ok,message)=>{if(!ok)throw Error(message);};
   // Install before the fixture creates timers; let startup load naturally,
   // then advance telemetry and freshness through every callback with runFor.
   await page.clock.install({time:new Date("2026-11-01T00:00:00.000Z")});
-  await page.context().route(/^http:\/\/127\.0\.0\.1:1420\/(?:\?.*)?$/,async route=>{
-    const response=await route.fetch(),body=(await response.text()).replace(/<script type="module" src="\/src\/bootstrap\.tsx[^"]*"><\/script>/u,'<script type="module">await import("/tests/application-close-browser-fixture.js");</script>');
-    await route.fulfill({response,body});
-  });
+  await detailUI.routeFixture(page.context(), "application-close-browser-fixture.js");
   await page.setViewportSize({width:227,height:101});
   await page.goto("http://127.0.0.1:1420/?window=recorder");
   await page.waitForFunction(()=>!!window.closeFixture);

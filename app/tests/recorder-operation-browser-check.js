@@ -1,4 +1,4 @@
-async (page, capturePath = path => path) => {
+async (page, capturePath = path => path, detailUI) => {
   const context = page.context(), results = [], calls = [];
   const check = (ok, message) => { if (!ok) throw Error(message); };
   const entries = ["window_action", "confirmation"].map(source => ({ source, revision: 0, eventId: null, message: null, dismissed: false }));
@@ -26,10 +26,7 @@ async (page, capturePath = path => path) => {
     else error = `Unexpected operation fixture command: ${command}`;
     await route.fulfill({ contentType: "application/json", body: JSON.stringify(error ? { error } : { value }) });
   });
-  await context.route(/^http:\/\/127\.0\.0\.1:1420\/(?:\?.*)?$/, async route => {
-    const response = await route.fetch(); const body = (await response.text()).replace(/<script type="module" src="\/src\/bootstrap\.tsx[^"]*"><\/script>/u, '<script type="module">await import("/tests/recorder-operation-browser-fixture.js");</script>');
-    await route.fulfill({ response, body });
-  });
+  await detailUI.routeFixture(context, "recorder-operation-browser-fixture.js");
   const main = await context.newPage();
   const toast = () => main.locator(".toast-card").filter({ hasText: "録音パネルのウィンドウ操作：" });
   const open = () => page.getByRole("button", { name: "メインを開く", exact: true });
