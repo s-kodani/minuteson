@@ -3,6 +3,8 @@
 use crate::model_download_recipe::RecipeExt;
 use crate::{model_download_recipe::Recipe, model_inspection::Inspector, Storage};
 use serde::Serialize;
+use std::cell::Cell;
+use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager, WebviewWindow};
 
 pub(crate) fn hash(value: &str) -> bool {
@@ -71,40 +73,72 @@ pub(crate) async fn start_model_download(
     expected_recipe_hash: String,
 ) -> Result<serde_json::Value, mon_contracts::AppError> {
     let result: Result<serde_json::Value, String> = async move {
-    main(&window)?;
-    binding(&token, &expected_recipe_hash)?;
-
-    {
-        // No filesystem or network before the exact reviewed definition and
-        // future placement-record budget pass. begin also rejects late starts.
+        main(&window)?;
+        binding(&token, &expected_recipe_hash)?;
         let recipe = Recipe::parse(definition.as_bytes())?;
         if recipe.review()?.recipe_hash != expected_recipe_hash {
             return Err("確認した取得定義と一致しません".into());
         }
         crate::model_license::validate_download_policy(&recipe.manifest)?;
-        let operation = token.clone();
-        prepare(window, token, move |app, cancelled| {
-            crate::job_history::model_stage(history_operation_id.as_deref(), &recipe.manifest.model_name, false, || {
-            use tauri::Emitter;
-            let root = app.path().app_data_dir().map_err(|e| e.to_string())?.join("model-downloads");
-            let mut last = None::<std::time::Instant>;
-            let bundled = app.path().resource_dir().map_err(|e| e.to_string())?.join(if cfg!(windows) { "windows-runtime" } else { "asr-runtime" });
-            let reuse_root = app.state::<Storage>().native_models_root()?.to_owned();
-            let reusable = app.state::<crate::storage::Storage>().list_model_placements()?;
-            let receipt = crate::model_download::download_platform(&root, &bundled, Some((&reuse_root, &reusable)), &operation, &recipe, &expected_recipe_hash, &|| cancelled(), &mut |received, total| {
-                if received == 0 || received == total || last.is_none_or(|time| time.elapsed().as_millis() >= 200) {
-                    last = Some(std::time::Instant::now());
-                    // Progress is informational, never a success receipt. Lost
-                    // listeners do not trigger retries or weaken IO checks.
-                    let _ = app.emit_to("main", "model-download-progress", serde_json::json!({"operationId": operation, "recipeHash": expected_recipe_hash, "receivedBytes": received, "totalBytes": total}));
+        let guard = window.state::<Inspector>().begin(&token)?;
+        let app = window.app_handle().clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            crate::AnalysisController::with_model_download(&app, &token, &|| guard.cancelled(), |lease| {
+                let paused_time = Cell::new(Duration::ZERO);
+                let paused = |paused| {
+                    let _ = app.emit_to("main", "model-download-paused", serde_json::json!({
+                        "operationId": token, "recipeHash": expected_recipe_hash, "paused": paused,
+                    }));
+                };
+                let checkpoint = || {
+                    if !lease.recording_requested() {
+                        return guard.cancelled() || lease.cancelled();
+                    }
+                    let started = Instant::now();
+                    let cancelled = lease.download_checkpoint(&|| guard.cancelled(), &paused);
+                    paused_time.set(paused_time.get() + started.elapsed());
+                    cancelled
+                };
+                let control = crate::model_download::DownloadControl {
+                    cancelled: &|| guard.cancelled() || lease.cancelled(),
+                    pause_requested: &|| lease.recording_requested(),
+                    checkpoint: &checkpoint,
+                    paused_time: &|| paused_time.get(),
+                };
+                if checkpoint() {
+                    return Err("モデルの取得を中断しました".into());
                 }
-            })?;
-            json(receipt)
+                crate::job_history::model_stage(history_operation_id.as_deref(), &recipe.manifest.model_name, false, || {
+                    let root = app.path().app_data_dir().map_err(|e| e.to_string())?.join("model-downloads");
+                    let bundled = app.path().resource_dir().map_err(|e| e.to_string())?
+                        .join(if cfg!(windows) { "windows-runtime" } else { "asr-runtime" });
+                    let storage = app.state::<Storage>();
+                    let reuse_root = storage.native_models_root()?;
+                    let reusable = storage.list_model_placements()?;
+                    let mut last = None::<(Instant, u64)>;
+                    let receipt = crate::model_download::download_platform_with_control(
+                        &root, &bundled, Some((reuse_root, &reusable)), &token, &recipe,
+                        &expected_recipe_hash, &control, &mut |received, total| {
+                            let reset = last.is_some_and(|(_, previous)| received < previous);
+                            if reset || received == 0 || received == total
+                                || last.is_none_or(|(time, _)| time.elapsed() >= Duration::from_millis(200))
+                            {
+                                last = Some((Instant::now(), received));
+                                let _ = app.emit_to("main", "model-download-progress", serde_json::json!({
+                                    "operationId": token, "recipeHash": expected_recipe_hash,
+                                    "receivedBytes": received, "totalBytes": total, "reset": reset,
+                                }));
+                            }
+                        },
+                    )?;
+                    json(receipt)
+                })
             })
-        }).await
+        })
+        .await
+        .map_err(|e| e.to_string())?
     }
-
-        }.await;
+    .await;
     result.map_err(|message| mon_contracts::AppError::from_command("start_model_download", message))
 }
 

@@ -244,17 +244,27 @@ impl Bundle {
         }
         Ok(())
     }
+    #[cfg(test)]
     pub(crate) fn prepare(
         &mut self,
         root: &Path,
         recipe: &Recipe,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<(), String> {
+        self.prepare_with_pause(root, recipe, cancelled, &|| std::time::Duration::ZERO)
+    }
+    pub(crate) fn prepare_with_pause(
+        &mut self,
+        root: &Path,
+        recipe: &Recipe,
+        cancelled: &dyn Fn() -> bool,
+        paused_time: &dyn Fn() -> std::time::Duration,
+    ) -> Result<(), String> {
         check(cancelled)?;
         self.bind(recipe)?;
         self.archive = Some(Source::open(root, "whisper-runtime.tar")?);
         // Before any staging/intent or network, reject a replaced archive.
-        self.copy(None, cancelled)?;
+        self.copy(None, cancelled, paused_time)?;
         self.verify()
     }
     fn verify(&self) -> Result<(), String> {
@@ -268,6 +278,7 @@ impl Bundle {
         &mut self,
         mut output: Option<&mut std::fs::File>,
         cancelled: &dyn Fn() -> bool,
+        paused_time: &dyn Fn() -> std::time::Duration,
     ) -> Result<(), String> {
         self.verify()?;
         let source = self
@@ -279,12 +290,18 @@ impl Bundle {
             .seek(SeekFrom::Start(0))
             .map_err(|e| e.to_string())?;
         let start = std::time::Instant::now();
+        let paused_before = paused_time();
         let mut digest = Sha256::new();
         let mut count = 0_u64;
         let mut buffer = [0_u8; 65_536];
         loop {
             check(cancelled)?;
-            if start.elapsed().as_secs() > 60 {
+            if start
+                .elapsed()
+                .saturating_sub(paused_time() - paused_before)
+                .as_secs()
+                > 60
+            {
                 return Err("同梱素材の読取時間の上限を超えました".into());
             }
             let n = source
@@ -311,6 +328,7 @@ impl Bundle {
         }
         self.verify()
     }
+    #[cfg(test)]
     pub(crate) fn fetch(
         &mut self,
         url: &str,
@@ -319,13 +337,26 @@ impl Bundle {
         output: &mut std::fs::File,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<(), String> {
+        self.fetch_with_pause(url, size, hash, output, cancelled, &|| {
+            std::time::Duration::ZERO
+        })
+    }
+    pub(crate) fn fetch_with_pause(
+        &mut self,
+        url: &str,
+        size: u64,
+        hash: &str,
+        output: &mut std::fs::File,
+        cancelled: &dyn Fn() -> bool,
+        paused_time: &dyn Fn() -> std::time::Duration,
+    ) -> Result<(), String> {
         if url != BUNDLED_WHISPER
             || size != self.index.archive.bytes
             || hash != self.index.archive.sha256
         {
             return Err("同梱素材の参照が確認した構成と一致しません".into());
         }
-        self.copy(Some(output), cancelled)
+        self.copy(Some(output), cancelled, paused_time)
     }
 }
 

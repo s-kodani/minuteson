@@ -260,7 +260,8 @@ fn notice_shutdown_waits_for_actual_worker_and_old_lease_never_revives_on_abort(
         .wait_idle_inner(
             Duration::from_millis(10),
             &crate::test_support::never_cancelled,
-            true
+            true,
+            false,
         )
         .is_err());
     controller.abort_shutdown();
@@ -275,6 +276,7 @@ fn notice_shutdown_waits_for_actual_worker_and_old_lease_never_revives_on_abort(
             Duration::from_millis(10),
             &crate::test_support::never_cancelled,
             true,
+            false,
         )
         .unwrap();
     let maintenance = controller

@@ -27,6 +27,15 @@ const f = window.operationProgressFixture = {
   },
   requestClose: quit => emit("main-close-requested", { quit }),
   emitModelWait: (operationId, waiting) => emit("model-preparation-wait", { operationId, waiting }),
+  emitModelPause: async (paused, patch = {}) => {
+    const start = window.modelDownloadFixture.calls.find(call => call.command === "start_model_download");
+    await emit("model-download-paused", { operationId: start.args.token, recipeHash: start.args.expectedRecipeHash, paused, ...patch });
+  },
+  setRecordingPhase: async phase => {
+    const prior = f.recording ?? await dataSaveIPC("get_recording_snapshot", {});
+    f.recording = { ...prior, phase, revision: prior.revision + 1 };
+    await emit("session-changed", f.recording);
+  },
   emitTransfer: async (receivedBytes, patch = {}) => {
     const start = window.modelDownloadFixture.calls.find(call => call.command === "start_model_download");
     if (!start) throw Error("Download has not started");
@@ -35,6 +44,7 @@ const f = window.operationProgressFixture = {
   },
 };
 mockIPC(async (command, args) => {
+  if (command === "get_recording_snapshot" && f.recording) return f.recording;
   if (command === "get_storage_write_state" && f.writeStateFailure) throw Error("模擬書き込み可否の取得失敗");
   if (command === "get_model_placements" && new URLSearchParams(location.search).has("unavailableModels")) {
     throw Error("復元したモデル保存先を確認できません。モデル保存先を戻してください: 復元したモデル保存先の実体が変更されています");
