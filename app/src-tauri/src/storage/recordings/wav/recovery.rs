@@ -67,6 +67,34 @@ pub(super) fn inspect(
     recover_saved_owner: bool,
     cancelled: &impl Fn() -> bool,
 ) -> Result<Verified, String> {
+    inspect_prefix(
+        storage,
+        directory,
+        owner,
+        recover_saved_owner,
+        cancelled,
+        true,
+    )
+}
+
+pub(super) fn inspect_for_assembly(
+    storage: &Storage,
+    directory: &Directory,
+    owner: &str,
+    cancelled: &impl Fn() -> bool,
+) -> Result<Verified, String> {
+    // 結合では PCM の証拠を使う。実ファイルの整理用ハッシュは別途照合する。
+    inspect_prefix(storage, directory, owner, false, cancelled, false)
+}
+
+fn inspect_prefix(
+    storage: &Storage,
+    directory: &Directory,
+    owner: &str,
+    recover_saved_owner: bool,
+    cancelled: &impl Fn() -> bool,
+    need_full_hash: bool,
+) -> Result<Verified, String> {
     let (tip_bytes, tip_stamp) = directory
         .read_json("single-wav.json")?
         .ok_or("録音WAVの確定範囲がありません")?;
@@ -128,10 +156,13 @@ pub(super) fn inspect(
         .frames
         .as_u64()
         .filter(|frames| *frames <= 9_007_199_254_740_991);
-    let mut full_hash = Sha256::new();
-    full_hash.update(crate::audio::wave::streaming_header(
-        claimed_frames.unwrap_or(0),
-    )?);
+    let header = crate::audio::wave::streaming_header(claimed_frames.unwrap_or(0))?;
+    let mut full_hash = need_full_hash.then(|| Sha256::new_with_prefix(&header));
+    crate::operation_observation::stage(
+        "checking_recording_receipts",
+        Some(u64::from(advertised.checkpoints)),
+        "files",
+    );
     let mut pcm_hash = Sha256::new();
     let mut frames = 0_u64;
     let mut checkpoints = 0;
@@ -241,10 +272,13 @@ pub(super) fn inspect(
             }
         }
         pcm_hash.update(&pcm);
-        full_hash.update(&pcm);
+        if let Some(full_hash) = &mut full_hash {
+            full_hash.update(&pcm);
+        }
         frames = end;
         checkpoints = sequence;
         chain = Some(next_hash);
+        crate::operation_observation::advance(1);
     }
     // Reading metadata must never authorize bytes that changed underneath us.
     stamp.require(&directory.required(&advertised.file_name, false)?)?;
@@ -292,8 +326,9 @@ pub(super) fn inspect(
         omissions,
         diagnostics_known: diagnostics_known && origin.is_some() && claimed_frames == Some(frames),
         pcm_hash: mon_core::hash::sha256_output_hex(pcm_hash.finalize()),
-        full_hash: (claimed_frames == Some(frames))
-            .then(|| mon_core::hash::sha256_output_hex(full_hash.finalize())),
+        full_hash: full_hash
+            .filter(|_| claimed_frames == Some(frames))
+            .map(|hash| mon_core::hash::sha256_output_hex(hash.finalize())),
         fault,
     })
 }
