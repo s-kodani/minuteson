@@ -41,8 +41,28 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           MON_STORE_RELEASE_ID: ${{ github.event.release.id }}
         run: python tools/mon_store_submission.py request
-  submit:
+  preview:
     if: github.event_name == 'workflow_dispatch' && inputs.operation == 'submit' && vars.STORE_PUBLISH_ENABLED == 'true' && github.ref == 'refs/heads/main' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      notes_sha256: ${{ steps.notes.outputs.notes_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Preview the Store release notes
+        id: notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MON_STORE_RELEASE_ID: ${{ inputs.release_id }}
+        run: python tools/mon_store_submission.py preview
+  submit:
+    needs: preview
     # Required reviewers must be configured on this Environment. Credentials
     # and all Store writes are confined to this approved job.
     environment: release-store
@@ -58,7 +78,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -67,6 +87,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           MON_STORE_RELEASE_ID: ${{ inputs.release_id }}
+          MON_STORE_NOTES_SHA256: ${{ needs.preview.outputs.notes_sha256 }}
           STORE_TENANT_ID: ${{ vars.STORE_TENANT_ID }}
           STORE_APPLICATION_ID: ${{ vars.STORE_APPLICATION_ID }}
           STORE_CLIENT_ID: ${{ vars.STORE_CLIENT_ID }}

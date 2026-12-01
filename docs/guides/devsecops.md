@@ -139,13 +139,13 @@ YAMLの`environment: release-store`だけでは承認待ちになりません。
 初回公開・資格情報・Required reviewers・main限定を確認して、Repository variable **`STORE_PUBLISH_ENABLED=true`**を設定します。
 
 1. 担当者がGitHub ReleaseをPublishすると、releaseイベントからmainのStore送信workflowをdispatchします。
-2. **Review deployments → release-store → Approve and deploy**で承認するまで、Storeの作成・更新・アップロード・commitは実行しません。
-3. 承認後、公開済みmanifestの来歴、タグSHA、保存MSIXのサイズとSHAを確認し、価格・掲載情報を保持してパッケージだけを差し替えます。
-4. 提出IDと状態をReleaseの状態コメントへ記録します。毎時07分・37分の照会は既存IDの状態だけを読み、承認を再要求しません。提出・認定・Store一般公開を区別します。
+2. 承認前の`preview`ジョブは言語ごとのStore向け文面を検証し、Actionsの**Summary**に全文を表示します。文面が空、欠落、重複、形式不正、または1,500文字超過の場合は承認へ進めません。担当者はサマリーを確認してから**Review deployments → release-store → Approve and deploy**で承認します。
+3. 承認後、プレビューと同じ文面であること、公開済みmanifestの来歴、タグSHA、保存MSIXのサイズとSHAを照合します。前回公開済みの提出の掲載言語と文面の言語を突き合わせ、新規提出を作る前に不足と過剰な言語指定を検出します。PUT前にも対象の提出で照合し、パッケージと各掲載言語の「このバージョンの新機能」を更新します。
+4. 提出ID、MSIXと文面のSHA-256、状態をReleaseの状態コメントへ記録します。毎時07分・37分の照会は既存IDの状態だけを読み、承認を再要求しません。提出・認定・Store一般公開を区別します。
 
-`PendingCommit`でも照会から送信は再開しません。失敗・アップロード中断を再開する場合は、mainの**Microsoft Store submission → Run workflow**で`operation=submit`と対象`release_id`を指定し、改めてその送信を承認します。`operation=poll`は状態だけを確認します。
+`PendingCommit`でも照会から送信は再開しません。失敗・アップロード中断を再開する場合は、mainの**Microsoft Store submission → Run workflow**で`operation=submit`と対象`release_id`を指定し、プレビューを確認して承認します。プレビュー後に文面を編集した場合も、新しい実行で確認と承認をやり直します。提出IDが発行済みの場合は、記録済みのSHA-256に一致する文面で再開します。`operation=poll`は状態だけを確認します。
 
-PUT後に中断した場合も、同じ提出ID・MSIXのIDとアップロード状態を保持し、同名パッケージを重複作成しません。別のpending submissionは流用・削除せず停止します。ID保存に失敗した場合も既存提出を確認するまで新規作成しません。Partner Centerからの同時編集は避けます。旧フローで進行中の提出IDも照会を継続できます。
+PUT後に中断した場合も、同じ提出ID・MSIXのIDとアップロード状態を保持し、同名パッケージを重複作成しません。別のpending submissionは流用・削除せず停止します。ID保存に失敗した場合も既存提出を確認するまで新規作成しません。Partner Centerからの同時編集は避けます。文面SHA-256の導入前から進行中の提出IDは、従来の掲載情報のままパッケージ更新を再開できます。
 
 出自はRelease本文の`sourceSha`・`buildRunId`ではなく、manifestの実バイトに対するGitHub attestationで判断します。現在の数値リポジトリID、mainの正式workflow、GitHubの署名発行元、証明書が示すrun・attemptと完了ステップを照合します。新形式はmainのビルド対象SHAと証明書のsource SHAも一致させます。旧schema v1は旧公開ステップの成功を要求し、既存の公開済みRelease・提出との互換性を維持します。
 
