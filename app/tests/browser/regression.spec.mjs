@@ -27,9 +27,8 @@ for (const [name, fixture, source] of suites) {
     const localPort = value => value.replaceAll("1420", port);
     if (fixture) {
       const index = new RegExp(`^${baseURL.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/(?:\\?.*)?$`);
-      // Fetch Vite's transformed document once, outside navigation handlers.
-      // Repeated fixture reloads must not fetch through a WebKit request whose
-      // connection can be reset as that navigation is replaced or cancelled.
+      // Serve reloads and other windows from the same transformed document.
+      // The navigation handler needs no HTTP connection back to Vite.
       const response = await request.get(`${baseURL}/`);
       expect(response.ok()).toBe(true);
       const body = (await response.text()).replace(/<script type="module" src="\/src\/(?:main|bootstrap)\.tsx[^"]*"><\/script>/u,
