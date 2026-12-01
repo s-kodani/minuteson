@@ -255,7 +255,11 @@ mockIPC(async (command, args) => {
       fixture.draft = { id: crypto.randomUUID(), meetingId: meetings[0].id, baseAnalysisId: fixture.currentId, payload: { schema_version:4, speaker_names: [], utterances: [] }, lockVersion: 0, updatedAt: 1791028800000 };
       return stampFixtureDraft(fixture.draft);
     case "save_transcript_draft":
-      await new Promise((resolve) => setTimeout(resolve, fixture.persistenceDelayMs));
+      if (fixture.holdTranscriptSave) {
+        await new Promise(resolve => { fixture.releaseTranscriptSave = resolve; });
+      } else {
+        await new Promise(resolve => setTimeout(resolve, fixture.persistenceDelayMs));
+      }
       if (fixture.failSave) throw new Error("模擬保存競合");
       if (args.expectedLockVersion !== fixture.draft.lockVersion) throw new Error("版番号不一致");
       fixture.draft = { ...fixture.draft, payload: structuredClone(args.payload), lockVersion: fixture.draft.lockVersion + 1 };
