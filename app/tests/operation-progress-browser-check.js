@@ -44,6 +44,28 @@ async (page, capturePath, { approveModelLicense }) => {
   await expand(); await common().getByText("50%", { exact: true }).waitFor();
   check(await models.count() === 0, "model panel visible after navigation");
   check(await page.evaluate(() => window.modelDownloadFixture.calls.filter(call => call.command === "cancel_model_inspection").length) === 0, "navigation cancelled background model preparation");
+  await page.evaluate(async () => {
+    const fixture = window.operationProgressFixture;
+    await fixture.setRecordingPhase("preparing");
+    await fixture.emitModelPause(true, { recipeHash: "f".repeat(64) });
+    await fixture.setRecordingPhase("recording");
+  });
+  check(await common().getByText("録音・保存のため一時停止中", { exact: true }).count() === 0, "foreign pause changed model progress");
+  await page.evaluate(() => window.operationProgressFixture.emitModelPause(true));
+  await expand(); await common().getByText("録音・保存のため一時停止中", { exact: true }).waitFor();
+  await page.evaluate(async () => {
+    const fixture = window.operationProgressFixture;
+    await fixture.setRecordingPhase("stopping");
+    await fixture.setRecordingPhase("saving");
+  });
+  await common().getByText("録音・保存のため一時停止中", { exact: true }).waitFor();
+  check(!await page.evaluate(() => window.modelDownloadFixture.calls.some(call => ["cancel_model_inspection", "place_downloaded_model"].includes(call.command))), "recording or saving cancelled or advanced the download");
+  await page.evaluate(async () => {
+    const fixture = window.operationProgressFixture;
+    await fixture.setRecordingPhase("idle");
+    await fixture.emitModelPause(false);
+  });
+  await expand(); await common().getByText("50%", { exact: true }).waitFor();
   await page.evaluate(() => window.operationProgressFixture.emitTransfer(116));
   await expand(); await common().getByText("取得済み · 展開・検証中", { exact: true }).waitFor();
   check(await common().getByRole("progressbar").getAttribute("value") === null, "100% bytes claimed successful model preparation");
@@ -82,7 +104,7 @@ async (page, capturePath, { approveModelLicense }) => {
     const stages = window.modelDownloadFixture.calls.filter(call => ["start_model_download", "place_downloaded_model", "check_model_compatibility", "preview_model_profile_application", "apply_model_profile_application"].includes(call.command));
     return stages.length >= 4 && stages.every(call => typeof call.args.historyOperationId === "string" && call.args.historyOperationId === stages[0].args.historyOperationId);
   }), "one model preparation was split into separate history operations");
-  results.push("download percentages, event binding, navigation continuity, verification and apply");
+  results.push("download percentages, event binding, navigation continuity, recording/save pause, verification and apply");
 
   await page.goto("http://127.0.0.1:1420/tests/operation-progress-browser.html");
   await page.getByRole("button", { name: "設定", exact: true }).click();

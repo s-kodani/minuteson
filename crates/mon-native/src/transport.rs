@@ -39,10 +39,21 @@ impl Diagnostics {
         }
     }
     pub fn complete_http(&self, process_success: bool) -> Result<(), &'static str> {
+        self.complete_http_status(process_success, 200)
+    }
+    pub fn complete_http_status(
+        &self,
+        process_success: bool,
+        status: u16,
+    ) -> Result<(), &'static str> {
         self.check()?;
         // Windows curl writes stderr in text mode; Unix curl uses LF.
-        let complete = self.bytes.ends_with(b"MON_HTTP_STATUS:200\n")
-            || self.bytes.ends_with(b"MON_HTTP_STATUS:200\r\n");
+        let marker = format!("{HTTP_MARKER}{status}");
+        let complete = self
+            .bytes
+            .strip_suffix(b"\r\n")
+            .or_else(|| self.bytes.strip_suffix(b"\n"))
+            .is_some_and(|bytes| bytes.ends_with(marker.as_bytes()));
         if process_success && complete {
             Ok(())
         } else {

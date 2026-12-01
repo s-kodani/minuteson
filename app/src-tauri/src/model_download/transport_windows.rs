@@ -1,11 +1,9 @@
 //! System curl and bounded pipe streaming. No PowerShell, curlrc, inherited
 //! credentials, or unchecked Content-Length. Child ownership uses Job Objects.
 use crate::local_engine::OwnedCommand;
-use mon_native::transport::{configure_curl, Diagnostics, DEADLINE};
-use sha2::{Digest, Sha256};
+use mon_native::transport::{configure_curl, Diagnostics};
 use std::{
-    fs::File,
-    io::{Read, Write},
+    io::Read,
     sync::{mpsc, Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -14,40 +12,27 @@ pub(super) fn system_tool(name: &str) -> Result<std::path::PathBuf, String> {
     let root = std::env::var_os("SystemRoot").ok_or("Windowsのシステム領域がありません")?;
     Ok(std::path::PathBuf::from(root).join("System32").join(name))
 }
-pub(super) fn fetch(
-    url: &str,
-    expected_size: u64,
-    expected_hash: &str,
-    output: &mut File,
-    cancelled: &dyn Fn() -> bool,
-    progress: &mut dyn FnMut(u64),
-) -> Result<(), String> {
-    super::validate_url(url)?;
+
+pub(super) fn command(url: &str, protocol: &str) -> Result<OwnedCommand, String> {
     let mut launch = OwnedCommand::for_purpose(
         &system_tool("curl.exe")?,
         mon_native::process::Purpose::SystemTool,
     )?;
-    configure_curl(&mut launch.command, url, "=https");
-    stream(
-        launch,
-        expected_size,
-        expected_hash,
-        output,
-        cancelled,
-        progress,
-        DEADLINE,
-    )
+    configure_curl(&mut launch.command, url, protocol);
+    Ok(launch)
 }
-fn stream(
+
+pub(super) fn stream(
     mut launch: OwnedCommand,
-    expected_size: u64,
-    expected_hash: &str,
-    output: &mut File,
+    expected_status: u16,
     cancelled: &dyn Fn() -> bool,
-    progress: &mut dyn FnMut(u64),
+    consume: &mut dyn FnMut(&[u8]) -> Result<(), String>,
     deadline: Duration,
 ) -> Result<(), String> {
     use std::process::Stdio;
+    if cancelled() {
+        return Err("モデルの取得を中断しました".into());
+    }
     launch
         .command
         .stdin(Stdio::null())
@@ -96,8 +81,6 @@ fn stream(
     });
     let start = Instant::now();
     let result: Result<(), String> = (|| {
-        let mut count = 0u64;
-        let mut hash = Sha256::new();
         loop {
             diagnostics
                 .lock()
@@ -111,15 +94,7 @@ fn stream(
                 return Err("モデルの取得・展開が時間上限を超えました".into());
             }
             match receive.recv_timeout(Duration::from_millis(50)) {
-                Ok(Ok(chunk)) => {
-                    count = count
-                        .checked_add(chunk.len() as u64)
-                        .filter(|n| *n <= expected_size)
-                        .ok_or("取得ファイルが確認した容量を超えました")?;
-                    output.write_all(&chunk).map_err(|e| e.to_string())?;
-                    hash.update(&chunk);
-                    progress(count);
-                }
+                Ok(Ok(chunk)) => consume(&chunk)?,
                 Ok(Err(error)) => return Err(error),
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(mpsc::RecvTimeoutError::Timeout) => (),
@@ -137,12 +112,6 @@ fn stream(
         if !status.success() {
             return Err(mon_native::transport::HTTP_FAILURE.into());
         }
-        if count != expected_size
-            || mon_core::hash::sha256_output_hex(hash.finalize()) != expected_hash
-        {
-            return Err("取得ファイルの容量・SHA-256が確認内容と一致しません".into());
-        }
-        output.sync_all().map_err(|e| e.to_string())?;
         Ok(())
     })();
     drop(receive);
@@ -153,7 +122,7 @@ fn stream(
     let completion = diagnostics
         .lock()
         .map_err(|_| "通信状態を確認できません")?
-        .complete_http(true)
+        .complete_http_status(true, expected_status)
         .map_err(str::to_owned);
     completion
 }
@@ -161,7 +130,7 @@ fn stream(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{Seek, SeekFrom};
+    use std::io::{Seek, SeekFrom, Write};
     use std::net::TcpListener;
 
     #[test]
@@ -209,21 +178,16 @@ mod tests {
                 .write_all(BODY)
                 .map_err(|error| error.to_string())
         });
-        let mut launch = OwnedCommand::for_purpose(
-            &system_tool("curl.exe").unwrap(),
-            mon_native::process::Purpose::SystemTool,
-        )
-        .unwrap();
         // Only this loopback fixture permits HTTP; production fetch requires HTTPS.
-        configure_curl(&mut launch.command, &url, "=http");
         let mut output = tempfile::tempfile().unwrap();
         let mut progress = Vec::new();
-        let result = stream(
-            launch,
+        let result = super::super::transfer::fetch(
+            &url,
+            "=http",
             BODY.len() as u64,
             &mon_core::hash::sha256_hex(BODY),
             &mut output,
-            &|| false,
+            &super::super::transfer::Control::uninterrupted(&|| false),
             &mut |count| progress.push(count),
             Duration::from_secs(10),
         );

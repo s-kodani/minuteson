@@ -137,19 +137,26 @@ test("saving progress cannot override cancellation, newer revisions or terminal 
   }
 });
 
-test("transfer updates are bound to operation, recipe and transfer size, and never regress", () => {
+test("transfer updates bind operation, recipe and size; only a restart can rewind progress", () => {
   const event = { operationId: "operation-a", recipeHash: "hash", receivedBytes: 50, totalBytes: 200 };
   const accept = (value: unknown) => acceptTransferProgress(null, value, "operation-a", "hash", 200);
   assert.deepEqual(accept(event), { receivedBytes: 50, totalBytes: 200 });
   for (const patch of [{ operationId: "old" }, { recipeHash: "other" }, { totalBytes: 100 }, { receivedBytes: 201 }, { receivedBytes: -1 }, { receivedBytes: NaN }]) assert.equal(accept({ ...event, ...patch }), null);
   const current = accept(event)!;
   assert.equal(acceptTransferProgress(current, { ...event, receivedBytes: 20 }, "operation-a", "hash", 200), current);
+  const restart = { ...event, receivedBytes: 20, reset: true };
+  assert.deepEqual(acceptTransferProgress(current, restart, "operation-a", "hash", 200), { receivedBytes: 20, totalBytes: 200 });
+  assert.equal(acceptTransferProgress(current, { ...restart, recipeHash: "old" }, "operation-a", "hash", 200), current);
   assert.equal(accept(null), null);
 });
 
 test("download completion switches to verification instead of claiming model readiness", () => {
   const downloading = modelProgress("モデルA", "download", { receivedBytes: 50, totalBytes: 200 });
   assert.equal(progressPercent(downloading.completed, downloading.total), 25);
+  const paused = modelProgress("モデルA", "download", { receivedBytes: 50, totalBytes: 200 }, "paused");
+  assert.equal(paused.state, "paused");
+  assert.equal(paused.completed, 50);
+  assert.match(paused.label, /録音・保存のため一時停止中/);
   const verifying = modelProgress("モデルA", "download", { receivedBytes: 200, totalBytes: 200 });
   assert.equal(verifying.total, null);
   assert.match(verifying.label, /検証中/);

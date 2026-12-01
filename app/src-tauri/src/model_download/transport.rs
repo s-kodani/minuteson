@@ -1,14 +1,14 @@
 //! The macOS system curl is a transport, never a shell or model executable.
 //! Parent-side streaming limits do not depend on HTTP Content-Length or curl's
 //! version-dependent --max-filesize behavior. Only this owned child is killed.
-use sha2::{Digest, Sha256};
+#[cfg(test)]
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::os::fd::{AsRawFd, RawFd};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use mon_native::transport::{configure_curl, Diagnostics, DEADLINE};
+use mon_native::transport::{configure_curl, Diagnostics};
 
 struct OwnedChild {
     child: Child,
@@ -30,7 +30,7 @@ fn nonblocking(fd: RawFd) -> Result<(), String> {
     Ok(())
 }
 
-fn command(url: &str, protocol: &str) -> Command {
+pub(super) fn command(url: &str, protocol: &str) -> Result<Command, String> {
     let mut command = Command::new("/usr/bin/curl");
     mon_native::process::configure(&mut command, mon_native::process::Purpose::SystemTool);
     configure_curl(&mut command, url, protocol);
@@ -38,36 +38,14 @@ fn command(url: &str, protocol: &str) -> Command {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    command
+    Ok(command)
 }
 
-pub(super) fn fetch(
-    url: &str,
-    expected_size: u64,
-    expected_hash: &str,
-    output: &mut File,
-    cancelled: &dyn Fn() -> bool,
-    progress: &mut dyn FnMut(u64),
-) -> Result<(), String> {
-    super::validate_url(url)?;
-    transfer(
-        command(url, "=https"),
-        expected_size,
-        expected_hash,
-        output,
-        cancelled,
-        progress,
-        DEADLINE,
-    )
-}
-
-fn transfer(
+pub(super) fn stream(
     mut command: Command,
-    expected_size: u64,
-    expected_hash: &str,
-    output: &mut File,
+    expected_status: u16,
     cancelled: &dyn Fn() -> bool,
-    progress: &mut dyn FnMut(u64),
+    consume: &mut dyn FnMut(&[u8]) -> Result<(), String>,
     deadline: Duration,
 ) -> Result<(), String> {
     if cancelled() {
@@ -95,8 +73,6 @@ fn transfer(
     let mut body_eof = false;
     let mut error_eof = false;
     let mut status = None;
-    let mut count = 0_u64;
-    let mut digest = Sha256::new();
     let mut diagnostics = Diagnostics::default();
     let mut buffer = [0_u8; 65_536];
     loop {
@@ -109,17 +85,7 @@ fn transfer(
         if !body_eof {
             match body.read(&mut buffer) {
                 Ok(0) => body_eof = true,
-                Ok(n) => {
-                    count = count
-                        .checked_add(n as u64)
-                        .filter(|n| *n <= expected_size)
-                        .ok_or("配布元の本文が確認済み容量を超えています")?;
-                    output
-                        .write_all(&buffer[..n])
-                        .map_err(|_| "ダウンロード本文を保存できません")?;
-                    digest.update(&buffer[..n]);
-                    progress(count);
-                }
+                Ok(n) => consume(&buffer[..n])?,
                 Err(e)
                     if matches!(
                         e.kind(),
@@ -172,14 +138,8 @@ fn transfer(
         }
     }
     diagnostics
-        .complete_http(status.unwrap().success())
-        .map_err(str::to_owned)?;
-    if count != expected_size
-        || mon_core::hash::sha256_output_hex(digest.finalize()) != expected_hash
-    {
-        return Err("ダウンロード本文の容量・SHA-256が一致しません".into());
-    }
-    Ok(())
+        .complete_http_status(status.unwrap().success(), expected_status)
+        .map_err(str::to_owned)
 }
 
 #[cfg(test)]
@@ -195,12 +155,13 @@ pub(super) fn fixture_fetch(
     let parsed = tauri::Url::parse(url).unwrap();
     assert_eq!(parsed.scheme(), "http");
     assert_eq!(parsed.host_str(), Some("127.0.0.1"));
-    transfer(
-        command(url, "=http"),
+    super::transfer::fetch(
+        url,
+        "=http",
         expected_size,
         expected_hash,
         output,
-        cancelled,
+        &super::transfer::Control::uninterrupted(cancelled),
         progress,
         deadline,
     )
@@ -209,6 +170,7 @@ pub(super) fn fixture_fetch(
 #[cfg(test)]
 pub(super) fn transport_arguments(url: &str) -> Vec<String> {
     command(url, "=https")
+        .unwrap()
         .get_args()
         .map(|s| s.to_string_lossy().into_owned())
         .collect()

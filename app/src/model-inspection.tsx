@@ -52,7 +52,7 @@ type ModelInventoryDeletion = Pick<ModelDeletionControl,
   "canReviewModel" | "reviewUnavailableReason" | "listing" | "canReviewPending" | "reviewPending" |
   "protectedNow" | "unknown" | "rpcBusy" | "retryUnknown" | "reviewModel">;
 
-export function ModelInspectionPanel({ locked, recordingActive, refreshEpoch = 0, runtimeUpdateEpoch = 0, visible = true, stopRequested, deletion, cleanup, onProgressOwnerReady }: { cleanup?: ModelCleanupJob | null; locked: boolean; recordingActive: boolean; refreshEpoch?: number; runtimeUpdateEpoch?: number; visible?: boolean; stopRequested?: boolean; deletion?: ModelInventoryDeletion; onProgressOwnerReady?: (ready: true) => void }) {
+export function ModelInspectionPanel({ locked, recordingActive, refreshEpoch = 0, runtimeUpdateEpoch = 0, visible = true, stopRequested, downloadStopRequested = !recordingActive && (stopRequested ?? locked), deletion, cleanup, onProgressOwnerReady }: { cleanup?: ModelCleanupJob | null; locked: boolean; recordingActive: boolean; refreshEpoch?: number; runtimeUpdateEpoch?: number; visible?: boolean; stopRequested?: boolean; downloadStopRequested?: boolean; deletion?: ModelInventoryDeletion; onProgressOwnerReady?: (ready: true) => void }) {
   const [options, setOptions] = useState<OfficialModelOption[]>([]), [entries, setEntries] = useState<ModelPlacementEntry[]>([]), [profiles, setProfiles] = useState<ModelProfileView[]>([]);
   const runtimeRequestHandled = useRef(0);
   useEffect(() => {
@@ -95,15 +95,19 @@ export function ModelInspectionPanel({ locked, recordingActive, refreshEpoch = 0
   const failure = useRef<unknown>(null);
   const [target, setTarget] = useState(unresolved?.option?.label ?? unresolved?.entry?.modelName ?? "ローカルAI"), [transfer, setTransfer] = useState<TransferProgress | null>(null);
   const [waitingToken, setWaitingToken] = useState<string | null>(null);
+  const [pausedToken, setPausedToken] = useState<string | null>(null);
   const mustStop = recordingActive || (stopRequested ?? locked);
   const mounted = useRef(true), running = useRef(false), blocked = useRef(mustStop);
+  const downloadBlocked = useRef(downloadStopRequested);
+  const finishDownload = useRef<((allowed: boolean) => void) | null>(null);
   blocked.current = mustStop;
+  downloadBlocked.current = downloadStopRequested;
   const historyOperation = useRef(unresolved?.historyOperationId ?? crypto.randomUUID());
   const startedAt = useRef(unresolved?.startedAtMs);
   const lastCleanup = useRef<ModelCleanupJob | null>(null);
   const localProgress = busy || pending
     ? { ...modelProgress(target, pending?.stage === "place" && pending.verifying ? "place_verify" : pending?.stage, transfer,
-      !busy || recovering ? "recovering" : waitingToken === pending?.token ? "queued" : "running", startedAt.current),
+      !busy || recovering ? "recovering" : pausedToken === pending?.token ? "paused" : waitingToken === pending?.token ? "queued" : "running", startedAt.current),
       id: `model:${historyOperation.current}` }
     : null;
   if (cleanup?.id === historyOperation.current) lastCleanup.current = cleanup;
@@ -125,7 +129,23 @@ export function ModelInspectionPanel({ locked, recordingActive, refreshEpoch = 0
   };
   useEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; licenseRequest.current = null; if (unresolved) void invoke("cancel_model_inspection", { token: unresolved.token }).catch(() => {}); };
+    return () => {
+      mounted.current = false; licenseRequest.current = null;
+      finishDownload.current?.(false); finishDownload.current = null;
+      if (unresolved) void invoke("cancel_model_inspection", { token: unresolved.token }).catch(() => {});
+    };
+  }, []);
+  useEffect(() => {
+    if (!isTauri()) return;
+    let active = true;
+    const subscription = listen<{ operationId: string; recipeHash: string; paused: boolean }>("model-download-paused", event => {
+      const pending = unresolved;
+      if (active && pending?.stage === "download" && pending.token === event.payload.operationId
+        && pending.option?.review.recipeHash === event.payload.recipeHash && typeof event.payload.paused === "boolean") {
+        setPausedToken(event.payload.paused ? pending.token : null);
+      }
+    });
+    return () => { active = false; void subscription.then(unlisten => unlisten()).catch(() => {}); };
   }, []);
   useEffect(() => {
     if (!isTauri()) return;
@@ -177,7 +197,15 @@ export function ModelInspectionPanel({ locked, recordingActive, refreshEpoch = 0
     }).catch(cause => { if (active) setError(modelPreparationError(cause)); });
     return () => { active = false; };
   }, [visible, profileId, selectedWhisper?.packageId]);
-  useEffect(() => { if (mustStop && unresolved) void invoke("cancel_model_inspection", { token: unresolved.token }).catch(() => {}); }, [mustStop]);
+  useEffect(() => {
+    if (unresolved && (unresolved.stage === "download" ? downloadStopRequested : mustStop)) {
+      void invoke("cancel_model_inspection", { token: unresolved.token }).catch(() => {});
+    }
+    if (!mustStop || downloadStopRequested) {
+      finishDownload.current?.(!mustStop && !downloadStopRequested);
+      finishDownload.current = null;
+    }
+  }, [mustStop, downloadStopRequested]);
   useEffect(() => { if (!visible || locked || recordingActive || mustStop) closeLicense(); }, [visible, locked, recordingActive, mustStop]);
   const run = async (label: string, action: () => Promise<void>) => {
     if (running.current || locked || blocked.current || !isTauri()) return;
@@ -190,8 +218,12 @@ export function ModelInspectionPanel({ locked, recordingActive, refreshEpoch = 0
   };
   const step = async <T,>(stage: Pending["stage"], action: (token: string) => Promise<T>, context: Omit<Pending, "token" | "stage" | "startedAtMs"> = {}): Promise<T> => {
     if (!mounted.current || blocked.current || unresolved) throw Error("モデルの準備を中断しました。");
-    const token = crypto.randomUUID(); setTransfer(null); setWaitingToken(null); retain({ token, stage, historyOperationId: historyOperation.current, ...context, startedAtMs: startedAt.current! });
+    const token = crypto.randomUUID(); setTransfer(null); setWaitingToken(null); setPausedToken(null); retain({ token, stage, historyOperationId: historyOperation.current, ...context, startedAtMs: startedAt.current! });
     const value = await action(token);
+    if (stage === "download" && mounted.current && blocked.current && !downloadBlocked.current) {
+      const allowed = await new Promise<boolean>(resolve => { finishDownload.current = resolve; });
+      if (!allowed) throw Error("モデルの準備を中断しました。");
+    }
     if (!mounted.current || blocked.current) throw Error("モデルの準備を中断しました。");
     retain(null); return value;
   };

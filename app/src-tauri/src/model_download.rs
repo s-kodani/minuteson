@@ -9,6 +9,8 @@ mod archive_reuse;
 pub(crate) mod catalog;
 mod placement;
 mod reuse;
+mod transfer;
+pub(crate) use transfer::Control as DownloadControl;
 #[cfg(target_os = "macos")]
 mod transport;
 #[cfg(windows)]
@@ -254,12 +256,19 @@ pub(crate) fn download(
         cancelled,
         progress,
         &mut |url, size, hash, file, cancelled, progress| {
-            transport::fetch(url, size, hash, file, cancelled, progress)
+            transfer::fetch_https(
+                url,
+                size,
+                hash,
+                file,
+                &DownloadControl::uninterrupted(cancelled),
+                progress,
+            )
         },
     )
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(test, target_os = "macos"))]
 pub(crate) fn download_with_bundle(
     staging_root: &Path,
     bundle_root: &Path,
@@ -281,7 +290,7 @@ pub(crate) fn download_with_bundle(
     )
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(test, target_os = "macos"))]
 pub(crate) fn download_with_bundle_reuse(
     staging_root: &Path,
     bundle_root: &Path,
@@ -292,6 +301,31 @@ pub(crate) fn download_with_bundle_reuse(
     cancelled: &impl Fn() -> bool,
     progress: &mut impl FnMut(u64, u64),
 ) -> Result<DownloadReceipt, String> {
+    download_macos(
+        staging_root,
+        bundle_root,
+        reusable,
+        operation_id,
+        recipe,
+        expected_recipe_hash,
+        &DownloadControl::uninterrupted(cancelled),
+        progress,
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn download_macos(
+    staging_root: &Path,
+    bundle_root: &Path,
+    reusable: Option<(&Path, &[crate::model_placement::CatalogEntry])>,
+    operation_id: &str,
+    recipe: &Recipe,
+    expected_recipe_hash: &str,
+    control: &DownloadControl<'_>,
+    progress: &mut impl FnMut(u64, u64),
+) -> Result<DownloadReceipt, String> {
+    let cancelled = &|| (control.checkpoint)();
+    check(cancelled)?;
     if recipe.review()?.recipe_hash != expected_recipe_hash {
         return Err("同梱モデルの確認した取得定義と一致しません".into());
     }
@@ -301,7 +335,7 @@ pub(crate) fn download_with_bundle_reuse(
         .any(|source| source.url == crate::model_download_recipe::BUNDLED_WHISPER)
     {
         let mut bundle = crate::model_bundled_runtime::Bundle::open(bundle_root)?;
-        bundle.prepare(bundle_root, recipe, cancelled)?;
+        bundle.prepare_with_pause(bundle_root, recipe, cancelled, control.paused_time)?;
         Some(bundle)
     } else {
         None
@@ -320,25 +354,25 @@ pub(crate) fn download_with_bundle_reuse(
     let candidates = reusable
         .map(|(root, entries)| reuse::candidates(root, entries, recipe))
         .unwrap_or_default();
-    stage(
+    stage_with_control(
         staging_root,
         operation_id,
         recipe,
         expected_recipe_hash,
-        cancelled,
+        control,
         progress,
         &mut |url, size, hash, output, cancelled, report| {
             if url == crate::model_download_recipe::BUNDLED_WHISPER {
                 bundle
                     .as_mut()
                     .ok_or("Whisperの同梱実体を確認できません")?
-                    .fetch(url, size, hash, output, cancelled)
+                    .fetch_with_pause(url, size, hash, output, cancelled, control.paused_time)
             } else if url == crate::model_asr_catalog::URI {
                 crate::model_asr_catalog::fetch(&asr_root, size, hash, output, cancelled)
             } else if let Some(candidate) = candidates.iter().find(|c| c.url == url) {
                 candidate.copy(size, hash, output, cancelled, report)
             } else {
-                transport::fetch(url, size, hash, output, cancelled, report)
+                transfer::fetch_https(url, size, hash, output, control, report)
             }
         },
     )
@@ -354,6 +388,7 @@ type Fetch<'a> = dyn FnMut(
     ) -> Result<(), String>
     + 'a;
 
+#[cfg(test)]
 pub(crate) fn download_platform(
     staging_root: &Path,
     bundle_root: &Path,
@@ -364,31 +399,54 @@ pub(crate) fn download_platform(
     cancelled: &impl Fn() -> bool,
     progress: &mut impl FnMut(u64, u64),
 ) -> Result<DownloadReceipt, String> {
+    download_platform_with_control(
+        staging_root,
+        bundle_root,
+        reusable,
+        operation_id,
+        recipe,
+        expected_recipe_hash,
+        &DownloadControl::uninterrupted(cancelled),
+        progress,
+    )
+}
+
+pub(crate) fn download_platform_with_control(
+    staging_root: &Path,
+    bundle_root: &Path,
+    reusable: Option<(&Path, &[crate::model_placement::CatalogEntry])>,
+    operation_id: &str,
+    recipe: &Recipe,
+    expected_recipe_hash: &str,
+    control: &DownloadControl<'_>,
+    progress: &mut impl FnMut(u64, u64),
+) -> Result<DownloadReceipt, String> {
     #[cfg(target_os = "macos")]
     {
-        download_with_bundle_reuse(
+        download_macos(
             staging_root,
             bundle_root,
             reusable,
             operation_id,
             recipe,
             expected_recipe_hash,
-            cancelled,
+            control,
             progress,
         )
     }
     #[cfg(windows)]
     {
+        check(&|| (control.checkpoint)())?;
         let candidates = reusable
             .map(|(root, entries)| reuse::candidates(root, entries, recipe))
             .unwrap_or_default();
         crate::windows_runtime::validate_recipe(bundle_root, recipe)?;
-        stage(
+        stage_with_control(
             staging_root,
             operation_id,
             recipe,
             expected_recipe_hash,
-            cancelled,
+            control,
             progress,
             &mut |url, size, hash, output, cancelled, report| {
                 if url == crate::model_download_recipe::BUNDLED_WINDOWS {
@@ -396,7 +454,7 @@ pub(crate) fn download_platform(
                 } else if let Some(candidate) = candidates.iter().find(|c| c.url == url) {
                     candidate.copy(size, hash, output, cancelled, report)
                 } else {
-                    transport::fetch(url, size, hash, output, cancelled, report)
+                    transfer::fetch_https(url, size, hash, output, control, report)
                 }
             },
         )
@@ -455,6 +513,27 @@ fn stage(
     progress: &mut impl FnMut(u64, u64),
     fetch: &mut Fetch<'_>,
 ) -> Result<DownloadReceipt, String> {
+    stage_with_control(
+        staging_root,
+        operation_id,
+        recipe,
+        expected_recipe_hash,
+        &DownloadControl::uninterrupted(cancelled),
+        progress,
+        fetch,
+    )
+}
+
+fn stage_with_control(
+    staging_root: &Path,
+    operation_id: &str,
+    recipe: &Recipe,
+    expected_recipe_hash: &str,
+    control: &DownloadControl<'_>,
+    progress: &mut impl FnMut(u64, u64),
+    fetch: &mut Fetch<'_>,
+) -> Result<DownloadReceipt, String> {
+    let cancelled = &|| (control.checkpoint)();
     check(cancelled)?;
     if !uuid::Uuid::parse_str(operation_id).is_ok_and(|id| id.to_string() == operation_id) {
         return Err("ダウンロード操作IDが不正です".into());
@@ -551,7 +630,7 @@ fn stage(
                     .enumerate()
                     .filter_map(|(i, s)| (s.url == source.url).then_some(i))
                     .collect::<Vec<_>>();
-                archive::extract(&archives, &name, &payload, recipe, &indices, cancelled)?;
+                archive::extract(&archives, &name, &payload, recipe, &indices, control)?;
                 if !crate::model_download_recipe::is_bundled(&source.url) {
                     completed += archive_source.expected_size;
                 }
@@ -638,3 +717,40 @@ mod embedded_notice_tests;
 #[cfg(test)]
 #[path = "model_download/archive_reuse_tests.rs"]
 mod archive_reuse_tests;
+
+#[cfg(test)]
+pub(crate) fn stage_http_fixture(
+    root: &Path,
+    operation: &str,
+    recipe: &Recipe,
+    origin: &str,
+    control: &DownloadControl<'_>,
+    progress: &mut impl FnMut(u64, u64),
+) -> Result<DownloadReceipt, String> {
+    let origin = tauri::Url::parse(origin).unwrap();
+    assert_eq!(origin.scheme(), "http");
+    assert_eq!(origin.host_str(), Some("127.0.0.1"));
+    stage_with_control(
+        root,
+        operation,
+        recipe,
+        &recipe.hash()?,
+        control,
+        progress,
+        &mut |url, size, hash, file, _, report| {
+            let path = tauri::Url::parse(url).unwrap();
+            let mut url = origin.clone();
+            url.set_path(path.path());
+            transfer::fetch(
+                url.as_str(),
+                "=http",
+                size,
+                hash,
+                file,
+                control,
+                report,
+                std::time::Duration::from_secs(8),
+            )
+        },
+    )
+}
