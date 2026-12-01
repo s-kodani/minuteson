@@ -41,7 +41,7 @@ impl Local {
             libc::openat(
                 p.root.as_raw_fd(),
                 base.as_ptr(),
-                libc::O_RDWR
+                (if create { libc::O_RDWR } else { libc::O_RDONLY })
                     | libc::O_NOFOLLOW
                     | libc::O_NONBLOCK
                     | libc::O_CLOEXEC
@@ -100,7 +100,9 @@ impl Local {
         }
         // The enclosing placement lease supplies process exclusion. NORMAL
         // mode removes rollback sidecars after each FULL-committed transaction.
-        db.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA locking_mode=NORMAL; BEGIN IMMEDIATE; COMMIT;").map_err(|e|e.to_string())?;
+        if create {
+            db.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA locking_mode=NORMAL; BEGIN IMMEDIATE; COMMIT;").map_err(|e|e.to_string())?;
+        }
         if new {
             let identity = serde_json::to_string(&initial.identity).map_err(|e| e.to_string())?;
             db.execute_batch("BEGIN IMMEDIATE;")
