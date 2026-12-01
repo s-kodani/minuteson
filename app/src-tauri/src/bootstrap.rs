@@ -1325,7 +1325,13 @@ mod windows_tests {
             captured.borrow_mut().push(progress);
         });
         let receipt = review
-            .resume(&bootstrap, &storage, &resumed.confirmation_id, &|| false, &|_| {})
+            .resume(
+                &bootstrap,
+                &storage,
+                &resumed.confirmation_id,
+                &|| false,
+                &|_| {},
+            )
             .unwrap();
         drop(observation);
         assert!(updates.borrow().iter().any(|progress| {

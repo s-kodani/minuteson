@@ -42,7 +42,9 @@ fn relocation_stream(
 }
 
 fn relocation_digest(path: &Path, cancelled: &impl Fn() -> bool) -> Result<(u64, String), String> {
-    digest_file_with(path, |file, size| relocation_stream(file, None, size, cancelled))
+    digest_file_with(path, |file, size| {
+        relocation_stream(file, None, size, cancelled)
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -469,7 +471,11 @@ fn copy_file(
     }
     let mut output = private_file(target)?;
     let (_, hash) = relocation_stream(&mut input, Some(&mut output), node.entry.size, cancelled)?;
-    if node.entry.hash.as_ref().is_some_and(|expected| *expected != hash)
+    if node
+        .entry
+        .hash
+        .as_ref()
+        .is_some_and(|expected| *expected != hash)
         || Proof::read(&crate::native_fs::metadata(&input).map_err(|e| e.to_string())?)?
             != node.proof
         || Proof::read(&crate::native_fs::symlink_metadata(source).map_err(|e| e.to_string())?)?

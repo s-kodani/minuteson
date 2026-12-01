@@ -2,8 +2,7 @@
 //! Activation uses owned placement evidence; old-data deletion is separate.
 use super::*;
 use crate::storage::backup::relocation::{
-    control::ControlHandoff,
-    verify_placed_image_with_controls, Entry, Manifest, NativeSnapshot,
+    control::ControlHandoff, verify_placed_image_with_controls, Entry, Manifest, NativeSnapshot,
 };
 use rusqlite::{params, Connection, OpenFlags};
 use std::collections::BTreeMap;
@@ -777,7 +776,8 @@ impl Placement<'_> {
                 .map(|e| e.relative_path.clone()),
         );
         let total = self.nodes.values().try_fold(0u64, |sum, node| {
-            sum.checked_add(node.entry.size).ok_or("配置容量が範囲外です")
+            sum.checked_add(node.entry.size)
+                .ok_or("配置容量が範囲外です")
         })?;
         let mut completed = 0;
         crate::operation_observation::stage_for("data", "relocation_copy", Some(total), "bytes");
@@ -789,7 +789,12 @@ impl Placement<'_> {
                 if !node.entry.directory {
                     self.check_file(&node, cancelled)?;
                     completed += node.entry.size;
-                    crate::operation_observation::report("relocation_copy", completed, total, "bytes");
+                    crate::operation_observation::report(
+                        "relocation_copy",
+                        completed,
+                        total,
+                        "bytes",
+                    );
                 }
                 continue;
             }
