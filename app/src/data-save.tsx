@@ -25,10 +25,11 @@ function RelocationProgress({ snapshot }: { snapshot: DataSnapshot }) {
   const total = progress?.total || undefined;
   const label = progress?.stage === "relocation_verify_target" ? "移動先の内容を検証中"
     : progress?.stage === "relocation_copy" ? dataPhaseLabel("copying")
+    : progress?.stage === "relocation_preview" ? "会議の件数と移動先の空き容量を確認中"
     : dataPhaseLabel(snapshot.phase);
   const amount = (count: number) => progress?.unit === "files" ? `${count.toLocaleString("ja-JP")} 件` : bytesLabel(count);
   return <div className="operation-progress relocation-progress">
-    <div id={id} role="status">{label}。未完成ファイルは利用できません。</div>
+    <div id={id} role="status">{label}。{progress?.stage !== "relocation_preview" && "未完成ファイルは利用できません。"}</div>
     <progress aria-labelledby={id} max={total} value={total ? progress?.completed : undefined} />
     {progress && (total || progress.completed > 0) && <small>
       {amount(progress.completed)}{total ? ` / ${amount(total)}` : " 処理済み"}
@@ -53,6 +54,7 @@ export function DataSavePanel({ operation, visible, locked, withSavedEdits, onPr
   const [error, setError] = useState("");
   const [unknown, setUnknown] = useState(false);
   const [open, setOpen] = useState(false);
+  const [keepSourceForMove, setKeepSourceForMove] = useState<string | null>(null);
   const [toast, setToast] = useState("");
   const [toastEvent, setToastEvent] = useState("");
   const [toastDetails, setToastDetails] = useState<string | undefined>();
@@ -98,12 +100,13 @@ export function DataSavePanel({ operation, visible, locked, withSavedEdits, onPr
       throw Error(`受付結果を確定できません。別の操作を始めず、同じ操作の結果を確認してください: ${String(cause)}`);
     }
   };
-  const submit = async (action: DataRequest["action"]) => {
+  const submit = async (action: DataRequest["action"], expectedConfirmation?: string) => {
     if (rpcRunning.current || locked || !latest.current.connected || latest.current.snapshot?.busy) return;
     await withSavedEdits(async () => run(async () => {
       const current = latest.current.getSnapshot();
       if (!current) throw Error("操作の状態を再確認してください。");
       const request = dataRequest(current, action);
+      if (expectedConfirmation && request.confirmationId !== expectedConfirmation) throw Error("保存先とコピー元の扱いを再確認してください。");
       await send(request);
     }));
   };
@@ -159,7 +162,7 @@ export function DataSavePanel({ operation, visible, locked, withSavedEdits, onPr
     else await stop();
   };
   const restart = async () => {
-    await confirm({ title: "保存先切替後の終了を確認", target: storage?.meetingRoot ?? s?.relocationReceipt?.destination ?? "切替後の保存先", confirmLabel: "安全に終了する", message: "アプリを安全に終了します。終了後、手動で再起動してください。旧保存先は削除しません。", validate: () => !rpcRunning.current && !latest.current.getSnapshot()?.busy && (!!latest.current.getSnapshot()?.restartRequired || !!conditions.current.storage?.restartRequired), action: () => run(async () => { await invoke("finish_main_close", { quit: true }); }, true), onError: reportFailure });
+    await confirm({ title: "保存先切替後の終了を確認", target: storage?.meetingRoot ?? s?.relocationReceipt?.destination ?? "切替後の保存先", confirmLabel: "安全に終了する", message: s?.relocationReceipt?.deleteSource ? "アプリを安全に終了します。手動で再起動すると、新しい保存先を開いてから、確認済みのコピー元の会議データを削除します。" : "アプリを安全に終了します。終了後、手動で再起動してください。", validate: () => !rpcRunning.current && !latest.current.getSnapshot()?.busy && (!!latest.current.getSnapshot()?.restartRequired || !!conditions.current.storage?.restartRequired), action: () => run(async () => { await invoke("finish_main_close", { quit: true }); }, true), onError: reportFailure });
   };
   const dismiss = async () => {
     if (rpcRunning.current || unknown || latest.current.snapshot?.busy) { setError("処理と結果確認が終わってから閉じてください。"); return; }
@@ -209,6 +212,7 @@ export function DataSavePanel({ operation, visible, locked, withSavedEdits, onPr
   const requestReady = s?.kind !== "deletion" && s?.kind !== "audio_deletion" && s?.kind !== "model_deletion" && !!s?.retryAllowed && !s.attentionRequired;
   const restore = s?.restorePreview;
   const moving = s?.relocationPreview;
+  const deleteSource = !!moving && !moving.pending && keepSourceForMove !== moving.operationId;
   const canPublish = canAct && requestReady && (s?.kind === "backup" || (s?.phase === "ready" && ((!!restore && restore.availableBytes >= restore.requiredBytes) || (!!moving?.resumeAllowed && moving.availableBytes >= moving.requiredBytes))));
   const show = async () => run(async () => { setOpenError(""); if (s?.restoreReceipt) await onShowMeetings(s.restoreReceipt.meetingIds); }, false, "navigation");
   return <>
@@ -223,9 +227,9 @@ export function DataSavePanel({ operation, visible, locked, withSavedEdits, onPr
       </div>
       {storage?.salvageAvailable && <SalvageHistory cleanupUnavailableReason={storage.pendingOperationId ? "保存先を変更するか、変更を取り消してから元データを削除できます。"
         : canAct ? null : "現在は元データを削除できません。保存先の状態と進行中の処理を確認してください。"} />}
-      {storage && <><p>会議保存先: <span className="data-path">{displayNativePath(storage.meetingRoot)}</span></p><p>AIモデル保存先（移動しません）: <span className="data-path">{displayNativePath(storage.modelsRoot)}</span></p>{storage.pendingOperationId && <><p role="alert">未完了の保存先変更があります。旧保存先と途中コピーを保持しています。新たな保存先変更は開始しません。途中コピー: <span className="data-path">{displayNativePath(storage.pendingTarget)}</span></p><button type="button" disabled={!canAct} onClick={() => void choose("relocation", true)}>未完了移動を確認</button></>}{storage.keptMoves.length > 0 && <details><summary>保持した途中コピー（{storage.keptMoves.length} 件）</summary><p>利用中の会議ではありません。ファイルを削除・採用しません。別の保存先変更を開始しても残ります。</p><ul>{storage.keptMoves.map(m => <li key={m.operationId}><span className="data-path">{displayNativePath(m.destination)}</span> — {m.decisionPending ? "保持判断を保存済み。未完了移動を確認して中止を完了してください。" : "保持して中止済み"}</li>)}</ul></details>}</>}
+      {storage && <><p>会議保存先: <span className="data-path">{displayNativePath(storage.meetingRoot)}</span></p><p>AIモデル保存先（移動しません）: <span className="data-path">{displayNativePath(storage.modelsRoot)}</span></p>{storage.pendingOperationId && <><p role="alert">未完了の保存先変更があります。旧保存先と途中コピーを保持しています。新たな保存先変更は開始しません。途中コピー: <span className="data-path">{displayNativePath(storage.pendingTarget)}</span></p><button type="button" disabled={!canAct} onClick={() => void choose("relocation", true)}>未完了移動を確認</button></>}{storage.keptMoves.some(m => m.interrupted) && <p role="alert">保存先の変更が中断されました。現在の保存先で会議を引き続き利用できます。途中コピーの場所は下の一覧で確認できます。</p>}{storage.keptMoves.length > 0 && <details><summary>保持した途中コピー（{storage.keptMoves.length} 件）</summary><p>利用中の会議ではありません。ファイルを削除・採用しません。別の保存先変更を開始しても残ります。</p><ul>{storage.keptMoves.map(m => <li key={m.operationId}><span className="data-path">{displayNativePath(m.destination)}</span> — {m.decisionPending ? "保持判断を保存済み。未完了移動を確認して中止を完了してください。" : m.interrupted ? "中断したコピー" : "保持して中止済み"}</li>)}</ul></details>}</>}
       <ErrorNotice scope="data-save" type="storage-read" active={!!(storageError)}>保存先の確認・変更は利用できません: {storageError}</ErrorNotice>
-      {(s?.restartRequired || storage?.restartRequired) && <p role="alert">保存先切替の書込停止中です。新しい録音・編集・AI処理は開始できません。アプリを終了して再起動してください。現在開いている保存先: <span className="data-path">{displayNativePath(storage?.activeMeetingRoot ?? moving?.source)}</span>。旧保存先は削除しません。</p>}
+      {(s?.restartRequired || storage?.restartRequired) && <p role="alert">保存先切替の書込停止中です。新しい録音・編集・AI処理は開始できません。アプリを終了して再起動してください。現在開いている保存先: <span className="data-path">{displayNativePath(storage?.activeMeetingRoot ?? moving?.source)}</span>。{s?.relocationReceipt?.deleteSource && "再起動後、確認済みのコピー元の会議データを削除します。"}</p>}
       {(s?.restartRequired || storage?.restartRequired) && <button type="button" disabled={rpcBusy || confirm.pending || !!s?.busy} onClick={() => void restart()}>終了する（再起動は手動）</button>}
       {!connected && <p role="status">データ操作の状態を確認できるまで変更操作を停止しています。</p>}
       {availability?.reason && !s?.busy && <p role="status">{availability.reason}。停止・完了後にバックアップ／復元できます。</p>}
@@ -242,12 +246,17 @@ export function DataSavePanel({ operation, visible, locked, withSavedEdits, onPr
     </section>}
     <CommonModal ref={dialog} open={open} blocked={rpcBusy || unknown || !!s?.busy} onDismiss={dismiss} restoreReady={!rpcBusy && !locked && !s?.busy && connected && !!availability?.available} restoreTarget={() => opener.current} className="import-dialog data-dialog" aria-labelledby="data-confirm-title">
       <h2 id="data-confirm-title" ref={heading} tabIndex={-1}>{s?.kind === "relocation" ? moving?.pending ? "未完了移動の確認" : "会議保存先の変更確認" : s?.kind === "backup" ? "バックアップの保存先確認" : "バックアップから追加復元"}</h2>
-      {moving && <><p>{moving.pending ? "続行する場合は元データ・所有台帳・途中コピーを再照合してから切り替えます。「保持して移動を中止」はファイルを消さず、旧保存先を引き続き使います。" : "会議DBと管理音声をコピーして全対象を照合し、保存先を切り替えます。"}切替後は終了して再起動が必要です。旧保存先は削除せず、モデルと起動設定は移動しません。</p><dl className="import-info"><dt>現在の会議保存先</dt><dd className="data-path">{displayNativePath(moving.source)}</dd><dt>{moving.pending ? "途中コピーの保存先" : "新規作成する保存先"}</dt><dd className="data-path">{displayNativePath(moving.destination)}</dd><dt>{moving.pending ? "旧保存先の現在の対象" : "対象"}</dt><dd>会議 {moving.meetingCount} 件・ファイル {moving.fileCount ?? "確認不可"} 件</dd>{moving.copiedPaths !== null && <><dt>照合済みパス</dt><dd>{moving.copiedPaths} / {moving.expectedPaths}</dd></>}{moving.fileCount !== null && <><dt>必要容量（余裕を含む）</dt><dd>{bytesLabel(moving.requiredBytes)}</dd><dt>移動先の空き容量</dt><dd>{bytesLabel(moving.availableBytes)}</dd></>}</dl>{moving.pending ? <p>不明な既存物を採用・削除しません。確認後に対象が変わった場合は再確認してください。</p> : <p>選んだ親フォルダーの下に非公開の新規フォルダーを作成します。既存物は上書きしません。確認後に編集した場合は再確認してください。</p>}<ErrorNotice scope="data-save" type="DataSavePanel-resume" active={!!(moving.resumeReason)}>続行できません: {moving.resumeReason}。コピーを保持して移動を中止できます。</ErrorNotice><ErrorNotice scope="data-save" type="move-capacity" active={moving.availableBytes < moving.requiredBytes}>移動先の空き容量が不足しています。容量を確保して再確認してください。</ErrorNotice></>}
+      {moving && <><p>{moving.pending ? "続行する場合は元データ・所有台帳・途中コピーを再照合してから切り替えます。「保持して移動を中止」はファイルを消さず、旧保存先を引き続き使います。" : "会議DBとファイルをコピーし、移動先の内容を検証してから保存先を切り替えます。"}切替後は終了して再起動が必要です。モデルと起動設定は移動しません。</p><dl className="import-info"><dt>現在の会議保存先</dt><dd className="data-path">{displayNativePath(moving.source)}</dd><dt>{moving.pending ? "途中コピーの保存先" : "新規作成する保存先"}</dt><dd className="data-path">{displayNativePath(moving.destination)}</dd><dt>{moving.pending ? "旧保存先の現在の対象" : "対象"}</dt><dd>会議 {moving.meetingCount} 件・ファイル {moving.fileCount ?? "確認不可"} 件</dd>{moving.copiedPaths !== null && <><dt>照合済みパス</dt><dd>{moving.copiedPaths} / {moving.expectedPaths}</dd></>}{moving.fileCount !== null && <><dt>必要容量（余裕を含む）</dt><dd>{bytesLabel(moving.requiredBytes)}</dd><dt>移動先の空き容量</dt><dd>{bytesLabel(moving.availableBytes)}</dd></>}</dl>{moving.pending ? <p>不明な既存物を採用・削除しません。確認後に対象が変わった場合は再確認してください。</p> : <p>選んだ親フォルダーの下に非公開の新規フォルダーを作成します。既存物は上書きしません。確認後に編集した場合は再確認してください。</p>}<ErrorNotice scope="data-save" type="DataSavePanel-resume" active={!!(moving.resumeReason)}>続行できません: {moving.resumeReason}。コピーを保持して移動を中止できます。</ErrorNotice><ErrorNotice scope="data-save" type="move-capacity" active={moving.availableBytes < moving.requiredBytes}>移動先の空き容量が不足しています。容量を確保して再確認してください。</ErrorNotice></>}
+      {moving && !moving.pending && <div>
+        <label className="move-cleanup-option"><input type="checkbox" checked={deleteSource} disabled={!canAct || !requestReady}
+          aria-describedby="move-cleanup-help" onChange={event => setKeepSourceForMove(event.target.checked ? null : moving.operationId)} />移動後にコピー元のデータを削除する</label>
+        <p id="move-cleanup-help">{deleteSource ? "新しい保存先で再起動したあと、元の保存先の会議DBと照合済みの登録ファイルを削除します。所有を確認できないファイルは残します。" : "元の保存先の会議データを残します。"}</p>
+      </div>}
       {s?.backupPreview && <><p>{s.backupPreview.replacesExisting ? "次の既存ファイルを上書きします。元のファイルは置き換えられます。" : "次の保存先にバックアップを作成します。"}</p><p className="data-path">{displayNativePath(s.backupPreview.destination)}</p></>}
       {restore && <>{restore.deletedAudioMeetingCount > 0 && <p role="alert">音声削除済みの会議 {restore.deletedAudioMeetingCount} 件・音声資産 {restore.deletedAudioAssetCount} 件を含みます。保存済み文書と音声の欠落情報を追加しますが、削除済み音声の再生・再解析はできません。</p>}<p>会議 {restore.meetingTitles.length} 件を追加します。現在の会議は置き換えません。同じ会議も新しい別会議として復元されます。</p><dl className="import-info"><dt>必要容量（余裕を含む）</dt><dd>{bytesLabel(restore.requiredBytes)}</dd><dt>保存先の空き容量</dt><dd>{bytesLabel(restore.availableBytes)}</dd></dl><details><summary>追加する会議</summary><ul>{restore.meetingTitles.map((title, i) => <li key={i}>{title}</li>)}</ul></details>{restore.registry && <p>人物 {restore.registry.people} 人・登録した声 {restore.registry.samples} 件（音声あり {restore.registry.audio} 件）・話者と人物の紐付き {restore.registry.links} 件を追加します。同名の既存人物とは統合しません。</p>}<p>AIモデル本体は追加しません。</p><ErrorNotice scope="data-save" type="restore-capacity" active={restore.availableBytes < restore.requiredBytes}>保存先の空き容量が不足しています。容量を確保して再検証してください。</ErrorNotice></>}
 
       <p>編集内容の保存を待ってから実行します。公開後の結果は取消で削除しません。</p>
-      <div className="analysis-actions"><button type="button" disabled={!canPublish} onClick={() => void submit("publish")}>{s?.kind === "relocation" ? moving?.pending ? "照合して移動を続行" : "コピーして保存先を切替" : s?.kind === "backup" ? s.backupPreview?.replacesExisting ? "上書きして作成" : "作成する" : "追加して復元"}</button>{moving?.pending && <button type="button" className="secondary" disabled={!canAct || !requestReady || s?.phase !== "ready"} onClick={() => void submit("keep")}>保持して移動を中止</button>}{unknown && <><button type="button" disabled={rpcBusy || locked || !!s?.busy} onClick={() => void retryUnknown()}>同じ操作の結果を確認</button><button type="button" className="small-secondary" disabled={rpcBusy || !s?.token} onClick={() => void cancel()}>同じ操作を取り消して確認</button></>}{s?.kind === "restore" && <button type="button" className="small-secondary" disabled={!canAct || !requestReady} onClick={() => void submit("refresh")}>同じバックアップを再検証</button>}{s?.kind === "relocation" && <button type="button" className="small-secondary" disabled={!canAct || !requestReady} onClick={() => void submit("refresh")}>同じ保存先を再確認</button>}<button type="button" className="small-secondary" disabled={rpcBusy || !!s?.busy || unknown} data-dialog-cancel onClick={() => void dismiss()}>取り消して閉じる</button></div>
+      <div className="analysis-actions"><button type="button" disabled={!canPublish} onClick={() => void submit(deleteSource ? "publish_and_delete_source" : "publish", moving?.confirmationId)}>{s?.kind === "relocation" ? moving?.pending ? "照合して移動を続行" : "コピーして保存先を切替" : s?.kind === "backup" ? s.backupPreview?.replacesExisting ? "上書きして作成" : "作成する" : "追加して復元"}</button>{moving?.pending && <button type="button" className="secondary" disabled={!canAct || !requestReady || s?.phase !== "ready"} onClick={() => void submit("keep")}>保持して移動を中止</button>}{unknown && <><button type="button" disabled={rpcBusy || locked || !!s?.busy} onClick={() => void retryUnknown()}>同じ操作の結果を確認</button><button type="button" className="small-secondary" disabled={rpcBusy || !s?.token} onClick={() => void cancel()}>同じ操作を取り消して確認</button></>}{s?.kind === "restore" && <button type="button" className="small-secondary" disabled={!canAct || !requestReady} onClick={() => void submit("refresh")}>同じバックアップを再検証</button>}{s?.kind === "relocation" && <button type="button" className="small-secondary" disabled={!canAct || !requestReady} onClick={() => void submit("refresh")}>同じ保存先を再確認</button>}<button type="button" className="small-secondary" disabled={rpcBusy || !!s?.busy || unknown} data-dialog-cancel onClick={() => void dismiss()}>取り消して閉じる</button></div>
     </CommonModal>
   </>;
 }

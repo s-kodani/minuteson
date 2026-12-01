@@ -4,6 +4,7 @@ use super::{
     intent::removal::{self, renewal},
     Directory,
 };
+use crate::storage::deletion::startup::{archived, ArchivedReceipts};
 use crate::storage::Storage;
 use rusqlite::{params, Connection};
 use std::{collections::BTreeMap, path::Path};
@@ -40,12 +41,22 @@ fn absent(
     Ok(true)
 }
 
-pub(in crate::storage) fn inspect(
+#[cfg(test)]
+fn inspect(
     db: &Connection,
     anchor: &crate::storage::deletion::fs::RootAnchor,
     root: Option<&Path>,
 ) -> Result<Vec<(String, &'static str)>, String> {
-    let mut query = db.prepare("SELECT CASE WHEN typeof(id)='text' AND length(CAST(id AS BLOB))<=256 THEN id END,CASE WHEN length(CAST(target_manifest_json AS BLOB))<=65536 THEN target_manifest_json END,CASE WHEN length(CAST(progress_json AS BLOB))<=4096 THEN progress_json END,state,rowid FROM maintenance_operations WHERE kind='delete_assets' AND state IN ('completed','recovered') AND rowid>=?1 ORDER BY rowid LIMIT 256").map_err(|e| e.to_string())?;
+    inspect_with_archive(db, anchor, root, None)
+}
+
+pub(in crate::storage) fn inspect_with_archive(
+    db: &Connection,
+    anchor: &crate::storage::deletion::fs::RootAnchor,
+    root: Option<&Path>,
+    archive: Option<&ArchivedReceipts>,
+) -> Result<Vec<(String, &'static str)>, String> {
+    let mut query = db.prepare("SELECT CASE WHEN typeof(id)='text' AND length(CAST(id AS BLOB))<=256 THEN id END,CASE WHEN length(CAST(target_manifest_json AS BLOB))<=65536 THEN target_manifest_json END,CASE WHEN length(CAST(progress_json AS BLOB))<=4096 THEN progress_json END,state,rowid,target_hash FROM maintenance_operations WHERE kind='delete_assets' AND state IN ('completed','recovered') AND rowid>=?1 ORDER BY rowid LIMIT 256").map_err(|e| e.to_string())?;
     let mut cursor = Some(i64::MIN);
     let mut attention = Vec::new();
     let mut linked: BTreeMap<String, Result<Vec<String>, String>> = BTreeMap::new();
@@ -71,6 +82,17 @@ pub(in crate::storage) fn inspect(
                 let json = json.ok_or("モデル削除履歴が容量上限を超えています")?;
                 let progress = progress.ok_or("モデル削除進捗が容量上限を超えています")?;
                 let state: String = row.get(3).map_err(|e| e.to_string())?;
+                if archived(
+                    archive,
+                    &operation,
+                    "delete_assets",
+                    &state,
+                    &json,
+                    &progress,
+                    row,
+                )? {
+                    return Ok(None);
+                }
                 if state == "recovered" {
                     let route: serde_json::Value =
                         serde_json::from_str(&json).map_err(|e| e.to_string())?;

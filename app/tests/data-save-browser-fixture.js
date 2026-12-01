@@ -82,13 +82,14 @@ export const dataSaveIPC = async (command, args) => {
     if (f.blocker || f.snapshot.busy) throw Error("処理の停止・完了を待ってください");
     const token = crypto.randomUUID(), confirmationId = crypto.randomUUID();
     f.lastRequest = null;
-    await f.changed({ ...idle, revision: f.snapshot.revision, token, kind: args.kind, busy: true, phase: "verifying" });
+    await f.changed({ ...idle, revision: f.snapshot.revision, token, kind: args.kind, busy: true, phase: "verifying",
+      progress: args.kind === "relocation" ? { stage: "relocation_preview", completed: 0, total: null, unit: "files" } : null });
     const ready = async () => {
       if (f.snapshot.phase === "cancelling") return f.changed({ phase: "cancelled", busy: false });
       if (f.previewMode === "invalid") return f.changed({ phase: "failed", busy: false, errorMessage: "不正な形式またはハッシュです" });
       if (f.previewMode === "cancel") return f.changed({ phase: "idle", busy: false });
       if (f.readyBlocker) f.blocker = f.readyBlocker;
-      await f.changed({ phase: "ready", busy: false, retryAllowed: true,
+      await f.changed({ phase: "ready", busy: false, retryAllowed: true, progress: null,
         backupPreview: args.kind === "backup" ? { confirmationId, destination: "/safe/会議.monbackup", replacesExisting: f.replacesExisting } : null,
         restorePreview: args.kind === "restore" ? { confirmationId, batchId: crypto.randomUUID(), archiveId: f.archiveId, meetingTitles: ["点検会議", "計画会議"], registry:{people:1,samples:2,audio:2,links:2}, deletedAudioMeetingCount: f.deletedAudioMeetingCount, deletedAudioAssetCount: f.deletedAudioAssetCount, requiredBytes: 32 * 1024 * 1024, availableBytes: f.previewMode === "capacity" ? 0 : 1024 * 1024 * 1024 } : null,
         relocationPreview: args.kind === "relocation" ? { confirmationId, operationId: crypto.randomUUID(), source: "/safe/root", destination: "/safe/chosen/MON-meetings-new", meetingCount: 3, fileCount: 8, requiredBytes: 64 * 1024 * 1024, availableBytes: f.previewMode === "capacity" ? 0 : 1024 * 1024 * 1024, pending: false, resumeAllowed: true, resumeReason: null, copiedPaths: null, expectedPaths: null } : null });
@@ -120,12 +121,15 @@ export const dataSaveIPC = async (command, args) => {
       if (f.mode === "forged") return { ...structuredClone(f.snapshot), revision: f.snapshot.revision + 1, phase: "completed", retryAllowed: false, restartRequired: true, relocationReceipt: { operationId: crypto.randomUUID(), source: p.source, destination: p.destination, restartRequired: true, retained: false } };
       await f.changed({ phase: "copying", busy: true, retryAllowed: false });
       const finish = async () => {
+        if (f.snapshot.phase === "cancelling" && f.mode === "directDelay") {
+          return f.changed({ phase: "cancelled", busy: false, retryAllowed: false, progress: null, relocationPreview: null });
+        }
         if ((f.snapshot.phase === "cancelling" && f.mode !== "cancelRace") || f.mode === "attention") { f.pendingMove = structuredClone(p); return f.changed({ phase: "attention", busy: false, attentionRequired: true, errorMessage: "旧保存先と途中コピーを保持します" }); }
         f.published++;
         f.pendingMove = null;
-        await f.changed({ phase: "completed", busy: false, restartRequired: true, relocationReceipt: { operationId: p.operationId, source: p.source, destination: p.destination, restartRequired: true, retained: false } });
+        await f.changed({ phase: "completed", busy: false, restartRequired: true, relocationReceipt: { operationId: p.operationId, source: p.source, destination: p.destination, restartRequired: true, retained: false, deleteSource: r.action === "publish_and_delete_source" } });
       };
-      if (["delay", "cancelRace", "lostDelay"].includes(f.mode)) f.complete = finish; else setTimeout(() => void finish(), 50);
+      if (["delay", "directDelay", "cancelRace", "lostDelay"].includes(f.mode)) f.complete = finish; else setTimeout(() => void finish(), 50);
       if (["lost", "lostDelay"].includes(f.mode)) throw Error("模擬保存先切替の応答喪失");
       return structuredClone(f.snapshot);
     }

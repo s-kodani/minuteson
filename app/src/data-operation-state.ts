@@ -5,7 +5,7 @@ import { assertDeletionPreview, assertDeletionReceipt, type DeletionPreview, typ
 import { assertAudioDeletionPreview, assertAudioDeletionReceipt, type AudioDeletionPreview, type AudioDeletionReceipt } from "./audio-deletion-operation-state.ts";
 export type DataKind = "backup" | "restore" | "relocation" | "deletion" | "audio_deletion" | "model_deletion";
 export interface MovePreview { confirmationId: string; operationId: string; source: string; destination: string; meetingCount: number; fileCount: number | null; requiredBytes: number; availableBytes: number; pending: boolean; resumeAllowed: boolean; resumeReason: string | null; copiedPaths: number | null; expectedPaths: number | null }
-export interface MoveReceipt { operationId: string; source: string; destination: string; restartRequired: boolean; retained: boolean }
+export interface MoveReceipt { operationId: string; source: string; destination: string; restartRequired: boolean; retained: boolean; deleteSource?: boolean }
 export interface BackupPreview { confirmationId: string; destination: string; replacesExisting: boolean }
 export interface RegistryCounts { people: number; samples: number; audio: number; links: number }
 export interface RestorePreview {
@@ -32,7 +32,7 @@ export interface DataSnapshot { progress?: StageProgress | null; modelDeletionPr
   audioDeletionPreview?: AudioDeletionPreview | null; audioDeletionReceipt?: AudioDeletionReceipt | null;
   errorMessage: string | null; attentionRequired: boolean; retryAllowed: boolean;
 }
-export interface DataRequest { token: string; confirmationId: string; action: "refresh" | "publish" | "keep" | "delete_including_unregistered" | "review_remaining" }
+export interface DataRequest { token: string; confirmationId: string; action: "refresh" | "publish" | "publish_and_delete_source" | "keep" | "delete_including_unregistered" | "review_remaining" }
 export interface DataJob { snapshot: DataSnapshot; startedAtMs: number; finishedAtMs: number | null }
 export function assertDataJobs(value: unknown): asserts value is DataJob[] {
   if (!Array.isArray(value)) throw Error("データジョブ一覧を確認できません。");
@@ -121,6 +121,7 @@ export function assertDataSnapshot(s: DataSnapshot): void {
     const r = s.relocationReceipt, p = s.relocationPreview;
     if (!r || s.kind !== "relocation" || !uuid.test(r.operationId) || !path(r.source) || !path(r.destination) || r.source === r.destination
       || typeof r.retained !== "boolean" || r.restartRequired !== !r.retained || s.restartRequired !== r.restartRequired
+      || (r.deleteSource !== undefined && (typeof r.deleteSource !== "boolean" || (r.deleteSource && (r.retained || p?.pending))))
       || !p || (r.retained && !p.pending) || p.operationId !== r.operationId || p.source !== r.source || p.destination !== r.destination) fail();
   }
   if (s.deletionPreview != null) { assertDeletionPreview(s.deletionPreview); if (s.kind !== "deletion") fail(); }
@@ -156,6 +157,7 @@ export function acceptDataSnapshot(current: DataSnapshot | null, next: DataSnaps
 }
 export function dataRequest(s: DataSnapshot, action: DataRequest["action"]): DataRequest {
   assertDataSnapshot(s);
+  if (action === "publish_and_delete_source" && (s.kind !== "relocation" || !s.relocationPreview || s.relocationPreview.pending)) throw Error("コピー元の削除を含む保存先変更を再確認してください。");
   if (s.kind === "audio_deletion") {
     const p = s.audioDeletionPreview;
     if (!s.token || !p || s.busy || s.audioDeletionReceipt || (s.restartRequired && !p.pending)) throw Error("音声削除の現在の状態を再確認してください。");
@@ -199,7 +201,7 @@ export function dataRequest(s: DataSnapshot, action: DataRequest["action"]): Dat
   const keepingMove = action === "keep" && s.kind === "relocation" && s.relocationPreview?.pending;
   if (action === "keep" && (!keepingMove || s.phase !== "ready")) throw Error("最新の確認内容を再確認してください。");
   if (action === "publish" && s.kind === "restore" && (s.phase !== "ready" || !s.restorePreview || s.restorePreview.availableBytes < s.restorePreview.requiredBytes)) throw Error("復元内容と容量を再確認してください。");
-  if (action === "publish" && s.kind === "relocation" && (s.phase !== "ready" || !s.relocationPreview?.resumeAllowed || s.relocationPreview.availableBytes < s.relocationPreview.requiredBytes)) throw Error("保存先と容量を再確認してください。");
+  if ((action === "publish" || action === "publish_and_delete_source") && s.kind === "relocation" && (s.phase !== "ready" || !s.relocationPreview?.resumeAllowed || s.relocationPreview.availableBytes < s.relocationPreview.requiredBytes)) throw Error("保存先と容量を再確認してください。");
   return { token: s.token, confirmationId: id, action };
 }
 export const dataPhaseLabel = (phase: string) => ({ idle: "操作を選択", choosing: "ファイル・フォルダー選択中", reading: "バックアップを読み込み中", verifying: "内容と空き容量を確認中", reconstructing: "追加する会議を確認中", copying: "会議データと音声をコピー中", handoff: "新しい保存先に切り替えられるか確認中", switching: "保存先を切替中", ready: "確認待ち", publishing: "保存を確定中", completed: "完了", failed: "要対応", cancelling: "安全に取消中", cancelled: "取消済み", discarding: "確認用コピーを整理中", attention: "保存結果の確認が必要" } as Record<string, string>)[phase] ?? phase;

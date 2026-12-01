@@ -11,7 +11,7 @@ test("database startup admits only current or exact prior layouts before journal
   const admission = source.indexOf("empty_or_current_database(&connection)?");
   const initialization = source.indexOf("initialize_database_with_guidance(&mut connection, true)");
   assert(journal >= 0 && admission >= 0 && admission < journal);
-  assert(initialization >= 0 && initialization < source.indexOf("deletion::startup::inspect(&connection"));
+  assert(initialization >= 0 && initialization < source.search(/deletion::startup::inspect\(\s*&connection/u));
   assert.match(source, /schema_43::verify_startup\(connection\)\?/);
   assert.doesNotMatch(source + adapter + diagnostics + jobFormat, /apply_migrations|skip\(applied\)|pending upgrade|PRAGMA writable_schema/);
 });

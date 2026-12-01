@@ -382,11 +382,12 @@ impl Work {
                         Action::Refresh => {
                             prepared.refresh(bootstrap, storage, cancelled, progress)?
                         }
-                        Action::Publish => {
-                            completion.relocation = Some(prepared.publish(
+                        Action::Publish | Action::PublishAndDeleteSource => {
+                            completion.relocation = Some(prepared.publish_with_cleanup(
                                 bootstrap,
                                 storage,
                                 &request.confirmation_id,
+                                request.action == Action::PublishAndDeleteSource,
                                 cancelled,
                                 progress,
                             )?)
@@ -637,6 +638,9 @@ impl Work {
                                     cancelled,
                                 )?)
                             }
+                            Action::PublishAndDeleteSource => {
+                                return Err("この確認はコピー元の削除を許可しません".into())
+                            }
                         }
                         Ok(())
                     }));
@@ -690,6 +694,9 @@ impl Work {
                                     cancelled,
                                 )?)
                             }
+                            Action::PublishAndDeleteSource => {
+                                return Err("この確認はコピー元の削除を許可しません".into())
+                            }
                         }
                         Ok(())
                     }));
@@ -740,6 +747,9 @@ impl Work {
                                         cancelled,
                                     )?,
                                 )
+                            }
+                            Action::PublishAndDeleteSource => {
+                                return Err("この確認はコピー元の削除を許可しません".into())
                             }
                         }
                         Ok(())

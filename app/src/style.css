@@ -200,6 +200,7 @@
 .model-deletion-paths li { padding: .5rem 0; }
 .model-deletion-dialog h2:focus { outline: 2px solid var(--focus); outline-offset: 4px; }
 .deletion-dialog label { display: flex; gap: .6rem; align-items: flex-start; margin: .75rem 0; }
+.data-dialog .move-cleanup-option { display: flex; align-items: center; gap: 8px; margin-block: 12px; }
 .deletion-dialog input[type="checkbox"] { flex: 0 0 auto; margin-top: .25rem; }
 .deletion-dialog .analysis-actions { position: static; }
 .deletion-trigger { color: var(--danger-text); }

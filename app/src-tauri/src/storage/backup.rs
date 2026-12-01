@@ -130,6 +130,24 @@ impl Maintenance<'_> {
     fn fail_closed(&self) {
         self.unresolved.set(true);
     }
+
+    fn retire(&self, cancelled: &impl Fn() -> bool) -> Result<(), String> {
+        let storage = self.storage;
+        let db = storage
+            .connection
+            .lock()
+            .map_err(|_| "DBロックを取得できません")?;
+        check_cancelled(cancelled)?;
+        if self.unresolved.get()
+            || !storage.maintenance.load(Ordering::Acquire)
+            || !db.is_autocommit()
+        {
+            return Err("旧保存先の書込停止を確認できません".into());
+        }
+        db.flush_prepared_statement_cache();
+        storage.retired.store(true, Ordering::Release);
+        Ok(())
+    }
 }
 
 impl Drop for Maintenance<'_> {
@@ -186,9 +204,15 @@ pub(super) struct StagedAsset {
 
 impl Storage {
     fn backup_maintenance(&self) -> Result<Maintenance<'_>, String> {
+        self.enter_backup_maintenance(true)
+    }
+
+    fn enter_backup_maintenance(&self, recover_voice: bool) -> Result<Maintenance<'_>, String> {
         let voice = self.lock_voice_audio()?;
         self.require_data_writable()?;
-        self.recover_voice_audio()?;
+        if recover_voice {
+            self.recover_voice_audio()?;
+        }
         let mut db = self
             .connection
             .lock()
@@ -251,6 +275,7 @@ impl Storage {
             } if matches!(
                 pragma_name,
                 "foreign_keys"
+                    | "data_version"
                     | "user_version"
                     | "schema_version"
                     | "page_count"
@@ -371,10 +396,19 @@ fn snapshot_database(
     database: &Path,
     cancelled: &impl Fn() -> bool,
 ) -> Result<(), String> {
+    snapshot_database_at(storage, database, cancelled, |_, _| Ok(()))
+}
+
+fn snapshot_database_at(
+    storage: &Storage,
+    database: &Path,
+    cancelled: &impl Fn() -> bool,
+    created: impl FnOnce(&Path, &File) -> Result<(), String>,
+) -> Result<(), String> {
     // create_new/private permissions before SQLite opens the image.
-    private_file(database)?
-        .sync_all()
-        .map_err(|e| e.to_string())?;
+    let file = private_file(database)?;
+    created(database, &file)?;
+    drop(file);
     {
         let db = storage
             .connection
@@ -391,7 +425,11 @@ fn snapshot_database(
             database.parent().ok_or("DB一時領域が不正です")?,
             u64::try_from(required).map_err(|_| "DBサイズが範囲外です")?,
         )?;
-        let mut target = Connection::open(database).map_err(|e| e.to_string())?;
+        let mut target = Connection::open_with_flags(
+            database,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )
+        .map_err(|e| e.to_string())?;
         target
             .execute_batch("PRAGMA journal_mode=MEMORY; PRAGMA synchronous=FULL;")
             .map_err(|e| e.to_string())?;
@@ -459,7 +497,9 @@ fn check_capacity(path: &Path, bytes: u64) -> Result<(), String> {
 fn read_only(path: &Path) -> Result<Connection, String> {
     let db = Connection::open_with_flags(
         path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX
+            | OpenFlags::SQLITE_OPEN_NOFOLLOW,
     )
     .map_err(|e| e.to_string())?;
     db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA query_only=ON;")

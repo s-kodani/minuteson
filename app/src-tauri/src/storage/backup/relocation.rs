@@ -22,6 +22,9 @@ const MAX_ROWS: usize = 2_000_000;
 const MAX_MANIFEST: usize = 64 * 1024 * 1024;
 const RELOCATION_BUFFER_BYTES: u64 = 1024 * 1024;
 
+#[cfg(any(windows, target_os = "macos"))]
+pub(crate) mod direct;
+
 pub(crate) fn relocation_buffer(size: u64) -> Vec<u8> {
     vec![0; size.clamp(1, RELOCATION_BUFFER_BYTES) as usize]
 }
@@ -84,7 +87,7 @@ pub(crate) struct Manifest {
     pub database_hash: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Identity(u64, u64, std::time::SystemTime);
 impl Identity {
     fn read(m: &Metadata) -> Result<Self, String> {
@@ -95,7 +98,7 @@ impl Identity {
         ))
     }
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Proof {
     identity: Identity,
     mode: u32,
@@ -460,6 +463,16 @@ fn copy_file(
     node: &Observed,
     cancelled: &impl Fn() -> bool,
 ) -> Result<String, String> {
+    copy_file_to(source, target, node, cancelled, |_, _| Ok(())).map(|result| result.0)
+}
+
+fn copy_file_to(
+    source: &Path,
+    target: &Path,
+    node: &Observed,
+    cancelled: &impl Fn() -> bool,
+    created: impl FnOnce(&Path, &File) -> Result<(), String>,
+) -> Result<(String, Proof), String> {
     directory(source.parent().ok_or("移動元の親がありません")?)?;
     let mut input = OpenOptions::new()
         .read(true)
@@ -470,6 +483,7 @@ fn copy_file(
         return Err("移動元のファイルが確認後に変更されています".into());
     }
     let mut output = private_file(target)?;
+    created(target, &output)?;
     let (_, hash) = relocation_stream(&mut input, Some(&mut output), node.entry.size, cancelled)?;
     if node
         .entry
@@ -484,8 +498,8 @@ fn copy_file(
         return Err("移動元の内容・実体がコピー中に変更されています".into());
     }
     directory(source.parent().ok_or("移動元の親がありません")?)?;
-    crate::native_fs::sync_handle(&output).map_err(|e| e.to_string())?;
-    Ok(hash)
+    let written = seal_written_file(target, output)?;
+    Ok((hash, written))
 }
 
 impl Storage {
@@ -601,21 +615,7 @@ impl NativeSnapshot<'_> {
     ) -> Result<(), String> {
         self.verify(cancelled)?;
         self.verify_source(cancelled)?;
-        let storage = self.maintenance.storage;
-        let db = storage
-            .connection
-            .lock()
-            .map_err(|_| "DBロックを取得できません")?;
-        check(cancelled)?;
-        if self.maintenance.unresolved.get()
-            || !storage.maintenance.load(Ordering::Acquire)
-            || !db.is_autocommit()
-        {
-            return Err("旧保存先の検証済み書込停止を確認できません".into());
-        }
-        db.flush_prepared_statement_cache();
-        storage.retired.store(true, Ordering::Release);
-        Ok(())
+        self.maintenance.retire(cancelled)
     }
     pub(crate) fn source_root(&self) -> &Path {
         &self.maintenance.storage.root

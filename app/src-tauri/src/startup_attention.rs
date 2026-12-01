@@ -95,6 +95,8 @@ pub(crate) struct Report {
     #[serde(skip_serializing_if = "Option::is_none")]
     recording_recovery: Option<crate::operation_observation::Progress>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    move_cleanup: Option<crate::operation_observation::Progress>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     reset: Option<crate::startup_reset::Availability>,
 }
 pub(crate) struct Startup(Mutex<Report>);
@@ -114,11 +116,29 @@ impl Default for Startup {
             common_write_hold: false,
             recovery: None,
             recording_recovery: None,
+            move_cleanup: None,
             reset: None,
         }))
     }
 }
 impl Startup {
+    #[cfg(any(target_os = "macos", windows))]
+    pub(crate) fn move_cleanup_progress(&self, progress: Option<(u64, u64)>) {
+        if let Ok(mut state) = self.0.lock() {
+            if state.phase == Phase::Starting {
+                state.move_cleanup =
+                    progress.map(
+                        |(completed, total)| crate::operation_observation::Progress {
+                            stage: "deleting_move_source".into(),
+                            completed,
+                            total: Some(total),
+                            unit: "files",
+                        },
+                    );
+            }
+        }
+    }
+
     pub(crate) fn ready_for_work(&self) -> bool {
         self.snapshot().is_ok_and(|s| s.phase == Phase::Ready)
     }
@@ -165,6 +185,7 @@ impl Startup {
             Phase::Ready
         };
         state.failure = failure;
+        state.move_cleanup = None;
         Ok(())
     }
     pub(crate) fn ready(&self) -> Result<(), String> {

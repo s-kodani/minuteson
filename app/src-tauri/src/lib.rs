@@ -402,6 +402,23 @@ pub fn run() {
                         internal_logs::report_error(category, &error);
                     }
                 };
+                #[cfg(any(target_os = "macos", windows))]
+                {
+                    let startup = handle.state::<startup_attention::Startup>();
+                    let selection = handle.state::<bootstrap::Bootstrap>();
+                    let cleaned =
+                        selection.cleanup_old_copy_after_startup(&storage, &|completed, total| {
+                            startup.move_cleanup_progress(Some((completed, total)));
+                        });
+                    startup.move_cleanup_progress(None);
+                    match cleaned {
+                        Ok(Some(notice)) => {
+                            storage.startup_diagnostic(None, "move_cleanup", &notice)
+                        }
+                        Ok(None) => {}
+                        Err(error) => recover("move_cleanup", Err(error)),
+                    }
+                }
                 #[cfg(any(unix, windows))]
                 if !storage.common_write_hold() {
                     recover(
