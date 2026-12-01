@@ -497,13 +497,14 @@ fn advance(
 
 fn result_file(
     request: &Request<'_>,
+    result_directory: &Path,
     id: Uuid,
     size: u64,
     cancelled: &impl Fn() -> bool,
 ) -> Result<ResultFile, String> {
     #[cfg(unix)]
     use std::os::unix::fs::MetadataExt;
-    let path = request.directory.join("result.json");
+    let path = result_directory.join("result.json");
     let metadata = crate::native_fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
     if metadata.uid() != crate::native_fs::current_owner()?
         || metadata.nlink() != 1
@@ -746,7 +747,7 @@ fn receive_events(
 
 pub(super) fn run(
     request: &Request<'_>,
-    mut attempt: Attempt,
+    attempt: Attempt,
     cancelled: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(Progress) -> Result<(), String>,
 ) -> Result<Option<ResultFile>, String> {
@@ -764,6 +765,30 @@ pub(super) fn run(
         Err(_) if cancelled() => return Ok(None),
         Err(error) => return Err(error),
     };
+    // 全体入力ワーカーとの既存の契約では、起動ディレクトリに結果を出す。
+    // Store で仮想化された一時パスを実パスに展開すると長くなるため、起動には元の表記を使う。
+    let stage = tempfile::Builder::new()
+        .prefix("mon-whisper-")
+        .tempdir()
+        .map_err(|error| error.to_string())?;
+    let result = run_worker(request, stage.path(), attempt, watched, cancelled, progress);
+    let cleanup = stage.close().map_err(|error| error.to_string());
+    result.and_then(|output| cleanup.map(|()| output))
+}
+
+fn run_worker(
+    request: &Request<'_>,
+    result_directory: &Path,
+    mut attempt: Attempt,
+    watched: Vec<StableFile>,
+    cancelled: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(Progress) -> Result<(), String>,
+) -> Result<Option<ResultFile>, String> {
+    let launch_directory =
+        std::path::absolute(result_directory).map_err(|error| error.to_string())?;
+    let result_directory = launch_directory
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
     let log = request.directory.join("worker.log");
     let stderr = OpenOptions::new()
         .write(true)
@@ -776,7 +801,7 @@ pub(super) fn run(
         .env_clear()
         .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
         .env("LANG", "en_US.UTF-8")
-        .current_dir(request.directory)
+        .current_dir(&launch_directory)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(stderr)
@@ -837,7 +862,7 @@ pub(super) fn run(
     for file in watched {
         file.verify()?;
     }
-    let result = result_file(request, attempt.id, size, &cancelled);
+    let result = result_file(request, &result_directory, attempt.id, size, &cancelled);
     if cancelled() {
         return Ok(None);
     }

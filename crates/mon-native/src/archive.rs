@@ -3,7 +3,9 @@
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(test)]
+use std::time::Instant;
 
 #[derive(Clone, Copy)]
 pub struct Policy {
@@ -63,10 +65,14 @@ fn reserved(name: &str) -> bool {
             && stem.len() == 4
             && matches!(stem.as_bytes()[3], b'1'..=b'9'))
 }
-fn check(cancelled: &dyn Fn() -> bool, started: Instant, deadline: Duration) -> Result<(), String> {
+fn check(
+    cancelled: &dyn Fn() -> bool,
+    elapsed: &dyn Fn() -> Duration,
+    deadline: Duration,
+) -> Result<(), String> {
     if cancelled() {
         Err("モデルダウンロードを中断しました".into())
-    } else if started.elapsed() >= deadline {
+    } else if elapsed() >= deadline {
         Err("アーカイブ読取の時間上限を超えました".into())
     } else {
         Ok(())
@@ -75,13 +81,13 @@ fn check(cancelled: &dyn Fn() -> bool, started: Instant, deadline: Duration) -> 
 struct Bounded<'a> {
     inner: Box<dyn Read + 'a>,
     cancelled: &'a dyn Fn() -> bool,
-    started: Instant,
+    elapsed: &'a dyn Fn() -> Duration,
     deadline: Duration,
     remaining: u64,
 }
 impl Read for Bounded<'_> {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
-        check(self.cancelled, self.started, self.deadline).map_err(io::Error::other)?;
+        check(self.cancelled, self.elapsed, self.deadline).map_err(io::Error::other)?;
         // Do not let a malformed extension/header allocate unbounded memory.
         let limit = out
             .len()
@@ -153,12 +159,12 @@ pub fn extract(
     source: impl Read,
     selected: &[Member<'_>],
     cancelled: &dyn Fn() -> bool,
+    elapsed: &dyn Fn() -> Duration,
     verify: &mut dyn FnMut() -> Result<(), String>,
     open: &mut dyn FnMut(usize) -> Result<Box<dyn Target>, String>,
     policy: Policy,
 ) -> Result<(), String> {
-    let started = Instant::now();
-    check(cancelled, started, policy.deadline)?;
+    check(cancelled, elapsed, policy.deadline)?;
     let members = selected
         .iter()
         .enumerate()
@@ -175,7 +181,7 @@ pub fn extract(
     let source = Bounded {
         inner: decoder(source)?,
         cancelled,
-        started,
+        elapsed,
         deadline: policy.deadline,
         remaining,
     };
@@ -193,7 +199,7 @@ pub fn extract(
         .map_err(|_| "TARヘッダーを確認できません")?
         .raw(true)
     {
-        check(cancelled, started, policy.deadline)?;
+        check(cancelled, elapsed, policy.deadline)?;
         verify()?;
         count_entries += 1;
         if count_entries > policy.max_entries {
@@ -279,7 +285,7 @@ pub fn extract(
         let mut hash = Sha256::new();
         let mut buffer = [0u8; 65_536];
         loop {
-            check(cancelled, started, policy.deadline)?;
+            check(cancelled, elapsed, policy.deadline)?;
             verify()?;
             let n = entry
                 .read(&mut buffer)
@@ -388,10 +394,12 @@ mod tests {
             size: 5,
             sha256: &hash,
         };
+        let start = Instant::now();
         let result = extract(
             bytes,
             &[member],
             &|| false,
+            &|| start.elapsed(),
             &mut || Ok(()),
             &mut |_| Ok(Box::new(Memory(stored.clone()))),
             policy,
@@ -483,6 +491,7 @@ mod tests {
             &plain[..],
             &[member],
             &|| true,
+            &|| Duration::ZERO,
             &mut || Ok(()),
             &mut |_| {
                 opened = true;

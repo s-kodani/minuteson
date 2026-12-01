@@ -126,6 +126,7 @@ fn budget(engine: &llama::LlamaConfig) -> Result<usize, String> {
         .ok_or("議事録の入力と出力に十分なコンテキストがありません".into())
 }
 struct Task {
+    prompt_version: markdown::PromptVersion,
     system: String,
     prompt: String,
     schema: Value,

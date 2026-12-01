@@ -27,7 +27,8 @@ class Fixture:
     def __init__(self):
         self.repository = "owner/repo"
         self.record = {"status": "published", "store": "pending", "sourceSha": SOURCE, "buildRunId": "999"}
-        self.value = {"id": 123, "tag_name": "v1.2.3", "draft": False, "prerelease": False}
+        self.value = {"id": 123, "tag_name": "v1.2.3", "draft": False, "prerelease": False,
+                      "body": "<!-- mon-store-notes:ja-jp\n録音を改善しました。\n-->"}
         self.save_state(self.value, self.record)
         self.manifest = {"schemaVersion": 1, "sourceSha": SOURCE, "tag": "v1.2.3", "artifacts": [{
             "schemaVersion": 1, "flavor": "store", "sourceSha": SOURCE,
@@ -82,7 +83,8 @@ class Fixture:
     def save_state(self, value, record):
         self.value = deepcopy(value)
         self.record = deepcopy(record)
-        self.value["body"] = "<!-- mon-release:" + base64.b64encode(json.dumps(record).encode()).decode() + " -->"
+        self.value["body"] = (release.clean_body(value.get("body")) + "\n\n<!-- mon-release:"
+                              + base64.b64encode(json.dumps(record).encode()).decode() + " -->")
         if hasattr(self, "saved"):
             self.saved.append(deepcopy(record))
         return deepcopy(self.value)
@@ -145,15 +147,16 @@ class Fixture:
             raise AssertionError(argv)
         return SimpleNamespace(stdout="")
 
-    def provider(self, pending=False):
+    def provider(self, pending=False, languages=("ja-jp",)):
         provider = Mock()
-        submission = {"id": "S1", "applicationPackages": [], "fileUploadUrl": "https://example.blob.core.windows.net/upload"}
+        submission = {"id": "S1", "applicationPackages": [], "fileUploadUrl": "https://example.blob.core.windows.net/upload",
+                      "listings": {language: {"baseListing": {"releaseNotes": "Previous notes"}} for language in languages}}
         def call(suffix="", data=None, method=None):
             if suffix.endswith("/status"):
                 return {"status": "PendingCommit" if pending else "Published"}
             if not suffix:
                 return {"lastPublishedApplicationSubmission": {"id": "old"}}
-            if suffix in ("/submissions", "/submissions/S1"):
+            if suffix in ("/submissions/old", "/submissions", "/submissions/S1"):
                 return deepcopy(submission)
             return None
         provider.call.side_effect = call
@@ -161,6 +164,91 @@ class Fixture:
 
 
 class StoreProvenanceTests(unittest.TestCase):
+    def test_release_notes_require_one_nonempty_bounded_comment_per_language(self):
+        note = "録" * 1500
+        body = f"GitHub用の本文\r\n\r\n<!-- mon-store-notes:ja-JP\r\n{note}\r\n-->"
+        self.assertEqual(store.release_notes({"body": body}), {"ja-jp": note})
+        for text, error in (
+            ("GitHub用の本文", "required"),
+            ("<!-- mon-store-notes:ja-jp\n  \n-->", "Empty"),
+            ("<!-- mon-store-notes:ja-jp\n更新内容", "Invalid"),
+            (f"<!-- mon-store-notes:ja-jp\n{note}録\n-->", "exceed 1500"),
+            (body + "\n<!-- mon-store-notes:JA-jp\n別の文面\n-->", "Duplicate"),
+        ):
+            with self.subTest(error=error), self.assertRaisesRegex(store.ReleaseNotesError, error):
+                store.release_notes({"body": text})
+
+    def test_preview_shows_exact_notes_and_submit_rejects_edits_before_store_authentication(self):
+        fixture = Fixture()
+        notes = store.release_notes(fixture.value)
+        with tempfile.TemporaryDirectory() as temporary:
+            summary, output = Path(temporary) / "summary", Path(temporary) / "output"
+            with patch.dict(os.environ, {"MON_STORE_RELEASE_ID": "123", "GITHUB_REF": "refs/heads/main",
+                                         "GITHUB_STEP_SUMMARY": str(summary), "GITHUB_OUTPUT": str(output)}), \
+                    patch.object(store, "GitHub", return_value=fixture), patch.object(store, "Store") as constructor:
+                store.main("preview")
+                self.assertIn("### ja-jp", summary.read_text(encoding="utf-8"))
+                self.assertIn("    " + notes["ja-jp"], summary.read_text(encoding="utf-8"))
+                key, approved = output.read_text(encoding="utf-8").strip().split("=")
+                self.assertEqual(key, "notes_sha256")
+                self.assertEqual(approved, store.release_notes_digest(notes))
+                fixture.value["body"] = fixture.value["body"].replace(notes["ja-jp"], "承認前とは異なる文面")
+                with patch.dict(os.environ, {"MON_STORE_NOTES_SHA256": approved}), \
+                        self.assertRaisesRegex(store.ReleaseNotesError, "differ from the preview"):
+                    store.main("submit")
+                constructor.assert_not_called()
+                self.assertFalse(fixture.saved)
+
+    def test_missing_listing_language_stops_before_submission_creation_or_put(self):
+        for pending in (False, True):
+            with self.subTest(pending=pending):
+                fixture = Fixture()
+                if pending:
+                    fixture.record.update(storeSubmissionId="S1", storePackageSha256=hashlib.sha256(PACKAGE).hexdigest(),
+                                          storeReleaseNotesSha256=store.release_notes_digest(store.release_notes(fixture.value)))
+                    fixture.save_state(fixture.value, fixture.record)
+                    fixture.saved.clear()
+                provider = fixture.provider(pending=pending, languages=("ja-JP", "en-US"))
+                with self.assertRaisesRegex(store.ReleaseNotesError, "missing Store release notes for en-us"):
+                    self.run_boundary(fixture, provider)
+                self.assertEqual([call.args for call in provider.call.call_args_list],
+                                 [("/submissions/S1/status",), ("/submissions/S1",)] if pending else [(), ("/submissions/old",)])
+                provider.upload.assert_not_called()
+                self.assertFalse(fixture.saved)
+
+    def test_notes_for_an_unregistered_language_do_not_create_a_listing(self):
+        fixture = Fixture()
+        fixture.value["body"] += "\n\n<!-- mon-store-notes:en-us\nImproved recording.\n-->"
+        provider = fixture.provider()
+        with self.assertRaisesRegex(store.ReleaseNotesError, "no Store listing for en-us"):
+            self.run_boundary(fixture, provider)
+        self.assertEqual([call.args for call in provider.call.call_args_list], [(), ("/submissions/old",)])
+        provider.upload.assert_not_called()
+
+    def test_retry_rejects_changed_notes_bound_to_existing_submission(self):
+        fixture = Fixture()
+        provider = fixture.provider(pending=True)
+        provider.upload.side_effect = OSError("synthetic upload interruption")
+        with self.assertRaises(OSError):
+            self.run_boundary(fixture, provider)
+        fixture.value["body"] = fixture.value["body"].replace("録音を改善しました。", "差し替えた文面")
+        provider.reset_mock()
+        with self.assertRaisesRegex(store.ReleaseNotesError, "differ from the existing submission"):
+            self.run_boundary(fixture, provider)
+        provider.call.assert_called_once_with("/submissions/S1/status")
+        provider.upload.assert_not_called()
+
+    def test_pending_submission_without_notes_hash_can_resume_original_listing(self):
+        fixture = Fixture()
+        fixture.value["body"] = "GitHub用の本文"
+        fixture.record.update(storeSubmissionId="S1", storePackageSha256=hashlib.sha256(PACKAGE).hexdigest())
+        fixture.save_state(fixture.value, fixture.record)
+        provider = self.run_boundary(fixture, fixture.provider(pending=True))
+        self.assertEqual(fixture.record["store"], "CommitStarted")
+        self.assertNotIn("storeReleaseNotesSha256", fixture.record)
+        put = next(call.args[1] for call in provider.call.call_args_list if len(call.args) == 3 and call.args[2] == "PUT")
+        self.assertEqual(put["listings"]["ja-jp"]["baseListing"]["releaseNotes"], "Previous notes")
+
     def test_completed_main_candidate_can_submit_the_same_saved_package(self):
         for event in ("push", "workflow_dispatch"):
             fixture = Fixture().main_candidate(event)
@@ -319,7 +407,9 @@ class StoreProvenanceTests(unittest.TestCase):
         fixture = Fixture()
         fixture.run.update(status="in_progress", conclusion=None)
         provider = fixture.provider()
-        with patch.dict(os.environ, {"MON_STORE_RELEASE_ID": "123", "GITHUB_REF": "refs/heads/main"}), patch.object(store, "GitHub", return_value=fixture), patch.object(store, "Store", return_value=provider), \
+        notes_hash = store.release_notes_digest(store.release_notes(fixture.value))
+        with patch.dict(os.environ, {"MON_STORE_RELEASE_ID": "123", "GITHUB_REF": "refs/heads/main",
+                                     "MON_STORE_NOTES_SHA256": notes_hash}), patch.object(store, "GitHub", return_value=fixture), patch.object(store, "Store", return_value=provider), \
                 patch.object(store.subprocess, "run", side_effect=fixture.command):
             store.main("submit")
         provider.call.assert_not_called()

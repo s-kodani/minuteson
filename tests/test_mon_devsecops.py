@@ -839,6 +839,42 @@ class HandoffTests(unittest.TestCase):
 
 
 class StoreTests(unittest.TestCase):
+    def test_store_approval_waits_on_read_only_preview_and_receives_preview_hash(self):
+        workflow = Path(__file__).resolve().parents[1] / ".github/workflows/store-submission.yml"
+        definition = yaml.safe_load(workflow.read_text(encoding="utf-8"))
+        preview, submit = (definition["jobs"][name] for name in ("preview", "submit"))
+        self.assertEqual(definition["permissions"], {"contents": "read"})
+        self.assertNotIn("permissions", preview)
+        self.assertNotIn("environment", preview)
+        self.assertEqual(preview["outputs"]["notes_sha256"], "${{ steps.notes.outputs.notes_sha256 }}")
+        self.assertEqual(submit["needs"], "preview")
+        self.assertEqual(submit["environment"], "release-store")
+        self.assertEqual(submit["steps"][-1]["env"]["MON_STORE_NOTES_SHA256"], "${{ needs.preview.outputs.notes_sha256 }}")
+
+    def test_release_notes_update_preserves_every_other_listing_and_market_field(self):
+        submission = {
+            "id": "S1",
+            "listings": {
+                "ja-JP": {"baseListing": {"title": "MinutesOn", "description": "説明", "releaseNotes": "以前の更新",
+                                          "features": ["録音"], "images": [{"id": "image"}]},
+                          "platformOverrides": {"Windows81": {"releaseNotes": "以前の設定"}}},
+                "en-us": {"baseListing": {"title": "MinutesOn", "keywords": ["meetings"]}},
+            },
+            "pricing": {"priceId": "Free", "marketSpecificPricings": {"JP": "Free"}},
+            "markets": ["JP", "US"],
+        }
+        original = deepcopy(submission)
+        expected = deepcopy(submission["listings"])
+        expected["ja-JP"]["baseListing"]["releaseNotes"] = "録音を改善しました。"
+        expected["en-us"]["baseListing"]["releaseNotes"] = "Improved recording."
+        notes = {"ja-jp": "録音を改善しました。", "en-us": "Improved recording."}
+        updated = store.update_submission(submission, "new.msix", notes)
+        self.assertEqual(updated["listings"], expected)
+        for field in ("pricing", "markets"):
+            self.assertEqual(updated[field], original[field])
+        self.assertEqual(submission, original)
+        self.assertEqual(store.update_submission(updated, "new.msix", notes), updated)
+
     def test_update_preserves_listings_and_pricing_and_replaces_packages_only(self):
         submission = {"id": "S1", "listings": {"ja-jp": {"title": "MinutesOn"}}, "pricing": {"priceId": "Free"},
                       "applicationPackages": [{"fileName": "old.msix", "fileStatus": "Published"}]}
@@ -892,6 +928,7 @@ class StoreTests(unittest.TestCase):
     def test_interrupted_upload_resumes_same_submission_id(self):
         api = Provider()
         api.value['draft'] = False
+        api.value['body'] += '\n\n<!-- mon-store-notes:ja-jp\n録音を改善しました。\n-->'
         api.save_state(api.value, {'status': 'published', 'store': 'pending', 'sourceSha': SHA, 'buildRunId': '42'})
         package_bytes = b'synthetic inert MSIX'
         receipt = {'sourceSha': SHA, 'flavor': 'store', 'binary': 'test.msix', 'sha256': hashlib.sha256(package_bytes).hexdigest(), 'bytes': len(package_bytes)}
@@ -903,6 +940,7 @@ class StoreTests(unittest.TestCase):
             else:
                 (directory / 'test.msix').write_bytes(package_bytes)
         submission = {'id': 'S1', 'applicationPackages': [{'id': 'old-package', 'fileName': 'old.msix', 'fileStatus': 'Uploaded'}],
+                      'listings': {'ja-jp': {'baseListing': {'releaseNotes': '以前の更新'}}},
                       'fileUploadUrl': 'https://example.blob.core.windows.net/upload'}
         provider = unittest.mock.Mock()
         calls = []
@@ -923,7 +961,7 @@ class StoreTests(unittest.TestCase):
                         item.setdefault('id', 'new-package')
                 updates.append(deepcopy(submission))
                 return None
-            if suffix == '/submissions' or suffix == '/submissions/S1':
+            if suffix in ('/submissions/old', '/submissions', '/submissions/S1'):
                 return deepcopy(submission)
             if suffix.endswith('/status'):
                 return {'status': 'PendingCommit'}
@@ -935,12 +973,15 @@ class StoreTests(unittest.TestCase):
                 with self.assertRaises(OSError):
                     store.resume(api, provider, api.release(123), Path(temporary))
             self.assertEqual(release.state(api.value)['storeSubmissionId'], 'S1')
+            self.assertEqual(release.state(api.value)['storeReleaseNotesSha256'],
+                             store.release_notes_digest({'ja-jp': '録音を改善しました。'}))
             provider.upload.side_effect = None
             with tempfile.TemporaryDirectory() as temporary:
                 store.resume(api, provider, api.release(123), Path(temporary))
         self.assertEqual(calls.count(('/submissions', 'POST')), 1)
         self.assertEqual(calls.count(('/submissions/S1/commit', 'POST')), 1)
         self.assertEqual(updates[0], updates[1])
+        self.assertEqual(updates[1]['listings']['ja-jp']['baseListing']['releaseNotes'], '録音を改善しました。')
         target = next(item for item in updates[1]['applicationPackages'] if item['fileName'] == 'test.msix')
         self.assertEqual(target['id'], 'new-package')
         self.assertEqual(target['fileStatus'], 'PendingUpload')

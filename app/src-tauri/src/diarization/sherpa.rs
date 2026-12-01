@@ -589,7 +589,6 @@ fn run_track_inner(
         // redirect the declared native runtime or alter its text protocol.
         .env_clear()
         .env("LC_ALL", "C")
-        .current_dir(&directory)
         .stdin(Stdio::null())
         .stdout(stdout)
         .stderr(stderr)

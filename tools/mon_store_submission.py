@@ -1,5 +1,6 @@
-"""Resume MSIX updates by submission ID; never modify listings/pricing or log SAS URLs."""
+"""提出IDでMSIXとリリースノートの更新を再開し、掲載情報の他の項目や価格・市場を保持する。SAS URLは出力しない。"""
 import argparse
+import hashlib
 import io
 import json
 import os
@@ -7,6 +8,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+from textwrap import indent
 from urllib.parse import urlencode, urlsplit
 import urllib.error
 import urllib.request
@@ -17,6 +19,79 @@ from mon_release_artifacts import digest
 from mon_store_provenance import verify_manifest
 
 TERMINAL = {"Published", "Canceled", "CommitFailed", "PublishFailed", "PreProcessingFailed", "CertificationFailed", "ReleaseFailed"}
+LOCALE = r"[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*"
+NOTES_MARKER = re.compile(r"<!--[ \t]*mon-store-notes\b")
+NOTES_BLOCK = re.compile(rf"^<!-- mon-store-notes:({LOCALE})\n(.*?)^-->[ \t]*$", re.MULTILINE | re.DOTALL)
+NOTES_LIMIT = 1500
+
+
+class ReleaseNotesError(ValueError):
+    """入力の本文やStoreの応答を含まない、運用担当者向けのエラー。"""
+
+
+def release_notes_digest(notes):
+    return hashlib.sha256(json.dumps(notes, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def release_notes(release):
+    record = state(release) or {}
+    # 導入前の提出IDでは、元のパッケージだけを更新する。
+    if record.get("storeSubmissionId") and "storeReleaseNotesSha256" not in record:
+        return {}
+    body = (release.get("body") or "").replace("\r\n", "\n").replace("\r", "\n")
+    blocks = list(NOTES_BLOCK.finditer(body))
+    if len(blocks) != len(NOTES_MARKER.findall(body)):
+        raise ReleaseNotesError("Invalid Store release notes block; use a separate mon-store-notes comment per locale")
+    notes = {}
+    for block in blocks:
+        locale, note = block.group(1).lower(), block.group(2).strip()
+        if locale in notes:
+            raise ReleaseNotesError(f"Duplicate Store release notes for {locale}")
+        if not note or "<!--" in note or "-->" in note:
+            raise ReleaseNotesError(f"Empty or invalid Store release notes for {locale}")
+        if len(note) > NOTES_LIMIT:
+            raise ReleaseNotesError(f"Store release notes for {locale} exceed {NOTES_LIMIT} characters")
+        notes[locale] = note
+    if not notes:
+        raise ReleaseNotesError("Store release notes are required for a new submission")
+    if record.get("storeSubmissionId") and record["storeReleaseNotesSha256"] != release_notes_digest(notes):
+        raise ReleaseNotesError("Store release notes differ from the existing submission; restore the original text")
+    return notes
+
+
+def listing_languages(submission, notes):
+    listings = submission.get("listings")
+    if not isinstance(listings, dict) or not listings:
+        raise ReleaseNotesError("Store returned no listing languages")
+    languages = {}
+    for key, listing in listings.items():
+        if not isinstance(key, str) or not re.fullmatch(LOCALE, key):
+            raise ReleaseNotesError("Store returned an invalid listing language")
+        locale = key.lower()
+        if locale in languages or not isinstance(listing, dict) or not isinstance(listing.get("baseListing"), dict):
+            raise ReleaseNotesError(f"Store returned a duplicate or invalid listing for {locale}")
+        languages[locale] = key
+    missing = sorted(languages.keys() - notes.keys())
+    unexpected = sorted(notes.keys() - languages.keys())
+    if missing or unexpected:
+        details = []
+        if missing:
+            details.append("missing Store release notes for " + ", ".join(missing))
+        if unexpected:
+            details.append("no Store listing for " + ", ".join(unexpected))
+        raise ReleaseNotesError("Listing languages do not match: " + "; ".join(details))
+    return languages
+
+
+def preview_release_notes(release, notes, summary_path, output_path):
+    with summary_path.open("a", encoding="utf-8") as summary:
+        summary.write(f"## Microsoft Store release notes · {release['tag_name']} (release ID {release['id']})\n\n")
+        if not notes:
+            summary.write("This existing submission predates release notes and will resume with its original listing text.\n")
+        for locale, note in sorted(notes.items()):
+            summary.write(f"### {locale} ({len(note)}/{NOTES_LIMIT})\n\n{indent(note, '    ')}\n\n")
+    with output_path.open("a", encoding="utf-8") as output:
+        output.write(f"notes_sha256={release_notes_digest(notes)}\n")
 
 
 def http(url, data=None, method=None, headers=None):
@@ -65,9 +140,15 @@ class Store:
         http(url, archive.getvalue(), "PUT", {"x-ms-blob-type": "BlockBlob", "Content-Type": "application/zip"})
 
 
-def update_submission(submission, package_name):
+def update_submission(submission, package_name, notes=None):
     result = dict(submission)
-    # Keep the copied listing/age rating/pricing data; replace only app packages.
+    if notes:
+        languages = listing_languages(submission, notes)
+        listings = {}
+        for locale, key in languages.items():
+            listing = submission["listings"][key]
+            listings[key] = dict(listing, baseListing=dict(listing["baseListing"], releaseNotes=notes[locale]))
+        result["listings"] = listings
     packages, replacement = [], None
     for item in result.get("applicationPackages", []):
         if item["fileName"] == package_name:
@@ -98,6 +179,7 @@ def resume(github, store, release, directory):
             return
     if not isinstance(release.get("tag_name"), str) or not TAG.fullmatch(release["tag_name"]) or release.get("draft") or release.get("prerelease"):
         raise ValueError("Store updates require a published stable release")
+    notes = release_notes(release)
     # Only download inert build outputs. Never execute release/PR artifacts.
     subprocess.run(["gh", "release", "download", release["tag_name"], "--repo", github.repository,
                     "--pattern", "release-manifest.json", "--dir", str(directory)], check=True)
@@ -119,10 +201,14 @@ def resume(github, store, release, directory):
         application = store.call()
         if application.get("pendingApplicationSubmission"):
             raise ValueError("Partner Center already has a pending submission; reconcile it before retry")
-        if not application.get("lastPublishedApplicationSubmission"):
+        published = application.get("lastPublishedApplicationSubmission")
+        if not published:
             raise ValueError("first Store publication must be completed in Partner Center")
+        # 言語不足は提出を作成する前に検出する。PUT前にも作成済みの掲載情報を照合する。
+        listing_languages(store.call(f"/submissions/{published['id']}"), notes)
         submission = store.call("/submissions", method="POST")
-        record.update(storeSubmissionId=submission["id"], storePackageSha256=receipt["sha256"], store="PendingCommit")
+        record.update(storeSubmissionId=submission["id"], storePackageSha256=receipt["sha256"],
+                      storeReleaseNotesSha256=release_notes_digest(notes), store="PendingCommit")
         # Persist ID immediately. If this write fails, the next attempt sees the
         # existing pending submission and stops instead of creating another.
         release = github.save_state(release, record)
@@ -131,7 +217,7 @@ def resume(github, store, release, directory):
             raise ValueError("cannot replace the package of an existing submission")
         submission = store.call(f"/submissions/{record['storeSubmissionId']}")
     submission_id = record["storeSubmissionId"]
-    store.call(f"/submissions/{submission_id}", update_submission(submission, name), "PUT")
+    store.call(f"/submissions/{submission_id}", update_submission(submission, name, notes), "PUT")
     store.upload(submission["fileUploadUrl"], package)
     store.call(f"/submissions/{submission_id}/commit", method="POST")
     record["store"] = "CommitStarted"
@@ -160,22 +246,27 @@ def poll(github, store, release):
 def main(mode="submit"):
     github = GitHub()
     selected = os.environ.get("MON_STORE_RELEASE_ID", "")
-    if selected and not re.fullmatch(r"[1-9][0-9]*", selected):
+    if (selected or mode != "poll") and not re.fullmatch(r"[1-9][0-9]*", selected):
         raise ValueError("positive release ID required")
-    if mode == "request":
+    if mode != "poll":
         release = github.release(int(selected))
         if release.get("draft") or release.get("prerelease") or not TAG.fullmatch(release.get("tag_name", "")):
             raise ValueError("Store approval requires a published stable release")
-        github.call("/actions/workflows/store-submission.yml/dispatches", {
-            "ref": "main", "inputs": {"release_id": selected, "operation": "submit"}})
-        return
-    if mode == "submit" and not selected:
-        raise ValueError("Store submission requires an explicit release ID and Environment approval")
-    if mode == "submit" and os.environ.get("GITHUB_REF") != "refs/heads/main":
-        raise ValueError("Store submission must run from main")
+        if mode == "request":
+            github.call("/actions/workflows/store-submission.yml/dispatches", {
+                "ref": "main", "inputs": {"release_id": selected, "operation": "submit"}})
+            return
+        if os.environ.get("GITHUB_REF") != "refs/heads/main":
+            raise ValueError("Store submission must run from main")
+        notes = release_notes(release)
+        if mode == "preview":
+            preview_release_notes(release, notes, Path(os.environ["GITHUB_STEP_SUMMARY"]), Path(os.environ["GITHUB_OUTPUT"]))
+            return
+        if release_notes_digest(notes) != os.environ.get("MON_STORE_NOTES_SHA256"):
+            raise ReleaseNotesError("Store release notes differ from the preview; start a new run and review again")
     store = Store(read_only=mode == "poll")
     failures = []
-    releases = [github.release(int(selected))] if selected else github.releases()
+    releases = [release] if mode == "submit" else ([github.release(int(selected))] if selected else github.releases())
     for release in releases:
         record = state(release)
         if release.get("draft") or release.get("prerelease"):
@@ -189,12 +280,14 @@ def main(mode="submit"):
             else:
                 with tempfile.TemporaryDirectory(prefix="mon-store-") as temporary:
                     resume(github, store, release, Path(temporary))
-        except (ValueError, KeyError, OSError, subprocess.SubprocessError):
+        except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
             if mode == "submit":
                 current = github.release(release["id"])
                 record = state(current) or {}
                 record["store"] = "error"
                 github.save_state(current, record)
+            if isinstance(error, ReleaseNotesError):
+                raise
             failures.append(str(release["id"]))
     if failures:
         raise ValueError("Store updates failed for release IDs " + ", ".join(failures) + "; credentials/response redacted")
@@ -202,8 +295,10 @@ def main(mode="submit"):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("submit", "poll", "request"))
+    parser.add_argument("mode", choices=("submit", "poll", "request", "preview"))
     try:
         main(parser.parse_args().mode)
+    except ReleaseNotesError as error:
+        raise SystemExit(str(error)) from None
     except (ValueError, KeyError, OSError):
         raise SystemExit("Store operation failed; inspect release state and Partner Center (credentials redacted)")

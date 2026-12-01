@@ -189,7 +189,6 @@ pub(super) fn run(
         .env_clear()
         .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
         .env("LANG", "en_US.UTF-8")
-        .current_dir(directory)
         .stdin(Stdio::null())
         .stdout(create("stdout.log")?)
         .stderr(create("stderr.log")?)
@@ -449,7 +448,12 @@ mod tests {
         let root = root.path().canonicalize().unwrap();
         let path = root.join("worker");
         std::fs::write(&path, r#"#!/bin/sh
+test "$PWD" = / || exit 2
 while [ "$#" -ge 2 ]; do
+  case "$1" in
+    --file|--model|--cancel|--runs|--output|--decoder|--joiner|--tokens|--library|--vad)
+      case "$2" in /*) ;; *) exit 2;; esac;;
+  esac
   case "$1" in
     --output) output="$2";;
     --attempt-id) attempt="$2";;
@@ -487,6 +491,8 @@ printf '{"type":"finished","frames":16000,"utterances":1,"emptyAfterCut":1}\n' >
             }),
         };
         let wave = super::super::super::input::Input::new(&wave, 0, 16000, &|| false).unwrap();
+        let long_root = root.join("nested".repeat(38));
+        std::fs::create_dir(&long_root).unwrap();
         for stall in [false, true, false] {
             let marker = root.join("stall");
             if stall {
@@ -496,7 +502,7 @@ printf '{"type":"finished","frames":16000,"utterances":1,"emptyAfterCut":1}\n' >
             }
             cancelled.set(false);
             let mut last = (0, 0);
-            let stage = tempfile::tempdir_in(&root).unwrap();
+            let stage = tempfile::tempdir_in(&long_root).unwrap();
             let attempt = Attempt::new(
                 Mode::ReazonSpeechContinuousVad,
                 NonZeroU64::new(16000).unwrap(),

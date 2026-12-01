@@ -260,7 +260,6 @@ fn run(
         .env_clear()
         .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
         .env("LANG", "en_US.UTF-8")
-        .current_dir(&directory)
         .stdin(Stdio::null())
         .stdout(stdout)
         .stderr(stderr)
@@ -378,10 +377,10 @@ mod tests {
             native["transcription"][0]["text"] = json!(text);
             std::fs::write(
                 &executable,
-                format!(
-                    "#!/bin/sh\nprintf '%s\\n' \"$@\" > args.log\nprintf '%s' '{}' > result.json\n",
+                crate::test_support::worker_script("--output-file", &format!(
+                    "printf '%s\\n' \"$@\" > \"$unit_dir/args.log\"\nprintf '%s' '{}' > \"$worker_file.json\"",
                     native
-                ),
+                )),
             )
             .unwrap();
             std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -757,10 +756,13 @@ mod tests {
         result["params"]["model"] = json!(proof.path);
         std::fs::write(
             &executable,
-            format!(
-                "#!/bin/sh\nprintf changed > '{}'\nprintf '%s' '{}' > result.json\n",
-                proof.path.display(),
-                result
+            crate::test_support::worker_script(
+                "--output-file",
+                &format!(
+                    "printf changed > '{}'\nprintf '%s' '{}' > \"$worker_file.json\"",
+                    proof.path.display(),
+                    result
+                ),
             ),
         )
         .unwrap();
@@ -826,7 +828,10 @@ mod tests {
         .contains("JSON"));
         std::fs::write(
             &executable,
-            b"#!/bin/sh\nprintf '%s' $$ > child.pid\nexec /bin/sleep 30\n",
+            crate::test_support::worker_script(
+                "--output-file",
+                "printf '%s' $$ > \"$unit_dir/child.pid\"\nexec /bin/sleep 30",
+            ),
         )
         .unwrap();
         config.executable =

@@ -105,7 +105,7 @@ pub(crate) fn enqueue(
         name,
         prompt_budget,
         expected,
-        markdown::PromptVersion::CitationIdsV6,
+        markdown::PromptVersion::default(),
         acceleration,
     )
 }
@@ -129,7 +129,7 @@ pub(crate) fn enqueue_prepared(
         name,
         prompt_budget,
         expected,
-        markdown::PromptVersion::CitationIdsV6,
+        markdown::PromptVersion::default(),
         acceleration,
         Some(selection),
     )
@@ -195,7 +195,7 @@ pub(crate) fn enqueue_synthetic_citations(
         "standard",
         3400,
         expected,
-        markdown::PromptVersion::CitationIdsV6,
+        markdown::PromptVersion::default(),
         None,
     )
 }
@@ -759,12 +759,16 @@ fn plan_limit(p: &Parameters) -> Result<usize, String> {
 }
 const CUSTOM_COMPLETION: &str =
     "\n出力はmarkdown文字列一つだけのJSONオブジェクトとし、JSONを最後まで完結してください。";
-const CITATION_COMPLETION: &str = "\n【引用と出力の共通規則】\n出力は {\"markdown\":\"議事録本文\"} のJSON一つです。入力のcitationId、または統合時にdraftsとsourceCitationIdsにあるIDだけを使います。A2の引用は{{A2}}と書き、根拠が複数なら{{A2}}{{A5}}のように並べます。本文の段落・箇条書き項目・表の本文行に根拠を付けてください。時刻やaudioリンクを直接書く指示があっても、この引用形式を使います。";
+const CITATION_COMPLETION_V6: &str = "\n【引用と出力の共通規則】\n出力は {\"markdown\":\"議事録本文\"} のJSON一つです。入力のcitationId、または統合時にdraftsとsourceCitationIdsにあるIDだけを使います。A2の引用は{{A2}}と書き、根拠が複数なら{{A2}}{{A5}}のように並べます。本文の段落・箇条書き項目・表の本文行に根拠を付けてください。時刻やaudioリンクを直接書く指示があっても、この引用形式を使います。";
+static CITATION_COMPLETION: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!("{CITATION_COMPLETION_V6}{}", markdown::CITATION_MARKER_RULE)
+});
 
 fn completion_suffix(version: markdown::PromptVersion) -> &'static str {
     match version {
         markdown::PromptVersion::CustomPromptsV5 => CUSTOM_COMPLETION,
-        markdown::PromptVersion::CitationIdsV6 => CITATION_COMPLETION,
+        markdown::PromptVersion::CitationIdsV6 => CITATION_COMPLETION_V6,
+        markdown::PromptVersion::CitationIdsV7 => &CITATION_COMPLETION,
     }
 }
 
@@ -801,6 +805,7 @@ fn extract_task(
     p: &Parameters,
 ) -> Result<Task, String> {
     Ok(Task {
+        prompt_version: p.prompt_version,
         system: task_system(p.extract_system(), p.prompt_version),
         prompt: plan::extract_prompt_with_version(input, slices, p.prompt_version)?,
         schema: p.prompt_version.schema(),
@@ -814,6 +819,7 @@ fn extract_task(
 }
 fn merge_task(cursor: &plan::Cursor) -> Result<Task, String> {
     Ok(Task {
+        prompt_version: cursor.version(),
         system: task_system(cursor.system(), cursor.version()),
         prompt: cursor.task()?,
         schema: cursor.version().schema(),
@@ -827,7 +833,7 @@ fn merge_task(cursor: &plan::Cursor) -> Result<Task, String> {
 fn task_text(task: &Task, raw: Value) -> Result<(String, bool), String> {
     let text = markdown::text(raw)?;
     Ok(match &task.citation_ids {
-        Some(allowed) => markdown::citations::normalize(text, allowed),
+        Some(allowed) => markdown::citations::normalize(text, allowed, task.prompt_version),
         None => (text, false),
     })
 }
@@ -839,8 +845,9 @@ fn publication(
     invalid: bool,
 ) -> Result<(String, Option<markdown::citations::Warnings>), String> {
     if version.uses_citations() {
-        let (markdown, warnings) =
-            markdown::citations::resolve(text, invalid, |id| plan::citation_link(input, id))?;
+        let (markdown, warnings) = markdown::citations::resolve(text, invalid, version, |id| {
+            plan::citation_link(input, id, version)
+        })?;
         Ok((markdown, Some(warnings)))
     } else {
         Ok((text, None))
@@ -851,7 +858,9 @@ pub(crate) fn notification_warnings(
     spec: &JobSpec,
     checkpoint: &Value,
 ) -> Result<Vec<String>, String> {
-    if spec.parameters["generation"]["promptVersion"] != "citationIdsV6" {
+    let version =
+        markdown::PromptVersion::deserialize(&spec.parameters["generation"]["promptVersion"]);
+    if !version.is_ok_and(markdown::PromptVersion::uses_citations) {
         return Ok(vec![]);
     }
     let warnings: markdown::citations::Warnings =
@@ -862,6 +871,147 @@ pub(crate) fn notification_warnings(
     } else {
         vec![]
     })
+}
+
+#[cfg(test)]
+mod citation_replay_tests {
+    use super::*;
+    use crate::local_engine::Fingerprint;
+    use mon_core::hash::sha256_hex;
+    use serde_json::json;
+
+    #[test]
+    fn v7_publishes_square_citations_and_reports_review_warnings() {
+        let version = markdown::PromptVersion::default();
+        let input = crate::storage::current_minutes_fixture::input();
+        let task = Task {
+            prompt_version: version,
+            system: task_system(version.extract_system(), version),
+            prompt: String::new(),
+            schema: version.schema(),
+            citation_ids: Some([1].into()),
+        };
+        assert!(task.system.contains(markdown::CITATION_MARKER_RULE));
+        let (text, invalid) = task_text(&task, json!({"markdown": "本文。[[A1]][[A2]]"})).unwrap();
+        let (published, warnings) = publication(version, &input, text, invalid).unwrap();
+        assert_eq!(
+            published,
+            "本文。[00:02:00–00:02:06](audio:00:02:00-00:02:06)"
+        );
+
+        let spec = JobSpec {
+            meeting_id: input.analysis.meeting_id,
+            kind: JobKind::MinutesGeneration,
+            operation_id: "synthetic".into(),
+            input_analysis_id: Some(input.analysis.id),
+            input_hash: input.working_content_hash,
+            profile_snapshot: json!({}),
+            parameters: json!({"generation": {"promptVersion": "citationIdsV7"}}),
+            total_units: Some(1),
+        };
+        assert_eq!(
+            notification_warnings(&spec, &json!({"citationWarnings": warnings})).unwrap(),
+            ["一部の音声リンクは要確認です"]
+        );
+    }
+
+    #[test]
+    fn saved_v6_checkpoint_replays_the_original_tasks_hash_and_warnings() {
+        let input = crate::storage::current_minutes_fixture::input();
+        let fingerprint = Fingerprint {
+            path: "synthetic".into(),
+            size: 1,
+            sha256: "a".repeat(64),
+        };
+        let engine = super::super::llama::LlamaConfig {
+            executable: fingerprint.clone(),
+            model: fingerprint,
+            threads: 1,
+            context_tokens: 32768,
+            prediction_tokens: 8192,
+            gpu_layers: 0,
+            seed: 1,
+        };
+        let version: markdown::PromptVersion =
+            serde_json::from_value(json!("citationIdsV6")).unwrap();
+        let slice = plan::Slice {
+            utterance_index: 0,
+            first_byte: 0,
+            end_byte: input.analysis.utterances[0].effective_text.len(),
+        };
+        let p = Parameters {
+            optimization_version: None,
+            optimization: None,
+            resident_runtime: None,
+            schema_version: crate::current_formats::MINUTES,
+            prompt_version: version,
+            acceleration_policy: None,
+            prompt_snapshot: None,
+            capacity: Capacity::synthetic(&engine, 32768, 8192),
+            engine,
+            prompt_budget: 3400,
+            plan: plan::Plan {
+                nodes: vec![plan::Node::Extract {
+                    slices: vec![slice],
+                }],
+            },
+            markdown_target: GenerationTarget {
+                schema_version: 1,
+                expected: None,
+            },
+        };
+        let raw = "本文。[[A1]]{{A1}}{{A99}}\n\n根拠なし。";
+        let published = "本文。[[A1]][00:02:00–00:02:06](audio:00:02:00-00:02:06)\n\n根拠なし。";
+        let mut checkpoint: Checkpoint = serde_json::from_value(json!({
+            "outputs": [{"index": 0, "batches": [[]]}],
+            "pending": null,
+            "markdownHash": content_hash(published),
+            "citationWarnings": {"missingBlocks": 1, "invalidReferences": true},
+        }))
+        .unwrap();
+
+        // V7導入前のタスクのバイト列と照合する。
+        let prompt = r#"{"meetingTitle":"開発定例","startedAtUtcMs":1791028800000,"utterances":[{"citationId":"A1","speakers":["田中"],"text":"点検日は2026-10-09です。田中が担当します。来週金曜までに確認します。"}]}"#;
+        let schema = r#"{"additionalProperties":false,"properties":{"markdown":{"type":"string"}},"required":["markdown"],"type":"object"}"#;
+        let result = json!({"markdown": raw}).to_string();
+        checkpoint.outputs[0].batches[0] = [
+            (
+                "system.txt",
+                "04595d36f47593322217bca933c63dcf9abf862886c83c47b4d16386628f7a90".into(),
+            ),
+            ("prompt.txt", sha256_hex(prompt.as_bytes())),
+            ("schema.json", sha256_hex(schema.as_bytes())),
+            ("result.json", sha256_hex(result.as_bytes())),
+        ]
+        .into_iter()
+        .map(|(name, hash)| Artifact {
+            name: name.into(),
+            id: name.into(),
+            hash,
+        })
+        .collect();
+        let replayed = replay_with(&input, &p, &checkpoint, &|| false, |task, artifacts| {
+            super::super::verify_task_bytes(task, artifacts, |artifact| {
+                let text = match artifact.name.as_str() {
+                    "system.txt" => task.system.as_str(),
+                    "prompt.txt" => prompt,
+                    "schema.json" => schema,
+                    "result.json" => &result,
+                    _ => unreachable!(),
+                };
+                assert_eq!(sha256_hex(text.as_bytes()), artifact.hash);
+                Ok(text.as_bytes().to_vec())
+            })
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!(replayed.outputs, ["本文。[[A1]]{{A1}}\n\n根拠なし。"]);
+        assert!(replayed.invalid_citations);
+        assert_eq!(
+            sha256_hex(task_system(p.merge_system(), version).as_bytes()),
+            "24bd84863255e4742128bdecac59f44d7985b4f023fb5517aad60890985bd8ab"
+        );
+    }
 }
 
 fn cursor(
