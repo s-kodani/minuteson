@@ -51,17 +51,17 @@ fn interval(start: i64, end: i64, version: PromptVersion) -> Result<(String, Str
     }
 }
 
-pub(super) fn citation_link(input: &MinutesInput, id: usize) -> Result<String, String> {
+pub(super) fn citation_link(
+    input: &MinutesInput,
+    id: usize,
+    version: PromptVersion,
+) -> Result<String, String> {
     let utterance = id
         .checked_sub(1)
         .and_then(|index| input.analysis.utterances.get(index))
         .filter(|u| !u.effective_text.trim().is_empty())
         .ok_or("引用IDに対応する発言がありません")?;
-    let (start, end) = interval(
-        utterance.start_us,
-        utterance.end_us,
-        PromptVersion::CitationIdsV6,
-    )?;
+    let (start, end) = interval(utterance.start_us, utterance.end_us, version)?;
     Ok(format!("[{start}–{end}](audio:{start}-{end})"))
 }
 // Validate against the fixed prompt revision, never against generated drafts.
@@ -349,10 +349,10 @@ struct FragmentCitation {
     id: usize,
 }
 
-fn fragment_citations(text: &str) -> Vec<FragmentCitation> {
+fn fragment_citations(text: &str, version: PromptVersion) -> Vec<FragmentCitation> {
     let mut line = 0..0;
     let mut lines = text.split_inclusive('\n');
-    markdown::citations::inline_markers(text)
+    markdown::citations::inline_markers(text, version)
         .into_iter()
         .map(|(marker, id)| {
             while marker.start >= line.end {
@@ -464,7 +464,7 @@ impl Cursor {
         for part in parts {
             markdown::text(json!({"markdown":part}))?;
             let citations = if version.uses_citations() {
-                fragment_citations(&part)
+                fragment_citations(&part, version)
             } else {
                 vec![]
             };
