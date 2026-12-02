@@ -14,6 +14,24 @@ LANGUAGES = {
     "swift": ("macos-15-intel", "manual"),
 }
 CHECKS = ("python", "frontend", "browser", "native", "dependencies")
+NATIVE_OS = ("macos-15", "windows-2022")
+BROWSER_SMOKE = (
+    "startup-window-layout", "compact-navigation", "recording-recovery",
+    "recognition-review", "meeting-deletion-scope", "audio-deletion-simple",
+    "input-journal-save", "startup-attention", "close", "plain-minutes-production",
+    "canonical-playback", "simple-models",
+)
+FOCUSED_BROWSER = {
+    "app/src/transcript-groups.css": (
+        "simple-transcript", "transcript-consolidation", "speaker-assignment",
+        "speaker-assignment-scroll", "detail-tabs", "transcript-tab-performance",
+    ),
+}
+CAPTURE_TEST_PATHS = {
+    "macos-15": r"probes/macos-capture/Tests/MONMacOSCaptureTests/[^/]+\.swift",
+    "windows-2022": r"probes/windows-capture/[^/]+_tests\.cpp",
+}
+UPDATER_SOURCE = "crates/mon-update-verify/src/main.rs"
 FRONTEND_TEST_INPUTS = {
     "app/src-tauri/release-entitlements/Info.plist",
     "app/src-tauri/release-entitlements/main.plist",
@@ -120,11 +138,102 @@ def changed_paths(base):
     return result.stdout.decode("utf8").split("\0")
 
 
+def desktop_pr_changes(base):
+    if not re.fullmatch(r"[0-9a-f]{40}", base or "") or base == "0" * 40:
+        return None
+    # Keep deleted/added paths visible, including moves across component boundaries.
+    try:
+        result = subprocess.run(
+            ["git", "diff", "--no-renames", "--name-status", "-z", base, "HEAD"],
+            capture_output=True,
+        )
+        fields = result.stdout.decode("utf8").split("\0")
+    except (OSError, UnicodeDecodeError):
+        return None
+    if result.returncode or fields[-1] or len(fields) % 2 != 1:
+        return None
+    changes = list(zip(fields[:-1:2], fields[1:-1:2]))
+    if any(not re.fullmatch("[ADMTUXB]", status) or not path for status, path in changes):
+        return None
+    return changes
+
+
+def updater_has_no_rust_dependents():
+    try:
+        result = subprocess.run(
+            # The classification job uses the hosted stable toolchain to read Cargo metadata.
+            ["cargo", "+stable", "metadata", "--locked", "--no-deps", "--format-version", "1"],
+            capture_output=True, check=True, timeout=30,
+        )
+        packages = json.loads(result.stdout)["packages"]
+        updater, = [package for package in packages if package["name"] == "mon-update-verify"]
+        root = PurePosixPath(updater["manifest_path"].replace("\\", "/")).parent
+        return not any(
+            dependency.get("path") and
+            PurePosixPath(dependency["path"].replace("\\", "/")) == root
+            for package in packages for dependency in package["dependencies"]
+        )
+    except (OSError, subprocess.SubprocessError, AttributeError, KeyError, TypeError, ValueError):
+        return False
+
+
+def desktop_plan(checks, changes):
+    native = {label: "desktop" for label in NATIVE_OS} if checks["native"] else {}
+    browser = ()
+    reason = "Standard component coverage"
+    code = [(status, name) for status, name in changes or [] if not documentation(name)]
+    if code and all(status == "M" for status, _ in code):
+        paths = {name for _, name in code}
+        if paths <= FOCUSED_BROWSER.keys() and checks["browser"] and not checks["native"]:
+            browser = tuple(dict.fromkeys((
+                *BROWSER_SMOKE, *(suite for name in sorted(paths) for suite in FOCUSED_BROWSER[name]),
+            )))
+            reason = "Reviewed frontend paths: browser smoke and affected suites"
+        elif paths == {UPDATER_SOURCE} and checks["native"] and updater_has_no_rust_dependents():
+            native = {label: "updater" for label in NATIVE_OS}
+            reason = "Updater verifier has no Rust reverse dependencies"
+        elif checks["native"] and all(
+            any(re.fullmatch(pattern, path) for pattern in CAPTURE_TEST_PATHS.values()) for path in paths
+        ):
+            native = {
+                label: "capture" for label, pattern in CAPTURE_TEST_PATHS.items()
+                if any(re.fullmatch(pattern, path) for path in paths)
+            }
+            reason = "Platform-specific capture test sources"
+    return {
+        "native_matrix": {"include": [{"os": label, "scope": scope} for label, scope in native.items()]},
+        "browser_suites": browser,
+    }, reason
+
+
 def main():
     full = os.environ.get("MON_FULL") == "true"
-    names = [] if full else changed_paths(os.environ.get("MON_BASE", ""))
+    base = os.environ.get("MON_BASE", "")
+    desktop = os.environ.get("MON_DESKTOP") == "true"
+    pr = desktop and os.environ.get("MON_DESKTOP_PR") == "true" and not full
+    changes = None
+    if full:
+        names = []
+    elif pr:
+        changes = desktop_pr_changes(base)
+        names = None if changes is None else [path for _, path in changes]
+    else:
+        names = changed_paths(base)
     values = select(names or [], full=full or names is None,
                     main=os.environ.get("MON_MAIN") == "true")
+    if desktop:
+        plan, reason = desktop_plan(values, changes)
+        values.update(plan)
+        if names is None:
+            reason = "Diff unavailable: full component coverage"
+        if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+            with open(summary, "a", encoding="utf-8") as stream:
+                stream.write(
+                    f"### Desktop validation scope\n\n{reason}\n\n"
+                    f"- Native: {json.dumps(plan['native_matrix']['include'])}\n"
+                    f"- Browser: {', '.join(plan['browser_suites']) or ('all' if values['browser'] else 'none')}\n"
+                    f"- Python: {values['python']}, separate frontend tests: {values['frontend']}\n"
+                )
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf8") as stream:
         for key, value in values.items():
             stream.write(f"{key}={json.dumps(value, separators=(',', ':'))}\n")

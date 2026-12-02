@@ -39,7 +39,9 @@ jobs:
     timeout-minutes: 10
     outputs:
       native: ${{ steps.scope.outputs.native }}
+      native_matrix: ${{ steps.scope.outputs.native_matrix }}
       browser: ${{ steps.scope.outputs.browser }}
+      browser_suites: ${{ steps.scope.outputs.browser_suites }}
       python: ${{ steps.scope.outputs.python }}
       frontend: ${{ steps.scope.outputs.frontend }}
     steps:
@@ -62,6 +64,8 @@ jobs:
         env:
           MON_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           MON_FULL: ${{ inputs.full || github.event_name == 'workflow_dispatch' }}
+          MON_DESKTOP: 'true'
+          MON_DESKTOP_PR: ${{ github.event_name == 'pull_request' && inputs.source_ref == '' }}
         run: python3 tools/mon_ci_scope.py
   python:
     needs: changes
@@ -101,6 +105,7 @@ jobs:
   browser:
     needs: changes
     env:
+      MON_BROWSER_SUITES: ${{ join(fromJSON(needs.changes.outputs.browser_suites), ',') }}
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.cache/playwright
       MON_SAVE_CI_CACHE: ${{ github.ref == 'refs/heads/main' && github.workflow != 'Release build' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (inputs.source_ref == '' || inputs.source_ref == github.sha) }}
     if: needs.changes.outputs.browser == 'true'
@@ -277,6 +282,7 @@ jobs:
             output/playwright/resources.log
           retention-days: 7
   native:
+    name: native (${{ matrix.os }})
     needs: changes
     if: needs.changes.outputs.native == 'true'
     env:
@@ -286,8 +292,7 @@ jobs:
       MON_SAVE_CI_CACHE: ${{ github.ref == 'refs/heads/main' && github.workflow != 'Release build' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (inputs.source_ref == '' || inputs.source_ref == github.sha) }}
     strategy:
       fail-fast: false
-      matrix:
-        os: [macos-15, windows-2022]
+      matrix: ${{ fromJSON(needs.changes.outputs.native_matrix) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ (inputs.full || inputs.suite == 'full') && matrix.os == 'windows-2022' && 180 || 120 }}
     steps:
@@ -299,6 +304,7 @@ jobs:
         if: runner.os == 'Windows'
         run: tools/configure-windows-ci.ps1 -ReportDevDrive
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: matrix.scope == 'desktop' || (matrix.scope == 'updater' && runner.os == 'macOS')
         with:
           node-version: 24
           cache: npm
@@ -416,22 +422,35 @@ jobs:
               output.write('MON_CI_NATIVE_CACHE_HIT=' + json.dumps({key: value for key, value in components.items() if value}) + '\n')
           PY
       - name: Install frontend dependencies
+        if: matrix.scope == 'desktop' || (matrix.scope == 'updater' && runner.os == 'macOS')
         run: npm ci --prefix app
       - name: Rust formatting
         run: cargo fmt --all --check
       - name: Enable and report NTFS last-access updates on Windows
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.scope == 'desktop'
         run: |
           fsutil behavior set disablelastaccess 0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           fsutil behavior query disablelastaccess
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Shared Rust core tests
+        if: matrix.scope == 'desktop'
         run: cargo test --workspace --exclude mon-desktop --locked --lib
+      - name: Build updater verifier
+        if: matrix.scope == 'updater'
+        run: cargo build --locked -p mon-update-verify
+      - name: Validate updater key policy on Windows
+        if: matrix.scope == 'updater' && runner.os == 'Windows'
+        run: python -m unittest discover -s tests -p test_mon_updater_artifacts.py -k test_missing_and_malformed_keys_fail_closed -v
+      - name: Verify updater artifacts with synthetic signatures
+        if: matrix.scope == 'updater' && runner.os == 'macOS'
+        env:
+          MON_UPDATER_INTEGRATION: '1'
+        run: python -m unittest discover -s tests -p test_mon_updater_artifacts.py -v
       - name: macOS Swift compiler and capture regression tests
         # Native PR validation must exercise Swift capture too. Rust-only
         # quick checks cannot validate device rebind/PCM format transitions.
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && matrix.scope != 'updater'
         shell: bash
         run: |
           set -euo pipefail
@@ -450,14 +469,14 @@ jobs:
           swift build --package-path probes/macos-capture --configuration release
           swift test --package-path probes/macos-capture
       - name: Quick native Rust tests without packaged resources
-        if: env.MON_CI_FULL != 'true'
+        if: env.MON_CI_FULL != 'true' && matrix.scope == 'desktop'
         env:
           TAURI_CONFIG: '{"bundle":{"resources":null,"externalBin":null,"active":false}}'
         run: python tools/mon_ci_native_tests.py --suite quick --processes 2 --threads 4 --timings-json output/rust-tests/${{ runner.os }}.json
       - name: Windows capture regression tests without packaged resources
         # Rust-only quick checks do not execute WASAPI ownership, Bluetooth
         # reconnection or the production Lane/LiveWav append boundary.
-        if: env.MON_CI_FULL != 'true' && runner.os == 'Windows'
+        if: env.MON_CI_FULL != 'true' && runner.os == 'Windows' && matrix.scope != 'updater'
         run: |
           python tools/mon_windows_capture_dependencies.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -468,7 +487,7 @@ jobs:
           ctest --test-dir probes/windows-capture/build -C Release --output-on-failure --no-tests=error
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Windows public signing preflight fails without a certificate
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.scope == 'desktop'
         run: python -m unittest discover -s tests -p test_windows_release_signing.py -v
       - name: Fetch notice source metadata
         if: env.MON_CI_FULL == 'true' && runner.os == 'Windows'
@@ -639,7 +658,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
       - name: Upload Rust timing diagnostics
-        if: always()
+        if: always() && matrix.scope == 'desktop'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rust-tests-${{ runner.os }}
