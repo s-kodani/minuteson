@@ -11,7 +11,7 @@ import {overlayOpen} from "./keyboard";
 
 export function RecordingWorkspace({preparation,title,snapshot,owner,locked,canStart,canStop,onTitle,onStart,onStop,onSettings,onConfirmResult,inputs,activeMicrophone,test,notices}:{
   preparation:Pick<RecordingPreparation,"id"|"title"|"submitted">|null;title:string;
-  snapshot:Pick<RecordingSnapshot,"meetingId"|"sessionId"|"phase"|"elapsedMs"|"restartNotice">|null;owner:string|null;locked:boolean;canStart:boolean;canStop:boolean;
+  snapshot:Pick<RecordingSnapshot,"meetingId"|"sessionId"|"phase"|"elapsedMs">|null;owner:string|null;locked:boolean;canStart:boolean;canStop:boolean;
   onTitle:(title:string)=>void;onStart:()=>void;onStop:(source:HTMLButtonElement)=>void;onSettings:()=>void;onConfirmResult:()=>void;
   inputs:ReactNode;activeMicrophone?:ReactNode;test?:ReactNode;notices:ReactNode;
 }){
@@ -44,7 +44,6 @@ export function RecordingWorkspace({preparation,title,snapshot,owner,locked,canS
     </div>
     {preparation?<div className="recording-title-field"><div className="heading-with-info"><label htmlFor="recording-title">会議名</label><InfoPopover label="録音の会議名">日時から仮の会議名を入れています。変更せずに開始できます。開始の確認前には会議や音声を保存しません。</InfoPopover></div><input ref={titleField} id="recording-title" value={preparation.title} disabled={locked||preparation.submitted} onChange={e=>onTitle(e.target.value)} maxLength={400}/></div>:!active&&<h2 className="recording-workspace-title" title={title}>{title}</h2>}
     {active?<>
-      {snapshot?.restartNotice && <p role="status">{snapshot.restartNotice}</p>}
       {activeMicrophone}
       <section className="recording-input-overview" aria-label="入力と保存の状態">
         <div className="heading-with-info"><h3>入力と保存の状態</h3><InfoPopover label="録音の入力状態">接続状態は同じマイク・同じPC音声の取得対象についての最新報告です。未対応の取得方式では接続を推測しません。入力レベルは受信音声の測定値で、状態・測定値の更新が1秒を超えて止まると現在の値として表示しません。接続・復帰や入力レベルは保存の成功を示すものではありません。</InfoPopover></div>
