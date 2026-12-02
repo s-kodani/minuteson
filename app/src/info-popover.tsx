@@ -2,15 +2,15 @@ import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { infoPosition } from "./info-position";
 import { appShortcut } from "./keyboard";
 import { topOpenModal } from "./modal-state";
-import { ActionIcon } from "./action-icon";
+import { ActionIcon, type ActionIconName } from "./action-icon";
 
 let activeClose: ((restore: boolean) => void) | null = null;
 const dismissals = new Set<() => void>();
 // A confirmation takes precedence; do not move focus away from its controls.
 export function closeInfoPopovers() { dismissals.forEach(close => close()); }
 
-export function InfoPopover({ label, children, details, triggerText, triggerLabel, popupClassName = "", maxWidth = 320, openOnFocus = false, lazy = false }: {
-  label: string; children: ReactNode; details?: ReactNode; triggerText?: string; triggerLabel?: string;
+export function InfoPopover({ label, children, details, triggerText, triggerIcon, triggerLabel, popupClassName = "", maxWidth = 320, openOnFocus = false, lazy = false }: {
+  label: string; children: ReactNode; details?: ReactNode; triggerText?: string; triggerIcon?: ActionIconName; triggerLabel?: string;
   popupClassName?: string; maxWidth?: number; openOnFocus?: boolean; lazy?: boolean;
 }) {
   const id = useId(), titleId = `${id}-title`, detailsId = `${id}-details`;
@@ -132,9 +132,9 @@ export function InfoPopover({ label, children, details, triggerText, triggerLabe
   }, [open, maxWidth]);
   useLayoutEffect(() => { if (open) position.current(); });
   return <div className="info-shell">
-    <button ref={trigger} type="button" className={`info-trigger${triggerText ? " small-secondary info-text-trigger" : ""}`} aria-label={triggerLabel ?? `${label}の説明を開く`} aria-expanded={open} aria-controls={id} aria-haspopup="dialog" onPointerEnter={enter} onPointerLeave={leave} onFocus={() => {
+    <button ref={trigger} type="button" className={`info-trigger${triggerText ? " small-secondary info-text-trigger" : ""}`} data-icon={triggerIcon} aria-label={triggerLabel ?? `${label}の説明を開く`} aria-expanded={open} aria-controls={!lazy || open ? id : undefined} aria-haspopup="dialog" onPointerEnter={enter} onPointerLeave={leave} onFocus={() => {
       if (openOnFocus && !restoringFocus.current && !currentMode.current) { clearTimers(); currentMode.current = "focus"; setMode("focus"); }
-    }} onClick={toggle}>{triggerText ?? <span aria-hidden="true">ⓘ</span>}</button>
+    }} onClick={toggle}>{triggerText ?? (triggerIcon ? <ActionIcon name={triggerIcon} /> : <span aria-hidden="true">ⓘ</span>)}</button>
     {(!lazy || open) && <div ref={popup} id={id} popover="manual" role="dialog" aria-modal="false" aria-labelledby={titleId} className={`info-popover ${popupClassName}`} onPointerEnter={enter} onPointerLeave={leave} onFocusCapture={() => { if (currentMode.current === "hover") { clearTimers(); currentMode.current = "pinned"; setMode("pinned"); } }}>
       <div className="info-popover-head"><h3 id={titleId}>{label}</h3><button ref={closeButton} type="button" className="info-close icon-button" aria-label={`${label}の説明を閉じる`} title="説明を閉じる" onClick={() => liveClose.current(true)}><ActionIcon name="close" /></button></div>
       <div className="info-popover-content">{!lazy || open ? children : null}</div>

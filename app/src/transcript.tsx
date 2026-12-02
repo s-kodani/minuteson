@@ -7,6 +7,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { createPortal } from "react-dom";
 import { CommonModal } from "./common-modal";
 import { IconButton } from "./action-icon";
+import { InfoPopover } from "./info-popover";
 import { IssueNotice, ToastNotice } from "./toast";
 import { DraftSaveQueue, registerPendingEdits, TranscriptOperationBusy } from "./draft-save";
 import { SpeakerLabel } from "./speaker-label";
@@ -19,7 +20,7 @@ import { playingRows, playbackTimeline } from "./playback-follow";
 import { usePlaybackHighlights } from "./playback-highlights";
 import { useTranscriptTrackKinds } from "./transcript-track-kinds-hook";
 import { overlayOpen } from "./keyboard";
-import { canonicalPayload, projectTranscript, filterUtterances, activeSpeakers, addSpeaker, assignSpeakers, mergeSpeaker, splitUtterance, splitPosition, textPieces, type Analysis, type DraftPayload, type Utterance } from "./transcript-state";
+import { canonicalPayload, projectTranscript, filterUtterances, activeSpeakers, addSpeaker, assignSpeakers, mergeSpeaker, splitUtterance, splitPosition, textPieces, type Analysis, type DraftPayload, type RecognitionReviewRange, type Utterance } from "./transcript-state";
 import { retainedTextRows } from "./transcript-edit-session";
 import { stopAllPlayback } from "./playback-barrier";
 import { hasConsolidationCandidate } from "./transcript-groups";
@@ -258,7 +259,49 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
     } catch (cause) { if (mounted.current) setCopyStatus({ message: `コピーできませんでした: ${String(cause)}`, level: "error", eventId: crypto.randomUUID() }); }
     finally { copying.current = false; if (mounted.current) setCopyBusy(false); }
   };
+  const reviewDuration = audio?.canPlay ? audio.durationUs : null;
+  const audioDuration = audio?.durationUs ?? null;
+  const sourceUnavailable = !!(audio?.sourceUnavailable || audio?.summaryError);
+  const { reviewRanges, unavailableCount, unknownCount } = useMemo(() => {
+    const reviewRanges: RecognitionReviewRange[] = [];
+    let unavailableCount = 0, unknownCount = 0;
+    for (const range of analysis?.reviewRanges ?? []) {
+      if (range.reason !== "repetition_in_whole_input" && range.reason !== "repetition_after_recovery") unknownCount++;
+      else if (sourceUnavailable || audioDuration !== null && range.endUs > audioDuration) unavailableCount++;
+      else if (reviewDuration !== null) reviewRanges.push(range);
+    }
+    return { reviewRanges, unavailableCount, unknownCount };
+  }, [analysis, audioDuration, reviewDuration, sourceUnavailable]);
+  const analysisId = analysis?.id;
+  const rangeCount = analysis?.reviewRanges?.length ?? 0;
+  useEffect(() => {
+    if (visible && analysisId && rangeCount) {
+      void invoke("record_transcript_review", { meetingId, analysisId, rangeCount, unavailableCount, unknownCount }).catch(() => {});
+    }
+  }, [visible, meetingId, analysisId, rangeCount, unavailableCount, unknownCount]);
   const editorActions = <>
+    {analysis && (draftError || reviewRanges.length > 0) && <InfoPopover label="文字起こしの注意事項"
+      triggerLabel="文字起こしの注意事項を開く" triggerIcon="warning" popupClassName="transcript-warning-popup" lazy>
+      {draftError && <div className="transcript-draft-warning">
+        <p>編集中の内容を読み込めなかったため、確定本文を閲覧専用で表示しています。文字起こしを再読込してください。</p>
+        <button type="button" className="small-secondary" disabled={viewDisabled} onClick={() => void reloadVoice()}>文字起こしを再読込</button>
+      </div>}
+      {!!reviewRanges.length && <>
+        {!analysis.utterances.length && <p>文字起こしできた発言がありません。該当区間の音声を確認してください。</p>}
+        <ul className="transcript-warning-ranges">{reviewRanges.map((range, index) => {
+          const time = `${timeLabel(range.startUs)}–${timeLabel(range.endUs)}`;
+          return <li key={`${range.trackId}:${range.startUs}:${index}`}>
+            <button type="button" className="utterance-stamp" aria-label={time + "の音声を再生"}
+              disabled={viewDisabled || audio?.locked} onClick={() => {
+                if (audio && reviewDuration !== null) void audio.playReference({kind:"interval",startUs:range.startUs,endUs:range.endUs,expectedDurationUs:reviewDuration});
+              }}>{time}</button>
+            <p>{range.reason === "repetition_in_whole_input"
+              ? "同じ発言が繰り返し文字起こしされた可能性があります。音声を聞き、必要に応じて発言を修正してください。"
+              : "この区間は文字起こしできませんでした。音声を聞いて内容を確認してください。"}</p>
+          </li>;
+        })}</ul>
+      </>}
+    </InfoPopover>}
     <IconButton label="文字起こしをコピー" icon="copy" disabled={viewDisabled || copyBusy || (!review?.text && !view?.utterances.length)} onClick={() => void copyTranscript()} />
     {analysis && <button type="button" className="small-secondary" disabled={!jumpRow || viewDisabled || !visible} onClick={jumpToPlayback}>再生位置へ移動</button>}
   </>;
@@ -405,8 +448,8 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
     {loading && <p className="transcript-state" role="status">文字起こしを読み込んでいます。</p>}
     {!loading && !analysis && !analysisError && !draftError && <p className="transcript-state">文字起こしはまだありません。</p>}
     {analysisError && <p className="transcript-state meeting-document-notice" role="status">保存済みの文字起こしを確認できませんでした。{review && (review.complete ? "読み取れた本文を閲覧専用で表示しています。" : "読み取れた発言だけを閲覧専用で表示しています。")}</p>}
-    {draftError && <p className="transcript-state meeting-document-notice" role="status">文字起こしの下書きを確認できません。{analysis ? "確定した文字起こしを閲覧専用で表示しています。" : "閲覧できる確定本文はありません。"}編集中の内容は表示できません。</p>}
-    {(analysisError || draftError) && <div className="transcript-feedback"><IconButton label="文字起こしを再読込" icon="refresh" disabled={viewDisabled} onClick={() => void reloadVoice()} /></div>}
+    {!analysis && draftError && <p className="transcript-state meeting-document-notice" role="status">文字起こしの下書きを確認できません。閲覧できる確定本文はありません。編集中の内容は表示できません。</p>}
+    {(analysisError || !analysis && draftError) && <div className="transcript-feedback"><IconButton label="文字起こしを再読込" icon="refresh" disabled={viewDisabled} onClick={() => void reloadVoice()} /></div>}
     <ToastNotice scope={meetingId} type="transcript-integrity" level="warning" meetingId={meetingId} historyOnly
       message={analysisError ? "文字起こしの保存状態に確認が必要です。" : draftError ? "文字起こしの下書きに確認が必要です。" : ""} />
     {review && <pre className="transcript-state transcript-review-text" aria-label="確認用の文字起こし本文" tabIndex={0}>{review.text}</pre>}
@@ -434,13 +477,6 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
           await audio.start(analysis.id,`voice-preview:${window.trackId}:${window.startUs}`,{meetingId,mode,startUs:window.startUs,endUs:window.endUs,expectedDurationUs:audio.durationUs});
         }} />
       </>, speakerMount)}
-        {!!analysis.reviewRanges?.length && <section className="recognition-review" aria-label="文字起こしの要確認区間">
-          <p role="status">完了・要確認あり（{analysis.reviewRanges.length}区間）{!analysis.utterances.length && "。認識できた本文はありません。"}</p>
-          <ul>{analysis.reviewRanges.map((range,index)=><li key={`${range.trackId}:${range.startUs}:${index}`}>
-            <button type="button" className="utterance-stamp" disabled={viewDisabled||!audio?.canPlay||audio.locked||audio.durationUs===null} onClick={()=>void audio?.playReference({kind:"interval",startUs:range.startUs,endUs:range.endUs,expectedDurationUs:audio.durationUs!})}>{timeLabel(range.startUs)}–{timeLabel(range.endUs)}</button> {range.reason === "repetition_in_whole_input" ? "認識結果に反復の可能性があります" : "認識できませんでした"}
-          </li>)}</ul>
-        </section>}
-
         <div className="transcript-actions transcript-search"><label><span className="sr-only">発言を検索</span><input type="search" placeholder="発言を検索" disabled={viewDisabled} value={query} onChange={event => setQuery(event.target.value)} maxLength={1000} /></label><span>{filtered.length} / {view?.utterances.length ?? 0} 発言</span></div>
         {view && shown.length > 0 ? <TranscriptScrollRegion view={view} rows={shown} filterKey={JSON.stringify([speakerFilter, query])}
           disabled={viewDisabled} visible={visible} retainedIds={retainedIds} jumpRequest={jumpRequest}

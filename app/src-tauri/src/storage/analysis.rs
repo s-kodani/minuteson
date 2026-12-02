@@ -263,15 +263,11 @@ pub(super) fn read_stored_analysis_content(
             .unwrap_or_else(|| serde_json::json!([])),
     )
     .map_err(|e| e.to_string())?;
+    // Keep the saved ranges for round trips. The transcript filters unfamiliar reasons.
     if review_ranges.len() > 100_000
-        || review_ranges.iter().any(|r| {
-            r.start_us < 0
-                || r.end_us <= r.start_us
-                || !matches!(
-                    r.reason.as_str(),
-                    "repetition_after_recovery" | "repetition_in_whole_input"
-                )
-        })
+        || review_ranges
+            .iter()
+            .any(|r| r.start_us < 0 || r.end_us <= r.start_us)
     {
         return Err("文字起こしの要確認範囲が不正です".into());
     }
@@ -919,6 +915,26 @@ pub(crate) mod tests {
                 confidence: None,
             }],
         }
+    }
+
+    #[test]
+    fn unknown_review_reason_preserves_the_confirmed_transcript() {
+        let temp = tempfile::tempdir().unwrap();
+        let storage = Storage::open(temp.path().to_owned()).unwrap();
+        let meeting = saved_meeting(&storage);
+        let mut input = input();
+        input.config["reviewRanges"] = serde_json::json!([{
+            "trackId": "track", "startUs": 100_000, "endUs": 800_000, "reason": "new_reason"
+        }]);
+        let id = storage
+            .create_analysis_candidate(&meeting.id, input)
+            .unwrap();
+        let analysis = storage
+            .load_visible_analysis(&meeting.id, &id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(analysis.utterances.len(), 1);
+        assert_eq!(analysis.review_ranges[0].reason, "new_reason");
     }
 
     #[test]

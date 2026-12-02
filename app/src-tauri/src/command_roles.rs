@@ -6,6 +6,7 @@ pub fn permits(command: &str, role: &str) -> bool {
         "get_credits" => matches!(role, "main"),
         "record_meeting_open_failure" => matches!(role, "main"),
         "record_background_read_failure" => matches!(role, "main"),
+        "record_transcript_review" => matches!(role, "main"),
         "get_internal_logs" => matches!(role, "main"),
         "get_recording_recovery" => matches!(role, "main"),
         "retry_recording_recovery" => matches!(role, "main"),
