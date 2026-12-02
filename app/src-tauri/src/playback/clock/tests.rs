@@ -1,9 +1,19 @@
 use super::*;
 use crate::audio::{tests::caf_fixture, VerifiedAudio};
-use crate::audio_clock::{tests::segment, ClockChunk, ClockSegment};
+use crate::audio_clock::{ClockChunk, ClockSegment};
 use crate::playback::{MeetingAudio, PreparedAudio};
 use sha2::{Digest, Sha256};
 use std::io::Write;
+
+fn segment(first: i64, last: i64, start: i64, end: i64) -> ClockSegment {
+    ClockSegment {
+        source_frame_start: first,
+        source_frame_end: last,
+        timeline_start_us: start,
+        timeline_end_us: end,
+        mapping_json: r#"{"schema_version":1,"method":"linear"}"#.into(),
+    }
+}
 
 fn audio(
     rate: u32,

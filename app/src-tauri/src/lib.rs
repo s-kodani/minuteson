@@ -4,7 +4,6 @@ mod analysis_worker;
 mod app_updates;
 mod application_close;
 mod audio;
-mod audio_clock;
 mod audio_finalization;
 mod audio_import;
 #[cfg(any(target_os = "macos", windows))]
@@ -89,6 +88,8 @@ mod windows_files;
 mod windows_integration_tests;
 #[cfg(target_os = "windows")]
 mod windows_runtime;
+
+pub(crate) use mon_media::clock as audio_clock;
 
 #[cfg(test)]
 mod test_support;

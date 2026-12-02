@@ -15,6 +15,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 mon-contracts = { path = "../../crates/mon-contracts" }
 mon-core = { path = "../../crates/mon-core" }
+mon-media = { path = "../../crates/mon-media" }
 mon-native = { path = "../../crates/mon-native" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
