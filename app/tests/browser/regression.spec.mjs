@@ -9,10 +9,12 @@ const selected = process.env.MON_BROWSER_SUITES ? new Set(process.env.MON_BROWSE
 const suites = browserSuites.filter(([name]) => !selected || selected.has(name));
 if (!suites.length || selected && suites.length !== selected.size) throw Error("Unknown or empty browser suite selection");
 const failed = process.env.MON_BROWSER_FAILED_TESTS ? new Set(JSON.parse(process.env.MON_BROWSER_FAILED_TESTS)) : null;
+const touchTest = test.extend({ hasTouch: true });
 
 for (const [name, fixture, source] of suites) {
   if (failed && !failed.has(name)) continue;
-  test(name, async ({ page, baseURL, request }, info) => {
+  const run = name === "info" || name === "recognition-review" ? touchTest : test;
+  run(name, async ({ page, baseURL, request }, info) => {
     // One virtual clock covers reloads and popup pages in this isolated context.
     // Time-window assertions advance it explicitly instead of sleeping on CI.
     // 性能検査は実時間とブラウザー本来の描画フレームを使う。

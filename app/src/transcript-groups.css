@@ -12,6 +12,13 @@
 .transcript-primary-actions { min-width:0; margin-inline-start:auto; justify-content:flex-end; }
 .transcript-primary-actions > .options-modal { display:flex; align-items:center; }
 .transcript-editor-actions,.transcript-generation-host { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.transcript-editor-actions .info-trigger[data-icon=warning] { color:var(--warning-text); }
+.transcript-warning-ranges { display:grid; gap:8px; padding:0; margin:0; list-style:none; }
+.transcript-warning-ranges li + li { border-block-start:1px solid var(--border); padding-block-start:8px; }
+.transcript-warning-ranges li p { margin:0; }
+.transcript-warning-ranges .utterance-stamp { margin-inline-start:-5px; text-decoration:underline; text-underline-offset:3px; }
+.transcript-warning-popup .transcript-draft-warning { margin-block-end:12px; }
+.transcript-warning-popup .transcript-draft-warning:last-child { margin-block-end:0; }
 .transcript-generation-host { justify-content:flex-end; }
 .transcript-generation-host > .analysis-actions { margin:0; }
 .transcript-copy-status { font-size:12px; overflow-wrap:anywhere; }

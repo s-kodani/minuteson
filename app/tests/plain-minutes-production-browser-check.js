@@ -113,7 +113,7 @@ async (page,capturePath) => {
   const affected=page.getByRole("row").filter({hasText:"議事録UI確認"});
   await affected.getByText("音声保存エラー",{exact:true}).waitFor();
   await affected.getByRole("button",{name:"議事録UI確認",exact:true}).click();
-  await page.getByText(/確定した文字起こしを閲覧専用で表示/).waitFor();
+  await page.getByRole("button", { name: "文字起こしの注意事項を開く", exact: true }).waitFor();
   await page.locator(".utterance-list").getByText("点検日を確認する",{exact:true}).waitFor();
   check(await page.getByRole("button",{name:/発言を編集/}).count()===0,"unconfirmed draft read allowed editing confirmed transcript");
   const noticeLayout = tabPanel => tabPanel.locator(".meeting-document-notice").evaluate(notice => {
@@ -134,6 +134,10 @@ async (page,capturePath) => {
       above: bounds.top + parseFloat(paddingTop) - headingEnd,
       below: following.getBoundingClientRect().top - (bounds.bottom - parseFloat(paddingBottom)),
     };
+  });
+  await page.evaluate(() => {
+    window.__mon.health.transcriptReadMode = "invalid";
+    window.__mon.emitPlain("analysis-version-changed");
   });
   for (const width of [1360, 640]) {
     await page.setViewportSize({ width, height: 900 });
@@ -159,18 +163,23 @@ async (page,capturePath) => {
   await page.evaluate(() => { window.__mon.minutesInputsReadFailure = true; window.__mon.emitPlain("analysis-version-changed"); });
   await panel().getByText(/文字起こし、生成設定、生成の進み具合を確認できませんでした/).waitFor();
   await page.screenshot({ path: capturePath("minutes-generation-inputs-unavailable.png") });
-  await page.evaluate(() => { window.__mon.minutesInputsReadFailure = false; window.__mon.emitPlain("analysis-version-changed"); });
+  await page.evaluate(() => {
+    window.__mon.minutesInputsReadFailure = false;
+    window.__mon.health.transcriptReadMode = null;
+    window.__mon.emitPlain("analysis-version-changed");
+  });
   await page.getByRole("tab", { name: "文字起こし", exact: true }).click();
   const transcriptPanel = page.locator("#meeting-panel-transcript");
-  await transcriptPanel.getByText(/確定した文字起こしを閲覧専用で表示/).waitFor();
+  await transcriptPanel.getByRole("button", { name: "文字起こしの注意事項を開く", exact: true }).click();
+  await transcriptPanel.getByRole("dialog", { name: "文字起こしの注意事項", exact: true }).getByText(/確定本文を閲覧専用で表示/).waitFor();
   const transcriptReload = () => transcriptPanel.getByRole("button", { name: "文字起こしを再読込", exact: true });
   const checkAfterReload = async (following, expectedGap) => {
     const reloadBottom = await transcriptReload().evaluate(button => button.getBoundingClientRect().bottom);
     const nextTop = await following.evaluate(element => element.getBoundingClientRect().top + parseFloat(getComputedStyle(element).paddingTop));
     check(Math.abs(nextTop - reloadBottom - expectedGap) <= 1, `reload button and following content have ${nextTop - reloadBottom}px between them`);
   };
-  await checkAfterReload(transcriptPanel.locator(".transcript-main"), 12);
   await page.screenshot({ path: capturePath("transcript-draft-read-unverified.png") });
+  await page.keyboard.press("Escape");
   const previewText = "点検日を確認する。\n次回の点検項目を共有する。";
   for (const [mode, review, notice, filename] of [
     ["absent", null, "文字起こしの下書きを確認できません。閲覧できる確定本文はありません。編集中の内容は表示できません。", "transcript-draft-read-unverified-no-confirmed-body.png"],

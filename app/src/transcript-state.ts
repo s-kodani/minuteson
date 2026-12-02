@@ -14,7 +14,7 @@ export interface Utterance {
   recognitionIsSource?: boolean;
   sourceUtteranceId?: string;
 }
-export interface RecognitionReviewRange { trackId: string; startUs: number; endUs: number; reason: "repetition_after_recovery" | "repetition_in_whole_input" }
+export interface RecognitionReviewRange { trackId: string; startUs: number; endUs: number; reason: string }
 export interface Analysis {
   speakerColorKeys?: Record<string, string>;
   reviewRanges?: RecognitionReviewRange[];

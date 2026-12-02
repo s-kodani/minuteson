@@ -248,6 +248,7 @@ mockIPC(async (command, args) => {
       if (fixture.holdAnalysisRead) await new Promise(resolve => { fixture.releaseAnalysisRead = resolve; });
       return result;
     }
+    case "record_transcript_review": return null;
     case "get_transcript_draft":
       if (fixture.failDraftRead) throw Error("模擬下書き読込失敗");
       return args.meetingId === meetings[0].id ? stampFixtureDraft(fixture.draft) : null;

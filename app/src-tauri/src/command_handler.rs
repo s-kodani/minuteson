@@ -4,6 +4,7 @@ tauri::generate_handler![
     credits::get_credits,
     internal_logs::record_meeting_open_failure,
     internal_logs::record_background_read_failure,
+    internal_logs::record_transcript_review,
     internal_logs::get_internal_logs,
     recording_recovery::get_recording_recovery,
     recording_recovery::retry_recording_recovery,
