@@ -185,11 +185,11 @@ class DesktopWorkflowTests(unittest.TestCase):
 
     def native_steps(self, event="pull_request", full=False, suite="", operating_system="Windows", rust_cache_hit=False,
                      build_release=False, workflow="Desktop platform validation", seed_runtime_cache=False,
-                     ref="refs/heads/main", runtime_cache_status="built", source_ref=""):
+                     ref="refs/heads/main", runtime_cache_status="built", source_ref="", native_scope="desktop"):
         context = {"inputs.full": full, "inputs.suite": suite, "github.event_name": event,
                    "inputs.build_release": build_release,
                    "inputs.seed_windows_runtime_cache": seed_runtime_cache,
-                   "runner.os": operating_system, "github.ref": ref,
+                   "runner.os": operating_system, "github.ref": ref, "matrix.scope": native_scope,
                    "github.workflow": workflow, "inputs.source_ref": source_ref, "github.sha": SHA,
                    "steps.native_downloads.outputs.cache-hit": "false",
                    "steps.windows_preparation.outputs.runtime-cache": runtime_cache_status,
@@ -204,6 +204,26 @@ class DesktopWorkflowTests(unittest.TestCase):
 
     def native_commands(self, event="pull_request", full=False, suite="", operating_system="Windows"):
         return "\n".join(step.get("run", "") for step in self.native_steps(event, full, suite, operating_system))
+
+    def test_selected_native_scope_runs_its_checks_and_skips_desktop_build(self):
+        for operating_system, capture_step in (
+                ("Windows", "Windows capture regression tests without packaged resources"),
+                ("macOS", "macOS Swift compiler and capture regression tests")):
+            with self.subTest(os=operating_system):
+                capture = {step.get("name") for step in self.native_steps(
+                    operating_system=operating_system, native_scope="capture")}
+                updater = {step.get("name") for step in self.native_steps(
+                    operating_system=operating_system, native_scope="updater")}
+                self.assertIn(capture_step, capture)
+                self.assertNotIn(capture_step, updater)
+                self.assertIn("Build updater verifier", updater)
+                if operating_system == "macOS":
+                    self.assertIn("Verify updater artifacts with synthetic signatures", updater)
+                else:
+                    self.assertIn("Validate updater key policy on Windows", updater)
+                for steps in (capture, updater):
+                    self.assertIn("Rust formatting", steps)
+                    self.assertNotIn("Quick native Rust tests without packaged resources", steps)
 
     def test_native_cache_is_exact_and_only_successful_trusted_main_jobs_save(self):
         context = {"github.ref": "refs/heads/main", "github.workflow": "Desktop platform validation",
@@ -612,6 +632,72 @@ class SecurityPolicyTests(unittest.TestCase):
     def test_browser_covers_frontend_tests_for_mixed_pr_changes(self):
         result = scope.select(['app/src-tauri/src/generation.rs', 'app/src/main.tsx'])
         self.assertEqual({key for key in scope.CHECKS if result[key]}, {'browser', 'native'})
+
+    def test_desktop_pr_selects_only_reviewed_subsets(self):
+        css = 'app/src/transcript-groups.css'
+        updater = scope.UPDATER_SOURCE
+        win = 'probes/windows-capture/live_wav_tests.cpp'
+        mac = 'probes/macos-capture/Tests/MONMacOSCaptureTests/CaptureClockFixtureTests.swift'
+        both = {os: 'desktop' for os in scope.NATIVE_OS}
+        with patch.object(scope, 'updater_has_no_rust_dependents', return_value=True):
+            cases = [
+                ([('M', css)], {}, True),
+                ([('M', css), ('A', 'docs/new.md')], {}, True),
+                ([('M', css), ('M', 'app/src/style.css')], {}, False),
+                ([('M', updater)], {os: 'updater' for os in scope.NATIVE_OS}, False),
+                ([('M', win)], {'windows-2022': 'capture'}, False),
+                ([('M', mac), ('M', win)], {os: 'capture' for os in scope.NATIVE_OS}, False),
+                ([('D', win), ('A', 'app/tests/moved.cpp')], both, False),
+                ([('M', css), ('M', 'app/package-lock.json')], both, False),
+                ([('M', updater), ('M', '.github/workflows/security.yml')], both, False),
+            ]
+            for changes, native, focused in cases:
+                with self.subTest(changes=changes):
+                    checks = scope.select([path for _, path in changes])
+                    plan, _ = scope.desktop_plan(checks, changes)
+                    self.assertEqual({job['os']: job['scope'] for job in plan['native_matrix']['include']}, native)
+                    self.assertEqual(bool(plan['browser_suites']), focused)
+                    if focused:
+                        self.assertEqual(set(plan['browser_suites']),
+                                         set(scope.BROWSER_SMOKE) | set(scope.FOCUSED_BROWSER[css]))
+        with patch.object(scope, 'updater_has_no_rust_dependents', return_value=False):
+            plan, _ = scope.desktop_plan(scope.select([updater]), [('M', updater)])
+            self.assertTrue(all(job['scope'] == 'desktop' for job in plan['native_matrix']['include']))
+
+    def test_desktop_pr_diff_keeps_additions_and_deletions_and_falls_back_on_error(self):
+        rows = [('A', 'docs/moved.md'), ('D', 'app/src/style.css')]
+        with patch.object(scope.subprocess, 'run', return_value=subprocess.CompletedProcess(
+                [], 0, b'A\0docs/moved.md\0D\0app/src/style.css\0')):
+            self.assertEqual(scope.desktop_pr_changes(SHA), rows)
+        with patch.object(scope.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, b'')):
+            self.assertEqual(scope.desktop_pr_changes(SHA), [])
+        for exit_code, stdout in [(1, b''), (0, b'M\0'), (0, b'M\0\xff\0')]:
+            with self.subTest(exit_code=exit_code, stdout=stdout):
+                with patch.object(scope.subprocess, 'run', return_value=subprocess.CompletedProcess([], exit_code, stdout)):
+                    self.assertIsNone(scope.desktop_pr_changes(SHA))
+
+    def test_desktop_full_does_not_use_pr_subset(self):
+        checks = scope.select([], full=True)
+        plan, _ = scope.desktop_plan(checks, None)
+        self.assertEqual(plan['browser_suites'], ())
+        self.assertEqual(plan['native_matrix']['include'],
+                         [{'os': os, 'scope': 'desktop'} for os in scope.NATIVE_OS])
+
+    def test_desktop_pr_missing_diff_writes_full_plan_for_the_gate(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "output"
+            summary = Path(temporary) / "summary"
+            with patch.dict(os.environ, {
+                "MON_BASE": "unavailable", "MON_FULL": "false", "MON_DESKTOP": "true",
+                "MON_DESKTOP_PR": "true", "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary),
+            }):
+                scope.main()
+            values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+            self.assertTrue(all(values[key] == "true" for key in scope.CHECKS))
+            self.assertEqual(json.loads(values["native_matrix"])["include"],
+                             [{"os": os, "scope": "desktop"} for os in scope.NATIVE_OS])
+            self.assertEqual(json.loads(values["browser_suites"]), [])
+            self.assertIn("Diff unavailable", summary.read_text())
 
 
 class DocumentationTests(unittest.TestCase):
