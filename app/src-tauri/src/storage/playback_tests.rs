@@ -69,6 +69,28 @@ fn canonical_playback_is_version_scoped_and_reads_the_requested_timeline() {
     let temp = tempfile::tempdir().unwrap();
     let storage = Storage::open(temp.path().into()).unwrap();
     let (meeting, analysis, utterance) = fixture(&storage);
+    {
+        let db = storage.connection.lock().unwrap();
+        db.execute(
+            "INSERT INTO audio_gaps VALUES('gap','track',375000,500000,'meeting_input_missing',0)",
+            [],
+        )
+        .unwrap();
+        db.execute("UPDATE meeting_audio_commits SET source_json=json_object('wavRecovery',json_object('unknownGapFrames',json_array(8000))) WHERE meeting_id=?1", [&meeting]).unwrap();
+        db.execute("INSERT INTO audio_tracks(id,meeting_id,session_id,kind,format,sample_rate,channels,state,created_at,updated_at) VALUES('raw',?1,'session','system','wav',16000,1,'ready',0,0)", [&meeting]).unwrap();
+        db.execute("INSERT INTO audio_gaps VALUES('raw-gap','raw',375000,500000,'capture_timestamp_gap',0)", []).unwrap();
+    }
+    assert_eq!(
+        serde_json::to_value(storage.meeting_audio_summary(&meeting).unwrap()).unwrap(),
+        serde_json::json!({"schemaVersion":1,"durationUs":1000000,"modes":["mixed"]})
+    );
+    assert_eq!(
+        storage
+            .prepare_track_audio(&meeting, "raw", 250000, 750000)
+            .err()
+            .unwrap(),
+        "この発言の音声に欠損区間があります"
+    );
     assert!(storage
         .prepare_utterance_audio("other", &analysis, &utterance)
         .is_err());

@@ -696,10 +696,6 @@ impl Storage {
             "captureEnd":if normal {source_document.map(|value|value["captureEnd"].clone()).unwrap_or_default()}else{serde_json::Value::Null},
             "wavPublication":{"schemaVersion":1,"policy":"meeting_live_wav_interval_gain_v1","frames":tip.frames,"sha256":hash,"missingRanges":source.missing,"acquisitionEndKnown":normal},
             "wavRecovery":{"schemaVersion":1,"inputHash":key,"partial":source.truncated,"diagnosticsKnown":source.diagnostics_known,"metadataIssues":metadata_issues,"failure":source.fault}});
-        if let Some(boundaries) = source_document.and_then(|doc| doc.get("unknownGapFrames")) {
-            document["wavPublication"]["unknownGapFrames"] = boundaries.clone();
-            document["wavRecovery"]["unknownGapFrames"] = boundaries.clone();
-        }
         if !source.omissions.is_empty() {
             document["wavPublication"]["omittedCaptureRanges"] =
                 serde_json::json!(source.omissions);
@@ -750,7 +746,11 @@ impl Storage {
             None
         };
         let normal = normal && ended.is_some();
-        let recovery_result = document["wavRecovery"].clone();
+        let mut recovery_result = document["wavRecovery"].clone();
+        if let Some(recovery) = recovery_result.as_object_mut() {
+            // A publication resumed from an existing manifest may still contain this field.
+            recovery.remove("unknownGapFrames");
+        }
         let retired = selection
             .as_ref()
             .map(|value| value.retired.as_slice())

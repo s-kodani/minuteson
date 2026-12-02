@@ -1,6 +1,5 @@
 use super::*;
 use crate::playback::{MeetingAudio, MeetingIntervalAudio};
-use std::io::Read;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -56,15 +55,6 @@ pub(crate) struct MeetingAudioSummary {
     pub(crate) schema_version: u32,
     pub(crate) duration_us: i64,
     pub(crate) modes: Vec<MeetingPlaybackMode>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    interruptions: Vec<AudioInterruption>,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct AudioInterruption {
-    start_us: i64,
-    end_us: Option<i64>,
 }
 
 impl Storage {
@@ -136,85 +126,10 @@ impl Storage {
         let plan = self.canonical_audio_plan(meeting)?;
         self.require_canonical_audio_available(meeting, &plan)?;
         let duration_us = plan.tracks[0].end_us;
-        let db = self.connection.lock().map_err(|error| error.to_string())?;
-        let mut query = db.prepare(
-            "SELECT g.start_us,g.end_us FROM audio_gaps g JOIN meeting_audio_commits a ON g.track_id=a.track_id
-             WHERE a.meeting_id=?1 AND g.reason_code='meeting_input_missing' ORDER BY g.start_us,g.end_us",
-        ).map_err(|error| error.to_string())?;
-        let mut interruptions = Vec::new();
-        for gap in query
-            .query_map([meeting], |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
-            })
-            .map_err(|error| error.to_string())?
-        {
-            let (start_us, end_us) = gap.map_err(|error| error.to_string())?;
-            if start_us >= 0 && start_us < end_us && end_us <= duration_us {
-                if let Some(AudioInterruption {
-                    end_us: Some(last), ..
-                }) = interruptions.last_mut()
-                {
-                    if *last == start_us {
-                        *last = end_us;
-                        continue;
-                    }
-                }
-                interruptions.push(AudioInterruption {
-                    start_us,
-                    end_us: Some(end_us),
-                });
-            }
-        }
-        let unknown: Option<String> = db.query_row(
-            "SELECT json_extract(source_json,'$.wavRecovery.unknownGapFrames') FROM meeting_audio_commits WHERE meeting_id=?1",
-            [meeting], |row| row.get(0),
-        ).map_err(|error| error.to_string())?;
-        let restored_manifest: Option<String> = if unknown.is_none() {
-            db.query_row(
-                "SELECT f.relative_path FROM meeting_audio_commits a JOIN file_assets f ON f.id=a.manifest_asset_id
-                 WHERE a.meeting_id=?1 AND f.meeting_id=?1 AND a.source_json='{}' AND f.content_hash=?2",
-                params![meeting,plan.manifest_hash], |row| row.get(0),
-            ).optional().map_err(|error| error.to_string())?
-        } else {
-            None
-        };
-        drop(query);
-        drop(db);
-        let positions: Option<Vec<i64>> = if let Some(unknown) = unknown {
-            serde_json::from_str(&unknown).ok()
-        } else {
-            restored_manifest.and_then(|relative| {
-                let path = self.managed_path(Path::new(&relative)).ok()?;
-                let dir = super::publication_files::Directory::open(path.parent()?).ok()?;
-                let file = dir.required(path.file_name()?.to_str()?, false).ok()?;
-                let mut bytes = Vec::new();
-                file.take(crate::capture_manifest::MAX_BYTES + 1)
-                    .read_to_end(&mut bytes)
-                    .ok()?;
-                if mon_core::hash::sha256_hex(&bytes) != plan.manifest_hash {
-                    return None;
-                }
-                let document = crate::capture_manifest::decode_unique(&bytes).ok()?;
-                serde_json::from_value(document["wavPublication"]["unknownGapFrames"].clone()).ok()
-            })
-        };
-        if let Some(positions) = positions {
-            interruptions.extend(positions.into_iter().filter_map(|frame| {
-                let start_us = frame.checked_mul(1_000_000)? / 16_000;
-                (0..=duration_us)
-                    .contains(&start_us)
-                    .then_some(AudioInterruption {
-                        start_us,
-                        end_us: None,
-                    })
-            }));
-        }
-        interruptions.sort_by_key(|gap| (gap.start_us, gap.end_us));
         Ok(MeetingAudioSummary {
             schema_version: 1,
             duration_us,
             modes: vec![MeetingPlaybackMode::Mixed],
-            interruptions,
         })
     }
 

@@ -34,9 +34,7 @@ pub(super) fn assemble(
     let mut leases = Vec::new();
     let mut verified = Vec::new();
     let mut previous_end = None;
-    let mut unknown_boundaries = Vec::new();
     let mut frame_count = 0_u64;
-    let mut skipped_generation = false;
     let mut diagnostics = Vec::new();
     let mut clock = None;
     let generation_count = ledger.generations.len();
@@ -46,7 +44,6 @@ pub(super) fn assemble(
         }
         let path = sources.path.join(generation.leaf());
         if !path.try_exists().map_err(|error| error.to_string())? {
-            skipped_generation = true;
             continue;
         }
         let lease = sources.required(&generation.lease_leaf(), true)?;
@@ -64,7 +61,6 @@ pub(super) fn assemble(
             Err(error) if !cancelled() => {
                 diagnostics
                     .push(serde_json::json!({"generation":generation.number,"failure":error}));
-                skipped_generation = true;
                 continue;
             }
             Err(error) => return Err(error),
@@ -97,12 +93,7 @@ pub(super) fn assemble(
         let (gap, skip) = match (previous_end, start) {
             (Some(end), Some(start)) if start >= end => ((start - end) / FRAME_NS, 0),
             (Some(end), Some(start)) => (0, (end - start).div_ceil(FRAME_NS).min(audio.tip.frames)),
-            _ => {
-                if skipped_generation || !verified.is_empty() {
-                    unknown_boundaries.push(frame_count);
-                }
-                (0, 0)
-            }
+            _ => (0, 0),
         };
         if let Some(end) =
             start.and_then(|time| time.checked_add(audio.tip.frames.checked_mul(FRAME_NS)?))
@@ -130,17 +121,12 @@ pub(super) fn assemble(
             skip,
             gap,
         });
-        skipped_generation = false;
     }
     if frame_count == 0 {
         return Err(NO_CAPTURED_AUDIO.into());
     }
-    if skipped_generation {
-        unknown_boundaries.push(frame_count);
-    }
-    unknown_boundaries.dedup();
     let evidence = serde_json::json!({"schemaVersion":1,"ownerId":owner,
-        "frames":frame_count,"generations":diagnostics,"unknownGapFrames":unknown_boundaries});
+        "frames":frame_count,"generations":diagnostics});
     let mut retired = Vec::new();
     for source in &verified {
         let file = source.directory.required("recording.wav", false)?;
@@ -171,6 +157,8 @@ pub(super) fn assemble(
             retired.push(file);
         }
     }
+    // Older evidence hashes include an extra field, so their output and staging
+    // paths are bypassed. The source WAVs are retired only after publication.
     let key = mon_core::hash::sha256_hex(
         serde_json::to_vec(&evidence).map_err(|error| error.to_string())?,
     );
@@ -252,8 +240,7 @@ pub(super) fn assemble(
         )?;
         staged.capture_json("manifest.json", &serde_json::json!({
             "schemaVersion":5,"recordingOwnerId":owner,"state":"interrupted","audioFormat":"wav",
-            "inputDiagnosticsState":"unconfirmed","captureClock":clock,"singleWav":tip,
-            "unknownGapFrames":unknown_boundaries
+            "inputDiagnosticsState":"unconfirmed","captureClock":clock,"singleWav":tip
         }), None)?;
         Ok::<_, String>(())
     })();
@@ -615,11 +602,52 @@ mod tests {
             expected.extend_from_slice(&[0; 32]);
         }
         expected.extend_from_slice(&3200_i16.to_le_bytes().repeat(16));
-        assert_eq!(audio.pcm_hash, mon_core::hash::sha256_hex(expected));
+        assert_eq!(audio.pcm_hash, mon_core::hash::sha256_hex(&expected));
         let again = assemble(&storage, &session.id, &session.meeting_id, &base, &|| false)
             .unwrap()
             .unwrap();
         assert_eq!(again.relative, leaf);
+        assert!(first.join("recording.wav").exists());
+        assert!(second.join("recording.wav").exists());
+        drop(again);
+        drop(audio);
+        drop(dir);
+
+        // Simulate an older app that finished assembly but stopped before the
+        // database publication. Both original WAVs are still present.
+        let evidence_path = path.join(&leaf).join("generation-evidence.json");
+        let mut legacy: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&evidence_path).unwrap()).unwrap();
+        legacy["unknownGapFrames"] = serde_json::json!(if expected_frames == 48 {
+            vec![]
+        } else {
+            vec![16]
+        });
+        let legacy_bytes = serde_json::to_vec(&legacy).unwrap();
+        let legacy_key = mon_core::hash::sha256_hex(&legacy_bytes);
+        assert_ne!(leaf, Path::new(&format!("{ASSEMBLED_PREFIX}{legacy_key}")));
+        std::fs::write(&evidence_path, legacy_bytes).unwrap();
+        let legacy_leaf = format!("{ASSEMBLED_PREFIX}{legacy_key}");
+        base.rename(leaf.to_str().unwrap(), &legacy_leaf, true)
+            .unwrap();
+        let pending_leaf = format!(".capture-assembly-{legacy_key}.part");
+        let pending = base.create_child(&pending_leaf).unwrap();
+        pending
+            .json(
+                "assembly-intent.json",
+                &serde_json::json!({"schemaVersion":1,"ownerId":session.id,"key":legacy_key}),
+                None,
+            )
+            .unwrap();
+        drop(pending);
+
+        let resumed = assemble(&storage, &session.id, &session.meeting_id, &base, &|| false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(resumed.relative, leaf);
+        let dir = Directory::open(&path.join(&resumed.relative)).unwrap();
+        let audio = recovery::inspect(&storage, &dir, &session.id, false, &|| false).unwrap();
+        assert_eq!(audio.pcm_hash, mon_core::hash::sha256_hex(expected));
         assert!(first.join("recording.wav").exists());
         assert!(second.join("recording.wav").exists());
     }
