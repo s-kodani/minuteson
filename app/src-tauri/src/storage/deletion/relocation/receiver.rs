@@ -379,9 +379,8 @@ pub(crate) fn inspect(
     cancelled: &impl Fn() -> bool,
 ) -> Result<Report, String> {
     check(cancelled)?;
-    handoff.verify(cancelled)?;
     handoff.check_compatible(installed_control.as_bytes())?;
-    placement.verify(handoff.snapshot(), cancelled)?;
+    placement.verify_handoff(handoff, cancelled)?;
     let progress = placement.progress()?;
     let mut report = Report {
         operation_id: progress.operation_id.clone(),
@@ -482,8 +481,7 @@ pub(crate) fn inspect(
     verify_records(&db, source, cancelled)?;
     anchor.verify()?;
     root.verify_file(".mon-scratch.sqlite3", &registry_file)?;
-    handoff.verify(cancelled)?;
-    placement.verify(handoff.snapshot(), cancelled)?;
+    placement.verify_handoff(handoff, cancelled)?;
     check(cancelled)?;
     Ok(report)
 }

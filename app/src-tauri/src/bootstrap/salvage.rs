@@ -1142,6 +1142,7 @@ impl Session {
             current,
             pending_move: None,
             activation: None,
+            direct_move: None,
             recovery: None,
             salvage: Some(SelectionRecord {
                 operation_id: operation_id.into(),

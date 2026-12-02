@@ -2,7 +2,7 @@
 //! Activation uses owned placement evidence; old-data deletion is separate.
 use super::*;
 use crate::storage::backup::relocation::{
-    verify_placed_image_with_controls, Entry, Manifest, NativeSnapshot,
+    control::ControlHandoff, verify_placed_image_with_controls, Entry, Manifest, NativeSnapshot,
 };
 use rusqlite::{params, Connection, OpenFlags};
 use std::collections::BTreeMap;
@@ -775,6 +775,12 @@ impl Placement<'_> {
                 .iter()
                 .map(|e| e.relative_path.clone()),
         );
+        let total = self.nodes.values().try_fold(0u64, |sum, node| {
+            sum.checked_add(node.entry.size)
+                .ok_or("配置容量が範囲外です")
+        })?;
+        let mut completed = 0;
+        crate::operation_observation::stage_for("data", "relocation_copy", Some(total), "bytes");
         for name in order {
             check(cancelled)?;
             let node = self.nodes.get(&name).ok_or("配置対象がありません")?.clone();
@@ -782,6 +788,13 @@ impl Placement<'_> {
                 self.node_path(&node)?;
                 if !node.entry.directory {
                     self.check_file(&node, cancelled)?;
+                    completed += node.entry.size;
+                    crate::operation_observation::report(
+                        "relocation_copy",
+                        completed,
+                        total,
+                        "bytes",
+                    );
                 }
                 continue;
             }
@@ -850,7 +863,10 @@ impl Placement<'_> {
             }
             crate::native_fs::sync_handle(&parent).map_err(|e| e.to_string())?;
             self.record_copied(&name)?;
+            completed += node.entry.size;
+            crate::operation_observation::report("relocation_copy", completed, total, "bytes");
         }
+        crate::operation_observation::stage_for("data", "relocation_verify_target", None, "bytes");
         self.verify(snapshot, cancelled)?;
         crate::native_fs::sync_handle(&self.root).map_err(|e| e.to_string())?;
         if self.progress()?.state != "ready" {
@@ -881,7 +897,7 @@ impl Placement<'_> {
             node,
             &crate::native_fs::metadata(&fd).map_err(|e| e.to_string())?,
         )?;
-        let mut buffer = [0u8; 65536];
+        let mut buffer = crate::storage::backup::relocation::relocation_buffer(node.entry.size);
         let mut sha = Sha256::new();
         let mut size = 0u64;
         loop {
@@ -925,12 +941,51 @@ impl Placement<'_> {
         controls: &[&str],
     ) -> Result<(), String> {
         check(cancelled)?;
+        self.require_snapshot(snapshot)?;
+        snapshot.verify_source(cancelled)?;
+        self.verify_placed_payload(cancelled, controls)?;
+        snapshot.verify(cancelled)?;
+        snapshot.verify_source(cancelled)?;
+        self.guard()
+    }
+
+    pub(crate) fn verify_handoff(
+        &self,
+        handoff: &ControlHandoff<'_, '_>,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<(), String> {
+        let controls = history::allowed(self)?;
+        self.verify_handoff_with_controls(handoff, cancelled, &controls)
+    }
+
+    fn verify_handoff_with_controls(
+        &self,
+        handoff: &ControlHandoff<'_, '_>,
+        cancelled: &impl Fn() -> bool,
+        controls: &[&str],
+    ) -> Result<(), String> {
+        check(cancelled)?;
+        self.require_snapshot(handoff.snapshot())?;
+        self.verify_placed_payload(cancelled, controls)?;
+        // 配置先の確認と同じ読取区間で、元・一時コピー・引継ぎを確認する。
+        handoff.verify(cancelled)?;
+        self.guard()
+    }
+
+    fn require_snapshot(&self, snapshot: &NativeSnapshot<'_>) -> Result<(), String> {
         if snapshot.source_root() != self.pending.source.path
             || snapshot.manifest_hash() != self.pending.manifest_hash
         {
             return Err("配置の確認対象が一致しません".into());
         }
-        snapshot.verify_source(cancelled)?;
+        Ok(())
+    }
+
+    fn verify_placed_payload(
+        &self,
+        cancelled: &impl Fn() -> bool,
+        controls: &[&str],
+    ) -> Result<(), String> {
         self.guard()?;
         for node in self.nodes.values() {
             check(cancelled)?;
@@ -945,8 +1000,6 @@ impl Placement<'_> {
             cancelled,
             controls,
         )?;
-        snapshot.verify(cancelled)?;
-        snapshot.verify_source(cancelled)?;
         self.guard()
     }
 }

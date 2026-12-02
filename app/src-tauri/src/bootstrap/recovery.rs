@@ -329,6 +329,7 @@ impl Bootstrap {
             current: actual.clone(),
             pending_move: None,
             activation: None,
+            direct_move: None,
             recovery: Some(recovery),
             salvage: previous.salvage.clone(),
         };

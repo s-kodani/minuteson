@@ -311,13 +311,11 @@ impl Placement<'_> {
                     ],
                 )
                 .map_err(|e| e.to_string())?;
-            self.committed()?;
         }
         // Even a previously uncertain admission commit must be durable before
         // normal startup writes. Admission authorizes mutations, not a claim
         // that the original copied bytes remain forever unchanged.
-        crate::native_fs::sync_handle(&self.file).map_err(|e| e.to_string())?;
-        crate::native_fs::sync_handle(&self.bootstrap.directory).map_err(|e| e.to_string())?;
+        self.committed()?;
         if !self.admitted(root, a)? {
             return Err("初回起動の承認結果が欠落しています".into());
         }
@@ -373,8 +371,6 @@ impl Placement<'_> {
         {
             return Err("保存先切替の確認が古くなっています".into());
         }
-        handoff.verify(cancelled)?;
-        self.verify(handoff.snapshot(), cancelled)?;
         let (control_json, control_hash, _) = history::installed_control(self)?;
         handoff.check_compatible(control_json.as_bytes())?;
         self.inspect_deletion_handoff(handoff, cancelled)?
@@ -398,6 +394,7 @@ impl Placement<'_> {
             pending: self.pending.clone(),
             control_hash,
         });
+        record.direct_move = None;
         record.validate()?;
         // This irreversible fence is established before ANY config publication
         // attempt. Every later error requires restart; it cannot resume writes.
@@ -470,6 +467,25 @@ impl Bootstrap {
                 error
             }
         };
+        let notify_interrupted = |storage: &Storage| {
+            if let Some(record) = &record {
+                match self.interrupted_direct_moves(record) {
+                    Ok(moves) => {
+                        for entry in moves {
+                            storage.startup_diagnostic(
+                                None,
+                                &format!("move_interrupted_{}", entry.operation_id),
+                                &format!(
+                                    "保存先の変更が中断されました。途中コピーを保持しています: {}",
+                                    entry.destination.display()
+                                ),
+                            );
+                        }
+                    }
+                    Err(error) => storage.startup_diagnostic(None, "move_interrupted", &error),
+                }
+            }
+        };
         if let Some(recovery) = record
             .as_ref()
             .filter(|record| record.origin == Origin::Recovered)
@@ -482,11 +498,23 @@ impl Bootstrap {
                 storage.startup_diagnostic(None, "read_cache", error);
             }
             self.initialize(&storage)?;
+            notify_interrupted(&storage);
             return Ok(storage);
         }
         let restored_models = self.restored_models.clone();
-        let storage =
-            match record.and_then(|record| record.activation.map(|a| (record.current, a))) {
+        let storage = if let Some(selection) = record.as_ref().and_then(|r| r.direct_move.as_ref())
+        {
+            Storage::open_after_direct_move(
+                self.root().to_owned(),
+                self.models_root.clone(),
+                restored_models,
+                selection.archive_hash.as_deref(),
+            )
+        } else {
+            match record
+                .clone()
+                .and_then(|record| record.activation.map(|a| (record.current, a)))
+            {
                 None => match restored_models {
                     Some(binding) => {
                         Storage::open_with_model_binding(self.root().to_owned(), binding)
@@ -506,12 +534,14 @@ impl Bootstrap {
                     Storage::open_with_history(&admission, restored_models)
                 }
             }
-            .map_err(StartupStorageError::from_database)
-            .map_err(review_error)?;
+        }
+        .map_err(StartupStorageError::from_database)
+        .map_err(review_error)?;
         if let Some(error) = &read_cache_error {
             storage.startup_diagnostic(None, "read_cache", error);
         }
         self.initialize(&storage)?;
+        notify_interrupted(&storage);
         Ok(storage)
     }
     pub(in crate::bootstrap) fn admit_activation(&self) -> Result<(), String> {

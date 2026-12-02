@@ -33,12 +33,23 @@ pub(crate) struct ControlHandoff<'a, 'storage> {
 
 #[allow(dead_code)]
 impl<'storage> NativeSnapshot<'storage> {
+    pub(in crate::storage) fn verify_history_input(
+        &self,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<VerifiedHistoryInput<'_, 'storage>, String> {
+        self.verify(cancelled)?;
+        self.verify_source(cancelled)?;
+        Ok(VerifiedHistoryInput(self))
+    }
+}
+
+impl VerifiedHistoryInput<'_, '_> {
     fn deletion_history(
         &self,
         cancelled: &impl Fn() -> bool,
     ) -> Result<Option<crate::storage::deletion::relocation::Source>, String> {
-        crate::storage::deletion::relocation::Source::capture(
-            self.maintenance.storage,
+        crate::storage::deletion::relocation::Source::capture_verified(
+            self.snapshot().maintenance.storage,
             self,
             cancelled,
         )
@@ -47,8 +58,8 @@ impl<'storage> NativeSnapshot<'storage> {
         &self,
         cancelled: &impl Fn() -> bool,
     ) -> Result<Option<crate::storage::recordings::flac::relocation::Source>, String> {
-        crate::storage::recordings::flac::relocation::Source::capture(
-            self.maintenance.storage,
+        crate::storage::recordings::flac::relocation::Source::capture_verified(
+            self.snapshot().maintenance.storage,
             self,
             cancelled,
         )
@@ -57,14 +68,16 @@ impl<'storage> NativeSnapshot<'storage> {
         &self,
         cancelled: &impl Fn() -> bool,
     ) -> Result<Option<super::wav::Source>, String> {
-        super::wav::Source::capture(self.maintenance.storage, self, cancelled)
+        super::wav::Source::capture_verified(self.snapshot().maintenance.storage, self, cancelled)
     }
+}
+
+impl<'storage> NativeSnapshot<'storage> {
     pub(crate) fn prepare_control_handoff<'a>(
         &'a self,
         cancelled: &impl Fn() -> bool,
     ) -> Result<ControlHandoff<'a, 'storage>, String> {
-        self.verify(cancelled)?;
-        self.verify_source(cancelled)?;
+        let verified = self.verify_history_input(cancelled)?;
         let registry = self
             .maintenance
             .storage
@@ -77,9 +90,9 @@ impl<'storage> NativeSnapshot<'storage> {
             &read_only(&self.image.join("meetings.sqlite3"))?,
             cancelled,
         )?;
-        let deletion_history = self.deletion_history(cancelled)?;
-        let flac_history = self.flac_history(cancelled)?;
-        let wav_history = self.wav_history(cancelled)?;
+        let deletion_history = verified.deletion_history(cancelled)?;
+        let flac_history = verified.flac_history(cancelled)?;
+        let wav_history = verified.wav_history(cancelled)?;
         let bytes = serde_json::to_vec(&Envelope {
             version: if wav_history.is_some() {
                 6
@@ -110,8 +123,7 @@ impl<'storage> NativeSnapshot<'storage> {
         let path = self.stage.path().join("relocation-control.json");
         let mut file = private_file(&path)?;
         file.write_all(&bytes).map_err(|e| e.to_string())?;
-        crate::native_fs::sync_handle(&file).map_err(|e| e.to_string())?;
-        let proof = Proof::read(&crate::native_fs::metadata(&file).map_err(|e| e.to_string())?)?;
+        let proof = seal_written_file(&path, file)?;
         crate::native_fs::sync_path(&self.stage.path())?;
         let result = ControlHandoff {
             snapshot: self,
@@ -282,10 +294,9 @@ impl ControlHandoff<'_, '_> {
             &bindings,
         )?;
         drop(db);
-        crate::native_fs::sync_handle(&file).map_err(|e| e.to_string())?;
+        let proof = seal_written_file(&path, file)?;
         crate::native_fs::sync_path(&self.snapshot.stage.path())?;
-        let proof = Proof::read(&crate::native_fs::metadata(&file).map_err(|e| e.to_string())?)?;
-        let (size, hash) = digest_file(&path, cancelled)?;
+        let (size, hash) = relocation_digest(&path, cancelled)?;
         self.verify(cancelled)?;
         Ok(RegistryImage {
             path,
@@ -295,11 +306,11 @@ impl ControlHandoff<'_, '_> {
         })
     }
     pub(crate) fn verify(&self, cancelled: &impl Fn() -> bool) -> Result<(), String> {
-        self.snapshot.verify(cancelled)?;
-        self.snapshot.verify_source(cancelled)?;
+        let verified = self.snapshot.verify_history_input(cancelled)?;
         if Proof::read(&crate::native_fs::symlink_metadata(&self.path).map_err(|e| e.to_string())?)?
             != self.proof
-            || digest_file(&self.path, cancelled)? != (self.bytes.len() as u64, self.hash.clone())
+            || relocation_digest(&self.path, cancelled)?
+                != (self.bytes.len() as u64, self.hash.clone())
         {
             return Err("移行用制御記録が変更されています".into());
         }
@@ -308,9 +319,9 @@ impl ControlHandoff<'_, '_> {
             &read_only(&self.snapshot.image.join("meetings.sqlite3"))?,
             cancelled,
         )?;
-        let deletion_history = self.snapshot.deletion_history(cancelled)?;
-        let flac_history = self.snapshot.flac_history(cancelled)?;
-        let wav_history = self.snapshot.wav_history(cancelled)?;
+        let deletion_history = verified.deletion_history(cancelled)?;
+        let flac_history = verified.flac_history(cancelled)?;
+        let wav_history = verified.wav_history(cancelled)?;
         let actual = serde_json::to_vec(&Envelope {
             version: if wav_history.is_some() {
                 6
@@ -339,7 +350,7 @@ impl ControlHandoff<'_, '_> {
         if actual != self.bytes {
             return Err("元の所有台帳・保持記録が変更されています。移行確認は失効しました".into());
         }
-        self.snapshot.verify_source(cancelled)?;
+        self.snapshot.verify_history_input(cancelled)?;
         if Proof::read(&crate::native_fs::symlink_metadata(&self.path).map_err(|e| e.to_string())?)?
             != self.proof
         {
@@ -359,7 +370,7 @@ pub(crate) fn verify_registry_image(
     scratch::history::verify_image(root, path, operation, native_hash, control_hash)
 }
 pub(crate) fn registry_digest(path: &Path) -> Result<(u64, String), String> {
-    digest_file(path, &|| false)
+    relocation_digest(path, &|| false)
 }
 
 pub(crate) struct RegistryImage {
@@ -387,7 +398,7 @@ impl RegistryImage {
         check(cancelled)?;
         output.set_len(0).map_err(|e| e.to_string())?;
         std::io::Seek::seek(output, std::io::SeekFrom::Start(0)).map_err(|e| e.to_string())?;
-        let (_, hash) = stream(&mut input, Some(output), self.size, cancelled)?;
+        let (_, hash) = relocation_stream(&mut input, Some(output), self.size, cancelled)?;
         if hash != self.hash
             || Proof::read(&crate::native_fs::metadata(&input).map_err(|e| e.to_string())?)?
                 != self.proof

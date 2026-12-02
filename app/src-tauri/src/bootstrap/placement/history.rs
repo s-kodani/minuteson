@@ -41,7 +41,7 @@ impl Local {
             libc::openat(
                 p.root.as_raw_fd(),
                 base.as_ptr(),
-                libc::O_RDWR
+                (if create { libc::O_RDWR } else { libc::O_RDONLY })
                     | libc::O_NOFOLLOW
                     | libc::O_NONBLOCK
                     | libc::O_CLOEXEC
@@ -61,11 +61,27 @@ impl Local {
         let expected = Connection::open_in_memory().map_err(|e| e.to_string())?;
         expected.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
         let expected_schema = schema(&expected)?;
-        let db = Connection::open_with_flags(
-            &path,
-            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-        )
-        .map_err(|e| e.to_string())?;
+        let open = |access| {
+            Connection::open_with_flags(&path, access | OpenFlags::SQLITE_OPEN_NOFOLLOW)
+                .map_err(|e| e.to_string())
+        };
+        let db = if create {
+            open(OpenFlags::SQLITE_OPEN_READ_WRITE)?
+        } else {
+            // 読み取り用のハンドルを閉じても、別の接続が保持するNTFSの更新証明を変えない。
+            let db = open(OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            match db.query_row("PRAGMA schema_version", [], |row| row.get::<_, i64>(0)) {
+                Err(rusqlite::Error::SqliteFailure(error, _))
+                    if error.extended_code == rusqlite::ffi::SQLITE_READONLY_ROLLBACK =>
+                {
+                    // 中断で残ったロールバックは、従来どおりSQLiteに回復させる。
+                    drop(db);
+                    open(OpenFlags::SQLITE_OPEN_READ_WRITE)?
+                }
+                Err(error) => return Err(error.to_string()),
+                Ok(_) => db,
+            }
+        };
         if !initial
             .identity
             .matches(&crate::native_fs::symlink_metadata(&path).map_err(|e| e.to_string())?)
@@ -100,7 +116,9 @@ impl Local {
         }
         // The enclosing placement lease supplies process exclusion. NORMAL
         // mode removes rollback sidecars after each FULL-committed transaction.
-        db.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA locking_mode=NORMAL; BEGIN IMMEDIATE; COMMIT;").map_err(|e|e.to_string())?;
+        if create {
+            db.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA locking_mode=NORMAL; BEGIN IMMEDIATE; COMMIT;").map_err(|e|e.to_string())?;
+        }
         if new {
             let identity = serde_json::to_string(&initial.identity).map_err(|e| e.to_string())?;
             db.execute_batch("BEGIN IMMEDIATE;")
@@ -291,9 +309,8 @@ impl Placement<'_> {
     ) -> Result<HistoryReceipt, String> {
         check(cancelled)?;
         let snapshot = handoff.snapshot();
-        handoff.verify(cancelled)?;
         self.require_pending()?;
-        self.verify(snapshot, cancelled)?;
+        self.verify_handoff(handoff, cancelled)?;
         let mut local = Local::open(self, true)?.ok_or("移行先台帳を作成できません")?;
         let mut saved = local.saved()?;
         if saved.state == "installed" {
@@ -340,7 +357,7 @@ impl Placement<'_> {
         }
         let mut output = local.registry_file(self, &saved)?;
         check(cancelled)?;
-        handoff.verify(cancelled)?;
+        // 台帳イメージの構築は入口で引継ぎを照合する。
         let image = handoff.build_registry_image(
             &self.pending.operation_id,
             &self.pending.target,
@@ -368,8 +385,7 @@ impl Placement<'_> {
         {
             return Err("配置した端末内台帳のSHAが一致しません".into());
         }
-        handoff.verify(cancelled)?;
-        self.verify_native(snapshot, cancelled, &[JOURNAL, REGISTRY])?;
+        self.verify_handoff_with_controls(handoff, cancelled, &[JOURNAL, REGISTRY])?;
         local.guard(self)?;
         local
             .db
@@ -395,9 +411,8 @@ impl Placement<'_> {
         handoff: &ControlHandoff<'_, '_>,
         cancelled: &impl Fn() -> bool,
     ) -> Result<crate::storage::deletion::relocation::receiver::Report, String> {
-        handoff.verify(cancelled)?;
-        self.verify(handoff.snapshot(), cancelled)?;
         let (control, hash, _) = installed_control(self)?;
+        // 受け手が引継ぎと配置の全量を照合してから履歴を読む。
         let report = crate::storage::deletion::relocation::receiver::inspect(
             handoff, self, &control, &hash, cancelled,
         )?;

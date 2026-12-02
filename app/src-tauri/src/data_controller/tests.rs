@@ -204,6 +204,8 @@ fn relocation_controller_replays_terminal_cutover_and_rejects_every_new_operatio
 #[cfg(target_os = "macos")]
 #[test]
 fn pending_move_controller_keeps_changed_source_and_replays_receipt_without_restart_fence() {
+    use std::os::unix::fs::DirBuilderExt;
+
     let root = tempfile::tempdir().unwrap();
     let parent = root.path().canonicalize().unwrap();
     let bootstrap =
@@ -211,35 +213,32 @@ fn pending_move_controller_keeps_changed_source_and_replays_receipt_without_rest
     let storage = Storage::open(bootstrap.root().into()).unwrap();
     bootstrap.initialize(&storage).unwrap();
     storage.create_meeting("original").unwrap();
-    let controller = DataController::default();
-    let (choosing, _, previous) = controller.begin(Kind::Relocation).unwrap();
-    let done = Work::Select(Kind::Relocation, Ok(Some(parent)), previous).run_with_bootstrap(
-        &storage,
-        &bootstrap,
-        &crate::test_support::never_cancelled,
-        &|_| {},
-    );
-    let ready = controller
-        .finish(choosing.token.as_deref().unwrap(), done)
+    let target = parent.join("legacy-target");
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&target)
         .unwrap();
-    assert!(controller
-        .begin_request(request(&ready, Action::Keep))
-        .is_err());
-    let (work, _, running) = controller
-        .begin_request(request(&ready, Action::Publish))
-        .unwrap()
-        .unwrap();
-    let cancel = std::cell::Cell::new(false);
-    let done = work.run_with_bootstrap(&storage, &bootstrap, &|| cancel.get(), &|phase| {
-        if phase == "copying" {
-            cancel.set(true);
-        }
-    });
-    let attention = controller
-        .finish(running.token.as_deref().unwrap(), done)
-        .unwrap();
-    assert!(attention.attention_required && !attention.restart_required);
+    let operation = Uuid::new_v4().to_string();
+    let target_db = target.join("meetings.sqlite3");
+    {
+        let snapshot = storage
+            .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
+            .unwrap();
+        bootstrap
+            .begin_move(
+                &operation,
+                &Uuid::new_v4().to_string(),
+                &target,
+                snapshot.manifest_hash(),
+                bootstrap.view().unwrap().revision,
+            )
+            .unwrap();
+        let mut placement = bootstrap.pending_placement(&operation, &snapshot).unwrap();
+        assert!(placement.copy(&snapshot, &|| target_db.exists()).is_err());
+    }
+    let partial = std::fs::read(&target_db).unwrap();
     storage.create_meeting("newer edits").unwrap();
+    let controller = DataController::default();
     let (reviewing, _, previous) = controller.begin(Kind::Relocation).unwrap();
     let done = Work::PendingMove(previous).run_with_bootstrap(
         &storage,
@@ -266,8 +265,14 @@ fn pending_move_controller_keeps_changed_source_and_replays_receipt_without_rest
         .finish(running.token.as_deref().unwrap(), done)
         .unwrap();
     assert_eq!(kept.phase, "completed");
-    assert!(kept.relocation_receipt.unwrap().retained);
+    let receipt = kept.relocation_receipt.unwrap();
+    assert!(receipt.retained);
+    assert_eq!(receipt.destination, target);
     assert!(!kept.restart_required);
+    let placement = bootstrap.view().unwrap();
+    assert!(placement.pending_operation_id.is_none());
+    assert_eq!(placement.meeting_root, storage.root());
+    assert_eq!(std::fs::read(target_db).unwrap(), partial);
     assert!(controller.begin_request(keep).unwrap().is_none());
     assert!(controller.begin(Kind::Relocation).is_ok());
     assert!(storage.create_meeting("still writable").is_ok());
@@ -275,7 +280,7 @@ fn pending_move_controller_keeps_changed_source_and_replays_receipt_without_rest
 
 #[cfg(target_os = "macos")]
 #[test]
-fn relocation_controller_refresh_loss_keeps_selection_and_cancelled_copy_requires_attention() {
+fn relocation_controller_refresh_loss_keeps_selection_and_cancelled_copy_can_be_reviewed_again() {
     let root = tempfile::tempdir().unwrap();
     let parent = root.path().canonicalize().unwrap();
     let bootstrap =
@@ -313,10 +318,14 @@ fn relocation_controller_refresh_loss_keeps_selection_and_cancelled_copy_require
         refresh.confirmation_id
     );
     assert!(controller.begin_request(refresh).unwrap().is_none());
-    let (work, cancel, started) = controller
-        .begin_request(request(&ready, Action::Publish))
+    let cancelled_target = ready
+        .relocation_preview
+        .as_ref()
         .unwrap()
-        .unwrap();
+        .destination
+        .clone();
+    let publish = request(&ready, Action::Publish);
+    let (work, cancel, started) = controller.begin_request(publish.clone()).unwrap().unwrap();
     let completion = work.run_with_bootstrap(
         &storage,
         &bootstrap,
@@ -330,20 +339,34 @@ fn relocation_controller_refresh_loss_keeps_selection_and_cancelled_copy_require
     let done = controller
         .finish(started.token.as_deref().unwrap(), completion)
         .unwrap();
-    assert_eq!(done.phase, "attention");
-    assert!(done.attention_required);
-    assert!(!done.retry_allowed);
+    assert_eq!(done.phase, "cancelled");
+    assert!(!done.attention_required);
+    assert!(done.retry_allowed);
     assert!(!done.restart_required);
     assert!(done.relocation_receipt.is_none());
+    assert!(!cancelled_target.exists());
+    let placement = bootstrap.view().unwrap();
+    assert!(placement.pending_operation_id.is_none() && placement.kept_moves.is_empty());
+    assert_eq!(placement.meeting_root, storage.root());
     storage.create_meeting("old source still usable").unwrap();
-    // Re-reading the already accepted request is allowed, never a fresh copy.
-    assert!(controller
-        .begin_request(request(&done, Action::Publish))
-        .unwrap()
-        .is_none());
-    assert!(controller
+    assert!(controller.begin_request(publish).is_err());
+    let (work, _, started) = controller
         .begin_request(request(&done, Action::Refresh))
-        .is_err());
+        .unwrap()
+        .unwrap();
+    let refreshed = controller
+        .finish(
+            started.token.as_deref().unwrap(),
+            work.run_with_bootstrap(
+                &storage,
+                &bootstrap,
+                &crate::test_support::never_cancelled,
+                &|_| {},
+            ),
+        )
+        .unwrap();
+    assert_eq!(refreshed.phase, "ready");
+    assert_eq!(refreshed.relocation_preview.unwrap().meeting_count, 1);
 }
 
 #[test]

@@ -200,6 +200,7 @@
 .model-deletion-paths li { padding: .5rem 0; }
 .model-deletion-dialog h2:focus { outline: 2px solid var(--focus); outline-offset: 4px; }
 .deletion-dialog label { display: flex; gap: .6rem; align-items: flex-start; margin: .75rem 0; }
+.data-dialog .move-cleanup-option { display: flex; align-items: center; gap: 8px; margin-block: 12px; }
 .deletion-dialog input[type="checkbox"] { flex: 0 0 auto; margin-top: .25rem; }
 .deletion-dialog .analysis-actions { position: static; }
 .deletion-trigger { color: var(--danger-text); }
@@ -399,6 +400,8 @@ select:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
 .operation-progress progress:indeterminate { background:linear-gradient(90deg,var(--input-border) 0%,var(--primary) 50%,var(--input-border) 100%); background-size:200% 100%; animation:operation-progress-pulse 1.8s ease-in-out infinite; }
 .operation-progress progress:indeterminate::-webkit-progress-bar { background:transparent; }
 .operation-progress small { display:block; margin-top:6px; font-size:11px; line-height:1.5; color:var(--secondary-text); overflow-wrap:anywhere; }
+.data-save .relocation-progress { margin-block-end:0; }
+.data-save .relocation-progress + .analysis-actions { margin-block-start:18px; }
 .operation-progress-paused progress { opacity:.55; animation:none; }
 .operation-progress-queued progress:indeterminate { animation:none; background:var(--input-border); }
 .main-column:has(> .common-operation-progress) { position:relative; }

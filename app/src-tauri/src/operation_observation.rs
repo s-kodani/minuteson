@@ -14,6 +14,7 @@ struct Observation {
     category: &'static str,
     started: Instant,
     notified: Instant,
+    notified_completed: u64,
     progress: Progress,
     bytes: u64,
     scans: u64,
@@ -31,6 +32,7 @@ impl Scope {
                 category,
                 started: Instant::now(),
                 notified: Instant::now(),
+                notified_completed: 0,
                 progress: Progress {
                     stage: "preparing".into(),
                     completed: 0,
@@ -79,6 +81,7 @@ pub(crate) fn stage(name: &str, total: Option<u64>, unit: &'static str) {
             };
             o.phase_started = Instant::now();
             o.notified = Instant::now();
+            o.notified_completed = 0;
             (o.callback)(o.progress.clone());
         }
     });
@@ -102,13 +105,13 @@ pub(crate) fn report(name: &str, completed: u64, total: u64, unit: &'static str)
     }
     CURRENT.with(|c| {
         if let Some(o) = c.borrow_mut().as_mut() {
-            let previous = o.progress.completed;
             o.progress.completed = completed;
-            // Always publish the final count, even for very short recordings.
-            if previous != completed
+            // A throttled byte advance can already have reached the final count.
+            if o.notified_completed != completed
                 && (completed == total || o.notified.elapsed().as_millis() >= 250)
             {
                 o.notified = Instant::now();
+                o.notified_completed = completed;
                 (o.callback)(o.progress.clone());
             }
         }
@@ -159,6 +162,7 @@ pub(crate) fn advance(count: u64) {
             o.progress.completed = o.progress.completed.saturating_add(count);
             if o.notified.elapsed().as_millis() >= 250 {
                 o.notified = Instant::now();
+                o.notified_completed = o.progress.completed;
                 (o.callback)(o.progress.clone());
             }
         }
@@ -261,5 +265,25 @@ mod tests {
         report("mixing_audio", 0, 20, "frames");
         assert_eq!(notifications.borrow()[3].completed, 0);
         assert_eq!(notifications.borrow()[3].total, Some(20));
+    }
+
+    #[test]
+    fn final_report_publishes_a_throttled_copy_count_before_verification() {
+        let notifications = Rc::new(RefCell::new(Vec::new()));
+        let captured = notifications.clone();
+        let _scope = Scope::enter("data", move |p| captured.borrow_mut().push(p));
+        stage("relocation_copy", Some(10), "bytes");
+        CURRENT.with(|c| c.borrow_mut().as_mut().unwrap().notified = Instant::now());
+        advance_for("data", 10);
+        report("relocation_copy", 10, 10, "bytes");
+        report("relocation_copy", 10, 10, "bytes");
+        stage("relocation_verify_target", None, "bytes");
+
+        let notifications = notifications.borrow();
+        assert_eq!(notifications.len(), 3);
+        assert_eq!(notifications[1].stage, "relocation_copy");
+        assert_eq!(notifications[1].completed, 10);
+        assert_eq!(notifications[1].total, Some(10));
+        assert_eq!(notifications[2].stage, "relocation_verify_target");
     }
 }

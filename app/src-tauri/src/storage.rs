@@ -332,7 +332,16 @@ impl Storage {
         models: PathBuf,
         guard: std::sync::Arc<crate::bootstrap::reset::RootLease>,
     ) -> Result<Self, Box<dyn Error>> {
-        Self::open_inner(root, Some(models), None, None, None, Some(guard), None)
+        Self::open_inner(
+            root,
+            Some(models),
+            None,
+            None,
+            None,
+            Some(guard),
+            None,
+            None,
+        )
     }
     // macOS production always supplies its separate native model location.
     #[cfg(any(test, not(target_os = "macos")))]
@@ -347,6 +356,7 @@ impl Storage {
                 #[cfg(any(target_os = "macos", windows))]
                 None,
                 #[cfg(any(target_os = "macos", windows))]
+                None,
                 None,
                 #[cfg(any(target_os = "macos", windows))]
                 None,
@@ -374,6 +384,7 @@ impl Storage {
             None,
             #[cfg(any(target_os = "macos", windows))]
             None,
+            None,
             #[cfg(any(target_os = "macos", windows))]
             None,
             #[cfg(any(target_os = "macos", windows))]
@@ -395,6 +406,29 @@ impl Storage {
             None,
             None,
             Some(binding),
+            None,
+        )
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    pub(crate) fn open_after_direct_move(
+        root: PathBuf,
+        models_root: PathBuf,
+        binding: Option<crate::bootstrap::salvage::ModelBinding>,
+        archive_hash: Option<&str>,
+    ) -> Result<Self, Box<dyn Error>> {
+        let archive = archive_hash
+            .map(|hash| backup::relocation::direct::load_archive(&root, hash))
+            .transpose()?;
+        Self::open_inner(
+            root,
+            Some(models_root),
+            None,
+            None,
+            None,
+            None,
+            binding,
+            archive.as_ref(),
         )
     }
 
@@ -416,6 +450,7 @@ impl Storage {
             #[cfg(any(target_os = "macos", windows))]
             None,
             restored_models,
+            None,
         )?;
         storage.wav_history = wav_history;
         admission.verify()?;
@@ -437,6 +472,7 @@ impl Storage {
             Some(admission),
             None,
             restored_models,
+            None,
         )
     }
 
@@ -552,6 +588,7 @@ impl Storage {
         #[cfg(any(target_os = "macos", windows))] restored_models: Option<
             crate::bootstrap::salvage::ModelBinding,
         >,
+        #[cfg(any(unix, windows))] archived_receipts: Option<&deletion::startup::ArchivedReceipts>,
     ) -> Result<Self, Box<dyn Error>> {
         std::fs::create_dir_all(&root)?;
         // Resolve system aliases (e.g. macOS /var -> /private/var) once.
@@ -660,9 +697,12 @@ impl Storage {
                 .is_none_or(|binding| binding.verify_models().is_ok())
         });
         #[cfg(any(unix, windows))]
-        if let Err(error) =
-            deletion::startup::inspect(&connection, &managed_anchor, inspect_model_files)
-        {
+        if let Err(error) = deletion::startup::inspect(
+            &connection,
+            &managed_anchor,
+            inspect_model_files,
+            archived_receipts,
+        ) {
             startup_write_holds.push(format!(
                 "削除記録の属先を確認できません。元のデータを保持しています: {error}"
             ));

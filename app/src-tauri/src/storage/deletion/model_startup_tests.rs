@@ -599,13 +599,27 @@ fn model_startup_database_identity_replacement_defers_recovery_and_retains_recei
 fn model_startup_completed_scan_retains_invalid_ids_and_walks_large_history() {
     let f = Fixture::new();
     let db = Connection::open_in_memory().unwrap();
-    db.execute_batch("CREATE TABLE maintenance_operations(id TEXT,kind TEXT,state TEXT,target_manifest_json TEXT,progress_json TEXT,created_at INTEGER); INSERT INTO maintenance_operations VALUES('invalid','delete_assets','completed','{}','{}',1);").unwrap();
+    db.execute_batch(
+        "CREATE TABLE maintenance_operations(
+            id TEXT, kind TEXT, state TEXT, target_manifest_json TEXT,
+            progress_json TEXT, target_hash TEXT NOT NULL, created_at INTEGER
+        );
+        INSERT INTO maintenance_operations
+        VALUES('invalid','delete_assets','completed','{}','{}',printf('%064d',0),1);",
+    )
+    .unwrap();
     let root = Path::new("/synthetic/models");
     assert_eq!(
         inspect(&db, &f.storage.managed_anchor, Some(root)).unwrap(),
         vec![("invalid".to_string(), INVALID)]
     );
-    db.execute_batch("WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<10001) INSERT INTO maintenance_operations SELECT printf('00000000-0000-0000-0000-%012d',n),'delete_assets','completed','{}','{}',n FROM seq;").unwrap();
+    db.execute_batch(
+        "WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<10001)
+        INSERT INTO maintenance_operations
+        SELECT printf('00000000-0000-0000-0000-%012d',n),
+            'delete_assets','completed','{}','{}',printf('%064d',0),n FROM seq;",
+    )
+    .unwrap();
     let records = inspect(&db, &f.storage.managed_anchor, Some(root)).unwrap();
     assert_eq!(records.len(), 10_002);
     assert!(records.iter().all(|(_, reason)| *reason == INVALID));
