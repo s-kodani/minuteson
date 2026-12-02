@@ -14,7 +14,10 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 TEST_TARGET = "mon_desktop_lib"
-SWIFT_FIXTURE = "swift_generated_pc_only_capture"
+SWIFT_FIXTURES = (
+    "swift_generated_pc_only_capture",
+    "swift_generated_single_wav_fixture_can_be_published_and_reopened",
+)
 
 
 def build_library_tests(manifest, *, all_targets=False, targets=None):
@@ -229,7 +232,7 @@ def _run_native_tests(root, swift_fixture, suite, all_targets, threads, processe
         if swift_fixture:
             executable = libraries[0]
             environment = environments[executable]
-            command = [str(executable), SWIFT_FIXTURE, "--ignored"]
+            command = [str(executable), *SWIFT_FIXTURES, "--ignored"]
             if threads is not None:
                 command.append(f"--test-threads={threads}")
             with measured_phase(metrics, "swiftFixture"):
@@ -302,7 +305,7 @@ def run_native_tests(root=None, swift_fixture=False, *, suite="full", all_target
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--swift-fixture", action="store_true",
-                        help="also run the ignored Swift capture fixture with the same executable")
+                        help="also run the ignored Swift capture fixtures with the same executable")
     parser.add_argument("--suite", choices=("quick", "heavy", "full"), default="full")
     parser.add_argument("--all-targets", action="store_true",
                         help="also build and run package binary/integration targets and doc tests")

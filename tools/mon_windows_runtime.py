@@ -152,7 +152,7 @@ def verify_unsigned_continuous_vad_libraries(package):
             raise ValueError(f'連続 VAD の署名前 DLL が確認済みの版と一致しません: {name}')
 
 
-def record_continuous_vad(package):
+def record_continuous_vad(package, *, verify_only=False):
     index_path = package / 'workers/runtime-index.json'
     index = json.loads(index_path.read_text(encoding='utf8'))
     entries = [item for item in index if item['engine'] == 'asr-transducer']
@@ -191,8 +191,12 @@ def record_continuous_vad(package):
                                   capture_output=True, check=True, timeout=10)
     if capabilities.stdout.splitlines() != [b'continuous_vad_v1']:
         raise ValueError('配布するワーカーで連続 VAD の能力を確認できません')
-    entry.update(continuousVad=True, windowsContinuousVadLibraries=libraries)
-    index_path.write_text(json.dumps(index, indent=2) + '\n', encoding='utf8')
+    if verify_only:
+        if entry.get('continuousVad') is not True or entry.get('windowsContinuousVadLibraries') != libraries:
+            raise ValueError('Cached Windows continuous VAD capability does not match the packaged runtime')
+    else:
+        entry.update(continuousVad=True, windowsContinuousVadLibraries=libraries)
+        index_path.write_text(json.dumps(index, indent=2) + '\n', encoding='utf8')
 
 
 def sign(path):

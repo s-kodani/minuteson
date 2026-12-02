@@ -1,4 +1,4 @@
-"""Exact, component-scoped native intermediates; final packages are not cached."""
+"""Exact, component-scoped keys for native CI caches."""
 import argparse
 import hashlib
 import json
@@ -18,8 +18,13 @@ COMPONENTS = {
         'files': ('tools/mon_windows_runtime.py', 'tools/mon_windows_workers.py',
                   'tools/mon_windows_vulkan_sdk.py', 'tools/mon_windows_parity_assets.py',
                   'tools/mon_windows_capture_dependencies.py', 'tools/mon_inference_runtime.py',
-                  'tools/mon_whisper_runtime.py', 'third-party/notices/spdx-MIT-template.txt'),
-        'trees': ('app/model-catalog', 'probes/inference-worker'),
+                  'tools/mon_whisper_runtime.py', 'tools/mon_asr_bundle.py',
+                  'tools/mon_model_catalog.py', 'tools/mon_windows_runtime_cache.py',
+                  'tools/mon_windows_preparation.py', 'tools/mon_store_provenance.py', 'app/prepare-windows.ps1',
+                  'probes/speaker-embedding/main.rs', 'probes/speaker-embedding/native.rs',
+                  'probes/speaker-embedding/wave.rs',
+                  'third-party/notices/spdx-MIT-template.txt', 'third-party/notices/defmt-LICENSE-APACHE.txt'),
+        'trees': ('app/model-catalog', 'probes/inference-worker', 'third-party/runtime-notices'),
         'paths': ('.cache/windows-runtime/whisper-source', '.cache/windows-runtime/whisper-build',
                   '.cache/windows-runtime/workers-source-*', '.cache/windows-runtime/workers-build-*',
                   '.cache/vkw-*', '.cache/vkl-*'),
@@ -63,6 +68,14 @@ def cache_key(root, identity, component):
         digest.update(path.relative_to(root).as_posix().encode() + b'\0')
         digest.update(path.read_bytes() + b'\0')
     return f"native-v2-{component}-{identity['arch']}-{digest.hexdigest()}"
+
+
+def windows_runtime_package_key(root, identity):
+    # CMake intermediates are checkout-path dependent. Packaged binaries are
+    # portable across runs with the same recipe and toolchain.
+    portable_identity = {key: value for key, value in identity.items() if key != 'workspace'}
+    fingerprint = cache_key(root, portable_identity, 'windows-runtime').rsplit('-', 1)[1]
+    return f"windows-runtime-package-v1-{fingerprint}"
 
 
 def build_paths(component):
@@ -113,6 +126,13 @@ def toolchain_identity(component):
                         developer=os.environ.get('DEVELOPER_DIR', ''))
     else:
         identity.update(cmake=command('cmake', '--version'), compilers=windows_compilers())
+    if component == 'windows-runtime':
+        from mon_windows_runtime import digest, visual_cpp_redistributable, VC_RUNTIME_FILES
+        redist = visual_cpp_redistributable()
+        identity.update(rust=command('rustc', '-vV'), redist={
+            'source': '/'.join(redist.parts[-6:]),
+            'sha256': {name: digest(redist / name) for name in VC_RUNTIME_FILES},
+        })
     return identity
 
 
@@ -122,7 +142,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if COMPONENTS[args.component]['host'] != sys.platform:
         parser.error('the cache component does not match this build host')
-    print('key=' + cache_key(ROOT, toolchain_identity(args.component), args.component))
+    identity = toolchain_identity(args.component)
+    print('key=' + cache_key(ROOT, identity, args.component))
+    if args.component == 'windows-runtime':
+        print('package-key=' + windows_runtime_package_key(ROOT, identity))
     print('paths<<MON_NATIVE_CACHE_PATHS')
     print('\n'.join(build_paths(args.component)))
     print('MON_NATIVE_CACHE_PATHS')

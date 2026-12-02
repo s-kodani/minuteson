@@ -67,7 +67,8 @@ class NativeCiTests(unittest.TestCase):
             text=True, encoding="utf-8", errors="replace")
         self.assertEqual(run.call_args_list, [
             call([str(self.executable)], cwd=self.package, env=self.environment, check=False),
-            call([str(self.executable), native.SWIFT_FIXTURE, "--ignored"],
+            call([str(self.executable), "swift_generated_pc_only_capture",
+                  "swift_generated_single_wav_fixture_can_be_published_and_reopened", "--ignored"],
                  cwd=self.package, env=self.environment, check=False),
         ])
         self.runtime.assert_called_once_with(self.executable, [], self.package)
@@ -352,7 +353,7 @@ class NativeCiTests(unittest.TestCase):
             clock[0] += 1
             return self.environment
         def run(command, **_):
-            clock[0] += 11 if command[0] == "cargo" else 7 if native.SWIFT_FIXTURE in command else 5 if command[0] == str(binary) else 3
+            clock[0] += 11 if command[0] == "cargo" else 7 if "--ignored" in command else 5 if command[0] == str(binary) else 3
             return subprocess.CompletedProcess(command, 0)
         with self.cargo([self.artifact(), message]) as build, \
                 patch.object(native.time, "monotonic", side_effect=lambda: clock[0]), \

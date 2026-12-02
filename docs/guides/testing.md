@@ -131,6 +131,10 @@ SwiftのCodeQL検査ではRust FFIの依存だけを再利用し、解析対象�
 
 共有するビルド・ブラウザーキャッシュは、任意のソース指定がないmainのpush・日次・手動実行が成功した場合だけ保存します。PRとリリース検証は復元のみです。初回とキャッシュ復元時の所要時間を区別し、Actionsのキャッシュ命中表示とRust時間診断で確認します。キャッシュ未作成時や入力変更後の短縮は保証しません。
 
+Windowsの全件実行では、上記の中間資材とは別に未署名の推論ランタイムを再利用します。Main buildの専用ジョブが、検証済みのWindowsジョブから受け取ったアーカイブに来歴証明を作ります。利用側はmainのワークフロー、リポジトリID、アーカイブのSHA-256と内部のレシピキーを照合し、一時ディレクトリでランタイムの検査を通してから配置します。未命中または照合失敗時は通常どおりビルドします。同一ジョブの準備レシート、配布用の署名・SBOM・来歴の検査も各工程で実行します。
+
+PRブランチで全件実行を測る場合は、`gh workflow run desktop-platform-build.yml --ref <PRブランチ> -f suite=full`を使います。同じブランチとランナーイメージで、対応するレシピをMain buildが保存する前後を比較します。Windowsの`Prepare Windows resources before native validation`と`Restore the attested Windows runtime archive`の秒数を比較し、ログの`Windows runtime preparation: built`または`verified`で実際に通った経路を確認します。Dev Driveの利用可否はWindows nativeの`Dev Drive query exit code`とフォーマット機能で確認します。
+
 Windowsの全件ジョブは、初回のビルドと全件検査・QAインストーラー・MSIX作成に最大180分を確保します。通常ジョブとmacOSの上限は120分です。
 
 ## macOSのRust本体とキャッシュ

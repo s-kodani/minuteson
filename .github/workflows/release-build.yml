@@ -47,12 +47,11 @@ jobs:
     with:
       source_ref: ${{ needs.guard.outputs.source_sha }}
       full: true
+      seed_windows_runtime_cache: ${{ github.event.repository.private == false }}
       build_release: ${{ vars.RELEASE_AUTOMATION_ENABLED == 'true' && github.event.repository.private == false }}
   security:
-    needs: [guard, ci]
-    if: |
-      needs.guard.outputs.reuse == 'false' &&
-      (needs.guard.outputs.build != 'true' || needs.ci.result == 'success')
+    needs: guard
+    if: needs.guard.outputs.reuse == 'false'
     permissions:
       contents: read
       security-events: write
@@ -61,6 +60,48 @@ jobs:
     with:
       source_ref: ${{ needs.guard.outputs.source_sha }}
       full: ${{ needs.guard.outputs.build == 'true' }}
+  windows-runtime-cache:
+    needs: [guard, ci]
+    if: needs.guard.outputs.build == 'true' && github.event.repository.private == false
+    runs-on: windows-2022
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      attestations: write
+      id-token: write
+    steps:
+      - name: Download the newly built runtime from this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: windows-runtime-cache-input-${{ github.run_attempt }}
+          merge-multiple: true
+          path: output/ci-windows-runtime
+      - name: Identify the runtime archive and recipe
+        id: runtime
+        run: |
+          $archives = @(Get-ChildItem -LiteralPath 'output/ci-windows-runtime' -Filter '*.tar' -File -ErrorAction SilentlyContinue)
+          if ($archives.Count -eq 0) { exit 0 }
+          if ($archives.Count -ne 1 -or $archives[0].BaseName -cnotmatch '^windows-runtime-package-v1-[0-9a-f]{64}$') {
+            throw 'Unexpected Windows runtime cache archive.'
+          }
+          "key=$($archives[0].BaseName)" >> $env:GITHUB_OUTPUT
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: steps.runtime.outputs.key != ''
+        id: runtime_attestation
+        with:
+          subject-path: output/ci-windows-runtime/${{ steps.runtime.outputs.key }}.tar
+      - name: Stage the offline verification bundle
+        if: steps.runtime.outputs.key != ''
+        env:
+          MON_ATTESTATION_BUNDLE: ${{ steps.runtime_attestation.outputs.bundle-path }}
+        run: Copy-Item -LiteralPath $env:MON_ATTESTATION_BUNDLE -Destination 'output/ci-windows-runtime/attestation.jsonl'
+      - name: Save the attested Windows runtime package
+        if: success() && steps.runtime.outputs.key != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: output/ci-windows-runtime
+          key: ${{ steps.runtime.outputs.key }}
   macos-sign:
     needs: [guard, ci]
     if: needs.guard.outputs.build == 'true' && vars.RELEASE_AUTOMATION_ENABLED == 'true' && github.event.repository.private == false

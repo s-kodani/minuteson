@@ -120,8 +120,15 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertNotIn('release_id', events.get('workflow_dispatch') or {})
         self.assertTrue(workflow['jobs']['ci']['with']['full'])
         self.assertIn('build_release', workflow['jobs']['ci']['with'])
+        self.assertEqual(workflow['jobs']['security']['needs'], 'guard')
+        self.assertEqual(workflow['jobs']['security']['if'], "needs.guard.outputs.reuse == 'false'")
         self.assertIn('needs.guard.outputs.build', workflow['jobs']['security']['with']['full'])
         self.assertEqual(set(workflow['jobs']['candidate']['needs']), {'guard', 'ci', 'security', 'macos-sign'})
+        cache = workflow['jobs']['windows-runtime-cache']
+        self.assertEqual(set(cache['needs']), {'guard', 'ci'})
+        self.assertEqual(cache['permissions'], {
+            'actions': 'read', 'contents': 'read', 'attestations': 'write', 'id-token': 'write',
+        })
         self.assertNotIn('publish', workflow['jobs'])
         for name in ('macos-sign', 'candidate'):
             self.assertEqual(workflow['jobs'][name]['steps'][0]['with']['ref'], '${{ github.sha }}')
@@ -177,12 +184,15 @@ class DesktopWorkflowTests(unittest.TestCase):
         return eval(value, {"__builtins__": {}}, {"always": lambda: True, "success": lambda: True})
 
     def native_steps(self, event="pull_request", full=False, suite="", operating_system="Windows", rust_cache_hit=False,
-                     build_release=False, workflow="Desktop platform validation"):
+                     build_release=False, workflow="Desktop platform validation", seed_runtime_cache=False,
+                     ref="refs/heads/main", runtime_cache_status="built", source_ref=""):
         context = {"inputs.full": full, "inputs.suite": suite, "github.event_name": event,
                    "inputs.build_release": build_release,
-                   "runner.os": operating_system, "github.ref": "refs/heads/main",
-                   "github.workflow": workflow, "inputs.source_ref": "", "github.sha": SHA,
+                   "inputs.seed_windows_runtime_cache": seed_runtime_cache,
+                   "runner.os": operating_system, "github.ref": ref,
+                   "github.workflow": workflow, "inputs.source_ref": source_ref, "github.sha": SHA,
                    "steps.native_downloads.outputs.cache-hit": "false",
+                   "steps.windows_preparation.outputs.runtime-cache": runtime_cache_status,
                    **{f"steps.{name}_cache.outputs.cache-hit": "false" for name in (
                        "windows_runtime", "windows_capture", "macos_capture", "macos_workers")},
                    "steps.rust_cache.outputs.cache-hit": str(rust_cache_hit).lower()}
@@ -241,6 +251,25 @@ class DesktopWorkflowTests(unittest.TestCase):
             self.assertNotIn('restore-keys', restore['with'])
             self.assertIn(identifier + '_key.outputs.paths', restore['with']['path'])
             self.assertIn("env.MON_SAVE_CI_CACHE == 'true'", save['if'])
+
+    def test_finished_windows_runtime_cache_is_read_only_for_prs(self):
+        restore = 'Restore the attested Windows runtime archive'
+        upload = 'Upload the unsigned Windows runtime for same-run attestation'
+        jobs = self.workflow['jobs']
+        self.assertEqual(self.workflow['permissions'], {'contents': 'read'})
+        self.assertNotIn('permissions', jobs['native'])
+        quick = [step.get('name') for step in self.native_steps()]
+        self.assertNotIn(restore, quick)
+        pr = [step.get('name') for step in self.native_steps(
+            full=True, ref='refs/pull/42/merge', seed_runtime_cache=True)]
+        self.assertIn(restore, pr)
+        self.assertNotIn(upload, pr)
+        for status in ('built', 'verified'):
+            main = [step.get('name') for step in self.native_steps(
+                event='push', full=True, workflow='Main build', seed_runtime_cache=True,
+                runtime_cache_status=status, source_ref=SHA)]
+            self.assertIn(restore, main)
+            self.assertEqual(upload in main, status == 'built')
 
     def test_windows_resources_and_all_native_checks_precede_both_package_flavors(self):
         steps = self.native_steps(event='workflow_call', full=True)

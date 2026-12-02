@@ -18,7 +18,11 @@ try {
     }
     & python ../tools/mon_windows_capture_dependencies.py
     if ($LASTEXITCODE -ne 0) { throw 'Capture protocol dependency preparation failed.' }
-    & python ../tools/mon_windows_runtime.py
+    if ($env:MON_WINDOWS_RUNTIME_CACHE_KEY -and $Receipt) {
+        & python ../tools/mon_windows_runtime_cache.py prepare $env:MON_WINDOWS_RUNTIME_CACHE_KEY
+    } else {
+        & python ../tools/mon_windows_runtime.py
+    }
     if ($LASTEXITCODE -ne 0) { throw 'Windows inference runtime preparation failed.' }
     & npm run build
     if ($LASTEXITCODE -ne 0) { throw 'Frontend build failed.' }
