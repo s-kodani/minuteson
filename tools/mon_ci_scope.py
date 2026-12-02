@@ -1,7 +1,7 @@
 """Select affected PR checks; unknown paths and main code changes fail closed."""
 import json
 import os
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 import re
 import subprocess
 
@@ -32,6 +32,9 @@ CAPTURE_TEST_PATHS = {
     "windows-2022": r"probes/windows-capture/[^/]+_tests\.cpp",
 }
 UPDATER_SOURCE = "crates/mon-update-verify/src/main.rs"
+PRESENTATION_STYLES = frozenset({
+    "app/src/credits.css", "app/src/settings-footer.css", "app/src/transcript-groups.css",
+})
 FRONTEND_TEST_INPUTS = {
     "app/src-tauri/release-entitlements/Info.plist",
     "app/src-tauri/release-entitlements/main.plist",
@@ -70,6 +73,13 @@ def documentation(name):
         return path.suffix == ".md" or (
             len(path.parts) == 5 and path.parts[3:] == ("agents", "openai.yaml"))
     return False
+
+
+def codeql_matrix(languages):
+    return {"include": [
+        {"language": language, "os": runner, "mode": mode}
+        for language, (runner, mode) in LANGUAGES.items() if language in languages
+    ]}
 
 
 def select(names, *, full=False, main=False):
@@ -125,8 +135,7 @@ def select(names, *, full=False, main=False):
         languages.update(LANGUAGES)
     return {**{key: key in checks for key in CHECKS}, "code": code or full,
             "has_codeql": bool(languages),
-            "codeql": {"include": [{"language": key, "os": LANGUAGES[key][0], "mode": LANGUAGES[key][1]}
-                                    for key in LANGUAGES if key in languages]}}
+            "codeql": codeql_matrix(languages)}
 
 
 def changed_paths(base):
@@ -138,7 +147,7 @@ def changed_paths(base):
     return result.stdout.decode("utf8").split("\0")
 
 
-def desktop_pr_changes(base):
+def pr_changes(base):
     if not re.fullmatch(r"[0-9a-f]{40}", base or "") or base == "0" * 40:
         return None
     # Keep deleted/added paths visible, including moves across component boundaries.
@@ -156,6 +165,51 @@ def desktop_pr_changes(base):
     if any(not re.fullmatch("[ADMTUXB]", status) or not path for status, path in changes):
         return None
     return changes
+
+
+def presentation_styles_only(changes):
+    if not changes:
+        return False
+    for status, path in changes:
+        if status != "M" or path not in PRESENTATION_STYLES:
+            return False
+        try:
+            css = Path(path).read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            return False
+        # Reviewed stylesheets use local declarations. Scan the language if
+        # the file introduces directives, escapes, or resource functions.
+        if re.search(r"[@\\]|(?:url|src|image|image-set|-webkit-image-set)\s*\(", css, re.I):
+            return False
+    return True
+
+
+def security_pr_plan(values, changes):
+    code = [(status, name) for status, name in changes or [] if not documentation(name)]
+    if presentation_styles_only(code):
+        values.update(has_codeql=False, codeql=codeql_matrix(()))
+        return "Reviewed presentation styles; CodeQL omitted for this PR"
+
+    languages = {entry["language"] for entry in values["codeql"]["include"]}
+    for _, name in code:
+        path = PurePosixPath(name)
+        if (name in ("app/src/ipc.ts", "app/src-tauri/app_commands.rs",
+                     "app/src-tauri/command_registry.json", "app/src-tauri/src/command_handler.rs",
+                     "app/src-tauri/src/command_roles.rs")
+                or name.startswith(("app/src/generated/", "app/src-tauri/capabilities/",
+                                    "app/src-tauri/permissions/", "crates/mon-contracts/"))
+                or (name.startswith("app/src-tauri/src/") and path.name == "commands.rs")
+                or (name.startswith("app/src-tauri/") and "tauri.conf" in path.name)):
+            languages.update(("javascript-typescript", "rust"))
+        if name.startswith("probes/macos-capture/"):
+            languages.update(("rust", "swift"))
+        if name.startswith("probes/windows-capture/"):
+            languages.update(("rust", "c-cpp"))
+        if name.startswith("crates/mon-capture-ffi/") or path.name in ("Cargo.toml", "Cargo.lock"):
+            languages.update(("rust", "c-cpp", "swift"))
+    values["codeql"] = codeql_matrix(languages)
+    values["has_codeql"] = bool(languages)
+    return "Boundary or unclassified change" if languages else "No code changes"
 
 
 def updater_has_no_rust_dependents():
@@ -211,16 +265,25 @@ def main():
     base = os.environ.get("MON_BASE", "")
     desktop = os.environ.get("MON_DESKTOP") == "true"
     pr = desktop and os.environ.get("MON_DESKTOP_PR") == "true" and not full
+    security_pr = os.environ.get("MON_SECURITY_PR") == "true" and not full
     changes = None
     if full:
         names = []
-    elif pr:
-        changes = desktop_pr_changes(base)
+    elif pr or security_pr:
+        changes = pr_changes(base)
         names = None if changes is None else [path for _, path in changes]
     else:
         names = changed_paths(base)
     values = select(names or [], full=full or names is None,
                     main=os.environ.get("MON_MAIN") == "true")
+    if security_pr:
+        reason = security_pr_plan(values, changes)
+        if names is None:
+            reason = "Diff unavailable: all CodeQL languages selected"
+        if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+            with open(summary, "a", encoding="utf-8") as stream:
+                languages = ", ".join(entry["language"] for entry in values["codeql"]["include"])
+                stream.write(f"### Security validation scope\n\n{reason}\n\n- CodeQL: {languages or 'none'}\n")
     if desktop:
         plan, reason = desktop_plan(values, changes)
         values.update(plan)
