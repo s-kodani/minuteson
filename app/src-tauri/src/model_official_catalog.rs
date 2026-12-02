@@ -1,7 +1,7 @@
 //! Version-fixed download choices. Availability here is not measured quality,
 //! publisher signature authentication, execution consent, or profile selection.
 use crate::model_download_recipe::Recipe;
-use crate::model_download_recipe::RecipeExt;
+use crate::model_download_recipe::{RecipeExt, RecipeReviewExt};
 use mon_core::model::TokenLimits;
 use serde::{Deserialize, Serialize};
 use tauri::{Manager, WebviewWindow};

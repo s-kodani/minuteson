@@ -2556,6 +2556,7 @@ dependencies = [
  "mon-contracts",
  "mon-core",
  "mon-media",
+ "mon-models",
  "mon-native",
  "objc2",
  "objc2-app-kit",
@@ -2589,6 +2590,18 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "mon-models"
+version = "0.1.0"
+dependencies = [
+ "mon-contracts",
+ "mon-core",
+ "serde",
+ "serde_json",
+ "url",
+ "uuid",
 ]
 
 [[package]]

@@ -1,7 +1,8 @@
 //! Built-in ASR adapters. Model selection, scheduling and artifact storage use
 //! this contract; native argument and output formats stay inside each adapter.
 use crate::local_engine::Fingerprint;
-use crate::model_inspection::{Engine, PackageManifest, Role};
+use crate::model_inspection::Engine;
+use mon_models::manifest::{TRANSDUCER_SLOTS, WHISPER_SLOTS};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -59,8 +60,7 @@ pub struct Segment {
     pub text: String,
 }
 
-pub(crate) const WHISPER: &str = "whisper.cpp";
-pub(crate) const TRANSDUCER: &str = "sherpa-onnx-transducer";
+pub(crate) use mon_models::manifest::{TRANSDUCER, WHISPER};
 
 pub(crate) use mon_contracts::BackendManifest;
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -205,46 +205,6 @@ pub(crate) fn engine(config: &AsrConfig) -> Engine {
         Engine::Whisper
     }
 }
-pub(crate) fn validate_manifest(manifest: &PackageManifest) -> Result<(), String> {
-    if manifest.engine != Engine::Asr {
-        if manifest.backend.is_some() || manifest.files.iter().any(|f| f.role == Role::AsrAsset) {
-            return Err("ASR以外の構成にバックエンド固有ファイルがあります".into());
-        }
-        return Ok(());
-    }
-    let backend = manifest
-        .backend
-        .as_ref()
-        .ok_or("ASRバックエンドがありません")?;
-    let descriptor = find(&backend.id)?.descriptor();
-    if backend.files.keys().map(String::as_str).collect::<Vec<_>>() != descriptor.slots {
-        return Err("ASRモデルの必要ファイルが一致しません".into());
-    }
-    let mut paths = std::collections::BTreeSet::new();
-    for (slot, path) in &backend.files {
-        let role = if slot == "library" {
-            Role::RuntimeLibrary
-        } else {
-            Role::AsrAsset
-        };
-        if !paths.insert(path)
-            || !manifest
-                .files
-                .iter()
-                .any(|f| &f.relative_path == path && f.role == role)
-        {
-            return Err("ASRモデルの参照・役割が一致しません".into());
-        }
-    }
-    if manifest
-        .files
-        .iter()
-        .any(|f| f.role == Role::AsrAsset && !paths.contains(&f.relative_path))
-    {
-        return Err("ASRモデルに未参照のファイルがあります".into());
-    }
-    Ok(())
-}
 impl AsrAdapter for WhisperAdapter {
     fn recognition_policy(&self) -> super::RecognitionPolicy {
         super::RecognitionPolicy::AdaptiveRecoveryV3
@@ -255,7 +215,7 @@ impl AsrAdapter for WhisperAdapter {
             revision: 1,
             worker: "whisper",
             worker_binary: "mon-whisper-worker",
-            slots: &[],
+            slots: WHISPER_SLOTS,
             supports_gpu: true,
             supports_vad: true,
             supports_vad_overlap: true,
@@ -307,7 +267,7 @@ impl AsrAdapter for TransducerAdapter {
             revision: 1,
             worker: "asr-transducer",
             worker_binary: "mon-transducer-worker",
-            slots: &["decoder", "joiner", "library", "tokens"],
+            slots: TRANSDUCER_SLOTS,
             supports_gpu: false,
             supports_vad: true,
             supports_vad_overlap: false,
