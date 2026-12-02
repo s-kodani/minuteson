@@ -668,13 +668,69 @@ class SecurityPolicyTests(unittest.TestCase):
         rows = [('A', 'docs/moved.md'), ('D', 'app/src/style.css')]
         with patch.object(scope.subprocess, 'run', return_value=subprocess.CompletedProcess(
                 [], 0, b'A\0docs/moved.md\0D\0app/src/style.css\0')):
-            self.assertEqual(scope.desktop_pr_changes(SHA), rows)
+            self.assertEqual(scope.pr_changes(SHA), rows)
         with patch.object(scope.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, b'')):
-            self.assertEqual(scope.desktop_pr_changes(SHA), [])
+            self.assertEqual(scope.pr_changes(SHA), [])
         for exit_code, stdout in [(1, b''), (0, b'M\0'), (0, b'M\0\xff\0')]:
             with self.subTest(exit_code=exit_code, stdout=stdout):
                 with patch.object(scope.subprocess, 'run', return_value=subprocess.CompletedProcess([], exit_code, stdout)):
-                    self.assertIsNone(scope.desktop_pr_changes(SHA))
+                    self.assertIsNone(scope.pr_changes(SHA))
+
+    def test_pr_codeql_skips_only_reviewed_presentation_styles(self):
+        css = 'app/src/transcript-groups.css'
+        samples = [
+            ('.item { color: var(--text); }', False),
+            ('@import "theme.css";', True),
+            ('.item { background: URL(image.png); }', True),
+            (r'.item { background: u\72l(image.png); }', True),
+            ('.item { background: image-set("image.png"); }', True),
+        ]
+        for content, expected in samples:
+            with self.subTest(content=content), patch.object(Path, 'read_text', return_value=content):
+                values = scope.select([css])
+                scope.security_pr_plan(values, [('M', css), ('A', 'docs/changed.md')])
+                self.assertEqual(values['has_codeql'], expected)
+                self.assertTrue(values['browser'])
+        with patch.object(Path, 'read_text', side_effect=OSError):
+            values = scope.select([css])
+            scope.security_pr_plan(values, [('M', css)])
+            self.assertTrue(values['has_codeql'])
+        for status in ('A', 'D', 'T'):
+            values = scope.select([css])
+            scope.security_pr_plan(values, [(status, css)])
+            self.assertTrue(values['has_codeql'])
+
+    def test_pr_codeql_runs_languages_on_both_sides_of_boundaries(self):
+        cases = {
+            "app/src/ipc.ts": {"javascript-typescript", "rust"},
+            "app/src-tauri/permissions/application.toml": {"javascript-typescript", "rust"},
+            "app/src-tauri/src/voice/commands.rs": {"javascript-typescript", "rust"},
+            "app/src-tauri/src/storage/analysis.rs": {"rust"},
+            "crates/mon-update-verify/src/main.rs": {"rust"},
+            "probes/windows-capture/wav_mixer_tests.cpp": {"rust", "c-cpp"},
+            "probes/macos-capture/Sources/MONMacOSCapture/App.swift": {"rust", "swift"},
+            "crates/mon-capture-ffi/src/lib.rs": {"javascript-typescript", "rust", "c-cpp", "swift"},
+            "Cargo.lock": {"rust", "c-cpp", "swift", "javascript-typescript"},
+            "app/package-lock.json": set(scope.LANGUAGES),
+            ".github/workflows/security.yml": set(scope.LANGUAGES),
+            "unclassified/path": set(scope.LANGUAGES),
+        }
+        for path, expected in cases.items():
+            with self.subTest(path=path):
+                values = scope.select([path])
+                dependencies_before = values['dependencies']
+                scope.security_pr_plan(values, [('M', path)])
+                self.assertEqual({job['language'] for job in values['codeql']['include']}, expected)
+                self.assertEqual(values['dependencies'], dependencies_before)
+
+    def test_security_workflow_uses_pr_selection_and_exact_sha_for_sarif_upload(self):
+        workflow = yaml.safe_load((release.ROOT / '.github/workflows/security.yml').read_text(encoding='utf-8'))
+        classifier = next(step for step in workflow['jobs']['changes']['steps'] if step.get('id') == 'scope')
+        self.assertIn("github.event_name == 'pull_request'", classifier['env']['MON_SECURITY_PR'])
+        self.assertIn("github.event_name == 'schedule'", classifier['env']['MON_FULL'])
+        analyze = next(step for step in workflow['jobs']['codeql']['steps']
+                       if step.get('uses', '').startswith('github/codeql-action/analyze@'))
+        self.assertEqual(analyze['with']['upload'], "${{ inputs.source_ref == '' || inputs.source_ref == github.sha }}")
 
     def test_desktop_full_does_not_use_pr_subset(self):
         checks = scope.select([], full=True)
