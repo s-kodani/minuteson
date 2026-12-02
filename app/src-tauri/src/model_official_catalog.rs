@@ -2,6 +2,7 @@
 //! publisher signature authentication, execution consent, or profile selection.
 use crate::model_download_recipe::Recipe;
 use crate::model_download_recipe::RecipeExt;
+use mon_core::model::TokenLimits;
 use serde::{Deserialize, Serialize};
 use tauri::{Manager, WebviewWindow};
 
@@ -13,7 +14,7 @@ struct Choice {
     description: String,
     recipe: Recipe,
     #[serde(default)]
-    token_limits: Option<crate::generation::model_budget::TokenLimits>,
+    token_limits: Option<TokenLimits>,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,7 +24,7 @@ pub(crate) struct OptionView {
     description: String,
     pub(crate) definition: String,
     pub(crate) review: crate::model_download_recipe::Review,
-    token_limits: Option<crate::generation::model_budget::TokenLimits>,
+    token_limits: Option<TokenLimits>,
     license_summary: crate::model_license::LicenseSummary,
 }
 fn options() -> Result<Vec<OptionView>, String> {
