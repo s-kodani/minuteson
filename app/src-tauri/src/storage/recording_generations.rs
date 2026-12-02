@@ -202,25 +202,6 @@ pub(crate) fn retry_delay(failure: usize) -> Duration {
     })
 }
 
-pub(crate) fn verified_point(
-    base: &Path,
-    path: &Path,
-    owner: &str,
-    tip: &crate::storage::recordings::wav::Tip,
-    end: bool,
-) -> Option<u64> {
-    let ledger = Ledger::read(&Directory::open(base).ok()?, owner).ok()??;
-    let leaf = path.file_name()?.to_str()?;
-    let generation = ledger
-        .generations
-        .iter()
-        .find(|entry| entry.leaf() == leaf)?;
-    if !generation.validate_origin(tip.audio_point(false)?, tip.audio_point(true)?) {
-        return None;
-    }
-    tip.audio_point(end)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
