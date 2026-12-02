@@ -1,9 +1,13 @@
 //! Decoding capacity only. This does not validate or authorize a recording.
 //! Both current native lane envelopes may carry a
 //! bounded whole-track map while physical chunks retain their existing limits.
-use crate::current_formats::CAPTURE as CAPTURE_VERSION;
-pub(crate) const SMALL_MANIFEST_BYTES: u64 = 256 * 1024;
-pub(crate) const MAX_BYTES: u64 = 32 * 1024 * 1024;
+use crate::segments::{Lane, Status};
+use mon_core::capture::request::valid_owner;
+
+pub const CAPTURE: u32 = 5;
+pub const LEGACY_CAPTURE: u32 = 4;
+pub const SMALL_MANIFEST_BYTES: u64 = 256 * 1024;
+pub const MAX_BYTES: u64 = 32 * 1024 * 1024;
 
 // Value normally keeps the last duplicate field. Capture evidence must have
 // one unambiguous meaning before either the new or legacy adapter sees it.
@@ -68,13 +72,13 @@ impl<'de> serde::Deserialize<'de> for UniqueValue {
     }
 }
 
-pub(crate) fn validate_size(bytes: &[u8]) -> Result<(), String> {
+pub fn validate_size(bytes: &[u8]) -> Result<(), String> {
     let value = decode_unique(bytes)?;
     validate_envelope(&value, bytes.len())
 }
 
 /// Bounded decoding without making diagnostic metadata authority to save PCM.
-pub(crate) fn decode_unique(bytes: &[u8]) -> Result<serde_json::Value, String> {
+pub fn decode_unique(bytes: &[u8]) -> Result<serde_json::Value, String> {
     if bytes.is_empty() || bytes.len() as u64 > MAX_BYTES {
         return Err("録音manifestの容量が不正です".into());
     }
@@ -84,7 +88,7 @@ pub(crate) fn decode_unique(bytes: &[u8]) -> Result<serde_json::Value, String> {
 }
 
 fn validate_envelope(value: &serde_json::Value, bytes: usize) -> Result<(), String> {
-    if ![CAPTURE_VERSION, crate::current_formats::LEGACY_CAPTURE]
+    if ![CAPTURE, LEGACY_CAPTURE]
         .iter()
         .any(|v| value["schemaVersion"] == *v)
         || !matches!(
@@ -97,15 +101,14 @@ fn validate_envelope(value: &serde_json::Value, bytes: usize) -> Result<(), Stri
     if bytes as u64 <= SMALL_MANIFEST_BYTES {
         return Ok(());
     }
-    if value["schemaVersion"] == CAPTURE_VERSION
-        && crate::input_levels::valid_owner(value["recordingOwnerId"].as_str().unwrap_or(""))
+    if value["schemaVersion"] == CAPTURE
+        && valid_owner(value["recordingOwnerId"].as_str().unwrap_or(""))
         && value["singleWav"]["schemaVersion"] == 1
         && value["singleWav"]["ownerId"] == value["recordingOwnerId"]
     {
         return Ok(());
     }
     {
-        use crate::recording_segments::{Lane, Status};
         use serde::Deserialize;
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
@@ -124,10 +127,10 @@ fn validate_envelope(value: &serde_json::Value, bytes: usize) -> Result<(), Stri
         let envelope: Envelope =
             serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
         let owner = &envelope.recording_owner_id;
-        if envelope.schema_version == crate::current_formats::LEGACY_CAPTURE
+        if envelope.schema_version == LEGACY_CAPTURE
             && ["unavailable", "unconfirmed", "reported"]
                 .contains(&envelope.input_diagnostics_state.as_str())
-            && crate::input_levels::valid_owner(owner)
+            && valid_owner(owner)
             && envelope
                 .microphone
                 .raw_segments

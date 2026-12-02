@@ -4,7 +4,9 @@
 use crate::audio::VerifiedAudio;
 use crate::audio_clock::{ClockChunk, ClockLayout, ClockSegment};
 use crate::native_fs::Metadata;
-use serde::Deserialize;
+use mon_core::capture::limits::{MAX_SEGMENTS, SAFE_INTEGER as SAFE};
+use mon_media::segments::{Entry, Tip};
+pub(crate) use mon_media::segments::{Lane, Status};
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::Read;
@@ -14,122 +16,9 @@ use std::os::fd::{AsRawFd, FromRawFd};
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 
-const MAX_SEGMENTS: u32 = mon_core::capture::limits::MAX_SEGMENTS;
 const MAX_JSON: u64 = mon_core::capture::limits::MAX_ENTRY_BYTES;
 const MAX_TOTAL_JSON: u64 = mon_core::capture::limits::MAX_METADATA_BYTES;
 const MAX_TOTAL_MAPS: usize = mon_core::capture::limits::MAX_CLOCK_MAPS as usize;
-const SAFE: u64 = 9_007_199_254_740_991;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Lane {
-    Microphone,
-    System,
-}
-impl Lane {
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Microphone => "microphone",
-            Self::System => "system",
-        }
-    }
-    fn tip_name(self) -> String {
-        format!("raw-{}.json", self.name())
-    }
-    fn name_at(self, sequence: u32, extension: &str) -> String {
-        format!("raw-{}-{sequence:08}.{extension}", self.name())
-    }
-}
-
-#[derive(Debug, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct Status {
-    schema_version: u32,
-    owner_id: String,
-    lane: String,
-    sealed_segments: u32,
-    sealed_frames: u64,
-    #[serde(rename = "lastEntrySHA256")]
-    last_entry_sha256: Option<String>,
-    producer_closed: bool,
-    failure: Option<String>,
-}
-impl Status {
-    /// A bounded decoding envelope, never proof of PCM, closure or consent.
-    pub(crate) fn capacity_owner(&self, owner: &str, lane: Lane) -> bool {
-        self.schema_version == 2
-            && self.owner_id == owner
-            && self.lane == lane.name()
-            && self.sealed_segments <= MAX_SEGMENTS
-            && self.sealed_frames <= SAFE
-            && if self.sealed_segments == 0 {
-                self.sealed_frames == 0 && self.last_entry_sha256.is_none()
-            } else {
-                self.sealed_frames > 0 && self.last_entry_sha256.as_deref().is_some_and(valid_hash)
-            }
-    }
-    pub(crate) fn agrees_with_completed(&self, prefix: &Prefix, frames: u64) -> bool {
-        frames > 0 && self.agrees_with_closed(prefix, frames)
-    }
-    pub(crate) fn agrees_with_unreceived(&self, prefix: &Prefix) -> bool {
-        self.agrees_with_closed(prefix, 0)
-    }
-    fn agrees_with_closed(&self, prefix: &Prefix, frames: u64) -> bool {
-        self.schema_version == 2
-            && self.owner_id == prefix.tip.owner_id
-            && self.lane == prefix.tip.lane
-            && self.sealed_segments == prefix.tip.sealed_segments
-            && self.sealed_frames == prefix.tip.sealed_frames
-            && self.sealed_frames == frames
-            && self.last_entry_sha256 == prefix.tip.last_entry_sha256
-            && self.producer_closed
-            && prefix.tip.producer_closed
-            && self.failure.is_none()
-    }
-}
-
-#[derive(Clone, Debug, serde::Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct Tip {
-    schema_version: u32,
-    owner_id: String,
-    lane: String,
-    sealed_segments: u32,
-    sealed_frames: u64,
-    #[serde(rename = "lastEntrySHA256")]
-    last_entry_sha256: Option<String>,
-    producer_closed: bool,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct Entry {
-    schema_version: u32,
-    #[serde(default)]
-    sample_encoding: Option<String>,
-    owner_id: String,
-    lane: String,
-    pub(crate) sequence: u32,
-    audio_name: String,
-    pub(crate) source_frame_start: u64,
-    pub(crate) frames: u64,
-    pub(crate) sample_rate: u32,
-    pub(crate) channels: u32,
-    pub(crate) capture_origin_nanoseconds: i64,
-    pub(crate) clock_segments: Vec<ClockSegment>,
-    clock_nanoseconds: Vec<Endpoints>,
-    audio_bytes: u64,
-    #[serde(rename = "audioSHA256")]
-    audio_sha256: String,
-    #[serde(rename = "previousEntrySHA256")]
-    previous_entry_sha256: Option<String>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct Endpoints {
-    start_nanoseconds: i64,
-    end_nanoseconds: i64,
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Stamp {
@@ -280,12 +169,6 @@ fn cancelled(check: &impl Fn() -> bool) -> Result<(), String> {
 fn hash(value: &[u8]) -> String {
     mon_core::hash::sha256_hex(value)
 }
-fn valid_hash(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
 fn open_at(directory: &File, name: &str) -> Result<Option<File>, String> {
     #[cfg(windows)]
     {
@@ -361,75 +244,11 @@ fn read_json(
     Ok((data, stamp))
 }
 
-impl Entry {
-    fn validate(
-        &self,
-        owner: &str,
-        lane: Lane,
-        sequence: u32,
-        frames: u64,
-        previous_hash: Option<&str>,
-    ) -> Result<(), String> {
-        if self.owner_id != owner
-            || self.lane != lane.name()
-            || self.sequence != sequence
-            || self.audio_name != lane.name_at(sequence, "caf")
-            || self.source_frame_start != frames
-            || self.frames == 0
-            || self.frames > u64::from(self.sample_rate) * 17 / 4
-            || !(8_000..=384_000).contains(&self.sample_rate)
-            || !(1..=8).contains(&self.channels)
-            || self.capture_origin_nanoseconds < 0
-            || self.previous_entry_sha256.as_deref() != previous_hash
-            || !valid_hash(&self.audio_sha256)
-            || mon_core::capture::legacy_pcm::audio_bytes(
-                self.schema_version,
-                self.sample_encoding.as_deref(),
-                self.sample_rate,
-                self.channels,
-                self.frames,
-            ) != Some(self.audio_bytes)
-            || self.clock_segments.is_empty()
-            || self.clock_segments.len() > 1024
-            || self.clock_nanoseconds.len() != self.clock_segments.len()
-        {
-            return Err("原音声セグメントの所属・連番・形式・確定証拠が不正です".into());
-        }
-        let end = self.clock_segments.last().unwrap().timeline_end_us;
-        if self.clock_segments[0].timeline_start_us != 0 || end > SAFE as i64 {
-            return Err("原音声セグメントの取得時計の原点または範囲が不正です".into());
-        }
-        ClockLayout::new(
-            &[ClockChunk {
-                frames: self.frames as i64,
-                start_us: 0,
-                end_us: end,
-                segments: &self.clock_segments,
-            }],
-            self.sample_rate,
-        )?;
-        let mut previous_end = None;
-        for (map, clock) in self.clock_segments.iter().zip(&self.clock_nanoseconds) {
-            if clock.start_nanoseconds < self.capture_origin_nanoseconds
-                || clock.end_nanoseconds <= clock.start_nanoseconds
-                || previous_end.is_some_and(|end| end > clock.start_nanoseconds)
-                || (clock.start_nanoseconds - self.capture_origin_nanoseconds) / 1000
-                    != map.timeline_start_us
-                || (clock.end_nanoseconds - self.capture_origin_nanoseconds) / 1000
-                    != map.timeline_end_us
-            {
-                return Err("原音声の測定境界と時刻対応が一致しません".into());
-            }
-            previous_end = Some(clock.end_nanoseconds);
-        }
-        self.capture_origin_nanoseconds
-            .checked_add(end.checked_mul(1000).ok_or("原音声の時刻が範囲外です")?)
-            .ok_or("原音声の時刻が範囲外です")?;
-        Ok(())
-    }
-}
-
 impl Prefix {
+    pub(crate) fn tip(&self) -> &Tip {
+        &self.tip
+    }
+
     /// Clone the already pinned proof, not a fresh directory scan. Readers
     /// continue to verify the same immutable stamps before and after use.
     pub(crate) fn try_clone(&self) -> Result<Self, String> {
@@ -739,17 +558,7 @@ impl Prefix {
                 false,
             )
         };
-        if tip.schema_version != 2
-            || tip.owner_id != owner
-            || tip.lane != lane.name()
-            || tip.sealed_segments > MAX_SEGMENTS
-            || tip.sealed_frames > SAFE
-            || (tip.sealed_segments == 0
-                && (tip.sealed_frames != 0 || tip.last_entry_sha256.is_some()))
-            || (tip.sealed_segments > 0
-                && (tip.sealed_frames == 0
-                    || !tip.last_entry_sha256.as_deref().is_some_and(valid_hash)))
-        {
+        if !tip.is_valid_for(owner, lane) {
             return Err("原音声の確定範囲・所属・ハッシュが不正です".into());
         }
         let mut entries = Vec::with_capacity(tip.sealed_segments as usize);

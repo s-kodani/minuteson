@@ -1,4 +1,7 @@
 use super::*;
+use serde_json::{from_value, json};
+
+const OWNER: &str = "735027d4-a03e-43d3-830a-21e767dfaf88";
 
 pub(crate) fn maximum_prefix() -> Prefix {
     // This tests admission-capacity geometry independently of disk size. The
@@ -32,30 +35,33 @@ pub(crate) fn maximum_prefix() -> Prefix {
             .collect::<Vec<_>>();
         let times = maps
             .iter()
-            .map(|map| Endpoints {
-                start_nanoseconds: origin + map.timeline_start_us * 1000,
-                end_nanoseconds: origin + map.timeline_end_us * 1000,
+            .map(|map| {
+                json!({
+                    "startNanoseconds": origin + map.timeline_start_us * 1000,
+                    "endNanoseconds": origin + map.timeline_end_us * 1000,
+                })
             })
-            .collect();
+            .collect::<Vec<_>>();
         entries.push(BoundEntry {
-            entry: Entry {
-                schema_version: 3,
-                sample_encoding: Some("pcm16".into()),
-                owner_id: "735027d4-a03e-43d3-830a-21e767dfaf88".into(),
-                lane: "microphone".into(),
-                sequence: index + 1,
-                audio_name: format!("raw-microphone-{:08}.caf", index + 1),
-                source_frame_start: u64::from(index) * frames,
-                frames,
-                sample_rate: 16000,
-                channels: 1,
-                capture_origin_nanoseconds: origin,
-                clock_segments: maps,
-                clock_nanoseconds: times,
-                audio_bytes: 68 + frames * 2,
-                audio_sha256: "a".repeat(64),
-                previous_entry_sha256: None,
-            },
+            entry: from_value(json!({
+                "schemaVersion": 3,
+                "sampleEncoding": "pcm16",
+                "ownerId": OWNER,
+                "lane": "microphone",
+                "sequence": index + 1,
+                "audioName": format!("raw-microphone-{:08}.caf", index + 1),
+                "sourceFrameStart": u64::from(index) * frames,
+                "frames": frames,
+                "sampleRate": 16000,
+                "channels": 1,
+                "captureOriginNanoseconds": origin,
+                "clockSegments": maps,
+                "clockNanoseconds": times,
+                "audioBytes": 68 + frames * 2,
+                "audioSHA256": "a".repeat(64),
+                "previousEntrySHA256": null,
+            }))
+            .unwrap(),
             json_stamp: stamp.clone(),
             audio_stamp: stamp.clone(),
         });
@@ -63,15 +69,16 @@ pub(crate) fn maximum_prefix() -> Prefix {
     assert!(maps_total <= MAX_TOTAL_MAPS as u32);
     Prefix {
         directory: tempfile::tempfile().unwrap(),
-        tip: Tip {
-            schema_version: 2,
-            owner_id: "735027d4-a03e-43d3-830a-21e767dfaf88".into(),
-            lane: "microphone".into(),
-            sealed_segments: MAX_SEGMENTS,
-            sealed_frames: u64::from(MAX_SEGMENTS) * 64000,
-            last_entry_sha256: Some("a".repeat(64)),
-            producer_closed: true,
-        },
+        tip: from_value(json!({
+            "schemaVersion": 2,
+            "ownerId": OWNER,
+            "lane": "microphone",
+            "sealedSegments": MAX_SEGMENTS,
+            "sealedFrames": u64::from(MAX_SEGMENTS) * 64000,
+            "lastEntrySHA256": "a".repeat(64),
+            "producerClosed": true,
+        }))
+        .unwrap(),
         tip_stamp: stamp,
         entries,
         truncated: false,
