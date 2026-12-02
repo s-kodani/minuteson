@@ -78,7 +78,7 @@ impl Snapshot {
                 || gpu.name != accelerated_name
                 || gpu.bytes == 0
                 || gpu.bytes > 128 * 1024 * 1024
-                || !crate::model_download_ipc::hash(&gpu.sha256)
+                || !mon_core::hash::is_sha256_hex(&gpu.sha256)
                 || gpu
                     .whisper_whole_input
                     .is_some_and(|version| self.engine != "whisper" || !matches!(version, 1 | 2))
@@ -103,7 +103,7 @@ impl Snapshot {
                     && WINDOWS_CONTINUOUS_VAD_LIBRARIES.iter().all(|name| {
                         libraries
                             .get(*name)
-                            .is_some_and(|hash| crate::model_download_ipc::hash(hash))
+                            .is_some_and(|hash| mon_core::hash::is_sha256_hex(hash))
                     })
             }
             None => !self.continuous_vad || self.name == "mon-transducer-worker",

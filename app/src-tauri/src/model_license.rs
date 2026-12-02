@@ -226,7 +226,7 @@ impl Registry {
                 .checked_add(record.bytes)
                 .ok_or("ライセンス原文の合計容量が範囲外です")?;
             if !bounded(&record.name, 256)
-                || !crate::model_download_ipc::hash(&record.sha256)
+                || !mon_core::hash::is_sha256_hex(&record.sha256)
                 || !hashes.insert(record.key())
                 || record.file != format!("{}.txt", record.sha256)
                 || record.bytes == 0
@@ -257,7 +257,7 @@ impl Registry {
                 || model
                     .model_files
                     .iter()
-                    .any(|f| f.size == 0 || !crate::model_download_ipc::hash(&f.sha256))
+                    .any(|f| f.size == 0 || !mon_core::hash::is_sha256_hex(&f.sha256))
                 || model.license_names.is_empty()
                 || model.license_names.len() > 16
                 || model.license_names.iter().any(|s| !bounded(s, 256))
@@ -546,7 +546,7 @@ pub(crate) fn get_model_license_review(
         }
         let review = match target {
             LicenseTarget::Recipe(target) => {
-                if !crate::model_download_ipc::hash(&target.recipe_hash) {
+                if !mon_core::hash::is_sha256_hex(&target.recipe_hash) {
                     return Err("モデル定義のSHAが不正です".into());
                 }
                 let choice = crate::model_official_catalog::native_options(window.app_handle())?
@@ -564,7 +564,7 @@ pub(crate) fn get_model_license_review(
                 }
             }
             LicenseTarget::Package(target) => {
-                if !crate::model_download_ipc::hash(&target.expected_review_hash) {
+                if !mon_core::hash::is_sha256_hex(&target.expected_review_hash) {
                     return Err("モデル確認SHAが不正です".into());
                 }
                 let record = window

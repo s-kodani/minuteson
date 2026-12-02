@@ -42,7 +42,7 @@ pub(crate) fn options(root: &Path) -> Result<Vec<Choice>, String> {
     if index.schema_version != 1
         || index.files.len() != 2
         || index.archive_bytes > 128 * 1024 * 1024
-        || !crate::model_download_ipc::hash(&index.archive_sha256)
+        || !mon_core::hash::is_sha256_hex(&index.archive_sha256)
     {
         return Err("ASRランタイム定義が不正です".into());
     }

@@ -168,8 +168,8 @@ impl Storage {
         if [package_id, download_id]
             .iter()
             .any(|value| !uuid::Uuid::parse_str(value).is_ok_and(|id| id.to_string() == *value))
-            || !crate::model_download_ipc::hash(recipe_hash)
-            || !crate::model_download_ipc::hash(review_hash)
+            || !mon_core::hash::is_sha256_hex(recipe_hash)
+            || !mon_core::hash::is_sha256_hex(review_hash)
         {
             return Err("取得・コピー結果の操作IDまたはSHAが不正です".into());
         }
