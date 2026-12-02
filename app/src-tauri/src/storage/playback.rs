@@ -221,12 +221,16 @@ impl Storage {
                 "SELECT kind, processing_config_json FROM audio_tracks WHERE id = ?1 AND meeting_id = ?2 AND state = 'ready'",
                 params![track, meeting_id], |row| Ok((row.get(0)?, row.get(1)?)),
             ).optional().map_err(|e| e.to_string())?.ok_or("この会議の確定済み音声トラックがありません")?;
-            let gaps: bool = connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM audio_gaps WHERE track_id = ?1 AND start_us < ?3 AND end_us > ?2 AND recovered = 0)",
-                params![track, start, end], |row| row.get(0),
-            ).map_err(|e| e.to_string())?;
-            if gaps && !whole_meeting && kind != "processed" {
-                return Err("この発言の音声に欠損区間があります".into());
+            // Only the internal raw-track reader used for speaker features and
+            // voice processing still needs to refuse recorded gaps.
+            if canonical.is_none() && !whole_meeting && kind != "processed" {
+                let gaps: bool = connection.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM audio_gaps WHERE track_id = ?1 AND start_us < ?3 AND end_us > ?2 AND recovered = 0)",
+                    params![track, start, end], |row| row.get(0),
+                ).map_err(|e| e.to_string())?;
+                if gaps {
+                    return Err("この発言の音声に欠損区間があります".into());
+                }
             }
             let mappings = super::transcription::read_clock_segments(&connection, track)?;
             let mapped = !mappings.is_empty();

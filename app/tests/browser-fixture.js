@@ -198,7 +198,7 @@ mockIPC(async (command, args) => {
     case "get_meeting_audio_summary": {
       if(fixture.deletedAudioMeetingIds.includes(args.meetingId)) throw Error("音声は削除済みのため再生・再解析できません。文字起こし・議事録・根拠は保持されています");
       if(fixture.meetingSummaryFailure) throw Error("模擬の保存音声確認失敗");
-      const summary = {schemaVersion:1,durationUs:fixture.meetingDurations?.[args.meetingId]??fixture.meetingAudio.endUs,modes:fixture.meetingPlaybackModes??["mixed"]};
+      const summary = {schemaVersion:1,durationUs:fixture.meetingDurations?.[args.meetingId]??fixture.meetingAudio.endUs,modes:fixture.meetingPlaybackModes??["mixed"],...fixture.meetingSummaryExtra};
       if(fixture.holdMeetingSummaries) return new Promise(resolve => {
         (fixture.pendingMeetingSummaries??=[]).push({meetingId:args.meetingId,release:()=>resolve(summary)});
       });
