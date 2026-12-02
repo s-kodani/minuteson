@@ -100,6 +100,33 @@ class TauriPlatformTests(unittest.TestCase):
             self.assertFalse(any(p.startswith(("shell:", "fs:", "dialog:"))
                                  for p in capability["permissions"]))
 
+    def test_input_status_reason_lists_match_macos_helper_and_readers_per_input(self):
+        swift = (ROOT / "probes/macos-capture/Sources/MONMacOSCapture/InputStatus.swift").read_text(encoding="utf8")
+        rust = (TAURI / "src/input_status.rs").read_text(encoding="utf8")
+        typescript = (ROOT / "app/src/recording-input-state.ts").read_text(encoding="utf8")
+
+        swift_lists = re.search(
+            r'let reasons\s*=\s*input == "microphone"\s*\?\s*\[([^\]]+)\]\s*:\s*\[([^\]]+)\]',
+            swift,
+        )
+        rust_lists = re.search(
+            r'if input == "microphone"\s*\{\s*matches!\(\s*reason,([^)]+)\)'
+            r'\s*\}\s*else\s*\{\s*matches!\(\s*reason,([^)]+)\)',
+            rust,
+        )
+        self.assertIsNotNone(swift_lists)
+        self.assertIsNotNone(rust_lists)
+        for index, (input_name, ts_set) in enumerate(
+            [("microphone", "reasons"), ("system", "systemReasons")], start=1
+        ):
+            with self.subTest(input=input_name):
+                ts_list = re.search(rf"^const {ts_set}\s*=\s*new Set\(\[([^\]]+)\]\)", typescript, re.M)
+                self.assertIsNotNone(ts_list)
+                expected = set(re.findall(r'"([a-z_]+)"', swift_lists[index]))
+                self.assertTrue(expected)
+                self.assertEqual(set(re.findall(r'"([a-z_]+)"', rust_lists[index])), expected)
+                self.assertEqual(set(re.findall(r'"([a-z_]+)"', ts_list[1])), expected)
+
     def test_windows_qa_merge_keeps_its_identity_windows_and_only_windows_resources(self):
         windows = merge(self.base, configuration("tauri.windows.conf.json"))
         windows = merge(windows, configuration("tauri.windows.bundle.conf.json"))
