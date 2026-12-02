@@ -393,6 +393,44 @@ pub(crate) fn record_background_read_failure(
 }
 
 #[tauri::command]
+pub(crate) fn record_transcript_review(
+    window: WebviewWindow,
+    meeting_id: String,
+    analysis_id: String,
+    range_count: u32,
+    unavailable_count: u32,
+    unknown_count: u32,
+) -> Result<(), mon_contracts::AppError> {
+    let result = (|| {
+        require_main(window.label())?;
+        if uuid::Uuid::parse_str(&meeting_id).is_err()
+            || uuid::Uuid::parse_str(&analysis_id).is_err()
+            || !(1..=100_000).contains(&range_count)
+            || unavailable_count.saturating_add(unknown_count) > range_count
+        {
+            return Err("文字起こしの要確認区間の診断対象または件数が不正です".into());
+        }
+        transition(
+            Context {
+                category: "transcription".into(),
+                meeting_id: Some(meeting_id),
+                operation_id: Some(analysis_id),
+                ..Context::default()
+            },
+            "output",
+            "warn",
+            &format!(
+                "文字起こし完了・要確認あり（{range_count}区間）: audio_unavailable={unavailable_count}, unknown_reason={unknown_count}"
+            ),
+        );
+        Ok(())
+    })();
+    result.map_err(|message| {
+        mon_contracts::AppError::from_command("record_transcript_review", message)
+    })
+}
+
+#[tauri::command]
 pub(crate) async fn get_internal_logs(
     window: WebviewWindow,
     query: Query,

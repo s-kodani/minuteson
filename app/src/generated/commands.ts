@@ -4,6 +4,7 @@ export interface CommandArguments {
   "get_credits": Record<string, never>;
   "record_meeting_open_failure": { "meetingId": string; "step": string; "message": string };
   "record_background_read_failure": { "source": string; "message": string };
+  "record_transcript_review": { "meetingId": string; "analysisId": string; "rangeCount": number; "unavailableCount": number; "unknownCount": number };
   "get_internal_logs": { "query": unknown };
   "get_recording_recovery": Record<string, never>;
   "retry_recording_recovery": { "sessionId": string };
@@ -237,6 +238,46 @@ export const commandContracts = {
         "name": "message",
         "wireName": "message",
         "type": "String",
+        "optional": false
+      }
+    ],
+    "response": {
+      "type": "Result<(),mon_contracts::AppError>",
+      "ok": "()",
+      "error": "mon_contracts::AppError"
+    }
+  },
+  "record_transcript_review": {
+    "async": false,
+    "arguments": [
+      {
+        "name": "meeting_id",
+        "wireName": "meetingId",
+        "type": "String",
+        "optional": false
+      },
+      {
+        "name": "analysis_id",
+        "wireName": "analysisId",
+        "type": "String",
+        "optional": false
+      },
+      {
+        "name": "range_count",
+        "wireName": "rangeCount",
+        "type": "u32",
+        "optional": false
+      },
+      {
+        "name": "unavailable_count",
+        "wireName": "unavailableCount",
+        "type": "u32",
+        "optional": false
+      },
+      {
+        "name": "unknown_count",
+        "wireName": "unknownCount",
+        "type": "u32",
         "optional": false
       }
     ],

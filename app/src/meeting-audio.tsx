@@ -7,7 +7,7 @@ import { IssueNotice } from "./toast";
 
 type MeetingAudio = ReturnType<typeof useTranscriptAudio> & {
   meetingId: string | null; mode: MeetingPlaybackMode; modes: MeetingPlaybackMode[];
-  canPlay: boolean; canInspectSource: boolean; locked: boolean; summaryError: string; durationUs:number|null;
+  canPlay: boolean; canInspectSource: boolean; sourceUnavailable: boolean; locked: boolean; summaryError: string; durationUs:number|null;
   changeMode: (mode: MeetingPlaybackMode) => void;
   playReference: (reference: MeetingPlaybackStartReference) => Promise<void>;
 };
@@ -30,7 +30,8 @@ export function MeetingAudioProvider({ meetingId, sourceType, active, navigation
   // The existing native deletion census identifies intentional absence before
   // a summary can warm a mix. A transient census error need not reset a valid
   // summary for this same source; confirmed deletion always invalidates it.
-  const canInspectSource = !unavailable && audioDeleted !== true && (audioDeleted === false || matchingSummary);
+  const sourceUnavailable = unavailable || audioDeleted === true;
+  const canInspectSource = !sourceUnavailable && (audioDeleted === false || matchingSummary);
   const available = active && canInspectSource && !!meetingId && matchingSummary && modes.includes(mode);
   const durationUs = available ? summary!.durationUs : null;
   const audio = useTranscriptAudio(meetingId ?? "", locked || !available, { scope:"meeting", label:"会議全体の音声", idleMeetingMode:mode, idleMeetingDurationUs:durationUs, active });
@@ -58,7 +59,7 @@ export function MeetingAudioProvider({ meetingId, sourceType, active, navigation
   };
   const playReference = (reference: MeetingPlaybackStartReference) => available && summary
     ? audio.startMeetingAt(mode, reference, summary.durationUs) : Promise.resolve();
-  return <MeetingAudioContext.Provider value={{ ...audio, meetingId, mode, modes, canPlay:available && !storageReadOnly, canInspectSource, locked, summaryError, durationUs, changeMode, playReference }}>
+  return <MeetingAudioContext.Provider value={{ ...audio, meetingId, mode, modes, canPlay:available && !storageReadOnly, canInspectSource, sourceUnavailable, locked, summaryError, durationUs, changeMode, playReference }}>
     {children}{active && <><IssueNotice scope={meetingId ?? "meeting"} type="meeting-audio-summary" label="保存音声の確認" message={summaryError} />
       {audio.controls}</>}
   </MeetingAudioContext.Provider>;

@@ -100,6 +100,53 @@
       }
     },
     {
+      "name": "record_transcript_review",
+      "handler": "internal_logs::record_transcript_review",
+      "roles": [
+        "main"
+      ],
+      "signature": {
+        "async": false,
+        "arguments": [
+          {
+            "name": "meeting_id",
+            "wireName": "meetingId",
+            "type": "String",
+            "optional": false
+          },
+          {
+            "name": "analysis_id",
+            "wireName": "analysisId",
+            "type": "String",
+            "optional": false
+          },
+          {
+            "name": "range_count",
+            "wireName": "rangeCount",
+            "type": "u32",
+            "optional": false
+          },
+          {
+            "name": "unavailable_count",
+            "wireName": "unavailableCount",
+            "type": "u32",
+            "optional": false
+          },
+          {
+            "name": "unknown_count",
+            "wireName": "unknownCount",
+            "type": "u32",
+            "optional": false
+          }
+        ],
+        "response": {
+          "type": "Result<(),mon_contracts::AppError>",
+          "ok": "()",
+          "error": "mon_contracts::AppError"
+        }
+      }
+    },
+    {
       "name": "get_internal_logs",
       "handler": "internal_logs::get_internal_logs",
       "roles": [

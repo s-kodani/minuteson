@@ -60,7 +60,12 @@ test("ordinary refresh, pause and page navigation labels do not remain as text-o
     function visit(node: ts.Node) {
       if (ts.isJsxElement(node) && node.openingElement.tagName.getText(parsed)==="button" && node.children.every(ts.isJsxText)) {
         const label=node.children.map(child=>(child as ts.JsxText).text).join("").trim();
-        if (ordinary(label)) remaining.push(`${file}: ${label}`);
+        // The warning popup pairs this recovery action with explicit instructions.
+        const draftRecovery = file === "transcript.tsx" && label === "文字起こしを再読込"
+          && ts.isJsxElement(node.parent) && node.parent.openingElement.attributes.properties.some(
+            attribute => attribute.getText(parsed) === 'className="transcript-draft-warning"',
+          );
+        if (ordinary(label) && !draftRecovery) remaining.push(`${file}: ${label}`);
       }
       if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(parsed)==="IconButton") {
         const label=node.attributes.properties.find(p=>ts.isJsxAttribute(p)&&p.name.getText(parsed)==="label");

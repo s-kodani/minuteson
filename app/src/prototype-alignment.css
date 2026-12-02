@@ -272,8 +272,6 @@ button:disabled { opacity:.5; }
 .workspace-panel-drawer-host > .speaker-panel-body { background:var(--surface); }
 .transcript-main { position:relative; padding:24px var(--tab-content-padding-inline); gap:12px; }
 .transcript-main .transcript-search { padding:0; border:0; }
-.transcript-main .recognition-review { display:grid; gap:8px; }
-.transcript-main .recognition-review > :is(p, ul),
 .transcript-empty-results { margin-block:0; }
 .transcript-workspace-tools { position:static; }
 .meeting-workspace-tools { position:static; }
