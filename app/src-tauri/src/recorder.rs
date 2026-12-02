@@ -743,7 +743,6 @@ impl RecorderController {
                     state.meeting_id = Some(meeting_id.to_owned());
                     state.session_id = Some(session.id.clone());
                     state.error_message = None;
-                    state.restart_notice = None;
                 })
             },
             |_| notify_session(app),
@@ -930,7 +929,6 @@ impl RecorderController {
             || {
                 app.state::<SessionStore>().update(|state| {
                     state.phase = RecordingPhase::Stopping;
-                    state.restart_notice = None;
                 })
             },
             |snapshot| {
@@ -1548,29 +1546,6 @@ fn manifest_bytes(output: &Path) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-fn update_restart_notice(app: &AppHandle, owner: &str, notice: Option<String>) -> bool {
-    let changed = app
-        .state::<SessionStore>()
-        .update_if(|state| {
-            if state.session_id.as_deref() != Some(owner)
-                || !matches!(
-                    state.phase,
-                    RecordingPhase::Preparing | RecordingPhase::Recording
-                )
-                || state.restart_notice == notice
-            {
-                return false;
-            }
-            state.restart_notice = notice;
-            true
-        })
-        .is_some();
-    if changed {
-        notify_session(app);
-    }
-    changed
-}
-
 fn watch_probe(
     app: AppHandle,
     session_id: String,
@@ -1585,8 +1560,6 @@ fn watch_probe(
     let mut announced = false;
     let mut last_second = 0;
     let mut retries = 0_usize;
-    let mut retrying = false;
-    let mut previous_audio: Option<std::sync::mpsc::Receiver<Option<u64>>> = None;
     let exit = 'generations: loop {
         let (child, generation) = {
             let active = controller
@@ -1603,8 +1576,6 @@ fn watch_probe(
         };
         let mut cursor = crate::storage::recordings::wav::Cursor::default();
         let mut next_verification = Instant::now();
-        let mut resumed_at = None;
-        let mut notice_hidden = false;
         let result = loop {
             let status = child
                 .lock()
@@ -1641,47 +1612,13 @@ fn watch_probe(
                     announced = true;
                 }
             }
-            if retrying
-                && Instant::now() >= next_verification
-                && (resumed_at.is_none() || retries > 0)
-            {
+            if retries > 0 && Instant::now() >= next_verification {
                 next_verification = Instant::now() + Duration::from_secs(1);
                 if let Ok(Some(tip)) = cursor.read(&generation, &session_id, &|| false) {
                     if tip.frames >= 30 * 16_000 {
                         retries = 0;
                     }
-                    if resumed_at.is_none() && tip.frames > 0 {
-                        let previous = previous_audio
-                            .take()
-                            .and_then(|result| result.try_recv().ok().flatten());
-                        let start = generations::verified_point(
-                            &output,
-                            &generation,
-                            &session_id,
-                            &tip,
-                            false,
-                        );
-                        let gap = previous
-                            .zip(start)
-                            .map(|(end, start)| start.saturating_sub(end));
-                        let message = match gap {
-                            Some(ns) if ns > 0 => format!(
-                                "録音を再開しました。約{}秒の音声が欠けています。",
-                                ns.div_ceil(1_000_000_000)
-                            ),
-                            Some(_) => "録音を再開しました。".into(),
-                            None => "録音を再開しました。欠けた時間を確認できません。".into(),
-                        };
-                        update_restart_notice(&app, &session_id, Some(message));
-                        resumed_at = Some(Instant::now());
-                    }
                 }
-            }
-            if resumed_at.is_some_and(|at| at.elapsed() >= Duration::from_secs(10))
-                && !notice_hidden
-            {
-                notice_hidden = true;
-                update_restart_notice(&app, &session_id, None);
             }
             let status = RecorderController::input_status(&app, &session_id).ok();
             let connected = status.as_ref().is_some_and(|status| status.connected());
@@ -1722,20 +1659,6 @@ fn watch_probe(
         if let Some(error) = manifest_error(&generation) {
             crate::internal_logs::report_error("capture", &error);
         }
-        let (result, previous) = std::sync::mpsc::sync_channel(1);
-        let (base, owner) = (output.clone(), session_id.clone());
-        std::thread::spawn(move || {
-            let end = cursor
-                .read(&generation, &owner, &|| false)
-                .ok()
-                .flatten()
-                .and_then(|tip| {
-                    generations::verified_point(&base, &generation, &owner, &tip, true)
-                });
-            let _ = result.send(end);
-        });
-        previous_audio = Some(previous);
-        retrying = true;
         if app
             .state::<SessionStore>()
             .update_input_connections(&session_id, false, false)
@@ -1745,12 +1668,6 @@ fn watch_probe(
         }
         loop {
             let delay = generations::retry_delay(retries);
-            let notice = if delay == Duration::from_secs(30) {
-                "録音を再開できません。30秒ごとに再試行しています。"
-            } else {
-                "録音を再開しています。"
-            };
-            update_restart_notice(&app, &session_id, Some(notice.into()));
             let waiting = Instant::now();
             loop {
                 let active = controller
@@ -1816,7 +1733,6 @@ fn watch_probe(
             }
             publish(&app, |snapshot| {
                 snapshot.phase = RecordingPhase::Saving;
-                snapshot.restart_notice = None;
             });
             let progress_app = app.clone();
             let progress_id = session_id.clone();
