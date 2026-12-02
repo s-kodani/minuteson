@@ -39,6 +39,7 @@ jobs:
         env:
           MON_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           MON_FULL: ${{ inputs.full || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+          MON_SECURITY_PR: ${{ github.event_name == 'pull_request' && inputs.source_ref == '' }}
         run: python3 tools/mon_ci_scope.py
   policy:
     needs: changes
@@ -162,7 +163,7 @@ jobs:
         with:
           category: /language:${{ matrix.language }}
           output: output/codeql
-          upload: ${{ inputs.source_ref == '' }}
+          upload: ${{ inputs.source_ref == '' || inputs.source_ref == github.sha }}
       - name: Evaluate findings, including existing high-severity findings
         run: python tools/mon_security.py sarif --sarif output/codeql --output output/security-codeql
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
