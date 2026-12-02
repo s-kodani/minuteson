@@ -2,17 +2,12 @@
 //! preparation lease until child teardown and durable IO have actually ended.
 use crate::model_download_recipe::RecipeExt;
 use crate::{model_download_recipe::Recipe, model_inspection::Inspector, Storage};
+use mon_core::hash::is_sha256_hex;
 use serde::Serialize;
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager, WebviewWindow};
 
-pub(crate) fn hash(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
 fn id(value: &str) -> Result<(), String> {
     if uuid::Uuid::parse_str(value).is_ok_and(|id| id.to_string() == value) {
         Ok(())
@@ -22,7 +17,7 @@ fn id(value: &str) -> Result<(), String> {
 }
 fn binding(operation: &str, recipe_hash: &str) -> Result<(), String> {
     id(operation)?;
-    if hash(recipe_hash) {
+    if is_sha256_hex(recipe_hash) {
         Ok(())
     } else {
         Err("確認した定義のSHAが不正です".into())
@@ -236,7 +231,7 @@ pub(crate) async fn place_downloaded_model(
     let result: Result<serde_json::Value, String> = async move {
         main(&window)?;
         binding(&download_id, &expected_recipe_hash)?;
-        if !hash(&expected_review_hash) {
+        if !is_sha256_hex(&expected_review_hash) {
             return Err("素材の確認SHAが不正です".into());
         }
 
@@ -281,7 +276,7 @@ pub(crate) fn get_downloaded_model_placement_result(
         main(&window)?;
         id(&package_id)?;
         binding(&download_id, &expected_recipe_hash)?;
-        if !hash(&expected_review_hash) {
+        if !is_sha256_hex(&expected_review_hash) {
             return Err("素材の確認SHAが不正です".into());
         }
         // Observe lifetime BEFORE the DB read: seeing active=false cannot race a

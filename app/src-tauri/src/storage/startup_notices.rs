@@ -46,7 +46,7 @@ fn load(db: &Connection) -> Result<BTreeMap<String, String>, String> {
         serde_json::from_str(&json).map_err(|_| "起動時案内の記録が不正です")?;
     if receipts.len() > 128
         || receipts.iter().any(|(id, revision)| {
-            id.is_empty() || id.len() > 128 || !crate::model_download_ipc::hash(revision)
+            id.is_empty() || id.len() > 128 || !mon_core::hash::is_sha256_hex(revision)
         })
     {
         return Err("起動時案内の記録が不正です".into());

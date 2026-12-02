@@ -64,7 +64,7 @@ impl Candidate {
             || intent.operation_id != operation_id
             || completion.operation_id != operation_id
             || completion.recipe_hash != intent.recipe_hash
-            || !crate::model_download_ipc::hash(&completion.review_hash)
+            || !mon_core::hash::is_sha256_hex(&completion.review_hash)
         {
             return Err("再利用する取得記録が一致しません".into());
         }
