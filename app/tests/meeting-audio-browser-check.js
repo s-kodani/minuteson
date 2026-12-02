@@ -39,6 +39,8 @@ async (page, capturePath, detailUI) => {
     results.push(`${source}: canonical audio uses the entire 16 kHz timeline and preserves position, speed and node across themes and widths`);
   }
   await page.setViewportSize({ width: 1200, height: 900 });
+  await boot('recording', { meetingSummaryExtra: { interruptions: [{ startUs: 15000000, endUs: 18000000 }] } });
+  check(await page.getByText('録音音声の欠落箇所', { exact: true }).count() === 0, 'legacy interruption data appeared in the player');
   await boot(); await page.evaluate(() => window.monBrowserFixture.meetingAudio.failModes = ['mixed']);
   await player.getByRole('button', { name: '再生', exact: true }).click(); await error().waitFor();
   check(await count('read_playback_chunk') === 0, 'native rejection read PCM');
