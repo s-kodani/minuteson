@@ -10,6 +10,21 @@ spec.loader.exec_module(cache)
 
 
 class NativeCacheTests(unittest.TestCase):
+    def test_finished_windows_runtime_key_is_portable_and_covers_package_inputs(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            identity = {'arch': 'AMD64', 'workspace': 'D:/main', 'redist': 'reviewed'}
+            key = cache.windows_runtime_package_key(root, identity)
+            self.assertEqual(key, cache.windows_runtime_package_key(root, {**identity, 'workspace': 'D:/pr'}))
+            self.assertNotEqual(key, cache.windows_runtime_package_key(root, {**identity, 'redist': 'different'}))
+            for name in ('probes/speaker-embedding/native.rs', 'tools/mon_asr_bundle.py',
+                         'third-party/runtime-notices/index.json'):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b'changed')
+                self.assertNotEqual(key, cache.windows_runtime_package_key(root, identity), name)
+                path.unlink()
+
     def test_only_components_that_compile_an_input_are_invalidated(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
