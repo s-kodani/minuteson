@@ -145,13 +145,12 @@ struct Reservation {
     birth_nanoseconds: i64,
 }
 impl Source {
-    pub(in crate::storage) fn capture(
+    pub(super) fn capture_verified(
         storage: &Storage,
-        snapshot: &NativeSnapshot<'_>,
+        verified: &super::VerifiedHistoryInput<'_, '_>,
         cancelled: &impl Fn() -> bool,
     ) -> Result<Option<Self>, String> {
-        snapshot.verify(cancelled)?;
-        snapshot.verify_source(cancelled)?;
+        let snapshot = verified.snapshot();
         if storage.root != snapshot.source_root() {
             return Err("WAVの固定した移動元が一致しません".into());
         }
@@ -305,7 +304,6 @@ impl Source {
             claims,
         };
         validate(&source)?;
-        snapshot.verify_source(cancelled)?;
         Ok(Some(Self(source)))
     }
     pub(in crate::storage) fn bind_destination(

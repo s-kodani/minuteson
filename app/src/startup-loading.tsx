@@ -1,11 +1,12 @@
 import { useAppName } from "./window-environment";
 import { stageLabel, type StageProgress } from "./stage-progress";
 
-export function StartupLoading({ recordingRecovery }: { recordingRecovery?: StageProgress }) {
+export function StartupLoading({ recordingRecovery, moveCleanup }: { recordingRecovery?: StageProgress; moveCleanup?: StageProgress }) {
   const appName = useAppName();
-  const recoveryLabel = recordingRecovery?.stage === "preparing" ? "録音を復旧しています…" : stageLabel(recordingRecovery);
-  const total = recordingRecovery?.total ?? 0;
-  const percent = recordingRecovery && total > 0 ? Math.floor(recordingRecovery.completed / total * 100) : undefined;
+  const progress = moveCleanup ?? recordingRecovery;
+  const recoveryLabel = moveCleanup ? "移動後のコピー元を削除しています…" : recordingRecovery?.stage === "preparing" ? "録音を復旧しています…" : stageLabel(recordingRecovery);
+  const total = progress?.total ?? 0;
+  const percent = progress && total > 0 ? Math.floor(progress.completed / total * 100) : undefined;
   return <main className="startup-loading" aria-label="起動確認">
     <div className="startup-loading-group">
       <p role="status">{recoveryLabel ?? `${appName}を起動しています…`}</p>

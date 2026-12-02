@@ -20,6 +20,35 @@ pub(crate) mod wav;
 const MAX_ENTRIES: usize = 200_000;
 const MAX_ROWS: usize = 2_000_000;
 const MAX_MANIFEST: usize = 64 * 1024 * 1024;
+const RELOCATION_BUFFER_BYTES: u64 = 1024 * 1024;
+
+#[cfg(any(windows, target_os = "macos"))]
+pub(crate) mod direct;
+
+pub(crate) fn relocation_buffer(size: u64) -> Vec<u8> {
+    vec![0; size.clamp(1, RELOCATION_BUFFER_BYTES) as usize]
+}
+
+fn relocation_stream(
+    input: &mut File,
+    output: Option<&mut File>,
+    size: u64,
+    cancelled: &impl Fn() -> bool,
+) -> Result<(u64, String), String> {
+    let observed = output.is_some();
+    let mut buffer = relocation_buffer(size);
+    stream_buffered(input, output, size, cancelled, &mut buffer, |count| {
+        if observed {
+            crate::operation_observation::advance_for("data", count as u64);
+        }
+    })
+}
+
+fn relocation_digest(path: &Path, cancelled: &impl Fn() -> bool) -> Result<(u64, String), String> {
+    digest_file_with(path, |file, size| {
+        relocation_stream(file, None, size, cancelled)
+    })
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -58,7 +87,7 @@ pub(crate) struct Manifest {
     pub database_hash: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Identity(u64, u64, std::time::SystemTime);
 impl Identity {
     fn read(m: &Metadata) -> Result<Self, String> {
@@ -69,7 +98,7 @@ impl Identity {
         ))
     }
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Proof {
     identity: Identity,
     mode: u32,
@@ -112,6 +141,17 @@ pub(crate) struct NativeSnapshot<'a> {
     source: Vec<Observed>,
     copied: Vec<Observed>,
     maintenance: Maintenance<'a>,
+}
+
+// 履歴の一括検査内だけで使う。検査の前後で元と一時コピーを照合する。
+pub(in crate::storage) struct VerifiedHistoryInput<'snapshot, 'storage>(
+    &'snapshot NativeSnapshot<'storage>,
+);
+
+impl<'snapshot, 'storage> VerifiedHistoryInput<'snapshot, 'storage> {
+    pub(in crate::storage) fn snapshot(&self) -> &'snapshot NativeSnapshot<'storage> {
+        self.0
+    }
 }
 
 impl Drop for NativeSnapshot<'_> {
@@ -258,14 +298,38 @@ fn inspect_file(
         return Err("移動対象のリンク・特殊ファイルは採用しません".into());
     }
     let proof = Proof::read(&m)?;
-    let (size, hash) = digest_file(path, cancelled)?;
+    let (size, hash) = relocation_digest(path, cancelled)?;
     if Proof::read(&crate::native_fs::symlink_metadata(path).map_err(|e| e.to_string())?)? != proof
     {
         return Err("移動対象の実体が検査中に変更されています".into());
     }
     Ok((proof, size, hash))
 }
-fn inventory(root: &Path, cancelled: &impl Fn() -> bool) -> Result<Vec<Observed>, String> {
+
+fn seal_written_file(path: &Path, file: File) -> Result<Proof, String> {
+    crate::native_fs::sync_handle(&file).map_err(|e| e.to_string())?;
+    let written = Proof::read(&crate::native_fs::metadata(&file).map_err(|e| e.to_string())?)?;
+    drop(file);
+    // Windows では書込ハンドルを閉じると更新時刻が確定することがある。
+    let metadata = crate::native_fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    if !metadata.is_file() || metadata.nlink() != 1 {
+        return Err("書き込んだ移動用ファイルの実体が変更されています".into());
+    }
+    let sealed = Proof::read(&metadata)?;
+    if written.identity != sealed.identity
+        || written.mode != sealed.mode
+        || written.links != sealed.links
+        || written.size != sealed.size
+    {
+        return Err("書き込んだ移動用ファイルの実体が変更されています".into());
+    }
+    Ok(sealed)
+}
+fn inventory(
+    root: &Path,
+    hash_files: bool,
+    cancelled: &impl Fn() -> bool,
+) -> Result<Vec<Observed>, String> {
     directory(root)?;
     let mut queue = Vec::new();
     for base in ["meetings", "temp", "voices"] {
@@ -303,12 +367,17 @@ fn inventory(root: &Path, cancelled: &impl Fn() -> bool) -> Result<Vec<Observed>
                 return Err("移動対象のフォルダーが検査中に変更されています".into());
             }
             (true, 0, None)
-        } else {
+        } else if hash_files {
             let (checked, size, hash) = inspect_file(&path, cancelled)?;
             if checked != proof {
                 return Err("移動対象のファイルが検査中に変更されています".into());
             }
             (false, size, Some(hash))
+        } else {
+            if !m.is_file() || m.nlink() != 1 {
+                return Err("移動対象のリンク・特殊ファイルは採用しません".into());
+            }
+            (false, proof.size, None)
         };
         found.push(Observed {
             entry: Entry {
@@ -393,7 +462,17 @@ fn copy_file(
     target: &Path,
     node: &Observed,
     cancelled: &impl Fn() -> bool,
-) -> Result<(), String> {
+) -> Result<String, String> {
+    copy_file_to(source, target, node, cancelled, |_, _| Ok(())).map(|result| result.0)
+}
+
+fn copy_file_to(
+    source: &Path,
+    target: &Path,
+    node: &Observed,
+    cancelled: &impl Fn() -> bool,
+    created: impl FnOnce(&Path, &File) -> Result<(), String>,
+) -> Result<(String, Proof), String> {
     directory(source.parent().ok_or("移動元の親がありません")?)?;
     let mut input = OpenOptions::new()
         .read(true)
@@ -404,8 +483,13 @@ fn copy_file(
         return Err("移動元のファイルが確認後に変更されています".into());
     }
     let mut output = private_file(target)?;
-    let (_, hash) = stream(&mut input, Some(&mut output), node.entry.size, cancelled)?;
-    if Some(&hash) != node.entry.hash.as_ref()
+    created(target, &output)?;
+    let (_, hash) = relocation_stream(&mut input, Some(&mut output), node.entry.size, cancelled)?;
+    if node
+        .entry
+        .hash
+        .as_ref()
+        .is_some_and(|expected| *expected != hash)
         || Proof::read(&crate::native_fs::metadata(&input).map_err(|e| e.to_string())?)?
             != node.proof
         || Proof::read(&crate::native_fs::symlink_metadata(source).map_err(|e| e.to_string())?)?
@@ -414,7 +498,8 @@ fn copy_file(
         return Err("移動元の内容・実体がコピー中に変更されています".into());
     }
     directory(source.parent().ok_or("移動元の親がありません")?)?;
-    crate::native_fs::sync_handle(&output).map_err(|e| e.to_string())
+    let written = seal_written_file(target, output)?;
+    Ok((hash, written))
 }
 
 impl Storage {
@@ -435,26 +520,26 @@ impl Storage {
         let mut db = read_only(&database)?;
         validate_database(&mut db, cancelled)?;
         let (schema_hash, tables) = census(&db, cancelled)?;
-        let source = inventory(&self.root, cancelled)?;
-        let assets = assets(&db, &source)?;
+        let mut source = inventory(&self.root, false, cancelled)?;
         let bytes = source.iter().try_fold(0u64, |sum, n| {
             sum.checked_add(n.entry.size).ok_or("移動容量が範囲外です")
         })?;
         check_capacity(&image, bytes)?;
-        for node in &source {
+        for node in &mut source {
             check(cancelled)?;
             let path = crate::native_fs::join(&image, &node.entry.relative_path);
             if node.entry.directory {
                 scratch::directories(&path)?;
             } else {
-                copy_file(
+                node.entry.hash = Some(copy_file(
                     &crate::native_fs::join(&self.root, &node.entry.relative_path),
                     &path,
                     node,
                     cancelled,
-                )?;
+                )?);
             }
         }
+        let assets = assets(&db, &source)?;
         // Synchronize child names before the image root. No source checkpoint,
         // removal, ID remapping, model redaction, or old-root mutation occurs.
         for node in source.iter().rev().filter(|n| n.entry.directory) {
@@ -464,15 +549,18 @@ impl Storage {
             ))?;
         }
         crate::native_fs::sync_path(&&image)?;
-        let copied = inventory(&image, cancelled)?;
-        if source
-            .iter()
-            .map(|n| &n.entry)
-            .ne(copied.iter().map(|n| &n.entry))
-        {
-            return Err("移動用コピーの件数・相対パス・ハッシュが一致しません".into());
+        let mut copied = inventory(&image, false, cancelled)?;
+        if source.len() != copied.len() {
+            return Err("移動用コピーの件数が一致しません".into());
         }
-        let (database_size, database_hash) = digest_file(&database, cancelled)?;
+        // 確定したコピー先の実体に期待するSHAを割り当て、verifyで本文を独立に読み直す。
+        for (original, target) in source.iter().zip(&mut copied) {
+            target.entry.hash.clone_from(&original.entry.hash);
+            if original.entry != target.entry {
+                return Err("移動用コピーの相対パス・種類・サイズが一致しません".into());
+            }
+        }
+        let (database_size, database_hash) = relocation_digest(&database, cancelled)?;
         let manifest = Manifest {
             version: 1,
             schema_hash,
@@ -489,9 +577,7 @@ impl Storage {
         let path = stage.path().join("relocation-manifest.json");
         let mut saved = private_file(&path)?;
         saved.write_all(&bytes).map_err(|e| e.to_string())?;
-        crate::native_fs::sync_handle(&saved).map_err(|e| e.to_string())?;
-        let manifest_proof =
-            Proof::read(&crate::native_fs::metadata(&saved).map_err(|e| e.to_string())?)?;
+        let manifest_proof = seal_written_file(&path, saved)?;
         crate::native_fs::sync_path(&stage.path())?;
         let database_proof = Proof::read(
             &crate::native_fs::symlink_metadata(&database).map_err(|e| e.to_string())?,
@@ -529,21 +615,7 @@ impl NativeSnapshot<'_> {
     ) -> Result<(), String> {
         self.verify(cancelled)?;
         self.verify_source(cancelled)?;
-        let storage = self.maintenance.storage;
-        let db = storage
-            .connection
-            .lock()
-            .map_err(|_| "DBロックを取得できません")?;
-        check(cancelled)?;
-        if self.maintenance.unresolved.get()
-            || !storage.maintenance.load(Ordering::Acquire)
-            || !db.is_autocommit()
-        {
-            return Err("旧保存先の検証済み書込停止を確認できません".into());
-        }
-        db.flush_prepared_statement_cache();
-        storage.retired.store(true, Ordering::Release);
-        Ok(())
+        self.maintenance.retire(cancelled)
     }
     pub(crate) fn source_root(&self) -> &Path {
         &self.maintenance.storage.root
@@ -611,7 +683,7 @@ impl NativeSnapshot<'_> {
         check(cancelled)?;
         output.set_len(0).map_err(|e| e.to_string())?;
         std::io::Seek::seek(output, std::io::SeekFrom::Start(0)).map_err(|e| e.to_string())?;
-        let (_, actual) = stream(&mut input, Some(output), size, cancelled)?;
+        let (_, actual) = relocation_stream(&mut input, Some(output), size, cancelled)?;
         if actual != *hash
             || Proof::read(&crate::native_fs::metadata(&input).map_err(|e| e.to_string())?)?
                 != *proof
@@ -658,7 +730,7 @@ impl NativeSnapshot<'_> {
         {
             return Err("移動用DBの内容・実体が変更されています".into());
         }
-        if inventory(&self.image, cancelled)? != self.copied {
+        if inventory(&self.image, true, cancelled)? != self.copied {
             return Err("移動用ファイルの内容・実体・件数が変更されています".into());
         }
         // Refuse any additional payload at the image root, including SQLite WAL
@@ -703,7 +775,7 @@ impl NativeSnapshot<'_> {
             self.maintenance.fail_closed();
             return Err("旧保存先またはDBが変更されています。書込停止を維持します".into());
         }
-        if inventory(&storage.root, cancelled)? != self.source {
+        if inventory(&storage.root, true, cancelled)? != self.source {
             return Err("旧保存先の実体・ファイルが確認後に変更されています".into());
         }
         let db = storage
@@ -732,9 +804,9 @@ pub(crate) fn verify_placed_image_with_controls(
     controls: &[&str],
 ) -> Result<(), String> {
     directory(root)?;
-    let copied = inventory(root, cancelled)?;
+    let copied = inventory(root, true, cancelled)?;
     if copied.iter().map(|n| &n.entry).ne(expected.entries.iter())
-        || digest_file(&root.join("meetings.sqlite3"), cancelled)?
+        || relocation_digest(&root.join("meetings.sqlite3"), cancelled)?
             != (expected.database_size, expected.database_hash.clone())
     {
         return Err("配置先の件数・相対パス・SHAが一致しません".into());

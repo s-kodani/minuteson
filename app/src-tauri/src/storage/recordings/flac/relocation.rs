@@ -202,13 +202,24 @@ fn source_identity(snapshot: &NativeSnapshot<'_>, path: &str) -> Result<Identity
 }
 
 impl Source {
+    #[cfg(test)]
     pub(in crate::storage) fn capture(
         storage: &Storage,
         snapshot: &NativeSnapshot<'_>,
         cancelled: &impl Fn() -> bool,
     ) -> Result<Option<Self>, String> {
-        snapshot.verify(cancelled)?;
-        snapshot.verify_source(cancelled)?;
+        let verified = snapshot.verify_history_input(cancelled)?;
+        let history = Self::capture_verified(storage, &verified, cancelled)?;
+        snapshot.verify_history_input(cancelled)?;
+        Ok(history)
+    }
+
+    pub(in crate::storage) fn capture_verified(
+        storage: &Storage,
+        verified: &crate::storage::backup::relocation::VerifiedHistoryInput<'_, '_>,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<Option<Self>, String> {
+        let snapshot = verified.snapshot();
         storage.managed_anchor.verify()?;
         if storage.root != snapshot.source_root() {
             return Err("FLACの元領域と固定した移動元が一致しません".into());
@@ -421,8 +432,6 @@ impl Source {
             audio_cleanup,
         };
         valid_source(&source)?;
-        snapshot.verify(cancelled)?;
-        snapshot.verify_source(cancelled)?;
         storage.managed_anchor.verify()?;
         Ok(Some(Self(source)))
     }

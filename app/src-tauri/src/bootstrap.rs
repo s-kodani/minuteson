@@ -35,6 +35,7 @@ const LOCK: &str = ".bootstrap.lock";
 const STAMP: &[u8] = b"MON bootstrap 1\n";
 const LIMIT: u64 = 32 * 1024;
 
+mod direct_move;
 pub(crate) mod move_recovery;
 pub(crate) mod movement;
 #[allow(dead_code)] // Native coordinator/UI and cutover integration follow.
@@ -354,6 +355,8 @@ struct Record {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     activation: Option<Activation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    direct_move: Option<direct_move::Selection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     recovery: Option<recovery::Recovery>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     salvage: Option<salvage::SelectionRecord>,
@@ -369,6 +372,15 @@ impl Record {
 
     fn validate(&self) -> Result<(), String> {
         absolute(&self.current.path)?;
+        let has_selection = self.activation.is_some() || self.direct_move.is_some();
+        if (self.origin == Origin::Relocated) != has_selection
+            || (self.activation.is_some() && self.direct_move.is_some())
+        {
+            return Err("保存先切替の所有確認が不正です。自動初期化しません".into());
+        }
+        if let Some(selection) = &self.direct_move {
+            selection.validate(&self.current.path)?;
+        }
         if let Some(selection) = &self.salvage {
             selection.validate(&self.current.path)?;
         } else if self.origin == Origin::Salvaged {
@@ -856,9 +868,6 @@ impl Bootstrap {
                 "起動設定の形式版またはSHAが一致しません".into(),
             ));
         }
-        if doc.record.origin == Origin::Relocated && doc.record.activation.is_none() {
-            return Err("保存先切替の検証記録がありません。データを保持します".into());
-        }
         doc.record.validate()?;
         Ok(Some(Loaded {
             record: doc.record,
@@ -889,9 +898,6 @@ impl Bootstrap {
     fn write(&self, state: &mut State, record: Record) -> Result<(), String> {
         self.guard(state)?;
         record.validate()?;
-        if record.origin == Origin::Relocated && record.activation.is_none() {
-            return Err("保存先切替の所有確認が欠落しています".into());
-        }
         let digest = hash(&serde_json::to_vec(&record).map_err(|e| e.to_string())?);
         let bytes = serde_json::to_vec(&Document {
             schema_version: 3,
@@ -990,6 +996,7 @@ impl Bootstrap {
                 current: root,
                 pending_move: None,
                 activation: None,
+                direct_move: None,
                 recovery: None,
                 salvage: None,
             },
@@ -1164,45 +1171,44 @@ mod tests;
 mod windows_tests {
     use super::*;
     #[test]
-    fn windows_parity_cancelled_move_recovers_pending_copy_and_keeps_source() {
+    fn windows_parity_legacy_pending_copy_can_be_reviewed_and_kept_after_restart() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
         let app_data = root.join("data");
         let config = root.join("config");
-        let parent = root.join("target");
-        std::fs::create_dir(&parent).unwrap();
+        let target = root.join("target");
+        crate::native_fs::private_directories(&target, false).unwrap();
         let bootstrap = Bootstrap::open(&config, &app_data).unwrap();
         let storage = bootstrap.open_storage().unwrap();
-        let meeting = storage.create_meeting("取消と再起動後の保持").unwrap();
-        let mut prepared = bootstrap
-            .prepare_move(&storage, &parent, &|| false, &|_| {})
-            .unwrap();
-        let preview = prepared.preview();
-        let cancelled = std::cell::Cell::new(false);
-        assert!(prepared
-            .publish(
-                &bootstrap,
-                &storage,
-                &preview.confirmation_id,
-                &|| cancelled.get(),
-                &|phase| {
-                    if phase == "copying" {
-                        cancelled.set(true);
-                    }
-                }
-            )
-            .is_err());
-        assert_eq!(
-            bootstrap.view().unwrap().active_meeting_root,
-            storage.root()
-        );
-        drop(prepared);
+        let meeting = storage.create_meeting("旧方式の移動").unwrap();
+        let operation = Uuid::new_v4().to_string();
+        {
+            let snapshot = storage.prepare_relocation_snapshot(&|| false).unwrap();
+            bootstrap
+                .begin_move(
+                    &operation,
+                    &Uuid::new_v4().to_string(),
+                    &target,
+                    snapshot.manifest_hash(),
+                    0,
+                )
+                .unwrap();
+            let mut placement = bootstrap.pending_placement(&operation, &snapshot).unwrap();
+            assert!(placement
+                .copy(&snapshot, &|| target.join("meetings.sqlite3").exists())
+                .is_err());
+        }
+        let original_copy = std::fs::read(target.join("meetings.sqlite3")).unwrap();
         drop(storage);
         drop(bootstrap);
+
         let bootstrap = Bootstrap::open(&config, &app_data).unwrap();
         let storage = bootstrap.open_storage().unwrap();
         assert!(storage.get_meeting(&meeting.id).unwrap().is_some());
-        assert!(preview.destination.is_dir());
+        assert_eq!(
+            bootstrap.view().unwrap().pending_operation_id.as_deref(),
+            Some(operation.as_str())
+        );
         let mut pending = bootstrap
             .prepare_pending_move(&storage, &|| false, &|_| {})
             .unwrap();
@@ -1212,8 +1218,12 @@ mod windows_tests {
             .keep(&bootstrap, &storage, &review.confirmation_id, &|| false)
             .unwrap();
         assert!(kept.retained);
-        assert!(app_data.join("meetings.sqlite3").is_file());
-        assert!(preview.destination.is_dir());
+        assert_eq!(
+            std::fs::read(target.join("meetings.sqlite3")).unwrap(),
+            original_copy
+        );
+        assert_eq!(bootstrap.view().unwrap().meeting_root, storage.root());
+        storage.create_meeting("旧保存先で編集").unwrap();
     }
     #[test]
     fn windows_parity_bootstrap_keeps_the_existing_windows_database() {
@@ -1272,5 +1282,78 @@ mod windows_tests {
         let storage = selection.open_storage().unwrap();
         assert!(storage.get_meeting(&meeting.id).unwrap().is_some());
         assert!(app_data.join("meetings.sqlite3").is_file());
+    }
+
+    #[test]
+    fn windows_parity_move_resumes_owned_copy_after_reopen() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let config = root.join("config");
+        let data = root.join("data");
+        let target = root.join("target");
+        crate::native_fs::private_directories(&target, false).unwrap();
+
+        let bootstrap = Bootstrap::open(&config, &data).unwrap();
+        let storage = bootstrap.open_storage().unwrap();
+        let meeting = storage.create_meeting("途中までコピーする会議").unwrap();
+        let operation = Uuid::new_v4().to_string();
+        {
+            let snapshot = storage.prepare_relocation_snapshot(&|| false).unwrap();
+            bootstrap
+                .begin_move(
+                    &operation,
+                    &Uuid::new_v4().to_string(),
+                    &target,
+                    snapshot.manifest_hash(),
+                    0,
+                )
+                .unwrap();
+            let mut placement = bootstrap.pending_placement(&operation, &snapshot).unwrap();
+            placement.copy(&snapshot, &|| false).unwrap();
+        }
+        assert!(target.join("meetings.sqlite3").is_file());
+        assert_eq!(bootstrap.view().unwrap().meeting_root, storage.root());
+        drop(storage);
+        drop(bootstrap);
+
+        let bootstrap = Bootstrap::open(&config, &data).unwrap();
+        let storage = bootstrap.open_storage().unwrap();
+        assert!(storage.get_meeting(&meeting.id).unwrap().is_some());
+        let review = bootstrap
+            .prepare_pending_move(&storage, &|| false, &|_| {})
+            .unwrap();
+        let resumed = review.preview();
+        assert_eq!(resumed.operation_id, operation);
+        assert!(resumed.resume_allowed, "{:?}", resumed.resume_reason);
+        let updates = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let captured = updates.clone();
+        let observation = crate::operation_observation::Scope::enter("data", move |progress| {
+            captured.borrow_mut().push(progress);
+        });
+        let receipt = review
+            .resume(
+                &bootstrap,
+                &storage,
+                &resumed.confirmation_id,
+                &|| false,
+                &|_| {},
+            )
+            .unwrap();
+        drop(observation);
+        assert!(updates.borrow().iter().any(|progress| {
+            progress.stage == "relocation_copy"
+                && progress.completed > 0
+                && progress.total == Some(progress.completed)
+        }));
+        assert_eq!(receipt.destination, target);
+        assert!(receipt.restart_required);
+        drop(storage);
+        drop(bootstrap);
+
+        let bootstrap = Bootstrap::open(&config, &data).unwrap();
+        let storage = bootstrap.open_storage().unwrap();
+        assert_eq!(storage.root(), receipt.destination);
+        assert!(storage.get_meeting(&meeting.id).unwrap().is_some());
+        assert!(data.join("meetings.sqlite3").is_file());
     }
 }

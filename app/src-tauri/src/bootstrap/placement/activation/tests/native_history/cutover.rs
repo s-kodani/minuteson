@@ -52,6 +52,31 @@ fn mixed(completed_model: bool) -> (NativeFixture, PathBuf) {
     (f, model)
 }
 
+fn prepare_legacy_move(
+    bootstrap: &Bootstrap,
+    storage: &Storage,
+    target: &Path,
+) -> crate::bootstrap::move_recovery::Review {
+    // The activation and admission checkpoints belong to the legacy protocol.
+    {
+        let snapshot = storage
+            .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
+            .unwrap();
+        bootstrap
+            .begin_move(
+                &Uuid::new_v4().to_string(),
+                &Uuid::new_v4().to_string(),
+                target,
+                snapshot.manifest_hash(),
+                bootstrap.view().unwrap().revision,
+            )
+            .unwrap();
+    }
+    bootstrap
+        .prepare_pending_move(storage, &crate::test_support::never_cancelled, &|_| {})
+        .unwrap()
+}
+
 #[test]
 fn deletion_cutover_public_folder_mixed_history_stale_command_refusal_and_repeat_move() {
     for completed_model in [false, true] {
@@ -154,18 +179,10 @@ fn deletion_cutover_publication_errors_before_selection_and_after_rename_keep_ol
         let storage = f.storage.as_ref().unwrap();
         let old = storage.root().to_owned();
         let original = evidence(storage);
-        let mut p = b
-            .prepare_move(
-                storage,
-                f._base.path(),
-                &crate::test_support::never_cancelled,
-                &|_| {},
-            )
-            .unwrap();
+        let p = prepare_legacy_move(b, storage, &f.target);
         let view = p.preview();
-        // Arm only after pending selection/copy/history publication. Otherwise
-        // after_rename would fault the initial begin_move, before retirement.
-        let result = p.publish(
+        // Arm after copy and history publication so the fault targets activation.
+        let result = p.resume(
             b,
             storage,
             &view.confirmation_id,
@@ -230,20 +247,12 @@ fn deletion_cutover_publication_errors_before_selection_and_after_rename_keep_ol
 #[test]
 #[ignore = "child only; actual parent-owned mixed deletion histories and cutover paths required"]
 fn deletion_cutover_checkpoint_child() {
-    let (config, legacy, parent, ready): (PathBuf, PathBuf, PathBuf, PathBuf) =
+    let (config, legacy, target): (PathBuf, PathBuf, PathBuf) =
         serde_json::from_str(&std::env::var("MON_DELETION_CUTOVER_PATHS").unwrap()).unwrap();
     let b = Bootstrap::open(&config, &legacy).unwrap();
     let storage = b.open_storage().unwrap();
-    let mut p = b
-        .prepare_move(
-            &storage,
-            &parent,
-            &crate::test_support::never_cancelled,
-            &|_| {},
-        )
-        .unwrap();
-    std::fs::write(ready, serde_json::to_vec(&p.preview().destination).unwrap()).unwrap();
-    p.publish(
+    let p = prepare_legacy_move(&b, &storage, &target);
+    p.resume(
         &b,
         &storage,
         &p.preview().confirmation_id,
@@ -271,7 +280,6 @@ fn deletion_cutover_sigkill_selection_admission_and_tamper_use_only_durable_owne
         let old = f.storage.as_ref().unwrap().root().to_owned();
         drop(f.storage.take());
         drop(f.bootstrap.take());
-        let ready = f._base.path().join("cutover-ready.json");
         let checkpoint = if phase == "after_selection_tamper" {
             "after_selection"
         } else {
@@ -280,7 +288,7 @@ fn deletion_cutover_sigkill_selection_admission_and_tamper_use_only_durable_owne
         let (tx, rx) = mpsc::channel();
         let mut process = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "bootstrap::placement::activation::tests::native_history::cutover::deletion_cutover_checkpoint_child", "--ignored", "--nocapture"])
-            .env("MON_DELETION_CUTOVER_PATHS", serde_json::to_string(&(&f.config, &f.legacy, f._base.path(), &ready)).unwrap())
+            .env("MON_DELETION_CUTOVER_PATHS", serde_json::to_string(&(&f.config, &f.legacy, &f.target)).unwrap())
             .env("MON_ACTIVATION_TEST_CHECKPOINT", checkpoint)
             .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::inherit()).spawn().unwrap();
         let stdout = process.stdout.take().unwrap();
@@ -314,7 +322,7 @@ fn deletion_cutover_sigkill_selection_admission_and_tamper_use_only_durable_owne
             reader.join().unwrap();
         }
         drop(child);
-        let target: PathBuf = serde_json::from_slice(&std::fs::read(ready).unwrap()).unwrap();
+        let target = &f.target;
         let document: Document =
             serde_json::from_slice(&std::fs::read(f.config.join(NAME)).unwrap()).unwrap();
         assert_eq!(

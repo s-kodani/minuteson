@@ -557,6 +557,22 @@ impl RootAnchor {
             startup_binding: None,
         })
     }
+    pub(in crate::storage) fn relocation_control(&self, name: &str) -> Result<&File, String> {
+        self.verify()?;
+        if name == self.database_name {
+            return Ok(&self.database);
+        }
+        self.controls
+            .iter()
+            .find_map(|(leaf, control)| {
+                (leaf == name)
+                    .then_some(control.as_ref())
+                    .flatten()
+                    .map(|(file, _)| file)
+            })
+            .ok_or_else(|| "移動元の会議DBの制御ファイルを確認できません".into())
+    }
+
     pub(in crate::storage) fn seal_controls(&mut self) -> Result<(), String> {
         self.root.verify_file(self.database_name, &self.database)?;
         if !self.controls.is_empty() {

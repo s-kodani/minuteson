@@ -72,6 +72,7 @@ pub(crate) struct MoveReceipt {
     pub destination: PathBuf,
     pub restart_required: bool,
     pub retained: bool,
+    pub delete_source: bool,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -79,6 +80,7 @@ pub(crate) struct MoveReceipt {
 pub(crate) enum Action {
     Refresh,
     Publish,
+    PublishAndDeleteSource,
     Keep,
     DeleteIncludingUnregistered,
     ReviewRemaining,
@@ -468,6 +470,9 @@ impl DataController {
             || match (selection, request.action) {
                 (Selection::Relocation(_), Action::Refresh) => true,
                 (Selection::Relocation(p), Action::Publish) => p.preview().resume_allowed,
+                (Selection::Relocation(p), Action::PublishAndDeleteSource) => {
+                    !p.preview().pending && p.preview().resume_allowed
+                }
                 (Selection::Relocation(p), Action::Keep) => p.preview().pending,
                 _ => false,
             };
@@ -556,7 +561,10 @@ impl DataController {
             return Err("確認した対象と実行する操作が一致しません".into());
         }
         if s.snapshot.kind == Some(Kind::Relocation)
-            && matches!(request.action, Action::Publish | Action::Keep)
+            && matches!(
+                request.action,
+                Action::Publish | Action::PublishAndDeleteSource | Action::Keep
+            )
             && s.snapshot.phase != "ready"
         {
             return Err("保存先変更の確認が失効しています。同じ対象を再確認してください".into());
@@ -566,7 +574,7 @@ impl DataController {
             Some(Kind::Deletion | Kind::AudioDeletion | Kind::ModelDeletion)
         ) && matches!(
             request.action,
-            Action::Publish | Action::DeleteIncludingUnregistered
+            Action::Publish | Action::PublishAndDeleteSource | Action::DeleteIncludingUnregistered
         ) && s.snapshot.phase != "ready"
         {
             return Err("削除確認が失効しています。残りの状態を再検査してください".into());
@@ -607,7 +615,7 @@ impl DataController {
         s.request = Some(request.clone());
         s.history_operation = matches!(
             request.action,
-            Action::Publish | Action::DeleteIncludingUnregistered
+            Action::Publish | Action::PublishAndDeleteSource | Action::DeleteIncludingUnregistered
         )
         .then(|| history_operation(&s.snapshot))
         .flatten();

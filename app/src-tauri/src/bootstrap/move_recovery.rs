@@ -10,6 +10,7 @@ pub(crate) struct KeptMove {
     pub source: PathBuf,
     pub destination: PathBuf,
     pub decision_pending: bool,
+    pub interrupted: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -227,7 +228,8 @@ impl Bootstrap {
             }
         }
         ids.sort();
-        ids.into_iter()
+        let mut kept: Vec<_> = ids
+            .into_iter()
             .map(|id| {
                 let d = self
                     .read_kept(&id)?
@@ -240,9 +242,12 @@ impl Bootstrap {
                         .pending_move
                         .as_ref()
                         .is_some_and(|p| p.operation_id == id),
+                    interrupted: false,
                 })
             })
-            .collect()
+            .collect::<Result<_, String>>()?;
+        kept.extend(self.interrupted_direct_moves(record)?);
+        Ok(kept)
     }
 
     pub(crate) fn prepare_pending_move(
@@ -456,6 +461,7 @@ impl Review {
         if !self.preview.resume_allowed || b.read_kept(&self.pending.operation_id)?.is_some() {
             return Err("この途中コピーは続行できません。保持または再確認してください".into());
         }
+        progress("verifying");
         let snapshot = s.prepare_relocation_snapshot(cancelled)?;
         if snapshot.manifest_hash() != self.pending.manifest_hash {
             return Err("旧保存先が確認後に変わっています。再確認してください".into());
@@ -481,6 +487,7 @@ impl Review {
             destination: self.pending.target.clone(),
             restart_required: selected.restart_required,
             retained: false,
+            delete_source: false,
         })
     }
     pub(crate) fn keep(
@@ -550,6 +557,7 @@ impl Review {
             destination: self.pending.target.clone(),
             restart_required: false,
             retained: true,
+            delete_source: false,
         }
     }
 }

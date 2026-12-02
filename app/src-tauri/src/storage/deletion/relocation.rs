@@ -271,11 +271,24 @@ fn completed_kind(
     }
 }
 impl Source {
+    #[cfg(test)]
     pub(in crate::storage) fn capture(
         storage: &Storage,
         snapshot: &crate::storage::backup::relocation::NativeSnapshot<'_>,
         cancelled: &impl Fn() -> bool,
     ) -> Result<Option<Self>, String> {
+        let verified = snapshot.verify_history_input(cancelled)?;
+        let history = Self::capture_verified(storage, &verified, cancelled)?;
+        snapshot.verify_history_input(cancelled)?;
+        Ok(history)
+    }
+
+    pub(in crate::storage) fn capture_verified(
+        storage: &Storage,
+        verified: &crate::storage::backup::relocation::VerifiedHistoryInput<'_, '_>,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<Option<Self>, String> {
+        let snapshot = verified.snapshot();
         check(cancelled)?;
         if !storage
             .maintenance
@@ -286,8 +299,6 @@ impl Source {
         if snapshot.source_root() != storage.root() {
             return Err("削除履歴の元の領域とネイティブコピーが一致しません".into());
         }
-        snapshot.verify(cancelled)?;
-        snapshot.verify_source(cancelled)?;
         let db = Connection::open_with_flags(
             snapshot.image().join("meetings.sqlite3"),
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
@@ -409,8 +420,6 @@ impl Source {
             cancelled,
         )?;
         result.verify_size()?;
-        snapshot.verify(cancelled)?;
-        snapshot.verify_source(cancelled)?;
         Ok(Some(result))
     }
     // Metadata must come from NativeSnapshot's held source inventory, not an

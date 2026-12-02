@@ -180,15 +180,74 @@ pub(super) fn review_manifest(
     ))
 }
 
+pub(in crate::storage) type ArchivedReceipts = BTreeMap<String, String>;
+
+pub(in crate::storage) fn archive_terminal_receipts(
+    db: &Connection,
+) -> Result<ArchivedReceipts, String> {
+    let mut query = db
+        .prepare(
+            "SELECT id,kind,state,target_manifest_json,progress_json,target_hash
+         FROM maintenance_operations WHERE kind IN ('delete_meeting','delete_assets')
+         AND state IN ('completed','recovered') ORDER BY id",
+        )
+        .map_err(|e| e.to_string())?;
+    let mut rows = query.query([]).map_err(|e| e.to_string())?;
+    let mut archive = BTreeMap::new();
+    while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+        let id: String = row.get(0).map_err(|e| e.to_string())?;
+        if !uuid::Uuid::parse_str(&id).is_ok_and(|u| u.to_string() == id)
+            || archive.len() >= 200_000
+        {
+            return Err("移動する削除履歴の形式または件数が不正です".into());
+        }
+        let field = |index| row.get::<_, String>(index).map_err(|e| e.to_string());
+        archive.insert(
+            id,
+            receipt_fingerprint(&field(1)?, &field(2)?, &field(3)?, &field(4)?, &field(5)?)?,
+        );
+    }
+    Ok(archive)
+}
+
+fn receipt_fingerprint(
+    kind: &str,
+    state: &str,
+    json: &str,
+    progress: &str,
+    target_hash: &str,
+) -> Result<String, String> {
+    let bytes = serde_json::to_vec(&(kind, state, json, progress, target_hash))
+        .map_err(|e| e.to_string())?;
+    Ok(mon_core::hash::sha256_hex(&bytes))
+}
+
+pub(super) fn archived(
+    archive: Option<&ArchivedReceipts>,
+    operation: &str,
+    kind: &str,
+    state: &str,
+    json: &str,
+    progress: &str,
+    row: &rusqlite::Row<'_>,
+) -> Result<bool, String> {
+    let Some(expected) = archive.and_then(|archive| archive.get(operation)) else {
+        return Ok(false);
+    };
+    let target_hash: String = row.get(5).map_err(|e| e.to_string())?;
+    Ok(*expected == receipt_fingerprint(kind, state, json, progress, &target_hash)?)
+}
+
 pub(in crate::storage) fn inspect(
     db: &Connection,
     anchor: &RootAnchor,
     models_root: Option<&std::path::Path>,
+    archive: Option<&ArchivedReceipts>,
 ) -> Result<(), String> {
     if exists(db)? {
         return Err("起動時の削除確認情報を再採用できません".into());
     }
-    let attention = inspect_completed_attention(db, anchor, models_root)?;
+    let attention = inspect_completed_attention(db, anchor, models_root, archive)?;
     if attention.is_empty() {
         return Ok(());
     }
@@ -214,18 +273,19 @@ pub(super) fn completed_attention(
     anchor: &RootAnchor,
     models_root: &std::path::Path,
 ) -> Result<Vec<(String, &'static str)>, String> {
-    inspect_completed_attention(db, anchor, Some(models_root))
+    inspect_completed_attention(db, anchor, Some(models_root), None)
 }
 
 fn inspect_completed_attention(
     db: &Connection,
     anchor: &RootAnchor,
     models_root: Option<&std::path::Path>,
+    archive: Option<&ArchivedReceipts>,
 ) -> Result<Vec<(String, &'static str)>, String> {
     let present: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='maintenance_operations')", [], |r| r.get(0)).map_err(|e| e.to_string())?;
     let mut attention = Vec::new();
     if present {
-        let mut query = db.prepare("SELECT CASE WHEN typeof(id)='text' AND length(CAST(id AS BLOB))<=256 THEN id END,CASE WHEN length(CAST(target_manifest_json AS BLOB))<=65536 THEN target_manifest_json ELSE '{}' END,CASE WHEN length(CAST(progress_json AS BLOB))<=4096 THEN progress_json ELSE '{}' END,state,rowid FROM maintenance_operations WHERE kind='delete_meeting' AND state IN ('completed','recovered') AND rowid>=?1 ORDER BY rowid LIMIT 256").map_err(|e| e.to_string())?;
+        let mut query = db.prepare("SELECT CASE WHEN typeof(id)='text' AND length(CAST(id AS BLOB))<=256 THEN id END,CASE WHEN length(CAST(target_manifest_json AS BLOB))<=65536 THEN target_manifest_json ELSE '{}' END,CASE WHEN length(CAST(progress_json AS BLOB))<=4096 THEN progress_json ELSE '{}' END,state,rowid,target_hash FROM maintenance_operations WHERE kind='delete_meeting' AND state IN ('completed','recovered') AND rowid>=?1 ORDER BY rowid LIMIT 256").map_err(|e| e.to_string())?;
         let mut cursor = Some(i64::MIN);
         let mut linked: BTreeMap<String, Result<Vec<renewal::Reference>, String>> = BTreeMap::new();
         while let Some(first_rowid) = cursor {
@@ -251,6 +311,17 @@ fn inspect_completed_attention(
                         return Err("削除履歴が容量上限を超えています".into());
                     }
                     let state: String = row.get(3).map_err(|e| e.to_string())?;
+                    if archived(
+                        archive,
+                        &operation,
+                        "delete_meeting",
+                        &state,
+                        &json,
+                        &progress,
+                        row,
+                    )? {
+                        return Ok(None);
+                    }
                     if state == "recovered" {
                         super::audio_supersession::inspect_kept_meeting(
                             db,
@@ -313,7 +384,12 @@ fn inspect_completed_attention(
     }
     anchor.verify()?;
     if present {
-        attention.extend(super::models::startup::inspect(db, anchor, models_root)?);
+        attention.extend(super::models::startup::inspect_with_archive(
+            db,
+            anchor,
+            models_root,
+            archive,
+        )?);
     }
     anchor.verify()?;
     Ok(attention)

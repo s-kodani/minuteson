@@ -184,7 +184,7 @@ pub(super) fn write_new(p: &Path, bytes: &[u8]) -> Result<(), String> {
         .map_err(err)?;
     crate::native_fs::sync_path(p.parent().ok_or("親フォルダーがありません")?)
 }
-pub(super) fn rename(from: &Path, to: &Path, replace: bool) -> Result<(), String> {
+pub(crate) fn rename(from: &Path, to: &Path, replace: bool) -> Result<(), String> {
     let a = from.parent().ok_or("移動元の親がありません")?;
     let b = to.parent().ok_or("移動先の親がありません")?;
     directory(a)?;
@@ -1113,6 +1113,7 @@ pub(crate) fn execute(
             current,
             pending_move: None,
             activation: None,
+            direct_move: None,
             recovery: None,
             salvage,
         };

@@ -1,7 +1,7 @@
-//! Server-owned folder selection. No IPC path, serialized progress, or receipt
-//! can stand in for the live snapshot and placement used at publication.
+//! 保存先の確認をファイルの実体と結び付け、検証済みのコピーだけを選択する。
 use super::*;
 use crate::data_controller::{MovePreview, MoveReceipt};
+use crate::storage::backup::relocation::direct::{Destination, Inventory};
 
 pub(crate) enum Prepared {
     New(NewMove),
@@ -29,6 +29,7 @@ impl Prepared {
             }
         }
     }
+    #[cfg(test)]
     pub(crate) fn publish(
         &mut self,
         b: &Bootstrap,
@@ -37,8 +38,23 @@ impl Prepared {
         cancelled: &impl Fn() -> bool,
         progress: &impl Fn(&str),
     ) -> Result<MoveReceipt, String> {
+        self.publish_with_cleanup(b, s, confirmation, false, cancelled, progress)
+    }
+
+    pub(crate) fn publish_with_cleanup(
+        &mut self,
+        b: &Bootstrap,
+        s: &Storage,
+        confirmation: &str,
+        delete_source: bool,
+        cancelled: &impl Fn() -> bool,
+        progress: &impl Fn(&str),
+    ) -> Result<MoveReceipt, String> {
         match self {
-            Self::New(p) => p.publish(b, s, confirmation, cancelled, progress),
+            Self::New(p) => p.publish(b, s, confirmation, delete_source, cancelled, progress),
+            Self::Pending(_) if delete_source => {
+                Err("旧方式の未完了移動ではコピー元を削除できません".into())
+            }
             Self::Pending(p) => p.resume(b, s, confirmation, cancelled, progress),
         }
     }
@@ -62,7 +78,7 @@ pub(crate) struct NewMove {
     parent_identity: Identity,
     current: Root,
     revision: u64,
-    manifest_hash: String,
+    inventory: Option<Inventory>,
 }
 
 fn check(cancelled: &impl Fn() -> bool) -> Result<(), String> {
@@ -136,13 +152,53 @@ impl Bootstrap {
             parent,
             parent_file,
             parent_identity,
-            current: Root::bound(storage)?,
+            current: Root::metadata(storage.root())?,
             revision: 0,
-            manifest_hash: String::new(),
+            inventory: None,
         };
         prepared.refresh(self, storage, cancelled, progress)?;
         Ok(Prepared::New(prepared))
     }
+}
+
+#[cfg(windows)]
+fn check_parent_writable(path: &Path, identity: &Identity) -> Result<(), String> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ADD_SUBDIRECTORY, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_READ_ATTRIBUTES, READ_CONTROL,
+    };
+    let file = std::fs::OpenOptions::new()
+        .access_mode(FILE_ADD_SUBDIRECTORY | FILE_READ_ATTRIBUTES | READ_CONTROL)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .map_err(|e| format!("移動先にフォルダーを作成できません: {e}"))?;
+    if !identity.matches(
+        &crate::native_fs::metadata(&file)
+            .map_err(|e| format!("移動先の作成権限を確認できません: {e}"))?,
+    ) {
+        return Err("移動先の親フォルダーの実体が変更されています".into());
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn check_parent_writable(parent: &File) -> Result<(), String> {
+    if unsafe {
+        libc::faccessat(
+            parent.as_raw_fd(),
+            c".".as_ptr(),
+            libc::W_OK | libc::X_OK,
+            libc::AT_EACCESS,
+        )
+    } != 0
+    {
+        return Err(format!(
+            "移動先にフォルダーを作成できません: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    Ok(())
 }
 
 impl NewMove {
@@ -150,7 +206,12 @@ impl NewMove {
         self.preview.clone()
     }
 
-    fn guard(&self, bootstrap: &Bootstrap, storage: &Storage) -> Result<u64, String> {
+    fn guard(
+        &self,
+        bootstrap: &Bootstrap,
+        storage: &Storage,
+        target: &Path,
+    ) -> Result<u64, String> {
         let state = bootstrap
             .state
             .lock()
@@ -171,7 +232,6 @@ impl NewMove {
         if record.pending_move.is_some() {
             return Err("未完了の保存先変更があります。旧保存先と途中コピーを保持します".into());
         }
-        let target = &self.preview.destination;
         if target.starts_with(&self.current.path)
             || self.current.path.starts_with(target)
             || target.starts_with(&bootstrap.config)
@@ -181,13 +241,7 @@ impl NewMove {
         {
             return Err("会議・起動設定・モデルの領域と重なる保存先は選べません".into());
         }
-        if !self.parent_identity.matches(&directory(&self.parent)?)
-            || !self
-                .parent_identity
-                .matches(&crate::native_fs::metadata(&self.parent_file).map_err(|e| e.to_string())?)
-        {
-            return Err("確認した親フォルダーの実体が変更されています".into());
-        }
+        self.guard_parent()?;
         local(&self.parent)?;
         match crate::native_fs::symlink_metadata(target) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -204,40 +258,46 @@ impl NewMove {
         cancelled: &impl Fn() -> bool,
         progress: &impl Fn(&str),
     ) -> Result<(), String> {
-        let revision = self.guard(bootstrap, storage)?;
+        // 中断したコピーを再利用せず、新しい確認と新規フォルダーを使う。
+        let (operation_id, destination) = if self.inventory.is_some()
+            && crate::native_fs::symlink_metadata(&self.preview.destination).is_ok()
+        {
+            let id = Uuid::new_v4().to_string();
+            let path = self.parent.join(format!("MON-meetings-{id}"));
+            (id, path)
+        } else {
+            (
+                self.preview.operation_id.clone(),
+                self.preview.destination.clone(),
+            )
+        };
+        let revision = self.guard(bootstrap, storage, &destination)?;
         progress("verifying");
-        let snapshot = storage.prepare_relocation_snapshot(cancelled)?;
-        let manifest = snapshot.manifest();
-        let size = manifest
-            .entries
-            .iter()
-            .try_fold(manifest.database_size, |n, entry| {
-                n.checked_add(entry.size).ok_or("移動容量が範囲外です")
-            })?;
-        let required = size
-            .checked_mul(2)
-            .and_then(|n| n.checked_add(64 * 1024 * 1024))
+        crate::operation_observation::stage("relocation_preview", None, "files");
+        #[cfg(windows)]
+        check_parent_writable(&self.parent, &self.parent_identity)?;
+        #[cfg(unix)]
+        check_parent_writable(&self.parent_file)?;
+        let inventory = storage.relocation_inventory(cancelled)?;
+        let required = inventory
+            .bytes
+            .checked_add(64 * 1024 * 1024)
             .filter(|n| *n <= 9_007_199_254_740_991)
             .ok_or("移動容量が範囲外です")?;
         let available = capacity(&self.parent)?;
         check(cancelled)?;
-        if self.guard(bootstrap, storage)? != revision {
+        if self.guard(bootstrap, storage, &destination)? != revision {
             return Err("起動設定が確認中に変更されています".into());
         }
-        let mut preview = self.preview.clone();
-        preview.confirmation_id = Uuid::new_v4().to_string();
-        preview.meeting_count = manifest
-            .tables
-            .iter()
-            .find(|t| t.name == "meetings")
-            .ok_or("会議の件数がありません")?
-            .rows;
-        preview.file_count = Some(manifest.entries.iter().filter(|e| !e.directory).count() + 1);
-        preview.required_bytes = required;
-        preview.available_bytes = available;
-        self.manifest_hash = snapshot.manifest_hash().into();
+        self.preview.confirmation_id = Uuid::new_v4().to_string();
+        self.preview.operation_id = operation_id;
+        self.preview.destination = destination;
+        self.preview.meeting_count = inventory.meetings;
+        self.preview.file_count = Some(inventory.files);
+        self.preview.required_bytes = required;
+        self.preview.available_bytes = available;
         self.revision = revision;
-        self.preview = preview;
+        self.inventory = Some(inventory);
         Ok(())
     }
 
@@ -246,12 +306,13 @@ impl NewMove {
         bootstrap: &Bootstrap,
         storage: &Storage,
         confirmation: &str,
+        delete_source: bool,
         cancelled: &impl Fn() -> bool,
         progress: &impl Fn(&str),
     ) -> Result<MoveReceipt, String> {
         check(cancelled)?;
         if confirmation != self.preview.confirmation_id
-            || self.guard(bootstrap, storage)? != self.revision
+            || self.guard(bootstrap, storage, &self.preview.destination)? != self.revision
         {
             return Err("保存先変更の確認が古くなっています。再確認してください".into());
         }
@@ -259,70 +320,115 @@ impl NewMove {
             return Err("移動先の容量が不足しています。容量を確保して再確認してください".into());
         }
         progress("verifying");
-        let snapshot = storage.prepare_relocation_snapshot(cancelled)?;
-        if snapshot.manifest_hash() != self.manifest_hash {
-            return Err("確認後に会議・編集・音声が変更されています。再確認してください".into());
-        }
-        if self.guard(bootstrap, storage)? != self.revision {
+        crate::operation_observation::stage("relocation_preview", None, "files");
+        let inventory = self.inventory.as_ref().ok_or("移動対象が未確認です")?;
+        let mut copy = storage.begin_direct_copy(inventory, cancelled)?;
+        if self.guard(bootstrap, storage, &self.preview.destination)? != self.revision {
             return Err("起動設定が確認後に変更されています".into());
         }
         check(cancelled)?;
-        // Only this fresh private child is created. Never chmod, adopt, overwrite,
-        // or remove the folder selected in the system panel or any old source.
-        let name = std::ffi::CString::new(
-            self.preview
-                .destination
-                .file_name()
-                .ok_or("新規フォルダー名がありません")?
-                .as_bytes(),
-        )
-        .map_err(|e| e.to_string())?;
-        if unsafe { libc::mkdirat(self.parent_file.as_raw_fd(), name.as_ptr(), 0o700) } != 0 {
-            return Err(std::io::Error::last_os_error().to_string());
-        }
-        if !self.parent_identity.matches(&directory(&self.parent)?) {
-            return Err(
-                "新規フォルダーの作成中に親が変更されました。途中コピーを保持します".into(),
-            );
-        }
-        crate::native_fs::sync_path(&&self.preview.destination)?;
-        crate::native_fs::sync_handle(&self.parent_file).map_err(|e| e.to_string())?;
-        let intent = bootstrap
-            .begin_move(
-                &self.preview.operation_id,
-                confirmation,
-                &self.preview.destination,
-                snapshot.manifest_hash(),
-                self.revision,
+        let journal = direct_move::Journal::begin(
+            bootstrap,
+            &self.preview.operation_id,
+            &self.current.path,
+            &self.preview.destination,
+        )?;
+        let mut created = None;
+        let result = (|| {
+            let name = std::ffi::CString::new(
+                self.preview
+                    .destination
+                    .file_name()
+                    .ok_or("新規フォルダー名がありません")?
+                    .as_bytes(),
             )
-            .map_err(|e| format!("保存先移動の開始記録: {e}"))?;
-        progress("copying");
-        let mut placement = bootstrap
-            .pending_placement(&self.preview.operation_id, &snapshot)
-            .map_err(|e| format!("保存先移動の所有台帳: {e}"))?;
-        placement
-            .copy(&snapshot, cancelled)
-            .map_err(|e| format!("保存先移動のコピー: {e}"))?;
-        progress("handoff");
-        let handoff = snapshot
-            .prepare_control_handoff(cancelled)
-            .map_err(|e| format!("保存先移動の履歴取得: {e}"))?;
-        placement
-            .install_history(&handoff, cancelled)
-            .map_err(|e| format!("保存先移動の履歴配置: {e}"))?;
-        progress("switching");
-        let selected = placement
-            .activate_for_restart(&handoff, confirmation, intent.revision, cancelled)
-            .map_err(|e| format!("保存先移動の切替: {e}"))?;
-        Ok(MoveReceipt {
-            operation_id: self.preview.operation_id.clone(),
-            source: self.preview.source.clone(),
-            destination: selected.meeting_root,
-            restart_required: selected.restart_required,
-            retained: false,
-        })
+            .map_err(|e| e.to_string())?;
+            if unsafe { libc::mkdirat(self.parent_file.as_raw_fd(), name.as_ptr(), 0o700) } != 0 {
+                return Err(std::io::Error::last_os_error().to_string());
+            }
+            self.guard_parent()?;
+            let metadata = directory(&self.preview.destination)?;
+            let target = created.insert(Destination::bind(&self.preview.destination, metadata)?);
+            let (archive_hash, cleanup_hash) =
+                copy.copy(target, delete_source, cancelled, progress)?;
+            crate::native_fs::sync_handle(&self.parent_file).map_err(|e| e.to_string())?;
+            progress("switching");
+            crate::operation_observation::stage("relocation_switching", None, "files");
+            let mut state = bootstrap
+                .state
+                .lock()
+                .map_err(|_| "起動設定ロックを取得できません")?;
+            bootstrap.guard(&state)?;
+            let mut record = state
+                .loaded
+                .as_ref()
+                .ok_or("起動設定が未確定です")?
+                .record
+                .clone();
+            if record.current != self.current
+                || record.revision != self.revision
+                || record.pending_move.is_some()
+            {
+                return Err("保存先切替直前に確認が失効しました。再確認してください".into());
+            }
+            self.current.verify()?;
+            self.guard_parent()?;
+            target.verify_tree(cancelled)?;
+            record.current = Root::inspect(&self.preview.destination)?;
+            record.revision = record
+                .revision
+                .checked_add(1)
+                .ok_or("起動設定の版が上限です")?;
+            record.origin = Origin::Relocated;
+            record.activation = None;
+            record.recovery = None;
+            record.direct_move = Some(direct_move::Selection {
+                operation_id: self.preview.operation_id.clone(),
+                archive_hash,
+                cleanup_hash,
+            });
+            record.validate()?;
+            copy.retire(delete_source, cancelled)?;
+            // 設定公開で失敗しても切替が済んでいる場合がある。両方を保持して再起動で判断する。
+            bootstrap
+                .restart_required
+                .store(true, std::sync::atomic::Ordering::Release);
+            bootstrap.write(&mut state, record)?;
+            Ok(MoveReceipt {
+                operation_id: self.preview.operation_id.clone(),
+                source: self.preview.source.clone(),
+                destination: self.preview.destination.clone(),
+                restart_required: true,
+                retained: false,
+                delete_source,
+            })
+        })();
+        if result.is_ok() {
+            let _ = journal.finish(bootstrap);
+        } else if !storage.restart_required() {
+            let removed = match created {
+                Some(target) => self.guard_parent().and_then(|_| target.discard()).is_ok(),
+                None => crate::native_fs::symlink_metadata(&self.preview.destination)
+                    .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound),
+            };
+            if removed {
+                let _ = journal.finish(bootstrap);
+            }
+        }
+        result
+    }
+
+    fn guard_parent(&self) -> Result<(), String> {
+        if !self.parent_identity.matches(&directory(&self.parent)?)
+            || !self
+                .parent_identity
+                .matches(&crate::native_fs::metadata(&self.parent_file).map_err(|e| e.to_string())?)
+        {
+            return Err("確認した親フォルダーの実体が変更されています".into());
+        }
+        Ok(())
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests;

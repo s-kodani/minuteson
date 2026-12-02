@@ -110,8 +110,7 @@ pub(in crate::storage::backup) fn build(
     origin: &str,
     check: &impl Fn() -> bool,
 ) -> Result<Vec<Record>, String> {
-    snapshot.verify(check)?;
-    snapshot.verify_source(check)?;
+    // 呼出し元の台帳イメージ構築が直前に元と一時コピーを照合する。
     let db = crate::storage::backup::read_only(&snapshot.image().join("meetings.sqlite3"))?;
     let root = snapshot.source_root();
     let registry = scratch::Registry::known(root)?.ok_or("元の端末内台帳がありません")?;
