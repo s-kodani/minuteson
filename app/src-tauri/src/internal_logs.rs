@@ -425,7 +425,9 @@ pub(crate) fn record_transcript_review(
         );
         Ok(())
     })();
-    result.map_err(|message| mon_contracts::AppError::from_command("record_transcript_review", message))
+    result.map_err(|message| {
+        mon_contracts::AppError::from_command("record_transcript_review", message)
+    })
 }
 
 #[tauri::command]

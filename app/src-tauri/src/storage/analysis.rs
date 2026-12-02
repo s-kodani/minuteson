@@ -926,7 +926,9 @@ pub(crate) mod tests {
         input.config["reviewRanges"] = serde_json::json!([{
             "trackId": "track", "startUs": 100_000, "endUs": 800_000, "reason": "new_reason"
         }]);
-        let id = storage.create_analysis_candidate(&meeting.id, input).unwrap();
+        let id = storage
+            .create_analysis_candidate(&meeting.id, input)
+            .unwrap();
         let analysis = storage
             .load_visible_analysis(&meeting.id, &id)
             .unwrap()
