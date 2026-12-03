@@ -143,7 +143,7 @@ impl Storage {
                 (Some(prefix), Some(status))
                     if ((lane == Lane::System && manifest.system_audio_unreceived)
                         || (lane == Lane::Microphone && manifest.microphone_audio_unreceived))
-                        && status.agrees_with_unreceived(&prefix) =>
+                        && status.agrees_with_unreceived(prefix.tip()) =>
                 {
                     prefix.verify_at(&self.root.join(base), &|| false)?;
                     prefixes.push(prefix);
@@ -151,7 +151,7 @@ impl Storage {
                 (Some(prefix), Some(status))
                     if manifest.schema_version == crate::current_formats::LEGACY_CAPTURE
                         && manifest.recording_owner_id.as_deref() == Some(owner)
-                        && status.agrees_with_completed(&prefix, track.frames as u64) =>
+                        && status.agrees_with_completed(prefix.tip(), track.frames as u64) =>
                 {
                     prefixes.push(prefix);
                 }

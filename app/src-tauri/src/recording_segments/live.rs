@@ -38,16 +38,7 @@ impl LivePrefix {
         };
         let (bytes, tip_stamp) = read_json(directory, &name, file, &|| false)?;
         let tip: Tip = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-        if tip.schema_version != 2
-            || tip.owner_id != owner
-            || tip.lane != lane.name()
-            || tip.sealed_segments > MAX_SEGMENTS
-            || tip.sealed_frames > SAFE
-            || (tip.sealed_segments == 0
-                && (tip.sealed_frames != 0 || tip.last_entry_sha256.is_some()))
-            || (tip.sealed_segments > 0
-                && (tip.sealed_frames == 0
-                    || !tip.last_entry_sha256.as_deref().is_some_and(valid_hash)))
+        if !tip.is_valid_for(owner, lane)
             || tip.sealed_segments < self.prefix.segments
             || (self.closed
                 && (!tip.producer_closed || tip.sealed_segments != self.prefix.segments))

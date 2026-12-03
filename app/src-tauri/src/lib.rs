@@ -9,7 +9,6 @@ mod audio_import;
 #[cfg(any(target_os = "macos", windows))]
 mod bootstrap;
 mod capture_inputs;
-mod capture_manifest;
 mod capture_scope;
 mod capture_test;
 mod command_roles;
@@ -89,6 +88,7 @@ mod windows_integration_tests;
 #[cfg(target_os = "windows")]
 mod windows_runtime;
 
+pub(crate) use mon_media::capture_manifest;
 pub(crate) use mon_media::clock as audio_clock;
 
 #[cfg(test)]
