@@ -1,22 +1,22 @@
-use crate::windows_files as win;
+use mon_native::windows_files as win;
 use std::fs::{File, OpenOptions};
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
-pub(crate) struct Directory {
+pub struct Directory {
     file: File,
     path: PathBuf,
     _parents: Vec<File>,
     modified: u64,
 }
 impl Directory {
-    pub(crate) fn identity(&self) -> Result<super::DirectoryIdentity, String> {
+    pub fn identity(&self) -> Result<super::DirectoryIdentity, String> {
         self.verify()?;
         super::directory_identity(&self.file)
     }
     /// Rename the exact opened child, never replace another destination.
     /// Only ERROR_NOT_SAME_DEVICE permits a copy fallback.
-    pub(crate) fn move_child(
+    pub fn move_child(
         &self,
         source: &str,
         target: &Self,
@@ -77,7 +77,7 @@ impl Directory {
         target.sync()?;
         Ok(true)
     }
-    pub(crate) fn open_existing(path: &Path) -> Result<Self, String> {
+    pub fn open_existing(path: &Path) -> Result<Self, String> {
         let parents = win::parents(path)?;
         let file = win::directory(path)?;
         if !win::security_metadata(&file)?.1 {
@@ -95,7 +95,7 @@ impl Directory {
             modified,
         })
     }
-    pub(crate) fn root(path: &Path) -> Result<Self, String> {
+    pub fn root(path: &Path) -> Result<Self, String> {
         let parent = path.parent().ok_or("管理領域の親がありません")?;
         let _pins = win::parents(parent)?;
         match std::fs::create_dir(path) {
@@ -115,7 +115,7 @@ impl Directory {
         }
         Ok(())
     }
-    pub(crate) fn child(&self, name: &str, new_only: bool) -> Result<Self, String> {
+    pub fn child(&self, name: &str, new_only: bool) -> Result<Self, String> {
         Self::name(name)?;
         self.verify()?;
         let path = self.path.join(name);
@@ -126,7 +126,7 @@ impl Directory {
         }
         Self::open_existing(&path)
     }
-    pub(crate) fn create(&self, relative: &str) -> Result<(File, Self), String> {
+    pub fn create(&self, relative: &str) -> Result<(File, Self), String> {
         let mut parts = relative.split('/').collect::<Vec<_>>();
         let leaf = parts.pop().ok_or("ファイル名がありません")?;
         Self::name(leaf)?;
@@ -144,7 +144,7 @@ impl Directory {
         win::identity(&file)?;
         Ok((file, parent))
     }
-    pub(crate) fn available(&self) -> Result<u64, String> {
+    pub fn available(&self) -> Result<u64, String> {
         use std::os::windows::ffi::OsStrExt;
         use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
         self.verify()?;
@@ -168,7 +168,7 @@ impl Directory {
         }
         Ok(bytes)
     }
-    pub(crate) fn verify(&self) -> Result<(), String> {
+    pub fn verify(&self) -> Result<(), String> {
         let current = win::directory(&self.path)?;
         if win::identity(&current)? != win::identity(&self.file)? {
             return Err("管理領域が変更されました".into());
@@ -178,7 +178,7 @@ impl Directory {
         }
         Ok(())
     }
-    pub(crate) fn verify_unchanged(&self) -> Result<(), String> {
+    pub fn verify_unchanged(&self) -> Result<(), String> {
         self.verify()?;
         if self
             .file
@@ -191,9 +191,7 @@ impl Directory {
         }
         Ok(())
     }
-    pub(crate) fn sync_namespace(
-        &self,
-    ) -> Result<mon_native::durability::NamespaceDurability, String> {
+    pub fn sync_namespace(&self) -> Result<mon_native::durability::NamespaceDurability, String> {
         self.verify()?;
         let durability = win::sync_directory_state(&self.path)?;
         self.verify()?;
@@ -201,10 +199,10 @@ impl Directory {
     }
     // Flushed file data and restart recovery are the minimum contract. The
     // actual namespace guarantee is available separately, never fabricated.
-    pub(crate) fn sync(&self) -> Result<(), String> {
+    pub fn sync(&self) -> Result<(), String> {
         self.sync_namespace().map(|_| ())
     }
-    pub(crate) fn path(&self) -> &Path {
+    pub fn path(&self) -> &Path {
         &self.path
     }
 }

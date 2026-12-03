@@ -2,8 +2,9 @@
 //! this journal never fences unrelated meeting writes. Every unlink still uses
 //! the shared descriptor-relative, proof-checked deletion capability.
 use super::{Directory, Entry, Observation, Proof, Snapshot};
-use crate::{model_placement::CatalogEntry, storage::Storage};
+use crate::storage::Storage;
 use mon_core::operation::MaintenanceAdmission;
+use mon_models::{compatibility::CheckState, placement::CatalogEntry};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -340,7 +341,7 @@ fn keeper<'a>(group: &'a [CatalogEntry], selected: &BTreeSet<String>) -> Option<
             group.iter().find(|e| {
                 e.compatibility
                     .as_ref()
-                    .is_some_and(|c| c.state == crate::model_compatibility::CheckState::Succeeded)
+                    .is_some_and(|c| c.state == CheckState::Succeeded)
             })
         })
 }
@@ -652,7 +653,7 @@ pub(crate) fn plan(
         if !keeper
             .compatibility
             .as_ref()
-            .is_some_and(|check| check.state == crate::model_compatibility::CheckState::Succeeded)
+            .is_some_and(|check| check.state == CheckState::Succeeded)
         {
             continue;
         }

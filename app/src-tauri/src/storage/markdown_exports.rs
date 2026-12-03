@@ -117,9 +117,9 @@ impl Storage {
         prepared: PreparedMarkdownExport,
         path: &Path,
         publish: impl FnOnce(
-            &crate::exports::Destination,
+            &mon_native::publication::Destination,
             &[u8],
-        ) -> Result<(), crate::exports::PublishError>,
+        ) -> Result<(), mon_native::publication::PublishError>,
     ) -> Result<ExportRecord, String> {
         if let Some(record) = self.existing_markdown_export(&prepared.request)? {
             return Ok(record);
@@ -127,7 +127,7 @@ impl Storage {
         if !path.is_absolute() {
             return Err("保存先には絶対パスが必要です".into());
         }
-        let destination = crate::exports::Destination::selected(&self.root, path);
+        let destination = mon_native::publication::Destination::selected(&self.root, path);
         let record_path = destination
             .as_ref()
             .map(|d| d.path.as_path())
@@ -157,7 +157,7 @@ impl Storage {
         // is fixed; subsequent human edits cannot change the bytes being exported.
         let result = match destination {
             Ok(destination) => publish(&destination, prepared.document.markdown.as_bytes()),
-            Err(message) => Err(crate::exports::PublishError {
+            Err(message) => Err(mon_native::publication::PublishError {
                 published: false,
                 message,
             }),

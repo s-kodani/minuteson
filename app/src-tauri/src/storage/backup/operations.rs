@@ -69,9 +69,9 @@ pub(crate) struct BackupPreview {
 }
 
 pub(crate) struct PreparedBackup {
-    destination: crate::exports::Destination,
+    destination: mon_native::publication::Destination,
     preview: BackupPreview,
-    terminal: Option<Result<archive::BackupReceipt, crate::exports::PublishError>>,
+    terminal: Option<Result<archive::BackupReceipt, mon_native::publication::PublishError>>,
 }
 
 impl PreparedBackup {
@@ -83,16 +83,16 @@ impl PreparedBackup {
         storage: &Storage,
         confirmation_id: &str,
         cancelled: &impl Fn() -> bool,
-    ) -> Result<archive::BackupReceipt, crate::exports::PublishError> {
+    ) -> Result<archive::BackupReceipt, mon_native::publication::PublishError> {
         if confirmation_id != self.preview.confirmation_id {
-            return Err(crate::exports::PublishError {
+            return Err(mon_native::publication::PublishError {
                 published: false,
                 message: "バックアップの保存先確認が変更されています".into(),
             });
         }
         self.destination
             .validate_backup_owner(&storage.root)
-            .map_err(|message| crate::exports::PublishError {
+            .map_err(|message| mon_native::publication::PublishError {
                 published: false,
                 message,
             })?;
@@ -366,7 +366,7 @@ impl Storage {
         check_cancelled(cancelled)?;
         let _maintenance = self.backup_maintenance()?;
         let destination =
-            crate::exports::Destination::selected_backup(&self.root, path, cancelled)?;
+            mon_native::publication::Destination::selected_backup(&self.root, path, cancelled)?;
         let preview = BackupPreview {
             confirmation_id: Uuid::new_v4().to_string(),
             destination: destination.path.to_string_lossy().into_owned(),

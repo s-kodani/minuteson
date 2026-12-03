@@ -1,7 +1,10 @@
 //! Append-only device-local trials. Native ready means this fixed CPU smoke
 //! protocol passed, not an applied profile or availability on another host.
 use super::*;
-use crate::model_compatibility::{canonical_id, CheckState, CheckSummary, ProbeReport};
+use mon_models::compatibility::{
+    check_cancelled, verify_saved_artifacts, CheckState, CheckSummary, ProbeReport,
+};
+use mon_models::placement::canonical_id;
 use mon_models::placement::PlacementRecord;
 
 pub(super) struct SavedCheck {
@@ -111,6 +114,33 @@ pub(super) fn validate_package_state(
     Ok(())
 }
 impl Storage {
+    pub(crate) fn verify_model_check_success(
+        &self,
+        models_root: &Path,
+        operation: &str,
+        package: &str,
+        expected_review: &str,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<(PlacementRecord, PathBuf), String> {
+        if !canonical_id(operation) {
+            return Err("互換性確認の操作IDが不正です".into());
+        }
+        check_cancelled(cancelled)?;
+        let record = self.model_package_for_check(package, expected_review)?;
+        let (summary, report) = self
+            .model_check_record(operation)?
+            .ok_or("互換性の成功記録がありません")?;
+        if summary.package_id != record.package_id
+            || summary.review_hash != record.review_hash
+            || summary.state != CheckState::Succeeded
+        {
+            return Err("最新の成功した互換性確認と対象が一致しません".into());
+        }
+        let report = report.ok_or("互換性の成功証拠がありません")?;
+        let path = verify_saved_artifacts(models_root, &record, &report, cancelled)?;
+        Ok((record, path))
+    }
+
     pub(crate) fn model_package_for_check(
         &self,
         package: &str,

@@ -2602,12 +2602,17 @@ dependencies = [
 name = "mon-models"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "mon-contracts",
  "mon-core",
+ "mon-native",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
  "url",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
