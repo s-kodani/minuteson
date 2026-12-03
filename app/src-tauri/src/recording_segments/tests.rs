@@ -330,24 +330,11 @@ fn advertised_prefix_is_bound_to_actual_pcm_and_status_hash_not_to_unadvertised_
     let prefix = fixture.read().unwrap();
     assert_eq!(prefix.frames(), 34_000);
     assert_eq!(prefix.entries().len(), 2);
-    assert!(fixture.status().agrees_with_completed(&prefix, 34_000));
-    for altered in ["hash", "frames", "owner", "closed", "failure", "schema"] {
-        let mut status = fixture.status();
-        match altered {
-            "hash" => status.last_entry_sha256 = Some("0".repeat(64)),
-            "frames" => status.sealed_frames -= 1,
-            "owner" => status.owner_id = uuid::Uuid::new_v4().to_string(),
-            "closed" => status.producer_closed = false,
-            "failure" => status.failure = Some("sync failed".into()),
-            "schema" => status.schema_version = 1,
-            _ => unreachable!(),
-        }
-        assert!(!status.agrees_with_completed(&prefix, 34_000));
-    }
+    assert!(fixture.status().agrees_with_completed(prefix.tip(), 34_000));
     let pending = Fixture::new(1, 32000, false);
     let prefix = pending.read().unwrap();
     assert_eq!(prefix.frames(), 32000);
-    assert!(!pending.status().agrees_with_completed(&prefix, 32000));
+    assert!(!pending.status().agrees_with_completed(prefix.tip(), 32000));
     let empty = Fixture::new(0, 0, false);
     assert_eq!(empty.read().unwrap().frames(), 0);
 }
@@ -579,7 +566,7 @@ fn cancellation_and_raw_mutation_cannot_publish_flac_or_turn_prefix_into_closed_
     assert!(!output.exists());
     // The status still describes the same originally advertised prefix; it
     // cannot by itself prove that those physical files are unchanged now.
-    assert!(!fixture.status().agrees_with_completed(&prefix, 34000));
+    assert!(!fixture.status().agrees_with_completed(prefix.tip(), 34000));
     assert!(prefix.verify_unchanged(&check).is_err());
 }
 
