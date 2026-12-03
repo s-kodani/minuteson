@@ -1,0 +1,16 @@
+name: Main security validation
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  security-events: write
+  actions: read
+
+jobs:
+  security:
+    uses: ./.github/workflows/security.yml
+    with:
+      source_ref: ${{ github.sha }}
