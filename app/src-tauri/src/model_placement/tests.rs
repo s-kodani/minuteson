@@ -1,6 +1,7 @@
 use super::*;
-use crate::model_inspection::{Engine, PackageFile, Target};
+use crate::model_inspection::{Engine, PackageFile, Role, Target};
 use std::cell::Cell;
+use std::io::Write;
 use std::os::unix::fs::{symlink, PermissionsExt};
 
 #[test]
