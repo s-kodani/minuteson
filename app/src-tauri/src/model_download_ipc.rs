@@ -1,6 +1,6 @@
 //! Main-window boundary. Every filesystem writer/reader holds the shared model
 //! preparation lease until child teardown and durable IO have actually ended.
-use crate::model_download_recipe::RecipeExt;
+use crate::model_download_recipe::{RecipeExt, RecipeReviewExt};
 use crate::{model_download_recipe::Recipe, model_inspection::Inspector, Storage};
 use mon_core::hash::is_sha256_hex;
 use serde::Serialize;

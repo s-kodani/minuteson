@@ -1,20 +1,16 @@
-//! Portable download provenance. Validation is not publisher authentication or
-//! permission to download/execute on the current host.
-use crate::model_inspection::{PackageManifest, PackageManifestExt, Target};
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+//! Desktop recipe review includes an upper bound on the eventual placement record.
+use crate::model_inspection::PackageManifest;
+use serde::Serialize;
 
-pub(crate) const MAX_RECIPE: usize = 65_536;
-pub(crate) const MAX_TOTAL: u64 = 32 * 1024 * 1024 * 1024;
-// An identifier, never a user-selected local path. Resolution happens only at
-// the native acquisition boundary against the app's own resource directory.
-pub(crate) const BUNDLED_WHISPER: &str = "mon-bundled://whisper-v1.9.4/whisper-runtime.tar";
-pub(crate) const BUNDLED_WINDOWS: &str = "mon-bundled://windows-runtime-v1/runtime.tar";
-pub(crate) fn is_bundled(url: &str) -> bool {
-    matches!(url, BUNDLED_WHISPER | BUNDLED_WINDOWS) || url == crate::model_asr_catalog::URI
-}
+#[cfg(target_os = "macos")]
+pub(crate) use mon_models::recipe::BUNDLED_WHISPER;
+#[cfg(windows)]
+pub(crate) use mon_models::recipe::BUNDLED_WINDOWS;
+pub(crate) use mon_models::recipe::{
+    is_bundled, validate_url, ArchiveMember, DownloadOrigin, DownloadSource, Recipe, RecipeExt,
+    MAX_RECIPE,
+};
 
-pub(crate) use mon_contracts::{ArchiveMember, DownloadSource, Recipe};
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Review {
@@ -31,33 +27,14 @@ pub(crate) struct Review {
     pub(crate) installed: bool,
     pub(crate) ready: bool,
 }
-pub(crate) trait RecipeExt: Sized {
-    fn parse(bytes: &[u8]) -> Result<Self, String>;
+pub(crate) trait RecipeReviewExt {
     fn review(&self) -> Result<Review, String>;
-    fn ensure_placement_record_fits(&self) -> Result<(), String>;
-    fn bytes(&self) -> Result<Vec<u8>, String>;
-    fn hash(&self) -> Result<String, String>;
-    fn validate(&self) -> Result<u64, String>;
-    fn validate_for(&self, target: Target) -> Result<u64, String>;
-    fn transfer_bytes(&self) -> Result<u64, String>;
-    fn has_bundled(&self) -> bool;
-    fn bundled_bytes(&self) -> Result<u64, String>;
-    fn archive_bytes(&self) -> Result<u64, String>;
-    fn origin(&self, operation_id: &str) -> Result<DownloadOrigin, String>;
 }
-impl RecipeExt for Recipe {
-    fn parse(bytes: &[u8]) -> Result<Self, String> {
-        if bytes.is_empty() || bytes.len() > MAX_RECIPE {
-            return Err("ダウンロード定義は64KiB以内で指定してください".into());
-        }
-        let recipe: Self =
-            serde_json::from_slice(bytes).map_err(|_| "ダウンロード定義の形式が不正です")?;
-        recipe.validate()?;
-        Ok(recipe)
-    }
+
+impl RecipeReviewExt for Recipe {
     fn review(&self) -> Result<Review, String> {
         self.validate()?;
-        self.ensure_placement_record_fits()?;
+        ensure_placement_record_fits(self)?;
         Ok(Review {
             recipe_hash: self.hash()?,
             manifest: self.manifest.clone(),
@@ -75,310 +52,56 @@ impl RecipeExt for Recipe {
             ready: false,
         })
     }
-    fn ensure_placement_record_fits(&self) -> Result<(), String> {
-        // Expected metadata for a byte-size budget ONLY, never observed file
-        // evidence, a stored intent, a download receipt or execution permission.
-        let manifest_hash = mon_core::hash::sha256_hex(
-            serde_json::to_vec(&self.manifest).map_err(|e| e.to_string())?,
-        );
-        let files = self
-            .manifest
-            .files
-            .iter()
-            .map(|file| crate::model_inspection::FileReport {
-                relative_path: file.relative_path.clone(),
-                role: file.role,
-                actual_size: file.expected_size.unwrap(),
-                actual_hash: file.expected_hash.clone().unwrap(),
-                expected_size_checked: true,
-                expected_hash_checked: true,
-            })
-            .collect::<Vec<_>>();
-        let report = crate::model_inspection::Report {
-            review_hash: crate::model_inspection::review_hash(
-                &self.manifest,
-                &manifest_hash,
-                &files,
-            )?,
-            manifest: self.manifest.clone(),
-            manifest_hash,
-            files,
-            total_bytes: 0,
-            engine_compatibility: "not_verified",
-            publisher_authenticity: "not_verified",
-            installed: false,
-            ready: false,
-        };
-        let placeholder = uuid::Uuid::nil().to_string();
-        let record = crate::model_placement::PlacementRecord::downloaded(
-            &placeholder,
-            &report,
-            self.origin(&placeholder)?,
-        )?;
-        if serde_json::to_vec(&record)
-            .map_err(|e| e.to_string())?
-            .len()
-            > 65_536
-        {
-            return Err(
-                "将来の配置記録が64KiBを超えます。取得前に構成・長いパスやURLを見直してください"
-                    .into(),
-            );
-        }
-        Ok(())
-    }
-    fn bytes(&self) -> Result<Vec<u8>, String> {
-        let bytes = serde_json::to_vec(self).map_err(|_| "ダウンロード定義を符号化できません")?;
-        if bytes.len() > MAX_RECIPE {
-            return Err("ダウンロード定義が64KiBを超えています".into());
-        }
-        Ok(bytes)
-    }
-    fn hash(&self) -> Result<String, String> {
-        Ok(mon_core::hash::sha256_hex(self.bytes()?))
-    }
-    fn validate(&self) -> Result<u64, String> {
-        self.validate_for(Target::current()?)
-    }
-    fn validate_for(&self, target: Target) -> Result<u64, String> {
-        if self.schema_version != 4 {
-            return Err("ダウンロード定義の形式版が未対応です".into());
-        }
-        self.manifest.validate(target)?;
-        if self.sources.len() != self.manifest.files.len() {
-            return Err("モデルファイルと配布元の構成が一致しません".into());
-        }
-        let mut total = 0_u64;
-        let mut archives = std::collections::BTreeMap::new();
-        for (file, source) in self.manifest.files.iter().zip(&self.sources) {
-            if file.relative_path != source.relative_path
-                || file.expected_size.is_none()
-                || file.expected_hash.is_none()
-            {
-                return Err("全ダウンロードファイルに同順の配布元・容量・SHA-256が必要です".into());
-            }
-            if source.url == BUNDLED_WHISPER {
-                if self.manifest.engine != crate::model_inspection::Engine::Whisper
-                    || self.manifest.target != Target::MacosAarch64
-                    || self.manifest.engine_version != "v1.9.4"
-                    || source.archive.is_none()
-                    || !matches!(
-                        (
-                            file.role,
-                            source.archive.as_ref().map(|a| a.member_path.as_str())
-                        ),
-                        (
-                            crate::model_inspection::Role::Executable,
-                            Some("bin/whisper-cli")
-                        ) | (
-                            crate::model_inspection::Role::Notice,
-                            Some("notices/whisper-MIT.txt" | "build-info.json")
-                        )
-                    )
-                {
-                    return Err("同梱実行ファイルの識別子・版・対象・構成が不正です".into());
-                }
-            } else if source.url == crate::model_asr_catalog::URI {
-                if self.manifest.engine != crate::model_inspection::Engine::Asr
-                    || self.manifest.target != Target::MacosAarch64
-                    || source.archive.is_none()
-                    || !matches!(
-                        file.role,
-                        crate::model_inspection::Role::Executable
-                            | crate::model_inspection::Role::Notice
-                    )
-                {
-                    return Err("ASR同梱素材の対象・構成が不正です".into());
-                }
-            } else if source.url == BUNDLED_WINDOWS {
-                if self.manifest.target != Target::WindowsX86_64
-                    || source.archive.is_none()
-                    || !matches!(
-                        file.role,
-                        crate::model_inspection::Role::Executable
-                            | crate::model_inspection::Role::RuntimeLibrary
-                            | crate::model_inspection::Role::Notice
-                    )
-                {
-                    return Err("Windows同梱素材の対象・構成が不正です".into());
-                }
-            } else {
-                validate_url(&source.url)?;
-            }
-            if let Some(archive) = &source.archive {
-                if archive.format != "tar"
-                    || archive.expected_size == 0
-                    || archive.expected_size > MAX_TOTAL
-                    || !crate::model_inspection::relative(&archive.member_path)
-                    || !mon_core::hash::is_sha256_hex(&archive.expected_hash)
-                {
-                    return Err("アーカイブの形式・容量・SHA・対象パスが不正です".into());
-                }
-                let metadata = (archive.expected_size, &archive.expected_hash);
-                if archives
-                    .insert(&source.url, metadata)
-                    .is_some_and(|previous| previous != metadata)
-                {
-                    return Err("同じアーカイブURLの容量・SHAが一致しません".into());
-                }
-            }
-            total = total
-                .checked_add(file.expected_size.unwrap())
-                .filter(|n| *n <= MAX_TOTAL)
-                .ok_or("ダウンロード合計容量の上限は32GiBです")?;
-        }
-        if self.sources.iter().any(|s| s.url == BUNDLED_WHISPER)
-            && !self.manifest.files.iter().zip(&self.sources).any(|(f, s)| {
-                f.role == crate::model_inspection::Role::Asr && s.url.starts_with("https://")
-            })
-        {
-            return Err("同梱実行ファイルにはHTTPSの文字起こしモデルが必要です".into());
-        }
-        for (index, source) in self.sources.iter().enumerate() {
-            if source.archive.is_none() && archives.contains_key(&source.url) {
-                return Err("同じURLを通常ファイルとアーカイブには指定できません".into());
-            }
-            if source.archive.is_some()
-                && self.sources[..index].iter().any(|previous| {
-                    previous.url == source.url
-                        && previous.archive.as_ref().map(|a| &a.member_path)
-                            == source.archive.as_ref().map(|a| &a.member_path)
-                })
-            {
-                return Err("同じアーカイブ内ファイルを重複指定できません".into());
-            }
-        }
-        self.transfer_bytes()?;
-        self.archive_bytes()?;
-        self.bundled_bytes()?;
-        self.bytes()?;
-        Ok(total)
-    }
-    fn transfer_bytes(&self) -> Result<u64, String> {
-        let mut seen = std::collections::BTreeSet::new();
-        let mut total = 0_u64;
-        for (file, source) in self.manifest.files.iter().zip(&self.sources) {
-            if is_bundled(&source.url)
-                || crate::model_license::embedded_download_notice(file, source)?.is_some()
-            {
-                continue;
-            }
-            let size = match &source.archive {
-                Some(archive) if seen.insert(&source.url) => archive.expected_size,
-                Some(_) => 0,
-                None => file.expected_size.ok_or("取得容量がありません")?,
-            };
-            total = total
-                .checked_add(size)
-                .filter(|n| *n <= MAX_TOTAL)
-                .ok_or("通信容量の上限は32GiBです")?;
-        }
-        Ok(total)
-    }
-    fn has_bundled(&self) -> bool {
-        self.sources.iter().any(|s| is_bundled(&s.url))
-    }
-    fn bundled_bytes(&self) -> Result<u64, String> {
-        Ok(self
-            .sources
-            .iter()
-            .find(|s| is_bundled(&s.url))
-            .and_then(|s| s.archive.as_ref())
-            .map_or(0, |a| a.expected_size))
-    }
-    fn archive_bytes(&self) -> Result<u64, String> {
-        let mut seen = std::collections::BTreeSet::new();
-        self.sources
-            .iter()
-            .filter_map(|source| source.archive.as_ref().filter(|_| seen.insert(&source.url)))
-            .try_fold(0_u64, |n, a| {
-                n.checked_add(a.expected_size)
-                    .filter(|n| *n <= MAX_TOTAL)
-                    .ok_or_else(|| "アーカイブ容量の上限は32GiBです".into())
-            })
-    }
-    fn origin(&self, operation_id: &str) -> Result<DownloadOrigin, String> {
-        Ok(DownloadOrigin {
-            operation_id: operation_id.into(),
-            recipe_hash: self.hash()?,
-            sources: self.sources.clone(),
-            recipe_schema_version: self.schema_version,
+}
+
+fn ensure_placement_record_fits(recipe: &Recipe) -> Result<(), String> {
+    // Expected metadata for a byte-size budget ONLY, never observed file
+    // evidence, a stored intent, a download receipt or execution permission.
+    let manifest_hash = mon_core::hash::sha256_hex(
+        serde_json::to_vec(&recipe.manifest).map_err(|e| e.to_string())?,
+    );
+    let files = recipe
+        .manifest
+        .files
+        .iter()
+        .map(|file| crate::model_inspection::FileReport {
+            relative_path: file.relative_path.clone(),
+            role: file.role,
+            actual_size: file.expected_size.unwrap(),
+            actual_hash: file.expected_hash.clone().unwrap(),
+            expected_size_checked: true,
+            expected_hash_checked: true,
         })
-    }
-}
-
-/// The already-stored manifest completes this recipe; no machine paths or
-/// execution capabilities travel.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct DownloadOrigin {
-    operation_id: String,
-    recipe_hash: String,
-    sources: Vec<DownloadSource>,
-    recipe_schema_version: u32,
-}
-impl DownloadOrigin {
-    pub(crate) fn matches(&self, operation: &str, recipe: &str) -> bool {
-        self.operation_id == operation && self.recipe_hash == recipe
-    }
-    pub(crate) fn identity(&self) -> (&str, &str) {
-        (&self.operation_id, &self.recipe_hash)
-    }
-    pub(crate) fn validate(
-        &self,
-        manifest: &PackageManifest,
-        manifest_hash: &str,
-    ) -> Result<(), String> {
-        if !uuid::Uuid::parse_str(&self.operation_id)
-            .is_ok_and(|id| id.to_string() == self.operation_id)
-        {
-            return Err("ダウンロード由来の操作IDが不正です".into());
-        }
-        let recipe = Recipe {
-            schema_version: self.recipe_schema_version,
-            manifest: manifest.clone(),
-            sources: self.sources.clone(),
-        };
-        // Portable evidence validation must not depend on this host's target.
-        recipe.validate_for(manifest.target)?;
-        let canonical = serde_json::to_vec(manifest).map_err(|e| e.to_string())?;
-        if recipe.hash()? != self.recipe_hash
-            || mon_core::hash::sha256_hex(canonical) != manifest_hash
-        {
-            return Err("ダウンロード由来の定義・manifest・SHAが一致しません".into());
-        }
-        Ok(())
-    }
-}
-
-pub(crate) fn validate_url(value: &str) -> Result<(), String> {
-    // Initial recipes reject credentials/tokens; HTTPS CDN redirects may carry
-    // signed queries internally. This does not authenticate the publisher.
-    let invalid = || "配布元は認証情報・query・fragmentを含まないHTTPS URLで指定してください";
-    if value.len() > 4096
-        || !value.starts_with("https://")
-        || value
-            .chars()
-            .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
+        .collect::<Vec<_>>();
+    let report = crate::model_inspection::Report {
+        review_hash: crate::model_inspection::review_hash(
+            &recipe.manifest,
+            &manifest_hash,
+            &files,
+        )?,
+        manifest: recipe.manifest.clone(),
+        manifest_hash,
+        files,
+        total_bytes: 0,
+        engine_compatibility: "not_verified",
+        publisher_authenticity: "not_verified",
+        installed: false,
+        ready: false,
+    };
+    let placeholder = uuid::Uuid::nil().to_string();
+    let record = crate::model_placement::PlacementRecord::downloaded(
+        &placeholder,
+        &report,
+        recipe.origin(&placeholder)?,
+    )?;
+    if serde_json::to_vec(&record)
+        .map_err(|e| e.to_string())?
+        .len()
+        > 65_536
     {
-        return Err(invalid().into());
-    }
-    let authority = value["https://".len()..]
-        .split(['/', '?', '#'])
-        .next()
-        .unwrap_or("");
-    if authority.is_empty() || authority.contains('@') {
-        return Err(invalid().into());
-    }
-    let parsed = tauri::Url::parse(value).map_err(|_| invalid())?;
-    if parsed.scheme() != "https"
-        || parsed.host_str().is_none()
-        || !parsed.username().is_empty()
-        || parsed.password().is_some()
-        || parsed.query().is_some()
-        || parsed.fragment().is_some()
-    {
-        return Err(invalid().into());
+        return Err(
+            "将来の配置記録が64KiBを超えます。取得前に構成・長いパスやURLを見直してください".into(),
+        );
     }
     Ok(())
 }

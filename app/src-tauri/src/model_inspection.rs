@@ -3,14 +3,13 @@
 use crate::native_fs::Metadata;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
 use std::fs::{File, OpenOptions};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-pub(crate) const MANIFEST: &str = "mon-model.json";
+pub(crate) use mon_models::manifest::{relative, PackageManifestExt, MANIFEST};
 const MAX_MANIFEST: usize = 65_536;
 
 pub(crate) use mon_contracts::{Engine, PackageFile, PackageManifest, Role, Target};
@@ -39,120 +38,6 @@ pub(crate) struct Report {
     pub publisher_authenticity: &'static str,
     pub installed: bool,
     pub ready: bool,
-}
-
-fn text(value: &str, max: usize) -> bool {
-    !value.trim().is_empty() && value.len() <= max && !value.chars().any(char::is_control)
-}
-fn hash(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-pub(crate) fn relative(value: &str) -> bool {
-    // Portable package names: no traversal, drive/ADS, Windows aliases or
-    // case-insensitive collisions. The manifest cannot list itself as a model.
-    !value.is_empty()
-        && value.len() <= 4096
-        && value != MANIFEST
-        && value.split('/').all(|part| {
-            let stem = part.split('.').next().unwrap_or("").to_ascii_uppercase();
-            !part.is_empty()
-                && part != "."
-                && part != ".."
-                && !part.ends_with(['.', ' '])
-                && !part
-                    .chars()
-                    .any(|c| c.is_control() || "\\:<>\"|?*".contains(c))
-                && !matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-                && !(stem.len() == 4
-                    && (stem.starts_with("COM") || stem.starts_with("LPT"))
-                    && matches!(stem.as_bytes()[3], b'1'..=b'9'))
-        })
-}
-pub(crate) trait PackageManifestExt {
-    fn validate(&self, target: Target) -> Result<(), String>;
-}
-impl PackageManifestExt for PackageManifest {
-    fn validate(&self, target: Target) -> Result<(), String> {
-        if self.schema_version != 1
-            || self.target != target
-            || !text(&self.engine_version, 128)
-            || !text(&self.model_name, 256)
-            || !text(&self.model_version, 128)
-            || !text(&self.license_ref, 4096)
-            || self.quantization.as_ref().is_some_and(|v| !text(v, 128))
-            || self.files.is_empty()
-            || self.files.len() > 64
-        {
-            return Err("モデルmanifestの形式版・対象OS/CPU・必須情報が不正です".into());
-        }
-        let mut paths = BTreeSet::new();
-        for file in &self.files {
-            if !relative(&file.relative_path)
-                || !paths.insert(file.relative_path.to_lowercase())
-                || file
-                    .expected_size
-                    .is_some_and(|n| n == 0 || n > i64::MAX as u64)
-                || file.expected_hash.as_ref().is_some_and(|v| !hash(v))
-                || file.relative_path.eq_ignore_ascii_case(MANIFEST)
-            {
-                return Err("モデルmanifestのファイルパス・容量・SHA・重複が不正です".into());
-            }
-        }
-        // A file cannot also be an ancestor directory, including case aliases.
-        for path in &paths {
-            let mut parent = path.as_str();
-            while let Some((prefix, _)) = parent.rsplit_once('/') {
-                if paths.contains(prefix) {
-                    return Err("モデルファイルと親フォルダーの指定が衝突しています".into());
-                }
-                parent = prefix;
-            }
-        }
-        let count = |role| self.files.iter().filter(|f| f.role == role).count();
-        let roles = match self.engine {
-            Engine::Whisper | Engine::Asr => vec![
-                Role::Executable,
-                Role::Asr,
-                Role::AsrAsset,
-                Role::Vad,
-                Role::RuntimeLibrary,
-                Role::Notice,
-            ],
-            Engine::Sherpa => vec![
-                Role::Executable,
-                Role::Segmentation,
-                Role::SpeakerEmbedding,
-                Role::RuntimeLibrary,
-                Role::Notice,
-            ],
-            Engine::Llama => vec![
-                Role::Executable,
-                Role::Llm,
-                Role::RuntimeLibrary,
-                Role::Notice,
-            ],
-        };
-        if count(Role::Executable) != 1
-            || count(Role::RuntimeLibrary) > 16
-            || count(Role::Notice) > 8
-            || count(Role::Vad) > 1
-            || self.files.iter().any(|f| !roles.contains(&f.role))
-            || match self.engine {
-                Engine::Whisper | Engine::Asr => count(Role::Asr) != 1,
-                Engine::Sherpa => {
-                    count(Role::Segmentation) != 1 || count(Role::SpeakerEmbedding) != 1
-                }
-                Engine::Llama => count(Role::Llm) != 1,
-            }
-        {
-            return Err("エンジンに必要なモデル・実行ファイルの構成が一致しません".into());
-        }
-        crate::transcription::asr::validate_manifest(self)?;
-        Ok(())
-    }
 }
 
 fn check(cancelled: &impl Fn() -> bool) -> Result<(), String> {

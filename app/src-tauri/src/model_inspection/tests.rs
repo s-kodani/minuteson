@@ -157,10 +157,9 @@ fn unknown_publisher_hash_is_observed_not_authenticated() {
     }
     write_manifest(&dir, &manifest);
     let report = inspect_fixture(&dir).unwrap();
-    assert!(report
-        .files
-        .iter()
-        .all(|f| !f.expected_size_checked && !f.expected_hash_checked && hash(&f.actual_hash)));
+    assert!(report.files.iter().all(|f| !f.expected_size_checked
+        && !f.expected_hash_checked
+        && mon_core::hash::is_sha256_hex(&f.actual_hash)));
     assert_eq!(report.publisher_authenticity, "not_verified");
 }
 #[test]

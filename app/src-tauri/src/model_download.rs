@@ -2,7 +2,7 @@
 //! IPC callers must hold the model-preparation
 //! lease for the whole operation (including child teardown and durable IO).
 //! Download recipes are explicit untrusted input, not an authenticated catalog.
-use crate::model_download_recipe::RecipeExt;
+use crate::model_download_recipe::{RecipeExt, RecipeReviewExt};
 #[cfg(any(target_os = "macos", windows))]
 mod archive;
 mod archive_reuse;
@@ -16,8 +16,6 @@ mod transport;
 #[cfg(windows)]
 #[path = "model_download/transport_windows.rs"]
 mod transport;
-#[cfg(test)]
-use crate::model_download_recipe::MAX_TOTAL;
 use crate::model_download_recipe::{validate_url, Recipe, Review, MAX_RECIPE};
 use crate::model_inspection::{self, Report, Source};
 use crate::model_placement::fs::Directory;

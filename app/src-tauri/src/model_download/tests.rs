@@ -1,4 +1,5 @@
 use super::*;
+use mon_models::recipe::MAX_TOTAL;
 use serde_json::{json, Value};
 use std::io::Read;
 use std::net::{TcpListener, TcpStream};
@@ -1042,30 +1043,6 @@ fn recipe_rejects_unknown_schema_fields_paths_targets_and_missing_or_reordered_s
     }
     assert!(Recipe::parse(&[]).is_err());
     assert!(Recipe::parse(&vec![b' '; MAX_RECIPE + 1]).is_err());
-}
-
-#[test]
-fn recipe_rejects_plaintext_credentials_tokens_fragments_and_normalized_unsafe_urls() {
-    for url in [
-        "http://example.com/file",
-        "file:///etc/passwd",
-        "https://user:secret@example.com/file",
-        "https://@example.com/file",
-        "https://example.com/file?token=secret",
-        "https://example.com/file#x",
-        " https://example.com/file",
-        "https://example.com\\file",
-        "https://example.com/\nfile",
-        "https:///",
-        "--config",
-    ] {
-        let mut value = recipe_value();
-        value["sources"][0]["url"] = json!(url);
-        assert!(
-            Recipe::parse(&serde_json::to_vec(&value).unwrap()).is_err(),
-            "accepted {url:?}"
-        );
-    }
 }
 
 #[test]

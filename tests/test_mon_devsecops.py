@@ -672,6 +672,9 @@ class SecurityPolicyTests(unittest.TestCase):
                 ([('M', 'crates/mon-media/src/clock.rs')], both, False),
                 ([('A', 'crates/mon-media/src/wave.rs')], both, False),
                 ([('D', 'crates/mon-media/src/wave.rs')], both, False),
+                ([('M', 'crates/mon-models/src/recipe.rs')], both, False),
+                ([('A', 'crates/mon-models/src/license.rs')], both, False),
+                ([('D', 'crates/mon-models/src/license.rs')], both, False),
                 ([('M', css), ('M', 'app/package-lock.json')], both, False),
                 ([('M', updater), ('M', '.github/workflows/security.yml')], both, False),
             ]

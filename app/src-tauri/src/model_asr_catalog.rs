@@ -1,9 +1,10 @@
 //! Catalog assembly binds app-built runtime bytes separately from fixed weights.
-use crate::model_download_recipe::RecipeExt;
+use crate::model_download_recipe::RecipeReviewExt;
 use crate::{
     model_download_recipe::{ArchiveMember, DownloadSource, Recipe},
     model_inspection::{PackageFile, Source},
 };
+pub(crate) use mon_models::recipe::BUNDLED_ASR as URI;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -11,7 +12,6 @@ use std::{
     io::{Read, Write},
     path::Path,
 };
-pub(crate) const URI: &str = "mon-bundled://asr-v1/asr-runtime.tar";
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Index {
