@@ -78,9 +78,7 @@ struct CaptureSession {
       if(lane.preparation){
         // Expiry wins over a result first observed after the deadline. Such a
         // result is never allowed to restart a timed-out or stopped input.
-        if(lane.preparation_schedule.timed_out(now)){
-          lane.preparation_schedule.initial_resolved=true;lane.acquisition_failed("acquisition_timeout",true,now);
-        }
+        lane.check_preparation_timeout(now);
         if(!lane.preparation_schedule.cancelled){
           if(!microphone&&s.pid&&!process_is_running(application_process.value)){
             lane.acquisition_failed("application_unavailable",true,now);return;
