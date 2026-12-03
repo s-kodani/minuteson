@@ -2,8 +2,6 @@ name: Security validation
 
 on:
   pull_request:
-  schedule:
-    - cron: '30 0 * * *'
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -39,6 +37,7 @@ jobs:
         env:
           MON_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           MON_FULL: ${{ inputs.full || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+          MON_MAIN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           MON_SECURITY_PR: ${{ github.event_name == 'pull_request' && inputs.source_ref == '' }}
         run: python3 tools/mon_ci_scope.py
   policy:
