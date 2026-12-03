@@ -201,7 +201,7 @@ pub struct Storage {
     #[cfg(any(target_os = "macos", windows))]
     wav_history: Option<std::sync::Arc<backup::relocation::wav::Aliases>>,
     #[cfg(any(target_os = "macos", windows))]
-    _reset_guard: std::sync::Arc<crate::bootstrap::reset::RootLease>,
+    _reset_guard: std::sync::Arc<mon_native::root_lease::RootLease>,
 }
 
 #[cfg(test)]
@@ -330,7 +330,7 @@ impl Storage {
     pub(crate) fn open_for_reset(
         root: PathBuf,
         models: PathBuf,
-        guard: std::sync::Arc<crate::bootstrap::reset::RootLease>,
+        guard: std::sync::Arc<mon_native::root_lease::RootLease>,
     ) -> Result<Self, Box<dyn Error>> {
         Self::open_inner(
             root,
@@ -583,7 +583,7 @@ impl Storage {
             &crate::bootstrap::recovery::Admission,
         >,
         #[cfg(any(target_os = "macos", windows))] reset_guard: Option<
-            std::sync::Arc<crate::bootstrap::reset::RootLease>,
+            std::sync::Arc<mon_native::root_lease::RootLease>,
         >,
         #[cfg(any(target_os = "macos", windows))] restored_models: Option<
             crate::bootstrap::salvage::ModelBinding,
@@ -608,7 +608,7 @@ impl Storage {
                 guard.verify(&root)?;
                 guard
             }
-            None => crate::bootstrap::reset::RootLease::acquire(&root, false)?,
+            None => mon_native::root_lease::RootLease::acquire(&root, false)?,
         };
         #[cfg(any(unix, windows))]
         let root_directory = deletion::fs::RootAnchor::directory(&root)?;

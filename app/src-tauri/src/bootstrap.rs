@@ -2,6 +2,10 @@
 //! copy, deletion, or activation of an unverified relocation destination.
 use crate::native_fs::Metadata;
 use crate::storage::Storage;
+use mon_native::root_lease::{
+    files::{absolute, directory, regular},
+    Identity,
+};
 #[cfg(windows)]
 use mon_native::windows_io;
 use serde::{Deserialize, Serialize};
@@ -18,7 +22,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 #[cfg(windows)]
 use std::os::windows::fs::OpenOptionsExt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use uuid::Uuid;
 #[cfg(windows)]
@@ -93,78 +97,6 @@ impl From<StartupStorageError> for String {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct Identity {
-    device: u64,
-    inode: u64,
-    birth_ns: u64,
-}
-impl Identity {
-    fn read(m: &Metadata) -> Result<Self, String> {
-        Ok(Self {
-            device: m.dev(),
-            inode: m.ino(),
-            birth_ns: m
-                .created()
-                .map_err(|e| e.to_string())?
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_err(|e| e.to_string())?
-                .as_nanos()
-                .try_into()
-                .map_err(|_| "保存先の実体時刻が範囲外です")?,
-        })
-    }
-    fn matches(&self, m: &Metadata) -> bool {
-        Self::read(m).is_ok_and(|i| i == *self)
-    }
-    fn tuple(&self) -> (u64, u64, u64) {
-        (self.device, self.inode, self.birth_ns)
-    }
-    fn same_persistent(&self, current: &Self) -> bool {
-        mon_native::identity::matches_persistent_identity(
-            self.tuple(),
-            current.tuple(),
-            cfg!(target_os = "macos"),
-        )
-    }
-    /// 保存済み証拠を照合し、操作中の厳密な再確認に使う現在値を返す。
-    fn admit(&self, metadata: &Metadata, changed: &str) -> Result<Self, String> {
-        let current = Self::read(metadata)?;
-        if !self.same_persistent(&current) {
-            return Err(changed.into());
-        }
-        Ok(current)
-    }
-}
-fn absolute(path: &Path) -> Result<(), String> {
-    if !path.is_absolute()
-        || path
-            .to_str()
-            .is_none_or(|p| p.len() > 4096 || p.contains('\0'))
-        || path.components().any(|c| {
-            !matches!(
-                c,
-                Component::Prefix(_) | Component::RootDir | Component::Normal(_)
-            )
-        })
-    {
-        return Err("起動設定の保存先には正規化した絶対パスが必要です".into());
-    }
-    Ok(())
-}
-fn directory(path: &Path) -> Result<Metadata, String> {
-    absolute(path)?;
-    let m = crate::native_fs::symlink_metadata(path)
-        .map_err(|e| format!("保存先を確認できません。空の保存先へ切り替えません: {e}"))?;
-    if !m.is_dir() || path.canonicalize().map_err(|e| e.to_string())? != path {
-        return Err("保存先の実体または親が変更されています。データを保持します".into());
-    }
-    Ok(m)
-}
-fn regular(m: &Metadata, private: bool) -> bool {
-    m.is_file() && m.nlink() == 1 && (!private || m.mode() & 0o077 == 0)
-}
 fn hash(bytes: &[u8]) -> String {
     mon_core::hash::sha256_hex(bytes)
 }

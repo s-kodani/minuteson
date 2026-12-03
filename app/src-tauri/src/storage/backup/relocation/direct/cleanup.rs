@@ -152,7 +152,7 @@ impl Plan {
         if Identity::read(&directory(&self.source)?)? != self.source_identity {
             return Err("旧保存先の実体が変わっています".into());
         }
-        let lease = crate::bootstrap::reset::RootLease::acquire(&self.source, false)?;
+        let lease = mon_native::root_lease::RootLease::acquire(&self.source, false)?;
         // 旧DBが移動後に編集された場合、そこから参照されるファイルも保持する。
         let mut controls = BTreeMap::new();
         for entry in self.files.iter().filter(|file| file.target.is_none()) {
@@ -290,6 +290,6 @@ pub(crate) fn run(
         .write_all(expected.as_bytes())
         .map_err(|e| e.to_string())?;
     seal_written_file(&temporary, marker)?;
-    crate::bootstrap::reset::rename(&temporary, &done, false)?;
+    mon_native::root_lease::files::rename(&temporary, &done, false)?;
     Ok(plan.notice())
 }

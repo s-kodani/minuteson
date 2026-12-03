@@ -231,15 +231,7 @@ impl FlacAudio {
         let decoder = symphonia::default::get_codecs()
             .make(&parameters, &DecoderOptions::default())
             .map_err(|e| e.to_string())?;
-        let format = PcmFormat {
-            sample_rate: rate,
-            channels,
-            frames,
-            data_offset: 0,
-            bytes_per_frame: channels * 4,
-            float: true,
-            little_endian: true,
-        };
+        let format = PcmFormat::decoded_flac(rate, channels, frames);
         check_cancelled(cancelled)?;
         Ok((
             format,
@@ -384,15 +376,7 @@ impl FlacAudio {
         let decoder = symphonia::default::get_codecs()
             .make(&parameters, &DecoderOptions::default())
             .map_err(|e| e.to_string())?;
-        let format = PcmFormat {
-            sample_rate: rate,
-            channels,
-            frames,
-            data_offset: 0,
-            bytes_per_frame: channels * 4,
-            float: true,
-            little_endian: true,
-        };
+        let format = PcmFormat::decoded_flac(rate, channels, frames);
         Ok((
             format,
             Self {

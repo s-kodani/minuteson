@@ -41,7 +41,7 @@ mod model_inspection;
 mod model_license;
 mod model_official_catalog;
 mod model_placement;
-mod native_fs;
+use mon_native::fs as native_fs;
 mod operation_observation;
 #[cfg(target_os = "windows")]
 mod platform_dialog;
