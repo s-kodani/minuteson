@@ -1,45 +1,17 @@
 //! Read-only manual package preflight. Never executes package binaries, installs
 //! files, modifies jobs/settings, accesses the network, or grants AI readiness.
 use crate::native_fs::Metadata;
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::fs::{File, OpenOptions};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use mon_models::inspection::{check_file_size, decode_manifest, MAX_MANIFEST};
+pub(crate) use mon_models::inspection::{review_hash, FileReport, Report};
 pub(crate) use mon_models::manifest::{relative, PackageManifestExt, MANIFEST};
-const MAX_MANIFEST: usize = 65_536;
 
 pub(crate) use mon_contracts::{Engine, PackageFile, PackageManifest, Role, Target};
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct FileReport {
-    pub relative_path: String,
-    pub role: Role,
-    pub actual_size: u64,
-    pub actual_hash: String,
-    pub expected_size_checked: bool,
-    pub expected_hash_checked: bool,
-}
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Report {
-    pub manifest: PackageManifest,
-    pub manifest_hash: String,
-    pub files: Vec<FileReport>,
-    pub total_bytes: u64,
-    pub review_hash: String,
-    // Hash consistency and a declared target do not prove binary/model loading,
-    // publisher authenticity, redistribution rights, performance, or quality.
-    pub engine_compatibility: &'static str,
-    pub publisher_authenticity: &'static str,
-    pub installed: bool,
-    pub ready: bool,
-}
-
 fn check(cancelled: &impl Fn() -> bool) -> Result<(), String> {
     if cancelled() {
         Err("モデルの事前検査を取り消しました".into())
@@ -196,11 +168,7 @@ fn inspect_for_target(
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
     manifest_file.verify()?;
-    if bytes.len() > MAX_MANIFEST {
-        return Err("モデルmanifestは64KiB以内です".into());
-    }
-    let manifest: PackageManifest =
-        serde_json::from_slice(&bytes).map_err(|e| format!("モデルmanifestを読めません: {e}"))?;
+    let manifest = decode_manifest(&bytes)?;
     let report = inspect_bytes(&root, manifest, &bytes, target, cancelled)?;
     manifest_file.verify()?;
     Ok(report)
@@ -251,12 +219,7 @@ fn inspect_bytes(
         check(cancelled)?;
         let mut source = Source::open(root, &entry.relative_path)?;
         let size = source.before.len();
-        if size == 0 || size > i64::MAX as u64 || entry.expected_size.is_some_and(|n| n != size) {
-            return Err(format!(
-                "モデルファイルの容量が一致しません: {}",
-                entry.relative_path
-            ));
-        }
+        check_file_size(entry, size)?;
         let actual_hash = crate::local_engine::verification::hash(
             &source.path,
             &mut source.file,
@@ -264,58 +227,19 @@ fn inspect_bytes(
             true,
         )?;
         source.verify()?;
-        if entry
-            .expected_hash
-            .as_ref()
-            .is_some_and(|h| *h != actual_hash)
-        {
-            return Err(format!(
-                "モデルファイルのSHA・容量が一致しません: {}",
-                entry.relative_path
-            ));
-        }
+        let file = FileReport::from_observation(entry, size, actual_hash)?;
         total = total
             .checked_add(size)
             .filter(|n| *n <= i64::MAX as u64)
             .ok_or("モデルパッケージ容量が範囲外です")?;
-        files.push(FileReport {
-            relative_path: entry.relative_path.clone(),
-            role: entry.role,
-            actual_size: size,
-            actual_hash,
-            expected_size_checked: entry.expected_size.is_some(),
-            expected_hash_checked: entry.expected_hash.is_some(),
-        });
+        files.push(file);
         sources.push(source);
     }
     check(cancelled)?;
     for source in &sources {
         source.verify()?;
     }
-    let review_hash = review_hash(&manifest, &mon_core::hash::sha256_hex(&bytes), &files)?;
-    Ok(Report {
-        manifest,
-        manifest_hash: mon_core::hash::sha256_hex(&bytes),
-        files,
-        total_bytes: total,
-        review_hash,
-        engine_compatibility: "not_verified",
-        publisher_authenticity: "not_verified",
-        installed: false,
-        ready: false,
-    })
-}
-
-// Binds consent to every observed byte, even without publisher hashes. It does
-// not authenticate a publisher or authorize executing any imported binary.
-pub(crate) fn review_hash(
-    manifest: &PackageManifest,
-    manifest_hash: &str,
-    files: &[FileReport],
-) -> Result<String, String> {
-    let bytes =
-        serde_json::to_vec(&(1_u32, manifest, manifest_hash, files)).map_err(|e| e.to_string())?;
-    Ok(mon_core::hash::sha256_hex(bytes))
+    Report::from_verified_files(manifest, bytes, files, total)
 }
 
 type Active = Option<(String, Arc<AtomicBool>)>;
