@@ -1,11 +1,14 @@
-use super::{now_ms, ExecutionProgress, JobKind, JobSnapshot, JobSpec, MAX_CHECKPOINT_BYTES};
+use super::{
+    checkpoint_hash, now_ms, valid_hash, ExecutionProgress, JobKind, JobSnapshot, JobSpec,
+    MAX_CHECKPOINT_BYTES,
+};
 use crate::current_formats::{
     continuous_transcription, ContinuousMode, CONTINUOUS_TRANSCRIPTION, WHISPER_WHOLE_MODE,
 };
 use crate::transcription::whisper_whole_job;
+use mon_core::job::fixed_spec_hash;
 use rusqlite::{params, Connection, OptionalExtension, Row, Statement, Transaction};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::{collections::HashMap, sync::Mutex};
 use uuid::Uuid;
 
@@ -709,20 +712,6 @@ fn retry_spec_hash(spec: &JobSpec, source: &str, attempt: i64) -> Result<String,
     fixed_spec_hash(spec, Some(source), attempt)
 }
 
-fn fixed_spec_hash(spec: &JobSpec, source: Option<&str>, attempt: i64) -> Result<String, String> {
-    match source {
-        None if attempt == 1 => Ok(hash_bytes(
-            b"mon-job-spec-v1",
-            &serde_json::to_vec(spec).map_err(|e| e.to_string())?,
-        )),
-        Some(source) if attempt > 1 => Ok(hash_bytes(
-            b"mon-job-retry-spec-v1",
-            &serde_json::to_vec(&(spec, source, attempt)).map_err(|e| e.to_string())?,
-        )),
-        _ => Err("処理の再試行情報が不正です".into()),
-    }
-}
-
 pub(super) fn validate_job_input(
     connection: &Connection,
     meeting_id: &str,
@@ -769,27 +758,4 @@ pub(in crate::storage) fn verify_latest_checkpoint(
         None if job.1 == 0 => Ok(()),
         _ => Err("処理の再開情報が変更されています".into()),
     }
-}
-
-pub(in crate::storage) fn valid_hash(hash: &str) -> bool {
-    hash.len() == 64
-        && hash
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-}
-
-pub(in crate::storage) fn hash_bytes(domain: &[u8], bytes: &[u8]) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(domain);
-    hasher.update(bytes);
-    mon_core::hash::sha256_output_hex(hasher.finalize())
-}
-
-pub(in crate::storage) fn checkpoint_hash(spec_hash: &str, units: i64, json: &str) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(b"mon-job-checkpoint-v1");
-    hasher.update(spec_hash.as_bytes());
-    hasher.update(units.to_be_bytes());
-    hasher.update(json.as_bytes());
-    mon_core::hash::sha256_output_hex(hasher.finalize())
 }

@@ -77,8 +77,9 @@ pub(crate) async fn regenerate_transcription(
             let flow =
                 AnalysisController::with_model_preparation(&app, None, &|| false, |lease| {
                     app.state::<capture_test::CaptureTests>().require_empty()?;
-                    app.state::<Storage>()
-                        .regenerate_analysis(&request, &|| lease.cancelled())
+                    crate::analysis_flow::regenerate(&app.state::<Storage>(), &request, &|| {
+                        lease.cancelled()
+                    })
                 })?;
             let _ = app.emit("analysis-flow-changed", flow.clone());
             Ok(flow)

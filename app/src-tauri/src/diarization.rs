@@ -9,9 +9,7 @@ use crate::analysis_worker::{
     job_context::JobContext,
     runners::{FollowUpError, JobRunner},
 };
-use crate::storage::model_profiles::jobs::FixedModel;
 use crate::storage::model_profiles::jobs::{self as managed, Execution};
-use crate::storage::{NotificationCheck, NotificationOutput};
 use mon_contracts::ProcessingError;
 pub(crate) mod sherpa;
 pub(crate) mod timeline;
@@ -26,12 +24,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 use timeline::{Attribution, Timeline};
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct TrackSettings {
-    pub track_id: String,
-    pub num_speakers: Option<u32>,
-}
+pub(crate) use mon_core::job::TrackSettings;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -332,17 +325,6 @@ fn checked_checkpoint(
 pub(crate) struct Runner;
 
 impl JobRunner for Runner {
-    fn fixed_model(&self) -> FixedModel {
-        FixedModel::Sherpa("diarization")
-    }
-
-    fn notification_output(
-        &self,
-        check: NotificationCheck<'_>,
-    ) -> Result<NotificationOutput, String> {
-        check.analysis()
-    }
-
     fn run(&self, context: &JobContext<'_>) -> Result<(), ProcessingError> {
         known::run(context, &|runtime| {
             context.emit("diarization-runtime-progress", runtime);

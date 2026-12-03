@@ -2,7 +2,7 @@
 //! protocol passed, not an applied profile or availability on another host.
 use super::*;
 use crate::model_compatibility::{canonical_id, CheckState, CheckSummary, ProbeReport};
-use crate::model_placement::PlacementRecord;
+use mon_models::placement::PlacementRecord;
 
 pub(super) struct SavedCheck {
     pub summary: CheckSummary,

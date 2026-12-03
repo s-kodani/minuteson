@@ -3,7 +3,7 @@
 use super::*;
 use crate::model_compatibility::{canonical_id, CheckState};
 use crate::model_inspection::{Engine, Role};
-use crate::model_placement::PlacementRecord;
+use mon_models::placement::PlacementRecord;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) mod jobs;

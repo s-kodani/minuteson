@@ -595,7 +595,8 @@ fn managed_jobs_flow_freezes_both_engines_and_handoffs_use_old_proof_after_new_a
     let original = flow.plan.clone().unwrap();
     assert!(original["whisperManaged"].is_object());
     assert!(original["sherpaManaged"].is_object());
-    let old = crate::analysis_flow::saved_plan(original.clone(), "standard").unwrap();
+    let old =
+        crate::storage::analysis_flows::plan::saved_plan(original.clone(), "standard").unwrap();
     let i = f.add(Engine::Whisper, true, false);
     f.apply(i, ProfileName::Standard);
     f.storage.acquire_local_inference_job().unwrap().unwrap();
@@ -638,7 +639,8 @@ fn cpu_thread_tuning_keeps_started_flow_conditions_and_new_jobs_use_new_threads(
         .unwrap();
     let flow = f.storage.analysis_flow(&f.meeting).unwrap().unwrap();
     let original = flow.plan.clone().unwrap();
-    let old = crate::analysis_flow::saved_plan(original.clone(), "standard").unwrap();
+    let old =
+        crate::storage::analysis_flows::plan::saved_plan(original.clone(), "standard").unwrap();
     let package = f
         .packages
         .iter()
@@ -942,7 +944,8 @@ fn automatic_merge_tuning_keeps_started_flow_conditions_and_new_jobs_use_new_thr
         .unwrap();
     let flow = f.storage.analysis_flow(&f.meeting).unwrap().unwrap();
     let original = flow.plan.clone().unwrap();
-    let old = crate::analysis_flow::saved_plan(original.clone(), "standard").unwrap();
+    let old =
+        crate::storage::analysis_flows::plan::saved_plan(original.clone(), "standard").unwrap();
     let package = f
         .packages
         .iter()

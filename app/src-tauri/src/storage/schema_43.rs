@@ -187,7 +187,7 @@ pub(crate) fn transcription_parameters(
 
 pub(crate) fn read_analysis_flow_plan(
     mut value: serde_json::Value,
-) -> Result<crate::analysis_flow::Plan, String> {
+) -> Result<crate::storage::analysis_flows::plan::Plan, String> {
     if let Some(engine) = value
         .get_mut("whisper")
         .and_then(serde_json::Value::as_object_mut)

@@ -1,11 +1,8 @@
 //! The voice domain owns the shape of its completed checkpoint.
-use crate::storage::JobSnapshot;
+use crate::job::JobSnapshot;
 use serde_json::Value;
 
-pub(crate) fn validate_notification(
-    job: &JobSnapshot,
-    checkpoint: Option<&Value>,
-) -> Result<(), String> {
+pub fn validate_notification(job: &JobSnapshot, checkpoint: Option<&Value>) -> Result<(), String> {
     if checkpoint.and_then(|c| c["voiceResult"].as_bool()) != Some(true)
         || job.completed_units != 1
         || job.total_units != Some(1)

@@ -6,6 +6,7 @@ use crate::generation::llama::LlamaConfig;
 use crate::local_engine::Fingerprint;
 use crate::model_compatibility::ProbeReport;
 use crate::transcription::asr::AsrConfig;
+use mon_models::job::FixedModel;
 use serde_json::{json, Value};
 
 #[cfg(test)]
@@ -460,57 +461,39 @@ fn current(
     Ok(None)
 }
 
-/// 固定入力のどこにネイティブモデルの実行条件があるかを表す。
-#[derive(Clone, Copy)]
-pub(crate) enum FixedModel {
-    Asr,
-    Sherpa(&'static str),
-    Llama,
-}
-
-impl FixedModel {
-    fn parameters(self, parameters: &Value) -> &Value {
-        match self {
-            Self::Asr => parameters,
-            Self::Sherpa(group) => &parameters[group],
-            Self::Llama => &parameters["generation"],
+fn with_execution<T>(
+    model: FixedModel,
+    parameters: &Value,
+    run: impl FnOnce(Execution<'_>) -> Result<T, String>,
+) -> Result<T, String> {
+    let parameters = model.parameters(parameters);
+    let engine = parameters["engine"].clone();
+    match model {
+        FixedModel::Asr => {
+            let engine = if crate::current_formats::continuous_transcription(parameters)
+                == Some(crate::current_formats::ContinuousMode::WhisperWholeInput)
+            {
+                crate::transcription::whisper_whole_job::fixed_engine(parameters)?
+            } else {
+                serde_json::from_value(
+                    super::super::schema_43::transcription_parameters(parameters)?["engine"]
+                        .clone(),
+                )
+                .map_err(|e| e.to_string())?
+            };
+            run(Execution::Asr(&engine))
         }
-    }
-
-    fn with_execution<T>(
-        self,
-        parameters: &Value,
-        run: impl FnOnce(Execution<'_>) -> Result<T, String>,
-    ) -> Result<T, String> {
-        let parameters = self.parameters(parameters);
-        let engine = parameters["engine"].clone();
-        match self {
-            Self::Asr => {
-                let engine = if crate::current_formats::continuous_transcription(parameters)
-                    == Some(crate::current_formats::ContinuousMode::WhisperWholeInput)
-                {
-                    crate::transcription::whisper_whole_job::fixed_engine(parameters)?
-                } else {
-                    serde_json::from_value(
-                        super::super::schema_43::transcription_parameters(parameters)?["engine"]
-                            .clone(),
-                    )
-                    .map_err(|e| e.to_string())?
-                };
-                run(Execution::Asr(&engine))
-            }
-            Self::Sherpa(_) => {
-                let engine = serde_json::from_value(engine).map_err(|e| e.to_string())?;
-                run(Execution::Sherpa(&engine))
-            }
-            Self::Llama => {
-                let engine = serde_json::from_value(engine).map_err(|e| e.to_string())?;
-                let budget = parameters["promptBudget"]
-                    .as_u64()
-                    .and_then(|b| usize::try_from(b).ok())
-                    .ok_or("入力上限がありません")?;
-                run(Execution::Llama(&engine, budget))
-            }
+        FixedModel::Sherpa(_) => {
+            let engine = serde_json::from_value(engine).map_err(|e| e.to_string())?;
+            run(Execution::Sherpa(&engine))
+        }
+        FixedModel::Llama => {
+            let engine = serde_json::from_value(engine).map_err(|e| e.to_string())?;
+            let budget = parameters["promptBudget"]
+                .as_u64()
+                .and_then(|b| usize::try_from(b).ok())
+                .ok_or("入力上限がありません")?;
+            run(Execution::Llama(&engine, budget))
         }
     }
 }
@@ -535,7 +518,7 @@ fn flow_selection(
     if operation != format!("flow:{}:{kind}", flow.id) || profile != flow.profile {
         return Err("解析工程の由来が一致しません".into());
     }
-    let plan = crate::analysis_flow::saved_plan(
+    let plan = crate::storage::analysis_flows::plan::saved_plan(
         flow.plan.ok_or("解析工程の固定条件がありません")?,
         profile,
     )?;
@@ -712,9 +695,9 @@ impl Storage {
                 let (spec, _) = super::super::jobs::read_fixed_input(&db, &id)?;
                 if spec.meeting_id != meeting
                     || spec.profile_snapshot["profile"] != profile
-                    || !crate::analysis_worker::runners::get(spec.kind)
-                        .fixed_model()
-                        .with_execution(&spec.parameters, |e| Ok(execution.same_conditions(&e)))?
+                    || !with_execution(FixedModel::for_kind(spec.kind), &spec.parameters, |e| {
+                        Ok(execution.same_conditions(&e))
+                    })?
                 {
                     return Err("同じ操作IDで異なるモデル条件が指定されました".into());
                 }
@@ -735,7 +718,7 @@ impl Storage {
 }
 
 pub(in crate::storage) fn gate(db: &Connection, spec: &JobSpec) -> Result<(), String> {
-    let model = crate::analysis_worker::runners::get(spec.kind).fixed_model();
+    let model = FixedModel::for_kind(spec.kind);
     let native = matches!(
         spec.profile_snapshot["profile"].as_str(),
         Some("standard" | "high_accuracy")
@@ -746,7 +729,7 @@ pub(in crate::storage) fn gate(db: &Connection, spec: &JobSpec) -> Result<(), St
         }
         return Ok(());
     }
-    model.with_execution(&spec.parameters, |e| {
+    with_execution(model, &spec.parameters, |e| {
         validate(&spec.profile_snapshot, e)?;
         let profile = spec.profile_snapshot["profile"]
             .as_str()
@@ -772,7 +755,7 @@ pub(in crate::storage) fn gate_plan(
     profile: &str,
     value: &Value,
 ) -> Result<(), String> {
-    let plan = crate::analysis_flow::saved_plan(value.clone(), profile)?;
+    let plan = crate::storage::analysis_flows::plan::saved_plan(value.clone(), profile)?;
     if current(db, profile, &Execution::Asr(&plan.whisper))?.map(|(s, _)| s) != plan.whisper_managed
         || current(db, profile, &Execution::Sherpa(&plan.sherpa))?.map(|(s, _)| s)
             != plan.sherpa_managed

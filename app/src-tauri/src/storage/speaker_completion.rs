@@ -680,22 +680,24 @@ pub(in crate::storage) mod tests;
 
 // Domain publication checks use the same read transaction as the notification
 // dispatcher; a valid historical job alone does not prove saved output content.
-impl crate::speaker_completion::result::OutputResolver for Transaction<'_> {
-    fn verify(&self, job: &JobSnapshot, id: &str) -> Result<(), String> {
-        let valid:bool=self.query_row("SELECT EXISTS(SELECT 1 FROM analysis_revisions WHERE id=?1 AND meeting_id=?2 AND json_extract(config_json,'$.speakerCompletion.jobId')=?3)",params![id,job.meeting_id,job.id],|r|r.get(0)).map_err(|e|e.to_string())?;
-        if !valid {
-            return Err("話者補完の保存版が一致しません".into());
-        }
-        let stored: String = self
-            .query_row(
-                "SELECT content_hash FROM analysis_revisions WHERE id=?1",
-                [id],
-                |r| r.get(0),
-            )
-            .map_err(|e| e.to_string())?;
-        if stored != super::revisions::analysis_content_hash(self, id)? {
-            return Err("話者補完の保存版の内容が変わっています".into());
-        }
-        Ok(())
+pub(in crate::storage) fn verify_notification_output(
+    tx: &Transaction<'_>,
+    job: &JobSnapshot,
+    id: &str,
+) -> Result<(), String> {
+    let valid:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM analysis_revisions WHERE id=?1 AND meeting_id=?2 AND json_extract(config_json,'$.speakerCompletion.jobId')=?3)",params![id,job.meeting_id,job.id],|r|r.get(0)).map_err(|e|e.to_string())?;
+    if !valid {
+        return Err("話者補完の保存版が一致しません".into());
     }
+    let stored: String = tx
+        .query_row(
+            "SELECT content_hash FROM analysis_revisions WHERE id=?1",
+            [id],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if stored != super::revisions::analysis_content_hash(tx, id)? {
+        return Err("話者補完の保存版の内容が変わっています".into());
+    }
+    Ok(())
 }

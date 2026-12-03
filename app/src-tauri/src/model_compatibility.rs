@@ -61,9 +61,7 @@ pub(crate) struct ProbeReport {
     pub artifacts: Vec<Artifact>,
     pub elapsed_ms: u64,
 }
-pub(crate) fn canonical_id(value: &str) -> bool {
-    uuid::Uuid::parse_str(value).is_ok_and(|id| id.to_string() == value)
-}
+pub(crate) use mon_models::placement::canonical_id;
 fn hash(value: &str) -> bool {
     value.len() == 64
         && value

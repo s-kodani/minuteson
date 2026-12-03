@@ -155,7 +155,7 @@ fn replay(db: &Connection, request: &Request) -> Result<Option<AnalysisFlow>, St
     if flow.id != request.operation_id {
         return Ok(None);
     }
-    let plan = crate::analysis_flow::saved_plan(
+    let plan = crate::storage::analysis_flows::plan::saved_plan(
         flow.plan.clone().ok_or("再生成の固定条件がありません")?,
         &flow.profile,
     )?;
@@ -190,6 +190,8 @@ impl Storage {
         &self,
         request: &Request,
         cancelled: &impl Fn() -> bool,
+        prepare_plan: impl FnOnce() -> Result<super::plan::Plan, String>,
+        progress: impl Fn(&str, Option<u64>, Option<u64>),
     ) -> Result<AnalysisFlow, String> {
         self.require_data_writable()?;
         super::super::recordings::SpeakerCounts::validate_count(request.num_speakers)?;
@@ -217,22 +219,10 @@ impl Storage {
             self.diarization_preferences()?.lock_version,
         );
         self.ensure_meeting_mix(&request.meeting_id, cancelled, &|done, total| {
-            crate::analysis_preparation::update(
-                &request.meeting_id,
-                &request.operation_id,
-                "mix",
-                Some(done),
-                Some(total),
-            )
+            progress("mix", Some(done), Some(total))
         })?;
-        crate::analysis_preparation::update(
-            &request.meeting_id,
-            &request.operation_id,
-            "verifying",
-            None,
-            None,
-        );
-        let mut plan = crate::analysis_flow::prepare(self, "standard", cancelled)?;
+        progress("verifying", None, None);
+        let mut plan = prepare_plan()?;
         plan.replacement = request.expected.target.clone();
         if let Some(num_speakers) = request.num_speakers {
             let source = self.recorded_analysis_input(&request.meeting_id)?.0;

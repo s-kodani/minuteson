@@ -1,17 +1,9 @@
 use super::job_context::JobContext;
-use crate::storage::model_profiles::jobs::FixedModel;
-use crate::storage::{JobKind, JobSnapshot, NotificationCheck, NotificationOutput};
+use crate::storage::{JobKind, JobSnapshot};
 use mon_contracts::{JobState, ProcessingError};
 
 pub(crate) trait JobRunner {
     fn run(&self, context: &JobContext<'_>) -> Result<(), ProcessingError>;
-
-    fn fixed_model(&self) -> FixedModel;
-
-    fn notification_output(
-        &self,
-        check: NotificationCheck<'_>,
-    ) -> Result<NotificationOutput, String>;
 
     fn after_success(
         &self,

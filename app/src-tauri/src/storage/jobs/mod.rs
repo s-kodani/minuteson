@@ -1,69 +1,23 @@
 use super::*;
 use rusqlite::TransactionBehavior;
-use serde::Deserialize;
 use serde_json::Value;
 
 mod notification_output;
 mod store;
 
-pub(crate) use notification_output::NotificationCheck;
+use notification_output::NotificationCheck;
 pub(super) use store::JobStore;
 pub(super) use store::{
-    audio_job_kinds, checkpoint_hash, enqueue_in_transaction, hash_bytes, initial_operation,
-    load_job, read_fixed_input, unreserved_audio_job_sql, valid_hash, verify_latest_checkpoint,
+    audio_job_kinds, enqueue_in_transaction, initial_operation, load_job, read_fixed_input,
+    unreserved_audio_job_sql, verify_latest_checkpoint,
 };
 use store::{job_from_row, require_audio_source, validate_job_input, RetryEnqueue};
 
 const MAX_CHECKPOINT_BYTES: usize = 1024 * 1024;
 
-pub use mon_contracts::{JobKind, JobState, PauseReason};
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct JobSpec {
-    pub meeting_id: String,
-    pub kind: JobKind,
-    pub operation_id: String,
-    pub input_analysis_id: Option<String>,
-    pub input_hash: String,
-    pub profile_snapshot: Value,
-    pub parameters: Value,
-    pub total_units: Option<i64>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct ExecutionProgress {
-    pub phase: String,
-    pub completed: usize,
-    pub total: usize,
-    pub phase_completed: usize,
-    pub phase_total: usize,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct JobSnapshot {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub execution_progress: Option<ExecutionProgress>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub whisper_whole_input: bool,
-    pub id: String,
-    pub meeting_id: String,
-    pub kind: JobKind,
-    pub state: JobState,
-    pub operation_id: String,
-    pub input_hash: String,
-    pub spec_hash: String,
-    pub completed_units: i64,
-    pub total_units: Option<i64>,
-    pub error_code: Option<String>,
-    pub created_at: i64,
-    pub updated_at: i64,
-    pub output_analysis_id: Option<String>,
-    pub pause_reason: Option<PauseReason>,
-    pub retry_of_job_id: Option<String>,
-    pub attempt: i64,
-}
+pub(super) use mon_core::hash::is_sha256_hex as valid_hash;
+pub(super) use mon_core::job::{checkpoint_hash, hash_bytes};
+pub use mon_core::job::{ExecutionProgress, JobKind, JobSnapshot, JobSpec, JobState, PauseReason};
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -107,8 +61,7 @@ impl Storage {
             return Err("通知対象の処理は成功していません".into());
         }
         let (spec, checkpoint) = read_fixed_input(&tx, job_id)?;
-        crate::analysis_worker::runners::get(job.kind)
-            .notification_output(NotificationCheck::new(&tx, job, spec, checkpoint))
+        NotificationCheck::new(&tx, job, spec, checkpoint).verify()
     }
 
     pub(crate) fn resume_recording_jobs(&self) -> Result<(), String> {
@@ -512,8 +465,7 @@ impl Storage {
         if verified_spec.kind == JobKind::Transcription {
             super::schema_43::verify_transcription_can_run(&verified_spec.parameters)?;
         }
-        if crate::generation::markdown_job::is_markdown(verified_spec)
-            && !super::minutes_markdown::uuid(operation_id)
+        if mon_core::job::is_markdown(verified_spec) && !super::minutes_markdown::uuid(operation_id)
         {
             return Err("議事録Markdown再試行の操作IDが不正です".into());
         }

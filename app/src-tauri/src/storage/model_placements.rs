@@ -1,7 +1,8 @@
 //! Metadata is fixed before copy. File readiness records verified placement,
 //! not engine compatibility; package readiness is never granted by this module.
 use super::*;
-use crate::model_placement::{CatalogEntry, PlacementReceipt, PlacementRecord};
+use crate::model_placement::{CatalogEntry, PlacementReceipt};
+use mon_models::placement::PlacementRecord;
 
 fn bytes(record: &PlacementRecord) -> Result<(String, String), String> {
     record.validate()?;

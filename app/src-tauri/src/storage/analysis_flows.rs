@@ -1,6 +1,7 @@
 use super::*;
 use rusqlite::Transaction;
 use serde_json::Value;
+pub(crate) mod plan;
 pub(crate) mod regeneration;
 
 #[derive(Clone, Debug, Serialize)]
@@ -137,7 +138,7 @@ impl Storage {
                 });
             }
         }
-        crate::analysis_flow::checked_speaker_counts(&counts)
+        mon_core::job::checked_speaker_counts(&counts)
     }
 
     /// Finish the initial flow and publish its utterances atomically. The
@@ -202,7 +203,7 @@ impl Storage {
                 |r| r.get(0),
             )
             .map_err(|e| e.to_string())?;
-        let plan = crate::analysis_flow::saved_plan(
+        let plan = crate::storage::analysis_flows::plan::saved_plan(
             current.plan.clone().ok_or("固定条件がありません")?,
             &current.profile,
         )?;

@@ -340,7 +340,7 @@ fn private_authorized_meeting_regeneration_commits_the_completed_transcript() {
         expected: store.regeneration_admission(&meeting).unwrap(),
         num_speakers: None,
     };
-    store.regenerate_analysis(&request, &|| false).unwrap();
+    crate::analysis_flow::regenerate(&store, &request, &|| false).unwrap();
     for kind in ["transcription", "diarization"] {
         let flow = crate::analysis_flow::advance_selected_for_test(&store, &meeting).unwrap();
         let expected = if kind == "transcription" {

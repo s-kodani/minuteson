@@ -1,14 +1,11 @@
 //! Decode and summarize this domain's historical completion receipt.
-use crate::storage::JobSnapshot;
+use crate::job::JobSnapshot;
 use serde_json::Value;
 
-pub(crate) trait OutputResolver {
-    fn verify(&self, job: &JobSnapshot, analysis_id: &str) -> Result<(), String>;
-}
-pub(crate) fn notification_summary(
+pub fn notification_summary(
     job: &JobSnapshot,
     checkpoint: Option<&Value>,
-    resolver: &impl OutputResolver,
+    verify_output: impl FnOnce(&JobSnapshot, &str) -> Result<(), String>,
 ) -> Result<Vec<String>, String> {
     let c = checkpoint.ok_or("話者補完の完了記録がありません")?;
     if c["completionResult"] != true
@@ -26,7 +23,7 @@ pub(crate) fn notification_summary(
         if count == 0 {
             return Err("話者補完の保存版が一致しません".into());
         }
-        resolver.verify(job, id)?;
+        verify_output(job, id)?;
     } else if count != 0 {
         return Err("話者補完の保存版がありません".into());
     }
@@ -80,7 +77,7 @@ mod tests {
         calls: Cell<usize>,
         accepted: bool,
     }
-    impl OutputResolver for Proof {
+    impl Proof {
         fn verify(&self, job: &JobSnapshot, id: &str) -> Result<(), String> {
             assert_eq!(job.meeting_id, "meeting");
             assert_eq!(job.id, "job");
@@ -101,7 +98,8 @@ mod tests {
         };
         let receipt = json!({"completionResult":true,"jobId":"job","updatedCount":2,"needsReviewCount":1,
             "outputAnalysisId":"analysis","skipped":{"manual":1,"future_reason":2}});
-        let result = notification_summary(&job(), Some(&receipt), &proof).unwrap();
+        let result =
+            notification_summary(&job(), Some(&receipt), |job, id| proof.verify(job, id)).unwrap();
         assert_eq!(proof.calls.get(), 1);
         assert_eq!(
             result,
@@ -112,18 +110,17 @@ mod tests {
                 "手動指定を保護：1件"
             ]
         );
-        assert!(notification_summary(
-            &job(),
-            Some(&receipt),
-            &Proof {
-                calls: Cell::new(0),
-                accepted: false
-            }
-        )
-        .is_err());
+        let rejected = Proof {
+            calls: Cell::new(0),
+            accepted: false,
+        };
+        assert!(
+            notification_summary(&job(), Some(&receipt), |job, id| rejected.verify(job, id))
+                .is_err()
+        );
         let mut bad = receipt.clone();
         bad["jobId"] = json!("other-job");
-        assert!(notification_summary(&job(), Some(&bad), &proof).is_err());
+        assert!(notification_summary(&job(), Some(&bad), |job, id| proof.verify(job, id)).is_err());
         assert_eq!(
             proof.calls.get(),
             1,
@@ -138,16 +135,17 @@ mod tests {
         };
         let receipt = json!({"completionResult":true,"jobId":"job","updatedCount":0,"outputAnalysisId":null,"skipped":{"manual":2}});
         assert_eq!(
-            notification_summary(&job(), Some(&receipt), &proof).unwrap()[0],
+            notification_summary(&job(), Some(&receipt), |job, id| proof.verify(job, id)).unwrap()
+                [0],
             "0件を補完、2件を見送りました"
         );
         assert_eq!(proof.calls.get(), 0);
         let mut bad = receipt.clone();
         bad["skipped"] = json!({"manual":u64::MAX,"missing_audio":1});
-        assert!(notification_summary(&job(), Some(&bad), &proof).is_err());
+        assert!(notification_summary(&job(), Some(&bad), |job, id| proof.verify(job, id)).is_err());
         bad = receipt.clone();
         bad["updatedCount"] = json!(1);
-        assert!(notification_summary(&job(), Some(&bad), &proof).is_err());
-        assert!(notification_summary(&job(), None, &proof).is_err());
+        assert!(notification_summary(&job(), Some(&bad), |job, id| proof.verify(job, id)).is_err());
+        assert!(notification_summary(&job(), None, |job, id| proof.verify(job, id)).is_err());
     }
 }

@@ -5,18 +5,15 @@ use crate::analysis_worker::{
 };
 use crate::diarization::{embedding, sherpa::SherpaConfig};
 use crate::local_engine::Fingerprint;
-use crate::storage::model_profiles::jobs::FixedModel;
 use crate::storage::{
     completion_preferences::CompletionPreferences, ExecutionProgress, JobSnapshot, Storage,
 };
-use crate::storage::{NotificationCheck, NotificationOutput};
 use crate::voice::{self, Window};
 use mon_contracts::ProcessingError;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 pub(crate) mod commands;
-pub(crate) mod result;
 
 pub(crate) const ALGORITHM: &str = "missing_turn_body_only_v3";
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -140,17 +137,6 @@ fn extract_target_features(
 pub(crate) struct Runner;
 
 impl JobRunner for Runner {
-    fn fixed_model(&self) -> FixedModel {
-        FixedModel::Sherpa("completion")
-    }
-
-    fn notification_output(
-        &self,
-        check: NotificationCheck<'_>,
-    ) -> Result<NotificationOutput, String> {
-        check.completion()
-    }
-
     fn run(&self, context: &JobContext<'_>) -> Result<(), ProcessingError> {
         run(context).map(|_| ()).map_err(ProcessingError::from)
     }

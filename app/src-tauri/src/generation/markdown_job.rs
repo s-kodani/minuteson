@@ -80,13 +80,6 @@ struct Output {
     batches: Vec<Vec<Artifact>>,
 }
 
-pub(crate) fn is_markdown(spec: &JobSpec) -> bool {
-    spec.kind == JobKind::MinutesGeneration
-        && matches!(
-            spec.parameters["generation"]["schemaVersion"].as_u64(),
-            Some(9)
-        )
-}
 pub(crate) fn enqueue(
     storage: &Storage,
     request: MinutesJobRequest,
