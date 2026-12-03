@@ -216,4 +216,5 @@ impl Storage {
 }
 
 #[cfg(test)]
+#[path = "../../storage_integration_tests/retained/meeting_audio/availability/tests.rs"]
 mod tests;

@@ -286,7 +286,10 @@ impl Storage {
 
     #[cfg(test)]
     pub(crate) fn review_partial_recording(&self, session_id: &str) -> Result<Review, String> {
-        self.review_partial_recording_checked(session_id, &crate::test_support::never_cancelled)
+        self.review_partial_recording_checked(
+            session_id,
+            &crate::storage::test_support::never_cancelled,
+        )
     }
 
     pub(crate) fn review_partial_recording_checked(
@@ -457,7 +460,7 @@ impl Storage {
         self.recover_partial_recording_checked(
             reviewed,
             confirmed,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
     }
 

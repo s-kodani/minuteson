@@ -37,10 +37,9 @@ pub(crate) mod job_history;
 mod jobs;
 pub(crate) mod markdown_exports;
 #[cfg(all(test, unix))]
+#[path = "storage_integration_tests/retained/markdown_generation_tests.rs"]
 pub(crate) mod markdown_generation_tests;
 pub(crate) mod meeting_access;
-#[cfg(test)]
-mod meeting_access_tests;
 pub(crate) mod meeting_audio;
 pub(crate) mod meeting_mix;
 mod meeting_playback;
@@ -71,6 +70,8 @@ mod salvage_schema;
 pub(crate) mod speaker_assignment_update;
 pub(crate) mod speaker_completion;
 pub(crate) mod startup_diagnostics;
+#[cfg(test)]
+pub(crate) mod test_support;
 pub(crate) mod transcript_consolidation;
 pub(crate) mod transcription;
 pub(crate) mod voice_preferences;

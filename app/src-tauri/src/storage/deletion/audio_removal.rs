@@ -912,5 +912,5 @@ fn run_inner(
 }
 
 #[cfg(all(test, unix))]
-#[path = "audio_removal_tests.rs"]
+#[path = "../../storage_integration_tests/retained/deletion/audio_removal_tests.rs"]
 mod tests;

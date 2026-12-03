@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 #[cfg(test)]
+#[path = "../../../storage_integration_tests/retained/recordings/legacy/clock/ending_tests.rs"]
 mod ending_tests;
 #[cfg(test)]
 mod tests;

@@ -54,14 +54,14 @@ fn old_registry_versions_two_and_three_are_rejected_without_rewriting_keep_recei
             .prepare_recovery(
                 crate::storage::backup::recovery::Source::Scratch,
                 &id,
-                &crate::test_support::never_cancelled,
+                &crate::storage::test_support::never_cancelled,
             )
             .unwrap();
         keep.resolve(
             &s,
             &keep.preview().confirmation_id,
             true,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
         .unwrap();
         drop(keep);

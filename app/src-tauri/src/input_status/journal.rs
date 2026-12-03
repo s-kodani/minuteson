@@ -175,4 +175,27 @@ impl Reader {
 }
 
 #[cfg(test)]
+pub(crate) trait RecordingInputHistory {
+    fn recording_input_history(
+        &self,
+        meeting_id: &str,
+        session_id: &str,
+    ) -> Result<Retained, String>;
+}
+
+#[cfg(test)]
+impl RecordingInputHistory for crate::storage::Storage {
+    fn recording_input_history(
+        &self,
+        meeting_id: &str,
+        session_id: &str,
+    ) -> Result<Retained, String> {
+        let directory = self.closed_input_directory(meeting_id, session_id)?;
+        let result = Reader::pin_at(&directory)?.read(session_id)?;
+        self.verify_closed_input_storage()?;
+        Ok(result)
+    }
+}
+
+#[cfg(test)]
 mod tests;

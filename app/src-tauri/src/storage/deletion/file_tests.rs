@@ -48,7 +48,7 @@ impl Fixture {
         Census::capture(
             &self.storage,
             &self.meeting,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
         .unwrap()
     }
@@ -86,7 +86,7 @@ fn deletion_file_census_is_fixed_read_only_and_contains_no_payload_or_other_meet
     assert_eq!(decoded, *census.manifest());
     assert_eq!(f.census().hash().unwrap(), census.hash().unwrap());
     census
-        .verify(&f.storage, &crate::test_support::never_cancelled)
+        .verify(&f.storage, &crate::storage::test_support::never_cancelled)
         .unwrap();
     assert_eq!(
         std::fs::read(path).unwrap(),
@@ -145,7 +145,7 @@ fn deletion_file_census_records_missing_corrupt_and_unknown_without_adopting_the
     assert!(unknown.proof.is_some());
     assert!(unknown.sha256.is_some());
     census
-        .verify(&f.storage, &crate::test_support::never_cancelled)
+        .verify(&f.storage, &crate::storage::test_support::never_cancelled)
         .unwrap();
     assert!(changed.path.ends_with("changed.flac"));
 }
@@ -281,7 +281,7 @@ fn deletion_file_census_reverification_rejects_title_file_inode_contents_additio
         }
         assert!(
             census
-                .verify(&f.storage, &crate::test_support::never_cancelled)
+                .verify(&f.storage, &crate::storage::test_support::never_cancelled)
                 .is_err(),
             "{change}"
         );
@@ -319,7 +319,7 @@ fn deletion_file_census_refuses_leaf_parent_symlinks_hardlinks_and_registered_di
             Census::capture(
                 &f.storage,
                 &f.meeting,
-                &crate::test_support::never_cancelled
+                &crate::storage::test_support::never_cancelled
             )
             .is_err(),
             "{change}"
@@ -339,7 +339,7 @@ fn deletion_file_census_refuses_fifo_without_opening_a_blocking_stream() {
     assert!(Census::capture(
         &f.storage,
         &f.meeting,
-        &crate::test_support::never_cancelled
+        &crate::storage::test_support::never_cancelled
     )
     .unwrap_err()
     .contains("特殊ファイル"));
@@ -367,12 +367,12 @@ fn deletion_file_census_root_and_cached_database_replacements_are_not_adopted_by
         assert!(Census::capture(
             &f.storage,
             &f.meeting,
-            &crate::test_support::never_cancelled
+            &crate::storage::test_support::never_cancelled
         )
         .is_err());
         assert!(f
             .storage
-            .prepare_backup_snapshot(&crate::test_support::never_cancelled)
+            .prepare_backup_snapshot(&crate::storage::test_support::never_cancelled)
             .is_err());
         assert!(f.storage.create_meeting("must stay write blocked").is_err());
         assert!(f
@@ -434,7 +434,7 @@ fn deletion_file_census_rejects_malformed_asset_paths_and_bounded_deep_trees() {
     assert!(Census::capture(
         &f.storage,
         &f.meeting,
-        &crate::test_support::never_cancelled
+        &crate::storage::test_support::never_cancelled
     )
     .is_err());
     let f = Fixture::new();
@@ -446,7 +446,7 @@ fn deletion_file_census_rejects_malformed_asset_paths_and_bounded_deep_trees() {
     assert!(Census::capture(
         &f.storage,
         &f.meeting,
-        &crate::test_support::never_cancelled
+        &crate::storage::test_support::never_cancelled
     )
     .is_err());
 }
@@ -469,7 +469,7 @@ fn deletion_file_census_handles_a_draft_without_directory_and_detects_active_wor
     assert!(Census::capture(
         &f.storage,
         &f.meeting,
-        &crate::test_support::never_cancelled
+        &crate::storage::test_support::never_cancelled
     )
     .is_err());
 }
@@ -509,12 +509,12 @@ fn storage_anchor_rejects_late_wal_substitution_and_keeps_maintenance_write_bloc
     assert!(Census::capture(
         &f.storage,
         &f.meeting,
-        &crate::test_support::never_cancelled
+        &crate::storage::test_support::never_cancelled
     )
     .is_err());
     assert!(f
         .storage
-        .prepare_backup_snapshot(&crate::test_support::never_cancelled)
+        .prepare_backup_snapshot(&crate::storage::test_support::never_cancelled)
         .is_err());
     assert!(f
         .storage

@@ -649,5 +649,5 @@ impl Census {
 }
 
 #[cfg(test)]
-#[path = "audio_tests.rs"]
+#[path = "../../storage_integration_tests/retained/deletion/audio_tests.rs"]
 pub(crate) mod tests;

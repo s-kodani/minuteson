@@ -9,7 +9,11 @@ fn restore_operation_changed_validation_database_is_rejected_before_reconstructi
     let f = fixture();
     let mut selected = f
         .target
-        .prepare_additive_restore(&f.path, &crate::test_support::never_cancelled, &|_| {})
+        .prepare_additive_restore(
+            &f.path,
+            &crate::storage::test_support::never_cancelled,
+            &|_| {},
+        )
         .unwrap();
     let preview = selected.preview();
     let before = rows(&f.target);
@@ -18,7 +22,7 @@ fn restore_operation_changed_validation_database_is_rejected_before_reconstructi
         .publish(
             &f.target,
             &preview.confirmation_id,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
             &|_| panic!("must reject before rebuilding")
         )
         .err()
@@ -27,7 +31,7 @@ fn restore_operation_changed_validation_database_is_rejected_before_reconstructi
     assert!(selected
         .refresh(
             &f.target,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
             &|_| panic!("must reject before rebuilding")
         )
         .is_err());
@@ -54,7 +58,11 @@ fn restore_operation_capacity_confirmation_is_rechecked_before_durable_reservati
     let f = fixture();
     let mut selected = f
         .target
-        .prepare_additive_restore(&f.path, &crate::test_support::never_cancelled, &|_| {})
+        .prepare_additive_restore(
+            &f.path,
+            &crate::storage::test_support::never_cancelled,
+            &|_| {},
+        )
         .unwrap();
     // Fault-inject the confirmation bound, not the disk's actual free capacity.
     selected.preview.required_bytes = 0;
@@ -63,7 +71,7 @@ fn restore_operation_capacity_confirmation_is_rechecked_before_durable_reservati
         .publish(
             &f.target,
             &selected.preview().confirmation_id,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
             &|_| {}
         )
         .err()
@@ -71,7 +79,11 @@ fn restore_operation_capacity_confirmation_is_rechecked_before_durable_reservati
         .contains("必要容量"));
     assert_eq!(rows(&f.target), before);
     let refreshed = selected
-        .refresh(&f.target, &crate::test_support::never_cancelled, &|_| {})
+        .refresh(
+            &f.target,
+            &crate::storage::test_support::never_cancelled,
+            &|_| {},
+        )
         .unwrap();
     assert!(refreshed.required_bytes > CAPACITY_RESERVE);
     assert_eq!(rows(&f.target), before);
@@ -173,17 +185,21 @@ fn restore_operation_preview_fully_reconstructs_read_only_reports_capacity_and_c
     let phases = RefCell::new(vec![]);
     let selected = f
         .target
-        .prepare_additive_restore(&f.path, &crate::test_support::never_cancelled, &|p| {
-            phases.borrow_mut().push(p.to_owned());
-            assert!(f.target.create_meeting("確認中の書込みを拒否").is_err());
-            assert!(f
-                .target
-                .connection
-                .lock()
-                .unwrap()
-                .execute_batch("PRAGMA foreign_keys=OFF")
-                .is_err());
-        })
+        .prepare_additive_restore(
+            &f.path,
+            &crate::storage::test_support::never_cancelled,
+            &|p| {
+                phases.borrow_mut().push(p.to_owned());
+                assert!(f.target.create_meeting("確認中の書込みを拒否").is_err());
+                assert!(f
+                    .target
+                    .connection
+                    .lock()
+                    .unwrap()
+                    .execute_batch("PRAGMA foreign_keys=OFF")
+                    .is_err());
+            },
+        )
         .unwrap();
     let preview = selected.preview();
     assert_eq!(preview.meeting_titles.len(), 2);
@@ -213,7 +229,7 @@ fn backup_operation_confirmed_publication_is_terminal_on_lost_response_and_never
     let path = f.output.path().join("new.monbackup");
     let mut selected = f
         .target
-        .prepare_backup_destination(&path, &crate::test_support::never_cancelled)
+        .prepare_backup_destination(&path, &crate::storage::test_support::never_cancelled)
         .unwrap();
     let preview = selected.preview();
     assert!(!preview.replaces_existing);
@@ -221,7 +237,7 @@ fn backup_operation_confirmed_publication_is_terminal_on_lost_response_and_never
         .publish(
             &f.target,
             &Uuid::new_v4().to_string(),
-            &crate::test_support::never_cancelled
+            &crate::storage::test_support::never_cancelled
         )
         .is_err());
     assert!(!path.exists());
@@ -229,7 +245,7 @@ fn backup_operation_confirmed_publication_is_terminal_on_lost_response_and_never
         .publish(
             &f.target,
             &preview.confirmation_id,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     std::fs::write(&path, b"external edit after publication").unwrap();
@@ -246,14 +262,14 @@ fn backup_operation_confirmed_publication_is_terminal_on_lost_response_and_never
     let path = f.output.path().join("race.monbackup");
     let mut selected = f
         .target
-        .prepare_backup_destination(&path, &crate::test_support::never_cancelled)
+        .prepare_backup_destination(&path, &crate::storage::test_support::never_cancelled)
         .unwrap();
     std::fs::write(&path, b"created after selection").unwrap();
     assert!(selected
         .publish(
             &f.target,
             &selected.preview().confirmation_id,
-            &crate::test_support::never_cancelled
+            &crate::storage::test_support::never_cancelled
         )
         .is_err());
     assert_eq!(std::fs::read(&path).unwrap(), b"created after selection");
@@ -265,7 +281,11 @@ fn restore_operation_partial_publication_cancel_keeps_existing_and_reconfirms_sa
     let f = fixture();
     let mut selected = f
         .target
-        .prepare_additive_restore(&f.path, &crate::test_support::never_cancelled, &|_| {})
+        .prepare_additive_restore(
+            &f.path,
+            &crate::storage::test_support::never_cancelled,
+            &|_| {},
+        )
         .unwrap();
     let preview = selected.preview();
     let before = f.target.list_meetings().unwrap();
@@ -306,14 +326,18 @@ fn restore_operation_partial_publication_cancel_keeps_existing_and_reconfirms_sa
         }
     }
     let refreshed = selected
-        .refresh(&f.target, &crate::test_support::never_cancelled, &|_| {})
+        .refresh(
+            &f.target,
+            &crate::storage::test_support::never_cancelled,
+            &|_| {},
+        )
         .unwrap();
     assert_eq!(refreshed.batch_id, preview.batch_id);
     let receipt = selected
         .publish(
             &f.target,
             &refreshed.confirmation_id,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
             &|_| {},
         )
         .unwrap();
@@ -324,7 +348,7 @@ fn restore_operation_partial_publication_cancel_keeps_existing_and_reconfirms_sa
             .publish(
                 &f.target,
                 &refreshed.confirmation_id,
-                &crate::test_support::never_cancelled,
+                &crate::storage::test_support::never_cancelled,
                 &|_| {}
             )
             .unwrap()
@@ -340,7 +364,11 @@ fn restore_operation_exact_confirm_adds_and_replays_same_batch_after_source_move
     let keep = f.target.list_meetings().unwrap();
     let selected = f
         .target
-        .prepare_additive_restore(&f.path, &crate::test_support::never_cancelled, &|_| {})
+        .prepare_additive_restore(
+            &f.path,
+            &crate::storage::test_support::never_cancelled,
+            &|_| {},
+        )
         .unwrap();
     let preview = selected.preview();
     std::fs::rename(&f.path, f.output.path().join("moved.monbackup")).unwrap();
@@ -349,7 +377,7 @@ fn restore_operation_exact_confirm_adds_and_replays_same_batch_after_source_move
         .publish(
             &f.target,
             &Uuid::new_v4().to_string(),
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
             &|_| {}
         )
         .is_err());
@@ -358,7 +386,7 @@ fn restore_operation_exact_confirm_adds_and_replays_same_batch_after_source_move
         .publish(
             &f.target,
             &preview.confirmation_id,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
             &|_| {},
         )
         .unwrap();
@@ -375,7 +403,7 @@ fn restore_operation_exact_confirm_adds_and_replays_same_batch_after_source_move
         .publish(
             &f.target,
             &preview.confirmation_id,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
             &|_| panic!("terminal replay must not reconstruct"),
         )
         .unwrap();
@@ -392,7 +420,7 @@ fn restore_operation_exact_confirm_adds_and_replays_same_batch_after_source_move
         .target
         .prepare_additive_restore(
             &f.output.path().join("moved.monbackup"),
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
             &|_| {},
         )
         .unwrap();
@@ -401,7 +429,7 @@ fn restore_operation_exact_confirm_adds_and_replays_same_batch_after_source_move
         .publish(
             &f.target,
             &another.preview().confirmation_id,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
             &|_| {},
         )
         .unwrap();
@@ -434,7 +462,11 @@ fn restore_operation_cancelled_preview_and_changed_private_audio_are_read_only_f
     );
     let selected = f
         .target
-        .prepare_additive_restore(&f.path, &crate::test_support::never_cancelled, &|_| {})
+        .prepare_additive_restore(
+            &f.path,
+            &crate::storage::test_support::never_cancelled,
+            &|_| {},
+        )
         .unwrap();
     let asset = selected.archive.assets.values().next().unwrap();
     std::fs::write(asset, b"changed").unwrap();
@@ -442,7 +474,7 @@ fn restore_operation_cancelled_preview_and_changed_private_audio_are_read_only_f
         .publish(
             &f.target,
             &selected.preview().confirmation_id,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
             &|_| {}
         )
         .is_err());
@@ -459,14 +491,14 @@ fn backup_operation_retains_selected_overwrite_proof_denies_changed_target_wrong
     let selected = Destination::selected_backup(
         f.target_root.path(),
         &path,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
     assert!(selected.replaces_existing());
     std::fs::write(&path, b"changed elsewhere").unwrap();
     let error = f
         .target
-        .create_backup_selected(&selected, &crate::test_support::never_cancelled)
+        .create_backup_selected(&selected, &crate::storage::test_support::never_cancelled)
         .err()
         .unwrap();
     assert!(!error.published);
@@ -474,7 +506,7 @@ fn backup_operation_retains_selected_overwrite_proof_denies_changed_target_wrong
     let selected = Destination::selected_backup(
         f.target_root.path(),
         &path,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
     let error = f
@@ -488,19 +520,22 @@ fn backup_operation_retains_selected_overwrite_proof_denies_changed_target_wrong
         Destination::selected(f.target_root.path(), &f.output.path().join("other.md")).unwrap();
     assert!(f
         .target
-        .create_backup_selected(&wrong, &crate::test_support::never_cancelled)
+        .create_backup_selected(&wrong, &crate::storage::test_support::never_cancelled)
         .is_err());
     let root = tempfile::tempdir().unwrap();
-    let wrong =
-        Destination::selected_backup(root.path(), &path, &crate::test_support::never_cancelled)
-            .unwrap();
+    let wrong = Destination::selected_backup(
+        root.path(),
+        &path,
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     assert!(f
         .target
-        .create_backup_selected(&wrong, &crate::test_support::never_cancelled)
+        .create_backup_selected(&wrong, &crate::storage::test_support::never_cancelled)
         .is_err());
     let receipt = f
         .target
-        .create_backup_selected(&selected, &crate::test_support::never_cancelled)
+        .create_backup_selected(&selected, &crate::storage::test_support::never_cancelled)
         .unwrap();
     assert_eq!(receipt.meeting_count, 1);
     assert!(receipt.size > 0);
@@ -517,13 +552,17 @@ fn restore_operation_rejects_links_wrong_extension_and_cross_destination_capabil
     std::os::unix::fs::symlink(&f.path, &link).unwrap();
     assert!(f
         .target
-        .prepare_additive_restore(&link, &crate::test_support::never_cancelled, &|_| {})
+        .prepare_additive_restore(
+            &link,
+            &crate::storage::test_support::never_cancelled,
+            &|_| {}
+        )
         .is_err());
     assert!(f
         .target
         .prepare_additive_restore(
             Path::new("relative.monbackup"),
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
             &|_| {}
         )
         .is_err());
@@ -531,22 +570,34 @@ fn restore_operation_rejects_links_wrong_extension_and_cross_destination_capabil
     std::fs::copy(&f.path, &wrong).unwrap();
     assert!(f
         .target
-        .prepare_additive_restore(&wrong, &crate::test_support::never_cancelled, &|_| {})
+        .prepare_additive_restore(
+            &wrong,
+            &crate::storage::test_support::never_cancelled,
+            &|_| {}
+        )
         .is_err());
     let mut selected = f
         .target
-        .prepare_additive_restore(&f.path, &crate::test_support::never_cancelled, &|_| {})
+        .prepare_additive_restore(
+            &f.path,
+            &crate::storage::test_support::never_cancelled,
+            &|_| {},
+        )
         .unwrap();
     let root = tempfile::tempdir().unwrap();
     let other = Storage::open(root.path().into()).unwrap();
     assert!(selected
-        .refresh(&other, &crate::test_support::never_cancelled, &|_| {})
+        .refresh(
+            &other,
+            &crate::storage::test_support::never_cancelled,
+            &|_| {}
+        )
         .is_err());
     assert!(selected
         .publish(
             &other,
             &selected.preview().confirmation_id,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
             &|_| {}
         )
         .is_err());
@@ -555,7 +606,11 @@ fn restore_operation_rejects_links_wrong_extension_and_cross_destination_capabil
     std::fs::hard_link(&f.path, &hard).unwrap();
     assert!(f
         .target
-        .prepare_additive_restore(&f.path, &crate::test_support::never_cancelled, &|_| {})
+        .prepare_additive_restore(
+            &f.path,
+            &crate::storage::test_support::never_cancelled,
+            &|_| {}
+        )
         .is_err());
 }
 

@@ -903,7 +903,7 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     fn historical_partial_migration_case(case: &str, expected: bool) {
-        use crate::test_support::relocation_identity::with_change;
+        use crate::storage::test_support::relocation_identity::with_change;
 
         let fixture = crate::storage::recordings::partial_test_fixture();
         let storage = &fixture.storage;

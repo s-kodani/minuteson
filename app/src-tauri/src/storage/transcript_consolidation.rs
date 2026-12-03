@@ -878,7 +878,10 @@ pub(super) mod tests {
             Some(r.meeting_id.as_str())
         );
         let audio = s
-            .prepare_voice_sample_audio_cancellable(&sample, &crate::test_support::never_cancelled)
+            .prepare_voice_sample_audio_cancellable(
+                &sample,
+                &crate::storage::test_support::never_cancelled,
+            )
             .unwrap();
         assert_eq!(audio.total_frames(), 4000); // 250 ms of the canonical 16 kHz WAV.
         assert_eq!(s.connection.lock().unwrap().query_row("SELECT COUNT(*) FROM voice_matches WHERE analysis_revision_id=?1 AND person_id=?2 AND state='confirmed'",params![next.id,person],|r|r.get::<_,i64>(0)).unwrap(),1);

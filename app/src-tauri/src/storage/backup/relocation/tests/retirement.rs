@@ -43,7 +43,7 @@ fn retired_source_keeps_reads_but_rejects_writes_and_new_stages_after_snapshot_d
     let saved = snapshot(&f);
     let stage = saved.stage.path().to_owned();
     saved
-        .retire_source_for_restart(&crate::test_support::never_cancelled)
+        .retire_source_for_restart(&crate::storage::test_support::never_cancelled)
         .unwrap();
     drop(saved);
     assert!(!stage.exists());
@@ -55,11 +55,11 @@ fn retired_source_keeps_reads_but_rejects_writes_and_new_stages_after_snapshot_d
     assert!(f.storage.backup_stage().is_err());
     assert!(f
         .storage
-        .prepare_backup_snapshot(&crate::test_support::never_cancelled)
+        .prepare_backup_snapshot(&crate::storage::test_support::never_cancelled)
         .is_err());
     assert!(f
         .storage
-        .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
+        .prepare_relocation_snapshot(&crate::storage::test_support::never_cancelled)
         .is_err());
     let db = f.storage.connection.lock().unwrap();
     for sql in [
@@ -93,7 +93,7 @@ fn retired_source_exits_without_mutating_idle_or_queued_jobs() {
     let saved = snapshot(&f);
     let before = native_tables(&f.storage.connection.lock().unwrap());
     saved
-        .retire_source_for_restart(&crate::test_support::never_cancelled)
+        .retire_source_for_restart(&crate::storage::test_support::never_cancelled)
         .unwrap();
     f.storage.pause_for_exit().unwrap();
     drop(saved);
@@ -127,7 +127,7 @@ fn changed_source_files_prevent_retirement_without_authorizing_the_copy() {
     let saved = snapshot(&f);
     std::fs::write(f.path(), b"changed audio").unwrap();
     assert!(saved
-        .retire_source_for_restart(&crate::test_support::never_cancelled)
+        .retire_source_for_restart(&crate::storage::test_support::never_cancelled)
         .is_err());
     assert!(!f.storage.retired.load(Ordering::Acquire));
     drop(saved);
@@ -173,10 +173,10 @@ fn retirement_is_idempotent_and_unwinding_does_not_release_the_read_only_fence()
     let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let saved = snapshot(&f);
         saved
-            .retire_source_for_restart(&crate::test_support::never_cancelled)
+            .retire_source_for_restart(&crate::storage::test_support::never_cancelled)
             .unwrap();
         saved
-            .retire_source_for_restart(&crate::test_support::never_cancelled)
+            .retire_source_for_restart(&crate::storage::test_support::never_cancelled)
             .unwrap();
         panic!("publication attempt failed after source retirement");
     }));
@@ -192,13 +192,13 @@ fn uncertain_database_binding_overrides_retired_read_access() {
     let f = Fixture::new();
     let saved = snapshot(&f);
     saved
-        .retire_source_for_restart(&crate::test_support::never_cancelled)
+        .retire_source_for_restart(&crate::storage::test_support::never_cancelled)
         .unwrap();
     let db = f.storage.root.join("meetings.sqlite3");
     let held = f.storage.root.join("retained-database");
     std::fs::rename(&db, &held).unwrap();
     assert!(saved
-        .verify_source(&crate::test_support::never_cancelled)
+        .verify_source(&crate::storage::test_support::never_cancelled)
         .is_err());
     drop(saved);
     assert!(f.storage.list_meetings().is_err());

@@ -1,7 +1,7 @@
 use super::*;
-use crate::model_compatibility::{artifact_names, settings, Artifact};
 use crate::model_inspection::{FileReport, PackageFile, PackageManifest, Target};
-use crate::transcription::asr::{BackendBinding, TRANSDUCER};
+use mon_models::compatibility::{artifact_names, settings, Artifact};
+use mon_models::{engine::asr::BackendBinding, manifest::TRANSDUCER};
 
 // Use the shipped model definitions, with synthetic worker/DLL identities.
 // These tests never load weights or run an executable.

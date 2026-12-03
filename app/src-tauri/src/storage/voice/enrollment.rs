@@ -3,6 +3,7 @@
 use super::*;
 
 #[cfg(all(test, unix))]
+#[path = "../../storage_integration_tests/retained/voice/enrollment/tests.rs"]
 mod tests;
 
 #[derive(Clone, Debug, Serialize)]

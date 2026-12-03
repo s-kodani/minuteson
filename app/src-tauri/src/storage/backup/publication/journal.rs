@@ -449,7 +449,7 @@ fn require_directory(path: &Path, admitted: &Identity) -> Result<(), String> {
     #[cfg(all(test, target_os = "macos"))]
     let current = {
         let mut current = current;
-        crate::test_support::relocation_identity::perturb(
+        crate::storage::test_support::relocation_identity::perturb(
             "restore-live",
             &mut current.device,
             &mut current.inode,
@@ -571,7 +571,7 @@ fn recover_one(
         let mut saved = saved;
         if live_root.is_none() {
             let perturb = |identity: &mut Identity| {
-                crate::test_support::relocation_identity::perturb(
+                crate::storage::test_support::relocation_identity::perturb(
                     "restore-saved",
                     &mut identity.device,
                     &mut identity.inode,
@@ -833,4 +833,5 @@ pub(in crate::storage::backup) fn recover_selected(
 }
 
 #[cfg(test)]
+#[path = "../../../storage_integration_tests/retained/backup/publication/journal/tests.rs"]
 mod tests;

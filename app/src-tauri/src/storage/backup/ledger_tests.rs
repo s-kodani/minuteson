@@ -5,12 +5,12 @@ use std::cell::Cell;
 fn read(storage: &Storage, output: &Path) -> archive::VerifiedArchive {
     let path = output.join("ledger.monbackup");
     storage
-        .create_backup_archive(&path, &crate::test_support::never_cancelled)
+        .create_backup_archive(&path, &crate::storage::test_support::never_cancelled)
         .unwrap();
     archive::read(
         &mut File::open(path).unwrap(),
         output,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap()
 }
@@ -28,10 +28,10 @@ fn restore_ledger_reservation_survives_reopen_and_same_plan_never_duplicates_or_
         &source,
         output.path(),
         &batch,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
-    let plan = BatchPlan::new(&ids, &crate::test_support::never_cancelled).unwrap();
+    let plan = BatchPlan::new(&ids, &crate::storage::test_support::never_cancelled).unwrap();
     let target_root = tempfile::tempdir().unwrap();
     let target = Storage::open(target_root.path().into()).unwrap();
     let existing = target.create_meeting("既存会議").unwrap();
@@ -39,12 +39,12 @@ fn restore_ledger_reservation_survives_reopen_and_same_plan_never_duplicates_or_
         let mut db = target.connection.lock().unwrap();
         let mut tx = db.transaction().unwrap();
         assert_eq!(
-            plan.reserve(&mut tx, &crate::test_support::never_cancelled)
+            plan.reserve(&mut tx, &crate::storage::test_support::never_cancelled)
                 .unwrap(),
             BatchState::Prepared
         );
         assert_eq!(
-            plan.reserve(&mut tx, &crate::test_support::never_cancelled)
+            plan.reserve(&mut tx, &crate::storage::test_support::never_cancelled)
                 .unwrap(),
             BatchState::Prepared
         );
@@ -56,7 +56,7 @@ fn restore_ledger_reservation_survives_reopen_and_same_plan_never_duplicates_or_
     let mut db = target.connection.lock().unwrap();
     let mut tx = db.transaction().unwrap();
     assert_eq!(
-        plan.reserve(&mut tx, &crate::test_support::never_cancelled)
+        plan.reserve(&mut tx, &crate::storage::test_support::never_cancelled)
             .unwrap(),
         BatchState::Prepared
     );
@@ -86,7 +86,7 @@ fn restore_ledger_reservation_survives_reopen_and_same_plan_never_duplicates_or_
     )
     .unwrap();
     assert_eq!(
-        plan.reserve(&mut tx, &crate::test_support::never_cancelled)
+        plan.reserve(&mut tx, &crate::storage::test_support::never_cancelled)
             .unwrap(),
         BatchState::Published
     );
@@ -117,14 +117,14 @@ fn restore_ledger_rejects_same_batch_with_changed_mapping_archive_or_corrupted_p
         &source,
         output.path(),
         &batch,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
-    let plan = BatchPlan::new(&ids, &crate::test_support::never_cancelled).unwrap();
+    let plan = BatchPlan::new(&ids, &crate::storage::test_support::never_cancelled).unwrap();
     let mut target = portable::schema().unwrap();
     {
         let mut tx = target.transaction().unwrap();
-        plan.reserve(&mut tx, &crate::test_support::never_cancelled)
+        plan.reserve(&mut tx, &crate::storage::test_support::never_cancelled)
             .unwrap();
         tx.commit().unwrap();
     }
@@ -132,14 +132,15 @@ fn restore_ledger_rejects_same_batch_with_changed_mapping_archive_or_corrupted_p
         &source,
         output.path(),
         &batch,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
-    let other = BatchPlan::new(&alternative, &crate::test_support::never_cancelled).unwrap();
+    let other =
+        BatchPlan::new(&alternative, &crate::storage::test_support::never_cancelled).unwrap();
     {
         let mut tx = target.transaction().unwrap();
         assert!(other
-            .reserve(&mut tx, &crate::test_support::never_cancelled)
+            .reserve(&mut tx, &crate::storage::test_support::never_cancelled)
             .is_err());
         tx.commit().unwrap();
     }
@@ -147,7 +148,7 @@ fn restore_ledger_rejects_same_batch_with_changed_mapping_archive_or_corrupted_p
     {
         let mut tx = target.transaction().unwrap();
         assert!(plan
-            .reserve(&mut tx, &crate::test_support::never_cancelled)
+            .reserve(&mut tx, &crate::storage::test_support::never_cancelled)
             .unwrap_err()
             .contains("変更"));
         tx.commit().unwrap();
@@ -161,13 +162,13 @@ fn restore_ledger_rejects_same_batch_with_changed_mapping_archive_or_corrupted_p
         &source,
         output.path(),
         &batch,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
-    let changed = BatchPlan::new(&ids, &crate::test_support::never_cancelled).unwrap();
+    let changed = BatchPlan::new(&ids, &crate::storage::test_support::never_cancelled).unwrap();
     let mut tx = target.transaction().unwrap();
     assert!(changed
-        .reserve(&mut tx, &crate::test_support::never_cancelled)
+        .reserve(&mut tx, &crate::storage::test_support::never_cancelled)
         .is_err());
     tx.commit().unwrap();
 }
@@ -183,7 +184,7 @@ fn restore_ledger_cancellation_rolls_back_its_savepoint_even_if_outer_transactio
         false
     })
     .unwrap();
-    let plan = BatchPlan::new(&ids, &crate::test_support::never_cancelled).unwrap();
+    let plan = BatchPlan::new(&ids, &crate::storage::test_support::never_cancelled).unwrap();
     let mut target = portable::schema().unwrap();
     let mut tx = target.transaction().unwrap();
     let calls = Cell::new(0);

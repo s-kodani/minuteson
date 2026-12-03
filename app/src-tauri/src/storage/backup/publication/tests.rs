@@ -35,7 +35,7 @@ pub(super) fn fixture() -> Fixture {
     let source = archive::read(
         &mut File::open(path).unwrap(),
         output.path(),
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
     let target_root = tempfile::tempdir().unwrap();
@@ -54,7 +54,7 @@ pub(super) fn ids<'a>(f: &'a Fixture, batch: &str) -> RestoreIds<'a> {
         f.output.path(),
         batch,
         &f.target.connection.lock().unwrap(),
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap()
     {
@@ -63,20 +63,24 @@ pub(super) fn ids<'a>(f: &'a Fixture, batch: &str) -> RestoreIds<'a> {
     };
     let mut db = f.target.connection.lock().unwrap();
     let mut tx = db.transaction().unwrap();
-    BatchPlan::new(&ids, &crate::test_support::never_cancelled)
+    BatchPlan::new(&ids, &crate::storage::test_support::never_cancelled)
         .unwrap()
-        .reserve(&mut tx, &crate::test_support::never_cancelled)
+        .reserve(&mut tx, &crate::storage::test_support::never_cancelled)
         .unwrap();
     tx.commit().unwrap();
     ids
 }
 pub(super) fn sealed(f: &Fixture, ids: &RestoreIds<'_>) -> SealedWorkspace {
-    let fixed =
-        FixedData::new(ids, f.output.path(), &crate::test_support::never_cancelled).unwrap();
+    let fixed = FixedData::new(
+        ids,
+        f.output.path(),
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     SealedWorkspace::prepare(
         &fixed,
         f.output.path(),
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap()
 }
@@ -121,7 +125,11 @@ fn restore_publication_adds_sealed_meetings_files_atomically_and_retries_once() 
     let old_schema = schema(&f.target.connection.lock().unwrap()).unwrap();
     let result = f
         .target
-        .publish_restore(&sealed, &ids, &crate::test_support::never_cancelled)
+        .publish_restore(
+            &sealed,
+            &ids,
+            &crate::storage::test_support::never_cancelled,
+        )
         .unwrap();
     let Publication::Published { meetings } = result else {
         panic!("not published")
@@ -130,7 +138,7 @@ fn restore_publication_adds_sealed_meetings_files_atomically_and_retries_once() 
     assert_eq!(f.target.list_meetings().unwrap().len(), 3);
     {
         let mut db = f.target.connection.lock().unwrap();
-        validate_database(&mut db, &crate::test_support::never_cancelled).unwrap();
+        validate_database(&mut db, &crate::storage::test_support::never_cancelled).unwrap();
         assert_eq!(schema(&db).unwrap(), old_schema);
         for (index, table) in portable::TABLES.iter().enumerate() {
             assert!(
@@ -156,7 +164,7 @@ fn restore_publication_adds_sealed_meetings_files_atomically_and_retries_once() 
             assert_eq!(
                 digest_file(
                     &f.target.root.join(asset.relative_path),
-                    &crate::test_support::never_cancelled
+                    &crate::storage::test_support::never_cancelled
                 )
                 .unwrap(),
                 (asset.size_bytes as u64, asset.content_hash)
@@ -167,7 +175,11 @@ fn restore_publication_adds_sealed_meetings_files_atomically_and_retries_once() 
     let published = all_rows(&f.target.connection.lock().unwrap());
     assert_eq!(
         f.target
-            .publish_restore(&sealed, &ids, &crate::test_support::never_cancelled)
+            .publish_restore(
+                &sealed,
+                &ids,
+                &crate::storage::test_support::never_cancelled
+            )
             .unwrap(),
         Publication::AlreadyPublished
     );
@@ -177,7 +189,7 @@ fn restore_publication_adds_sealed_meetings_files_atomically_and_retries_once() 
         f.output.path(),
         &batch,
         &f.target.connection.lock().unwrap(),
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap()
     {
@@ -196,9 +208,9 @@ fn restore_publication_cancellation_after_install_or_append_rolls_back_only_owne
     {
         let mut db = f.target.connection.lock().unwrap();
         let mut tx = db.transaction().unwrap();
-        BatchPlan::new(&ids, &crate::test_support::never_cancelled)
+        BatchPlan::new(&ids, &crate::storage::test_support::never_cancelled)
             .unwrap()
-            .reserve(&mut tx, &crate::test_support::never_cancelled)
+            .reserve(&mut tx, &crate::storage::test_support::never_cancelled)
             .unwrap();
         tx.commit().unwrap();
     }
@@ -227,7 +239,11 @@ fn restore_publication_cancellation_after_install_or_append_rolls_back_only_owne
     triggers_enabled(&f.target);
     assert!(matches!(
         f.target
-            .publish_restore(&sealed, &ids, &crate::test_support::never_cancelled)
+            .publish_restore(
+                &sealed,
+                &ids,
+                &crate::storage::test_support::never_cancelled
+            )
             .unwrap(),
         Publication::Published { .. }
     ));
@@ -246,7 +262,11 @@ fn restore_publication_refuses_existing_or_linked_target_and_keeps_unrelated_fil
     let before = all_rows(&f.target.connection.lock().unwrap());
     assert!(f
         .target
-        .publish_restore(&sealed, &ids, &crate::test_support::never_cancelled)
+        .publish_restore(
+            &sealed,
+            &ids,
+            &crate::storage::test_support::never_cancelled
+        )
         .is_err());
     assert_eq!(std::fs::read(&unrelated).unwrap(), b"keep");
     assert_eq!(all_rows(&f.target.connection.lock().unwrap()), before);
@@ -258,7 +278,11 @@ fn restore_publication_refuses_existing_or_linked_target_and_keeps_unrelated_fil
         std::os::unix::fs::symlink(f.target.root.join("meetings"), target.root.join("meetings"))
             .unwrap();
         assert!(target
-            .publish_restore(&sealed, &ids, &crate::test_support::never_cancelled)
+            .publish_restore(
+                &sealed,
+                &ids,
+                &crate::storage::test_support::never_cancelled
+            )
             .is_err());
         assert_eq!(std::fs::read(&unrelated).unwrap(), b"keep");
         assert!(target.list_meetings().unwrap().is_empty());
@@ -273,7 +297,11 @@ fn restore_publication_rejects_wrong_workspace_schema_and_late_json_identity_col
     let sealed = sealed(&f, &ids);
     assert!(f
         .target
-        .publish_restore(&sealed, &other, &crate::test_support::never_cancelled)
+        .publish_restore(
+            &sealed,
+            &other,
+            &crate::storage::test_support::never_cancelled
+        )
         .unwrap_err()
         .contains("ID対応"));
     {
@@ -282,7 +310,11 @@ fn restore_publication_rejects_wrong_workspace_schema_and_late_json_identity_col
     }
     assert!(f
         .target
-        .publish_restore(&sealed, &ids, &crate::test_support::never_cancelled)
+        .publish_restore(
+            &sealed,
+            &ids,
+            &crate::storage::test_support::never_cancelled
+        )
         .unwrap_err()
         .contains("信頼済み"));
     f.target
@@ -317,7 +349,11 @@ fn restore_publication_rejects_wrong_workspace_schema_and_late_json_identity_col
     let before = all_rows(&f.target.connection.lock().unwrap());
     assert!(f
         .target
-        .publish_restore(&sealed, &ids, &crate::test_support::never_cancelled)
+        .publish_restore(
+            &sealed,
+            &ids,
+            &crate::storage::test_support::never_cancelled
+        )
         .unwrap_err()
         .contains("競合"));
     assert_eq!(all_rows(&f.target.connection.lock().unwrap()), before);
@@ -388,7 +424,11 @@ fn restore_publication_commit_failure_rolls_back_meetings_and_batch_and_removes_
         .unwrap();
     assert!(f
         .target
-        .publish_restore(&sealed, &ids, &crate::test_support::never_cancelled)
+        .publish_restore(
+            &sealed,
+            &ids,
+            &crate::storage::test_support::never_cancelled
+        )
         .is_err());
     assert_eq!(attempts.load(Ordering::SeqCst), 1);
     assert_eq!(all_rows(&f.target.connection.lock().unwrap()), before);
@@ -404,7 +444,11 @@ fn restore_publication_commit_failure_rolls_back_meetings_and_batch_and_removes_
     triggers_enabled(&f.target);
     assert!(matches!(
         f.target
-            .publish_restore(&sealed, &ids, &crate::test_support::never_cancelled)
+            .publish_restore(
+                &sealed,
+                &ids,
+                &crate::storage::test_support::never_cancelled
+            )
             .unwrap(),
         Publication::Published { .. }
     ));
@@ -471,7 +515,11 @@ fn restore_publication_rechecks_new_provenance_ids_across_domains_without_retain
     let before = all_rows(&f.target.connection.lock().unwrap());
     assert!(f
         .target
-        .publish_restore(&sealed, &ids, &crate::test_support::never_cancelled)
+        .publish_restore(
+            &sealed,
+            &ids,
+            &crate::storage::test_support::never_cancelled
+        )
         .unwrap_err()
         .contains("復元由来ID"));
     assert_eq!(all_rows(&f.target.connection.lock().unwrap()), before);
@@ -483,7 +531,11 @@ fn restore_publication_rechecks_new_provenance_ids_across_domains_without_retain
         .unwrap();
     assert!(matches!(
         f.target
-            .publish_restore(&sealed, &ids, &crate::test_support::never_cancelled)
+            .publish_restore(
+                &sealed,
+                &ids,
+                &crate::storage::test_support::never_cancelled
+            )
             .unwrap(),
         Publication::Published { .. }
     ));
@@ -499,7 +551,7 @@ fn restore_install_detects_late_links_and_cleanup_preserves_outside_and_unknown_
     let install = Installed::prepare(
         &f.target.root,
         &sealed,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
     let relative: String = sealed
@@ -516,7 +568,7 @@ fn restore_install_detects_late_links_and_cleanup_preserves_outside_and_unknown_
     let extra = target.parent().unwrap().join("user.txt");
     std::fs::write(&extra, b"unknown").unwrap();
     assert!(install
-        .verify(&crate::test_support::never_cancelled)
+        .verify(&crate::storage::test_support::never_cancelled)
         .unwrap_err()
         .contains("リンク数"));
     let bytes = std::fs::read(&hardlink).unwrap();
@@ -530,7 +582,7 @@ fn restore_install_detects_late_links_and_cleanup_preserves_outside_and_unknown_
     let install = Installed::prepare(
         &target_storage.root,
         &sealed,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
     let relative: String = sealed
@@ -545,7 +597,7 @@ fn restore_install_detects_late_links_and_cleanup_preserves_outside_and_unknown_
     std::fs::rename(&substituted, outside.path().join("owned-moved")).unwrap();
     std::fs::write(&substituted, b"replacement").unwrap();
     assert!(install
-        .verify(&crate::test_support::never_cancelled)
+        .verify(&crate::storage::test_support::never_cancelled)
         .is_err());
     drop(install);
     assert_eq!(std::fs::read(&substituted).unwrap(), b"replacement");

@@ -57,10 +57,10 @@ impl Fixture {
             &Census::capture(
                 &self.storage,
                 &self.meeting,
-                &crate::test_support::never_cancelled,
+                &crate::storage::test_support::never_cancelled,
             )
             .unwrap(),
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
         .unwrap()
     }
@@ -148,7 +148,7 @@ fn deletion_fence_arms_after_durable_confirmation_and_keeps_read_views_and_porta
         f.storage.get_meeting(&f.meeting).unwrap().unwrap(),
         original
     );
-    p.verify_live(&f.storage, &crate::test_support::never_cancelled)
+    p.verify_live(&f.storage, &crate::storage::test_support::never_cancelled)
         .unwrap();
     assert!(f.storage.create_meeting("must not be added").is_err());
     assert!(f
@@ -224,7 +224,7 @@ fn deletion_fence_invalidates_cached_writes_at_confirmation_and_writes_prepared_
         &f.storage,
         &mut db,
         &p,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
     let sql = "UPDATE meetings SET title='escaped write' WHERE id=?1";
@@ -251,7 +251,7 @@ fn deletion_fence_writer_rolls_back_open_transaction_and_reinstates_guards_on_dr
         &f.storage,
         &mut db,
         &p,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
     let conn = writer.connection();
@@ -291,7 +291,7 @@ fn deletion_fence_writer_unwind_does_not_leave_connection_writable_or_commit_par
             &f.storage,
             &mut db,
             &p,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
         .unwrap();
         let conn = writer.connection();
@@ -332,7 +332,7 @@ fn deletion_fence_guard_failure_stays_fail_closed_until_reopen() {
             &f.storage,
             &mut db,
             &p,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
         .unwrap();
         let conn = writer.connection();
@@ -353,10 +353,10 @@ fn deletion_fence_guard_failure_stays_fail_closed_until_reopen() {
     intent::read(
         &storage,
         &f.operation,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap()
-    .verify_live(&storage, &crate::test_support::never_cancelled)
+    .verify_live(&storage, &crate::storage::test_support::never_cancelled)
     .unwrap();
     assert!(!storage.data_write_blocked());
     assert!(storage.rename_meeting(&f.meeting, "PROTECTED", 0).is_err());
@@ -369,14 +369,14 @@ fn deletion_fence_blocks_backup_move_stage_and_startup_recording_import_recovery
     f.prepare();
     assert!(f
         .storage
-        .prepare_backup_snapshot(&crate::test_support::never_cancelled)
+        .prepare_backup_snapshot(&crate::storage::test_support::never_cancelled)
         .is_err());
     assert!(f.storage.backup_stage().is_err());
     assert!(f.storage.require_data_writable().is_err());
     assert!(f.storage.recover_completed_recordings().is_err());
     assert!(f
         .storage
-        .recover_audio_imports_cancellable(&crate::test_support::never_cancelled)
+        .recover_audio_imports_cancellable(&crate::storage::test_support::never_cancelled)
         .unwrap()
         .is_empty());
     f.untouched();
@@ -433,9 +433,14 @@ fn deletion_fence_keep_unstarted_preserves_changed_files_intent_paths_and_origin
     let p = f.prepare();
     std::fs::write(&f.file, b"CHANGED OUTSIDE THE APPLICATION").unwrap();
     assert!(p
-        .verify_live(&f.storage, &crate::test_support::never_cancelled)
+        .verify_live(&f.storage, &crate::storage::test_support::never_cancelled)
         .is_err());
-    intent::keep_unstarted(&f.storage, &p, &crate::test_support::never_cancelled).unwrap();
+    intent::keep_unstarted(
+        &f.storage,
+        &p,
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     assert_eq!(f.state(), "recovered");
     assert!(!f.storage.data_write_blocked());
     assert!(!f.storage.restart_required());
@@ -465,11 +470,16 @@ fn deletion_fence_keep_unstarted_preserves_changed_files_intent_paths_and_origin
         )
         .is_err());
     drop(db);
-    intent::keep_unstarted(&f.storage, &p, &crate::test_support::never_cancelled).unwrap();
+    intent::keep_unstarted(
+        &f.storage,
+        &p,
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     assert!(intent::read(
         &f.storage,
         &f.operation,
-        &crate::test_support::never_cancelled
+        &crate::storage::test_support::never_cancelled
     )
     .is_err());
     assert_eq!(
@@ -498,10 +508,15 @@ fn deletion_fence_keep_cancel_before_commit_keeps_receipt_pending_and_write_stop
         );
         assert_eq!(f.state(), "prepared");
         assert!(f.storage.data_write_blocked());
-        p.verify_live(&f.storage, &crate::test_support::never_cancelled)
+        p.verify_live(&f.storage, &crate::storage::test_support::never_cancelled)
             .unwrap();
         f.untouched();
-        intent::keep_unstarted(&f.storage, &p, &crate::test_support::never_cancelled).unwrap();
+        intent::keep_unstarted(
+            &f.storage,
+            &p,
+            &crate::storage::test_support::never_cancelled,
+        )
+        .unwrap();
         assert!(!f.storage.data_write_blocked());
     }
 }
@@ -521,7 +536,7 @@ fn deletion_fence_keep_cannot_resolve_a_started_or_corrupted_receipt() {
                 &f.storage,
                 &mut db,
                 &p,
-                &crate::test_support::never_cancelled,
+                &crate::storage::test_support::never_cancelled,
             )
             .unwrap();
             let conn = writer.connection();
@@ -531,9 +546,12 @@ fn deletion_fence_keep_cannot_resolve_a_started_or_corrupted_receipt() {
             conn.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER, true)
                 .unwrap();
         }
-        assert!(
-            intent::keep_unstarted(&f.storage, &p, &crate::test_support::never_cancelled).is_err()
-        );
+        assert!(intent::keep_unstarted(
+            &f.storage,
+            &p,
+            &crate::storage::test_support::never_cancelled
+        )
+        .is_err());
         assert!(f.storage.data_write_blocked());
         f.untouched();
     }
@@ -551,7 +569,7 @@ fn deletion_fence_writer_cannot_adopt_another_operation_or_changed_root() {
             &f.storage,
             &mut db,
             &foreign,
-            &crate::test_support::never_cancelled
+            &crate::storage::test_support::never_cancelled
         )
         .is_err());
         let mut copied = Connection::open(f.base.path().join("copy.sqlite3")).unwrap();
@@ -561,13 +579,13 @@ fn deletion_fence_writer_cannot_adopt_another_operation_or_changed_root() {
             .unwrap();
         copied.execute_batch("PRAGMA foreign_keys=ON").unwrap();
         let copied_fence = Fence::open(&mut copied).unwrap();
-        p.verify_saved(&copied, &crate::test_support::never_cancelled)
+        p.verify_saved(&copied, &crate::storage::test_support::never_cancelled)
             .unwrap();
         assert!(write_prepared(
             &f.storage,
             &mut copied,
             &p,
-            &crate::test_support::never_cancelled
+            &crate::storage::test_support::never_cancelled
         )
         .is_err());
         assert!(copied_fence.pending());
@@ -585,13 +603,18 @@ fn deletion_fence_writer_cannot_adopt_another_operation_or_changed_root() {
             &f.storage,
             &mut db,
             &p,
-            &crate::test_support::never_cancelled
+            &crate::storage::test_support::never_cancelled
         )
         .is_err());
         assert!(db.execute_batch("DELETE FROM meetings WHERE 0").is_err());
     }
     assert!(f.storage.data_write_blocked());
-    assert!(intent::keep_unstarted(&f.storage, &p, &crate::test_support::never_cancelled).is_err());
+    assert!(intent::keep_unstarted(
+        &f.storage,
+        &p,
+        &crate::storage::test_support::never_cancelled
+    )
+    .is_err());
 }
 
 #[test]
@@ -606,7 +629,7 @@ fn deletion_fence_unknown_pending_manifest_still_blocks_startup_writes_without_a
     assert!(intent::read(
         &storage,
         &f.operation,
-        &crate::test_support::never_cancelled
+        &crate::storage::test_support::never_cancelled
     )
     .is_err());
     assert_eq!(storage.deleting_meeting_ids().unwrap(), vec![f.meeting]);
@@ -664,7 +687,7 @@ fn deletion_fence_keep_checkpoint_child_fixture() {
     intent::keep_observed(
         &f.storage,
         &p,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
         &|point| {
             if phase == point {
                 let receipt =
@@ -725,11 +748,16 @@ fn deletion_fence_sigkill_before_and_after_keep_commit_preserves_all_data_and_co
         assert!(!storage.data_write_blocked());
         if phase == "beforeCommit" {
             assert!(storage.rename_meeting(&meeting, "PROTECTED", 0).is_err());
-            let p =
-                intent::read(&storage, &operation, &crate::test_support::never_cancelled).unwrap();
-            p.verify_live(&storage, &crate::test_support::never_cancelled)
+            let p = intent::read(
+                &storage,
+                &operation,
+                &crate::storage::test_support::never_cancelled,
+            )
+            .unwrap();
+            p.verify_live(&storage, &crate::storage::test_support::never_cancelled)
                 .unwrap();
-            intent::keep_unstarted(&storage, &p, &crate::test_support::never_cancelled).unwrap();
+            intent::keep_unstarted(&storage, &p, &crate::storage::test_support::never_cancelled)
+                .unwrap();
             storage.release_meeting_deletion(&meeting).unwrap();
             assert!(!storage.restart_required());
         } else {

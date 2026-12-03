@@ -643,7 +643,7 @@ pub(crate) fn preview(
 }
 
 #[cfg(test)]
-#[path = "model_tests.rs"]
+#[path = "../../storage_integration_tests/retained/deletion/model_tests.rs"]
 pub(crate) mod tests;
 
 #[path = "model_intent.rs"]

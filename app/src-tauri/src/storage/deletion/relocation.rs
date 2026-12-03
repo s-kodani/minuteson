@@ -559,4 +559,5 @@ impl Source {
 }
 
 #[cfg(all(test, unix))]
+#[path = "../../storage_integration_tests/retained/deletion/relocation/tests.rs"]
 mod tests;

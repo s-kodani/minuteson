@@ -74,6 +74,8 @@ mod startup_salvage;
 mod startup_window;
 mod storage;
 mod storage_commands;
+#[cfg(test)]
+mod storage_integration_tests;
 mod transcription;
 mod voice;
 #[cfg(target_os = "windows")]
