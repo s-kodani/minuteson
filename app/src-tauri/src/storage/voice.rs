@@ -1,10 +1,31 @@
 //! Durable, local person registry; source meetings do not own registered samples.
 use super::*;
-use crate::voice::{self, Plan, Window};
+use mon_core::media::voice_identity::{self as voice, MatchingPolicy, Window};
+use mon_models::engine::{embedding::ExtractorConfig, resident::Snapshot, sherpa::SherpaConfig};
 use rusqlite::{Transaction, TransactionBehavior};
 use std::collections::{BTreeMap, BTreeSet};
 pub(crate) mod audio;
 mod enrollment;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Plan {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resident_runtime: Option<Snapshot>,
+    pub schema_version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matching_options: Option<super::voice_preferences::VoiceMatchingPreferences>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matching_policy: Option<MatchingPolicy>,
+    pub engine: SherpaConfig,
+    pub extractor: ExtractorConfig,
+    pub book_hash: String,
+    pub working_hash: String,
+    pub audio_manifest_hash: String,
+    pub person_id: Option<String>,
+    pub person_name: Option<String>,
+    pub windows: Vec<Window>,
+}
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -108,7 +129,7 @@ fn people(db: &Connection) -> Result<Vec<Person>, String> {
                 Ok(SampleView {
                     id: r.get(0)?,
                     model_hash: r.get(1)?,
-                    model_name: crate::voice_model_names::name(&r.get::<_, String>(1)?),
+                    model_name: mon_models::voice_names::name(&r.get::<_, String>(1)?),
                     extractor_version: r.get(2)?,
                     source_meeting_id: r.get(3)?,
                     source_available,
@@ -524,21 +545,26 @@ impl Storage {
             audio_cleanup_error: error,
         })
     }
-    pub(crate) fn start_voice(&self, request: Start) -> Result<JobSnapshot, String> {
-        self.start_voice_observed(request, false, None)
+    pub(crate) fn start_voice(
+        &self,
+        request: Start,
+        prepare: impl FnOnce() -> Result<post_analysis::Execution, String>,
+    ) -> Result<JobSnapshot, String> {
+        self.start_voice_observed(request, false, None, prepare)
     }
     pub(crate) fn start_automatic_voice_intent(
         &self,
         request: Start,
         intent: &post_analysis::Intent,
     ) -> Result<JobSnapshot, String> {
-        self.start_voice_observed(request, true, Some(intent))
+        self.start_voice_observed(request, true, Some(intent), || intent.verified_execution())
     }
     fn start_voice_observed(
         &self,
         request: Start,
         automatic: bool,
         intent: Option<&post_analysis::Intent>,
+        prepare: impl FnOnce() -> Result<post_analysis::Execution, String>,
     ) -> Result<JobSnapshot, String> {
         self.require_data_writable()?;
         Uuid::parse_str(&request.operation_id).map_err(|_| "声の処理の操作IDが不正です")?;
@@ -567,29 +593,12 @@ impl Storage {
             }
         }
         self.require_model_storage()?;
-        let (engine, extractor, managed, runtime) = if let Some(intent) = intent {
-            let fixed = intent.execution()?;
-            fixed.engine.verify(&|| false)?;
-            (
-                fixed.engine.clone(),
-                fixed.extractor.clone(),
-                fixed.managed.clone(),
-                fixed.runtime.clone(),
-            )
-        } else {
-            let engine = voice::engine(self)?;
-            let extractor = crate::diarization::embedding::ExtractorConfig::capture(
-                &crate::diarization::known::helper_path()?,
-                &engine,
-            )?;
-            let managed = self.prepare_model_selection(
-                "standard",
-                model_profiles::jobs::Execution::Sherpa(&engine),
-                &|| false,
-            )?;
-            let runtime = crate::local_engine::resident::prepare(self.root(), "sherpa")?;
-            (engine, extractor, managed, runtime)
-        };
+        let post_analysis::Execution {
+            engine,
+            extractor,
+            managed,
+            runtime,
+        } = prepare()?;
         let source = self.recorded_analysis_input(&request.meeting_id)?.0;
         let mut db = self
             .connection
@@ -1832,10 +1841,10 @@ pub(in crate::storage) mod tests {
         let (job, spec, plan) = enqueue(&s, &m, &speaker, true);
         let request: Start =
             serde_json::from_value(spec.parameters["voiceRequest"].clone()).unwrap();
-        assert_eq!(s.start_voice(request.clone()).unwrap().id, job.id);
+        assert_eq!(crate::voice::start(&s, request.clone()).unwrap().id, job.id);
         let mut changed = request.clone();
         changed.person_name = Some("別の名前".into());
-        assert!(s.start_voice(changed).is_err());
+        assert!(crate::voice::start(&s, changed).is_err());
         s.publish_voice_result(
             &spec,
             &plan,
@@ -1843,7 +1852,7 @@ pub(in crate::storage) mod tests {
             &job.id,
         )
         .unwrap();
-        assert_eq!(s.start_voice(request).unwrap().state, "succeeded");
+        assert_eq!(crate::voice::start(&s, request).unwrap().state, "succeeded");
         assert_eq!(s.voice_people().unwrap().len(), 1);
         assert_eq!(s.voice_people().unwrap()[0].samples.len(), 1);
     }

@@ -21,9 +21,10 @@ struct File {
     expected_hash: String,
 }
 fn catalog() -> Result<BTreeMap<String, String>, String> {
-    let definitions: Vec<Definition> =
-        serde_json::from_str(include_str!("../../model-catalog/model-definitions.json"))
-            .map_err(|e| e.to_string())?;
+    let definitions: Vec<Definition> = serde_json::from_str(include_str!(
+        "../../../app/model-catalog/model-definitions.json"
+    ))
+    .map_err(|e| e.to_string())?;
     let mut names = BTreeMap::new();
     for definition in definitions {
         for hash in definition
@@ -48,7 +49,7 @@ fn catalog() -> Result<BTreeMap<String, String>, String> {
     }
     Ok(names)
 }
-pub(crate) fn name(hash: &str) -> Option<String> {
+pub fn name(hash: &str) -> Option<String> {
     static NAMES: OnceLock<Result<BTreeMap<String, String>, String>> = OnceLock::new();
     NAMES.get_or_init(catalog).as_ref().ok()?.get(hash).cloned()
 }

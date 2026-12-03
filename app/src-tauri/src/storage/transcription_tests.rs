@@ -27,7 +27,7 @@ fn transcription_continuous_publication_is_atomic_and_does_not_resume_staged_out
     let (source, known) = storage.recorded_analysis_input(&meeting).unwrap();
     let known = known.unwrap();
     assert_eq!(
-        crate::transcription::reazon_continuous::runs(&source, &known).unwrap(),
+        continuous_runs::runs(&source, &known).unwrap(),
         [(0, 16_000), (32_000, 64_000)]
     );
     let profile = serde_json::json!({"profile":"standard"});

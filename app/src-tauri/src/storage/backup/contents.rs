@@ -921,7 +921,7 @@ mod tests {
             samples: vec![Sample {
                 id: asset.id.clone(),
                 model: "a".repeat(64),
-                extractor: crate::voice::EXTRACTOR.into(),
+                extractor: mon_core::media::voice_identity::EXTRACTOR.into(),
                 dimension: 2,
                 vector: "".into(),
                 source_meeting: None,

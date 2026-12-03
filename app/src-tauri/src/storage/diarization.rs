@@ -2,6 +2,7 @@ use super::minutes_input::{
     apply_edits, copy_snapshot, current_working, lineage_map, read_snapshot, working_hash,
 };
 use super::*;
+pub(crate) mod plan;
 use rusqlite::{Transaction, TransactionBehavior};
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -232,7 +233,7 @@ impl Storage {
         spec.parameters["diarization"] = parameters;
         spec.total_units = Some(total);
         if schema_version == crate::current_formats::DIARIZATION {
-            let (fixed_source, known) = crate::diarization::known::fixed_coverage(&spec)?;
+            let (fixed_source, known) = plan::fixed_coverage(&spec)?;
             let source = super::transcription::read_audio_plan(&tx, &spec.meeting_id)?;
             if source != fixed_source
                 || super::transcription::known::read(&tx, &spec.meeting_id, &source)? != known
@@ -313,7 +314,7 @@ pub(super) fn read_input(tx: &Transaction<'_>, spec: &JobSpec) -> Result<Diariza
 }
 
 pub(super) fn manual_assignment_hash(lineages: &BTreeSet<String>) -> Result<String, String> {
-    crate::diarization::manual_assignment_hash(lineages)
+    plan::manual_assignment_hash(lineages)
 }
 
 #[cfg(all(test, unix))]

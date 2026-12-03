@@ -1,0 +1,210 @@
+//! Built-in adapters' frozen inputs and metadata.
+use crate::manifest::{TRANSDUCER, TRANSDUCER_SLOTS, WHISPER, WHISPER_SLOTS};
+use mon_contracts::Engine;
+use mon_native::file_verification::Fingerprint;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct AsrConfig {
+    pub executable: Fingerprint,
+    pub model: Fingerprint,
+    pub vad_model: Option<Fingerprint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vad_options: Option<super::vad::VadOptions>,
+    pub threads: u32,
+    pub use_gpu: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<BackendBinding>,
+}
+
+impl AsrConfig {
+    pub fn validate_settings(&self) -> Result<(), String> {
+        let backend = BuiltIn::for_config(self)?;
+        backend.validate(self)?;
+        if let Some(options) = self.vad_options {
+            options.validate()?;
+            if !backend.descriptor().supports_vad_overlap && options.samples_overlap_ms != 0 {
+                return Err("このバックエンドはVAD区間の重なりに対応していません".into());
+            }
+        }
+        if !(1..=64).contains(&self.threads) {
+            return Err("文字起こしのスレッド数が不正です".into());
+        }
+        Ok(())
+    }
+    pub fn verify(&self, cancelled: &impl Fn() -> bool) -> Result<(), String> {
+        self.validate_settings()?;
+        self.executable.verify(cancelled)?;
+        self.model.verify(cancelled)?;
+        if let Some(backend) = &self.backend {
+            for file in backend.files.values() {
+                file.verify(cancelled)?;
+            }
+        }
+        if let Some(vad) = &self.vad_model {
+            vad.verify(cancelled)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Segment {
+    pub start_us: i64,
+    pub end_us: i64,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct BackendPreferences {
+    pub id: String,
+    pub files: BTreeMap<String, String>,
+}
+impl BackendPreferences {
+    pub fn validate(&self) -> Result<(), String> {
+        let descriptor = descriptor(&self.id)?;
+        if self.files.keys().map(String::as_str).collect::<Vec<_>>() != descriptor.slots {
+            return Err("文字起こしバックエンドのファイル構成が不正です".into());
+        }
+        for path in self.files.values() {
+            if !Path::new(path).is_absolute() || path.len() > 4096 || path.contains('\0') {
+                return Err("文字起こしモデルの参照が不正です".into());
+            }
+        }
+        Ok(())
+    }
+    pub fn capture(&self, cancelled: &impl Fn() -> bool) -> Result<BackendBinding, String> {
+        self.validate()?;
+        Ok(BackendBinding {
+            id: self.id.clone(),
+            files: self
+                .files
+                .iter()
+                .map(|(k, p)| {
+                    Ok((
+                        k.clone(),
+                        Fingerprint::capture_retained(Path::new(p), cancelled)?,
+                    ))
+                })
+                .collect::<Result<_, String>>()?,
+        })
+    }
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct BackendBinding {
+    pub id: String,
+    pub files: BTreeMap<String, Fingerprint>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Descriptor {
+    pub id: &'static str,
+    pub revision: u32,
+    pub worker: &'static str,
+    pub worker_binary: &'static str,
+    pub slots: &'static [&'static str],
+    pub supports_gpu: bool,
+    pub supports_vad: bool,
+    pub supports_vad_overlap: bool,
+    pub default_vad: super::vad::VadOptions,
+    pub max_input_seconds: u32,
+}
+
+#[derive(Clone, Copy)]
+pub enum BuiltIn {
+    Whisper,
+    Transducer,
+}
+
+impl BuiltIn {
+    fn lookup(id: &str) -> Result<Self, String> {
+        match id {
+            WHISPER => Ok(Self::Whisper),
+            TRANSDUCER => Ok(Self::Transducer),
+            _ => Err("未対応の文字起こしバックエンドです".into()),
+        }
+    }
+
+    fn for_config(config: &AsrConfig) -> Result<Self, String> {
+        Self::lookup(config.backend.as_ref().map_or(WHISPER, |b| b.id.as_str()))
+    }
+
+    pub fn descriptor(self) -> Descriptor {
+        match self {
+            Self::Whisper => Descriptor {
+                id: WHISPER,
+                revision: 1,
+                worker: "whisper",
+                worker_binary: "mon-whisper-worker",
+                slots: WHISPER_SLOTS,
+                supports_gpu: true,
+                supports_vad: true,
+                supports_vad_overlap: true,
+                default_vad: Default::default(),
+                max_input_seconds: 30,
+            },
+            Self::Transducer => Descriptor {
+                id: TRANSDUCER,
+                revision: 1,
+                worker: "asr-transducer",
+                worker_binary: "mon-transducer-worker",
+                slots: TRANSDUCER_SLOTS,
+                supports_gpu: false,
+                supports_vad: true,
+                supports_vad_overlap: false,
+                default_vad: super::vad::VadOptions {
+                    threshold_milli: 500,
+                    min_speech_duration_ms: 250,
+                    min_silence_duration_ms: 500,
+                    speech_pad_ms: 200,
+                    samples_overlap_ms: 0,
+                    ..Default::default()
+                },
+                max_input_seconds: 30,
+            },
+        }
+    }
+
+    pub fn validate(self, config: &AsrConfig) -> Result<(), String> {
+        match self {
+            Self::Whisper => Ok(()),
+            Self::Transducer => validate_transducer(config),
+        }
+    }
+}
+
+pub fn descriptor(id: &str) -> Result<Descriptor, String> {
+    Ok(BuiltIn::lookup(id)?.descriptor())
+}
+
+fn validate_transducer(c: &AsrConfig) -> Result<(), String> {
+    let b = c.backend.as_ref().ok_or("ASRモデル構成がありません")?;
+    if b.files.keys().map(String::as_str).collect::<Vec<_>>() != TRANSDUCER_SLOTS || c.use_gpu {
+        return Err("Transducerのファイル構成またはCPU設定が不正です".into());
+    }
+    Ok(())
+}
+
+pub fn engine(config: &AsrConfig) -> Engine {
+    if config.backend.is_some() {
+        Engine::Asr
+    } else {
+        Engine::Whisper
+    }
+}
+
+/// Resolve a fixed built-in worker identity independently of its launcher.
+pub fn worker_binary(worker: &str) -> Option<&'static str> {
+    [BuiltIn::Whisper, BuiltIn::Transducer]
+        .into_iter()
+        .map(BuiltIn::descriptor)
+        .find(|d| d.worker == worker)
+        .map(|d| d.worker_binary)
+}

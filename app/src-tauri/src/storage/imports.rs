@@ -2,7 +2,7 @@ mod legacy;
 use super::*;
 use crate::audio::VerifiedAudio;
 use crate::audio_import::{AudioInfo, FileEvidence, ImportManifest, ImportOptions};
-use crate::local_engine::Fingerprint;
+use mon_native::file_verification::Fingerprint;
 use rusqlite::TransactionBehavior;
 use std::fs::File;
 use std::io::Read;

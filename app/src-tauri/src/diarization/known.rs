@@ -4,20 +4,8 @@ use crate::storage::KnownInput;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(super) struct Policy {
-    algorithm: String,
-    windows: String,
-}
-impl Policy {
-    fn fixed() -> Self {
-        Self {
-            algorithm: "sherpa_meeting_mix_v1".into(),
-            windows: "native".into(),
-        }
-    }
-}
+pub(super) use crate::storage::diarization::plan::Policy;
+use crate::storage::diarization::plan::{envelope, run_frames, validate};
 
 pub(crate) fn helper_path() -> Result<PathBuf, String> {
     #[cfg(windows)]
@@ -57,69 +45,6 @@ pub(crate) fn helper_path() -> Result<PathBuf, String> {
         }
     }
     Err("署名済み話者特徴量ヘルパーがありません。Mac用ビルドまたはprobes/speaker-embedding/build.shを実行してください".into())
-}
-
-fn validate(parameters: &Parameters) -> Result<&KnownInput, String> {
-    super::validate_attribution_policy(parameters)?;
-    if let Some(runtime) = &parameters.resident_runtime {
-        runtime.accepts("sherpa")?;
-    }
-    let known = parameters
-        .known_input
-        .as_ref()
-        .ok_or("固定保存区間がありません")?;
-    known.validate(&parameters.source)?;
-    if parameters.matching.as_ref() != Some(&Policy::fixed())
-        || parameters.tracks.len() != parameters.source.tracks.len()
-    {
-        return Err("保存区間の話者分離条件が不正です".into());
-    }
-    for (track, settings) in parameters.source.tracks.iter().zip(&parameters.tracks) {
-        parameters.engine.validate_settings(settings.num_speakers)?;
-        if track.id != settings.track_id {
-            return Err("保存区間の人数適用先が不正です".into());
-        }
-    }
-    if parameters.source.tracks.len() != 1
-        || parameters.source.tracks[0].kind != "processed"
-        || known.runs.len() != 1
-    {
-        return Err("会議全体の共通音声が必要です".into());
-    }
-    for index in 0..known.runs.len() {
-        run_frames(parameters, index)?;
-    }
-    Ok(known)
-}
-
-fn run_frames(parameters: &Parameters, index: usize) -> Result<u64, String> {
-    let run = parameters
-        .known_input
-        .as_ref()
-        .and_then(|known| known.runs.get(index))
-        .ok_or("保存区間の位置が範囲外です")?;
-    let rate = u64::from(
-        parameters
-            .source
-            .tracks
-            .get(run.track_index)
-            .ok_or("保存区間の入力がありません")?
-            .sample_rate,
-    );
-    if rate == 0 {
-        return Err("保存区間の音声形式が不正です".into());
-    }
-    let frames = run
-        .end_frame
-        .checked_sub(run.first_frame)
-        .and_then(|n| n.checked_mul(16000))
-        .and_then(|n| n.checked_add(rate / 2))
-        .ok_or("保存区間のフレームが範囲外です")?
-        / rate;
-    if frames == 0 || frames > u64::from((u32::MAX - 36) / 2) {
-        return Err("保存区間用WAVのサイズ上限を超えています".into());
-    }
-    Ok(frames)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -208,32 +133,6 @@ pub(crate) fn enqueue(
             ))
         },
     )
-}
-
-fn envelope(spec: &JobSpec) -> Result<Envelope, String> {
-    let value: Envelope =
-        serde_json::from_value(spec.parameters.clone()).map_err(|e| e.to_string())?;
-    let known = validate(&value.diarization)?;
-    if spec.kind != JobKind::Diarization
-        || value.schema_version != crate::current_formats::DIARIZATION
-        || value.request.meeting_id != spec.meeting_id
-        || spec.total_units != Some(known.runs.len() as i64)
-    {
-        return Err("保存区間別の話者分離固定計画が不正です".into());
-    }
-    managed::validate(
-        &spec.profile_snapshot,
-        Execution::Sherpa(&value.diarization.engine),
-    )?;
-    Ok(value)
-}
-
-pub(crate) fn fixed_coverage(spec: &JobSpec) -> Result<(RecordedAudioPlan, KnownInput), String> {
-    let value = envelope(spec)?;
-    Ok((
-        value.diarization.source,
-        value.diarization.known_input.unwrap(),
-    ))
 }
 
 // Bound decoded native output before constructing the candidate.

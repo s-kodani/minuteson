@@ -17,10 +17,10 @@ pub(crate) struct DiarizationEnginePreferences {
 impl DiarizationEnginePreferences {
     pub(crate) fn capture(
         &self,
-        mode: crate::diarization::sherpa::CaptureMode,
+        mode: mon_models::engine::sherpa::CaptureMode,
         cancelled: &impl Fn() -> bool,
-    ) -> Result<crate::diarization::sherpa::SherpaConfig, String> {
-        use crate::diarization::sherpa::{SherpaConfig, SherpaSettings};
+    ) -> Result<mon_models::engine::sherpa::SherpaConfig, String> {
+        use mon_models::engine::sherpa::{SherpaConfig, SherpaSettings};
         SherpaConfig::capture(
             [
                 Path::new(&self.executable_path),

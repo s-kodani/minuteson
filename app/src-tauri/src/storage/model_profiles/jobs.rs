@@ -1,12 +1,12 @@
 //! Portable, non-owning provenance sealed inside a job's specification hash.
 //! New work uses the reviewed current selection; fixed work never rereads it.
 use super::*;
-use crate::diarization::sherpa::SherpaConfig;
-use crate::generation::llama::LlamaConfig;
-use crate::local_engine::Fingerprint;
-use crate::transcription::asr::AsrConfig;
 use mon_models::compatibility::ProbeReport;
+use mon_models::engine::asr::AsrConfig;
+use mon_models::engine::llama::LlamaConfig;
+use mon_models::engine::sherpa::SherpaConfig;
 use mon_models::job::FixedModel;
+use mon_native::file_verification::Fingerprint;
 use serde_json::{json, Value};
 
 #[cfg(test)]
@@ -78,7 +78,7 @@ impl Execution<'_> {
     }
     fn engine(&self) -> Engine {
         match self {
-            Self::Asr(e) => crate::transcription::asr::engine(e),
+            Self::Asr(e) => mon_models::engine::asr::engine(e),
             Self::Sherpa(_) => Engine::Sherpa,
             Self::Llama(_, _) => Engine::Llama,
         }
@@ -138,7 +138,7 @@ impl Execution<'_> {
                         .backend
                         .as_ref()
                         .map(|b| -> Result<_, String> {
-                            Ok(crate::transcription::asr::BackendPreferences {
+                            Ok(mon_models::engine::asr::BackendPreferences {
                                 id: b.id.clone(),
                                 files: b
                                     .files
@@ -473,7 +473,7 @@ fn with_execution<T>(
             let engine = if crate::current_formats::continuous_transcription(parameters)
                 == Some(crate::current_formats::ContinuousMode::WhisperWholeInput)
             {
-                crate::transcription::whisper_whole_job::fixed_engine(parameters)?
+                crate::storage::transcription::whisper_whole::fixed_engine(parameters)?
             } else {
                 serde_json::from_value(
                     super::super::schema_43::transcription_parameters(parameters)?["engine"]
@@ -538,7 +538,7 @@ impl Storage {
     // byte verification belongs to the claimed worker, before any inference.
     pub(crate) fn prepare_minutes_admission(
         &self,
-        request: &crate::generation::StartRequest,
+        request: &crate::storage::minutes_input::MinutesStartRequest,
     ) -> Result<(LlamaConfig, Snapshot), String> {
         let requested = Settings::Llama(
             super::super::minutes_preferences::MinutesEnginePreferences {

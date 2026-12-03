@@ -76,7 +76,6 @@ mod storage;
 mod storage_commands;
 mod transcription;
 mod voice;
-mod voice_model_names;
 #[cfg(target_os = "windows")]
 mod window_chrome;
 mod window_environment;

@@ -436,7 +436,7 @@ pub(super) fn finish(
             Err(e) => return Err(e.to_string()),
             Ok(_) => {}
         }
-        crate::local_engine::verification::release(&path)?;
+        mon_native::file_verification::verification::release(&path)?;
         let (actual, observed) = snapshot(storage, meeting, &expected.relative, cancelled)?;
         let identity = expected.identity.clone();
         #[cfg(any(target_os = "macos", windows))]

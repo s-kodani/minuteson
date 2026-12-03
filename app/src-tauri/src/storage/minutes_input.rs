@@ -797,3 +797,18 @@ pub(super) fn read_snapshot(
 #[cfg(test)]
 #[path = "minutes_input_tests.rs"]
 mod tests;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(crate) struct MinutesStartRequest {
+    pub input: MinutesJobRequest,
+    pub executable_path: std::path::PathBuf,
+    pub model_path: std::path::PathBuf,
+    pub threads: u32,
+    pub context_tokens: u32,
+    pub prediction_tokens: u32,
+    pub gpu_layers: u32,
+    pub seed: u32,
+    pub profile: String,
+    pub prompt_budget: usize,
+}

@@ -105,11 +105,13 @@ pub(crate) async fn publish_regenerated_transcription(
         require_main_window(&window, "文字起こしの保存はメイン画面から操作してください")?;
         let app = window.app_handle().clone();
         tauri::async_runtime::spawn_blocking(move || {
-            let result = app.state::<Storage>().publish_regenerated_flow(
+            let storage = app.state::<Storage>();
+            let result = storage.publish_regenerated_flow(
                 &meeting_id,
                 &flow_id,
                 expected_lock_version,
                 confirmed_target.as_ref(),
+                || crate::analysis_flow::prepare_followup(&storage),
             );
             if let Ok(Some(flow)) = app.state::<Storage>().analysis_flow(&meeting_id) {
                 let _ = app.emit("analysis-flow-changed", flow);

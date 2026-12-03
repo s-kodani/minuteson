@@ -38,14 +38,7 @@ pub(super) struct State {
     remaining: Vec<Range>,
     leaves: Vec<Leaf>,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct ReviewRange {
-    pub track_id: String,
-    pub start_us: i64,
-    pub end_us: i64,
-    pub reason: String,
-}
+pub(crate) use mon_core::job::ReviewRange;
 
 fn micros(frame: u64) -> i64 {
     (frame * 1_000_000 / RATE) as i64

@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+pub mod minutes;
 pub mod notification;
 
 pub use mon_contracts::{JobKind, JobState, PauseReason};
@@ -131,4 +132,13 @@ pub fn checked_speaker_counts(values: &[TrackSettings]) -> Result<Vec<TrackSetti
     }
     result.retain(|v| v.num_speakers.is_some());
     Ok(result)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ReviewRange {
+    pub track_id: String,
+    pub start_us: i64,
+    pub end_us: i64,
+    pub reason: String,
 }

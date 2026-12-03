@@ -1,125 +1,16 @@
 //! Built-in ASR adapters. Model selection, scheduling and artifact storage use
 //! this contract; native argument and output formats stay inside each adapter.
+#[cfg(test)]
 use crate::local_engine::Fingerprint;
-use crate::model_inspection::Engine;
-use mon_models::manifest::{TRANSDUCER_SLOTS, WHISPER_SLOTS};
-use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use std::collections::BTreeMap;
 use std::path::Path;
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct AsrConfig {
-    pub executable: Fingerprint,
-    pub model: Fingerprint,
-    pub vad_model: Option<Fingerprint>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub vad_options: Option<super::vad::VadOptions>,
-    pub threads: u32,
-    pub use_gpu: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub backend: Option<BackendBinding>,
-}
-
-impl AsrConfig {
-    pub(crate) fn validate_settings(&self) -> Result<(), String> {
-        adapter(self)?.prepare(self)?;
-        if let Some(options) = self.vad_options {
-            options.validate()?;
-            if !adapter(self)?.descriptor().supports_vad_overlap && options.samples_overlap_ms != 0
-            {
-                return Err("このバックエンドはVAD区間の重なりに対応していません".into());
-            }
-        }
-        if !(1..=64).contains(&self.threads) {
-            return Err("文字起こしのスレッド数が不正です".into());
-        }
-        Ok(())
-    }
-    pub fn verify(&self, cancelled: &impl Fn() -> bool) -> Result<(), String> {
-        self.validate_settings()?;
-        self.executable.verify(cancelled)?;
-        self.model.verify(cancelled)?;
-        if let Some(backend) = &self.backend {
-            for file in backend.files.values() {
-                file.verify(cancelled)?;
-            }
-        }
-        if let Some(vad) = &self.vad_model {
-            vad.verify(cancelled)?;
-        }
-        Ok(())
-    }
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct Segment {
-    pub start_us: i64,
-    pub end_us: i64,
-    pub text: String,
-}
-
-pub(crate) use mon_models::manifest::{TRANSDUCER, WHISPER};
-
 pub(crate) use mon_contracts::BackendManifest;
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct BackendPreferences {
-    pub id: String,
-    pub files: BTreeMap<String, String>,
-}
-impl BackendPreferences {
-    pub(crate) fn validate(&self) -> Result<(), String> {
-        let descriptor = find(&self.id)?.descriptor();
-        if self.files.keys().map(String::as_str).collect::<Vec<_>>() != descriptor.slots {
-            return Err("文字起こしバックエンドのファイル構成が不正です".into());
-        }
-        for path in self.files.values() {
-            if !Path::new(path).is_absolute() || path.len() > 4096 || path.contains('\0') {
-                return Err("文字起こしモデルの参照が不正です".into());
-            }
-        }
-        Ok(())
-    }
-    pub(crate) fn capture(&self, cancelled: &impl Fn() -> bool) -> Result<BackendBinding, String> {
-        self.validate()?;
-        Ok(BackendBinding {
-            id: self.id.clone(),
-            files: self
-                .files
-                .iter()
-                .map(|(k, p)| {
-                    Ok((
-                        k.clone(),
-                        Fingerprint::capture_retained(Path::new(p), cancelled)?,
-                    ))
-                })
-                .collect::<Result<_, String>>()?,
-        })
-    }
-}
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct BackendBinding {
-    pub id: String,
-    pub files: BTreeMap<String, Fingerprint>,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Descriptor {
-    pub id: &'static str,
-    pub revision: u32,
-    pub worker: &'static str,
-    pub worker_binary: &'static str,
-    pub slots: &'static [&'static str],
-    pub supports_gpu: bool,
-    pub supports_vad: bool,
-    pub supports_vad_overlap: bool,
-    pub default_vad: super::vad::VadOptions,
-    pub max_input_seconds: u32,
-}
+use mon_models::engine::asr::BuiltIn;
+pub(crate) use mon_models::engine::asr::{engine, BackendBinding, BackendPreferences, Descriptor};
+pub use mon_models::engine::asr::{AsrConfig, Segment};
+pub(crate) use mon_models::manifest::{TRANSDUCER, WHISPER};
 
 pub(crate) trait AsrAdapter: Sync {
     fn descriptor(&self) -> Descriptor;
@@ -198,30 +89,12 @@ pub(crate) fn find(id: &str) -> Result<&'static dyn AsrAdapter, String> {
 pub(crate) fn adapter(config: &AsrConfig) -> Result<&'static dyn AsrAdapter, String> {
     find(config.backend.as_ref().map_or(WHISPER, |b| b.id.as_str()))
 }
-pub(crate) fn engine(config: &AsrConfig) -> Engine {
-    if config.backend.is_some() {
-        Engine::Asr
-    } else {
-        Engine::Whisper
-    }
-}
 impl AsrAdapter for WhisperAdapter {
     fn recognition_policy(&self) -> super::RecognitionPolicy {
         super::RecognitionPolicy::AdaptiveRecoveryV3
     }
     fn descriptor(&self) -> Descriptor {
-        Descriptor {
-            id: WHISPER,
-            revision: 1,
-            worker: "whisper",
-            worker_binary: "mon-whisper-worker",
-            slots: WHISPER_SLOTS,
-            supports_gpu: true,
-            supports_vad: true,
-            supports_vad_overlap: true,
-            default_vad: Default::default(),
-            max_input_seconds: 30,
-        }
+        BuiltIn::Whisper.descriptor()
     }
     fn validate(&self, _: &AsrConfig) -> Result<(), String> {
         Ok(())
@@ -262,34 +135,10 @@ impl AsrAdapter for WhisperAdapter {
 }
 impl AsrAdapter for TransducerAdapter {
     fn descriptor(&self) -> Descriptor {
-        Descriptor {
-            id: TRANSDUCER,
-            revision: 1,
-            worker: "asr-transducer",
-            worker_binary: "mon-transducer-worker",
-            slots: TRANSDUCER_SLOTS,
-            supports_gpu: false,
-            supports_vad: true,
-            supports_vad_overlap: false,
-            default_vad: super::vad::VadOptions {
-                threshold_milli: 500,
-                min_speech_duration_ms: 250,
-                min_silence_duration_ms: 500,
-                speech_pad_ms: 200,
-                samples_overlap_ms: 0,
-                ..Default::default()
-            },
-            max_input_seconds: 30,
-        }
+        BuiltIn::Transducer.descriptor()
     }
-    fn validate(&self, c: &AsrConfig) -> Result<(), String> {
-        let b = c.backend.as_ref().ok_or("ASRモデル構成がありません")?;
-        if b.files.keys().map(String::as_str).collect::<Vec<_>>() != self.descriptor().slots
-            || c.use_gpu
-        {
-            return Err("Transducerのファイル構成またはCPU設定が不正です".into());
-        }
-        Ok(())
+    fn validate(&self, config: &AsrConfig) -> Result<(), String> {
+        BuiltIn::Transducer.validate(config)
     }
     fn recognize(
         &self,
@@ -305,14 +154,7 @@ impl AsrAdapter for TransducerAdapter {
     }
 }
 
-/// Worker identity is declared once by an adapter, independently of model names.
-pub(crate) fn worker_binary(worker: &str) -> Option<&'static str> {
-    registry()
-        .into_iter()
-        .map(|a| a.descriptor())
-        .find(|d| d.worker == worker)
-        .map(|d| d.worker_binary)
-}
+pub(crate) use mon_models::engine::asr::worker_binary;
 
 #[cfg(test)]
 mod tests {
@@ -525,7 +367,7 @@ mod tests {
                 .files
                 .insert("library".into(), fingerprint(&library));
             c.verify(&|| false).unwrap();
-            snapshot.resolve(&root_path).unwrap();
+            crate::local_engine::resident::resolve(&snapshot, &root_path).unwrap();
             let scope =
                 crate::local_engine::resident::Scope::enter(&root_path, Some(&snapshot)).unwrap();
             let mut previous = None;

@@ -1,7 +1,6 @@
 //! A blocking job owns this thread-local scope. Only model state lives in the
 //! child; durable unit results and admission remain owned by the scheduler.
 use super::{Fingerprint, ManagedChild, OwnedCommand, StableFile};
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::fs::{File, OpenOptions};
@@ -14,7 +13,7 @@ const PROCESS_POLICY: mon_native::process::Policy = mon_native::process::Purpose
 mod installation;
 #[cfg(all(test, windows))]
 pub(crate) use installation::prepare_installed;
-pub(crate) use installation::{prepare, prepare_job, Snapshot};
+pub(crate) use installation::{prepare, prepare_job, resolve, Snapshot};
 #[cfg(all(test, unix))]
 pub(crate) mod tests;
 
@@ -128,7 +127,7 @@ struct Worker {
 }
 impl Worker {
     fn launch(job: &Job, directory: &Path, snapshot: &Snapshot) -> Result<Self, String> {
-        let proof = snapshot.resolve(&job.root)?;
+        let proof = resolve(&snapshot, &job.root)?;
         proof.verify(&|| false)?;
         let watched = StableFile::watch(&proof)?;
         let mut launch =

@@ -3,54 +3,17 @@ use crate::analysis_worker::{
     job_context::JobContext,
     runners::{FollowUpError, JobRunner},
 };
-use crate::diarization::{embedding, sherpa::SherpaConfig};
-use crate::local_engine::Fingerprint;
 use crate::storage::{
     completion_preferences::CompletionPreferences, ExecutionProgress, JobSnapshot, Storage,
 };
 use crate::voice::{self, Window};
 use mon_contracts::ProcessingError;
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 pub(crate) mod commands;
 
-pub(crate) const ALGORITHM: &str = "missing_turn_body_only_v3";
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Target {
-    pub lineage: String,
-    pub body: Window,
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Plan {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub resident_runtime: Option<crate::local_engine::resident::Snapshot>,
-    pub schema_version: u32,
-    pub algorithm: String,
-    pub options: CompletionPreferences,
-    pub engine: SherpaConfig,
-    pub extractor: embedding::ExtractorConfig,
-    pub source: crate::storage::RecordedAudioPlan,
-    pub known: crate::storage::KnownInput,
-    pub working_hash: String,
-    pub references: Vec<Window>,
-    pub targets: Vec<Target>,
-    pub excluded: BTreeMap<String, usize>,
-}
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Decision {
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub needs_review: bool,
-    pub lineage: String,
-    pub speaker_id: Option<String>,
-    pub body_best: Option<String>,
-    pub similarity: Option<f64>,
-    pub runner_up: Option<f64>,
-    pub reason: String,
-}
+pub(crate) use crate::storage::speaker_completion::{Decision, Plan, Target, ALGORITHM};
+
 fn rank(
     query: &[f32],
     references: &BTreeMap<String, Vec<f32>>,

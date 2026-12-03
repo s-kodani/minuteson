@@ -2,13 +2,7 @@
 //! old meetings under today's preferences. Job insertion advances intent in the
 //! same transaction; a lost response can only read the same operation again.
 use super::*;
-use crate::{
-    diarization::{
-        embedding::ExtractorConfig,
-        sherpa::{CaptureMode, SherpaConfig},
-    },
-    local_engine::resident,
-};
+use mon_models::engine::{embedding::ExtractorConfig, resident, sherpa::SherpaConfig};
 
 const INPUT_CHANGED: &str = "編集内容や人物登録が変わったため、後続処理を停止しました。保存済みの文字起こしと編集は保持されています。発言一覧の「声の登録・照合」で最新の内容を照合できます。話者補完からやり直すには「文字起こしを再生成」を選んでください。";
 
@@ -21,44 +15,9 @@ pub(crate) struct Execution {
     pub runtime: Option<resident::Snapshot>,
 }
 pub(crate) struct Prepared {
-    preferences: serde_json::Value,
-    execution: Result<Execution, String>,
+    pub(crate) preferences: serde_json::Value,
+    pub(crate) execution: Result<Execution, String>,
 }
-pub(crate) fn prepare(storage: &Storage) -> Prepared {
-    let result = (|| {
-        let preferences = storage.diarization_preferences()?.payload.standard;
-        let value = serde_json::to_value(&preferences).map_err(|e| e.to_string())?;
-        let execution = (|| {
-            let engine = preferences.capture(CaptureMode::Retained, &|| false)?;
-            let managed = storage.prepare_model_selection(
-                "standard",
-                model_profiles::jobs::Execution::Sherpa(&engine),
-                &|| false,
-            )?;
-            let extractor =
-                ExtractorConfig::capture(&crate::diarization::known::helper_path()?, &engine)?;
-            let runtime = resident::prepare(storage.root(), "sherpa")?;
-            Ok(Execution {
-                engine,
-                extractor,
-                managed,
-                runtime,
-            })
-        })();
-        Ok::<_, String>((value, execution))
-    })();
-    match result {
-        Ok((preferences, execution)) => Prepared {
-            preferences,
-            execution,
-        },
-        Err(error) => Prepared {
-            preferences: serde_json::Value::Null,
-            execution: Err(error),
-        },
-    }
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct Policy {
@@ -174,7 +133,7 @@ pub(super) fn handoff_after_consolidation(
 pub(super) fn record_after_completion(
     tx: &rusqlite::Transaction<'_>,
     spec: &JobSpec,
-    plan: &crate::speaker_completion::Plan,
+    plan: &super::speaker_completion::Plan,
     analysis: &str,
 ) -> Result<(), String> {
     record_fixed(
@@ -227,6 +186,12 @@ pub(in crate::storage) fn validate(db: &Connection) -> Result<(), String> {
     Ok(())
 }
 impl Intent {
+    pub(super) fn verified_execution(&self) -> Result<Execution, String> {
+        let fixed = self.execution()?;
+        fixed.engine.verify(&|| false)?;
+        Ok(fixed.clone())
+    }
+
     pub(crate) fn execution(&self) -> Result<&Execution, String> {
         self.policy
             .execution

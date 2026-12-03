@@ -847,24 +847,8 @@ fn publication(
     }
 }
 
-pub(crate) fn notification_warnings(
-    spec: &JobSpec,
-    checkpoint: &Value,
-) -> Result<Vec<String>, String> {
-    let version =
-        markdown::PromptVersion::deserialize(&spec.parameters["generation"]["promptVersion"]);
-    if !version.is_ok_and(markdown::PromptVersion::uses_citations) {
-        return Ok(vec![]);
-    }
-    let warnings: markdown::citations::Warnings =
-        serde_json::from_value(checkpoint["citationWarnings"].clone())
-            .map_err(|_| "議事録の引用確認結果を読み取れません")?;
-    Ok(if warnings.needs_review() {
-        vec!["一部の音声リンクは要確認です".into()]
-    } else {
-        vec![]
-    })
-}
+#[cfg(test)]
+use mon_core::job::minutes::notification_warnings;
 
 #[cfg(test)]
 mod citation_replay_tests {

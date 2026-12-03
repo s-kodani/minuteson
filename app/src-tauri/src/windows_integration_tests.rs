@@ -736,7 +736,7 @@ fn windows_real_worker_reuses_cpu_model_and_runs_available_vulkan() {
         .unwrap();
     let config = crate::transcription::asr::AsrConfig {
         backend: None,
-        executable: snapshot.resolve(&root).unwrap(),
+        executable: crate::local_engine::resident::resolve(&snapshot, &root).unwrap(),
         model,
         vad_model: None,
         vad_options: None,

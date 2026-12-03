@@ -269,7 +269,9 @@ fn initial_utterance_publication_rolls_back_stage_and_revision_when_head_write_f
     let output = diarize(&s);
     let flow = s.analysis_flow(&m).unwrap().unwrap();
     s.connection.lock().unwrap().execute_batch("CREATE TRIGGER reject_test_head BEFORE UPDATE OF current_analysis_id ON meetings BEGIN SELECT RAISE(ABORT,'synthetic head failure'); END;").unwrap();
-    assert!(s.complete_analysis_flow(&flow).is_err());
+    assert!(s
+        .complete_analysis_flow(&flow, || crate::analysis_flow::prepare_followup(&s))
+        .is_err());
     let unchanged = s.analysis_flow(&m).unwrap().unwrap();
     assert_eq!(unchanged.stage, "diarization");
     assert_eq!(unchanged.lock_version, flow.lock_version);
@@ -285,7 +287,8 @@ fn initial_utterance_publication_rolls_back_stage_and_revision_when_head_write_f
     assert_eq!(publication, "candidate");
     db.execute_batch("DROP TRIGGER reject_test_head").unwrap();
     drop(db);
-    s.complete_analysis_flow(&flow).unwrap();
+    s.complete_analysis_flow(&flow, || crate::analysis_flow::prepare_followup(&s))
+        .unwrap();
     assert_eq!(s.load_current_analysis(&m).unwrap().unwrap().id, output);
 }
 

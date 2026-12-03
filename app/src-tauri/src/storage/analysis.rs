@@ -81,7 +81,7 @@ pub struct AnalysisUtterance {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct AnalysisView {
-    pub review_ranges: Vec<crate::transcription::ReviewRange>,
+    pub review_ranges: Vec<mon_core::job::ReviewRange>,
     pub id: String,
     pub meeting_id: String,
     pub content_hash: String,
@@ -256,7 +256,7 @@ pub(super) fn read_stored_analysis_content(
             }
         }
     }
-    let review_ranges: Vec<crate::transcription::ReviewRange> = serde_json::from_value(
+    let review_ranges: Vec<mon_core::job::ReviewRange> = serde_json::from_value(
         config
             .get("reviewRanges")
             .cloned()
@@ -508,7 +508,8 @@ impl Storage {
                 }
                 known.validate(&source)?;
                 let run_count = if continuous == Some(ContinuousMode::ReazonSpeechContinuousVad) {
-                    let runs = crate::transcription::reazon_continuous::runs(&source, &known)?;
+                    let runs =
+                        crate::storage::transcription::continuous_runs::runs(&source, &known)?;
                     let count = runs.len();
                     continuous_ranges = Some(runs);
                     if input.config["transcriptionMode"]
@@ -521,7 +522,7 @@ impl Storage {
                     if continuous == Some(ContinuousMode::WhisperWholeInput) {
                         let job = super::jobs::load_job(&transaction, job_id)?
                             .ok_or("文字起こしジョブがありません")?;
-                        crate::transcription::whisper_whole_job::verify_candidate(
+                        crate::storage::transcription::whisper_whole::verify_candidate(
                             &spec,
                             &job,
                             &input.config,

@@ -1,21 +1,9 @@
 use super::PromptVersion;
 use crate::storage::minutes_markdown::validate_text;
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
-use serde::{Deserialize, Serialize};
 use std::{borrow::Cow, collections::BTreeSet, ops::Range};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(in crate::generation) struct Warnings {
-    missing_blocks: usize,
-    invalid_references: bool,
-}
-
-impl Warnings {
-    pub(in crate::generation) fn needs_review(self) -> bool {
-        self.missing_blocks != 0 || self.invalid_references
-    }
-}
+pub(in crate::generation) use mon_core::job::minutes::Warnings;
 
 fn parser(text: &str) -> Parser<'_> {
     Parser::new_ext(text, Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS)
