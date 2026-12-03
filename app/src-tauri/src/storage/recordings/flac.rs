@@ -4,11 +4,11 @@ use super::manifest::{insert_capture_asset, CapturedFile};
 use super::*;
 use crate::audio::flac::{encode_segment_file_pending, SavedFlac};
 use crate::audio_clock::ClockSegment;
-#[cfg(windows)]
-use crate::bootstrap::windows_io as libc;
-#[cfg(windows)]
-use crate::bootstrap::windows_io::{AsRawFd, FromRawFd};
 use crate::recording_segments::{FlacGroup, Prefix};
+#[cfg(windows)]
+use mon_native::windows_io as libc;
+#[cfg(windows)]
+use mon_native::windows_io::{AsRawFd, FromRawFd};
 use std::io::Seek;
 #[cfg(unix)]
 use std::os::fd::AsRawFd;

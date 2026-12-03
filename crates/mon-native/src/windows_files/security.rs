@@ -36,7 +36,7 @@ fn sid_text(sid: PSID) -> Result<String, String> {
         )))
     }
 }
-pub(crate) fn current_sid() -> Result<String, String> {
+pub fn current_sid() -> Result<String, String> {
     let mut token = std::ptr::null_mut();
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
         return Err(std::io::Error::last_os_error().to_string());
@@ -152,7 +152,7 @@ fn inspect(file: &File) -> Result<(String, bool), String> {
     }
     Ok((owner_text, private))
 }
-pub(crate) fn set_private(path: &Path) -> Result<(), String> {
+pub fn set_private(path: &Path) -> Result<(), String> {
     let _parents = super::parents(path.parent().ok_or("非公開領域の親がありません")?)?;
     let sid = current_sid()?;
     let sddl: Vec<u16> = format!("O:{sid}D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")

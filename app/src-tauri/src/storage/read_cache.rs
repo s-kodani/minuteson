@@ -3,9 +3,9 @@
 //! The existing inode journal records empty files BEFORE any copied payload.
 use super::backup::scratch::{self, Registry, Stage};
 #[cfg(windows)]
-use crate::bootstrap::windows_io as libc;
+use mon_native::windows_io as libc;
 #[cfg(windows)]
-use crate::bootstrap::windows_io::{AsRawFd, FromRawFd};
+use mon_native::windows_io::{AsRawFd, FromRawFd};
 use std::fs::File;
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};

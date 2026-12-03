@@ -199,7 +199,7 @@ impl Registry {
     #[cfg(any(target_os = "macos", windows))]
     pub(in crate::storage) fn binding_changed(root: &Path, journal: &Path) -> Result<bool, String> {
         #[cfg(windows)]
-        use crate::bootstrap::windows_io::OsStrExt;
+        use mon_native::windows_io::OsStrExt;
         #[cfg(unix)]
         use std::os::unix::ffi::OsStrExt;
         let path = journal.join(".mon-scratch.sqlite3");

@@ -2,6 +2,8 @@
 //! copy, deletion, or activation of an unverified relocation destination.
 use crate::native_fs::Metadata;
 use crate::storage::Storage;
+#[cfg(windows)]
+use mon_native::windows_io;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::File;
@@ -14,13 +16,11 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
+#[cfg(windows)]
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use uuid::Uuid;
-#[cfg(windows)]
-pub(crate) mod windows_io;
-#[cfg(windows)]
-use std::os::windows::fs::OpenOptionsExt;
 #[cfg(windows)]
 use windows_io as libc;
 #[cfg(windows)]
