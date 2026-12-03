@@ -87,7 +87,7 @@ macOSの準備には`python3 tools/mon_inference_runtime.py`、Windowsの準備�
 
 JSONには既存の`directSeconds`・`residentThreeRequestsSeconds`に加え、`preparationSeconds`、取得・照合・展開・直接実行・常駐実行の`phaseSeconds`、モデルごとの`totalSeconds`、検査全体の`runTotalSeconds`を記録します。取得には台帳更新などの小さな付随処理もあり、その時間は`acquisitionOverhead`です。`preparationSeconds`は準備全体の時間なので、内訳の`phaseSeconds`へ重ねて加算しません。途中失敗やtimeoutでも、それまでの結果、失敗した`stage`、終了状態を保存します。workerやcatalogを読めない初期段階の失敗は`choice: null`の記録となります。
 
-手動fullはJSONの実行記録・ビルド証跡・時間計測と診断を残します。mainの正式ビルドでは、同じ検証jobで作成した配布物も保存します。
+手動fullはJSONの実行記録・ビルド証跡・時間計測と診断を残します。Release candidateでは、同じ検証jobで作成した配布物も保存します。
 
 ## 通常・重い検証・全件の使い分け
 
@@ -95,7 +95,7 @@ Rustランナーの`--suite quick|heavy|full`で実行範囲を選びます。�
 
 分類の正本は[スイート定義](../../tools/rust-test-suites.json)です。通常の保存・削除・同意と一覧の検査、音声削除の基本完了、現行バックアップ形式の往復、登録音声の保持、完了音声クリーンアップの基本検証は通常側に残します。ネイティブ保存先の切替やWALコピー、FLAC作業領域の移動後再開、複数世代の再確認、各SQL段階での破損・取消・SIGKILLの組合せは重い側で確認します。文字列だけを扱う履歴上限の検査は通常側です。定義に一致しない新しい通常テストは`quick`に入ります。重いモジュールへの追加はそのモジュールと同じ分類になります。分類はMacとWindowsで共通ですが、OS条件により存在するテストは異なります。
 
-PRは変更範囲に応じて通常スイートを実行します。mainのコード変更は全件検証と最終配布物作成を一度実行します。文書だけのPR・main更新ではPython・ブラウザー・ネイティブ・CodeQLを省略し、文書と秘密情報等の軽い検査を維持します。日次ネイティブ全件実行は廃止し、手動fullを残します。日次の脆弱性検査は継続します。[開発フロー](development-workflow.md)が実行条件の正本です。
+PRは変更範囲に応じて通常スイートを実行します。mainのコード変更では両OSのquick全体、全ブラウザーと別実行の全セキュリティ検査を行います。夜間は同じSHAでネイティブとセキュリティを全件検査します。文書だけのPR・main更新では文書と秘密情報などを検査します。[開発フロー](development-workflow.md)が実行条件の正本です。
 
 Windows全件CIは同じrunner内で「資材準備→native全件・実モデル→正式unsigned EXEとDPI検査→MSIXとDPI検査」の順に実行します。mainは`build_release: true`で正式配布物を保存します。手動の診断用fullでは正式EXEの代わりにQAインストーラーを検証し、バイナリを配布しません。資材の照合・各フレーバーの本体リンク・ビルド証跡は維持します。
 
@@ -131,9 +131,9 @@ SwiftのCodeQL検査ではRust FFIの依存だけを再利用し、解析対象�
 
 共有するビルド・ブラウザーキャッシュは、任意のソース指定がないmainのpush・日次・手動実行が成功した場合だけ保存します。PRとリリース検証は復元のみです。初回とキャッシュ復元時の所要時間を区別し、Actionsのキャッシュ命中表示とRust時間診断で確認します。キャッシュ未作成時や入力変更後の短縮は保証しません。
 
-Windowsの全件実行では、上記の中間資材とは別に未署名の推論ランタイムを再利用します。Main buildの専用ジョブが、検証済みのWindowsジョブから受け取ったアーカイブに来歴証明を作ります。利用側はmainのワークフロー、リポジトリID、アーカイブのSHA-256と内部のレシピキーを照合し、一時ディレクトリでランタイムの検査を通してから配置します。未命中または照合失敗時は通常どおりビルドします。同一ジョブの準備レシート、配布用の署名・SBOM・来歴の検査も各工程で実行します。
+Windowsの全件実行では、上記の中間資材とは別に未署名の推論ランタイムを再利用します。Release candidateの専用ジョブが、検証済みのWindowsジョブから受け取ったアーカイブに来歴証明を作ります。利用側はmainのワークフロー、リポジトリID、アーカイブのSHA-256と内部のレシピキーを照合し、一時ディレクトリでランタイムの検査を通してから配置します。夜間は既存の署名付き来歴を利用し、未命中または照合失敗時は通常どおりビルドします。同一ジョブの準備レシート、配布用の署名・SBOM・来歴の検査も各工程で実行します。
 
-PRブランチで全件実行を測る場合は、`gh workflow run desktop-platform-build.yml --ref <PRブランチ> -f suite=full`を使います。同じブランチとランナーイメージで、対応するレシピをMain buildが保存する前後を比較します。Windowsの`Prepare Windows resources before native validation`と`Restore the attested Windows runtime archive`の秒数を比較し、ログの`Windows runtime preparation: built`または`verified`で実際に通った経路を確認します。Dev Driveの利用可否はWindows nativeの`Dev Drive query exit code`とフォーマット機能で確認します。
+PRブランチで全件実行を測る場合は、`gh workflow run desktop-platform-build.yml --ref <PRブランチ> -f suite=full`を使います。同じブランチとランナーイメージで、対応するレシピをRelease candidateが保存する前後を比較します。Windowsの`Prepare Windows resources before native validation`と`Restore the attested Windows runtime archive`の秒数を比較し、ログの`Windows runtime preparation: built`または`verified`で実際に通った経路を確認します。Dev Driveの利用可否はWindows nativeの`Dev Drive query exit code`とフォーマット機能で確認します。
 
 Windowsの全件ジョブは、初回のビルドと全件検査・QAインストーラー・MSIX作成に最大180分を確保します。通常ジョブとmacOSの上限は120分です。
 

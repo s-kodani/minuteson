@@ -202,3 +202,50 @@ fn valid_extent(segments: u32, frames: u64, hash: Option<&str>) -> bool {
             frames > 0 && hash.is_some_and(is_sha256_hex)
         }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn completed_status_rejects_inconsistent_fields() {
+        let tip = Tip {
+            schema_version: 2,
+            owner_id: "735027d4-a03e-43d3-830a-21e767dfaf88".into(),
+            lane: Lane::Microphone.name().into(),
+            sealed_segments: 2,
+            sealed_frames: 34_000,
+            last_entry_sha256: Some("a".repeat(64)),
+            producer_closed: true,
+        };
+        let matching_status = || Status {
+            schema_version: tip.schema_version,
+            owner_id: tip.owner_id.clone(),
+            lane: tip.lane.clone(),
+            sealed_segments: tip.sealed_segments,
+            sealed_frames: tip.sealed_frames,
+            last_entry_sha256: tip.last_entry_sha256.clone(),
+            producer_closed: tip.producer_closed,
+            failure: None,
+        };
+        assert!(matching_status().agrees_with_completed(&tip, 34_000));
+
+        let changes: [(&str, fn(&mut Status)); 6] = [
+            ("last_entry_sha256", |s| {
+                s.last_entry_sha256 = Some("0".repeat(64))
+            }),
+            ("sealed_frames", |s| s.sealed_frames -= 1),
+            ("owner_id", |s| {
+                s.owner_id = "e25efdcc-b0d2-4fe0-bfed-976330429f9b".into()
+            }),
+            ("producer_closed", |s| s.producer_closed = false),
+            ("failure", |s| s.failure = Some("sync failed".into())),
+            ("schema_version", |s| s.schema_version = 1),
+        ];
+        for (field, change) in changes {
+            let mut status = matching_status();
+            change(&mut status);
+            assert!(!status.agrees_with_completed(&tip, 34_000), "{field}");
+        }
+    }
+}
