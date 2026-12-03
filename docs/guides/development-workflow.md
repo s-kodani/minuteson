@@ -26,14 +26,17 @@ sources:
 2. 実装・必要なテストと、変更した仕様・操作・制約の文書を更新します。
 3. ブランチをpushし、`main`向けPRを[PRテンプレート](../../.github/pull_request_template.md)に沿って作成します。変更後の動作、検査結果、未実施の検証、文書更新先を記載します。
 4. `CI gate`・`Security gate`の成功と差分を確認してマージします。保守担当者1名の運用ではPR承認数を0にし、本人が確認してマージします。
-5. mainの正式ビルドを手元で検証してからReleaseを下書きします。mainへのマージでは公開しません。
+5. リリースするときは、mainの対象SHAでRelease candidateを実行し、成果物を手元で検証してからReleaseを下書きします。
 
 Dependabotは毎週月曜10:00（日本時間）に更新PRを作成します。[DevSecOps運用](devsecops.md#githubの初期設定)の条件と通常のPR検査を通し、担当者が取り込みます。
 
 ```mermaid
 flowchart TD
     pr[PRの差分に応じた検証] --> main[mainへマージ]
-    main --> full[全件検証・セキュリティ検査]
+    main --> quick[Main build・Main security validation]
+    main --> night[夜間の全件検証]
+    main --> candidate[対象SHAでRelease candidateを手動実行]
+    candidate --> full[候補の全件検証・セキュリティ検査]
     full --> build[正式EXE・MSIX・署名公証済みDMGを保存]
     build --> local[同じ成果物で最終ローカル検証]
     local --> draft[固定SHAのRelease下書きを保存]
@@ -114,9 +117,9 @@ PRでは、対応表に登録したフロントエンドの既存ファイルだ
 
 通常ネイティブ検証でも、macOSのSwift検査とWindowsの録音ヘルパーのCMake・CTestを実行します。WindowsのBluetooth再接続・停止待ち・単一WAVの回帰検査はPR段階で必須とし、推論資材やインストーラーを準備する全件検証まで先送りしません。
 
-mainのコード変更は[Main build](../../.github/workflows/release-build.yml)に集約し、全件Rust・Swift／Windows連携・実モデル・フロントエンド・セキュリティと最終パッケージ生成を一度実行します。EXEとMSIXは、資材を準備した同じWindows jobで順に作ります。macOSは検証jobで最終アプリを準備し、資格情報を持つ別jobで署名・公証します。文書だけの変更では軽い検査だけを行い、配布物を生成しません。
+mainのコード変更では、[Main build](../../.github/workflows/main-validation.yml)が両OSのネイティブquick全体、Swift／Windows録音ヘルパー、全ブラウザー、Node・Pythonを検査します。[Main security validation](../../.github/workflows/main-security.yml)は同じSHAで全言語のCodeQLと全依存検査を並行して実行し、別の実行結果を記録します。文書だけの変更では文書・方針・秘密情報などを軽量に検査します。
 
-同じSHAに対する日次ネイティブ全件実行は廃止し、[Desktop full validation](../../.github/workflows/desktop-daily.yml)の手動実行を残します。[Security validation](../../.github/workflows/security.yml)の日次検査は毎日09:30（日本時間）に継続します。公開時にテストやビルドを再実行しません。
+[Desktop full validation](../../.github/workflows/desktop-daily.yml)は毎日03:20（日本時間）に、同じmainのSHAでネイティブ全件、Swift合成、代表モデル、所有境界、全ブラウザーと全セキュリティ検査を実行します。夜間はインストーラー作成・署名を省き、手動実行では従来のQAパッケージ検査を使えます。夜間の失敗や未実行を調べるときは、Actionsに表示された対象SHAと直近の成功日時を確認し、同じSHAで失敗箇所を再現して、PRの検査選択と照合します。
 
 Actionsの**Desktop platform validation → Run workflow**では`quick`／`full`を選びます。既定は`full`で、QAインストーラー・MSIXの内容検証を含みます。この診断用実行はバイナリを配布せず、JSON証跡と診断を残します。ローカルのコマンド・分類は[テストガイド](testing.md)を参照してください。
 
@@ -131,8 +134,8 @@ Actionsの**Desktop platform validation → Run workflow**では`quick`／`full`
 [初期設定](devsecops.md#自動配布の初期設定)後、次の手順で公開します。
 
 1. `app/package.json`、同ロックファイルのルート版、Tauri設定、Rustの`mon-desktop`の版を揃えたPRをmainへマージします。例は`1.2.3`です。
-2. そのコミットの**Main build**が成功するまで待ちます。全件検証済みの正式DMG・EXE・MSIXを作成し、manifest・SBOM・SHA256SUMS・来歴証明とともにActionsに30日保存します。MSIX原本はStore送信用の`release-store`で保持し、Releasesの一般公開には含めません。
-3. 実行サマリーの「最終ローカル検証用の配布物」からダウンロードして手元で確認します。署名・公証済みDMGと正式EXEをそのまま使います。MSIXの手元での確認は[同一原本からのローカル検証](distribution-store.md)に従い、送信には未署名原本を使います。
+2. Actionsの**Release candidate → Run workflow**でブランチに`main`を選び、`source_sha`に対象の40桁の完全SHAを入力します。起動時のmainと入力が一致した場合に、全件検証・全セキュリティ検査を同じ候補実行で行います。EXEとMSIXは同じWindows jobで作り、macOSは別jobで署名・公証します。正式DMG・EXE・MSIX、manifest・SBOM・SHA256SUMS・来歴証明をActionsに30日保存します。MSIX原本はStore送信専用の`release-store`で保持します。以前のMain buildで同じSHAの有効な候補があれば、その実行を使えます。
+3. 実行サマリーの「最終ローカル検証用の配布物」からダウンロードして手元で確認します。署名・公証済みDMGと正式EXEをそのまま使います。MSIXの手元での確認は[同一原本からのローカル検証](distribution-store.md)に従い、送信には未署名原本を使います。前回公開版から候補SHAまでの利用者に見える画面差分を一覧にし、変更前後のスクリーンショットをユーザーに示して、公開前に許可を確認します。
 4. 同サマリーの「このコミットのRelease下書きを作成」を開きます。`v1.2.3`と確認した完全SHAが入力されています。GitHub向けの本文と[Microsoft Store向けの文面](../../.agents/skills/github-release-notes/SKILL.md#microsoft-store向けの文面を作る)を用意して**Save draft**します。Store向けの文面はPartner Centerに登録済みの掲載言語すべてに用意します。開始チェックボックスは不要です。
 5. 約5分間隔のcontrollerが保存済み成果物を下書きへ添付します。GitHubのスケジュールは混雑で遅れる場合があります。急ぐ場合は**Release draft controller → Run workflow**をmainで実行します。再ビルド・再署名は行いません。
 6. 添付完了、対象SHA、掲載言語ごとのStore向け文面を確認して**Publish release**を押します。新規タグはこの公開時に作成され、添付済みのバイナリが公開されます。ローカルでのタグpushを通常手順に含めません。タグをpushするだけではReleaseを公開しません。
