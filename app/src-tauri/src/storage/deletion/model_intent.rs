@@ -2,7 +2,8 @@
 //! canonical snapshot bytes; their logical names MUST NEVER be used as paths
 //! for filesystem deletion. A saved ID/hash is not shared admission authority.
 use super::Snapshot;
-use crate::{analysis_worker::data_maintenance::DataMaintenanceLease, storage::Storage};
+use crate::storage::Storage;
+use mon_core::operation::MaintenanceAdmission;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -88,7 +89,7 @@ fn decode_chunk(json: &str) -> Result<Vec<u8>, String> {
     }
     Ok(bytes)
 }
-fn active(lease: &DataMaintenanceLease, check: &impl Fn() -> bool) -> Result<(), String> {
+fn active(lease: &dyn MaintenanceAdmission, check: &impl Fn() -> bool) -> Result<(), String> {
     lease.validate_model_deletion()?;
     if check() {
         Err("モデル削除の操作を取り消しました。未処理の対象を保持し、既に削除したファイルは復元しません".into())
@@ -195,7 +196,7 @@ impl Prepared {
     pub(crate) fn verify_current(
         &self,
         storage: &Storage,
-        lease: &DataMaintenanceLease,
+        lease: &dyn MaintenanceAdmission,
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
         active(lease, check)?;
@@ -386,7 +387,7 @@ pub(crate) fn prepare(
     review: &str,
     census: &str,
     include_unregistered: bool,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
 ) -> Result<Prepared, String> {
     prepare_mode(
@@ -411,7 +412,7 @@ pub(crate) fn prepare_mode(
     review: &str,
     census: &str,
     include_unregistered: bool,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
     directory_scope: bool,
 ) -> Result<Prepared, String> {
@@ -518,7 +519,7 @@ pub(crate) fn prepare_mode(
 pub(crate) fn keep_unstarted(
     storage: &Storage,
     operation: &str,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
 ) -> Result<(), String> {
     active(lease, check)?;

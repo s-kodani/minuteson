@@ -1,8 +1,8 @@
 //! Persisted observations are parsed only behind the selected bootstrap's live
 //! owned admission. They cannot recreate Source, Destination, or delete consent.
 use super::*;
-use crate::bootstrap::placement::NativeHistoryAdmission;
 use crate::storage::deletion::fs::NativeProof as _;
+use crate::storage::placement::HistoryAdmission;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -133,7 +133,7 @@ fn records(db: &Connection, source: &SourceFacts) -> Result<(), String> {
 }
 
 pub(in crate::storage) fn admitted_history(
-    admission: &NativeHistoryAdmission<'_, '_>,
+    admission: &dyn HistoryAdmission,
 ) -> Result<Option<Arc<Aliases>>, String> {
     admission.verify()?;
     let saved = admission.control()?;
@@ -776,7 +776,7 @@ fn publish_read_copy_ready(
 }
 
 fn verify_registry_unchanged(
-    admission: &NativeHistoryAdmission<'_, '_>,
+    admission: &dyn HistoryAdmission,
     registry: &Connection,
     expected: &str,
 ) -> Result<(), String> {

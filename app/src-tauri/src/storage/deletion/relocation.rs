@@ -470,7 +470,7 @@ impl Source {
     pub(in crate::storage) fn bind_destination(
         &self,
         snapshot: &crate::storage::backup::relocation::NativeSnapshot<'_>,
-        placement: &crate::bootstrap::placement::Placement<'_>,
+        placement: &dyn crate::storage::placement::PlacementEvidence,
         operation: &str,
         cancelled: &impl Fn() -> bool,
     ) -> Result<Destination, String> {

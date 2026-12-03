@@ -1,7 +1,7 @@
 //! Physical correspondence for an unfinished single-WAV reservation. Only a
 //! verified native snapshot and its owned placement can mint these facts.
 use super::NativeSnapshot;
-use crate::bootstrap::placement::{NativeHistoryAdmission, Placement};
+use crate::storage::placement::{HistoryAdmission, PlacementEvidence};
 use crate::storage::publication_files::{Directory, Identity, Stamp};
 use crate::storage::Storage;
 use rusqlite::Connection;
@@ -309,7 +309,7 @@ impl Source {
     pub(in crate::storage) fn bind_destination(
         &self,
         snapshot: &NativeSnapshot<'_>,
-        placement: &Placement<'_>,
+        placement: &dyn PlacementEvidence,
         operation: &str,
         cancelled: &impl Fn() -> bool,
     ) -> Result<Destination, String> {
@@ -367,7 +367,7 @@ struct Control {
     excluded_area: String,
 }
 pub(in crate::storage) fn admitted_history(
-    admission: &NativeHistoryAdmission<'_, '_>,
+    admission: &dyn HistoryAdmission,
 ) -> Result<Option<Arc<Aliases>>, String> {
     admission.verify()?;
     let saved = admission.control()?;

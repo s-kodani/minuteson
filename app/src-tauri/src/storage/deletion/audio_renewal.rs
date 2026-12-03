@@ -4,7 +4,8 @@
 use super::super as intent;
 use super::super::super as audio;
 use super::{active, Phase, Prepared, Progress, Receipt};
-use crate::{analysis_worker::data_maintenance::DataMaintenanceLease, storage::Storage};
+use crate::storage::Storage;
+use mon_core::operation::MaintenanceAdmission;
 use rusqlite::{params, Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -334,7 +335,7 @@ impl Review {
     pub(crate) fn capture(
         storage: &Storage,
         operation: &str,
-        lease: &DataMaintenanceLease,
+        lease: &dyn MaintenanceAdmission,
         check: &impl Fn() -> bool,
     ) -> Result<Self, String> {
         active(lease, check)?;
@@ -367,7 +368,7 @@ impl Review {
     pub(in crate::storage::deletion::audio) fn verify_live(
         &self,
         storage: &Storage,
-        lease: &DataMaintenanceLease,
+        lease: &dyn MaintenanceAdmission,
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
         active(lease, check)?;
@@ -386,7 +387,7 @@ pub(crate) fn accept(
     storage: &Storage,
     review: &Review,
     include_unregistered_audio: bool,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
 ) -> Result<Receipt, String> {
     accept_inner(
@@ -402,7 +403,7 @@ fn accept_inner(
     storage: &Storage,
     review: &Review,
     include_unregistered_audio: bool,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
     event: &impl Fn(&str),
 ) -> Result<Receipt, String> {

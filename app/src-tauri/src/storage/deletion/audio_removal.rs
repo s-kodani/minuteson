@@ -2,7 +2,6 @@
 //! FilesRemoved is NOT operation completion: the durable write fence remains.
 use super::super::{audio, MeetingCensus};
 use super::{active, read_with_progress, Prepared};
-use crate::analysis_worker::data_maintenance::DataMaintenanceLease;
 use crate::storage::deletion::fs::NativeProof as _;
 use crate::storage::{
     deletion::{
@@ -11,6 +10,7 @@ use crate::storage::{
     },
     Storage,
 };
+use mon_core::operation::MaintenanceAdmission;
 use rusqlite::{params, Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -343,7 +343,7 @@ impl Receipt {
     pub(in crate::storage::deletion::audio) fn verify_live(
         &self,
         storage: &Storage,
-        lease: &DataMaintenanceLease,
+        lease: &dyn MaintenanceAdmission,
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
         active(lease, check)?;
@@ -390,7 +390,7 @@ impl Receipt {
         storage: &Storage,
         db: &Connection,
         next: Progress,
-        lease: &DataMaintenanceLease,
+        lease: &dyn MaintenanceAdmission,
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
         active(lease, check)?;
@@ -663,7 +663,7 @@ fn save_unlocked(
     storage: &Storage,
     r: &mut Receipt,
     next: Progress,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
 ) -> Result<(), String> {
     let mut db = storage.connection.observed_lock()?;
@@ -730,7 +730,7 @@ fn inspect(
 pub(crate) fn start(
     storage: &Storage,
     operation: &str,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
 ) -> Result<Receipt, String> {
     active(lease, check)?;
@@ -799,7 +799,7 @@ pub(crate) fn start(
 pub(crate) fn run(
     storage: &Storage,
     operation: &str,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
 ) -> Result<Receipt, String> {
     run_inner(storage, operation, lease, check, &|_| {})
@@ -807,7 +807,7 @@ pub(crate) fn run(
 fn run_inner(
     storage: &Storage,
     operation: &str,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
     event: &impl Fn(&str),
 ) -> Result<Receipt, String> {

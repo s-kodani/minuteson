@@ -1,8 +1,8 @@
 //! Local receipt aliases travel with the existing, admitted native handoff.
 //! Hash equality alone never authorizes adopting a replacement file.
 use super::*;
-use crate::bootstrap::placement::{NativeHistoryAdmission, Placement};
 use crate::storage::backup::relocation::NativeSnapshot;
+use crate::storage::placement::{HistoryAdmission, PlacementEvidence};
 
 const MAX_FILES: usize = 32_768;
 
@@ -124,7 +124,7 @@ pub(in crate::storage) fn capture(
 
 pub(in crate::storage) fn bind(
     claims: &[Claim],
-    placement: &Placement<'_>,
+    placement: &dyn PlacementEvidence,
 ) -> Result<Vec<Bound>, String> {
     validate(claims)?;
     claims
@@ -142,7 +142,7 @@ pub(in crate::storage) fn bind(
 }
 
 pub(in crate::storage) fn admit(
-    admission: &NativeHistoryAdmission<'_, '_>,
+    admission: &dyn HistoryAdmission,
     claims: Vec<Claim>,
     bound: &[Bound],
     saved_root: &Identity,

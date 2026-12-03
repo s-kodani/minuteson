@@ -223,7 +223,7 @@ pub(super) fn capture(
 }
 
 pub(super) fn admit(
-    admission: &NativeHistoryAdmission<'_, '_>,
+    admission: &dyn HistoryAdmission,
     source: &Workspace,
     bound: &BoundWorkspace,
 ) -> Result<(), String> {

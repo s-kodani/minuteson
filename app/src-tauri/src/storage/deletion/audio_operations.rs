@@ -4,7 +4,8 @@ use super::{
     intent::{self, reconfirmation, removal},
     Census, Entry, Retained, Snapshot, Track,
 };
-use crate::{analysis_worker::data_maintenance::DataMaintenanceLease, storage::Storage};
+use crate::storage::Storage;
+use mon_core::operation::MaintenanceAdmission;
 use rusqlite::{params, OptionalExtension};
 use serde::Serialize;
 use uuid::Uuid;
@@ -96,7 +97,7 @@ impl Target {
     fn verify(
         &self,
         storage: &Storage,
-        lease: &DataMaintenanceLease,
+        lease: &dyn MaintenanceAdmission,
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
         active(lease, check)?;
@@ -115,7 +116,7 @@ impl Target {
         active(lease, check)
     }
 }
-fn active(lease: &DataMaintenanceLease, check: &impl Fn() -> bool) -> Result<(), String> {
+fn active(lease: &dyn MaintenanceAdmission, check: &impl Fn() -> bool) -> Result<(), String> {
     lease.validate_active()?;
     super::cancel(check)
 }
@@ -140,7 +141,7 @@ impl Loaded {
     fn live(
         self,
         storage: &Storage,
-        lease: &DataMaintenanceLease,
+        lease: &dyn MaintenanceAdmission,
         check: &impl Fn() -> bool,
     ) -> Result<Target, String> {
         match self {
@@ -335,7 +336,7 @@ impl Prepared {
         storage: &Storage,
         operation: String,
         target: Target,
-        lease: &DataMaintenanceLease,
+        lease: &dyn MaintenanceAdmission,
         check: &impl Fn() -> bool,
     ) -> Result<Self, String> {
         active(lease, check)?;
@@ -355,7 +356,7 @@ impl Prepared {
         storage: &Storage,
         operation: &str,
         target: &Target,
-        lease: &DataMaintenanceLease,
+        lease: &dyn MaintenanceAdmission,
         check: &impl Fn() -> bool,
     ) -> bool {
         match target {
@@ -371,7 +372,7 @@ impl Prepared {
     pub(crate) fn fresh(
         storage: &Storage,
         meeting: &str,
-        lease: &DataMaintenanceLease,
+        lease: &dyn MaintenanceAdmission,
         check: &impl Fn() -> bool,
     ) -> Result<Self, String> {
         active(lease, check)?;
@@ -401,7 +402,7 @@ impl Prepared {
     pub(crate) fn pending(
         storage: &Storage,
         operation: &str,
-        lease: &DataMaintenanceLease,
+        lease: &dyn MaintenanceAdmission,
         check: &impl Fn() -> bool,
     ) -> Result<Self, String> {
         active(lease, check)?;
@@ -448,7 +449,7 @@ impl Prepared {
     pub(crate) fn refresh(
         &mut self,
         storage: &Storage,
-        lease: &DataMaintenanceLease,
+        lease: &dyn MaintenanceAdmission,
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
         active(lease, check)?;
@@ -482,7 +483,7 @@ impl Prepared {
     pub(crate) fn review_remaining(
         &mut self,
         storage: &Storage,
-        lease: &DataMaintenanceLease,
+        lease: &dyn MaintenanceAdmission,
         confirmation: &str,
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
@@ -520,7 +521,7 @@ impl Prepared {
     pub(crate) fn execute(
         &mut self,
         storage: &Storage,
-        lease: &DataMaintenanceLease,
+        lease: &dyn MaintenanceAdmission,
         confirmation: &str,
         include: bool,
         check: &impl Fn() -> bool,
@@ -571,7 +572,7 @@ impl Prepared {
     fn execute_inner(
         &mut self,
         storage: &Storage,
-        lease: &DataMaintenanceLease,
+        lease: &dyn MaintenanceAdmission,
         include: bool,
         check: &impl Fn() -> bool,
         progress: &impl Fn(&str),
@@ -662,7 +663,7 @@ impl Prepared {
     pub(crate) fn keep(
         &mut self,
         storage: &Storage,
-        lease: &DataMaintenanceLease,
+        lease: &dyn MaintenanceAdmission,
         confirmation: &str,
         check: &impl Fn() -> bool,
     ) -> Result<Receipt, String> {

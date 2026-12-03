@@ -2,16 +2,14 @@
 //! A completed receipt is checked as audio, never ignored by a JSON route hint.
 use super::super::{active, Prepared};
 use super::{Phase, Receipt};
-use crate::{
-    analysis_worker::data_maintenance::DataMaintenanceLease,
-    storage::{
-        deletion::{
-            database::{self, Table},
-            fs::RootAnchor,
-        },
-        Storage,
+use crate::storage::{
+    deletion::{
+        database::{self, Table},
+        fs::RootAnchor,
     },
+    Storage,
 };
+use mon_core::operation::MaintenanceAdmission;
 use rusqlite::{params, Connection, TransactionBehavior};
 
 pub(super) fn validate_tables(saved: &Prepared, tables: &[Table]) -> Result<(), String> {
@@ -315,7 +313,7 @@ pub(in crate::storage) fn backup_deleted(
 pub(crate) fn finish(
     storage: &Storage,
     operation: &str,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
 ) -> Result<Receipt, String> {
     finish_inner(storage, operation, lease, check, &|_| {})
@@ -323,7 +321,7 @@ pub(crate) fn finish(
 fn finish_inner(
     storage: &Storage,
     operation: &str,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
     event: &impl Fn(&str),
 ) -> Result<Receipt, String> {

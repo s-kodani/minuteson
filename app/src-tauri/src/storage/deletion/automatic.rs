@@ -1,6 +1,7 @@
 //! Finish only previously fixed deletion scopes; never create consent or adopt
 //! changed files. Unstarted operations are cancelled without removing data.
-use crate::{analysis_worker::data_maintenance::DataMaintenanceLease, storage::Storage};
+use crate::storage::Storage;
+use mon_core::operation::MaintenanceAdmission;
 use std::path::Path;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -31,7 +32,7 @@ fn action(pending: bool, phase: &str, executable: bool, keep: bool) -> Action {
 
 pub(crate) fn meeting(
     storage: &Storage,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     operation: &str,
     check: &impl Fn() -> bool,
 ) -> Result<bool, String> {
@@ -58,7 +59,7 @@ pub(crate) fn meeting(
 
 pub(crate) fn audio(
     storage: &Storage,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     operation: &str,
     check: &impl Fn() -> bool,
 ) -> Result<bool, String> {
@@ -80,7 +81,7 @@ pub(crate) fn audio(
 pub(crate) fn model(
     storage: &Storage,
     root: &Path,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     operation: &str,
     check: &impl Fn() -> bool,
 ) -> Result<bool, String> {
@@ -107,6 +108,7 @@ pub(crate) fn model(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::analysis_worker::data_maintenance::DataMaintenanceLease;
     use std::cell::Cell;
 
     fn lease() -> DataMaintenanceLease {

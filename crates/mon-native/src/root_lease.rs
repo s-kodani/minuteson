@@ -12,6 +12,7 @@ use std::{
 };
 
 pub mod files;
+pub mod placement;
 use files::{directory, exists, meta, open_file, regular, write_new};
 
 pub const DATABASE: &str = "meetings.sqlite3";

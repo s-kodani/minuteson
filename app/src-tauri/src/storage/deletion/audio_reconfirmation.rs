@@ -3,7 +3,8 @@
 use super::super::{audio, records, Disposition, MeetingCensus, Preview, Snapshot};
 use super::removal::{completion, Receipt};
 use super::{active, hash, read, Header, Policy, Prepared, CHUNK, INITIAL, MAX_BYTES};
-use crate::{analysis_worker::data_maintenance::DataMaintenanceLease, storage::Storage};
+use crate::storage::Storage;
+use mon_core::operation::MaintenanceAdmission;
 use rusqlite::{params, Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::atomic::Ordering};
@@ -433,7 +434,7 @@ impl Review {
     pub(in crate::storage::deletion::audio) fn verify_live(
         &self,
         storage: &Storage,
-        lease: &DataMaintenanceLease,
+        lease: &dyn MaintenanceAdmission,
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
         active(lease, check)?;
@@ -447,7 +448,7 @@ impl Review {
     pub(crate) fn capture(
         storage: &Storage,
         operation: &str,
-        lease: &DataMaintenanceLease,
+        lease: &dyn MaintenanceAdmission,
         check: &impl Fn() -> bool,
     ) -> Result<Self, String> {
         active(lease, check)?;
@@ -517,7 +518,7 @@ pub(crate) fn accept(
     operation: &str,
     review: &Review,
     policy: Policy,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
 ) -> Result<Prepared, String> {
     accept_inner(storage, operation, review, policy, lease, check, &|_| {})
@@ -528,7 +529,7 @@ fn accept_inner(
     operation: &str,
     review: &Review,
     policy: Policy,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
     event: &impl Fn(&str),
 ) -> Result<Prepared, String> {

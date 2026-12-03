@@ -1,5 +1,6 @@
 //! Private SQLite and synthetic files only; no native user audio is accessed.
 use super::*;
+use crate::analysis_worker::data_maintenance::DataMaintenanceLease;
 use crate::analysis_worker::AnalysisController;
 use crate::storage::deletion::audio::tests::Fixture;
 use crate::storage::deletion::fs::NativeProof as _;

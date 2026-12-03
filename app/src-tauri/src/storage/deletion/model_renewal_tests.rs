@@ -1,5 +1,6 @@
 //! Reconfirmation uses synthetic model files, isolated SQLite and actual leases.
 use super::*;
+use crate::analysis_worker::data_maintenance::DataMaintenanceLease;
 use removal::renewal;
 
 fn progress(f: &Fixture, op: &str) -> String {

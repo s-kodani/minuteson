@@ -2,6 +2,7 @@
 #[path = "model_renewal_tests.rs"]
 mod renewing;
 use super::*;
+use crate::analysis_worker::data_maintenance::DataMaintenanceLease;
 use intent::removal;
 use std::{
     cell::Cell,

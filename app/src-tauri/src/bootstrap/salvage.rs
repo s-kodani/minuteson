@@ -3,6 +3,7 @@
 use super::*;
 use crate::native_fs;
 use crate::storage::salvage::{self, Plan, Preview, ResultSummary};
+use mon_native::root_lease::placement::ModelBinding;
 use std::sync::Arc;
 
 mod source_cleanup;
@@ -57,33 +58,7 @@ impl SelectionRecord {
     }
 
     pub(super) fn admit_models(&self) -> ModelBinding {
-        ModelBinding {
-            path: self.models.clone(),
-            identity: directory(&self.models).and_then(|m| {
-                self.models_identity
-                    .admit(&m, "復元したモデルのフォルダーが変わりました")
-            }),
-        }
-    }
-}
-
-#[derive(Clone)]
-pub(crate) struct ModelBinding {
-    path: PathBuf,
-    identity: Result<Identity, String>,
-}
-
-impl ModelBinding {
-    pub(crate) fn models_root(&self) -> &Path {
-        &self.path
-    }
-
-    pub(crate) fn verify_models(&self) -> Result<(), String> {
-        let expected = self.identity.as_ref().map_err(Clone::clone)?;
-        if !expected.matches(&directory(&self.path)?) {
-            return Err("復元したモデルのフォルダーが変わりました".into());
-        }
-        Ok(())
+        ModelBinding::admit(&self.models, &self.models_identity)
     }
 }
 
@@ -773,7 +748,10 @@ impl Session {
             .and_then(|l| l.record.salvage.as_ref())
             .map(SelectionRecord::admit_models);
         let mut source_models = match &restored_models {
-            Some(binding) => binding.verify_models().ok().map(|_| binding.path.clone()),
+            Some(binding) => binding
+                .verify_models()
+                .ok()
+                .map(|_| binding.models_root().to_owned()),
             None => Some(b.models_root.clone()),
         };
         if let Some(path) = &mut source_models {
@@ -1171,10 +1149,10 @@ impl Session {
 
     fn publish(&mut self, record: Record, cancelled: &impl Fn() -> bool) -> Result<(), String> {
         let expected_models = record.salvage.as_ref().unwrap();
-        let models = ModelBinding {
-            path: expected_models.models.clone(),
-            identity: Ok(expected_models.models_identity.clone()),
-        };
+        let models = ModelBinding::from_identity(
+            expected_models.models.clone(),
+            expected_models.models_identity.clone(),
+        );
         let root = record.current.clone();
         let build = JournalAdmission::directory(&self.admission.build, "復元先がありません")?;
         let bytes = serde_json::to_vec(&Document {

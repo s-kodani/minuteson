@@ -2,6 +2,7 @@
 use super::super::super::tests::Fixture;
 use super::super::{keep_unstarted, prepare, Policy};
 use super::*;
+use crate::analysis_worker::data_maintenance::DataMaintenanceLease;
 use crate::analysis_worker::AnalysisController;
 use std::cell::Cell;
 

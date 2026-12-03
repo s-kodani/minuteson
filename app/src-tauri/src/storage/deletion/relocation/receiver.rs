@@ -8,9 +8,9 @@ use super::{
     HistoricalDirectory, HistoricalRoot, Record, Source, MAX_BYTES, MAX_OPERATIONS, MAX_PATHS,
     MAX_ROOTS_PER_RECORD,
 };
-use crate::{
-    bootstrap::placement::Placement, storage::backup::relocation::control::ControlHandoff,
-};
+use crate::storage::{backup::relocation::control::ControlHandoff, placement::PlacementEvidence};
+#[cfg(all(test, unix))]
+use mon_core::operation::MaintenanceAdmission;
 use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -373,7 +373,7 @@ fn verify_records(
 
 pub(crate) fn inspect(
     handoff: &ControlHandoff<'_, '_>,
-    placement: &Placement<'_>,
+    placement: &dyn PlacementEvidence,
     installed_control: &str,
     installed_hash: &str,
     cancelled: &impl Fn() -> bool,
@@ -568,7 +568,7 @@ pub(crate) fn synthetic_model_reconfirmation_records(
 pub(crate) fn synthetic_reconfirmation_cancel_at(
     storage: &crate::storage::Storage,
     operation: &str,
-    lease: &crate::analysis_worker::data_maintenance::DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     checkpoint: &str,
 ) {
     use super::super::{completion, renewal};

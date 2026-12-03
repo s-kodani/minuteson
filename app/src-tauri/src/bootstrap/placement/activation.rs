@@ -1,7 +1,7 @@
 //! Selection precedes first-launch admission. Only the owned placement journal
 //! records admission; bootstrap contains no user-supplied "verified" flag.
 use super::*;
-use crate::storage::backup::relocation::control::ControlHandoff;
+use crate::storage::{backup::relocation::control::ControlHandoff, placement::HistoryAdmission};
 use std::sync::atomic::Ordering;
 
 pub(super) const ADMISSION_SCHEMA: &str = "
@@ -18,8 +18,8 @@ pub(crate) struct NativeHistoryAdmission<'a, 'b> {
     root: Root,
     activation: Activation,
 }
-impl NativeHistoryAdmission<'_, '_> {
-    pub(crate) fn verify(&self) -> Result<(), String> {
+impl HistoryAdmission for NativeHistoryAdmission<'_, '_> {
+    fn verify(&self) -> Result<(), String> {
         let state = self
             .placement
             .bootstrap
@@ -41,10 +41,10 @@ impl NativeHistoryAdmission<'_, '_> {
         }
         Ok(())
     }
-    pub(crate) fn root(&self) -> &Path {
+    fn root(&self) -> &Path {
         &self.root.path
     }
-    pub(crate) fn read_snapshot(&self) -> Result<crate::storage::read_cache::Snapshot, String> {
+    fn read_snapshot(&self) -> Result<crate::storage::read_cache::Snapshot, String> {
         self.verify()?;
         let snapshot = crate::storage::read_cache::Snapshot::create(
             &self.placement.bootstrap.read_cache_root()?,
@@ -52,19 +52,19 @@ impl NativeHistoryAdmission<'_, '_> {
         self.verify()?;
         Ok(snapshot)
     }
-    pub(crate) fn models_root(&self) -> &Path {
+    fn models_root(&self) -> &Path {
         &self.placement.bootstrap.models_root
     }
-    pub(crate) fn operation(&self) -> &str {
+    fn operation(&self) -> &str {
         &self.activation.pending.operation_id
     }
-    pub(crate) fn native_hash(&self) -> &str {
+    fn native_hash(&self) -> &str {
         &self.activation.pending.manifest_hash
     }
-    pub(crate) fn control_hash(&self) -> &str {
+    fn control_hash(&self) -> &str {
         &self.activation.control_hash
     }
-    pub(crate) fn source(&self) -> (&Path, (u64, u64, u64), (u64, u64, u64)) {
+    fn source(&self) -> (&Path, (u64, u64, u64), (u64, u64, u64)) {
         let source = &self.activation.pending.source;
         (
             &source.path,
@@ -80,14 +80,14 @@ impl NativeHistoryAdmission<'_, '_> {
             ),
         )
     }
-    pub(crate) fn control(&self) -> Result<String, String> {
+    fn control(&self) -> Result<String, String> {
         self.verify()?;
         history::admitted_control(self.placement, self.control_hash())
     }
-    pub(crate) fn owned_directory(&self, path: &str) -> Result<(u64, u64, u64), String> {
+    fn owned_directory(&self, path: &str) -> Result<(u64, u64, u64), String> {
         self.owned_path(path, true)
     }
-    pub(crate) fn copied_file_hash(&self, path: &str) -> Result<&str, String> {
+    fn copied_file_hash(&self, path: &str) -> Result<&str, String> {
         self.placement.guard()?;
         let node = self
             .placement
@@ -102,11 +102,7 @@ impl NativeHistoryAdmission<'_, '_> {
             .as_deref()
             .ok_or("履歴の記録のSHAがありません".into())
     }
-    pub(crate) fn owned_path(
-        &self,
-        path: &str,
-        directory: bool,
-    ) -> Result<(u64, u64, u64), String> {
+    fn owned_path(&self, path: &str, directory: bool) -> Result<(u64, u64, u64), String> {
         // The complete selected admission is checked at both parser boundaries.
         // Keep each inventory lookup tied to this live owner without rescanning
         // the whole destination registry once per directory.

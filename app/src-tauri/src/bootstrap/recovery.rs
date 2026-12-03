@@ -1,6 +1,8 @@
 //! Startup-only rebinding at the registered path. Historical ownership and
 //! consent are archived, never rewritten into authority over copied files.
 use super::*;
+use crate::storage::placement::RecoveryAdmission;
+use mon_native::root_lease::placement::{observation, verify_observation, ContentGuard};
 #[cfg(unix)]
 use std::os::unix::fs::DirBuilderExt;
 
@@ -84,130 +86,35 @@ pub(crate) struct Admission {
     pending: Vec<String>,
     expected_observation: Option<String>,
 }
-pub(crate) struct ContentGuard {
-    files: Vec<(PathBuf, Option<String>)>,
-}
-impl ContentGuard {
-    pub(crate) fn verify(&self) -> Result<(), String> {
-        for (path, expected) in &self.files {
-            let now = content_proof(path)?;
-            let unchanged = match (expected, now) {
-                (Some(expected), Some((now, _))) => *expected == now,
-                (None, None) => true,
-                // SQLite can create its empty WAL on the first read of an
-                // existing WAL-mode DB. It has not changed any committed data.
-                (None, Some((_, 0))) => path
-                    .file_name()
-                    .is_some_and(|n| n == "meetings.sqlite3-wal"),
-                _ => false,
-            };
-            if !unchanged {
-                return Err("SQLite接続中に復旧対象のDBまたはWALが変更されています".into());
-            }
-        }
-        Ok(())
-    }
-}
-fn content_proof(path: &Path) -> Result<Option<(String, u64)>, String> {
-    let m = match crate::native_fs::symlink_metadata(path) {
-        Ok(m) => m,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e.to_string()),
-    };
-    if !regular(&m, false) {
-        return Err("復旧対象の制御ファイルの実体が不正です".into());
-    }
-    let bytes = serde_json::to_vec(&serde_json::json!([
-        Identity::read(&m)?,
-        m.len(),
-        m.mode(),
-        m.mtime(),
-        m.mtime_nsec(),
-        m.ctime(),
-        m.ctime_nsec()
-    ]))
-    .map_err(|e| e.to_string())?;
-    Ok(Some((hash(&bytes), m.len())))
-}
 impl Admission {
-    pub(crate) fn verify(&self) -> Result<(), String> {
-        self.root.verify()
-    }
-    pub(crate) fn verify_source(&self) -> Result<(), String> {
+    fn verify_source(&self) -> Result<(), String> {
         self.verify()?;
         if let Some(expected) = &self.expected_observation {
             verify_observation(&self.root.path, expected)?;
         }
         Ok(())
     }
-    pub(crate) fn scratch_root(&self) -> PathBuf {
+}
+impl RecoveryAdmission for Admission {
+    fn verify(&self) -> Result<(), String> {
+        self.root.verify()
+    }
+    fn scratch_root(&self) -> PathBuf {
         self.workspace.join("scratch")
     }
-    pub(crate) fn pending(&self) -> bool {
+    fn pending(&self) -> bool {
         !self.pending.is_empty()
     }
-    pub(crate) fn capture_content(&self) -> Result<ContentGuard, String> {
+    fn capture_content(&self) -> Result<ContentGuard, String> {
         self.verify_source()?;
-        let mut files = Vec::new();
-        for name in [
-            "meetings.sqlite3",
-            "meetings.sqlite3-wal",
-            "meetings.sqlite3-journal",
-        ] {
-            let path = self.root.path.join(name);
-            let proof = content_proof(&path)?.map(|(proof, _)| proof);
-            files.push((path, proof));
-        }
-        Ok(ContentGuard { files })
+        ContentGuard::capture(&self.root.path)
     }
-    pub(crate) fn previous_identities(&self) -> ((u64, u64, u64), (u64, u64, u64)) {
+    fn previous_identities(&self) -> ((u64, u64, u64), (u64, u64, u64)) {
         (
             self.previous.directory.tuple(),
             self.previous.database.tuple(),
         )
     }
-}
-
-fn observation(root: &Path) -> Result<String, String> {
-    let mut files = Vec::new();
-    for name in [
-        "meetings.sqlite3",
-        "meetings.sqlite3-wal",
-        "meetings.sqlite3-shm",
-        "meetings.sqlite3-journal",
-    ] {
-        let metadata = match crate::native_fs::symlink_metadata(root.join(name)) {
-            Ok(metadata) => Some(metadata),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(e.to_string()),
-        };
-        if let Some(m) = metadata {
-            if !regular(&m, false) {
-                return Err("復旧対象DBの制御ファイルが不正です".into());
-            }
-            files.push(serde_json::json!([
-                name,
-                Identity::read(&m)?,
-                m.len(),
-                m.mode(),
-                m.mtime(),
-                m.mtime_nsec(),
-                m.ctime(),
-                m.ctime_nsec()
-            ]));
-        } else {
-            files.push(serde_json::json!([name, null]));
-        }
-    }
-    Ok(hash(
-        &serde_json::to_vec(&files).map_err(|e| e.to_string())?,
-    ))
-}
-fn verify_observation(root: &Path, expected: &str) -> Result<(), String> {
-    if observation(root)? != expected {
-        return Err("復旧の検査中にDBまたはWALが変更されています。保存先を更新しません".into());
-    }
-    Ok(())
 }
 
 fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {

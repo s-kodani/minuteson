@@ -1,5 +1,6 @@
 use super::*;
 use crate::storage::deletion::fs::NativeProof as _;
+use mon_core::operation::MaintenanceAdmission;
 
 fn directory_proof(journal: &Journal) -> &Proof {
     journal.source.observations[0].proof.as_ref().unwrap()
@@ -61,7 +62,7 @@ fn tree(
 fn transition(
     storage: &Storage,
     journal: &mut Journal,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
     update: impl FnOnce(&mut Journal),
 ) -> Result<(), String> {
@@ -75,7 +76,7 @@ fn transition(
 pub(super) fn run(
     storage: &Storage,
     journal: &mut Journal,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
 ) -> Result<(), String> {
     use crate::storage::deletion::directory_scope;

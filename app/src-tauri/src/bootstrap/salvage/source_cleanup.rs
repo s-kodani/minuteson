@@ -115,16 +115,17 @@ impl Manifest {
     }
 
     fn verify_model_boundary(&self, binding: &ModelBinding) -> Result<(), String> {
-        if overlaps(&self.source.path, &binding.path) {
+        let models = binding.models_root();
+        if overlaps(&self.source.path, models) {
             return Err(
                 "元の保存先と現在のモデルの保存先が重なっているため、削除できません".into(),
             );
         }
         self.folder.verify()?;
-        match native_fs::symlink_metadata(&binding.path) {
+        match native_fs::symlink_metadata(models) {
             Err(error)
                 if error.kind() == std::io::ErrorKind::NotFound
-                    && binding.path.parent() == Some(self.folder.path.as_path()) =>
+                    && models.parent() == Some(self.folder.path.as_path()) =>
             {
                 // A missing sibling of the current meeting store cannot hold
                 // model files. Keep the parent bound while checking absence.

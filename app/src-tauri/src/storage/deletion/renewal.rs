@@ -6,10 +6,8 @@ use super::{
     intent::{self, Observations, Prepared},
     removal::{self, Progress},
 };
-use crate::{
-    analysis_worker::data_maintenance::DataMaintenanceLease,
-    storage::{now_ms, Storage},
-};
+use crate::storage::{now_ms, Storage};
+use mon_core::operation::MaintenanceAdmission;
 use rusqlite::{params, Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -434,7 +432,7 @@ pub(super) fn accept(
     receipt: &mut removal::Receipt,
     review: &Review,
     include_unregistered: bool,
-    admission: &DataMaintenanceLease,
+    admission: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
 ) -> Result<(), String> {
     let next = accept_inner(
@@ -454,7 +452,7 @@ pub(super) fn accept_database(
     receipt: &completion::Receipt,
     review: &Review,
     include_unregistered: bool,
-    admission: &DataMaintenanceLease,
+    admission: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
 ) -> Result<removal::Receipt, String> {
     accept_inner(
@@ -472,7 +470,7 @@ fn accept_inner(
     source: Source<'_>,
     review: &Review,
     include_unregistered: bool,
-    admission: &DataMaintenanceLease,
+    admission: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
     event: &impl Fn(&str),
 ) -> Result<removal::Receipt, String> {
@@ -560,7 +558,7 @@ pub(super) fn accept_observed(
     receipt: &mut removal::Receipt,
     review: &Review,
     include_unregistered: bool,
-    admission: &DataMaintenanceLease,
+    admission: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
     event: &impl Fn(&str),
 ) -> Result<(), String> {
@@ -582,7 +580,7 @@ pub(super) fn accept_database_observed(
     receipt: &completion::Receipt,
     review: &Review,
     include_unregistered: bool,
-    admission: &DataMaintenanceLease,
+    admission: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
     event: &impl Fn(&str),
 ) -> Result<removal::Receipt, String> {

@@ -1,5 +1,6 @@
 //! Synthetic recordings and actual durable journals; never user audio.
 use super::*;
+use crate::analysis_worker::data_maintenance::DataMaintenanceLease;
 use crate::{
     analysis_worker::AnalysisController,
     storage::deletion::audio::{intent, tests::Fixture},

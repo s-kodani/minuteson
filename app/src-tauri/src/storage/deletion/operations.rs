@@ -6,8 +6,8 @@ use super::{
     files::{Census, Manifest},
     intent, removal, renewal,
 };
-use crate::analysis_worker::data_maintenance::DataMaintenanceLease;
 use crate::storage::Storage;
+use mon_core::operation::MaintenanceAdmission;
 use rusqlite::params;
 use serde::Serialize;
 use std::sync::atomic::Ordering;
@@ -453,7 +453,7 @@ impl Prepared {
     pub(crate) fn review_remaining(
         &mut self,
         storage: &Storage,
-        admission: &DataMaintenanceLease,
+        admission: &dyn MaintenanceAdmission,
         confirmation: &str,
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
@@ -496,7 +496,7 @@ impl Prepared {
     pub(crate) fn execute(
         &mut self,
         storage: &Storage,
-        admission: &DataMaintenanceLease,
+        admission: &dyn MaintenanceAdmission,
         confirmation: &str,
         include_unregistered: bool,
         check: &impl Fn() -> bool,
@@ -624,7 +624,7 @@ impl Prepared {
     pub(crate) fn keep(
         &mut self,
         storage: &Storage,
-        admission: &DataMaintenanceLease,
+        admission: &dyn MaintenanceAdmission,
         confirmation: &str,
         check: &impl Fn() -> bool,
     ) -> Result<Receipt, String> {

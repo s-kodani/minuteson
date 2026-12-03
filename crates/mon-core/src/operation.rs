@@ -3,6 +3,15 @@
 //! Recording may cancel preparation, whereas importing cannot preempt it.
 use std::sync::Arc;
 
+/// Borrowed checks of a live maintenance reservation. The caller retains the
+/// reservation until the operation and any cleanup have finished.
+pub trait MaintenanceAdmission {
+    fn validate_active(&self) -> Result<(), String>;
+    fn validate_meeting(&self, meeting: &str) -> Result<(), String>;
+    fn validate_model_deletion(&self) -> Result<(), String>;
+    fn cancelled(&self) -> bool;
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Worker,
