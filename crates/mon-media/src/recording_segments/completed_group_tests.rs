@@ -3,7 +3,7 @@ use serde_json::{from_value, json};
 
 const OWNER: &str = "735027d4-a03e-43d3-830a-21e767dfaf88";
 
-pub(crate) fn maximum_prefix() -> Prefix {
+pub fn maximum_prefix() -> Prefix {
     // This tests admission-capacity geometry independently of disk size. The
     // production reader validates audio/receipts before this grouping runs.
     let stamp = Stamp {

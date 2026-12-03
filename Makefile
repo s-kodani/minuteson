@@ -86,7 +86,7 @@ check-caf-playback: prepare-capture-core
 	@mon_preview_dir=$$(mktemp -d /tmp/mon-caf-preview.XXXXXX) || exit 1; \
 	trap 'rm -f "$$mon_preview_dir/source.caf" "$$mon_preview_dir/result.caf"; rmdir "$$mon_preview_dir"' EXIT; \
 	env SWIFTPM_MODULECACHE_OVERRIDE=/tmp/mon-swift-module-cache CLANG_MODULE_CACHE_PATH=/tmp/mon-clang-module-cache swift probes/macos-capture/Tests/CafWriterSmoke.swift --preview-fixtures "$$mon_preview_dir" && \
-	env MON_PREVIEW_FIXTURE_DIR="$$mon_preview_dir" python3 tools/mon_rust_tests.py avfoundation_generated_caf -- --ignored
+	env MON_PREVIEW_FIXTURE_DIR="$$mon_preview_dir" cargo test --locked -p mon-media --lib avfoundation_generated_caf -- --ignored
 
 check-capture-clock: prepare-capture-core
 	@mon_clock_dir=$$(mktemp -d /tmp/mon-capture-clock.XXXXXX) || exit 1; \
@@ -98,7 +98,7 @@ check-input-levels: prepare-capture-core
 	@mon_level_dir=$$(mktemp -d /tmp/mon-input-level.XXXXXX) || exit 1; \
 	trap 'rm -f "$$mon_level_dir/input-levels.json"; rmdir "$$mon_level_dir"' EXIT; \
 	env MON_INPUT_LEVEL_FIXTURE_DIR="$$mon_level_dir" SWIFTPM_MODULECACHE_OVERRIDE=/tmp/mon-swift-module-cache CLANG_MODULE_CACHE_PATH=/tmp/mon-clang-module-cache swift test --package-path probes/macos-capture --disable-sandbox --filter InputLevelTests/testSwiftLevelPublicationAndManifestExclusion && \
-	env MON_INPUT_LEVEL_FIXTURE_DIR="$$mon_level_dir" python3 tools/mon_rust_tests.py swift_generated_input_levels -- --ignored
+	env MON_INPUT_LEVEL_FIXTURE_DIR="$$mon_level_dir" cargo test --locked -p mon-media --lib swift_generated_input_levels -- --ignored
 
 check-capture-test: prepare-capture-core
 	@mon_test_dir=$$(mktemp -d /tmp/mon-capture-test.XXXXXX) || exit 1; \

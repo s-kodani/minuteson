@@ -11,8 +11,8 @@ use std::{
 };
 thread_local! { static CACHE: RefCell<Option<Cache>> = const { RefCell::new(None) }; }
 
-#[cfg(test)]
-pub(crate) fn physical_hash_bytes() -> u64 {
+#[cfg(any(test, feature = "test-support"))]
+pub fn physical_hash_bytes() -> u64 {
     CACHE.with(|cache| cache.borrow().as_ref().unwrap().bytes)
 }
 
@@ -39,7 +39,7 @@ struct Item {
     content: String,
     file: bool,
 }
-pub(crate) struct Scope {
+pub struct Scope {
     enabled: bool,
     owns: bool,
     started: std::time::Instant,
@@ -47,7 +47,7 @@ pub(crate) struct Scope {
     final_ms: std::cell::Cell<u128>,
 }
 impl Scope {
-    pub(crate) fn enter(enabled: bool) -> Result<Self, String> {
+    pub fn enter(enabled: bool) -> Result<Self, String> {
         if enabled {
             CACHE.with(|c| -> Result<(), String> {
                 if c.borrow().is_some() {
@@ -67,7 +67,7 @@ impl Scope {
     }
     /// Admission helpers share the enclosing operation's evidence. Each
     /// commit still invokes finish(), which physically checks retained files.
-    pub(crate) fn join_or_enter(enabled: bool) -> Result<Self, String> {
+    pub fn join_or_enter(enabled: bool) -> Result<Self, String> {
         if enabled && CACHE.with(|c| c.borrow().is_some()) {
             let mut scope = Self::enter(false)?;
             scope.enabled = true;
@@ -75,7 +75,7 @@ impl Scope {
         }
         Self::enter(enabled)
     }
-    pub(crate) fn finish(&self, cancelled: &impl Fn() -> bool) -> Result<(), String> {
+    pub fn finish(&self, cancelled: &impl Fn() -> bool) -> Result<(), String> {
         if !self.enabled {
             return Ok(());
         }
@@ -99,7 +99,7 @@ impl Drop for Scope {
     fn drop(&mut self) {
         if self.owns {
             if let Some(c) = CACHE.with(|c| c.borrow_mut().take()) {
-                crate::internal_logs::detail(crate::internal_logs::current_context("analysis"),"stopped","info",self.started.elapsed(),&serde_json::json!({"event":"ファイル検証共有終了","fileCount":c.entries.len(),"verificationHits":c.hits,"physicalHashBytes":c.bytes+self.final_bytes.get(),"hashReusedBytes":c.reused_bytes,"initialHashMs":c.hash_ms,"finalVerificationMs":self.final_ms.get()}).to_string());
+                mon_core::observation::detail(mon_core::observation::DetailContext::Current("analysis"),"stopped","info",self.started.elapsed(),&serde_json::json!({"event":"ファイル検証共有終了","fileCount":c.entries.len(),"verificationHits":c.hits,"physicalHashBytes":c.bytes+self.final_bytes.get(),"hashReusedBytes":c.reused_bytes,"initialHashMs":c.hash_ms,"finalVerificationMs":self.final_ms.get()}).to_string());
             }
         }
     }
@@ -126,19 +126,19 @@ fn final_check(cache: &mut Cache, cancelled: &impl Fn() -> bool) -> Result<(), S
 }
 fn verify_audit(e: &mut Entry) -> Result<(), String> {
     const CHANGED: &str = "処理中に検証済みファイルが変更されました";
-    let current = crate::native_fs::metadata(&e.audit).map_err(|e| e.to_string())?;
-    if crate::audio::reuse::stamp(&current) == e.stamp {
+    let current = crate::fs::metadata(&e.audit).map_err(|e| e.to_string())?;
+    if super::stamp(&current) == e.stamp {
         return Ok(());
     }
     // Only the change time moved (e.g. Windows Code Integrity cached the
     // signature of a just-launched worker): accept it only after re-hashing.
-    if !current.is_file() || crate::audio::reuse::content_stamp(&current) != e.content {
+    if !current.is_file() || super::content_stamp(&current) != e.content {
         return Err(CHANGED.into());
     }
     let proof = &e.proof;
     let settled = super::reverify_change_time(&proof.path, &e.content, proof.size, &proof.sha256)
         .map_err(|_| CHANGED.to_string())?;
-    e.stamp = crate::audio::reuse::stamp(&settled);
+    e.stamp = super::stamp(&settled);
     Ok(())
 }
 /// Package inventories stay strict about added, removed or rewritten entries.
@@ -168,7 +168,7 @@ fn same_inventory(
     }
     Ok(())
 }
-pub(crate) fn hash(
+pub fn hash(
     path: &Path,
     file: &mut File,
     cancelled: &impl Fn() -> bool,
@@ -177,8 +177,8 @@ pub(crate) fn hash(
     if cancelled() {
         return Err("ファイル照合を中断しました".into());
     }
-    let before = crate::native_fs::metadata(&file).map_err(|e| e.to_string())?;
-    let identity = crate::audio::reuse::stamp(&before);
+    let before = crate::fs::metadata(&file).map_err(|e| e.to_string())?;
+    let identity = super::stamp(&before);
     let hit = CACHE.with(|c| -> Result<Option<String>, String> {
         let mut c = c.borrow_mut();
         let Some(c) = c.as_mut() else { return Ok(None) };
@@ -213,9 +213,7 @@ pub(crate) fn hash(
         hash.update(&buffer[..n]);
     }
     let hash = mon_core::hash::sha256_output_hex(hash.finalize());
-    if crate::audio::reuse::stamp(&crate::native_fs::metadata(&file).map_err(|e| e.to_string())?)
-        != identity
-    {
+    if super::stamp(&crate::fs::metadata(&file).map_err(|e| e.to_string())?) != identity {
         return Err("照合中にファイルが変更されました".into());
     }
     CACHE.with(|c| -> Result<(), String> {
@@ -236,7 +234,7 @@ pub(crate) fn hash(
                         watched,
                         audit: file.try_clone().map_err(|e| e.to_string())?,
                         stamp: identity,
-                        content: crate::audio::reuse::content_stamp(&before),
+                        content: super::content_stamp(&before),
                     },
                 );
             }
@@ -250,14 +248,14 @@ fn inventory_of(root: &Path) -> Result<Vec<Item>, String> {
     let mut pending = vec![root.to_path_buf()];
     let mut result = Vec::new();
     while let Some(path) = pending.pop() {
-        let m = crate::native_fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+        let m = crate::fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
         if m.file_type().is_symlink() {
             return Err("モデルパッケージ内にリンクがあります".into());
         }
         result.push(Item {
             path: path.clone(),
-            stamp: crate::audio::reuse::stamp(&m),
-            content: crate::audio::reuse::content_stamp(&m),
+            stamp: super::stamp(&m),
+            content: super::content_stamp(&m),
             file: m.is_file(),
         });
         if result.len() > 16384 {
@@ -272,7 +270,7 @@ fn inventory_of(root: &Path) -> Result<Vec<Item>, String> {
     result.sort();
     Ok(result)
 }
-pub(crate) fn inventory(root: &Path) -> Result<(), String> {
+pub fn inventory(root: &Path) -> Result<(), String> {
     if !CACHE.with(|c| c.borrow().is_some()) {
         return Ok(());
     }
@@ -308,7 +306,7 @@ mod tests {
         proof.verify(&|| false).unwrap();
         assert_eq!(CACHE.with(|c| c.borrow().as_ref().unwrap().hits), 1);
         scope.finish(&|| false).unwrap();
-        let old = crate::native_fs::metadata(&p).unwrap().modified().unwrap();
+        let old = crate::fs::metadata(&p).unwrap().modified().unwrap();
         // Keep the mutation outside the original NTFS clock tick so this
         // fixture has a distinct change time even after restoring its mtime.
         #[cfg(windows)]
@@ -346,7 +344,7 @@ mod tests {
         scope.finish(&|| false).unwrap();
         assert_eq!(CACHE.with(|c| c.borrow().as_ref().unwrap().hits), 1);
 
-        let old = crate::native_fs::metadata(&p).unwrap().modified().unwrap();
+        let old = crate::fs::metadata(&p).unwrap().modified().unwrap();
         std::thread::sleep(std::time::Duration::from_millis(50));
         std::fs::write(&p, b"tampered").unwrap();
         File::options()
@@ -387,7 +385,7 @@ mod tests {
 }
 // Release evidence only for a completed, verified disposable input. Models and
 // durable artifacts remain retained until the final job-wide physical check.
-pub(crate) fn release(path: &Path) -> Result<(), String> {
+pub fn release(path: &Path) -> Result<(), String> {
     let path = path.canonicalize().map_err(|e| e.to_string())?;
     CACHE.with(|c| {
         let mut c = c.borrow_mut();

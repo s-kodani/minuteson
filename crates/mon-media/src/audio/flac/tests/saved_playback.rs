@@ -13,7 +13,7 @@ fn saved(path: &Path, size: u64, hash: &str) -> Result<VerifiedAudio, String> {
 fn saved_flac_seeks_match_full_validation_including_short_final_block() {
     let root = tempfile::tempdir().unwrap();
     for (rate, channels) in [(8000, 1), (44100, 2), (48000, 1)] {
-        let (mut input, samples) = source(root.path(), rate, channels, 70013);
+        let (mut input, samples) = caf_audio_fixture(root.path(), rate, channels, 70013);
         let path = root.path().join(format!("{rate}.flac"));
         let info = write_segment(
             &mut input,
@@ -32,46 +32,9 @@ fn saved_flac_seeks_match_full_validation_including_short_final_block() {
 }
 
 #[test]
-fn tiny_saved_flac_can_rewind_after_eof_for_overlapping_resampling_reads() {
-    let root = tempfile::tempdir().unwrap();
-    let pcm: Vec<_> = (0..4410).flat_map(|_| 0.5_f32.to_le_bytes()).collect();
-    let bytes = caf_fixture(44100, 1, 3, 32, 4, &pcm);
-    let caf = root.path().join("constant.caf");
-    std::fs::write(&caf, &bytes).unwrap();
-    let mut input = read(&caf).unwrap();
-    let path = root.path().join("tiny.flac");
-    let info = write_segment(
-        &mut input,
-        0,
-        4410,
-        &path,
-        &crate::test_support::never_cancelled,
-        &|_| {},
-    )
-    .unwrap();
-    let open = || saved(&path, info.size, &info.sha256).unwrap();
-    let store = crate::playback::PlaybackStore::default();
-    let audio = crate::playback::MeetingAudio::new(vec![prepared(open())], 100000).unwrap();
-    let full = store.insert_meeting(audio).unwrap();
-    let initial = store.read(&full.token, 0).unwrap();
-    for first in [593, 0, 3000, 593] {
-        let again = store.read(&full.token, first).unwrap();
-        assert_eq!(&again[12..], &initial[12 + first as usize * 4..]);
-    }
-    let source = crate::playback::MeetingAudio::new(vec![prepared(open())], 100000).unwrap();
-    let interval = crate::playback::MeetingIntervalAudio::new(source, 12345, 87654).unwrap();
-    let sliced = store.insert_interval(interval).unwrap();
-    let first = crate::audio_clock::frame_at(12345, 48000).unwrap() as usize;
-    assert_eq!(
-        &store.read(&sliced.token, 0).unwrap()[12..],
-        &initial[12 + first * 4..12 + (first + sliced.total_frames as usize) * 4]
-    );
-}
-
-#[test]
 fn saved_flac_checks_packet_crc_size_and_later_mutation() {
     let root = tempfile::tempdir().unwrap();
-    let (mut input, _) = source(root.path(), 48000, 1, 9000);
+    let (mut input, _) = caf_audio_fixture(root.path(), 48000, 1, 9000);
     let path = root.path().join("saved.flac");
     let info = write_segment(
         &mut input,
@@ -98,7 +61,7 @@ fn saved_flac_checks_packet_crc_size_and_later_mutation() {
 #[test]
 fn saved_flac_header_open_can_be_cancelled() {
     let root = tempfile::tempdir().unwrap();
-    let (mut input, _) = source(root.path(), 48000, 1, 9000);
+    let (mut input, _) = caf_audio_fixture(root.path(), 48000, 1, 9000);
     let path = root.path().join("saved.flac");
     let info = write_segment(
         &mut input,

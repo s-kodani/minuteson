@@ -26,10 +26,7 @@ pub(crate) struct SpeakerCounts {
 }
 impl SpeakerCounts {
     pub(crate) fn validate_count(count: Option<u32>) -> Result<(), String> {
-        if count.is_some_and(|n| !(1..=crate::diarization::sherpa::MAX_SPEAKERS).contains(&n)) {
-            return Err("話者数は1〜100人、または自動で指定してください".into());
-        }
-        Ok(())
+        mon_core::job::validate_speaker_count(count)
     }
     pub(crate) fn validate(&self) -> Result<(), String> {
         Self::validate_count(self.num_speakers)

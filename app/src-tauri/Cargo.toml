@@ -28,15 +28,13 @@ sha2 = "0.11"
 uuid = { version = "1", features = ["v4"] }
 chrono = "0.4"
 tempfile = "3"
-symphonia = { version = "=0.5.5", default-features = false, features = ["flac", "mp3"] }
-flacenc = { version = "=0.5.1", default-features = false }
-md-5 = "0.11"
-crc = "=3.4.0"
 libc = "0.2"
 semver = "1"
 tokio = { version = "1", features = ["time", "sync"] }
 
 [dev-dependencies]
+mon-media = { path = "../../crates/mon-media", features = ["test-support"] }
+mon-native = { path = "../../crates/mon-native", features = ["test-support"] }
 tokio = { version = "1", features = ["test-util"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

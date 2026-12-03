@@ -1,5 +1,6 @@
 use super::*;
-use crate::audio::{tests::caf_fixture, PREVIEW_FRAMES};
+use crate::audio::PREVIEW_FRAMES;
+use crate::test_support::{caf_audio_fixture, caf_fixture, open_audio_fixture};
 use std::cell::Cell;
 
 mod saved_playback;
@@ -7,7 +8,7 @@ mod saved_playback;
 #[test]
 fn contradictory_frame_size_hints_allow_verified_audio_and_saved_playback() {
     let root = tempfile::tempdir().unwrap();
-    let (mut input, samples) = source(root.path(), 44100, 2, 12001);
+    let (mut input, samples) = caf_audio_fixture(root.path(), 44100, 2, 12001);
     let path = root.path().join("contradictory.flac");
     let info = write_segment(&mut input, 0, 12001, &path, &|| false, &|_| {}).unwrap();
     let mut bytes = std::fs::read(&path).unwrap();
@@ -29,7 +30,7 @@ fn contradictory_frame_size_hints_allow_verified_audio_and_saved_playback() {
         .to_string()
         .contains("maximum frame length is less than the minimum frame length"));
 
-    let mut audio = read(&path).unwrap();
+    let mut audio = open_audio_fixture(&path).unwrap();
     assert_eq!(audio.format.frames, info.frames);
     for (first, count) in [(0, 30), (4090, 20), (11990, 11)] {
         assert_samples(&mut audio, first, count, &samples);
@@ -62,7 +63,7 @@ fn contradictory_frame_size_hints_allow_verified_audio_and_saved_playback() {
 #[test]
 fn contradictory_frame_size_hints_do_not_hide_audio_corruption() {
     let root = tempfile::tempdir().unwrap();
-    let (mut input, _) = source(root.path(), 16000, 1, 9000);
+    let (mut input, _) = caf_audio_fixture(root.path(), 16000, 1, 9000);
     let path = root.path().join("corrupt.flac");
     write_segment(&mut input, 0, 9000, &path, &|| false, &|_| {}).unwrap();
     let mut bytes = std::fs::read(&path).unwrap();
@@ -94,7 +95,7 @@ fn contradictory_frame_size_hints_do_not_hide_audio_corruption() {
 #[test]
 fn missing_and_duplicated_flac_frames_are_classified_without_accepting_them() {
     let root = tempfile::tempdir().unwrap();
-    let (mut input, _) = source(root.path(), 16000, 1, 12_301);
+    let (mut input, _) = caf_audio_fixture(root.path(), 16000, 1, 12_301);
     let path = root.path().join("intervals.flac");
     let saved = write_segment(&mut input, 0, 12_301, &path, &|| false, &|_| {}).unwrap();
     let mut file = File::open(&path).unwrap();
@@ -129,7 +130,7 @@ fn missing_and_duplicated_flac_frames_are_classified_without_accepting_them() {
             "frame {which}, duplicate {duplicate}: {error}"
         );
         assert!(
-            read(&path).is_err(),
+            open_audio_fixture(&path).is_err(),
             "external FLAC validation must remain strict"
         );
     }
@@ -138,7 +139,7 @@ fn missing_and_duplicated_flac_frames_are_classified_without_accepting_them() {
 #[test]
 fn fixed_blocks_cover_exact_boundaries_and_multibyte_frame_numbers() {
     let root = tempfile::tempdir().unwrap();
-    let (mut input, samples) = source(root.path(), 16000, 1, 128 * BLOCK + 1);
+    let (mut input, samples) = caf_audio_fixture(root.path(), 16000, 1, 128 * BLOCK + 1);
     for frames in [
         BLOCK - 1,
         BLOCK,
@@ -150,7 +151,7 @@ fn fixed_blocks_cover_exact_boundaries_and_multibyte_frame_numbers() {
     ] {
         let path = root.path().join(format!("{frames}.flac"));
         write_segment(&mut input, 0, frames as u64, &path, &|| false, &|_| {}).unwrap();
-        let mut audio = read(&path).unwrap();
+        let mut audio = open_audio_fixture(&path).unwrap();
         assert_eq!(audio.format.frames, frames as u64);
         assert_samples(&mut audio, frames - 1, 1, &samples);
     }
@@ -171,7 +172,7 @@ fn short_pcm_read_is_rejected_before_a_false_flac_frame_is_written() {
         }
     }
     let root = tempfile::tempdir().unwrap();
-    let (input, _) = source(root.path(), 16000, 1, 5000);
+    let (input, _) = caf_audio_fixture(root.path(), 16000, 1, 5000);
     let path = root.path().join("short.flac");
     let error =
         write_segment(&mut ShortSource(input), 0, 5000, &path, &|| false, &|_| {}).unwrap_err();
@@ -182,7 +183,7 @@ fn short_pcm_read_is_rejected_before_a_false_flac_frame_is_written() {
 #[test]
 fn canonical_verifier_rejects_valid_flac_from_another_source_and_trailing_data() {
     let root = tempfile::tempdir().unwrap();
-    let (mut input, _) = source(root.path(), 8000, 2, 12001);
+    let (mut input, _) = caf_audio_fixture(root.path(), 8000, 2, 12001);
     let path = root.path().join("owned.part");
     let mut file = std::fs::OpenOptions::new()
         .read(true)
@@ -203,7 +204,7 @@ fn canonical_verifier_rejects_valid_flac_from_another_source_and_trailing_data()
     )
     .unwrap();
     let other = tempfile::tempdir().unwrap();
-    let (other_audio, _) = source(other.path(), 8000, 2, 12001);
+    let (other_audio, _) = caf_audio_fixture(other.path(), 8000, 2, 12001);
     drop(other_audio);
     let raw = other.path().join("source.caf");
     let mut bytes = std::fs::read(&raw).unwrap();
@@ -262,37 +263,6 @@ fn conversion_budget_limits_parallel_work_and_cancels_waiters() {
     assert!(ConversionPermit::acquire(&|| true).is_err());
 }
 
-fn source(root: &Path, rate: u32, channels: u32, frames: usize) -> (VerifiedAudio, Vec<f32>) {
-    // Exactly representable signed 24-bit values, including opposite channels.
-    let samples: Vec<f32> = (0..frames)
-        .flat_map(|i| {
-            (0..channels).map(move |c| {
-                (((i * 371 + c as usize * 179) % 16000) as i32 - 8000) as f32 / 8192.0
-            })
-        })
-        .collect();
-    let pcm: Vec<_> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
-    let bytes = caf_fixture(rate, channels, 3, 32, 4, &pcm);
-    let path = root.join("source.caf");
-    std::fs::write(&path, &bytes).unwrap();
-    (
-        VerifiedAudio::open(
-            File::open(path).unwrap(),
-            bytes.len() as u64,
-            &mon_core::hash::sha256_hex(&bytes),
-        )
-        .unwrap(),
-        samples,
-    )
-}
-fn read(path: &Path) -> Result<VerifiedAudio, String> {
-    let bytes = std::fs::read(path).unwrap();
-    VerifiedAudio::open(
-        File::open(path).unwrap(),
-        bytes.len() as u64,
-        &mon_core::hash::sha256_hex(&bytes),
-    )
-}
 fn assert_samples(audio: &mut VerifiedAudio, start: usize, count: usize, expected: &[f32]) {
     let pcm = audio.read_frames(start as u64, count as u64).unwrap();
     let channels = audio.format.channels as usize;
@@ -309,7 +279,7 @@ fn assert_samples(audio: &mut VerifiedAudio, start: usize, count: usize, expecte
 #[test]
 fn flac_round_trip_preserves_all_stereo_samples_and_random_access_across_blocks() {
     let root = tempfile::tempdir().unwrap();
-    let (mut input, samples) = source(root.path(), 48000, 2, 20_013);
+    let (mut input, samples) = caf_audio_fixture(root.path(), 48000, 2, 20_013);
     let original = std::fs::read(root.path().join("source.caf")).unwrap();
     let path = root.path().join("result.flac");
     let progress = Cell::new(0);
@@ -339,7 +309,7 @@ fn flac_round_trip_preserves_all_stereo_samples_and_random_access_across_blocks(
         saved.sha256,
         mon_core::hash::sha256_hex(std::fs::read(&path).unwrap())
     );
-    let mut output = read(&path).unwrap();
+    let mut output = open_audio_fixture(&path).unwrap();
     for (start, count) in [
         (0, 20013),
         (4090, 20),
@@ -361,7 +331,7 @@ fn flac_round_trip_preserves_all_stereo_samples_and_random_access_across_blocks(
 #[test]
 fn flac_subrange_short_final_frame_and_24_bit_quantization_are_explicit() {
     let root = tempfile::tempdir().unwrap();
-    let (mut input, samples) = source(root.path(), 8000, 1, 4100);
+    let (mut input, samples) = caf_audio_fixture(root.path(), 8000, 1, 4100);
     let path = root.path().join("partial.flac");
     let saved = write_segment(
         &mut input,
@@ -373,7 +343,7 @@ fn flac_subrange_short_final_frame_and_24_bit_quantization_are_explicit() {
     )
     .unwrap();
     assert_eq!(saved.frames, 4077);
-    let mut output = read(&path).unwrap();
+    let mut output = open_audio_fixture(&path).unwrap();
     assert_samples(&mut output, 0, 4077, &samples[23..]);
     // Float PCM is not asserted to survive bit-for-bit. At most half a 24-bit
     // quantization step is lost, except +1 maps to the highest signed value.
@@ -390,7 +360,7 @@ fn flac_subrange_short_final_frame_and_24_bit_quantization_are_explicit() {
     );
     let p = root.path().join("float.caf");
     std::fs::write(&p, &bytes).unwrap();
-    let mut input = read(&p).unwrap();
+    let mut input = open_audio_fixture(&p).unwrap();
     let path = root.path().join("float.flac");
     write_segment(
         &mut input,
@@ -401,7 +371,7 @@ fn flac_subrange_short_final_frame_and_24_bit_quantization_are_explicit() {
         &|_| {},
     )
     .unwrap();
-    let mut result = read(&path).unwrap();
+    let mut result = open_audio_fixture(&path).unwrap();
     let pcm = result.read_frames(0, 3).unwrap();
     let values: Vec<f32> = pcm
         .chunks_exact(4)
@@ -415,7 +385,7 @@ fn flac_subrange_short_final_frame_and_24_bit_quantization_are_explicit() {
 #[test]
 fn cancelled_or_failed_flac_write_before_publish_never_overwrites() {
     let root = tempfile::tempdir().unwrap();
-    let (mut input, _) = source(root.path(), 8000, 1, 5000);
+    let (mut input, _) = caf_audio_fixture(root.path(), 8000, 1, 5000);
     let path = root.path().join("cancelled.flac");
     let stop = Cell::new(false);
     assert!(
@@ -451,7 +421,7 @@ fn cancelled_or_failed_flac_write_before_publish_never_overwrites() {
 #[test]
 fn directory_sync_failure_reports_published_audio_for_recovery() {
     let root = tempfile::tempdir().unwrap();
-    let (mut input, samples) = source(root.path(), 8000, 1, 5000);
+    let (mut input, samples) = caf_audio_fixture(root.path(), 8000, 1, 5000);
     let path = root.path().join("published.flac");
     let error = write_segment_with_sync(
         &mut input,
@@ -465,7 +435,7 @@ fn directory_sync_failure_reports_published_audio_for_recovery() {
     .unwrap_err();
     assert!(error.published);
     assert_eq!(error.message, "injected directory sync failure");
-    assert_samples(&mut read(&path).unwrap(), 0, 5000, &samples);
+    assert_samples(&mut open_audio_fixture(&path).unwrap(), 0, 5000, &samples);
     // A retry never replaces the already published file.
     let original = std::fs::read(&path).unwrap();
     let error = write_segment(
@@ -482,116 +452,10 @@ fn directory_sync_failure_reports_published_audio_for_recovery() {
     assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 2);
 }
 
-fn prepared(audio: VerifiedAudio) -> crate::playback::PreparedAudio {
-    let frames = audio.format.frames;
-    crate::playback::PreparedAudio {
-        clock: None,
-        sample_rate: audio.format.sample_rate,
-        channels: audio.format.channels,
-        start_us: 0,
-        end_us: (frames * 1_000_000 / u64::from(audio.format.sample_rate)) as i64,
-        track_kind: "imported".into(),
-        alignment: "unverified".into(),
-        spans: vec![crate::playback::AudioSpan {
-            audio: audio.into(),
-            first_frame: 0,
-            frames,
-        }],
-    }
-}
-
-#[test]
-fn flac_playback_and_both_ai_wav_paths_match_verified_caf() {
-    use crate::transcription::wave::{write_track, write_window};
-    // Crosses PCM preview, FLAC block, and streamed WAV resampler boundaries.
-    let root = tempfile::tempdir().unwrap();
-    let frames = 48000 * 2 + 127;
-    let (mut input, _) = source(root.path(), 48000, 2, frames);
-    let path = root.path().join("managed.flac");
-    write_segment(
-        &mut input,
-        0,
-        frames as u64,
-        &path,
-        &crate::test_support::never_cancelled,
-        &|_| {},
-    )
-    .unwrap();
-    let mut caf = prepared(input);
-    let mut flac = prepared(read(&path).unwrap());
-    for (start, count) in [(65530, 23), (0, 65536), (96000, 127)] {
-        assert_eq!(
-            caf.read_pcm(start, count).unwrap(),
-            flac.read_pcm(start, count).unwrap()
-        );
-    }
-    let caf_window = root.path().join("caf-window.wav");
-    let flac_window = root.path().join("flac-window.wav");
-    assert_eq!(
-        write_window(
-            &mut caf,
-            4090,
-            48000,
-            &caf_window,
-            &crate::test_support::never_cancelled
-        )
-        .unwrap(),
-        write_window(
-            &mut flac,
-            4090,
-            48000,
-            &flac_window,
-            &crate::test_support::never_cancelled
-        )
-        .unwrap(),
-    );
-    assert_eq!(
-        std::fs::read(caf_window).unwrap(),
-        std::fs::read(flac_window).unwrap()
-    );
-    let caf_track = root.path().join("caf-track.wav");
-    let flac_track = root.path().join("flac-track.wav");
-    assert_eq!(
-        write_track(&mut caf, &caf_track, &crate::test_support::never_cancelled).unwrap(),
-        write_track(
-            &mut flac,
-            &flac_track,
-            &crate::test_support::never_cancelled
-        )
-        .unwrap()
-    );
-    assert_eq!(
-        std::fs::read(caf_track).unwrap(),
-        std::fs::read(flac_track).unwrap()
-    );
-    let store = crate::playback::PlaybackStore::default();
-    let info = store.insert(flac).unwrap();
-    assert_eq!(info.track_kind, "imported");
-    assert_eq!(info.alignment, "unverified");
-    let channels = info.channels as usize;
-    for (first, count) in [(0, 65536), (65530, frames as u64 - 65530)] {
-        let packet = store.read(&info.token, first).unwrap();
-        let expected = caf.read_pcm(first, count).unwrap();
-        let channel_bytes = count as usize * 4;
-        assert_eq!(packet.len(), 12 + channels * channel_bytes);
-        for (channel, plane) in packet[12..].chunks_exact(channel_bytes).enumerate() {
-            for (actual, frame) in plane
-                .chunks_exact(4)
-                .zip(expected.chunks_exact(channels * 4))
-            {
-                let start = channel * 4;
-                assert_eq!(actual, &frame[start..start + 4]);
-            }
-        }
-    }
-    store.close(&info.token).unwrap();
-    assert!(store.read(&info.token, 0).is_err());
-}
-
 #[test]
 fn flac_validates_sha256_crc_md5_sample_count_and_metadata_bounds() {
     let root = tempfile::tempdir().unwrap();
-    let (mut input, _) = source(root.path(), 16000, 2, 9000);
+    let (mut input, _) = caf_audio_fixture(root.path(), 16000, 2, 9000);
     let path = root.path().join("valid.flac");
     let saved = write_segment(
         &mut input,
@@ -609,7 +473,7 @@ fn flac_validates_sha256_crc_md5_sample_count_and_metadata_bounds() {
         alter(&mut broken);
         let p = root.path().join(name);
         std::fs::write(&p, broken).unwrap();
-        assert!(read(&p).is_err(), "accepted {name}");
+        assert!(open_audio_fixture(&p).is_err(), "accepted {name}");
     };
     mutate("md5.flac", |b| b[26] ^= 1);
     mutate("crc.flac", |b| *b.last_mut().unwrap() ^= 1);
@@ -635,7 +499,7 @@ fn flac_validates_sha256_crc_md5_sample_count_and_metadata_bounds() {
 #[test]
 fn flac_without_declared_total_is_counted_and_changes_after_verification_are_rejected() {
     let root = tempfile::tempdir().unwrap();
-    let (mut input, samples) = source(root.path(), 44100, 1, 8201);
+    let (mut input, samples) = caf_audio_fixture(root.path(), 44100, 1, 8201);
     let path = root.path().join("stream.flac");
     write_segment(
         &mut input,
@@ -650,7 +514,7 @@ fn flac_without_declared_total_is_counted_and_changes_after_verification_are_rej
     bytes[21] &= 0xf0;
     bytes[22..26].fill(0);
     std::fs::write(&path, &bytes).unwrap();
-    let mut result = read(&path).unwrap();
+    let mut result = open_audio_fixture(&path).unwrap();
     assert_eq!(result.format.frames, 8201);
     assert_samples(&mut result, 8000, 201, &samples);
     let file = std::fs::OpenOptions::new()
@@ -664,7 +528,7 @@ fn flac_without_declared_total_is_counted_and_changes_after_verification_are_rej
 #[test]
 fn cancellable_flac_open_does_not_ignore_cancel_during_decoding() {
     let root = tempfile::tempdir().unwrap();
-    let (mut input, _) = source(root.path(), 8000, 1, 18000);
+    let (mut input, _) = caf_audio_fixture(root.path(), 8000, 1, 18000);
     let path = root.path().join("open.flac");
     let saved = write_segment(
         &mut input,
@@ -692,7 +556,7 @@ fn cancellable_flac_open_does_not_ignore_cancel_during_decoding() {
 #[test]
 fn unused_metadata_nested_lengths_are_never_given_to_the_decoder() {
     let root = tempfile::tempdir().unwrap();
-    let (mut input, samples) = source(root.path(), 8000, 1, 8201);
+    let (mut input, samples) = caf_audio_fixture(root.path(), 8000, 1, 8201);
     let path = root.path().join("metadata.flac");
     write_segment(
         &mut input,
@@ -724,7 +588,7 @@ fn unused_metadata_nested_lengths_are_never_given_to_the_decoder() {
         bytes.extend_from_slice(&payload);
         bytes.extend_from_slice(&original[42..]);
         std::fs::write(&path, &bytes).unwrap();
-        let mut decoded = read(&path).unwrap();
+        let mut decoded = open_audio_fixture(&path).unwrap();
         assert_samples(&mut decoded, 4090, 20, &samples);
         assert_samples(&mut decoded, 0, 8201, &samples);
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
@@ -744,7 +608,7 @@ fn independent_rfc_flac_example_decodes_exact_pcm() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("rfc.flac");
     std::fs::write(&path, &bytes).unwrap();
-    let mut result = read(&path).unwrap();
+    let mut result = open_audio_fixture(&path).unwrap();
     assert_eq!(
         (
             result.format.frames,
@@ -762,7 +626,7 @@ fn independent_ffmpeg_flac_round_trip() {
     use std::process::Command;
     let executable = std::env::var_os("MON_FLAC_FFMPEG").expect("set MON_FLAC_FFMPEG");
     let root = tempfile::tempdir().unwrap();
-    let (mut input, samples) = source(root.path(), 48000, 2, 20013);
+    let (mut input, samples) = caf_audio_fixture(root.path(), 48000, 2, 20013);
     let encoded = root.path().join("native.flac");
     write_segment(
         &mut input,
@@ -804,7 +668,7 @@ fn independent_ffmpeg_flac_round_trip() {
         "{}",
         String::from_utf8_lossy(&encoded.stderr)
     );
-    let mut decoded = read(&external).unwrap();
+    let mut decoded = open_audio_fixture(&external).unwrap();
     assert_samples(&mut decoded, 0, 20013, &samples);
     assert_samples(&mut decoded, 16000, 4013, &samples);
 }

@@ -1,7 +1,6 @@
 use super::*;
-use crate::audio::{tests::caf_fixture, VerifiedAudio};
+use crate::audio::{tests::caf_fixture, VerifiedAudio, PREVIEW_FRAMES};
 use crate::playback::{AudioSpan, PlaybackStore};
-use sha2::{Digest, Sha256};
 use std::io::{Seek, SeekFrom, Write};
 
 mod markdown_interval;

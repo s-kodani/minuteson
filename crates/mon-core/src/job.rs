@@ -98,6 +98,13 @@ pub fn is_markdown(spec: &JobSpec) -> bool {
 
 pub const MAX_SPEAKERS: u32 = 100;
 
+pub fn validate_speaker_count(count: Option<u32>) -> Result<(), String> {
+    if count.is_some_and(|n| !(1..=MAX_SPEAKERS).contains(&n)) {
+        return Err("話者数は1〜100人、または自動で指定してください".into());
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct TrackSettings {

@@ -5,7 +5,7 @@ use flacenc::component::{BitRepr, Stream, StreamInfo};
 use flacenc::error::Verify;
 use flacenc::source::{Fill, FrameBuf};
 use md5::{Digest as Md5Digest, Md5};
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -20,12 +20,12 @@ use symphonia::core::probe::Hint;
 static CONVERSIONS: (std::sync::Mutex<usize>, std::sync::Condvar) =
     (std::sync::Mutex::new(0), std::sync::Condvar::new());
 thread_local! { static CONVERSION_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
-pub(crate) struct ConversionPermit {
+pub struct ConversionPermit {
     owns: bool,
     _thread: std::marker::PhantomData<std::rc::Rc<()>>,
 }
 impl ConversionPermit {
-    pub(crate) fn acquire(cancelled: &impl Fn() -> bool) -> Result<Self, String> {
+    pub fn acquire(cancelled: &impl Fn() -> bool) -> Result<Self, String> {
         if CONVERSION_DEPTH.with(|v| v.get() > 0) {
             CONVERSION_DEPTH.with(|v| v.set(v.get() + 1));
             return Ok(Self {
@@ -71,7 +71,7 @@ const MAX_PACKETS: usize = 2_000_000;
 /// Ownership, source changes and a different (otherwise valid) recording remain
 /// errors; callers must never infer this decision from localized error text.
 #[derive(Debug)]
-pub(crate) enum VerificationError {
+pub enum VerificationError {
     Intervals(&'static str),
     Other(String),
 }
@@ -213,7 +213,7 @@ impl FlacAudio {
 
     // Normal file playback: header-only open, sequential packet decoding and
     // the demuxer's byte search for seeks. No whole-file hash, scan or decode.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn open_saved(
         file: &mut File,
         size: u64,
@@ -632,7 +632,7 @@ fn check_cancelled(cancelled: &impl Fn() -> bool) -> Result<(), String> {
 
 #[derive(Debug)]
 #[allow(dead_code)] // Metadata is consumed by the upcoming storage/import coordinator.
-pub(crate) struct SavedFlac {
+pub struct SavedFlac {
     pub size: u64,
     pub sha256: String,
     pub frames: u64,
@@ -643,14 +643,14 @@ pub(crate) struct SavedFlac {
 
 #[derive(Debug)]
 #[allow(dead_code)] // The coordinator must distinguish a published file from no file.
-pub(crate) struct FlacWriteError {
+pub struct FlacWriteError {
     pub published: bool,
     pub message: String,
 }
 
 /// Bounded PCM access also supports a verified sequence of native raw files.
 /// Physical concatenation here never changes capture-time maps or adds silence.
-pub(crate) trait PcmSource {
+pub trait PcmSource {
     fn format(&self) -> &PcmFormat;
     fn read_frames(&mut self, first: u64, frames: u64) -> Result<Vec<u8>, String>;
     fn verify_unchanged(&self) -> Result<(), String>;
@@ -671,7 +671,7 @@ impl PcmSource for VerifiedAudio {
 // f32 input is explicitly quantized to signed 24-bit PCM. This is lossless
 // relative to that PCM, not a claim of bit-identical floating-point storage.
 #[allow(dead_code)] // Recording/import orchestration follows this shared codec.
-pub(crate) fn write_segment(
+pub fn write_segment(
     source: &mut impl PcmSource,
     first: u64,
     frames: u64,
@@ -686,9 +686,9 @@ pub(crate) fn write_segment(
         path,
         cancelled,
         progress,
-        &|parent| {
+        &|_parent| {
             #[cfg(unix)]
-            File::open(parent)
+            File::open(_parent)
                 .and_then(|file| file.sync_all())
                 .map_err(|e| e.to_string())?;
             Ok(())
@@ -745,7 +745,7 @@ fn write_segment_with_sync(
 /// Encode into a caller-owned, already bound staging descriptor. The caller
 /// retains responsibility for exclusive publication, directory sync and its
 /// durable ownership checkpoint. No path is resolved by this codec.
-pub(crate) fn encode_segment_file(
+pub fn encode_segment_file(
     source: &mut impl PcmSource,
     first: u64,
     frames: u64,
@@ -759,7 +759,7 @@ pub(crate) fn encode_segment_file(
 }
 /// Validate every encoded byte, CRC/MD5, sample format and source sample in
 /// one decoder pass. The proof is transient and binds this exact open object.
-pub(crate) fn verify_source(
+pub fn verify_source(
     file: &mut File,
     size: u64,
     expected_hash: &str,
@@ -772,7 +772,7 @@ pub(crate) fn verify_source(
         .map_err(|error| error.to_string())
 }
 
-pub(crate) fn verify_source_classified(
+pub fn verify_source_classified(
     file: &mut File,
     size: u64,
     expected_hash: &str,
@@ -803,7 +803,7 @@ pub(crate) fn verify_source_classified(
     }
     Ok(())
 }
-pub(crate) fn encode_segment_file_pending(
+pub fn encode_segment_file_pending(
     source: &mut impl PcmSource,
     first: u64,
     frames: u64,
@@ -819,7 +819,7 @@ pub(crate) fn encode_segment_file_pending(
 /// Recovery deliberately uses a different block geometry and verbatim FLAC
 /// subframes. Repeating the same optimized encoding could reproduce a bad
 /// packet boundary. This path is still lossless and fully source-verified.
-pub(crate) fn rebuild_segment_file_pending(
+pub fn rebuild_segment_file_pending(
     source: &mut impl PcmSource,
     first: u64,
     frames: u64,

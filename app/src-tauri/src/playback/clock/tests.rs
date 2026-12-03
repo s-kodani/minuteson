@@ -1,8 +1,6 @@
-use super::*;
-use crate::audio::{tests::caf_fixture, VerifiedAudio};
-use crate::audio_clock::{ClockChunk, ClockSegment};
-use crate::playback::{MeetingAudio, PreparedAudio};
-use sha2::{Digest, Sha256};
+use crate::audio::{tests::caf_fixture, VerifiedAudio, PREVIEW_FRAMES};
+use crate::audio_clock::{frame_at, ClockChunk, ClockLayout, ClockSegment};
+use crate::playback::{AudioSpan, ClockAudio, MeetingAudio, PreparedAudio};
 use std::io::Write;
 
 fn segment(first: i64, last: i64, start: i64, end: i64) -> ClockSegment {
@@ -120,7 +118,7 @@ fn drift_and_piecewise_slopes_keep_packet_seek_and_requested_slice_identical() {
             "{first}"
         );
     }
-    let layout = source.clock.as_ref().unwrap().layout.clone();
+    let layout = source.clock.as_ref().unwrap().layout().clone();
     source.start_us = 123457;
     source.end_us = 1900013;
     source.clock = Some(ClockAudio::new(layout, source.start_us, source.end_us, 48000).unwrap());
