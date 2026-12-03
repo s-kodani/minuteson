@@ -4,211 +4,22 @@
 //! the commit point. Plain-reset archives exclude model payloads; recovery
 //! verifies and collects registered model files before moving any old data.
 use super::*;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
+pub(super) use mon_native::root_lease::files::rename;
+pub(super) use mon_native::root_lease::{
+    files::{create_directory, open_file, read_private, write_new},
+    RootLease,
 };
-const JOURNAL: &str = ".startup-reset.json";
-const PENDING: &str = ".mon-startup-reset.pending";
-const ROOT_LOCK: &str = ".mon-startup-reset.lock";
-const MAX_RECORD: u64 = 8 * 1024 * 1024;
-#[cfg(unix)]
-type Flags = i32;
-#[cfg(windows)]
-type Flags = u32;
-const DB: &str = "meetings.sqlite3";
+use mon_native::root_lease::{
+    files::{exists, meta},
+    DATABASE as DB, LOCK_FILE as ROOT_LOCK, RESET_PENDING as PENDING,
+};
+use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) struct RootLease {
-    file: File,
-    root: PathBuf,
-    identity: Identity,
-    lock_identity: Identity,
-}
-impl RootLease {
-    pub(crate) fn acquire(root: &Path, resetting: bool) -> Result<Arc<Self>, String> {
-        Self::acquire_mode(root, resetting, true)
-    }
-    pub(super) fn acquire_for_salvage(root: &Path) -> Result<Arc<Self>, String> {
-        Self::acquire_mode(root, true, false)
-    }
-    fn acquire_mode(root: &Path, resetting: bool, create: bool) -> Result<Arc<Self>, String> {
-        let identity = Identity::read(&directory(root)?)?;
-        // Reject aliases using metadata only. Opening/closing a live SQLite
-        // inode before acquiring this lease can release POSIX process locks.
-        for name in [
-            DB,
-            "meetings.sqlite3-wal",
-            "meetings.sqlite3-shm",
-            "meetings.sqlite3-journal",
-        ] {
-            match crate::native_fs::symlink_metadata(root.join(name)) {
-                Ok(m) if regular(&m, false) && m.dev() == identity.device => {}
-                Ok(_) => return Err("DB関連ファイルのリンク・実体を確認できません".into()),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(err(e)),
-            }
-        }
-        if create && !exists(&root.join(ROOT_LOCK))? {
-            match write_new(&root.join(ROOT_LOCK), b"") {
-                Ok(()) => {}
-                Err(e) if exists(&root.join(ROOT_LOCK))? => {
-                    let _ = e;
-                }
-                Err(e) => return Err(e),
-            }
-        }
-        let file = open_file(
-            &root.join(ROOT_LOCK),
-            if create { libc::O_RDWR } else { libc::O_RDONLY },
-        )?;
-        let m = crate::native_fs::metadata(&file).map_err(err)?;
-        if !regular(&m, true) {
-            return Err("保存先の排他ファイルが不正です".into());
-        }
-        file.try_lock()
-            .map_err(|e| format!("他のアプリが保存先を使用中、または排他を取得できません: {e}"))?;
-        let lease = Arc::new(Self {
-            file,
-            root: root.into(),
-            identity,
-            lock_identity: Identity::read(&m)?,
-        });
-        lease.verify(root)?;
-        if !resetting && exists(&root.join(PENDING))? {
-            return Err("未完了の初期化があります。元の起動設定でアプリを起動してください".into());
-        }
-        Ok(lease)
-    }
-    pub(crate) fn verify(&self, root: &Path) -> Result<(), String> {
-        if root != self.root
-            || !self.identity.matches(&directory(root)?)
-            || !self
-                .lock_identity
-                .matches(&crate::native_fs::metadata(&self.file).map_err(err)?)
-            || !self.lock_identity.matches(&meta(&root.join(ROOT_LOCK))?)
-        {
-            return Err("保存先または排他ファイルの実体が変わっています".into());
-        }
-        Ok(())
-    }
-}
-impl Drop for RootLease {
-    fn drop(&mut self) {
-        let _ = self.file.unlock();
-    }
-}
+const JOURNAL: &str = ".startup-reset.json";
+const MAX_RECORD: u64 = 8 * 1024 * 1024;
+
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
-}
-fn meta(p: &Path) -> Result<Metadata, String> {
-    crate::native_fs::symlink_metadata(p).map_err(err)
-}
-fn exists(p: &Path) -> Result<bool, String> {
-    match crate::native_fs::symlink_metadata(p) {
-        Ok(_) => Ok(true),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(err(e)),
-    }
-}
-fn open_directory(p: &Path) -> Result<File, String> {
-    let before = Identity::read(&directory(p)?)?;
-    let c = std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(err)?;
-    let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-    #[cfg(unix)]
-    let fd = unsafe { libc::open(c.as_ptr(), flags, 0o600) };
-    #[cfg(windows)]
-    let fd = unsafe { libc::open(c.as_ptr(), flags) };
-    if fd < 0 {
-        return Err(err(std::io::Error::last_os_error()));
-    }
-    let file = unsafe { File::from_raw_fd(fd) };
-    if !before.matches(&crate::native_fs::metadata(&file).map_err(err)?)
-        || !before.matches(&directory(p)?)
-    {
-        return Err("親フォルダーが変更されています".into());
-    }
-    Ok(file)
-}
-pub(super) fn open_file(p: &Path, flags: Flags) -> Result<File, String> {
-    if flags & libc::O_DIRECTORY != 0 {
-        return open_directory(p);
-    }
-    let parent = p.parent().ok_or("親フォルダーがありません")?;
-    let directory = open_directory(parent)?;
-    let name = std::ffi::CString::new(p.file_name().ok_or("ファイル名がありません")?.as_bytes())
-        .map_err(err)?;
-    let fd = unsafe {
-        libc::openat(
-            directory.as_raw_fd(),
-            name.as_ptr(),
-            flags | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-            0o600,
-        )
-    };
-    if fd < 0 {
-        Err(err(std::io::Error::last_os_error()))
-    } else {
-        Ok(unsafe { File::from_raw_fd(fd) })
-    }
-}
-pub(super) fn create_directory(p: &Path) -> Result<(), String> {
-    let parent = p.parent().ok_or("親フォルダーがありません")?;
-    let directory = open_directory(parent)?;
-    let name = std::ffi::CString::new(p.file_name().ok_or("フォルダー名がありません")?.as_bytes())
-        .map_err(err)?;
-    if unsafe { libc::mkdirat(directory.as_raw_fd(), name.as_ptr(), 0o700) } != 0 {
-        return Err(err(std::io::Error::last_os_error()));
-    }
-    crate::native_fs::sync_handle(&directory).map_err(err)
-}
-pub(super) fn read_private(p: &Path, limit: u64) -> Result<Vec<u8>, String> {
-    let mut f = open_file(p, libc::O_RDONLY)?;
-    let m = crate::native_fs::metadata(&f).map_err(err)?;
-    if !regular(&m, true) || m.len() > limit {
-        return Err("初期化記録の形式・権限が不正です".into());
-    }
-    let mut bytes = vec![];
-    (&mut f)
-        .take(limit + 1)
-        .read_to_end(&mut bytes)
-        .map_err(err)?;
-    if bytes.len() as u64 > limit || !Identity::read(&m)?.matches(&meta(p)?) {
-        return Err("初期化記録が変更されています".into());
-    }
-    Ok(bytes)
-}
-pub(super) fn write_new(p: &Path, bytes: &[u8]) -> Result<(), String> {
-    let mut f = open_file(p, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL)?;
-    f.write_all(bytes)
-        .and_then(|_| crate::native_fs::sync_handle(&f))
-        .map_err(err)?;
-    crate::native_fs::sync_path(p.parent().ok_or("親フォルダーがありません")?)
-}
-pub(crate) fn rename(from: &Path, to: &Path, replace: bool) -> Result<(), String> {
-    let a = from.parent().ok_or("移動元の親がありません")?;
-    let b = to.parent().ok_or("移動先の親がありません")?;
-    directory(a)?;
-    directory(b)?;
-    let af = open_file(a, libc::O_RDONLY | libc::O_DIRECTORY)?;
-    let bf = open_file(b, libc::O_RDONLY | libc::O_DIRECTORY)?;
-    let an = std::ffi::CString::new(from.file_name().ok_or("移動元が不正です")?.as_bytes())
-        .map_err(err)?;
-    let bn = std::ffi::CString::new(to.file_name().ok_or("移動先が不正です")?.as_bytes())
-        .map_err(err)?;
-    if unsafe {
-        libc::renameatx_np(
-            af.as_raw_fd(),
-            an.as_ptr(),
-            bf.as_raw_fd(),
-            bn.as_ptr(),
-            if replace { 0 } else { libc::RENAME_EXCL },
-        )
-    } != 0
-    {
-        return Err(err(std::io::Error::last_os_error()));
-    }
-    crate::native_fs::sync_handle(&af).map_err(err)?;
-    crate::native_fs::sync_handle(&bf).map_err(err)
 }
 fn atomic(p: &Path, bytes: &[u8], replace: bool) -> Result<(), String> {
     let tmp = p.with_file_name(format!(".reset-write-{}", Uuid::new_v4()));
