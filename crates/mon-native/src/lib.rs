@@ -7,3 +7,7 @@ mod hash;
 pub mod identity;
 pub mod process;
 pub mod transport;
+#[cfg(windows)]
+pub mod windows_files;
+#[cfg(windows)]
+pub mod windows_io;

@@ -1,10 +1,10 @@
 //! Descriptor-relative conversion workspace. Never overwrite a final object,
 //! follow a link, or truncate a partial without its durable identity receipt.
-#[cfg(windows)]
-use crate::bootstrap::windows_io as libc;
-#[cfg(windows)]
-use crate::bootstrap::windows_io::{AsRawFd, FromRawFd};
 use crate::native_fs::Metadata;
+#[cfg(windows)]
+use mon_native::windows_io as libc;
+#[cfg(windows)]
+use mon_native::windows_io::{AsRawFd, FromRawFd};
 use serde::{Deserialize, Serialize};
 use std::ffi::CString;
 use std::fs::File;
@@ -249,7 +249,7 @@ fn name(value: &str) -> Result<CString, String> {
 #[cfg(unix)]
 type NativeDescriptor = std::os::fd::RawFd;
 #[cfg(windows)]
-type NativeDescriptor = crate::bootstrap::windows_io::RawFd;
+type NativeDescriptor = mon_native::windows_io::RawFd;
 fn descriptor(fd: NativeDescriptor) -> Result<File, String> {
     if fd < 0 {
         return Err(std::io::Error::last_os_error().to_string());

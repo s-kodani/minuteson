@@ -585,7 +585,7 @@ fn inspection_database_inner(
     force_copy: bool,
 ) -> Result<InspectionDatabase, String> {
     #[cfg(windows)]
-    use crate::bootstrap::windows_io::OsStrExt;
+    use mon_native::windows_io::OsStrExt;
     #[cfg(unix)]
     use std::os::unix::ffi::OsStrExt;
     anchor.verify()?;

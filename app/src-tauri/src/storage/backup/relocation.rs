@@ -4,7 +4,7 @@
 //! stay at the source; their rebinding is a separate, still-required operation.
 use super::*;
 #[cfg(windows)]
-use crate::bootstrap::windows_io as libc;
+use mon_native::windows_io as libc;
 use rusqlite::types::ValueRef;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

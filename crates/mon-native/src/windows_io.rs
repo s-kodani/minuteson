@@ -10,8 +10,8 @@ use std::{
     },
     path::{Path, PathBuf},
 };
-pub(crate) type RawFd = isize;
-pub(crate) trait AsRawFd {
+pub type RawFd = isize;
+pub trait AsRawFd {
     fn as_raw_fd(&self) -> RawFd;
 }
 impl AsRawFd for File {
@@ -19,7 +19,11 @@ impl AsRawFd for File {
         self.as_raw_handle() as RawFd
     }
 }
-pub(crate) trait FromRawFd {
+pub trait FromRawFd {
+    /// Takes ownership of an open Win32 file handle.
+    ///
+    /// # Safety
+    /// `handle` must be valid and owned by the caller, who must relinquish it.
     unsafe fn from_raw_fd(handle: RawFd) -> File;
 }
 impl FromRawFd for File {
@@ -27,7 +31,7 @@ impl FromRawFd for File {
         unsafe { File::from_raw_handle(handle as *mut _) }
     }
 }
-pub(crate) trait OsStrExt {
+pub trait OsStrExt {
     fn as_bytes(&self) -> Vec<u8>;
 }
 impl OsStrExt for std::ffi::OsStr {
@@ -35,23 +39,28 @@ impl OsStrExt for std::ffi::OsStr {
         self.to_string_lossy().as_bytes().to_vec()
     }
 }
-pub(crate) const O_RDONLY: u32 = 0;
-pub(crate) const O_WRONLY: u32 = 1;
-pub(crate) const O_RDWR: u32 = 2;
-pub(crate) const O_CREAT: u32 = 0x100;
-pub(crate) const O_EXCL: u32 = 0x200;
-pub(crate) const O_DIRECTORY: u32 = 0x02000000;
-pub(crate) const O_NOFOLLOW: u32 = 0x00200000;
-pub(crate) const O_CLOEXEC: u32 = 0;
-pub(crate) const O_NONBLOCK: u32 = 0;
-pub(crate) const RENAME_EXCL: u32 = 4;
-pub(crate) const S_IFMT: u32 = 0o170000;
-pub(crate) const S_IFDIR: u32 = 0o040000;
-pub(crate) const S_IFREG: u32 = 0o100000;
-pub(crate) const LOCK_SH: i32 = 1;
-pub(crate) const LOCK_EX: i32 = 2;
-pub(crate) const LOCK_NB: i32 = 4;
-pub(crate) unsafe fn flock(handle: RawFd, flags: i32) -> i32 {
+pub const O_RDONLY: u32 = 0;
+pub const O_WRONLY: u32 = 1;
+pub const O_RDWR: u32 = 2;
+pub const O_CREAT: u32 = 0x100;
+pub const O_EXCL: u32 = 0x200;
+pub const O_DIRECTORY: u32 = 0x02000000;
+pub const O_NOFOLLOW: u32 = 0x00200000;
+pub const O_CLOEXEC: u32 = 0;
+pub const O_NONBLOCK: u32 = 0;
+pub const RENAME_EXCL: u32 = 4;
+pub const S_IFMT: u32 = 0o170000;
+pub const S_IFDIR: u32 = 0o040000;
+pub const S_IFREG: u32 = 0o100000;
+pub const LOCK_SH: i32 = 1;
+pub const LOCK_EX: i32 = 2;
+pub const LOCK_NB: i32 = 4;
+
+/// Tries to lock the file while the caller retains ownership of its handle.
+///
+/// # Safety
+/// `handle` must remain open and usable for the duration of the call.
+pub unsafe fn flock(handle: RawFd, flags: i32) -> i32 {
     let file = std::mem::ManuallyDrop::new(unsafe { File::from_raw_handle(handle as *mut _) });
     let result = if flags & LOCK_EX != 0 {
         file.try_lock()
@@ -138,19 +147,33 @@ fn opened(path: &Path, flags: u32) -> io::Result<File> {
     }
     Ok(file)
 }
-pub(crate) unsafe fn open(pointer: *const i8, flags: u32) -> RawFd {
+/// Opens a path and returns an owned handle, or `-1` on error.
+///
+/// # Safety
+/// `pointer` must refer to a readable nul-terminated UTF-8 path for this call.
+pub unsafe fn open(pointer: *const i8, flags: u32) -> RawFd {
     match unsafe { text(pointer) }.and_then(|s| opened(Path::new(&s), flags)) {
         Ok(file) => file.into_raw_handle() as RawFd,
         Err(e) => failed(e),
     }
 }
-pub(crate) unsafe fn openat(directory: RawFd, pointer: *const i8, flags: u32, _mode: u32) -> RawFd {
+/// Opens one child of an open directory and returns an owned handle, or `-1` on error.
+///
+/// # Safety
+/// `directory` must stay open and `pointer` must refer to a readable
+/// nul-terminated UTF-8 component for this call.
+pub unsafe fn openat(directory: RawFd, pointer: *const i8, flags: u32, _mode: u32) -> RawFd {
     match leaf(directory, pointer).and_then(|path| opened(&path, flags)) {
         Ok(file) => file.into_raw_handle() as RawFd,
         Err(e) => failed(e),
     }
 }
-pub(crate) unsafe fn mkdirat(directory: RawFd, pointer: *const i8, _mode: u32) -> i32 {
+/// Creates a private child directory.
+///
+/// # Safety
+/// `directory` must stay open and `pointer` must refer to a readable
+/// nul-terminated UTF-8 component for this call.
+pub unsafe fn mkdirat(directory: RawFd, pointer: *const i8, _mode: u32) -> i32 {
     let result = (|| {
         let path = leaf(directory, pointer)?;
         let _pin = crate::windows_files::parents(
@@ -169,7 +192,12 @@ pub(crate) unsafe fn mkdirat(directory: RawFd, pointer: *const i8, _mode: u32) -
         }
     }
 }
-pub(crate) unsafe fn renameatx_np(
+/// Renames a child between two open directories.
+///
+/// # Safety
+/// Both directory handles must stay open, and `from` and `to` must refer to
+/// readable nul-terminated UTF-8 components for this call.
+pub unsafe fn renameatx_np(
     source: RawFd,
     from: *const i8,
     target: RawFd,
