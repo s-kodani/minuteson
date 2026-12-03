@@ -67,21 +67,21 @@ pub(crate) fn synthetic_keep_meeting(storage: &crate::storage::Storage, meeting:
     let lease = crate::analysis_worker::AnalysisController::default()
         .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
         .unwrap();
-    let census = super::super::files::Census::capture(
+    let census = super::super::super::files::Census::capture(
         storage,
         meeting,
         &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
     let operation = uuid::Uuid::new_v4().to_string();
-    super::super::intent::prepare(
+    super::super::super::intent::prepare(
         storage,
         &operation,
         &census,
         &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
-    let mut pending = super::super::operations::Prepared::pending(
+    let mut pending = super::super::super::operations::Prepared::pending(
         storage,
         &operation,
         &crate::storage::test_support::never_cancelled,
