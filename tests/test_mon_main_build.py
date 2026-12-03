@@ -22,18 +22,21 @@ ISSUE_TEMPLATE_FILES = (
 
 
 class CandidateTests(unittest.TestCase):
-    def provider(self, *, count=1, expired=False, conclusion='success'):
+    def provider(self, *, count=1, expired=False, conclusion='success', event='push'):
         api = Mock()
         artifact = {'id': 7, 'name': main.PREFIX + SHA, 'expired': expired,
                     'workflow_run': {'id': 42, 'head_sha': SHA}}
         run = {'id': 42, 'path': main.WORKFLOW, 'head_sha': SHA, 'head_branch': 'main',
-               'event': 'push', 'status': 'completed', 'conclusion': conclusion}
+               'event': event, 'status': 'completed', 'conclusion': conclusion}
         api.call.side_effect = lambda endpoint: ({'artifacts': [deepcopy(artifact) for _ in range(count)]}
                                                 if '/artifacts?' in endpoint else deepcopy(run))
         return api
 
     def test_exact_source_expiration_and_ambiguity(self):
         self.assertEqual(main.find_candidate(self.provider(), SHA), {'artifactId': 7, 'runId': 42, 'sourceSha': SHA})
+        self.assertEqual(main.find_candidate(self.provider(event='workflow_dispatch'), SHA),
+                         {'artifactId': 7, 'runId': 42, 'sourceSha': SHA})
+        self.assertIsNone(main.find_candidate(self.provider(event='schedule'), SHA))
         self.assertIsNone(main.find_candidate(self.provider(count=0), SHA))
         self.assertIsNone(main.find_candidate(self.provider(conclusion='failure'), SHA))
         for provider in (self.provider(expired=True), self.provider(count=2)):
@@ -44,6 +47,8 @@ class CandidateTests(unittest.TestCase):
     def test_main_guard_keeps_existing_candidate_instead_of_rebuilding(self):
         with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {
             'GITHUB_REF': 'refs/heads/main', 'GITHUB_SHA': SHA, 'GITHUB_EVENT_NAME': 'workflow_dispatch',
+            'MON_EXPECTED_SHA': SHA, 'MON_RELEASE_ENABLED': 'true',
+            'GITHUB_REPOSITORY': 'owner/repo', 'GITHUB_STEP_SUMMARY': str(Path(temporary) / 'summary'),
             'GITHUB_OUTPUT': str(Path(temporary) / 'output'),
         }):
             main.guard(self.provider())
@@ -51,22 +56,32 @@ class CandidateTests(unittest.TestCase):
             self.assertEqual(values['build'], 'false')
             self.assertEqual(values['reuse'], 'true')
             self.assertEqual(values['source_sha'], SHA)
+            self.assertIn('/actions/runs/42', Path(os.environ['GITHUB_STEP_SUMMARY']).read_text(encoding='utf-8'))
 
-    def test_docs_main_does_not_lookup_or_build_a_candidate(self):
+    def test_candidate_guard_rejects_non_main_wrong_sha_and_disabled_automation(self):
         api = Mock()
+        correct = {'GITHUB_REF': 'refs/heads/main', 'GITHUB_SHA': SHA,
+                   'GITHUB_EVENT_NAME': 'workflow_dispatch', 'MON_EXPECTED_SHA': SHA,
+                   'MON_RELEASE_ENABLED': 'true'}
+        for override in ({'GITHUB_REF': 'refs/heads/feature'}, {'GITHUB_EVENT_NAME': 'push'},
+                         {'MON_EXPECTED_SHA': '2' * 40}, {'MON_EXPECTED_SHA': SHA[:7]},
+                         {'MON_RELEASE_ENABLED': 'false'}):
+            with self.subTest(override=override), patch.dict(os.environ, {**correct, **override}):
+                with self.assertRaises(ValueError):
+                    main.guard(api)
+        api.call.assert_not_called()
+
+    def test_candidate_guard_admits_dispatch_for_new_exact_sha(self):
         with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {
-            'GITHUB_REF': 'refs/heads/main', 'GITHUB_SHA': SHA, 'GITHUB_EVENT_NAME': 'push',
+            'GITHUB_REF': 'refs/heads/main', 'GITHUB_SHA': SHA, 'GITHUB_EVENT_NAME': 'workflow_dispatch',
+            'MON_EXPECTED_SHA': SHA, 'MON_RELEASE_ENABLED': 'true',
             'GITHUB_OUTPUT': str(Path(temporary) / 'output'),
-        }), patch.object(main, 'changed_paths', return_value=[
-            'README.md', 'AGENTS.md', '.github/pull_request_template.md',
-            *ISSUE_TEMPLATE_FILES,
-            '.agents/skills/desktop-ui-quality/agents/openai.yaml',
-            'third-party/notices/README.md', 'tests/fixtures/audio-import/README.md',
-            'evaluation/runs/.gitkeep',
-        ]):
-            main.guard(api)
-            api.call.assert_not_called()
-            self.assertIn('build=false', Path(os.environ['GITHUB_OUTPUT']).read_text())
+        }):
+            main.guard(self.provider(count=0))
+            values = dict(line.split('=', 1) for line in Path(os.environ['GITHUB_OUTPUT']).read_text().splitlines())
+            self.assertEqual(values['source_sha'], SHA)
+            self.assertEqual(values['build'], 'true')
+            self.assertEqual(values['reuse'], 'false')
 
     def test_release_form_targets_the_tested_commit_even_if_main_advances(self):
         with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {
