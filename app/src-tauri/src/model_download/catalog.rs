@@ -56,7 +56,7 @@ fn entry(root: &Path, id: String) -> Entry {
                     || completion.operation_id != id
                     || completion.recipe_hash != review.recipe_hash
                     || completion.total_bytes != review.total_bytes
-                    || !crate::model_download_ipc::hash(&completion.review_hash)
+                    || !mon_core::hash::is_sha256_hex(&completion.review_hash)
                 {
                     return Err("完了記録が一致しません".into());
                 }

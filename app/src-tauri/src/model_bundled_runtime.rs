@@ -129,7 +129,7 @@ impl Bundle {
             || index.archive.file != "whisper-runtime.tar"
             || index.archive.bytes == 0
             || index.archive.bytes > MAX_PACKAGE
-            || !crate::model_download_ipc::hash(&index.archive.sha256)
+            || !mon_core::hash::is_sha256_hex(&index.archive.sha256)
             || index.files.len() != MEMBERS.len()
         {
             return Err("同梱情報が固定されたCPU・Metal実行ファイルの定義と一致しません".into());
@@ -139,7 +139,7 @@ impl Bundle {
             if member.relative_path != MEMBERS[i]
                 || member.bytes == 0
                 || member.bytes > limit
-                || !crate::model_download_ipc::hash(&member.sha256)
+                || !mon_core::hash::is_sha256_hex(&member.sha256)
             {
                 return Err("同梱ファイルの構成・容量・SHAが不正です".into());
             }
@@ -172,7 +172,7 @@ impl Bundle {
             || variants.iter().any(|v| {
                 v.bytes == 0
                     || v.bytes > 4 * 1024 * 1024 * 1024
-                    || !crate::model_download_ipc::hash(&v.sha256)
+                    || !mon_core::hash::is_sha256_hex(&v.sha256)
             })
         {
             return Err("文字起こしモデルの固定候補・容量・SHAが不正です".into());

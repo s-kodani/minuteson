@@ -182,7 +182,7 @@ pub(crate) fn verify_candidate(
             .is_some_and(|p| config["device"] != json!(p.device))
         || !config["resultSha256"]
             .as_str()
-            .is_some_and(crate::model_download_ipc::hash)
+            .is_some_and(mon_core::hash::is_sha256_hex)
     {
         return Err("Whisper 全体入力の結果と固定した実行条件が一致しません".into());
     }

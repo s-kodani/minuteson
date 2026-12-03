@@ -210,7 +210,7 @@ impl RecipeExt for Recipe {
                     || archive.expected_size == 0
                     || archive.expected_size > MAX_TOTAL
                     || !crate::model_inspection::relative(&archive.member_path)
-                    || !crate::model_download_ipc::hash(&archive.expected_hash)
+                    || !mon_core::hash::is_sha256_hex(&archive.expected_hash)
                 {
                     return Err("アーカイブの形式・容量・SHA・対象パスが不正です".into());
                 }
