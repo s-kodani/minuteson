@@ -2,4 +2,5 @@
 pub mod capture;
 pub mod hash;
 pub mod media;
+pub mod model;
 pub mod operation;

@@ -4,6 +4,7 @@
 //! reserve. No such assumption is made about an unreviewed tokenizer.
 use super::llama::LlamaConfig;
 use crate::local_engine::Fingerprint;
+use mon_core::model::{TokenLimits, Tokenizer};
 use serde::{Deserialize, Serialize};
 
 pub(super) const COMPLETION_INSTRUCTION: &str =
@@ -33,31 +34,6 @@ pub(crate) struct Capacity {
     allocation: Allocation,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     execution_context_tokens: Option<u32>,
-}
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Tokenizer {
-    Utf8ByteBpe,
-    Gguf,
-}
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct TokenLimits {
-    pub(crate) max_input_tokens: u32,
-    pub(crate) max_output_tokens: u32,
-    pub(crate) max_context_tokens: u32,
-    tokenizer: Tokenizer,
-}
-impl TokenLimits {
-    pub(crate) fn validate(&self) -> Result<(), String> {
-        if !(2048..=1_048_576).contains(&self.max_context_tokens)
-            || !(2048..=self.max_context_tokens).contains(&self.max_input_tokens)
-            || !(64..=self.max_context_tokens).contains(&self.max_output_tokens)
-        {
-            return Err("モデル選択情報の入力・出力トークン上限が不正です".into());
-        }
-        Ok(())
-    }
 }
 impl Capacity {
     pub(super) fn requires_tokenizer(&self) -> bool {
