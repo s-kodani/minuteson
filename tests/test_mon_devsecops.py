@@ -669,6 +669,9 @@ class SecurityPolicyTests(unittest.TestCase):
                 ([('M', win)], {'windows-2022': 'capture'}, False),
                 ([('M', mac), ('M', win)], {os: 'capture' for os in scope.NATIVE_OS}, False),
                 ([('D', win), ('A', 'app/tests/moved.cpp')], both, False),
+                ([('M', 'crates/mon-media/src/clock.rs')], both, False),
+                ([('A', 'crates/mon-media/src/wave.rs')], both, False),
+                ([('D', 'crates/mon-media/src/wave.rs')], both, False),
                 ([('M', css), ('M', 'app/package-lock.json')], both, False),
                 ([('M', updater), ('M', '.github/workflows/security.yml')], both, False),
             ]

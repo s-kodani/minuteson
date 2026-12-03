@@ -1,19 +1,20 @@
+//! Recording clock mapping from source frames to meeting time.
 use serde::{Deserialize, Serialize};
 
 const MICROS: u128 = 1_000_000;
 const MAX_SAFE_FRAMES: u128 = (1_u128 << 53) - 1;
 // Native raw segments retain independent affine fits. Bound a whole track's
 // metadata separately from the unchanged 1,024-map per-chunk admission.
-pub(crate) const MAX_CLOCK_SEGMENTS: usize = 65_536;
+pub const MAX_CLOCK_SEGMENTS: usize = 65_536;
 // Internal map gaps plus the two possible capture boundaries per track.
-pub(crate) const MAX_CLOCK_GAPS: usize = MAX_CLOCK_SEGMENTS + 1;
-pub(crate) const MAX_CLOCK_MAPPING_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_CLOCK_GAPS: usize = MAX_CLOCK_SEGMENTS + 1;
+pub const MAX_CLOCK_MAPPING_BYTES: usize = 4 * 1024 * 1024;
 
 /// Chunk-local frame endpoints. The enclosing chunk's immutable asset proof
 /// binds these to samples; database row IDs are not part of the affine transform.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct ClockSegment {
+pub struct ClockSegment {
     pub source_frame_start: i64,
     pub source_frame_end: i64,
     pub timeline_start_us: i64,
@@ -34,7 +35,7 @@ enum Method {
     Linear,
 }
 
-pub(crate) struct ClockChunk<'a> {
+pub struct ClockChunk<'a> {
     pub frames: i64,
     pub start_us: i64,
     pub end_us: i64,
@@ -42,7 +43,7 @@ pub(crate) struct ClockChunk<'a> {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct Span {
+pub struct Span {
     pub first_frame: u64,
     pub frames: u64,
     pub start_us: i64,
@@ -50,14 +51,14 @@ pub(crate) struct Span {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct ClockLayout {
+pub struct ClockLayout {
     pub spans: Vec<Span>,
     pub raw_frames: u64,
     pub start_us: i64,
     pub end_us: i64,
 }
 
-pub(crate) fn frame_at(micros: i64, rate: u32) -> Result<u64, String> {
+pub fn frame_at(micros: i64, rate: u32) -> Result<u64, String> {
     if micros < 0 || !(8_000..=384_000).contains(&rate) {
         return Err("時刻補正の時間・形式が不正です".into());
     }
@@ -69,14 +70,14 @@ pub(crate) fn frame_at(micros: i64, rate: u32) -> Result<u64, String> {
 }
 
 impl ClockLayout {
-    pub(crate) fn new(chunks: &[ClockChunk<'_>], rate: u32) -> Result<Self, String> {
+    pub fn new(chunks: &[ClockChunk<'_>], rate: u32) -> Result<Self, String> {
         Self::bounded(chunks, rate, 1024)
     }
 
     /// Whole native capture metadata only, not admission of an audio chunk.
     /// The caller must separately bind this to both completed raw prefixes;
     /// final physical chunks still use `new` and its unchanged 1,024-map limit.
-    pub(crate) fn capture_track(chunk: ClockChunk<'_>, rate: u32) -> Result<Self, String> {
+    pub fn capture_track(chunk: ClockChunk<'_>, rate: u32) -> Result<Self, String> {
         Self::bounded(&[chunk], rate, MAX_CLOCK_SEGMENTS)
     }
 
@@ -179,7 +180,7 @@ impl ClockLayout {
         Ok(layout)
     }
 
-    pub(crate) fn range(&self, start: i64, end: i64, rate: u32) -> Result<(u64, u64), String> {
+    pub fn range(&self, start: i64, end: i64, rate: u32) -> Result<(u64, u64), String> {
         if start < self.start_us || end > self.end_us || end <= start {
             return Err("時刻補正の再生区間が保存範囲外です".into());
         }
@@ -207,7 +208,7 @@ impl ClockLayout {
         Ok((first, last))
     }
 
-    pub(crate) fn contiguous_frames(&self, index: usize) -> (u64, u64) {
+    pub fn contiguous_frames(&self, index: usize) -> (u64, u64) {
         let mut first = index;
         let mut last = index;
         while first > 0 && self.spans[first - 1].end_us == self.spans[first].start_us {
@@ -226,7 +227,7 @@ impl ClockLayout {
 }
 
 impl Span {
-    pub(crate) fn position(&self, output: u64, rate: u32) -> Result<(u128, u128), String> {
+    pub fn position(&self, output: u64, rate: u32) -> Result<(u128, u128), String> {
         let time = u128::from(output) * MICROS;
         let start = self.start_us as u128 * u128::from(rate);
         let denominator = (self.end_us - self.start_us) as u128 * u128::from(rate);
@@ -244,10 +245,10 @@ impl Span {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
 
-    pub(crate) fn segment(first: i64, last: i64, start: i64, end: i64) -> ClockSegment {
+    fn segment(first: i64, last: i64, start: i64, end: i64) -> ClockSegment {
         ClockSegment {
             source_frame_start: first,
             source_frame_end: last,

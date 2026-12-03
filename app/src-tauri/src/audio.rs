@@ -8,7 +8,7 @@ use std::time::SystemTime;
 
 pub(crate) mod flac;
 pub(crate) mod reuse;
-pub(crate) mod wave;
+pub(crate) use mon_media::wave;
 
 pub const PREVIEW_FRAMES: u64 = 65_536;
 

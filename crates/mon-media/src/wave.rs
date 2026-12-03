@@ -2,16 +2,16 @@
 //! 64-bit; RF64 keeps a long recording in one file without truncation.
 use std::io::{Read, Seek, SeekFrom};
 
-pub(crate) const RATE: u32 = 16_000;
+pub const RATE: u32 = 16_000;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Layout {
+pub struct Layout {
     pub data_offset: u64,
     pub frames: u64,
 }
 
 /// Both historical compact headers and fixed-offset streaming headers are
 /// valid canonical WAVs. The opened file is still parsed before publication.
-pub(crate) fn valid_size(frames: u64, size: u64) -> bool {
+pub fn valid_size(frames: u64, size: u64) -> bool {
     frames.checked_mul(2).is_some_and(|bytes| {
         bytes.checked_add(80) == Some(size)
             || (bytes <= u64::from(u32::MAX) - 36 && bytes.checked_add(44) == Some(size))
@@ -20,13 +20,13 @@ pub(crate) fn valid_size(frames: u64, size: u64) -> bool {
 
 /// Reserve the ds64 slot before PCM is written; growing beyond RIFF never
 /// shifts or copies any already captured samples.
-pub(crate) fn streaming_header(frames: u64) -> Result<Vec<u8>, String> {
+pub fn streaming_header(frames: u64) -> Result<Vec<u8>, String> {
     mon_core::capture::wav::header(frames)
         .map(|bytes| bytes.to_vec())
         .map_err(str::to_owned)
 }
 
-pub(crate) fn header(frames: u64) -> Result<Vec<u8>, String> {
+pub fn header(frames: u64) -> Result<Vec<u8>, String> {
     let bytes = frames.checked_mul(2).ok_or("WAV容量が範囲外です")?;
     let rf64 = bytes > u64::from(u32::MAX) - 36;
     let mut out = Vec::with_capacity(if rf64 { 80 } else { 44 });
@@ -59,7 +59,7 @@ pub(crate) fn header(frames: u64) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-pub(crate) fn inspect(file: &mut (impl Read + Seek), size: u64) -> Result<Layout, String> {
+pub fn inspect(file: &mut (impl Read + Seek), size: u64) -> Result<Layout, String> {
     let invalid = || "会議音声WAVの形式・容量が不正です".to_string();
     file.rewind().map_err(|e| e.to_string())?;
     let mut root = [0u8; 12];
