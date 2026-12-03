@@ -27,7 +27,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - name: Attach the exact saved main candidate to drafts
+      - name: Attach the exact saved release candidate to drafts
         env:
           GH_TOKEN: ${{ github.token }}
         run: python tools/mon_release.py discover

@@ -20,8 +20,12 @@ on:
         description: 'Prepare final distributables in the validated main job'
         type: boolean
         default: false
+      package_qa:
+        description: 'Build and verify the Windows QA installer and MSIX'
+        type: boolean
+        default: false
       seed_windows_runtime_cache:
-        description: 'Stage a newly built Windows runtime for Main build to attest'
+        description: 'Stage a newly built Windows runtime for Release candidate to attest'
         type: boolean
         default: false
   pull_request:
@@ -64,6 +68,7 @@ jobs:
         env:
           MON_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           MON_FULL: ${{ inputs.full || github.event_name == 'workflow_dispatch' }}
+          MON_MAIN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           MON_DESKTOP: 'true'
           MON_DESKTOP_PR: ${{ github.event_name == 'pull_request' && inputs.source_ref == '' }}
         run: python3 tools/mon_ci_scope.py
@@ -289,6 +294,7 @@ jobs:
       PYTHONUTF8: '1'
       MON_CI_FULL: ${{ inputs.full || inputs.suite == 'full' }}
       MON_BUILD_RELEASE: ${{ inputs.build_release }}
+      MON_PACKAGE_QA: ${{ inputs.package_qa || inputs.suite == 'full' }}
       MON_SAVE_CI_CACHE: ${{ github.ref == 'refs/heads/main' && github.workflow != 'Release build' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (inputs.source_ref == '' || inputs.source_ref == github.sha) }}
     strategy:
       fail-fast: false
@@ -526,7 +532,7 @@ jobs:
         if: env.MON_CI_FULL == 'true'
         run: python tools/mon_llama_runtime_check.py --report output/rust-tests/llama-runtime-${{ runner.os }}.json
       - name: Build Windows QA installer
-        if: env.MON_CI_FULL == 'true' && runner.os == 'Windows' && env.MON_BUILD_RELEASE != 'true'
+        if: env.MON_CI_FULL == 'true' && runner.os == 'Windows' && env.MON_PACKAGE_QA == 'true' && env.MON_BUILD_RELEASE != 'true'
         run: python tools/mon_windows_preparation.py run --phase windows-qa-packaging --report output/rust-tests/Windows-phases.json -- npm.cmd --prefix app run tauri:windows:qa:build
       - name: Build final unsigned Windows installer
         if: env.MON_CI_FULL == 'true' && runner.os == 'Windows' && env.MON_BUILD_RELEASE == 'true'
@@ -543,17 +549,17 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Verify DPI declarations in the linked Windows installer executable
-        if: env.MON_CI_FULL == 'true' && runner.os == 'Windows'
+        if: env.MON_CI_FULL == 'true' && runner.os == 'Windows' && (env.MON_BUILD_RELEASE == 'true' || env.MON_PACKAGE_QA == 'true')
         env:
           MON_WINDOWS_DPI_TARGET: ${{ env.MON_BUILD_RELEASE == 'true' && 'target-unsigned' || 'target' }}
         run: |
           $env:MON_WINDOWS_DPI_BINARY = Join-Path $env:GITHUB_WORKSPACE "app/src-tauri/$env:MON_WINDOWS_DPI_TARGET/x86_64-pc-windows-msvc/release/mon-desktop.exe"
           python -m unittest discover -s tests -p test_mon_windows_dpi.py -v
       - name: Build and verify Microsoft Store MSIX
-        if: env.MON_CI_FULL == 'true' && runner.os == 'Windows'
+        if: env.MON_CI_FULL == 'true' && runner.os == 'Windows' && (env.MON_BUILD_RELEASE == 'true' || env.MON_PACKAGE_QA == 'true')
         run: python tools/mon_windows_preparation.py run --phase windows-store-packaging --report output/rust-tests/Windows-phases.json -- npm.cmd --prefix app run tauri:windows:store:build
       - name: Verify DPI declarations in the linked Windows Store executable
-        if: env.MON_CI_FULL == 'true' && runner.os == 'Windows'
+        if: env.MON_CI_FULL == 'true' && runner.os == 'Windows' && (env.MON_BUILD_RELEASE == 'true' || env.MON_PACKAGE_QA == 'true')
         run: |
           $env:MON_WINDOWS_DPI_BINARY = Join-Path $env:GITHUB_WORKSPACE 'app/src-tauri/target/x86_64-pc-windows-msvc/release/mon-desktop.exe'
           python -m unittest discover -s tests -p test_mon_windows_dpi.py -v
@@ -569,7 +575,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Upload Microsoft Store build identity
-        if: env.MON_CI_FULL == 'true' && runner.os == 'Windows'
+        if: env.MON_CI_FULL == 'true' && runner.os == 'Windows' && (env.MON_BUILD_RELEASE == 'true' || env.MON_PACKAGE_QA == 'true')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: minuteson-windows-x64-store-identity
@@ -579,7 +585,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Upload Windows build identity
-        if: env.MON_CI_FULL == 'true' && runner.os == 'Windows' && env.MON_BUILD_RELEASE != 'true'
+        if: env.MON_CI_FULL == 'true' && runner.os == 'Windows' && env.MON_PACKAGE_QA == 'true' && env.MON_BUILD_RELEASE != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mon-windows-x64-qa-identity
@@ -645,12 +651,12 @@ jobs:
             .cache/windows-runtime/downloads
           key: ${{ steps.native_downloads.outputs.cache-primary-key }}
       - name: Stage the newly built Windows runtime for attestation
-        if: success() && inputs.seed_windows_runtime_cache && inputs.source_ref == github.sha && github.ref == 'refs/heads/main' && github.workflow == 'Main build' && runner.os == 'Windows' && steps.windows_preparation.outputs.runtime-cache == 'built'
+        if: success() && inputs.seed_windows_runtime_cache && env.MON_BUILD_RELEASE == 'true' && inputs.source_ref == github.sha && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.workflow == 'Release candidate' && runner.os == 'Windows' && steps.windows_preparation.outputs.runtime-cache == 'built'
         env:
           MON_WINDOWS_RUNTIME_CACHE_KEY: ${{ steps.windows_runtime_key.outputs.package-key }}
         run: python tools/mon_windows_runtime_cache.py stage $env:MON_WINDOWS_RUNTIME_CACHE_KEY
       - name: Upload the unsigned Windows runtime for same-run attestation
-        if: success() && inputs.seed_windows_runtime_cache && inputs.source_ref == github.sha && github.ref == 'refs/heads/main' && github.workflow == 'Main build' && runner.os == 'Windows' && steps.windows_preparation.outputs.runtime-cache == 'built'
+        if: success() && inputs.seed_windows_runtime_cache && env.MON_BUILD_RELEASE == 'true' && inputs.source_ref == github.sha && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.workflow == 'Release candidate' && runner.os == 'Windows' && steps.windows_preparation.outputs.runtime-cache == 'built'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-runtime-cache-input-${{ github.run_attempt }}
