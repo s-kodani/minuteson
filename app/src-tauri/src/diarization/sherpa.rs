@@ -15,7 +15,7 @@ const PROCESS_POLICY: mon_native::process::Policy =
     mon_native::process::Purpose::Diarization.policy();
 const MAX_OUTPUT_BYTES: u64 = PROCESS_POLICY.stdout_bytes;
 const MAX_LOG_BYTES: u64 = PROCESS_POLICY.stderr_bytes;
-pub(crate) const MAX_SPEAKERS: u32 = 100;
+pub(crate) use mon_core::job::MAX_SPEAKERS;
 pub(super) const MAX_SEGMENTS: usize = 100_000;
 // sherpa-onnx 1.13.8 ComputeResult timestamps frame centers, including half
 // the Pyannote receptive field (991 / 2 / 16000 = 30.969 ms). Allow that

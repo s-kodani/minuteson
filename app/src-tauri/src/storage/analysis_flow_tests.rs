@@ -332,8 +332,7 @@ fn failed_diarization_keeps_saved_input_and_requires_a_fresh_global_generation()
         expected: s.regeneration_admission(&m).unwrap(),
         num_speakers: None,
     };
-    s.regenerate_analysis(&next, &crate::test_support::never_cancelled)
-        .unwrap();
+    crate::analysis_flow::regenerate(&s, &next, &crate::test_support::never_cancelled).unwrap();
     advance(&s);
     transcribe(&s);
     advance(&s);
@@ -589,7 +588,8 @@ fn initial_import_speaker_count_survives_reopen_and_reaches_diarization() {
     advance(&s);
     let input = s.recorded_analysis_input(&m).unwrap().0;
     let flow = s.analysis_flow(&m).unwrap().unwrap();
-    let plan = crate::analysis_flow::saved_plan(flow.plan.unwrap(), "standard").unwrap();
+    let plan =
+        crate::storage::analysis_flows::plan::saved_plan(flow.plan.unwrap(), "standard").unwrap();
     assert_eq!(plan.speaker_counts.len(), 1);
     assert_eq!(plan.speaker_counts[0].track_id, input.tracks[0].id);
     assert_eq!(plan.speaker_counts[0].num_speakers, Some(5));
@@ -643,7 +643,8 @@ fn initial_recording_meeting_speaker_count_binds_the_mixed_source_after_reopen()
     let s = Storage::open(root.path().into()).unwrap();
     advance(&s);
     let flow = s.analysis_flow(&m).unwrap().unwrap();
-    let plan = crate::analysis_flow::saved_plan(flow.plan.unwrap(), "standard").unwrap();
+    let plan =
+        crate::storage::analysis_flows::plan::saved_plan(flow.plan.unwrap(), "standard").unwrap();
     let input = s.recorded_analysis_input(&m).unwrap().0;
     assert_eq!(plan.speaker_counts.len(), 1);
     for track in &input.tracks {

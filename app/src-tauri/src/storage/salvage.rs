@@ -3,7 +3,7 @@
 use super::backup::contents::{self, Asset, Contents};
 use super::publication_files::Directory;
 use super::*;
-use crate::model_placement::PlacementRecord;
+use mon_models::placement::PlacementRecord;
 use rusqlite::OpenFlags;
 use std::collections::BTreeMap;
 use std::io::Write;

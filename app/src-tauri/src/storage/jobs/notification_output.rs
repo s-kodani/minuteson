@@ -1,7 +1,7 @@
 use super::*;
 
 /// 一つの読取トランザクションで固定入力と公開済みの成果物を照合する。
-pub(crate) struct NotificationCheck<'a> {
+pub(super) struct NotificationCheck<'a> {
     transaction: &'a rusqlite::Transaction<'a>,
     job: JobSnapshot,
     spec: JobSpec,
@@ -23,17 +23,28 @@ impl<'a> NotificationCheck<'a> {
         }
     }
 
-    pub(crate) fn completion(self) -> Result<NotificationOutput, String> {
+    pub(super) fn verify(self) -> Result<NotificationOutput, String> {
+        match self.job.kind {
+            JobKind::Transcription | JobKind::Diarization => self.analysis(),
+            JobKind::MinutesGeneration => self.minutes(),
+            JobKind::VoiceRegistration | JobKind::VoiceMatching => self.voice(),
+            JobKind::SpeakerCompletion => self.completion(),
+        }
+    }
+
+    fn completion(self) -> Result<NotificationOutput, String> {
         let Self {
             transaction,
             job,
             checkpoint,
             ..
         } = self;
-        let details = crate::speaker_completion::result::notification_summary(
+        let details = mon_core::job::notification::speaker_completion::notification_summary(
             &job,
             checkpoint.as_ref(),
-            transaction,
+            |job, id| {
+                super::super::speaker_completion::verify_notification_output(transaction, job, id)
+            },
         )?;
         Ok(NotificationOutput {
             content_hash: job.spec_hash.clone(),
@@ -43,11 +54,11 @@ impl<'a> NotificationCheck<'a> {
         })
     }
 
-    pub(crate) fn voice(self) -> Result<NotificationOutput, String> {
+    fn voice(self) -> Result<NotificationOutput, String> {
         let Self {
             job, checkpoint, ..
         } = self;
-        crate::voice::result::validate_notification(&job, checkpoint.as_ref())?;
+        mon_core::job::notification::voice::validate_notification(&job, checkpoint.as_ref())?;
         Ok(NotificationOutput {
             content_hash: job.spec_hash.clone(),
             job,
@@ -56,14 +67,14 @@ impl<'a> NotificationCheck<'a> {
         })
     }
 
-    pub(crate) fn minutes(self) -> Result<NotificationOutput, String> {
+    fn minutes(self) -> Result<NotificationOutput, String> {
         let Self {
             transaction,
             job,
             spec,
             checkpoint,
         } = self;
-        if !crate::generation::markdown_job::is_markdown(&spec) {
+        if !mon_core::job::is_markdown(&spec) {
             return Err("旧形式の議事録生成結果には対応していません".into());
         }
         verify_latest_checkpoint(transaction, &job.id)?;
@@ -120,7 +131,7 @@ impl<'a> NotificationCheck<'a> {
         })
     }
 
-    pub(crate) fn analysis(self) -> Result<NotificationOutput, String> {
+    fn analysis(self) -> Result<NotificationOutput, String> {
         let Self {
             transaction, job, ..
         } = self;

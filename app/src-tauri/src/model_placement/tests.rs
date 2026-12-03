@@ -1,5 +1,5 @@
 use super::*;
-use crate::model_inspection::{Engine, PackageFile};
+use crate::model_inspection::{Engine, PackageFile, Target};
 use std::cell::Cell;
 use std::os::unix::fs::{symlink, PermissionsExt};
 

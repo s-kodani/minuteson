@@ -2,88 +2,15 @@
 //! worker owns this coordinator so recording priority and a single CLI remain.
 pub(crate) mod commands;
 
-use crate::diarization::sherpa::SherpaConfig;
 use crate::local_engine::Fingerprint;
-use crate::storage::model_profiles::jobs::{Execution, Snapshot};
+use crate::storage::analysis_flows::{
+    plan::{saved_plan, Plan},
+    regeneration::Request,
+};
+use crate::storage::model_profiles::jobs::Execution;
 use crate::storage::{analysis_flows::AnalysisFlow, MinutesJobRequest, Storage};
 use crate::transcription::asr::AsrConfig;
-use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct Plan {
-    schema_version: u32,
-    pub(crate) profile: String,
-    pub(crate) whisper: AsrConfig,
-    pub(crate) sherpa: SherpaConfig,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) whisper_managed: Option<Snapshot>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) sherpa_managed: Option<Snapshot>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) replacement: Option<crate::storage::analysis_flows::regeneration::Target>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) speaker_counts: Vec<crate::diarization::TrackSettings>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) speaker_counts_manifest: Option<String>,
-}
-
-pub(crate) fn checked_speaker_counts(
-    values: &[crate::diarization::TrackSettings],
-) -> Result<Vec<crate::diarization::TrackSettings>, String> {
-    if values.len() > 1
-        || values.iter().any(|v| {
-            v.track_id.is_empty()
-                || v.track_id.len() > 256
-                || v.track_id.contains('\0')
-                || v.num_speakers
-                    .is_some_and(|n| !(1..=crate::diarization::sherpa::MAX_SPEAKERS).contains(&n))
-        })
-    {
-        return Err("会議全体の話者数は1〜100人、または自動で指定してください".into());
-    }
-    let mut result = values.to_vec();
-    result.sort_by(|a, b| a.track_id.cmp(&b.track_id));
-    if result.windows(2).any(|w| w[0].track_id == w[1].track_id) {
-        return Err("話者数を指定する音声が重複しています".into());
-    }
-    result.retain(|v| v.num_speakers.is_some());
-    Ok(result)
-}
-
-// Pure saved-plan decoding: never checks model availability or starts a CLI.
-pub(crate) fn saved_plan(value: serde_json::Value, profile: &str) -> Result<Plan, String> {
-    let plan = crate::storage::schema_43::read_analysis_flow_plan(value)?;
-    if plan.schema_version != 1
-        || plan.profile != profile
-        || !matches!(profile, "standard" | "high_accuracy")
-    {
-        return Err("未対応の工程条件です".into());
-    }
-    plan.whisper.validate_settings()?;
-    plan.sherpa.validate_settings(None)?;
-    if checked_speaker_counts(&plan.speaker_counts)? != plan.speaker_counts
-        || plan.speaker_counts.is_empty() != plan.speaker_counts_manifest.is_none()
-        || plan.speaker_counts_manifest.as_ref().is_some_and(|s| {
-            s.len() != 64
-                || !s
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        })
-    {
-        return Err("固定した話者数と保存音声の条件が不正です".into());
-    }
-    if let Some(target) = &plan.replacement {
-        target.validate()?;
-    }
-    if let Some(s) = &plan.whisper_managed {
-        s.validate(profile, &Execution::Asr(&plan.whisper))?;
-    }
-    if let Some(s) = &plan.sherpa_managed {
-        s.validate(profile, &Execution::Sherpa(&plan.sherpa))?;
-    }
-    Ok(plan)
-}
 pub(crate) fn prepare(
     storage: &Storage,
     profile: &str,
@@ -142,6 +69,27 @@ pub(crate) fn prepare(
         speaker_counts: vec![],
         speaker_counts_manifest: None,
     })
+}
+
+pub(crate) fn regenerate(
+    storage: &Storage,
+    request: &Request,
+    cancelled: &impl Fn() -> bool,
+) -> Result<AnalysisFlow, String> {
+    storage.regenerate_analysis(
+        request,
+        cancelled,
+        || prepare(storage, "standard", cancelled),
+        |phase, completed, total| {
+            crate::analysis_preparation::update(
+                &request.meeting_id,
+                &request.operation_id,
+                phase,
+                completed,
+                total,
+            )
+        },
+    )
 }
 
 pub(crate) fn advance(

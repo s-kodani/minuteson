@@ -24,25 +24,13 @@ pub(crate) use windowed_v4::{enqueue, RetryRequest, StartRequest};
 pub(crate) use windowed_v4::{enqueue_cancellable, RecognitionPolicy};
 
 use crate::analysis_worker::{job_context::JobContext, runners::JobRunner};
-use crate::storage::model_profiles::jobs::FixedModel;
+use crate::storage::JobSnapshot;
 #[cfg(test)]
 use crate::storage::Storage;
-use crate::storage::{JobSnapshot, NotificationCheck, NotificationOutput};
 
 pub(crate) struct Runner;
 
 impl JobRunner for Runner {
-    fn fixed_model(&self) -> FixedModel {
-        FixedModel::Asr
-    }
-
-    fn notification_output(
-        &self,
-        check: NotificationCheck<'_>,
-    ) -> Result<NotificationOutput, String> {
-        check.analysis()
-    }
-
     fn run(&self, context: &JobContext<'_>) -> Result<(), ProcessingError> {
         run(context).map(|_| ())
     }

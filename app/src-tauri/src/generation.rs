@@ -12,11 +12,9 @@ pub(crate) mod model_budget;
 mod optimization;
 pub(crate) mod runtime;
 use crate::analysis_worker::{job_context::JobContext, runners::JobRunner};
-use crate::storage::model_profiles::jobs::FixedModel;
 #[cfg(test)]
 use crate::storage::JobSpec;
 use crate::storage::{JobSnapshot, MinutesJobRequest, Storage};
-use crate::storage::{NotificationCheck, NotificationOutput};
 use mon_contracts::{MinutesRuntimeProgress, ProcessingError};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -100,7 +98,7 @@ pub(crate) fn retry_preflight(
     checkpoint: Option<&Value>,
     cancelled: &impl Fn() -> bool,
 ) -> Result<(), String> {
-    if markdown_job::is_markdown(spec) {
+    if mon_core::job::is_markdown(spec) {
         return markdown_job::retry_preflight(storage, original, spec, checkpoint, cancelled);
     }
     Err(REMOVED_GENERATION.into())
@@ -188,17 +186,6 @@ fn verify_task_bytes(
 pub(crate) struct Runner;
 
 impl JobRunner for Runner {
-    fn fixed_model(&self) -> FixedModel {
-        FixedModel::Llama
-    }
-
-    fn notification_output(
-        &self,
-        check: NotificationCheck<'_>,
-    ) -> Result<NotificationOutput, String> {
-        check.minutes()
-    }
-
     fn run(&self, context: &JobContext<'_>) -> Result<(), ProcessingError> {
         run(context, &|runtime| {
             crate::internal_logs::runtime(&runtime);
@@ -214,7 +201,7 @@ fn run(
     observe: &impl Fn(MinutesRuntimeProgress),
 ) -> Result<Option<String>, String> {
     let (spec, _) = context.fixed_input()?;
-    if markdown_job::is_markdown(&spec) {
+    if mon_core::job::is_markdown(&spec) {
         return markdown_job::run(context, observe);
     }
     Err(REMOVED_GENERATION.into())
