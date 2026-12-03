@@ -1,5 +1,6 @@
 //! Best-effort local diagnostics, independent of meeting storage and backups.
 //! Producers never wait on disk or the viewer. Only this service owns its files.
+use mon_core::observation::{self, DetailContext, Event};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -276,7 +277,57 @@ impl LogService {
     }
 }
 pub(crate) fn initialize(root: Result<PathBuf, String>) -> LogService {
-    GLOBAL.get_or_init(|| LogService::start(root)).clone()
+    let service = GLOBAL.get_or_init(|| LogService::start(root)).clone();
+    observation::install_output(observe_storage);
+    service
+}
+fn observe_storage(event: Event<'_>) {
+    match event {
+        Event::Job(snapshot) => job(snapshot),
+        Event::Error { category, message } => report_error(category, message),
+        Event::Detail {
+            context,
+            stage,
+            level,
+            elapsed,
+            message,
+        } => {
+            let context = match context {
+                DetailContext::Current(category) => current_context(category),
+                DetailContext::Meeting {
+                    category,
+                    meeting_id,
+                } => Context {
+                    category: category.into(),
+                    meeting_id: Some(meeting_id.into()),
+                    ..Context::default()
+                },
+            };
+            detail(context, stage, level, elapsed, message);
+        }
+        Event::Measured {
+            category,
+            elapsed,
+            read_bytes,
+            full_file_checks,
+            db_wait_ns,
+            db_hold_ns,
+        } => {
+            detail(
+                current_context(category),
+                "measured",
+                "info",
+                elapsed,
+                &serde_json::json!({
+                    "readBytes": read_bytes,
+                    "fullFileChecks": full_file_checks,
+                    "dbWaitMs": db_wait_ns as f64 / 1_000_000.0,
+                    "dbHoldMs": db_hold_ns as f64 / 1_000_000.0,
+                })
+                .to_string(),
+            );
+        }
+    }
 }
 pub(crate) fn transition(context: Context, state: &str, level: &str, message: &str) {
     if let Some(service) = GLOBAL.get() {
@@ -520,7 +571,7 @@ pub(crate) fn runtime(value: &impl Serialize) {
     }
 }
 
-pub(crate) fn job(job: &crate::storage::JobSnapshot) {
+pub(crate) fn job(job: &mon_core::job::JobSnapshot) {
     crate::job_history::analysis(job);
     transition(
         Context {

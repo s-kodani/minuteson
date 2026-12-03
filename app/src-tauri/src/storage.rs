@@ -12,7 +12,6 @@ mod analysis;
 pub(crate) mod analysis_flows;
 mod analysis_ui;
 mod body_review;
-pub(crate) mod commands;
 // Backup snapshot/archive core; additive restore and controller integration follow.
 mod audio_publication;
 #[allow(dead_code)]
@@ -33,7 +32,7 @@ mod generation_tests;
 pub(crate) mod imports;
 #[cfg(test)]
 mod initialization_tests;
-mod job_history;
+pub(crate) mod job_history;
 mod jobs;
 pub(crate) mod markdown_exports;
 #[cfg(all(test, unix))]
@@ -166,8 +165,8 @@ impl MeetingDb {
         self.connection.clear_poison();
     }
 
-    fn observed_lock(&self) -> Result<crate::operation_observation::ConnectionGuard<'_>, String> {
-        crate::operation_observation::lock(&self.connection)
+    fn observed_lock(&self) -> Result<mon_core::observation::LockGuard<'_, Connection>, String> {
+        mon_core::observation::lock(&self.connection)
     }
 }
 
@@ -509,7 +508,7 @@ impl Storage {
         for (resource, result) in [("scratch", scratch), ("read_cache", cache)] {
             match result {
                 Ok(value) => changed |= value,
-                Err(error) => crate::internal_logs::report_error(resource, &error),
+                Err(error) => mon_core::observation::report_error(resource, &error),
             }
         }
         changed
@@ -735,7 +734,7 @@ impl Storage {
                         scratch = Some(registry);
                     }
                     Err(error) => {
-                        crate::internal_logs::report_error("backup_scratch", &error);
+                        mon_core::observation::report_error("backup_scratch", &error);
                         scratch_startup_error = Some("バックアップに使う一時ファイルの状態を確認できませんでした。元のデータは残っています。".into());
                     }
                 }
@@ -745,7 +744,7 @@ impl Storage {
                 None => Ok(scratch.as_deref()),
             };
             if let Err(error) = backup::recover_restore_operations(&root, &connection, registry) {
-                crate::internal_logs::report_error("backup_restore_recovery", &error);
+                mon_core::observation::report_error("backup_restore_recovery", &error);
                 startup_write_holds.push("前回のバックアップからの復元が完了したか確認できません。会議の閲覧は続けられます。".into());
             }
         }
@@ -1220,8 +1219,8 @@ fn check_database_without_wal(root: &Path, database: &Path) -> Result<(), Box<dy
     };
     #[cfg(not(windows))]
     let connection = {
-        let mut uri = tauri::Url::from_file_path(database)
-            .map_err(|_| "会議DBの確認用パスを作成できません")?;
+        let mut uri =
+            url::Url::from_file_path(database).map_err(|_| "会議DBの確認用パスを作成できません")?;
         uri.set_query(Some("immutable=1"));
         Connection::open_with_flags(uri.as_str(), flags)?
     };

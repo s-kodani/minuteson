@@ -821,8 +821,8 @@ fn run_inner(
         verify_unlocked(storage, &r, &cancelled)?;
         return Ok(r);
     }
-    crate::operation_observation::stage("deleting_files", Some(r.targets.len() as u64), "paths");
-    crate::operation_observation::advance(r.progress.next as u64);
+    mon_core::observation::stage("deleting_files", Some(r.targets.len() as u64), "paths");
+    mon_core::observation::advance(r.progress.next as u64);
     while let Some(target) = r.targets.get(r.progress.next).cloned() {
         if target.directory {
             crate::storage::deletion::verification::release_pins();
@@ -897,7 +897,7 @@ fn run_inner(
         next.next += 1;
         next.pending = None;
         save_unlocked(storage, &mut r, next, lease, check)?;
-        crate::operation_observation::advance(1);
+        mon_core::observation::advance(1);
         event("audioAdvanced");
     }
     event("beforeAudioFilesRemoved");

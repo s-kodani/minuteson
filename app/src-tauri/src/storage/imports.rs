@@ -286,7 +286,7 @@ impl Storage {
         cancelled: &impl Fn() -> bool,
         prepare: &impl Fn(&ImportSnapshot, &Path) -> Result<(), String>,
     ) -> Result<ImportSnapshot, String> {
-        crate::operation_observation::stage("import_checking_audio", None, "bytes");
+        mon_core::observation::stage("import_checking_audio", None, "bytes");
         if cancelled() {
             return Err("取り込み保存の検証を停止しました".into());
         }
@@ -431,9 +431,9 @@ impl Storage {
         meeting: &str,
         cancelled: &impl Fn() -> bool,
     ) -> Result<(), String> {
-        crate::operation_observation::stage("import_creating_wav", None, "frames");
+        mon_core::observation::stage("import_creating_wav", None, "frames");
         self.publish_single_wav(meeting, cancelled, &|completed, total| {
-            crate::operation_observation::report("import_creating_wav", completed, total, "frames");
+            mon_core::observation::report("import_creating_wav", completed, total, "frames");
         })
     }
     fn checked_import_file(
@@ -594,7 +594,7 @@ impl Storage {
                 Err(error) if cancelled() => return Err(error),
                 Err(error) => {
                     self.startup_diagnostic(Some(&meeting), "audio_recovery", &error);
-                    crate::internal_logs::report_error("audio_recovery", &error);
+                    mon_core::observation::report_error("audio_recovery", &error);
                 }
             }
         }

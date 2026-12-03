@@ -1017,7 +1017,7 @@ impl Storage {
                         "blocked"
                     };
                     if self.followup_phase(&intent, phase, Some(&error))? {
-                        crate::internal_logs::report_error("post_analysis", &error);
+                        mon_core::observation::report_error("post_analysis", &error);
                         break;
                     }
                 }

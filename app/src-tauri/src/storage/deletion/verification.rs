@@ -57,7 +57,7 @@ pub(super) fn hash(
             return Ok((before, sha));
         }
     }
-    crate::operation_observation::file_check();
+    mon_core::observation::file_check();
     let mut hash = Sha256::new();
     let mut size = 0u64;
     let mut buffer = vec![0; 128 * 1024];
@@ -72,7 +72,7 @@ pub(super) fn hash(
             return Err("検査中にファイルが拡張されました".into());
         }
         hash.update(&buffer[..n]);
-        crate::operation_observation::read(n);
+        mon_core::observation::read(n);
     }
     dir.verify_file(leaf, &file)?;
     if size != before.size

@@ -62,7 +62,7 @@ impl Storage {
         }
         stamp.require(&file)?;
         stamp.require(&directory.required(leaf, false)?)?;
-        crate::operation_observation::stage_for("import", "import_verifying_audio", None, "bytes");
+        mon_core::observation::stage_for("import", "import_verifying_audio", None, "bytes");
         let mut audio = crate::audio::VerifiedAudio::open_cancellable(
             file,
             chunk.size as u64,
@@ -83,7 +83,7 @@ impl Storage {
         }
         audio.check_unchanged()?;
         stamp.require(&directory.required(leaf, false)?)?;
-        crate::operation_observation::stage_for("import", "import_committing_audio", None, "files");
+        mon_core::observation::stage_for("import", "import_committing_audio", None, "files");
         if cancelled() {
             return Err("音声保存を中断しました。元音声は保持しています".into());
         }

@@ -298,7 +298,7 @@ impl PreparedRestore {
             .collect::<Result<Vec<_>, _>>()?;
         self.archive.verify_validation_database(cancelled)?;
         progress("publishing");
-        crate::operation_observation::stage("publishing_restore", None, "paths");
+        mon_core::observation::stage("publishing_restore", None, "paths");
         let outcome = storage.publish_restore_confirmed(
             &sealed,
             &ids,

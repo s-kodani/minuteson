@@ -263,7 +263,7 @@ impl SealedWorkspace {
             .try_fold(0u64, |n, e| {
                 n.checked_add(e.size).ok_or("復元音声容量が範囲外です")
             })?;
-        crate::operation_observation::stage("copying_restore", Some(total), "bytes");
+        mon_core::observation::stage("copying_restore", Some(total), "bytes");
         for entry in ids
             .source()
             .manifest
@@ -295,8 +295,8 @@ impl SealedWorkspace {
                 check,
             )?;
         }
-        crate::operation_observation::report("copying_restore", total, total, "bytes");
-        crate::operation_observation::stage("checking_restore", None, "bytes");
+        mon_core::observation::report("copying_restore", total, total, "bytes");
+        mon_core::observation::stage("checking_restore", None, "bytes");
         for entry in &ids.source().manifest.omitted_assets {
             let target =
                 crate::native_fs::join(stage.path(), &paths(&entry.meeting_id, &entry.asset_id)?);

@@ -82,7 +82,7 @@ pub(super) struct Cleanup<'a>(pub &'a Storage);
 impl Drop for Cleanup<'_> {
     fn drop(&mut self) {
         if let Err(error) = self.0.recover_voice_audio() {
-            crate::internal_logs::report_error("voice_audio", &error);
+            mon_core::observation::report_error("voice_audio", &error);
         }
     }
 }

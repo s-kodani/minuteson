@@ -85,7 +85,7 @@ impl Storage {
                 continue;
             }
             if let Err(error) = self.resume_job(&id) {
-                crate::internal_logs::report_error("analysis", &error);
+                mon_core::observation::report_error("analysis", &error);
             }
         }
         Ok(())
@@ -120,7 +120,7 @@ impl Storage {
             .map_err(|e| e.to_string())?;
         let snapshot = enqueue_in_transaction(&transaction, &spec)?;
         transaction.commit().map_err(|e| e.to_string())?;
-        crate::internal_logs::job(&snapshot);
+        mon_core::observation::job(&snapshot);
         Ok(snapshot)
     }
 
@@ -261,7 +261,7 @@ impl Storage {
         let owner = self.begin_meeting_work_locked(&transaction, &meeting_id, "job", Some(&id))?;
         let snapshot = JobStore::start_queued_job(&transaction, &id)?;
         transaction.commit().map_err(|error| error.to_string())?;
-        crate::internal_logs::job(&snapshot);
+        mon_core::observation::job(&snapshot);
         Ok(Some((snapshot, owner)))
     }
 
@@ -311,7 +311,7 @@ impl Storage {
             &checkpoint_json,
         )?;
         transaction.commit().map_err(|error| error.to_string())?;
-        crate::internal_logs::job(&snapshot);
+        mon_core::observation::job(&snapshot);
         Ok(snapshot)
     }
 
@@ -327,7 +327,7 @@ impl Storage {
             .map_err(|error| error.to_string())?;
         let snapshot = JobStore::resume_job(&transaction, job_id)?;
         transaction.commit().map_err(|error| error.to_string())?;
-        crate::internal_logs::job(&snapshot);
+        mon_core::observation::job(&snapshot);
         Ok(snapshot)
     }
 
@@ -487,7 +487,7 @@ impl Storage {
             RetryEnqueue::New(job) => job,
         };
         transaction.commit().map_err(|e| e.to_string())?;
-        crate::internal_logs::job(&next);
+        mon_core::observation::job(&next);
         Ok(next)
     }
 
@@ -558,7 +558,7 @@ impl Storage {
             error_code,
         )?;
         transaction.commit().map_err(|error| error.to_string())?;
-        crate::internal_logs::job(&snapshot);
+        mon_core::observation::job(&snapshot);
         Ok(snapshot)
     }
 }

@@ -95,7 +95,7 @@ pub(in crate::storage) fn snapshot(
     let mut sha = Sha256::new();
     let mut bytes = 0;
     let mut buffer = [0; 65536];
-    crate::operation_observation::stage_for(
+    mon_core::observation::stage_for(
         "recording_save",
         "checking_recording_source",
         Some(before.len()),
@@ -108,7 +108,7 @@ pub(in crate::storage) fn snapshot(
             break;
         }
         sha.update(&buffer[..n]);
-        crate::operation_observation::advance_for(
+        mon_core::observation::advance_for(
             "recording_save",
             (n as u64).min(before.len().saturating_sub(bytes)),
         );

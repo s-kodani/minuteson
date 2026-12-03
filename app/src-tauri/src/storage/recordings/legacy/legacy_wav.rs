@@ -220,8 +220,8 @@ pub(super) fn migrate_registered(
             // Already registered FLAC remains an independent, hashed input.
             // The existing publication path must verify it before use; this
             // branch does not mint a capability from a damaged raw prefix.
-            crate::internal_logs::detail(
-                crate::internal_logs::current_context("recording"),
+            mon_core::observation::detail(
+                mon_core::observation::DetailContext::Current("recording"),
                 "legacy_raw_rescue_unavailable",
                 "warning",
                 std::time::Duration::ZERO,
@@ -526,7 +526,7 @@ pub(in crate::storage::recordings) fn save(
                 .write_all(&bytes)
                 .map_err(|error| error.to_string())?;
             first += count;
-            crate::operation_observation::report("mixing_audio", first, frames, "frames");
+            mon_core::observation::report("mixing_audio", first, frames, "frames");
         }
         writer.flush().map_err(|error| error.to_string())?;
         writer
@@ -627,8 +627,8 @@ pub(in crate::storage::recordings) fn save(
             match snapshot() {
                 Ok(Some(owned)) => retired.push(owned),
                 Ok(None) => {}
-                Err(error) if !cancelled() => crate::internal_logs::detail(
-                    crate::internal_logs::current_context("recording"),
+                Err(error) if !cancelled() => mon_core::observation::detail(
+                    mon_core::observation::DetailContext::Current("recording"),
                     "legacy_continuous_cleanup_deferred",
                     "warning",
                     std::time::Duration::ZERO,
@@ -667,8 +667,8 @@ pub(in crate::storage::recordings) fn save(
             Err(error) if !cancelled() => {
                 // Original prefix verification above still fails normally. A
                 // damaged derived plan only leaves its unproven files retained.
-                crate::internal_logs::detail(
-                    crate::internal_logs::current_context("recording"),
+                mon_core::observation::detail(
+                    mon_core::observation::DetailContext::Current("recording"),
                     "legacy_flac_cleanup_deferred",
                     "warning",
                     std::time::Duration::ZERO,
@@ -692,8 +692,8 @@ pub(in crate::storage::recordings) fn save(
             Err(error) if !cancelled() => {
                 // A damaged former output must not force decoding or
                 // rebuilding FLAC before the raw capture can be rescued.
-                crate::internal_logs::detail(
-                    crate::internal_logs::current_context("recording"),
+                mon_core::observation::detail(
+                    mon_core::observation::DetailContext::Current("recording"),
                     "legacy_registered_cleanup_deferred",
                     "warning",
                     std::time::Duration::ZERO,
@@ -735,8 +735,8 @@ pub(in crate::storage::recordings) fn save(
                             stamp,
                         )),
                         Ok(None) => {}
-                        Err(error) if !cancelled() => crate::internal_logs::detail(
-                            crate::internal_logs::current_context("recording"),
+                        Err(error) if !cancelled() => mon_core::observation::detail(
+                            mon_core::observation::DetailContext::Current("recording"),
                             "legacy_retained_asset_unverified",
                             "warning",
                             std::time::Duration::ZERO,

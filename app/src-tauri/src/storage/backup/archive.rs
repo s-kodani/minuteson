@@ -290,8 +290,8 @@ impl Snapshot<'_> {
             .write_all(&prefix)
             .and_then(|_| output.write_all(&bytes))
             .map_err(|e| e.to_string())?;
-        crate::operation_observation::stage("writing_backup", Some(required), "bytes");
-        crate::operation_observation::advance(HEADER_BYTES + bytes.len() as u64);
+        mon_core::observation::stage("writing_backup", Some(required), "bytes");
+        mon_core::observation::advance(HEADER_BYTES + bytes.len() as u64);
         let mut source_proofs = Vec::with_capacity(sources.len());
         for (entry, path) in manifest.entries.iter().zip(&sources) {
             let (mut source, before) = open_source(path)?;
@@ -323,7 +323,7 @@ impl Snapshot<'_> {
             required,
             cancelled,
         )?;
-        crate::operation_observation::stage("checking_source", None, "bytes");
+        mon_core::observation::stage("checking_source", None, "bytes");
         self.verify_control(cancelled)?;
         for (path, before) in sources.iter().zip(&source_proofs) {
             check_cancelled(cancelled)?;
@@ -361,7 +361,7 @@ fn verify_written_archive(
     if !before.is_file() || before.len() != size {
         return Err("バックアップの全体容量・末尾が不正です".into());
     }
-    crate::operation_observation::stage("verifying_backup", Some(size), "bytes");
+    mon_core::observation::stage("verifying_backup", Some(size), "bytes");
     let mut archive_hash = Sha256::new();
     let mut buffer = [0; BUFFER_BYTES];
     for expected in [prefix, manifest]
@@ -375,7 +375,7 @@ fn verify_written_archive(
             return Err("作成したバックアップのmanifestが一致しません".into());
         }
         archive_hash.update(actual);
-        crate::operation_observation::advance(expected.len() as u64);
+        mon_core::observation::advance(expected.len() as u64);
     }
     for entry in entries {
         read_entry(
@@ -415,7 +415,7 @@ fn read_entry(
         hash.update(&*bytes);
         consume(bytes)?;
         remaining -= count as u64;
-        crate::operation_observation::advance(count as u64);
+        mon_core::observation::advance(count as u64);
     }
     if mon_core::hash::sha256_output_hex(hash.finalize()) != entry.sha256 {
         return Err("バックアップの管理ファイルハッシュが一致しません".into());
@@ -622,8 +622,8 @@ pub(crate) fn read(
     let stage = private_stage(parent)?;
     scratch::directories(&stage.path().join("assets"))?;
     let mut assets = BTreeMap::new();
-    crate::operation_observation::stage("reading_backup", Some(total), "bytes");
-    crate::operation_observation::advance(HEADER_BYTES + length as u64);
+    mon_core::observation::stage("reading_backup", Some(total), "bytes");
+    mon_core::observation::advance(HEADER_BYTES + length as u64);
     for entry in &manifest.entries {
         check_cancelled(cancelled)?;
         let path = stage.path().join(&entry.path);

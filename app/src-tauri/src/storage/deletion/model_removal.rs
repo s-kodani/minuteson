@@ -722,12 +722,12 @@ fn run_inner(
         resolve_unlocked(storage, &r, lease, &cancelled)?;
         return Ok(r);
     }
-    crate::operation_observation::stage(
+    mon_core::observation::stage(
         "deleting_files",
         Some(r.plan.observations.len() as u64),
         "paths",
     );
-    crate::operation_observation::advance(r.progress.next as u64);
+    mon_core::observation::advance(r.progress.next as u64);
     while let Some(target) = r.target().cloned() {
         if target.entry.directory {
             crate::storage::deletion::verification::release_pins();
@@ -810,7 +810,7 @@ fn run_inner(
         next.next += 1;
         next.pending = None;
         save_unlocked(storage, &mut r, next, lease, check)?;
-        crate::operation_observation::advance(1);
+        mon_core::observation::advance(1);
         event("advanced");
     }
     verify_unlocked(storage, &r, &cancelled)?;

@@ -165,7 +165,7 @@ impl Contents {
         let total = all.len() as u64;
         for (position, meeting) in all.into_iter().enumerate() {
             check_cancelled(cancelled)?;
-            crate::operation_observation::report(
+            mon_core::observation::report(
                 "collecting_meetings",
                 position as u64,
                 total,
@@ -313,7 +313,7 @@ impl Contents {
                 salvage,
             });
         }
-        crate::operation_observation::report("collecting_meetings", total, total, "meetings");
+        mon_core::observation::report("collecting_meetings", total, total, "meetings");
         super::super::voice::validate_registry(db)?;
         let mut people = Vec::new();
         let mut q = db
@@ -573,12 +573,7 @@ impl Contents {
         let total = self.meetings.len() as u64;
         for (index, m) in self.meetings.iter().enumerate() {
             check_cancelled(cancelled)?;
-            crate::operation_observation::report(
-                "building_meetings",
-                index as u64,
-                total,
-                "meetings",
-            );
+            mon_core::observation::report("building_meetings", index as u64, total, "meetings");
             let old = &m.meeting.id;
             let mid = identity("meetings", "", old)?;
             let get = |domain: &str, key: &str| identity(domain, old, key);
@@ -786,7 +781,7 @@ impl Contents {
             }
         }
         tx.commit().map_err(err)?;
-        crate::operation_observation::report("building_meetings", total, total, "meetings");
+        mon_core::observation::report("building_meetings", total, total, "meetings");
         Ok(())
     }
 }

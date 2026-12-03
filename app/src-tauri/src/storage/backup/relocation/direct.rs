@@ -1,6 +1,6 @@
 use super::*;
-use crate::operation_observation as observation;
 use crate::storage::{deletion::startup, RECORDING_REBINDING_PENDING_SQL};
+use mon_core::observation;
 pub(crate) mod cleanup;
 
 #[derive(PartialEq, Eq)]
