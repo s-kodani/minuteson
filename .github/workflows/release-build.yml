@@ -1,9 +1,12 @@
-name: Main build
+name: Release candidate
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      source_sha:
+        description: 'Full SHA of the intended main commit'
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -18,7 +21,6 @@ concurrency:
 
 jobs:
   guard:
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -38,7 +40,8 @@ jobs:
       - id: guard
         env:
           GH_TOKEN: ${{ github.token }}
-          MON_BASE: ${{ github.event.before }}
+          MON_EXPECTED_SHA: ${{ inputs.source_sha }}
+          MON_RELEASE_ENABLED: ${{ vars.RELEASE_AUTOMATION_ENABLED == 'true' && github.event.repository.private == false }}
         run: python tools/mon_main_build.py guard
   ci:
     needs: guard
@@ -47,8 +50,8 @@ jobs:
     with:
       source_ref: ${{ needs.guard.outputs.source_sha }}
       full: true
-      seed_windows_runtime_cache: ${{ github.event.repository.private == false }}
-      build_release: ${{ vars.RELEASE_AUTOMATION_ENABLED == 'true' && github.event.repository.private == false }}
+      seed_windows_runtime_cache: true
+      build_release: true
   security:
     needs: guard
     if: needs.guard.outputs.reuse == 'false'
@@ -59,7 +62,7 @@ jobs:
     uses: ./.github/workflows/security.yml
     with:
       source_ref: ${{ needs.guard.outputs.source_sha }}
-      full: ${{ needs.guard.outputs.build == 'true' }}
+      full: true
   windows-runtime-cache:
     needs: [guard, ci]
     if: needs.guard.outputs.build == 'true' && github.event.repository.private == false
