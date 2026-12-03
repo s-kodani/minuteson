@@ -1,3 +1,4 @@
+use mon_models::transfer::{Range, Response, ResponseError};
 use sha2::{Digest, Sha256};
 use std::cell::Cell;
 use std::fs::File;
@@ -8,7 +9,6 @@ use std::time::{Duration, Instant};
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 
-const MAX_HEADERS: usize = 64 * 1024;
 const CANCELLED: &str = "モデルの取得を中断しました。途中ファイルは保全します";
 const INVALID_RESPONSE: &str = "配布元のHTTP応答を確認できません";
 
@@ -51,11 +51,6 @@ pub(super) fn fetch_https(
     )
 }
 
-struct Range<'a> {
-    start: u64,
-    etag: &'a str,
-}
-
 fn configure(command: &mut Command, range: Option<&Range<'_>>) {
     command.args(["--include", "--suppress-connect-headers", "--no-fail"]);
     if let Some(range) = range {
@@ -68,73 +63,11 @@ fn configure(command: &mut Command, range: Option<&Range<'_>>) {
     }
 }
 
-#[derive(Default)]
-struct Headers<'a> {
-    status: u16,
-    etag: Option<&'a str>,
-    length: Option<u64>,
-    range: Option<&'a str>,
-    encoded: bool,
-}
-
-fn headers(block: &[u8]) -> Result<Headers<'_>, String> {
-    let mut lines = block.split(|&b| b == b'\n');
-    let status = lines
-        .next()
-        .and_then(|line| {
-            let mut fields = line.split(|&b| b == b' ');
-            let protocol = fields.next()?;
-            if !protocol.starts_with(b"HTTP/") {
-                return None;
-            }
-            let code = fields.next()?.trim_ascii();
-            std::str::from_utf8(code).ok()?.parse::<u16>().ok()
-        })
-        .ok_or(INVALID_RESPONSE)?;
-    let mut result = Headers {
-        status,
-        ..Default::default()
-    };
-    for line in lines.filter(|line| !matches!(*line, b"" | b"\r")) {
-        let colon = line
-            .iter()
-            .position(|&b| b == b':')
-            .ok_or(INVALID_RESPONSE)?;
-        let (name, value) = line.split_at(colon);
-        let value = || std::str::from_utf8(value[1..].trim_ascii()).map_err(|_| INVALID_RESPONSE);
-        if name.eq_ignore_ascii_case(b"etag") && result.etag.replace(value()?).is_some()
-            || name.eq_ignore_ascii_case(b"content-range")
-                && result.range.replace(value()?).is_some()
-        {
-            return Err(INVALID_RESPONSE.into());
-        }
-        if name.eq_ignore_ascii_case(b"content-length") {
-            let length = value()?.parse().map_err(|_| INVALID_RESPONSE)?;
-            if result.length.replace(length).is_some() {
-                return Err(INVALID_RESPONSE.into());
-            }
-        }
-        if name.eq_ignore_ascii_case(b"content-encoding") {
-            result.encoded |= !value()?.eq_ignore_ascii_case("identity");
-        }
-    }
-    Ok(result)
-}
-
-fn strong_etag(value: &str) -> bool {
-    value.len() <= 256
-        && value
-            .strip_prefix('"')
-            .and_then(|s| s.strip_suffix('"'))
-            .is_some_and(|s| s.bytes().all(|b| b == b'!' || (b'#'..=b'~').contains(&b)))
-}
-
 struct Transfer<'a> {
     output: &'a mut File,
     expected_size: u64,
     count: u64,
     digest: Sha256,
-    etag: Option<String>,
     progress: &'a mut dyn FnMut(u64),
 }
 
@@ -164,7 +97,6 @@ impl Transfer<'_> {
             .map_err(|e| e.to_string())?;
         self.count = 0;
         self.digest = Sha256::new();
-        self.etag = None;
         (self.progress)(0);
         Ok(())
     }
@@ -205,10 +137,10 @@ pub(super) fn fetch(
         expected_size,
         count: 0,
         digest: Sha256::new(),
-        etag: None,
         progress,
     };
     let mut remaining = deadline;
+    let mut resume_etag: Option<String> = None;
     loop {
         if (control.checkpoint)() {
             return Err(CANCELLED.into());
@@ -217,28 +149,22 @@ pub(super) fn fetch(
             return Err("モデルダウンロードの通信時間が上限を超えました".into());
         }
         let start = transfer.count;
-        let etag = transfer.etag.clone();
-        let range = etag
-            .as_deref()
-            .filter(|_| start > 0 && start < expected_size)
-            .map(|etag| Range { start, etag });
-        if start > 0 && range.is_none() {
+        let etag = resume_etag.clone();
+        let mut response = Response::new(expected_size, start, etag.as_deref());
+        if start > 0 && response.range().is_none() {
             transfer.reset()?;
+            resume_etag = None;
         }
-        let status = if range.is_some() { 206 } else { 200 };
         let mut command = super::transport::command(url, protocol)?;
         #[cfg(windows)]
-        configure(&mut command.command, range.as_ref());
+        configure(&mut command.command, response.range());
         #[cfg(target_os = "macos")]
-        configure(&mut command, range.as_ref());
+        configure(&mut command, response.range());
         let interrupted_for_recording = Cell::new(false);
-        let mut pending = Vec::new();
-        let mut checked = false;
-        let mut restart = false;
         let started = Instant::now();
         let result = super::transport::stream(
             command,
-            status,
+            response.expected_status(),
             &|| {
                 if (control.cancelled)() {
                     return true;
@@ -248,60 +174,15 @@ pub(super) fn fetch(
                 pause
             },
             &mut |bytes| {
-                if checked {
-                    return transfer.append(bytes);
-                }
-                pending.extend_from_slice(bytes);
-                while let Some(end) = pending.windows(4).position(|s| s == b"\r\n\r\n") {
-                    let end = end + 4;
-                    if end > MAX_HEADERS {
-                        return Err(INVALID_RESPONSE.into());
-                    }
-                    let header = headers(&pending[..end])?;
-                    if matches!(header.status, 100..=199 | 301..=303 | 307 | 308) {
-                        pending.drain(..end);
-                        continue;
-                    }
-                    if let Some(range) = &range {
-                        let expected_range = format!(
-                            "bytes {}-{}/{}",
-                            range.start,
-                            expected_size - 1,
-                            expected_size
-                        );
-                        restart = matches!(header.status, 200 | 416)
-                            || (header.status == 206
-                                && (header.encoded
-                                    || header.etag != Some(range.etag)
-                                    || header.range != Some(expected_range.as_str())
-                                    || header
-                                        .length
-                                        .is_some_and(|n| n != expected_size - range.start)));
-                        if restart {
-                            return Err(INVALID_RESPONSE.into());
-                        }
-                    } else {
-                        if header.encoded
-                            || header.range.is_some()
-                            || header.length.is_some_and(|n| n != expected_size)
-                        {
-                            return Err(INVALID_RESPONSE.into());
-                        }
-                        if header.length == Some(expected_size) {
-                            transfer.etag = header
-                                .etag
-                                .filter(|etag| strong_etag(etag))
-                                .map(str::to_owned);
-                        }
-                    }
-                    if header.status != status {
-                        return Err(mon_native::transport::HTTP_FAILURE.into());
-                    }
-                    checked = true;
-                    return transfer.append(&pending[end..]);
-                }
-                if pending.len() > MAX_HEADERS {
-                    return Err(INVALID_RESPONSE.into());
+                let body =
+                    response
+                        .receive(bytes, &mut resume_etag)
+                        .map_err(|error| match error {
+                            ResponseError::Invalid => INVALID_RESPONSE,
+                            ResponseError::UnexpectedStatus => mon_native::transport::HTTP_FAILURE,
+                        })?;
+                if let Some(body) = body {
+                    transfer.append(body)?;
                 }
                 Ok(())
             },
@@ -323,12 +204,13 @@ pub(super) fn fetch(
             }
             continue;
         }
-        if restart {
+        if response.needs_restart() {
             transfer.reset()?;
+            resume_etag = None;
             continue;
         }
         result?;
-        if !checked
+        if !response.header_accepted()
             || transfer.count != expected_size
             || mon_core::hash::sha256_output_hex(transfer.digest.finalize()) != expected_hash
         {
