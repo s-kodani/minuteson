@@ -1,3 +1,4 @@
+use crate::local_engine::resident;
 use crate::storage::{ExecutionProgress, JobSnapshot, JobSpec, Storage};
 use serde_json::Value;
 use std::borrow::Cow;
@@ -53,6 +54,7 @@ mod audio;
 mod diarization;
 mod generation;
 mod speaker_completion;
+mod speaker_features;
 mod transcription;
 mod voice;
 
@@ -131,5 +133,25 @@ impl ProgressScope<'_> {
 impl Drop for ProgressScope<'_> {
     fn drop(&mut self) {
         self.clear();
+    }
+}
+
+impl JobContext<'_> {
+    pub fn enter_resident_runtime(
+        &self,
+        runtime: Option<&resident::Snapshot>,
+    ) -> Result<resident::Scope, String> {
+        resident::Scope::enter(self.storage.root(), runtime)
+    }
+
+    pub fn resolve_worker(
+        &self,
+        runtime: &resident::Snapshot,
+    ) -> Result<crate::local_engine::Fingerprint, String> {
+        resident::resolve(runtime, self.storage.root())
+    }
+
+    pub fn schedule_diarization_follow_up(&self) -> Result<(), String> {
+        self.storage.drain_post_analysis(&|| false)
     }
 }

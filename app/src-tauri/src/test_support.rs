@@ -8,9 +8,4 @@ pub(crate) use crate::storage::test_support::relocation_identity;
 pub(crate) use crate::storage::test_support::worker_script;
 pub(crate) use crate::storage::test_support::{absolute, never_cancelled};
 
-/// One second of canonical audio for protocol-only CLI tests.
-pub(crate) fn write_wave(path: &std::path::Path) {
-    let mut bytes = crate::audio::wave::header(16_000).unwrap();
-    bytes.resize(bytes.len() + 32_000, 0);
-    std::fs::write(path, bytes).unwrap();
-}
+pub(crate) use mon_processing::test_support::write_wave;

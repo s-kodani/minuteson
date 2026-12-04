@@ -7,21 +7,21 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Interval {
+pub struct Interval {
     pub start_us: i64,
     pub end_us: i64,
     pub speakers: Vec<u32>,
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct Timeline {
+pub struct Timeline {
     pub duration_us: i64,
     pub intervals: Vec<Interval>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
-pub(crate) enum Attribution {
+pub enum Attribution {
     Unknown,
     Assigned {
         speaker: u32,
@@ -39,7 +39,7 @@ pub(crate) enum Attribution {
 }
 
 impl Timeline {
-    pub(crate) fn build(segments: &[Segment], duration_us: i64) -> Result<Self, String> {
+    pub fn build(segments: &[Segment], duration_us: i64) -> Result<Self, String> {
         if duration_us <= 0 || segments.len() > 100_000 {
             return Err("話者区間の件数または音声時間が不正です".into());
         }
@@ -97,7 +97,7 @@ impl Timeline {
         })
     }
 
-    pub(crate) fn attribute_with_policy(
+    pub fn attribute_with_policy(
         &self,
         start: i64,
         end: i64,
@@ -108,7 +108,7 @@ impl Timeline {
             result => result,
         })
     }
-    pub(crate) fn attribute(&self, start_us: i64, end_us: i64) -> Result<Attribution, String> {
+    pub fn attribute(&self, start_us: i64, end_us: i64) -> Result<Attribution, String> {
         if start_us < 0 || end_us <= start_us || end_us > self.duration_us {
             return Err("発言と話者区間の照合範囲が不正です".into());
         }

@@ -7,13 +7,13 @@ use std::path::Path;
 pub(super) use crate::storage::diarization::plan::Policy;
 use crate::storage::diarization::plan::{envelope, run_frames, validate};
 
-pub(crate) fn helper_path() -> Result<PathBuf, String> {
+pub fn helper_path() -> Result<PathBuf, String> {
     #[cfg(windows)]
-    return crate::windows_runtime::embedding();
+    return windows_embedding();
     let executable = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut paths = Vec::new();
     // Tests inject an owned signed binary, without changing production lookup.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if let Some(path) = std::env::var_os("MON_EMBEDDING_HELPER") {
         paths.push(PathBuf::from(path));
     }
@@ -48,7 +48,7 @@ pub(crate) fn helper_path() -> Result<PathBuf, String> {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn enqueue(
+pub fn enqueue(
     storage: &Storage,
     request: MinutesJobRequest,
     engine: SherpaConfig,
@@ -173,7 +173,7 @@ pub(super) fn preflight(
     spec: &JobSpec,
     parameters: &Parameters,
     cancelled: &impl Fn() -> bool,
-) -> Result<Vec<crate::playback::PreparedAudio>, String> {
+) -> Result<Vec<mon_media::playback::PreparedAudio>, String> {
     let known = validate(parameters)?;
     let runtime = parameters.engine.clone();
     runtime.verify(cancelled)?;
@@ -277,7 +277,7 @@ pub(super) fn load_output(
     Ok(result)
 }
 
-pub(super) fn run(
+pub fn run(
     context: &JobContext<'_>,
     runtime_progress: &impl Fn(super::runtime::Progress),
 ) -> Result<Option<String>, String> {
@@ -608,3 +608,37 @@ fn build_candidate(
 #[cfg(all(test, unix))]
 #[path = "known_tests.rs"]
 mod tests;
+
+#[cfg(windows)]
+pub fn windows_embedding() -> Result<PathBuf, String> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields, rename_all = "camelCase")]
+    struct Index {
+        schema_version: u32,
+        name: String,
+        bytes: u64,
+        sha256: String,
+    }
+    let root = crate::local_engine::resident::windows_runtime_resources()?;
+    use std::io::Read;
+    let mut source = mon_models::package::Source::open_bundled(&root, "embedding-index.json")?;
+    let mut bytes = Vec::new();
+    (&mut source.file)
+        .take(4097)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() > 4096 {
+        return Err("特徴量ヘルパーの定義が上限を超えています".into());
+    }
+    let index: Index = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    if index.schema_version != 1 || index.name != "mon-speaker-embedding.exe" {
+        return Err("特徴量ヘルパーの定義が不正です".into());
+    }
+    let path = root.join(index.name);
+    let proof = crate::local_engine::Fingerprint::capture(&path, &|| false)?;
+    if proof.size != index.bytes || proof.sha256 != index.sha256 {
+        return Err("同梱特徴量ヘルパーの容量・SHAが一致しません".into());
+    }
+    source.verify()?;
+    Ok(path)
+}

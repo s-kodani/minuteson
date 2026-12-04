@@ -11,7 +11,7 @@ pub(crate) use mon_processing::transcription::input;
 pub(crate) use recovery::ReviewRange;
 pub(crate) mod vad;
 #[cfg(test)]
-pub(crate) mod wave;
+pub(crate) use mon_processing::transcription::wave;
 pub(crate) mod whisper;
 use mon_processing::transcription::whisper_whole;
 pub(crate) mod whisper_whole_job;

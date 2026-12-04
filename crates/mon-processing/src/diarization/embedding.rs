@@ -15,11 +15,11 @@ const MAX_OUTPUT: u64 = PROCESS_POLICY.stdout_bytes;
 const MAX_LOG: u64 = PROCESS_POLICY.stderr_bytes;
 const MAX_DIMENSION: usize = 4096;
 
-pub(crate) use mon_models::engine::embedding::ExtractorConfig;
+pub use mon_models::engine::embedding::ExtractorConfig;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum UnavailableReason {
+pub enum UnavailableReason {
     InsufficientAudio,
     NonFiniteEmbedding,
     ZeroEmbedding,
@@ -34,7 +34,7 @@ enum Status {
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct Output {
+pub struct Output {
     schema_version: u32,
     engine: String,
     engine_version: String,
@@ -58,7 +58,7 @@ fn required_option<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
 impl Output {
     // Also used when loading a previously fingerprinted result. Absence of
     // evidence remains unavailable, not a zero/synthetic identity vector.
-    pub(crate) fn vector(&self, first: u64, end: u64) -> Result<Option<Vec<f32>>, String> {
+    pub fn vector(&self, first: u64, end: u64) -> Result<Option<Vec<f32>>, String> {
         if self.schema_version != 1
             || self.engine != "sherpa-onnx"
             || self.engine_version != "1.13.8"
@@ -108,7 +108,7 @@ impl Output {
     }
 }
 
-pub(crate) fn parse(bytes: &[u8], first: u64, end: u64) -> Result<Output, String> {
+pub fn parse(bytes: &[u8], first: u64, end: u64) -> Result<Output, String> {
     if bytes.len() as u64 > MAX_OUTPUT {
         return Err("特徴量出力が上限を超えました".into());
     }
@@ -176,7 +176,7 @@ impl Log {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn run(
+pub fn run(
     config: &ExtractorConfig,
     engine: &SherpaConfig,
     wave: &Fingerprint,

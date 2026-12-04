@@ -8,7 +8,7 @@ static NEXT_INVOCATION: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Progress {
+pub struct Progress {
     job_id: String,
     spec_hash: String,
     attempt: i64,

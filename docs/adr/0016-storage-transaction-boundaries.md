@@ -65,7 +65,7 @@ Tauri stateには `Storage` をファサードとして残します。ジョブ�
 
 最初の変更は本記録と回帰テストです。マージ後の設計確認では、`JobStore` のジョブIDに固定した読取り・状態操作・チェックポイント・一時進捗から検討します。続いて `MeetingDb` の会議・本文、音声・成果物へのアクセス、再生・特徴量キャッシュを扱い、各機能の結果確定と後続処理では横断トランザクションを保ちます。その後、接続に結び付く `DeletionFence`、バックアップ・追加復元の準備領域と台帳、Bootstrapの再配置・救済・起動設定切替を順に検討します。
 
-[mon-processing の `JobContext`](../../crates/mon-processing/src/job_context.rs) は、ジョブに固定された入力、成果物、再開位置、進捗を扱い、各機能の結果を既存の保存処理で確定します。通知の結果は `NotificationCheck` を通じて照合します。[Desktop の接続](../../app/src-tauri/src/analysis_worker/job_context.rs) は停止とジョブ進捗のコールバックを渡し、Tauriイベント、常駐実行環境、話者の特徴抽出セッションを接続します。
+[mon-processing の `JobContext`](../../crates/mon-processing/src/job_context.rs) は、ジョブに固定された入力、成果物、再開位置、進捗を扱い、各機能の結果を既存の保存処理で確定します。話者の特徴抽出と常駐ワーカーも同じコンテキストから開始します。[処理完了の判定](../../crates/mon-processing/src/analysis_worker/runners.rs) は成功結果と再読込したジョブを照合し、通知の結果は `NotificationCheck` で照合します。[Desktop の接続](../../app/src-tauri/src/analysis_worker/job_context.rs) は停止とジョブ進捗のコールバックを渡し、Tauriイベントを送出します。
 
 ## 参照元
 

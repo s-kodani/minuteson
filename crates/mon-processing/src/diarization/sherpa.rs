@@ -17,7 +17,7 @@ const PROCESS_POLICY: mon_native::process::Policy =
     mon_native::process::Purpose::Diarization.policy();
 const MAX_OUTPUT_BYTES: u64 = PROCESS_POLICY.stdout_bytes;
 const MAX_LOG_BYTES: u64 = PROCESS_POLICY.stderr_bytes;
-pub(crate) use mon_core::job::MAX_SPEAKERS;
+pub use mon_core::job::MAX_SPEAKERS;
 pub(super) const MAX_SEGMENTS: usize = 100_000;
 // sherpa-onnx 1.13.8 ComputeResult timestamps frame centers, including half
 // the Pyannote receptive field (991 / 2 / 16000 = 30.969 ms). Allow that
@@ -26,11 +26,11 @@ pub(super) const MAX_SEGMENTS: usize = 100_000;
 const TERMINAL_TOLERANCE_US: i64 = 50_000;
 
 use mon_models::engine::sherpa::decimal;
-pub(crate) use mon_models::engine::sherpa::{CaptureMode, SherpaConfig, SherpaSettings};
+pub use mon_models::engine::sherpa::{CaptureMode, SherpaConfig, SherpaSettings};
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct Segment {
+pub struct Segment {
     pub start_us: i64,
     pub end_us: i64,
     pub speaker: u32,
@@ -56,7 +56,7 @@ fn timestamp(value: &str) -> Result<i64, String> {
         .ok_or_else(|| "話者区間の時刻が範囲外です".into())
 }
 
-pub(crate) fn parse_output(
+pub fn parse_output(
     bytes: &[u8],
     config: &SherpaConfig,
     num_speakers: Option<u32>,
@@ -65,7 +65,7 @@ pub(crate) fn parse_output(
     parse_with_merges(bytes, config, num_speakers, duration_us).map(|(segments, _)| segments)
 }
 
-pub(crate) fn parse_with_merges(
+pub fn parse_with_merges(
     bytes: &[u8],
     config: &SherpaConfig,
     num_speakers: Option<u32>,
@@ -175,17 +175,14 @@ pub(crate) fn parse_with_merges(
 /// maximum without inventing a speaker or attributing an undetected interval.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct SpeakerMerge {
+pub struct SpeakerMerge {
     pub start_us: i64,
     pub end_us: i64,
     pub from_speaker: u32,
     pub into_speaker: u32,
 }
 
-pub(crate) fn limit_speakers(
-    segments: &mut [Segment],
-    requested: Option<u32>,
-) -> Vec<SpeakerMerge> {
+pub fn limit_speakers(segments: &mut [Segment], requested: Option<u32>) -> Vec<SpeakerMerge> {
     let Some(limit) = requested else {
         return vec![];
     };
@@ -240,7 +237,7 @@ pub(crate) fn limit_speakers(
     merges
 }
 
-pub(crate) fn validate_saved_segments(
+pub fn validate_saved_segments(
     segments: &[Segment],
     num_speakers: Option<u32>,
     duration: i64,
@@ -270,7 +267,7 @@ pub(crate) fn validate_saved_segments(
     Ok(())
 }
 
-pub(crate) fn logical_output(
+pub fn logical_output(
     bytes: &[u8],
     runtime: &SherpaConfig,
     logical: &SherpaConfig,
@@ -293,7 +290,7 @@ pub(crate) fn logical_output(
 // Whole-track unit; an unfinished inference is killed and never checkpointed.
 // Caller uses a new task-owned directory and verifies persisted provenance.
 #[cfg(test)]
-pub(crate) fn run_track(
+pub fn run_track(
     config: &SherpaConfig,
     num_speakers: Option<u32>,
     directory: &Path,
@@ -314,7 +311,7 @@ pub(crate) fn run_track(
 
 // Package checks execute the upstream CLI, which accepts a complete WAV but
 // does not implement MON's private worker range options.
-pub(crate) fn run_standalone_track(
+pub fn run_standalone_track(
     config: &SherpaConfig,
     num_speakers: Option<u32>,
     directory: &Path,
@@ -339,7 +336,7 @@ enum Invocation {
     Worker,
 }
 
-pub(crate) fn run_track_observed(
+pub fn run_track_observed(
     config: &SherpaConfig,
     num_speakers: Option<u32>,
     directory: &Path,
@@ -414,7 +411,7 @@ fn run_track_inner(
     }
     if matches!(invocation, Invocation::Standalone) {
         let mut file = File::open(&input.proof.path).map_err(|e| e.to_string())?;
-        let layout = crate::audio::wave::inspect(&mut file, input.proof.size)?;
+        let layout = mon_media::audio::wave::inspect(&mut file, input.proof.size)?;
         if input.first_frame != 0 || input.end_frame != layout.frames {
             return Err("通常版sherpa-onnx CLIの動作確認には音声ファイル全体が必要です".into());
         }

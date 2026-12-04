@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use std::{
     fs::File,
     io::{Read, Write},
-    path::{Path, PathBuf},
+    path::Path,
 };
 pub(crate) fn catalog(root: &Path) -> Result<Vec<u8>, String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
@@ -73,34 +73,5 @@ pub(crate) fn fetch(
     output.sync_all().map_err(|e| e.to_string())
 }
 pub(crate) const URI: &str = BUNDLED_WINDOWS;
-pub(crate) fn embedding() -> Result<PathBuf, String> {
-    #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields, rename_all = "camelCase")]
-    struct Index {
-        schema_version: u32,
-        name: String,
-        bytes: u64,
-        sha256: String,
-    }
-    let root = resources()?;
-    let mut source = Source::open_bundled(&root, "embedding-index.json")?;
-    let mut bytes = Vec::new();
-    (&mut source.file)
-        .take(4097)
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
-    if bytes.len() > 4096 {
-        return Err("特徴量ヘルパーの定義が上限を超えています".into());
-    }
-    let index: Index = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-    if index.schema_version != 1 || index.name != "mon-speaker-embedding.exe" {
-        return Err("特徴量ヘルパーの定義が不正です".into());
-    }
-    let path = root.join(index.name);
-    let proof = crate::local_engine::Fingerprint::capture(&path, &|| false)?;
-    if proof.size != index.bytes || proof.sha256 != index.sha256 {
-        return Err("同梱特徴量ヘルパーの容量・SHAが一致しません".into());
-    }
-    source.verify()?;
-    Ok(path)
-}
+#[cfg(test)]
+pub(crate) use mon_processing::diarization::known::windows_embedding as embedding;
