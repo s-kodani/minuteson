@@ -224,5 +224,5 @@ pub(in crate::storage::deletion::models) fn resolve(
 }
 
 #[cfg(all(test, unix))]
-#[path = "model_startup_tests.rs"]
+#[path = "../../storage_integration_tests/retained/deletion/model_startup_tests.rs"]
 mod tests;

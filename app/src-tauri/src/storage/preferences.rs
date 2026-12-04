@@ -8,11 +8,11 @@ pub struct EnginePreferences {
     pub model_path: String,
     pub vad_model_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub vad_options: Option<crate::transcription::vad::VadOptions>,
+    pub vad_options: Option<mon_models::engine::vad::VadOptions>,
     pub threads: u32,
     pub use_gpu: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub backend: Option<crate::transcription::asr::BackendPreferences>,
+    pub backend: Option<mon_models::engine::asr::BackendPreferences>,
 }
 
 impl Default for EnginePreferences {
@@ -91,7 +91,7 @@ pub(super) fn validate(payload: &AnalysisPreferences) -> Result<(), String> {
     for engine in [&payload.standard, &payload.high_accuracy] {
         if let Some(backend) = &engine.backend {
             backend.validate()?;
-            let descriptor = crate::transcription::asr::find(&backend.id)?.descriptor();
+            let descriptor = mon_models::engine::asr::descriptor(&backend.id)?;
             if engine.use_gpu && !descriptor.supports_gpu
                 || engine
                     .vad_options
@@ -159,8 +159,10 @@ mod tests {
         let initial = storage.analysis_preferences().unwrap();
         assert_eq!(initial.lock_version, 0);
         let mut payload = initial.payload;
-        payload.standard.model_path = crate::test_support::absolute("/models/multilingual.bin");
-        payload.standard.executable_path = crate::test_support::absolute("/engines/whisper-cli");
+        payload.standard.model_path =
+            crate::storage::test_support::absolute("/models/multilingual.bin");
+        payload.standard.executable_path =
+            crate::storage::test_support::absolute("/engines/whisper-cli");
         let saved = storage
             .save_analysis_preferences(0, payload.clone())
             .unwrap();

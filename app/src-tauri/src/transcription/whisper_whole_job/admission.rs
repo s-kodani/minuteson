@@ -4,39 +4,6 @@ use crate::storage::Storage;
 use std::path::Path;
 
 const HOST_HEADROOM: u64 = 6 * 1024 * 1024 * 1024;
-const PREDICTION_LIMIT_MILLIS: u64 = 45 * 60 * 1000;
-const MIN_DEADLINE_SECONDS: u64 = 180;
-const DEADLINE_MARGIN: u64 = 3;
-
-#[derive(Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct Preparation {
-    pub device: Device,
-    probe_frames: NonZeroU64,
-    inference_millis: NonZeroU64,
-}
-
-pub(super) fn deadline(preparation: &Preparation, frames: NonZeroU64) -> Option<u64> {
-    if preparation.probe_frames > frames
-        || preparation.probe_frames.get() > whisper_whole::MAX_PROBE_FRAMES
-    {
-        return None;
-    }
-    let estimated = preparation
-        .inference_millis
-        .get()
-        .checked_mul(frames.get())?
-        .div_ceil(preparation.probe_frames.get());
-    if estimated > PREDICTION_LIMIT_MILLIS {
-        return None;
-    }
-    let deadline = estimated
-        .checked_mul(DEADLINE_MARGIN)?
-        .div_ceil(1000)
-        .max(MIN_DEADLINE_SECONDS);
-    (deadline <= MAX_INFERENCE_SECONDS).then_some(deadline)
-}
-
 pub(super) fn has_host_headroom() -> bool {
     crate::generation::available_memory().is_ok_and(|available| available >= HOST_HEADROOM)
 }
@@ -80,7 +47,7 @@ fn measure(
     frames: NonZeroU64,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Option<Preparation>, String> {
-    let proof = worker.resolve(root)?;
+    let proof = crate::local_engine::resident::resolve(worker, root)?;
     let stage = tempfile::Builder::new()
         .prefix(".whisper-preparation-")
         .tempdir_in(root)

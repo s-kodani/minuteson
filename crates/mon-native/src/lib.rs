@@ -7,6 +7,7 @@ pub mod fs;
 mod hash;
 pub mod identity;
 pub mod process;
+pub mod publication;
 pub mod root_lease;
 pub mod transport;
 #[cfg(windows)]

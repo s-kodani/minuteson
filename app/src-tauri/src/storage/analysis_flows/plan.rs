@@ -1,9 +1,9 @@
 //! Persisted analysis-flow conditions. Parsing does not run inference or read model files.
 use super::regeneration::Target;
-use crate::diarization::sherpa::SherpaConfig;
 use crate::storage::model_profiles::jobs::{Execution, Snapshot};
-use crate::transcription::asr::AsrConfig;
 use mon_core::job::{checked_speaker_counts, TrackSettings};
+use mon_models::engine::asr::AsrConfig;
+use mon_models::engine::sherpa::SherpaConfig;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

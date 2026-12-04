@@ -22,7 +22,7 @@ impl Storage {
     ) -> Result<crate::playback::PreparedAudio, String> {
         self.prepare_draft_utterance_audio_cancellable(
             request,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
     }
     pub(in crate::storage) fn resolve_draft_utterance_audio_reference(

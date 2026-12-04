@@ -2,10 +2,12 @@ use super::*;
 use crate::audio_clock::{ClockChunk, ClockLayout, ClockSegment};
 use serde::Deserialize;
 use std::collections::BTreeMap;
+pub(crate) mod continuous_runs;
 pub(crate) mod known;
+pub(crate) mod whisper_whole;
 
 #[cfg(all(test, unix))]
-#[path = "transcription_tests.rs"]
+#[path = "../storage_integration_tests/retained/transcription_tests.rs"]
 pub(super) mod tests;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -316,7 +318,7 @@ impl Storage {
         };
         let expected = read()?;
         let path = self.managed_path(Path::new(&expected.0))?;
-        use crate::local_engine::Fingerprint;
+        use mon_native::file_verification::Fingerprint;
         let proof = if retain {
             Fingerprint::capture_retained(&path, cancelled)?
         } else {

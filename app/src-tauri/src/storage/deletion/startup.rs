@@ -430,5 +430,5 @@ pub(super) fn resolve(
 }
 
 #[cfg(all(test, unix))]
-#[path = "startup_tests.rs"]
+#[path = "../../storage_integration_tests/retained/deletion/startup_tests.rs"]
 mod tests;

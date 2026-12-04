@@ -2,7 +2,7 @@ use super::super::{files::Census, tests::Fixture as DatabaseFixture};
 use super::*;
 use std::{cell::Cell, path::PathBuf};
 
-#[path = "database_renewal_tests.rs"]
+#[path = "../../storage_integration_tests/retained/deletion/database_renewal_tests.rs"]
 mod database_renewal_tests;
 
 fn at_database_phase(f: &Fixture, phase: Phase) -> Receipt {
@@ -24,7 +24,7 @@ fn at_database_phase(f: &Fixture, phase: Phase) -> Receipt {
         Phase::Finished => run(
             &f.f.storage,
             &mut receipt,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
         .unwrap(),
     }
@@ -44,7 +44,11 @@ fn compound_current_census_keeps_original_scope_and_never_resurrects_deleted_ass
         };
         let before = saved();
         let census = receipt
-            .review_census(&f.f.storage, &db, &crate::test_support::never_cancelled)
+            .review_census(
+                &f.f.storage,
+                &db,
+                &crate::storage::test_support::never_cancelled,
+            )
             .unwrap();
         assert_eq!(census.scope(), receipt.confirmed.scope());
         assert_eq!(
@@ -72,7 +76,11 @@ fn compound_current_census_keeps_original_scope_and_never_resurrects_deleted_ass
         removal::Reviewed::confirm(&census, true).unwrap();
         assert_eq!(saved(), before);
         assert!(receipt
-            .verify_live(&f.f.storage, &db, &crate::test_support::never_cancelled)
+            .verify_live(
+                &f.f.storage,
+                &db,
+                &crate::storage::test_support::never_cancelled
+            )
             .is_err());
         drop(db);
         assert_eq!(std::fs::read(&f.file).unwrap(), b"REAPPEARED CURRENT AUDIO");
@@ -102,7 +110,7 @@ fn compound_current_census_rejects_changed_rows_and_recreated_deleted_meeting_wi
                 &f.f.storage,
                 &mut db,
                 &receipt,
-                &crate::test_support::never_cancelled,
+                &crate::storage::test_support::never_cancelled,
             )
             .unwrap();
             let conn = writer.connection();
@@ -117,7 +125,11 @@ fn compound_current_census_rejects_changed_rows_and_recreated_deleted_meeting_wi
             }
         }
         assert!(receipt
-            .review_census(&f.f.storage, &db, &crate::test_support::never_cancelled)
+            .review_census(
+                &f.f.storage,
+                &db,
+                &crate::storage::test_support::never_cancelled
+            )
             .is_err());
         let title: String = db
             .query_row(
@@ -165,8 +177,11 @@ fn compound_current_census_retains_reserved_root_and_external_symlink_without_fo
             path
         };
         let mut db = f.f.storage.connection.lock().unwrap();
-        let census =
-            receipt.review_census(&f.f.storage, &db, &crate::test_support::never_cancelled);
+        let census = receipt.review_census(
+            &f.f.storage,
+            &db,
+            &crate::storage::test_support::never_cancelled,
+        );
         if reserved {
             let census = census.unwrap();
             assert!(census
@@ -244,16 +259,28 @@ fn compound_current_census_cancellation_is_read_only_and_changed_second_inventor
     let mut db = f.f.storage.connection.lock().unwrap();
     assert!(receipt.review_census(&f.f.storage, &db, &|| true).is_err());
     let first = receipt
-        .review_census(&f.f.storage, &db, &crate::test_support::never_cancelled)
+        .review_census(
+            &f.f.storage,
+            &db,
+            &crate::storage::test_support::never_cancelled,
+        )
         .unwrap();
     std::fs::write(&f.file, b"SECOND CURRENT CONTENT").unwrap();
     let second = receipt
-        .review_census(&f.f.storage, &db, &crate::test_support::never_cancelled)
+        .review_census(
+            &f.f.storage,
+            &db,
+            &crate::storage::test_support::never_cancelled,
+        )
         .unwrap();
     assert_ne!(first.manifest(), second.manifest());
     assert_eq!(first.scope(), second.scope());
     assert!(receipt
-        .verify_live(&f.f.storage, &db, &crate::test_support::never_cancelled)
+        .verify_live(
+            &f.f.storage,
+            &db,
+            &crate::storage::test_support::never_cancelled
+        )
         .is_err());
     drop(db);
     assert_eq!(std::fs::read(&f.file).unwrap(), b"SECOND CURRENT CONTENT");
@@ -274,7 +301,12 @@ fn compound_current_census_after_cold_row_commit_keeps_absent_rows_and_original_
     drop(f.f.storage);
     let storage = Storage::open(path).unwrap();
     assert!(storage.data_write_blocked());
-    let receipt = read(&storage, &operation, &crate::test_support::never_cancelled).unwrap();
+    let receipt = read(
+        &storage,
+        &operation,
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     original
         .confirmed
         .matches_saved(&receipt.confirmed)
@@ -282,7 +314,11 @@ fn compound_current_census_after_cold_row_commit_keeps_absent_rows_and_original_
     assert_eq!(original.progress, receipt.progress);
     let db = storage.connection.lock().unwrap();
     let census = receipt
-        .review_census(&storage, &db, &crate::test_support::never_cancelled)
+        .review_census(
+            &storage,
+            &db,
+            &crate::storage::test_support::never_cancelled,
+        )
         .unwrap();
     assert!(census
         .manifest()
@@ -291,7 +327,11 @@ fn compound_current_census_after_cold_row_commit_keeps_absent_rows_and_original_
         .filter(|e| !e.directory)
         .all(|e| e.registered.is_none()));
     assert!(receipt
-        .verify_live(&storage, &db, &crate::test_support::never_cancelled)
+        .verify_live(
+            &storage,
+            &db,
+            &crate::storage::test_support::never_cancelled
+        )
         .is_err());
     drop(db);
     assert!(storage.require_data_writable().is_err());
@@ -338,13 +378,13 @@ fn assert_matching_copy_is_not_a_writer(f: &Fixture, receipt: &Receipt) {
         .unwrap();
     copied.execute_batch("PRAGMA foreign_keys=ON").unwrap();
     receipt
-        .verify_saved(&copied, &crate::test_support::never_cancelled)
+        .verify_saved(&copied, &crate::storage::test_support::never_cancelled)
         .unwrap();
     assert!(super::super::fence::write_completion(
         &f.f.storage,
         &mut copied,
         receipt,
-        &crate::test_support::never_cancelled
+        &crate::storage::test_support::never_cancelled
     )
     .is_err());
 }
@@ -441,7 +481,7 @@ impl Fixture {
         let c = Census::capture(
             &self.f.storage,
             &self.f.meeting,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
         .unwrap();
         let review = removal::Reviewed::confirm(&c, false).unwrap();
@@ -449,14 +489,14 @@ impl Fixture {
             &self.f.storage,
             &self.operation,
             &c,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
         .unwrap();
         removal::start(
             &self.f.storage,
             &p,
             &review,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
         .unwrap()
     }
@@ -465,13 +505,13 @@ impl Fixture {
         removal::run(
             &self.f.storage,
             &mut files,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
         .unwrap();
         start(
             &self.f.storage,
             &files,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
         .unwrap()
     }
@@ -503,25 +543,49 @@ impl Fixture {
 fn compound_deletion_requires_files_then_purges_fixed_rows_replays_and_refuses_recreated_content() {
     let f = Fixture::new();
     let mut files = f.files();
-    assert!(start(&f.f.storage, &files, &crate::test_support::never_cancelled).is_err());
+    assert!(start(
+        &f.f.storage,
+        &files,
+        &crate::storage::test_support::never_cancelled
+    )
+    .is_err());
     assert!(f.f.storage.get_meeting(&f.f.meeting).unwrap().is_some());
     assert_eq!(std::fs::read(&f.file).unwrap(), b"DELETE TARGET AUDIO");
     removal::run(
         &f.f.storage,
         &mut files,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
-    let mut r = start(&f.f.storage, &files, &crate::test_support::never_cancelled).unwrap();
-    let replay = start(&f.f.storage, &files, &crate::test_support::never_cancelled).unwrap();
+    let mut r = start(
+        &f.f.storage,
+        &files,
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
+    let replay = start(
+        &f.f.storage,
+        &files,
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     assert_eq!(r.progress, replay.progress);
     let mut db = f.f.storage.connection.lock().unwrap();
     let original:(String,String,i64,i64)=db.query_row("SELECT target_manifest_json,target_hash,consent_at,(SELECT count(*) FROM maintenance_paths WHERE operation_id=?1) FROM maintenance_operations WHERE id=?1",params![f.operation],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap();
-    let other =
-        database::Scope::capture(&db, &f.f.other, "", &crate::test_support::never_cancelled)
-            .unwrap();
+    let other = database::Scope::capture(
+        &db,
+        &f.f.other,
+        "",
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     drop(db);
-    run(&f.f.storage, &mut r, &crate::test_support::never_cancelled).unwrap();
+    run(
+        &f.f.storage,
+        &mut r,
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     assert!(r.completed());
     assert!(!f.file.exists());
     assert!(f.f.storage.get_meeting(&f.f.meeting).unwrap().is_none());
@@ -531,8 +595,13 @@ fn compound_deletion_requires_files_then_purges_fixed_rows_replays_and_refuses_r
     assert!(!original.0.contains(&f.marker));
     assert_eq!(
         other,
-        database::Scope::capture(&db, &f.f.other, "", &crate::test_support::never_cancelled)
-            .unwrap()
+        database::Scope::capture(
+            &db,
+            &f.f.other,
+            "",
+            &crate::storage::test_support::never_cancelled
+        )
+        .unwrap()
     );
     assert_eq!(
         db.query_row("PRAGMA secure_delete", [], |r| r.get::<_, i64>(0))
@@ -550,25 +619,35 @@ fn compound_deletion_requires_files_then_purges_fixed_rows_replays_and_refuses_r
         }
     }
     assert_free_pages_zero(&std::fs::read(f.f.storage.root().join("meetings.sqlite3")).unwrap());
-    let replay = start(&f.f.storage, &files, &crate::test_support::never_cancelled).unwrap();
+    let replay = start(
+        &f.f.storage,
+        &files,
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     assert!(replay.completed());
     let mut replay = read(
         &f.f.storage,
         &f.operation,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
     run(
         &f.f.storage,
         &mut replay,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
     assert!(!f.f.storage.data_write_blocked());
     f.unaffected();
     std::fs::create_dir_all(f.file.parent().unwrap()).unwrap();
     std::fs::write(&f.file, b"KEEP NEW CONTENT").unwrap();
-    assert!(run(&f.f.storage, &mut r, &crate::test_support::never_cancelled).is_err());
+    assert!(run(
+        &f.f.storage,
+        &mut r,
+        &crate::storage::test_support::never_cancelled
+    )
+    .is_err());
     assert_eq!(std::fs::read(&f.file).unwrap(), b"KEEP NEW CONTENT");
     f.unaffected();
 }
@@ -593,7 +672,7 @@ fn compound_deletion_cancel_before_row_commit_rolls_back_rows_and_progress_toget
         let saved = read(
             &f.f.storage,
             &f.operation,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
         .unwrap();
         assert_eq!(saved.progress.database_phase, Phase::RowsPending);
@@ -604,13 +683,13 @@ fn compound_deletion_cancel_before_row_commit_rolls_back_rows_and_progress_toget
     let mut saved = read(
         &f.f.storage,
         &f.operation,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
     run(
         &f.f.storage,
         &mut saved,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
     f.unaffected();
@@ -639,14 +718,14 @@ fn compound_deletion_after_row_commit_cancel_retains_partial_state_and_finishes_
         let mut saved = read(
             &f.f.storage,
             &f.operation,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
         .unwrap();
         assert_ne!(saved.progress.database_phase, Phase::RowsPending);
         run(
             &f.f.storage,
             &mut saved,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
         .unwrap();
         assert!(saved.completed());
@@ -664,7 +743,7 @@ fn compound_deletion_refuses_changed_database_scope_and_recreated_file_tree_befo
                 &f.f.storage,
                 &mut db,
                 &r,
-                &crate::test_support::never_cancelled,
+                &crate::storage::test_support::never_cancelled,
             )
             .unwrap();
             let conn = writer.connection();
@@ -677,7 +756,12 @@ fn compound_deletion_refuses_changed_database_scope_and_recreated_file_tree_befo
             std::fs::create_dir_all(f.file.parent().unwrap()).unwrap();
             std::fs::write(&f.file, b"KEEP RECREATED").unwrap();
         }
-        assert!(run(&f.f.storage, &mut r, &crate::test_support::never_cancelled).is_err());
+        assert!(run(
+            &f.f.storage,
+            &mut r,
+            &crate::storage::test_support::never_cancelled
+        )
+        .is_err());
         assert!(f.f.storage.get_meeting(&f.f.meeting).unwrap().is_some());
         assert_eq!(r.progress.database_phase, Phase::RowsPending);
     }
@@ -692,7 +776,7 @@ fn compound_deletion_rejects_corrupt_phase_file_proof_and_foreign_progress() {
             &f.f.storage,
             &mut db,
             &r,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
         .unwrap();
         let conn = writer.connection();
@@ -714,7 +798,7 @@ fn compound_deletion_rejects_corrupt_phase_file_proof_and_foreign_progress() {
         assert!(read(
             &f.f.storage,
             &f.operation,
-            &crate::test_support::never_cancelled
+            &crate::storage::test_support::never_cancelled
         )
         .is_err());
         assert!(f.f.storage.get_meeting(&f.f.meeting).unwrap().is_some());
@@ -730,18 +814,28 @@ fn compound_deletion_foreign_connection_and_other_pending_operation_cannot_mutat
         &f.f.storage,
         &mut db,
         &r,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
     let conn = writer.connection();
     conn.execute("INSERT INTO maintenance_operations(id,meeting_id,kind,state,target_manifest_json,target_hash,progress_json,created_at,updated_at) VALUES(?1,?2,'delete_assets','attention','{}',?3,'{}',1,1)",params![uuid::Uuid::new_v4().to_string(),f.f.other,"0".repeat(64)]).unwrap();
     drop(writer);
     drop(db);
-    assert!(run(&f.f.storage, &mut r, &crate::test_support::never_cancelled).is_err());
+    assert!(run(
+        &f.f.storage,
+        &mut r,
+        &crate::storage::test_support::never_cancelled
+    )
+    .is_err());
     assert!(f.f.storage.get_meeting(&f.f.meeting).unwrap().is_some());
     let f = Fixture::new();
     let mut r = f.begin();
-    run(&f.f.storage, &mut r, &crate::test_support::never_cancelled).unwrap();
+    run(
+        &f.f.storage,
+        &mut r,
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     assert_matching_copy_is_not_a_writer(&f, &r);
 }
 #[test]
@@ -753,7 +847,7 @@ fn compound_deletion_blocked_wal_checkpoint_retains_cleanup_then_retries_after_r
         &f.f.storage,
         &mut db,
         &r,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
     let mut statement = writer
@@ -766,7 +860,7 @@ fn compound_deletion_blocked_wal_checkpoint_retains_cleanup_then_retries_after_r
         &f.f.storage,
         &writer,
         &mut r,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
         &|_| {}
     )
     .is_err());
@@ -777,7 +871,12 @@ fn compound_deletion_blocked_wal_checkpoint_retains_cleanup_then_retries_after_r
     drop(db);
     assert!(f.f.storage.data_write_blocked());
     assert!(f.f.storage.get_meeting(&f.f.meeting).unwrap().is_none());
-    run(&f.f.storage, &mut r, &crate::test_support::never_cancelled).unwrap();
+    run(
+        &f.f.storage,
+        &mut r,
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     assert!(r.completed());
     f.unaffected();
 }
@@ -791,7 +890,7 @@ fn compound_deletion_rejects_claimed_row_completion_when_actual_rows_still_exist
             &f.f.storage,
             &mut db,
             &r,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
         .unwrap();
         let conn = writer.connection();
@@ -808,13 +907,13 @@ fn compound_deletion_rejects_claimed_row_completion_when_actual_rows_still_exist
         let mut forged = read(
             &f.f.storage,
             &f.operation,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
         .unwrap();
         assert!(run(
             &f.f.storage,
             &mut forged,
-            &crate::test_support::never_cancelled
+            &crate::storage::test_support::never_cancelled
         )
         .is_err());
         assert!(f.f.storage.get_meeting(&f.f.meeting).unwrap().is_some());
@@ -828,13 +927,13 @@ fn compound_deletion_unknown_at_row_commit_boundary_rolls_back_rows_and_keeps_ne
         &f.f.storage.connection.lock().unwrap(),
         &f.f.meeting,
         &f.operation,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
     assert!(run_inner(
         &f.f.storage,
         &mut r,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
         &|point| if point == "beforeRowsCommit" {
             std::fs::create_dir_all(f.file.parent().unwrap()).unwrap();
             std::fs::write(&f.file, b"KEEP NEW CONTENT BEFORE ROW COMMIT").unwrap();
@@ -848,7 +947,7 @@ fn compound_deletion_unknown_at_row_commit_boundary_rolls_back_rows_and_keeps_ne
             &f.f.storage.connection.lock().unwrap(),
             &f.f.meeting,
             &f.operation,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
         .unwrap()
     );
@@ -857,7 +956,7 @@ fn compound_deletion_unknown_at_row_commit_boundary_rolls_back_rows_and_keeps_ne
         read(
             &f.f.storage,
             &f.operation,
-            &crate::test_support::never_cancelled
+            &crate::storage::test_support::never_cancelled
         )
         .unwrap()
         .progress
@@ -886,7 +985,7 @@ fn compound_deletion_reappearing_unknown_after_row_commit_is_kept_and_never_ackn
         assert!(run_inner(
             &f.f.storage,
             &mut r,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
             &|point| if point == phase {
                 std::fs::create_dir_all(f.file.parent().unwrap()).unwrap();
                 std::fs::write(&f.file, b"KEEP NEW UNKNOWN").unwrap();
@@ -898,13 +997,13 @@ fn compound_deletion_reappearing_unknown_after_row_commit_is_kept_and_never_ackn
         let mut saved = read(
             &f.f.storage,
             &f.operation,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
         .unwrap();
         assert!(run(
             &f.f.storage,
             &mut saved,
-            &crate::test_support::never_cancelled
+            &crate::storage::test_support::never_cancelled
         )
         .is_err());
         assert_eq!(std::fs::read(&f.file).unwrap(), b"KEEP NEW UNKNOWN");
@@ -921,7 +1020,7 @@ fn compound_deletion_database_replacement_stops_before_commit_or_next_purge_oper
         assert!(run_inner(
             &f.f.storage,
             &mut r,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
             &|point| if point == phase {
                 std::fs::rename(&path, &kept).unwrap();
                 std::fs::write(&path, b"KEEP REPLACEMENT WITHOUT SQLITE INIT").unwrap();
@@ -954,7 +1053,7 @@ fn compound_deletion_checkpoint_child_fixture() {
     run_inner(
         &f.f.storage,
         &mut r,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
         &|point| {
             if point == phase {
                 let receipt = serde_json::to_vec(&(
@@ -1033,8 +1132,12 @@ fn compound_deletion_sigkill_at_eight_database_boundaries_reopens_and_finishes_a
             .unwrap()
             .starts_with(base.path().canonicalize().unwrap()));
         let storage = Storage::open(root.clone()).unwrap();
-        let mut receipt =
-            read(&storage, &operation, &crate::test_support::never_cancelled).unwrap();
+        let mut receipt = read(
+            &storage,
+            &operation,
+            &crate::storage::test_support::never_cancelled,
+        )
+        .unwrap();
         let pending_at_open = !receipt.completed();
         let detached_at_open = !matches!(phase, "rowsErased" | "beforeRowsCommit");
         let restart_required = pending_at_open && detached_at_open;
@@ -1054,7 +1157,7 @@ fn compound_deletion_sigkill_at_eight_database_boundaries_reopens_and_finishes_a
         run(
             &storage,
             &mut receipt,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
         .unwrap();
         assert!(receipt.completed());
@@ -1086,12 +1189,16 @@ fn compound_deletion_sigkill_at_eight_database_boundaries_reopens_and_finishes_a
         drop(storage);
         let storage = Storage::open(root).unwrap();
         assert!(!storage.data_write_blocked());
-        let mut receipt =
-            read(&storage, &operation, &crate::test_support::never_cancelled).unwrap();
+        let mut receipt = read(
+            &storage,
+            &operation,
+            &crate::storage::test_support::never_cancelled,
+        )
+        .unwrap();
         run(
             &storage,
             &mut receipt,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
         .unwrap();
         assert!(receipt.completed());

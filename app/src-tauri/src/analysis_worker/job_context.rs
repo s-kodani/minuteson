@@ -137,7 +137,7 @@ impl<'a> JobContext<'a> {
         &self,
         runtime: &resident::Snapshot,
     ) -> Result<crate::local_engine::Fingerprint, String> {
-        runtime.resolve(self.storage.root())
+        resident::resolve(runtime, self.storage.root())
     }
 }
 

@@ -67,8 +67,11 @@ class NativeCiTests(unittest.TestCase):
             text=True, encoding="utf-8", errors="replace")
         self.assertEqual(run.call_args_list, [
             call([str(self.executable)], cwd=self.package, env=self.environment, check=False),
-            call([str(self.executable), "swift_generated_pc_only_capture",
-                  "swift_generated_single_wav_fixture_can_be_published_and_reopened", "--ignored"],
+            call([str(self.executable), "--exact", "--ignored",
+                  "storage_integration_tests::swift_capture::"
+                  "swift_generated_pc_only_capture_publishes_wave_without_inventing_microphone_audio",
+                  "storage_integration_tests::swift_capture::"
+                  "swift_generated_single_wav_fixture_can_be_published_and_reopened"],
                  cwd=self.package, env=self.environment, check=False),
         ])
         self.runtime.assert_called_once_with(self.executable, [], self.package)

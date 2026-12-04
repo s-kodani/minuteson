@@ -1,7 +1,8 @@
 //! Frozen plans and atomic publication; detector segments remain source evidence.
+use super::completion_preferences::CompletionPreferences;
 use super::*;
-use crate::speaker_completion::{Decision, Plan, Target, ALGORITHM};
-use crate::voice::Window;
+use mon_core::media::voice_identity::Window;
+use mon_models::engine::{embedding::ExtractorConfig, resident::Snapshot, sherpa::SherpaConfig};
 use rusqlite::{Transaction, TransactionBehavior};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -21,6 +22,42 @@ fn working(
         minutes_input::apply_edits(&mut view, &d.payload);
     }
     Ok((view, draft, hash))
+}
+pub(crate) const ALGORITHM: &str = "missing_turn_body_only_v3";
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Target {
+    pub lineage: String,
+    pub body: Window,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Plan {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resident_runtime: Option<Snapshot>,
+    pub schema_version: u32,
+    pub algorithm: String,
+    pub options: CompletionPreferences,
+    pub engine: SherpaConfig,
+    pub extractor: ExtractorConfig,
+    pub source: RecordedAudioPlan,
+    pub known: KnownInput,
+    pub working_hash: String,
+    pub references: Vec<Window>,
+    pub targets: Vec<Target>,
+    pub excluded: BTreeMap<String, usize>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Decision {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub needs_review: bool,
+    pub lineage: String,
+    pub speaker_id: Option<String>,
+    pub body_best: Option<String>,
+    pub similarity: Option<f64>,
+    pub runner_up: Option<f64>,
+    pub reason: String,
 }
 #[derive(Clone)]
 struct Segment {
@@ -333,27 +370,35 @@ impl Storage {
             completion_job_id: Some(id),
         }))
     }
-    pub(crate) fn enqueue_completion(&self, meeting: &str) -> Result<Option<JobSnapshot>, String> {
-        self.enqueue_completion_for(meeting, None, None)
+    pub(crate) fn enqueue_completion(
+        &self,
+        meeting: &str,
+        prepare: impl FnOnce() -> Result<post_analysis::Execution, String>,
+    ) -> Result<Option<JobSnapshot>, String> {
+        self.enqueue_completion_for(meeting, None, None, prepare)
     }
     #[cfg(test)]
     pub(crate) fn enqueue_completion_for_assignment(
         &self,
         request: &transcript_consolidation::Request,
+        prepare: impl FnOnce() -> Result<post_analysis::Execution, String>,
     ) -> Result<Option<JobSnapshot>, String> {
-        self.enqueue_completion_for(&request.meeting_id, Some(request), None)
+        self.enqueue_completion_for(&request.meeting_id, Some(request), None, prepare)
     }
     pub(crate) fn enqueue_completion_intent(
         &self,
         intent: &post_analysis::Intent,
     ) -> Result<Option<JobSnapshot>, String> {
-        self.enqueue_completion_for(&intent.meeting_id, None, Some(intent))
+        self.enqueue_completion_for(&intent.meeting_id, None, Some(intent), || {
+            intent.verified_execution()
+        })
     }
     fn enqueue_completion_for(
         &self,
         meeting: &str,
         request: Option<&transcript_consolidation::Request>,
         intent: Option<&post_analysis::Intent>,
+        prepare: impl FnOnce() -> Result<post_analysis::Execution, String>,
     ) -> Result<Option<JobSnapshot>, String> {
         self.require_data_writable()?;
         if !cfg!(any(target_os = "macos", windows)) {
@@ -382,29 +427,12 @@ impl Storage {
                 return Ok(None);
             }
         }
-        let (engine, extractor, managed, runtime) = if let Some(intent) = intent {
-            let fixed = intent.execution()?;
-            fixed.engine.verify(&|| false)?;
-            (
-                fixed.engine.clone(),
-                fixed.extractor.clone(),
-                fixed.managed.clone(),
-                fixed.runtime.clone(),
-            )
-        } else {
-            let engine = crate::voice::engine(self)?;
-            let extractor = crate::diarization::embedding::ExtractorConfig::capture(
-                &crate::diarization::known::helper_path()?,
-                &engine,
-            )?;
-            let managed = self.prepare_model_selection(
-                "standard",
-                model_profiles::jobs::Execution::Sherpa(&engine),
-                &|| false,
-            )?;
-            let runtime = crate::local_engine::resident::prepare(self.root(), "sherpa")?;
-            (engine, extractor, managed, runtime)
-        };
+        let post_analysis::Execution {
+            engine,
+            extractor,
+            managed,
+            runtime,
+        } = prepare()?;
         let mut db = self
             .connection
             .lock()
@@ -675,6 +703,7 @@ impl Storage {
 }
 
 #[cfg(test)]
+#[path = "../storage_integration_tests/retained/speaker_completion/tests.rs"]
 pub(in crate::storage) mod tests;
 
 // Domain publication checks use the same read transaction as the notification

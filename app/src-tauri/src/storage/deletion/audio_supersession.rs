@@ -537,5 +537,5 @@ pub(super) fn retain(
 }
 
 #[cfg(all(test, unix))]
-#[path = "audio_supersession_tests.rs"]
+#[path = "../../storage_integration_tests/retained/deletion/audio_supersession_tests.rs"]
 mod tests;

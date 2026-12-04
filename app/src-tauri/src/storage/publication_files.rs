@@ -51,7 +51,11 @@ impl Identity {
 
     #[cfg(all(test, target_os = "macos"))]
     pub(in crate::storage) fn perturb_relocation_identity(mut self, scope: &str) -> Self {
-        crate::test_support::relocation_identity::perturb(scope, &mut self.device, &mut self.inode);
+        crate::storage::test_support::relocation_identity::perturb(
+            scope,
+            &mut self.device,
+            &mut self.inode,
+        );
         self
     }
 

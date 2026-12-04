@@ -43,22 +43,30 @@ fn deleted_audio_publication_commit_failure_rolls_back_unavailable_marker_and_pr
         &archive,
         output.path(),
         &Uuid::new_v4().to_string(),
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
-    let fixed = FixedData::new(&ids, output.path(), &crate::test_support::never_cancelled).unwrap();
-    let sealed =
-        SealedWorkspace::prepare(&fixed, output.path(), &crate::test_support::never_cancelled)
-            .unwrap();
+    let fixed = FixedData::new(
+        &ids,
+        output.path(),
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
+    let sealed = SealedWorkspace::prepare(
+        &fixed,
+        output.path(),
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     let target = Storage::open(root.path().join("commit-target")).unwrap();
     let existing = tests::meeting(&target, "keep on commit failure");
     let before = target.recorded_audio_plan(&existing).unwrap();
     {
         let mut db = target.connection.lock().unwrap();
         let mut tx = db.transaction().unwrap();
-        BatchPlan::new(&ids, &crate::test_support::never_cancelled)
+        BatchPlan::new(&ids, &crate::storage::test_support::never_cancelled)
             .unwrap()
-            .reserve(&mut tx, &crate::test_support::never_cancelled)
+            .reserve(&mut tx, &crate::storage::test_support::never_cancelled)
             .unwrap();
         tx.commit().unwrap();
     }
@@ -95,7 +103,11 @@ fn deleted_audio_publication_commit_failure_rolls_back_unavailable_marker_and_pr
         }))
         .unwrap();
     assert!(target
-        .publish_restore(&sealed, &ids, &crate::test_support::never_cancelled)
+        .publish_restore(
+            &sealed,
+            &ids,
+            &crate::storage::test_support::never_cancelled
+        )
         .is_err());
     assert_eq!(attempts.load(Ordering::SeqCst), 1);
     target
@@ -123,7 +135,11 @@ fn deleted_audio_publication_commit_failure_rolls_back_unavailable_marker_and_pr
     );
     assert!(matches!(
         target
-            .publish_restore(&sealed, &ids, &crate::test_support::never_cancelled)
+            .publish_restore(
+                &sealed,
+                &ids,
+                &crate::storage::test_support::never_cancelled
+            )
             .unwrap(),
         Publication::Published { .. }
     ));

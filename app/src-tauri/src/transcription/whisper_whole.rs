@@ -23,84 +23,15 @@ const DEVICE_CAPABILITY: &str = "whisper_whole_input_device_v1";
 const RESULT_VERSION: u32 = 1;
 const MAX_REQUEST: usize = 64 * 1024 + 1;
 const MAX_EVENT: usize = 4 * 1024;
-pub(super) const MAX_FRAMES: u64 = 2 * 3600 * 16_000;
-pub(super) const MAX_OUTPUT: u64 = 16 * 1024 * 1024;
-pub(super) const MAX_PROBE_FRAMES: u64 = 60 * 16_000;
 pub(super) const DEVICE_HEADROOM: u64 = 1024 * 1024 * 1024;
 const MAX_LOG: u64 = 128 * 1024;
 const HANDSHAKE: Duration = Duration::from_secs(5);
 const CANCEL_GRACE: Duration = Duration::from_secs(2);
 const POLL: Duration = Duration::from_millis(20);
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub(super) enum Backend {
-    Cpu,
-    Metal,
-    Vulkan,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(
-    tag = "kind",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase",
-    deny_unknown_fields
-)]
-pub(super) enum Device {
-    Metal {
-        registry_id: String,
-        os_build: String,
-    },
-    Vulkan {
-        vendor_id: u32,
-        device_id: u32,
-        driver_id: u32,
-        driver_version: u32,
-        device_uuid: String,
-        driver_uuid: String,
-    },
-}
-
-impl Device {
-    pub(super) fn matches(&self, backend: Backend) -> bool {
-        let uuid = |value: &str| {
-            value.len() == 32
-                && value
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-                && value.bytes().any(|b| b != b'0')
-        };
-        match self {
-            Self::Metal {
-                registry_id,
-                os_build,
-            } => {
-                backend == Backend::Metal
-                    && registry_id
-                        .parse::<u64>()
-                        .is_ok_and(|n| n > 0 && n.to_string() == *registry_id)
-                    && (1..=63).contains(&os_build.len())
-                    && os_build.bytes().all(|b| b.is_ascii_alphanumeric())
-            }
-            Self::Vulkan {
-                vendor_id,
-                driver_id,
-                driver_version,
-                device_uuid,
-                driver_uuid,
-                ..
-            } => {
-                backend == Backend::Vulkan
-                    && *vendor_id != 0
-                    && *driver_id != 0
-                    && *driver_version != 0
-                    && uuid(device_uuid)
-                    && uuid(driver_uuid)
-            }
-        }
-    }
-}
+pub(super) use mon_models::engine::whisper_whole::{
+    Backend, Device, MAX_FRAMES, MAX_OUTPUT, MAX_PROBE_FRAMES,
+};
 
 #[derive(Clone, Copy)]
 pub(super) enum DeviceCheck<'a> {

@@ -1,8 +1,10 @@
 use super::*;
+use crate::storage::{test_support::saved_probe_fixture, Storage};
 use serde_json::{json, Value};
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::{symlink, PermissionsExt};
+use uuid::Uuid;
 
 const OWNER: &str = "735027d4-a03e-43d3-830a-21e767dfaf88";
 
@@ -252,5 +254,61 @@ fn swift_generated_input_journal_is_retained_history_not_live_telemetry() {
     assert!(crate::input_status::StatusReader::pin(&path)
         .unwrap()
         .read(OWNER, Some("main"))
+        .is_err());
+}
+
+#[test]
+fn retained_input_history_is_bound_to_closed_database_session_and_survives_reopen() {
+    let temp = tempfile::tempdir().unwrap();
+    let storage = Storage::open(temp.path().into()).unwrap();
+    let (meeting, session, output, _) = saved_probe_fixture(&storage);
+    let current =
+        serde_json::json!({"state":"stopped","sourceEpoch":2,"interruptions":1,"reason":null});
+    let history = serde_json::json!({"lastSequence":2,"droppedThrough":0,"events":[
+        {"sequence":1,"kind":"interrupted","status":{"state":"disconnected","sourceEpoch":1,"interruptions":1,"reason":"device_disconnected"}},
+        {"sequence":2,"kind":"recovered","status":{"state":"connected","sourceEpoch":2,"interruptions":1,"reason":null}}
+    ]});
+    let value = serde_json::json!({"schemaVersion":1,"sealed":true,"report":{
+        "schemaVersion":3,"ownerId":session,"revision":7,"microphone":current,"system":null,
+        "microphoneHistory":history,"systemHistory":null}});
+    let leaf = output.join("input-events.json");
+    let bytes = serde_json::to_vec(&value).unwrap();
+    std::fs::write(&leaf, &bytes).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&leaf, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    // Preparing/recording/stopping are not an archived session. No history
+    // read may convert a still-active owner into an offline delivery claim.
+    assert!(storage.recording_input_history(&meeting, &session).is_err());
+    storage.finalize_recording(&session).unwrap();
+    let dto =
+        serde_json::to_value(storage.recording_input_history(&meeting, &session).unwrap()).unwrap();
+    assert_eq!(dto["ownerId"], session);
+    assert_eq!(dto["microphoneHistory"]["lastSequence"], 2);
+    assert!(storage
+        .recording_input_history(&Uuid::new_v4().to_string(), &session)
+        .is_err());
+    assert!(storage
+        .recording_input_history(&meeting, "../foreign")
+        .is_err());
+    drop(storage);
+    let reopened = Storage::open(temp.path().into()).unwrap();
+    assert_eq!(
+        serde_json::to_value(
+            reopened
+                .recording_input_history(&meeting, &session)
+                .unwrap()
+        )
+        .unwrap(),
+        dto
+    );
+    assert_eq!(std::fs::read(&leaf).unwrap(), bytes);
+    let mut foreign = value.clone();
+    foreign["report"]["ownerId"] = serde_json::json!(Uuid::new_v4().to_string());
+    std::fs::write(&leaf, serde_json::to_vec(&foreign).unwrap()).unwrap();
+    assert!(reopened
+        .recording_input_history(&meeting, &session)
         .is_err());
 }

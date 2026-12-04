@@ -1,21 +1,10 @@
 //! Transient observations. Durable flow/job reads remain authoritative.
-use serde::Serialize;
+pub(crate) use mon_core::observation::AnalysisPreparationProgress as Progress;
 use std::{
     collections::BTreeMap,
     sync::{Mutex, OnceLock},
 };
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Progress {
-    pub meeting_title: String,
-    pub meeting_id: String,
-    pub operation_id: String,
-    pub phase: String,
-    pub completed: Option<u64>,
-    pub total: Option<u64>,
-    pub started_at_ms: i64,
-    pub sequence: u64,
-}
+
 fn entries() -> &'static Mutex<BTreeMap<String, Progress>> {
     static STATE: OnceLock<Mutex<BTreeMap<String, Progress>>> = OnceLock::new();
     STATE.get_or_init(Mutex::default)

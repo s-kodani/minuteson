@@ -126,7 +126,7 @@ fn ui_preferences_native_maintenance_blocks_theme_writes_but_keeps_reads() {
         .unwrap();
     let before = rows(&storage);
     let snapshot = storage
-        .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
+        .prepare_relocation_snapshot(&crate::storage::test_support::never_cancelled)
         .unwrap();
     assert_eq!(
         storage.ui_preferences().unwrap().payload,
@@ -137,7 +137,7 @@ fn ui_preferences_native_maintenance_blocks_theme_writes_but_keeps_reads() {
         .is_err());
     assert_eq!(rows(&storage), before);
     snapshot
-        .retire_source_for_restart(&crate::test_support::never_cancelled)
+        .retire_source_for_restart(&crate::storage::test_support::never_cancelled)
         .unwrap();
     drop(snapshot);
     assert!(storage
@@ -327,7 +327,7 @@ fn ui_preferences_held_native_snapshot_and_retired_storage_never_accept_theme_wr
         .unwrap();
     let before = rows(&storage);
     let snapshot = storage
-        .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
+        .prepare_relocation_snapshot(&crate::storage::test_support::never_cancelled)
         .unwrap();
     assert_eq!(
         storage.ui_preferences().unwrap().payload,
@@ -342,10 +342,10 @@ fn ui_preferences_held_native_snapshot_and_retired_storage_never_accept_theme_wr
         .save_ui_preferences(1, payload(Theme::Light))
         .unwrap();
     let snapshot = storage
-        .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
+        .prepare_relocation_snapshot(&crate::storage::test_support::never_cancelled)
         .unwrap();
     snapshot
-        .retire_source_for_restart(&crate::test_support::never_cancelled)
+        .retire_source_for_restart(&crate::storage::test_support::never_cancelled)
         .unwrap();
     drop(snapshot);
     let before = rows(&storage);

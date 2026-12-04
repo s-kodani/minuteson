@@ -26,7 +26,7 @@ enum Configuration {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         backend: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        vad_options: Option<crate::transcription::vad::VadOptions>,
+        vad_options: Option<mon_models::engine::vad::VadOptions>,
     },
     #[serde(rename = "sherpa-onnx", rename_all = "camelCase")]
     Sherpa {
@@ -86,11 +86,11 @@ impl Configuration {
                     threads,
                     use_gpu,
                     backend: backend.as_ref().map(|id| {
-                        crate::transcription::asr::BackendPreferences {
+                        mon_models::engine::asr::BackendPreferences {
                             id: id.clone(),
-                            files: crate::transcription::asr::find(id)
-                                .map(|a| {
-                                    a.descriptor()
+                            files: mon_models::engine::asr::descriptor(id)
+                                .map(|descriptor| {
+                                    descriptor
                                         .slots
                                         .iter()
                                         .map(|slot| {
@@ -164,11 +164,10 @@ mod asr_portable_tests {
         let config = Configuration::Whisper {
             threads: 4,
             use_gpu: false,
-            backend: Some(crate::transcription::asr::TRANSDUCER.into()),
+            backend: Some(mon_models::manifest::TRANSDUCER.into()),
             vad_options: Some(
-                crate::transcription::asr::find(crate::transcription::asr::TRANSDUCER)
+                mon_models::engine::asr::descriptor(mon_models::manifest::TRANSDUCER)
                     .unwrap()
-                    .descriptor()
                     .default_vad,
             ),
         };

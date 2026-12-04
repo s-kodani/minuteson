@@ -14,45 +14,31 @@ pub(crate) mod runtime;
 use crate::analysis_worker::{job_context::JobContext, runners::JobRunner};
 #[cfg(test)]
 use crate::storage::JobSpec;
-use crate::storage::{JobSnapshot, MinutesJobRequest, Storage};
+use crate::storage::{JobSnapshot, Storage};
 use mon_contracts::{MinutesRuntimeProgress, ProcessingError};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 const REMOVED_GENERATION: &str = "旧形式の議事録生成は廃止しました。全体設定のモデルで新しく生成してください。（minutes_structured_generation_removed）";
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct StartRequest {
-    pub input: MinutesJobRequest,
-    pub executable_path: std::path::PathBuf,
-    pub model_path: std::path::PathBuf,
-    pub threads: u32,
-    pub context_tokens: u32,
-    pub prediction_tokens: u32,
-    pub gpu_layers: u32,
-    pub seed: u32,
-    pub profile: String,
-    pub prompt_budget: usize,
-}
-impl StartRequest {
-    pub(crate) fn enqueue_markdown(
-        self,
-        storage: &Storage,
-        expected: Option<crate::storage::minutes_markdown::MarkdownStamp>,
-    ) -> Result<JobSnapshot, String> {
-        storage.require_model_storage()?;
-        let (engine, selection) = storage.prepare_minutes_admission(&self)?;
-        markdown_job::enqueue_prepared(
-            storage,
-            self.input,
-            engine,
-            &self.profile,
-            self.prompt_budget,
-            expected,
-            selection,
-        )
-    }
+pub(crate) use crate::storage::minutes_input::MinutesStartRequest as StartRequest;
+
+pub(crate) fn enqueue_markdown(
+    request: StartRequest,
+    storage: &Storage,
+    expected: Option<crate::storage::minutes_markdown::MarkdownStamp>,
+) -> Result<JobSnapshot, String> {
+    storage.require_model_storage()?;
+    let (engine, selection) = storage.prepare_minutes_admission(&request)?;
+    markdown_job::enqueue_prepared(
+        storage,
+        request.input,
+        engine,
+        &request.profile,
+        request.prompt_budget,
+        expected,
+        selection,
+    )
 }
 #[cfg(test)]
 #[derive(Deserialize)]

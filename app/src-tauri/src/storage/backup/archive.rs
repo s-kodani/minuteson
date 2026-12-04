@@ -428,13 +428,16 @@ impl Storage {
         &self,
         destination: &Path,
         cancelled: &impl Fn() -> bool,
-    ) -> Result<BackupReceipt, crate::exports::PublishError> {
-        let target =
-            crate::exports::Destination::selected_backup(&self.root, destination, cancelled)
-                .map_err(|message| crate::exports::PublishError {
-                    published: false,
-                    message,
-                })?;
+    ) -> Result<BackupReceipt, mon_native::publication::PublishError> {
+        let target = mon_native::publication::Destination::selected_backup(
+            &self.root,
+            destination,
+            cancelled,
+        )
+        .map_err(|message| mon_native::publication::PublishError {
+            published: false,
+            message,
+        })?;
         self.create_backup_selected(&target, cancelled)
     }
 
@@ -442,18 +445,18 @@ impl Storage {
     /// Never recapture a changed destination and silently approve its contents.
     pub(crate) fn create_backup_selected(
         &self,
-        target: &crate::exports::Destination,
+        target: &mon_native::publication::Destination,
         cancelled: &impl Fn() -> bool,
-    ) -> Result<BackupReceipt, crate::exports::PublishError> {
+    ) -> Result<BackupReceipt, mon_native::publication::PublishError> {
         target
             .validate_backup_owner(&self.root)
-            .map_err(|message| crate::exports::PublishError {
+            .map_err(|message| mon_native::publication::PublishError {
                 published: false,
                 message,
             })?;
         let mut receipt = None;
         let snapshot = self.prepare_backup_snapshot(cancelled).map_err(|message| {
-            crate::exports::PublishError {
+            mon_native::publication::PublishError {
                 published: false,
                 message,
             }
@@ -469,7 +472,7 @@ impl Storage {
             },
             cancelled,
         )?;
-        receipt.ok_or(crate::exports::PublishError {
+        receipt.ok_or(mon_native::publication::PublishError {
             published: true,
             message: "バックアップの確定結果を読み取れません".into(),
         })
@@ -801,5 +804,5 @@ fn validate_inventory(
 pub(in crate::storage) mod tests;
 
 #[cfg(all(test, unix))]
-#[path = "deleted_audio_tests.rs"]
+#[path = "../../storage_integration_tests/retained/backup/deleted_audio_tests.rs"]
 mod deleted_audio_tests;

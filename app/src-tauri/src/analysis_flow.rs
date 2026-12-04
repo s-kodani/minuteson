@@ -11,6 +11,44 @@ use crate::storage::model_profiles::jobs::Execution;
 use crate::storage::{analysis_flows::AnalysisFlow, MinutesJobRequest, Storage};
 use crate::transcription::asr::AsrConfig;
 
+pub(crate) fn prepare_followup(storage: &Storage) -> crate::storage::post_analysis::Prepared {
+    let result = (|| {
+        let preferences = storage.diarization_preferences()?.payload.standard;
+        let value = serde_json::to_value(&preferences).map_err(|e| e.to_string())?;
+        let execution = (|| {
+            let engine = preferences
+                .capture(crate::diarization::sherpa::CaptureMode::Retained, &|| false)?;
+            let managed = storage.prepare_model_selection(
+                "standard",
+                crate::storage::model_profiles::jobs::Execution::Sherpa(&engine),
+                &|| false,
+            )?;
+            let extractor = crate::diarization::embedding::ExtractorConfig::capture(
+                &crate::diarization::known::helper_path()?,
+                &engine,
+            )?;
+            let runtime = crate::local_engine::resident::prepare(storage.root(), "sherpa")?;
+            Ok(crate::storage::post_analysis::Execution {
+                engine,
+                extractor,
+                managed,
+                runtime,
+            })
+        })();
+        Ok::<_, String>((value, execution))
+    })();
+    match result {
+        Ok((preferences, execution)) => crate::storage::post_analysis::Prepared {
+            preferences,
+            execution,
+        },
+        Err(error) => crate::storage::post_analysis::Prepared {
+            preferences: serde_json::Value::Null,
+            execution: Err(error),
+        },
+    }
+}
+
 pub(crate) fn prepare(
     storage: &Storage,
     profile: &str,
@@ -223,7 +261,9 @@ fn step(
                     if plan.replacement.is_some() {
                         return Ok(None);
                     }
-                    return storage.complete_analysis_flow(flow).map(Some);
+                    return storage
+                        .complete_analysis_flow(flow, || prepare_followup(storage))
+                        .map(Some);
                 }
             } else {
                 let trans = flow

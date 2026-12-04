@@ -645,7 +645,7 @@ impl Prepared {
 }
 
 #[cfg(all(test, unix))]
-#[path = "operations_tests.rs"]
+#[path = "../../storage_integration_tests/retained/deletion/operations_tests.rs"]
 mod tests;
 
 #[cfg(test)]

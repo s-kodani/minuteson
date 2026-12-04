@@ -32,7 +32,7 @@ pub(crate) async fn start_markdown_minutes_generation(
     let result: Result<storage::JobSnapshot, String> = async move {
         let app = minutes_app(&window)?;
         tauri::async_runtime::spawn_blocking(move || {
-            let job = request.enqueue_markdown(&app.state::<Storage>(), expected)?;
+            let job = super::enqueue_markdown(request, &app.state::<Storage>(), expected)?;
             AnalysisController::kick(&app)?;
             Ok(job)
         })

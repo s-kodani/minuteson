@@ -1,9 +1,9 @@
 //! Reviewed, atomic application to the existing engine preferences. These are
 //! immutable configuration records, not quality or current filesystem health.
 use super::*;
-use crate::model_compatibility::{canonical_id, CheckState};
-use crate::model_inspection::{Engine, Role};
+use mon_contracts::{Engine, Role};
 use mon_models::placement::PlacementRecord;
+use mon_models::{compatibility::CheckState, placement::canonical_id};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) mod jobs;
@@ -107,7 +107,7 @@ impl Settings {
                 };
                 let previous_backend = p.backend.as_ref().map(|b| b.id.clone());
                 p.backend = record.manifest.backend.as_ref().map(|b| {
-                    crate::transcription::asr::BackendPreferences {
+                    mon_models::engine::asr::BackendPreferences {
                         id: b.id.clone(),
                         files: b
                             .files
@@ -121,20 +121,16 @@ impl Settings {
                 let backend_id = p.backend.as_ref().map(|b| b.id.clone());
                 if previous_backend != backend_id {
                     p.vad_options = Some(
-                        crate::transcription::asr::find(
+                        mon_models::engine::asr::descriptor(
                             backend_id
                                 .as_deref()
-                                .unwrap_or(crate::transcription::asr::WHISPER),
+                                .unwrap_or(mon_models::manifest::WHISPER),
                         )?
-                        .descriptor()
                         .default_vad,
                     );
                 }
                 if let Some(backend) = &p.backend {
-                    if !crate::transcription::asr::find(&backend.id)?
-                        .descriptor()
-                        .supports_gpu
-                    {
+                    if !mon_models::engine::asr::descriptor(&backend.id)?.supports_gpu {
                         p.use_gpu = false;
                     }
                     Self::Asr(p)
@@ -331,7 +327,7 @@ pub(crate) struct ApplyPreview {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diarization_cluster_threshold_milli: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub whisper_vad_options: Option<crate::transcription::vad::VadOptions>,
+    pub whisper_vad_options: Option<mon_models::engine::vad::VadOptions>,
     pub review_digest: String,
 }
 fn heads(db: &Connection) -> Result<(Heads, i64), String> {
@@ -568,7 +564,7 @@ fn preview(
     check: &str,
     diarization_threads: Option<u32>,
     diarization_cluster_threshold_milli: Option<u32>,
-    whisper_vad_options: Option<crate::transcription::vad::VadOptions>,
+    whisper_vad_options: Option<mon_models::engine::vad::VadOptions>,
 ) -> Result<ApplyPreview, String> {
     let (before, version) = settings(db, name, record.manifest.engine)?;
     let mut binding = Binding {
@@ -769,7 +765,7 @@ impl Storage {
         check: &str,
         diarization_threads: Option<u32>,
         diarization_cluster_threshold_milli: Option<u32>,
-        whisper_vad_options: Option<crate::transcription::vad::VadOptions>,
+        whisper_vad_options: Option<mon_models::engine::vad::VadOptions>,
     ) -> Result<ApplyPreview, String> {
         let root = directory.parent().ok_or("モデル管理領域がありません")?;
         if directory.file_name().and_then(|p| p.to_str()) != Some(&record.package_id) {
@@ -956,7 +952,9 @@ pub(in crate::storage) fn current_packages(db: &Connection) -> Result<BTreeSet<S
 }
 
 #[cfg(all(test, unix))]
+#[path = "../storage_integration_tests/retained/model_profiles/tests.rs"]
 pub(in crate::storage) mod tests;
 
 #[cfg(test)]
+#[path = "../storage_integration_tests/retained/model_profiles/availability_tests.rs"]
 mod availability_tests;

@@ -172,7 +172,7 @@ fn durable_write_failures_and_published_uncertainty_are_not_success_or_retried()
         let path = outside.path().join("a.md");
         let result = s
             .write_markdown_export_using(p, &path, |_, _| {
-                Err(crate::exports::PublishError {
+                Err(mon_native::publication::PublishError {
                     published,
                     message: "injected I/O failure".into(),
                 })

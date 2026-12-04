@@ -74,9 +74,10 @@ mod startup_salvage;
 mod startup_window;
 mod storage;
 mod storage_commands;
+#[cfg(test)]
+mod storage_integration_tests;
 mod transcription;
 mod voice;
-mod voice_model_names;
 #[cfg(target_os = "windows")]
 mod window_chrome;
 mod window_environment;

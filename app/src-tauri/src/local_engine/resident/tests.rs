@@ -91,9 +91,9 @@ fn resident_snapshot_is_path_free_and_worker_tampering_is_rejected() {
     let (_tmp, root, snapshot) = fixture(WORKER);
     let saved = serde_json::to_string(&snapshot).unwrap();
     assert!(!saved.contains(root.to_str().unwrap()));
-    let path = snapshot.resolve(&root).unwrap().path;
+    let path = resolve(&snapshot, &root).unwrap().path;
     std::fs::write(&path, b"tampered").unwrap();
-    assert!(snapshot.resolve(&root).is_err());
+    assert!(resolve(&snapshot, &root).is_err());
     let mut wrong = snapshot.clone();
     wrong.name = "../escape".into();
     assert!(wrong.validate().is_err());

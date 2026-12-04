@@ -1,0 +1,278 @@
+use super::*;
+use crate::local_engine::resident::tests::{fixture as worker_fixture, Admission};
+use serde_json::json;
+
+const WORKER: &str = r#"import json,pathlib,sys
+root=pathlib.Path(__file__).parents[2]
+for line in sys.stdin:
+ r=json.loads(line)
+ if r['op']=='shutdown': break
+ if r['op']=='init':
+  print(json.dumps({'protocol':1,'id':r['id'],'op':'ready','message':'canonical_pcm_range_v1'}),flush=True)
+  continue
+ args=r['args']
+ first=args[args.index('--mon-first-frame')+1]
+ with (root/'window-starts').open('a') as history: history.write(first+'\n')
+ if first!='0' and (root/'fail-second-window').exists():
+  print(json.dumps({'protocol':1,'id':r['id'],'op':'error','message':'fixture failure'}),flush=True)
+  break
+ result={'model':{'multilingual':True},'params':{'model':args[args.index('--model')+1],'language':'ja','translate':False},'transcription':[{'offsets':{'from':2500,'to':3000},'text':'点検日です'}]}
+ pathlib.Path(r['directory'],'result.json').write_text(json.dumps(result))
+ print(json.dumps({'protocol':1,'id':r['id'],'op':'done'}),flush=True)
+"#;
+
+#[test]
+fn new_jobs_still_freeze_v4_for_whisper_and_reazon_speech() {
+    use mon_models::{engine::asr::BackendBinding, manifest::TRANSDUCER};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let (storage, meeting, mut config) = fixture(&root, 124);
+    let whisper = enqueue(
+        &storage,
+        &meeting,
+        "whole-test-whisper",
+        config.clone(),
+        "standard",
+    )
+    .unwrap();
+    assert_eq!(whisper.total_units, Some(2));
+    let (spec, checkpoint) = storage.fixed_job_input(&whisper.id).unwrap();
+    assert_eq!(spec.parameters["schemaVersion"], 4);
+    assert_eq!(spec.parameters["residentRuntime"]["engine"], "whisper");
+    assert!(spec.parameters.get("vocabulary").is_none());
+    assert!(spec.parameters["engine"].get("prompt").is_none());
+    assert!(spec.parameters.get("executionMode").is_none() && checkpoint.is_none());
+    storage
+        .finish_job(&whisper.id, 0, "cancelled", None)
+        .unwrap();
+
+    config.backend = Some(BackendBinding {
+        id: TRANSDUCER.into(),
+        files: ["decoder", "joiner", "library", "tokens"]
+            .into_iter()
+            .map(|slot| (slot.to_owned(), config.model.clone()))
+            .collect(),
+    });
+    let reazon = enqueue(&storage, &meeting, "whole-test-reazon", config, "standard").unwrap();
+    assert_eq!(reazon.total_units, Some(2));
+    let (spec, checkpoint) = storage.fixed_job_input(&reazon.id).unwrap();
+    assert_eq!(spec.parameters["schemaVersion"], 4);
+    assert_eq!(
+        spec.parameters["residentRuntime"]["engine"],
+        "asr-transducer"
+    );
+    assert!(spec.parameters.get("vocabulary").is_none());
+    assert!(spec.parameters["engine"].get("prompt").is_none());
+    assert!(spec.parameters.get("executionMode").is_none() && checkpoint.is_none());
+}
+
+fn stored_spec(storage: &Storage, id: &str) -> (String, String, String) {
+    storage.connection.lock().unwrap().query_row(
+        "SELECT profile_snapshot_json, parameters_json, spec_hash FROM processing_jobs WHERE id = ?1",
+        [id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    ).unwrap()
+}
+
+fn fingerprint_bytes(fingerprint: &Fingerprint) -> serde_json::Value {
+    json!({"path": fingerprint.path, "size": fingerprint.size, "sha256": fingerprint.sha256})
+}
+
+// 現行の v4 固定条件を組み立て、保存されたバイト列と照合する。
+// 音声のIDやパスは、このテストで払い出された値を使う。
+fn assert_original_spec(storage: &Storage, meeting: &str, config: &AsrConfig, job: &JobSnapshot) {
+    let (source, known) = storage.recorded_analysis_input(meeting).unwrap();
+    let worker_file = format!("#!/usr/bin/python3\n{WORKER}");
+    let worker = json!({
+        "protocol": 1,
+        "engine": "whisper",
+        "name": "mon-whisper-worker",
+        "bytes": worker_file.len(),
+        "sha256": mon_core::hash::sha256_hex(worker_file.as_bytes()),
+    });
+    let mut parameters = json!({
+        "optimizationVersion": 1,
+        "residentRuntime": worker,
+        "schemaVersion": 4,
+        "source": source,
+        "engine": {
+            "executable": fingerprint_bytes(&config.executable),
+            "model": fingerprint_bytes(&config.model),
+            "vadModel": null,
+            "threads": 1,
+            "useGpu": false,
+        },
+        "units": [
+            {"trackIndex": 0, "coreFirst": 0, "coreEnd": 1_920_000,
+             "windowFirst": 0, "windowEnd": 1_952_000, "runIndex": 0},
+            {"trackIndex": 0, "coreFirst": 1_920_000, "coreEnd": 1_984_000,
+             "windowFirst": 1_888_000, "windowEnd": 1_984_000, "runIndex": 0},
+        ],
+        "knownInput": known.unwrap(),
+        "recognitionPolicy": "adaptiveRecoveryV3",
+    });
+    if cfg!(target_os = "macos") {
+        parameters["accelerationPolicy"] = json!("autoMetalV1");
+    }
+    let profile = json!({
+        "profile": "standard",
+        "engine": "whisper.cpp",
+        "backendId": "whisper.cpp",
+        "adapterRevision": 1,
+        "modelSha256": config.model.sha256,
+        "qualityStatus": "unverified",
+    });
+    let profile_json = profile.to_string();
+    let parameters_json = parameters.to_string();
+    let spec_bytes = format!(
+        concat!(
+            r#"{{"meeting_id":{},"kind":"transcription","operation_id":"v4-resume","#,
+            r#""input_analysis_id":null,"input_hash":{},"profile_snapshot":{},"#,
+            r#""parameters":{},"total_units":2}}"#,
+        ),
+        json!(meeting),
+        json!(source.manifest_hash),
+        profile_json,
+        parameters_json,
+    );
+    let spec_hash =
+        mon_core::hash::sha256_hex([b"mon-job-spec-v1".as_slice(), spec_bytes.as_bytes()].concat());
+
+    assert_eq!(
+        stored_spec(storage, &job.id),
+        (profile_json, parameters_json, spec_hash.clone())
+    );
+    assert_eq!(job.spec_hash, spec_hash);
+    assert_eq!(job.total_units, Some(2));
+}
+
+#[test]
+fn v4_fixed_bytes_cold_resume_and_retry_preserve_edited_results() {
+    let (_tmp, root, runtime) = worker_fixture(WORKER);
+    let (storage, meeting, config) = fixture(&root, 124);
+    let admission = Admission::enter(runtime.clone());
+    let job = enqueue(&storage, &meeting, "v4-resume", config.clone(), "standard").unwrap();
+    drop(admission);
+    assert_original_spec(&storage, &meeting, &config, &job);
+    let original_spec = stored_spec(&storage, &job.id);
+    let starts = || std::fs::read_to_string(root.join("window-starts")).unwrap();
+    assert_eq!(storage.acquire_next_job().unwrap().unwrap().id, job.id);
+    assert!(process(&storage, &job.id, &|| false, &|snapshot| {
+        if snapshot.completed_units == 1 && snapshot.state == "running" {
+            storage.request_job_pause(&job.id, "user").unwrap();
+        }
+    })
+    .unwrap()
+    .is_none());
+    let paused = storage.fixed_job_input(&job.id).unwrap();
+    assert_eq!(starts(), "0\n");
+    drop(storage);
+
+    let storage = Storage::open(root.clone()).unwrap();
+    assert_eq!(stored_spec(&storage, &job.id), original_spec);
+    assert_eq!(storage.fixed_job_input(&job.id).unwrap(), paused);
+    storage.resume_job(&job.id).unwrap();
+    assert_eq!(storage.acquire_next_job().unwrap().unwrap().id, job.id);
+    let analysis = process(&storage, &job.id, &|| false, &|_| {})
+        .unwrap()
+        .unwrap();
+    assert_eq!(starts(), "0\n1888000\n");
+    assert_eq!(stored_spec(&storage, &job.id), original_spec);
+    assert_eq!(
+        storage.fixed_job_input(&job.id).unwrap().1.unwrap()["outputs"][0],
+        paused.1.unwrap()["outputs"][0]
+    );
+    let lock = storage.get_meeting(&meeting).unwrap().unwrap().lock_version;
+    storage
+        .commit_analysis_candidate(&meeting, &analysis, lock, false)
+        .unwrap();
+    let current = storage.load_current_analysis(&meeting).unwrap().unwrap();
+    let draft = storage
+        .create_transcript_draft(&meeting, &analysis)
+        .unwrap();
+    let mut payload = draft.payload;
+    payload
+        .utterances
+        .push(crate::storage::drafts::UtteranceEdit {
+            utterance_id: current.utterances[0].id.clone(),
+            effective_text: "保持する手動編集".into(),
+            speaker_ids: vec![],
+        });
+    let edited = storage
+        .save_transcript_draft(&draft.id, draft.lock_version, payload)
+        .unwrap();
+
+    let admission = Admission::enter(runtime);
+    let cancelled = enqueue(&storage, &meeting, "v4-cancel", config.clone(), "standard").unwrap();
+    assert_eq!(
+        storage.acquire_next_job().unwrap().unwrap().id,
+        cancelled.id
+    );
+    assert!(process(&storage, &cancelled.id, &|| false, &|snapshot| {
+        if snapshot.completed_units == 1 && snapshot.state == "running" {
+            storage.request_job_pause(&cancelled.id, "user").unwrap();
+        }
+    })
+    .unwrap()
+    .is_none());
+    let cancelled = storage
+        .finish_job(&cancelled.id, 1, "cancelled", None)
+        .unwrap();
+    assert_eq!(cancelled.state, "cancelled");
+    assert!(cancelled.output_analysis_id.is_none());
+    assert_eq!(
+        storage.load_current_analysis(&meeting).unwrap(),
+        Some(current.clone())
+    );
+    assert_eq!(
+        storage.load_transcript_draft(&meeting).unwrap(),
+        Some(edited.clone())
+    );
+
+    let gate = root.join("fail-second-window");
+    std::fs::write(&gate, b"fixture failure").unwrap();
+    let failed = enqueue(&storage, &meeting, "v4-failure", config, "standard").unwrap();
+    drop(admission);
+    assert_eq!(storage.acquire_next_job().unwrap().unwrap().id, failed.id);
+    assert!(process(&storage, &failed.id, &|| false, &|_| {}).is_err());
+    let failed = storage
+        .finish_job(&failed.id, 1, "failed", Some("engine_failed"))
+        .unwrap();
+    assert!(failed.output_analysis_id.is_none());
+    let saved = storage.fixed_job_input(&failed.id).unwrap();
+    assert_eq!(
+        storage.load_current_analysis(&meeting).unwrap(),
+        Some(current.clone())
+    );
+    assert_eq!(
+        storage.load_transcript_draft(&meeting).unwrap(),
+        Some(edited.clone())
+    );
+
+    std::fs::remove_file(gate).unwrap();
+    let retry = RetryRequest {
+        meeting_id: meeting.clone(),
+        job_id: failed.id.clone(),
+        operation_id: "v4-retry".into(),
+        expected_spec_hash: failed.spec_hash,
+    }
+    .enqueue(&storage)
+    .unwrap();
+    assert_eq!(retry.completed_units, 1);
+    assert_eq!(storage.fixed_job_input(&retry.id).unwrap().1, saved.1);
+    assert_eq!(storage.acquire_next_job().unwrap().unwrap().id, retry.id);
+    assert!(process(&storage, &retry.id, &|| false, &|_| {})
+        .unwrap()
+        .is_some());
+    assert_eq!(starts(), "0\n1888000\n0\n0\n1888000\n1888000\n");
+    assert_eq!(storage.fixed_job_input(&failed.id).unwrap(), saved);
+    assert_eq!(
+        storage.load_current_analysis(&meeting).unwrap(),
+        Some(current)
+    );
+    assert_eq!(
+        storage.load_transcript_draft(&meeting).unwrap(),
+        Some(edited)
+    );
+}

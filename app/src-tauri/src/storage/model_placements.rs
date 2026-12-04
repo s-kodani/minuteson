@@ -1,8 +1,8 @@
 //! Metadata is fixed before copy. File readiness records verified placement,
 //! not engine compatibility; package readiness is never granted by this module.
 use super::*;
-use crate::model_placement::{CatalogEntry, PlacementReceipt};
 use mon_models::placement::PlacementRecord;
+use mon_models::placement::{CatalogEntry, PlacementReceipt};
 
 fn bytes(record: &PlacementRecord) -> Result<(String, String), String> {
     record.validate()?;
@@ -298,7 +298,7 @@ impl Storage {
                     source_type: record.source_type().into(),
                     download: record.download.as_ref().map(|origin| {
                         let (operation, recipe) = origin.identity();
-                        crate::model_placement::DownloadIdentity {
+                        mon_models::placement::DownloadIdentity {
                             operation_id: operation.into(),
                             recipe_hash: recipe.into(),
                         }
@@ -312,12 +312,12 @@ impl Storage {
                         .filter(|file| {
                             !matches!(
                                 file.role,
-                                crate::model_inspection::Role::Executable
-                                    | crate::model_inspection::Role::RuntimeLibrary
-                                    | crate::model_inspection::Role::Notice
+                                mon_models::package::Role::Executable
+                                    | mon_models::package::Role::RuntimeLibrary
+                                    | mon_models::package::Role::Notice
                             )
                         })
-                        .map(|file| crate::model_placement::ModelFileIdentity {
+                        .map(|file| mon_models::placement::ModelFileIdentity {
                             role: file.role,
                             size: file.actual_size,
                             sha256: file.actual_hash.clone(),

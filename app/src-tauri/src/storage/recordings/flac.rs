@@ -22,8 +22,10 @@ pub(in crate::storage) mod relocation;
 use files::{Directory, Identity, Stamp};
 pub(in crate::storage) use inventory::{inspect_workspaces, WorkspaceFiles};
 #[cfg(all(test, target_os = "macos"))]
+#[path = "../../storage_integration_tests/retained/recordings/flac/dense_tests.rs"]
 mod dense_tests;
 #[cfg(test)]
+#[path = "../../storage_integration_tests/retained/recordings/flac/tests.rs"]
 pub(super) mod tests;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

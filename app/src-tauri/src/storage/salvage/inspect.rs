@@ -120,7 +120,7 @@ fn scan(
 struct Inspection<'a, F> {
     plan: Plan,
     stage: Directory,
-    model_stage: crate::model_placement::fs::Directory,
+    model_stage: mon_models::placement::files::fs::Directory,
     data_root: &'a Path,
     checked_bytes: u64,
     capacity_error: Option<String>,
@@ -192,7 +192,7 @@ impl<F: Fn() -> bool> Inspection<'_, F> {
         let size = u64::try_from(asset.size).map_err(err)?;
         // Open the source and check path, layout and frame count before
         // creating a staged file. Revalidate the SHA during the actual copy.
-        let mut input = crate::model_inspection::Source::open(self.data_root, relative)?;
+        let mut input = mon_models::package::Source::open(self.data_root, relative)?;
         if voice {
             let clip = crate::audio::VerifiedAudio::open_cancellable(
                 input.file.try_clone().map_err(err)?,
@@ -651,13 +651,13 @@ impl<F: Fn() -> bool> Inspection<'_, F> {
         let end: i64 = r.get(9).map_err(err)?;
         if !id(&sid)
             || !jobs::valid_hash(&model)
-            || extractor != crate::voice::EXTRACTOR
+            || extractor != mon_core::media::voice_identity::EXTRACTOR
             || start < 0
             || end <= start
         {
             return Err("登録した声のサンプルを読み取れませんでした".into());
         }
-        crate::voice::decode(&vector, usize::try_from(dimension).map_err(err)?)?;
+        mon_core::media::voice_identity::decode(&vector, usize::try_from(dimension).map_err(err)?)?;
         let original: Option<String> = r.get(5).map_err(err)?;
         let source_analysis: Option<String> = r.get(6).map_err(err)?;
         let _source_track: Option<String> = r.get(7).map_err(err)?;
@@ -811,8 +811,8 @@ impl<F: Fn() -> bool> Inspection<'_, F> {
             let result = (|| -> Result<PlacementRecord, String> {
                 let old = old.as_deref().filter(|id_value| id(id_value)).ok_or("モデルを特定できませんでした")?;
                 let root = root.as_ref().map_err(Clone::clone)?.as_ref().ok_or("元のモデル保存先が不明です")?;
-                let anchor = crate::model_placement::fs::Directory::open_existing(root)?;
-                let source = crate::model_placement::fs::Directory::open_existing(&anchor.path().join(old))?;
+                let anchor = mon_models::placement::files::fs::Directory::open_existing(root)?;
+                let source = mon_models::placement::files::fs::Directory::open_existing(&anchor.path().join(old))?;
                 let json: String = r.get(2).map_err(err)?;
                 let hash: String = r.get(3).map_err(err)?;
                 if json.len() > 65_536 || mon_core::hash::sha256_hex(json.as_bytes()) != hash {
@@ -823,7 +823,7 @@ impl<F: Fn() -> bool> Inspection<'_, F> {
                 if record.package_id != old {
                     return Err("モデルの所属が一致しません".into());
                 }
-                let report = crate::model_inspection::inspect(source.path(), self.cancelled)?;
+                let report = mon_models::package::inspect(source.path(), self.cancelled)?;
                 if report.review_hash != record.review_hash {
                     return Err("モデルのファイルが確認済みの内容と一致しません".into());
                 }
@@ -835,7 +835,7 @@ impl<F: Fn() -> bool> Inspection<'_, F> {
                 record.download = None;
                 record.validate()?;
                 let target = self.model_stage.child(&record.package_id, true)?;
-                crate::model_placement::copy_package(source.path(), &report, &target, None, self.cancelled)?;
+                mon_models::placement::files::copy_package(source.path(), &report, &target, None, self.cancelled)?;
                 anchor.verify()?;
                 source.verify()?;
                 self.checked_bytes = add_bytes(self.checked_bytes, add_bytes(report.total_bytes, 65536)?)?;
@@ -950,7 +950,7 @@ pub(crate) fn inspect(
     let mut scan_state = Inspection {
         plan,
         stage,
-        model_stage: crate::model_placement::fs::Directory::root(&models.path)?,
+        model_stage: mon_models::placement::files::fs::Directory::root(&models.path)?,
         data_root: &source_root,
         checked_bytes: 0,
         capacity_error: None,

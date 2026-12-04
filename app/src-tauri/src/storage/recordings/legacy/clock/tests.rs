@@ -1,5 +1,6 @@
 use super::*;
 use crate::storage::recordings::{load_session, tests::saved_probe_fixture};
+use crate::storage::test_support::canonical_document;
 use crate::storage::Storage;
 use serde_json::{json, Value};
 use sha2::Digest;
@@ -55,13 +56,6 @@ pub(super) fn unpublished(storage: &Storage, meeting: &str, session: &str) {
             .unwrap();
         assert_eq!(count, 0, "{table}");
     }
-}
-
-pub(super) fn canonical_document(storage: &Storage, meeting: &str) -> Value {
-    let relative: String = storage.connection.lock().unwrap().query_row(
-        "SELECT f.relative_path FROM meeting_audio_commits a JOIN file_assets f ON f.id=a.manifest_asset_id WHERE a.meeting_id=?1",
-        [meeting], |row| row.get(0)).unwrap();
-    serde_json::from_slice(&std::fs::read(storage.root().join(relative)).unwrap()).unwrap()
 }
 
 // The exported Swift fixtures predate a native session. Bind their synthetic
@@ -498,19 +492,23 @@ fn corrected_capture_current_backup_preserves_canonical_wave_timing_and_playback
     let original = storage.recorded_audio_plan(&meeting).unwrap();
     let archive = output.path().join("clock.monbackup");
     storage
-        .create_backup_archive(&archive, &crate::test_support::never_cancelled)
+        .create_backup_archive(&archive, &crate::storage::test_support::never_cancelled)
         .unwrap();
     let target = Storage::open(target_root.path().into()).unwrap();
     let neighbor = target.create_meeting("既存会議を保持").unwrap();
     let prepared = target
-        .prepare_additive_restore(&archive, &crate::test_support::never_cancelled, &|_| {})
+        .prepare_additive_restore(
+            &archive,
+            &crate::storage::test_support::never_cancelled,
+            &|_| {},
+        )
         .unwrap();
     let confirmation = prepared.preview().confirmation_id;
     let receipt = prepared
         .publish(
             &target,
             &confirmation,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
             &|_| {},
         )
         .unwrap();

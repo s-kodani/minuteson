@@ -165,7 +165,7 @@ fn canonical_meeting_and_interval_playback_publish_16khz_pcm() {
                     end_us,
                     expected_duration_us: 1000000,
                 },
-                &crate::test_support::never_cancelled,
+                &crate::storage::test_support::never_cancelled,
             )
             .unwrap();
         let info = store.insert_interval(audio).unwrap();
@@ -273,7 +273,7 @@ fn changed_canonical_pcm_is_rejected_without_changing_transcript() {
     let plan = storage.canonical_audio_plan(&meeting).unwrap();
     let path = storage.meeting_mix_path(&meeting, &plan.tracks[0]).unwrap();
     crate::audio::reuse::release_all();
-    crate::local_engine::verification::release(&path).unwrap();
+    mon_native::file_verification::verification::release(&path).unwrap();
     let mut bytes = std::fs::read(&path).unwrap();
     *bytes.last_mut().unwrap() ^= 1;
     std::fs::write(&path, bytes).unwrap();

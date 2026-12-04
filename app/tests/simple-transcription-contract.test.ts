@@ -59,5 +59,5 @@ test("automatic utterance publication checks ownership and commits head and stag
   assert.match(storage, /publication_state='committed'/);
   assert.match(storage, /UPDATE meetings SET current_analysis_id=\?1/);
   assert.match(storage, /tx.commit\(\)/);
-  assert.match(native("analysis_flow.rs"), /storage.complete_analysis_flow\(flow\)/);
+  assert.match(native("analysis_flow.rs"), /storage\s*\.complete_analysis_flow\(flow[,)]/);
 });

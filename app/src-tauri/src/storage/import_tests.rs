@@ -78,10 +78,7 @@ fn wav_for(info: &AudioInfo) -> Vec<u8> {
     h.extend_from_slice(&data);
     h
 }
-pub(in crate::storage) fn pending(
-    s: &Storage,
-    operation: &str,
-) -> (ImportSnapshot, PathBuf, ImportManifest) {
+pub(crate) fn pending(s: &Storage, operation: &str) -> (ImportSnapshot, PathBuf, ImportManifest) {
     pending_configured(s, operation, &audio_import::ImportOptions::default())
 }
 pub(in crate::storage) fn pending_configured(
@@ -765,7 +762,7 @@ fn import_rejects_flac_relabelled_as_decoded_caf_with_matching_hash_and_geometry
         0,
         manifest.info.frames,
         &replacement,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
         &|_| {},
     )
     .unwrap();
@@ -961,7 +958,7 @@ fn fake_helper(root: &Path) -> Fingerprint {
     )
     .unwrap();
     std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).unwrap();
-    Fingerprint::capture(&helper, &crate::test_support::never_cancelled).unwrap()
+    Fingerprint::capture(&helper, &crate::storage::test_support::never_cancelled).unwrap()
 }
 #[cfg(unix)]
 #[test]
@@ -976,7 +973,7 @@ fn import_cancellation_cleans_only_uncommitted_copy_and_conversion() {
             &original,
             &helper,
             s.import_scratch().unwrap(),
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
         .unwrap_or_else(|error| panic!("{phase}: {error}"));
         let stop = Cell::new(false);
@@ -1020,7 +1017,7 @@ fn inspected_source_changes_and_duplicate_starts_never_delete_an_active_import()
         &original,
         &helper,
         s.import_scratch().unwrap(),
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
     let (active, created) = s
@@ -1041,7 +1038,7 @@ fn inspected_source_changes_and_duplicate_starts_never_delete_an_active_import()
         &helper,
         "会議",
         "same",
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
         &|_, _| {}
     )
     .is_err());
@@ -1057,7 +1054,7 @@ fn inspected_source_changes_and_duplicate_starts_never_delete_an_active_import()
         &original,
         &helper,
         s.import_scratch().unwrap(),
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
     std::fs::write(&original, b"changed").unwrap();
@@ -1067,7 +1064,7 @@ fn inspected_source_changes_and_duplicate_starts_never_delete_an_active_import()
         &helper,
         "変更",
         "changed",
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
         &|_, _| {}
     )
     .is_err());
@@ -1081,7 +1078,7 @@ fn native_import_all_formats_are_content_detected_and_survive_external_source_mo
     use std::process::Command;
     let helper = Fingerprint::capture(
         Path::new(&std::env::var("MON_IMPORT_HELPER").unwrap()),
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
     let ffmpeg = std::env::var("MON_IMPORT_FFMPEG").unwrap();
@@ -1114,7 +1111,7 @@ fn native_import_all_formats_are_content_detected_and_survive_external_source_mo
             &source,
             &helper,
             s.import_scratch().unwrap(),
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
         .unwrap_or_else(|error| panic!("{name}: {error}"));
         assert_eq!(
@@ -1134,7 +1131,7 @@ fn native_import_all_formats_are_content_detected_and_survive_external_source_mo
             &helper,
             "実復号試験",
             name,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
             &|_, _| {},
         )
         .unwrap();
@@ -1212,7 +1209,7 @@ fn native_import_all_formats_are_content_detected_and_survive_external_source_mo
         &video,
         &helper,
         s.import_scratch().unwrap(),
-        &crate::test_support::never_cancelled
+        &crate::storage::test_support::never_cancelled
     )
     .is_err());
     std::fs::write(root.path().join("broken.wav"), b"not audio").unwrap();
@@ -1220,7 +1217,7 @@ fn native_import_all_formats_are_content_detected_and_survive_external_source_mo
         &root.path().join("broken.wav"),
         &helper,
         s.import_scratch().unwrap(),
-        &crate::test_support::never_cancelled
+        &crate::storage::test_support::never_cancelled
     )
     .is_err());
     assert!(s.list_meetings().unwrap().is_empty());

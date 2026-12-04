@@ -17,7 +17,7 @@ pub(in crate::storage::backup) fn cached_archive(
         populate(&storage);
         let archive = output.path().join("fixture.monbackup");
         storage
-            .create_backup_archive(&archive, &crate::test_support::never_cancelled)
+            .create_backup_archive(&archive, &crate::storage::test_support::never_cancelled)
             .unwrap();
         std::fs::read(archive).unwrap()
     });
@@ -86,7 +86,7 @@ fn meeting_source(storage: &Storage, operation: &str, mixed: bool) -> String {
 fn write(storage: &Storage, dir: &Path) -> (PathBuf, BackupReceipt) {
     let path = dir.join("meeting.monbackup");
     let receipt = storage
-        .create_backup_archive(&path, &crate::test_support::never_cancelled)
+        .create_backup_archive(&path, &crate::storage::test_support::never_cancelled)
         .unwrap();
     (path, receipt)
 }
@@ -95,7 +95,7 @@ fn verified(path: &Path, dir: &Path) -> VerifiedArchive {
     read(
         &mut File::open(path).unwrap(),
         dir,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap()
 }
@@ -324,7 +324,7 @@ fn written_archive_readback_matches_receipt_and_rejects_changed_payload() {
         &bytes[header_size..data_start],
         &manifest.entries,
         receipt.size,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap_err();
     assert!(error.contains("ハッシュ"));

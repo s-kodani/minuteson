@@ -362,3 +362,16 @@ mod tests {
         assert_eq!(notifications[2].stage, "relocation_verify_target");
     }
 }
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnalysisPreparationProgress {
+    pub meeting_title: String,
+    pub meeting_id: String,
+    pub operation_id: String,
+    pub phase: String,
+    pub completed: Option<u64>,
+    pub total: Option<u64>,
+    pub started_at_ms: i64,
+    pub sequence: u64,
+}

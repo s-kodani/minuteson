@@ -5,6 +5,54 @@ use crate::recipe::DownloadOrigin;
 use mon_contracts::{PackageManifest, Target};
 use serde::{Deserialize, Serialize};
 
+#[cfg(any(unix, windows))]
+pub mod files;
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlacementReceipt {
+    pub package_id: String,
+    pub review_hash: String,
+    pub total_bytes: u64,
+    pub placement_recorded: bool,
+    pub engine_compatibility: String,
+    pub ready: bool,
+}
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogEntry {
+    pub package_id: String,
+    pub source_type: String,
+    pub download: Option<DownloadIdentity>,
+    pub model_name: String,
+    pub model_version: String,
+    pub quantization: Option<String>,
+    pub model_files: Vec<ModelFileIdentity>,
+    pub engine: String,
+    pub engine_version: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backend_id: Option<String>,
+    pub total_bytes: u64,
+    pub placement_recorded: bool,
+    pub body_removed: bool,
+    pub cleanup_pending: bool,
+    pub ready: bool,
+    pub review_hash: String,
+    pub compatibility: Option<crate::compatibility::CheckSummary>,
+}
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelFileIdentity {
+    pub role: mon_contracts::Role,
+    pub size: u64,
+    pub sha256: String,
+}
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadIdentity {
+    pub operation_id: String,
+    pub recipe_hash: String,
+}
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct PlacementRecord {
