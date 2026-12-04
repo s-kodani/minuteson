@@ -1,5 +1,6 @@
 use super::*;
-use crate::storage::RecordingConfig;
+use crate::analysis_worker::AnalysisController;
+use crate::storage::{RecordingConfig, Storage};
 use serde_json::{json, Value};
 
 fn fixture(storage: &Storage) -> (String, String, std::path::PathBuf) {
@@ -102,21 +103,19 @@ fn delayed_other_meeting_history_does_not_hold_the_cache_registry() {
     archive
         .page_scoped(&storage, &analysis, None, &|| true)
         .unwrap();
-    let handle = archive.0.lock().unwrap().get(&owner).unwrap().value.clone();
-    let held = handle.lock().unwrap();
-    archive.evict(Some(&other)).unwrap();
-    let page: Value = serde_json::to_value(
-        archive
-            .page_scoped(&storage, &analysis, Some(&owner), &|| false)
-            .unwrap(),
-    )
-    .unwrap();
-    assert!(page["recordings"].is_array());
-    drop(held);
-    assert_eq!(
-        archive.0.lock().unwrap().get(&owner).unwrap().meeting,
-        meeting
-    );
+    archive
+        .with_cached_entry_held_for_test(&owner, |archive| {
+            archive.evict(Some(&other)).unwrap();
+            let page: Value = serde_json::to_value(
+                archive
+                    .page_scoped(&storage, &analysis, Some(&owner), &|| false)
+                    .unwrap(),
+            )
+            .unwrap();
+            assert!(page["recordings"].is_array());
+        })
+        .unwrap();
+    assert_eq!(archive.cached_meeting_for_test(&owner).unwrap(), meeting);
 }
 
 #[test]

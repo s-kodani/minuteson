@@ -1,5 +1,5 @@
 use super::*;
-use crate::storage::{test_support::saved_probe_fixture, Storage};
+use mon_storage::storage::{test_support::saved_probe_fixture, Storage};
 use serde_json::{json, Value};
 use std::fs;
 #[cfg(unix)]
@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 const OWNER: &str = "735027d4-a03e-43d3-830a-21e767dfaf88";
 
-pub(crate) fn record(owner: &str, sequence: u64, sealed: bool) -> Value {
+pub fn record(owner: &str, sequence: u64, sealed: bool) -> Value {
     let lane = |name: &str| {
         let status = |seq: u64| {
             let recovered = seq % 2 == 0;

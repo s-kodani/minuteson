@@ -51,7 +51,7 @@ pub(crate) async fn get_archived_recording_input_notices(
             app.state::<input_status::archived::ArchivedInputs>()
                 .page_scoped(
                     &app.state::<Storage>(),
-                    &analysis,
+                    &*analysis,
                     after_session_id.as_deref(),
                     &visible,
                 )
@@ -90,7 +90,7 @@ pub(crate) async fn get_archived_recording_input_notice_rows(
                 )
             };
             app.state::<input_status::archived::ArchivedInputs>()
-                .selected(&app.state::<Storage>(), &analysis, targets, &visible)
+                .selected(&app.state::<Storage>(), &*analysis, targets, &visible)
                 .map(NoticeReply::ready)
                 .or_else(|error| {
                     if error == input_status::archived::PAUSED {

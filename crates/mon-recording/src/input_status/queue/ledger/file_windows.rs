@@ -1,7 +1,6 @@
 //! Single-writer, atomic Windows notification ledger. The directory and lock
 //! deny rename/replacement; a failed commit permanently fences this writer.
-use crate::windows_files as win;
-use sha2::{Digest, Sha256};
+use mon_native::windows_files as win;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::{
     fs::{File, OpenOptions},

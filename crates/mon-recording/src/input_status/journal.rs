@@ -5,7 +5,7 @@ use super::{history::History, Publication};
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::Read;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use std::path::Path;
 
 const LIMIT: u64 = 65 * 1024;
@@ -20,7 +20,7 @@ pub(super) struct Record {
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Retained {
+pub struct Retained {
     schema_version: u8,
     owner_id: String,
     revision: u64,
@@ -67,33 +67,34 @@ pub(super) fn parse(bytes: &[u8], owner: &str) -> Result<Record, String> {
     Ok(record)
 }
 
-pub(crate) struct Reader {
+pub struct Reader {
     directory: File,
     previous: Option<Record>,
 }
 
 impl Reader {
-    #[cfg(test)]
-    pub(crate) fn pin(directory: &Path) -> Result<Self, String> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn pin(directory: &Path) -> Result<Self, String> {
         Ok(Self {
-            directory: crate::input_levels::open_capture_directory(directory)?,
+            directory: mon_media::input_levels::open_capture_directory(directory)?,
             previous: None,
         })
     }
 
-    pub(crate) fn pin_at(directory: &File) -> Result<Self, String> {
+    pub fn pin_at(directory: &File) -> Result<Self, String> {
         Ok(Self {
             directory: directory.try_clone().map_err(|e| e.to_string())?,
             previous: None,
         })
     }
 
-    pub(crate) fn read(&mut self, owner: &str) -> Result<Retained, String> {
+    pub fn read(&mut self, owner: &str) -> Result<Retained, String> {
         let record = self.read_record(owner)?;
         Ok(record.retained())
     }
     pub(super) fn read_record(&mut self, owner: &str) -> Result<Record, String> {
-        let file = crate::input_levels::open_capture_file_at(&self.directory, "input-events.json")?;
+        let file =
+            mon_media::input_levels::open_capture_file_at(&self.directory, "input-events.json")?;
         let before = file.metadata().map_err(|e| e.to_string())?;
         if !before.is_file() || before.len() > LIMIT {
             return Err("録音入力の保存履歴のファイルが不正です".into());
@@ -115,7 +116,7 @@ impl Reader {
             .map_err(|e| e.to_string())?;
         let read_end = file.metadata().map_err(|e| e.to_string())?;
         let after =
-            crate::input_levels::open_capture_file_at(&self.directory, "input-events.json")?
+            mon_media::input_levels::open_capture_file_at(&self.directory, "input-events.json")?
                 .metadata()
                 .map_err(|e| e.to_string())?;
         if bytes.len() as u64 != before.len()
@@ -174,8 +175,8 @@ impl Reader {
     }
 }
 
-#[cfg(test)]
-pub(crate) trait RecordingInputHistory {
+#[cfg(any(test, feature = "test-support"))]
+pub trait RecordingInputHistory {
     fn recording_input_history(
         &self,
         meeting_id: &str,
@@ -183,8 +184,8 @@ pub(crate) trait RecordingInputHistory {
     ) -> Result<Retained, String>;
 }
 
-#[cfg(test)]
-impl RecordingInputHistory for crate::storage::Storage {
+#[cfg(any(test, feature = "test-support"))]
+impl RecordingInputHistory for mon_storage::storage::Storage {
     fn recording_input_history(
         &self,
         meeting_id: &str,
