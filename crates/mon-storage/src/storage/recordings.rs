@@ -14,10 +14,8 @@ mod manifest;
 pub(crate) mod partial;
 #[cfg(any(unix, windows))]
 pub mod wav;
-#[cfg(all(test, unix))]
-pub(crate) use flac::tests::{
-    partial_fixture as partial_test_fixture, Fixture as PartialTestFixture,
-};
+#[cfg(all(unix, any(test, feature = "test-support")))]
+pub use flac::tests::{partial_fixture as partial_test_fixture, Fixture as PartialTestFixture};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
