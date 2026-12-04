@@ -2,7 +2,12 @@ pub(crate) mod commands;
 
 use crate::session::{RecordingPhase, RecordingSnapshot, SessionStore};
 use crate::storage::{RecordingConfig, Storage};
-use mon_recording::{admission::prepare_initial_generation, session::require_level_session};
+pub(crate) use mon_recording::capture_process::capture_backend;
+use mon_recording::{
+    admission::prepare_initial_generation,
+    capture_process::{self, manifest_error, manifest_state},
+    session::require_level_session,
+};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -24,7 +29,7 @@ struct ActiveCapture {
     selection_revision: u64,
     microphone_uid: Option<String>,
     #[cfg(windows)]
-    _job: crate::local_engine::windows::Job,
+    _job: mon_native::windows_job::Job,
 }
 
 #[derive(Default)]
@@ -43,51 +48,6 @@ fn publish_after_unlock<G, T>(
     snapshot
 }
 
-fn recording_command(
-    binary: &Path,
-    output: &Path,
-    parent_pid: u32,
-    microphone_uid: Option<&str>,
-    scope: &crate::capture_scope::CaptureScope,
-    session_id: &str,
-) -> Result<Command, String> {
-    scope.validate()?;
-    if !crate::input_levels::valid_owner(session_id) {
-        return Err("入力確認の録音IDが不正です".into());
-    }
-    let mut command = Command::new(binary);
-    mon_native::process::configure(&mut command, mon_native::process::Purpose::Capture);
-    command
-        .arg("--capture-format")
-        .arg("wav-v1")
-        .arg("--output")
-        .arg(output)
-        .arg("--mode")
-        .arg(&scope.mode)
-        .arg("--backend")
-        .arg(capture_backend())
-        .arg("--scenario")
-        .arg(format!("mon-app-{}", scope.mode))
-        .arg("--stop-on-file")
-        .arg("--parent-pid")
-        .arg(parent_pid.to_string())
-        .arg("--until-stopped")
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
-    if let Some(uid) = microphone_uid {
-        command.arg("--microphone-uid").arg(uid);
-    }
-    command.arg("--input-level-owner").arg(session_id);
-    if let Some(identity) = &scope.application {
-        command
-            .arg("--pid")
-            .arg(identity.pid.to_string())
-            .arg("--application-identity")
-            .arg(serde_json::to_string(identity).map_err(|e| e.to_string())?);
-    }
-    Ok(command)
-}
-
 fn spawn_capture(
     binary: &Path,
     output: &Path,
@@ -98,74 +58,32 @@ fn spawn_capture(
 ) -> Result<ActiveCapture, String> {
     let writes = crate::recording_writes::WriteReader::pin(output)?;
     let input_status = crate::input_status::StatusReader::pin(output)?;
-    let mut command = recording_command(
+    let context = crate::internal_logs::Context {
+        category: "recording".into(),
+        meeting_id: Some(meeting_id.to_owned()),
+        operation_id: Some(session_id.to_owned()),
+        ..Default::default()
+    };
+    let process = capture_process::spawn(
         binary,
         output,
-        std::process::id(),
         microphone_uid,
         scope,
         session_id,
+        move |value| {
+            crate::internal_logs::detail(
+                context.clone(),
+                "recording",
+                "info",
+                Duration::ZERO,
+                value,
+            )
+        },
     )?;
-    command.arg("--generation-lease");
-    #[cfg(windows)]
-    let job = {
-        use std::os::windows::process::CommandExt;
-        use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
-        crate::local_engine::windows::initialize().map_err(|e| e.to_string())?;
-        command.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
-        crate::local_engine::windows::Job::new().map_err(|e| e.to_string())?
-    };
-    #[cfg(not(windows))]
-    let job = ();
-    let mut child = command.spawn().map_err(|error| error.to_string())?;
-    if let Some(stderr) = child.stderr.take() {
-        let context = crate::internal_logs::Context {
-            category: "recording".into(),
-            meeting_id: Some(meeting_id.to_owned()),
-            operation_id: Some(session_id.to_owned()),
-            ..Default::default()
-        };
-        std::thread::spawn(move || {
-            use std::io::BufRead;
-            let mut input = std::io::BufReader::new(stderr);
-            let mut line = Vec::new();
-            loop {
-                line.clear();
-                match std::io::Read::by_ref(&mut input)
-                    .take(mon_native::process::Purpose::Capture.policy().stderr_bytes + 1)
-                    .read_until(b'\n', &mut line)
-                {
-                    Ok(0) | Err(_) => break,
-                    _ => {}
-                }
-                if line.len() as u64 > mon_native::process::Purpose::Capture.policy().stderr_bytes {
-                    continue;
-                }
-                if let Ok(value) = std::str::from_utf8(&line) {
-                    if value.starts_with("mon_capture_") {
-                        crate::internal_logs::detail(
-                            context.clone(),
-                            "recording",
-                            "info",
-                            Duration::ZERO,
-                            value.trim(),
-                        );
-                    }
-                }
-            }
-        });
-    }
-
-    #[cfg(windows)]
-    if let Err(error) = job.assign_and_resume(&child) {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(error.to_string());
-    }
     Ok(ActiveCapture {
         session_id: session_id.to_owned(),
         output: output.to_owned(),
-        child: Arc::new(Mutex::new(child)),
+        child: Arc::new(Mutex::new(process.child)),
         stop_operation_id: None,
         level_directory: output.to_owned(),
         levels: Default::default(),
@@ -174,16 +92,8 @@ fn spawn_capture(
         selection_revision: 0,
         microphone_uid: microphone_uid.map(str::to_owned),
         #[cfg(windows)]
-        _job: job,
+        _job: process.job,
     })
-}
-
-pub(crate) fn capture_backend() -> &'static str {
-    if cfg!(target_os = "windows") {
-        "wasapi"
-    } else {
-        "coreaudio"
-    }
 }
 
 #[derive(serde::Serialize)]
@@ -992,28 +902,6 @@ mod tests {
             });
         }
     }
-    #[test]
-    #[cfg(unix)]
-    fn segmented_manifest_monitor_preserves_large_state_and_bounded_error() {
-        let root = tempfile::tempdir().unwrap();
-        let status = |lane| {
-            serde_json::json!({"schemaVersion":2,"ownerId":SESSION,"lane":lane,
-            "sealedSegments":0,"sealedFrames":0,"lastEntrySHA256":null,"producerClosed":false,"failure":null})
-        };
-        let mut value = serde_json::json!({"schemaVersion":4,"inputDiagnosticsState":"unavailable","recordingOwnerId":SESSION,"state":"failed",
-            "errors":["storage failed"],"microphone":{"rawSegments":status("microphone")},
-            "system":{"rawSegments":status("system")},"padding":"x".repeat(256*1024)});
-        std::fs::write(root.path().join("manifest.json"), value.to_string()).unwrap();
-        assert_eq!(manifest_state(root.path()).as_deref(), Some("failed"));
-        assert_eq!(
-            manifest_error(root.path()).as_deref(),
-            Some("storage failed")
-        );
-        value.as_object_mut().unwrap().remove("recordingOwnerId");
-        std::fs::write(root.path().join("manifest.json"), value.to_string()).unwrap();
-        assert!(manifest_state(root.path()).is_none());
-        assert!(manifest_error(root.path()).is_none());
-    }
 
     #[test]
     #[cfg(unix)]
@@ -1100,108 +988,6 @@ mod tests {
     }
 
     #[test]
-    fn invalid_level_owner_never_becomes_a_capture_command() {
-        let scope = crate::capture_scope::CaptureScope {
-            mode: "system".into(),
-            application: None,
-        };
-        for id in [
-            "../outside",
-            "735027d4-a03e-13d3-830a-21e767dfaf88",
-            "735027d4-a03e-43d3-030a-21e767dfaf88",
-        ] {
-            assert!(recording_command(
-                Path::new("/tmp/probe"),
-                Path::new("/tmp/output"),
-                1234,
-                Some("usb"),
-                &scope,
-                id
-            )
-            .is_err());
-        }
-    }
-
-    #[test]
-    fn product_recording_waits_for_stop_or_parent_exit_without_a_duration_deadline() {
-        let binary = Path::new("/tmp/mon-command-test/probe");
-        let output = Path::new("/tmp/mon-command-test/audio with spaces");
-        let scope = crate::capture_scope::CaptureScope {
-            mode: "system".into(),
-            application: None,
-        };
-        let command = recording_command(
-            binary,
-            output,
-            1234,
-            Some("USB input/名前 with spaces"),
-            &scope,
-            SESSION,
-        )
-        .unwrap();
-        assert_eq!(command.get_program(), binary.as_os_str());
-        let arguments: Vec<_> = command.get_args().collect();
-        let expected = [
-            "--capture-format",
-            "wav-v1",
-            "--output",
-            output.to_str().unwrap(),
-            "--mode",
-            "system",
-            "--backend",
-            if cfg!(windows) { "wasapi" } else { "coreaudio" },
-            "--scenario",
-            "mon-app-system",
-            "--stop-on-file",
-            "--parent-pid",
-            "1234",
-            "--until-stopped",
-            "--microphone-uid",
-            "USB input/名前 with spaces",
-            "--input-level-owner",
-            SESSION,
-        ];
-        assert_eq!(
-            arguments,
-            expected
-                .iter()
-                .map(std::ffi::OsStr::new)
-                .collect::<Vec<_>>()
-        );
-        assert!(!arguments.contains(&std::ffi::OsStr::new("--duration")));
-    }
-
-    #[test]
-    fn automatic_microphone_command_omits_fixed_uid_but_keeps_owner() {
-        let scope = crate::capture_scope::CaptureScope {
-            mode: "system".into(),
-            application: None,
-        };
-        let command = recording_command(
-            Path::new("/tmp/probe"),
-            Path::new("/tmp/output"),
-            1234,
-            None,
-            &scope,
-            SESSION,
-        )
-        .unwrap();
-        let args: Vec<_> = command
-            .get_args()
-            .map(|arg| arg.to_str().unwrap())
-            .collect();
-        assert!(!args.contains(&"--microphone-uid"));
-        assert_eq!(
-            args[args
-                .iter()
-                .position(|arg| *arg == "--input-level-owner")
-                .unwrap()
-                + 1],
-            SESSION
-        );
-    }
-
-    #[test]
     fn microphone_selection_request_replaces_only_owned_bounded_policy() {
         let directory = tempfile::tempdir().unwrap();
         publish_microphone_selection(directory.path(), SESSION, 1, Some("usb-123")).unwrap();
@@ -1283,61 +1069,6 @@ mod tests {
             result.fallback_reason.as_deref(),
             Some("application_input_unavailable")
         );
-    }
-
-    #[test]
-    fn application_command_binds_the_process_instance_as_one_json_argument() {
-        let identity = crate::capture_scope::ApplicationIdentity {
-            pid: 456,
-            bundle_identifier: "com.example.名前 with spaces".into(),
-            launch_time_us: 1791100000000001,
-        };
-        let scope = crate::capture_scope::CaptureScope {
-            mode: "application".into(),
-            application: Some(identity.clone()),
-        };
-        let command = recording_command(
-            Path::new("/tmp/probe"),
-            Path::new("/tmp/output"),
-            1234,
-            Some("usb"),
-            &scope,
-            SESSION,
-        )
-        .unwrap();
-        let args: Vec<_> = command.get_args().map(|a| a.to_str().unwrap()).collect();
-        let value = |flag: &str| args[args.iter().position(|a| *a == flag).unwrap() + 1];
-        assert_eq!(value("--mode"), "application");
-        assert_eq!(value("--scenario"), "mon-app-application");
-        assert_eq!(value("--pid"), "456");
-        assert_eq!(
-            serde_json::from_str::<crate::capture_scope::ApplicationIdentity>(value(
-                "--application-identity"
-            ))
-            .unwrap(),
-            identity
-        );
-        assert_eq!(
-            args.iter()
-                .filter(|a| **a == "--application-identity")
-                .count(),
-            1
-        );
-        assert!(!args.contains(&"--duration"));
-        assert!(args.contains(&"--until-stopped"));
-        let malformed = crate::capture_scope::CaptureScope {
-            mode: "system".into(),
-            application: scope.application,
-        };
-        assert!(recording_command(
-            Path::new("/tmp/probe"),
-            Path::new("/tmp/output"),
-            1234,
-            Some("usb"),
-            &malformed,
-            SESSION
-        )
-        .is_err());
     }
 }
 
@@ -1459,43 +1190,6 @@ fn notify_session(app: &AppHandle) {
     });
 }
 
-fn manifest_state(output: &Path) -> Option<String> {
-    let manifest = manifest_bytes(output)?;
-    let value: serde_json::Value = serde_json::from_slice(&manifest).ok()?;
-    value.get("state")?.as_str().map(str::to_owned)
-}
-
-fn manifest_error(output: &Path) -> Option<String> {
-    let bytes = manifest_bytes(output)?;
-    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    let details = value
-        .get("errors")?
-        .as_array()?
-        .iter()
-        .filter_map(|error| error.as_str())
-        .take(3)
-        .collect::<Vec<_>>()
-        .join("; ");
-    if details.is_empty() {
-        None
-    } else {
-        Some(details.chars().take(400).collect())
-    }
-}
-
-fn manifest_bytes(output: &Path) -> Option<Vec<u8>> {
-    let file = File::open(output.join("manifest.json")).ok()?;
-    if file.metadata().ok()?.len() > crate::capture_manifest::MAX_BYTES {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    file.take(crate::capture_manifest::MAX_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    crate::capture_manifest::validate_size(&bytes).ok()?;
-    Some(bytes)
-}
-
 fn watch_probe(
     app: AppHandle,
     session_id: String,
@@ -1527,23 +1221,12 @@ fn watch_probe(
         let mut cursor = crate::storage::recordings::wav::Cursor::default();
         let mut next_verification = Instant::now();
         let result = loop {
-            let status = child
-                .lock()
-                .map_err(|_| "録音プロセスのロックに失敗しました".to_string())
-                .and_then(|mut process| process.try_wait().map_err(|error| error.to_string()));
-            match status {
-                Ok(Some(status)) => break Ok(status.success()),
-                Err(error) => {
-                    crate::internal_logs::report_error("recording", &error);
-                    if let Ok(mut process) = child.lock() {
-                        let _ = process.kill();
-                        if process.wait().is_ok() {
-                            break Ok(false);
-                        }
-                    }
-                    break Err(error);
-                }
+            match capture_process::poll_exit(&child, |error| {
+                crate::internal_logs::report_error("recording", error);
+            }) {
+                Ok(Some(success)) => break Ok(success),
                 Ok(None) => {}
+                Err(error) => break Err(error),
             }
             if !announced && manifest_state(&generation).as_deref() == Some("recording") {
                 let state = app.state::<SessionStore>().snapshot();

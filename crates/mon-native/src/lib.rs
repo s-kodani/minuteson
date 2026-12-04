@@ -14,3 +14,5 @@ pub mod transport;
 pub mod windows_files;
 #[cfg(windows)]
 pub mod windows_io;
+#[cfg(windows)]
+pub mod windows_job;
