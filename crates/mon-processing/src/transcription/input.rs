@@ -1,5 +1,5 @@
 //! Small, disposable range descriptors; never another copy of meeting PCM.
-use crate::local_engine::Fingerprint;
+use mon_native::file_verification::Fingerprint;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::Path;
@@ -7,7 +7,7 @@ use std::path::Path;
 const NAME: &str = "input-source.json";
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Input {
+pub struct Input {
     pub proof: Fingerprint,
     pub first_frame: u64,
     pub end_frame: u64,
@@ -38,7 +38,7 @@ impl Input {
             // Standalone synthetic runtime probes also use this reader.
             let proof = Fingerprint::capture_retained(&directory.join("input.wav"), cancelled)?;
             let mut file = std::fs::File::open(&proof.path).map_err(|e| e.to_string())?;
-            let layout = crate::audio::wave::inspect(&mut file, proof.size)?;
+            let layout = mon_media::audio::wave::inspect(&mut file, proof.size)?;
             Self {
                 proof,
                 first_frame: 0,
@@ -51,7 +51,7 @@ impl Input {
     pub fn verify(&self, cancelled: &impl Fn() -> bool) -> Result<(), String> {
         self.proof.verify(cancelled)?;
         let mut file = std::fs::File::open(&self.proof.path).map_err(|e| e.to_string())?;
-        let layout = crate::audio::wave::inspect(&mut file, self.proof.size)?;
+        let layout = mon_media::audio::wave::inspect(&mut file, self.proof.size)?;
         if self.end_frame <= self.first_frame || self.end_frame > layout.frames {
             return Err("解析入力のフレーム範囲が不正です".into());
         }
@@ -89,7 +89,7 @@ mod tests {
     fn fixture() -> (tempfile::TempDir, std::path::PathBuf) {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("meeting.wav");
-        let mut bytes = crate::audio::wave::header(1600).unwrap();
+        let mut bytes = mon_media::audio::wave::header(1600).unwrap();
         bytes.extend(vec![0; 3200]);
         std::fs::write(&path, bytes).unwrap();
         (temp, path)
@@ -115,7 +115,7 @@ mod tests {
         let (_temp, path) = fixture();
         assert!(Input::new(&path, 0, 1601, &|| false).is_err());
         let input = Input::new(&path, 0, 1600, &|| false).unwrap();
-        crate::local_engine::verification::release(&input.proof.path).unwrap();
+        mon_native::file_verification::verification::release(&input.proof.path).unwrap();
         std::fs::write(&path, b"changed").unwrap();
         assert!(input.verify(&|| false).is_err());
     }

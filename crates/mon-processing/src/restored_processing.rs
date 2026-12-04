@@ -1,7 +1,7 @@
 //! Bounded reading of owned native result files.
 use std::path::Path;
 
-pub(crate) fn read_local(
+pub fn read_local(
     path: &Path,
     limit: u64,
     cancelled: &impl Fn() -> bool,
@@ -76,7 +76,7 @@ pub(crate) fn read_local(
     }
     Ok(bytes)
 }
-pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write;
     let mut file = std::fs::OpenOptions::new()
         .write(true)
@@ -97,10 +97,10 @@ mod tests {
         let path = root.path().canonicalize().unwrap().join("result.json");
         write_new(&path, b"{\"ok\":true}").unwrap();
         assert_eq!(
-            read_local(&path, 64, &crate::test_support::never_cancelled).unwrap(),
+            read_local(&path, 64, &mon_storage::test_support::never_cancelled).unwrap(),
             b"{\"ok\":true}"
         );
-        assert!(read_local(&path, 2, &crate::test_support::never_cancelled).is_err());
+        assert!(read_local(&path, 2, &mon_storage::test_support::never_cancelled).is_err());
         assert!(read_local(&path, 64, &|| true).is_err());
         assert!(write_new(&path, b"changed").is_err());
         assert_eq!(std::fs::read(&path).unwrap(), b"{\"ok\":true}");
@@ -108,7 +108,7 @@ mod tests {
         {
             let link = path.parent().unwrap().join("link.json");
             std::os::unix::fs::symlink(&path, &link).unwrap();
-            assert!(read_local(&link, 64, &crate::test_support::never_cancelled).is_err());
+            assert!(read_local(&link, 64, &mon_storage::test_support::never_cancelled).is_err());
         }
     }
 }

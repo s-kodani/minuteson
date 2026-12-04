@@ -59,7 +59,7 @@ mod recording_windows;
 mod recording_writes;
 mod resampling;
 mod residency;
-mod restored_processing;
+use mon_processing::restored_processing;
 #[cfg(target_os = "macos")]
 mod rounded_windows;
 mod session;

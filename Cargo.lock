@@ -2555,6 +2555,7 @@ dependencies = [
  "mon-media",
  "mon-models",
  "mon-native",
+ "mon-processing",
  "mon-recording",
  "mon-startup",
  "mon-storage",
@@ -2632,6 +2633,22 @@ dependencies = [
  "tar",
  "tempfile",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "mon-processing"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "mon-core",
+ "mon-media",
+ "mon-models",
+ "mon-native",
+ "mon-storage",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "uuid",
 ]
 
 [[package]]

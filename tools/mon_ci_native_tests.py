@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TEST_TARGET = "mon_desktop_lib"
 STORAGE_TEST_TARGET = "mon_storage"
 STARTUP_TEST_TARGET = "mon_startup"
+PROCESSING_TEST_TARGET = "mon_processing"
 LEGACY_SWIFT_FIXTURES = (
     "storage_integration_tests::swift_capture::"
     "swift_generated_pc_only_capture_publishes_wave_without_inventing_microphone_audio",
@@ -208,7 +209,11 @@ def _run_native_tests(root, swift_fixture, suite, all_targets, threads, processe
         raise ValueError("Cargo produced duplicate test executables")
     storage_library = None
     shared_libraries = {}
-    for package, library_target in (("storage", STORAGE_TEST_TARGET), ("startup", STARTUP_TEST_TARGET)):
+    for package, library_target in (
+        ("storage", STORAGE_TEST_TARGET),
+        ("startup", STARTUP_TEST_TARGET),
+        ("processing", PROCESSING_TEST_TARGET),
+    ):
         shared_manifest = repository / f"crates/mon-{package}/Cargo.toml"
         if not shared_manifest.is_file():
             continue

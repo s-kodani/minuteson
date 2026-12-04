@@ -1,18 +1,23 @@
+//! Desktop adapter for a persisted processing job.
 use crate::local_engine::resident;
-use crate::storage::{ExecutionProgress, JobSnapshot, JobSpec, Storage};
+use crate::storage::{JobSnapshot, Storage};
+use mon_processing::job_context::JobContext as ProcessingContext;
 use serde::Serialize;
-use serde_json::Value;
-use std::borrow::Cow;
+use std::ops::Deref;
 use tauri::{AppHandle, Emitter};
 
-/// 実行中のジョブに固定した操作とイベント送出先。
 pub(crate) struct JobContext<'a> {
+    processing: ProcessingContext<'a>,
     storage: &'a Storage,
-    job_id: &'a str,
-    meeting_id: Cow<'a, str>,
-    stopping: &'a dyn Fn() -> bool,
-    progress: &'a dyn Fn(JobSnapshot),
     app: Option<&'a AppHandle>,
+}
+
+impl<'a> Deref for JobContext<'a> {
+    type Target = ProcessingContext<'a>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.processing
+    }
 }
 
 impl<'a> JobContext<'a> {
@@ -24,52 +29,12 @@ impl<'a> JobContext<'a> {
         app: &'a AppHandle,
     ) -> Self {
         Self {
+            processing: ProcessingContext::new(storage, job, stopping, progress),
             storage,
-            job_id: &job.id,
-            meeting_id: Cow::Borrowed(&job.meeting_id),
-            stopping,
-            progress,
             app: Some(app),
         }
     }
 
-    pub(crate) fn job_id(&self) -> &str {
-        self.job_id
-    }
-
-    pub(crate) fn meeting_id(&self) -> &str {
-        &self.meeting_id
-    }
-
-    pub(crate) fn stopping(&self) -> bool {
-        (self.stopping)()
-    }
-
-    pub(crate) fn emit_job(&self, job: JobSnapshot) {
-        (self.progress)(job);
-    }
-
-    pub(crate) fn emit<S: Serialize + Clone>(&self, event: &str, payload: S) {
-        if let Some(app) = self.app {
-            let _ = app.emit(event, payload);
-        }
-    }
-
-    pub(crate) fn snapshot(&self) -> Result<JobSnapshot, String> {
-        self.storage.get_job(self.job_id)
-    }
-}
-
-mod artifacts;
-mod audio;
-mod diarization;
-mod generation;
-mod speaker_completion;
-mod speaker_features;
-mod transcription;
-mod voice;
-
-impl<'a> JobContext<'a> {
     #[cfg(test)]
     pub(crate) fn for_test(
         storage: &'a Storage,
@@ -78,52 +43,16 @@ impl<'a> JobContext<'a> {
         progress: &'a dyn Fn(JobSnapshot),
     ) -> Result<Self, String> {
         Ok(Self {
+            processing: ProcessingContext::for_test(storage, job_id, stopping, progress)?,
             storage,
-            job_id,
-            meeting_id: storage.get_job(job_id)?.meeting_id.into(),
-            stopping,
-            progress,
             app: None,
         })
     }
 
-    pub(crate) fn fixed_input(&self) -> Result<(JobSpec, Option<Value>), String> {
-        self.storage.fixed_job_input(self.job_id)
-    }
-
-    pub(crate) fn initial_operation(&self) -> Result<String, String> {
-        self.storage.fixed_job_initial_operation(self.job_id)
-    }
-
-    pub(crate) fn is_running(&self) -> Result<bool, String> {
-        self.storage.job_is_running(self.job_id)
-    }
-
-    pub(crate) fn request_exit_pause(&self) -> Result<JobSnapshot, String> {
-        self.storage.request_job_pause(self.job_id, "exit")
-    }
-
-    pub(crate) fn checkpoint(
-        &self,
-        expected_completed_units: i64,
-        completed_units: i64,
-        checkpoint: Value,
-    ) -> Result<JobSnapshot, String> {
-        self.storage.save_job_checkpoint(
-            self.job_id,
-            expected_completed_units,
-            completed_units,
-            checkpoint,
-        )
-    }
-
-    pub(crate) fn progress_scope(&self) -> ProgressScope<'_> {
-        let scope = ProgressScope {
-            storage: self.storage,
-            job_id: self.job_id,
-        };
-        scope.clear();
-        scope
+    pub(crate) fn emit<S: Serialize + Clone>(&self, event: &str, payload: S) {
+        if let Some(app) = self.app {
+            let _ = app.emit(event, payload);
+        }
     }
 
     pub(crate) fn enter_resident_runtime(
@@ -139,25 +68,10 @@ impl<'a> JobContext<'a> {
     ) -> Result<crate::local_engine::Fingerprint, String> {
         resident::resolve(runtime, self.storage.root())
     }
-}
 
-pub(crate) struct ProgressScope<'a> {
-    storage: &'a Storage,
-    job_id: &'a str,
-}
-
-impl ProgressScope<'_> {
-    pub(crate) fn update(&self, value: ExecutionProgress) -> Result<JobSnapshot, String> {
-        self.storage.set_completion_progress(self.job_id, value)
-    }
-
-    pub(crate) fn clear(&self) {
-        self.storage.clear_completion_progress(self.job_id);
+    pub(crate) fn schedule_diarization_follow_up(&self) -> Result<(), String> {
+        crate::speaker_completion::after_analysis(self.storage, self.meeting_id())
     }
 }
 
-impl Drop for ProgressScope<'_> {
-    fn drop(&mut self) {
-        self.clear();
-    }
-}
+mod speaker_features;
