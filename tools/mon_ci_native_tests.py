@@ -200,7 +200,7 @@ def _run_native_tests(root, swift_fixture, suite, all_targets, threads, processe
     if code:
         return code
     libraries = ([path for path in executables if targets[path] == TEST_TARGET]
-                 if all_targets else executables)
+                 if all_targets else list(executables))
     if len(libraries) != 1:
         raise ValueError(f"expected one {TEST_TARGET} test executable, found {len(executables)}")
     if len(executables) != len(set(executables)):
