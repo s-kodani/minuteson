@@ -1,0 +1,25 @@
+[package]
+license = "MIT"
+name = "mon-startup"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+test-support = []
+
+[dependencies]
+mon-contracts = { path = "../mon-contracts" }
+mon-core = { path = "../mon-core" }
+mon-storage = { path = "../mon-storage" }
+serde = { version = "1", features = ["derive"] }
+
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
+mon-native = { path = "../mon-native" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+mon-storage = { path = "../mon-storage", features = ["test-support"] }
+serde_json = "1"

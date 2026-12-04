@@ -2556,6 +2556,7 @@ dependencies = [
  "mon-models",
  "mon-native",
  "mon-recording",
+ "mon-startup",
  "mon-storage",
  "objc2",
  "objc2-app-kit",
@@ -2648,6 +2649,19 @@ dependencies = [
  "tempfile",
  "uuid",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "mon-startup"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "mon-contracts",
+ "mon-core",
+ "mon-native",
+ "mon-storage",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

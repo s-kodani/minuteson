@@ -127,6 +127,31 @@ class NativeCiTests(unittest.TestCase):
             call(self.executable, cwd=self.package, env=self.environment, suite="quick", threads=4),
         ])
 
+    def test_startup_library_uses_native_suite_selection_and_package_directory(self):
+        startup_package = self.root / "crates/mon-startup"
+        startup_package.mkdir(parents=True)
+        startup_manifest = startup_package / "Cargo.toml"
+        startup_manifest.touch()
+        startup_executable = self.executable.with_name("startup.exe")
+        startup_executable.touch()
+        for mode in ("quick", "full"):
+            with self.subTest(mode=mode), patch.object(native, "build_library_tests", side_effect=[
+                    (0, [self.executable], []), (0, [startup_executable], [])]) as build, \
+                    patch("tools.mon_rust_suites.run_suite", return_value=0) as suite, \
+                    patch.object(native.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+                self.assertEqual(native.run_native_tests(self.root, suite=mode, threads=4), 0)
+            self.assertEqual(build.call_args_list, [
+                call(self.manifest), call(startup_manifest, library_target=native.STARTUP_TEST_TARGET),
+            ])
+            if mode == "quick":
+                run.assert_not_called()
+                suite.assert_any_call(startup_executable, cwd=startup_package, env=self.environment,
+                                      suite="quick", threads=4)
+            else:
+                suite.assert_not_called()
+                run.assert_any_call([str(startup_executable), "--test-threads=4"],
+                                    cwd=startup_package, env=self.environment, check=False)
+
     def test_build_failure_preserves_exit_code_and_never_launches_tests(self):
         with self.cargo([], code=101), patch.object(native.subprocess, "run") as run:
             self.assertEqual(native.run_native_tests(self.root, swift_fixture=True), 101)

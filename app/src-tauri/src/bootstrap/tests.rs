@@ -592,19 +592,6 @@ fn bootstrap_linked_control_files_parent_replacement_and_ambiguous_legacy_are_re
     }
 }
 #[test]
-fn bootstrap_mount_policy_rejects_remote_and_read_only_flags_without_claiming_performance() {
-    assert!(mount_supported(libc::MNT_LOCAL as u32, b"apfs"));
-    assert!(!mount_supported(0, b"apfs"));
-    assert!(!mount_supported(
-        libc::MNT_LOCAL as u32 | libc::MNT_RDONLY as u32,
-        b"apfs"
-    ));
-    for kind in [b"smbfs".as_slice(), b"nfs", b"exfat", b"hfs", b"unknown"] {
-        assert!(!mount_supported(libc::MNT_LOCAL as u32, kind));
-    }
-}
-
-#[test]
 fn bootstrap_uninitialized_legacy_empty_database_is_not_silently_populated_with_new_schema() {
     let f = Fixture::new();
     tree_file(&f.legacy, "meetings.sqlite3", b"");

@@ -56,7 +56,7 @@ test("actual reset form shows native paths, model deletion, two archive radios a
   assert.ok(qa.includes("MinutesOn QAを再起動"));
 });
 test("reset IPC is startup-only and available only to the main window", () => {
-  const native = readFileSync(new URL("../src-tauri/src/startup_attention.rs", import.meta.url), "utf8");
+  const native = readFileSync(new URL("../../crates/mon-startup/src/startup_attention.rs", import.meta.url), "utf8");
   for (const command of ["get_startup_reset_preview", "choose_startup_reset_backup_directory", "start_startup_reset", "get_startup_reset_state"]) assert.ok(native.includes(`"${command}"`));
   const ipc = readFileSync(new URL("../src-tauri/src/startup_reset.rs", import.meta.url), "utf8");
   assert.match(ipc, /admit_command\(window.label\(\), "get_startup_reset_state"\)/u);

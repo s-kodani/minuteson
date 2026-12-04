@@ -15,6 +15,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 TEST_TARGET = "mon_desktop_lib"
 STORAGE_TEST_TARGET = "mon_storage"
+STARTUP_TEST_TARGET = "mon_startup"
 LEGACY_SWIFT_FIXTURES = (
     "storage_integration_tests::swift_capture::"
     "swift_generated_pc_only_capture_publishes_wave_without_inventing_microphone_audio",
@@ -206,21 +207,28 @@ def _run_native_tests(root, swift_fixture, suite, all_targets, threads, processe
     if len(executables) != len(set(executables)):
         raise ValueError("Cargo produced duplicate test executables")
     storage_library = None
-    if has_storage:
-        start_storage = time.monotonic()
-        timing_storage = time.time_ns()
+    shared_libraries = {}
+    for package, library_target in (("storage", STORAGE_TEST_TARGET), ("startup", STARTUP_TEST_TARGET)):
+        shared_manifest = repository / f"crates/mon-{package}/Cargo.toml"
+        if not shared_manifest.is_file():
+            continue
+        start_shared = time.monotonic()
+        timing_shared = time.time_ns()
         try:
-            code, storage_libraries, storage_linked = build_library_tests(
-                storage_manifest, library_target=STORAGE_TEST_TARGET)
+            code, shared_outputs, shared_linked = build_library_tests(
+                shared_manifest, library_target=library_target)
             if code:
                 return code
-            if len(storage_libraries) != 1:
-                raise ValueError(f"expected one {STORAGE_TEST_TARGET} test executable")
-            storage_library = storage_libraries[0]
-            executables.insert(0, storage_library)
+            if len(shared_outputs) != 1:
+                raise ValueError(f"expected one {library_target} test executable")
+            executable = shared_outputs[0]
+            shared_libraries[executable] = (shared_manifest.parent, shared_linked)
+            if package == "storage":
+                storage_library = executable
         finally:
-            metrics["buildSeconds"] += time.monotonic() - start_storage
-            collect("storage-build", timing_storage)
+            metrics["buildSeconds"] += time.monotonic() - start_shared
+            collect(f"{package}-build", timing_shared)
+    executables = [*shared_libraries, *executables]
     for executable in executables:
         if not executable.is_absolute() or not executable.is_file():
             raise ValueError(f"Cargo did not produce an existing absolute test executable: {executable}")
@@ -231,14 +239,12 @@ def _run_native_tests(root, swift_fixture, suite, all_targets, threads, processe
         environments = {}
         first_failure = 0
         for executable in executables:
-            is_storage = executable == storage_library
-            is_library = is_storage or executable == libraries[0]
+            is_library = executable in shared_libraries or executable == libraries[0]
             if suite == "heavy" and not is_library:
                 continue
-            cwd = storage_manifest.parent if is_storage else manifest.parent
+            cwd, runtime_paths = shared_libraries.get(executable, (manifest.parent, linked_paths))
             with measured_phase(metrics, "runtimeEnvironment"):
-                environment = runtime_environment(
-                    executable, storage_linked if is_storage else linked_paths, cwd)
+                environment = runtime_environment(executable, runtime_paths, cwd)
             environments[executable] = environment
             with measured_phase(metrics, "libraryTests" if is_library else "otherTargets"):
                 if suite != "full" and is_library:
@@ -258,7 +264,7 @@ def _run_native_tests(root, swift_fixture, suite, all_targets, threads, processe
                     code = subprocess.run(command, cwd=cwd, env=environment,
                                           check=False).returncode
             first_failure = first_failure or code
-            if first_failure and not has_storage:
+            if first_failure and not shared_libraries:
                 return first_failure
         if first_failure:
             return first_failure

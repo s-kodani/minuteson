@@ -12,20 +12,8 @@ use std::{
 };
 use tauri::{Manager, WebviewWindow};
 
-#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Availability {
-    pub available: bool,
-    pub reason: Option<String>,
-}
-impl Availability {
-    fn unavailable(reason: String) -> Self {
-        Self {
-            available: false,
-            reason: Some(reason.replace('\0', "\\0").chars().take(4096).collect()),
-        }
-    }
-}
+use mon_startup::startup_attention::ResetAvailability as Availability;
+
 #[derive(Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Snapshot {
