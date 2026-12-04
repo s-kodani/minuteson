@@ -1,4 +1,4 @@
-"""Locate immutable main build outputs and link their exact source to a draft."""
+"""Locate immutable release candidates and link their exact source to a draft."""
 import argparse
 import json
 import os
@@ -6,7 +6,6 @@ from pathlib import Path
 import re
 from urllib.parse import urlencode
 
-from mon_ci_scope import changed_paths, select
 from mon_release import GitHub, validate_versions
 
 PREFIX = "release-candidate-"
@@ -49,38 +48,43 @@ def find_candidate(api, source, *, completed=True):
     else:
         raise ValueError("candidate pagination exceeds limit")
     if len(found) > 1:
-        raise ValueError("multiple main candidates for this SHA; select and reconcile explicitly")
+        raise ValueError("multiple release candidates for this SHA; select and reconcile explicitly")
     if not found and expired:
-        raise ValueError("main candidate expired; no rebuild or source substitution is performed")
+        raise ValueError("release candidate expired; no rebuild or source substitution is performed")
     return found[0] if found else None
 
 
 def guard(api):
-    if os.environ.get("GITHUB_REF") != "refs/heads/main":
-        raise ValueError("main builds must run on main")
+    if (os.environ.get("GITHUB_REF") != "refs/heads/main"
+            or os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch"):
+        raise ValueError("release candidates must be dispatched on main")
     source = os.environ["GITHUB_SHA"]
-    if not re.fullmatch(r"[0-9a-f]{40}", source):
-        raise ValueError("full main source SHA required")
-    manual = os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch"
-    names = [] if manual else changed_paths(os.environ.get("MON_BASE", ""))
-    code = select(names or [], main=True, full=manual or names is None)["code"]
-    previous = find_candidate(api, source, completed=False) if code else None
+    expected = os.environ.get("MON_EXPECTED_SHA", "")
+    if not re.fullmatch(r"[0-9a-f]{40}", expected) or expected != source:
+        raise ValueError("source_sha must be the full SHA of the main commit selected for this dispatch")
+    if os.environ.get("MON_RELEASE_ENABLED") != "true":
+        raise ValueError("release automation must be enabled on the public repository")
+    previous = find_candidate(api, source, completed=False)
     tag = "v" + json.loads(Path("app/package.json").read_text())["version"]
-    if code:
-        validate_versions(tag, lambda name: Path(name).read_text())
-    values = {"source_sha": source, "tag": tag, "build": str(code and previous is None).lower(),
+    validate_versions(tag, lambda name: Path(name).read_text())
+    values = {"source_sha": source, "tag": tag, "build": str(previous is None).lower(),
               "reuse": str(previous is not None).lower()}
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf8") as stream:
         stream.writelines(f"{key}={value}\n" for key, value in values.items())
     if previous:
         print(f"Retaining existing candidate from run {previous['runId']}; it will not be overwritten")
+        if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+            repository = os.environ["GITHUB_REPOSITORY"]
+            run = f"https://github.com/{repository}/actions/runs/{previous['runId']}"
+            with open(summary, "a", encoding="utf-8") as stream:
+                stream.write(f"Source: `{source}`\n\n[既存の候補と検証手順]({run})\n")
 
 
 def summary():
     source, tag = os.environ["MON_SOURCE_SHA"], os.environ["MON_TAG"]
     repository = os.environ["GITHUB_REPOSITORY"]
     run = f"https://github.com/{repository}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
-    body = f"Source: `{source}`\nMain build: {run}\n\nWindows EXEは未署名です。配布証跡の未確認項目を確認してください。"
+    body = f"Source: `{source}`\nRelease candidate: {run}\n\nWindows EXEは未署名です。配布証跡の未確認項目を確認してください。"
     url = f"https://github.com/{repository}/releases/new?" + urlencode({
         "tag": tag, "target": source, "title": tag, "body": body,
     })

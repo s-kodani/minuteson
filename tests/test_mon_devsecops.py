@@ -112,17 +112,17 @@ class ReleaseWorkflowTests(unittest.TestCase):
             self.assertEqual(git('rev-parse', 'HEAD'), admitted)
             self.assertEqual(source.read_text(encoding='utf8'), 'admitted version')
 
-    def test_main_tests_and_builds_once_before_saving_candidate(self):
+    def test_candidate_tests_and_builds_once_before_saving(self):
         workflow = yaml.safe_load((release.ROOT / '.github/workflows/release-build.yml').read_text())
         events = workflow.get('on', workflow.get(True))
-        self.assertEqual(events['push']['branches'], ['main'])
-        self.assertNotIn('release', events)
-        self.assertNotIn('release_id', events.get('workflow_dispatch') or {})
+        self.assertEqual(set(events), {'workflow_dispatch'})
+        self.assertEqual(set(events['workflow_dispatch']['inputs']), {'source_sha'})
+        self.assertTrue(events['workflow_dispatch']['inputs']['source_sha']['required'])
         self.assertTrue(workflow['jobs']['ci']['with']['full'])
         self.assertIn('build_release', workflow['jobs']['ci']['with'])
         self.assertEqual(workflow['jobs']['security']['needs'], 'guard')
         self.assertEqual(workflow['jobs']['security']['if'], "needs.guard.outputs.reuse == 'false'")
-        self.assertIn('needs.guard.outputs.build', workflow['jobs']['security']['with']['full'])
+        self.assertTrue(workflow['jobs']['security']['with']['full'])
         self.assertEqual(set(workflow['jobs']['candidate']['needs']), {'guard', 'ci', 'security', 'macos-sign'})
         cache = workflow['jobs']['windows-runtime-cache']
         self.assertEqual(set(cache['needs']), {'guard', 'ci'})
@@ -185,9 +185,11 @@ class DesktopWorkflowTests(unittest.TestCase):
 
     def native_steps(self, event="pull_request", full=False, suite="", operating_system="Windows", rust_cache_hit=False,
                      build_release=False, workflow="Desktop platform validation", seed_runtime_cache=False,
-                     ref="refs/heads/main", runtime_cache_status="built", source_ref="", native_scope="desktop"):
+                     ref="refs/heads/main", runtime_cache_status="built", source_ref="", native_scope="desktop",
+                     package_qa=False):
         context = {"inputs.full": full, "inputs.suite": suite, "github.event_name": event,
                    "inputs.build_release": build_release,
+                   "inputs.package_qa": package_qa,
                    "inputs.seed_windows_runtime_cache": seed_runtime_cache,
                    "runner.os": operating_system, "github.ref": ref, "matrix.scope": native_scope,
                    "github.workflow": workflow, "inputs.source_ref": source_ref, "github.sha": SHA,
@@ -200,6 +202,7 @@ class DesktopWorkflowTests(unittest.TestCase):
         context["env.MON_CI_FULL"] = str(self.expression(native["env"]["MON_CI_FULL"], context)).lower()
         context["env.MON_SAVE_CI_CACHE"] = str(self.expression(native["env"]["MON_SAVE_CI_CACHE"], context)).lower()
         context["env.MON_BUILD_RELEASE"] = str(build_release).lower()
+        context["env.MON_PACKAGE_QA"] = str(bool(self.expression(native["env"]["MON_PACKAGE_QA"], context))).lower()
         return [step for step in native["steps"] if self.expression(step.get("if", "True"), context)]
 
     def native_commands(self, event="pull_request", full=False, suite="", operating_system="Windows"):
@@ -286,13 +289,17 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.assertNotIn(upload, pr)
         for status in ('built', 'verified'):
             main = [step.get('name') for step in self.native_steps(
-                event='push', full=True, workflow='Main build', seed_runtime_cache=True,
+                event='workflow_dispatch', full=True, workflow='Release candidate', seed_runtime_cache=True, build_release=True,
                 runtime_cache_status=status, source_ref=SHA)]
             self.assertIn(restore, main)
             self.assertEqual(upload in main, status == 'built')
+        nightly = [step.get('name') for step in self.native_steps(
+            event='schedule', full=True, workflow='Desktop full validation', seed_runtime_cache=True, source_ref=SHA)]
+        self.assertIn(restore, nightly)
+        self.assertNotIn(upload, nightly)
 
     def test_windows_resources_and_all_native_checks_precede_both_package_flavors(self):
-        steps = self.native_steps(event='workflow_call', full=True)
+        steps = self.native_steps(event='workflow_call', full=True, package_qa=True)
         names = [s.get('name') for s in steps]
         prepare = names.index('Prepare Windows resources before native validation')
         native = names.index('Validate Windows capture and model catalog')
@@ -332,7 +339,7 @@ class DesktopWorkflowTests(unittest.TestCase):
     def test_installer_dpi_uses_the_selected_build_output_and_store_keeps_its_own(self):
         for build_release, target in ((False, 'target'), (True, 'target-unsigned')):
             with self.subTest(build_release=build_release):
-                steps = self.native_steps(full=True, build_release=build_release)
+                steps = self.native_steps(full=True, build_release=build_release, package_qa=not build_release)
                 installer = next(s for s in steps if s.get('name') == 'Verify DPI declarations in the linked Windows installer executable')
                 selected = self.expression(installer['env']['MON_WINDOWS_DPI_TARGET'], {
                     'env.MON_BUILD_RELEASE': str(build_release).lower(),
@@ -423,7 +430,7 @@ class DesktopWorkflowTests(unittest.TestCase):
         dispatch = self.events["workflow_dispatch"]["inputs"]["suite"]
         self.assertEqual(dispatch["default"], "full")
         self.assertEqual(set(dispatch["options"]), {"quick", "full"})
-        for event, full, suite in (("workflow_call", True, ""), ("workflow_dispatch", False, "full")):
+        for event, full, suite in (("workflow_dispatch", False, "full"),):
             windows = self.native_commands(event, full, suite, "Windows")
             self.assertIn("tauri:windows:qa:build", windows)
             self.assertIn("tauri:windows:store:build", windows)
@@ -450,27 +457,41 @@ class DesktopWorkflowTests(unittest.TestCase):
     def test_quick_and_full_keep_diagnostics_without_uploading_installers(self):
         for event, full, suite in (("pull_request", False, ""), ("push", False, ""),
                                    ("workflow_dispatch", False, "quick"),
-                                   ("workflow_dispatch", False, "full"), ("workflow_call", True, "")):
+                                   ("workflow_dispatch", False, "full"), ("schedule", True, "")):
             for operating_system in ("Windows", "macOS"):
                 with self.subTest(event=event, full=full, suite=suite, os=operating_system):
                     uploads = {step["with"]["name"] for step in self.native_steps(event, full, suite, operating_system)
                                if step.get("uses", "").startswith("actions/upload-artifact@")}
                     expected = {"rust-tests-${{ runner.os }}"}
-                    if operating_system == "Windows" and (full or suite == "full"):
+                    if operating_system == "Windows" and suite == "full":
                         expected |= {"minuteson-windows-x64-store-identity", "mon-windows-x64-qa-identity"}
                     self.assertEqual(uploads, expected)
 
-    def test_full_native_schedule_is_removed_and_main_owns_push_validation(self):
+    def test_nightly_uses_one_sha_and_main_has_independent_quick_and_security_results(self):
         daily = yaml.safe_load((release.ROOT / '.github/workflows/desktop-daily.yml').read_text())
-        self.assertEqual(set(daily.get('on', daily.get(True))), {'workflow_dispatch'})
+        self.assertEqual(set(daily.get('on', daily.get(True))), {'schedule', 'workflow_dispatch'})
         self.assertTrue(daily['jobs']['validate']['with']['full'])
+        self.assertTrue(daily['jobs']['security']['with']['full'])
+        self.assertEqual(daily['jobs']['security']['with']['source_ref'], daily['jobs']['validate']['with']['source_ref'])
+        self.assertNotIn('needs', daily['jobs']['security'])
+        self.assertIn("github.event_name == 'workflow_dispatch'", daily['jobs']['validate']['with']['package_qa'])
+        for os_name in ("Windows", "macOS"):
+            commands = self.native_commands("schedule", True, "", os_name)
+            self.assertIn("--suite full", commands)
+            self.assertIn("mon_llama_runtime_check.py", commands)
+            self.assertNotIn("tauri:windows:qa:build", commands)
+            self.assertNotIn("tauri:windows:store:build", commands)
+            self.assertNotIn("mon_macos_release.py --prepare", commands)
         self.assertNotIn('push', self.events)
         security = yaml.safe_load((release.ROOT / '.github/workflows/security.yml').read_text())
         events = security.get('on', security.get(True))
         self.assertNotIn('push', events)
-        self.assertIn('schedule', events)
-        main = yaml.safe_load((release.ROOT / '.github/workflows/release-build.yml').read_text())
-        self.assertTrue(main['jobs']['ci']['with']['full'])
+        self.assertNotIn('schedule', events)
+        for workflow, job in (('main-validation.yml', 'validate'), ('main-security.yml', 'security')):
+            main = yaml.safe_load((release.ROOT / '.github/workflows' / workflow).read_text())
+            self.assertEqual(main.get('on', main.get(True)), {'push': {'branches': ['main']}})
+            self.assertEqual(set(main['jobs']), {job})
+            self.assertEqual(set(main['jobs'][job]['with']), {'source_ref'})
 
     def test_gate_accepts_only_planned_skips_and_fails_when_scope_is_unavailable(self):
         gate = self.workflow['jobs']['gate']
