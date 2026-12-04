@@ -12,13 +12,13 @@ pub(crate) struct DraftStamp {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct Target {
+pub struct Target {
     pub analysis_id: String,
     pub content_hash: String,
     pub draft: Option<DraftStamp>,
 }
 impl Target {
-    pub(crate) fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> Result<(), String> {
         let id = |v: &str| !v.is_empty() && v.len() <= 256 && !v.contains('\0');
         let hash = |v: &str| {
             v.len() == 64
@@ -39,7 +39,7 @@ impl Target {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct Admission {
+pub struct Admission {
     pub target: Option<Target>,
     pub flow: Option<FlowStamp>,
 }
@@ -51,7 +51,7 @@ pub(crate) struct FlowStamp {
 }
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct Request {
+pub struct Request {
     pub meeting_id: String,
     pub operation_id: String,
     pub expected: Admission,
@@ -65,7 +65,7 @@ pub(crate) struct Request {
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-pub(crate) enum Publication {
+pub enum Publication {
     Published {
         flow: AnalysisFlow,
     },
@@ -168,17 +168,14 @@ fn replay(db: &Connection, request: &Request) -> Result<Option<AnalysisFlow>, St
 }
 
 impl Storage {
-    pub(crate) fn regeneration_replay(
-        &self,
-        request: &Request,
-    ) -> Result<Option<AnalysisFlow>, String> {
+    pub fn regeneration_replay(&self, request: &Request) -> Result<Option<AnalysisFlow>, String> {
         let db = self
             .connection
             .lock()
             .map_err(|_| "DBロックを取得できません")?;
         replay(&db, request)
     }
-    pub(crate) fn regeneration_admission(&self, meeting: &str) -> Result<Admission, String> {
+    pub fn regeneration_admission(&self, meeting: &str) -> Result<Admission, String> {
         let mut db = self
             .connection
             .lock()
@@ -186,7 +183,7 @@ impl Storage {
         let tx = db.transaction().map_err(|e| e.to_string())?;
         admission(&tx, meeting)
     }
-    pub(crate) fn regenerate_analysis(
+    pub fn regenerate_analysis(
         &self,
         request: &Request,
         cancelled: &impl Fn() -> bool,
@@ -295,14 +292,14 @@ impl Storage {
         tx.commit().map_err(|e| e.to_string())?;
         Ok(flow)
     }
-    pub(crate) fn ready_analysis_flows(&self) -> Result<Vec<AnalysisFlow>, String> {
+    pub fn ready_analysis_flows(&self) -> Result<Vec<AnalysisFlow>, String> {
         Ok(self
             .pending_analysis_flows()?
             .into_iter()
             .filter(|f| f.ready_to_publish)
             .collect())
     }
-    pub(crate) fn publish_regenerated_flow(
+    pub fn publish_regenerated_flow(
         &self,
         meeting: &str,
         id: &str,

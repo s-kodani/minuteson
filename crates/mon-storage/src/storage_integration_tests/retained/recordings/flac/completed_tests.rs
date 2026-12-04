@@ -2,7 +2,7 @@ use super::*;
 
 // Identical compact PCM and measured clocks feed both the previous continuous
 // source path and the new sealed-prefix path; only physical grouping differs.
-fn compact_fixture(gap: bool) -> Fixture {
+pub(crate) fn compact_fixture(gap: bool) -> Fixture {
     let fixture = Fixture::new(2, 2000, gap);
     let manifest_path = fixture.base.join("manifest.json");
     let mut manifest: Value =
@@ -122,7 +122,7 @@ fn assert_no_flac(fixture: &Fixture) {
 
 // Explicitly reproduce an older producer workspace. Current finalization must
 // never be used to mint FLAC merely to exercise its retained relocation reader.
-fn legacy_completed_publication(storage: &Storage, session: &str) -> Publication {
+pub(crate) fn legacy_completed_publication(storage: &Storage, session: &str) -> Publication {
     let session = load_session(&storage.connection.lock().unwrap(), session)
         .unwrap()
         .unwrap();
@@ -386,104 +386,6 @@ fn completed_prefix_keeps_unreceived_microphone_empty_without_continuous_files()
     assert!(!fixture.base.join("system.caf").exists());
 }
 
-#[cfg(any(target_os = "macos", windows))]
-fn relocate_pending(storage: Storage, plan_name: &str) -> (tempfile::TempDir, Storage) {
-    use crate::bootstrap::Bootstrap;
-    let source = storage.root().to_owned();
-    let control = tempfile::tempdir().unwrap();
-    let control_root = control.path().canonicalize().unwrap();
-    let config = control_root.join("config");
-    let target = control_root.join("target");
-    crate::bootstrap::set_test_root(&config, &config.join("fixture-app-data"), &source);
-    let bootstrap = Bootstrap::open(&config, &source).unwrap();
-    bootstrap.initialize(&storage).unwrap();
-    crate::native_fs::private_directories(&target, false).unwrap();
-    let snapshot = storage.prepare_relocation_snapshot(&|| false).unwrap();
-    let revision = bootstrap.view().unwrap().revision;
-    let operation = Uuid::new_v4().to_string();
-    let confirmation = Uuid::new_v4().to_string();
-    bootstrap
-        .begin_move(
-            &operation,
-            &confirmation,
-            &target,
-            snapshot.manifest_hash(),
-            revision,
-        )
-        .unwrap();
-    let mut placement = bootstrap.pending_placement(&operation, &snapshot).unwrap();
-    placement.copy(&snapshot, &|| false).unwrap();
-    let handoff = snapshot.prepare_control_handoff(&|| false).unwrap();
-    let document: Value = serde_json::from_slice(handoff.bytes()).unwrap();
-    assert!(document["flac_history"]["workspaces"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|workspace| workspace["name"] == plan_name));
-    placement.install_history(&handoff, &|| false).unwrap();
-    placement
-        .activate_for_restart(&handoff, &confirmation, revision + 1, &|| false)
-        .unwrap();
-    drop(placement);
-    drop(handoff);
-    drop(snapshot);
-    drop(bootstrap);
-    drop(storage);
-    let bootstrap = Bootstrap::open(&config, &source).unwrap();
-    let reopened = bootstrap.open_storage().unwrap();
-    assert_eq!(reopened.root(), target);
-    (control, reopened)
-}
-
-#[cfg(any(target_os = "macos", windows))]
-#[test]
-fn completed_prefix_native_relocation_resumes_same_plan_and_chunk_ids() {
-    let fixture = compact_fixture(false);
-    for lane in ["microphone", "system"] {
-        std::fs::remove_file(fixture.base.join(format!("{lane}.caf"))).unwrap();
-    }
-    drop(legacy_completed_publication(
-        &fixture.storage,
-        &fixture.session.id,
-    ));
-    fixture
-        .storage
-        .interrupt_recording(&fixture.session.id)
-        .unwrap();
-    let source = fixture.storage.root().to_owned();
-    let relative = fixture.base.strip_prefix(&source).unwrap().to_owned();
-    let plan_bytes = std::fs::read(fixture.base.join(COMPLETED_PLAN)).unwrap();
-    let plan: Plan = serde_json::from_slice(&plan_bytes).unwrap();
-    let (_control, reopened) = relocate_pending(fixture.storage, COMPLETED_PLAN);
-    let target = reopened.root().to_owned();
-    let resumed = legacy_completed_publication(&reopened, &fixture.session.id);
-    resumed.verify(&reopened).unwrap();
-    drop(resumed);
-    let rebound: Plan = serde_json::from_slice(
-        &std::fs::read(crate::native_fs::join(&target, &relative).join(COMPLETED_PLAN)).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(rebound, plan);
-    assert_eq!(
-        std::fs::read(crate::native_fs::join(&target, &relative).join(COMPLETED_PLAN)).unwrap(),
-        plan_bytes
-    );
-    // The current reader then rescues the verified old PCM directly to WAV.
-    assert_eq!(
-        reopened.recover_completed_recordings().unwrap(),
-        vec![fixture.session.id.clone()]
-    );
-    let canonical = reopened
-        .verify_canonical_audio(&fixture.session.meeting_id, &|| false)
-        .unwrap();
-    assert_eq!(canonical.tracks.len(), 1);
-    assert_eq!(canonical.tracks[0].kind, "processed");
-    assert_eq!(
-        std::fs::read(crate::native_fs::join(&target, &relative).join(COMPLETED_PLAN)).unwrap(),
-        plan_bytes
-    );
-}
-
 #[test]
 #[ignore = "Owned synthetic crash child; only its dedicated parent may launch it"]
 fn completed_publication_crash_child() {
@@ -497,47 +399,6 @@ fn completed_publication_crash_child() {
     drop(legacy_completed_publication(&storage, &owner));
     crash_point("completed-before-db-commit");
     panic!("owned legacy completed-publication child failed to reach its crash point");
-}
-
-#[cfg(any(target_os = "macos", windows))]
-#[test]
-fn partial_prefix_native_relocation_preserves_legacy_plan_before_direct_wav_rescue() {
-    let fixture = partial_fixture();
-    let review = fixture
-        .storage
-        .review_partial_recording(&fixture.session.id)
-        .unwrap();
-    drop(
-        review
-            .legacy_publication_for_test(&fixture.storage)
-            .unwrap(),
-    );
-    drop(review);
-    let source = fixture.storage.root().to_owned();
-    let relative = fixture.base.strip_prefix(&source).unwrap().to_owned();
-    let plan_bytes = std::fs::read(fixture.base.join(PARTIAL_PLAN)).unwrap();
-    let plan: Plan = serde_json::from_slice(&plan_bytes).unwrap();
-    let (_control, reopened) = relocate_pending(fixture.storage, PARTIAL_PLAN);
-    let review = reopened
-        .review_partial_recording(&fixture.session.id)
-        .unwrap();
-    assert!(reopened.recover_partial_recording(&review, false).is_err());
-    let publication = review.legacy_publication_for_test(&reopened).unwrap();
-    publication.verify(&reopened).unwrap();
-    drop(publication);
-    let relocated_plan = crate::native_fs::join(reopened.root(), &relative).join(PARTIAL_PLAN);
-    let resumed: Plan = serde_json::from_slice(&std::fs::read(&relocated_plan).unwrap()).unwrap();
-    assert_eq!(resumed, plan);
-    assert_eq!(std::fs::read(&relocated_plan).unwrap(), plan_bytes);
-    let result = reopened.recover_partial_recording(&review, true).unwrap();
-    assert_eq!(result.state, "interrupted");
-    assert_eq!(result.ended_at_utc_ms, None);
-    let canonical = reopened
-        .verify_canonical_audio(&fixture.session.meeting_id, &|| false)
-        .unwrap();
-    assert_eq!(canonical.tracks.len(), 1);
-    assert_eq!(canonical.tracks[0].kind, "processed");
-    assert_eq!(std::fs::read(&relocated_plan).unwrap(), plan_bytes);
 }
 
 #[test]

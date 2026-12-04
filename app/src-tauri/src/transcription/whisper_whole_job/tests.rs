@@ -4,7 +4,7 @@ use std::path::Path;
 
 fn storage_with_audio(root: &Path) -> (Storage, String) {
     let storage = Storage::open(root.to_owned()).unwrap();
-    let (import, _, _) = crate::storage::imports::tests::pending_wav(&storage, "wav-import");
+    let (import, _, _) = mon_storage::test_support::pending_wav(&storage, "wav-import");
     storage.finalize_audio_import(&import.id).unwrap();
     (storage, import.meeting_id)
 }
@@ -222,14 +222,8 @@ fn whisper_whole_reopen_pause_retry_and_publish() {
         .unwrap();
     let view = storage.load_current_analysis(&meeting).unwrap().unwrap();
     assert_eq!(view.utterances[0].recognized_text, "会議の発言");
-    let config: String = crate::storage::with_test_database(&storage, |db| {
-        db.query_row(
-            "SELECT config_json FROM analysis_revisions WHERE id=?1",
-            [&candidate],
-            |row| row.get(0),
-        )
-    })
-    .unwrap();
+    let config: String =
+        mon_storage::test_support::database::analysis_config(&storage, &candidate).unwrap();
     let config: Value = serde_json::from_str(&config).unwrap();
     assert_eq!(config["transcriptionMode"], WHISPER_WHOLE_MODE);
     assert_eq!(config["resultSha256"], "a".repeat(64));
@@ -296,12 +290,11 @@ fn whisper_whole_rejects_gap_and_default_admission_keeps_v4() {
     let (storage, meeting) = storage_with_audio(&root);
     let mut spec = fixed_job(&storage, &meeting, "whole-with-gap");
     let mut parameters = Parameters::from_spec(&spec).unwrap();
-    crate::storage::with_test_database(&storage, |db| {
-        db.execute(
-            "INSERT INTO audio_gaps(id,track_id,start_us,end_us,reason_code,recovered) VALUES('fixture-gap',?1,1000000,2000000,'meeting_input_missing',0)",
-            [&parameters.source.tracks[0].id],
-        )
-    }).unwrap();
+    mon_storage::test_support::database::seed_missing_input_gap(
+        &storage,
+        &parameters.source.tracks[0].id,
+    )
+    .unwrap();
     let (source, known) = storage.recorded_analysis_input(&meeting).unwrap();
     parameters.source = source;
     parameters.known_input = known.unwrap();

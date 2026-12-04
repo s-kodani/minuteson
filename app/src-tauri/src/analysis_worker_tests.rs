@@ -12,7 +12,7 @@ fn deletion_never_holds_analysis_lock_while_waiting_for_another_meetings_databas
         .begin_scoped_notice_storage(Some(&other))
         .unwrap();
     let mut task = None;
-    crate::storage::with_test_database(&storage, |_db| {
+    mon_storage::test_support::database::with_database_locked(&storage, || {
         let c = controller.clone();
         let db = storage.clone();
         let target = meeting.clone();

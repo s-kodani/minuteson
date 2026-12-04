@@ -10,15 +10,15 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::sync::atomic::Ordering;
 
-pub(crate) mod archive;
+pub mod archive;
 pub(in crate::storage) mod contents;
 mod deleted_audio;
 pub(in crate::storage) mod ledger;
-pub(crate) mod operations;
+pub mod operations;
 mod portable;
 pub(crate) mod recovery;
 #[cfg(any(target_os = "macos", windows))]
-pub(crate) mod relocation;
+pub mod relocation;
 pub(in crate::storage) mod restored_audio;
 pub(in crate::storage) mod scratch;
 
@@ -75,16 +75,14 @@ pub(in crate::storage) fn published_restore_for_rebinding_test(
             .collect(),
     )
 }
-#[cfg(all(test, any(unix, windows)))]
-#[path = "../storage_integration_tests/retained/backup/deletion_fixtures.rs"]
-mod integration_fixtures;
-
-#[cfg(all(test, any(unix, windows)))]
-use integration_fixtures::delete_meeting_audio_for_test;
-#[cfg(all(test, any(unix, windows)))]
-pub(crate) use integration_fixtures::deleted_current_meeting_for_test;
+// Audio-deletion fixtures that need AnalysisController live in mon-desktop
+// `storage_integration_tests::fixtures` and in mon_storage::test_support.
 
 pub(in crate::storage::backup) mod publication;
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub(crate) mod restore_history_support {
+    pub use super::publication::journal::test_support::*;
+}
 pub(crate) mod restore_fixed;
 pub(crate) mod restore_ids;
 
@@ -871,6 +869,10 @@ mod edit_recovery_tests;
 #[path = "backup/voice_tests.rs"]
 mod voice_tests;
 
-#[cfg(test)]
-#[path = "../storage_integration_tests/retained/backup/voice_audio_tests.rs"]
-mod voice_audio_tests;
+#[cfg(feature = "test-support")]
+pub(crate) mod test_support;
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub(crate) mod wav_relocation_support {
+    pub use super::relocation::wav::test_support::*;
+}

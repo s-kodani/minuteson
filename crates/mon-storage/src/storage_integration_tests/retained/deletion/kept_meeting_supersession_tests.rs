@@ -1,8 +1,9 @@
 //! Kept whole-meeting consent is metadata, never a permit after full deletion.
 use super::*;
+use crate::analysis_worker::AnalysisController;
 
 #[path = "kept_meeting_supersession_crash_tests.rs"]
-mod crash;
+pub(in crate::storage) mod crash;
 
 struct KeptMeeting {
     base: tempfile::TempDir,
@@ -15,6 +16,7 @@ struct KeptMeeting {
 fn row(db: &Connection, id: &str) -> String {
     db.query_row("SELECT json_array(rowid,id,kind,state,restore_batch_id,target_manifest_json,target_hash,consent_at,progress_json,error_code,created_at,updated_at) FROM maintenance_operations WHERE id=?1", [id], |r| r.get(0)).unwrap()
 }
+#[cfg(feature = "test-support")]
 fn keep(storage: &Storage, meeting: &str) -> String {
     let lease = AnalysisController::default()
         .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
@@ -46,9 +48,11 @@ fn keep(storage: &Storage, meeting: &str) -> String {
     id
 }
 impl KeptMeeting {
+    #[cfg(feature = "test-support")]
     fn new(audio_kept: Option<bool>) -> Self {
         Self::at(tempfile::tempdir().unwrap(), audio_kept)
     }
+    #[cfg(feature = "test-support")]
     fn at(base: tempfile::TempDir, audio_kept: Option<bool>) -> Self {
         let storage = Storage::open(base.path().join("root")).unwrap();
         let meeting = storage.create_meeting("SYNTHETIC KEPT MEETING").unwrap().id;
@@ -177,6 +181,7 @@ impl KeptMeeting {
         )
         .unwrap()
     }
+    #[cfg(feature = "test-support")]
     fn finish(&self) -> String {
         let mut p = operations::Prepared::fresh(
             &self.storage,
@@ -275,8 +280,9 @@ impl KeptMeeting {
     }
 }
 
-#[test]
-fn kept_meeting_supersession_only_kept_meeting_is_v3_and_cannot_resume_old_consent() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn kept_meeting_supersession_only_kept_meeting_is_v3_and_cannot_resume_old_consent(
+) {
     let mut f = KeptMeeting::new(None);
     // A later edit is covered only by the new full deletion, never the kept census.
     std::fs::write(
@@ -344,8 +350,9 @@ fn kept_meeting_supersession_only_kept_meeting_is_v3_and_cannot_resume_old_conse
     );
 }
 
-#[test]
-fn kept_meeting_supersession_mixed_completed_and_kept_audio_sets_remain_separate() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn kept_meeting_supersession_mixed_completed_and_kept_audio_sets_remain_separate(
+) {
     for audio_kept in [false, true] {
         let mut f = KeptMeeting::new(Some(audio_kept));
         let marker = f.finish();
@@ -382,8 +389,9 @@ fn kept_meeting_supersession_mixed_completed_and_kept_audio_sets_remain_separate
     }
 }
 
-#[test]
-fn kept_meeting_supersession_cancel_rolls_back_then_cold_rows_committed_purge_resumes() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn kept_meeting_supersession_cancel_rolls_back_then_cold_rows_committed_purge_resumes(
+) {
     let mut f = KeptMeeting::new(Some(true));
     let mut receipt = f.begin();
     let full = receipt.confirmed().operation().to_owned();
@@ -449,8 +457,9 @@ fn kept_meeting_supersession_cancel_rolls_back_then_cold_rows_committed_purge_re
     f.unchanged(true);
 }
 
-#[test]
-fn kept_meeting_supersession_rehashed_version_sets_overlap_and_limits_fail_closed() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn kept_meeting_supersession_rehashed_version_sets_overlap_and_limits_fail_closed(
+) {
     for case in 0..8 {
         let mut f = KeptMeeting::new(None);
         let marker = f.finish();
@@ -494,8 +503,9 @@ fn kept_meeting_supersession_rehashed_version_sets_overlap_and_limits_fail_close
     }
 }
 
-#[test]
-fn kept_meeting_supersession_orphan_duplicate_and_mutated_evidence_are_fenced_without_repair() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn kept_meeting_supersession_orphan_duplicate_and_mutated_evidence_are_fenced_without_repair(
+) {
     for case in 0..7 {
         let mut f = KeptMeeting::new(None);
         let marker = f.finish();

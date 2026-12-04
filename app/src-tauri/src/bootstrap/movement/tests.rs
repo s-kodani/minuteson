@@ -180,7 +180,7 @@ fn direct_move_keeps_completed_deletion_as_history_without_blocking_new_writes()
         let lease = analysis
             .begin_data_maintenance(false, false, &|| false)
             .unwrap();
-        let mut deletion = Deletion::fresh(&f.storage, &removed.id, &|| false).unwrap();
+        let mut deletion = Deletion::fresh_directory(&f.storage, &removed.id, &|| false).unwrap();
         let review = deletion.preview();
         let outcome = deletion
             .execute(

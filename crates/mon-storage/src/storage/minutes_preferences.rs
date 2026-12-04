@@ -3,7 +3,7 @@ use serde::Deserialize;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct MinutesEnginePreferences {
+pub struct MinutesEnginePreferences {
     pub executable_path: String,
     pub model_path: String,
     pub threads: u32,
@@ -29,13 +29,13 @@ impl Default for MinutesEnginePreferences {
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct MinutesPreferences {
+pub struct MinutesPreferences {
     pub standard: MinutesEnginePreferences,
     pub high_accuracy: MinutesEnginePreferences,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct MinutesPreferencesSnapshot {
+pub struct MinutesPreferencesSnapshot {
     pub id: String,
     pub payload: MinutesPreferences,
     pub lock_version: i64,
@@ -88,7 +88,7 @@ pub(super) fn load(db: &Connection) -> Result<MinutesPreferencesSnapshot, String
     })
 }
 impl Storage {
-    pub(crate) fn minutes_preferences(&self) -> Result<MinutesPreferencesSnapshot, String> {
+    pub fn minutes_preferences(&self) -> Result<MinutesPreferencesSnapshot, String> {
         let db = self
             .connection
             .lock()

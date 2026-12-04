@@ -5,20 +5,17 @@ use std::io::Write;
 #[path = "../../../../storage/recordings/flac/automatic_tests.rs"]
 mod automatic;
 #[path = "completed_tests.rs"]
-mod completed;
+pub(super) mod completed;
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
-#[cfg(target_os = "macos")]
-#[path = "relocation_tests.rs"]
-mod relocation;
 
-pub(crate) struct Fixture {
-    pub(crate) temp: tempfile::TempDir,
-    pub(crate) storage: Storage,
-    pub(crate) session: RecordingSession,
-    pub(crate) base: PathBuf,
+pub struct Fixture {
+    pub temp: tempfile::TempDir,
+    pub storage: Storage,
+    pub session: RecordingSession,
+    pub base: PathBuf,
 }
-fn write(path: &Path, bytes: &[u8]) {
+pub fn write(path: &Path, bytes: &[u8]) {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -29,7 +26,7 @@ fn write(path: &Path, bytes: &[u8]) {
     file.write_all(bytes).unwrap();
     file.sync_all().unwrap();
 }
-fn caf(frames: u64) -> Vec<u8> {
+pub fn caf(frames: u64) -> Vec<u8> {
     let mut bytes = b"caff\0\x01\0\0desc".to_vec();
     bytes.extend(32_u64.to_be_bytes());
     bytes.extend(8000_f64.to_be_bytes());
@@ -211,7 +208,7 @@ impl Fixture {
     pub(crate) fn reject_partial_commit(&self, reject: bool) {
         self.storage.connection.lock().unwrap().execute_batch(if reject {"CREATE TRIGGER reject_partial_controller BEFORE UPDATE OF audio_manifest_hash ON recording_sessions BEGIN SELECT RAISE(ABORT,'synthetic controller rollback'); END"} else {"DROP TRIGGER reject_partial_controller"}).unwrap();
     }
-    fn new(count: usize, last_frames: u64, gap: bool) -> Self {
+    pub fn new(count: usize, last_frames: u64, gap: bool) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let storage = Storage::open(temp.path().to_owned()).unwrap();
         let meeting = storage.create_meeting("通常録音の合成FLAC").unwrap();
@@ -352,7 +349,7 @@ impl Fixture {
             "recording"
         );
     }
-    fn directory(&self, track: &TrackPlan) -> Directory {
+    pub fn directory(&self, track: &TrackPlan) -> Directory {
         Directory::open(&self.base.parent().unwrap().join(&track.id)).unwrap()
     }
 }
@@ -366,6 +363,7 @@ fn map(from: i64, to: i64, start: i64, end: i64) -> ClockSegment {
         mapping_json: "{\"schema_version\":1,\"method\":\"linear\"}".into(),
     }
 }
+#[cfg(feature = "test-support")]
 fn remove_reviewed_audio(storage: &Storage, meeting: &str) -> usize {
     use crate::storage::deletion::audio::{
         intent::{self, Policy},
@@ -441,10 +439,10 @@ fn raw_clock_mismatch_rejects_conversion_before_outputs_or_saved_rows_exist() {
     fixture.assert_no_registration();
 }
 
-pub(crate) fn partial_fixture() -> Fixture {
+pub fn partial_fixture() -> Fixture {
     interrupt_fixture(Fixture::new(2, 2000, true))
 }
-fn interrupt_fixture(fixture: Fixture) -> Fixture {
+pub fn interrupt_fixture(fixture: Fixture) -> Fixture {
     let state = load_session(
         &fixture.storage.connection.lock().unwrap(),
         &fixture.session.id,
@@ -488,7 +486,7 @@ fn interrupt_fixture(fixture: Fixture) -> Fixture {
     fixture
 }
 
-fn published_document(storage: &Storage, meeting: &str) -> Value {
+pub fn published_document(storage: &Storage, meeting: &str) -> Value {
     let relative:String=storage.connection.lock().unwrap().query_row(
         "SELECT f.relative_path FROM meeting_audio_commits a JOIN file_assets f ON f.id=a.manifest_asset_id WHERE a.meeting_id=?1",
         [meeting],|row|row.get(0)).unwrap();
@@ -756,8 +754,9 @@ fn partial_recovery_failed_commit_keeps_raw_and_reuses_the_same_owned_wav() {
     );
 }
 
-#[test]
-fn partial_startup_backup_restores_saved_prefix_without_recovery_history_or_authority() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn partial_startup_backup_restores_saved_prefix_without_recovery_history_or_authority(
+) {
     let fixture = partial_fixture();
     let review = fixture
         .storage
@@ -1068,7 +1067,8 @@ fn dense_raw_maps(fixture: &Fixture) {
     write(&manifest_path, &serde_json::to_vec(&manifest).unwrap());
 }
 
-fn assert_partial_whole_meeting_playback(storage: &Storage, meeting: &str, duration: i64) {
+#[cfg(any(test, all(feature = "test-support", target_os = "macos")))]
+pub fn assert_partial_whole_meeting_playback(storage: &Storage, meeting: &str, duration: i64) {
     use crate::storage::meeting_playback::{MeetingPlaybackMode, MeetingPlaybackRequest};
     let audio = storage
         .prepare_meeting_audio(&MeetingPlaybackRequest {
@@ -1277,159 +1277,10 @@ fn partial_recovery_preserves_original_failure_observation_without_claiming_acqu
         .is_ok());
 }
 
-#[test]
-#[cfg(unix)]
-#[ignore = "Owned synthetic SIGKILL child; only its dedicated parent may launch it"]
-fn partial_recovery_crash_child() {
-    assert_eq!(
-        std::env::var("MON_FINAL_FLAC_CRASH_CHILD").unwrap(),
-        "synthetic-only"
-    );
-    let root = PathBuf::from(std::env::var_os("MON_FINAL_FLAC_CRASH_ROOT").unwrap());
-    let owner = std::env::var("MON_FINAL_FLAC_CRASH_OWNER").unwrap();
-    let storage = Storage::open(root).unwrap();
-    let review = storage.review_partial_recording(&owner).unwrap();
-    // Exercise historical producer crash receipts explicitly. The current
-    // recovery path writes only its final WAV and has no FLAC boundaries.
-    drop(review.legacy_publication_for_test(&storage).unwrap());
-    crash_point("partial-before-db-commit");
-    panic!("owned partial-recovery child failed to reach its crash point");
-}
-
-#[test]
-#[cfg(unix)]
-#[ignore = "Dedicated owned-child crash/restart verification; synthetic PCM only, no capture devices"]
-fn partial_recovery_owned_sigkill_checkpoints_automatically_save_only_sealed_prefix() {
-    use std::os::unix::process::ExitStatusExt;
-    for phase in [
-        "reserved",
-        "created-before-identity",
-        "allocated",
-        "encoded",
-        "published",
-        "partial-before-db-commit",
-    ] {
-        let Fixture {
-            temp,
-            storage,
-            session,
-            base,
-        } = partial_fixture();
-        // Give the unadvertised tail valid PCM so it is excluded by the
-        // producer's committed range even if the file itself can be read.
-        for lane in ["microphone", "system"] {
-            write(&base.join(format!("raw-{lane}-00000003.caf")), &caf(2000));
-        }
-        let originals: Vec<_> = std::fs::read_dir(&base)
-            .unwrap()
-            .map(|entry| {
-                let path = entry.unwrap().path();
-                let bytes = std::fs::read(&path).unwrap();
-                (path, bytes)
-            })
-            .collect();
-        drop(storage);
-        let child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "storage::recordings::flac::tests::partial_recovery_crash_child",
-                "--ignored",
-                "--nocapture",
-            ])
-            .env("MON_FINAL_FLAC_CRASH_CHILD", "synthetic-only")
-            .env("MON_FINAL_FLAC_CRASH_PHASE", phase)
-            .env("MON_FINAL_FLAC_CRASH_ROOT", temp.path())
-            .env("MON_FINAL_FLAC_CRASH_OWNER", &session.id)
-            .output()
-            .unwrap();
-        assert_eq!(
-            child.status.signal(),
-            Some(libc::SIGKILL),
-            "{phase}: {}",
-            String::from_utf8_lossy(&child.stderr)
-        );
-        let reopened = Storage::open(temp.path().to_owned()).unwrap();
-        let plan_bytes = std::fs::read(base.join(PARTIAL_PLAN)).unwrap();
-        let _: Plan = serde_json::from_slice(&plan_bytes).unwrap();
-        {
-            let db = reopened.connection.lock().unwrap();
-            let current = load_session(&db, &session.id).unwrap().unwrap();
-            assert_eq!(current.state, "interrupted");
-            assert_eq!(current.duration_us, 0);
-            for table in [
-                "file_assets",
-                "audio_tracks",
-                "audio_chunks",
-                "track_clock_segments",
-                "audio_gaps",
-            ] {
-                assert_eq!(
-                    db.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| row
-                        .get::<_, i64>(0))
-                        .unwrap(),
-                    0,
-                    "{phase}: {table}"
-                );
-            }
-        }
-        assert_eq!(
-            reopened.recover_completed_recordings().unwrap(),
-            vec![session.id.clone()],
-            "{phase}"
-        );
-        let result = load_session(&reopened.connection.lock().unwrap(), &session.id)
-            .unwrap()
-            .unwrap();
-        assert_eq!(result.meeting_id, session.meeting_id, "{phase}");
-        assert_eq!(result.state, "interrupted");
-        assert_eq!(result.ended_at_utc_ms, None);
-        assert_eq!(result.duration_us, 5_000_000);
-        let document = published_document(&reopened, &result.meeting_id);
-        let recovery = &document["partialRecovery"];
-        assert_eq!(recovery["acquisitionEndKnown"], false);
-        assert!(recovery["tailLossUs"].is_null());
-        let lanes = recovery["lanes"].as_array().unwrap();
-        assert_eq!(lanes.len(), 2);
-        for (lane, name, start_us, end_us) in [
-            (&lanes[0], "microphone", 0, 4_950_000),
-            (&lanes[1], "system", 50_000, 5_000_000),
-        ] {
-            assert_eq!(lane["lane"], name);
-            assert_eq!(lane["state"], "available");
-            assert_eq!(lane["sealedSegments"], 2);
-            assert_eq!(lane["frames"], 34_000);
-            assert_eq!(lane["startUs"], start_us);
-            assert_eq!(lane["endUs"], end_us);
-        }
-        assert_eq!(std::fs::read(base.join(PARTIAL_PLAN)).unwrap(), plan_bytes);
-        for (path, original) in originals {
-            assert_eq!(std::fs::read(&path).unwrap(), original, "{phase}: {path:?}");
-        }
-        let (source, known) = reopened
-            .pending_capture_input_for_test(&result.meeting_id)
-            .unwrap();
-        known.unwrap().validate(&source).unwrap();
-        assert_eq!(source.tracks.len(), 1);
-        assert_eq!(source.tracks[0].kind, "processed");
-        assert_eq!(source.tracks[0].chunks.len(), 1);
-        assert_eq!(source.tracks[0].chunks[0].frames, 80_000);
-        assert_partial_whole_meeting_playback(&reopened, &result.meeting_id, result.duration_us);
-        drop(reopened);
-        let restarted = Storage::open(temp.path().to_owned()).unwrap();
-        assert!(restarted.recover_completed_recordings().unwrap().is_empty());
-        assert_eq!(
-            restarted
-                .pending_capture_audio_for_test(&result.meeting_id)
-                .unwrap(),
-            source,
-            "{phase}"
-        );
-    }
-}
-
 // Inspect retained capture provenance in recovery tests; normal readers use WAV.
 impl Storage {
-    fn pending_capture_input_for_test(
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn pending_capture_input_for_test(
         &self,
         meeting: &str,
     ) -> Result<
@@ -1462,7 +1313,8 @@ impl Storage {
         let known = crate::storage::transcription::known::read(&db, meeting, &source)?;
         Ok((source, Some(known)))
     }
-    fn pending_capture_audio_for_test(
+    #[cfg(any(test, all(feature = "test-support", target_os = "macos")))]
+    pub(crate) fn pending_capture_audio_for_test(
         &self,
         meeting: &str,
     ) -> Result<crate::storage::RecordedAudioPlan, String> {

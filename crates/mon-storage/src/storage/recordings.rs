@@ -13,7 +13,7 @@ mod manifest;
 #[cfg(any(unix, windows))]
 pub(crate) mod partial;
 #[cfg(any(unix, windows))]
-pub(crate) mod wav;
+pub mod wav;
 #[cfg(all(test, unix))]
 pub(crate) use flac::tests::{
     partial_fixture as partial_test_fixture, Fixture as PartialTestFixture,
@@ -21,14 +21,14 @@ pub(crate) use flac::tests::{
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct SpeakerCounts {
+pub struct SpeakerCounts {
     pub num_speakers: Option<u32>,
 }
 impl SpeakerCounts {
     pub(crate) fn validate_count(count: Option<u32>) -> Result<(), String> {
         mon_core::job::validate_speaker_count(count)
     }
-    pub(crate) fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> Result<(), String> {
         Self::validate_count(self.num_speakers)
     }
 }
@@ -83,7 +83,7 @@ impl RecordingConfig {
     }
 }
 
-pub(crate) fn valid_microphone_uid(uid: &str) -> bool {
+pub fn valid_microphone_uid(uid: &str) -> bool {
     !uid.trim().is_empty() && uid.len() <= 1024 && !uid.chars().any(char::is_control)
 }
 
@@ -100,14 +100,14 @@ pub struct RecordingSession {
     pub duration_us: i64,
 }
 
-pub(crate) struct ClosedInputRecording {
-    pub(crate) session_id: String,
-    pub(crate) meeting_id: String,
-    pub(crate) title: String,
+pub struct ClosedInputRecording {
+    pub session_id: String,
+    pub meeting_id: String,
+    pub title: String,
 }
 
 impl Storage {
-    pub(crate) fn verify_closed_input_storage(&self) -> Result<(), String> {
+    pub fn verify_closed_input_storage(&self) -> Result<(), String> {
         self.require_data_writable()?;
         #[cfg(any(unix, windows))]
         self.managed_anchor.verify()?;
@@ -118,7 +118,7 @@ impl Storage {
     }
     /// Bounded discovery from the database, never a directory scan. Random UUID
     /// order needs cursor wraparound by the caller to revisit newly closed rows.
-    pub(crate) fn closed_input_recordings(
+    pub fn closed_input_recordings(
         &self,
         after: Option<&str>,
     ) -> Result<(Vec<ClosedInputRecording>, Option<String>), String> {
@@ -157,7 +157,7 @@ impl Storage {
     }
 
     /// Exact DB lookup only; never enumerate another recording or its files.
-    pub(crate) fn closed_input_recording(
+    pub fn closed_input_recording(
         &self,
         meeting: &str,
         owner: &str,
@@ -183,11 +183,7 @@ impl Storage {
 
     /// Authorize companion-file writes only for a closed DB-owned recording.
     /// Return an anchored descriptor; release SQLite before file I/O/fsync.
-    pub(crate) fn closed_input_directory(
-        &self,
-        meeting: &str,
-        owner: &str,
-    ) -> Result<File, String> {
+    pub fn closed_input_directory(&self, meeting: &str, owner: &str) -> Result<File, String> {
         if self.closed_input_recording(meeting, owner)?.is_none() {
             return Err("保存後通知の対象が見つからないか録音が終了していません".into());
         }
@@ -221,10 +217,7 @@ impl Storage {
         Ok(directory)
     }
 
-    pub(crate) fn recording_save_warning(
-        &self,
-        session_id: &str,
-    ) -> Result<Option<String>, String> {
+    pub fn recording_save_warning(&self, session_id: &str) -> Result<Option<String>, String> {
         let source: Option<String> = self.connection.lock().map_err(|_| "DBロックを取得できません")?
             .query_row("SELECT a.source_json FROM recording_sessions r JOIN meeting_audio_commits a ON a.meeting_id=r.meeting_id AND a.manifest_hash=r.audio_manifest_hash WHERE r.id=?1",[session_id],|row|row.get(0)).optional().map_err(|error|error.to_string())?;
         let Some(source) = source else {
@@ -284,7 +277,7 @@ impl Storage {
     ) -> Result<Vec<String>, String> {
         self.recover_recordings_observed_for(None, inventory, progress)
     }
-    pub(crate) fn recover_recordings_observed_for(
+    pub fn recover_recordings_observed_for(
         &self,
         session_id: Option<&str>,
         inventory: &impl Fn(Vec<crate::recording_recovery::Item>),
@@ -443,7 +436,7 @@ impl Storage {
         )
     }
 
-    pub(crate) fn prepare_recording_with_speaker_counts(
+    pub fn prepare_recording_with_speaker_counts(
         &self,
         meeting_id: &str,
         config: &RecordingConfig,
@@ -639,8 +632,8 @@ fn load_session(connection: &Connection, id: &str) -> Result<Option<RecordingSes
     ).optional().map_err(|error| error.to_string())
 }
 
-#[cfg(test)]
-pub(crate) mod tests {
+#[cfg(any(test, feature = "test-support"))]
+pub mod tests {
     use super::*;
     use std::io::Write;
 
@@ -687,7 +680,7 @@ pub(crate) mod tests {
         let frames = 8_000_i64 * 14_460;
         for (name, channels) in [("microphone", 1_u32), ("system", 2_u32)] {
             // Valid sparse signed-int16 CAF: no waiting, audio capture, or large Vec.
-            let mut header = crate::audio::tests::caf_fixture(8000, channels, 2, 16, 2, &[]);
+            let mut header = mon_media::test_support::caf_fixture(8000, channels, 2, 16, 2, &[]);
             let data_chunk = header.len() - 16;
             assert_eq!(&header[data_chunk..data_chunk + 4], b"data");
             let data_bytes = frames * i64::from(channels) * 2;
@@ -734,7 +727,7 @@ pub(crate) mod tests {
     }
 
     fn caf(channels: u32) -> Vec<u8> {
-        crate::audio::tests::caf_fixture(
+        mon_media::test_support::caf_fixture(
             48000,
             channels,
             3,
@@ -902,9 +895,7 @@ pub(crate) mod tests {
         assert!(called.get());
     }
 
-    pub(crate) fn saved_probe_fixture(
-        storage: &Storage,
-    ) -> (String, String, PathBuf, serde_json::Value) {
+    pub fn saved_probe_fixture(storage: &Storage) -> (String, String, PathBuf, serde_json::Value) {
         let meeting = storage.create_meeting("物理音声の確定").unwrap();
         let session = storage
             .prepare_recording(&meeting.id, &config(), &Uuid::new_v4().to_string())
@@ -1079,7 +1070,7 @@ pub(crate) mod tests {
             }
             // AVAssetWriter may add packet/channel chunks. Seal exactly the
             // verified PCM behind a native 68-byte CAF header, never those extras.
-            let mut audio = crate::audio::tests::caf_fixture(
+            let mut audio = mon_media::test_support::caf_fixture(
                 format.sample_rate,
                 format.channels,
                 3,
@@ -1398,7 +1389,7 @@ pub(crate) mod tests {
                 (48000, channels, 47999),
                 (48000, channels, 48001),
             ] {
-                let wrong = crate::audio::tests::caf_fixture(
+                let wrong = mon_media::test_support::caf_fixture(
                     rate,
                     count,
                     3,

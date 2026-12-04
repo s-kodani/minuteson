@@ -21,7 +21,7 @@ mod folder;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Job {
+pub struct Job {
     pub id: String,
     pub target: String,
     pub started_at_ms: u64,
@@ -582,7 +582,7 @@ fn run_legacy(
 /// Catalog order is newest first. Selected packages win; otherwise prefer the
 /// newest checked package. Never promote an unchecked replacement to delete the
 /// only known usable model, nor retire a package referenced by resumable work.
-pub(crate) struct Target {
+pub struct Target {
     work: Work,
 }
 
@@ -595,14 +595,14 @@ enum Work {
 }
 
 impl Target {
-    pub(crate) fn package(&self) -> &str {
+    pub fn package(&self) -> &str {
         match &self.work {
             Work::Resume(journal) => &journal.source.record.package_id,
             Work::Duplicate { source, .. } => &source.package_id,
         }
     }
 
-    pub(crate) fn job(&self) -> Option<&Job> {
+    pub fn job(&self) -> Option<&Job> {
         match &self.work {
             Work::Resume(journal) => journal.job.as_ref(),
             Work::Duplicate { .. } => None,
@@ -610,10 +610,7 @@ impl Target {
     }
 }
 
-pub(crate) fn plan(
-    storage: &Storage,
-    applied_package: Option<&str>,
-) -> Result<Vec<Target>, String> {
+pub fn plan(storage: &Storage, applied_package: Option<&str>) -> Result<Vec<Target>, String> {
     let mut targets = Vec::new();
     if applied_package.is_none() {
         let db = storage.connection.observed_lock()?;
@@ -695,7 +692,7 @@ fn verified_keeper(
     }
 }
 
-pub(crate) fn execute(
+pub fn execute(
     storage: &Storage,
     root: &Path,
     targets: Vec<Target>,
@@ -776,6 +773,6 @@ pub(crate) fn execute(
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "../../storage_integration_tests/retained/deletion/model_cleanup_tests.rs"]
-mod tests;
+pub(in crate::storage) mod tests;

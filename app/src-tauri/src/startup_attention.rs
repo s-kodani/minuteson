@@ -790,10 +790,7 @@ mod tests {
         let config = temp.path().join("config");
         let root = temp.path().join("app-data");
         let (storage, bootstrap) = admit_storage(&config, &root).unwrap();
-        crate::storage::with_test_database(&storage, |db| {
-            db.execute("UPDATE schema_migrations SET checksum='unrecognized'", [])
-                .unwrap();
-        });
+        mon_storage::test_support::database::set_unrecognized_schema_checksum(&storage);
         drop(storage);
         drop(bootstrap);
 
@@ -820,10 +817,7 @@ mod tests {
                 bootstrap.view().unwrap().revision,
             )
             .unwrap();
-        crate::storage::with_test_database(&storage, |db| {
-            db.execute("UPDATE schema_migrations SET checksum='unrecognized'", [])
-                .unwrap();
-        });
+        mon_storage::test_support::database::set_unrecognized_schema_checksum(&storage);
         drop(storage);
         drop(bootstrap);
 

@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 
-pub(crate) mod receiver;
+pub mod receiver;
 
 const MAX_OPERATIONS: usize = 10_000;
 const MAX_PATHS: usize = 200_000;
@@ -558,6 +558,6 @@ impl Source {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(any(test, feature = "test-support"), unix))]
 #[path = "../../storage_integration_tests/retained/deletion/relocation/tests.rs"]
-mod tests;
+pub(in crate::storage) mod tests;

@@ -1,12 +1,12 @@
 //! Frame ranges admitted from a saved recording's confirmed coverage.
 use super::{KnownInput, RecordedAudioPlan};
 
-pub(crate) const RATE: u64 = 16_000;
+pub const RATE: u64 = 16_000;
 const MAX_FRAMES: u64 = ((i32::MAX as u64 - RATE) / 512) * 512;
 
 pub(crate) type Runs = Vec<(u64, u64)>;
 
-pub(crate) fn runs(source: &RecordedAudioPlan, known: &KnownInput) -> Result<Runs, String> {
+pub fn runs(source: &RecordedAudioPlan, known: &KnownInput) -> Result<Runs, String> {
     known.validate(source)?;
     let [track] = source.tracks.as_slice() else {
         return Err("文字起こしに共通会議音声が必要です".into());

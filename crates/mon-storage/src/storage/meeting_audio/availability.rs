@@ -215,6 +215,6 @@ impl Storage {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "../../storage_integration_tests/retained/meeting_audio/availability/tests.rs"]
-mod tests;
+pub(in crate::storage) mod tests;

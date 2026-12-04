@@ -1,10 +1,11 @@
 //! Actual SIGKILL before/after the kept-history and FK-detachment transaction.
 use super::*;
+use crate::analysis_worker::AnalysisController;
 use std::os::unix::process::ExitStatusExt;
 
-#[test]
+#[cfg(feature = "test-support")]
 #[ignore = "child only; private kept-history fixture supplied by parent"]
-fn kept_audio_supersession_checkpoint_child() {
+pub(in crate::storage) fn kept_audio_supersession_checkpoint_child() {
     let base = PathBuf::from(std::env::var_os("MON_KEPT_AUDIO_CRASH_BASE").unwrap());
     let phase = std::env::var("MON_KEPT_AUDIO_CRASH_PHASE").unwrap();
     let f = Kept::at(tempfile::tempdir_in(&base).unwrap(), true);
@@ -41,12 +42,13 @@ fn kept_audio_supersession_checkpoint_child() {
     panic!("kept-audio checkpoint not reached");
 }
 
-#[test]
-fn kept_audio_supersession_sigkill_on_both_sides_of_rows_commit_preserves_consent_and_resumes() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn kept_audio_supersession_sigkill_on_both_sides_of_rows_commit_preserves_consent_and_resumes(
+) {
     for phase in ["beforeRowsCommit", "rowsCommitted"] {
         let base = tempfile::tempdir().unwrap();
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "storage::deletion::audio_supersession::tests::kept_history::crash::kept_audio_supersession_checkpoint_child", "--ignored", "--nocapture"])
+            .args(["--exact", "storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_kept_audio_supersession_crash_tests::kept_audio_supersession_checkpoint_child", "--ignored", "--nocapture"])
             .env("MON_KEPT_AUDIO_CRASH_BASE", base.path())
             .env("MON_KEPT_AUDIO_CRASH_PHASE", phase)
             .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::inherit())

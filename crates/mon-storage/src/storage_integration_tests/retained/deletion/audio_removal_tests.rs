@@ -6,6 +6,7 @@ use crate::analysis_worker::data_maintenance::DataMaintenanceLease;
 use crate::analysis_worker::AnalysisController;
 use std::cell::Cell;
 
+#[cfg(feature = "test-support")]
 fn owner() -> DataMaintenanceLease {
     AnalysisController::default()
         .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
@@ -37,6 +38,7 @@ fn reopen(f: &mut Fixture) {
     drop(previous);
     f.storage = Storage::open(root).unwrap();
 }
+#[cfg(feature = "test-support")]
 fn resume(f: &Fixture, op: &str) -> DataMaintenanceLease {
     AnalysisController::default()
         .begin_audio_deletion_maintenance(
@@ -60,8 +62,9 @@ fn assert_audio_protected(storage: &Storage, meeting: &str) {
     );
 }
 
-#[test]
-fn flac_workspace_audio_removal_reopens_after_rename_unlink_and_advance_with_fixed_metadata() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn flac_workspace_audio_removal_reopens_after_rename_unlink_and_advance_with_fixed_metadata(
+) {
     for boundary in [
         "audioRenamed",
         "audioStaged",
@@ -191,8 +194,9 @@ fn flac_workspace_audio_removal_reopens_after_rename_unlink_and_advance_with_fix
         drop(temp);
     }
 }
-#[test]
-fn audio_removal_preserves_all_text_rows_manifests_directories_external_and_neighbor_files() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_removal_preserves_all_text_rows_manifests_directories_external_and_neighbor_files(
+) {
     let f = Fixture::new();
     f.documents();
     let manifest = f.file(
@@ -307,8 +311,9 @@ fn audio_removal_preserves_all_text_rows_manifests_directories_external_and_neig
     .unwrap()
     .files_removed());
 }
-#[test]
-fn audio_removal_start_requires_unchanged_consent_real_lease_and_is_never_reconsent() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_removal_start_requires_unchanged_consent_real_lease_and_is_never_reconsent(
+) {
     for change in [false, true] {
         let f = Fixture::new();
         let lease = owner();
@@ -358,8 +363,9 @@ fn audio_removal_start_requires_unchanged_consent_real_lease_and_is_never_recons
     )
     .is_err());
 }
-#[test]
-fn audio_removal_missing_registered_audio_is_not_recreated_or_double_counted() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_removal_missing_registered_audio_is_not_recreated_or_double_counted(
+) {
     let f = Fixture::new();
     std::fs::remove_file(&f.path).unwrap();
     let lease = owner();
@@ -383,8 +389,9 @@ fn audio_removal_missing_registered_audio_is_not_recreated_or_double_counted() {
     assert!(!f.path.exists());
     assert!(f.storage.data_write_blocked());
 }
-#[test]
-fn audio_removal_cancel_at_each_boundary_resumes_same_receipt_without_deleting_retained_files() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_removal_cancel_at_each_boundary_resumes_same_receipt_without_deleting_retained_files(
+) {
     for boundary in [
         "audioArmed",
         "beforeAudioRename",
@@ -443,8 +450,9 @@ fn audio_removal_cancel_at_each_boundary_resumes_same_receipt_without_deleting_r
         assert_audio_protected(&f.storage, &f.meeting);
     }
 }
-#[test]
-fn audio_removal_rejects_changes_to_retained_files_at_both_irreversible_boundaries() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_removal_rejects_changes_to_retained_files_at_both_irreversible_boundaries(
+) {
     for boundary in ["beforeAudioRename", "beforeAudioUnlink"] {
         let f = Fixture::new();
         let doc = f.file("retained.txt", Some("text/plain"));
@@ -485,8 +493,9 @@ fn audio_removal_rejects_changes_to_retained_files_at_both_irreversible_boundari
         assert_eq!(std::fs::read(audio).unwrap(), b"PRIVATE AUDIO BODY");
     }
 }
-#[test]
-fn audio_removal_rejects_new_unknown_file_and_missing_retained_file_after_partial_stop() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_removal_rejects_new_unknown_file_and_missing_retained_file_after_partial_stop(
+) {
     for add in [false, true] {
         let f = Fixture::new();
         let doc = f.file("retained.txt", Some("text/plain"));
@@ -531,8 +540,9 @@ fn audio_removal_rejects_new_unknown_file_and_missing_retained_file_after_partia
         assert!(f.path.parent().unwrap().join(r.reserved(0)).is_file());
     }
 }
-#[test]
-fn audio_removal_staged_change_original_reappearance_and_missing_unstaged_audio_are_refused() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_removal_staged_change_original_reappearance_and_missing_unstaged_audio_are_refused(
+) {
     for mode in ["staged", "original", "missing"] {
         let f = Fixture::new();
         let lease = owner();
@@ -590,8 +600,9 @@ fn audio_removal_staged_change_original_reappearance_and_missing_unstaged_audio_
         );
     }
 }
-#[test]
-fn audio_removal_does_not_adopt_reappeared_missing_or_processed_audio_after_files_removed() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_removal_does_not_adopt_reappeared_missing_or_processed_audio_after_files_removed(
+) {
     for initially_missing in [false, true] {
         let f = Fixture::new();
         if initially_missing {
@@ -624,8 +635,9 @@ fn audio_removal_does_not_adopt_reappeared_missing_or_processed_audio_after_file
         assert_eq!(std::fs::read(&f.path).unwrap(), b"REAPPEARED");
     }
 }
-#[test]
-fn audio_removal_corrupt_progress_cursor_subtype_and_held_record_never_grant_a_writer() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_removal_corrupt_progress_cursor_subtype_and_held_record_never_grant_a_writer(
+) {
     for mode in ["cursor", "phase", "unknown", "hash", "kept"] {
         let mut f = Fixture::new();
         let lease = owner();
@@ -709,6 +721,7 @@ fn audio_removal_corrupt_progress_cursor_subtype_and_held_record_never_grant_a_w
         assert_audio_protected(&f.storage, &f.meeting);
     }
 }
+#[cfg(feature = "test-support")]
 fn resume_attempt(f: &Fixture, op: &str) -> Result<DataMaintenanceLease, String> {
     AnalysisController::default().begin_audio_deletion_maintenance(
         &f.storage,
@@ -719,8 +732,9 @@ fn resume_attempt(f: &Fixture, op: &str) -> Result<DataMaintenanceLease, String>
     )
 }
 
-#[test]
-fn audio_removal_reservation_collision_is_never_adopted_even_if_included_in_original_review() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_removal_reservation_collision_is_never_adopted_even_if_included_in_original_review(
+) {
     for before_consent in [true, false] {
         let f = Fixture::new();
         let lease = owner();
@@ -774,8 +788,9 @@ fn audio_removal_reservation_collision_is_never_adopted_even_if_included_in_orig
         assert!(f.path.is_file());
     }
 }
-#[test]
-fn audio_removal_changed_database_text_and_independent_pending_receipt_stop_before_audio_changes() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_removal_changed_database_text_and_independent_pending_receipt_stop_before_audio_changes(
+) {
     for other_pending in [false, true] {
         let mut f = Fixture::new();
         let lease = owner();
@@ -840,8 +855,8 @@ fn audio_removal_changed_database_text_and_independent_pending_receipt_stop_befo
         assert!(r.progress.pending.is_none());
     }
 }
-#[test]
-fn audio_removal_new_hardlink_is_not_unlinked_or_followed() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_removal_new_hardlink_is_not_unlinked_or_followed() {
     let f = Fixture::new();
     let lease = owner();
     let op = prepare_fixture(&f, &lease);
@@ -864,8 +879,9 @@ fn audio_removal_new_hardlink_is_not_unlinked_or_followed() {
     assert_eq!(std::fs::read(&outside).unwrap(), b"PRIVATE AUDIO BODY");
     assert!(f.path.is_file());
 }
-#[test]
-fn audio_removal_cancelled_shared_owner_cannot_run_even_if_callback_never_cancels() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_removal_cancelled_shared_owner_cannot_run_even_if_callback_never_cancels(
+) {
     let f = Fixture::new();
     let c = AnalysisController::default();
     let lease = c
@@ -890,8 +906,9 @@ fn audio_removal_cancelled_shared_owner_cannot_run_even_if_callback_never_cancel
     .is_err());
     assert!(f.path.is_file());
 }
-#[test]
-fn audio_removal_leaf_links_parent_substitution_and_root_substitution_keep_external_data() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_removal_leaf_links_parent_substitution_and_root_substitution_keep_external_data(
+) {
     for mode in ["leaf", "parent", "root"] {
         let f = Fixture::new();
         let lease = owner();
@@ -932,8 +949,9 @@ fn audio_removal_leaf_links_parent_substitution_and_root_substitution_keep_exter
         assert_eq!(std::fs::read(&outside).unwrap(), b"OUTSIDE");
     }
 }
-#[test]
-fn audio_removal_same_parent_many_registered_files_has_exact_progress_and_keeps_unknowns() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_removal_same_parent_many_registered_files_has_exact_progress_and_keeps_unknowns(
+) {
     let f = Fixture::new();
     for index in 0..32 {
         f.file(
@@ -963,8 +981,9 @@ fn audio_removal_same_parent_many_registered_files_has_exact_progress_and_keeps_
     assert!(unknown.is_file());
     assert!(f.path.parent().unwrap().is_dir());
 }
-#[test]
-fn audio_removal_sigkill_preserves_exact_reserved_audio_and_resumes_every_persisted_boundary() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_removal_sigkill_preserves_exact_reserved_audio_and_resumes_every_persisted_boundary(
+) {
     use std::os::unix::process::ExitStatusExt;
     for boundary in [
         "audioArmed",
@@ -998,7 +1017,7 @@ fn audio_removal_sigkill_preserves_exact_reserved_audio_and_resumes_every_persis
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "storage::deletion::audio::intent::removal::tests::audio_removal_crash_child",
+                "storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_audio_removal_tests::audio_removal_crash_child",
                 "--ignored",
                 "--nocapture",
             ])
@@ -1035,9 +1054,9 @@ fn audio_removal_sigkill_preserves_exact_reserved_audio_and_resumes_every_persis
         assert_audio_protected(&storage, &meeting);
     }
 }
-#[test]
+#[cfg(feature = "test-support")]
 #[ignore = "subprocess-only parent-owned synthetic audio removal fixture"]
-fn audio_removal_crash_child() {
+pub(in crate::storage) fn audio_removal_crash_child() {
     let root = std::path::PathBuf::from(std::env::var("MON_AUDIO_REMOVAL_ROOT").unwrap());
     let meeting = std::env::var("MON_AUDIO_REMOVAL_MEETING").unwrap();
     let op = std::env::var("MON_AUDIO_REMOVAL_OPERATION").unwrap();

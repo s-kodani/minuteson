@@ -1,10 +1,11 @@
 //! Real WAL recovery across the kept-meeting and FK-detachment transaction.
 use super::*;
+use crate::analysis_worker::AnalysisController;
 use std::os::unix::process::ExitStatusExt;
 
-#[test]
+#[cfg(feature = "test-support")]
 #[ignore = "child only; parent supplies private kept-meeting fixture"]
-fn kept_meeting_supersession_checkpoint_child() {
+pub(in crate::storage) fn kept_meeting_supersession_checkpoint_child() {
     let base = PathBuf::from(std::env::var_os("MON_KEPT_MEETING_CRASH_BASE").unwrap());
     let phase = std::env::var("MON_KEPT_MEETING_CRASH_PHASE").unwrap();
     let f = KeptMeeting::at(tempfile::tempdir_in(&base).unwrap(), Some(true));
@@ -41,12 +42,13 @@ fn kept_meeting_supersession_checkpoint_child() {
     panic!("kept-meeting checkpoint not reached");
 }
 
-#[test]
-fn kept_meeting_supersession_sigkill_before_and_after_rows_commit_preserves_original_and_resumes() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn kept_meeting_supersession_sigkill_before_and_after_rows_commit_preserves_original_and_resumes(
+) {
     for phase in ["beforeRowsCommit", "rowsCommitted"] {
         let base = tempfile::tempdir().unwrap();
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "storage::deletion::audio_supersession::tests::kept_meeting::crash::kept_meeting_supersession_checkpoint_child", "--ignored", "--nocapture"])
+            .args(["--exact", "storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_kept_meeting_supersession_crash_tests::kept_meeting_supersession_checkpoint_child", "--ignored", "--nocapture"])
             .env("MON_KEPT_MEETING_CRASH_BASE", base.path()).env("MON_KEPT_MEETING_CRASH_PHASE", phase)
             .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::inherit()).spawn().unwrap();
         let ready = base.path().join("ready.json");

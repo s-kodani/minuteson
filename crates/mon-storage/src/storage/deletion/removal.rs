@@ -1195,6 +1195,6 @@ pub(super) fn run_observed(
 ) -> Result<(), String> {
     run_inner(storage, receipt, check, event)
 }
-#[cfg(all(test, unix))]
+#[cfg(all(any(test, feature = "test-support"), unix))]
 #[path = "removal_tests.rs"]
-mod tests;
+pub(in crate::storage) mod tests;

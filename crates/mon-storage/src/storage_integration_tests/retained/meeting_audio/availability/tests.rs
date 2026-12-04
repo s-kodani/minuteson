@@ -258,14 +258,17 @@ fn audio_scope_cache_reads_under_the_readonly_fence_without_allowing_writes() {
     });
 }
 
-#[test]
-fn missing_completed_audio_is_scoped_and_documents_stay_writable() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn missing_completed_audio_is_scoped_and_documents_stay_writable() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("data");
     let storage = Storage::open(root.clone()).unwrap();
     let good = backup::archive::tests::meeting(&storage, "available-neighbor");
     let missing = backup::archive::tests::meeting(&storage, "missing-completed-audio");
-    let deleted = backup::deleted_current_meeting_for_test(&storage, "intentionally-deleted-audio");
+    let deleted = crate::storage::test_support::deleted_current_meeting_for_test(
+        &storage,
+        "intentionally-deleted-audio",
+    );
     current_minutes_fixture::save(&storage, &missing, "# 保持する議事録\n");
     let missing_path = audio_path(&storage, &missing);
     drop(storage);

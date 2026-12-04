@@ -4,7 +4,7 @@ use super::*;
 const KEY: &str = "model_download_guidance";
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Guidance {
+pub struct Guidance {
     pub pending: bool,
 }
 pub(super) fn seed(db: &Connection) -> Result<(), String> {
@@ -31,7 +31,7 @@ fn load(db: &Connection) -> Result<Guidance, String> {
     serde_json::from_str(&json).map_err(|_| "初回モデル案内の保存形式を確認できません".into())
 }
 impl Storage {
-    pub(crate) fn pending_history_reset_key(&self) -> Result<Option<String>, String> {
+    pub fn pending_history_reset_key(&self) -> Result<Option<String>, String> {
         let db = self
             .connection
             .lock()
@@ -59,7 +59,7 @@ impl Storage {
         Ok(Some(mon_core::hash::sha256_hex(key)))
     }
 
-    pub(crate) fn model_download_guidance(&self) -> Result<Guidance, String> {
+    pub fn model_download_guidance(&self) -> Result<Guidance, String> {
         load(
             &*self
                 .connection
@@ -67,7 +67,7 @@ impl Storage {
                 .map_err(|_| "DBロックを取得できません")?,
         )
     }
-    pub(crate) fn dismiss_model_download_guidance(&self) -> Result<Guidance, String> {
+    pub fn dismiss_model_download_guidance(&self) -> Result<Guidance, String> {
         self.require_data_writable()?;
         let mut db = self
             .connection

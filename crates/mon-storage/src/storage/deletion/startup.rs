@@ -429,6 +429,6 @@ pub(super) fn resolve(
     Ok(())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(any(test, feature = "test-support"), unix))]
 #[path = "../../storage_integration_tests/retained/deletion/startup_tests.rs"]
-mod tests;
+pub(in crate::storage) mod tests;

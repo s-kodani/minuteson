@@ -9,20 +9,20 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 mod analysis;
-pub(crate) mod analysis_flows;
+pub mod analysis_flows;
 mod analysis_ui;
 mod body_review;
 // Backup snapshot/archive core; additive restore and controller integration follow.
 mod audio_publication;
 #[allow(dead_code)]
-pub(crate) mod backup;
+pub mod backup;
 mod capture_preferences;
-pub(crate) mod completion_preferences;
-#[cfg(test)]
-pub(crate) mod current_minutes_fixture;
+pub mod completion_preferences;
+#[cfg(any(test, feature = "test-support"))]
+pub mod current_minutes_fixture;
 #[allow(dead_code)] // Shared deletion admission and user confirmation follow.
-pub(crate) mod deletion;
-pub(crate) mod diarization;
+pub mod deletion;
+pub mod diarization;
 mod diarization_preferences;
 mod draft_splits;
 mod drafts;
@@ -30,92 +30,90 @@ mod exports;
 mod feature_vectors;
 #[cfg(all(test, unix))]
 mod generation_tests;
-pub(crate) mod imports;
+pub mod imports;
 #[cfg(test)]
 mod initialization_tests;
-pub(crate) mod job_history;
+pub mod job_history;
 mod jobs;
-pub(crate) mod markdown_exports;
-#[cfg(all(test, unix))]
-#[path = "storage_integration_tests/retained/markdown_generation_tests.rs"]
-pub(crate) mod markdown_generation_tests;
-pub(crate) mod meeting_access;
+pub mod markdown_exports;
+pub mod meeting_access;
 pub(crate) mod meeting_audio;
 pub(crate) mod meeting_mix;
 mod meeting_playback;
-pub(crate) mod minutes_input;
-pub(crate) mod minutes_markdown;
+pub mod minutes_input;
+pub mod minutes_markdown;
 mod minutes_preferences;
-pub(crate) mod minutes_prompt_preferences;
+pub mod minutes_prompt_preferences;
 mod model_checks;
 mod model_metadata;
 mod model_placements;
-pub(crate) mod model_profiles;
+pub mod model_profiles;
 #[cfg(any(target_os = "macos", windows))]
-pub(crate) mod placement;
+pub mod placement;
 mod playback;
-pub(crate) mod post_analysis;
+pub mod post_analysis;
 mod preferences;
 #[cfg(any(unix, windows))]
 mod publication_files;
 #[cfg(any(target_os = "macos", windows))]
-pub(crate) mod read_cache;
-pub(crate) mod recording_generations;
+pub mod read_cache;
+pub mod recording_generations;
 mod recording_preparation;
-pub(crate) mod recordings;
+pub mod recordings;
 mod revisions;
 #[cfg(any(unix, windows))]
-pub(crate) mod salvage;
+pub mod salvage;
 mod salvage_schema;
 pub(crate) mod speaker_assignment_update;
-pub(crate) mod speaker_completion;
-pub(crate) mod startup_diagnostics;
-#[cfg(test)]
-pub(crate) mod test_support;
-pub(crate) mod transcript_consolidation;
-pub(crate) mod transcription;
-pub(crate) mod voice_preferences;
+pub mod speaker_completion;
+pub mod startup_diagnostics;
+#[cfg(all(test, target_os = "macos"))]
+#[path = "storage_integration_tests/swift_capture.rs"]
+mod swift_capture;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
+pub mod transcript_consolidation;
+pub mod transcription;
+pub mod voice_preferences;
 #[cfg(all(test, target_os = "windows"))]
 mod windows_tests;
-pub(crate) use transcription::known::{KnownInput, Run as KnownRun};
-#[cfg(all(test, unix))]
-pub(crate) use transcription::tests::known_tests::split_fixture as split_audio_fixture;
-pub(crate) mod model_download_guidance;
+pub use transcription::known::{KnownInput, Run as KnownRun};
+pub mod model_download_guidance;
 mod ui_preferences;
-pub(crate) mod voice;
-pub(crate) use analysis::AnalysisPresentation;
+pub mod voice;
+pub use analysis::AnalysisPresentation;
 pub use analysis::AnalysisView;
-pub(crate) use analysis::{AnalysisInput, UtteranceInput};
+pub use analysis::{AnalysisInput, UtteranceInput};
 #[cfg(test)]
 pub(crate) use analysis::{AnalysisSpeaker, AnalysisUtterance};
-pub(crate) use analysis::{SpeakerInput, SpeakerSegmentInput};
-pub(crate) use analysis_ui::{DraftStamp, MinutesSource};
-pub(crate) use diarization::DiarizationInput;
-pub(crate) use diarization_preferences::{DiarizationPreferences, DiarizationPreferencesSnapshot};
-pub(crate) use draft_splits::DraftUtteranceAudioRequest;
+pub use analysis::{SpeakerInput, SpeakerSegmentInput};
+pub use analysis_ui::{DraftStamp, MinutesSource};
+pub use diarization::DiarizationInput;
+pub use diarization_preferences::{DiarizationPreferences, DiarizationPreferencesSnapshot};
+pub use draft_splits::DraftUtteranceAudioRequest;
 pub use drafts::{TranscriptDraft, TranscriptDraftPayload};
-pub(crate) use exports::ExportRecord;
-pub(crate) use jobs::{
+pub use exports::ExportRecord;
+pub use jobs::{
     ExecutionProgress, JobKind, JobSnapshot, JobSpec, NotificationJob, NotificationOutput,
 };
-pub(crate) use meeting_playback::{
+pub use meeting_playback::{
     MeetingAudioSummary, MeetingIntervalRequest, MeetingPlaybackMode, MeetingPlaybackRequest,
 };
-pub(crate) use minutes_input::{MinutesInput, MinutesJobRequest};
-pub(crate) use minutes_preferences::{MinutesPreferences, MinutesPreferencesSnapshot};
-pub(crate) use preferences::{AnalysisPreferences, PreferencesSnapshot};
-pub(crate) use recordings::valid_microphone_uid;
+pub use minutes_input::{MinutesInput, MinutesJobRequest};
+pub use minutes_preferences::{MinutesPreferences, MinutesPreferencesSnapshot};
+pub use preferences::{AnalysisPreferences, PreferencesSnapshot};
+pub use recordings::valid_microphone_uid;
 pub use recordings::RecordingConfig;
 #[cfg(test)]
 pub(crate) use revisions::CommittedAnalysis;
-pub(crate) use transcription::{RecordedAudioPlan, TrackPlan};
-pub(crate) use ui_preferences::{UiPreferences, UiPreferencesSnapshot};
+pub use transcription::{RecordedAudioPlan, TrackPlan};
+pub use ui_preferences::{UiPreferences, UiPreferencesSnapshot};
 
 pub(crate) const SCHEMA_VERSION: usize = 43;
 mod schema_40;
 mod schema_41;
 mod schema_42;
-pub(crate) mod schema_43;
+pub mod schema_43;
 const SCHEMA_SQL: &str = include_str!("schema.sql");
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,7 +155,7 @@ impl MeetingDb {
         self.connection.lock()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn try_lock(&self) -> std::sync::TryLockResult<std::sync::MutexGuard<'_, Connection>> {
         self.connection.try_lock()
     }
@@ -206,7 +204,7 @@ pub struct Storage {
     _reset_guard: std::sync::Arc<mon_native::root_lease::RootLease>,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn with_test_database<T>(
     storage: &Storage,
     action: impl FnOnce(&mut Connection) -> T,
@@ -216,17 +214,17 @@ pub(crate) fn with_test_database<T>(
 }
 
 impl Storage {
-    pub(crate) fn root(&self) -> &Path {
+    pub fn root(&self) -> &Path {
         &self.root
     }
 
     #[cfg(any(unix, windows))]
-    pub(crate) fn native_models_root(&self) -> Result<&Path, String> {
+    pub fn native_models_root(&self) -> Result<&Path, String> {
         self.require_model_storage()?;
         Ok(&self.native_models_root)
     }
 
-    pub(crate) fn require_model_storage(&self) -> Result<(), String> {
+    pub fn require_model_storage(&self) -> Result<(), String> {
         #[cfg(any(target_os = "macos", windows))]
         if let Some(binding) = &self.restored_models {
             binding.verify_models().map_err(|error| {
@@ -239,12 +237,12 @@ impl Storage {
     }
 
     #[cfg(any(target_os = "macos", windows))]
-    pub(crate) fn verify_bootstrap_database(&self) -> Result<(), String> {
+    pub fn verify_bootstrap_database(&self) -> Result<(), String> {
         self.managed_anchor.verify_sqlite_header()
     }
 
     #[cfg(any(target_os = "macos", windows))]
-    pub(crate) fn keep_sqlite_controls_on_close(&self, keep: bool) -> Result<(), String> {
+    pub fn keep_sqlite_controls_on_close(&self, keep: bool) -> Result<(), String> {
         self.connection
             .lock()
             .map_err(|_| "会議DBのロックを取得できません")?
@@ -256,29 +254,29 @@ impl Storage {
             .map_err(|error| error.to_string())
     }
 
-    pub(crate) fn restart_required(&self) -> bool {
+    pub fn restart_required(&self) -> bool {
         self.retired.load(std::sync::atomic::Ordering::Acquire)
             || self.deletion_fence.restart_required()
     }
 
     #[cfg(any(unix, windows))]
-    pub(crate) fn deletion_resume_restart_required(&self) -> bool {
+    pub fn deletion_resume_restart_required(&self) -> bool {
         self.deletion_fence.resume_restart_required()
     }
 
-    pub(crate) fn common_write_hold(&self) -> bool {
+    pub fn common_write_hold(&self) -> bool {
         self.recovery_hold
             || !self.startup_write_holds.is_empty()
             || self.deletion_fence.unknown_startup_scope()
     }
 
-    pub(crate) fn data_write_blocked(&self) -> bool {
+    pub fn data_write_blocked(&self) -> bool {
         self.common_write_hold()
             || self.retired.load(std::sync::atomic::Ordering::Acquire)
             || self.deletion_fence.blocked()
     }
 
-    pub(crate) fn require_data_writable(&self) -> Result<(), String> {
+    pub fn require_data_writable(&self) -> Result<(), String> {
         if self.recovery_hold {
             Err("保存先を復旧しました。中断操作の再確認が必要なため閲覧のみ利用できます。元の記録とファイルを保持しています".into())
         } else if let Some(message) = self.startup_write_holds.first() {
@@ -317,7 +315,7 @@ impl Storage {
     }
 
     #[cfg(any(target_os = "macos", windows))]
-    pub(crate) fn validate_startup_reset(&self) -> Result<(), String> {
+    pub fn validate_startup_reset(&self) -> Result<(), String> {
         let db = self.connection.lock().map_err(|_| "新DBを検証できません")?;
         let check: String = db
             .query_row("PRAGMA quick_check", [], |r| r.get(0))
@@ -329,7 +327,7 @@ impl Storage {
         Ok(())
     }
     #[cfg(any(target_os = "macos", windows))]
-    pub(crate) fn open_for_reset(
+    pub fn open_for_reset(
         root: PathBuf,
         models: PathBuf,
         guard: std::sync::Arc<mon_native::root_lease::RootLease>,
@@ -373,10 +371,7 @@ impl Storage {
     }
 
     #[cfg(any(unix, windows))]
-    pub(crate) fn open_with_models(
-        root: PathBuf,
-        models_root: PathBuf,
-    ) -> Result<Self, Box<dyn Error>> {
+    pub fn open_with_models(root: PathBuf, models_root: PathBuf) -> Result<Self, Box<dyn Error>> {
         Self::open_inner(
             root,
             Some(models_root),
@@ -395,7 +390,7 @@ impl Storage {
     }
 
     #[cfg(any(target_os = "macos", windows))]
-    pub(crate) fn open_with_model_binding(
+    pub fn open_with_model_binding(
         root: PathBuf,
         binding: mon_native::root_lease::placement::ModelBinding,
     ) -> Result<Self, Box<dyn Error>> {
@@ -413,7 +408,7 @@ impl Storage {
     }
 
     #[cfg(any(target_os = "macos", windows))]
-    pub(crate) fn open_after_direct_move(
+    pub fn open_after_direct_move(
         root: PathBuf,
         models_root: PathBuf,
         binding: Option<mon_native::root_lease::placement::ModelBinding>,
@@ -435,7 +430,7 @@ impl Storage {
     }
 
     #[cfg(any(target_os = "macos", windows))]
-    pub(crate) fn open_with_history(
+    pub fn open_with_history(
         admission: &dyn placement::HistoryAdmission,
         restored_models: Option<mon_native::root_lease::placement::ModelBinding>,
     ) -> Result<Self, Box<dyn Error>> {
@@ -460,7 +455,7 @@ impl Storage {
     }
 
     #[cfg(any(target_os = "macos", windows))]
-    pub(crate) fn open_recovered(
+    pub fn open_recovered(
         root: PathBuf,
         models: PathBuf,
         admission: &dyn placement::RecoveryAdmission,
@@ -479,7 +474,7 @@ impl Storage {
     }
 
     #[cfg(any(target_os = "macos", windows))]
-    pub(crate) fn is_salvage_blocker(error: &(dyn Error + 'static)) -> bool {
+    pub fn is_salvage_blocker(error: &(dyn Error + 'static)) -> bool {
         use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
         error.is::<schema_40::UnsupportedSchema>()
             || error
@@ -489,13 +484,13 @@ impl Storage {
     }
 
     #[cfg(any(target_os = "macos", windows))]
-    pub(crate) fn initialize_rebinding_scratch(root: &Path, journal: &Path) -> Result<(), String> {
+    pub fn initialize_rebinding_scratch(root: &Path, journal: &Path) -> Result<(), String> {
         drop(backup::scratch::Registry::open_at(root, journal)?);
         Ok(())
     }
 
     #[cfg(any(target_os = "macos", windows))]
-    pub(crate) fn ancillary_binding_changed(root: &Path, journal: &Path, cache: &Path) -> bool {
+    pub fn ancillary_binding_changed(root: &Path, journal: &Path, cache: &Path) -> bool {
         // This caller has already matched the selected root and DB identities.
         // An I/O failure here does not prove displacement. Normal admission
         // independently opens each ancillary resource with its original proof.
@@ -517,7 +512,7 @@ impl Storage {
     }
 
     #[cfg(any(target_os = "macos", windows))]
-    pub(crate) fn inspect_rebinding(root: &Path, cache: &Path) -> Result<Vec<String>, String> {
+    pub fn inspect_rebinding(root: &Path, cache: &Path) -> Result<Vec<String>, String> {
         deletion::relocation::receiver::inspect_rebinding(root, cache, Self::validate_rebinding)
     }
 
@@ -872,7 +867,7 @@ impl Storage {
 
     // Separate read view: do not change Meeting's portable serialization and
     // therefore the fingerprints of existing backups and prepared batches.
-    pub(crate) fn restored_meeting_ids(&self) -> Result<Vec<String>, String> {
+    pub fn restored_meeting_ids(&self) -> Result<Vec<String>, String> {
         let db = self
             .connection
             .lock()

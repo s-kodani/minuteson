@@ -1,6 +1,6 @@
 use super::*;
-use crate::audio::tests::caf_fixture;
 use crate::audio_import;
+use mon_media::test_support::caf_fixture;
 use std::cell::Cell;
 
 #[test]
@@ -78,7 +78,7 @@ fn wav_for(info: &AudioInfo) -> Vec<u8> {
     h.extend_from_slice(&data);
     h
 }
-pub(crate) fn pending(s: &Storage, operation: &str) -> (ImportSnapshot, PathBuf, ImportManifest) {
+pub fn pending(s: &Storage, operation: &str) -> (ImportSnapshot, PathBuf, ImportManifest) {
     pending_configured(s, operation, &audio_import::ImportOptions::default())
 }
 pub(in crate::storage) fn pending_configured(
@@ -152,10 +152,7 @@ fn pending_with_info(
     (s.audio_import(&import.id).unwrap(), base, manifest)
 }
 
-pub(crate) fn pending_wav(
-    s: &Storage,
-    operation: &str,
-) -> (ImportSnapshot, PathBuf, ImportManifest) {
+pub fn pending_wav(s: &Storage, operation: &str) -> (ImportSnapshot, PathBuf, ImportManifest) {
     let (import, base, mut manifest) = pending(s, operation);
     let path = base.join("recording.wav");
     write_voice_wav(&path);

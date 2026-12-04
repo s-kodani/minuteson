@@ -128,7 +128,7 @@ impl VerifiedArchive {
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct BackupReceipt {
+pub struct BackupReceipt {
     pub archive_id: String,
     pub meeting_count: usize,
     pub asset_count: usize,
@@ -424,7 +424,7 @@ fn read_entry(
 }
 
 impl Storage {
-    pub(crate) fn create_backup_archive(
+    pub fn create_backup_archive(
         &self,
         destination: &Path,
         cancelled: &impl Fn() -> bool,
@@ -799,10 +799,10 @@ fn validate_inventory(
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "archive_tests.rs"]
 pub(in crate::storage) mod tests;
 
-#[cfg(all(test, unix))]
+#[cfg(all(any(test, feature = "test-support"), unix))]
 #[path = "../../storage_integration_tests/retained/backup/deleted_audio_tests.rs"]
-mod deleted_audio_tests;
+pub(in crate::storage) mod deleted_audio_tests;

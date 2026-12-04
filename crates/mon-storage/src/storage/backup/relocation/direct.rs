@@ -1,17 +1,17 @@
 use super::*;
 use crate::storage::{deletion::startup, RECORDING_REBINDING_PENDING_SQL};
 use mon_core::observation;
-pub(crate) mod cleanup;
+pub mod cleanup;
 
 #[derive(PartialEq, Eq)]
-pub(crate) struct Inventory {
+pub struct Inventory {
     entries: Vec<Observed>,
     database: Proof,
     wal: Option<Proof>,
     generation: (u64, i64),
-    pub(crate) meetings: usize,
-    pub(crate) files: usize,
-    pub(crate) bytes: u64,
+    pub meetings: usize,
+    pub files: usize,
+    pub bytes: u64,
 }
 
 fn generation(db: &Connection) -> Result<(u64, i64), String> {
@@ -34,10 +34,7 @@ fn wal_proof(root: &Path) -> Result<Option<Proof>, String> {
 }
 
 impl Storage {
-    pub(crate) fn relocation_inventory(
-        &self,
-        cancelled: &impl Fn() -> bool,
-    ) -> Result<Inventory, String> {
+    pub fn relocation_inventory(&self, cancelled: &impl Fn() -> bool) -> Result<Inventory, String> {
         self.managed_anchor.verify()?;
         let db = self
             .connection
@@ -78,7 +75,7 @@ impl Storage {
         Ok(inventory)
     }
 
-    pub(crate) fn begin_direct_copy(
+    pub fn begin_direct_copy(
         &self,
         inventory: &Inventory,
         cancelled: &impl Fn() -> bool,
@@ -138,13 +135,13 @@ impl Inventory {
     }
 }
 
-pub(crate) struct DirectCopy<'a> {
+pub struct DirectCopy<'a> {
     maintenance: Maintenance<'a>,
     current: Inventory,
 }
 
 impl DirectCopy<'_> {
-    pub(crate) fn copy(
+    pub fn copy(
         &mut self,
         target: &mut Destination,
         delete_source: bool,
@@ -245,11 +242,7 @@ impl DirectCopy<'_> {
         Ok((archive_hash, cleanup_hash))
     }
 
-    pub(crate) fn retire(
-        &self,
-        delete_source: bool,
-        cancelled: &impl Fn() -> bool,
-    ) -> Result<(), String> {
+    pub fn retire(&self, delete_source: bool, cancelled: &impl Fn() -> bool) -> Result<(), String> {
         let storage = self.maintenance.storage;
         storage.managed_anchor.verify()?;
         let source = inventory(&storage.root, false, cancelled)?;
@@ -305,7 +298,7 @@ pub(in crate::storage) fn load_archive(
     serde_json::from_slice(&bytes).map_err(|e| e.to_string())
 }
 
-pub(crate) struct Destination {
+pub struct Destination {
     root: PathBuf,
     owned: BTreeMap<PathBuf, Metadata>,
     sealed: BTreeMap<PathBuf, Proof>,
@@ -326,7 +319,7 @@ impl Destination {
         self.sealed.insert(path, proof);
         Ok(digest(contents))
     }
-    pub(crate) fn bind(root: &Path, metadata: Metadata) -> Result<Self, String> {
+    pub fn bind(root: &Path, metadata: Metadata) -> Result<Self, String> {
         let target = Self {
             root: root.into(),
             owned: BTreeMap::from([(root.into(), metadata)]),
@@ -402,7 +395,7 @@ impl Destination {
         Ok(())
     }
 
-    pub(crate) fn verify_tree(&self, cancelled: &impl Fn() -> bool) -> Result<(), String> {
+    pub fn verify_tree(&self, cancelled: &impl Fn() -> bool) -> Result<(), String> {
         let mut pending = vec![self.root.clone()];
         let mut found = 0;
         while let Some(path) = pending.pop() {
@@ -427,7 +420,7 @@ impl Destination {
         Ok(())
     }
 
-    pub(crate) fn discard(mut self) -> Result<(), String> {
+    pub fn discard(mut self) -> Result<(), String> {
         self.verify_tree(&|| false)?;
         #[cfg(windows)]
         self.pins.clear();

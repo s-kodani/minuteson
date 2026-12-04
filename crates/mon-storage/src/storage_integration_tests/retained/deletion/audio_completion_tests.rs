@@ -1,17 +1,15 @@
 //! Owned synthetic files and SQLite only; no user audio or native IPC.
 use super::*;
 use crate::analysis_worker::data_maintenance::DataMaintenanceLease;
+use crate::analysis_worker::AnalysisController;
 use crate::storage::deletion::database::Scope;
-use crate::{
-    analysis_worker::AnalysisController,
-    storage::{
-        deletion::audio::{
-            self,
-            intent::{prepare, Policy},
-            tests::Fixture,
-        },
-        JobKind, JobSpec,
+use crate::storage::{
+    deletion::audio::{
+        self,
+        intent::{prepare, Policy},
+        tests::Fixture,
     },
+    JobKind, JobSpec,
 };
 use std::cell::Cell;
 
@@ -28,6 +26,7 @@ fn audio_job(meeting: &str, operation: &str) -> JobSpec {
     }
 }
 
+#[cfg(feature = "test-support")]
 fn owner() -> DataMaintenanceLease {
     AnalysisController::default()
         .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
@@ -81,6 +80,7 @@ fn reopen(f: &mut Fixture) {
     drop(old);
     f.storage = Storage::open(root).unwrap();
 }
+#[cfg(feature = "test-support")]
 fn resume(f: &Fixture, op: &str) -> DataMaintenanceLease {
     AnalysisController::default()
         .begin_audio_deletion_maintenance(
@@ -108,8 +108,9 @@ fn phase(f: &Fixture, op: &str) -> String {
         .unwrap()
 }
 
-#[test]
-fn audio_deletion_availability_survives_reopen_and_is_independent_of_meeting_deletion() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_deletion_availability_survives_reopen_and_is_independent_of_meeting_deletion(
+) {
     let mut f = Fixture::new();
     let ids = [f.meeting.clone()];
     let before = f.storage.meeting_deletion_availability(&ids).unwrap();
@@ -143,8 +144,9 @@ fn audio_deletion_availability_survives_reopen_and_is_independent_of_meeting_del
     assert_eq!(unknown[0].audio_deleted, None);
 }
 
-#[test]
-fn native_raw_audio_deletion_cold_restart_removes_pcm_but_keeps_documents_and_raw_proofs() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn native_raw_audio_deletion_cold_restart_removes_pcm_but_keeps_documents_and_raw_proofs(
+) {
     let mut f = Fixture::new();
     f.documents();
     let raw = f.file(
@@ -210,8 +212,9 @@ fn native_raw_audio_deletion_cold_restart_removes_pcm_but_keeps_documents_and_ra
     assert_eq!(fixed(&f, &op), original);
 }
 
-#[test]
-fn current_completed_audio_reopens_preserving_unavailable_source_and_original_evidence() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn current_completed_audio_reopens_preserving_unavailable_source_and_original_evidence(
+) {
     let mut f = Fixture::new();
     f.documents();
     let lease = owner();
@@ -244,8 +247,9 @@ fn current_completed_audio_reopens_preserving_unavailable_source_and_original_ev
     assert_eq!(fixed(&f, &op), saved);
     assert!(!f.storage.data_write_blocked());
 }
-#[test]
-fn completion_changes_only_availability_retains_every_history_and_releases_hot_fence() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn completion_changes_only_availability_retains_every_history_and_releases_hot_fence(
+) {
     let f = Fixture::new();
     f.documents();
     let manifest = f.file(
@@ -315,8 +319,8 @@ fn completion_changes_only_availability_retains_every_history_and_releases_hot_f
     .unwrap()
     .completed());
 }
-#[test]
-fn mime_case_cannot_retain_audio_body_or_bypass_deleted_source_admission() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn mime_case_cannot_retain_audio_body_or_bypass_deleted_source_admission() {
     let f = Fixture::new();
     let audio = f.file("registered-upper.flac", Some("Audio/FLAC"));
     let lease = owner();
@@ -339,55 +343,6 @@ fn mime_case_cannot_retain_audio_body_or_bypass_deleted_source_admission() {
     assert!(deleted(&f.storage.connection.lock().unwrap(), &f.meeting).unwrap());
 }
 #[test]
-fn completion_requires_files_finished_and_live_actual_lease() {
-    let f = Fixture::new();
-    let controller = AnalysisController::default();
-    let lease = controller
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
-        .unwrap();
-    let op = prepared(&f, &lease);
-    assert!(finish(
-        &f.storage,
-        &op,
-        &lease,
-        &crate::storage::test_support::never_cancelled
-    )
-    .is_err());
-    assert!(f.path.exists());
-    super::super::start(
-        &f.storage,
-        &op,
-        &lease,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    assert!(finish(
-        &f.storage,
-        &op,
-        &lease,
-        &crate::storage::test_support::never_cancelled
-    )
-    .is_err());
-    super::super::run(
-        &f.storage,
-        &op,
-        &lease,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    assert!(finish(&f.storage, &op, &lease, &|| true).is_err());
-    controller.begin_exit().unwrap();
-    controller.abort_shutdown();
-    assert!(finish(
-        &f.storage,
-        &op,
-        &lease,
-        &crate::storage::test_support::never_cancelled
-    )
-    .is_err());
-    assert_eq!(phase(&f, &op), "cleanup");
-}
-#[test]
 fn missing_journal_in_current_schema_never_grants_source_admission() {
     for missing_schema_stamp in [false, true] {
         let f = Fixture::new();
@@ -401,8 +356,9 @@ fn missing_journal_in_current_schema_never_grants_source_admission() {
         assert!(crate::storage::deletion::audio::require_source(&db, &f.meeting).is_err());
     }
 }
-#[test]
-fn each_precommit_cancel_rolls_back_all_availability_and_progress_not_deleted_files() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn each_precommit_cancel_rolls_back_all_availability_and_progress_not_deleted_files(
+) {
     let f = Fixture::new();
     let lease = owner();
     let op = removed(&f, &lease);
@@ -457,8 +413,8 @@ fn each_precommit_cancel_rolls_back_all_availability_and_progress_not_deleted_fi
     .unwrap()
     .completed());
 }
-#[test]
-fn last_boundary_rechecks_retained_text_and_rolls_back_if_changed() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn last_boundary_rechecks_retained_text_and_rolls_back_if_changed() {
     let f = Fixture::new();
     let text = f.file("keep.txt", Some("text/plain"));
     let lease = owner();
@@ -477,8 +433,8 @@ fn last_boundary_rechecks_retained_text_and_rolls_back_if_changed() {
     assert!(f.storage.data_write_blocked());
     assert!(!deleted(&f.storage.connection.lock().unwrap(), &f.meeting).unwrap());
 }
-#[test]
-fn late_cancel_cannot_turn_durable_completion_into_failure() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn late_cancel_cannot_turn_durable_completion_into_failure() {
     let f = Fixture::new();
     let lease = owner();
     let op = removed(&f, &lease);
@@ -502,8 +458,8 @@ fn late_cancel_cannot_turn_durable_completion_into_failure() {
     .unwrap()
     .completed());
 }
-#[test]
-fn postcommit_panic_keeps_receipt_and_restores_fence_before_callback() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn postcommit_panic_keeps_receipt_and_restores_fence_before_callback() {
     let mut f = Fixture::new();
     let lease = owner();
     let op = removed(&f, &lease);
@@ -527,8 +483,9 @@ fn postcommit_panic_keeps_receipt_and_restores_fence_before_callback() {
     assert!(!f.storage.data_write_blocked());
     assert_eq!(hint(&f, &op), None);
 }
-#[test]
-fn completion_allows_later_text_edits_generation_and_nonaudio_assets_without_new_audio() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn completion_allows_later_text_edits_generation_and_nonaudio_assets_without_new_audio(
+) {
     let f = Fixture::new();
     f.documents();
     let lease = owner();
@@ -574,8 +531,9 @@ fn completion_allows_later_text_edits_generation_and_nonaudio_assets_without_new
         .unwrap();
     assert!(error.contains("削除済み"));
 }
-#[test]
-fn playback_and_new_audio_plans_reject_before_using_history_or_reappeared_body() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn playback_and_new_audio_plans_reject_before_using_history_or_reappeared_body(
+) {
     let f = Fixture::new();
     f.documents();
     let lease = owner();
@@ -611,8 +569,8 @@ fn playback_and_new_audio_plans_reject_before_using_history_or_reappeared_body()
         .contains("削除済み"));
     assert_eq!(std::fs::read(&f.path).unwrap(), b"ALIEN AUDIO");
 }
-#[test]
-fn old_queued_audio_job_cannot_acquire_but_fixed_input_stays_readable() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn old_queued_audio_job_cannot_acquire_but_fixed_input_stays_readable() {
     let f = Fixture::new();
     let spec = audio_job(&f.meeting, "queued-audio");
     let job = f.storage.enqueue_job(spec.clone()).unwrap();
@@ -629,8 +587,9 @@ fn old_queued_audio_job_cannot_acquire_but_fixed_input_stays_readable() {
     assert!(f.storage.acquire_next_job().unwrap().is_none());
     assert_eq!(f.storage.list_jobs(&f.meeting).unwrap()[0].state, "queued");
 }
-#[test]
-fn deleted_or_corrupt_audio_job_stays_queued_without_starving_other_meetings() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deleted_or_corrupt_audio_job_stays_queued_without_starving_other_meetings(
+) {
     for corrupt in [false, true] {
         let f = Fixture::new();
         let old = f
@@ -669,8 +628,9 @@ fn deleted_or_corrupt_audio_job_stays_queued_without_starving_other_meetings() {
         assert_eq!(f.storage.get_job(&old.id).unwrap().state, "queued");
     }
 }
-#[test]
-fn diarization_enqueue_and_cached_input_reject_before_configuring_or_reading_snapshot() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn diarization_enqueue_and_cached_input_reject_before_configuring_or_reading_snapshot(
+) {
     let f = Fixture::new();
     f.documents();
     let lease = owner();
@@ -712,8 +672,9 @@ fn diarization_enqueue_and_cached_input_reject_before_configuring_or_reading_sna
         .unwrap()
         .contains("削除済み"));
 }
-#[test]
-fn retained_transcript_draft_can_save_after_completion_without_changing_audio_history() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn retained_transcript_draft_can_save_after_completion_without_changing_audio_history(
+) {
     let f = Fixture::new();
     f.documents();
     let lease = owner();
@@ -761,8 +722,9 @@ fn retained_transcript_draft_can_save_after_completion_without_changing_audio_hi
     .completed());
     assert!(deleted(&f.storage.connection.lock().unwrap(), &f.meeting).unwrap());
 }
-#[test]
-fn paused_or_interrupted_audio_job_cannot_resume_without_mutating_its_history() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn paused_or_interrupted_audio_job_cannot_resume_without_mutating_its_history(
+) {
     for state in ["paused", "interrupted"] {
         let f = Fixture::new();
         let job = f
@@ -796,8 +758,9 @@ fn paused_or_interrupted_audio_job_cannot_resume_without_mutating_its_history() 
         assert_eq!(f.storage.list_jobs(&f.meeting).unwrap()[0].state, state);
     }
 }
-#[test]
-fn failed_audio_retry_refuses_even_fixed_cached_input_and_preserves_original() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn failed_audio_retry_refuses_even_fixed_cached_input_and_preserves_original(
+) {
     let f = Fixture::new();
     let spec = audio_job(&f.meeting, "failed-audio");
     let job = f.storage.enqueue_job(spec.clone()).unwrap();
@@ -828,8 +791,9 @@ fn failed_audio_retry_refuses_even_fixed_cached_input_and_preserves_original() {
         .contains("削除済み"));
     assert_eq!(f.storage.list_jobs(&f.meeting).unwrap(), vec![source]);
 }
-#[test]
-fn cold_pending_completion_preserves_scoped_access_and_typed_audio_receipt_on_reopen() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn cold_pending_completion_preserves_scoped_access_and_typed_audio_receipt_on_reopen(
+) {
     let mut f = Fixture::new();
     let lease = owner();
     let op = removed(&f, &lease);
@@ -863,8 +827,8 @@ fn cold_pending_completion_preserves_scoped_access_and_typed_audio_receipt_on_re
     assert!(deleted(&f.storage.connection.lock().unwrap(), &f.meeting).unwrap());
     f.storage.create_meeting("AFTER RESTART").unwrap();
 }
-#[test]
-fn completed_startup_reappearance_never_deletes_or_recovers_stale_jobs() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn completed_startup_reappearance_never_deletes_or_recovers_stale_jobs() {
     for reserved in [false, true] {
         let mut f = Fixture::new();
         let lease = owner();
@@ -927,8 +891,9 @@ fn completed_startup_reappearance_never_deletes_or_recovers_stale_jobs() {
         );
     }
 }
-#[test]
-fn completed_metadata_corruption_and_ready_resurrection_never_grant_audio_access() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn completed_metadata_corruption_and_ready_resurrection_never_grant_audio_access(
+) {
     for mutation in ["hash", "count", "phase", "subtype", "ready"] {
         let mut f = Fixture::new();
         let lease = owner();
@@ -991,8 +956,8 @@ fn completed_metadata_corruption_and_ready_resurrection_never_grant_audio_access
         assert!(!f.path.exists());
     }
 }
-#[test]
-fn completed_parent_replacement_or_symlink_is_attention_not_auto_cleanup() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn completed_parent_replacement_or_symlink_is_attention_not_auto_cleanup() {
     for symlink in [false, true]
         .into_iter()
         .filter(|symlink| !symlink || cfg!(unix))
@@ -1038,8 +1003,8 @@ fn completed_parent_replacement_or_symlink_is_attention_not_auto_cleanup() {
         assert_eq!(std::fs::read(keep).unwrap(), b"OUTSIDE");
     }
 }
-#[test]
-fn availability_validation_is_independent_of_other_meeting_running_jobs() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn availability_validation_is_independent_of_other_meeting_running_jobs() {
     let f = Fixture::new();
     let other = f.storage.create_meeting("OTHER").unwrap();
     let lease = owner();
@@ -1064,9 +1029,9 @@ fn availability_validation_is_independent_of_other_meeting_running_jobs() {
         .unwrap()
         .contains("削除済み"));
 }
-#[test]
+#[cfg(feature = "test-support")]
 #[cfg(unix)]
-fn completion_sigkill_each_atomic_boundary_is_cleanup_or_fully_completed() {
+pub(in crate::storage) fn completion_sigkill_each_atomic_boundary_is_cleanup_or_fully_completed() {
     use std::os::unix::process::ExitStatusExt;
     for boundary in [
         "audioAssetsUnavailable",
@@ -1088,7 +1053,7 @@ fn completion_sigkill_each_atomic_boundary_is_cleanup_or_fully_completed() {
         )
         .unwrap();
         drop(f.storage);
-        let status=std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact","storage::deletion::audio::intent::removal::completion::tests::audio_completion_crash_child","--ignored","--nocapture"]).env("MON_AUDIO_COMPLETION_ROOT",&root).env("MON_AUDIO_COMPLETION_MEETING",&meeting).env("MON_AUDIO_COMPLETION_OPERATION",&op).env("MON_AUDIO_COMPLETION_BOUNDARY",boundary).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().unwrap();
+        let status=std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact","storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_audio_completion_tests::audio_completion_crash_child","--ignored","--nocapture"]).env("MON_AUDIO_COMPLETION_ROOT",&root).env("MON_AUDIO_COMPLETION_MEETING",&meeting).env("MON_AUDIO_COMPLETION_OPERATION",&op).env("MON_AUDIO_COMPLETION_BOUNDARY",boundary).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().unwrap();
         assert_eq!(status.signal(), Some(libc::SIGKILL), "{boundary}");
         let storage = Storage::open(root.clone()).unwrap();
         let phase: String = storage
@@ -1134,10 +1099,10 @@ fn completion_sigkill_each_atomic_boundary_is_cleanup_or_fully_completed() {
         assert!(deleted(&storage.connection.lock().unwrap(), &meeting).unwrap());
     }
 }
-#[test]
+#[cfg(feature = "test-support")]
 #[cfg(unix)]
 #[ignore = "subprocess-only parent-owned synthetic audio completion fixture"]
-fn audio_completion_crash_child() {
+pub(in crate::storage) fn audio_completion_crash_child() {
     let root = std::path::PathBuf::from(std::env::var("MON_AUDIO_COMPLETION_ROOT").unwrap());
     let meeting = std::env::var("MON_AUDIO_COMPLETION_MEETING").unwrap();
     let op = std::env::var("MON_AUDIO_COMPLETION_OPERATION").unwrap();

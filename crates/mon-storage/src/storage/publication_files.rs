@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(in crate::storage) struct Identity {
+pub struct Identity {
     device: u64,
     inode: u64,
     uid: u32,
@@ -49,7 +49,7 @@ impl Identity {
         }
     }
 
-    #[cfg(all(test, target_os = "macos"))]
+    #[cfg(all(any(test, feature = "test-support"), target_os = "macos"))]
     pub(in crate::storage) fn perturb_relocation_identity(mut self, scope: &str) -> Self {
         crate::storage::test_support::relocation_identity::perturb(
             scope,
@@ -101,7 +101,7 @@ impl Identity {
         }
         Ok(())
     }
-    pub(in crate::storage) fn file(file: &File) -> Result<Self, String> {
+    pub fn file(file: &File) -> Result<Self, String> {
         let m = crate::native_fs::metadata(&file).map_err(|e| e.to_string())?;
         if !m.is_file()
             || m.nlink() != 1
@@ -173,7 +173,7 @@ fn relocation_history_identity_preserves_inode_birth_owner_and_mode() {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::storage) struct Stamp {
+pub struct Stamp {
     identity: Identity,
     size: u64,
     modified: (i64, i64),
@@ -235,7 +235,7 @@ impl LegacyNativeManifestStamp {
     }
 }
 
-pub(in crate::storage) struct Directory {
+pub struct Directory {
     pub file: File,
     pub path: PathBuf,
     pub identity: Identity,
@@ -261,7 +261,7 @@ fn descriptor(fd: NativeDescriptor) -> Result<File, String> {
     Ok(unsafe { File::from_raw_fd(fd) })
 }
 impl Directory {
-    pub(in crate::storage) fn open(path: &Path) -> Result<Self, String> {
+    pub fn open(path: &Path) -> Result<Self, String> {
         let file = crate::input_levels::open_capture_directory(path)?;
         let identity =
             Identity::read(&crate::native_fs::metadata(&file).map_err(|e| e.to_string())?)?;
@@ -291,11 +291,7 @@ impl Directory {
         self.verify()?;
         Ok(child)
     }
-    pub(in crate::storage) fn optional(
-        &self,
-        leaf: &str,
-        writable: bool,
-    ) -> Result<Option<File>, String> {
+    pub fn optional(&self, leaf: &str, writable: bool) -> Result<Option<File>, String> {
         self.verify()?;
         let fd = unsafe {
             libc::openat(
@@ -318,7 +314,7 @@ impl Directory {
         Identity::file(&file)?;
         Ok(Some(file))
     }
-    pub(in crate::storage) fn required(&self, leaf: &str, writable: bool) -> Result<File, String> {
+    pub fn required(&self, leaf: &str, writable: bool) -> Result<File, String> {
         self.optional(leaf, writable)?
             .ok_or("音声保存作業の確定証拠が不足しています".into())
     }
@@ -388,10 +384,7 @@ impl Directory {
         Identity::file(&file)?;
         Ok(file)
     }
-    pub(in crate::storage) fn read_json(
-        &self,
-        leaf: &str,
-    ) -> Result<Option<(Vec<u8>, Stamp)>, String> {
+    pub fn read_json(&self, leaf: &str) -> Result<Option<(Vec<u8>, Stamp)>, String> {
         self.read_json_with_limit(leaf, 512 * 1024)
     }
 
@@ -419,12 +412,7 @@ impl Directory {
         stamp.require(&self.required(leaf, false)?)?;
         Ok(Some((bytes, stamp)))
     }
-    pub(in crate::storage) fn rename(
-        &self,
-        from: &str,
-        to: &str,
-        exclusive: bool,
-    ) -> Result<(), String> {
+    pub fn rename(&self, from: &str, to: &str, exclusive: bool) -> Result<(), String> {
         self.verify()?;
         let from = name(from)?;
         let to = name(to)?;
@@ -524,7 +512,7 @@ impl Directory {
         crate::native_fs::sync_handle(&self.file).map_err(|e| e.to_string())?;
         self.verify()
     }
-    pub(in crate::storage) fn json(
+    pub fn json(
         &self,
         leaf: &str,
         value: &impl Serialize,

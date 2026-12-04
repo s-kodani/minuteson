@@ -8,6 +8,7 @@ use crate::{
 use std::cell::Cell;
 use std::os::unix::process::ExitStatusExt;
 
+#[cfg(feature = "test-support")]
 fn owner() -> DataMaintenanceLease {
     AnalysisController::default()
         .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
@@ -19,6 +20,7 @@ fn policy() -> Policy {
         retain_unclassified: true,
     }
 }
+#[cfg(feature = "test-support")]
 fn complete(f: &Fixture) -> String {
     let lease = owner();
     let op = uuid::Uuid::new_v4().to_string();
@@ -67,6 +69,7 @@ fn reopen(f: &mut Fixture) {
     drop(old);
     f.storage = Storage::open(root).unwrap();
 }
+#[cfg(feature = "test-support")]
 fn resume(f: &Fixture, op: &str) -> DataMaintenanceLease {
     AnalysisController::default()
         .begin_audio_deletion_maintenance(
@@ -106,8 +109,9 @@ fn attention(f: &Fixture, op: &str) -> bool {
     crate::storage::deletion::startup::contains(&f.storage.connection.lock().unwrap(), op).unwrap()
 }
 
-#[test]
-fn audio_reconfirmation_keeps_original_availability_documents_and_postcompletion_edits() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_reconfirmation_keeps_original_availability_documents_and_postcompletion_edits(
+) {
     let f = Fixture::new();
     f.documents();
     let text = f.file("documents/minutes.md", Some("text/markdown"));
@@ -179,8 +183,9 @@ fn audio_reconfirmation_keeps_original_availability_documents_and_postcompletion
         .is_some());
 }
 
-#[test]
-fn audio_reconfirmation_cold_resolves_attention_and_preserves_restart_barrier() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_reconfirmation_cold_resolves_attention_and_preserves_restart_barrier(
+) {
     let mut f = Fixture::new();
     let original = complete(&f);
     let before = fixed(&f, &original);
@@ -219,8 +224,9 @@ fn audio_reconfirmation_cold_resolves_attention_and_preserves_restart_barrier() 
     assert!(f.storage.create_meeting("NORMAL").is_ok());
 }
 
-#[test]
-fn audio_reconfirmation_exact_historical_reservations_need_explicit_unregistered_choice() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_reconfirmation_exact_historical_reservations_need_explicit_unregistered_choice(
+) {
     let f = Fixture::new();
     let original = complete(&f);
     let source = Source::load(
@@ -278,8 +284,9 @@ fn audio_reconfirmation_exact_historical_reservations_need_explicit_unregistered
     assert!(!path.exists() && neighbor.exists());
 }
 
-#[test]
-fn audio_reconfirmation_each_precommit_cancel_rolls_back_new_operation_and_original() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_reconfirmation_each_precommit_cancel_rolls_back_new_operation_and_original(
+) {
     for boundary in [
         "audioReconfirmationStored",
         "audioReconfirmationProofStored",
@@ -340,8 +347,9 @@ fn audio_reconfirmation_each_precommit_cancel_rolls_back_new_operation_and_origi
     }
 }
 
-#[test]
-fn audio_reconfirmation_saved_policy_replays_and_conflicting_operation_id_is_rejected() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_reconfirmation_saved_policy_replays_and_conflicting_operation_id_is_rejected(
+) {
     let f = Fixture::new();
     let original = complete(&f);
     std::fs::write(&f.path, b"RETURNED").unwrap();
@@ -399,8 +407,9 @@ fn audio_reconfirmation_saved_policy_replays_and_conflicting_operation_id_is_rej
     execute(&f, &op, &lease);
 }
 
-#[test]
-fn audio_reconfirmation_current_inventory_changes_cancel_or_dead_lease_never_publish_consent() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_reconfirmation_current_inventory_changes_cancel_or_dead_lease_never_publish_consent(
+) {
     for variant in 0..3 {
         let f = Fixture::new();
         let original = complete(&f);
@@ -452,8 +461,9 @@ fn audio_reconfirmation_current_inventory_changes_cancel_or_dead_lease_never_pub
     }
 }
 
-#[test]
-fn audio_reconfirmation_keep_unstarted_leaves_old_attention_and_can_review_again() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_reconfirmation_keep_unstarted_leaves_old_attention_and_can_review_again(
+) {
     let mut f = Fixture::new();
     let original = complete(&f);
     let before = fixed(&f, &original);
@@ -513,9 +523,9 @@ fn audio_reconfirmation_keep_unstarted_leaves_old_attention_and_can_review_again
     assert_eq!(fixed(&f, &original), before);
 }
 
-#[test]
-fn audio_reconfirmation_multiple_generations_derive_prior_reserved_names_without_recursive_loading()
-{
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_reconfirmation_multiple_generations_derive_prior_reserved_names_without_recursive_loading(
+) {
     let f = Fixture::new();
     let original = complete(&f);
     let before = fixed(&f, &original);
@@ -575,8 +585,9 @@ fn audio_reconfirmation_multiple_generations_derive_prior_reserved_names_without
     assert_eq!(fixed(&f, &original), before);
 }
 
-#[test]
-fn audio_reconfirmation_changed_original_seal_and_unowned_database_copy_do_not_authorize_review() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_reconfirmation_changed_original_seal_and_unowned_database_copy_do_not_authorize_review(
+) {
     let f = Fixture::new();
     let original = complete(&f);
     std::fs::write(&f.path, b"RETURNED").unwrap();
@@ -649,8 +660,9 @@ fn audio_reconfirmation_changed_original_seal_and_unowned_database_copy_do_not_a
         .is_err());
 }
 
-#[test]
-fn audio_reconfirmation_cold_preserves_stale_jobs_until_normal_recovery_after_reopen() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_reconfirmation_cold_preserves_stale_jobs_until_normal_recovery_after_reopen(
+) {
     let mut f = Fixture::new();
     let original = complete(&f);
     let job = f.job("transcription");
@@ -704,8 +716,9 @@ fn audio_reconfirmation_cold_preserves_stale_jobs_until_normal_recovery_after_re
     assert!(!f.storage.data_write_blocked());
 }
 
-#[test]
-fn audio_reconfirmation_rejects_clock_rollback_before_publishing_new_consent() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_reconfirmation_rejects_clock_rollback_before_publishing_new_consent(
+) {
     let f = Fixture::new();
     let original = complete(&f);
     let future = crate::storage::now_ms().unwrap() + 86_400_000;
@@ -751,8 +764,9 @@ fn audio_reconfirmation_rejects_clock_rollback_before_publishing_new_consent() {
     assert!(f.path.exists());
 }
 
-#[test]
-fn audio_reconfirmation_real_sigkill_after_consent_commit_cold_resumes_fixed_plan() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_reconfirmation_real_sigkill_after_consent_commit_cold_resumes_fixed_plan(
+) {
     let mut f = Fixture::new();
     let original = complete(&f);
     let before = fixed(&f, &original);
@@ -775,7 +789,7 @@ fn audio_reconfirmation_real_sigkill_after_consent_commit_cold_resumes_fixed_pla
         Storage::open(temporary.path().to_owned()).unwrap(),
     ));
     let status = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "storage::deletion::audio::intent::reconfirmation::tests::audio_reconfirmation_crash_child", "--ignored", "--nocapture"])
+        .args(["--exact", "storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_audio_reconfirmation_tests::audio_reconfirmation_crash_child", "--ignored", "--nocapture"])
         .env("MON_AUDIO_RECONFIRMATION_ROOT", &root).env("MON_AUDIO_RECONFIRMATION_SOURCE", &original).env("MON_AUDIO_RECONFIRMATION_OPERATION", &operation)
         .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().unwrap();
     assert_eq!(status.signal(), Some(libc::SIGKILL));
@@ -798,9 +812,9 @@ fn audio_reconfirmation_real_sigkill_after_consent_commit_cold_resumes_fixed_pla
     assert!(!f.storage.data_write_blocked());
 }
 
-#[test]
+#[cfg(feature = "test-support")]
 #[ignore = "subprocess-only parent-owned synthetic audio reconfirmation fixture"]
-fn audio_reconfirmation_crash_child() {
+pub(in crate::storage) fn audio_reconfirmation_crash_child() {
     let root = std::path::PathBuf::from(std::env::var("MON_AUDIO_RECONFIRMATION_ROOT").unwrap());
     let source = std::env::var("MON_AUDIO_RECONFIRMATION_SOURCE").unwrap();
     let operation = std::env::var("MON_AUDIO_RECONFIRMATION_OPERATION").unwrap();

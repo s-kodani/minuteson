@@ -105,7 +105,7 @@ impl Ledger {
     }
 }
 
-pub(crate) fn allocate(base: &Path, owner: &str) -> Result<PathBuf, String> {
+pub fn allocate(base: &Path, owner: &str) -> Result<PathBuf, String> {
     let (path, generation) = Ledger::change(base, owner, |ledger, base| {
         let number = ledger.generations.len() as u32 + 1;
         if number > MAX_GENERATIONS || ledger.generations.last().is_some_and(|g| g.ended.is_none())
@@ -130,12 +130,7 @@ pub(crate) fn allocate(base: &Path, owner: &str) -> Result<PathBuf, String> {
     Ok(sources.create_child(&generation.leaf())?.path)
 }
 
-pub(crate) fn finish(
-    base: &Path,
-    owner: &str,
-    stopped: bool,
-    launched: bool,
-) -> Result<(), String> {
+pub fn finish(base: &Path, owner: &str, stopped: bool, launched: bool) -> Result<(), String> {
     Ledger::change(base, owner, |ledger, _| {
         let generation = ledger
             .generations
@@ -194,7 +189,7 @@ fn monotonic_ns() -> Option<u64> {
     None
 }
 
-pub(crate) fn retry_delay(failure: usize) -> Duration {
+pub fn retry_delay(failure: usize) -> Duration {
     Duration::from_secs(match failure {
         0 => 0,
         1..=4 => 1 << (failure - 1),

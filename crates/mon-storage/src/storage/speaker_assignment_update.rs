@@ -8,10 +8,10 @@ use rusqlite::TransactionBehavior;
 use std::collections::BTreeSet;
 #[cfg(test)]
 use std::collections::HashMap;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Reply {
+pub struct Reply {
     pub analysis: AnalysisView,
     pub draft: Option<TranscriptDraft>,
     pub updated_count: usize,

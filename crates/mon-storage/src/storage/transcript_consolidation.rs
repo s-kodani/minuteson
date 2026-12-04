@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct Request {
+pub struct Request {
     pub meeting_id: String,
     pub analysis_id: String,
     pub expected_content_hash: String,
@@ -16,7 +16,7 @@ pub(crate) struct Request {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Reply {
+pub struct Reply {
     pub analysis: AnalysisView,
     pub draft: Option<TranscriptDraft>,
     pub changed: bool,
@@ -322,7 +322,7 @@ pub(super) fn copy_voice_matches(
 }
 
 impl Storage {
-    pub(crate) fn consolidate_transcript(&self, request: &Request) -> Result<Reply, String> {
+    pub fn consolidate_transcript(&self, request: &Request) -> Result<Reply, String> {
         if Uuid::parse_str(&request.operation_id).is_err() {
             return Err("発言統合の操作IDが不正です".into());
         }
@@ -453,7 +453,7 @@ impl Storage {
     }
 }
 
-#[cfg(all(test, any(unix, windows)))]
+#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 pub(super) mod tests {
     use super::*;
     pub(in crate::storage) fn fixture() -> (tempfile::TempDir, Storage, Request) {

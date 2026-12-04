@@ -441,9 +441,7 @@ fn registered_rejected_schema_resets_settings_and_keeps_the_selected_root() {
             .unwrap(),
         )
         .unwrap();
-    crate::storage::with_test_database(&storage, |db| {
-        db.execute("INSERT INTO model_packages(id,engine,model_name,model_version,source_type,manifest_json,manifest_hash,state) VALUES('old-model','whisper_cpp','old','1','download','{}',?1,'unavailable')", ["a".repeat(64)]).unwrap();
-    });
+    mon_storage::test_support::database::seed_unavailable_old_model(&storage);
     drop(storage);
     drop(b);
     let db = rusqlite::Connection::open(root.join(DB)).unwrap();

@@ -5,12 +5,14 @@ fn private_directory(parent: &Path, leaf: &str) -> PathBuf {
     parent.create_child(leaf).unwrap().path
 }
 
-#[test]
-fn verified_deleted_audio_retains_its_status_through_salvage_and_backup() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn verified_deleted_audio_retains_its_status_through_salvage_and_backup() {
     let source = tempfile::tempdir().unwrap();
     let storage = Storage::open(source.path().into()).unwrap();
-    let meeting =
-        backup::deleted_current_meeting_for_test(&storage, "deleted-audio-salvage-source");
+    let meeting = crate::storage::test_support::deleted_current_meeting_for_test(
+        &storage,
+        "deleted-audio-salvage-source",
+    );
     drop(storage);
 
     let stage = tempfile::tempdir().unwrap();

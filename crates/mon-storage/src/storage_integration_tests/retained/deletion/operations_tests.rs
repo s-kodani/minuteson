@@ -1,76 +1,15 @@
 use super::*;
+#[cfg(feature = "test-support")]
 fn lease() -> crate::analysis_worker::data_maintenance::DataMaintenanceLease {
     crate::analysis_worker::AnalysisController::default()
         .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
         .unwrap()
 }
+use super::test_support::Fixture;
 use std::{cell::Cell, path::PathBuf};
-struct Fixture {
-    _root: tempfile::TempDir,
-    storage: Storage,
-    meeting: String,
-    other: String,
-    audio: PathBuf,
-}
-impl Fixture {
-    fn new() -> Self {
-        let root = tempfile::tempdir().unwrap();
-        let storage = Storage::open(root.path().into()).unwrap();
-        let meeting = storage.create_meeting("削除対象").unwrap().id;
-        let other = storage.create_meeting("保持対象").unwrap().id;
-        let audio = storage
-            .root()
-            .join(format!("meetings/{meeting}/audio/source.flac"));
-        std::fs::create_dir_all(audio.parent().unwrap()).unwrap();
-        std::fs::write(&audio, b"TARGET").unwrap();
-        storage
-            .register_ready_meeting_asset(
-                &meeting,
-                audio.strip_prefix(storage.root()).unwrap(),
-                "audio/flac",
-            )
-            .unwrap();
-        Self {
-            _root: root,
-            storage,
-            meeting,
-            other,
-            audio,
-        }
-    }
-    fn prepared(&self) -> Prepared {
-        Prepared::fresh(
-            &self.storage,
-            &self.meeting,
-            &crate::storage::test_support::never_cancelled,
-        )
-        .unwrap()
-    }
-    fn pending(&self) -> Prepared {
-        let p = self.prepared();
-        let Target::Fresh(c) = &p.target else {
-            unreachable!()
-        };
-        intent::prepare(
-            &self.storage,
-            &p.preview.operation_id,
-            c,
-            &crate::storage::test_support::never_cancelled,
-        )
-        .unwrap();
-        Prepared::pending(
-            &self.storage,
-            &p.preview.operation_id,
-            &crate::storage::test_support::never_cancelled,
-        )
-        .unwrap()
-    }
-    fn unaffected(&self) {
-        assert!(self.storage.get_meeting(&self.other).unwrap().is_some());
-    }
-}
-#[test]
-fn deletion_review_is_read_only_and_wrong_confirmation_never_writes_or_removes() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_review_is_read_only_and_wrong_confirmation_never_writes_or_removes(
+) {
     let f = Fixture::new();
     let mut p = f.prepared();
     assert!(p.preview.execute_allowed);
@@ -93,8 +32,8 @@ fn deletion_review_is_read_only_and_wrong_confirmation_never_writes_or_removes()
     f.unaffected();
 }
 
-#[test]
-fn automatic_cleanup_cancels_unstarted_without_deleting_changed_audio() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn automatic_cleanup_cancels_unstarted_without_deleting_changed_audio() {
     let f = Fixture::new();
     let p = f.pending();
     std::fs::write(&f.audio, b"KEEP CHANGED AUDIO").unwrap();
@@ -111,8 +50,8 @@ fn automatic_cleanup_cancels_unstarted_without_deleting_changed_audio() {
     f.unaffected();
 }
 
-#[test]
-fn automatic_cleanup_finishes_fixed_scope_and_preserves_reappeared_files() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn automatic_cleanup_finishes_fixed_scope_and_preserves_reappeared_files() {
     for changed in [false, true] {
         let f = Fixture::new();
         let mut p = f.prepared();
@@ -154,35 +93,9 @@ fn automatic_cleanup_finishes_fixed_scope_and_preserves_reappeared_files() {
     }
 }
 
-#[test]
-fn automatic_cleanup_requires_active_admission_and_honors_cancellation() {
-    let f = Fixture::new();
-    let p = f.pending();
-    assert!(crate::storage::deletion::automatic::meeting(
-        &f.storage,
-        &lease(),
-        &p.preview.operation_id,
-        &|| true
-    )
-    .is_err());
-    let analysis = crate::analysis_worker::AnalysisController::default();
-    let invalid = analysis
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
-        .unwrap();
-    analysis.begin_exit().unwrap();
-    assert!(crate::storage::deletion::automatic::meeting(
-        &f.storage,
-        &invalid,
-        &p.preview.operation_id,
-        &crate::storage::test_support::never_cancelled
-    )
-    .is_err());
-    assert!(f.audio.exists());
-    assert_eq!(listing(&f.storage).unwrap().items.len(), 1);
-    f.unaffected();
-}
-#[test]
-fn deletion_confirmed_pipeline_only_acknowledges_after_files_rows_and_wal_complete() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_confirmed_pipeline_only_acknowledges_after_files_rows_and_wal_complete(
+) {
     let f = Fixture::new();
     let mut p = f.prepared();
     let id = p.preview.confirmation_id.clone();
@@ -223,8 +136,9 @@ fn deletion_confirmed_pipeline_only_acknowledges_after_files_rows_and_wal_comple
             .deleted
     );
 }
-#[test]
-fn deletion_unregistered_contents_require_separate_explicit_decision_before_any_intent() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_unregistered_contents_require_separate_explicit_decision_before_any_intent(
+) {
     let f = Fixture::new();
     let unknown = f.audio.parent().unwrap().join("unknown.txt");
     std::fs::write(&unknown, b"UNKNOWN").unwrap();
@@ -258,8 +172,9 @@ fn deletion_unregistered_contents_require_separate_explicit_decision_before_any_
     assert!(!unknown.exists());
     f.unaffected();
 }
-#[test]
-fn deletion_changed_scope_requires_new_review_and_rejects_old_confirmation() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_changed_scope_requires_new_review_and_rejects_old_confirmation()
+{
     let f = Fixture::new();
     let mut p = f.prepared();
     let old = p.preview.confirmation_id.clone();
@@ -306,8 +221,8 @@ fn deletion_changed_scope_requires_new_review_and_rejects_old_confirmation() {
     .unwrap();
     f.unaffected();
 }
-#[test]
-fn deletion_cancel_before_confirmation_persists_nothing() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_cancel_before_confirmation_persists_nothing() {
     let f = Fixture::new();
     let mut p = f.prepared();
     let id = p.preview.confirmation_id.clone();
@@ -317,8 +232,9 @@ fn deletion_cancel_before_confirmation_persists_nothing() {
     assert!(listing(&f.storage).unwrap().items.is_empty());
     assert!(f.audio.exists());
 }
-#[test]
-fn deletion_cancel_after_start_reloads_durable_progress_and_requires_explicit_refresh() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_cancel_after_start_reloads_durable_progress_and_requires_explicit_refresh(
+) {
     let f = Fixture::new();
     let mut p = f.prepared();
     let id = p.preview.confirmation_id.clone();
@@ -361,8 +277,9 @@ fn deletion_cancel_after_start_reloads_durable_progress_and_requires_explicit_re
     .unwrap();
     f.unaffected();
 }
-#[test]
-fn deletion_cancel_at_database_handoff_reports_partial_files_and_resumes_original_scope() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_cancel_at_database_handoff_reports_partial_files_and_resumes_original_scope(
+) {
     let f = Fixture::new();
     let mut p = f.prepared();
     let id = p.preview.confirmation_id.clone();
@@ -398,8 +315,9 @@ fn deletion_cancel_at_database_handoff_reports_partial_files_and_resumes_origina
     .unwrap();
     f.unaffected();
 }
-#[test]
-fn deletion_unstarted_keep_preserves_changed_contents_and_replays_without_claiming_restore() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_unstarted_keep_preserves_changed_contents_and_replays_without_claiming_restore(
+) {
     let f = Fixture::new();
     let mut p = f.pending();
     std::fs::write(&f.audio, b"KEEP CHANGED").unwrap();
@@ -430,8 +348,8 @@ fn deletion_unstarted_keep_preserves_changed_contents_and_replays_without_claimi
     assert!(!f.storage.data_write_blocked());
     f.unaffected();
 }
-#[test]
-fn deletion_cold_pending_review_protects_only_the_target_until_kept() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_cold_pending_review_protects_only_the_target_until_kept() {
     let f = Fixture::new();
     let p = f.pending();
     let op = p.preview.operation_id;
@@ -484,8 +402,9 @@ fn deletion_cold_pending_review_protects_only_the_target_until_kept() {
     );
     assert_eq!(std::fs::read(audio).unwrap(), b"TARGET");
 }
-#[test]
-fn deletion_partial_changed_contents_remain_visible_but_are_never_automatically_adopted() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_partial_changed_contents_remain_visible_but_are_never_automatically_adopted(
+) {
     let f = Fixture::new();
     let mut p = f.prepared();
     let id = p.preview.confirmation_id.clone();
@@ -578,37 +497,9 @@ fn deletion_other_pending_kind_is_not_a_deletion_admission_or_silently_ignored()
     f.unaffected();
 }
 
-#[test]
-fn deletion_actual_lease_cancellation_stops_even_when_caller_check_ignores_it() {
-    let f = Fixture::new();
-    let mut p = f.prepared();
-    let id = p.preview.confirmation_id.clone();
-    let analysis = crate::analysis_worker::AnalysisController::default();
-    let lease = analysis
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
-        .unwrap();
-    assert!(p
-        .execute(
-            &f.storage,
-            &lease,
-            &id,
-            false,
-            &crate::storage::test_support::never_cancelled,
-            &|phase| if phase == "delete_scope_fixed" {
-                analysis.begin_exit().unwrap()
-            }
-        )
-        .is_err());
-    assert!(p.preview.pending && p.preview.keep_allowed);
-    assert_eq!(p.preview.phase, "not_started");
-    assert!(f.audio.exists());
-    assert!(lease.validate_active().is_err());
-    assert!(analysis.begin_export().is_err());
-    f.unaffected();
-}
-
-#[test]
-fn deletion_matching_database_copy_cannot_adopt_original_storage_confirmation() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_matching_database_copy_cannot_adopt_original_storage_confirmation(
+) {
     let f = Fixture::new();
     let p = f.pending();
     let destination = tempfile::tempdir().unwrap();
@@ -658,8 +549,9 @@ fn deletion_matching_database_copy_cannot_adopt_original_storage_confirmation() 
     f.unaffected();
 }
 
-#[test]
-fn directory_request_removes_changed_unknown_files_without_content_reads_or_vacuum() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn directory_request_removes_changed_unknown_files_without_content_reads_or_vacuum(
+) {
     let f = Fixture::new();
     let marker = format!("DIRECTORY-DELETE-PRIVATE-{}", Uuid::new_v4());
     f.storage
@@ -731,8 +623,8 @@ fn directory_request_removes_changed_unknown_files_without_content_reads_or_vacu
     }
 }
 
-#[test]
-fn directory_request_recovers_at_folder_boundaries_after_cold_reopen() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn directory_request_recovers_at_folder_boundaries_after_cold_reopen() {
     for phase in ["delete_scope_fixed", "deleting_files", "deleting_database"] {
         let f = Fixture::new();
         let mut p = Prepared::fresh_directory(&f.storage, &f.meeting, &|| false).unwrap();
@@ -772,8 +664,8 @@ fn directory_request_recovers_at_folder_boundaries_after_cold_reopen() {
     }
 }
 
-#[test]
-fn directory_request_automatically_finishes_an_accepted_unstarted_request() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn directory_request_automatically_finishes_an_accepted_unstarted_request() {
     let f = Fixture::new();
     let mut p = Prepared::fresh_directory(&f.storage, &f.meeting, &|| false).unwrap();
     let stop = Cell::new(false);

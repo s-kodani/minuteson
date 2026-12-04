@@ -14,16 +14,16 @@ pub(crate) struct Diagnostic {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct MeetingListDiagnostics {
+pub struct MeetingListDiagnostics {
     items: Vec<Diagnostic>,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct StorageWriteState {
+pub struct StorageWriteState {
     read_only: bool,
     reasons: Vec<String>,
-    pub(crate) salvage_available: bool,
+    pub salvage_available: bool,
 }
 
 #[derive(Default)]
@@ -40,7 +40,7 @@ impl Diagnostics {
 }
 
 impl Storage {
-    pub(crate) fn startup_diagnostic(&self, meeting_id: Option<&str>, reason: &str, message: &str) {
+    pub fn startup_diagnostic(&self, meeting_id: Option<&str>, reason: &str, message: &str) {
         self.startup_diagnostics.record(meeting_id, reason, message);
     }
 
@@ -50,7 +50,7 @@ impl Storage {
         }
     }
 
-    pub(crate) fn storage_write_state(&self) -> StorageWriteState {
+    pub fn storage_write_state(&self) -> StorageWriteState {
         let mut reasons = self.startup_write_holds.clone();
         if reasons.is_empty() {
             reasons.extend(self.require_data_writable().err());
@@ -62,7 +62,7 @@ impl Storage {
         }
     }
 
-    pub(crate) fn ready_salvage_available(&self) -> bool {
+    pub fn ready_salvage_available(&self) -> bool {
         if !cfg!(any(target_os = "macos", windows))
             || self.recovery_hold
             || self.restart_required()
@@ -93,7 +93,7 @@ impl Storage {
         })
     }
 
-    pub(crate) fn meeting_list_diagnostics(&self) -> Result<MeetingListDiagnostics, String> {
+    pub fn meeting_list_diagnostics(&self) -> Result<MeetingListDiagnostics, String> {
         let (_, mut items) = self.meeting_list()?;
         let db = self
             .connection

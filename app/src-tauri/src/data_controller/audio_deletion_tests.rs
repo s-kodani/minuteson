@@ -1,7 +1,7 @@
 //! Shared controller with real maintenance leases and synthetic, private fixtures.
 use super::*;
 use crate::analysis_worker::data_maintenance::DataMaintenanceLease;
-use crate::storage::deletion::audio::tests::Fixture as Audio;
+use mon_storage::test_support::audio_deletion::Fixture as Audio;
 
 struct Fixture {
     audio: Audio,

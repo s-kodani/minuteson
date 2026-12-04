@@ -64,16 +64,16 @@ fn open_in_root(config: &Path, path: &Path, create: bool) -> Result<Option<Arc<R
     Ok(Some(registry))
 }
 
-pub(crate) fn recover(config: &Path) -> Result<(), String> {
+pub fn recover(config: &Path) -> Result<(), String> {
     drop(open(config, false)?);
     Ok(())
 }
 
-pub(crate) struct Snapshot {
+pub struct Snapshot {
     stage: Stage,
 }
 impl Snapshot {
-    pub(crate) fn create(config: &Path) -> Result<Self, String> {
+    pub fn create(config: &Path) -> Result<Self, String> {
         let registry = open(config, true)?.ok_or("読取用一時領域がありません")?;
         Ok(Self {
             stage: registry.stage()?,

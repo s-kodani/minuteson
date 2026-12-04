@@ -1,5 +1,14 @@
 //! Real archive bytes and owned SQLite/synthetic import files; no user data.
-use super::super::delete_meeting_audio_for_test as deleted;
+use crate::storage::test_support::delete_meeting_audio_with_admission;
+use crate::test_support::maintenance::global_lease;
+
+#[cfg(feature = "test-support")]
+fn deleted(storage: &Storage, meeting: &str) -> String {
+    let lease = crate::analysis_worker::AnalysisController::default()
+        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .unwrap();
+    delete_meeting_audio_with_admission(storage, meeting, &lease).unwrap()
+}
 use super::*;
 use serde_json::{json, Value};
 
@@ -107,8 +116,9 @@ fn deleted_audio_unjournaled_missing_source_is_not_adopted_as_intentional_deleti
     }
 }
 
-#[test]
-fn deleted_audio_native_state_revival_stops_export_without_reclassifying_missing_source() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deleted_audio_native_state_revival_stops_export_without_reclassifying_missing_source(
+) {
     let (_root, storage, meeting) = fixture();
     deleted(&storage, &meeting);
     storage
@@ -129,8 +139,8 @@ fn deleted_audio_native_state_revival_stops_export_without_reclassifying_missing
         .is_err());
 }
 
-#[test]
-fn deleted_audio_reappeared_body_link_or_parent_is_never_silently_omitted() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deleted_audio_reappeared_body_link_or_parent_is_never_silently_omitted() {
     use std::os::unix::fs::symlink;
     for attack in ["file", "link", "parent"] {
         let (_root, storage, meeting) = fixture();
@@ -162,8 +172,9 @@ fn deleted_audio_reappeared_body_link_or_parent_is_never_silently_omitted() {
     }
 }
 
-#[test]
-fn deleted_audio_snapshot_rechecks_absence_before_archive_bytes_are_written() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deleted_audio_snapshot_rechecks_absence_before_archive_bytes_are_written()
+{
     let (_root, storage, meeting) = fixture();
     let path = audio_path(&storage, &meeting);
     deleted(&storage, &meeting);
@@ -184,8 +195,9 @@ fn deleted_audio_snapshot_rechecks_absence_before_archive_bytes_are_written() {
     assert_eq!(std::fs::read(path).unwrap(), b"returned source");
 }
 
-#[test]
-fn deleted_audio_rehashed_manifest_cannot_change_reason_scope_version_or_fingerprints() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deleted_audio_rehashed_manifest_cannot_change_reason_scope_version_or_fingerprints(
+) {
     let (_root, storage, meeting) = fixture();
     deleted(&storage, &meeting);
     let output = tempfile::tempdir().unwrap();
@@ -240,8 +252,9 @@ fn deleted_audio_rehashed_manifest_cannot_change_reason_scope_version_or_fingerp
     }
 }
 
-#[test]
-fn deleted_audio_export_cancellation_does_not_publish_or_mutate_source_history() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deleted_audio_export_cancellation_does_not_publish_or_mutate_source_history(
+) {
     let (_root, storage, meeting) = fixture();
     let operation = deleted(&storage, &meeting);
     let output = tempfile::tempdir().unwrap();
@@ -269,8 +282,9 @@ fn deleted_audio_export_cancellation_does_not_publish_or_mutate_source_history()
     );
 }
 
-#[test]
-fn deleted_audio_current_documents_roundtrip_three_times_with_available_neighbor_and_replay() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deleted_audio_current_documents_roundtrip_three_times_with_available_neighbor_and_replay(
+) {
     let (_root, mut source, meeting) = fixture();
     source
         .rename_meeting(

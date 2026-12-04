@@ -1,6 +1,8 @@
 use super::super::tests::Fixture;
 use super::*;
-use crate::{analysis_worker::AnalysisController, model_inspection, model_placement};
+use crate::analysis_worker::AnalysisController;
+use crate::model_placement;
+use mon_models::package as model_inspection;
 
 fn setup() -> (Fixture, Journal) {
     setup_with_fixture(Fixture::new())
@@ -51,8 +53,8 @@ fn folder_job(keeper: &str) -> Job {
     }
 }
 
-#[test]
-fn folder_cleanup_resumes_original_job_and_preserves_unowned_changes() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn folder_cleanup_resumes_original_job_and_preserves_unowned_changes() {
     for stage in ["armed", "renamed", "partial", "removed", "extra", "changed"] {
         let (f, mut journal) = setup();
         let controller = AnalysisController::default();
@@ -123,9 +125,9 @@ fn folder_cleanup_resumes_original_job_and_preserves_unowned_changes() {
     }
 }
 
+#[cfg(feature = "test-support")]
 #[cfg(target_os = "macos")]
-#[test]
-fn folder_cleanup_reads_each_package_once_and_records_three_boundaries() {
+pub(in crate::storage) fn folder_cleanup_reads_each_package_once_and_records_three_boundaries() {
     use crate::operation_observation;
     use std::time::Instant;
 
@@ -205,8 +207,9 @@ fn folder_cleanup_reads_each_package_once_and_records_three_boundaries() {
         .unwrap();
     assert_eq!(writes, 3);
 }
-#[test]
-fn automatic_cleanup_removes_only_duplicate_body_keeps_history_and_does_not_fence_meetings() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn automatic_cleanup_removes_only_duplicate_body_keeps_history_and_does_not_fence_meetings(
+) {
     let (f, mut j) = setup();
     let controller = AnalysisController::default();
     let lease = controller
@@ -241,8 +244,8 @@ fn automatic_cleanup_removes_only_duplicate_body_keeps_history_and_does_not_fenc
     assert!(run_legacy(&f.storage, &mut j, &lease, &|| false).is_err());
     assert!(f.root.join(&f.package).join("external").exists());
 }
-#[test]
-fn automatic_cleanup_resumes_after_journaled_rename_and_reopen() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn automatic_cleanup_resumes_after_journaled_rename_and_reopen() {
     for renamed in [false, true] {
         let (f, mut j) = setup();
         let controller = AnalysisController::default();
@@ -283,8 +286,9 @@ fn automatic_cleanup_resumes_after_journaled_rename_and_reopen() {
         assert!(!f.root.join(&f.package).exists());
     }
 }
-#[test]
-fn automatic_cleanup_rejects_changed_keeper_unknown_files_and_cancellation() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn automatic_cleanup_rejects_changed_keeper_unknown_files_and_cancellation()
+{
     for change in ["keeper", "unknown", "cancel"] {
         let (f, mut j) = setup();
         let controller = AnalysisController::default();
@@ -311,8 +315,9 @@ fn automatic_cleanup_rejects_changed_keeper_unknown_files_and_cancellation() {
         assert!(!f.storage.data_write_blocked());
     }
 }
-#[test]
-fn automatic_cleanup_journal_never_accepts_other_models_or_corrupt_saved_state() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn automatic_cleanup_journal_never_accepts_other_models_or_corrupt_saved_state(
+) {
     let (f, mut j) = setup();
     j.keeper.record.files[1].actual_hash = "f".repeat(64);
     assert!(j.validate().is_err());
@@ -399,8 +404,9 @@ fn automatic_cleanup_keeps_selection_otherwise_the_latest_checked_model() {
     assert!(keeper(&group, &BTreeSet::new()).is_none());
 }
 
-#[test]
-fn automatic_cleanup_sweep_retires_old_profile_body_after_success_without_changing_selection() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn automatic_cleanup_sweep_retires_old_profile_body_after_success_without_changing_selection(
+) {
     use crate::storage::model_profiles::ProfileName;
     use mon_models::compatibility::{artifact_names, Artifact, CheckState, ProbeReport};
     let (f, j) = setup();

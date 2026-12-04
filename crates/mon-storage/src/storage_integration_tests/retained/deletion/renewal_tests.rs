@@ -1,11 +1,13 @@
 //! Real temporary Storage + shared admission, never user audio or client scopes.
 use super::*;
-use crate::analysis_worker::{data_maintenance::DataMaintenanceLease, AnalysisController};
+use crate::analysis_worker::data_maintenance::DataMaintenanceLease;
+use crate::analysis_worker::AnalysisController;
 use crate::storage::deletion::{completion, operations, renewal};
 
 #[path = "root_renewal_tests.rs"]
-mod root_renewal_tests;
+pub(in crate::storage) mod root_renewal_tests;
 
+#[cfg(feature = "test-support")]
 fn lease() -> DataMaintenanceLease {
     AnalysisController::default()
         .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
@@ -63,6 +65,7 @@ fn review(f: &Fixture, r: &Receipt) -> renewal::Review {
     )
     .unwrap()
 }
+#[cfg(feature = "test-support")]
 fn accept(f: &Fixture, r: &mut Receipt, include: bool) {
     let v = review(f, r);
     renewal::accept(
@@ -110,8 +113,9 @@ fn finish(f: &Fixture, r: &mut Receipt) {
     );
 }
 
-#[test]
-fn rootless_renewal_uses_current_format_and_rejects_noncurrent_audit_versions_without_conversion() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn rootless_renewal_uses_current_format_and_rejects_noncurrent_audit_versions_without_conversion(
+) {
     let base = tempfile::tempdir().unwrap();
     let storage = Storage::open(base.path().join("root")).unwrap();
     let meeting = storage.create_meeting("EMPTY CURRENT MEETING").unwrap();
@@ -217,8 +221,9 @@ fn rootless_renewal_uses_current_format_and_rejects_noncurrent_audit_versions_wi
     assert_eq!(after, saved);
 }
 
-#[test]
-fn renewal_partial_deletion_requires_separate_unknown_consent_and_preserves_original_evidence() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn renewal_partial_deletion_requires_separate_unknown_consent_and_preserves_original_evidence(
+) {
     let f = Fixture::new();
     let mut r = f.begin(false);
     let original = snapshot(&f);
@@ -291,9 +296,9 @@ fn renewal_partial_deletion_requires_separate_unknown_consent_and_preserves_orig
     assert!(operations::listing(&f.storage).unwrap().items.is_empty());
 }
 
-#[test]
-fn renewal_changed_registered_remaining_file_rechecks_new_bytes_but_keeps_original_database_scope()
-{
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn renewal_changed_registered_remaining_file_rechecks_new_bytes_but_keeps_original_database_scope(
+) {
     let f = Fixture::new();
     let remaining = f.file.parent().unwrap().join("a.flac");
     std::fs::write(&remaining, b"ORIGINAL SECOND AUDIO").unwrap();
@@ -324,8 +329,9 @@ fn renewal_changed_registered_remaining_file_rechecks_new_bytes_but_keeps_origin
     finish(&f, &mut r);
 }
 
-#[test]
-fn renewal_multiple_generations_reject_stale_review_and_cold_reload_keeps_linked_plans() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn renewal_multiple_generations_reject_stale_review_and_cold_reload_keeps_linked_plans(
+) {
     let f = Fixture::new();
     let mut r = f.begin(false);
     std::fs::write(&f.file, b"FIRST CHANGED CONTENT").unwrap();
@@ -412,8 +418,9 @@ fn renewal_multiple_generations_reject_stale_review_and_cold_reload_keeps_linked
     assert!(replay.completed());
 }
 
-#[test]
-fn renewal_internal_staged_file_requires_unknown_consent_and_new_generation_reservations() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn renewal_internal_staged_file_requires_unknown_consent_and_new_generation_reservations(
+) {
     for boundary in ["renamed", "staged", "unlinked"] {
         let f = Fixture::new();
         let mut r = f.begin(false);
@@ -447,8 +454,9 @@ fn renewal_internal_staged_file_requires_unknown_consent_and_new_generation_rese
     }
 }
 
-#[test]
-fn renewal_cancelled_or_panicked_before_commit_rolls_back_audit_and_cursor_together() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn renewal_cancelled_or_panicked_before_commit_rolls_back_audit_and_cursor_together(
+) {
     let f = Fixture::new();
     let mut r = f.begin(false);
     std::fs::write(&f.file, b"CHANGED BUT KEPT").unwrap();
@@ -520,8 +528,9 @@ fn renewal_cancelled_or_panicked_before_commit_rolls_back_audit_and_cursor_toget
     }
 }
 
-#[test]
-fn renewal_after_commit_unwind_reloads_committed_generation_without_deleting_files() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn renewal_after_commit_unwind_reloads_committed_generation_without_deleting_files(
+) {
     let f = Fixture::new();
     let mut r = f.begin(false);
     std::fs::write(&f.file, b"COMMITTED NEW OBSERVATION").unwrap();
@@ -571,8 +580,8 @@ fn renewal_after_commit_unwind_reloads_committed_generation_without_deleting_fil
     finish(&f, &mut resumed);
 }
 
-#[test]
-fn renewal_real_lease_cancellation_overrides_caller_and_retains_old_plan() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn renewal_real_lease_cancellation_overrides_caller_and_retains_old_plan() {
     for point in [
         "before",
         "reviewIntentStored",
@@ -615,8 +624,8 @@ fn renewal_real_lease_cancellation_overrides_caller_and_retains_old_plan() {
     }
 }
 
-#[test]
-fn renewal_rejects_inventory_changes_since_review_and_just_before_commit() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn renewal_rejects_inventory_changes_since_review_and_just_before_commit() {
     for point in [
         "before",
         "reviewIntentStored",
@@ -652,8 +661,8 @@ fn renewal_rejects_inventory_changes_since_review_and_just_before_commit() {
     }
 }
 
-#[test]
-fn renewal_rejects_foreign_review_without_adopting_its_scope() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn renewal_rejects_foreign_review_without_adopting_its_scope() {
     let f = Fixture::new();
     let mut r = f.begin(false);
     let foreign = Fixture::new();
@@ -674,8 +683,9 @@ fn renewal_rejects_foreign_review_without_adopting_its_scope() {
     foreign.unaffected();
 }
 
-#[test]
-fn renewal_immutable_audit_targets_and_paths_reject_updates_deletes_or_post_completion_inserts() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn renewal_immutable_audit_targets_and_paths_reject_updates_deletes_or_post_completion_inserts(
+) {
     let f = Fixture::new();
     let mut r = f.begin(false);
     std::fs::write(&f.file, b"NEW OBSERVATION").unwrap();
@@ -706,8 +716,9 @@ fn renewal_immutable_audit_targets_and_paths_reject_updates_deletes_or_post_comp
     finish(&f, &mut r);
 }
 
-#[test]
-fn renewal_invalid_reference_policy_cursor_or_audit_progress_refuses_loading_and_file_io() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn renewal_invalid_reference_policy_cursor_or_audit_progress_refuses_loading_and_file_io(
+) {
     for corruption in [
         "reference_hash",
         "reference_id",
@@ -845,8 +856,9 @@ fn renewal_preserves_reserved_meeting_root_outside_logical_tree_without_silently
     finish(&f, &mut r);
 }
 
-#[test]
-fn renewal_many_remaining_files_store_observations_separately_and_keep_cursor_bounded() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn renewal_many_remaining_files_store_observations_separately_and_keep_cursor_bounded(
+) {
     let f = Fixture::new();
     let mut r = f.begin(false);
     for n in 0..200 {
@@ -877,8 +889,9 @@ fn renewal_many_remaining_files_store_observations_separately_and_keep_cursor_bo
     finish(&f, &mut r);
 }
 
-#[test]
-fn renewal_generation_limit_retains_last_valid_plan_and_does_not_create_an_extra_audit() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn renewal_generation_limit_retains_last_valid_plan_and_does_not_create_an_extra_audit(
+) {
     let f = Fixture::new();
     let mut r = f.begin(false);
     for n in 1..=32 {
@@ -909,8 +922,9 @@ fn renewal_generation_limit_retains_last_valid_plan_and_does_not_create_an_extra
     finish(&f, &mut r);
 }
 
-#[test]
-fn renewal_another_pending_kind_blocks_inspection_and_acceptance_without_changing_evidence() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn renewal_another_pending_kind_blocks_inspection_and_acceptance_without_changing_evidence(
+) {
     let f = Fixture::new();
     let mut r = f.begin(false);
     let v = review(&f, &r);
@@ -948,8 +962,9 @@ fn renewal_another_pending_kind_blocks_inspection_and_acceptance_without_changin
     f.unaffected();
 }
 
-#[test]
-fn renewal_saved_generation_is_used_by_native_preview_execution_and_final_acknowledgement() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn renewal_saved_generation_is_used_by_native_preview_execution_and_final_acknowledgement(
+) {
     let f = Fixture::new();
     let mut r = f.begin(false);
     let prior = operations::Prepared::pending(
@@ -1011,8 +1026,9 @@ fn renewal_saved_generation_is_used_by_native_preview_execution_and_final_acknow
     assert_eq!(audit_count(&f), 1);
 }
 
-#[test]
-fn renewal_preexisting_generation_reservation_is_not_overwritten_even_with_unknown_consent() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn renewal_preexisting_generation_reservation_is_not_overwritten_even_with_unknown_consent(
+) {
     let f = Fixture::new();
     let mut r = f.begin(false);
     let reserved = f
@@ -1041,8 +1057,9 @@ fn renewal_preexisting_generation_reservation_is_not_overwritten_even_with_unkno
     f.unaffected();
 }
 
-#[test]
-fn renewal_cannot_replace_original_database_scope_even_after_a_new_file_review() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn renewal_cannot_replace_original_database_scope_even_after_a_new_file_review(
+) {
     let f = Fixture::new();
     let mut r = f.begin(false);
     let v = review(&f, &r);
@@ -1118,9 +1135,9 @@ fn renewal_cached_builtin_schema_never_adopts_a_changed_live_constraint() {
     f.unaffected();
 }
 
-#[test]
+#[cfg(feature = "test-support")]
 #[ignore = "subprocess fixture; invoked by renewal SIGKILL parent"]
-fn renewal_checkpoint_child_fixture() {
+pub(in crate::storage) fn renewal_checkpoint_child_fixture() {
     let base = PathBuf::from(std::env::var("MON_RENEWAL_TEST_BASE").unwrap());
     let phase = std::env::var("MON_RENEWAL_TEST_PHASE").unwrap();
     let f = Fixture::at(tempfile::tempdir_in(&base).unwrap());
@@ -1182,17 +1199,19 @@ fn renewal_checkpoint_child_fixture() {
     panic!("renewal checkpoint not reached");
 }
 
-#[test]
-fn renewal_sigkill_at_five_atomic_boundaries_cold_reopens_without_losing_old_progress_or_new_consent(
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn renewal_sigkill_at_five_atomic_boundaries_cold_reopens_without_losing_old_progress_or_new_consent(
 ) {
     sigkill_reconfirmation(false);
 }
 
-#[test]
-fn renewal_root_sigkill_at_five_atomic_boundaries_retains_exact_reserved_scope_and_consent() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn renewal_root_sigkill_at_five_atomic_boundaries_retains_exact_reserved_scope_and_consent(
+) {
     sigkill_reconfirmation(true);
 }
 
+#[cfg(feature = "test-support")]
 fn sigkill_reconfirmation(reserved_root: bool) {
     use std::os::unix::process::ExitStatusExt;
     for phase in [
@@ -1209,7 +1228,7 @@ fn sigkill_reconfirmation(reserved_root: bool) {
         }
         let base = tempfile::tempdir().unwrap();
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "storage::deletion::removal::tests::renewal_tests::renewal_checkpoint_child_fixture", "--ignored", "--nocapture"])
+            .args(["--exact", "storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_renewal_tests::renewal_checkpoint_child_fixture", "--ignored", "--nocapture"])
             .env("MON_RENEWAL_TEST_BASE", base.path())
             .env("MON_RENEWAL_TEST_PHASE", phase)
             .env("MON_RENEWAL_TEST_ROOT", if reserved_root { "1" } else { "0" })

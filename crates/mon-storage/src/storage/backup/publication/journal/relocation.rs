@@ -211,7 +211,3 @@ pub(in crate::storage::backup) fn build(
     placement.verify(snapshot, check)?;
     Ok(records)
 }
-
-#[cfg(all(test, unix))]
-#[path = "../../../../storage_integration_tests/retained/backup/publication/journal/relocation/tests.rs"]
-mod tests;

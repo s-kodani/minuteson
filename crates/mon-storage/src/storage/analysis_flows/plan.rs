@@ -8,25 +8,25 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct Plan {
-    pub(crate) schema_version: u32,
-    pub(crate) profile: String,
-    pub(crate) whisper: AsrConfig,
-    pub(crate) sherpa: SherpaConfig,
+pub struct Plan {
+    pub schema_version: u32,
+    pub profile: String,
+    pub whisper: AsrConfig,
+    pub sherpa: SherpaConfig,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) whisper_managed: Option<Snapshot>,
+    pub whisper_managed: Option<Snapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) sherpa_managed: Option<Snapshot>,
+    pub sherpa_managed: Option<Snapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) replacement: Option<Target>,
+    pub replacement: Option<Target>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) speaker_counts: Vec<TrackSettings>,
+    pub speaker_counts: Vec<TrackSettings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) speaker_counts_manifest: Option<String>,
+    pub speaker_counts_manifest: Option<String>,
 }
 
 // Pure saved-plan decoding: never checks model availability or starts a CLI.
-pub(crate) fn saved_plan(value: serde_json::Value, profile: &str) -> Result<Plan, String> {
+pub fn saved_plan(value: serde_json::Value, profile: &str) -> Result<Plan, String> {
     let plan = crate::storage::schema_43::read_analysis_flow_plan(value)?;
     if plan.schema_version != 1
         || plan.profile != profile

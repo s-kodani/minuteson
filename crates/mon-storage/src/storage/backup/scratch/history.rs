@@ -111,7 +111,7 @@ impl Registry {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, all(feature = "test-support", target_os = "macos")))]
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct HistoricalRoot {
@@ -123,7 +123,7 @@ pub(crate) struct HistoricalRoot {
     pub restore_operations: usize,
     pub remaining_root_objects: usize,
 }
-#[cfg(test)]
+#[cfg(any(test, all(feature = "test-support", target_os = "macos")))]
 impl Storage {
     pub(crate) fn previous_storage_history(&self) -> Result<Vec<HistoricalRoot>, String> {
         let registry = self.scratch.as_ref().ok_or("端末内台帳がありません")?;

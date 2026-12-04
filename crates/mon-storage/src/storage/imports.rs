@@ -9,7 +9,7 @@ use std::io::Read;
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct ImportSnapshot {
+pub struct ImportSnapshot {
     pub id: String,
     pub meeting_id: String,
     pub state: String,
@@ -51,7 +51,7 @@ pub(super) fn read_options(db: &Connection, id: &str) -> Result<ImportOptions, S
     Ok(options)
 }
 impl Storage {
-    pub(crate) fn import_scratch(&self) -> Result<&Path, String> {
+    pub fn import_scratch(&self) -> Result<&Path, String> {
         if self.root.canonicalize().map_err(|e| e.to_string())? != self.root {
             return Err("音声取り込みの保存先は正規の管理パスである必要があります".into());
         }
@@ -75,7 +75,7 @@ impl Storage {
             &ImportOptions::default(),
         )
     }
-    pub(crate) fn begin_audio_import_configured(
+    pub fn begin_audio_import_configured(
         &self,
         title: &str,
         operation: &str,
@@ -144,10 +144,7 @@ impl Storage {
             .map_err(|_| "DBロックを取得できません")?;
         read(&db, id)
     }
-    pub(crate) fn audio_import_directory(
-        &self,
-        import: &ImportSnapshot,
-    ) -> Result<PathBuf, String> {
+    pub fn audio_import_directory(&self, import: &ImportSnapshot) -> Result<PathBuf, String> {
         self.import_scratch()?;
         Uuid::parse_str(&import.id).map_err(|e| e.to_string())?;
         Uuid::parse_str(&import.meeting_id).map_err(|e| e.to_string())?;
@@ -189,19 +186,14 @@ impl Storage {
         }
         Ok(path)
     }
-    pub(crate) fn audio_import_converting(&self, id: &str) -> Result<(), String> {
+    pub fn audio_import_converting(&self, id: &str) -> Result<(), String> {
         let changed=self.connection.lock().map_err(|_|"DBロックを取得できません")?.execute("UPDATE audio_imports SET state='converting',updated_at=?2 WHERE id=?1 AND state='copying'",params![id,now_ms()?]).map_err(|e|e.to_string())?;
         if changed != 1 {
             return Err("取り込み状態が変更されました".into());
         }
         Ok(())
     }
-    pub(crate) fn fail_audio_import(
-        &self,
-        id: &str,
-        code: &str,
-        error: &str,
-    ) -> Result<(), String> {
+    pub fn fail_audio_import(&self, id: &str, code: &str, error: &str) -> Result<(), String> {
         let mut db = self
             .connection
             .lock()
@@ -219,11 +211,7 @@ impl Storage {
         tx.commit().map_err(|e| e.to_string())?;
         Ok(())
     }
-    pub(crate) fn audio_import_pending_finalization(
-        &self,
-        id: &str,
-        error: &str,
-    ) -> Result<(), String> {
+    pub fn audio_import_pending_finalization(&self, id: &str, error: &str) -> Result<(), String> {
         let mut db = self
             .connection
             .lock()
@@ -236,7 +224,7 @@ impl Storage {
     }
     /// Reconcile a crashed worker by its existing operation, never create or
     /// decode another import. A complete manifest is the recovery boundary.
-    pub(crate) fn reconcile_audio_import_operation(
+    pub fn reconcile_audio_import_operation(
         &self,
         operation: &str,
         cancelled: &impl Fn() -> bool,
@@ -268,11 +256,11 @@ impl Storage {
             self.recover_audio_import_cancellable(&id, cancelled)
         })
     }
-    #[cfg(test)]
-    pub(crate) fn finalize_audio_import(&self, id: &str) -> Result<ImportSnapshot, String> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn finalize_audio_import(&self, id: &str) -> Result<ImportSnapshot, String> {
         self.recover_audio_import_cancellable(id, &crate::storage::test_support::never_cancelled)
     }
-    pub(crate) fn finalize_audio_import_cancellable(
+    pub fn finalize_audio_import_cancellable(
         &self,
         id: &str,
         cancelled: &impl Fn() -> bool,
@@ -460,7 +448,7 @@ impl Storage {
         crate::native_fs::sync_path(path)?;
         Ok(result)
     }
-    pub(crate) fn cleanup_audio_import(&self, id: &str) -> Result<(), String> {
+    pub fn cleanup_audio_import(&self, id: &str) -> Result<(), String> {
         let snapshot = self.audio_import(id)?;
         let registered: bool = self
             .connection
@@ -513,7 +501,7 @@ impl Storage {
     pub(crate) fn recover_audio_imports(&self) -> Result<Vec<ImportSnapshot>, String> {
         self.recover_audio_imports_cancellable(&crate::storage::test_support::never_cancelled)
     }
-    pub(crate) fn recover_audio_imports_cancellable(
+    pub fn recover_audio_imports_cancellable(
         &self,
         cancelled: &impl Fn() -> bool,
     ) -> Result<Vec<ImportSnapshot>, String> {
@@ -622,6 +610,6 @@ fn insert_asset(
     Ok(id)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "import_tests.rs"]
 pub(crate) mod tests;

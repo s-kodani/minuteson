@@ -1,5 +1,6 @@
 use super::*;
-use crate::audio::{tests::caf_fixture, VerifiedAudio};
+use crate::audio::VerifiedAudio;
+use mon_media::test_support::caf_fixture;
 
 pub(in crate::storage) fn fixture() -> (tempfile::TempDir, Storage, String, Vec<PathBuf>) {
     let temp = tempfile::tempdir().unwrap();

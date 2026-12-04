@@ -114,7 +114,7 @@ pub(super) fn validate_package_state(
     Ok(())
 }
 impl Storage {
-    pub(crate) fn verify_model_check_success(
+    pub fn verify_model_check_success(
         &self,
         models_root: &Path,
         operation: &str,
@@ -141,7 +141,7 @@ impl Storage {
         Ok((record, path))
     }
 
-    pub(crate) fn model_package_for_check(
+    pub fn model_package_for_check(
         &self,
         package: &str,
         review: &str,
@@ -160,7 +160,7 @@ impl Storage {
         }
         Ok(record)
     }
-    pub(crate) fn model_check_record(
+    pub fn model_check_record(
         &self,
         operation: &str,
     ) -> Result<Option<(CheckSummary, Option<ProbeReport>)>, String> {
@@ -178,7 +178,7 @@ impl Storage {
         }
         Ok(saved.map(|saved| (saved.summary, saved.report)))
     }
-    pub(crate) fn begin_model_check(
+    pub fn begin_model_check(
         &self,
         operation: &str,
         expected: &PlacementRecord,
@@ -208,7 +208,7 @@ impl Storage {
         .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())
     }
-    pub(crate) fn finish_model_check(
+    pub fn finish_model_check(
         &self,
         operation: &str,
         expected: &PlacementRecord,

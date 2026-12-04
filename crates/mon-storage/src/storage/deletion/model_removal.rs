@@ -847,7 +847,7 @@ pub(in crate::storage) fn deleted(db: &Connection, package: &str) -> Result<bool
     Ok(!ids.is_empty())
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(in crate::storage::deletion::models) fn run_observed(
     storage: &Storage,
     operation: &str,

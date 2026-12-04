@@ -1,5 +1,6 @@
 //! Synthetic storage and explicit shared admission; no user data or recording.
 use super::*;
+use crate::analysis_worker::AnalysisController;
 
 #[test]
 fn root_renewal_native_names_and_header_bounds_reject_overflow_without_adopting_scope() {
@@ -133,8 +134,9 @@ fn root_renewal_coexisting_current_tree_and_reserved_contents_require_fresh_cons
     }
 }
 
-#[test]
-fn root_renewal_native_cold_review_lists_exact_siblings_and_preserves_scoped_fence() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn root_renewal_native_cold_review_lists_exact_siblings_and_preserves_scoped_fence(
+) {
     let f = Fixture::new();
     let (r, reserved) = paused_root(&f, "staged");
     std::fs::write(reserved.join("unknown"), b"COLD RESERVED").unwrap();

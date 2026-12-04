@@ -32,10 +32,10 @@ impl Cache {
     }
 }
 impl Storage {
-    pub(crate) fn cached_feature(&self, key: &str) -> Option<Vec<f32>> {
+    pub fn cached_feature(&self, key: &str) -> Option<Vec<f32>> {
         self.feature_vectors.lock().ok().and_then(|c| c.get(key))
     }
-    pub(crate) fn cache_feature(&self, key: String, vector: Vec<f32>) {
+    pub fn cache_feature(&self, key: String, vector: Vec<f32>) {
         if let Ok(mut c) = self.feature_vectors.lock() {
             c.put(key, vector);
         }

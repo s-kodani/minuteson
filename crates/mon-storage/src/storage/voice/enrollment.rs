@@ -2,18 +2,27 @@
 //! original, stricter physical-speaker identity policy in the parent module.
 use super::*;
 
-#[cfg(all(test, unix))]
+#[cfg(all(unix, any(test, feature = "test-support")))]
 #[path = "../../storage_integration_tests/retained/voice/enrollment/tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Candidate {
-    #[serde(flatten)]
-    pub window: Window,
-    pub utterance_id: String,
-    pub text: String,
+macro_rules! candidate_type {
+    ($visibility:vis) => {
+        #[derive(Clone, Debug, Serialize)]
+        #[serde(rename_all = "camelCase")]
+        $visibility struct Candidate {
+            #[serde(flatten)]
+            pub window: Window,
+            pub utterance_id: String,
+            pub text: String,
+        }
+    };
 }
+
+#[cfg(feature = "test-support")]
+candidate_type!(pub);
+#[cfg(not(feature = "test-support"))]
+candidate_type!(pub(crate));
 
 pub(super) fn candidates(
     tx: &Transaction<'_>,

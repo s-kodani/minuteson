@@ -25,7 +25,7 @@ pub(in crate::storage) use startup_admission::inspect_rebinding;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Report {
+pub struct Report {
     pub(crate) operation_id: String,
     pub(crate) checked_records: usize,
     pub(crate) completed_records: usize,
@@ -35,7 +35,7 @@ pub(crate) struct Report {
     execute_allowed: bool,
 }
 impl Report {
-    pub(crate) fn require_clean(&self) -> Result<(), String> {
+    pub fn require_clean(&self) -> Result<(), String> {
         if self.attention.is_empty() {
             Ok(())
         } else {
@@ -371,7 +371,7 @@ fn verify_records(
     Ok(())
 }
 
-pub(crate) fn inspect(
+pub fn inspect(
     handoff: &ControlHandoff<'_, '_>,
     placement: &dyn PlacementEvidence,
     installed_control: &str,
@@ -607,13 +607,6 @@ pub(crate) fn synthetic_reconfirmation_cancel_at(
         )
         .unwrap();
 }
-
-#[cfg(all(test, unix))]
-#[path = "../../../storage_integration_tests/retained/deletion/relocation/receiver_fixtures.rs"]
-mod integration_fixtures;
-
-#[cfg(all(test, unix))]
-pub(crate) use integration_fixtures::{inspect_synthetic_copy, synthetic_keep_meeting};
 
 #[cfg(all(test, unix))]
 pub(crate) fn synthetic_restored_audio_operation(

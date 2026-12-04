@@ -159,7 +159,7 @@ fn receipt(record: &PlacementRecord, placed: bool) -> Result<PlacementReceipt, S
     })
 }
 impl Storage {
-    pub(crate) fn downloaded_placement_result(
+    pub fn downloaded_placement_result(
         &self,
         package_id: &str,
         download_id: &str,
@@ -194,7 +194,7 @@ impl Storage {
             })
             .transpose()
     }
-    pub(crate) fn model_placement_receipt(
+    pub fn model_placement_receipt(
         &self,
         expected: &PlacementRecord,
     ) -> Result<Option<PlacementReceipt>, String> {
@@ -212,7 +212,7 @@ impl Storage {
             })
             .transpose()
     }
-    pub(crate) fn begin_model_placement(&self, record: &PlacementRecord) -> Result<(), String> {
+    pub fn begin_model_placement(&self, record: &PlacementRecord) -> Result<(), String> {
         let (json, hash) = bytes(record)?;
         let mut db = self
             .connection
@@ -236,10 +236,10 @@ impl Storage {
         }
         tx.commit().map_err(|e| e.to_string())
     }
-    pub(crate) fn finish_model_placement(&self, record: &PlacementRecord) -> Result<(), String> {
+    pub fn finish_model_placement(&self, record: &PlacementRecord) -> Result<(), String> {
         self.set_model_placement(record, true)
     }
-    pub(crate) fn interrupt_model_placement(&self, record: &PlacementRecord) -> Result<(), String> {
+    pub fn interrupt_model_placement(&self, record: &PlacementRecord) -> Result<(), String> {
         self.set_model_placement(record, false)
     }
     fn set_model_placement(&self, record: &PlacementRecord, placed: bool) -> Result<(), String> {
@@ -271,7 +271,7 @@ impl Storage {
         .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())
     }
-    pub(crate) fn list_model_placements(&self) -> Result<Vec<CatalogEntry>, String> {
+    pub fn list_model_placements(&self) -> Result<Vec<CatalogEntry>, String> {
         self.require_model_storage()?;
         let db = self
             .connection

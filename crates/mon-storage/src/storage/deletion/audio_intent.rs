@@ -451,7 +451,7 @@ fn read_snapshot(
     Ok(snapshot)
 }
 
-pub(crate) fn authorize_review(storage: &Storage, operation: &str) -> Result<(), String> {
+pub fn authorize_review(storage: &Storage, operation: &str) -> Result<(), String> {
     let mut db = storage
         .connection
         .lock()
@@ -637,6 +637,6 @@ fn keep_inner(
     Ok(())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(any(test, feature = "test-support"), unix))]
 #[path = "../../storage_integration_tests/retained/deletion/audio_intent_tests.rs"]
-mod tests;
+pub(in crate::storage) mod tests;

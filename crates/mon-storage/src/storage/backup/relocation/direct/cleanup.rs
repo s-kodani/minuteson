@@ -261,7 +261,7 @@ fn remove_file(path: &Path, metadata: &Metadata, _: &Proof) -> Result<(), String
     crate::native_fs::remove_owned(path, metadata).map_err(|e| e.to_string())
 }
 
-pub(crate) fn run(
+pub fn run(
     target: &Path,
     expected: &str,
     report: &impl Fn(u64, u64),

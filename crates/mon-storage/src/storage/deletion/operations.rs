@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Preview {
+pub struct Preview {
     pub scope_mode: &'static str,
     pub target_directory: std::path::PathBuf,
     pub confirmation_id: String,
@@ -43,7 +43,7 @@ pub(crate) struct Preview {
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Receipt {
+pub struct Receipt {
     pub operation_id: String,
     pub meeting_id: String,
     pub deleted: bool,
@@ -52,7 +52,7 @@ pub(crate) struct Receipt {
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Item {
+pub struct Item {
     pub operation_id: String,
     pub state: String,
     pub meeting_id: Option<String>,
@@ -60,7 +60,7 @@ pub(crate) struct Item {
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Listing {
+pub struct Listing {
     pub items: Vec<Item>,
     pub deleting_meeting_ids: Vec<String>,
     pub write_blocked: bool,
@@ -112,7 +112,7 @@ impl Target {
         }
     }
 }
-pub(crate) struct Prepared {
+pub struct Prepared {
     preview: Preview,
     target: Target,
 }
@@ -178,7 +178,7 @@ fn load(storage: &Storage, operation: &str, check: &impl Fn() -> bool) -> Result
 // Called before acquiring the actual shared worker lease. This permits only
 // inspection of a canonical receipt bound to this Storage, never ordinary
 // writes or a generic bypass of the persistent deletion fence.
-pub(crate) fn authorize_review(storage: &Storage, operation: Option<&str>) -> Result<(), String> {
+pub fn authorize_review(storage: &Storage, operation: Option<&str>) -> Result<(), String> {
     if storage.retired.load(Ordering::Acquire) || storage.maintenance.load(Ordering::Acquire) {
         return Err("保存領域の切替・保守が進行中です".into());
     }
@@ -199,7 +199,7 @@ pub(crate) fn authorize_review(storage: &Storage, operation: Option<&str>) -> Re
         Ok(())
     }
 }
-pub(crate) fn listing(storage: &Storage) -> Result<Listing, String> {
+pub fn listing(storage: &Storage) -> Result<Listing, String> {
     let db = storage
         .connection
         .lock()
@@ -359,7 +359,7 @@ impl Prepared {
         cancelled(check)?;
         Ok(Self { preview, target })
     }
-    pub(crate) fn fresh_directory(
+    pub fn fresh_directory(
         storage: &Storage,
         meeting: &str,
         check: &impl Fn() -> bool,
@@ -372,8 +372,8 @@ impl Prepared {
             check,
         )
     }
-    #[cfg(test)]
-    pub(crate) fn fresh(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn fresh(
         storage: &Storage,
         meeting: &str,
         check: &impl Fn() -> bool,
@@ -386,7 +386,7 @@ impl Prepared {
             check,
         )
     }
-    pub(crate) fn pending(
+    pub fn pending(
         storage: &Storage,
         operation: &str,
         check: &impl Fn() -> bool,
@@ -399,14 +399,10 @@ impl Prepared {
             check,
         )
     }
-    pub(crate) fn preview(&self) -> Preview {
+    pub fn preview(&self) -> Preview {
         self.preview.clone()
     }
-    pub(crate) fn refresh(
-        &mut self,
-        storage: &Storage,
-        check: &impl Fn() -> bool,
-    ) -> Result<(), String> {
+    pub fn refresh(&mut self, storage: &Storage, check: &impl Fn() -> bool) -> Result<(), String> {
         let next = if let Target::Reconfirmation { files, .. } = &self.target {
             let saved = removal::read(storage, files.confirmed().operation(), check)?;
             let review = renewal::Review::capture(storage, &saved, check)?;
@@ -450,7 +446,7 @@ impl Prepared {
         *self = next;
         Ok(())
     }
-    pub(crate) fn review_remaining(
+    pub fn review_remaining(
         &mut self,
         storage: &Storage,
         admission: &dyn MaintenanceAdmission,
@@ -493,7 +489,7 @@ impl Prepared {
             Err("削除の確認内容が変更されています。現在の一覧を再確認してください".into())
         }
     }
-    pub(crate) fn execute(
+    pub fn execute(
         &mut self,
         storage: &Storage,
         admission: &dyn MaintenanceAdmission,
@@ -621,7 +617,7 @@ impl Prepared {
             restart_required: storage.restart_required(),
         }
     }
-    pub(crate) fn keep(
+    pub fn keep(
         &mut self,
         storage: &Storage,
         admission: &dyn MaintenanceAdmission,
@@ -644,9 +640,9 @@ impl Prepared {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(any(test, feature = "test-support"), unix))]
 #[path = "../../storage_integration_tests/retained/deletion/operations_tests.rs"]
-mod tests;
+pub(in crate::storage) mod tests;
 
 #[cfg(test)]
 pub(crate) fn reconfirmation_count(storage: &Storage) -> Result<i64, String> {
@@ -657,3 +653,7 @@ pub(crate) fn reconfirmation_count(storage: &Storage) -> Result<i64, String> {
     storage.managed_anchor.verify()?;
     db.query_row("SELECT count(*) FROM maintenance_operations WHERE meeting_id IS NULL AND kind='delete_meeting' AND progress_json='{\"confirmationRecorded\":true}'", [], |r| r.get(0)).map_err(|e| e.to_string())
 }
+
+#[cfg(all(unix, any(test, feature = "test-support")))]
+#[path = "meeting_test_support.rs"]
+pub(crate) mod test_support;

@@ -15,24 +15,24 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::num::NonZeroU64;
 
-pub(crate) const RATE: u64 = 16_000;
-pub(crate) const POLICY_VERSION: u32 = 1;
-pub(crate) const MAX_LOAD_SECONDS: u64 = 120;
+pub const RATE: u64 = 16_000;
+pub const POLICY_VERSION: u32 = 1;
+pub const MAX_LOAD_SECONDS: u64 = 120;
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Engine {
-    pub(crate) executable: Fingerprint,
-    pub(crate) model: Fingerprint,
-    pub(crate) vad_model: Option<Fingerprint>,
-    pub(crate) vad_options: Option<VadOptions>,
-    pub(crate) threads: u32,
-    pub(crate) use_gpu: bool,
+pub struct Engine {
+    pub executable: Fingerprint,
+    pub model: Fingerprint,
+    pub vad_model: Option<Fingerprint>,
+    pub vad_options: Option<VadOptions>,
+    pub threads: u32,
+    pub use_gpu: bool,
 }
 
 impl Engine {
     // 管理モデルの既存の照合に使う。ワーカーが受け取るのは Request の各項目だけ。
-    pub(crate) fn asr(&self) -> AsrConfig {
+    pub fn asr(&self) -> AsrConfig {
         AsrConfig {
             executable: self.executable.clone(),
             model: self.model.clone(),
@@ -47,22 +47,22 @@ impl Engine {
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Parameters {
-    pub(crate) schema_version: u32,
-    pub(crate) mode: String,
-    pub(crate) source: RecordedAudioPlan,
-    pub(crate) known_input: KnownInput,
-    pub(crate) engine: Engine,
-    pub(crate) resident_runtime: Snapshot,
-    pub(crate) expected_backend: Backend,
-    pub(crate) input_frames: NonZeroU64,
-    pub(crate) policy_version: u32,
-    pub(crate) max_output_bytes: NonZeroU64,
-    pub(crate) load_timeout_seconds: u64,
-    pub(crate) inference_timeout_seconds: u64,
-    pub(crate) optimization_version: Option<u32>,
+pub struct Parameters {
+    pub schema_version: u32,
+    pub mode: String,
+    pub source: RecordedAudioPlan,
+    pub known_input: KnownInput,
+    pub engine: Engine,
+    pub resident_runtime: Snapshot,
+    pub expected_backend: Backend,
+    pub input_frames: NonZeroU64,
+    pub policy_version: u32,
+    pub max_output_bytes: NonZeroU64,
+    pub load_timeout_seconds: u64,
+    pub inference_timeout_seconds: u64,
+    pub optimization_version: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) preparation: Option<Preparation>,
+    pub preparation: Option<Preparation>,
 }
 
 impl Parameters {
@@ -70,7 +70,7 @@ impl Parameters {
         serde_json::from_value(value.clone()).map_err(|error| error.to_string())
     }
 
-    pub(crate) fn from_spec(spec: &JobSpec) -> Result<Self, String> {
+    pub fn from_spec(spec: &JobSpec) -> Result<Self, String> {
         let parameters = Self::decode(&spec.parameters)?;
         let frames = whole_frames(&parameters.source, &parameters.known_input)?;
         if parameters.schema_version != CONTINUOUS_TRANSCRIPTION
@@ -112,10 +112,7 @@ impl Parameters {
     }
 }
 
-pub(crate) fn whole_frames(
-    source: &RecordedAudioPlan,
-    known: &KnownInput,
-) -> Result<NonZeroU64, String> {
+pub fn whole_frames(source: &RecordedAudioPlan, known: &KnownInput) -> Result<NonZeroU64, String> {
     known.validate(source)?;
     let [track] = source.tracks.as_slice() else {
         return Err("Whisper 全体入力には単一の会議 WAV が必要です".into());

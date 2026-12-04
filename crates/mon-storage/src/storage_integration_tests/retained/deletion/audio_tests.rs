@@ -4,17 +4,17 @@ use crate::storage::{
 };
 use std::{cell::Cell, path::PathBuf};
 
-pub(crate) struct Fixture {
+pub struct Fixture {
     pub(super) base: tempfile::TempDir,
-    pub(crate) storage: Storage,
-    pub(crate) meeting: String,
+    pub storage: Storage,
+    pub meeting: String,
     pub(super) session: String,
     pub(super) track: String,
     pub(super) asset: String,
-    pub(crate) path: PathBuf,
+    pub path: PathBuf,
 }
 impl Fixture {
-    pub(crate) fn use_long_audio_path(&mut self) {
+    pub fn use_long_audio_path(&mut self) {
         let prefix = format!("meetings/{}/long/", self.meeting);
         let remaining = 256 - prefix.len() - "/a.caf".len();
         let padding = format!(
@@ -39,16 +39,13 @@ impl Fixture {
         self.path = next;
     }
     // Read-only fixture evidence; keep Storage's connection private to storage.
-    pub(crate) fn original_deletion_record(
-        &self,
-        operation: &str,
-    ) -> (String, String, i64, i64, i64) {
+    pub fn original_deletion_record(&self, operation: &str) -> (String, String, i64, i64, i64) {
         self.storage.connection.lock().unwrap().query_row(
             "SELECT target_manifest_json,target_hash,consent_at,created_at,rowid FROM maintenance_operations WHERE id=?1",
             [operation], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)),
         ).unwrap()
     }
-    pub(crate) fn corrupt_operation_header(&self, operation: &str, header: &str) {
+    pub fn corrupt_operation_header(&self, operation: &str, header: &str) {
         let mut db = self.storage.connection.lock().unwrap();
         // Fault injection on this fixture's private DB only. Restore the real
         // readonly fence before exposing the corrupt record to product code.
@@ -77,7 +74,7 @@ impl Fixture {
         .unwrap();
         self.storage.deletion_fence.arm(&mut db).unwrap();
     }
-    pub(crate) fn reopen(self) -> Self {
+    pub fn reopen(self) -> Self {
         let Self {
             base,
             storage,
@@ -100,10 +97,10 @@ impl Fixture {
             path,
         }
     }
-    pub(crate) fn unregistered_audio(&self) -> PathBuf {
+    pub fn unregistered_audio(&self) -> PathBuf {
         self.file(&format!("audio/{}/system.caf", self.session), None)
     }
-    pub(crate) fn operation_count(&self) -> i64 {
+    pub fn operation_count(&self) -> i64 {
         self.storage
             .connection
             .lock()
@@ -115,7 +112,7 @@ impl Fixture {
             )
             .unwrap()
     }
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         let base = tempfile::tempdir().unwrap();
         let storage = Storage::open(base.path().join("root")).unwrap();
         let meeting = storage.create_meeting("PRIVATE MEETING TITLE").unwrap().id;
@@ -146,10 +143,10 @@ impl Fixture {
             path,
         }
     }
-    pub(crate) fn directory(&self) -> PathBuf {
+    pub fn directory(&self) -> PathBuf {
         self.storage.root().join("meetings").join(&self.meeting)
     }
-    pub(crate) fn file(&self, path: &str, media: Option<&str>) -> PathBuf {
+    pub fn file(&self, path: &str, media: Option<&str>) -> PathBuf {
         let full = self.directory().join(path);
         std::fs::create_dir_all(full.parent().unwrap()).unwrap();
         std::fs::write(&full, b"PRIVATE FILE CONTENT").unwrap();
@@ -182,7 +179,7 @@ impl Fixture {
             .preview(&uuid::Uuid::new_v4().to_string())
             .unwrap()
     }
-    pub(crate) fn documents(&self) {
+    pub fn documents(&self) {
         // Analysis admission requires a committed canonical WAV. Keep this
         // deletion fixture's one audio asset and its identity, but replace the
         // placeholder PCM and register the same publication evidence as production.
@@ -264,8 +261,8 @@ fn entry<'a>(preview: &'a Preview, suffix: &str) -> &'a Entry {
         .unwrap()
 }
 
-#[test]
-fn audio_only_deletion_keeps_documents_and_originals_after_reopen() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_only_deletion_keeps_documents_and_originals_after_reopen() {
     use crate::analysis_worker::AnalysisController;
     let fixture = Fixture::new();
     fixture.documents();

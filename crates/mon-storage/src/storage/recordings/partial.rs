@@ -8,7 +8,7 @@ use std::os::unix::fs::MetadataExt;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct LaneReview {
+pub struct LaneReview {
     pub lane: String,
     pub state: String,
     pub sealed_segments: usize,
@@ -21,7 +21,7 @@ pub(crate) struct LaneReview {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Summary {
+pub struct Summary {
     pub session_id: String,
     pub meeting_id: String,
     pub review_hash: String,
@@ -49,14 +49,14 @@ pub(crate) struct Listing {
     pub next: Option<String>,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ResultItem {
     pub title: String,
     pub summary: Summary,
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ResultListing {
@@ -67,7 +67,7 @@ pub(crate) struct ResultListing {
 /// Only Storage inspection can mint this exact-generation capability. The UI
 /// controller or automatic save policy retains it through publication; a client
 /// summary is not authority to recover a guessed path or an updated prefix.
-pub(crate) struct Review {
+pub struct Review {
     pub summary: Summary,
     session: RecordingSession,
     config: RecordingConfig,
@@ -91,7 +91,7 @@ impl Review {
 
     /// Reproduce an already-owned old producer workspace in compatibility
     /// tests. Current recovery deliberately never invokes this converter.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::storage::recordings) fn legacy_publication_for_test(
         &self,
         storage: &Storage,
@@ -114,7 +114,7 @@ impl Review {
 
     /// Stable input evidence for a qualified native move, not IPC authority.
     /// Fresh Summary comparison and explicit consent remain mandatory.
-    pub(super) fn content_hash(&self) -> Result<String, String> {
+    pub fn content_hash(&self) -> Result<String, String> {
         let generations = self
             .prefixes
             .iter()
@@ -229,7 +229,7 @@ impl Storage {
     /// Durable result, not new recovery authority. This remains readable after
     /// restart/restore or intentional audio deletion and says only what commit
     /// recorded, not whether the current bodies are still playable.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn partial_recovery_result(
         &self,
         session_id: &str,
@@ -249,7 +249,7 @@ impl Storage {
     /// Startup notification/history only, including restored logical records
     /// and intentionally deleted audio. Never mints a native review or reads
     /// original PCM. A listed commit must validate, rather than silently vanish.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn partial_recovery_listing(
         &self,
         after: Option<&str>,
@@ -284,7 +284,7 @@ impl Storage {
         Ok(ResultListing { items, next })
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn review_partial_recording(&self, session_id: &str) -> Result<Review, String> {
         self.review_partial_recording_checked(
             session_id,
@@ -451,7 +451,7 @@ impl Storage {
         Ok(review)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn recover_partial_recording(
         &self,
         reviewed: &Review,
@@ -501,14 +501,14 @@ impl Storage {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn valid_result_hash(value: &str) -> bool {
     value.len() == 64
         && value
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn read_result(
     db: &Connection,
     session_id: &str,
@@ -652,7 +652,7 @@ fn read_result(
     Ok(Some(summary))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl Summary {
     pub(crate) fn validate(&self) -> Result<(), String> {
         if self.lanes.len() != 2

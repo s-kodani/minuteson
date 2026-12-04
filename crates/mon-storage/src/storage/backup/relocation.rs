@@ -13,7 +13,7 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 #[cfg(windows)]
 use std::os::windows::fs::OpenOptionsExt;
 
-pub(crate) mod control;
+pub mod control;
 #[cfg(any(target_os = "macos", windows))]
 pub(crate) mod wav;
 
@@ -23,9 +23,9 @@ const MAX_MANIFEST: usize = 64 * 1024 * 1024;
 const RELOCATION_BUFFER_BYTES: u64 = 1024 * 1024;
 
 #[cfg(any(windows, target_os = "macos"))]
-pub(crate) mod direct;
+pub mod direct;
 
-pub(crate) fn relocation_buffer(size: u64) -> Vec<u8> {
+pub fn relocation_buffer(size: u64) -> Vec<u8> {
     vec![0; size.clamp(1, RELOCATION_BUFFER_BYTES) as usize]
 }
 
@@ -52,14 +52,14 @@ fn relocation_digest(path: &Path, cancelled: &impl Fn() -> bool) -> Result<(u64,
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct Table {
+pub struct Table {
     pub name: String,
     pub rows: usize,
     pub hash: String,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct Entry {
+pub struct Entry {
     pub relative_path: String,
     pub directory: bool,
     pub size: u64,
@@ -67,7 +67,7 @@ pub(crate) struct Entry {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct Asset {
+pub struct Asset {
     pub id: String,
     pub meeting_id: String,
     pub relative_path: String,
@@ -77,7 +77,7 @@ pub(crate) struct Asset {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct Manifest {
+pub struct Manifest {
     pub version: u32,
     pub schema_hash: String,
     pub tables: Vec<Table>,
@@ -127,7 +127,7 @@ struct Observed {
 
 // All fields stay private: no deserialized manifest or user success flag can
 // construct a verified image. The write fence lives until the image is dropped.
-pub(crate) struct NativeSnapshot<'a> {
+pub struct NativeSnapshot<'a> {
     stage: scratch::Stage,
     image: PathBuf,
     manifest: Manifest,
@@ -504,7 +504,7 @@ fn copy_file_to(
 
 impl Storage {
     #[allow(dead_code)] // Controller/cutover integration follows this primitive.
-    pub(crate) fn prepare_relocation_snapshot(
+    pub fn prepare_relocation_snapshot(
         &self,
         cancelled: &impl Fn() -> bool,
     ) -> Result<NativeSnapshot<'_>, String> {
@@ -609,15 +609,12 @@ impl NativeSnapshot<'_> {
     // publication, after verifying destination ownership/history. This is only
     // a source fence, not proof that a target can be activated. No undo method:
     // publication errors can be ambiguous, so only restart can restore writes.
-    pub(crate) fn retire_source_for_restart(
-        &self,
-        cancelled: &impl Fn() -> bool,
-    ) -> Result<(), String> {
+    pub fn retire_source_for_restart(&self, cancelled: &impl Fn() -> bool) -> Result<(), String> {
         self.verify(cancelled)?;
         self.verify_source(cancelled)?;
         self.maintenance.retire(cancelled)
     }
-    pub(crate) fn source_root(&self) -> &Path {
+    pub fn source_root(&self) -> &Path {
         &self.maintenance.storage.root
     }
     pub(in crate::storage) fn native_models_root(&self) -> &Path {
@@ -640,7 +637,7 @@ impl NativeSnapshot<'_> {
     }
     // The destination owns/records its newly-created FD before calling this.
     // Only a sealed native-image file can supply bytes, never a caller path.
-    pub(crate) fn write_placement_file(
+    pub fn write_placement_file(
         &self,
         name: &str,
         output: &mut File,
@@ -695,16 +692,16 @@ impl NativeSnapshot<'_> {
         }
         crate::native_fs::sync_handle(&output).map_err(|e| e.to_string())
     }
-    pub(crate) fn manifest(&self) -> &Manifest {
+    pub fn manifest(&self) -> &Manifest {
         &self.manifest
     }
-    pub(crate) fn manifest_hash(&self) -> &str {
+    pub fn manifest_hash(&self) -> &str {
         &self.manifest_hash
     }
     pub(crate) fn image(&self) -> &Path {
         &self.image
     }
-    pub(crate) fn verify(&self, cancelled: &impl Fn() -> bool) -> Result<(), String> {
+    pub fn verify(&self, cancelled: &impl Fn() -> bool) -> Result<(), String> {
         check(cancelled)?;
         for (path, identity) in [
             (self.stage.path(), &self.stage_identity),
@@ -758,7 +755,7 @@ impl NativeSnapshot<'_> {
         }
         Ok(())
     }
-    pub(crate) fn verify_source(&self, cancelled: &impl Fn() -> bool) -> Result<(), String> {
+    pub fn verify_source(&self, cancelled: &impl Fn() -> bool) -> Result<(), String> {
         let storage = self.maintenance.storage;
         check(cancelled)?;
         let bound = (|| -> Result<bool, String> {
@@ -797,7 +794,7 @@ impl NativeSnapshot<'_> {
 
 // Content verification only: placement also needs its durable ownership proofs,
 // bootstrap binding and a held/rechecked source fence. Not a cutover capability.
-pub(crate) fn verify_placed_image_with_controls(
+pub fn verify_placed_image_with_controls(
     root: &Path,
     expected: &Manifest,
     cancelled: &impl Fn() -> bool,

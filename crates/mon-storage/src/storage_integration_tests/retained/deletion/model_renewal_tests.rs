@@ -1,6 +1,7 @@
 //! Reconfirmation uses synthetic model files, isolated SQLite and actual leases.
 use super::*;
 use crate::analysis_worker::data_maintenance::DataMaintenanceLease;
+use crate::analysis_worker::AnalysisController;
 use removal::renewal;
 
 fn progress(f: &Fixture, op: &str) -> String {
@@ -231,8 +232,9 @@ fn model_deletion_renewal_exact_staged_root_and_reappeared_logical_root_never_en
         assert_eq!(history(&f), before);
     }
 }
-#[test]
-fn model_deletion_renewal_completed_source_preserves_completed_state_and_requires_cold_restart() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_renewal_completed_source_preserves_completed_state_and_requires_cold_restart(
+) {
     let mut f = Fixture::new();
     let owner = lease();
     let op = prepare(&f, false, &owner);
@@ -459,8 +461,9 @@ fn model_deletion_renewal_cancel_rolls_back_all_audit_proofs_and_cursor_at_each_
     .unwrap()
     .completed());
 }
-#[test]
-fn model_deletion_renewal_multiple_generations_and_partial_resume_keep_previous_audits() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_renewal_multiple_generations_and_partial_resume_keep_previous_audits(
+) {
     let mut f = Fixture::new();
     let owner = lease();
     let op = prepare(&f, false, &owner);
@@ -721,8 +724,9 @@ fn model_deletion_renewal_links_root_replacement_and_reservation_collision_prese
     }
 }
 
-#[test]
-fn model_deletion_renewal_sigkill_at_audit_boundaries_is_atomic_and_preserves_original() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_renewal_sigkill_at_audit_boundaries_is_atomic_and_preserves_original(
+) {
     for completed in [false, true] {
         for boundary in [
             "auditStored",
@@ -771,7 +775,7 @@ fn model_deletion_renewal_sigkill_at_audit_boundaries_is_atomic_and_preserves_or
             );
             drop(original);
             let output=std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact","storage::deletion::models::tests::durable::removing::renewing::model_deletion_renewal_crash_child","--ignored","--nocapture"])
+                .args(["--exact","storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_model_renewal_tests::model_deletion_renewal_crash_child","--ignored","--nocapture"])
                 .env("MON_MODEL_RENEWAL_TEST_ROOT",&root).env("MON_MODEL_RENEWAL_TEST_MODELS",&f.root).env("MON_MODEL_RENEWAL_TEST_OPERATION",&op).env("MON_MODEL_RENEWAL_TEST_BOUNDARY",boundary).output().unwrap();
             assert_eq!(
                 output.status.signal(),
@@ -826,9 +830,9 @@ fn model_deletion_renewal_sigkill_at_audit_boundaries_is_atomic_and_preserves_or
         }
     }
 }
-#[test]
+#[cfg(feature = "test-support")]
 #[ignore = "child process only; synthetic renewal fixture handoff required"]
-fn model_deletion_renewal_crash_child() {
+pub(in crate::storage) fn model_deletion_renewal_crash_child() {
     let root = std::env::var_os("MON_MODEL_RENEWAL_TEST_ROOT").expect("synthetic root handoff");
     let op =
         std::env::var("MON_MODEL_RENEWAL_TEST_OPERATION").expect("synthetic operation handoff");
@@ -871,8 +875,9 @@ fn model_deletion_renewal_crash_child() {
     .unwrap();
     panic!("synthetic renewal crash boundary was not reached");
 }
-#[test]
-fn model_deletion_renewal_sigkill_resumes_reserved_files_from_saved_new_scope() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_renewal_sigkill_resumes_reserved_files_from_saved_new_scope(
+) {
     for boundary in [
         "renamed",
         "staged",
@@ -915,7 +920,7 @@ fn model_deletion_renewal_sigkill_resumes_reserved_files_from_saved_new_scope() 
         );
         drop(original);
         let output=std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact","storage::deletion::models::tests::durable::removing::model_deletion_body_crash_child","--ignored","--nocapture"])
+            .args(["--exact","storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_model_removal_tests::model_deletion_body_crash_child","--ignored","--nocapture"])
             .env("MON_MODEL_REMOVAL_TEST_ROOT",&root).env("MON_MODEL_REMOVAL_TEST_MODELS",&f.root).env("MON_MODEL_REMOVAL_TEST_OPERATION",&op).env("MON_MODEL_REMOVAL_TEST_BOUNDARY",boundary).output().unwrap();
         assert_eq!(
             output.status.signal(),
@@ -1097,8 +1102,9 @@ fn model_deletion_renewal_rehashed_foreign_scope_is_not_a_deletion_authority() {
     );
 }
 
-#[test]
-fn model_deletion_renewal_completed_cancel_and_cancelled_lease_do_not_leave_a_phantom_fence() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_renewal_completed_cancel_and_cancelled_lease_do_not_leave_a_phantom_fence(
+) {
     for boundary in [
         "auditStored",
         "proofStored",

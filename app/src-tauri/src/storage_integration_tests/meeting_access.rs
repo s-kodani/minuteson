@@ -1,7 +1,6 @@
 use crate::analysis_worker::AnalysisController;
 use crate::storage::{deletion::operations::Prepared, JobKind, JobSnapshot, JobSpec};
-use crate::storage::{test_support, with_test_database, Storage};
-use rusqlite::params;
+use crate::storage::{test_support, Storage};
 
 fn job(storage: &Storage, meeting: &str, operation: &str) -> JobSnapshot {
     storage
@@ -37,15 +36,12 @@ fn scoped_deletion_removes_stale_recording_while_other_job_saves_and_finishes() 
         storage
             .register_ready_meeting_asset(&target, &relative, "audio/x-caf")
             .unwrap();
-        with_test_database(&storage, |db| {
-            db.execute(
-                "UPDATE meetings SET lifecycle=?2,source_type='recording' WHERE id=?1",
-                params![target, lifecycle],
-            )
-            .unwrap();
-            db.execute("INSERT INTO recording_sessions(id,meeting_id,state,capture_mode,capture_config_json,start_operation_id,created_at,updated_at) VALUES(?1,?2,'recording','system','{}',?1,0,0)",params![uuid::Uuid::new_v4().to_string(),target]).unwrap();
-            db.execute("INSERT INTO analysis_revisions(id,meeting_id,revision_no,origin,publication_state,audio_manifest_hash,profile_snapshot_json,config_json,content_hash,schema_version,created_at) VALUES(?1,?2,1,'engine','building',?3,'{}','{}',?3,1,0)",params![stale_analysis,target,"a".repeat(64)]).unwrap();
-        });
+        mon_storage::test_support::database::seed_stale_capture_and_analysis(
+            &storage,
+            &target,
+            lifecycle,
+            &stale_analysis,
+        );
         let controller = AnalysisController::default();
         let lease = controller
             .begin_meeting_deletion(&storage, &target)
@@ -57,48 +53,18 @@ fn scoped_deletion_removes_stale_recording_while_other_job_saves_and_finishes() 
             .begin_meeting_work(&target, "recording", None)
             .is_err());
         assert!(!storage.data_write_blocked());
-        let mut prepared = Prepared::fresh(&storage, &target, &|| false).unwrap();
+        let mut prepared = Prepared::fresh_directory(&storage, &target, &|| false).unwrap();
         let preview = prepared.preview();
         storage
             .save_job_checkpoint(&keep_job.id, 0, 1, serde_json::json!({"next":1}))
             .unwrap();
-        with_test_database(&storage, |db| {
-            assert!(db
-                .execute(
-                    "UPDATE meetings SET title='FORBIDDEN' WHERE id=?1",
-                    [&target]
-                )
-                .is_err());
-            assert!(db
-                .execute(
-                    "UPDATE processing_jobs SET state='running' WHERE id=?1",
-                    [&queued.id]
-                )
-                .is_err());
-            assert!(db.execute("INSERT INTO job_checkpoints(id,job_id,sequence,completed_units,checkpoint_json,checkpoint_hash,created_at) VALUES('late',?1,1,0,'{}',?2,0)",params![queued.id,"a".repeat(64)]).is_err());
-            assert!(db
-                .execute("DELETE FROM temp.mon_meeting_deletion_guard", [])
-                .is_err());
-            assert!(db
-                .execute_batch("DROP TRIGGER temp.mon_meeting_guard_meetings_UPDATE")
-                .is_err());
-            let foreign = db
-                .execute(
-                    "UPDATE meetings SET current_analysis_id=?1 WHERE id=?2",
-                    params![stale_analysis, other],
-                )
-                .unwrap_err();
-            assert!(
-                foreign.to_string().contains("meeting_deletion_reserved"),
-                "{foreign}"
-            );
-            assert!(db
-                .execute(
-                    "UPDATE meetings SET title='別会議は保存可能' WHERE id=?1",
-                    [&other]
-                )
-                .is_ok());
-        });
+        mon_storage::test_support::database::assert_meeting_deletion_sql_guard(
+            &storage,
+            &target,
+            &other,
+            &queued.id,
+            &stale_analysis,
+        );
         let (send, receive) = std::sync::mpsc::channel();
         let writer_storage = storage.clone();
         let writer_id = keep_job.id.clone();
@@ -170,7 +136,7 @@ fn interrupted_scoped_deletion_keeps_its_fence_and_can_resume() {
     let lease = controller
         .begin_meeting_deletion(&storage, &target)
         .unwrap();
-    let mut prepared = Prepared::fresh(&storage, &target, &|| false).unwrap();
+    let mut prepared = Prepared::fresh_directory(&storage, &target, &|| false).unwrap();
     let preview = prepared.preview();
     let stop = std::cell::Cell::new(false);
     assert!(prepared
@@ -192,13 +158,7 @@ fn interrupted_scoped_deletion_keeps_its_fence_and_can_resume() {
     assert!(!storage.data_write_blocked());
     assert!(storage.require_global_data_writable().is_err());
     assert!(storage.begin_meeting_work(&target, "job", None).is_err());
-    with_test_database(&storage, |db| {
-        db.execute(
-            "UPDATE meetings SET title='保持した別会議' WHERE id=?1",
-            [&other],
-        )
-        .unwrap();
-    });
+    mon_storage::test_support::database::edit_retained_meeting(&storage, &other);
     let lease = controller
         .begin_meeting_deletion(&storage, &target)
         .unwrap();
@@ -236,7 +196,7 @@ fn cold_restart_preserves_only_the_pending_meeting_deletion_scope() {
     let lease = controller
         .begin_meeting_deletion(&storage, &target)
         .unwrap();
-    let mut prepared = Prepared::fresh(&storage, &target, &|| false).unwrap();
+    let mut prepared = Prepared::fresh_directory(&storage, &target, &|| false).unwrap();
     let p = prepared.preview();
     let stop = std::cell::Cell::new(false);
     assert!(prepared
@@ -343,7 +303,7 @@ fn confirmation_does_not_authorize_deleting_a_newly_started_job() {
     let lease = controller
         .begin_meeting_deletion(&storage, &target)
         .unwrap();
-    let _preview = Prepared::fresh(&storage, &target, &|| false).unwrap();
+    let _preview = Prepared::fresh_directory(&storage, &target, &|| false).unwrap();
     storage.release_meeting_deletion(&target).unwrap();
     drop(lease);
     let _owner = storage.begin_meeting_work(&target, "job", None).unwrap();

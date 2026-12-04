@@ -2,7 +2,7 @@
 //! The resulting capability is not live publication or scheduler permission.
 use super::super::super::restore_ids::RestoreIds;
 use super::super::super::*;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use super::super::FixedData;
 
 pub(in crate::storage::backup) struct SealedWorkspace {
@@ -343,7 +343,7 @@ impl SealedWorkspace {
         Ok(())
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::storage::backup) fn prepare(
         fixed: &FixedData<'_, '_>,
         parent: &Path,

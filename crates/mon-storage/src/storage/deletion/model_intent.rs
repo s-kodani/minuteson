@@ -136,7 +136,7 @@ impl Prepared {
         self.header.include_unregistered
     }
     fn validate(&self, db: &Connection) -> Result<(), String> {
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         if !self.snapshot.directory_scope {
             return Err("モデルの削除記録は現行のフォルダー確認形式が必要です".into());
         }
@@ -357,7 +357,7 @@ pub(in crate::storage) fn mismatched_schema_header_fixture(db: &Connection, oper
     .unwrap();
 }
 
-pub(crate) fn authorize_review(storage: &Storage, operation: &str) -> Result<(), String> {
+pub fn authorize_review(storage: &Storage, operation: &str) -> Result<(), String> {
     let mut db = storage.connection.observed_lock()?;
     let state: String = db
         .query_row(

@@ -20,16 +20,20 @@ pub(crate) struct Track {
     pub duration_us: i64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Disposition {
-    RegisteredAudio,
-    ProducerAudioLeftover,
-    AnalysisPcm,
-    HistoricalAudio,
-    Retain,
-    Unclassified,
+mod disposition {
+    use serde::Serialize;
+    #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum Disposition {
+        RegisteredAudio,
+        ProducerAudioLeftover,
+        AnalysisPcm,
+        HistoricalAudio,
+        Retain,
+        Unclassified,
+    }
 }
+pub(crate) use disposition::Disposition;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -84,9 +88,9 @@ struct Records {
 }
 
 #[path = "audio_intent.rs"]
-pub(crate) mod intent;
+pub mod intent;
 #[path = "audio_operations.rs"]
-pub(crate) mod operations;
+pub mod operations;
 #[path = "audio_restored.rs"]
 pub(in crate::storage) mod restored;
 
@@ -648,6 +652,10 @@ impl Census {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "../../storage_integration_tests/retained/deletion/audio_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(feature = "test-support")]
+#[path = "audio_test_support.rs"]
+pub(crate) mod test_support;

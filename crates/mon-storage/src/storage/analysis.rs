@@ -93,7 +93,7 @@ pub struct AnalysisView {
 // existing voice-job working hashes and must not change for a color fix.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct AnalysisPresentation {
+pub struct AnalysisPresentation {
     #[serde(flatten)]
     pub analysis: AnalysisView,
     pub speaker_color_keys: HashMap<String, String>,
@@ -286,7 +286,7 @@ impl Storage {
         self.load_analysis_view(meeting_id, None, false, |_, view| Ok(view))
     }
 
-    pub(crate) fn load_current_analysis_presentation(
+    pub fn load_current_analysis_presentation(
         &self,
         meeting_id: &str,
     ) -> Result<Option<AnalysisPresentation>, String> {
@@ -300,7 +300,7 @@ impl Storage {
         })
     }
 
-    pub(crate) fn load_visible_analysis(
+    pub fn load_visible_analysis(
         &self,
         meeting_id: &str,
         revision_id: &str,
@@ -365,7 +365,7 @@ impl Storage {
         self.create_analysis_candidate_inner(meeting_id, input, None)
     }
 
-    pub(crate) fn finish_transcription_candidate(
+    pub fn finish_transcription_candidate(
         &self,
         meeting_id: &str,
         job_id: &str,
@@ -375,7 +375,7 @@ impl Storage {
         self.create_analysis_candidate_inner(meeting_id, input, Some((job_id, completed_units)))
     }
 
-    pub(crate) fn finish_diarization_candidate(
+    pub fn finish_diarization_candidate(
         &self,
         meeting: &str,
         job: &str,
@@ -837,11 +837,11 @@ fn valid_hash(hash: &str) -> bool {
     hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-#[cfg(test)]
-pub(crate) mod tests {
+#[cfg(any(test, feature = "test-support"))]
+pub mod tests {
     use super::*;
 
-    pub(crate) fn saved_meeting(storage: &Storage) -> Meeting {
+    pub fn saved_meeting(storage: &Storage) -> Meeting {
         let meeting = storage.create_meeting("解析候補").unwrap();
         let db = storage.connection.lock().unwrap();
         db.execute(
@@ -874,7 +874,7 @@ pub(crate) mod tests {
         meeting
     }
 
-    pub(crate) fn input() -> AnalysisInput {
+    pub fn input() -> AnalysisInput {
         AnalysisInput {
             audio_manifest_hash: "a".repeat(64),
             profile_snapshot: serde_json::json!({"engine": "test", "modelHash": "c".repeat(64)}),

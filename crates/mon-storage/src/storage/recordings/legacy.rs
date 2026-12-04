@@ -40,7 +40,7 @@ fn require_unreceived_caf_absent(
     Ok(())
 }
 
-#[cfg(all(test, any(unix, windows)))]
+#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 pub(super) fn completed_prefix_fixture(
     storage: &Storage,
     base: &Path,
@@ -57,8 +57,8 @@ pub(super) fn completed_prefix_fixture(
 }
 
 impl Storage {
-    #[cfg(test)]
-    pub(crate) fn finalize_available_recording(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn finalize_available_recording(
         &self,
         session_id: &str,
         cancelled: &impl Fn() -> bool,
@@ -166,8 +166,8 @@ impl Storage {
         Ok(prefixes)
     }
 
-    #[cfg(test)]
-    pub(crate) fn finalize_recording(&self, session_id: &str) -> Result<RecordingSession, String> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn finalize_recording(&self, session_id: &str) -> Result<RecordingSession, String> {
         self.finalize_legacy_recording(session_id)
     }
 

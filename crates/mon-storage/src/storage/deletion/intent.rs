@@ -239,7 +239,7 @@ impl Intent {
         })
     }
     pub(super) fn validate(&self, db: &Connection) -> Result<(), String> {
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         self.require_directory_scope()?;
         self.validate_observation_format(db)
     }

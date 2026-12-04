@@ -1,8 +1,9 @@
 //! Private synthetic recordings; retained history never becomes consent.
 use super::*;
+use crate::analysis_worker::AnalysisController;
 
 #[path = "kept_audio_supersession_crash_tests.rs"]
-mod crash;
+pub(in crate::storage) mod crash;
 
 struct Kept {
     base: tempfile::TempDir,
@@ -16,9 +17,11 @@ fn original(db: &Connection, id: &str) -> String {
     db.query_row("SELECT json_array(rowid,id,kind,state,restore_batch_id,target_manifest_json,target_hash,consent_at,progress_json,error_code,created_at,updated_at) FROM maintenance_operations WHERE id=?1", [id], |r|r.get(0)).unwrap()
 }
 impl Kept {
+    #[cfg(feature = "test-support")]
     fn new(ancestor: bool) -> Self {
         Self::at(tempfile::tempdir().unwrap(), ancestor)
     }
+    #[cfg(feature = "test-support")]
     fn at(base: tempfile::TempDir, ancestor: bool) -> Self {
         let storage = Storage::open(base.path().join("root")).unwrap();
         let meeting = storage.create_meeting("SYNTHETIC KEPT AUDIO").unwrap().id;
@@ -161,6 +164,7 @@ impl Kept {
         )
         .unwrap()
     }
+    #[cfg(feature = "test-support")]
     fn finish(&self) -> String {
         let mut prepared = operations::Prepared::fresh(
             &self.storage,
@@ -256,8 +260,9 @@ impl Kept {
     }
 }
 
-#[test]
-fn kept_audio_supersession_kept_only_is_v2_and_never_becomes_completed_or_executable() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn kept_audio_supersession_kept_only_is_v2_and_never_becomes_completed_or_executable(
+) {
     let mut f = Kept::new(false);
     let marker = f.finish();
     f.unchanged(true);
@@ -331,8 +336,9 @@ fn kept_audio_supersession_kept_only_is_v2_and_never_becomes_completed_or_execut
     assert_eq!(backup.deleted_audio_meeting_count, 0);
 }
 
-#[test]
-fn kept_audio_supersession_kept_v2_child_preserves_completed_ancestor_and_all_evidence() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn kept_audio_supersession_kept_v2_child_preserves_completed_ancestor_and_all_evidence(
+) {
     let mut f = Kept::new(true);
     let marker = f.finish();
     f.unchanged(true);
@@ -367,8 +373,9 @@ fn kept_audio_supersession_kept_v2_child_preserves_completed_ancestor_and_all_ev
         .is_ok());
 }
 
-#[test]
-fn kept_audio_supersession_cancel_rolls_back_marker_and_fks_then_cold_purge_resumes() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn kept_audio_supersession_cancel_rolls_back_marker_and_fks_then_cold_purge_resumes(
+) {
     let mut f = Kept::new(false);
     let mut receipt = f.begin();
     let full = receipt.confirmed().operation().to_owned();
@@ -444,8 +451,9 @@ fn kept_audio_supersession_cancel_rolls_back_marker_and_fks_then_cold_purge_resu
     f.unchanged(true);
 }
 
-#[test]
-fn kept_audio_supersession_rehashed_version_membership_overlap_and_boundaries_fail_closed() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn kept_audio_supersession_rehashed_version_membership_overlap_and_boundaries_fail_closed(
+) {
     for case in 0..7 {
         let mut f = Kept::new(false);
         let marker = f.finish();
@@ -488,8 +496,9 @@ fn kept_audio_supersession_rehashed_version_membership_overlap_and_boundaries_fa
     }
 }
 
-#[test]
-fn kept_audio_supersession_missing_duplicate_or_mutated_history_blocks_startup_without_repair() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn kept_audio_supersession_missing_duplicate_or_mutated_history_blocks_startup_without_repair(
+) {
     for case in 0..5 {
         let mut f = Kept::new(false);
         let marker = f.finish();

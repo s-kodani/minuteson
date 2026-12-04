@@ -436,7 +436,7 @@ jobs:
       - name: Shared Rust core tests
         if: matrix.scope == 'desktop'
         # The four-hour synthetic prefix remains in full validation after moving to mon-media.
-        run: cargo test --workspace --exclude mon-desktop --locked --lib ${{ env.MON_CI_FULL != 'true' && '-- --skip recording_segments::tests::four_hour_raw_prefix_exceeds_legacy_chunk_count_without_unbounded_descriptors' || '' }}
+        run: cargo test --workspace --exclude mon-desktop --exclude mon-storage --locked --lib ${{ env.MON_CI_FULL != 'true' && '-- --skip recording_segments::tests::four_hour_raw_prefix_exceeds_legacy_chunk_count_without_unbounded_descriptors' || '' }}
       - name: Build updater verifier
         if: matrix.scope == 'updater'
         run: cargo build --locked -p mon-update-verify

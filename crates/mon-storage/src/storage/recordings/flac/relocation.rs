@@ -202,7 +202,7 @@ fn source_identity(snapshot: &NativeSnapshot<'_>, path: &str) -> Result<Identity
 }
 
 impl Source {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::storage) fn capture(
         storage: &Storage,
         snapshot: &NativeSnapshot<'_>,
@@ -586,7 +586,7 @@ pub(in crate::storage) fn admitted_history(
             .clone(),
     )
     .map_err(|e| e.to_string())?;
-    #[cfg(all(test, target_os = "macos"))]
+    #[cfg(all(any(test, feature = "test-support"), target_os = "macos"))]
     let destination = DestinationFacts {
         root: destination.root.perturb_relocation_identity("flac"),
         ..destination
@@ -710,7 +710,7 @@ impl Aliases {
     fn verify(&self, storage: &Storage) -> Result<(), String> {
         storage.managed_anchor.verify()?;
         let current = metadata(&self.root, "")?;
-        #[cfg(all(test, target_os = "macos"))]
+        #[cfg(all(any(test, feature = "test-support"), target_os = "macos"))]
         let current = current.perturb_relocation_identity("flac-live");
         if storage.root != self.root
             || current != self.root_identity

@@ -17,12 +17,12 @@ type AudioStamp = Stamp;
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct Tip {
+pub struct Tip {
     schema_version: u32,
     owner_id: String,
     file_name: String,
-    pub(crate) frames: u64,
-    pub(crate) checkpoints: u32,
+    pub frames: u64,
+    pub checkpoints: u32,
     #[serde(rename = "lastEntrySHA256")]
     last_entry_sha256: Option<String>,
     capture_origin_nanoseconds: Option<i64>,
@@ -111,21 +111,21 @@ fn identity_matches(
 /// Incremental read-only telemetry. Each newly committed PCM range is checked
 /// once, independently of mutable manifest statistics or the producer's header.
 #[derive(Default)]
-pub(crate) struct Cursor {
+pub struct Cursor {
     frames: u64,
     sequence: u32,
     chain: Option<String>,
     origin: Option<i64>,
-    pub(crate) missing: Vec<[u64; 2]>,
-    pub(crate) coverage: [u64; 2],
-    pub(crate) coverage_modified: [Option<SystemTime>; 2],
+    pub missing: Vec<[u64; 2]>,
+    pub coverage: [u64; 2],
+    pub coverage_modified: [Option<SystemTime>; 2],
     has_omissions: bool,
     owner: Option<String>,
     identity: Option<Identity>,
     metadata_bytes: usize,
 }
 impl Cursor {
-    pub(crate) fn read(
+    pub fn read(
         &mut self,
         path: &Path,
         owner: &str,
@@ -375,7 +375,7 @@ fn valid_ending(document: &serde_json::Value, duration: i64) -> bool {
 }
 
 impl Storage {
-    pub(crate) fn save_closed_recording_observed(
+    pub fn save_closed_recording_observed(
         &self,
         session_id: &str,
         inventory: &impl Fn(Vec<crate::recording_recovery::Item>),
@@ -846,7 +846,7 @@ impl Storage {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests {
     use super::*;
 
@@ -1098,9 +1098,9 @@ mod tests {
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) use tests::fixture as single_wav_fixture;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod recovery_tests;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "../../storage_integration_tests/retained/recordings/wav/compatibility_tests.rs"]
-mod compatibility_tests;
+pub(in crate::storage) mod compatibility_tests;

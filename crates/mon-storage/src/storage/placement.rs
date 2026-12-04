@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Progress {
+pub struct Progress {
     pub operation_id: String,
     pub target: PathBuf,
     pub state: String,
@@ -19,7 +19,7 @@ pub(crate) struct Progress {
 }
 
 /// Verify the target while the startup owner still holds the placement lock.
-pub(crate) trait PlacementEvidence {
+pub trait PlacementEvidence {
     fn verify(
         &self,
         snapshot: &NativeSnapshot<'_>,
@@ -35,7 +35,7 @@ pub(crate) trait PlacementEvidence {
 }
 
 /// Read installed history only through a selected placement and its retained lock.
-pub(crate) trait HistoryAdmission {
+pub trait HistoryAdmission {
     fn verify(&self) -> Result<(), String>;
     fn root(&self) -> &Path;
     fn read_snapshot(&self) -> Result<Snapshot, String>;
@@ -51,7 +51,7 @@ pub(crate) trait HistoryAdmission {
 }
 
 /// Retain the startup checks while storage opens and inspects the recovered DB.
-pub(crate) trait RecoveryAdmission {
+pub trait RecoveryAdmission {
     fn verify(&self) -> Result<(), String>;
     fn scratch_root(&self) -> PathBuf;
     fn pending(&self) -> bool;

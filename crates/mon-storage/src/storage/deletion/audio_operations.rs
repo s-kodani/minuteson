@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Preview {
+pub struct Preview {
     pub confirmation_id: String,
     pub operation_id: String,
     pub meeting_id: String,
@@ -40,7 +40,7 @@ pub(crate) struct Preview {
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct PathPage {
+pub struct PathPage {
     pub confirmation_id: String,
     pub offset: usize,
     pub total: usize,
@@ -49,7 +49,7 @@ pub(crate) struct PathPage {
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Receipt {
+pub struct Receipt {
     pub operation_id: String,
     pub meeting_id: String,
     pub audio_deleted: bool,
@@ -59,7 +59,7 @@ pub(crate) struct Receipt {
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Item {
+pub struct Item {
     pub operation_id: String,
     pub state: String,
     pub meeting_id: Option<String>,
@@ -69,7 +69,7 @@ pub(crate) struct Item {
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Listing {
+pub struct Listing {
     pub items: Vec<Item>,
     pub write_blocked: bool,
     pub restart_required: bool,
@@ -120,7 +120,7 @@ fn active(lease: &dyn MaintenanceAdmission, check: &impl Fn() -> bool) -> Result
     lease.validate_active()?;
     super::cancel(check)
 }
-pub(crate) fn authorize_review(storage: &Storage, operation: Option<&str>) -> Result<(), String> {
+pub fn authorize_review(storage: &Storage, operation: Option<&str>) -> Result<(), String> {
     if let Some(operation) = operation {
         intent::authorize_review(storage, operation)
     } else {
@@ -185,7 +185,7 @@ fn load(storage: &Storage, operation: &str) -> Result<Loaded, String> {
     };
     Ok(Loaded::Native(target))
 }
-pub(crate) fn listing(storage: &Storage) -> Result<Listing, String> {
+pub fn listing(storage: &Storage) -> Result<Listing, String> {
     let rows = {
         let db = storage
             .connection
@@ -243,7 +243,7 @@ pub(crate) fn listing(storage: &Storage) -> Result<Listing, String> {
         reason: storage.require_data_writable().err(),
     })
 }
-pub(crate) struct Prepared {
+pub struct Prepared {
     preview: Preview,
     target: Target,
 }
@@ -369,7 +369,7 @@ impl Prepared {
             _ => false,
         }
     }
-    pub(crate) fn fresh(
+    pub fn fresh(
         storage: &Storage,
         meeting: &str,
         lease: &dyn MaintenanceAdmission,
@@ -399,7 +399,7 @@ impl Prepared {
             check,
         )
     }
-    pub(crate) fn pending(
+    pub fn pending(
         storage: &Storage,
         operation: &str,
         lease: &dyn MaintenanceAdmission,
@@ -414,14 +414,14 @@ impl Prepared {
             check,
         )
     }
-    pub(crate) fn admission_operation(&self) -> Option<&str> {
+    pub fn admission_operation(&self) -> Option<&str> {
         match &self.target {
             Target::Fresh(_) => None,
             Target::Reconfirmation(r) => Some(r.source_operation()),
             _ => Some(&self.preview.operation_id),
         }
     }
-    pub(crate) fn preview(&self) -> Preview {
+    pub fn preview(&self) -> Preview {
         self.preview.clone()
     }
     fn confirmation(&self, confirmation: &str) -> Result<(), String> {
@@ -431,7 +431,7 @@ impl Prepared {
             Err("音声削除の確認内容が変更されています。現在の一覧を再確認してください".into())
         }
     }
-    pub(crate) fn page(&self, confirmation: &str, offset: usize) -> Result<PathPage, String> {
+    pub fn page(&self, confirmation: &str, offset: usize) -> Result<PathPage, String> {
         self.confirmation(confirmation)?;
         let entries = self.target.snapshot().entries()?;
         if offset > entries.len() || offset % 50 != 0 {
@@ -446,7 +446,7 @@ impl Prepared {
             entries: entries[offset..end].to_vec(),
         })
     }
-    pub(crate) fn refresh(
+    pub fn refresh(
         &mut self,
         storage: &Storage,
         lease: &dyn MaintenanceAdmission,
@@ -480,7 +480,7 @@ impl Prepared {
         )?;
         Ok(())
     }
-    pub(crate) fn review_remaining(
+    pub fn review_remaining(
         &mut self,
         storage: &Storage,
         lease: &dyn MaintenanceAdmission,
@@ -518,7 +518,7 @@ impl Prepared {
         *self = Self::build(storage, operation, target, lease, check)?;
         Ok(())
     }
-    pub(crate) fn execute(
+    pub fn execute(
         &mut self,
         storage: &Storage,
         lease: &dyn MaintenanceAdmission,
@@ -660,7 +660,7 @@ impl Prepared {
             restart_required: storage.restart_required(),
         }
     }
-    pub(crate) fn keep(
+    pub fn keep(
         &mut self,
         storage: &Storage,
         lease: &dyn MaintenanceAdmission,

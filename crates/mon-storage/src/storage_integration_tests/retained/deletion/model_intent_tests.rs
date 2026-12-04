@@ -1,11 +1,13 @@
 //! All files/DBs are synthetic and temporary; no IPC or real engine execution.
 use super::*;
-use crate::analysis_worker::{data_maintenance::DataMaintenanceLease, AnalysisController};
+use crate::analysis_worker::data_maintenance::DataMaintenanceLease;
+use crate::analysis_worker::AnalysisController;
 use rusqlite::{config::DbConfig, Connection};
 
 #[path = "model_removal_tests.rs"]
-mod removing;
+pub(in crate::storage) mod removing;
 
+#[cfg(feature = "test-support")]
 fn lease() -> DataMaintenanceLease {
     AnalysisController::default()
         .begin_model_deletion(false, false, &crate::storage::test_support::never_cancelled)
@@ -60,8 +62,9 @@ fn reopen(f: &mut Fixture, mutate: impl FnOnce(&Connection)) {
     f.storage = Storage::open_with_models(root, f.root.clone()).unwrap();
 }
 
-#[test]
-fn model_deletion_consent_is_atomic_readable_and_preserves_history_and_files() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_consent_is_atomic_readable_and_preserves_history_and_files(
+) {
     let f = Fixture::new();
     let before: serde_json::Value = serde_json::from_str(&f.evidence()).unwrap();
     let p = f.preview().unwrap();
@@ -117,8 +120,9 @@ fn model_deletion_consent_is_atomic_readable_and_preserves_history_and_files() {
     );
 }
 
-#[test]
-fn model_deletion_consent_retry_keeps_consent_time_and_rejects_changed_policy_or_scope() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_consent_retry_keeps_consent_time_and_rejects_changed_policy_or_scope(
+) {
     let f = Fixture::new();
     let p = f.preview().unwrap();
     let op = uuid::Uuid::new_v4().to_string();
@@ -177,8 +181,9 @@ fn model_deletion_consent_retry_keeps_consent_time_and_rejects_changed_policy_or
     assert_eq!(count(&f), 1);
 }
 
-#[test]
-fn model_deletion_consent_rejects_stale_preview_and_requires_explicit_unknown_policy() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_consent_rejects_stale_preview_and_requires_explicit_unknown_policy(
+) {
     let f = Fixture::new();
     let p = f.preview().unwrap();
     std::fs::write(f.path("unknown"), b"KEEP").unwrap();
@@ -235,8 +240,8 @@ fn model_deletion_consent_rejects_stale_preview_and_requires_explicit_unknown_po
     assert_eq!(std::fs::read(f.path("unknown")).unwrap(), b"KEEP");
 }
 
-#[test]
-fn model_deletion_consent_cancellation_rolls_back_header_and_every_chunk() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_consent_cancellation_rolls_back_header_and_every_chunk() {
     let f = Fixture::new();
     let p = f.preview().unwrap();
     let calls = Cell::new(0);
@@ -290,8 +295,9 @@ fn model_deletion_consent_cancellation_rolls_back_header_and_every_chunk() {
     }
 }
 
-#[test]
-fn model_deletion_consent_requires_live_lease_even_with_valid_saved_evidence() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_consent_requires_live_lease_even_with_valid_saved_evidence(
+) {
     let f = Fixture::new();
     let p = f.preview().unwrap();
     let controller = AnalysisController::default();
@@ -354,8 +360,9 @@ fn model_deletion_consent_requires_live_lease_even_with_valid_saved_evidence() {
     assert!(!f.storage.data_write_blocked());
 }
 
-#[test]
-fn model_deletion_consent_keep_is_idempotent_preserves_changed_tree_and_never_revives() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_consent_keep_is_idempotent_preserves_changed_tree_and_never_revives(
+) {
     let f = Fixture::new();
     let p = f.preview().unwrap();
     let op = uuid::Uuid::new_v4().to_string();
@@ -418,8 +425,9 @@ fn model_deletion_consent_keep_is_idempotent_preserves_changed_tree_and_never_re
     f.storage.create_meeting("ADMITTED AFTER HOT KEEP").unwrap();
 }
 
-#[test]
-fn model_deletion_consent_keep_cancellation_restores_fence_and_preserves_receipt() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_consent_keep_cancellation_restores_fence_and_preserves_receipt(
+) {
     let f = Fixture::new();
     let p = f.preview().unwrap();
     let op = uuid::Uuid::new_v4().to_string();
@@ -453,8 +461,9 @@ fn model_deletion_consent_keep_cancellation_restores_fence_and_preserves_receipt
     .unwrap();
 }
 
-#[test]
-fn model_deletion_consent_cold_keep_requires_restart_before_deferred_recovery() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_consent_cold_keep_requires_restart_before_deferred_recovery(
+) {
     let mut f = Fixture::new();
     let p = f.preview().unwrap();
     let op = uuid::Uuid::new_v4().to_string();
@@ -537,8 +546,9 @@ fn model_deletion_consent_cold_keep_requires_restart_before_deferred_recovery() 
     );
 }
 
-#[test]
-fn model_deletion_consent_corrupt_chunks_and_unknown_asset_records_remain_fenced() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_consent_corrupt_chunks_and_unknown_asset_records_remain_fenced(
+) {
     for corruption in ["chunk", "slot", "progress", "subtype"] {
         let mut f = Fixture::new();
         let p = f.preview().unwrap();
@@ -600,8 +610,9 @@ fn model_deletion_consent_corrupt_chunks_and_unknown_asset_records_remain_fenced
     }
 }
 
-#[test]
-fn model_deletion_consent_rejects_running_sql_work_but_allows_stale_partial_package() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_consent_rejects_running_sql_work_but_allows_stale_partial_package(
+) {
     let f = Fixture::new();
     let db = f.storage.connection.lock().unwrap();
     let meeting: String = db
@@ -667,8 +678,9 @@ fn model_deletion_consent_rejects_running_sql_work_but_allows_stale_partial_pack
     assert!(!f.path("cli").exists());
 }
 
-#[test]
-fn model_deletion_consent_keeps_long_unicode_paths_without_path_table_truncation() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_consent_keeps_long_unicode_paths_without_path_table_truncation(
+) {
     let f = Fixture::new();
     let parent = "日本語".repeat(20);
     let relative = format!("{parent}/{parent}/合成証拠");
@@ -704,8 +716,9 @@ fn model_deletion_consent_keeps_long_unicode_paths_without_path_table_truncation
     assert_eq!(std::fs::read(f.path(&relative)).unwrap(), b"KEEP LONG PATH");
 }
 
-#[test]
-fn model_deletion_consent_absent_package_is_not_recreated_and_missing_root_is_rejected() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_consent_absent_package_is_not_recreated_and_missing_root_is_rejected(
+) {
     let f = Fixture::new();
     std::fs::rename(f.path(""), f.root.join("held")).unwrap();
     let p = f.preview().unwrap();
@@ -749,8 +762,9 @@ fn model_deletion_consent_absent_package_is_not_recreated_and_missing_root_is_re
     assert_eq!(count(&f), 1);
 }
 
-#[test]
-fn model_deletion_consent_resume_admission_checks_native_gates_and_exact_record() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_consent_resume_admission_checks_native_gates_and_exact_record(
+) {
     let f = Fixture::new();
     let p = f.preview().unwrap();
     let op = uuid::Uuid::new_v4().to_string();
@@ -863,8 +877,9 @@ fn model_deletion_consent_typed_snapshot_rejects_forged_classification_and_struc
     }
 }
 
-#[test]
-fn model_deletion_consent_rejects_disabled_reference_guards_and_unknown_schema() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_consent_rejects_disabled_reference_guards_and_unknown_schema(
+) {
     for case in ["foreign_keys", "triggers", "schema"] {
         let f = Fixture::new();
         let p = f.preview().unwrap();
@@ -900,8 +915,9 @@ fn model_deletion_consent_rejects_disabled_reference_guards_and_unknown_schema()
     }
 }
 
-#[test]
-fn model_deletion_consent_root_replacement_or_installing_state_never_reuses_unstarted_permission() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_consent_root_replacement_or_installing_state_never_reuses_unstarted_permission(
+) {
     let mut f = Fixture::new();
     let p = f.preview().unwrap();
     let op = uuid::Uuid::new_v4().to_string();

@@ -413,6 +413,6 @@ pub(super) fn run_observed(
     run_inner(storage, receipt, check, event)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(any(test, feature = "test-support"), unix))]
 #[path = "completion_tests.rs"]
-mod tests;
+pub(in crate::storage) mod tests;

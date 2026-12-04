@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct MinutesJobRequest {
+pub struct MinutesJobRequest {
     pub meeting_id: String,
     pub operation_id: String,
     pub expected_analysis_id: String,
@@ -18,7 +18,7 @@ pub(crate) struct MinutesJobRequest {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct MinutesInput {
+pub struct MinutesInput {
     pub analysis: AnalysisView,
     pub meeting_title: String,
     pub meeting_created_at: i64,
@@ -31,7 +31,7 @@ pub(crate) struct MinutesInput {
 impl Storage {
     // Read-only preparation; callers release this transaction before invoking
     // a tokenizer and compare working_content_hash again during admission.
-    pub(crate) fn preview_minutes_optimization_input(
+    pub fn preview_minutes_optimization_input(
         &self,
         meeting: &str,
     ) -> Result<MinutesInput, String> {
@@ -53,7 +53,7 @@ impl Storage {
         })
     }
     // Historical database fixtures only; the product admits Markdown jobs.
-    #[cfg(test)]
+    #[cfg(any(test, all(unix, feature = "test-support")))]
     pub(crate) fn enqueue_minutes_job(
         &self,
         request: MinutesJobRequest,
@@ -69,7 +69,7 @@ impl Storage {
         })
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, all(unix, feature = "test-support")))]
     pub(crate) fn enqueue_minutes_job_configured(
         &self,
         request: MinutesJobRequest,
@@ -93,7 +93,7 @@ impl Storage {
         })
     }
 
-    pub(crate) fn enqueue_markdown_minutes_job_with_prompts(
+    pub fn enqueue_markdown_minutes_job_with_prompts(
         &self,
         request: MinutesJobRequest,
         profile: Value,
@@ -256,7 +256,7 @@ impl Storage {
     }
 
     #[allow(dead_code)]
-    pub(crate) fn load_minutes_input(&self, job_id: &str) -> Result<MinutesInput, String> {
+    pub fn load_minutes_input(&self, job_id: &str) -> Result<MinutesInput, String> {
         let mut connection = self
             .connection
             .lock()
@@ -800,7 +800,7 @@ mod tests;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct MinutesStartRequest {
+pub struct MinutesStartRequest {
     pub input: MinutesJobRequest,
     pub executable_path: std::path::PathBuf,
     pub model_path: std::path::PathBuf,

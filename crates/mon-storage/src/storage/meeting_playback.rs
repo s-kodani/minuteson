@@ -3,14 +3,14 @@ use crate::playback::{MeetingAudio, MeetingIntervalAudio};
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum MeetingPlaybackMode {
+pub enum MeetingPlaybackMode {
     Mixed,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct MeetingPlaybackRequest {
-    pub(crate) meeting_id: String,
+pub struct MeetingPlaybackRequest {
+    pub meeting_id: String,
     pub(crate) mode: MeetingPlaybackMode,
     pub(crate) start_reference: Option<MeetingPlaybackStartReference>,
 }
@@ -42,8 +42,8 @@ pub(crate) enum MeetingPlaybackStartReference {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct MeetingIntervalRequest {
-    pub(crate) meeting_id: String,
+pub struct MeetingIntervalRequest {
+    pub meeting_id: String,
     pub(crate) mode: MeetingPlaybackMode,
     pub(crate) start_us: i64,
     pub(crate) end_us: i64,
@@ -51,7 +51,7 @@ pub(crate) struct MeetingIntervalRequest {
 }
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct MeetingAudioSummary {
+pub struct MeetingAudioSummary {
     pub(crate) schema_version: u32,
     pub(crate) duration_us: i64,
     pub(crate) modes: Vec<MeetingPlaybackMode>,
@@ -119,10 +119,7 @@ impl Storage {
         Ok(Some(stamp))
     }
 
-    pub(crate) fn meeting_audio_summary(
-        &self,
-        meeting: &str,
-    ) -> Result<MeetingAudioSummary, String> {
+    pub fn meeting_audio_summary(&self, meeting: &str) -> Result<MeetingAudioSummary, String> {
         let plan = self.canonical_audio_plan(meeting)?;
         self.require_canonical_audio_available(meeting, &plan)?;
         let duration_us = plan.tracks[0].end_us;
@@ -133,7 +130,7 @@ impl Storage {
         })
     }
 
-    pub(crate) fn prepare_meeting_interval_cancellable(
+    pub fn prepare_meeting_interval_cancellable(
         &self,
         request: &MeetingIntervalRequest,
         cancelled: &impl Fn() -> bool,
@@ -164,7 +161,7 @@ impl Storage {
         }
         MeetingIntervalAudio::new(audio, request.start_us, request.end_us)
     }
-    #[cfg(test)]
+    #[cfg(any(test, all(feature = "test-support", target_os = "macos")))]
     pub(crate) fn prepare_meeting_audio(
         &self,
         request: &MeetingPlaybackRequest,
@@ -175,7 +172,7 @@ impl Storage {
         )
     }
 
-    pub(crate) fn prepare_meeting_audio_cancellable(
+    pub fn prepare_meeting_audio_cancellable(
         &self,
         request: &MeetingPlaybackRequest,
         cancelled: &impl Fn() -> bool,

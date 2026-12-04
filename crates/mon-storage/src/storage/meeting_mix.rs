@@ -3,7 +3,7 @@ use super::transcription::{RecordedAudioPlan, TrackPlan};
 use super::*;
 
 impl Storage {
-    pub(crate) fn ensure_meeting_mix(
+    pub fn ensure_meeting_mix(
         &self,
         meeting: &str,
         cancelled: &impl Fn() -> bool,
@@ -14,18 +14,14 @@ impl Storage {
         progress(frames, frames);
         Ok(plan)
     }
-    pub(crate) fn verify_meeting_mix_sources(
+    pub fn verify_meeting_mix_sources(
         &self,
         meeting: &str,
         cancelled: &impl Fn() -> bool,
     ) -> Result<(), String> {
         self.verify_canonical_audio(meeting, cancelled).map(|_| ())
     }
-    pub(crate) fn meeting_mix_path(
-        &self,
-        meeting: &str,
-        track: &TrackPlan,
-    ) -> Result<PathBuf, String> {
+    pub fn meeting_mix_path(&self, meeting: &str, track: &TrackPlan) -> Result<PathBuf, String> {
         if track.kind != "processed" || track.chunks.len() != 1 {
             return Err("共通WAVの参照が不正です".into());
         }

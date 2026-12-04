@@ -2,13 +2,13 @@ use super::minutes_input::{
     apply_edits, copy_snapshot, current_working, lineage_map, read_snapshot, working_hash,
 };
 use super::*;
-pub(crate) mod plan;
+pub mod plan;
 use rusqlite::{Transaction, TransactionBehavior};
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap};
 
 #[derive(Clone, Debug)]
-pub(crate) struct DiarizationInput {
+pub struct DiarizationInput {
     pub analysis: AnalysisView,
     pub audio_manifest_hash: String,
     pub parent_id: String,
@@ -49,7 +49,7 @@ impl Storage {
         )
     }
 
-    pub(crate) fn enqueue_diarization_source_version(
+    pub fn enqueue_diarization_source_version(
         &self,
         request: MinutesJobRequest,
         profile: Value,
@@ -247,7 +247,7 @@ impl Storage {
         Ok(job)
     }
 
-    pub(crate) fn load_diarization_input(&self, job_id: &str) -> Result<DiarizationInput, String> {
+    pub fn load_diarization_input(&self, job_id: &str) -> Result<DiarizationInput, String> {
         let mut connection = self
             .connection
             .lock()
@@ -316,7 +316,3 @@ pub(super) fn read_input(tx: &Transaction<'_>, spec: &JobSpec) -> Result<Diariza
 pub(super) fn manual_assignment_hash(lineages: &BTreeSet<String>) -> Result<String, String> {
     plan::manual_assignment_hash(lineages)
 }
-
-#[cfg(all(test, unix))]
-#[path = "diarization_tests.rs"]
-pub(super) mod tests;

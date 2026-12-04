@@ -7,7 +7,7 @@ use rusqlite::{Transaction, TransactionBehavior};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct MarkdownExportRequest {
+pub struct MarkdownExportRequest {
     pub operation_id: String,
     pub meeting_id: String,
     pub expected: MarkdownStamp,
@@ -32,7 +32,7 @@ impl MarkdownExportRequest {
         Ok(mon_core::hash::sha256_output_hex(hash.finalize()))
     }
 }
-pub(crate) struct PreparedMarkdownExport {
+pub struct PreparedMarkdownExport {
     request: MarkdownExportRequest,
     document: MarkdownDocument,
     output_hash: String,
@@ -59,7 +59,7 @@ fn checked_source(
     Ok((title, created, document))
 }
 impl Storage {
-    pub(crate) fn existing_markdown_export(
+    pub fn existing_markdown_export(
         &self,
         request: &MarkdownExportRequest,
     ) -> Result<Option<ExportRecord>, String> {
@@ -82,7 +82,7 @@ impl Storage {
             None => Ok(None),
         }
     }
-    pub(crate) fn prepare_markdown_export(
+    pub fn prepare_markdown_export(
         &self,
         request: MarkdownExportRequest,
     ) -> Result<PreparedMarkdownExport, String> {
@@ -103,7 +103,7 @@ impl Storage {
             filename: super::exports::safe_filename(&title, created)?,
         })
     }
-    pub(crate) fn write_markdown_export(
+    pub fn write_markdown_export(
         &self,
         prepared: PreparedMarkdownExport,
         path: &Path,

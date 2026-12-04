@@ -3,7 +3,7 @@ use serde::Deserialize;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct DiarizationEnginePreferences {
+pub struct DiarizationEnginePreferences {
     pub executable_path: String,
     pub segmentation_model_path: String,
     pub embedding_model_path: String,
@@ -15,7 +15,7 @@ pub(crate) struct DiarizationEnginePreferences {
     pub min_duration_off_ms: u32,
 }
 impl DiarizationEnginePreferences {
-    pub(crate) fn capture(
+    pub fn capture(
         &self,
         mode: mon_models::engine::sherpa::CaptureMode,
         cancelled: &impl Fn() -> bool,
@@ -61,13 +61,13 @@ impl Default for DiarizationEnginePreferences {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct DiarizationPreferences {
+pub struct DiarizationPreferences {
     pub standard: DiarizationEnginePreferences,
     pub high_accuracy: DiarizationEnginePreferences,
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct DiarizationPreferencesSnapshot {
+pub struct DiarizationPreferencesSnapshot {
     pub id: String,
     pub payload: DiarizationPreferences,
     pub lock_version: i64,
@@ -123,15 +123,15 @@ pub(super) fn load(db: &Connection) -> Result<DiarizationPreferencesSnapshot, St
     })
 }
 impl Storage {
-    pub(crate) fn diarization_preferences(&self) -> Result<DiarizationPreferencesSnapshot, String> {
+    pub fn diarization_preferences(&self) -> Result<DiarizationPreferencesSnapshot, String> {
         let db = self
             .connection
             .lock()
             .map_err(|_| "DBロックを取得できません")?;
         load(&db)
     }
-    #[cfg(test)]
-    pub(crate) fn save_diarization_preferences(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn save_diarization_preferences(
         &self,
         expected: i64,
         payload: DiarizationPreferences,

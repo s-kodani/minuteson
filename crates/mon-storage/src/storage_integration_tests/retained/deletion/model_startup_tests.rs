@@ -7,6 +7,7 @@ use crate::{
 use rusqlite::config::DbConfig;
 use std::cell::Cell;
 
+#[cfg(feature = "test-support")]
 fn lease(f: &Fixture, op: &str) -> DataMaintenanceLease {
     AnalysisController::default()
         .begin_model_deletion_maintenance(
@@ -18,11 +19,13 @@ fn lease(f: &Fixture, op: &str) -> DataMaintenanceLease {
         )
         .unwrap()
 }
+#[cfg(feature = "test-support")]
 fn finish(f: &Fixture) -> String {
     let op = uuid::Uuid::new_v4().to_string();
     finish_with_id(f, &op);
     op
 }
+#[cfg(feature = "test-support")]
 fn finish_with_id(f: &Fixture, op: &str) {
     let owner = AnalysisController::default()
         .begin_model_deletion(false, false, &crate::storage::test_support::never_cancelled)
@@ -113,8 +116,9 @@ fn job_state(f: &Fixture) -> String {
         .unwrap()
 }
 
-#[test]
-fn current_completed_model_reopens_without_rewriting_evidence_or_reviving_bodies() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn current_completed_model_reopens_without_rewriting_evidence_or_reviving_bodies(
+) {
     let f = Fixture::new();
     let op = finish(&f);
     let saved = fixed(&f, &op);
@@ -132,8 +136,9 @@ fn current_completed_model_reopens_without_rewriting_evidence_or_reviving_bodies
     assert!(!f.storage.data_write_blocked());
 }
 
-#[test]
-fn history_model_consent_with_mismatched_schema_is_rejected_without_starting_deletion() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn history_model_consent_with_mismatched_schema_is_rejected_without_starting_deletion(
+) {
     let f = Fixture::new();
     let op = uuid::Uuid::new_v4().to_string();
     let owner = AnalysisController::default()
@@ -185,8 +190,9 @@ fn history_model_consent_with_mismatched_schema_is_rejected_without_starting_del
     assert_eq!(f.operation_state(&op), "prepared");
 }
 
-#[test]
-fn model_startup_clean_completion_allows_ordinary_recovery_and_keeps_original() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_startup_clean_completion_allows_ordinary_recovery_and_keeps_original(
+) {
     let f = Fixture::new();
     let op = finish(&f);
     let saved = fixed(&f, &op);
@@ -207,8 +213,9 @@ fn model_startup_clean_completion_allows_ordinary_recovery_and_keeps_original() 
     .completed());
 }
 
-#[test]
-fn model_startup_reappearance_is_memory_only_requires_new_consent_and_cold_restart() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_startup_reappearance_is_memory_only_requires_new_consent_and_cold_restart(
+) {
     let f = Fixture::new();
     let op = finish(&f);
     let saved = fixed(&f, &op);
@@ -258,8 +265,9 @@ fn model_startup_reappearance_is_memory_only_requires_new_consent_and_cold_resta
     assert!(f.storage.create_meeting("AFTER RESTART").is_ok());
 }
 
-#[test]
-fn model_startup_defers_stale_jobs_but_never_bypasses_actual_worker_admission() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_startup_defers_stale_jobs_but_never_bypasses_actual_worker_admission(
+) {
     let f = Fixture::new();
     let op = finish(&f);
     stale(&f);
@@ -305,8 +313,9 @@ fn model_startup_defers_stale_jobs_but_never_bypasses_actual_worker_admission() 
     assert_eq!(job_state(&f), "interrupted");
 }
 
-#[test]
-fn model_startup_exact_reserved_root_is_reviewed_without_adopting_neighbors() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_startup_exact_reserved_root_is_reviewed_without_adopting_neighbors()
+{
     let f = Fixture::new();
     // The operation ID also contains the neighboring root's suffix.
     let op = "00000000-2500-4000-8000-000000000000";
@@ -351,8 +360,9 @@ fn model_startup_exact_reserved_root_is_reviewed_without_adopting_neighbors() {
     assert!(neighbor.join("NEW").exists());
 }
 
-#[test]
-fn model_startup_changed_completed_receipt_never_unlocks_or_rewrites_evidence() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_startup_changed_completed_receipt_never_unlocks_or_rewrites_evidence(
+) {
     for change in ["progress", "proof", "oversized"] {
         let f = Fixture::new();
         let op = finish(&f);
@@ -392,8 +402,8 @@ fn model_startup_changed_completed_receipt_never_unlocks_or_rewrites_evidence() 
     }
 }
 
-#[test]
-fn model_startup_regular_file_and_link_are_retained_without_following() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_startup_regular_file_and_link_are_retained_without_following() {
     for link in [false, true] {
         let f = Fixture::new();
         let op = finish(&f);
@@ -425,8 +435,8 @@ fn model_startup_regular_file_and_link_are_retained_without_following() {
     }
 }
 
-#[test]
-fn model_startup_native_root_identity_replacement_is_not_adopted() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_startup_native_root_identity_replacement_is_not_adopted() {
     let f = Fixture::new();
     let op = finish(&f);
     let moved = f.root.with_file_name("old-models");
@@ -445,8 +455,8 @@ fn model_startup_native_root_identity_replacement_is_not_adopted() {
     assert!(f.storage.data_write_blocked());
 }
 
-#[test]
-fn model_startup_wrong_native_root_never_inspects_saved_foreign_root() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_startup_wrong_native_root_never_inspects_saved_foreign_root() {
     let f = Fixture::new();
     let op = finish(&f);
     let foreign = tempfile::tempdir().unwrap();
@@ -463,8 +473,9 @@ fn model_startup_wrong_native_root_never_inspects_saved_foreign_root() {
     assert!(!foreign.path().join("models").exists());
 }
 
-#[test]
-fn model_startup_active_reconfirmation_chain_survives_cold_restart_and_rejects_orphan_marker() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_startup_active_reconfirmation_chain_survives_cold_restart_and_rejects_orphan_marker(
+) {
     let f = Fixture::new();
     let op = finish(&f);
     reappear(&f);
@@ -494,8 +505,8 @@ fn model_startup_active_reconfirmation_chain_survives_cold_restart_and_rejects_o
     assert!(f.storage.data_write_blocked());
 }
 
-#[test]
-fn model_startup_independent_completed_hints_do_not_unlock_each_other() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_startup_independent_completed_hints_do_not_unlock_each_other() {
     let f = Fixture::new();
     let first = finish(&f);
     let second = finish(&f);
@@ -528,8 +539,9 @@ fn model_startup_independent_completed_hints_do_not_unlock_each_other() {
     assert!(f.storage.restart_required());
 }
 
-#[test]
-fn model_startup_final_reappearance_or_cancel_preserves_hint_for_explicit_ack() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_startup_final_reappearance_or_cancel_preserves_hint_for_explicit_ack(
+) {
     for cancelled in [false, true] {
         let f = Fixture::new();
         let op = finish(&f);
@@ -570,8 +582,9 @@ fn model_startup_final_reappearance_or_cancel_preserves_hint_for_explicit_ack() 
     }
 }
 
-#[test]
-fn model_startup_database_identity_replacement_defers_recovery_and_retains_receipt() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_startup_database_identity_replacement_defers_recovery_and_retains_receipt(
+) {
     let mut f = Fixture::new();
     let op = finish(&f);
     let saved = fixed(&f, &op);

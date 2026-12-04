@@ -432,7 +432,7 @@ pub(in crate::storage) fn admitted_history(
             .clone(),
     )
     .map_err(|e| e.to_string())?;
-    #[cfg(all(test, target_os = "macos"))]
+    #[cfg(all(any(test, feature = "test-support"), target_os = "macos"))]
     let destination = DestinationFacts {
         root: destination.root.perturb_relocation_identity("wav"),
         ..destination
@@ -496,7 +496,7 @@ pub(in crate::storage) fn admitted_history(
     })))
 }
 impl Aliases {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn effective_identity(
         &self,
         owner: &str,
@@ -522,7 +522,7 @@ impl Aliases {
         source: FileIdentity,
     ) -> Result<Option<FileIdentity>, String> {
         let current = identity(&self.root, "")?;
-        #[cfg(all(test, target_os = "macos"))]
+        #[cfg(all(any(test, feature = "test-support"), target_os = "macos"))]
         let current = current.perturb_relocation_identity("wav-live");
         if current != self.root_identity
             || identity(&self.root, "meetings.sqlite3")? != self.database
@@ -550,6 +550,6 @@ impl Aliases {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
-#[path = "../../../storage_integration_tests/retained/backup/relocation/wav_tests.rs"]
-mod tests;
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+#[path = "wav_test_support.rs"]
+pub(in crate::storage::backup) mod test_support;

@@ -103,8 +103,9 @@ fn history(storage: &Storage) -> String {
     ).unwrap()
 }
 
-#[test]
-fn deleted_selected_model_keeps_profiles_readable_and_allows_replacement_after_restart() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deleted_selected_model_keeps_profiles_readable_and_allows_replacement_after_restart(
+) {
     let mut f = Fixture::new();
     let asr = f
         .storage

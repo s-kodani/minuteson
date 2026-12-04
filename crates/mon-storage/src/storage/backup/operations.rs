@@ -62,23 +62,23 @@ pub(super) fn validate_registry_addition(
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct BackupPreview {
+pub struct BackupPreview {
     pub confirmation_id: String,
     pub destination: String,
     pub replaces_existing: bool,
 }
 
-pub(crate) struct PreparedBackup {
+pub struct PreparedBackup {
     destination: mon_native::publication::Destination,
     preview: BackupPreview,
     terminal: Option<Result<archive::BackupReceipt, mon_native::publication::PublishError>>,
 }
 
 impl PreparedBackup {
-    pub(crate) fn preview(&self) -> BackupPreview {
+    pub fn preview(&self) -> BackupPreview {
         self.preview.clone()
     }
-    pub(crate) fn publish(
+    pub fn publish(
         &mut self,
         storage: &Storage,
         confirmation_id: &str,
@@ -111,7 +111,7 @@ impl PreparedBackup {
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct RestorePreview {
+pub struct RestorePreview {
     pub confirmation_id: String,
     pub batch_id: String,
     pub archive_id: String,
@@ -125,7 +125,7 @@ pub(crate) struct RestorePreview {
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct RestoreReceipt {
+pub struct RestoreReceipt {
     pub batch_id: String,
     pub archive_id: String,
     pub meeting_ids: Vec<String>,
@@ -135,7 +135,7 @@ pub(crate) struct RestoreReceipt {
     pub registry: RegistryCounts,
 }
 
-pub(crate) struct PreparedRestore {
+pub struct PreparedRestore {
     archive: archive::VerifiedArchive,
     // Archive closes first, then every private validation copy is removed.
     scratch: scratch::Stage,
@@ -180,12 +180,12 @@ fn source_file(path: &Path) -> Result<File, String> {
 }
 
 impl PreparedRestore {
-    pub(crate) fn preview(&self) -> RestorePreview {
+    pub fn preview(&self) -> RestorePreview {
         self.preview.clone()
     }
 
     /// Reconfirm the same owned source and batch; stale confirmations stop working.
-    pub(crate) fn refresh(
+    pub fn refresh(
         &mut self,
         storage: &Storage,
         cancelled: &impl Fn() -> bool,
@@ -256,7 +256,7 @@ impl PreparedRestore {
 
     /// Retry preserves batch identity. Verified copies are rechecked; the original
     /// external file may have moved without redirecting this operation's input.
-    pub(crate) fn publish(
+    pub fn publish(
         &self,
         storage: &Storage,
         confirmation_id: &str,
@@ -358,7 +358,7 @@ fn reservation_bytes(ids: &RestoreIds<'_>, cancelled: &impl Fn() -> bool) -> Res
 }
 
 impl Storage {
-    pub(crate) fn prepare_backup_destination(
+    pub fn prepare_backup_destination(
         &self,
         path: &Path,
         cancelled: &impl Fn() -> bool,
@@ -378,7 +378,7 @@ impl Storage {
             terminal: None,
         })
     }
-    pub(crate) fn prepare_additive_restore(
+    pub fn prepare_additive_restore(
         &self,
         path: &Path,
         cancelled: &impl Fn() -> bool,

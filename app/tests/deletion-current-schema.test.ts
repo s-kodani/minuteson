@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-const source = (name: string) => readFileSync(new URL(`../src-tauri/src/storage/deletion/${name}`, import.meta.url), "utf8");
+const source = (name: string) => readFileSync(new URL(`../../crates/mon-storage/src/storage/deletion/${name}`, import.meta.url), "utf8");
 
 test("deletion requires checksum-selected SQL objects and fences prior admission to read-only", () => {
   const code = source("database.rs");
   assert.doesNotMatch(code, /known_schemas|historical_scope_fixture|historical_schema_hash_fixture|legacy_without_journal/);
-  const adapter = readFileSync(new URL("../src-tauri/src/storage/schema_40.rs", import.meta.url), "utf8");
+  const adapter = readFileSync(new URL("../../crates/mon-storage/src/storage/schema_40.rs", import.meta.url), "utf8");
   assert.match(code, /schema_43::current_layout\(db\)/);
   assert.match(code, /Ok\(layout\) => current_schema_for\(layout\)\?/);
   assert.match(code, /verify_readonly_previous\(db\)/);

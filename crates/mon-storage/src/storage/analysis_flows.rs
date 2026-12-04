@@ -1,12 +1,12 @@
 use super::*;
 use rusqlite::Transaction;
 use serde_json::Value;
-pub(crate) mod plan;
-pub(crate) mod regeneration;
+pub mod plan;
+pub mod regeneration;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct AnalysisFlow {
+pub struct AnalysisFlow {
     pub id: String,
     pub meeting_id: String,
     pub profile: String,
@@ -100,7 +100,7 @@ pub(super) fn read_flow(db: &Connection, meeting: &str) -> Result<Option<Analysi
 impl Storage {
     /// Resolve the choices made before saving audio to its actual track IDs.
     /// Only the initial pending flow uses these; regeneration has its own input.
-    pub(crate) fn initial_speaker_counts(
+    pub fn initial_speaker_counts(
         &self,
         meeting: &str,
         tracks: &[super::transcription::TrackPlan],
@@ -144,7 +144,7 @@ impl Storage {
     /// Finish the initial flow and publish its utterances atomically. The
     /// staging ASR output is private to the handoff: no user adoption step.
     /// Existing public text/edit drafts are never replaced by background work.
-    pub(crate) fn complete_analysis_flow(
+    pub fn complete_analysis_flow(
         &self,
         old: &AnalysisFlow,
         prepare: impl FnOnce() -> super::post_analysis::Prepared,
@@ -277,7 +277,7 @@ impl Storage {
         tx.commit().map_err(|e| e.to_string())?;
         Ok(regeneration::Publication::Published { flow })
     }
-    pub(crate) fn analysis_flow(&self, meeting: &str) -> Result<Option<AnalysisFlow>, String> {
+    pub fn analysis_flow(&self, meeting: &str) -> Result<Option<AnalysisFlow>, String> {
         let db = self
             .connection
             .lock()
@@ -296,7 +296,7 @@ impl Storage {
         tx.commit().map_err(|e| e.to_string())?;
         Ok(flow)
     }
-    pub(crate) fn preparation_progress(
+    pub fn preparation_progress(
         &self,
     ) -> Result<Vec<mon_core::observation::AnalysisPreparationProgress>, String> {
         let db = self
@@ -324,7 +324,7 @@ impl Storage {
             .map_err(|e| e.to_string())?;
         rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
     }
-    pub(crate) fn pending_analysis_flows(&self) -> Result<Vec<AnalysisFlow>, String> {
+    pub fn pending_analysis_flows(&self) -> Result<Vec<AnalysisFlow>, String> {
         let db = self
             .connection
             .lock()
@@ -339,7 +339,7 @@ impl Storage {
             .map(|id| read_flow(&db, id)?.ok_or("解析工程がありません".into()))
             .collect()
     }
-    pub(crate) fn update_analysis_flow(
+    pub fn update_analysis_flow(
         &self,
         old: &AnalysisFlow,
         stage: &str,
@@ -397,10 +397,7 @@ impl Storage {
         tx.commit().map_err(|e| e.to_string())?;
         Ok(flow)
     }
-    pub(crate) fn flow_job_by_operation(
-        &self,
-        operation: &str,
-    ) -> Result<Option<JobSnapshot>, String> {
+    pub fn flow_job_by_operation(&self, operation: &str) -> Result<Option<JobSnapshot>, String> {
         let db = self
             .connection
             .lock()
@@ -463,7 +460,3 @@ pub(super) fn adoption_parent_matches(
     }
     Ok(parent.as_deref() == current)
 }
-
-#[cfg(all(test, unix))]
-#[path = "../storage_integration_tests/retained/analysis_flow_tests.rs"]
-pub(super) mod tests;

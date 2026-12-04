@@ -462,7 +462,7 @@ impl JobStore {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::storage) fn execution_progress_is_empty(&self) -> bool {
         self.execution_progress.lock().unwrap().is_empty()
     }

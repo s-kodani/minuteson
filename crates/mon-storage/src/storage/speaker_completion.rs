@@ -23,16 +23,16 @@ fn working(
     }
     Ok((view, draft, hash))
 }
-pub(crate) const ALGORITHM: &str = "missing_turn_body_only_v3";
+pub const ALGORITHM: &str = "missing_turn_body_only_v3";
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Target {
+pub struct Target {
     pub lineage: String,
     pub body: Window,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Plan {
+pub struct Plan {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resident_runtime: Option<Snapshot>,
     pub schema_version: u32,
@@ -49,7 +49,7 @@ pub(crate) struct Plan {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Decision {
+pub struct Decision {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub needs_review: bool,
     pub lineage: String,
@@ -310,7 +310,7 @@ impl Storage {
         )
     }
 
-    #[cfg(test)]
+    #[cfg(feature = "test-support")]
     pub(crate) fn assignment_completion_reply(
         &self,
         request: &transcript_consolidation::Request,
@@ -518,7 +518,7 @@ impl Storage {
         tx.commit().map_err(|e| e.to_string())?;
         Ok(Some(job))
     }
-    pub(crate) fn check_completion_plan(&self, spec: &JobSpec, plan: &Plan) -> Result<(), String> {
+    pub fn check_completion_plan(&self, spec: &JobSpec, plan: &Plan) -> Result<(), String> {
         self.require_data_writable()?;
         if self.recorded_analysis_input(&spec.meeting_id)?.0 != plan.source {
             return Err("話者補完に使う音声が変わりました".into());
@@ -530,7 +530,7 @@ impl Storage {
         let tx = db.transaction().map_err(|e| e.to_string())?;
         check(&tx, spec, plan)
     }
-    pub(crate) fn publish_completion_result(
+    pub fn publish_completion_result(
         &self,
         spec: &JobSpec,
         plan: &Plan,
@@ -702,9 +702,8 @@ impl Storage {
     }
 }
 
-#[cfg(test)]
-#[path = "../storage_integration_tests/retained/speaker_completion/tests.rs"]
-pub(in crate::storage) mod tests;
+#[cfg(feature = "test-support")]
+pub(crate) mod test_support;
 
 // Domain publication checks use the same read transaction as the notification
 // dispatcher; a valid historical job alone does not prove saved output content.

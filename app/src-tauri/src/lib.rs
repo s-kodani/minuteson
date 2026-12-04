@@ -4,7 +4,7 @@ mod analysis_worker;
 mod app_updates;
 mod application_close;
 mod audio;
-mod audio_finalization;
+pub(crate) use mon_storage::audio_finalization;
 mod audio_import;
 #[cfg(any(target_os = "macos", windows))]
 mod bootstrap;
@@ -13,7 +13,7 @@ mod capture_scope;
 mod capture_test;
 mod command_roles;
 mod credits;
-mod current_formats;
+pub(crate) use mon_storage::current_formats;
 mod data_controller;
 mod diarization;
 mod exports;
@@ -72,7 +72,7 @@ mod startup_recovery_review;
 mod startup_reset;
 mod startup_salvage;
 mod startup_window;
-mod storage;
+pub(crate) use mon_storage::storage;
 mod storage_commands;
 #[cfg(test)]
 mod storage_integration_tests;
@@ -220,6 +220,7 @@ struct ExitGuard(AtomicBool);
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    mon_storage::audio_finalization::install_error_log(internal_logs::report_error);
     #[cfg(target_os = "macos")]
     if let Some(code) = local_engine::guard_entry() {
         std::process::exit(code);

@@ -5,7 +5,7 @@ use chrono::{Local, TimeZone};
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct ExportRecord {
+pub struct ExportRecord {
     pub id: String,
     pub meeting_id: String,
     pub exported_content_hash: String,

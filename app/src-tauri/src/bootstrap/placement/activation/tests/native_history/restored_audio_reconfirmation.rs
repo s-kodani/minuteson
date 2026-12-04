@@ -17,7 +17,7 @@ impl Restored {
     fn new() -> Self {
         let mut fixture = NativeFixture::new(false, false);
         let storage = fixture.storage.as_ref().unwrap();
-        let current = crate::storage::backup::deleted_current_meeting_for_test(
+        let current = crate::storage_integration_tests::fixtures::deleted_current_meeting_for_test(
             storage,
             "restored-current-audio",
         );

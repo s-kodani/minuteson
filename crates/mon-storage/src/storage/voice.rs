@@ -4,12 +4,12 @@ use mon_core::media::voice_identity::{self as voice, MatchingPolicy, Window};
 use mon_models::engine::{embedding::ExtractorConfig, resident::Snapshot, sherpa::SherpaConfig};
 use rusqlite::{Transaction, TransactionBehavior};
 use std::collections::{BTreeMap, BTreeSet};
-pub(crate) mod audio;
-mod enrollment;
+pub mod audio;
+pub(crate) mod enrollment;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Plan {
+pub struct Plan {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resident_runtime: Option<Snapshot>,
     pub schema_version: u32,
@@ -29,52 +29,61 @@ pub(crate) struct Plan {
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct PersonMutation {
+pub struct PersonMutation {
     pub audio_cleanup_pending: bool,
     pub audio_cleanup_error: Option<String>,
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct AudioStorageState {
+pub struct AudioStorageState {
     pub cleanup_pending: bool,
 }
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct SampleView {
-    pub id: String,
-    pub model_hash: String,
-    pub model_name: Option<String>,
-    pub extractor_version: String,
-    pub source_meeting_id: Option<String>,
-    pub source_available: bool,
-    pub audio_available: bool,
-    pub audio_storage_state: String,
-    pub start_us: i64,
-    pub end_us: i64,
-    pub created_at: i64,
+macro_rules! voice_views {
+    ($visibility:vis) => {
+        #[derive(Clone, Debug, Serialize)]
+        #[serde(rename_all = "camelCase")]
+        $visibility struct SampleView {
+            pub id: String,
+            pub model_hash: String,
+            pub model_name: Option<String>,
+            pub extractor_version: String,
+            pub source_meeting_id: Option<String>,
+            pub source_available: bool,
+            pub audio_available: bool,
+            pub audio_storage_state: String,
+            pub start_us: i64,
+            pub end_us: i64,
+            pub created_at: i64,
+        }
+        #[derive(Clone, Debug, Serialize)]
+        #[serde(rename_all = "camelCase")]
+        pub struct Person {
+            pub id: String,
+            pub name: String,
+            pub version: i64,
+            pub samples: Vec<SampleView>,
+        }
+        #[derive(Clone, Debug, Serialize)]
+        #[serde(rename_all = "camelCase")]
+        $visibility struct Match {
+            pub id: String,
+            pub speaker_id: String,
+            pub person_id: Option<String>,
+            pub name_snapshot: String,
+            pub state: String,
+            pub similarity: Option<f64>,
+            pub model_hash: String,
+        }
+    };
 }
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Person {
-    pub id: String,
-    pub name: String,
-    pub version: i64,
-    pub samples: Vec<SampleView>,
-}
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Match {
-    pub id: String,
-    pub speaker_id: String,
-    pub person_id: Option<String>,
-    pub name_snapshot: String,
-    pub state: String,
-    pub similarity: Option<f64>,
-    pub model_hash: String,
-}
+
+#[cfg(feature = "test-support")]
+voice_views!(pub);
+#[cfg(not(feature = "test-support"))]
+voice_views!(pub(crate));
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Context {
+pub struct Context {
     pub supported: bool,
     pub analysis_id: String,
     pub working_hash: String,
@@ -86,7 +95,7 @@ pub(crate) struct Context {
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Start {
+pub struct Start {
     pub meeting_id: String,
     pub operation_id: String,
     pub analysis_id: String,
@@ -446,7 +455,7 @@ impl Storage {
         let options = super::voice_preferences::load(&db)?.payload;
         db.query_row("SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE kind='voice_matching' AND input_analysis_id=?1 AND state NOT IN ('failed','cancelled') AND json_extract(parameters_json,'$.voice.bookHash')=?2 AND json_extract(parameters_json,'$.voice.matchingOptions.similarityThresholdMilli')=?3 AND json_extract(parameters_json,'$.voice.matchingOptions.marginThresholdMilli')=?4 AND json_extract(parameters_json,'$.voice.engine.embeddingModel.sha256')=?5)",params![analysis,book,options.similarity_threshold_milli,options.margin_threshold_milli,model],|r|r.get(0)).map_err(|e|e.to_string())
     }
-    pub(crate) fn prepare_voice_sample_audio_cancellable(
+    pub fn prepare_voice_sample_audio_cancellable(
         &self,
         sample_id: &str,
         cancelled: &impl Fn() -> bool,
@@ -454,7 +463,7 @@ impl Storage {
         self.saved_voice_playback(sample_id, cancelled)
     }
 
-    pub(crate) fn voice_people(&self) -> Result<Vec<Person>, String> {
+    pub fn voice_people(&self) -> Result<Vec<Person>, String> {
         people(
             &*self
                 .connection
@@ -462,7 +471,7 @@ impl Storage {
                 .map_err(|_| "DBロックを取得できません")?,
         )
     }
-    pub(crate) fn voice_context(&self, meeting: &str) -> Result<Context, String> {
+    pub fn voice_context(&self, meeting: &str) -> Result<Context, String> {
         let mut db = self
             .connection
             .lock()
@@ -480,7 +489,7 @@ impl Storage {
             registration_candidates: enrollment::candidates(&tx, &view)?,
         })
     }
-    pub(crate) fn manage_voice_person(
+    pub fn manage_voice_person(
         &self,
         id: &str,
         expected_version: i64,
@@ -545,7 +554,7 @@ impl Storage {
             audio_cleanup_error: error,
         })
     }
-    pub(crate) fn start_voice(
+    pub fn start_voice(
         &self,
         request: Start,
         prepare: impl FnOnce() -> Result<post_analysis::Execution, String>,
@@ -709,7 +718,7 @@ impl Storage {
         tx.commit().map_err(|e| e.to_string())?;
         Ok(job)
     }
-    pub(crate) fn check_voice_plan(&self, spec: &JobSpec, plan: &Plan) -> Result<(), String> {
+    pub fn check_voice_plan(&self, spec: &JobSpec, plan: &Plan) -> Result<(), String> {
         self.require_data_writable()?;
         if self
             .recorded_analysis_input(&spec.meeting_id)?
@@ -726,7 +735,7 @@ impl Storage {
         let tx = db.transaction().map_err(|e| e.to_string())?;
         check_plan(&tx, spec, plan)
     }
-    pub(crate) fn publish_voice_result(
+    pub fn publish_voice_result(
         &self,
         spec: &JobSpec,
         plan: &Plan,
@@ -899,7 +908,7 @@ impl Storage {
         tx.commit().map_err(|e| e.to_string())?;
         Ok(result)
     }
-    pub(crate) fn decide_voice_match(
+    pub fn decide_voice_match(
         &self,
         meeting: &str,
         analysis: &str,
@@ -1052,7 +1061,7 @@ fn apply_names(
     drafts::save_in_transaction(tx, &draft.id, draft.lock_version, draft.payload)?;
     Ok(())
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn publish_matches(
     tx: &Transaction<'_>,
     spec: &JobSpec,
@@ -1219,6 +1228,5 @@ fn publish_matches_observed(
     Ok(())
 }
 
-#[cfg(test)]
-#[path = "../storage_integration_tests/retained/voice_tests.rs"]
-pub(in crate::storage) mod tests;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) mod test_support;

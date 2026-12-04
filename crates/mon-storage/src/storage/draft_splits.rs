@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct DraftUtteranceAudioRequest {
+pub struct DraftUtteranceAudioRequest {
     pub meeting_id: String,
     pub analysis_id: String,
     pub expected_content_hash: String,
@@ -84,7 +84,7 @@ impl Storage {
         Ok(u.track_id.clone())
     }
 
-    pub(crate) fn prepare_draft_utterance_audio_cancellable(
+    pub fn prepare_draft_utterance_audio_cancellable(
         &self,
         request: &DraftUtteranceAudioRequest,
         cancelled: &impl Fn() -> bool,

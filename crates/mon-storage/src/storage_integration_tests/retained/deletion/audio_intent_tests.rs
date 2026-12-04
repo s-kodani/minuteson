@@ -6,6 +6,7 @@ use crate::analysis_worker::AnalysisController;
 use crate::storage::deletion::audio::require_source;
 use std::cell::Cell;
 
+#[cfg(feature = "test-support")]
 fn lease() -> DataMaintenanceLease {
     AnalysisController::default()
         .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
@@ -52,8 +53,9 @@ fn reopen(f: &mut Fixture, mutate: impl FnOnce(&Connection)) {
     f.storage = Storage::open(root).unwrap();
 }
 
-#[test]
-fn native_raw_audio_requires_distinct_unregistered_consent_and_blocks_changed_review() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn native_raw_audio_requires_distinct_unregistered_consent_and_blocks_changed_review(
+) {
     let f = Fixture::new();
     let raw = f.file(
         &format!("audio/{}/raw-system-00000001.caf", f.session),
@@ -91,8 +93,9 @@ fn native_raw_audio_requires_distinct_unregistered_consent_and_blocks_changed_re
     assert!(raw.is_file() && f.path.is_file());
 }
 
-#[test]
-fn audio_consent_is_atomic_typed_and_preserves_all_documents_audio_and_original_review_hash() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_consent_is_atomic_typed_and_preserves_all_documents_audio_and_original_review_hash(
+) {
     let f = Fixture::new();
     f.documents();
     let original_audio = std::fs::read(&f.path).unwrap();
@@ -167,8 +170,9 @@ fn audio_consent_is_atomic_typed_and_preserves_all_documents_audio_and_original_
     );
 }
 
-#[test]
-fn audio_consent_replay_preserves_consent_and_rejects_changed_policy_scope_or_other_operation() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_consent_replay_preserves_consent_and_rejects_changed_policy_scope_or_other_operation(
+) {
     let f = Fixture::new();
     let census = f.census();
     let owner = lease();
@@ -229,8 +233,9 @@ fn audio_consent_replay_preserves_consent_and_rejects_changed_policy_scope_or_ot
     );
 }
 
-#[test]
-fn audio_consent_requires_distinct_unregistered_audio_and_unclassified_retention_choices() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_consent_requires_distinct_unregistered_audio_and_unclassified_retention_choices(
+) {
     let f = Fixture::new();
     let job = f.job("transcription");
     f.file(
@@ -295,8 +300,9 @@ fn audio_consent_requires_distinct_unregistered_audio_and_unclassified_retention
     assert!(unknown.is_file());
 }
 
-#[test]
-fn audio_consent_rejects_stale_audio_and_retained_document_before_any_durable_write() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_consent_rejects_stale_audio_and_retained_document_before_any_durable_write(
+) {
     for audio_change in [true, false] {
         let f = Fixture::new();
         let retained = f.file("document.json", Some("application/json"));
@@ -316,8 +322,9 @@ fn audio_consent_rejects_stale_audio_and_retained_document_before_any_durable_wr
     }
 }
 
-#[test]
-fn audio_consent_cancellation_before_header_mid_proofs_and_before_commit_rolls_back_all_rows() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_consent_cancellation_before_header_mid_proofs_and_before_commit_rolls_back_all_rows(
+) {
     for boundary in [
         "audioIntentStored",
         "audioProofStored",
@@ -358,8 +365,8 @@ fn audio_consent_cancellation_before_header_mid_proofs_and_before_commit_rolls_b
     }
 }
 
-#[test]
-fn audio_consent_commit_wins_late_cancel_and_panic_keeps_durable_fence() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_consent_commit_wins_late_cancel_and_panic_keeps_durable_fence() {
     for panic in [false, true] {
         let f = Fixture::new();
         let census = f.census();
@@ -404,8 +411,9 @@ fn audio_consent_commit_wins_late_cancel_and_panic_keeps_durable_fence() {
     }
 }
 
-#[test]
-fn audio_consent_detects_scope_mutation_at_final_commit_boundary_without_adopting_it() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_consent_detects_scope_mutation_at_final_commit_boundary_without_adopting_it(
+) {
     let f = Fixture::new();
     let census = f.census();
     let result = prepare_inner(
@@ -427,8 +435,9 @@ fn audio_consent_detects_scope_mutation_at_final_commit_boundary_without_adoptin
     assert_eq!(std::fs::read(&f.path).unwrap(), b"NEW UNCONFIRMED AUDIO");
 }
 
-#[test]
-fn audio_consent_keep_is_idempotent_preserves_changed_missing_and_new_files_without_reviving() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_consent_keep_is_idempotent_preserves_changed_missing_and_new_files_without_reviving(
+) {
     let f = Fixture::new();
     let census = f.census();
     let op = uuid::Uuid::new_v4().to_string();
@@ -482,8 +491,9 @@ fn audio_consent_keep_is_idempotent_preserves_changed_missing_and_new_files_with
         .unwrap();
 }
 
-#[test]
-fn audio_consent_keep_cancel_and_panic_roll_back_progress_and_restore_writer_protection() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_consent_keep_cancel_and_panic_roll_back_progress_and_restore_writer_protection(
+) {
     for panic in [false, true] {
         let f = Fixture::new();
         let census = f.census();
@@ -520,8 +530,9 @@ fn audio_consent_keep_cancel_and_panic_roll_back_progress_and_restore_writer_pro
     }
 }
 
-#[test]
-fn audio_consent_cold_keep_recovers_stale_audio_jobs_after_scoped_hold_is_released() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_consent_cold_keep_recovers_stale_audio_jobs_after_scoped_hold_is_released(
+) {
     let mut f = Fixture::new();
     let census = f.census();
     let op = uuid::Uuid::new_v4().to_string();
@@ -577,8 +588,9 @@ fn audio_consent_cold_keep_recovers_stale_audio_jobs_after_scoped_hold_is_releas
     assert!(!f.storage.data_write_blocked());
 }
 
-#[test]
-fn audio_consent_requires_active_real_lease_for_save_verify_keep_and_cold_admission() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_consent_requires_active_real_lease_for_save_verify_keep_and_cold_admission(
+) {
     let f = Fixture::new();
     let census = f.census();
     let op = uuid::Uuid::new_v4().to_string();
@@ -660,8 +672,9 @@ fn audio_consent_requires_active_real_lease_for_save_verify_keep_and_cold_admiss
     .unwrap();
 }
 
-#[test]
-fn audio_consent_corrupt_subtype_proofs_progress_and_null_meeting_never_grant_keep() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_consent_corrupt_subtype_proofs_progress_and_null_meeting_never_grant_keep(
+) {
     for mode in [
         "chunk",
         "slot",
@@ -741,8 +754,9 @@ fn audio_consent_corrupt_subtype_proofs_progress_and_null_meeting_never_grant_ke
     }
 }
 
-#[test]
-fn audio_consent_does_not_clear_other_pending_intents_or_use_replaced_storage() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_consent_does_not_clear_other_pending_intents_or_use_replaced_storage(
+) {
     let mut f = Fixture::new();
     let census = f.census();
     let op = uuid::Uuid::new_v4().to_string();
@@ -813,8 +827,9 @@ fn audio_consent_typed_snapshot_rejects_forged_paths_parent_proofs_track_kind_an
     }
 }
 
-#[test]
-fn audio_consent_preserves_unicode_paths_missing_audio_and_non_audio_registration() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_consent_preserves_unicode_paths_missing_audio_and_non_audio_registration(
+) {
     let f = Fixture::new();
     let relative = format!("audio/{}/{} /区間.flac", f.session, "音声".repeat(12));
     let path = f.file(&relative, Some("audio/flac"));
@@ -845,8 +860,9 @@ fn audio_consent_preserves_unicode_paths_missing_audio_and_non_audio_registratio
     assert!(!path.exists() && manifest.is_file() && f.path.is_file());
 }
 
-#[test]
-fn audio_consent_keep_commit_wins_late_cancel_without_claiming_audio_was_restored() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_consent_keep_commit_wins_late_cancel_without_claiming_audio_was_restored(
+) {
     let f = Fixture::new();
     let census = f.census();
     let op = uuid::Uuid::new_v4().to_string();
@@ -871,8 +887,9 @@ fn audio_consent_keep_commit_wins_late_cancel_without_claiming_audio_was_restore
     assert!(f.path.is_file());
 }
 
-#[test]
-fn audio_consent_rejects_disabled_reference_guards_and_unknown_schema_without_changes() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_consent_rejects_disabled_reference_guards_and_unknown_schema_without_changes(
+) {
     for mode in ["foreign_keys", "triggers", "schema"] {
         let f = Fixture::new();
         let census = f.census();
@@ -908,8 +925,9 @@ fn audio_consent_rejects_disabled_reference_guards_and_unknown_schema_without_ch
     }
 }
 
-#[test]
-fn audio_consent_and_keep_sigkill_boundaries_preserve_atomic_receipts_and_original_audio() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_consent_and_keep_sigkill_boundaries_preserve_atomic_receipts_and_original_audio(
+) {
     use std::os::unix::process::ExitStatusExt;
     for (mode, boundary) in [
         ("consent", "audioIntentStored"),
@@ -939,7 +957,7 @@ fn audio_consent_and_keep_sigkill_boundaries_preserve_atomic_receipts_and_origin
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "storage::deletion::audio::intent::tests::audio_consent_crash_child",
+                "storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_audio_intent_tests::audio_consent_crash_child",
                 "--ignored",
                 "--nocapture",
             ])
@@ -993,9 +1011,9 @@ fn audio_consent_and_keep_sigkill_boundaries_preserve_atomic_receipts_and_origin
     }
 }
 
-#[test]
+#[cfg(feature = "test-support")]
 #[ignore = "subprocess-only synthetic audio consent fixture"]
-fn audio_consent_crash_child() {
+pub(in crate::storage) fn audio_consent_crash_child() {
     let root = std::path::PathBuf::from(
         std::env::var("MON_AUDIO_CONSENT_TEST_ROOT").expect("parent fixture root"),
     );

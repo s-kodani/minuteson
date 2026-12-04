@@ -446,14 +446,8 @@ fn backup_omits_input_delivery_history_while_owned_moves_keep_native_companions(
         })
         .unwrap()
         .clone();
-    let imported_owner: String = crate::storage::with_test_database(storage, |db| {
-        db.query_row(
-            "SELECT id FROM recording_sessions WHERE meeting_id=?1",
-            [&imported],
-            |row| row.get(0),
-        )
-        .unwrap()
-    });
+    let imported_owner: String =
+        mon_storage::test_support::database::recording_session_id(storage, &imported);
     assert!(storage
         .closed_input_recordings(None)
         .unwrap()

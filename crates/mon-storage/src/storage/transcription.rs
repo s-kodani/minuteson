@@ -2,13 +2,11 @@ use super::*;
 use crate::audio_clock::{ClockChunk, ClockLayout, ClockSegment};
 use serde::Deserialize;
 use std::collections::BTreeMap;
-pub(crate) mod continuous_runs;
+pub mod continuous_runs;
 pub(crate) mod known;
-pub(crate) mod whisper_whole;
+pub mod whisper_whole;
 
-#[cfg(all(test, unix))]
-#[path = "../storage_integration_tests/retained/transcription_tests.rs"]
-pub(super) mod tests;
+// Retained integration tests hosted by mon-desktop `storage_integration_tests::retained::tests` (transcription_tests.rs).
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -122,7 +120,7 @@ impl TrackPlan {
         }
         Ok(layout)
     }
-    pub(crate) fn total_frames(&self) -> Result<u64, String> {
+    pub fn total_frames(&self) -> Result<u64, String> {
         if self
             .chunks
             .iter()
@@ -148,10 +146,7 @@ impl TrackPlan {
 }
 
 impl Storage {
-    pub(crate) fn recorded_audio_plan(
-        &self,
-        meeting_id: &str,
-    ) -> Result<RecordedAudioPlan, String> {
+    pub fn recorded_audio_plan(&self, meeting_id: &str) -> Result<RecordedAudioPlan, String> {
         let mut connection = self
             .connection
             .lock()
@@ -202,7 +197,7 @@ pub(super) fn partial_recording_committed(db: &Connection, meeting: &str) -> Res
 }
 
 impl Storage {
-    pub(crate) fn analysis_unit_directory(
+    pub fn analysis_unit_directory(
         &self,
         meeting_id: &str,
         job_id: &str,
@@ -220,7 +215,7 @@ impl Storage {
         Ok(path)
     }
 
-    pub(crate) fn analysis_job_directory(
+    pub fn analysis_job_directory(
         &self,
         meeting_id: &str,
         job_id: &str,
@@ -266,7 +261,7 @@ impl Storage {
         Ok(canonical)
     }
 
-    pub(crate) fn register_analysis_artifact(
+    pub fn register_analysis_artifact(
         &self,
         meeting_id: &str,
         path: &Path,
@@ -279,7 +274,7 @@ impl Storage {
         self.register_ready_meeting_asset(meeting_id, relative, media_type)
     }
 
-    pub(crate) fn verify_meeting_asset(
+    pub fn verify_meeting_asset(
         &self,
         meeting_id: &str,
         asset_id: &str,
@@ -292,7 +287,7 @@ impl Storage {
         Ok(())
     }
 
-    pub(crate) fn verify_meeting_asset_cancellable(
+    pub fn verify_meeting_asset_cancellable(
         &self,
         meeting_id: &str,
         asset_id: &str,
@@ -340,7 +335,7 @@ impl Storage {
         Ok(())
     }
 
-    pub(crate) fn read_analysis_result(
+    pub fn read_analysis_result(
         &self,
         meeting_id: &str,
         asset_id: &str,
@@ -355,7 +350,7 @@ impl Storage {
         )
     }
 
-    pub(crate) fn read_inference_artifact(
+    pub fn read_inference_artifact(
         &self,
         meeting_id: &str,
         asset_id: &str,

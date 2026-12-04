@@ -33,7 +33,7 @@ impl Chunk {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "playback_tests.rs"]
 pub(in crate::storage) mod tests;
 
@@ -77,7 +77,7 @@ impl Storage {
         Ok((track, start, end, hash))
     }
 
-    pub(crate) fn prepare_utterance_audio_cancellable(
+    pub fn prepare_utterance_audio_cancellable(
         &self,
         meeting_id: &str,
         analysis_id: &str,
@@ -104,7 +104,7 @@ impl Storage {
 
     // The analysis worker can read a verified source before a transcript exists.
     // This is deliberately not exposed as an arbitrary-path IPC command.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn prepare_track_audio(
         &self,
         meeting_id: &str,
@@ -121,7 +121,7 @@ impl Storage {
         )
     }
 
-    pub(crate) fn prepare_track_audio_cancellable(
+    pub fn prepare_track_audio_cancellable(
         &self,
         meeting_id: &str,
         track: &str,

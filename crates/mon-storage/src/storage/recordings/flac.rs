@@ -24,17 +24,17 @@ pub(in crate::storage) use inventory::{inspect_workspaces, WorkspaceFiles};
 #[cfg(all(test, target_os = "macos"))]
 #[path = "../../storage_integration_tests/retained/recordings/flac/dense_tests.rs"]
 mod dense_tests;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "../../storage_integration_tests/retained/recordings/flac/tests.rs"]
-pub(super) mod tests;
+pub(in crate::storage) mod tests;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Plan {
+pub struct Plan {
     schema_version: u32,
     pub(super) input_hash: String,
     pub(super) recording_directory: Identity,
-    tracks: Vec<TrackPlan>,
+    pub tracks: Vec<TrackPlan>,
 }
 #[cfg(target_os = "macos")]
 impl Plan {
@@ -53,14 +53,14 @@ impl Plan {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct TrackPlan {
-    id: String,
+pub struct TrackPlan {
+    pub id: String,
     directory: Identity,
-    chunks: Vec<String>,
+    pub chunks: Vec<String>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct AudioProof {
+pub struct AudioProof {
     size: u64,
     sha256: String,
     frames: u64,
@@ -80,13 +80,13 @@ impl From<SavedFlac> for AudioProof {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Checkpoint {
+pub struct Checkpoint {
     schema_version: u32,
     input_hash: String,
-    chunk_id: String,
-    staging_name: String,
-    staging_identity: Option<Identity>,
-    audio: Option<AudioProof>,
+    pub chunk_id: String,
+    pub staging_name: String,
+    pub staging_identity: Option<Identity>,
+    pub audio: Option<AudioProof>,
 }
 
 struct Chunk {
@@ -114,8 +114,8 @@ pub(super) struct Publication {
     #[cfg(any(target_os = "macos", windows))]
     recovery_rebind: Option<relocation::RecoveryRebind>,
 }
-pub(super) const PARTIAL_PLAN: &str = "partial-flac.json";
-const COMPLETED_PLAN: &str = "completed-flac.json";
+pub(crate) const PARTIAL_PLAN: &str = "partial-flac.json";
+pub(crate) const COMPLETED_PLAN: &str = "completed-flac.json";
 const LOCK: &str = ".final-flac.lock";
 
 fn hash(bytes: &[u8]) -> String {
@@ -403,7 +403,7 @@ impl Publication {
             if let Some(proof) = &self.recovery_rebind {
                 proof.require_document(&self.root, &current, value)?;
                 self.root.json(name, value, Some(&stamp))?;
-                #[cfg(test)]
+                #[cfg(any(test, all(feature = "test-support", target_os = "macos")))]
                 crash_point("partial-relocation-document");
                 let (saved, saved_stamp) = self
                     .root
@@ -619,7 +619,7 @@ fn convert_inner(
                 stamp.require(&directory.required(&receipt_name, false)?)?;
                 storage.require_data_writable()?;
                 directory.json(&receipt_name, &checkpoint, Some(&stamp))?;
-                #[cfg(test)]
+                #[cfg(any(test, all(feature = "test-support", target_os = "macos")))]
                 crash_point("relocation-rebound");
                 (
                     checkpoint,
@@ -646,7 +646,7 @@ fn convert_inner(
                 audio: None,
             };
             directory.json(&receipt_name, &receipt, None)?;
-            #[cfg(test)]
+            #[cfg(any(test, all(feature = "test-support", target_os = "macos")))]
             crash_point("reserved");
             let stamp = directory.read_json(&receipt_name)?.unwrap().1;
             (receipt, stamp)
@@ -676,12 +676,12 @@ fn convert_inner(
         let file = directory.create(&receipt.staging_name)?;
         crate::native_fs::sync_handle(&file).map_err(|e| e.to_string())?;
         crate::native_fs::sync_handle(&directory.file).map_err(|e| e.to_string())?;
-        #[cfg(test)]
+        #[cfg(any(test, all(feature = "test-support", target_os = "macos")))]
         crash_point("created-before-identity");
         receipt.staging_identity = Some(Identity::file(&file)?);
         directory.json(&receipt_name, &receipt, Some(&receipt_stamp))?;
         receipt_stamp = directory.read_json(&receipt_name)?.unwrap().1;
-        #[cfg(test)]
+        #[cfg(any(test, all(feature = "test-support", target_os = "macos")))]
         crash_point("allocated");
     }
     let partial = &receipt.staging_name;
@@ -721,7 +721,7 @@ fn convert_inner(
         receipt.audio = Some(saved.into());
         directory.json(&receipt_name, &receipt, Some(&receipt_stamp))?;
         receipt_stamp = directory.read_json(&receipt_name)?.unwrap().1;
-        #[cfg(test)]
+        #[cfg(any(test, all(feature = "test-support", target_os = "macos")))]
         crash_point("encoded");
     }
     let audio = receipt.audio.clone().unwrap();
@@ -762,7 +762,7 @@ fn convert_inner(
                 "recording",
                 &format!("FLACの区間を原音声から再生成します: {error}"),
             );
-            #[cfg(test)]
+            #[cfg(any(test, all(feature = "test-support", target_os = "macos")))]
             crash_point("repair-reserved");
             return convert_inner(
                 storage,
@@ -784,7 +784,7 @@ fn convert_inner(
     // is not proof that its previous directory sync completed.
     crate::native_fs::sync_handle(&file).map_err(|e| e.to_string())?;
     crate::native_fs::sync_handle(&directory.file).map_err(|e| e.to_string())?;
-    #[cfg(test)]
+    #[cfg(any(test, all(feature = "test-support", target_os = "macos")))]
     crash_point("published");
     let relative = directory
         .path
@@ -832,7 +832,7 @@ fn verify_derived_audio(
     )
 }
 
-#[cfg(test)]
+#[cfg(any(test, all(feature = "test-support", target_os = "macos")))]
 pub(super) fn crash_point(phase: &str) {
     if std::env::var("MON_FINAL_FLAC_CRASH_PHASE").as_deref() == Ok(phase)
         && std::env::var("MON_FINAL_FLAC_CRASH_CHILD").as_deref() == Ok("synthetic-only")
@@ -846,3 +846,7 @@ pub(super) fn crash_point(phase: &str) {
         panic!("synthetic crash injection did not terminate its owned child");
     }
 }
+
+#[cfg(all(feature = "test-support", any(target_os = "macos", windows)))]
+#[path = "flac/test_support.rs"]
+pub(in crate::storage) mod test_support;

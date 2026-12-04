@@ -900,7 +900,7 @@ fn present_vec<T>(items: Vec<T>) -> Option<Vec<T>> {
     (!items.is_empty()).then_some(items)
 }
 
-pub(crate) fn inspect(
+pub fn inspect(
     operation_id: &str,
     source_root: &Path,
     source_models: Option<&Path>,

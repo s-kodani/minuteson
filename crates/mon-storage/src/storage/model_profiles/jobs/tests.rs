@@ -1,13 +1,15 @@
 use super::*;
-use crate::model_inspection::{FileReport, PackageFile, PackageManifest, Target};
 use mon_models::compatibility::{artifact_names, settings, Artifact};
+use mon_models::package::{
+    review_hash, FileReport, PackageFile, PackageManifest, Target, MANIFEST,
+};
 use mon_models::{engine::asr::BackendBinding, manifest::TRANSDUCER};
 
 // Use the shipped model definitions, with synthetic worker/DLL identities.
 // These tests never load weights or run an executable.
-pub(crate) fn fixture(choice: usize, target: Target) -> (Snapshot, AsrConfig) {
+pub fn fixture(choice: usize, target: Target) -> (Snapshot, AsrConfig) {
     let catalog: Value = serde_json::from_str(include_str!(
-        "../../../../../model-catalog/asr-transducer.json"
+        "../../../../../../app/model-catalog/asr-transducer.json"
     ))
     .unwrap();
     let mut manifest: PackageManifest =
@@ -58,8 +60,7 @@ pub(crate) fn fixture(choice: usize, target: Target) -> (Snapshot, AsrConfig) {
     let package = PlacementRecord {
         schema_version: 3,
         package_id: Uuid::new_v4().to_string(),
-        review_hash: crate::model_inspection::review_hash(&manifest, &source_manifest_hash, &files)
-            .unwrap(),
+        review_hash: review_hash(&manifest, &source_manifest_hash, &files).unwrap(),
         source_manifest_hash,
         manifest,
         files,
@@ -240,7 +241,7 @@ fn managed_asr_verification_still_checks_implicit_libraries_and_notices() {
         std::fs::write(path, bytes).unwrap();
     }
     snapshot.package.source_manifest_hash = digest(&snapshot.package.manifest).unwrap();
-    snapshot.package.review_hash = crate::model_inspection::review_hash(
+    snapshot.package.review_hash = review_hash(
         &snapshot.package.manifest,
         &snapshot.package.source_manifest_hash,
         &snapshot.package.files,
@@ -248,7 +249,7 @@ fn managed_asr_verification_still_checks_implicit_libraries_and_notices() {
     .unwrap();
     snapshot.compatibility.review_hash = snapshot.package.review_hash.clone();
     std::fs::write(
-        directory.join(crate::model_inspection::MANIFEST),
+        directory.join(MANIFEST),
         serde_json::to_vec(&snapshot.package.manifest).unwrap(),
     )
     .unwrap();

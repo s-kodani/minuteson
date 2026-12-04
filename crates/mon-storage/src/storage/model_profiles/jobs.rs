@@ -9,10 +9,10 @@ use mon_models::job::FixedModel;
 use mon_native::file_verification::Fingerprint;
 use serde_json::{json, Value};
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod tests;
-#[cfg(all(test, windows, target_arch = "x86_64"))]
-pub(crate) use tests::fixture as asr_test_fixture;
+#[cfg(all(any(test, feature = "test-support"), windows, target_arch = "x86_64"))]
+pub use tests::fixture as asr_test_fixture;
 
 // Only explicit engine arguments have execution fingerprints. Other libraries
 // and notices remain sealed in the snapshot and verified with the whole package.
@@ -38,7 +38,7 @@ fn execution_file(
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct Snapshot {
+pub struct Snapshot {
     schema_version: u32,
     profile: ProfileName,
     // Origin identities are evidence, NOT foreign keys to destination-local
@@ -52,7 +52,7 @@ pub(crate) struct Snapshot {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum Execution<'a> {
+pub enum Execution<'a> {
     Asr(&'a AsrConfig),
     Sherpa(&'a SherpaConfig),
     Llama(&'a LlamaConfig, usize),
@@ -219,7 +219,7 @@ fn name(value: &str) -> Result<ProfileName, String> {
 }
 
 impl Snapshot {
-    pub(crate) fn has_file(&self, relative: &str, hash: &str) -> bool {
+    pub fn has_file(&self, relative: &str, hash: &str) -> bool {
         self.package
             .files
             .iter()
@@ -238,7 +238,7 @@ impl Snapshot {
         }
         Ok(())
     }
-    pub(crate) fn validate(&self, profile: &str, execution: &Execution<'_>) -> Result<(), String> {
+    pub fn validate(&self, profile: &str, execution: &Execution<'_>) -> Result<(), String> {
         self.validate_provenance()?;
         execution.validate_settings()?;
         if self.profile != name(profile)?
@@ -357,13 +357,13 @@ fn package_directory<'a>(path: &'a Path, relative: &str, package: &str) -> Optio
     .then_some(root)
 }
 
-pub(crate) fn attach(mut profile: Value, snapshot: Option<Snapshot>) -> Result<Value, String> {
+pub fn attach(mut profile: Value, snapshot: Option<Snapshot>) -> Result<Value, String> {
     if let Some(snapshot) = snapshot {
         profile["managedModel"] = serde_json::to_value(snapshot).map_err(|e| e.to_string())?;
     }
     Ok(profile)
 }
-pub(crate) fn read(profile: &Value) -> Result<Option<Snapshot>, String> {
+pub fn read(profile: &Value) -> Result<Option<Snapshot>, String> {
     profile
         .get("managedModel")
         .cloned()
@@ -371,7 +371,7 @@ pub(crate) fn read(profile: &Value) -> Result<Option<Snapshot>, String> {
         .transpose()
         .map_err(|e| e.to_string())
 }
-pub(crate) fn validate(profile: &Value, execution: Execution<'_>) -> Result<(), String> {
+pub fn validate(profile: &Value, execution: Execution<'_>) -> Result<(), String> {
     if let Some(snapshot) = read(profile)? {
         snapshot.validate(
             profile["profile"]
@@ -382,7 +382,7 @@ pub(crate) fn validate(profile: &Value, execution: Execution<'_>) -> Result<(), 
     }
     Ok(())
 }
-pub(crate) fn verify(
+pub fn verify(
     profile: &Value,
     execution: Execution<'_>,
     cancel: &impl Fn() -> bool,
@@ -536,7 +536,7 @@ fn flow_selection(
 impl Storage {
     // Admission reads sealed installation metadata only. Large model/package
     // byte verification belongs to the claimed worker, before any inference.
-    pub(crate) fn prepare_minutes_admission(
+    pub fn prepare_minutes_admission(
         &self,
         request: &crate::storage::minutes_input::MinutesStartRequest,
     ) -> Result<(LlamaConfig, Snapshot), String> {
@@ -641,7 +641,7 @@ impl Storage {
         Ok((engine, snapshot))
     }
 
-    pub(crate) fn prepare_model_selection(
+    pub fn prepare_model_selection(
         &self,
         profile: &str,
         execution: Execution<'_>,
@@ -670,7 +670,7 @@ impl Storage {
             Ok(None)
         }
     }
-    pub(crate) fn job_model_selection(
+    pub fn job_model_selection(
         &self,
         meeting: &str,
         operation: &str,

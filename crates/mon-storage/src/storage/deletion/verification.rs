@@ -11,9 +11,9 @@ struct Entry {
     _pin: File,
 }
 thread_local! { static CACHE: RefCell<Option<VecDeque<Entry>>> = const { RefCell::new(None) }; }
-pub(crate) struct Scope(Option<VecDeque<Entry>>);
+pub struct Scope(Option<VecDeque<Entry>>);
 impl Scope {
-    pub(crate) fn enter() -> Self {
+    pub fn enter() -> Self {
         Self(CACHE.with(|c| c.replace(Some(VecDeque::new()))))
     }
 }

@@ -8,21 +8,21 @@ use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Blocker {
+pub struct Blocker {
     pub kind: String,
     pub reason: String,
     pub job_id: Option<String>,
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Availability {
+pub struct Availability {
     pub meeting_id: String,
     pub available: bool,
     pub audio_deleted: Option<bool>,
     pub blockers: Vec<Blocker>,
 }
 pub(crate) type Owners = Arc<Mutex<HashMap<String, HashMap<String, Blocker>>>>;
-pub(crate) struct MeetingWork {
+pub struct MeetingWork {
     owners: Owners,
     meeting: String,
     token: String,
@@ -39,7 +39,7 @@ impl Drop for MeetingWork {
     }
 }
 impl Storage {
-    pub(crate) fn require_global_data_writable(&self) -> Result<(), String> {
+    pub fn require_global_data_writable(&self) -> Result<(), String> {
         self.require_data_writable()?;
         let db = self
             .connection
@@ -51,21 +51,21 @@ impl Storage {
             Ok(())
         }
     }
-    pub(crate) fn has_scoped_meeting_deletion(&self) -> Result<bool, String> {
+    pub fn has_scoped_meeting_deletion(&self) -> Result<bool, String> {
         let db = self
             .connection
             .lock()
             .map_err(|_| "DBロックを取得できません")?;
         any_reserved(&db)
     }
-    pub(crate) fn deletion_operation_meeting(&self, operation: &str) -> Result<String, String> {
+    pub fn deletion_operation_meeting(&self, operation: &str) -> Result<String, String> {
         let db = self
             .connection
             .lock()
             .map_err(|_| "DBロックを取得できません")?;
         db.query_row(&format!("SELECT coalesce(meeting_id,{}) FROM maintenance_operations WHERE id=?1 AND kind='delete_meeting'", super::deletion::fence::MANIFEST_MEETING), [operation], |r|r.get(0)).map_err(|e|e.to_string())
     }
-    pub(crate) fn begin_meeting_work(
+    pub fn begin_meeting_work(
         &self,
         meeting: &str,
         kind: &str,
@@ -129,7 +129,7 @@ impl Storage {
             token,
         })
     }
-    pub(crate) fn meeting_deletion_availability(
+    pub fn meeting_deletion_availability(
         &self,
         ids: &[String],
     ) -> Result<Vec<Availability>, String> {
@@ -199,7 +199,7 @@ impl Storage {
             })
             .collect()
     }
-    pub(crate) fn reserve_meeting_deletion(&self, meeting: &str) -> Result<(), String> {
+    pub fn reserve_meeting_deletion(&self, meeting: &str) -> Result<(), String> {
         self.prepare_preserved_voice_audio(Some(meeting), &|| false)?;
         let _voice = self.lock_voice_audio()?;
         self.require_data_writable()?;
@@ -237,7 +237,7 @@ impl Storage {
             Ok(())
         })
     }
-    pub(crate) fn release_meeting_deletion(&self, meeting: &str) -> Result<(), String> {
+    pub fn release_meeting_deletion(&self, meeting: &str) -> Result<(), String> {
         let mut db = self
             .connection
             .lock()

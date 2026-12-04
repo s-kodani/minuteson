@@ -9,12 +9,12 @@ use std::collections::BTreeMap;
 use std::io::Write;
 
 mod inspect;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "../storage_integration_tests/retained/salvage/tests.rs"]
-mod tests;
+pub(in crate::storage) mod tests;
 
-#[cfg(all(test, any(target_os = "macos", windows)))]
-pub(crate) fn seed_cleanup_audio_fixture(storage: &Storage, operation: &str) -> String {
+#[cfg(all(any(test, feature = "test-support"), any(target_os = "macos", windows)))]
+pub fn seed_cleanup_audio_fixture(storage: &Storage, operation: &str) -> String {
     let meeting = backup::archive::tests::meeting(storage, operation);
     storage
         .connection
@@ -56,24 +56,24 @@ pub(crate) struct Item {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct Preview {
-    pub(crate) operation_id: String,
+pub struct Preview {
+    pub operation_id: String,
     pub(crate) source_root: String,
-    pub(crate) required_bytes: u64,
+    pub required_bytes: u64,
     pub(crate) meeting_total: Option<usize>,
     pub(crate) items: Vec<Item>,
-    pub(crate) recoverable_count: usize,
+    pub recoverable_count: usize,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct ResultSummary {
-    pub(crate) operation_id: String,
+pub struct ResultSummary {
+    pub operation_id: String,
     pub(crate) source_root: String,
     pub(crate) source_models: Option<String>,
-    pub(crate) destination_root: String,
+    pub destination_root: String,
     pub(crate) destination_models: String,
-    pub(crate) meeting_count: usize,
+    pub meeting_count: usize,
     pub(crate) voice_person_count: usize,
     pub(crate) model_count: usize,
     pub(crate) items: Vec<Item>,
@@ -81,8 +81,8 @@ pub(crate) struct ResultSummary {
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct Plan {
-    pub(crate) preview: Preview,
+pub struct Plan {
+    pub preview: Preview,
     source_models: Option<String>,
     contents: Contents,
     models: Vec<PlacementRecord>,
@@ -123,7 +123,7 @@ struct Staged {
 
 #[cfg(any(target_os = "macos", windows))]
 impl Plan {
-    pub(crate) fn copied_source_audio(
+    pub fn copied_source_audio(
         &self,
     ) -> impl Iterator<Item = &super::deletion::salvage_source::Target> {
         self.assets
@@ -249,9 +249,9 @@ fn target_file(root: &Directory, relative: &str) -> Result<(Directory, String), 
     Ok((current, leaf.into()))
 }
 
-pub(crate) use inspect::inspect;
+pub use inspect::inspect;
 
-pub(crate) fn build(
+pub fn build(
     plan: &Plan,
     workspace: &Path,
     destination_root: &Path,
@@ -472,14 +472,14 @@ fn validate_destination(
 }
 
 impl Storage {
-    pub(crate) fn has_current_salvage_result(&self, operation_id: &str) -> Result<bool, String> {
+    pub fn has_current_salvage_result(&self, operation_id: &str) -> Result<bool, String> {
         Ok(self.salvage_result()?.is_some_and(|result| {
             result.operation_id == operation_id
                 && Path::new(&result.destination_root) == self.root()
         }))
     }
 
-    pub(crate) fn salvage_result(&self) -> Result<Option<ResultSummary>, String> {
+    pub fn salvage_result(&self) -> Result<Option<ResultSummary>, String> {
         let db = self
             .connection
             .lock()
@@ -499,7 +499,7 @@ pub(crate) fn read_result(db: &Connection) -> Result<Option<ResultSummary>, Stri
         }).transpose()
 }
 
-pub(crate) fn read_result_from_path(path: &Path) -> Result<Option<ResultSummary>, String> {
+pub fn read_result_from_path(path: &Path) -> Result<Option<ResultSummary>, String> {
     let db = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,

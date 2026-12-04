@@ -6,7 +6,7 @@ const MAX_REVIEW_BYTES: usize = super::minutes_markdown::MAX_BYTES;
 const SQL_MAX_REVIEW_BYTES: i64 = MAX_REVIEW_BYTES as i64;
 
 impl Storage {
-    pub(crate) fn meeting_body_for_review(
+    pub fn meeting_body_for_review(
         &self,
         meeting: &str,
         part: MeetingBodyPart,

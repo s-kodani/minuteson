@@ -203,7 +203,7 @@ pub(in crate::storage) fn admitted_history(
         return Err("移動由来の削除履歴が元の制御記録と一致しません".into());
     }
     let source: SourceFacts = serde_json::from_value(facts).map_err(|e| e.to_string())?;
-    #[cfg(all(test, target_os = "macos"))]
+    #[cfg(all(any(test, feature = "test-support"), target_os = "macos"))]
     let source = {
         let mut source = source;
         if let Some(identity) = &mut source.models_identity {
@@ -222,7 +222,7 @@ pub(in crate::storage) fn admitted_history(
             .clone(),
     )
     .map_err(|e| e.to_string())?;
-    #[cfg(all(test, target_os = "macos"))]
+    #[cfg(all(any(test, feature = "test-support"), target_os = "macos"))]
     crate::storage::test_support::relocation_identity::perturb(
         "deletion",
         &mut destination.root.device,
@@ -466,7 +466,7 @@ fn deletion_relocation_anchor_rejects_a_device_change_after_admission() {
     assert!(aliases.verify_anchor(&aliases.target, &changed).is_err());
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(any(test, feature = "test-support"), target_os = "macos"))]
 #[test]
 fn model_relocation_anchor_rejects_a_device_change_after_admission() {
     let mut aliases = synthetic_aliases();
@@ -794,6 +794,4 @@ fn verify_registry_unchanged(
     admission.verify()
 }
 
-#[cfg(all(test, unix))]
-#[path = "../../../../storage_integration_tests/retained/deletion/relocation/receiver/startup_admission_tests.rs"]
-mod tests;
+// Retained integration tests hosted by mon-desktop `storage_integration_tests::retained::tests` (deletion/relocation/receiver/startup_admission_tests.rs).

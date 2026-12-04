@@ -6,7 +6,7 @@ use crate::playback::PlaybackMissingRange;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct KnownInput {
+pub struct KnownInput {
     pub duration_us: i64,
     pub gaps: Vec<Gap>,
     pub runs: Vec<Run>,
@@ -14,7 +14,7 @@ pub(crate) struct KnownInput {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct Gap {
+pub struct Gap {
     pub track_index: usize,
     pub start_us: i64,
     pub end_us: i64,
@@ -24,7 +24,7 @@ pub(crate) struct Gap {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct Run {
+pub struct Run {
     pub track_index: usize,
     pub start_us: i64,
     pub end_us: i64,
@@ -33,7 +33,7 @@ pub(crate) struct Run {
 }
 
 impl KnownInput {
-    pub(crate) fn validate(&self, source: &RecordedAudioPlan) -> Result<(), String> {
+    pub fn validate(&self, source: &RecordedAudioPlan) -> Result<(), String> {
         if self.runs != runs(source, self.duration_us, &self.gaps)? {
             return Err("固定した保存区間と欠損・取得時計が一致しません".into());
         }
@@ -259,7 +259,7 @@ pub(in crate::storage) fn read(
 }
 
 impl Storage {
-    pub(crate) fn prepare_analysis_track(
+    pub fn prepare_analysis_track(
         &self,
         meeting: &str,
         track: &TrackPlan,
@@ -304,7 +304,7 @@ impl Storage {
         Ok(audio)
     }
 
-    pub(crate) fn recorded_analysis_input(
+    pub fn recorded_analysis_input(
         &self,
         meeting: &str,
     ) -> Result<(RecordedAudioPlan, Option<KnownInput>), String> {

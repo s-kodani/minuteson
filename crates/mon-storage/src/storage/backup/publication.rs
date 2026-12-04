@@ -424,5 +424,5 @@ fn metadata_bytes(ids: &RestoreIds<'_>) -> Result<u64, String> {
         .ok_or("追加復元の付随情報の容量が範囲外です".into())
 }
 
-#[cfg(test)]
+#[cfg(any(test, all(feature = "test-support", target_os = "macos")))]
 pub(super) mod tests;

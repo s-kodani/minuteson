@@ -446,7 +446,7 @@ fn require_directory(path: &Path, admitted: &Identity) -> Result<(), String> {
     directory(path)?;
     let current =
         Identity::read(&crate::native_fs::symlink_metadata(path).map_err(|e| e.to_string())?)?;
-    #[cfg(all(test, target_os = "macos"))]
+    #[cfg(all(any(test, feature = "test-support"), target_os = "macos"))]
     let current = {
         let mut current = current;
         crate::storage::test_support::relocation_identity::perturb(
@@ -566,7 +566,7 @@ fn recover_one(
     directory(root)?;
     let current =
         Identity::read(&crate::native_fs::symlink_metadata(root).map_err(|e| e.to_string())?)?;
-    #[cfg(all(test, target_os = "macos"))]
+    #[cfg(all(any(test, feature = "test-support"), target_os = "macos"))]
     let saved = {
         let mut saved = saved;
         if live_root.is_none() {
@@ -831,6 +831,9 @@ pub(in crate::storage::backup) fn recover_selected(
     }
     recover_one(root, db, id, None)
 }
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub(in crate::storage::backup) mod test_support;
 
 #[cfg(test)]
 #[path = "../../../storage_integration_tests/retained/backup/publication/journal/tests.rs"]

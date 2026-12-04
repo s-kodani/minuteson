@@ -30,7 +30,7 @@ fn action(pending: bool, phase: &str, executable: bool, keep: bool) -> Action {
     }
 }
 
-pub(crate) fn meeting(
+pub fn meeting(
     storage: &Storage,
     lease: &dyn MaintenanceAdmission,
     operation: &str,
@@ -57,7 +57,7 @@ pub(crate) fn meeting(
     Ok(true)
 }
 
-pub(crate) fn audio(
+pub fn audio(
     storage: &Storage,
     lease: &dyn MaintenanceAdmission,
     operation: &str,
@@ -78,7 +78,7 @@ pub(crate) fn audio(
     Ok(true)
 }
 
-pub(crate) fn model(
+pub fn model(
     storage: &Storage,
     root: &Path,
     lease: &dyn MaintenanceAdmission,

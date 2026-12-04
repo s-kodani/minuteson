@@ -1,20 +1,18 @@
 //! Owned synthetic files/SQLite, never microphones, user recordings or models.
 use super::*;
-use crate::{
-    analysis_worker::AnalysisController,
-    storage::{
-        deletion::{audio, completion, files, intent, operations, removal},
-        Storage,
-    },
+use crate::analysis_worker::AnalysisController;
+use crate::storage::{
+    deletion::{audio, completion, files, intent, operations, removal},
+    Storage,
 };
 use rusqlite::config::DbConfig;
 use std::{cell::Cell, path::PathBuf};
 
 #[path = "kept_audio_supersession_tests.rs"]
-mod kept_history;
+pub(in crate::storage) mod kept_history;
 
 #[path = "kept_meeting_supersession_tests.rs"]
-mod kept_meeting;
+pub(in crate::storage) mod kept_meeting;
 
 struct Fixture {
     base: tempfile::TempDir,
@@ -27,6 +25,7 @@ struct Fixture {
     directory: PathBuf,
 }
 impl Fixture {
+    #[cfg(feature = "test-support")]
     fn new() -> Self {
         let base = tempfile::tempdir().unwrap();
         let storage = Storage::open(base.path().join("root")).unwrap();
@@ -242,8 +241,8 @@ fn path_records(db: &Connection, op: &str) -> String {
     db.query_row("SELECT json_group_array(json_array(operation_id,relative_path,kind,size_bytes,content_hash,identity_json,identity_hash)) FROM (SELECT * FROM maintenance_paths WHERE operation_id=?1 ORDER BY relative_path)", [op], |r|r.get(0)).unwrap()
 }
 
-#[test]
-fn audio_supersession_actual_shared_controller_deletes_rows_without_rewriting_audio_consent_and_restart_is_writable(
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_supersession_actual_shared_controller_deletes_rows_without_rewriting_audio_consent_and_restart_is_writable(
 ) {
     let mut f = Fixture::new();
     let mut prepared = operations::Prepared::fresh(
@@ -312,9 +311,9 @@ fn audio_supersession_actual_shared_controller_deletes_rows_without_rewriting_au
     f.unchanged_history();
 }
 
-#[test]
-fn audio_supersession_cancel_before_row_commit_rolls_back_marker_rows_and_fk_together_then_retries()
-{
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_supersession_cancel_before_row_commit_rolls_back_marker_rows_and_fk_together_then_retries(
+) {
     let f = Fixture::new();
     let mut receipt = f.begin();
     let stop = Cell::new(false);
@@ -353,8 +352,8 @@ fn audio_supersession_cancel_before_row_commit_rolls_back_marker_rows_and_fk_tog
     f.unchanged_history();
 }
 
-#[test]
-fn audio_supersession_committed_rows_survive_cold_restart_before_purge_without_spurious_audio_attention(
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_supersession_committed_rows_survive_cold_restart_before_purge_without_spurious_audio_attention(
 ) {
     let mut f = Fixture::new();
     let mut receipt = f.begin();
@@ -412,8 +411,8 @@ fn audio_supersession_committed_rows_survive_cold_restart_before_purge_without_s
     f.unchanged_history();
 }
 
-#[test]
-fn audio_supersession_rehashed_scope_membership_order_and_identity_changes_never_admit_detached_history(
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_supersession_rehashed_scope_membership_order_and_identity_changes_never_admit_detached_history(
 ) {
     for case in 0..9 {
         let mut f = Fixture::new();
@@ -438,8 +437,9 @@ fn audio_supersession_rehashed_scope_membership_order_and_identity_changes_never
     }
 }
 
-#[test]
-fn audio_supersession_preserved_native_metadata_or_chunk_changes_block_backup_and_startup() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_supersession_preserved_native_metadata_or_chunk_changes_block_backup_and_startup(
+) {
     for case in 0..4 {
         let mut f = Fixture::new();
         let marker = f.finish();
@@ -479,8 +479,9 @@ fn audio_supersession_preserved_native_metadata_or_chunk_changes_block_backup_an
     }
 }
 
-#[test]
-fn audio_supersession_orphan_duplicate_or_path_bearing_markers_fail_closed() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_supersession_orphan_duplicate_or_path_bearing_markers_fail_closed()
+{
     for case in 0..3 {
         let mut f = Fixture::new();
         let marker = f.finish();
@@ -516,9 +517,9 @@ fn audio_supersession_orphan_duplicate_or_path_bearing_markers_fail_closed() {
     }
 }
 
-#[test]
-fn audio_supersession_recreated_db_or_logical_or_reserved_root_is_retained_and_never_reclassified()
-{
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_supersession_recreated_db_or_logical_or_reserved_root_is_retained_and_never_reclassified(
+) {
     for case in 0..3 {
         let mut f = Fixture::new();
         let marker = f.finish();
@@ -594,8 +595,8 @@ fn audio_supersession_recreated_db_or_logical_or_reserved_root_is_retained_and_n
     }
 }
 
-#[test]
-fn audio_supersession_parent_reconfirmation_resolves_reappearance_without_new_audio_consent_or_rewritten_history(
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_supersession_parent_reconfirmation_resolves_reappearance_without_new_audio_consent_or_rewritten_history(
 ) {
     let mut f = Fixture::new();
     let marker = f.finish();
@@ -667,8 +668,9 @@ fn audio_supersession_parent_reconfirmation_resolves_reappearance_without_new_au
     assert!(!f.storage.data_write_blocked());
 }
 
-#[test]
-fn audio_supersession_missing_marker_does_not_weaken_normal_detached_fk_rejection() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn audio_supersession_missing_marker_does_not_weaken_normal_detached_fk_rejection(
+) {
     let mut f = Fixture::new();
     let marker = f.finish();
     let db = f.storage.connection.lock().unwrap();

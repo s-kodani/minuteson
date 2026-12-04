@@ -1,6 +1,6 @@
 //! Typed fixed-data reconstruction. Results stay in private restore staging;
 //! this module does not publish meetings or make missing engines available.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use super::restore_ids::RestoreIds;
 use super::*;
 use serde_json::Value;
@@ -46,13 +46,12 @@ pub(super) fn visit_definitions(
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) struct FixedData<'p, 's> {
     ids: &'p RestoreIds<'s>,
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl<'p, 's> FixedData<'p, 's> {
-    #[cfg(test)]
     pub(super) fn new(
         ids: &'p RestoreIds<'s>,
         _parent: &Path,

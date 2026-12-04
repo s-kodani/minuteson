@@ -1,8 +1,8 @@
 //! Current human-owned Markdown fixtures, without structured candidates or drafts.
 use super::*;
 
-pub(crate) fn input() -> MinutesInput {
-    use crate::storage::{AnalysisSpeaker, AnalysisUtterance, AnalysisView};
+pub fn input() -> MinutesInput {
+    use super::analysis::{AnalysisSpeaker, AnalysisUtterance, AnalysisView};
     MinutesInput {
         analysis: AnalysisView {
             review_ranges: vec![],

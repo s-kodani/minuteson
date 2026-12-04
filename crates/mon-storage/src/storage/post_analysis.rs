@@ -8,40 +8,50 @@ const INPUT_CHANGED: &str = "編集内容や人物登録が変わったため、
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct Execution {
+pub struct Execution {
     pub engine: SherpaConfig,
     pub extractor: ExtractorConfig,
     pub managed: Option<model_profiles::jobs::Snapshot>,
     pub runtime: Option<resident::Snapshot>,
 }
-pub(crate) struct Prepared {
-    pub(crate) preferences: serde_json::Value,
-    pub(crate) execution: Result<Execution, String>,
+pub struct Prepared {
+    pub preferences: serde_json::Value,
+    pub execution: Result<Execution, String>,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct Policy {
-    pub schema_version: u32,
-    pub completion_enabled: bool,
-    pub completion: completion_preferences::CompletionPreferences,
-    pub matching: voice_preferences::VoiceMatchingPreferences,
-    pub book_hash: String,
-    pub execution: Option<Execution>,
+macro_rules! intent_types {
+    ($visibility:vis) => {
+        #[derive(Clone, Debug, Serialize, Deserialize)]
+        #[serde(deny_unknown_fields, rename_all = "camelCase")]
+        $visibility struct Policy {
+            pub schema_version: u32,
+            pub completion_enabled: bool,
+            pub completion: completion_preferences::CompletionPreferences,
+            pub matching: voice_preferences::VoiceMatchingPreferences,
+            pub book_hash: String,
+            pub execution: Option<Execution>,
+        }
+        #[derive(Clone, Debug)]
+        $visibility struct Intent {
+            pub id: String,
+            pub meeting_id: String,
+            pub analysis_id: String,
+            pub current_analysis_id: String,
+            pub working_hash: String,
+            pub phase: String,
+            pub completion_operation_id: String,
+            pub matching_operation_id: String,
+            pub completion_job_id: Option<String>,
+            pub matching_job_id: Option<String>,
+            pub policy: Policy,
+        }
+
+    };
 }
-#[derive(Clone, Debug)]
-pub(crate) struct Intent {
-    pub id: String,
-    pub meeting_id: String,
-    pub analysis_id: String,
-    pub current_analysis_id: String,
-    pub working_hash: String,
-    pub phase: String,
-    pub completion_operation_id: String,
-    pub matching_operation_id: String,
-    pub completion_job_id: Option<String>,
-    pub matching_job_id: Option<String>,
-    pub policy: Policy,
-}
+
+#[cfg(feature = "test-support")]
+intent_types!(pub);
+#[cfg(not(feature = "test-support"))]
+intent_types!(pub(crate));
 
 pub(super) fn record(
     tx: &rusqlite::Transaction<'_>,
@@ -255,13 +265,12 @@ impl Intent {
     }
 }
 
-#[cfg(all(test, any(target_os = "macos", windows)))]
-#[path = "../storage_integration_tests/retained/post_analysis_voice_tests.rs"]
-mod voice_tests;
+#[cfg(feature = "test-support")]
+pub(crate) mod test_support;
 
-#[cfg(all(test, unix))]
-#[path = "../storage_integration_tests/retained/post_analysis_tests.rs"]
-mod tests;
+#[cfg(all(unix, feature = "test-support"))]
+pub(crate) mod test_support_flow;
+
 impl Storage {
     fn followup_phase(
         &self,
@@ -294,7 +303,7 @@ impl Storage {
         tx.commit().map_err(|e| e.to_string())?;
         Ok(changed == 1)
     }
-    pub(crate) fn drain_post_analysis(&self, cancelled: &impl Fn() -> bool) -> Result<(), String> {
+    pub fn drain_post_analysis(&self, cancelled: &impl Fn() -> bool) -> Result<(), String> {
         // Publication callbacks and the worker can both request a drain. A
         // successful phase change must not become another caller's permanent
         // failure. Wait so this caller also sees intents saved after the first

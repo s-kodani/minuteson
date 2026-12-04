@@ -1,8 +1,9 @@
 //! Synthetic model bodies only. Child processes never execute a model engine.
-#[path = "model_renewal_tests.rs"]
-mod renewing;
-use super::*;
 use crate::analysis_worker::data_maintenance::DataMaintenanceLease;
+use crate::analysis_worker::AnalysisController;
+#[path = "model_renewal_tests.rs"]
+pub(in crate::storage) mod renewing;
+use super::*;
 use intent::removal;
 use std::{
     cell::Cell,
@@ -125,8 +126,9 @@ fn model_deletion_body_removes_only_fixed_package_and_preserves_cpu_profiles_job
     .is_err());
 }
 
-#[test]
-fn model_deletion_body_cancellation_and_cold_resume_at_every_journal_boundary() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_body_cancellation_and_cold_resume_at_every_journal_boundary(
+) {
     for boundary in [
         "armed",
         "beforeRename",
@@ -450,8 +452,9 @@ fn model_deletion_body_panic_releases_writer_without_releasing_persistent_fence(
     .completed());
 }
 
-#[test]
-fn model_deletion_body_cancelled_real_lease_rejects_resume_and_preserves_remaining() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_body_cancelled_real_lease_rejects_resume_and_preserves_remaining(
+) {
     let f = Fixture::new();
     let controller = AnalysisController::default();
     let owner = controller
@@ -544,8 +547,9 @@ fn model_deletion_body_corrupt_progress_is_not_deletion_or_availability_authorit
     }
 }
 
-#[test]
-fn model_deletion_body_process_sigkill_resumes_every_persisted_boundary_without_history_loss() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_body_process_sigkill_resumes_every_persisted_boundary_without_history_loss(
+) {
     for boundary in [
         "armed",
         "renamed",
@@ -576,7 +580,7 @@ fn model_deletion_body_process_sigkill_resumes_every_persisted_boundary_without_
         );
         drop(old);
         let output=std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact","storage::deletion::models::tests::durable::removing::model_deletion_body_crash_child","--ignored","--nocapture"])
+            .args(["--exact","storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_model_removal_tests::model_deletion_body_crash_child","--ignored","--nocapture"])
             .env("MON_MODEL_REMOVAL_TEST_ROOT",&root).env("MON_MODEL_REMOVAL_TEST_MODELS",&f.root).env("MON_MODEL_REMOVAL_TEST_OPERATION",&op).env("MON_MODEL_REMOVAL_TEST_BOUNDARY",boundary).output().unwrap();
         assert_eq!(
             output.status.signal(),
@@ -613,9 +617,9 @@ fn model_deletion_body_process_sigkill_resumes_every_persisted_boundary_without_
     }
 }
 
-#[test]
+#[cfg(feature = "test-support")]
 #[ignore = "child process only; synthetic parent fixture handoff required"]
-fn model_deletion_body_crash_child() {
+pub(in crate::storage) fn model_deletion_body_crash_child() {
     let root = std::env::var_os("MON_MODEL_REMOVAL_TEST_ROOT").expect("synthetic root handoff");
     let op =
         std::env::var("MON_MODEL_REMOVAL_TEST_OPERATION").expect("synthetic operation handoff");

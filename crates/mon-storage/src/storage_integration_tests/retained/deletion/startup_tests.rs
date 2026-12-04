@@ -17,6 +17,7 @@ struct Fixture {
     operation: String,
     reserved: PathBuf,
 }
+#[cfg(feature = "test-support")]
 fn delete(storage: &Storage, meeting: &str) -> String {
     let analysis = AnalysisController::default();
     let admission = analysis
@@ -43,6 +44,7 @@ fn delete(storage: &Storage, meeting: &str) -> String {
     preview.operation_id
 }
 impl Fixture {
+    #[cfg(feature = "test-support")]
     fn new() -> Self {
         let base = tempfile::tempdir().unwrap();
         let storage = Storage::open(base.path().join("root")).unwrap();
@@ -179,8 +181,9 @@ fn deletion_startup_rejects_row_only_completion_without_rewriting_or_granting_re
     assert!(reopened.get_meeting(&meeting.id).unwrap().is_none());
 }
 
-#[test]
-fn current_completed_meeting_reopens_without_rewriting_consent_or_fencing_clean_data() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn current_completed_meeting_reopens_without_rewriting_consent_or_fencing_clean_data(
+) {
     let mut f = Fixture::new();
     {
         let db = f.storage().connection.lock().unwrap();
@@ -202,9 +205,11 @@ fn current_completed_meeting_reopens_without_rewriting_consent_or_fencing_clean_
     assert!(!f.storage().data_write_blocked());
 }
 
+#[cfg(feature = "test-support")]
 fn finish_pending(f: &Fixture) {
     finish_operation(f.storage(), &f.operation);
 }
+#[cfg(feature = "test-support")]
 fn finish_operation(storage: &Storage, operation: &str) {
     let analysis = AnalysisController::default();
     let admission = analysis
@@ -246,8 +251,9 @@ fn finish_operation(storage: &Storage, operation: &str) {
     assert_eq!(done.restart_required, storage.restart_required());
 }
 
-#[test]
-fn deletion_startup_canonical_file_completion_keeps_existing_pending_fence_without_invalid_hint() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_startup_canonical_file_completion_keeps_existing_pending_fence_without_invalid_hint(
+) {
     let mut f = Fixture::new();
     let second = f.storage().create_meeting("SECOND").unwrap().id;
     let second_operation = delete(f.storage(), &second);
@@ -381,8 +387,9 @@ fn deletion_startup_canonical_file_completion_keeps_existing_pending_fence_witho
     f.kept();
 }
 
-#[test]
-fn deletion_startup_clean_completed_history_and_unrelated_stale_jobs_allow_ordinary_recovery() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_startup_clean_completed_history_and_unrelated_stale_jobs_allow_ordinary_recovery(
+) {
     let mut f = Fixture::new();
     let before = evidence(f.storage());
     f.storage().connection.lock().unwrap().execute("INSERT INTO processing_jobs(id,meeting_id,kind,state,operation_id,input_hash,profile_snapshot_json,parameters_json,spec_hash,created_at,updated_at) VALUES('stale',?1,'transcription','running','stale',?2,'{}','{\"schemaVersion\":4}',?2,1,1)",params![f.other,"a".repeat(64)]).unwrap();
@@ -407,8 +414,8 @@ fn deletion_startup_clean_completed_history_and_unrelated_stale_jobs_allow_ordin
     f.kept();
 }
 
-#[test]
-fn deletion_startup_reappeared_completed_logical_or_reserved_tree_requires_explicit_review_and_restart(
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_startup_reappeared_completed_logical_or_reserved_tree_requires_explicit_review_and_restart(
 ) {
     for reserved in [false, true] {
         let mut f = Fixture::new();
@@ -435,9 +442,9 @@ fn deletion_startup_reappeared_completed_logical_or_reserved_tree_requires_expli
     }
 }
 
-#[test]
-fn deletion_startup_attention_is_memory_only_and_cold_reopen_rediscovers_without_touching_receipts()
-{
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_startup_attention_is_memory_only_and_cold_reopen_rediscovers_without_touching_receipts(
+) {
     let mut f = Fixture::new();
     f.reappear(true);
     let before = evidence(f.storage());
@@ -481,8 +488,9 @@ fn deletion_startup_attention_is_memory_only_and_cold_reopen_rediscovers_without
     f.kept();
 }
 
-#[test]
-fn deletion_startup_corrupt_hash_progress_or_forged_audit_marker_is_attention_not_success() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_startup_corrupt_hash_progress_or_forged_audit_marker_is_attention_not_success(
+) {
     for change in ["hash", "progress", "marker"] {
         let mut f = Fixture::new();
         f.reappear(false);
@@ -524,8 +532,9 @@ fn deletion_startup_corrupt_hash_progress_or_forged_audit_marker_is_attention_no
     }
 }
 
-#[test]
-fn deletion_startup_recreated_deleted_database_rows_are_retained_without_adopting_ownership() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_startup_recreated_deleted_database_rows_are_retained_without_adopting_ownership(
+) {
     let mut f = Fixture::new();
     f.storage().connection.lock().unwrap().execute("INSERT INTO meetings(id,title,lifecycle,created_at,updated_at) VALUES(?1,'RECREATED','draft',1,1)",params![f.meeting]).unwrap();
     let before = evidence(f.storage());
@@ -547,8 +556,9 @@ fn deletion_startup_recreated_deleted_database_rows_are_retained_without_adoptin
     assert_eq!(evidence(f.storage()), before);
 }
 
-#[test]
-fn deletion_startup_exact_sibling_regular_files_links_and_neighbor_names_are_not_adopted() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_startup_exact_sibling_regular_files_links_and_neighbor_names_are_not_adopted(
+) {
     for link in [false, true] {
         let mut f = Fixture::new();
         if link {
@@ -584,9 +594,9 @@ fn deletion_startup_exact_sibling_regular_files_links_and_neighbor_names_are_not
     assert_eq!(std::fs::read(neighbor).unwrap(), b"NEIGHBOR");
 }
 
-#[test]
-fn deletion_startup_completed_audits_are_verified_against_the_active_source_not_ignored_by_marker()
-{
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_startup_completed_audits_are_verified_against_the_active_source_not_ignored_by_marker(
+) {
     let mut f = Fixture::new();
     f.reappear(false);
     let source = completion::read(
@@ -654,8 +664,8 @@ fn deletion_startup_completed_audits_are_verified_against_the_active_source_not_
     f.kept();
 }
 
-#[test]
-fn deletion_startup_several_completed_reappearances_can_be_resolved_independently_without_unlocking(
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_startup_several_completed_reappearances_can_be_resolved_independently_without_unlocking(
 ) {
     let mut f = Fixture::new();
     let third = f.storage().create_meeting("THIRD").unwrap().id;
@@ -678,8 +688,9 @@ fn deletion_startup_several_completed_reappearances_can_be_resolved_independentl
     f.kept();
 }
 
-#[test]
-fn deletion_startup_final_ack_reappearance_keeps_attention_until_a_new_review() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_startup_final_ack_reappearance_keeps_attention_until_a_new_review(
+) {
     let mut f = Fixture::new();
     f.reappear(true);
     f.cold();
@@ -718,8 +729,9 @@ fn deletion_startup_final_ack_reappearance_keeps_attention_until_a_new_review() 
     f.kept();
 }
 
-#[test]
-fn deletion_startup_unowned_copied_history_stays_fenced_without_adopting_original_identity() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_startup_unowned_copied_history_stays_fenced_without_adopting_original_identity(
+) {
     let mut f = Fixture::new();
     let before = evidence(f.storage());
     let root = f.storage().root().to_owned();
@@ -755,8 +767,9 @@ fn deletion_startup_unowned_copied_history_stays_fenced_without_adopting_origina
     assert_eq!(std::fs::read(path).unwrap(), b"COPIED NEW DATA");
 }
 
-#[test]
-fn deletion_startup_current_v3_scope_switch_keeps_reserved_names_after_completion() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_startup_current_v3_scope_switch_keeps_reserved_names_after_completion(
+) {
     let mut f = Fixture::new();
     let storage = f.storage();
     let meeting = storage.create_meeting("CURRENT RECONFIRMATION").unwrap().id;
@@ -863,8 +876,9 @@ fn deletion_startup_current_v3_scope_switch_keeps_reserved_names_after_completio
     f.kept();
 }
 
-#[test]
-fn deletion_startup_attention_schema_does_not_admit_shadow_tables_or_same_name_substitutions() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_startup_attention_schema_does_not_admit_shadow_tables_or_same_name_substitutions(
+) {
     for sql in [
         "CREATE TEMP TABLE meetings(id TEXT)",
         "CREATE TEMP TABLE mon_deletion_startup_attention(operation_id TEXT)",
@@ -901,9 +915,9 @@ fn deletion_startup_attention_schema_does_not_admit_shadow_tables_or_same_name_s
     }
 }
 
-#[test]
-fn deletion_startup_reappearance_defers_mutable_recovery_and_never_relabels_unrelated_running_jobs()
-{
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_startup_reappearance_defers_mutable_recovery_and_never_relabels_unrelated_running_jobs(
+) {
     let mut f = Fixture::new();
     f.storage().connection.lock().unwrap().execute("INSERT INTO processing_jobs(id,meeting_id,kind,state,operation_id,input_hash,profile_snapshot_json,parameters_json,spec_hash,created_at,updated_at) VALUES('stale',?1,'transcription','running','stale',?2,'{}','{\"schemaVersion\":4}',?2,1,1)",params![f.other,"a".repeat(64)]).unwrap();
     f.reappear(true);

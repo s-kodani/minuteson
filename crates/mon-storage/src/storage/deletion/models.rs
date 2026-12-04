@@ -14,10 +14,10 @@ const MAX_DEPTH: usize = 32;
 const MAX_PATH: usize = 4096;
 
 #[path = "model_operations.rs"]
-pub(crate) mod operations;
+pub mod operations;
 
 #[path = "model_cleanup.rs"]
-pub(crate) mod cleanup;
+pub mod cleanup;
 
 #[path = "model_startup.rs"]
 pub(in crate::storage) mod startup;
@@ -139,7 +139,7 @@ impl Snapshot {
         Ok(())
     }
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Preview {
@@ -352,7 +352,7 @@ fn usages(db: &Connection, package: &str) -> Result<(u64, u64, u64), String> {
     let count = |n: i64| u64::try_from(n).map_err(|_| "モデル参照件数が範囲外です".to_string());
     Ok((count(profiles)?, count(jobs)?, count(active)?))
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn capture(
     storage: &Storage,
     root: &Path,
@@ -377,7 +377,7 @@ fn capture_directory(
     storage.require_data_writable()?;
     Ok(snapshot)
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn capture_unlocked(
     storage: &Storage,
     root: &Path,
@@ -587,7 +587,7 @@ fn validate_root(storage: &Storage, root: &Path, package: &str) -> Result<(), St
 }
 
 use crate::storage;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn preview(
     storage: &Storage,
     root: &Path,
@@ -642,9 +642,13 @@ pub(crate) fn preview(
     })
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "../../storage_integration_tests/retained/deletion/model_tests.rs"]
 pub(crate) mod tests;
 
 #[path = "model_intent.rs"]
-pub(crate) mod intent;
+pub mod intent;
+
+#[cfg(feature = "test-support")]
+#[path = "model_test_support.rs"]
+pub(crate) mod test_support;

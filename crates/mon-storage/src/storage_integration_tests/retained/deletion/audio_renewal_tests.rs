@@ -6,6 +6,7 @@ use crate::storage::deletion::audio::tests::Fixture;
 use crate::storage::deletion::fs::NativeProof as _;
 use std::cell::Cell;
 
+#[cfg(feature = "test-support")]
 fn owner() -> DataMaintenanceLease {
     AnalysisController::default()
         .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
@@ -88,8 +89,9 @@ fn descendant(f: &Fixture, parent: &str, lease: &DataMaintenanceLease) -> String
     op
 }
 
-#[test]
-fn ancestral_unobserved_reservation_requires_new_choice_and_cold_resumes_exact_scope() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn ancestral_unobserved_reservation_requires_new_choice_and_cold_resumes_exact_scope(
+) {
     let f = Fixture::new();
     let lease = owner();
     let parent = started(&f, &lease);
@@ -164,8 +166,9 @@ fn ancestral_unobserved_reservation_requires_new_choice_and_cold_resumes_exact_s
     assert!(!f.reopen().storage.data_write_blocked());
 }
 
-#[test]
-fn grandparent_paths_survive_multiple_completed_sources_and_repeated_remaining_reviews() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn grandparent_paths_survive_multiple_completed_sources_and_repeated_remaining_reviews(
+) {
     let f = Fixture::new();
     let lease = owner();
     let parent = started(&f, &lease);
@@ -249,16 +252,19 @@ fn grandparent_paths_survive_multiple_completed_sources_and_repeated_remaining_r
     assert!(!f.reopen().storage.data_write_blocked());
 }
 
-#[test]
-fn ancestral_remaining_history_survives_actual_full_meeting_purge_without_live_permission() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn ancestral_remaining_history_survives_actual_full_meeting_purge_without_live_permission(
+) {
     ancestral_full_meeting_purge(false);
 }
 
-#[test]
-fn long_audio_ancestral_remaining_history_survives_full_meeting_purge_without_live_permission() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn long_audio_ancestral_remaining_history_survives_full_meeting_purge_without_live_permission(
+) {
     ancestral_full_meeting_purge(true);
 }
 
+#[cfg(feature = "test-support")]
 fn ancestral_full_meeting_purge(long: bool) {
     use crate::storage::deletion::operations;
     let mut f = Fixture::new();
@@ -420,8 +426,9 @@ fn rewrite_audit(f: &Fixture, op: &str, mutate: impl FnOnce(&mut Record, &mut au
     f.storage.deletion_fence.arm(&mut db).unwrap();
 }
 
-#[test]
-fn forged_canonical_ancestral_membership_never_becomes_a_receipt_or_deletion_permit() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn forged_canonical_ancestral_membership_never_becomes_a_receipt_or_deletion_permit(
+) {
     let f = Fixture::new();
     let lease = owner();
     let parent = started(&f, &lease);
@@ -481,8 +488,8 @@ fn forged_canonical_ancestral_membership_never_becomes_a_receipt_or_deletion_per
     assert!(unknown.exists() && f.path.exists());
 }
 
-#[test]
-fn old_remaining_record_is_rejected_without_removing_current_audio() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn old_remaining_record_is_rejected_without_removing_current_audio() {
     let f = Fixture::new();
     let lease = owner();
     let parent = started(&f, &lease);
@@ -512,8 +519,9 @@ fn old_remaining_record_is_rejected_without_removing_current_audio() {
     drop(lease);
     assert!(f.reopen().storage.data_write_blocked());
 }
-#[test]
-fn changed_remaining_requires_new_consent_preserves_original_and_exact_retry() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn changed_remaining_requires_new_consent_preserves_original_and_exact_retry(
+) {
     let f = Fixture::new();
     f.documents();
     let document = f.file("documents/retain.json", Some("application/json"));
@@ -594,8 +602,8 @@ fn changed_remaining_requires_new_consent_preserves_original_and_exact_retry() {
     assert!(!f.storage.data_write_blocked());
     assert!(audio::require_source(&f.storage.connection.lock().unwrap(), &f.meeting).is_err());
 }
-#[test]
-fn new_unregistered_audio_and_stale_review_never_borrow_old_consent() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn new_unregistered_audio_and_stale_review_never_borrow_old_consent() {
     let f = Fixture::new();
     let lease = owner();
     let op = started(&f, &lease);
@@ -644,8 +652,8 @@ fn new_unregistered_audio_and_stale_review_never_borrow_old_consent() {
     finish(&f, &op, &lease);
     assert!(!extra.exists() && !f.path.exists());
 }
-#[test]
-fn cancellation_at_each_transaction_boundary_rolls_back_audit_and_cursor() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn cancellation_at_each_transaction_boundary_rolls_back_audit_and_cursor() {
     let f = Fixture::new();
     let lease = owner();
     let op = started(&f, &lease);
@@ -700,8 +708,8 @@ fn cancellation_at_each_transaction_boundary_rolls_back_audit_and_cursor() {
     .unwrap();
     finish(&f, &op, &lease);
 }
-#[test]
-fn real_lease_and_unchanged_database_metadata_are_required() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn real_lease_and_unchanged_database_metadata_are_required() {
     let f = Fixture::new();
     let controller = AnalysisController::default();
     let lease = controller
@@ -754,9 +762,9 @@ fn real_lease_and_unchanged_database_metadata_are_required() {
     .is_err());
     assert_eq!(f.operation_count(), 1);
 }
+#[cfg(feature = "test-support")]
 #[cfg(unix)]
-#[test]
-fn symlink_and_hardlink_are_not_adopted_into_a_new_plan() {
+pub(in crate::storage) fn symlink_and_hardlink_are_not_adopted_into_a_new_plan() {
     for hardlink in [false, true] {
         let f = Fixture::new();
         let lease = owner();
@@ -781,8 +789,8 @@ fn symlink_and_hardlink_are_not_adopted_into_a_new_plan() {
     }
 }
 
-#[test]
-fn staged_reservation_is_exact_history_and_old_pending_proof_is_preserved() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn staged_reservation_is_exact_history_and_old_pending_proof_is_preserved() {
     let f = Fixture::new();
     let lease = owner();
     let op = started(&f, &lease);
@@ -855,8 +863,9 @@ fn staged_reservation_is_exact_history_and_old_pending_proof_is_preserved() {
     assert_eq!(std::fs::read(near).unwrap(), b"KEEP LOOKALIKE");
 }
 
-#[test]
-fn long_audio_unchanged_reserved_rename_cold_resumes_without_another_consent() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn long_audio_unchanged_reserved_rename_cold_resumes_without_another_consent(
+) {
     let mut f = Fixture::new();
     f.use_long_audio_path();
     let lease = owner();
@@ -939,8 +948,9 @@ fn long_audio_reservation_grammar_is_canonical_and_utf8_bounded() {
     }
 }
 
-#[test]
-fn long_audio_changed_staged_path_requires_new_choice_and_keeps_previous_pending_proof() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn long_audio_changed_staged_path_requires_new_choice_and_keeps_previous_pending_proof(
+) {
     let mut f = Fixture::new();
     f.use_long_audio_path();
     let lease = owner();
@@ -1021,8 +1031,9 @@ fn long_audio_changed_staged_path_requires_new_choice_and_keeps_previous_pending
     assert!(!f.reopen().storage.data_write_blocked());
 }
 
-#[test]
-fn long_audio_completed_and_ancestral_reservations_need_distinct_and_remaining_consents() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn long_audio_completed_and_ancestral_reservations_need_distinct_and_remaining_consents(
+) {
     let mut f = Fixture::new();
     f.use_long_audio_path();
     let lease = owner();
@@ -1086,8 +1097,9 @@ fn long_audio_completed_and_ancestral_reservations_need_distinct_and_remaining_c
     assert!(!f.reopen().storage.data_write_blocked());
 }
 
-#[test]
-fn long_audio_lookalike_links_and_directories_never_become_observation_or_removal_permission() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn long_audio_lookalike_links_and_directories_never_become_observation_or_removal_permission(
+) {
     for variant in 0..3 {
         let mut f = Fixture::new();
         f.use_long_audio_path();
@@ -1136,8 +1148,8 @@ fn long_audio_lookalike_links_and_directories_never_become_observation_or_remova
     }
 }
 
-#[test]
-fn long_audio_forged_canonical_reserved_membership_is_not_a_typed_receipt() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn long_audio_forged_canonical_reserved_membership_is_not_a_typed_receipt() {
     let mut f = Fixture::new();
     f.use_long_audio_path();
     let lease = owner();
@@ -1221,8 +1233,9 @@ fn long_audio_forged_canonical_reserved_membership_is_not_a_typed_receipt() {
     drop(lease);
     assert!(f.reopen().storage.data_write_blocked());
 }
-#[test]
-fn two_reconfirmations_keep_processed_cursor_and_all_historical_reservations() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn two_reconfirmations_keep_processed_cursor_and_all_historical_reservations(
+) {
     let f = Fixture::new();
     let other = f.file("z-second.flac", Some("audio/flac"));
     let lease = owner();
@@ -1295,8 +1308,8 @@ fn two_reconfirmations_keep_processed_cursor_and_all_historical_reservations() {
     assert!(!f.storage.data_write_blocked());
     assert!(!other.exists());
 }
-#[test]
-fn cleanup_reappearance_can_be_reviewed_before_availability_commit() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn cleanup_reappearance_can_be_reviewed_before_availability_commit() {
     let f = Fixture::new();
     let lease = owner();
     let op = started(&f, &lease);
@@ -1334,8 +1347,9 @@ fn cleanup_reappearance_can_be_reviewed_before_availability_commit() {
     finish(&f, &op, &lease);
     assert!(!f.path.exists());
 }
-#[test]
-fn committed_consent_wins_late_cancellation_but_cold_resume_requires_saved_policy() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn committed_consent_wins_late_cancellation_but_cold_resume_requires_saved_policy(
+) {
     let f = Fixture::new();
     let lease = owner();
     let op = started(&f, &lease);
@@ -1388,8 +1402,8 @@ fn committed_consent_wins_late_cancellation_but_cold_resume_requires_saved_polic
     drop(lease);
     assert!(!f.reopen().storage.data_write_blocked());
 }
-#[test]
-fn corrupted_audit_and_orphan_audit_cannot_unfence_startup() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn corrupted_audit_and_orphan_audit_cannot_unfence_startup() {
     for orphan in [false, true] {
         let f = Fixture::new();
         let lease = owner();
@@ -1470,8 +1484,9 @@ fn corrupted_audit_and_orphan_audit_cannot_unfence_startup() {
         }
     }
 }
-#[test]
-fn renewed_completion_is_a_typed_source_for_a_new_distinct_audio_operation() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn renewed_completion_is_a_typed_source_for_a_new_distinct_audio_operation()
+{
     let f = Fixture::new();
     let lease = owner();
     let op = started(&f, &lease);
@@ -1525,8 +1540,8 @@ fn renewed_completion_is_a_typed_source_for_a_new_distinct_audio_operation() {
     drop(lease);
     assert!(!f.reopen().storage.data_write_blocked());
 }
-#[test]
-fn renewed_audit_remains_valid_after_whole_meeting_fk_detachment() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn renewed_audit_remains_valid_after_whole_meeting_fk_detachment() {
     let f = Fixture::new();
     let lease = owner();
     let op = started(&f, &lease);
@@ -1605,8 +1620,8 @@ fn renewed_audit_remains_valid_after_whole_meeting_fk_detachment() {
     .unwrap();
 }
 
-#[test]
-fn clock_rollback_and_new_reservation_collision_do_not_publish_audit() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn clock_rollback_and_new_reservation_collision_do_not_publish_audit() {
     for future in [false, true] {
         let f = Fixture::new();
         let lease = owner();
@@ -1653,8 +1668,9 @@ fn clock_rollback_and_new_reservation_collision_do_not_publish_audit() {
         assert!(f.path.is_file() && f.storage.data_write_blocked());
     }
 }
-#[test]
-fn canonical_oversized_chain_is_rejected_before_reading_its_snapshot_chunks() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn canonical_oversized_chain_is_rejected_before_reading_its_snapshot_chunks()
+{
     let f = Fixture::new();
     let lease = owner();
     let op = started(&f, &lease);
@@ -1730,8 +1746,9 @@ fn canonical_oversized_chain_is_rejected_before_reading_its_snapshot_chunks() {
     .is_err());
     assert!(f.path.is_file() && f.storage.data_write_blocked());
 }
-#[test]
-fn thirty_two_real_generations_are_valid_and_the_next_review_is_not_admitted() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn thirty_two_real_generations_are_valid_and_the_next_review_is_not_admitted(
+) {
     let f = Fixture::new();
     let lease = owner();
     let op = started(&f, &lease);
@@ -1773,9 +1790,10 @@ fn thirty_two_real_generations_are_valid_and_the_next_review_is_not_admitted() {
     drop(lease);
     assert!(!f.reopen().storage.data_write_blocked());
 }
+#[cfg(feature = "test-support")]
 #[cfg(unix)]
-#[test]
-fn real_sigkill_before_and_after_commit_cold_reads_only_the_committed_generation() {
+pub(in crate::storage) fn real_sigkill_before_and_after_commit_cold_reads_only_the_committed_generation(
+) {
     use std::os::unix::process::ExitStatusExt;
     for boundary in ["beforeAudioRenewalCommit", "audioRenewalCommitted"] {
         let mut f = Fixture::new();
@@ -1801,7 +1819,7 @@ fn real_sigkill_before_and_after_commit_cold_reads_only_the_committed_generation
             Storage::open(temporary.path().to_owned()).unwrap(),
         ));
         let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "storage::deletion::audio::intent::removal::renewal::tests::audio_renewal_crash_child", "--ignored", "--nocapture"])
+            .args(["--exact", "storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_audio_renewal_tests::audio_renewal_crash_child", "--ignored", "--nocapture"])
             .env("MON_AUDIO_RENEWAL_ROOT", &root).env("MON_AUDIO_RENEWAL_OPERATION", &op)
             .env("MON_AUDIO_RENEWAL_BOUNDARY", boundary)
             .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().unwrap();
@@ -1873,10 +1891,10 @@ fn real_sigkill_before_and_after_commit_cold_reads_only_the_committed_generation
         assert!(!f.reopen().storage.data_write_blocked());
     }
 }
+#[cfg(feature = "test-support")]
 #[cfg(unix)]
-#[test]
 #[ignore = "subprocess-only parent-owned synthetic audio renewal fixture"]
-fn audio_renewal_crash_child() {
+pub(in crate::storage) fn audio_renewal_crash_child() {
     let root = std::path::PathBuf::from(std::env::var("MON_AUDIO_RENEWAL_ROOT").unwrap());
     let operation = std::env::var("MON_AUDIO_RENEWAL_OPERATION").unwrap();
     let boundary = std::env::var("MON_AUDIO_RENEWAL_BOUNDARY").unwrap();

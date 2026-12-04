@@ -45,7 +45,7 @@ pub struct PreferencesSnapshot {
 }
 
 impl Storage {
-    pub(crate) fn analysis_preferences(&self) -> Result<PreferencesSnapshot, String> {
+    pub fn analysis_preferences(&self) -> Result<PreferencesSnapshot, String> {
         let connection = self
             .connection
             .lock()

@@ -7,12 +7,12 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct Policy {
+pub struct Policy {
     algorithm: String,
     windows: String,
 }
 impl Policy {
-    pub(crate) fn fixed() -> Self {
+    pub fn fixed() -> Self {
         Self {
             algorithm: "sherpa_meeting_mix_v1".into(),
             windows: "native".into(),
@@ -22,30 +22,30 @@ impl Policy {
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct Parameters {
+pub struct Parameters {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) optimization_version: Option<u32>,
+    pub optimization_version: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) resident_runtime: Option<Snapshot>,
+    pub resident_runtime: Option<Snapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) attribution_policy: Option<String>,
+    pub attribution_policy: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) completion_after: Option<bool>,
-    pub(crate) source: RecordedAudioPlan,
-    pub(crate) engine: SherpaConfig,
-    pub(crate) tracks: Vec<TrackSettings>,
-    pub(crate) manual_assignment_hash: String,
+    pub completion_after: Option<bool>,
+    pub source: RecordedAudioPlan,
+    pub engine: SherpaConfig,
+    pub tracks: Vec<TrackSettings>,
+    pub manual_assignment_hash: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) known_input: Option<crate::storage::KnownInput>,
+    pub known_input: Option<crate::storage::KnownInput>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) matching: Option<Policy>,
+    pub matching: Option<Policy>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct Envelope {
-    pub(crate) schema_version: u32,
-    pub(crate) request: MinutesJobRequest,
-    pub(crate) diarization: Parameters,
+pub struct Envelope {
+    pub schema_version: u32,
+    pub request: MinutesJobRequest,
+    pub diarization: Parameters,
 }
 
 pub(crate) fn validate_attribution_policy(p: &Parameters) -> Result<(), String> {
@@ -68,7 +68,7 @@ pub(crate) fn manual_assignment_hash(
     ))
 }
 
-pub(crate) fn validate(parameters: &Parameters) -> Result<&KnownInput, String> {
+pub fn validate(parameters: &Parameters) -> Result<&KnownInput, String> {
     validate_attribution_policy(parameters)?;
     if let Some(runtime) = &parameters.resident_runtime {
         runtime.accepts("sherpa")?;
@@ -101,7 +101,7 @@ pub(crate) fn validate(parameters: &Parameters) -> Result<&KnownInput, String> {
     Ok(known)
 }
 
-pub(crate) fn run_frames(parameters: &Parameters, index: usize) -> Result<u64, String> {
+pub fn run_frames(parameters: &Parameters, index: usize) -> Result<u64, String> {
     let run = parameters
         .known_input
         .as_ref()
@@ -131,7 +131,7 @@ pub(crate) fn run_frames(parameters: &Parameters, index: usize) -> Result<u64, S
     Ok(frames)
 }
 
-pub(crate) fn envelope(spec: &JobSpec) -> Result<Envelope, String> {
+pub fn envelope(spec: &JobSpec) -> Result<Envelope, String> {
     let value: Envelope =
         serde_json::from_value(spec.parameters.clone()).map_err(|e| e.to_string())?;
     let known = validate(&value.diarization)?;

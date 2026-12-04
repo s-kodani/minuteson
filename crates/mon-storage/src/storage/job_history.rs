@@ -4,7 +4,7 @@ use super::*;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-pub(crate) const KINDS: &[&str] = &[
+pub const KINDS: &[&str] = &[
     "recording_save",
     "model",
     "audio_import",
@@ -20,7 +20,7 @@ pub(crate) const KINDS: &[&str] = &[
     "audio_deletion",
     "model_deletion",
 ];
-pub(crate) const OUTCOMES: &[&str] = &[
+pub const OUTCOMES: &[&str] = &[
     "succeeded",
     "failed",
     "cancelled",
@@ -29,7 +29,7 @@ pub(crate) const OUTCOMES: &[&str] = &[
 ];
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Entry {
+pub struct Entry {
     pub id: String,
     pub kind: String,
     pub target: String,
@@ -43,7 +43,7 @@ pub(crate) struct Entry {
     pub related_meeting_ids: Vec<String>,
 }
 impl Entry {
-    pub(crate) fn new(
+    pub fn new(
         kind: &str,
         operation: &str,
         target: &str,
@@ -68,7 +68,7 @@ impl Entry {
             related_meeting_ids: Vec::new(),
         }
     }
-    pub(crate) fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> Result<(), String> {
         if !KINDS.contains(&self.kind.as_str())
             || self.id.is_empty()
             || self.id.len() > 256
@@ -94,12 +94,12 @@ impl Entry {
         }
         Ok(())
     }
-    pub(crate) fn active(&self) -> bool {
+    pub fn active(&self) -> bool {
         !OUTCOMES.contains(&self.state.as_str())
     }
 }
 impl Storage {
-    pub(crate) fn history_restored_meetings(&self, batch: &str) -> Result<Vec<String>, String> {
+    pub fn history_restored_meetings(&self, batch: &str) -> Result<Vec<String>, String> {
         let db = self
             .connection
             .lock()
@@ -112,7 +112,7 @@ impl Storage {
             .map_err(|e| e.to_string());
         rows
     }
-    pub(crate) fn history_model_name(&self, package: &str) -> Result<String, String> {
+    pub fn history_model_name(&self, package: &str) -> Result<String, String> {
         self.connection
             .lock()
             .map_err(|_| "DBロックを取得できません")?
@@ -123,7 +123,7 @@ impl Storage {
             )
             .map_err(|e| e.to_string())
     }
-    pub(crate) fn history_meetings(&self) -> Result<BTreeMap<String, String>, String> {
+    pub fn history_meetings(&self) -> Result<BTreeMap<String, String>, String> {
         let db = self
             .connection
             .lock()
@@ -138,7 +138,7 @@ impl Storage {
             .map_err(|e| e.to_string());
         rows
     }
-    pub(crate) fn history_source_records(&self, cutoff: i64) -> Result<Vec<Entry>, String> {
+    pub fn history_source_records(&self, cutoff: i64) -> Result<Vec<Entry>, String> {
         let db = self
             .connection
             .lock()
@@ -337,7 +337,7 @@ impl Storage {
         Ok(Some(mon_core::hash::sha256_hex(source)))
     }
 
-    pub(crate) fn verify_recording_history_source(
+    pub fn verify_recording_history_source(
         &self,
         entry: &mut Entry,
         previous: Option<&str>,

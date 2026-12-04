@@ -18,7 +18,7 @@ struct Envelope {
 }
 
 #[allow(dead_code)] // Destination handoff and cutover coordinator follow.
-pub(crate) struct ControlHandoff<'a, 'storage> {
+pub struct ControlHandoff<'a, 'storage> {
     snapshot: &'a NativeSnapshot<'storage>,
     registry: Arc<scratch::Registry>,
     path: PathBuf,
@@ -73,7 +73,7 @@ impl VerifiedHistoryInput<'_, '_> {
 }
 
 impl<'storage> NativeSnapshot<'storage> {
-    pub(crate) fn prepare_control_handoff<'a>(
+    pub fn prepare_control_handoff<'a>(
         &'a self,
         cancelled: &impl Fn() -> bool,
     ) -> Result<ControlHandoff<'a, 'storage>, String> {
@@ -143,13 +143,13 @@ impl<'storage> NativeSnapshot<'storage> {
 }
 #[allow(dead_code)]
 impl ControlHandoff<'_, '_> {
-    pub(crate) fn hash(&self) -> &str {
+    pub fn hash(&self) -> &str {
         &self.hash
     }
-    pub(crate) fn snapshot(&self) -> &NativeSnapshot<'_> {
+    pub fn snapshot(&self) -> &NativeSnapshot<'_> {
         self.snapshot
     }
-    pub(crate) fn bytes(&self) -> &[u8] {
+    pub fn bytes(&self) -> &[u8] {
         &self.bytes
     }
     pub(in crate::storage) fn native_deletion_history(
@@ -157,7 +157,7 @@ impl ControlHandoff<'_, '_> {
     ) -> Option<&crate::storage::deletion::relocation::Source> {
         self.deletion_history.as_ref()
     }
-    pub(crate) fn check_compatible(&self, saved: &[u8]) -> Result<(), String> {
+    pub fn check_compatible(&self, saved: &[u8]) -> Result<(), String> {
         if saved == self.bytes {
             return Ok(());
         }
@@ -238,7 +238,7 @@ impl ControlHandoff<'_, '_> {
         }
         Ok(())
     }
-    pub(crate) fn build_registry_image(
+    pub fn build_registry_image(
         &self,
         operation: &str,
         target: &Path,
@@ -305,7 +305,7 @@ impl ControlHandoff<'_, '_> {
             hash,
         })
     }
-    pub(crate) fn verify(&self, cancelled: &impl Fn() -> bool) -> Result<(), String> {
+    pub fn verify(&self, cancelled: &impl Fn() -> bool) -> Result<(), String> {
         let verified = self.snapshot.verify_history_input(cancelled)?;
         if Proof::read(&crate::native_fs::symlink_metadata(&self.path).map_err(|e| e.to_string())?)?
             != self.proof
@@ -360,7 +360,7 @@ impl ControlHandoff<'_, '_> {
     }
 }
 
-pub(crate) fn verify_registry_image(
+pub fn verify_registry_image(
     root: &Path,
     path: &Path,
     operation: &str,
@@ -369,18 +369,18 @@ pub(crate) fn verify_registry_image(
 ) -> Result<(), String> {
     scratch::history::verify_image(root, path, operation, native_hash, control_hash)
 }
-pub(crate) fn registry_digest(path: &Path) -> Result<(u64, String), String> {
+pub fn registry_digest(path: &Path) -> Result<(u64, String), String> {
     relocation_digest(path, &|| false)
 }
 
-pub(crate) struct RegistryImage {
+pub struct RegistryImage {
     path: PathBuf,
     proof: Proof,
-    pub(crate) size: u64,
-    pub(crate) hash: String,
+    pub size: u64,
+    pub hash: String,
 }
 impl RegistryImage {
-    pub(crate) fn write_owned(
+    pub fn write_owned(
         &self,
         output: &mut File,
         cancelled: &impl Fn() -> bool,

@@ -28,7 +28,7 @@ impl Default for ColorTheme {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged, deny_unknown_fields, rename_all_fields = "camelCase")]
-pub(crate) enum UiPreferences {
+pub enum UiPreferences {
     V1 {
         schema_version: u8,
         theme: Theme,
@@ -46,10 +46,10 @@ impl Default for UiPreferences {
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct UiPreferencesSnapshot {
+pub struct UiPreferencesSnapshot {
     pub(crate) id: String,
-    pub(crate) payload: UiPreferences,
-    pub(crate) lock_version: i64,
+    pub payload: UiPreferences,
+    pub lock_version: i64,
 }
 
 fn validate(payload: &UiPreferences) -> Result<(), String> {
@@ -90,7 +90,7 @@ pub(super) fn load(db: &Connection) -> Result<UiPreferencesSnapshot, String> {
 }
 
 impl Storage {
-    pub(crate) fn ui_preferences(&self) -> Result<UiPreferencesSnapshot, String> {
+    pub fn ui_preferences(&self) -> Result<UiPreferencesSnapshot, String> {
         let db = self
             .connection
             .lock()
@@ -98,7 +98,7 @@ impl Storage {
         load(&db)
     }
 
-    pub(crate) fn save_ui_preferences(
+    pub fn save_ui_preferences(
         &self,
         expected_version: i64,
         payload: UiPreferences,

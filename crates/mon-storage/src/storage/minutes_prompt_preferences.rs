@@ -8,7 +8,7 @@ pub(crate) const MAX_PROMPT_BYTES: usize = 16 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct MinutesPromptPreferences {
+pub struct MinutesPromptPreferences {
     pub schema_version: u8,
     pub extract_prompt: String,
     pub merge_prompt: String,
@@ -23,7 +23,7 @@ impl Default for MinutesPromptPreferences {
     }
 }
 impl MinutesPromptPreferences {
-    pub(crate) fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> Result<(), String> {
         if self.schema_version != 1 {
             return Err("議事録プロンプト設定の形式版が不正です".into());
         }
@@ -40,14 +40,14 @@ impl MinutesPromptPreferences {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct MinutesPromptPreferencesSnapshot {
+pub struct MinutesPromptPreferencesSnapshot {
     pub id: String,
     pub payload: MinutesPromptPreferences,
     pub lock_version: i64,
     pub defaults: MinutesPromptPreferences,
 }
 
-pub(crate) fn load(db: &Connection) -> Result<MinutesPromptPreferencesSnapshot, String> {
+pub fn load(db: &Connection) -> Result<MinutesPromptPreferencesSnapshot, String> {
     let row: Option<(Option<String>, String, i64)> = db.query_row(
         "SELECT CASE WHEN length(CAST(value_json AS BLOB))<=262144 THEN value_json END,content_hash,lock_version FROM app_settings WHERE key=?1",
         [KEY], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
@@ -77,16 +77,14 @@ pub(crate) fn load(db: &Connection) -> Result<MinutesPromptPreferencesSnapshot, 
     })
 }
 impl Storage {
-    pub(crate) fn minutes_prompt_preferences(
-        &self,
-    ) -> Result<MinutesPromptPreferencesSnapshot, String> {
+    pub fn minutes_prompt_preferences(&self) -> Result<MinutesPromptPreferencesSnapshot, String> {
         let db = self
             .connection
             .lock()
             .map_err(|_| "DBロックを取得できません")?;
         load(&db)
     }
-    pub(crate) fn save_minutes_prompt_preferences(
+    pub fn save_minutes_prompt_preferences(
         &self,
         expected_lock_version: i64,
         payload: MinutesPromptPreferences,

@@ -130,7 +130,7 @@ fn read_metadata(
 }
 
 impl Storage {
-    pub(crate) fn canonical_audio_plan(&self, meeting: &str) -> Result<RecordedAudioPlan, String> {
+    pub fn canonical_audio_plan(&self, meeting: &str) -> Result<RecordedAudioPlan, String> {
         let db = self
             .connection
             .lock()
@@ -138,7 +138,7 @@ impl Storage {
         super::deletion::audio::require_source(&db, meeting)?;
         read(&db, meeting)?.ok_or("会議音声の保存が完了していません".into())
     }
-    pub(crate) fn verify_canonical_audio(
+    pub fn verify_canonical_audio(
         &self,
         meeting: &str,
         cancelled: &impl Fn() -> bool,
@@ -146,7 +146,7 @@ impl Storage {
         self.verify_canonical_audio_hash(meeting, cancelled, false)
     }
 
-    pub(crate) fn verify_canonical_audio_retained(
+    pub fn verify_canonical_audio_retained(
         &self,
         meeting: &str,
         cancelled: &impl Fn() -> bool,

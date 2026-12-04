@@ -1,0 +1,37 @@
+[package]
+license = "MIT"
+name = "mon-storage"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+test-support = ["mon-media/test-support", "mon-native/test-support"]
+
+[dependencies]
+mon-contracts = { path = "../mon-contracts" }
+mon-core = { path = "../mon-core" }
+mon-media = { path = "../mon-media" }
+mon-models = { path = "../mon-models" }
+mon-native = { path = "../mon-native" }
+base64 = "0.22"
+chrono = "0.4"
+rusqlite = { version = "0.43", features = ["bundled", "backup", "hooks"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tempfile = "3"
+uuid = { version = "1", features = ["serde", "v4"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(not(windows))'.dependencies]
+url = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+mon-media = { path = "../mon-media", features = ["test-support"] }
+mon-native = { path = "../mon-native", features = ["test-support"] }

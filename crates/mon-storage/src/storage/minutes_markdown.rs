@@ -8,14 +8,14 @@ const MAX_LOCK: i64 = 9_007_199_254_740_991;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct MarkdownStamp {
+pub struct MarkdownStamp {
     pub lock_version: i64,
     pub content_hash: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct MarkdownDocument {
+pub struct MarkdownDocument {
     pub meeting_id: String,
     pub markdown: String,
     pub content_hash: String,
@@ -35,7 +35,7 @@ impl MarkdownDocument {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct SaveMarkdownRequest {
+pub struct SaveMarkdownRequest {
     pub meeting_id: String,
     pub operation_id: String,
     pub expected: Option<MarkdownStamp>,
@@ -46,12 +46,12 @@ pub(crate) struct SaveMarkdownRequest {
 /// Markdown. The worker cannot choose a different target when it completes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct GenerationTarget {
+pub struct GenerationTarget {
     pub schema_version: u32,
     pub expected: Option<MarkdownStamp>,
 }
 impl GenerationTarget {
-    pub(crate) fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> Result<(), String> {
         if self.schema_version != 1 || self.expected.as_ref().is_some_and(|s| !valid_stamp(s)) {
             return Err("議事録生成の保存条件が不正です".into());
         }
@@ -74,14 +74,14 @@ pub(super) fn uuid(value: &str) -> bool {
     })
 }
 
-pub(crate) fn content_hash(markdown: &str) -> String {
+pub fn content_hash(markdown: &str) -> String {
     let mut hash = Sha256::new();
     hash.update(b"mon-minutes-markdown-v1\0");
     hash.update(markdown.as_bytes());
     mon_core::hash::sha256_output_hex(hash.finalize())
 }
 
-pub(crate) fn validate_text(markdown: &str) -> Result<(), String> {
+pub fn validate_text(markdown: &str) -> Result<(), String> {
     // An intentionally empty human document is valid; generation may require
     // nonempty output separately. Never trim, repair or reserialize the text.
     if markdown.len() > MAX_BYTES || markdown.contains('\0') {
@@ -202,7 +202,7 @@ pub(crate) fn save(
 impl Storage {
     /// Publish the sole Markdown body and job success in one transaction. No
     /// candidate, old-body backup, item/evidence projection or draft is made.
-    pub(crate) fn finish_minutes_markdown(
+    pub fn finish_minutes_markdown(
         &self,
         job_id: &str,
         completed_units: i64,
@@ -261,10 +261,7 @@ impl Storage {
         Ok(document)
     }
 
-    pub(crate) fn get_minutes_markdown(
-        &self,
-        meeting: &str,
-    ) -> Result<Option<MarkdownDocument>, String> {
+    pub fn get_minutes_markdown(&self, meeting: &str) -> Result<Option<MarkdownDocument>, String> {
         let db = self
             .connection
             .lock()
@@ -274,7 +271,7 @@ impl Storage {
         read(&db, meeting)
     }
 
-    pub(crate) fn save_minutes_markdown(
+    pub fn save_minutes_markdown(
         &self,
         request: SaveMarkdownRequest,
     ) -> Result<MarkdownDocument, String> {

@@ -2,7 +2,7 @@ use super::*;
 use std::{cell::Cell, path::PathBuf};
 
 #[path = "../../storage_integration_tests/retained/deletion/renewal_tests.rs"]
-mod renewal_tests;
+pub(in crate::storage) mod renewal_tests;
 
 struct Fixture {
     base: tempfile::TempDir,

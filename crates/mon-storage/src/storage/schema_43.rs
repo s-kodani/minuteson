@@ -158,7 +158,7 @@ pub(crate) fn verify_transcription_can_run(parameters: &serde_json::Value) -> Re
     Ok(())
 }
 
-pub(crate) fn transcription_parameters(
+pub fn transcription_parameters(
     parameters: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
     verify_transcription_can_run(parameters)?;
@@ -229,7 +229,7 @@ fn remove_old_backup_fields(contents: &mut serde_json::Value) {
     }
 }
 
-pub(crate) fn read_salvage_plan(bytes: &[u8]) -> Result<super::salvage::Plan, String> {
+pub fn read_salvage_plan(bytes: &[u8]) -> Result<super::salvage::Plan, String> {
     match serde_json::from_slice(bytes) {
         Ok(plan) => Ok(plan),
         Err(error) => {

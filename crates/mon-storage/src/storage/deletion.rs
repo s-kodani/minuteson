@@ -12,13 +12,13 @@ pub(super) fn history_database_identity(
 }
 
 #[cfg(any(unix, windows))]
-pub(crate) mod audio;
+pub mod audio;
 #[cfg(any(unix, windows))]
-mod audio_supersession;
+pub(in crate::storage) mod audio_supersession;
 #[cfg(any(unix, windows))]
-pub(crate) mod automatic;
+pub mod automatic;
 #[cfg(any(unix, windows))]
-mod completion;
+pub(in crate::storage) mod completion;
 pub(in crate::storage) mod database;
 #[cfg(any(unix, windows))]
 mod directory_scope;
@@ -34,21 +34,21 @@ pub(in crate::storage) mod fs;
 #[cfg(any(unix, windows))]
 mod intent;
 #[cfg(any(unix, windows))]
-pub(crate) mod models;
+pub mod models;
 #[cfg(any(unix, windows))]
-pub(crate) mod operations;
+pub mod operations;
 #[cfg(any(target_os = "macos", windows))]
-pub(crate) mod relocation;
+pub mod relocation;
 #[cfg(any(unix, windows))]
-mod removal;
+pub(in crate::storage) mod removal;
 #[cfg(any(unix, windows))]
 mod renewal;
 #[cfg(any(target_os = "macos", windows))]
-pub(crate) mod salvage_source;
+pub mod salvage_source;
 #[cfg(any(unix, windows))]
 pub(in crate::storage) mod startup;
 #[cfg(any(unix, windows))]
-pub(crate) mod verification;
+pub mod verification;
 
 #[cfg(all(test, unix))]
 mod fence_tests;
@@ -61,7 +61,7 @@ mod tests;
 
 /// Reset workspaces use the same handle-bound, no-link traversal as deletion.
 #[cfg(any(target_os = "macos", windows))]
-pub(crate) fn remove_reset_workspace(
+pub fn remove_reset_workspace(
     path: &std::path::Path,
     expected: (u64, u64, u64),
 ) -> Result<(), String> {

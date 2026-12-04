@@ -1,9 +1,9 @@
 use super::*;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use rusqlite::TransactionBehavior;
 use rusqlite::{types::ValueRef, Params, Transaction};
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommittedAnalysis {
@@ -13,7 +13,7 @@ pub struct CommittedAnalysis {
 }
 
 impl Storage {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn commit_analysis_candidate(
         &self,
         meeting_id: &str,

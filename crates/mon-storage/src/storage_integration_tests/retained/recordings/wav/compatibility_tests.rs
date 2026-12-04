@@ -61,8 +61,9 @@ fn partially_recovered_wav_roundtrips_through_portable_backup_without_its_broken
     assert_eq!(std::fs::read(base.join("recording.wav")).unwrap(), original);
 }
 
-#[test]
-fn recovered_audio_deletion_distinguishes_registered_output_from_retained_native_source() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn recovered_audio_deletion_distinguishes_registered_output_from_retained_native_source(
+) {
     use crate::storage::deletion::audio::{operations::Prepared, Census, Disposition};
     for include_original in [false, true] {
         let (_root, storage, session, base, original) = partial_fixture();

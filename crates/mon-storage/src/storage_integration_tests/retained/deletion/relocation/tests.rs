@@ -19,6 +19,7 @@ struct Fixture {
     operation: String,
 }
 impl Fixture {
+    #[cfg(feature = "test-support")]
     fn new(completed: bool) -> Self {
         let base = tempfile::tempdir().unwrap();
         let storage = Storage::open(base.path().join("root")).unwrap();
@@ -171,8 +172,9 @@ fn capture(storage: &Storage) -> Source {
     .unwrap()
 }
 
-#[test]
-fn deletion_relocation_immutable_stamp_retains_consent_and_target_but_not_typed_progress_or_fk() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_relocation_immutable_stamp_retains_consent_and_target_but_not_typed_progress_or_fk(
+) {
     let f = Fixture::new(true);
     let db = f.storage.connection.lock().unwrap();
     let row = db.query_row("SELECT rowid,id,meeting_id,kind,state,restore_batch_id,target_manifest_json,target_hash,consent_at,progress_json,error_code,created_at,updated_at FROM maintenance_operations WHERE id=?1", [&f.operation], operation_row).unwrap();
@@ -203,8 +205,9 @@ fn deletion_relocation_immutable_stamp_retains_consent_and_target_but_not_typed_
     assert_ne!(row_hash(&changed).unwrap(), row_hash(&row).unwrap());
 }
 
-#[test]
-fn deletion_relocation_completed_audio_seals_every_row_and_proof_without_consent_rewrite() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_relocation_completed_audio_seals_every_row_and_proof_without_consent_rewrite(
+) {
     let f = Fixture::new(true);
     let original = f.original();
     let snapshot = f
@@ -253,8 +256,9 @@ fn deletion_relocation_completed_audio_seals_every_row_and_proof_without_consent
     );
 }
 
-#[test]
-fn deletion_relocation_kept_audio_and_meeting_are_preserved_and_not_resumable_consent() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_relocation_kept_audio_and_meeting_are_preserved_and_not_resumable_consent(
+) {
     let f = Fixture::new(false);
     let c = files::Census::capture(
         &f.storage,
@@ -297,8 +301,9 @@ fn deletion_relocation_kept_audio_and_meeting_are_preserved_and_not_resumable_co
     .is_err());
 }
 
-#[test]
-fn deletion_relocation_full_deletion_retains_supersession_and_detached_original_audio() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_relocation_full_deletion_retains_supersession_and_detached_original_audio(
+) {
     let f = Fixture::new(true);
     f.full_delete();
     let before = f.original();
@@ -316,8 +321,9 @@ fn deletion_relocation_full_deletion_retains_supersession_and_detached_original_
     assert!(f.storage.get_meeting(&f.other).unwrap().is_some());
 }
 
-#[test]
-fn deletion_relocation_refuses_reappearance_after_completed_audio_or_full_deletion() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_relocation_refuses_reappearance_after_completed_audio_or_full_deletion(
+) {
     for full in [false, true] {
         let f = Fixture::new(true);
         if full {
@@ -358,8 +364,9 @@ fn deletion_relocation_refuses_reappearance_after_completed_audio_or_full_deleti
     }
 }
 
-#[test]
-fn deletion_relocation_unknown_recovered_or_corrupt_completed_record_is_not_a_success_hint() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_relocation_unknown_recovered_or_corrupt_completed_record_is_not_a_success_hint(
+) {
     for recovered in [false, true] {
         let f = Fixture::new(true);
         {
@@ -391,8 +398,9 @@ fn deletion_relocation_unknown_recovered_or_corrupt_completed_record_is_not_a_su
     }
 }
 
-#[test]
-fn deletion_relocation_cancel_and_source_reappearance_invalidate_without_removing_new_files() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_relocation_cancel_and_source_reappearance_invalidate_without_removing_new_files(
+) {
     let f = Fixture::new(true);
     let before = f.original();
     let snapshot = f
@@ -456,8 +464,9 @@ fn deletion_relocation_over_limit_is_rejected_before_typed_scan_without_temp_or_
     );
 }
 
-#[test]
-fn deletion_relocation_envelope_refuses_missing_changed_or_version_downgraded_native_seal() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_relocation_envelope_refuses_missing_changed_or_version_downgraded_native_seal(
+) {
     let f = Fixture::new(true);
     let snapshot = f
         .storage
@@ -510,8 +519,9 @@ fn deletion_relocation_no_native_history_keeps_exact_version_three_shape_and_rej
         .is_err());
 }
 
-#[test]
-fn deletion_relocation_row_and_path_hashes_bind_nulls_consent_and_logical_proof_names() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_relocation_row_and_path_hashes_bind_nulls_consent_and_logical_proof_names(
+) {
     let f = Fixture::new(false);
     let source = capture(&f.storage);
     let db = f.storage.connection.lock().unwrap();
@@ -576,8 +586,9 @@ fn deletion_relocation_row_and_path_hashes_bind_nulls_consent_and_logical_proof_
     assert_eq!(std::fs::read(&f.audio).unwrap(), b"SYNTHETIC AUDIO BODY");
 }
 
-#[test]
-fn deletion_relocation_source_root_or_kept_parent_symlink_cannot_be_adopted() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_relocation_source_root_or_kept_parent_symlink_cannot_be_adopted()
+{
     let f = Fixture::new(false);
     let before = f.original();
     let directory = f.audio.parent().unwrap();
@@ -595,8 +606,9 @@ fn deletion_relocation_source_root_or_kept_parent_symlink_cannot_be_adopted() {
     );
 }
 
-#[test]
-fn deletion_relocation_approved_model_root_is_required_for_kept_and_completed_history() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_relocation_approved_model_root_is_required_for_kept_and_completed_history(
+) {
     for completed in [false, true] {
         let mut f = super::super::models::tests::Fixture::new();
         let actual_root = f.storage.root().to_owned();
@@ -687,8 +699,9 @@ fn deletion_relocation_approved_model_root_is_required_for_kept_and_completed_hi
     }
 }
 
-#[test]
-fn deletion_repeat_moves_flat_identity_history_has_per_record_and_aggregate_caps() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deletion_repeat_moves_flat_identity_history_has_per_record_and_aggregate_caps(
+) {
     let f = Fixture::new(true);
     let before = f.original();
     let mut source = capture(&f.storage);

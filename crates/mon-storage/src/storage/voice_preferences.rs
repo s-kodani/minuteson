@@ -1,7 +1,7 @@
 use super::*;
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct VoiceMatchingPreferences {
+pub struct VoiceMatchingPreferences {
     pub similarity_threshold_milli: u32,
     pub margin_threshold_milli: u32,
 }
@@ -14,7 +14,7 @@ impl Default for VoiceMatchingPreferences {
     }
 }
 impl VoiceMatchingPreferences {
-    pub(crate) fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> Result<(), String> {
         if [self.similarity_threshold_milli, self.margin_threshold_milli]
             .iter()
             .any(|v| *v > 1000 || *v % 10 != 0)
@@ -23,7 +23,7 @@ impl VoiceMatchingPreferences {
         }
         Ok(())
     }
-    pub(crate) fn accepts(&self, score: f64, runner_up: Option<f64>, clean: bool) -> bool {
+    pub fn accepts(&self, score: f64, runner_up: Option<f64>, clean: bool) -> bool {
         clean
             && score.is_finite()
             && score + 1e-12 >= self.similarity_threshold_milli as f64 / 1000.
@@ -42,13 +42,13 @@ impl VoiceMatchingPreferences {
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Snapshot {
+pub struct Snapshot {
     pub id: String,
     pub payload: VoiceMatchingPreferences,
     pub lock_version: i64,
 }
 impl Storage {
-    pub(crate) fn voice_matching_preferences(&self) -> Result<Snapshot, String> {
+    pub fn voice_matching_preferences(&self) -> Result<Snapshot, String> {
         let connection = self
             .connection
             .lock()
@@ -56,7 +56,7 @@ impl Storage {
         load(&connection)
     }
 
-    pub(crate) fn save_voice_matching_preferences(
+    pub fn save_voice_matching_preferences(
         &self,
         expected_version: i64,
         payload: VoiceMatchingPreferences,

@@ -21,7 +21,7 @@ pub use mon_core::job::{ExecutionProgress, JobKind, JobSnapshot, JobSpec, JobSta
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct NotificationJob {
+pub struct NotificationJob {
     #[serde(flatten)]
     pub job: JobSnapshot,
     pub meeting_title: String,
@@ -37,7 +37,7 @@ pub(crate) struct AnalysisOperation {
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct NotificationOutput {
+pub struct NotificationOutput {
     pub job: JobSnapshot,
     pub content_hash: String,
     pub publication_state: String,
@@ -47,7 +47,7 @@ pub(crate) struct NotificationOutput {
 impl Storage {
     // Read the exact output, not the UI's bounded candidate history. One
     // transaction binds the immutable job, meeting ownership and stored hash.
-    pub(crate) fn notification_output(&self, job_id: &str) -> Result<NotificationOutput, String> {
+    pub fn notification_output(&self, job_id: &str) -> Result<NotificationOutput, String> {
         uuid::Uuid::parse_str(job_id).map_err(|_| "解析通知のジョブIDが不正です")?;
         let mut db = self
             .connection
@@ -64,7 +64,7 @@ impl Storage {
         NotificationCheck::new(&tx, job, spec, checkpoint).verify()
     }
 
-    pub(crate) fn resume_recording_jobs(&self) -> Result<(), String> {
+    pub fn resume_recording_jobs(&self) -> Result<(), String> {
         let ids = {
             let connection = self
                 .connection
@@ -91,7 +91,7 @@ impl Storage {
         Ok(())
     }
 
-    pub(crate) fn pause_for_exit(&self) -> Result<(), String> {
+    pub fn pause_for_exit(&self) -> Result<(), String> {
         let db = self
             .connection
             .lock()
@@ -110,7 +110,7 @@ impl Storage {
         let audio = unreserved_audio_job_sql(&db, "processing_jobs")?;
         JobStore::pause_running_for_exit(&db, &unreserved, &audio)
     }
-    pub(crate) fn enqueue_job(&self, spec: JobSpec) -> Result<JobSnapshot, String> {
+    pub fn enqueue_job(&self, spec: JobSpec) -> Result<JobSnapshot, String> {
         let mut connection = self
             .connection
             .lock()
@@ -124,27 +124,24 @@ impl Storage {
         Ok(snapshot)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn acquire_next_job(&self) -> Result<Option<JobSnapshot>, String> {
         self.acquire_job_kind(None)
     }
 
-    #[cfg(test)]
-    pub(crate) fn acquire_job_kind(
-        &self,
-        kind: Option<JobKind>,
-    ) -> Result<Option<JobSnapshot>, String> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn acquire_job_kind(&self, kind: Option<JobKind>) -> Result<Option<JobSnapshot>, String> {
         self.acquire_filtered_job(kind)
             .map(|v| v.map(|(job, _)| job))
     }
 
-    #[cfg(test)]
-    pub(crate) fn acquire_local_inference_job(&self) -> Result<Option<JobSnapshot>, String> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn acquire_local_inference_job(&self) -> Result<Option<JobSnapshot>, String> {
         self.acquire_filtered_job(None)
             .map(|v| v.map(|(job, _)| job))
     }
 
-    pub(crate) fn acquire_owned_inference_job(
+    pub fn acquire_owned_inference_job(
         &self,
     ) -> Result<Option<(JobSnapshot, super::meeting_access::MeetingWork)>, String> {
         if self.require_model_storage().is_err() {
@@ -331,7 +328,7 @@ impl Storage {
         Ok(snapshot)
     }
 
-    pub(crate) fn set_completion_progress(
+    pub fn set_completion_progress(
         &self,
         id: &str,
         value: ExecutionProgress,
@@ -340,11 +337,11 @@ impl Storage {
         let job = self.get_job(id)?;
         self.job_store.set_completion_progress(id, job, value)
     }
-    pub(crate) fn clear_completion_progress(&self, id: &str) {
+    pub fn clear_completion_progress(&self, id: &str) {
         self.job_store.clear_completion_progress(id)
     }
 
-    pub(crate) fn get_job(&self, job_id: &str) -> Result<JobSnapshot, String> {
+    pub fn get_job(&self, job_id: &str) -> Result<JobSnapshot, String> {
         let connection = self
             .connection
             .lock()
@@ -352,7 +349,7 @@ impl Storage {
         self.job_store.get_job(&connection, job_id)
     }
 
-    pub(crate) fn job_is_running(&self, job_id: &str) -> Result<bool, String> {
+    pub fn job_is_running(&self, job_id: &str) -> Result<bool, String> {
         let connection = self
             .connection
             .lock()
@@ -360,7 +357,7 @@ impl Storage {
         JobStore::job_is_running(&connection, job_id)
     }
 
-    pub(crate) fn list_jobs(&self, meeting_id: &str) -> Result<Vec<JobSnapshot>, String> {
+    pub fn list_jobs(&self, meeting_id: &str) -> Result<Vec<JobSnapshot>, String> {
         let connection = self
             .connection
             .lock()
@@ -371,10 +368,7 @@ impl Storage {
     /// Read-only notification census, independent of the selected meeting and
     /// the UI's 100-row history. Keep watched work after it becomes terminal,
     /// even when newer work in the same meeting has already been queued.
-    pub(crate) fn notification_jobs(
-        &self,
-        watched: &[String],
-    ) -> Result<Vec<NotificationJob>, String> {
+    pub fn notification_jobs(&self, watched: &[String]) -> Result<Vec<NotificationJob>, String> {
         if watched.iter().any(|id| uuid::Uuid::parse_str(id).is_err()) {
             return Err("解析通知の追跡対象が不正です".into());
         }
@@ -439,7 +433,7 @@ impl Storage {
         Ok(jobs)
     }
 
-    pub(crate) fn fixed_job_input(&self, job_id: &str) -> Result<(JobSpec, Option<Value>), String> {
+    pub fn fixed_job_input(&self, job_id: &str) -> Result<(JobSpec, Option<Value>), String> {
         let mut connection = self
             .connection
             .lock()
@@ -452,7 +446,7 @@ impl Storage {
 
     // Expensive file verification occurs before this transaction. Recheck the
     // exact DB snapshot before copying only its durable checkpoint references.
-    pub(crate) fn enqueue_retry_job(
+    pub fn enqueue_retry_job(
         &self,
         source: &JobSnapshot,
         verified_spec: &JobSpec,
@@ -494,7 +488,7 @@ impl Storage {
     // Retry parameters remain byte-for-byte fixed, including the original
     // generation request's operation ID. Resolve it through verified lineage,
     // rather than weakening the envelope's operation binding.
-    pub(crate) fn fixed_job_initial_operation(&self, job_id: &str) -> Result<String, String> {
+    pub fn fixed_job_initial_operation(&self, job_id: &str) -> Result<String, String> {
         let mut db = self
             .connection
             .lock()
@@ -505,11 +499,7 @@ impl Storage {
         JobStore::fixed_job_initial_operation(&tx, job_id)
     }
 
-    pub(crate) fn request_job_pause(
-        &self,
-        job_id: &str,
-        reason: &str,
-    ) -> Result<JobSnapshot, String> {
+    pub fn request_job_pause(&self, job_id: &str, reason: &str) -> Result<JobSnapshot, String> {
         if !matches!(reason, "user" | "recording" | "exit") {
             return Err("一時停止理由が不正です".into());
         }
@@ -569,7 +559,7 @@ mod retry_tests;
 mod tests;
 
 impl Storage {
-    pub(crate) fn optimization_version_for_operation(
+    pub fn optimization_version_for_operation(
         &self,
         meeting: &str,
         operation: &str,

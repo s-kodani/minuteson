@@ -7,7 +7,7 @@ impl Storage {
     // admission. Opening or cancelling UI preparation never calls this method.
     // Existing IDs are rejected, not adopted or overwritten. Lost replies are
     // reconciled by reading the known ID; capture is never automatically replayed.
-    pub(crate) fn create_recording_draft(&self, id: &str, title: &str) -> Result<Meeting, String> {
+    pub fn create_recording_draft(&self, id: &str, title: &str) -> Result<Meeting, String> {
         self.require_data_writable()?;
         let parsed = Uuid::parse_str(id).map_err(|_| "録音準備の識別子が不正です")?;
         if parsed.get_version_num() != 4

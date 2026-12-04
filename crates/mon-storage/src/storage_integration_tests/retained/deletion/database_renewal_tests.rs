@@ -1,15 +1,18 @@
 //! Synthetic filesystem/SQLite only, with actual shared admission and fences.
 use super::*;
-use crate::analysis_worker::{data_maintenance::DataMaintenanceLease, AnalysisController};
+use crate::analysis_worker::data_maintenance::DataMaintenanceLease;
+use crate::analysis_worker::AnalysisController;
 use crate::storage::deletion::{fence, operations, renewal};
 
+#[cfg(feature = "test-support")]
 fn lease() -> DataMaintenanceLease {
     AnalysisController::default()
         .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
         .unwrap()
 }
-#[test]
-fn database_renewal_retains_old_generation_root_reservation_created_after_plan_switch() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn database_renewal_retains_old_generation_root_reservation_created_after_plan_switch(
+) {
     let f = Fixture::new();
     let original = at_database_phase(&f, Phase::Finished);
     let progress = root_json(&f);
@@ -60,8 +63,9 @@ fn reappear(f: &Fixture, bytes: &[u8]) {
     std::fs::write(&f.file, bytes).unwrap();
 }
 
-#[test]
-fn database_renewal_reserved_sibling_and_coexisting_tree_require_new_consent_in_all_sql_stages() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn database_renewal_reserved_sibling_and_coexisting_tree_require_new_consent_in_all_sql_stages(
+) {
     for phase in [Phase::RowsPending, Phase::RowsDeleted, Phase::Finished] {
         let f = Fixture::new();
         let original = at_database_phase(&f, phase);
@@ -152,8 +156,8 @@ fn database_renewal_reserved_sibling_and_coexisting_tree_require_new_consent_in_
     }
 }
 
-#[test]
-fn database_renewal_after_cold_completion_retains_actual_restart_fenced_admission_for_new_pending_plan(
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn database_renewal_after_cold_completion_retains_actual_restart_fenced_admission_for_new_pending_plan(
 ) {
     let f = Fixture::new();
     at_database_phase(&f, Phase::RowsDeleted);
@@ -246,9 +250,9 @@ fn database_renewal_after_cold_completion_retains_actual_restart_fenced_admissio
     assert_eq!(std::fs::read(&f.other_file).unwrap(), b"KEEP OTHER AUDIO");
 }
 
-#[test]
-fn database_renewal_residual_file_boundaries_cold_resume_preserve_staging_and_completed_sql_state()
-{
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn database_renewal_residual_file_boundaries_cold_resume_preserve_staging_and_completed_sql_state(
+) {
     for phase in [Phase::RowsDeleted, Phase::Finished] {
         for point in ["staged", "unlinked", "rootRenamed", "filesRemoved"] {
             let f = Fixture::new();
@@ -350,6 +354,7 @@ fn audits(f: &Fixture) -> i64 {
         )
         .unwrap()
 }
+#[cfg(feature = "test-support")]
 fn accept(f: &Fixture, receipt: &Receipt) -> removal::Receipt {
     let review = renewal::Review::capture_database(
         &f.f.storage,
@@ -368,9 +373,9 @@ fn accept(f: &Fixture, receipt: &Receipt) -> removal::Receipt {
     .unwrap()
 }
 
-#[test]
-fn database_renewal_all_three_stages_preserve_original_evidence_and_resume_without_row_recreation()
-{
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn database_renewal_all_three_stages_preserve_original_evidence_and_resume_without_row_recreation(
+) {
     for phase in [Phase::RowsPending, Phase::RowsDeleted, Phase::Finished] {
         let f = Fixture::new();
         let original = at_database_phase(&f, phase);
@@ -478,8 +483,9 @@ fn database_renewal_all_three_stages_preserve_original_evidence_and_resume_witho
     }
 }
 
-#[test]
-fn database_renewal_cancellation_rolls_back_audit_and_plan_at_all_precommit_boundaries() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn database_renewal_cancellation_rolls_back_audit_and_plan_at_all_precommit_boundaries(
+) {
     for phase in [Phase::RowsDeleted, Phase::Finished] {
         for point in [
             "reviewIntentStored",
@@ -527,8 +533,9 @@ fn database_renewal_cancellation_rolls_back_audit_and_plan_at_all_precommit_boun
     }
 }
 
-#[test]
-fn database_renewal_committed_cancel_cold_reopen_retains_stage_and_scoped_or_history_fence() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn database_renewal_committed_cancel_cold_reopen_retains_stage_and_scoped_or_history_fence(
+) {
     for phase in [Phase::RowsPending, Phase::RowsDeleted, Phase::Finished] {
         let f = Fixture::new();
         let original = at_database_phase(&f, phase);
@@ -617,8 +624,9 @@ fn database_renewal_committed_cancel_cold_reopen_retains_stage_and_scoped_or_his
     }
 }
 
-#[test]
-fn database_renewal_chained_reviews_preserve_monotonic_row_and_purge_stages() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn database_renewal_chained_reviews_preserve_monotonic_row_and_purge_stages()
+{
     let f = Fixture::new();
     let first = at_database_phase(&f, Phase::RowsPending);
     let fixed = evidence(&f);
@@ -717,9 +725,9 @@ fn database_renewal_chained_reviews_preserve_monotonic_row_and_purge_stages() {
     f.unaffected();
 }
 
-#[test]
-fn database_renewal_rejects_downgraded_or_forgotten_phase_and_does_not_revert_completed_sql_state()
-{
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn database_renewal_rejects_downgraded_or_forgotten_phase_and_does_not_revert_completed_sql_state(
+) {
     let f = Fixture::new();
     let original = at_database_phase(&f, Phase::Finished);
     reappear(&f, b"KEEP INVALID PLAN FILE");
@@ -780,8 +788,8 @@ fn database_renewal_rejects_downgraded_or_forgotten_phase_and_does_not_revert_co
     f.unaffected();
 }
 
-#[test]
-fn database_renewal_native_preview_requires_new_id_and_unknown_decision_then_finishes_each_db_stage(
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn database_renewal_native_preview_requires_new_id_and_unknown_decision_then_finishes_each_db_stage(
 ) {
     for phase in [Phase::RowsPending, Phase::RowsDeleted, Phase::Finished] {
         let f = Fixture::new();
@@ -861,8 +869,8 @@ fn database_renewal_native_preview_requires_new_id_and_unknown_decision_then_fin
     }
 }
 
-#[test]
-fn database_renewal_native_cancel_after_publication_reloads_fixed_stage_and_does_not_reconsent_on_retry(
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn database_renewal_native_cancel_after_publication_reloads_fixed_stage_and_does_not_reconsent_on_retry(
 ) {
     let f = Fixture::new();
     at_database_phase(&f, Phase::Finished);
@@ -925,8 +933,9 @@ fn database_renewal_native_cancel_after_publication_reloads_fixed_stage_and_does
     f.unaffected();
 }
 
-#[test]
-fn database_renewal_refuses_changed_review_and_cancelled_actual_lease_without_new_audit() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn database_renewal_refuses_changed_review_and_cancelled_actual_lease_without_new_audit(
+) {
     let f = Fixture::new();
     let original = at_database_phase(&f, Phase::RowsDeleted);
     reappear(&f, b"FIRST REVIEW");

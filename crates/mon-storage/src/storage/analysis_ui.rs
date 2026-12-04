@@ -17,7 +17,7 @@ pub struct MinutesSource {
 }
 
 impl Storage {
-    pub(crate) fn minutes_source(&self, meeting_id: &str) -> Result<MinutesSource, String> {
+    pub fn minutes_source(&self, meeting_id: &str) -> Result<MinutesSource, String> {
         let mut connection = self
             .connection
             .lock()

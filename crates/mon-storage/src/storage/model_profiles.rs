@@ -6,12 +6,12 @@ use mon_models::placement::PlacementRecord;
 use mon_models::{compatibility::CheckState, placement::canonical_id};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) mod jobs;
+pub mod jobs;
 pub(in crate::storage) mod portable;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum ProfileName {
+pub enum ProfileName {
     Standard,
     HighAccuracy,
 }
@@ -301,7 +301,7 @@ pub(crate) struct ComponentView {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct ProfileView {
+pub struct ProfileView {
     pub name: ProfileName,
     pub id: Option<String>,
     pub profile_version: i64,
@@ -310,7 +310,7 @@ pub(crate) struct ProfileView {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct ApplyPreview {
+pub struct ApplyPreview {
     pub schema_version: u32,
     pub profile: ProfileName,
     pub package_id: String,
@@ -721,7 +721,7 @@ fn save_selected(db: &Connection, preview: &ApplyPreview) -> Result<(), String> 
     Ok(())
 }
 impl Storage {
-    pub(crate) fn model_profiles(&self) -> Result<Vec<ProfileView>, String> {
+    pub fn model_profiles(&self) -> Result<Vec<ProfileView>, String> {
         let db = self
             .connection
             .lock()
@@ -757,7 +757,7 @@ impl Storage {
             None,
         )
     }
-    pub(crate) fn preview_model_profile_with_vad(
+    pub fn preview_model_profile_with_vad(
         &self,
         name: ProfileName,
         record: &PlacementRecord,
@@ -786,7 +786,7 @@ impl Storage {
             whisper_vad_options,
         )
     }
-    pub(crate) fn apply_model_profile(
+    pub fn apply_model_profile(
         &self,
         operation: &str,
         expected: &ApplyPreview,
@@ -951,10 +951,7 @@ pub(in crate::storage) fn current_packages(db: &Connection) -> Result<BTreeSet<S
     Ok(packages)
 }
 
-#[cfg(all(test, unix))]
-#[path = "../storage_integration_tests/retained/model_profiles/tests.rs"]
-pub(in crate::storage) mod tests;
-
-#[cfg(test)]
+// Retained integration tests hosted by mon-desktop `storage_integration_tests::retained::tests` (model_profiles/tests.rs).
+#[cfg(any(test, feature = "test-support"))]
 #[path = "../storage_integration_tests/retained/model_profiles/availability_tests.rs"]
-mod availability_tests;
+pub(in crate::storage) mod availability_tests;

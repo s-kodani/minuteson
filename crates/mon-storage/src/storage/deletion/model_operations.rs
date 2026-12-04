@@ -1,5 +1,5 @@
 //! Server-held model deletion selections. IDs and serialized views are not permits.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use super::capture;
 use super::intent::{
     self,
@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Preview {
+pub struct Preview {
     pub scope_mode: &'static str,
     pub target_directory: PathBuf,
     pub confirmation_id: String,
@@ -50,7 +50,7 @@ pub(crate) struct Preview {
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Receipt {
+pub struct Receipt {
     pub operation_id: String,
     pub package_id: String,
     pub body_deleted: bool,
@@ -60,7 +60,7 @@ pub(crate) struct Receipt {
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Item {
+pub struct Item {
     pub operation_id: String,
     pub state: String,
     pub package_id: Option<String>,
@@ -71,7 +71,7 @@ pub(crate) struct Item {
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Listing {
+pub struct Listing {
     pub items: Vec<Item>,
     pub write_blocked: bool,
     pub restart_required: bool,
@@ -149,7 +149,7 @@ impl Target {
         }
     }
 }
-pub(crate) struct Prepared {
+pub struct Prepared {
     preview: Preview,
     root: PathBuf,
     target: Target,
@@ -173,7 +173,7 @@ fn pending_review_blocker(storage: &Storage) -> Option<&'static str> {
     }
 }
 
-pub(crate) fn authorize_review(storage: &Storage, operation: Option<&str>) -> Result<(), String> {
+pub fn authorize_review(storage: &Storage, operation: Option<&str>) -> Result<(), String> {
     if let Some(id) = operation {
         if let Some(reason) = pending_review_blocker(storage) {
             return Err(reason.into());
@@ -234,12 +234,12 @@ fn load(storage: &Storage, root: &Path, operation: &str) -> Result<Target, Strin
     Ok(target)
 }
 impl Storage {
-    pub(crate) fn list_model_deletion_items(&self) -> Result<Listing, String> {
+    pub fn list_model_deletion_items(&self) -> Result<Listing, String> {
         listing(self, &self.native_models_root)
     }
 }
 
-pub(crate) fn listing(storage: &Storage, root: &Path) -> Result<Listing, String> {
+pub fn listing(storage: &Storage, root: &Path) -> Result<Listing, String> {
     let rows = {
         let db = storage.connection.observed_lock()?;
         storage.managed_anchor.verify()?;
@@ -420,7 +420,7 @@ impl Prepared {
             target,
         })
     }
-    pub(crate) fn fresh_directory(
+    pub fn fresh_directory(
         storage: &Storage,
         root: &Path,
         package: &str,
@@ -444,8 +444,8 @@ impl Prepared {
             target,
         })
     }
-    #[cfg(test)]
-    pub(crate) fn fresh(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn fresh(
         storage: &Storage,
         root: &Path,
         package: &str,
@@ -476,7 +476,7 @@ impl Prepared {
             target,
         })
     }
-    pub(crate) fn pending(
+    pub fn pending(
         storage: &Storage,
         root: &Path,
         operation: &str,
@@ -494,7 +494,7 @@ impl Prepared {
             check,
         )
     }
-    pub(crate) fn preview(&self) -> Preview {
+    pub fn preview(&self) -> Preview {
         self.preview.clone()
     }
     fn confirmation(&self, id: &str) -> Result<(), String> {
@@ -504,7 +504,7 @@ impl Prepared {
             Err("モデル削除の確認内容が変更されています。現在の一覧を再確認してください".into())
         }
     }
-    pub(crate) fn refresh(
+    pub fn refresh(
         &mut self,
         storage: &Storage,
         lease: &dyn MaintenanceAdmission,
@@ -540,7 +540,7 @@ impl Prepared {
         )?;
         Ok(())
     }
-    pub(crate) fn review_remaining(
+    pub fn review_remaining(
         &mut self,
         storage: &Storage,
         lease: &dyn MaintenanceAdmission,
@@ -568,7 +568,7 @@ impl Prepared {
         )?;
         Ok(())
     }
-    pub(crate) fn execute(
+    pub fn execute(
         &mut self,
         storage: &Storage,
         lease: &dyn MaintenanceAdmission,
@@ -691,7 +691,7 @@ impl Prepared {
             restart_required: storage.restart_required(),
         }
     }
-    pub(crate) fn keep(
+    pub fn keep(
         &mut self,
         storage: &Storage,
         lease: &dyn MaintenanceAdmission,

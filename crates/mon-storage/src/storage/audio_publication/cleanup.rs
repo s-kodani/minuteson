@@ -49,7 +49,7 @@ fn recorded_matches(saved: &Identity, current: &Identity, strict: bool) -> bool 
 
 fn remove_admitted(path: &Path, observed: &Metadata) -> Result<(), String> {
     let current = crate::native_fs::symlink_metadata(path).map_err(|e| e.to_string())?;
-    #[cfg(all(test, target_os = "macos"))]
+    #[cfg(all(any(test, feature = "test-support"), target_os = "macos"))]
     if Identity::read(observed)?
         != Identity::read(&current)?.perturb_relocation_identity("audio-cleanup-live")
     {
@@ -441,7 +441,7 @@ pub(super) fn finish(
         let identity = expected.identity.clone();
         #[cfg(any(target_os = "macos", windows))]
         let mut identity = identity;
-        #[cfg(all(test, target_os = "macos"))]
+        #[cfg(all(any(test, feature = "test-support"), target_os = "macos"))]
         if resume {
             identity = identity.perturb_relocation_identity("audio-cleanup-saved");
         }

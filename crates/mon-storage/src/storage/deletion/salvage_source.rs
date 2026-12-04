@@ -8,13 +8,13 @@ use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Target {
-    pub(crate) relative: String,
+pub struct Target {
+    pub relative: String,
     parent: Identity,
-    pub(crate) proof: Proof,
+    pub proof: Proof,
 }
 
-pub(crate) struct Parent {
+pub struct Parent {
     directory: Directory,
     path: PathBuf,
 }
@@ -36,7 +36,7 @@ fn directory<'a>(root: &Path, relative: &'a str) -> Result<(Parent, &'a str), St
     Err("元ファイル名が不正です".into())
 }
 
-pub(crate) fn managed_audio(relative: &str) -> bool {
+pub fn managed_audio(relative: &str) -> bool {
     let uuid = |text: &str| uuid::Uuid::parse_str(text).is_ok_and(|id| id.to_string() == text);
     let wav = |text: &str| text.strip_suffix(".wav").is_some_and(uuid);
     match relative.split('/').collect::<Vec<_>>().as_slice() {
@@ -58,7 +58,7 @@ pub(crate) fn managed_audio(relative: &str) -> bool {
 }
 
 impl Target {
-    pub(crate) fn capture(root: &Path, relative: &str) -> Result<Option<Self>, String> {
+    pub fn capture(root: &Path, relative: &str) -> Result<Option<Self>, String> {
         let (parent, leaf) = directory(root, relative)?;
         Ok(parent.observe(leaf)?.map(|proof| Self {
             relative: relative.into(),
@@ -67,7 +67,7 @@ impl Target {
         }))
     }
 
-    pub(crate) fn validate(&self, device: u64) -> Result<(), String> {
+    pub fn validate(&self, device: u64) -> Result<(), String> {
         self.parent.validate(true)?;
         self.proof.validate(false)?;
         if !mon_models::package::relative(&self.relative)
@@ -79,7 +79,7 @@ impl Target {
         Ok(())
     }
 
-    pub(crate) fn parent<'a>(&'a self, root: &Path) -> Result<(Parent, &'a str), String> {
+    pub fn parent<'a>(&'a self, root: &Path) -> Result<(Parent, &'a str), String> {
         let (parent, leaf) = directory(root, &self.relative)?;
         parent.directory.verify_identity(&self.parent)?;
         Ok((parent, leaf))
@@ -87,7 +87,7 @@ impl Target {
 }
 
 impl Parent {
-    pub(crate) fn observe(&self, leaf: &str) -> Result<Option<Proof>, String> {
+    pub fn observe(&self, leaf: &str) -> Result<Option<Proof>, String> {
         self.directory.verify()?;
         let proof = match native_fs::symlink_metadata(self.path.join(leaf)) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
@@ -108,15 +108,15 @@ impl Parent {
         Ok(proof)
     }
 
-    pub(crate) fn reserve(&self, leaf: &str, staged: &str) -> Result<(), String> {
+    pub fn reserve(&self, leaf: &str, staged: &str) -> Result<(), String> {
         self.directory.rename_exclusive(leaf, staged)
     }
 
-    pub(crate) fn remove(&self, staged: &str, proof: &Proof) -> Result<(), String> {
+    pub fn remove(&self, staged: &str, proof: &Proof) -> Result<(), String> {
         self.directory.unlink_staged(staged, false, proof)
     }
 
-    pub(crate) fn sync(&self) -> Result<(), String> {
+    pub fn sync(&self) -> Result<(), String> {
         self.directory.sync()
     }
 }

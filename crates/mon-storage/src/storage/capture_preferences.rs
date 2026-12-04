@@ -54,7 +54,7 @@ pub(super) fn save(tx: &rusqlite::Transaction<'_>, uid: &str) -> Result<(), Stri
 }
 
 impl Storage {
-    pub(crate) fn selected_microphone_uid(&self) -> Result<Option<String>, String> {
+    pub fn selected_microphone_uid(&self) -> Result<Option<String>, String> {
         let db = self
             .connection
             .lock()

@@ -4,10 +4,11 @@ pub(in crate::storage) mod cleanup;
 #[cfg(test)]
 #[path = "../storage_integration_tests/retained/audio_publication/cleanup_tests.rs"]
 mod cleanup_tests;
+
 mod direct;
 pub(in crate::storage) mod inputs;
 mod mix;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(in crate::storage) mod tests;
 pub(in crate::storage) mod writer;
 
@@ -15,7 +16,7 @@ impl Storage {
     pub(crate) fn finish_pending_meeting_audio(&self) -> Result<(), String> {
         self.finish_pending_audio(false)
     }
-    pub(crate) fn finish_pending_import_audio(&self) -> Result<(), String> {
+    pub fn finish_pending_import_audio(&self) -> Result<(), String> {
         self.finish_pending_audio(true)
     }
     fn finish_pending_audio(&self, imports_only: bool) -> Result<(), String> {

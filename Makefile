@@ -24,13 +24,13 @@ check: lint test build-macos-probe check-app check-browser check-caf-playback ch
 
 .PHONY: check-single-wav
 check-single-wav: build-macos-probe
-	python3 tools/mon_rust_tests.py swift_generated_single_wav_fixture_can_be_published_and_reopened -- --ignored
+	cargo test --locked -p mon-storage --lib swift_generated_single_wav_fixture_can_be_published_and_reopened -- --ignored
 
 prepare-capture-core:
 	sh probes/macos-capture/build-core.sh
 
 check-pc-only-capture: prepare-capture-core
-	python3 tools/mon_rust_tests.py swift_generated_pc_only_capture -- --ignored
+	cargo test --locked -p mon-storage --lib swift_generated_pc_only_capture -- --ignored
 
 check-recording-raw-prefix: prepare-capture-core
 	python3 tools/mon_rust_tests.py swift_dense_capture_clock_roundtrip_finalizes_replays_and_restores_over_legacy_capacity -- --ignored
@@ -55,7 +55,7 @@ check-speaker-embedding:
 	sh probes/speaker-embedding/check.sh
 
 check-capture-ending: prepare-capture-core
-	python3 tools/mon_rust_tests.py swift_generated_capture_ending -- --ignored
+	cargo test --locked -p mon-storage --lib swift_generated_capture_ending -- --ignored
 
 check-system-recovery: prepare-capture-core
 	@mon_system_dir=$$(mktemp -d /tmp/mon-system-recovery.XXXXXX) || exit 1; \
@@ -92,7 +92,7 @@ check-capture-clock: prepare-capture-core
 	@mon_clock_dir=$$(mktemp -d /tmp/mon-capture-clock.XXXXXX) || exit 1; \
 	trap 'rm -f "$$mon_clock_dir/manifest.json" "$$mon_clock_dir/microphone.caf" "$$mon_clock_dir/system.caf"; rmdir "$$mon_clock_dir"' EXIT; \
 	env MON_CAPTURE_CLOCK_FIXTURE_DIR="$$mon_clock_dir" SWIFTPM_MODULECACHE_OVERRIDE=/tmp/mon-swift-module-cache CLANG_MODULE_CACHE_PATH=/tmp/mon-clang-module-cache swift test --package-path probes/macos-capture --disable-sandbox --filter CaptureClockFixtureTests/testSwiftCaptureClockFixtureRoundTripsRealPCMAndExportsActualManifest && \
-	env MON_CAPTURE_CLOCK_FIXTURE_DIR="$$mon_clock_dir" python3 tools/mon_rust_tests.py swift_generated_capture_clock_manifest -- --ignored
+	env MON_CAPTURE_CLOCK_FIXTURE_DIR="$$mon_clock_dir" cargo test --locked -p mon-storage --lib swift_generated_capture_clock_manifest -- --ignored
 
 check-input-levels: prepare-capture-core
 	@mon_level_dir=$$(mktemp -d /tmp/mon-input-level.XXXXXX) || exit 1; \

@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
-pub(crate) fn relative(person: &str, sample: &str) -> Result<String, String> {
+pub fn relative(person: &str, sample: &str) -> Result<String, String> {
     for id in [person, sample] {
         if !Uuid::parse_str(id).is_ok_and(|v| v.to_string() == id) {
             return Err("登録音声の識別子が不正です".into());
@@ -87,7 +87,7 @@ impl Drop for Cleanup<'_> {
     }
 }
 impl Storage {
-    pub(crate) fn voice_audio_storage_state(&self) -> Result<super::AudioStorageState, String> {
+    pub fn voice_audio_storage_state(&self) -> Result<super::AudioStorageState, String> {
         let db = self
             .connection
             .lock()
@@ -310,7 +310,7 @@ impl Storage {
         }
         Ok(())
     }
-    pub(crate) fn retry_voice_audio_cleanup(&self) -> Result<(), String> {
+    pub fn retry_voice_audio_cleanup(&self) -> Result<(), String> {
         let _guard = self.lock_voice_audio()?;
         self.require_data_writable()?;
         self.recover_voice_audio()
@@ -480,11 +480,30 @@ pub(in crate::storage) fn assets(db: &Connection) -> Result<Vec<FileAsset>, Stri
     Ok(rows)
 }
 
+#[cfg(feature = "test-support")]
+pub(crate) mod test_support {
+    use super::*;
+
+    pub fn stage_voice_clip(
+        storage: &Storage,
+        person: &str,
+        sample: &str,
+        meeting: &str,
+    ) -> Result<String, String> {
+        storage
+            .stage_voice_clip(person, sample, meeting, "track", 0, 500000, &|| false)
+            .map(|clip| clip.path)
+    }
+
+    pub fn recover_voice_audio(storage: &Storage) -> Result<(), String> {
+        storage.recover_voice_audio()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::voice::tests::{fixture, register, seed_person};
-    const NEVER: fn() -> bool = || false;
+    use crate::storage::voice::test_support::fixture;
     #[test]
     fn pending_delete_remains_readable_after_restart_without_a_person_row() {
         let (root, s, _, _) = fixture();
@@ -514,74 +533,5 @@ mod tests {
         std::fs::remove_file(s.root().join(&path)).unwrap();
         s.retry_voice_audio_cleanup().unwrap();
         assert!(!s.voice_audio_storage_state().unwrap().cleanup_pending);
-    }
-    #[test]
-    fn registered_audio_survives_source_loss_reopen_and_person_rename() {
-        let (root, s, m, speaker) = fixture();
-        let person = register(&s, &m, &speaker);
-        let p = s.voice_people().unwrap().remove(0);
-        let sample = p.samples[0].id.clone();
-        assert_eq!(p.samples[0].audio_storage_state, "ready");
-        let path = relative(&person, &sample).unwrap();
-        assert!(s.root().join(&path).is_file());
-        s.connection
-            .lock()
-            .unwrap()
-            .execute("UPDATE file_assets SET state='missing'", [])
-            .unwrap();
-        s.manage_voice_person(&person, p.version, Some("新しい名前".into()), None)
-            .unwrap();
-        drop(s);
-        let s = Storage::open(root.path().into()).unwrap();
-        assert!(!s.voice_people().unwrap()[0].samples[0].source_available);
-        let mut audio = s
-            .prepare_voice_sample_audio_cancellable(&sample, &NEVER)
-            .unwrap();
-        assert_eq!(audio.total_frames(), 16000);
-        assert!(!audio.read_pcm(0, 16000).unwrap().is_empty());
-        assert!(s.root().join(path).exists());
-    }
-    #[test]
-    fn incomplete_install_is_recovered_and_deleting_sample_removes_its_file() {
-        let (_root, s, m, speaker) = fixture();
-        let person = register(&s, &m, &speaker);
-        let orphan = Uuid::new_v4().to_string();
-        let clip = s
-            .stage_voice_clip(&person, &orphan, &m, "track", 0, 500000, &NEVER)
-            .unwrap();
-        assert!(s.root().join(&clip.path).exists());
-        s.recover_voice_audio().unwrap();
-        assert!(!s.root().join(&clip.path).exists());
-        s.retry_voice_audio_cleanup().unwrap();
-        let p = s.voice_people().unwrap().remove(0);
-        let sample = &p.samples[0].id;
-        let path = s.root().join(relative(&person, sample).unwrap());
-        assert!(
-            !s.manage_voice_person(&person, p.version, None, Some(sample.clone()))
-                .unwrap()
-                .audio_cleanup_pending
-        );
-        assert!(!path.exists());
-        assert!(s.voice_people().unwrap()[0].samples.is_empty());
-    }
-    #[test]
-    fn corrupt_owned_audio_is_rejected_and_source_missing_preserves_features() {
-        let (_root, s, m, speaker) = fixture();
-        let person = register(&s, &m, &speaker);
-        let id = s.voice_people().unwrap()[0].samples[0].id.clone();
-        let path = s.root().join(relative(&person, &id).unwrap());
-        let mut bytes = std::fs::read(&path).unwrap();
-        bytes[44] ^= 1;
-        std::fs::write(path, bytes).unwrap();
-        assert!(s
-            .prepare_voice_sample_audio_cancellable(&id, &NEVER)
-            .is_err());
-        assert!(s.reserve_meeting_deletion(&m).is_err());
-        let (_root, s, _, _) = fixture();
-        seed_person(&s, "deleted-meeting");
-        s.retry_voice_audio_cleanup().unwrap();
-        let sample = s.voice_people().unwrap().remove(0).samples.remove(0);
-        assert_eq!(sample.audio_storage_state, "unavailable");
-        assert!(!sample.audio_available);
     }
 }
