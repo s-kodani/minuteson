@@ -1,6 +1,7 @@
 //! Shared streaming import for PCM WAV and strictly verified FLAC. The
 //! meeting-mix WAV reader intentionally remains restricted to its fixed format.
 use super::*;
+use mon_native::file_verification::{Fingerprint, StableFile};
 use std::io::SeekFrom;
 struct Wave {
     rate: u32,

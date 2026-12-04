@@ -33,6 +33,9 @@ overflow-checks = true
 [profile.test.package.mon-desktop]
 opt-level = 1
 
+[profile.test.package.mon-media]
+opt-level = 1
+
 # Speed up repeated real SQLite work in tests. Bundled C compilation receives
 # this package's OPT_LEVEL too. WAL/FULL, migrations and Rust checks stay intact.
 [profile.test.package.libsqlite3-sys]

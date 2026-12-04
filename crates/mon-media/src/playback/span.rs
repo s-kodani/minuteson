@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Default)]
-pub(crate) struct SpanCache(Arc<Mutex<VecDeque<(PathBuf, VerifiedAudio)>>>);
+pub struct SpanCache(Arc<Mutex<VecDeque<(PathBuf, VerifiedAudio)>>>);
 
 pub struct SpanAudio {
     pub format: PcmFormat,
@@ -139,7 +139,7 @@ impl Proof {
 impl SpanAudio {
     /// Used only by the dedicated legacy recording finalizer. No derived
     /// FLAC or concatenated CAF is needed to feed the existing clock/mixer.
-    pub(crate) fn legacy_prefix(
+    pub fn legacy_prefix(
         prefix: Arc<crate::recording_segments::Prefix>,
         first_entry: usize,
         count: usize,
@@ -188,7 +188,7 @@ impl SpanAudio {
         })
     }
 
-    pub(crate) fn deferred(
+    pub fn deferred(
         path: PathBuf,
         audio: VerifiedAudio,
         size: u64,
@@ -208,7 +208,7 @@ impl SpanAudio {
             source: Source::Deferred { proof, cache },
         })
     }
-    pub(crate) fn check_unchanged(&self) -> Result<(), String> {
+    pub fn check_unchanged(&self) -> Result<(), String> {
         match &self.source {
             Source::Open(audio) => audio.check_unchanged(),
             Source::LegacyPrefix(source) => {
@@ -231,7 +231,7 @@ impl SpanAudio {
             }
         }
     }
-    pub(crate) fn read_frames(&mut self, first: u64, frames: u64) -> Result<Vec<u8>, String> {
+    pub fn read_frames(&mut self, first: u64, frames: u64) -> Result<Vec<u8>, String> {
         match &mut self.source {
             Source::Open(audio) => audio.read_frames(first, frames),
             Source::LegacyPrefix(source) => source.read_frames(first, frames),
@@ -274,6 +274,7 @@ impl SpanAudio {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use sha2::{Digest, Sha256};
 
     #[cfg(unix)]

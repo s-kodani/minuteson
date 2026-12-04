@@ -12,14 +12,14 @@ struct Last {
     modified: SystemTime,
 }
 #[derive(Default)]
-pub(crate) struct LivePrefix {
+pub struct LivePrefix {
     prefix: RawPrefix,
     last: Option<Last>,
     closed: bool,
     invalidated: bool,
 }
 impl LivePrefix {
-    pub(crate) fn read(
+    pub fn read(
         &mut self,
         directory: &File,
         owner: &str,

@@ -2549,10 +2549,7 @@ version = "1.1.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
- "crc",
- "flacenc",
  "libc",
- "md-5 0.11.0",
  "mon-contracts",
  "mon-core",
  "mon-media",
@@ -2568,7 +2565,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
- "symphonia",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -2587,12 +2583,19 @@ dependencies = [
 name = "mon-media"
 version = "0.1.0"
 dependencies = [
+ "crc",
+ "flacenc",
+ "libc",
+ "md-5 0.11.0",
  "mon-core",
  "mon-native",
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "symphonia",
  "tempfile",
+ "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2614,6 +2617,7 @@ dependencies = [
  "bzip2",
  "flate2",
  "libc",
+ "mon-core",
  "serde",
  "serde_json",
  "sha2 0.11.1",

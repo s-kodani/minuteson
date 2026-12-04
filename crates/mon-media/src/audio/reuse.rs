@@ -1,9 +1,10 @@
 //! Job-local verified audio headers and FLAC packet indexes; never PCM or persisted data.
 use super::*;
+pub use mon_native::file_verification::{content_stamp, stamp};
 use std::cell::RefCell;
 use std::collections::HashMap;
 thread_local! {static CACHE: RefCell<Option<Cache>>=const {RefCell::new(None)};}
-pub(crate) fn release_all() {
+pub fn release_all() {
     CACHE.with(|cache| {
         if let Some(cache) = cache.borrow_mut().as_mut() {
             cache.entries.clear();
@@ -13,7 +14,7 @@ pub(crate) fn release_all() {
 }
 // Deferred sources retain immutable proofs instead of an audit descriptor for
 // every chunk. Their bounded reader cache performs the same checks on reopen.
-pub(crate) fn forget(audio: &VerifiedAudio, hash: &str) {
+pub fn forget(audio: &VerifiedAudio, hash: &str) {
     CACHE.with(|cache| {
         if let Some(cache) = cache.borrow_mut().as_mut() {
             if let Some(entry) = cache.entries.remove(&format!("{hash}:{}", audio.identity)) {
@@ -38,11 +39,11 @@ struct Entry {
     audit: std::sync::Arc<File>,
     identity: String,
 }
-pub(crate) struct Scope {
+pub struct Scope {
     owns: bool,
 }
 impl Scope {
-    pub(crate) fn enter() -> Result<Self, String> {
+    pub fn enter() -> Result<Self, String> {
         CACHE.with(|c| {
             if c.borrow().is_some() {
                 return Err("音声検証セッションが重複しています".into());
@@ -51,14 +52,14 @@ impl Scope {
             Ok(Self { owns: true })
         })
     }
-    pub(crate) fn join_or_enter() -> Result<Self, String> {
+    pub fn join_or_enter() -> Result<Self, String> {
         if CACHE.with(|c| c.borrow().is_some()) {
             Ok(Self { owns: false })
         } else {
             Self::enter()
         }
     }
-    pub(crate) fn verify(&self) -> Result<(), String> {
+    pub fn verify(&self) -> Result<(), String> {
         CACHE.with(|c| {
             if let Some(cache) = c.borrow().as_ref() {
                 for e in cache.entries.values() {
@@ -72,7 +73,7 @@ impl Scope {
             Ok(())
         })
     }
-    pub(crate) fn counts(&self) -> (usize, usize) {
+    pub fn counts(&self) -> (usize, usize) {
         CACHE.with(|c| c.borrow().as_ref().map_or((0, 0), |v| (v.hits, v.misses)))
     }
 }
@@ -84,50 +85,6 @@ impl Drop for Scope {
         CACHE.with(|c| {
             c.borrow_mut().take();
         });
-    }
-}
-pub(crate) fn stamp(m: &Metadata) -> String {
-    #[cfg(any(unix, windows))]
-    {
-        #[cfg(unix)]
-        use std::os::unix::fs::MetadataExt;
-        format!(
-            "{}:{}:{}:{}:{}:{}:{}",
-            m.dev(),
-            m.ino(),
-            m.len(),
-            m.mtime(),
-            m.mtime_nsec(),
-            m.ctime(),
-            m.ctime_nsec()
-        )
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        format!("{}:{:?}:{:?}", m.len(), m.modified(), m.created())
-    }
-}
-/// The data-bearing part of `stamp`: object identity, size and modification
-/// time. A difference only in change time (for example Windows Code Integrity
-/// recording its signature cache attribute on an executable's first image
-/// load) never proves unchanged bytes by itself; callers must re-hash first.
-pub(crate) fn content_stamp(m: &Metadata) -> String {
-    #[cfg(any(unix, windows))]
-    {
-        #[cfg(unix)]
-        use std::os::unix::fs::MetadataExt;
-        format!(
-            "{}:{}:{}:{}:{}",
-            m.dev(),
-            m.ino(),
-            m.len(),
-            m.mtime(),
-            m.mtime_nsec()
-        )
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        format!("{}:{:?}", m.len(), m.modified())
     }
 }
 pub(super) fn open(
@@ -220,7 +177,7 @@ mod tests {
         let samples: Vec<u8> = (0..20013)
             .flat_map(|i| ((i % 100) as f32 / 128.).to_le_bytes())
             .collect();
-        let bytes = crate::audio::tests::caf_fixture(48000, 1, 3, 32, 4, &samples);
+        let bytes = crate::test_support::caf_fixture(48000, 1, 3, 32, 4, &samples);
         std::fs::write(&path, &bytes).unwrap();
         let hash = mon_core::hash::sha256_hex(&bytes);
         (root, path, bytes, hash)

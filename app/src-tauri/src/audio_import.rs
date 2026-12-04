@@ -1,6 +1,6 @@
 //! Local file import. Paths never become permanent analysis dependencies.
+#[cfg(test)]
 mod mp3;
-mod pcm;
 use crate::audio::VerifiedAudio;
 #[cfg(target_os = "macos")]
 use crate::local_engine::ManagedChild;
@@ -8,7 +8,11 @@ use crate::local_engine::ManagedChild;
 use crate::local_engine::OwnedCommand;
 use crate::local_engine::{Fingerprint, StableFile};
 use crate::storage::{imports::ImportSnapshot, Storage};
-use serde::{Deserialize, Serialize};
+use mon_media::import::check_cancelled;
+pub(crate) use mon_media::import::{
+    available_bytes, is_cancellation_error, AudioInfo, FileEvidence, ImportManifest, ImportOptions,
+    SavedAudio, VoiceWavWriter,
+};
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{Read, Seek, Write};
@@ -17,172 +21,6 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 const PROCESS_POLICY: mon_native::process::Policy = mon_native::process::Purpose::Import.policy();
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct ImportOptions {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub num_speakers: Option<u32>,
-}
-impl ImportOptions {
-    pub(crate) fn validate(&self) -> Result<(), String> {
-        crate::storage::recordings::SpeakerCounts::validate_count(self.num_speakers)
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct AudioInfo {
-    pub schema_version: u32,
-    pub detected_format: String,
-    pub codec: String,
-    pub sample_rate: u32,
-    pub channels: u32,
-    pub frames: u64,
-    pub duration_us: i64,
-}
-impl AudioInfo {
-    pub(crate) fn validate(&self) -> Result<(), String> {
-        if self.schema_version != 1
-            || !matches!(
-                (self.detected_format.as_str(), self.codec.as_str()),
-                ("wav", "pcm") | ("mp3", "mp3") | ("m4a", "aac" | "alac") | ("flac", "flac")
-            )
-            || !(8000..=384000).contains(&self.sample_rate)
-            || !(1..=8).contains(&self.channels)
-            || self.frames == 0
-            || self.frames > u64::from(self.sample_rate) * 14400
-            || self.duration_us != (self.frames * 1_000_000 / u64::from(self.sample_rate)) as i64
-        {
-            return Err("音声の形式・長さが対応範囲外です".into());
-        }
-        Ok(())
-    }
-    pub(crate) fn required_bytes(&self, original: u64) -> Result<u64, String> {
-        self.validate()?;
-        let wav = self
-            .frames
-            .checked_mul(16000)
-            .map(|n| n.div_ceil(u64::from(self.sample_rate)))
-            .and_then(|n| n.checked_mul(2))
-            .ok_or("音声保存に必要な容量が範囲外です")?;
-        wav.checked_add(80)
-            .and_then(|n| n.checked_add(original))
-            .and_then(|n| n.checked_add(128 * 1024 * 1024))
-            .ok_or("音声保存に必要な容量が範囲外です".into())
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct SavedAudio {
-    pub policy: String,
-    pub sample_rate: u32,
-    pub channels: u32,
-    pub frames: u64,
-}
-impl SavedAudio {
-    pub(crate) fn for_source(source: &AudioInfo) -> Result<Self, String> {
-        source.validate()?;
-        Ok(Self {
-            policy: mon_core::media::voice::POLICY.into(),
-            sample_rate: 16000,
-            channels: 1,
-            frames: mon_core::media::voice::frames(source.frames, source.sample_rate)
-                .ok_or("変換後のフレーム数が範囲外です")?,
-        })
-    }
-    pub(crate) fn matches(&self, format: &crate::audio::PcmFormat) -> bool {
-        format.is_canonical_wav()
-            && format.frames == self.frames
-            && format.sample_rate == self.sample_rate
-            && format.channels == self.channels
-    }
-}
-
-/// Streams directly into the canonical WAV; no full-rate decoded copy is created.
-pub(crate) struct VoiceWavWriter {
-    file: std::io::BufWriter<File>,
-    converter: mon_core::media::voice::VoiceConverter,
-    rate: u32,
-    channels: usize,
-    source_frames: u64,
-    saved_frames: u64,
-}
-impl VoiceWavWriter {
-    pub(crate) fn new(path: &Path, rate: u32, channels: u32) -> Result<Self, String> {
-        let mut options = File::options();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let file = options.open(path).map_err(|e| e.to_string())?;
-        #[cfg(windows)]
-        crate::windows_files::set_private(path)?;
-        Self::from_file(file, rate, channels)
-    }
-    pub(crate) fn from_file(file: File, rate: u32, channels: u32) -> Result<Self, String> {
-        let mut file = std::io::BufWriter::new(file);
-        file.write_all(&crate::audio::wave::streaming_header(0)?)
-            .map_err(|e| e.to_string())?;
-        Ok(Self {
-            file,
-            converter: mon_core::media::voice::VoiceConverter::new(rate, channels)
-                .map_err(str::to_owned)?,
-            rate,
-            channels: channels as usize,
-            source_frames: 0,
-            saved_frames: 0,
-        })
-    }
-    pub(crate) fn push(&mut self, pcm: &[f32]) -> Result<(), String> {
-        let start = self.source_frames * 1_000_000_000 / u64::from(self.rate);
-        self.source_frames += (pcm.len() / self.channels) as u64;
-        let end = self.source_frames * 1_000_000_000 / u64::from(self.rate);
-        let file = &mut self.file;
-        let saved = &mut self.saved_frames;
-        let mut io_error = None;
-        let result = self
-            .converter
-            .push(pcm, start as i64, end as i64, &mut |pcm, _, _| {
-                let bytes: Vec<_> = pcm.iter().flat_map(|v| v.to_le_bytes()).collect();
-                if let Err(e) = file.write_all(&bytes) {
-                    io_error = Some(e.to_string());
-                    return Err("WAV write failed");
-                }
-                *saved += pcm.len() as u64;
-                Ok(())
-            });
-        result.map_err(|e| io_error.unwrap_or_else(|| e.into()))
-    }
-    pub(crate) fn finish(mut self) -> Result<(), String> {
-        let file = &mut self.file;
-        let saved = &mut self.saved_frames;
-        let mut io_error = None;
-        let result = self.converter.finish(&mut |pcm, _, _| {
-            let bytes: Vec<_> = pcm.iter().flat_map(|v| v.to_le_bytes()).collect();
-            if let Err(e) = file.write_all(&bytes) {
-                io_error = Some(e.to_string());
-                return Err("WAV write failed");
-            }
-            *saved += pcm.len() as u64;
-            Ok(())
-        });
-        result.map_err(|e| io_error.unwrap_or_else(|| e.into()))?;
-        if Some(self.saved_frames) != mon_core::media::voice::frames(self.source_frames, self.rate)
-        {
-            return Err("変換後のフレーム数が一致しません".into());
-        }
-        self.file.rewind().map_err(|e| e.to_string())?;
-        self.file
-            .write_all(&crate::audio::wave::streaming_header(self.saved_frames)?)
-            .map_err(|e| e.to_string())?;
-        self.file.flush().map_err(|e| e.to_string())?;
-        self.file.get_ref().sync_all().map_err(|e| e.to_string())
-    }
-}
 
 pub(crate) struct SelectedAudio {
     pub proof: Fingerprint,
@@ -210,22 +48,7 @@ pub(crate) fn inspect(
         return Err("音声ファイル名が長すぎるか制御文字を含んでいます".into());
     }
     let info = decode(helper, &proof.path, None, scratch, cancelled)?;
-    info.validate()?;
-    // Native FLAC input additionally uses the strict CRC/PCM-MD5 decoder.
-    if info.detected_format == "flac" {
-        let audio = VerifiedAudio::open_cancellable(
-            file.try_clone().map_err(|e| e.to_string())?,
-            proof.size,
-            &proof.sha256,
-            cancelled,
-        )?;
-        if audio.format.frames != info.frames
-            || audio.format.sample_rate != info.sample_rate
-            || audio.format.channels != info.channels
-        {
-            return Err("FLACの検証結果と復号結果が一致しません".into());
-        }
-    }
+    mon_media::import::verify_input(&info, &file, proof.size, &proof.sha256, cancelled)?;
     watch.verify()?;
     proof.verify(cancelled)?;
     Ok(SelectedAudio {
@@ -243,16 +66,18 @@ pub(crate) fn decode(
     scratch: &Path,
     cancelled: &impl Fn() -> bool,
 ) -> Result<AudioInfo, String> {
-    let mut header = [0; 3];
-    File::open(input)
-        .and_then(|mut f| f.read_exact(&mut header))
-        .map_err(|e| e.to_string())?;
-    if &header == b"ID3" || (header[0] == 0xff && header[1] & 0xe0 == 0xe0) {
-        return mp3::decode(input, output, cancelled);
-    }
-    if &header == b"RIF" || &header == b"fLa" {
-        return pcm::decode(input, output, cancelled);
-    }
+    mon_media::import::decode(input, output, cancelled, || {
+        decode_with_helper(helper, input, output, scratch, cancelled)
+    })
+}
+
+fn decode_with_helper(
+    helper: &Fingerprint,
+    input: &Path,
+    output: Option<&Path>,
+    scratch: &Path,
+    cancelled: &impl Fn() -> bool,
+) -> Result<AudioInfo, String> {
     helper.verify(cancelled)?;
     let watch = StableFile::watch(helper)?;
     let report = tempfile::Builder::new()
@@ -352,90 +177,6 @@ pub(crate) fn decode(
         return Err("音声変換ヘルパーの保存形式が一致しません".into());
     }
     Ok(info)
-}
-
-const IMPORT_CANCELLED: &str = "音声取り込みを中断しました";
-
-/// These errors originate at explicit cancellation checkpoints. The cancel
-/// flag alone cannot distinguish them from a concurrent I/O or cleanup error.
-pub(crate) fn is_cancellation_error(error: &str) -> bool {
-    matches!(
-        error,
-        IMPORT_CANCELLED
-            | "解析停止の待機を取り消しました"
-            | "ファイル照合を中断しました"
-            | "音声ファイルの照合を中断しました"
-            | "録音音声の照合を中断しました"
-            | "FLAC音声処理を中断しました"
-            | "取り込み保存の検証を停止しました"
-            | "取り込み形式の移行を停止しました"
-            | "取り込み回復の検証を停止しました"
-    )
-}
-
-fn check_cancelled(cancelled: &impl Fn() -> bool) -> Result<(), String> {
-    if cancelled() {
-        Err(IMPORT_CANCELLED.into())
-    } else {
-        Ok(())
-    }
-}
-
-#[cfg(unix)]
-pub(crate) fn available_bytes(root: &Path) -> Result<u64, String> {
-    use std::os::unix::ffi::OsStrExt;
-    let path = std::ffi::CString::new(root.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
-    let mut stats = std::mem::MaybeUninit::<libc::statvfs>::uninit();
-    // Valid NUL-terminated path and an output struct owned by this call.
-    if unsafe { libc::statvfs(path.as_ptr(), stats.as_mut_ptr()) } != 0 {
-        return Err(std::io::Error::last_os_error().to_string());
-    }
-    let stats = unsafe { stats.assume_init() };
-    (stats.f_bavail as u64)
-        .checked_mul(stats.f_frsize as u64)
-        .ok_or("保存先容量が範囲外です".into())
-}
-#[cfg(windows)]
-pub(crate) fn available_bytes(root: &Path) -> Result<u64, String> {
-    crate::windows_files::available(root)
-}
-#[cfg(not(any(unix, windows)))]
-pub(crate) fn available_bytes(_: &Path) -> Result<u64, String> {
-    Err("このOSの音声取り込みはまだ接続されていません".into())
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct ImportManifest {
-    pub schema_version: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub audio_format: Option<String>,
-    pub meeting_id: String,
-    pub import_id: String,
-    pub original_file_name: String,
-    pub info: AudioInfo,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub saved_audio: Option<SavedAudio>,
-    pub original: FileEvidence,
-    pub audio: FileEvidence,
-}
-impl ImportManifest {
-    pub(crate) fn validate_format(&self) -> Result<(), String> {
-        if self.schema_version == 4
-            && self.audio_format.as_deref() == Some("wav")
-            && self.saved_audio.as_ref() == Some(&SavedAudio::for_source(&self.info)?)
-        {
-            Ok(())
-        } else {
-            Err("取り込みmanifestの音声形式・形式版が不正です".into())
-        }
-    }
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct FileEvidence {
-    pub size: u64,
-    pub sha256: String,
 }
 
 #[cfg(test)]
