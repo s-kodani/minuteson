@@ -65,7 +65,7 @@ fn wal_snapshot_preserves_all_rows_markdown_transcript_edits() {
     let wal = storage.root.join("meetings.sqlite3-wal");
     assert!(wal.metadata().unwrap().len() > 0);
     let snapshot = storage
-        .prepare_backup_snapshot(&crate::test_support::never_cancelled)
+        .prepare_backup_snapshot(&crate::storage::test_support::never_cancelled)
         .unwrap();
     let stage = snapshot.stage.path().to_path_buf();
     assert_eq!(snapshot.assets.len(), 2);
@@ -97,7 +97,7 @@ fn wal_snapshot_preserves_all_rows_markdown_transcript_edits() {
         .write_archive(
             &mut tempfile::tempfile_in(output.path()).unwrap(),
             output.path(),
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     drop(snapshot);
@@ -156,7 +156,7 @@ fn snapshot_only_stages_registered_files_and_does_not_publish_raw_database() {
         std::fs::write(root.path().join(name), b"excluded binary").unwrap();
     }
     let snapshot = storage
-        .prepare_backup_snapshot(&crate::test_support::never_cancelled)
+        .prepare_backup_snapshot(&crate::storage::test_support::never_cancelled)
         .unwrap();
     assert_eq!(snapshot.assets.len(), 1);
     assert_ne!(snapshot.assets[0].asset.id, managed.id);
@@ -244,7 +244,7 @@ fn panic_releases_maintenance_and_a_later_snapshot_can_succeed() {
     }));
     assert!(result.is_err());
     assert!(storage
-        .prepare_backup_snapshot(&crate::test_support::never_cancelled)
+        .prepare_backup_snapshot(&crate::storage::test_support::never_cancelled)
         .is_ok());
 }
 
@@ -314,7 +314,7 @@ fn active_recording_import_export_track_building_or_ai_job_cannot_start_backup()
         }
         assert!(
             storage
-                .prepare_backup_snapshot(&crate::test_support::never_cancelled)
+                .prepare_backup_snapshot(&crate::storage::test_support::never_cancelled)
                 .err()
                 .unwrap()
                 .contains("停止"),
@@ -367,7 +367,7 @@ fn changed_missing_unsafe_and_nonready_assets_are_rejected_without_mutating_sour
         }
         assert!(
             storage
-                .prepare_backup_snapshot(&crate::test_support::never_cancelled)
+                .prepare_backup_snapshot(&crate::storage::test_support::never_cancelled)
                 .is_err(),
             "{kind}"
         );
@@ -398,7 +398,7 @@ fn symlinked_parent_and_file_are_rejected_even_if_bytes_and_hash_match() {
             symlink(&external, &path).unwrap();
         }
         assert!(storage
-            .prepare_backup_snapshot(&crate::test_support::never_cancelled)
+            .prepare_backup_snapshot(&crate::storage::test_support::never_cancelled)
             .is_err());
         assert!(storage.create_meeting("再開").is_ok());
     }
@@ -411,7 +411,7 @@ fn schema_and_staged_bytes_corruption_are_detected() {
     let meeting = storage.create_meeting("破損検知").unwrap();
     asset(&storage, &meeting.id, b"audio");
     let snapshot = storage
-        .prepare_backup_snapshot(&crate::test_support::never_cancelled)
+        .prepare_backup_snapshot(&crate::storage::test_support::never_cancelled)
         .unwrap();
     std::fs::write(&snapshot.assets[0].path, b"other").unwrap();
     let output = tempfile::tempdir().unwrap();
@@ -419,7 +419,7 @@ fn schema_and_staged_bytes_corruption_are_detected() {
         .write_archive(
             &mut tempfile::tempfile_in(output.path()).unwrap(),
             output.path(),
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
         .is_err());
     drop(snapshot);
@@ -433,7 +433,7 @@ fn schema_and_staged_bytes_corruption_are_detected() {
         )
         .unwrap();
     assert!(storage
-        .prepare_backup_snapshot(&crate::test_support::never_cancelled)
+        .prepare_backup_snapshot(&crate::storage::test_support::never_cancelled)
         .err()
         .unwrap()
         .contains("非対応の会議DB形式"));
@@ -463,7 +463,7 @@ fn queued_job_cannot_start_while_snapshot_exists_and_fixed_conditions_are_preser
     let job = queued(&storage, &meeting.id);
     let original = storage.fixed_job_input(&job.id).unwrap();
     let snapshot = storage
-        .prepare_backup_snapshot(&crate::test_support::never_cancelled)
+        .prepare_backup_snapshot(&crate::storage::test_support::never_cancelled)
         .unwrap();
     let db = read_only(&snapshot.database).unwrap();
     assert_eq!(
@@ -493,7 +493,7 @@ fn historical_checkpoints_are_not_backup_dependencies() {
         .unwrap();
     assert_eq!(storage.get_job(&job.id).unwrap().state, "paused");
     assert!(storage
-        .prepare_backup_snapshot(&crate::test_support::never_cancelled)
+        .prepare_backup_snapshot(&crate::storage::test_support::never_cancelled)
         .is_ok());
     storage
         .connection
@@ -507,7 +507,7 @@ fn historical_checkpoints_are_not_backup_dependencies() {
     // Backup excludes job history and does not validate or repair old checkpoints.
     assert!(storage.fixed_job_input(&job.id).is_ok());
     assert!(storage
-        .prepare_backup_snapshot(&crate::test_support::never_cancelled)
+        .prepare_backup_snapshot(&crate::storage::test_support::never_cancelled)
         .is_ok());
     assert!(storage.create_meeting("再開").is_ok());
 }
@@ -525,7 +525,7 @@ fn capacity_overflow_and_grown_file_are_bounded_rejections() {
         &mut file,
         None,
         BUFFER_BYTES as u64,
-        &crate::test_support::never_cancelled
+        &crate::storage::test_support::never_cancelled
     )
     .unwrap_err()
     .contains("サイズ"));

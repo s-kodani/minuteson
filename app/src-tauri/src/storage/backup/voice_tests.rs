@@ -211,25 +211,37 @@ fn speaker_assignment_update_round_trip_keeps_current_assignments_without_histor
     assert_eq!(next.analysis.utterances.len(), 2);
     let path = output.path().join("consolidated.monbackup");
     storage
-        .create_backup_archive(&path, &crate::test_support::never_cancelled)
+        .create_backup_archive(&path, &crate::storage::test_support::never_cancelled)
         .unwrap();
     let source = archive::read(
         &mut File::open(path).unwrap(),
         output.path(),
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
     let ids = RestoreIds::prepare(&source, output.path(), &Uuid::new_v4().to_string(), &|| {
         false
     })
     .unwrap();
-    let fixed = FixedData::new(&ids, output.path(), &crate::test_support::never_cancelled).unwrap();
-    let sealed =
-        SealedWorkspace::prepare(&fixed, output.path(), &crate::test_support::never_cancelled)
-            .unwrap();
+    let fixed = FixedData::new(
+        &ids,
+        output.path(),
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
+    let sealed = SealedWorkspace::prepare(
+        &fixed,
+        output.path(),
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     let restored = Storage::open(target.path().into()).unwrap();
     restored
-        .publish_restore(&sealed, &ids, &crate::test_support::never_cancelled)
+        .publish_restore(
+            &sealed,
+            &ids,
+            &crate::storage::test_support::never_cancelled,
+        )
         .unwrap();
     let restored_meeting = ids.get("meetings", "", &meeting).unwrap();
     let current = restored
@@ -272,7 +284,7 @@ fn voice_registry_round_trip_remaps_people_and_sources_without_merging_names() {
     let meeting = archive::tests::meeting(&storage, "voice-source");
     let person = Uuid::new_v4().to_string();
     let sample = Uuid::new_v4().to_string();
-    let vector = crate::voice::encode(&[3., 4.]).unwrap();
+    let vector = mon_core::media::voice_identity::encode(&[3., 4.]).unwrap();
     {
         let db = storage.connection.lock().unwrap();
         let (analysis,track):(String,String)=db.query_row("SELECT m.current_analysis_id,t.id FROM meetings m JOIN audio_tracks t ON t.meeting_id=m.id WHERE m.id=?1",[&meeting],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
@@ -284,7 +296,7 @@ fn voice_registry_round_trip_remaps_people_and_sources_without_merging_names() {
                 sample,
                 person,
                 "a".repeat(64),
-                crate::voice::EXTRACTOR,
+                mon_core::media::voice_identity::EXTRACTOR,
                 vector,
                 meeting,
                 analysis,
@@ -300,22 +312,30 @@ fn voice_registry_round_trip_remaps_people_and_sources_without_merging_names() {
     }
     let path = output.path().join("voices.monbackup");
     storage
-        .create_backup_archive(&path, &crate::test_support::never_cancelled)
+        .create_backup_archive(&path, &crate::storage::test_support::never_cancelled)
         .unwrap();
     let source = archive::read(
         &mut File::open(&path).unwrap(),
         output.path(),
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
     let ids = RestoreIds::prepare(&source, output.path(), &Uuid::new_v4().to_string(), &|| {
         false
     })
     .unwrap();
-    let fixed = FixedData::new(&ids, output.path(), &crate::test_support::never_cancelled).unwrap();
-    let sealed =
-        SealedWorkspace::prepare(&fixed, output.path(), &crate::test_support::never_cancelled)
-            .unwrap();
+    let fixed = FixedData::new(
+        &ids,
+        output.path(),
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
+    let sealed = SealedWorkspace::prepare(
+        &fixed,
+        output.path(),
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     let destination = Storage::open(target.path().into()).unwrap();
     destination
         .connection
@@ -327,7 +347,11 @@ fn voice_registry_round_trip_remaps_people_and_sources_without_merging_names() {
         )
         .unwrap();
     destination
-        .publish_restore(&sealed, &ids, &crate::test_support::never_cancelled)
+        .publish_restore(
+            &sealed,
+            &ids,
+            &crate::storage::test_support::never_cancelled,
+        )
         .unwrap();
     let restored = destination.voice_people().unwrap();
     assert_eq!(restored.len(), 2);
@@ -354,7 +378,7 @@ fn voice_registry_round_trip_remaps_people_and_sources_without_merging_names() {
     destination
         .create_backup_archive(
             &output.path().join("second.monbackup"),
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
         .unwrap();
 }
@@ -368,7 +392,7 @@ fn voice_registry_exports_samples_even_when_the_source_meeting_was_deleted() {
         let db = storage.connection.lock().unwrap();
         db.execute("INSERT INTO voice_people VALUES('person','登録者',1,0)", [])
             .unwrap();
-        db.execute("INSERT INTO voice_samples VALUES('sample','person',?1,?2,2,?3,'deleted-meeting','deleted-analysis','deleted-track',0,1000000,0)",params!["a".repeat(64),crate::voice::EXTRACTOR,crate::voice::encode(&[1.,0.]).unwrap()]).unwrap();
+        db.execute("INSERT INTO voice_samples VALUES('sample','person',?1,?2,2,?3,'deleted-meeting','deleted-analysis','deleted-track',0,1000000,0)",params!["a".repeat(64),mon_core::media::voice_identity::EXTRACTOR,mon_core::media::voice_identity::encode(&[1.,0.]).unwrap()]).unwrap();
         db.execute(
             "INSERT INTO voice_sample_audio(id,state) VALUES('sample','unavailable')",
             [],
@@ -377,12 +401,12 @@ fn voice_registry_exports_samples_even_when_the_source_meeting_was_deleted() {
     }
     let path = output.path().join("voices.monbackup");
     storage
-        .create_backup_archive(&path, &crate::test_support::never_cancelled)
+        .create_backup_archive(&path, &crate::storage::test_support::never_cancelled)
         .unwrap();
     let source = archive::read(
         &mut File::open(path).unwrap(),
         output.path(),
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
     let ids = RestoreIds::prepare(&source, output.path(), &Uuid::new_v4().to_string(), &|| {
@@ -404,7 +428,7 @@ fn voice_registry_refuses_corrupt_features_before_export() {
         let db = storage.connection.lock().unwrap();
         db.execute("INSERT INTO voice_people VALUES('person','登録者',1,0)", [])
             .unwrap();
-        db.execute("INSERT INTO voice_samples VALUES('sample','person',?1,?2,2,?3,NULL,NULL,NULL,0,1000000,0)",params!["a".repeat(64),crate::voice::EXTRACTOR,vec![0u8;8]]).unwrap();
+        db.execute("INSERT INTO voice_samples VALUES('sample','person',?1,?2,2,?3,NULL,NULL,NULL,0,1000000,0)",params!["a".repeat(64),mon_core::media::voice_identity::EXTRACTOR,vec![0u8;8]]).unwrap();
         db.execute(
             "INSERT INTO voice_sample_audio(id,state) VALUES('sample','unavailable')",
             [],
@@ -414,7 +438,7 @@ fn voice_registry_refuses_corrupt_features_before_export() {
     assert!(storage
         .create_backup_archive(
             &output.path().join("bad.monbackup"),
-            &crate::test_support::never_cancelled
+            &crate::storage::test_support::never_cancelled
         )
         .is_err());
 }

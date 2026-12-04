@@ -55,11 +55,11 @@ impl Fixture {
 }
 fn snapshot(f: &Fixture) -> NativeSnapshot<'_> {
     f.storage
-        .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
+        .prepare_relocation_snapshot(&crate::storage::test_support::never_cancelled)
         .unwrap()
 }
 fn native_tables(db: &Connection) -> (String, Vec<Table>) {
-    census(db, &crate::test_support::never_cancelled).unwrap()
+    census(db, &crate::storage::test_support::never_cancelled).unwrap()
 }
 
 #[test]
@@ -67,7 +67,7 @@ fn placed_current_database_is_validated_without_migration_and_keeps_cancellation
     let f = Fixture::new();
     let mut db = f.storage.connection.lock().unwrap();
     let before = native_tables(&db);
-    validate_database(&mut db, &crate::test_support::never_cancelled).unwrap();
+    validate_database(&mut db, &crate::storage::test_support::never_cancelled).unwrap();
     assert_eq!(native_tables(&db), before);
     verify_database_schema(&db).unwrap();
     assert!(validate_database(&mut db, &|| true).is_err());
@@ -80,7 +80,7 @@ fn placed_old_database_schema_is_rejected_without_mutation() {
     db.execute_batch("CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, checksum TEXT NOT NULL, applied_at INTEGER NOT NULL);
         INSERT INTO schema_migrations VALUES (38, 'old', 0);
         CREATE TABLE preserved(payload TEXT NOT NULL); INSERT INTO preserved VALUES ('keep');").unwrap();
-    assert!(validate_database(&mut db, &crate::test_support::never_cancelled).is_err());
+    assert!(validate_database(&mut db, &crate::storage::test_support::never_cancelled).is_err());
     assert_eq!(
         db.query_row("SELECT payload FROM preserved", [], |r| r
             .get::<_, String>(0))
@@ -269,9 +269,11 @@ fn native_image_preserves_wal_ids_all_tables_settings_and_unregistered_audio() {
         saved.manifest_hash(),
         digest(&serde_json::to_vec(saved.manifest()).unwrap())
     );
-    saved.verify(&crate::test_support::never_cancelled).unwrap();
     saved
-        .verify_source(&crate::test_support::never_cancelled)
+        .verify(&crate::storage::test_support::never_cancelled)
+        .unwrap();
+    saved
+        .verify_source(&crate::storage::test_support::never_cancelled)
         .unwrap();
 }
 
@@ -304,7 +306,7 @@ fn native_image_preserves_current_draft_markdown_and_local_model_conditions() {
         .save_transcript_draft(&draft.id, draft.lock_version, draft.payload)
         .unwrap();
     let saved = storage
-        .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
+        .prepare_relocation_snapshot(&crate::storage::test_support::never_cancelled)
         .unwrap();
     assert_eq!(
         native_tables(&storage.connection.lock().unwrap()),
@@ -337,9 +339,11 @@ fn copied_image_can_open_same_meeting_after_old_managed_tree_is_unavailable() {
     );
     // Opening Storage changes only the temporary destination (WAL/registry).
     // It is not allowed to substitute for the sealed pre-cutover image.
-    assert!(saved.verify(&crate::test_support::never_cancelled).is_err());
     assert!(saved
-        .verify_source(&crate::test_support::never_cancelled)
+        .verify(&crate::storage::test_support::never_cancelled)
+        .is_err());
+    assert!(saved
+        .verify_source(&crate::storage::test_support::never_cancelled)
         .is_err());
     drop(copy);
     std::fs::rename(&hidden, &old).unwrap();
@@ -352,14 +356,14 @@ fn write_fence_lasts_through_verification_and_releases_only_on_drop() {
     assert!(f.storage.create_meeting("拒否する書込").is_err());
     assert!(f
         .storage
-        .prepare_backup_snapshot(&crate::test_support::never_cancelled)
+        .prepare_backup_snapshot(&crate::storage::test_support::never_cancelled)
         .is_err());
     assert!(f
         .storage
-        .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
+        .prepare_relocation_snapshot(&crate::storage::test_support::never_cancelled)
         .is_err());
     saved
-        .verify_source(&crate::test_support::never_cancelled)
+        .verify_source(&crate::storage::test_support::never_cancelled)
         .unwrap();
     assert_eq!(f.storage.list_meetings().unwrap().len(), 1);
     let stage = saved.stage.path().to_owned();
@@ -411,7 +415,7 @@ fn ready_mismatch_or_missing_body_refuses_without_changing_source_or_fence() {
         }
         assert!(f
             .storage
-            .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
+            .prepare_relocation_snapshot(&crate::storage::test_support::never_cancelled)
             .is_err());
         assert_eq!(f.storage.list_meetings().unwrap().len(), 1);
         f.storage.create_meeting("元DBは利用可能").unwrap();
@@ -436,7 +440,7 @@ fn missing_and_corrupt_states_keep_native_metadata_without_portable_cache_except
     std::fs::write(f.path(), b"broken retained audio").unwrap();
     assert!(f
         .storage
-        .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
+        .prepare_relocation_snapshot(&crate::storage::test_support::never_cancelled)
         .is_err());
     f.storage
         .connection
@@ -476,7 +480,7 @@ fn links_and_special_files_refuse_without_following_them() {
         }
         assert!(
             f.storage
-                .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
+                .prepare_relocation_snapshot(&crate::storage::test_support::never_cancelled)
                 .is_err(),
             "{kind}"
         );
@@ -503,11 +507,13 @@ fn exact_path_inventory_rejects_added_removed_modified_and_replaced_source_files
         }
         assert!(
             saved
-                .verify_source(&crate::test_support::never_cancelled)
+                .verify_source(&crate::storage::test_support::never_cancelled)
                 .is_err(),
             "{kind}"
         );
-        saved.verify(&crate::test_support::never_cancelled).unwrap();
+        saved
+            .verify(&crate::storage::test_support::never_cancelled)
+            .unwrap();
     }
 }
 
@@ -533,11 +539,13 @@ fn sealed_image_rejects_payload_manifest_db_and_extra_root_changes() {
             _ => unreachable!(),
         }
         assert!(
-            saved.verify(&crate::test_support::never_cancelled).is_err(),
+            saved
+                .verify(&crate::storage::test_support::never_cancelled)
+                .is_err(),
             "{kind}"
         );
         saved
-            .verify_source(&crate::test_support::never_cancelled)
+            .verify_source(&crate::storage::test_support::never_cancelled)
             .unwrap();
         assert_eq!(std::fs::read(f.path()).unwrap(), b"original audio");
     }
@@ -638,7 +646,7 @@ fn root_escaping_registered_paths_are_rejected_without_reading_external_payloads
             .unwrap();
         assert!(
             f.storage
-                .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
+                .prepare_relocation_snapshot(&crate::storage::test_support::never_cancelled)
                 .is_err(),
             "{relative}"
         );
@@ -664,7 +672,7 @@ fn active_recording_refuses_before_allocating_any_native_copy() {
         .unwrap();
     assert!(f
         .storage
-        .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
+        .prepare_relocation_snapshot(&crate::storage::test_support::never_cancelled)
         .err()
         .expect("active recording must be refused")
         .contains("停止"));
@@ -684,9 +692,11 @@ fn source_database_path_substitution_cannot_hide_behind_the_old_open_connection(
     std::fs::rename(&db, &hidden).unwrap();
     std::fs::copy(saved.image.join("meetings.sqlite3"), &db).unwrap();
     assert!(saved
-        .verify_source(&crate::test_support::never_cancelled)
+        .verify_source(&crate::storage::test_support::never_cancelled)
         .is_err());
-    saved.verify(&crate::test_support::never_cancelled).unwrap();
+    saved
+        .verify(&crate::storage::test_support::never_cancelled)
+        .unwrap();
     assert!(hidden.exists());
 }
 
@@ -717,11 +727,13 @@ fn source_database_same_inode_rewrite_link_and_permissions_are_rejected() {
         assert_eq!(Identity::read(&path.metadata().unwrap()).unwrap(), identity);
         assert!(
             saved
-                .verify_source(&crate::test_support::never_cancelled)
+                .verify_source(&crate::storage::test_support::never_cancelled)
                 .is_err(),
             "{kind}"
         );
-        saved.verify(&crate::test_support::never_cancelled).unwrap();
+        saved
+            .verify(&crate::storage::test_support::never_cancelled)
+            .unwrap();
         drop(saved);
         assert!(f
             .storage
@@ -748,11 +760,13 @@ fn staged_root_identity_and_private_permissions_are_part_of_the_seal() {
             }
         }
         assert!(
-            saved.verify(&crate::test_support::never_cancelled).is_err(),
+            saved
+                .verify(&crate::storage::test_support::never_cancelled)
+                .is_err(),
             "{kind}"
         );
         saved
-            .verify_source(&crate::test_support::never_cancelled)
+            .verify_source(&crate::storage::test_support::never_cancelled)
             .unwrap();
     }
 }

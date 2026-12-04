@@ -465,5 +465,5 @@ pub(super) fn adoption_parent_matches(
 }
 
 #[cfg(all(test, unix))]
-#[path = "analysis_flow_tests.rs"]
+#[path = "../storage_integration_tests/retained/analysis_flow_tests.rs"]
 pub(super) mod tests;

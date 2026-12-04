@@ -15,7 +15,9 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 TEST_TARGET = "mon_desktop_lib"
 SWIFT_FIXTURES = (
-    "swift_generated_pc_only_capture",
+    "storage_integration_tests::swift_capture::"
+    "swift_generated_pc_only_capture_publishes_wave_without_inventing_microphone_audio",
+    "storage_integration_tests::swift_capture::"
     "swift_generated_single_wav_fixture_can_be_published_and_reopened",
 )
 
@@ -232,7 +234,7 @@ def _run_native_tests(root, swift_fixture, suite, all_targets, threads, processe
         if swift_fixture:
             executable = libraries[0]
             environment = environments[executable]
-            command = [str(executable), *SWIFT_FIXTURES, "--ignored"]
+            command = [str(executable), "--exact", "--ignored", *SWIFT_FIXTURES]
             if threads is not None:
                 command.append(f"--test-threads={threads}")
             with measured_phase(metrics, "swiftFixture"):

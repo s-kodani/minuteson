@@ -10,6 +10,7 @@ use std::io::Write;
 
 mod inspect;
 #[cfg(test)]
+#[path = "../storage_integration_tests/retained/salvage/tests.rs"]
 mod tests;
 
 #[cfg(all(test, any(target_os = "macos", windows)))]

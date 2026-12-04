@@ -52,12 +52,12 @@ pub(in crate::storage::backup) fn fixture(storage: &Storage, operation: &str) ->
 fn read(storage: &Storage, output: &Path) -> VerifiedArchive {
     let path = output.join("source.monbackup");
     storage
-        .create_backup_archive(&path, &crate::test_support::never_cancelled)
+        .create_backup_archive(&path, &crate::storage::test_support::never_cancelled)
         .unwrap();
     archive::read(
         &mut File::open(path).unwrap(),
         output,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap()
 }
@@ -102,7 +102,7 @@ fn all_relational_ids_are_new_and_scoped_while_sources_and_live_data_stay_unchan
         &source,
         output.path(),
         &batch,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
     assert_eq!(plan.batch_id, batch);
@@ -237,7 +237,7 @@ fn cancellation_and_invalid_batch_remove_only_owned_planning_files() {
         &source,
         output.path(),
         "not-a-batch",
-        &crate::test_support::never_cancelled
+        &crate::storage::test_support::never_cancelled
     )
     .is_err());
     let calls = Cell::new(0);

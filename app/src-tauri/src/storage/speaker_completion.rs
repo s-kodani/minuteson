@@ -703,6 +703,7 @@ impl Storage {
 }
 
 #[cfg(test)]
+#[path = "../storage_integration_tests/retained/speaker_completion/tests.rs"]
 pub(in crate::storage) mod tests;
 
 // Domain publication checks use the same read transaction as the notification

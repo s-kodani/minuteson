@@ -32,33 +32,40 @@ pub(in crate::storage) fn published_restore_for_rebinding_test(
     let output = tempfile::tempdir().unwrap();
     let path = output.path().join("model-rebinding.monbackup");
     source
-        .create_backup_archive(&path, &crate::test_support::never_cancelled)
+        .create_backup_archive(&path, &crate::storage::test_support::never_cancelled)
         .unwrap();
     let archive = archive::read(
         &mut File::open(path).unwrap(),
         output.path(),
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
     let ids = restore_ids::RestoreIds::prepare(
         &archive,
         output.path(),
         &Uuid::new_v4().to_string(),
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
-    let fixed =
-        restore_fixed::FixedData::new(&ids, output.path(), &crate::test_support::never_cancelled)
-            .unwrap();
+    let fixed = restore_fixed::FixedData::new(
+        &ids,
+        output.path(),
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     let sealed = restore_fixed::workspace::seal::SealedWorkspace::prepare(
         &fixed,
         output.path(),
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
     let target = Storage::open(target_root.to_owned()).unwrap();
     target
-        .publish_restore(&sealed, &ids, &crate::test_support::never_cancelled)
+        .publish_restore(
+            &sealed,
+            &ids,
+            &crate::storage::test_support::never_cancelled,
+        )
         .unwrap();
     (
         target,
@@ -69,41 +76,13 @@ pub(in crate::storage) fn published_restore_for_rebinding_test(
     )
 }
 #[cfg(all(test, any(unix, windows)))]
-fn delete_meeting_audio_for_test(storage: &Storage, meeting: &str) -> String {
-    use crate::{
-        analysis_worker::AnalysisController, storage::deletion::audio,
-        test_support::never_cancelled,
-    };
-
-    let lease = AnalysisController::default()
-        .begin_data_maintenance(false, false, &never_cancelled)
-        .unwrap();
-    let op = Uuid::new_v4().to_string();
-    let census = audio::Census::capture(storage, meeting, &never_cancelled).unwrap();
-    audio::intent::prepare(
-        storage,
-        &op,
-        &census,
-        audio::intent::Policy {
-            include_unregistered_audio: true,
-            retain_unclassified: true,
-        },
-        &lease,
-        &never_cancelled,
-    )
-    .unwrap();
-    audio::intent::removal::start(storage, &op, &lease, &never_cancelled).unwrap();
-    audio::intent::removal::run(storage, &op, &lease, &never_cancelled).unwrap();
-    audio::intent::removal::completion::finish(storage, &op, &lease, &never_cancelled).unwrap();
-    op
-}
+#[path = "../storage_integration_tests/retained/backup/deletion_fixtures.rs"]
+mod integration_fixtures;
 
 #[cfg(all(test, any(unix, windows)))]
-pub(crate) fn deleted_current_meeting_for_test(storage: &Storage, operation: &str) -> String {
-    let meeting = archive::tests::meeting(storage, operation);
-    delete_meeting_audio_for_test(storage, &meeting);
-    meeting
-}
+use integration_fixtures::delete_meeting_audio_for_test;
+#[cfg(all(test, any(unix, windows)))]
+pub(crate) use integration_fixtures::deleted_current_meeting_for_test;
 
 pub(in crate::storage::backup) mod publication;
 pub(crate) mod restore_fixed;
@@ -893,5 +872,5 @@ mod edit_recovery_tests;
 mod voice_tests;
 
 #[cfg(test)]
-#[path = "backup/voice_audio_tests.rs"]
+#[path = "../storage_integration_tests/retained/backup/voice_audio_tests.rs"]
 mod voice_audio_tests;

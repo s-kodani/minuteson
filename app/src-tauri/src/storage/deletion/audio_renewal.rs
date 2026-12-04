@@ -565,5 +565,5 @@ pub(in crate::storage::deletion) fn audit_source(json: &str) -> Result<String, S
     Ok(record.source_operation)
 }
 #[cfg(all(test, unix))]
-#[path = "audio_renewal_tests.rs"]
+#[path = "../../storage_integration_tests/retained/deletion/audio_renewal_tests.rs"]
 mod tests;

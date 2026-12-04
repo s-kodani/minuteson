@@ -169,7 +169,10 @@ impl Storage {
         &self,
         request: &MeetingPlaybackRequest,
     ) -> Result<MeetingAudio, String> {
-        self.prepare_meeting_audio_cancellable(request, &crate::test_support::never_cancelled)
+        self.prepare_meeting_audio_cancellable(
+            request,
+            &crate::storage::test_support::never_cancelled,
+        )
     }
 
     pub(crate) fn prepare_meeting_audio_cancellable(

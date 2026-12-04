@@ -777,5 +777,5 @@ pub(crate) fn execute(
 }
 
 #[cfg(test)]
-#[path = "model_cleanup_tests.rs"]
+#[path = "../../storage_integration_tests/retained/deletion/model_cleanup_tests.rs"]
 mod tests;

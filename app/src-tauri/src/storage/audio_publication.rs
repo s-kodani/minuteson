@@ -2,6 +2,7 @@
 use super::*;
 pub(in crate::storage) mod cleanup;
 #[cfg(test)]
+#[path = "../storage_integration_tests/retained/audio_publication/cleanup_tests.rs"]
 mod cleanup_tests;
 mod direct;
 pub(in crate::storage) mod inputs;

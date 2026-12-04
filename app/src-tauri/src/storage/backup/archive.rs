@@ -804,5 +804,5 @@ fn validate_inventory(
 pub(in crate::storage) mod tests;
 
 #[cfg(all(test, unix))]
-#[path = "deleted_audio_tests.rs"]
+#[path = "../../storage_integration_tests/retained/backup/deleted_audio_tests.rs"]
 mod deleted_audio_tests;

@@ -1,6 +1,7 @@
 //! Real owned cutovers and cold admission; only synthetic closed-recording
 //! evidence. No device capture, product launch or portability claim.
 use super::*;
+use crate::input_status::journal::RecordingInputHistory;
 use crate::{
     analysis_worker::data_maintenance::NoticeStorageLease,
     input_status::archived::{Acknowledge, ArchivedInputs},

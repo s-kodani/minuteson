@@ -952,7 +952,9 @@ pub(in crate::storage) fn current_packages(db: &Connection) -> Result<BTreeSet<S
 }
 
 #[cfg(all(test, unix))]
+#[path = "../storage_integration_tests/retained/model_profiles/tests.rs"]
 pub(in crate::storage) mod tests;
 
 #[cfg(test)]
+#[path = "../storage_integration_tests/retained/model_profiles/availability_tests.rs"]
 mod availability_tests;

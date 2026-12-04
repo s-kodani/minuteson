@@ -49,7 +49,7 @@ impl Storage {
             meeting_id,
             analysis_id,
             utterance_id,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
     }
 
@@ -117,7 +117,7 @@ impl Storage {
             track,
             start,
             end,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
     }
 

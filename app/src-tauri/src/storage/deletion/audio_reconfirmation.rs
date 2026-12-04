@@ -655,9 +655,18 @@ pub(super) fn clear_resolved_attention(
 #[cfg(test)]
 pub(crate) fn synthetic_saved(storage: &Storage, operation: &str) -> (String, String) {
     let mut db = storage.connection.lock().unwrap();
-    let receipt = Receipt::load(&db, operation, &crate::test_support::never_cancelled).unwrap();
-    completion::verify_available_state(&db, &receipt, &crate::test_support::never_cancelled)
-        .unwrap();
+    let receipt = Receipt::load(
+        &db,
+        operation,
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
+    completion::verify_available_state(
+        &db,
+        &receipt,
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     let saved = receipt.source_saved();
     (
         serde_json::to_string(&saved.header).unwrap(),
@@ -666,5 +675,5 @@ pub(crate) fn synthetic_saved(storage: &Storage, operation: &str) -> (String, St
 }
 
 #[cfg(all(test, unix))]
-#[path = "audio_reconfirmation_tests.rs"]
+#[path = "../../storage_integration_tests/retained/deletion/audio_reconfirmation_tests.rs"]
 mod tests;

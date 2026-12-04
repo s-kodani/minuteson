@@ -428,5 +428,5 @@ fn finish_inner(
 }
 
 #[cfg(test)]
-#[path = "audio_completion_tests.rs"]
+#[path = "../../storage_integration_tests/retained/deletion/audio_completion_tests.rs"]
 mod tests;

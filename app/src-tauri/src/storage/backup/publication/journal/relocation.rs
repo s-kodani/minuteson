@@ -213,4 +213,5 @@ pub(in crate::storage::backup) fn build(
 }
 
 #[cfg(all(test, unix))]
+#[path = "../../../../storage_integration_tests/retained/backup/publication/journal/relocation/tests.rs"]
 mod tests;

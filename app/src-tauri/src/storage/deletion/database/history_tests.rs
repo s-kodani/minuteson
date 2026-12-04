@@ -89,10 +89,12 @@ fn history_scope_absence_checks_new_rows_without_authorizing_their_deletion() {
     scope.schema_hash = "a".repeat(64);
     scope.meeting_id = meeting.clone();
     let mut db = storage.connection.lock().unwrap();
-    assert!(verify_rows_absent(&db, &scope, &crate::test_support::never_cancelled).is_err());
+    assert!(
+        verify_rows_absent(&db, &scope, &crate::storage::test_support::never_cancelled).is_err()
+    );
     let tx = db.transaction().unwrap();
     assert!(
-        erase_rows(&tx, &scope, &crate::test_support::never_cancelled)
+        erase_rows(&tx, &scope, &crate::storage::test_support::never_cancelled)
             .unwrap_err()
             .contains("現行形式")
     );
@@ -129,7 +131,7 @@ fn legacy_meeting_vocabulary_scope_is_verified_before_migration() {
     .unwrap();
     db.execute("INSERT INTO vocabulary_entries VALUES('term','meeting:' || ?1,0,'点検日',NULL,NULL,1,1,0,0)", [&meeting]).unwrap();
     db.execute_batch("PRAGMA query_only=ON").unwrap();
-    let check = crate::test_support::never_cancelled;
+    let check = crate::storage::test_support::never_cancelled;
     let saved = Scope::capture(&db, &meeting, "", &check).unwrap();
     assert!(saved
         .tables

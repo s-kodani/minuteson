@@ -850,7 +850,7 @@ impl Storage {
 mod tests {
     use super::*;
 
-    pub(super) fn fixture(closed: bool) -> (tempfile::TempDir, Storage, RecordingSession, PathBuf) {
+    pub(crate) fn fixture(closed: bool) -> (tempfile::TempDir, Storage, RecordingSession, PathBuf) {
         let root = tempfile::tempdir().unwrap();
         let storage = Storage::open(root.path().join("store")).unwrap();
         let meeting = storage.create_meeting("WAV直接保存").unwrap();
@@ -1093,65 +1093,14 @@ mod tests {
             assert!(s.canonical_audio_plan(&session.meeting_id).is_err());
         }
     }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    #[ignore = "requires the built Swift native test bundle; make check-single-wav"]
-    fn swift_generated_single_wav_fixture_can_be_published_and_reopened() {
-        let (_root, s, session, base) = fixture(true);
-        for name in [
-            "recording.wav",
-            "single-wav-owner.json",
-            "single-wav.json",
-            "wav-00000001.json",
-            "manifest.json",
-        ] {
-            std::fs::remove_file(base.join(name)).unwrap();
-        }
-        let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../probes/macos-capture");
-        let result = std::process::Command::new("swift")
-            .args([
-                "test",
-                "--skip-build",
-                "--disable-sandbox",
-                "--package-path",
-            ])
-            .arg(&package)
-            .args(["--filter", "LiveWavSessionTests/testExportSingleWavFixture"])
-            .env("MON_SINGLE_WAV_FIXTURE_DIR", &base)
-            .env("MON_SINGLE_WAV_OWNER", &session.id)
-            .env("MON_SINGLE_WAV_BACKEND", "coreaudio")
-            .env(
-                "SWIFTPM_MODULECACHE_OVERRIDE",
-                "/tmp/mon-swift-module-cache",
-            )
-            .env("CLANG_MODULE_CACHE_PATH", "/tmp/mon-clang-module-cache")
-            .output()
-            .unwrap();
-        assert!(
-            result.status.success(),
-            "Swift fixture failed: {} {}",
-            String::from_utf8_lossy(&result.stdout),
-            String::from_utf8_lossy(&result.stderr)
-        );
-        let original = std::fs::read(base.join("recording.wav")).unwrap();
-        s.interrupt_recording(&session.id).unwrap();
-        assert_eq!(
-            s.save_closed_recording_observed(&session.id, &|_| {}, &|_| {})
-                .unwrap(),
-            [session.id.clone()]
-        );
-        assert_eq!(std::fs::read(base.join("recording.wav")).unwrap(), original);
-        s.verify_canonical_audio(&session.meeting_id, &|| false)
-            .unwrap();
-        assert!(s
-            .recording_save_complete(&session.id, &session.meeting_id, &|| false)
-            .unwrap());
-    }
 }
+
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) use tests::fixture as single_wav_fixture;
 
 #[cfg(test)]
 mod recovery_tests;
 
 #[cfg(test)]
+#[path = "../../storage_integration_tests/retained/recordings/wav/compatibility_tests.rs"]
 mod compatibility_tests;

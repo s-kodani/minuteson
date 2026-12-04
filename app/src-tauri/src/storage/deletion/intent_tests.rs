@@ -38,7 +38,7 @@ impl Fixture {
         Census::capture(
             &self.storage,
             &self.meeting,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
         .unwrap()
     }
@@ -47,7 +47,7 @@ impl Fixture {
             &self.storage,
             &self.operation,
             &self.census(),
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
         .unwrap()
     }
@@ -70,7 +70,7 @@ impl Fixture {
         let saved = read(
             &self.storage,
             &self.operation,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
         .unwrap();
         let mut db = self.storage.connection.lock().unwrap();
@@ -78,7 +78,7 @@ impl Fixture {
             &self.storage,
             &mut db,
             &saved,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
         .unwrap();
         let conn = writer.connection();
@@ -114,18 +114,18 @@ fn deletion_intent_roundtrips_observations_without_payload_or_other_meeting_targ
         &f.storage,
         &f.operation,
         &census,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
     assert_eq!(p.manifest(), census.manifest());
     assert_eq!(p.scope(), census.scope());
     assert_eq!(p.operation(), f.operation);
-    p.verify_live(&f.storage, &crate::test_support::never_cancelled)
+    p.verify_live(&f.storage, &crate::storage::test_support::never_cancelled)
         .unwrap();
     let loaded = read(
         &f.storage,
         &f.operation,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
     assert_eq!(loaded.manifest(), census.manifest());
@@ -182,7 +182,7 @@ fn deletion_intent_uses_separate_paths_for_census_larger_than_small_intent_limit
         &f.storage,
         &f.operation,
         &census,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
     assert_eq!(p.manifest().entries.len(), 154);
@@ -190,10 +190,10 @@ fn deletion_intent_uses_separate_paths_for_census_larger_than_small_intent_limit
     read(
         &f.storage,
         &f.operation,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap()
-    .verify_live(&f.storage, &crate::test_support::never_cancelled)
+    .verify_live(&f.storage, &crate::storage::test_support::never_cancelled)
     .unwrap();
     f.untouched();
 }
@@ -236,19 +236,19 @@ fn deletion_intent_keeps_missing_changed_unknown_and_producer_hints_distinct() {
         &f.storage,
         &f.operation,
         &census,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
     let loaded = read(
         &f.storage,
         &f.operation,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
     assert_eq!(loaded.manifest(), p.manifest());
     assert_eq!(loaded.manifest(), census.manifest());
     loaded
-        .verify_live(&f.storage, &crate::test_support::never_cancelled)
+        .verify_live(&f.storage, &crate::storage::test_support::never_cancelled)
         .unwrap();
     assert!(loaded
         .manifest()
@@ -277,45 +277,49 @@ fn deletion_intent_same_operation_retries_keep_timestamp_and_reject_other_census
         &f.storage,
         &f.operation,
         &census,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
     let again = prepare(
         &f.storage,
         &f.operation,
         &census,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
     assert_eq!(again.consent_at(), first.consent_at());
     assert_eq!(f.counts(), (1, 3));
-    let other =
-        Census::capture(&f.storage, &f.other, &crate::test_support::never_cancelled).unwrap();
+    let other = Census::capture(
+        &f.storage,
+        &f.other,
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     assert!(prepare(
         &f.storage,
         &f.operation,
         &other,
-        &crate::test_support::never_cancelled
+        &crate::storage::test_support::never_cancelled
     )
     .is_err());
     assert!(prepare(
         &f.storage,
         &uuid::Uuid::new_v4().to_string(),
         &other,
-        &crate::test_support::never_cancelled
+        &crate::storage::test_support::never_cancelled
     )
     .is_err());
     assert!(prepare(
         &f.storage,
         "not-an-operation",
         &census,
-        &crate::test_support::never_cancelled
+        &crate::storage::test_support::never_cancelled
     )
     .is_err());
     assert!(read(
         &f.storage,
         "not-an-operation",
-        &crate::test_support::never_cancelled
+        &crate::storage::test_support::never_cancelled
     )
     .is_err());
     assert_eq!(f.counts(), (1, 3));
@@ -339,7 +343,7 @@ fn deletion_intent_stale_file_or_database_confirmation_writes_no_intent() {
             &f.storage,
             &f.operation,
             &census,
-            &crate::test_support::never_cancelled
+            &crate::storage::test_support::never_cancelled
         )
         .is_err());
         assert_eq!(f.counts(), (0, 0));
@@ -371,7 +375,7 @@ fn deletion_intent_cancellation_and_unwind_before_commit_roll_back_every_path() 
         assert_eq!(f.counts(), (0, 0));
         f.untouched();
         f.prepare()
-            .verify_live(&f.storage, &crate::test_support::never_cancelled)
+            .verify_live(&f.storage, &crate::storage::test_support::never_cancelled)
             .unwrap();
     }
     // Panic only at the last boundary, after insertion; the transaction must
@@ -383,7 +387,7 @@ fn deletion_intent_cancellation_and_unwind_before_commit_roll_back_every_path() 
             &f.storage,
             &f.operation,
             &census,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
             &|point| {
                 if point == "beforeCommit" {
                     panic!("injected unwind")
@@ -413,7 +417,7 @@ fn deletion_intent_cancellation_and_unwind_before_commit_roll_back_every_path() 
 fn deletion_consent_commit_fences_writes_and_backup_only_after_success() {
     let f = Fixture::new();
     let cancelled = Cell::new(false);
-    let never_cancelled = crate::test_support::never_cancelled;
+    let never_cancelled = crate::storage::test_support::never_cancelled;
     assert!(prepare_observed(
         &f.storage,
         &f.operation,
@@ -460,7 +464,7 @@ fn deletion_intent_file_change_during_path_persistence_rolls_back_not_adopts() {
         &f.storage,
         &f.operation,
         &census,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
         &|phase| {
             if phase == "pathStored" && !changed.replace(true) {
                 std::fs::write(f.file.parent().unwrap().join("late.bin"), b"LATE UNKNOWN").unwrap();
@@ -487,19 +491,29 @@ fn deletion_intent_cold_read_preserves_original_census_and_requires_live_reverif
     let file = f.file.clone();
     drop(f.storage);
     let storage = Storage::open(root).unwrap();
-    let loaded = read(&storage, &operation, &crate::test_support::never_cancelled).unwrap();
+    let loaded = read(
+        &storage,
+        &operation,
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     assert_eq!(loaded.consent_at(), time);
     assert_eq!(loaded.manifest(), census.manifest());
     loaded
-        .verify_live(&storage, &crate::test_support::never_cancelled)
+        .verify_live(&storage, &crate::storage::test_support::never_cancelled)
         .unwrap();
     // A cold read is useful for review even when the live file changed. It
     // must not silently replace the originally consented SHA or identity.
     std::fs::write(&file, b"CHANGED AFTER REOPEN").unwrap();
-    let stale = read(&storage, &operation, &crate::test_support::never_cancelled).unwrap();
+    let stale = read(
+        &storage,
+        &operation,
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     assert_eq!(stale.manifest(), census.manifest());
     assert!(stale
-        .verify_live(&storage, &crate::test_support::never_cancelled)
+        .verify_live(&storage, &crate::storage::test_support::never_cancelled)
         .is_err());
     assert_eq!(std::fs::read(file).unwrap(), b"CHANGED AFTER REOPEN");
 }
@@ -546,10 +560,10 @@ fn deletion_intent_existing_sql_guards_keep_confirmation_and_paths_immutable() {
     read(
         &f.storage,
         &f.operation,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap()
-    .verify_live(&f.storage, &crate::test_support::never_cancelled)
+    .verify_live(&f.storage, &crate::storage::test_support::never_cancelled)
     .unwrap();
     f.untouched();
 }
@@ -570,7 +584,7 @@ fn deletion_intent_root_replacement_or_active_work_never_persists_a_new_confirma
             &f.storage,
             &f.operation,
             &census,
-            &crate::test_support::never_cancelled
+            &crate::storage::test_support::never_cancelled
         )
         .is_err());
         assert_eq!(f.counts(), (0, 0));
@@ -580,14 +594,18 @@ fn deletion_intent_root_replacement_or_active_work_never_persists_a_new_confirma
 #[test]
 fn deletion_intent_draft_without_files_keeps_zero_path_manifest_durable() {
     let f = Fixture::new();
-    let census =
-        Census::capture(&f.storage, &f.other, &crate::test_support::never_cancelled).unwrap();
+    let census = Census::capture(
+        &f.storage,
+        &f.other,
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     assert!(census.manifest().entries.is_empty());
     let p = prepare(
         &f.storage,
         &f.operation,
         &census,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
     assert!(p.manifest().entries.is_empty());
@@ -595,10 +613,10 @@ fn deletion_intent_draft_without_files_keeps_zero_path_manifest_durable() {
     read(
         &f.storage,
         &f.operation,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap()
-    .verify_live(&f.storage, &crate::test_support::never_cancelled)
+    .verify_live(&f.storage, &crate::storage::test_support::never_cancelled)
     .unwrap();
     f.untouched();
 }
@@ -613,25 +631,25 @@ fn deletion_intent_read_rejects_unknown_schema_disabled_guards_and_other_pending
             &f.storage,
             &mut db,
             &p,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
         .unwrap();
         let conn = writer.connection();
         conn.execute_batch("CREATE TEMP TABLE untrusted(id TEXT)")
             .unwrap();
         assert!(p
-            .verify_saved(conn, &crate::test_support::never_cancelled)
+            .verify_saved(conn, &crate::storage::test_support::never_cancelled)
             .is_err());
         conn.execute_batch("DROP TABLE temp.untrusted").unwrap();
         conn.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER, false)
             .unwrap();
         assert!(p
-            .verify_saved(conn, &crate::test_support::never_cancelled)
+            .verify_saved(conn, &crate::storage::test_support::never_cancelled)
             .is_err());
         conn.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER, true)
             .unwrap();
     }
-    p.verify_live(&f.storage, &crate::test_support::never_cancelled)
+    p.verify_live(&f.storage, &crate::storage::test_support::never_cancelled)
         .unwrap();
     {
         let mut db = f.storage.connection.lock().unwrap();
@@ -639,7 +657,7 @@ fn deletion_intent_read_rejects_unknown_schema_disabled_guards_and_other_pending
             &f.storage,
             &mut db,
             &p,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
         .unwrap();
         let conn = writer.connection();
@@ -650,11 +668,11 @@ fn deletion_intent_read_rejects_unknown_schema_disabled_guards_and_other_pending
     read(
         &f.storage,
         &f.operation,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
     assert!(p
-        .verify_live(&f.storage, &crate::test_support::never_cancelled)
+        .verify_live(&f.storage, &crate::storage::test_support::never_cancelled)
         .is_err());
     f.untouched();
 }
@@ -675,7 +693,7 @@ fn deletion_intent_read_validates_manifest_fields_even_when_outer_hash_is_recomp
             &f.storage,
             &mut db,
             &p,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
         .unwrap();
         let conn = writer.connection();
@@ -709,7 +727,7 @@ fn deletion_intent_read_validates_manifest_fields_even_when_outer_hash_is_recomp
             read(
                 &f.storage,
                 &f.operation,
-                &crate::test_support::never_cancelled
+                &crate::storage::test_support::never_cancelled
             )
             .is_err(),
             "{field}"
@@ -729,7 +747,7 @@ fn deletion_intent_checkpoint_child_fixture() {
         &f.storage,
         &f.operation,
         &census,
-        &crate::test_support::never_cancelled,
+        &crate::storage::test_support::never_cancelled,
         &|point| {
             if point == phase {
                 let receipt = serde_json::to_vec(&(
@@ -801,17 +819,26 @@ fn deletion_intent_sigkill_during_paths_before_commit_and_after_commit_is_atomic
             &storage.connection.lock().unwrap(),
             &meeting,
             &operation,
-            &crate::test_support::never_cancelled,
+            &crate::storage::test_support::never_cancelled,
         )
         .unwrap();
         assert_eq!(census.manifest(), &manifest);
         if phase == "committed" {
-            read(&storage, &operation, &crate::test_support::never_cancelled)
-                .unwrap()
-                .verify_live(&storage, &crate::test_support::never_cancelled)
-                .unwrap();
+            read(
+                &storage,
+                &operation,
+                &crate::storage::test_support::never_cancelled,
+            )
+            .unwrap()
+            .verify_live(&storage, &crate::storage::test_support::never_cancelled)
+            .unwrap();
         } else {
-            assert!(read(&storage, &operation, &crate::test_support::never_cancelled).is_err());
+            assert!(read(
+                &storage,
+                &operation,
+                &crate::storage::test_support::never_cancelled
+            )
+            .is_err());
             let db = storage.connection.lock().unwrap();
             assert_eq!(
                 db.query_row("SELECT count(*) FROM maintenance_operations", [], |r| r
@@ -830,10 +857,10 @@ fn deletion_intent_sigkill_during_paths_before_commit_and_after_commit_is_atomic
                 &storage,
                 &operation,
                 &census,
-                &crate::test_support::never_cancelled,
+                &crate::storage::test_support::never_cancelled,
             )
             .unwrap()
-            .verify_live(&storage, &crate::test_support::never_cancelled)
+            .verify_live(&storage, &crate::storage::test_support::never_cancelled)
             .unwrap();
         }
         assert!(storage.get_meeting(&other).unwrap().is_some());
