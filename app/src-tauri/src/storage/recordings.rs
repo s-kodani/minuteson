@@ -290,7 +290,7 @@ impl Storage {
         if !complete()? {
             return Ok(false);
         }
-        crate::operation_observation::stage_for("recording_save", "verifying_audio", None, "bytes");
+        mon_core::observation::stage_for("recording_save", "verifying_audio", None, "bytes");
         self.verify_canonical_audio(meeting, cancelled)?;
         complete()
     }
@@ -669,7 +669,7 @@ pub(in crate::storage) mod tests {
         let (meeting, session, _, _) = saved_probe_fixture(&storage);
         let notifications = Rc::new(RefCell::new(Vec::new()));
         let captured = notifications.clone();
-        let observations = crate::operation_observation::Scope::enter("recording_save", move |p| {
+        let observations = mon_core::observation::Scope::enter("recording_save", move |p| {
             if p.stage == "mixing_audio" {
                 captured.borrow_mut().push(p);
             }
@@ -1101,7 +1101,7 @@ pub(in crate::storage) mod tests {
         let changed = Rc::new(Cell::new(false));
         let observed = changed.clone();
         let replace = path.clone();
-        let observations = crate::operation_observation::Scope::enter("recording_save", move |p| {
+        let observations = mon_core::observation::Scope::enter("recording_save", move |p| {
             if p.stage == "mixing_audio" && p.completed > 0 && !observed.replace(true) {
                 std::fs::rename(&replace, replace.with_extension("retained")).unwrap();
                 std::fs::write(&replace, &original).unwrap();

@@ -1,10 +1,84 @@
 //! Transient, worker-local measurements. Never a storage or deletion permit.
+use crate::job::JobSnapshot;
 use serde::Serialize;
-use std::{cell::RefCell, time::Instant};
+use std::{
+    cell::RefCell,
+    sync::OnceLock,
+    time::{Duration, Instant},
+};
+
+/// Diagnostic details keep the caller's context unless it supplies a meeting.
+pub enum DetailContext<'a> {
+    Current(&'a str),
+    Meeting {
+        category: &'a str,
+        meeting_id: &'a str,
+    },
+}
+
+pub enum Event<'a> {
+    Job(&'a JobSnapshot),
+    Error {
+        category: &'a str,
+        message: &'a str,
+    },
+    Detail {
+        context: DetailContext<'a>,
+        stage: &'a str,
+        level: &'a str,
+        elapsed: Duration,
+        message: &'a str,
+    },
+    Measured {
+        category: &'a str,
+        elapsed: Duration,
+        read_bytes: u64,
+        full_file_checks: u64,
+        db_wait_ns: u128,
+        db_hold_ns: u128,
+    },
+}
+
+static OUTPUT: OnceLock<fn(Event<'_>)> = OnceLock::new();
+
+/// Installs the application's process-wide diagnostics adapter.
+pub fn install_output(output: fn(Event<'_>)) {
+    OUTPUT.get_or_init(|| output);
+}
+
+fn emit(event: Event<'_>) {
+    if let Some(output) = OUTPUT.get() {
+        output(event);
+    }
+}
+
+pub fn job(job: &JobSnapshot) {
+    emit(Event::Job(job));
+}
+
+pub fn report_error(category: &str, message: &str) {
+    emit(Event::Error { category, message });
+}
+
+pub fn detail(
+    context: DetailContext<'_>,
+    stage: &str,
+    level: &str,
+    elapsed: Duration,
+    message: &str,
+) {
+    emit(Event::Detail {
+        context,
+        stage,
+        level,
+        elapsed,
+        message,
+    });
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Progress {
+pub struct Progress {
     pub stage: String,
     pub completed: u64,
     pub total: Option<u64>,
@@ -24,9 +98,9 @@ struct Observation {
     callback: Box<dyn Fn(Progress)>,
 }
 thread_local! { static CURRENT: RefCell<Option<Observation>> = const { RefCell::new(None) }; }
-pub(crate) struct Scope(Option<Observation>);
+pub struct Scope(Option<Observation>);
 impl Scope {
-    pub(crate) fn enter(category: &'static str, callback: impl Fn(Progress) + 'static) -> Self {
+    pub fn enter(category: &'static str, callback: impl Fn(Progress) + 'static) -> Self {
         let prior = CURRENT.with(|c| {
             c.replace(Some(Observation {
                 category,
@@ -55,19 +129,22 @@ impl Drop for Scope {
         let old = CURRENT.with(|c| c.replace(self.0.take()));
         if let Some(o) = old {
             (o.callback)(o.progress);
-            crate::internal_logs::detail(crate::internal_logs::current_context(o.category),
-                "measured", "info", o.started.elapsed(), &serde_json::json!({
-                    "readBytes":o.bytes,"fullFileChecks":o.scans,
-                    "dbWaitMs":o.db_wait_ns as f64 / 1_000_000.0,"dbHoldMs":o.db_hold_ns as f64 / 1_000_000.0,
-                }).to_string());
+            emit(Event::Measured {
+                category: o.category,
+                elapsed: o.started.elapsed(),
+                read_bytes: o.bytes,
+                full_file_checks: o.scans,
+                db_wait_ns: o.db_wait_ns,
+                db_hold_ns: o.db_hold_ns,
+            });
         }
     }
 }
-pub(crate) fn stage(name: &str, total: Option<u64>, unit: &'static str) {
+pub fn stage(name: &str, total: Option<u64>, unit: &'static str) {
     CURRENT.with(|c| {
         if let Some(o) = c.borrow_mut().as_mut() {
-            crate::internal_logs::detail(
-                crate::internal_logs::current_context(o.category),
+            detail(
+                DetailContext::Current(o.category),
                 &o.progress.stage,
                 "info",
                 o.phase_started.elapsed(),
@@ -87,14 +164,14 @@ pub(crate) fn stage(name: &str, total: Option<u64>, unit: &'static str) {
     });
 }
 /// Observe a shared storage boundary only for the worker that requested it.
-pub(crate) fn stage_for(category: &str, name: &str, total: Option<u64>, unit: &'static str) {
+pub fn stage_for(category: &str, name: &str, total: Option<u64>, unit: &'static str) {
     let active = CURRENT.with(|c| c.borrow().as_ref().is_some_and(|o| o.category == category));
     if active {
         stage(name, total, unit);
     }
 }
 /// Report an absolute worker count without restarting an unchanged stage.
-pub(crate) fn report(name: &str, completed: u64, total: u64, unit: &'static str) {
+pub fn report(name: &str, completed: u64, total: u64, unit: &'static str) {
     let changed = CURRENT.with(|c| {
         c.borrow().as_ref().is_some_and(|o| {
             o.progress.stage != name || o.progress.total != Some(total) || o.progress.unit != unit
@@ -117,13 +194,11 @@ pub(crate) fn report(name: &str, completed: u64, total: u64, unit: &'static str)
         }
     });
 }
-pub(crate) struct ConnectionGuard<'a> {
-    guard: std::sync::MutexGuard<'a, rusqlite::Connection>,
+pub struct LockGuard<'a, T> {
+    guard: std::sync::MutexGuard<'a, T>,
     started: Instant,
 }
-pub(crate) fn lock(
-    connection: &std::sync::Mutex<rusqlite::Connection>,
-) -> Result<ConnectionGuard<'_>, String> {
+pub fn lock<T>(connection: &std::sync::Mutex<T>) -> Result<LockGuard<'_, T>, String> {
     let started = Instant::now();
     let guard = connection.lock().map_err(|_| "DBロックを取得できません")?;
     CURRENT.with(|c| {
@@ -131,23 +206,23 @@ pub(crate) fn lock(
             o.db_wait_ns += started.elapsed().as_nanos();
         }
     });
-    Ok(ConnectionGuard {
+    Ok(LockGuard {
         guard,
         started: Instant::now(),
     })
 }
-impl std::ops::Deref for ConnectionGuard<'_> {
-    type Target = rusqlite::Connection;
+impl<T> std::ops::Deref for LockGuard<'_, T> {
+    type Target = T;
     fn deref(&self) -> &Self::Target {
         &self.guard
     }
 }
-impl std::ops::DerefMut for ConnectionGuard<'_> {
+impl<T> std::ops::DerefMut for LockGuard<'_, T> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.guard
     }
 }
-impl Drop for ConnectionGuard<'_> {
+impl<T> Drop for LockGuard<'_, T> {
     fn drop(&mut self) {
         CURRENT.with(|c| {
             if let Some(o) = c.borrow_mut().as_mut() {
@@ -156,7 +231,7 @@ impl Drop for ConnectionGuard<'_> {
         });
     }
 }
-pub(crate) fn advance(count: u64) {
+pub fn advance(count: u64) {
     CURRENT.with(|c| {
         if let Some(o) = c.borrow_mut().as_mut() {
             o.progress.completed = o.progress.completed.saturating_add(count);
@@ -168,14 +243,14 @@ pub(crate) fn advance(count: u64) {
         }
     });
 }
-pub(crate) fn advance_for(category: &str, count: u64) {
+pub fn advance_for(category: &str, count: u64) {
     let active = CURRENT.with(|c| c.borrow().as_ref().is_some_and(|o| o.category == category));
     if active {
         advance(count);
     }
 }
 
-pub(crate) fn read(count: usize) {
+pub fn read(count: usize) {
     let bytes = CURRENT.with(|c| {
         if let Some(o) = c.borrow_mut().as_mut() {
             o.bytes = o.bytes.saturating_add(count as u64);
@@ -188,19 +263,19 @@ pub(crate) fn read(count: usize) {
         advance(count as u64);
     }
 }
-pub(crate) fn file_check() {
+pub fn file_check() {
     CURRENT.with(|c| {
         if let Some(o) = c.borrow_mut().as_mut() {
             o.scans += 1;
         }
     });
 }
-pub(crate) fn measurements() -> (u64, u64) {
+pub fn measurements() -> (u64, u64) {
     CURRENT.with(|c| c.borrow().as_ref().map_or((0, 0), |o| (o.bytes, o.scans)))
 }
 
 // Join child measurements without treating inspection bytes as saved capacity.
-pub(crate) fn absorb(bytes: u64, scans: u64) {
+pub fn absorb(bytes: u64, scans: u64) {
     CURRENT.with(|c| {
         if let Some(o) = c.borrow_mut().as_mut() {
             o.bytes = o.bytes.saturating_add(bytes);

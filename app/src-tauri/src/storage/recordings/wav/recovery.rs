@@ -151,14 +151,14 @@ fn inspect_prefix(
     let file = directory.required(&advertised.file_name, false)?;
     identity_matches(&file, &reservation, recover_saved_owner)?;
     let stamp = AudioStamp::read(&file)?;
-    crate::operation_observation::file_check();
+    mon_core::observation::file_check();
     let claimed_frames = advertised
         .frames
         .as_u64()
         .filter(|frames| *frames <= 9_007_199_254_740_991);
     let header = crate::audio::wave::streaming_header(claimed_frames.unwrap_or(0))?;
     let mut full_hash = need_full_hash.then(|| Sha256::new_with_prefix(&header));
-    crate::operation_observation::stage(
+    mon_core::observation::stage(
         "checking_recording_receipts",
         Some(u64::from(advertised.checkpoints)),
         "files",
@@ -221,7 +221,7 @@ fn inspect_prefix(
             if mon_core::hash::sha256_hex(&pcm) != receipt.pcm_sha256 {
                 return Err("録音WAVの確定PCMが変更されています".into());
             }
-            crate::operation_observation::read(pcm.len());
+            mon_core::observation::read(pcm.len());
             receipt_stamp.require(&directory.required(&name, false)?)?;
             Ok((receipt, pcm, end, next_hash))
         })();
@@ -278,7 +278,7 @@ fn inspect_prefix(
         frames = end;
         checkpoints = sequence;
         chain = Some(next_hash);
-        crate::operation_observation::advance(1);
+        mon_core::observation::advance(1);
     }
     // Reading metadata must never authorize bytes that changed underneath us.
     stamp.require(&directory.required(&advertised.file_name, false)?)?;

@@ -175,7 +175,7 @@ impl Storage {
     ) -> Result<Publication, String> {
         let result = self.publish_restore_inner(sealed, ids, None, check)?;
         if let Err(error) = self.prepare_preserved_voice_audio(None, check) {
-            crate::internal_logs::report_error("voice_audio", &error);
+            mon_core::observation::report_error("voice_audio", &error);
         }
         Ok(result)
     }
@@ -189,7 +189,7 @@ impl Storage {
     ) -> Result<Publication, String> {
         let result = self.publish_restore_inner(sealed, ids, Some(confirmation), check)?;
         if let Err(error) = self.prepare_preserved_voice_audio(None, check) {
-            crate::internal_logs::report_error("voice_audio", &error);
+            mon_core::observation::report_error("voice_audio", &error);
         }
         Ok(result)
     }

@@ -361,7 +361,7 @@ impl Storage {
                     .ok_or("音声容量が範囲外です")
             })?;
         check_capacity(stage.path(), total)?;
-        crate::operation_observation::stage("copying_backup", Some(total), "bytes");
+        mon_core::observation::stage("copying_backup", Some(total), "bytes");
         for asset in selected {
             let missing = asset.state == "missing";
             let key = Uuid::new_v4().to_string();
@@ -371,8 +371,8 @@ impl Storage {
             }
             staged.push(StagedAsset { asset, key, path });
         }
-        crate::operation_observation::report("copying_backup", total, total, "bytes");
-        crate::operation_observation::stage("checking_source", None, "bytes");
+        mon_core::observation::report("copying_backup", total, total, "bytes");
+        mon_core::observation::stage("checking_source", None, "bytes");
         drop(db);
         let (database_size, database_hash) = digest_file(&database, cancelled)?;
         Ok(Snapshot {
@@ -770,7 +770,7 @@ fn stream_inner(
     let mut buffer = [0_u8; BUFFER_BYTES];
     stream_buffered(file, output, expected, cancelled, &mut buffer, |count| {
         if observed {
-            crate::operation_observation::advance(count as u64);
+            mon_core::observation::advance(count as u64);
         }
     })
 }

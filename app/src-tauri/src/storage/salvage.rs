@@ -311,7 +311,7 @@ pub(crate) fn build(
         if key != &record.asset.id || !id(key) {
             return Err("復元計画の音声IDが不正です".into());
         }
-        crate::operation_observation::report("copying_salvage_audio", index as u64, total, "files");
+        mon_core::observation::report("copying_salvage_audio", index as u64, total, "files");
         let meeting = if record.voice {
             ""
         } else {
@@ -378,7 +378,7 @@ pub(crate) fn build(
     }
     for (index, model) in plan.models.iter().enumerate() {
         check(cancelled)?;
-        crate::operation_observation::report(
+        mon_core::observation::report(
             "copying_salvage_models",
             index as u64,
             plan.models.len() as u64,
@@ -408,7 +408,7 @@ pub(crate) fn build(
     .map_err(err)?;
     tx.commit().map_err(err)?;
 
-    crate::operation_observation::stage("verifying_salvage", None, "items");
+    mon_core::observation::stage("verifying_salvage", None, "items");
     validate_destination(&mut db, plan, &copied, cancelled)?;
     db.close().map_err(|(_, error)| err(error))?;
     let file = root.required(db_name, false)?;

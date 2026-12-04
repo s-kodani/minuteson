@@ -39,7 +39,7 @@ fn relocation_stream(
     let mut buffer = relocation_buffer(size);
     stream_buffered(input, output, size, cancelled, &mut buffer, |count| {
         if observed {
-            crate::operation_observation::advance_for("data", count as u64);
+            mon_core::observation::advance_for("data", count as u64);
         }
     })
 }

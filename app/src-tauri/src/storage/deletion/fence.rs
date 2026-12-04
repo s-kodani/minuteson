@@ -328,7 +328,7 @@ impl Fence {
                 tx.commit().map_err(|error| error.to_string())
             })();
             if let Err(error) = install {
-                crate::internal_logs::report_error("deletion_fence", &error);
+                mon_core::observation::report_error("deletion_fence", &error);
                 scopes.unknown = true;
             }
         }

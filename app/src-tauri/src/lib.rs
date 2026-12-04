@@ -41,8 +41,8 @@ mod model_inspection;
 mod model_license;
 mod model_official_catalog;
 mod model_placement;
+use mon_core::observation as operation_observation;
 use mon_native::fs as native_fs;
-mod operation_observation;
 #[cfg(target_os = "windows")]
 mod platform_dialog;
 mod playback;
@@ -73,6 +73,7 @@ mod startup_reset;
 mod startup_salvage;
 mod startup_window;
 mod storage;
+mod storage_commands;
 mod transcription;
 mod voice;
 mod voice_model_names;
@@ -194,12 +195,12 @@ use speaker_completion::commands::{
     get_speaker_completion_preferences, save_speaker_completion_preferences,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
-use storage::commands::{
+use storage::Storage;
+use storage_commands::{
     dismiss_model_download_guidance, get_meeting, get_meeting_list_diagnostics,
     get_model_download_guidance, get_storage_write_state, get_ui_preferences, list_meetings,
     rename_meeting, save_ui_preferences,
 };
-use storage::Storage;
 use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 use transcription::commands::{
     begin_transcript_draft, consolidate_transcript, get_asr_backends, get_asr_preferences,

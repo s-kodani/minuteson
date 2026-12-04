@@ -958,12 +958,12 @@ pub(crate) fn inspect(
     };
     let tx = db.unchecked_transaction().map_err(err)?;
     let mut count = 0;
-    crate::operation_observation::stage("inspecting_salvage_meetings", None, "meetings");
+    mon_core::observation::stage("inspecting_salvage_meetings", None, "meetings");
     let scanned = scan(&tx, "SELECT id,title,lifecycle,source_type,created_at,updated_at,started_at_utc_ms,duration_us,current_analysis_id FROM meetings NOT INDEXED ORDER BY rowid",
         &[], cancelled, |row| {
             count += 1;
             scan_state.meeting(&tx, row)?;
-            crate::operation_observation::advance(1);
+            mon_core::observation::advance(1);
             Ok(())
         });
     check(cancelled)?;
@@ -977,7 +977,7 @@ pub(crate) fn inspect(
             Some(&reason),
         ),
     }
-    crate::operation_observation::stage("inspecting_salvage_voices", None, "items");
+    mon_core::observation::stage("inspecting_salvage_voices", None, "items");
     if let Err(reason) = scan_state.people(&tx) {
         check(cancelled)?;
         scan_state.add(
@@ -989,7 +989,7 @@ pub(crate) fn inspect(
         );
     }
     scan_state.settings(&tx)?;
-    crate::operation_observation::stage("inspecting_salvage_models", None, "items");
+    mon_core::observation::stage("inspecting_salvage_models", None, "items");
     if let Err(reason) = scan_state.models(&tx, source_models) {
         check(cancelled)?;
         scan_state.add(

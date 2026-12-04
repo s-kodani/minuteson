@@ -242,7 +242,7 @@ impl Storage {
         }
         let job = super::jobs::enqueue_in_transaction(&tx, &spec)?;
         tx.commit().map_err(|e| e.to_string())?;
-        crate::internal_logs::job(&job);
+        mon_core::observation::job(&job);
         Ok(job)
     }
 

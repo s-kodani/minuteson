@@ -17,104 +17,12 @@ mod migration;
 
 pub(crate) const RETENTION_MS: i64 = 90 * 24 * 60 * 60 * 1000;
 const BACKFILL_BATCH_SIZE: usize = 32;
-pub(crate) const KINDS: &[&str] = &[
-    "recording_save",
-    "model",
-    "audio_import",
-    "transcription",
-    "diarization",
-    "minutes_generation",
-    "voice_registration",
-    "voice_matching",
-    "speaker_completion",
-    "backup",
-    "restore",
-    "deletion",
-    "audio_deletion",
-    "model_deletion",
-];
-const OUTCOMES: &[&str] = &[
-    "succeeded",
-    "failed",
-    "cancelled",
-    "interrupted",
-    "attention",
-];
+pub(crate) use crate::storage::job_history::Entry;
+use crate::storage::job_history::{KINDS, OUTCOMES};
 fn now() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Entry {
-    pub id: String,
-    pub kind: String,
-    pub target: String,
-    pub meeting_id: Option<String>,
-    pub state: String,
-    pub accepted_at: Option<i64>,
-    pub finished_at: Option<i64>,
-    pub observed_at: i64,
-    pub detail: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub related_meeting_ids: Vec<String>,
-}
-impl Entry {
-    pub(crate) fn new(
-        kind: &str,
-        operation: &str,
-        target: &str,
-        meeting: Option<String>,
-        state: &str,
-    ) -> Self {
-        let time = now();
-        Self {
-            id: format!("{kind}:{operation}"),
-            kind: kind.into(),
-            target: target.into(),
-            meeting_id: meeting,
-            state: state.into(),
-            accepted_at: Some(time),
-            finished_at: if ["succeeded", "failed", "cancelled"].contains(&state) {
-                Some(time)
-            } else {
-                None
-            },
-            observed_at: time,
-            detail: None,
-            related_meeting_ids: Vec::new(),
-        }
-    }
-    fn validate(&self) -> Result<(), String> {
-        if !KINDS.contains(&self.kind.as_str())
-            || self.id.is_empty()
-            || self.id.len() > 256
-            || ![
-                "queued",
-                "running",
-                "pausing",
-                "paused",
-                "succeeded",
-                "failed",
-                "cancelled",
-                "interrupted",
-                "attention",
-            ]
-            .contains(&self.state.as_str())
-            || self.target.len() > 4096
-            || self.detail.as_ref().is_some_and(|s| s.len() > 16384)
-            || self.accepted_at.is_some_and(|t| t < 0)
-            || self.finished_at.is_some_and(|t| t < 0)
-            || self.observed_at < 0
-        {
-            return Err("ジョブ履歴の形式が不正です".into());
-        }
-        Ok(())
-    }
-    fn active(&self) -> bool {
-        !OUTCOMES.contains(&self.state.as_str())
-    }
-}
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Query {
@@ -732,7 +640,7 @@ impl Service {
             .map_err(|_| "ジョブ履歴の保存待ちがタイムアウトしました")?
     }
 }
-pub(crate) fn analysis(job: &crate::storage::JobSnapshot) {
+pub(crate) fn analysis(job: &mon_core::job::JobSnapshot) {
     let mut entry = Entry::new(
         job.kind.as_str(),
         &job.id,

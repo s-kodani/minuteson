@@ -1070,12 +1070,12 @@ fn run_inner(
     if receipt.removed() {
         return Ok(());
     }
-    crate::operation_observation::stage(
+    mon_core::observation::stage(
         "deleting_files",
         Some(receipt.manifest.entries.len() as u64),
         "paths",
     );
-    crate::operation_observation::advance(receipt.progress.next as u64);
+    mon_core::observation::advance(receipt.progress.next as u64);
     while let Some(target) = receipt.target().cloned() {
         if target.directory {
             crate::storage::deletion::verification::release_pins();
@@ -1175,7 +1175,7 @@ fn run_inner(
         next.next += 1;
         next.pending = None;
         save_unlocked(storage, receipt, next, check)?;
-        crate::operation_observation::advance(1);
+        mon_core::observation::advance(1);
         event("advanced");
     }
     verify_unlocked(storage, receipt, check)?;

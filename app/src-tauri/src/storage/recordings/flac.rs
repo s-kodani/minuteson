@@ -342,11 +342,7 @@ impl Publication {
                 }
             }
             prefixes[lane].verify_at(&root.path, cancelled)?;
-            crate::operation_observation::stage(
-                "converting_audio",
-                Some(jobs.len() as u64),
-                "files",
-            );
+            mon_core::observation::stage("converting_audio", Some(jobs.len() as u64), "files");
             for (id, group) in jobs {
                 partial::check_cancel(cancelled)?;
                 chunks.push(convert(
@@ -699,7 +695,7 @@ fn convert_inner(
         file.set_len(0).map_err(|e| e.to_string())?;
         file.rewind().map_err(|e| e.to_string())?;
         let mut source = prefix.source_group(group, &cancelled)?;
-        crate::operation_observation::stage("converting_audio", Some(group.frames), "frames");
+        mon_core::observation::stage("converting_audio", Some(group.frames), "frames");
         let saved = if may_rebuild {
             encode_segment_file_pending(
                 &mut source,
@@ -760,7 +756,7 @@ fn convert_inner(
             directory.rename(&final_name, &receipt.staging_name, true)?;
             receipt.audio = None;
             directory.json(&receipt_name, &receipt, Some(&receipt_stamp))?;
-            crate::internal_logs::report_error(
+            mon_core::observation::report_error(
                 "recording",
                 &format!("FLACの区間を原音声から再生成します: {error}"),
             );
@@ -822,7 +818,7 @@ fn verify_derived_audio(
         return Err("最終FLACのフレーム数が一致しません".into());
     }
     let mut source = prefix.source_group(group, &cancelled)?;
-    crate::operation_observation::stage("verifying_audio", Some(proof.size), "bytes");
+    mon_core::observation::stage("verifying_audio", Some(proof.size), "bytes");
     crate::audio::flac::verify_source_classified(
         &mut file.try_clone().map_err(|e| e.to_string())?,
         proof.size,

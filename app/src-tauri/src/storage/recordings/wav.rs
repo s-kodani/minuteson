@@ -419,7 +419,7 @@ impl Storage {
         cancelled: &impl Fn() -> bool,
     ) -> Result<(RecordingSession, CommittedAudio), String> {
         self.require_data_writable()?;
-        crate::operation_observation::stage("checking_audio", None, "bytes");
+        mon_core::observation::stage("checking_audio", None, "bytes");
         let _owner = self.begin_meeting_work(&session.meeting_id, "recording", None)?;
         let mut relative = Path::new("meetings")
             .join(&session.meeting_id)
@@ -646,7 +646,7 @@ impl Storage {
                 (relative.join("recording.wav"), stamp, hash)
             }
         };
-        crate::operation_observation::stage("verifying_audio", None, "bytes");
+        mon_core::observation::stage("verifying_audio", None, "bytes");
         let key = mon_core::hash::sha256_hex(
             serde_json::to_vec(&serde_json::json!({
                 "owner": session.id,
@@ -679,8 +679,8 @@ impl Storage {
             metadata_issues.push("capture_description_mismatch");
         }
         if !metadata_issues.is_empty() {
-            crate::internal_logs::detail(
-                crate::internal_logs::current_context("recording"),
+            mon_core::observation::detail(
+                mon_core::observation::DetailContext::Current("recording"),
                 "metadata_unconfirmed",
                 "info",
                 std::time::Duration::ZERO,
@@ -769,7 +769,7 @@ impl Storage {
         if cancelled() {
             return Err("録音WAVの登録を停止しました".into());
         }
-        crate::operation_observation::stage("committing_audio", None, "files");
+        mon_core::observation::stage("committing_audio", None, "files");
         let audio_directory = Directory::open(
             &self
                 .root

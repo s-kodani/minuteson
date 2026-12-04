@@ -1,9 +1,103 @@
 //! Read existing source records through the owned connection, never by opening
 //! another live SQLite connection. No checkpoint/input/recovery data is pruned.
 use super::*;
-use crate::job_history::Entry;
+use serde::Deserialize;
 use std::collections::BTreeMap;
 
+pub(crate) const KINDS: &[&str] = &[
+    "recording_save",
+    "model",
+    "audio_import",
+    "transcription",
+    "diarization",
+    "minutes_generation",
+    "voice_registration",
+    "voice_matching",
+    "speaker_completion",
+    "backup",
+    "restore",
+    "deletion",
+    "audio_deletion",
+    "model_deletion",
+];
+pub(crate) const OUTCOMES: &[&str] = &[
+    "succeeded",
+    "failed",
+    "cancelled",
+    "interrupted",
+    "attention",
+];
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Entry {
+    pub id: String,
+    pub kind: String,
+    pub target: String,
+    pub meeting_id: Option<String>,
+    pub state: String,
+    pub accepted_at: Option<i64>,
+    pub finished_at: Option<i64>,
+    pub observed_at: i64,
+    pub detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub related_meeting_ids: Vec<String>,
+}
+impl Entry {
+    pub(crate) fn new(
+        kind: &str,
+        operation: &str,
+        target: &str,
+        meeting: Option<String>,
+        state: &str,
+    ) -> Self {
+        let time = chrono::Utc::now().timestamp_millis();
+        Self {
+            id: format!("{kind}:{operation}"),
+            kind: kind.into(),
+            target: target.into(),
+            meeting_id: meeting,
+            state: state.into(),
+            accepted_at: Some(time),
+            finished_at: if ["succeeded", "failed", "cancelled"].contains(&state) {
+                Some(time)
+            } else {
+                None
+            },
+            observed_at: time,
+            detail: None,
+            related_meeting_ids: Vec::new(),
+        }
+    }
+    pub(crate) fn validate(&self) -> Result<(), String> {
+        if !KINDS.contains(&self.kind.as_str())
+            || self.id.is_empty()
+            || self.id.len() > 256
+            || ![
+                "queued",
+                "running",
+                "pausing",
+                "paused",
+                "succeeded",
+                "failed",
+                "cancelled",
+                "interrupted",
+                "attention",
+            ]
+            .contains(&self.state.as_str())
+            || self.target.len() > 4096
+            || self.detail.as_ref().is_some_and(|s| s.len() > 16384)
+            || self.accepted_at.is_some_and(|t| t < 0)
+            || self.finished_at.is_some_and(|t| t < 0)
+            || self.observed_at < 0
+        {
+            return Err("ジョブ履歴の形式が不正です".into());
+        }
+        Ok(())
+    }
+    pub(crate) fn active(&self) -> bool {
+        !OUTCOMES.contains(&self.state.as_str())
+    }
+}
 impl Storage {
     pub(crate) fn history_restored_meetings(&self, batch: &str) -> Result<Vec<String>, String> {
         let db = self

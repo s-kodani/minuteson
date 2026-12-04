@@ -93,7 +93,7 @@ impl Storage {
         }
         match self.finalize_legacy_recording(session_id) {
             Ok(saved) => return Ok((saved, None)),
-            Err(error) => crate::internal_logs::report_error("recording_save", &error),
+            Err(error) => mon_core::observation::report_error("recording_save", &error),
         }
         partial::check_cancel(cancelled)?;
         if matches!(
@@ -172,7 +172,7 @@ impl Storage {
     }
 
     fn finalize_legacy_recording(&self, session_id: &str) -> Result<RecordingSession, String> {
-        crate::operation_observation::stage("checking_audio", None, "bytes");
+        mon_core::observation::stage("checking_audio", None, "bytes");
         let session = {
             let connection = self.connection.observed_lock()?;
             load_session(&connection, session_id)?.ok_or("録音セッションが見つかりません")?
@@ -395,7 +395,7 @@ impl Storage {
         };
         // Conversion can take time. Revalidate the manifest before the DB
         // transition, and keep the conversion lease alive through commit.
-        crate::operation_observation::stage("committing_audio", None, "files");
+        mon_core::observation::stage("committing_audio", None, "files");
         let current_manifest = self.checked_capture_file(&manifest_file.relative, None)?;
         if current_manifest.size_bytes != manifest_file.size_bytes
             || current_manifest.hash != manifest_file.hash
@@ -502,7 +502,7 @@ impl Storage {
         transaction.commit().map_err(|error| error.to_string())?;
         drop(connection);
         self.publish_single_wav(&session.meeting_id, &|| false, &|completed, total| {
-            crate::operation_observation::report("mixing_audio", completed, total, "frames");
+            mon_core::observation::report("mixing_audio", completed, total, "frames");
         })?;
         Ok(saved)
     }

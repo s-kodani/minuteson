@@ -370,11 +370,10 @@ impl Storage {
             let (view, _, _) = working(&tx, meeting)?;
             let known = transcription::known::read(&tx, meeting, &source)?;
             let (references, targets, excluded) = evidence(&tx, &view, &known, &source)?;
-            crate::internal_logs::detail(
-                crate::internal_logs::Context {
-                    category: "speaker_completion".into(),
-                    meeting_id: Some(meeting.into()),
-                    ..Default::default()
+            mon_core::observation::detail(
+                mon_core::observation::DetailContext::Meeting {
+                    category: "speaker_completion",
+                    meeting_id: meeting,
                 },
                 "preparing", "info", std::time::Duration::ZERO,
                 &serde_json::json!({"event":"補完対象確認","referenceWindows":references.len(),"targetUtterances":targets.len(),"excluded":excluded}).to_string(),
