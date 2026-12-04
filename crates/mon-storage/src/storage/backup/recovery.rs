@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Source {
+pub enum Source {
     Scratch,
     RestoreAddition,
 }
@@ -18,7 +18,7 @@ impl Source {
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Item {
+pub struct Item {
     pub source: Source,
     pub operation_id: String,
     pub paths: Vec<String>,
@@ -35,14 +35,14 @@ pub(super) struct Evidence {
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Listing {
+pub struct Listing {
     pub supported: bool,
     pub root: String,
     pub items: Vec<Item>,
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Preview {
+pub struct Preview {
     pub confirmation_id: String,
     pub item: Item,
     pub root: String,
@@ -51,7 +51,7 @@ pub(crate) struct Preview {
 }
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Outcome {
+pub enum Outcome {
     Recovered,
     Retained,
     Attention,
@@ -59,13 +59,13 @@ pub(crate) enum Outcome {
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Receipt {
+pub struct Receipt {
     pub source: Source,
     pub operation_id: String,
     pub outcome: Outcome,
     pub reason: Option<String>,
 }
-pub(crate) struct Prepared {
+pub struct Prepared {
     preview: Preview,
     root: PathBuf,
     intent: String,
@@ -289,10 +289,10 @@ impl Storage {
     }
 }
 impl Prepared {
-    pub(crate) fn preview(&self) -> Preview {
+    pub fn preview(&self) -> Preview {
         self.preview.clone()
     }
-    pub(crate) fn resolve(
+    pub fn resolve(
         &mut self,
         storage: &Storage,
         confirmation: &str,
@@ -385,6 +385,25 @@ impl Prepared {
         };
         self.terminal = Some((keep, receipt.clone()));
         Ok(receipt)
+    }
+}
+
+#[cfg(all(any(test, feature = "test-support"), target_os = "macos"))]
+pub mod test_support {
+    use super::{Listing, Prepared, Storage};
+    pub use super::{Outcome, Source};
+
+    pub fn recovery_listing(storage: &Storage) -> Result<Listing, String> {
+        storage.recovery_listing()
+    }
+
+    pub fn prepare_recovery(
+        storage: &Storage,
+        source: Source,
+        id: &str,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<Prepared, String> {
+        storage.prepare_recovery(source, id, cancelled)
     }
 }
 

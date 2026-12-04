@@ -25,6 +25,11 @@ pub struct MarkdownDocument {
 }
 
 impl MarkdownDocument {
+    #[cfg(all(any(test, feature = "test-support"), unix))]
+    pub fn stamp_for_test(&self) -> MarkdownStamp {
+        self.stamp()
+    }
+
     pub(crate) fn stamp(&self) -> MarkdownStamp {
         MarkdownStamp {
             lock_version: self.lock_version,

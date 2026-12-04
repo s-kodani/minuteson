@@ -287,18 +287,27 @@ struct StoredProfile {
     application_hash: String,
     bindings: Vec<Binding>,
 }
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct ComponentView {
-    pub roles: Vec<String>,
-    pub package_id: String,
-    pub model_name: String,
-    pub model_version: String,
-    pub engine: Engine,
-    pub check_operation_id: String,
-    pub settings_match: bool,
-    pub compatibility_current: bool,
+mod component {
+    use super::{Deserialize, Engine, Serialize};
+
+    #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+    #[serde(deny_unknown_fields, rename_all = "camelCase")]
+    pub struct ComponentView {
+        pub roles: Vec<String>,
+        pub package_id: String,
+        pub model_name: String,
+        pub model_version: String,
+        pub engine: Engine,
+        pub check_operation_id: String,
+        pub settings_match: bool,
+        pub compatibility_current: bool,
+    }
 }
+
+#[cfg(all(any(test, feature = "test-support"), target_os = "macos"))]
+pub use component::ComponentView;
+#[cfg(not(all(any(test, feature = "test-support"), target_os = "macos")))]
+pub(crate) use component::ComponentView;
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ProfileView {

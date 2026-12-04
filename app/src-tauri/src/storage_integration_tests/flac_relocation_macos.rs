@@ -1,6 +1,7 @@
 //! Real native placement, selection and cold admission; not generic copying.
 use crate::bootstrap::Bootstrap;
 use crate::storage::Storage;
+use mon_core::hash::sha256_hex as hash;
 use mon_storage::test_support::flac_relocation::macos::*;
 use mon_storage::test_support::flac_relocation::recover_completed_recordings;
 use rusqlite::{params, Connection};
@@ -445,6 +446,7 @@ fn flac_relocation_replaced_body_or_output_directory_is_retained_not_rebound() {
 
 #[test]
 fn flac_relocation_partial_outputs_are_deletable_but_old_consent_is_invalid() {
+    super::real_admission::install();
     let f = partial_fixture();
     let review = f.storage.review_partial_recording(&f.session.id).unwrap();
     drop(legacy_partial_publication(&f.storage, &review).unwrap());

@@ -1,12 +1,12 @@
 //! Integration coverage that requires the application's actual controllers.
 
 mod hosted_admission;
-mod real_admission;
+pub(crate) mod real_admission;
 
 #[cfg(all(test, unix))]
 mod desktop_hooks;
 #[cfg(test)]
-mod fixtures;
+pub(crate) mod fixtures;
 #[cfg(all(test, unix))]
 mod retained;
 

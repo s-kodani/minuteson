@@ -82,6 +82,10 @@ impl Snapshot {
     pub(crate) fn path(&self) -> &Path {
         self.stage.path()
     }
+    #[cfg(all(any(test, feature = "test-support"), target_os = "macos"))]
+    pub fn path_for_test(&self) -> &Path {
+        self.path()
+    }
     pub(crate) fn create_file(&self, name: &str) -> Result<File, String> {
         if !matches!(
             name,

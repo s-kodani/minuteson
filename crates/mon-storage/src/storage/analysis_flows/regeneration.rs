@@ -76,6 +76,11 @@ pub enum Publication {
     },
 }
 impl Publication {
+    #[cfg(all(any(test, feature = "test-support"), unix))]
+    pub fn published_for_test(self) -> Result<AnalysisFlow, String> {
+        self.published()
+    }
+
     pub(super) fn published(self) -> Result<AnalysisFlow, String> {
         match self {
             Self::Published { flow } => Ok(flow),

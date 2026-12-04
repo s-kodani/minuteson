@@ -142,7 +142,7 @@ impl Snapshot {
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Preview {
+pub struct Preview {
     pub schema_version: u32,
     pub inspection_id: String,
     pub package_id: String,

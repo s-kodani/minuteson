@@ -4,7 +4,8 @@ use crate::storage::{
 };
 use crate::{analysis_flow, diarization, transcription};
 use mon_storage::test_support::{
-    analysis_flow::*, speaker_completion::UtteranceEdit, voice::SpeakerNameEdit,
+    analysis_flow::*, diarization::extraction_fixture, speaker_completion::UtteranceEdit,
+    voice::SpeakerNameEdit,
 };
 use serde_json::Value;
 use std::os::unix::fs::PermissionsExt;
@@ -45,7 +46,7 @@ fn pending_fixture(root: &Path) -> (Storage, String) {
         )
         .unwrap()
     };
-    let library = super::diarization::extraction_fixture(root);
+    let library = extraction_fixture(root);
     let engine = mon_models::engine::sherpa::SherpaConfig {
         executable: proof(&cli),
         segmentation_model: proof(&seg),
@@ -574,10 +575,13 @@ fn unrelated_candidate_cannot_be_a_fixed_input_without_a_flow_and_original_check
         expected_draft: None,
     };
     assert!(s
-        .enqueue_diarization_source(request, serde_json::json!({}), Some(&job.id), |_| Ok((
+        .enqueue_diarization_source_version(
+            request,
             serde_json::json!({}),
-            1
-        )))
+            Some(&job.id),
+            mon_storage::current_formats::DIARIZATION,
+            |_| Ok((serde_json::json!({}), 1))
+        )
         .is_err());
     assert_eq!(s.list_jobs(&m).unwrap().len(), 1);
     assert!(s.load_current_analysis(&m).unwrap().is_none());

@@ -1,6 +1,7 @@
 use super::*;
 use crate::model_inspection::{PackageFile, PackageManifest, Target};
 use crate::storage::test_support::transcription::pending_fixture;
+use crate::test_support::diarization::extraction_fixture;
 use mon_native::file_verification::Fingerprint;
 use std::os::unix::fs::PermissionsExt;
 
@@ -143,7 +144,7 @@ impl Fixture {
     }
     fn add(&mut self, engine: Engine, trial: bool, fail: bool) -> usize {
         if engine == Engine::Sherpa {
-            super::super::diarization::tests::extraction_fixture(self.app_data.path());
+            extraction_fixture(self.app_data.path());
         }
         let source = tempfile::tempdir().unwrap();
         let id = Uuid::new_v4().to_string();

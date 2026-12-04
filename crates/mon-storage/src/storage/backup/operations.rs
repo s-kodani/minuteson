@@ -6,14 +6,23 @@ use restore_fixed::workspace::seal::SealedWorkspace;
 use restore_ids::{BatchPreparation, RestoreIds};
 use serde::Serialize;
 
-#[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct RegistryCounts {
-    pub people: usize,
-    pub samples: usize,
-    pub audio: usize,
-    pub links: usize,
+mod registry_counts {
+    use super::Serialize;
+
+    #[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
+    #[serde(rename_all = "camelCase")]
+    pub struct RegistryCounts {
+        pub people: usize,
+        pub samples: usize,
+        pub audio: usize,
+        pub links: usize,
+    }
 }
+
+#[cfg(all(any(test, feature = "test-support"), target_os = "macos"))]
+pub use registry_counts::RegistryCounts;
+#[cfg(not(all(any(test, feature = "test-support"), target_os = "macos")))]
+pub(crate) use registry_counts::RegistryCounts;
 impl RegistryCounts {
     fn read(db: &Connection) -> Result<Self, String> {
         let count = |sql: &str| {

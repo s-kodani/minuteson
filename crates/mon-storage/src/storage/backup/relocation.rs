@@ -701,6 +701,10 @@ impl NativeSnapshot<'_> {
     pub(crate) fn image(&self) -> &Path {
         &self.image
     }
+    #[cfg(all(any(test, feature = "test-support"), target_os = "macos"))]
+    pub fn image_for_test(&self) -> &Path {
+        self.image()
+    }
     pub fn verify(&self, cancelled: &impl Fn() -> bool) -> Result<(), String> {
         check(cancelled)?;
         for (path, identity) in [

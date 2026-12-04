@@ -225,7 +225,7 @@ fn restore_rebinding_second_move_translates_effective_ownership_without_adopting
     assert_eq!(count(&target), 1);
     assert_eq!(history_count(&destination), 2);
     assert_eq!(state(&destination, &p.id), "attention");
-    for root in [f.source().root, &first, &target] {
+    for root in [f.source().root(), &first, &target] {
         assert_eq!(
             std::fs::read(root.join(&p.directory).join("unknown")).unwrap(),
             b"unknown body"

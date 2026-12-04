@@ -961,56 +961,45 @@ pub mod storage_integration_tests_retained_deletion_operations_tests {
         crate::storage::deletion::operations::tests::directory_request_removes_changed_unknown_files_without_content_reads_or_vacuum();
     }
 }
+#[cfg(unix)]
 pub mod storage_integration_tests_retained_deletion_relocation_tests {
-    #[cfg(all(unix, target_os = "macos", windows))]
     pub fn deletion_relocation_approved_model_root_is_required_for_kept_and_completed_history() {
         crate::storage::deletion::relocation::tests::deletion_relocation_approved_model_root_is_required_for_kept_and_completed_history();
     }
-    #[cfg(all(unix, target_os = "macos", windows))]
     pub fn deletion_relocation_cancel_and_source_reappearance_invalidate_without_removing_new_files(
     ) {
         crate::storage::deletion::relocation::tests::deletion_relocation_cancel_and_source_reappearance_invalidate_without_removing_new_files();
     }
-    #[cfg(all(unix, target_os = "macos", windows))]
     pub fn deletion_relocation_completed_audio_seals_every_row_and_proof_without_consent_rewrite() {
         crate::storage::deletion::relocation::tests::deletion_relocation_completed_audio_seals_every_row_and_proof_without_consent_rewrite();
     }
-    #[cfg(all(unix, target_os = "macos", windows))]
     pub fn deletion_relocation_envelope_refuses_missing_changed_or_version_downgraded_native_seal()
     {
         crate::storage::deletion::relocation::tests::deletion_relocation_envelope_refuses_missing_changed_or_version_downgraded_native_seal();
     }
-    #[cfg(all(unix, target_os = "macos", windows))]
     pub fn deletion_relocation_full_deletion_retains_supersession_and_detached_original_audio() {
         crate::storage::deletion::relocation::tests::deletion_relocation_full_deletion_retains_supersession_and_detached_original_audio();
     }
-    #[cfg(all(unix, target_os = "macos", windows))]
     pub fn deletion_relocation_immutable_stamp_retains_consent_and_target_but_not_typed_progress_or_fk(
     ) {
         crate::storage::deletion::relocation::tests::deletion_relocation_immutable_stamp_retains_consent_and_target_but_not_typed_progress_or_fk();
     }
-    #[cfg(all(unix, target_os = "macos", windows))]
     pub fn deletion_relocation_kept_audio_and_meeting_are_preserved_and_not_resumable_consent() {
         crate::storage::deletion::relocation::tests::deletion_relocation_kept_audio_and_meeting_are_preserved_and_not_resumable_consent();
     }
-    #[cfg(all(unix, target_os = "macos", windows))]
     pub fn deletion_relocation_refuses_reappearance_after_completed_audio_or_full_deletion() {
         crate::storage::deletion::relocation::tests::deletion_relocation_refuses_reappearance_after_completed_audio_or_full_deletion();
     }
-    #[cfg(all(unix, target_os = "macos", windows))]
     pub fn deletion_relocation_row_and_path_hashes_bind_nulls_consent_and_logical_proof_names() {
         crate::storage::deletion::relocation::tests::deletion_relocation_row_and_path_hashes_bind_nulls_consent_and_logical_proof_names();
     }
-    #[cfg(all(unix, target_os = "macos", windows))]
     pub fn deletion_relocation_source_root_or_kept_parent_symlink_cannot_be_adopted() {
         crate::storage::deletion::relocation::tests::deletion_relocation_source_root_or_kept_parent_symlink_cannot_be_adopted();
     }
-    #[cfg(all(unix, target_os = "macos", windows))]
     pub fn deletion_relocation_unknown_recovered_or_corrupt_completed_record_is_not_a_success_hint()
     {
         crate::storage::deletion::relocation::tests::deletion_relocation_unknown_recovered_or_corrupt_completed_record_is_not_a_success_hint();
     }
-    #[cfg(all(unix, target_os = "macos", windows))]
     pub fn deletion_repeat_moves_flat_identity_history_has_per_record_and_aggregate_caps() {
         crate::storage::deletion::relocation::tests::deletion_repeat_moves_flat_identity_history_has_per_record_and_aggregate_caps();
     }

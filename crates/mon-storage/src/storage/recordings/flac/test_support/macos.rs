@@ -9,7 +9,7 @@ pub use crate::storage::test_support::relocation_identity::with_change;
 use std::path::Path;
 pub use tests::{
     assert_partial_whole_meeting_playback, caf, interrupt_fixture, partial_fixture,
-    published_document, write, Fixture,
+    published_document, remove_reviewed_audio, write, Fixture,
 };
 
 pub fn crash_point(phase: &str) {

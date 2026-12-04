@@ -695,7 +695,7 @@ fn deletion_repeat_moves_missing_all_predecessor_records_never_become_no_history
         b"SYNTHETIC AUDIO"
     );
     assert!(!snapshot
-        .image()
+        .image_for_test()
         .parent()
         .unwrap()
         .join("relocation-control.json")

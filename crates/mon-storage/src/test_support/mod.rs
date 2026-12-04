@@ -55,6 +55,9 @@ pub mod restore_history {
     pub use crate::storage::backup::restore_history_support::*;
 }
 
+#[cfg(all(any(test, feature = "test-support"), target_os = "macos"))]
+pub use crate::storage::backup::recovery::test_support as backup_recovery;
+
 #[cfg(feature = "test-support")]
 pub mod backup {
     pub use crate::storage::backup::test_support::*;
@@ -65,7 +68,7 @@ pub mod audio_deletion {
     pub use crate::storage::deletion::audio::test_support::*;
 }
 
-#[cfg(all(feature = "test-support", unix))]
+#[cfg(all(any(test, feature = "test-support"), unix))]
 pub use crate::storage::test_support::diarization;
 
 #[cfg(all(unix, feature = "test-support"))]

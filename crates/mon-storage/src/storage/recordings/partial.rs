@@ -52,14 +52,14 @@ pub(crate) struct Listing {
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct ResultItem {
+pub struct ResultItem {
     pub title: String,
     pub summary: Summary,
 }
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct ResultListing {
+pub struct ResultListing {
     pub items: Vec<ResultItem>,
     pub next: Option<String>,
 }
@@ -250,10 +250,7 @@ impl Storage {
     /// and intentionally deleted audio. Never mints a native review or reads
     /// original PCM. A listed commit must validate, rather than silently vanish.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn partial_recovery_listing(
-        &self,
-        after: Option<&str>,
-    ) -> Result<ResultListing, String> {
+    pub fn partial_recovery_listing(&self, after: Option<&str>) -> Result<ResultListing, String> {
         self.managed_anchor.verify()?;
         if after.is_some_and(|id| !crate::input_levels::valid_owner(id)) {
             return Err("保存済み部分救出の続き位置が不正です".into());

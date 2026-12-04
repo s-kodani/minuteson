@@ -290,6 +290,15 @@ impl Storage {
         self.prepare_backup_snapshot_at(None, cancelled)
     }
 
+    /// Retains the prepared snapshot and its write fence until the test drops it.
+    #[cfg(all(any(test, feature = "test-support"), unix))]
+    pub fn prepare_backup_snapshot_for_test(
+        &self,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<impl Sized + '_, String> {
+        self.prepare_backup_snapshot(cancelled)
+    }
+
     fn prepare_backup_snapshot_at(
         &self,
         parent: Option<&Path>,

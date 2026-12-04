@@ -171,7 +171,7 @@ pub mod database;
 #[cfg(all(any(test, feature = "test-support"), unix))]
 pub mod transcription;
 
-#[cfg(all(feature = "test-support", unix))]
+#[cfg(all(any(test, feature = "test-support"), unix))]
 pub mod diarization;
 
 #[cfg(all(unix, feature = "test-support"))]

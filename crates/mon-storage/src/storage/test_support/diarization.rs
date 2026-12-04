@@ -1,8 +1,29 @@
 use crate::storage::Storage;
+use mon_native::file_verification::Fingerprint;
 use rusqlite::{params, OptionalExtension};
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 
 pub use super::transcription::pending_fixture;
 pub use crate::storage::revisions::CommittedAnalysis;
+
+pub fn extraction_fixture(root: &Path) -> Fingerprint {
+    let helper = root.join("test-embedding-helper");
+    std::fs::write(
+        &helper,
+        r#"#!/usr/bin/python3
+import sys,json
+args=sys.argv[1:]
+def arg(k): return int(args[args.index(k)+1])
+print(json.dumps(dict(schemaVersion=1,engine='sherpa-onnx',engineVersion='1.13.8',sampleRate=16000,firstFrame=arg('--first-frame'),endFrame=arg('--end-frame'),dimension=2,status='ready',reason=None,vectorBits=['3f800000','00000000'])))
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let library = root.join("libsherpa-onnx-c-api.dylib");
+    std::fs::write(&library, b"test-only extraction library identity").unwrap();
+    Fingerprint::capture(&library, &|| false).unwrap()
+}
 
 pub fn copy_system_track(storage: &Storage, asset: &str) {
     let db = storage.connection.lock().unwrap();

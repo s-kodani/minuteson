@@ -1,5 +1,6 @@
 use super::*;
-use crate::model_inspection::{Engine, PackageFile, Role, Target};
+use crate::model_inspection::{self, Engine, PackageFile, PackageManifest, Report, Role, Target};
+use crate::storage::Storage;
 use std::cell::Cell;
 use std::io::Write;
 use std::os::unix::fs::{symlink, PermissionsExt};
@@ -316,14 +317,14 @@ fn model_placement_and_backup_maintenance_exclude_each_others_writes() {
     // can observe a half-written model placement as a completed preparation.
     assert!(f
         .storage
-        .prepare_backup_snapshot(&crate::test_support::never_cancelled)
+        .prepare_backup_snapshot_for_test(&crate::test_support::never_cancelled)
         .err()
         .unwrap()
         .contains("モデル準備"));
     f.storage.interrupt_model_placement(&record).unwrap();
     let snapshot = f
         .storage
-        .prepare_backup_snapshot(&crate::test_support::never_cancelled)
+        .prepare_backup_snapshot_for_test(&crate::test_support::never_cancelled)
         .unwrap();
     let next = uuid::Uuid::new_v4().to_string();
     assert!(placement(&f, &next, &crate::test_support::never_cancelled).is_err());
@@ -334,7 +335,7 @@ fn model_placement_and_backup_maintenance_exclude_each_others_writes() {
     assert!(placed.placement_recorded && !placed.ready);
     assert!(f
         .storage
-        .prepare_backup_snapshot(&crate::test_support::never_cancelled)
+        .prepare_backup_snapshot_for_test(&crate::test_support::never_cancelled)
         .is_ok());
 }
 #[test]

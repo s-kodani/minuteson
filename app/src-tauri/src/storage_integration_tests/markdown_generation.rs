@@ -174,7 +174,7 @@ fn incomplete_markdown_preserves_human_body_and_never_commits_a_partial_unit() {
         engine(root.path(), "truncated"),
         "standard",
         2400,
-        Some(human.stamp()),
+        Some(human.stamp_for_test()),
     )
     .unwrap();
     let (spec, _) = storage.fixed_job_input(&job.id).unwrap();
@@ -262,7 +262,7 @@ fn model_adaptive_cli_merges_both_drafts_after_restart_with_variable_output_and_
         &storage,
         req.clone(),
         engine(root.path(), "model_adaptive"),
-        Some(human.stamp()),
+        Some(human.stamp_for_test()),
     )
     .unwrap();
     assert_eq!(job.total_units, Some(3));
@@ -459,7 +459,7 @@ pub(crate) fn real_managed_model_markdown_roundtrip(
     let human = save(
         &storage,
         &input.meeting_id,
-        Some(generated.stamp()),
+        Some(generated.stamp_for_test()),
         "# QA human edit\n人間が明示的に保存した点検日\n",
     );
     assert_eq!(
@@ -476,7 +476,7 @@ pub(crate) fn real_managed_model_markdown_roundtrip(
         .unwrap()
         .unwrap()
         .lock_version;
-    let second = enqueue(again, Some(human.stamp()));
+    let second = enqueue(again, Some(human.stamp_for_test()));
     assert_eq!(
         storage
             .get_minutes_markdown(&input.meeting_id)
@@ -580,7 +580,7 @@ fn markdown_worker_publishes_exact_model_text_directly_and_reopen_keeps_it_witho
     let human = save(
         &storage,
         &req.meeting_id,
-        Some(document.stamp()),
+        Some(document.stamp_for_test()),
         "生成後の人間の編集",
     );
     let proof = storage.notification_output(&job.id).unwrap();
@@ -628,7 +628,7 @@ fn markdown_regeneration_replaces_one_body_without_structured_versions_or_edit_h
     let human = save(
         &storage,
         &req.meeting_id,
-        Some(original.stamp()),
+        Some(original.stamp_for_test()),
         "上書きを明示確認する人間の本文",
     );
     req.operation_id = Uuid::new_v4().to_string();
@@ -643,7 +643,7 @@ fn markdown_regeneration_replaces_one_body_without_structured_versions_or_edit_h
         engine(root.path(), "normal"),
         "standard",
         2400,
-        Some(human.stamp()),
+        Some(human.stamp_for_test()),
     )
     .unwrap();
     claim(&storage, &second);
@@ -691,14 +691,14 @@ fn markdown_worker_preserves_human_save_after_start_and_rejects_initial_result_c
         engine(root.path(), "normal"),
         "standard",
         2400,
-        Some(base.stamp()),
+        Some(base.stamp_for_test()),
     )
     .unwrap();
     claim(&storage, &job);
     let human = save(
         &storage,
         &req.meeting_id,
-        Some(base.stamp()),
+        Some(base.stamp_for_test()),
         "生成中に人間が保存",
     );
     assert!(process(
@@ -729,7 +729,7 @@ fn markdown_invalid_model_result_and_changed_engine_never_replace_saved_human_te
             config.clone(),
             "standard",
             2400,
-            Some(base.stamp()),
+            Some(base.stamp_for_test()),
         )
         .unwrap();
         claim(&storage, &job);
@@ -1011,7 +1011,7 @@ fn markdown_terminal_retry_reuses_verified_units_without_publishing_on_failure_o
             engine(root.path(), "normal"),
             "standard",
             2400,
-            Some(human.stamp()),
+            Some(human.stamp_for_test()),
         )
         .unwrap();
         claim(&storage, &job);
@@ -1102,7 +1102,7 @@ fn inline_evidence_generation_keeps_sentence_links_through_merge_pause_and_cold_
         &storage,
         req.clone(),
         engine(root.path(), "compact_evidence"),
-        Some(human.stamp()),
+        Some(human.stamp_for_test()),
     )
     .unwrap();
     assert!(job.total_units.unwrap() > 1);
@@ -1192,7 +1192,7 @@ fn arbitrary_format_saves_exact_output_without_warning_after_reopen() {
             &storage,
             req.clone(),
             engine(root.path(), "normal"),
-            Some(human.stamp()),
+            Some(human.stamp_for_test()),
         )
         .unwrap();
         if long {
@@ -1243,7 +1243,7 @@ fn arbitrary_format_saves_exact_output_without_warning_after_reopen() {
         save(
             &storage,
             &req.meeting_id,
-            Some(document.stamp()),
+            Some(document.stamp_for_test()),
             "後から編集した本文",
         );
         let proof = storage.notification_output(&job.id).unwrap();
@@ -1616,7 +1616,7 @@ fn custom_prompts_are_frozen_for_admission_replay_resume_and_new_generation() {
             &storage,
             new_req,
             engine,
-            Some(document.stamp()),
+            Some(document.stamp_for_test()),
         )
         .unwrap();
         claim(&storage, &new_job);

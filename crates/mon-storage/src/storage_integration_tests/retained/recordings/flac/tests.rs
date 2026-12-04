@@ -364,7 +364,7 @@ fn map(from: i64, to: i64, start: i64, end: i64) -> ClockSegment {
     }
 }
 #[cfg(feature = "test-support")]
-fn remove_reviewed_audio(storage: &Storage, meeting: &str) -> usize {
+pub fn remove_reviewed_audio(storage: &Storage, meeting: &str) -> usize {
     use crate::storage::deletion::audio::{
         intent::{self, Policy},
         Census,

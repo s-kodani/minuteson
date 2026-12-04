@@ -183,7 +183,7 @@ fn regeneration_uses_start_time_global_models_and_waits_for_edit_barrier() {
             crate::analysis_flow::prepare_followup(&s)
         })
         .unwrap();
-    let published = published.published().unwrap();
+    let published = published.published_for_test().unwrap();
     assert_eq!(published.stage, "review");
     assert!(!published.ready_to_publish);
     let new = s.load_current_analysis(&m).unwrap().unwrap();
@@ -201,7 +201,7 @@ fn regeneration_uses_start_time_global_models_and_waits_for_edit_barrier() {
             crate::analysis_flow::prepare_followup(&s)
         })
         .unwrap()
-        .published()
+        .published_for_test()
         .unwrap()
         .stage,
         "review"
@@ -258,7 +258,7 @@ fn regeneration_later_edits_require_confirmation_and_publish_existing_output() {
         crate::analysis_flow::prepare_followup(&s)
     })
     .unwrap()
-    .published()
+    .published_for_test()
     .unwrap();
     assert_eq!(s.list_jobs(&m).unwrap(), jobs);
     assert_eq!(s.analysis_flow(&m).unwrap().unwrap().plan, plan);
@@ -514,7 +514,7 @@ fn regeneration_stale_replacement_consent_preserves_newer_edits_and_can_be_confi
         crate::analysis_flow::prepare_followup(&s)
     })
     .unwrap()
-    .published()
+    .published_for_test()
     .unwrap();
     assert_ne!(s.load_current_analysis(&m).unwrap().unwrap().id, prior.id);
     assert_eq!(s.list_jobs(&m).unwrap().len(), 4);
@@ -561,7 +561,7 @@ fn regeneration_previously_stopped_replacement_can_publish_without_new_jobs() {
         crate::analysis_flow::prepare_followup(&s)
     })
     .unwrap()
-    .published()
+    .published_for_test()
     .unwrap();
     assert_eq!(s.list_jobs(&m).unwrap().len(), 4);
     assert!(s
