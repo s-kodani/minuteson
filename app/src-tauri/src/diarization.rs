@@ -295,8 +295,8 @@ impl JobRunner for Runner {
     ) -> Result<(), FollowUpError> {
         let result = context.diarization_result();
         if result.is_current(job.output_analysis_id.as_deref()) {
-            result
-                .schedule_follow_up()
+            context
+                .schedule_diarization_follow_up()
                 .map_err(|detail| FollowUpError {
                     category: "speaker_completion",
                     message: Some(format!("話者補完の開始を確認できません：{}", detail)),

@@ -7,8 +7,8 @@ mod guard;
 pub(crate) mod reazon_continuous;
 mod recovery;
 pub(crate) mod transducer;
+pub(crate) use mon_processing::transcription::input;
 pub(crate) use recovery::ReviewRange;
-pub(crate) mod input;
 pub(crate) mod vad;
 #[cfg(test)]
 pub(crate) mod wave;

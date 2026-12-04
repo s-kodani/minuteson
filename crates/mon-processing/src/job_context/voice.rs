@@ -1,30 +1,29 @@
 use super::JobContext;
-use crate::{
-    storage::{JobSnapshot, JobSpec},
-    voice::{Plan, Window},
-};
+use crate::storage::{voice::Plan, JobSnapshot, JobSpec};
 
-pub(crate) struct VoiceInputs<'a, 'job>(&'a JobContext<'job>);
-pub(crate) struct VoiceResult<'a, 'job>(&'a JobContext<'job>);
+use mon_core::media::voice_identity::Window;
+
+pub struct VoiceInputs<'a, 'job>(&'a JobContext<'job>);
+pub struct VoiceResult<'a, 'job>(&'a JobContext<'job>);
 
 impl<'a, 'job> JobContext<'job> {
-    pub(crate) fn voice_inputs(&'a self) -> VoiceInputs<'a, 'job> {
+    pub fn voice_inputs(&'a self) -> VoiceInputs<'a, 'job> {
         VoiceInputs(self)
     }
 
-    pub(crate) fn voice_result(&'a self) -> VoiceResult<'a, 'job> {
+    pub fn voice_result(&'a self) -> VoiceResult<'a, 'job> {
         VoiceResult(self)
     }
 }
 
 impl VoiceInputs<'_, '_> {
-    pub(crate) fn check_plan(&self, spec: &JobSpec, plan: &Plan) -> Result<(), String> {
+    pub fn check_plan(&self, spec: &JobSpec, plan: &Plan) -> Result<(), String> {
         self.0.storage.check_voice_plan(spec, plan)
     }
 }
 
 impl VoiceResult<'_, '_> {
-    pub(crate) fn finish(
+    pub fn finish(
         &self,
         spec: &JobSpec,
         plan: &Plan,
