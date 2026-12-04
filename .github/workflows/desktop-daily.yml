@@ -1,6 +1,8 @@
 name: Desktop full validation
 
 on:
+  schedule:
+    - cron: '20 18 * * *'
   workflow_dispatch:
 
 permissions:
@@ -13,6 +15,17 @@ concurrency:
 jobs:
   validate:
     uses: ./.github/workflows/desktop-platform-build.yml
+    with:
+      source_ref: ${{ github.sha }}
+      full: true
+      package_qa: ${{ github.event_name == 'workflow_dispatch' }}
+  security:
+    if: github.event_name == 'schedule'
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    uses: ./.github/workflows/security.yml
     with:
       source_ref: ${{ github.sha }}
       full: true
