@@ -2637,11 +2637,16 @@ dependencies = [
 name = "mon-recording"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "mon-core",
  "mon-media",
+ "mon-native",
  "mon-storage",
  "serde",
+ "serde_json",
+ "tempfile",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
