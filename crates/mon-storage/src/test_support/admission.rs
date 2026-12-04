@@ -177,13 +177,6 @@ impl Controller {
 pub struct Lease(Box<dyn MaintenanceAdmission + Send>);
 
 impl Lease {
-    #[cfg(all(not(feature = "test-support"), unix))]
-    pub(crate) fn maintenance_stub() -> Self {
-        Self(Box::new(
-            crate::test_support::maintenance::DataMaintenanceLease::default(),
-        ))
-    }
-
     pub fn validate_active(&self) -> Result<(), String> {
         self.0.validate_active()
     }

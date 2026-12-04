@@ -36,6 +36,13 @@ mod storage_integration_tests_retained_backup_deleted_audio_tests {
         super::super::real_admission::install();
         mon_storage::test_support::hosted::storage_integration_tests_retained_backup_deleted_audio_tests::deleted_audio_snapshot_rechecks_absence_before_archive_bytes_are_written();
     }
+    #[cfg(unix)]
+    #[test]
+    fn deleted_audio_publication_commit_failure_rolls_back_unavailable_marker_and_preserves_reservation_for_retry(
+    ) {
+        super::super::real_admission::install();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_backup_deleted_audio_tests::deleted_audio_publication_commit_failure_rolls_back_unavailable_marker_and_preserves_reservation_for_retry();
+    }
 }
 mod storage_integration_tests_retained_deletion_audio_completion_tests {
     #[cfg(unix)]
@@ -1052,6 +1059,61 @@ mod storage_integration_tests_retained_deletion_model_removal_tests {
         super::super::real_admission::install();
         mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_model_removal_tests::model_deletion_body_process_sigkill_resumes_every_persisted_boundary_without_history_loss();
     }
+    #[cfg(unix)]
+    #[test]
+    fn model_deletion_body_removes_only_fixed_package_and_preserves_cpu_profiles_jobs_settings() {
+        super::super::real_admission::install();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_model_removal_tests::model_deletion_body_removes_only_fixed_package_and_preserves_cpu_profiles_jobs_settings();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn model_deletion_body_missing_and_changed_registered_files_need_fixed_consent_not_recreation()
+    {
+        super::super::real_admission::install();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_model_removal_tests::model_deletion_body_missing_and_changed_registered_files_need_fixed_consent_not_recreation();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn model_deletion_body_explicit_unknowns_are_removed_but_new_contents_are_never_adopted() {
+        super::super::real_admission::install();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_model_removal_tests::model_deletion_body_explicit_unknowns_are_removed_but_new_contents_are_never_adopted();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn model_deletion_body_changed_tree_at_irreversible_boundary_blocks_unlink() {
+        super::super::real_admission::install();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_model_removal_tests::model_deletion_body_changed_tree_at_irreversible_boundary_blocks_unlink();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn model_deletion_body_reserved_name_collision_and_links_are_retained() {
+        super::super::real_admission::install();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_model_removal_tests::model_deletion_body_reserved_name_collision_and_links_are_retained();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn model_deletion_body_completed_record_does_not_authorize_reappeared_contents() {
+        super::super::real_admission::install();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_model_removal_tests::model_deletion_body_completed_record_does_not_authorize_reappeared_contents();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn model_deletion_body_panic_releases_writer_without_releasing_persistent_fence() {
+        super::super::real_admission::install();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_model_removal_tests::model_deletion_body_panic_releases_writer_without_releasing_persistent_fence();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn model_deletion_body_corrupt_progress_is_not_deletion_or_availability_authority() {
+        super::super::real_admission::install();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_model_removal_tests::model_deletion_body_corrupt_progress_is_not_deletion_or_availability_authority();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn model_deletion_body_full_256_object_limit_does_not_double_count_staged_missing_originals() {
+        super::super::real_admission::install();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_model_removal_tests::model_deletion_body_full_256_object_limit_does_not_double_count_staged_missing_originals();
+    }
 }
 mod storage_integration_tests_retained_deletion_model_renewal_tests {
     #[cfg(unix)]
@@ -1091,6 +1153,56 @@ mod storage_integration_tests_retained_deletion_model_renewal_tests {
     fn model_deletion_renewal_sigkill_resumes_reserved_files_from_saved_new_scope() {
         super::super::real_admission::install();
         mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_model_renewal_tests::model_deletion_renewal_sigkill_resumes_reserved_files_from_saved_new_scope();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn model_deletion_renewal_preserves_original_and_partial_history_requires_unknown_consent_and_replays(
+    ) {
+        super::super::real_admission::install();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_model_renewal_tests::model_deletion_renewal_preserves_original_and_partial_history_requires_unknown_consent_and_replays();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn model_deletion_renewal_exact_staged_root_and_reappeared_logical_root_never_enumerate_siblings(
+    ) {
+        super::super::real_admission::install();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_model_renewal_tests::model_deletion_renewal_exact_staged_root_and_reappeared_logical_root_never_enumerate_siblings();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn model_deletion_renewal_rejects_changes_after_review_and_retains_all_evidence() {
+        super::super::real_admission::install();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_model_renewal_tests::model_deletion_renewal_rejects_changes_after_review_and_retains_all_evidence();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn model_deletion_renewal_cancel_rolls_back_all_audit_proofs_and_cursor_at_each_boundary() {
+        super::super::real_admission::install();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_model_renewal_tests::model_deletion_renewal_cancel_rolls_back_all_audit_proofs_and_cursor_at_each_boundary();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn model_deletion_renewal_corrupt_chain_and_proof_are_never_adopted_or_executed() {
+        super::super::real_admission::install();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_model_renewal_tests::model_deletion_renewal_corrupt_chain_and_proof_are_never_adopted_or_executed();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn model_deletion_renewal_links_root_replacement_and_reservation_collision_preserve_targets() {
+        super::super::real_admission::install();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_model_renewal_tests::model_deletion_renewal_links_root_replacement_and_reservation_collision_preserve_targets();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn model_deletion_renewal_generation_bound_is_enforced_without_replacing_evidence() {
+        super::super::real_admission::install();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_model_renewal_tests::model_deletion_renewal_generation_bound_is_enforced_without_replacing_evidence();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn model_deletion_renewal_rehashed_foreign_scope_is_not_a_deletion_authority() {
+        super::super::real_admission::install();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_model_renewal_tests::model_deletion_renewal_rehashed_foreign_scope_is_not_a_deletion_authority();
     }
 }
 mod storage_integration_tests_retained_deletion_model_startup_tests {
@@ -1492,6 +1604,46 @@ mod storage_integration_tests_retained_deletion_root_renewal_tests {
     fn root_renewal_native_cold_review_lists_exact_siblings_and_preserves_scoped_fence() {
         super::super::real_admission::install();
         mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_root_renewal_tests::root_renewal_native_cold_review_lists_exact_siblings_and_preserves_scoped_fence();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn root_renewal_coexisting_current_tree_and_reserved_contents_require_fresh_consent_and_keep_original_evidence(
+    ) {
+        super::super::real_admission::install();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_root_renewal_tests::root_renewal_coexisting_current_tree_and_reserved_contents_require_fresh_consent_and_keep_original_evidence();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn root_renewal_precommit_cancellation_retains_both_trees_and_old_progress_atomically() {
+        super::super::real_admission::install();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_root_renewal_tests::root_renewal_precommit_cancellation_retains_both_trees_and_old_progress_atomically();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn root_renewal_committed_plan_cold_reopens_without_forgetting_original_reserved_root() {
+        super::super::real_admission::install();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_root_renewal_tests::root_renewal_committed_plan_cold_reopens_without_forgetting_original_reserved_root();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn root_renewal_second_generation_handles_another_reserved_rename_without_expanding_to_neighbor(
+    ) {
+        super::super::real_admission::install();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_root_renewal_tests::root_renewal_second_generation_handles_another_reserved_rename_without_expanding_to_neighbor();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn current_renewal_chain_retains_all_reserved_names_and_requires_fresh_consent_on_reappearance()
+    {
+        super::super::real_admission::install();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_root_renewal_tests::current_renewal_chain_retains_all_reserved_names_and_requires_fresh_consent_on_reappearance();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn root_renewal_late_historical_root_reappearance_blocks_fixed_plan_and_requires_another_review(
+    ) {
+        super::super::real_admission::install();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_root_renewal_tests::root_renewal_late_historical_root_reappearance_blocks_fixed_plan_and_requires_another_review();
     }
 }
 mod storage_integration_tests_retained_deletion_startup_tests {

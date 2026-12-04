@@ -35,8 +35,8 @@ fn pause(f: &Fixture, op: &str, owner: &DataMaintenanceLease, boundary: &str) {
     .is_err());
     assert!(f.storage.data_write_blocked());
 }
-#[test]
-fn model_deletion_renewal_preserves_original_and_partial_history_requires_unknown_consent_and_replays(
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_renewal_preserves_original_and_partial_history_requires_unknown_consent_and_replays(
 ) {
     let f = Fixture::new();
     let owner = lease();
@@ -142,8 +142,9 @@ fn model_deletion_renewal_preserves_original_and_partial_history_requires_unknow
     assert!(!f.path("").exists());
     assert!(!f.storage.data_write_blocked());
 }
-#[test]
-fn model_deletion_renewal_exact_staged_root_and_reappeared_logical_root_never_enumerate_siblings() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_renewal_exact_staged_root_and_reappeared_logical_root_never_enumerate_siblings(
+) {
     for logical in [false, true] {
         let f = Fixture::new();
         let owner = lease();
@@ -331,8 +332,9 @@ pub(in crate::storage) fn model_deletion_renewal_completed_source_preserves_comp
     reopen(&mut f, |_| {});
     assert!(!f.storage.data_write_blocked());
 }
-#[test]
-fn model_deletion_renewal_rejects_changes_after_review_and_retains_all_evidence() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_renewal_rejects_changes_after_review_and_retains_all_evidence(
+) {
     let f = Fixture::new();
     let owner = lease();
     let op = prepare(&f, false, &owner);
@@ -399,8 +401,9 @@ fn model_deletion_renewal_rejects_changes_after_review_and_retains_all_evidence(
     assert_eq!(audits(&f), saved);
     assert!(f.path("cli").exists() && f.path("NEW").exists());
 }
-#[test]
-fn model_deletion_renewal_cancel_rolls_back_all_audit_proofs_and_cursor_at_each_boundary() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_renewal_cancel_rolls_back_all_audit_proofs_and_cursor_at_each_boundary(
+) {
     let f = Fixture::new();
     let owner = lease();
     let op = prepare(&f, false, &owner);
@@ -560,8 +563,9 @@ fn replace_trigger(db: &Connection, name: &str, mutate: impl FnOnce(&Connection)
     mutate(db);
     db.execute_batch(&sql).unwrap();
 }
-#[test]
-fn model_deletion_renewal_corrupt_chain_and_proof_are_never_adopted_or_executed() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_renewal_corrupt_chain_and_proof_are_never_adopted_or_executed(
+) {
     for case in 0..5 {
         let mut f = Fixture::new();
         let owner = lease();
@@ -654,8 +658,9 @@ fn model_deletion_renewal_corrupt_chain_and_proof_are_never_adopted_or_executed(
         assert!(f.storage.data_write_blocked());
     }
 }
-#[test]
-fn model_deletion_renewal_links_root_replacement_and_reservation_collision_preserve_targets() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_renewal_links_root_replacement_and_reservation_collision_preserve_targets(
+) {
     for case in 0..3 {
         let f = Fixture::new();
         let owner = lease();
@@ -953,8 +958,9 @@ pub(in crate::storage) fn model_deletion_renewal_sigkill_resumes_reserved_files_
         assert_eq!(before, history(&f));
     }
 }
-#[test]
-fn model_deletion_renewal_generation_bound_is_enforced_without_replacing_evidence() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_renewal_generation_bound_is_enforced_without_replacing_evidence(
+) {
     let f = Fixture::new();
     let owner = lease();
     let op = prepare(&f, false, &owner);
@@ -1008,8 +1014,9 @@ fn model_deletion_renewal_generation_bound_is_enforced_without_replacing_evidenc
     assert_eq!(fixed, receipt(&f, &op));
     assert!(f.path("cli").exists());
 }
-#[test]
-fn model_deletion_renewal_rehashed_foreign_scope_is_not_a_deletion_authority() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_renewal_rehashed_foreign_scope_is_not_a_deletion_authority(
+) {
     let mut f = Fixture::new();
     let owner = lease();
     let op = prepare(&f, false, &owner);

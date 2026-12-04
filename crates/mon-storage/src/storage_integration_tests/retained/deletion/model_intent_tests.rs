@@ -8,17 +8,11 @@ use rusqlite::{config::DbConfig, Connection};
 #[path = "model_removal_tests.rs"]
 pub(in crate::storage) mod removing;
 
+#[cfg(feature = "test-support")]
 fn lease() -> DataMaintenanceLease {
-    #[cfg(feature = "test-support")]
-    {
-        AnalysisController::default()
-            .begin_model_deletion(false, false, &crate::storage::test_support::never_cancelled)
-            .unwrap()
-    }
-    #[cfg(not(feature = "test-support"))]
-    {
-        crate::test_support::admission::Lease::maintenance_stub()
-    }
+    AnalysisController::default()
+        .begin_model_deletion(false, false, &crate::storage::test_support::never_cancelled)
+        .unwrap()
 }
 fn consent(
     f: &Fixture,

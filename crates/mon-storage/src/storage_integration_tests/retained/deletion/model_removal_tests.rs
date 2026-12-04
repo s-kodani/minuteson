@@ -29,8 +29,9 @@ fn history(f: &Fixture) -> String {
     let db = f.storage.connection.lock().unwrap();
     db.query_row("SELECT json_array((SELECT json_group_array(json_array(id,manifest_json,manifest_hash,state)) FROM model_packages),(SELECT json_group_array(json_array(id,package_id,relative_path,role,actual_hash,state)) FROM model_files),(SELECT json_group_array(json_array(id,package_id,state,review_hash,error_message,created_at,finished_at)) FROM model_compatibility_checks),(SELECT json_group_array(json_array(id,name,profile_version,state)) FROM model_profiles),(SELECT json_group_array(json_array(profile_id,role,package_id,settings_json)) FROM profile_components),(SELECT json_group_array(json_array(id,state,profile_snapshot_json)) FROM processing_jobs),(SELECT json_group_array(json_array(key,value_json,content_hash,lock_version,updated_at)) FROM app_settings),(SELECT json_group_array(json_array(id,title)) FROM meetings))",[],|r|r.get(0)).unwrap()
 }
-#[test]
-fn model_deletion_body_removes_only_fixed_package_and_preserves_cpu_profiles_jobs_settings() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_body_removes_only_fixed_package_and_preserves_cpu_profiles_jobs_settings(
+) {
     let f = Fixture::new();
     let db = f.storage.connection.lock().unwrap();
     db.execute("INSERT INTO model_compatibility_checks(id,package_id,review_hash,adapter_revision,state,error_message,created_at,finished_at) VALUES(?1,?2,?3,1,'cancelled','synthetic old check',1,1)",params![uuid::Uuid::new_v4().to_string(),f.package,f.review]).unwrap();
@@ -208,8 +209,9 @@ pub(in crate::storage) fn model_deletion_body_cancellation_and_cold_resume_at_ev
     }
 }
 
-#[test]
-fn model_deletion_body_missing_and_changed_registered_files_need_fixed_consent_not_recreation() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_body_missing_and_changed_registered_files_need_fixed_consent_not_recreation(
+) {
     let f = Fixture::new();
     std::fs::remove_file(f.path("weights/model.bin")).unwrap();
     std::fs::write(f.path("cli"), b"REVIEWED CHANGED CLI; DO NOT EXECUTE").unwrap();
@@ -253,8 +255,9 @@ fn model_deletion_body_missing_and_changed_registered_files_need_fixed_consent_n
     assert!(f.root.join("held/cli").exists());
 }
 
-#[test]
-fn model_deletion_body_explicit_unknowns_are_removed_but_new_contents_are_never_adopted() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_body_explicit_unknowns_are_removed_but_new_contents_are_never_adopted(
+) {
     let f = Fixture::new();
     std::fs::create_dir(f.path("unknown-dir")).unwrap();
     std::fs::write(f.path("unknown-dir/reviewed"), b"EXPLICITLY REVIEWED").unwrap();
@@ -297,8 +300,9 @@ fn model_deletion_body_explicit_unknowns_are_removed_but_new_contents_are_never_
     assert!(f.path("cli").exists() && f.path("weights/model.bin").exists());
 }
 
-#[test]
-fn model_deletion_body_changed_tree_at_irreversible_boundary_blocks_unlink() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_body_changed_tree_at_irreversible_boundary_blocks_unlink()
+{
     let f = Fixture::new();
     let owner = lease();
     let op = prepare(&f, false, &owner);
@@ -336,8 +340,8 @@ fn model_deletion_body_changed_tree_at_irreversible_boundary_blocks_unlink() {
     assert!(f.storage.data_write_blocked());
 }
 
-#[test]
-fn model_deletion_body_reserved_name_collision_and_links_are_retained() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_body_reserved_name_collision_and_links_are_retained() {
     for kind in ["root-reservation", "link", "hardlink", "root-replaced"] {
         let f = Fixture::new();
         let owner = lease();
@@ -378,8 +382,9 @@ fn model_deletion_body_reserved_name_collision_and_links_are_retained() {
     }
 }
 
-#[test]
-fn model_deletion_body_completed_record_does_not_authorize_reappeared_contents() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_body_completed_record_does_not_authorize_reappeared_contents(
+) {
     let f = Fixture::new();
     let owner = lease();
     let op = prepare(&f, false, &owner);
@@ -410,8 +415,9 @@ fn model_deletion_body_completed_record_does_not_authorize_reappeared_contents()
     assert!(f.storage.list_model_placements().unwrap()[0].body_removed);
 }
 
-#[test]
-fn model_deletion_body_panic_releases_writer_without_releasing_persistent_fence() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_body_panic_releases_writer_without_releasing_persistent_fence(
+) {
     let f = Fixture::new();
     let owner = lease();
     let op = prepare(&f, false, &owner);
@@ -498,8 +504,9 @@ pub(in crate::storage) fn model_deletion_body_cancelled_real_lease_rejects_resum
     .completed());
 }
 
-#[test]
-fn model_deletion_body_corrupt_progress_is_not_deletion_or_availability_authority() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_body_corrupt_progress_is_not_deletion_or_availability_authority(
+) {
     for case in ["cursor", "hash", "unknown", "completed"] {
         let mut f = Fixture::new();
         let owner = lease();
@@ -655,8 +662,9 @@ pub(in crate::storage) fn model_deletion_body_crash_child() {
     panic!("synthetic crash boundary was not reached");
 }
 
-#[test]
-fn model_deletion_body_full_256_object_limit_does_not_double_count_staged_missing_originals() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn model_deletion_body_full_256_object_limit_does_not_double_count_staged_missing_originals(
+) {
     let f = Fixture::new();
     for n in 0..251 {
         std::fs::write(f.path(&format!("extra-{n:03}")), b"EXPLICIT REVIEW").unwrap();

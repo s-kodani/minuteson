@@ -32,8 +32,8 @@ fn native_record(target: &Storage, meeting: &str) -> String {
     op
 }
 
-#[test]
-fn deleted_audio_publication_commit_failure_rolls_back_unavailable_marker_and_preserves_reservation_for_retry(
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn deleted_audio_publication_commit_failure_rolls_back_unavailable_marker_and_preserves_reservation_for_retry(
 ) {
     let (root, source, meeting) = fixture();
     deleted(&source, &meeting);

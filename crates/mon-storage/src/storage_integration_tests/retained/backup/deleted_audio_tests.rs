@@ -1,21 +1,19 @@
 //! Real archive bytes and owned SQLite/synthetic import files; no user data.
 use crate::storage::test_support::delete_meeting_audio_with_admission;
-use crate::test_support::maintenance::global_lease;
 
+#[cfg(feature = "test-support")]
 fn deleted(storage: &Storage, meeting: &str) -> String {
-    #[cfg(feature = "test-support")]
     let lease = crate::analysis_worker::AnalysisController::default()
         .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
         .unwrap();
-    #[cfg(not(feature = "test-support"))]
-    let lease = crate::test_support::admission::Lease::maintenance_stub();
     delete_meeting_audio_with_admission(storage, meeting, &lease).unwrap()
 }
 use super::*;
 use serde_json::{json, Value};
 
+#[cfg(feature = "test-support")]
 #[path = "../../../storage/backup/deleted_audio_publication_tests.rs"]
-mod publication_tests;
+pub(in crate::storage) mod publication_tests;
 
 fn fixture() -> (tempfile::TempDir, Storage, String) {
     let root = tempfile::tempdir().unwrap();

@@ -8,17 +8,11 @@ use crate::storage::deletion::{completion, operations, renewal};
 #[path = "root_renewal_tests.rs"]
 pub(in crate::storage) mod root_renewal_tests;
 
+#[cfg(feature = "test-support")]
 fn lease() -> DataMaintenanceLease {
-    #[cfg(feature = "test-support")]
-    {
-        AnalysisController::default()
-            .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
-            .unwrap()
-    }
-    #[cfg(not(feature = "test-support"))]
-    {
-        crate::test_support::admission::Lease::maintenance_stub()
-    }
+    AnalysisController::default()
+        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .unwrap()
 }
 fn snapshot(f: &Fixture) -> (String, String, i64, String) {
     let mut db = f.storage.connection.lock().unwrap();
@@ -72,6 +66,7 @@ fn review(f: &Fixture, r: &Receipt) -> renewal::Review {
     )
     .unwrap()
 }
+#[cfg(feature = "test-support")]
 fn accept(f: &Fixture, r: &mut Receipt, include: bool) {
     let v = review(f, r);
     renewal::accept(

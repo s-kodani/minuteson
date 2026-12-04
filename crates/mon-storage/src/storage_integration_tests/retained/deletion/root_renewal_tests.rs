@@ -74,8 +74,8 @@ pub(super) fn paused_root(f: &Fixture, point: &str) -> (Receipt, PathBuf) {
     (r, path)
 }
 
-#[test]
-fn root_renewal_coexisting_current_tree_and_reserved_contents_require_fresh_consent_and_keep_original_evidence(
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn root_renewal_coexisting_current_tree_and_reserved_contents_require_fresh_consent_and_keep_original_evidence(
 ) {
     for point in ["renamed", "staged"] {
         for coexist in [false, true] {
@@ -202,8 +202,9 @@ pub(in crate::storage) fn root_renewal_native_cold_review_lists_exact_siblings_a
     assert_eq!(std::fs::read(&f.other_file).unwrap(), b"KEEP OTHER AUDIO");
 }
 
-#[test]
-fn root_renewal_precommit_cancellation_retains_both_trees_and_old_progress_atomically() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn root_renewal_precommit_cancellation_retains_both_trees_and_old_progress_atomically(
+) {
     for point in [
         "reviewIntentStored",
         "reviewPathStored",
@@ -245,8 +246,9 @@ fn root_renewal_precommit_cancellation_retains_both_trees_and_old_progress_atomi
     }
 }
 
-#[test]
-fn root_renewal_committed_plan_cold_reopens_without_forgetting_original_reserved_root() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn root_renewal_committed_plan_cold_reopens_without_forgetting_original_reserved_root(
+) {
     let f = Fixture::new();
     let (mut r, reserved) = paused_root(&f, "staged");
     std::fs::write(reserved.join("unknown"), b"PERSIST RESERVED").unwrap();
@@ -295,8 +297,9 @@ fn root_renewal_committed_plan_cold_reopens_without_forgetting_original_reserved
     assert_eq!(std::fs::read(&f.other_file).unwrap(), b"KEEP OTHER AUDIO");
 }
 
-#[test]
-fn root_renewal_second_generation_handles_another_reserved_rename_without_expanding_to_neighbor() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn root_renewal_second_generation_handles_another_reserved_rename_without_expanding_to_neighbor(
+) {
     let f = Fixture::new();
     let (mut r, first) = paused_root(&f, "renamed");
     std::fs::write(first.join("unknown"), b"FIRST UNKNOWN").unwrap();
@@ -357,8 +360,9 @@ fn root_renewal_second_generation_handles_another_reserved_rename_without_expand
     assert!(!first.exists() && !second.exists());
 }
 
-#[test]
-fn current_renewal_chain_retains_all_reserved_names_and_requires_fresh_consent_on_reappearance() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn current_renewal_chain_retains_all_reserved_names_and_requires_fresh_consent_on_reappearance(
+) {
     let f = Fixture::new();
     let (mut r, reserved) = paused_root(&f, "staged");
     let original = snapshot(&f);
@@ -429,8 +433,9 @@ fn root_renewal_exact_sibling_links_or_files_are_retained_without_following_exte
     }
 }
 
-#[test]
-fn root_renewal_late_historical_root_reappearance_blocks_fixed_plan_and_requires_another_review() {
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn root_renewal_late_historical_root_reappearance_blocks_fixed_plan_and_requires_another_review(
+) {
     let f = Fixture::new();
     let (mut r, reserved) = paused_root(&f, "renamed");
     std::fs::write(reserved.join("unknown"), b"DELETE FIRST").unwrap();
