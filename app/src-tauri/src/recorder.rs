@@ -2,6 +2,7 @@ pub(crate) mod commands;
 
 use crate::session::{RecordingPhase, RecordingSnapshot, SessionStore};
 use crate::storage::{RecordingConfig, Storage};
+use mon_recording::{admission::prepare_initial_generation, session::require_level_session};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -29,24 +30,6 @@ struct ActiveCapture {
 #[derive(Default)]
 pub struct RecorderController(Mutex<Option<ActiveCapture>>, Mutex<()>);
 
-fn require_level_session(
-    current: &str,
-    snapshot: &RecordingSnapshot,
-    requested: &str,
-) -> Result<(), String> {
-    if !crate::input_levels::valid_owner(requested)
-        || current != requested
-        || snapshot.session_id.as_deref() != Some(requested)
-        || !matches!(
-            snapshot.phase,
-            RecordingPhase::Preparing | RecordingPhase::Recording
-        )
-    {
-        return Err("入力確認する録音が変更されたか、停止しました".into());
-    }
-    Ok(())
-}
-
 // Commit the canonical phase while owning the capture, then release it before
 // dispatching anything that may enter a WebView or the native event loop.
 fn publish_after_unlock<G, T>(
@@ -58,22 +41,6 @@ fn publish_after_unlock<G, T>(
     drop(guard);
     dispatch(&snapshot);
     snapshot
-}
-
-fn mark_started(store: &SessionStore, owner: &str) -> bool {
-    store
-        .update_if(|snapshot| {
-            if snapshot.session_id.as_deref() != Some(owner)
-                || snapshot.phase != RecordingPhase::Preparing
-            {
-                return false;
-            }
-            snapshot.phase = RecordingPhase::Recording;
-            snapshot.microphone_connected = false;
-            snapshot.system_audio_connected = false;
-            true
-        })
-        .is_some()
 }
 
 fn recording_command(
@@ -691,24 +658,7 @@ impl RecorderController {
             .join(&session.id);
         let output = storage.managed_path(&relative)?;
         let launch = (|| {
-            std::fs::create_dir_all(&output).map_err(|error| error.to_string())?;
-            let root = storage
-                .managed_path(Path::new("meetings"))?
-                .parent()
-                .ok_or("保存先が不正です")?
-                .canonicalize()
-                .map_err(|error| error.to_string())?;
-            if output.canonicalize().map_err(|error| error.to_string())? != root.join(&relative) {
-                return Err("録音先が管理領域外です".into());
-            }
-            if std::fs::read_dir(&output)
-                .map_err(|error| error.to_string())?
-                .next()
-                .is_some()
-            {
-                return Err("録音先に既存ファイルがあります".into());
-            }
-            let generation = crate::storage::recording_generations::allocate(&output, &session.id)?;
+            let generation = prepare_initial_generation(&storage, &relative, &session.id)?;
             spawn_capture(
                 &binary,
                 &generation,
@@ -965,7 +915,7 @@ mod tests {
                     ready_tx.send(()).unwrap();
                     resume_rx.recv_timeout(Duration::from_secs(3)).unwrap();
                     assert_eq!(worker_store.snapshot().phase, RecordingPhase::Stopping);
-                    assert!(!mark_started(&worker_store, SESSION));
+                    assert!(!worker_store.mark_started(SESSION));
                 },
             );
         });
@@ -1010,7 +960,7 @@ mod tests {
         );
         assert_eq!(started.phase, RecordingPhase::Preparing);
         assert_eq!(store.snapshot().phase, RecordingPhase::Stopping);
-        assert!(!mark_started(&store, SESSION));
+        assert!(!store.mark_started(SESSION));
     }
 
     #[test]
@@ -1020,17 +970,17 @@ mod tests {
             s.session_id = Some(SESSION.into());
             s.phase = RecordingPhase::Preparing;
         });
-        assert!(mark_started(&store, SESSION));
-        assert!(!mark_started(&store, SESSION));
+        assert!(store.mark_started(SESSION));
+        assert!(!store.mark_started(SESSION));
         store.update(|s| s.phase = RecordingPhase::Stopping);
         let stopped = store.snapshot();
-        assert!(!mark_started(&store, SESSION));
+        assert!(!store.mark_started(SESSION));
         assert_eq!(store.snapshot(), stopped);
         store.update(|s| {
             s.session_id = Some("new-owner".into());
             s.phase = RecordingPhase::Preparing;
         });
-        assert!(!mark_started(&store, SESSION));
+        assert!(!store.mark_started(SESSION));
         for phase in [
             RecordingPhase::Idle,
             RecordingPhase::Error,
@@ -1604,7 +1554,7 @@ fn watch_probe(
                         .is_ok()
                     {
                         announced = true;
-                        if mark_started(&app.state::<SessionStore>(), &session_id) {
+                        if app.state::<SessionStore>().mark_started(&session_id) {
                             notify_session(&app);
                         }
                     }
