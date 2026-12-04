@@ -353,7 +353,7 @@ impl Bootstrap {
         Ok(Some((manifest, digest.clone())))
     }
 
-    pub(crate) fn salvage_source_cleanup(
+    pub fn salvage_source_cleanup(
         &self,
         operation_id: &str,
     ) -> Result<Option<SalvageSourceCleanup>, String> {
@@ -365,7 +365,7 @@ impl Bootstrap {
         Ok(Some(manifest.view(cursor.as_ref())?))
     }
 
-    pub(crate) fn delete_salvage_source(
+    pub fn delete_salvage_source(
         &self,
         operation_id: &str,
         cancelled: &impl Fn() -> bool,

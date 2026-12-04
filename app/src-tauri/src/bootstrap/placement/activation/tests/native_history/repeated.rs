@@ -27,7 +27,7 @@ pub(super) fn select_current(b: &Bootstrap, storage: &Storage, target: &Path) ->
         b.view().unwrap().revision,
     )
     .unwrap();
-    let mut p = b.pending_placement(&operation, &snapshot).unwrap();
+    let mut p = b.pending_placement_for_test(&operation, &snapshot).unwrap();
     p.copy(&snapshot, &crate::test_support::never_cancelled)
         .unwrap();
     let h = snapshot
@@ -40,7 +40,7 @@ pub(super) fn select_current(b: &Bootstrap, storage: &Storage, target: &Path) ->
         .unwrap()
         .require_clean()
         .unwrap();
-    let confirmation = p.pending.confirmation_id.clone();
+    let confirmation = p.confirmation_id_for_test().to_owned();
     let selected = p
         .activate_for_restart(
             &h,
@@ -476,11 +476,16 @@ fn deletion_repeat_moves_models_keep_native_root_and_never_reuse_moved_consent()
         let mut f = NativeFixture::new(false, false);
         let (op, file) = synthetic_model(&f, completed);
         let old = synthetic_consent_record(f.storage.as_ref().unwrap(), &op);
-        let models_root = f.bootstrap.as_ref().unwrap().models_root.clone();
+        let models_root = f
+            .bootstrap
+            .as_ref()
+            .unwrap()
+            .models_root_for_test()
+            .to_owned();
         f.select();
         for prior_moves in 1..=2 {
             let (b, storage) = f.open();
-            assert_eq!(b.models_root, models_root);
+            assert_eq!(b.models_root_for_test(), models_root);
             assert!(!storage.data_write_blocked());
             let next = target(&f);
             flat(&select_current(&b, &storage, &next), &op, prior_moves);
@@ -488,7 +493,7 @@ fn deletion_repeat_moves_models_keep_native_root_and_never_reuse_moved_consent()
             drop(b);
         }
         let (b, storage) = f.open();
-        assert_eq!(b.models_root, models_root);
+        assert_eq!(b.models_root_for_test(), models_root);
         assert!(!storage.data_write_blocked());
         assert_eq!(synthetic_consent_record(&storage, &op), old);
         assert_eq!(file.exists(), !completed);
@@ -562,7 +567,7 @@ fn deletion_repeat_moves_cancel_never_retire_source_or_publish_selection() {
         b.view().unwrap().revision,
     )
     .unwrap();
-    let mut p = b.pending_placement(&operation, &snapshot).unwrap();
+    let mut p = b.pending_placement_for_test(&operation, &snapshot).unwrap();
     p.copy(&snapshot, &crate::test_support::never_cancelled)
         .unwrap();
     assert!(snapshot.prepare_control_handoff(&|| true).is_err());
@@ -577,22 +582,11 @@ fn deletion_repeat_moves_cancel_never_retire_source_or_publish_selection() {
     let before = std::fs::read(&registry).unwrap();
     assert!(p.inspect_deletion_handoff(&h, &|| true).is_err());
     assert_eq!(std::fs::read(registry).unwrap(), before);
-    let confirmation = p.pending.confirmation_id.clone();
+    let confirmation = p.confirmation_id_for_test().to_owned();
     assert!(p
         .activate_for_restart(&h, &confirmation, b.view().unwrap().revision, &|| true)
         .is_err());
-    assert_eq!(
-        b.state
-            .lock()
-            .unwrap()
-            .loaded
-            .as_ref()
-            .unwrap()
-            .record
-            .current
-            .path,
-        f.target
-    );
+    assert_eq!(b.current_root_for_test(), f.target);
     assert_eq!(f.live_record(&storage), old);
     assert_eq!(
         std::fs::read(f.target.join(&f.audio)).unwrap(),
@@ -617,20 +611,7 @@ fn deletion_repeat_moves_forged_historical_binding_or_roots_refuse_before_mutati
         drop(b);
         let (b, storage) = f.open(); // admit the immutable image before tampering
         assert!(!storage.data_write_blocked());
-        let operation = b
-            .state
-            .lock()
-            .unwrap()
-            .loaded
-            .as_ref()
-            .unwrap()
-            .record
-            .activation
-            .as_ref()
-            .unwrap()
-            .pending
-            .operation_id
-            .clone();
+        let operation = b.activation_id_for_test();
         drop(storage);
         drop(b);
         let registry = next.join(".mon-scratch.sqlite3");

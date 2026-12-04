@@ -15,7 +15,7 @@ fn history_install_preserves_restore_keep_receipt_on_destination_startup() {
     let data = base.join("data");
     let b = Bootstrap::open(&config, &data).unwrap();
     let seed = Storage::open(b.root().into()).unwrap();
-    b.initialize(&seed).unwrap();
+    b.initialize_for_test(&seed).unwrap();
     drop(seed);
     drop(b);
     // The test prepares a source bootstrap record, not a production cutover.
@@ -39,7 +39,7 @@ fn history_install_preserves_restore_keep_receipt_on_destination_startup() {
         0,
     )
     .unwrap();
-    let mut p = b.pending_placement(&op, &native).unwrap();
+    let mut p = b.pending_placement_for_test(&op, &native).unwrap();
     p.copy(&native, &crate::storage::test_support::never_cancelled)
         .unwrap();
     let control = native
@@ -110,7 +110,7 @@ fn move_storage(source: &Storage) -> (tempfile::TempDir, PathBuf) {
     let data = parent.join("data");
     let b = Bootstrap::open(&config, &data).unwrap();
     let seed = Storage::open(b.root().into()).unwrap();
-    b.initialize(&seed).unwrap();
+    b.initialize_for_test(&seed).unwrap();
     drop(seed);
     drop(b);
     crate::bootstrap::set_test_root(&config, &data, source.root());
@@ -132,7 +132,7 @@ fn move_storage(source: &Storage) -> (tempfile::TempDir, PathBuf) {
         0,
     )
     .unwrap();
-    let mut p = b.pending_placement(&op, &native).unwrap();
+    let mut p = b.pending_placement_for_test(&op, &native).unwrap();
     p.copy(&native, &crate::storage::test_support::never_cancelled)
         .unwrap();
     let h = native

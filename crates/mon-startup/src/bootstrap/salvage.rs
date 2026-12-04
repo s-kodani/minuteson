@@ -20,7 +20,7 @@ const PLAN_LIMIT: u64 = 512 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct SelectionRecord {
+pub struct SelectionRecord {
     operation_id: String,
     models: PathBuf,
     pub(super) models_identity: Identity,
@@ -44,11 +44,11 @@ impl SelectionRecord {
         Ok(())
     }
 
-    pub(crate) fn models_root(&self) -> &Path {
+    pub fn models_root(&self) -> &Path {
         &self.models
     }
 
-    pub(crate) fn verify_models(&self) -> Result<(), String> {
+    pub fn verify_models(&self) -> Result<(), String> {
         if !self.models_identity.matches(&directory(&self.models)?) {
             return Err(
                 "復元したモデルのフォルダーが変わりました。モデルの保存先を確認してください".into(),
@@ -521,7 +521,7 @@ pub(super) fn retain_invalid_journal(b: &Bootstrap, observed: &Observed) -> Resu
         Uuid::new_v4()
     ));
     reset::rename(&b.config.join(JOURNAL), &retained, false)?;
-    crate::internal_logs::report_error(
+    crate::operation_observation::report_error(
         "salvage",
         &format!(
             "再開できない復元操作記録を保持しました: {}",
@@ -602,7 +602,7 @@ impl Bootstrap {
         storage.verify_bootstrap_database()
     }
 
-    pub(crate) fn require_ready_salvage(&self, storage: &Storage) -> Result<(), String> {
+    pub fn require_ready_salvage(&self, storage: &Storage) -> Result<(), String> {
         if !storage.ready_salvage_available() {
             return Err("現在の書込み制限ではデータ復元を開始できません".into());
         }
@@ -616,7 +616,7 @@ impl Bootstrap {
 
     /// Called after the ordinary close lifecycle has sealed work admission. The
     /// successor takes the mode before opening DBs.
-    pub(crate) fn request_ready_salvage(&self, storage: &Storage) -> Result<(), String> {
+    pub fn request_ready_salvage(&self, storage: &Storage) -> Result<(), String> {
         if !storage.ready_salvage_available() {
             return Err("現在の書込み制限ではデータ復元を開始できません".into());
         }
@@ -626,7 +626,7 @@ impl Bootstrap {
     }
 
     #[cfg(test)]
-    pub(crate) fn request_salvage(&self) -> Result<(), String> {
+    pub fn request_salvage(&self) -> Result<(), String> {
         let state = self.state.lock().map_err(err)?;
         self.guard(&state)?;
         self.request_salvage_locked(&state)
@@ -642,7 +642,7 @@ impl Bootstrap {
         save_journal(self, &initial(self, state.loaded.as_ref(), false)?, None)
     }
 
-    pub(crate) fn undo_salvage_request(&self) -> Result<(), String> {
+    pub fn undo_salvage_request(&self) -> Result<(), String> {
         if let Some(journal) = read_journal(self)? {
             if journal.workspace.is_none() {
                 return remove_journal(self, &journal);
@@ -664,7 +664,7 @@ fn remove_journal(b: &Bootstrap, expected: &Journal) -> Result<(), String> {
 
 #[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct View {
+pub struct View {
     operation_id: Option<String>,
     source_root: Option<PathBuf>,
     destination_root: Option<PathBuf>,
@@ -674,7 +674,7 @@ pub(crate) struct View {
     result: Option<ResultSummary>,
 }
 
-pub(crate) struct Session {
+pub struct Session {
     b: Bootstrap,
     source_models: Option<PathBuf>,
     restored_models: Option<ModelBinding>,
@@ -736,7 +736,7 @@ impl CommittedSelection {
 }
 
 impl Session {
-    pub(crate) fn open(config: &Path, app_data: &Path) -> Result<Self, String> {
+    pub fn open(config: &Path, app_data: &Path) -> Result<Self, String> {
         let (b, stamp) = Bootstrap::lock_configuration(config, app_data)?;
         let registered = if stamp == STAMP {
             b.read().ok().flatten()
@@ -829,7 +829,7 @@ impl Session {
         crate::storage::schema_43::read_salvage_plan(&bytes).map(Some)
     }
 
-    pub(crate) fn view(&self) -> Result<View, String> {
+    pub fn view(&self) -> Result<View, String> {
         let result = self.result()?;
         Ok(View {
             operation_id: Some(self.journal.operation_id.clone()),
@@ -856,7 +856,7 @@ impl Session {
         })
     }
 
-    pub(crate) fn select(&mut self, path: PathBuf, source: bool) -> Result<View, String> {
+    pub fn select(&mut self, path: PathBuf, source: bool) -> Result<View, String> {
         if self.committed()?.is_some() {
             return Err("切替済みの復元先は変更できません".into());
         }
@@ -966,7 +966,7 @@ impl Session {
         Ok((source, parent))
     }
 
-    pub(crate) fn inspect(&mut self, cancelled: &impl Fn() -> bool) -> Result<View, String> {
+    pub fn inspect(&mut self, cancelled: &impl Fn() -> bool) -> Result<View, String> {
         if self.committed()?.is_some() || self.journal.plan_sha256.is_some() {
             return self.view();
         }
@@ -1034,7 +1034,7 @@ impl Session {
         self.view()
     }
 
-    pub(crate) fn commit(
+    pub fn commit(
         &mut self,
         operation_id: &str,
         cancelled: &impl Fn() -> bool,
@@ -1110,7 +1110,7 @@ impl Session {
             Ok(digest) => digest,
             Err(error) => {
                 check_cancel(cancelled)?;
-                crate::internal_logs::report_error("salvage_source_cleanup", &error);
+                crate::operation_observation::report_error("salvage_source_cleanup", &error);
                 None
             }
         };
@@ -1254,7 +1254,7 @@ impl Session {
         native_fs::sync_handle(&self.b.directory).map_err(err)
     }
 
-    pub(crate) fn leave(&self) -> Result<(), String> {
+    pub fn leave(&self) -> Result<(), String> {
         if self.committed()?.is_some() {
             self.confirm_publication()?;
             if self.journal.scratch.is_some() {
@@ -1695,7 +1695,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let base = temp.path().canonicalize().unwrap();
         let (config, app_data, source) = source(&base);
-        let pending = crate::startup_attention::admit_storage(&config, &app_data)
+        let pending = crate::bootstrap::admit_storage(&config, &app_data)
             .err()
             .expect("valid request resumes restoration");
         assert_eq!(
@@ -1708,7 +1708,7 @@ mod tests {
         std::fs::write(&journal, corrupt).unwrap();
         for _ in 0..2 {
             let (storage, _bootstrap) =
-                crate::startup_attention::admit_storage(&config, &app_data).unwrap();
+                crate::bootstrap::admit_storage(&config, &app_data).unwrap();
             assert_eq!(storage.root(), source);
             assert!(storage
                 .list_meetings()
@@ -1746,7 +1746,7 @@ mod tests {
             .unwrap();
         drop(db);
 
-        let admission = crate::startup_attention::admit_storage(&config, &app_data);
+        let admission = crate::bootstrap::admit_storage(&config, &app_data);
         let failure =
             serde_json::to_value(admission.err().expect("the schema is unsupported")).unwrap();
         assert_eq!(failure["stage"], "storage_admission");
@@ -1778,8 +1778,7 @@ mod tests {
         reset::create_directory(&workspace).unwrap();
         let foreign = workspace.join("unrelated.txt");
         std::fs::write(&foreign, b"not owned by recovery").unwrap();
-        let (storage, _bootstrap) =
-            crate::startup_attention::admit_storage(&config, &app_data).unwrap();
+        let (storage, _bootstrap) = crate::bootstrap::admit_storage(&config, &app_data).unwrap();
         assert_eq!(storage.root(), source);
         assert!(original.is_dir());
         assert_eq!(std::fs::read(foreign).unwrap(), b"not owned by recovery");

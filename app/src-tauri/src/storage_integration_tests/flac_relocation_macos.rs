@@ -69,7 +69,7 @@ fn move_storage(storage: Storage, config: &Path, legacy: &Path, target: &Path) -
     }
     let bootstrap = Bootstrap::open(config, legacy).unwrap();
     assert_eq!(bootstrap.root(), storage.root());
-    bootstrap.initialize(&storage).unwrap();
+    bootstrap.initialize_for_test(&storage).unwrap();
     std::fs::DirBuilder::new()
         .mode(0o700)
         .create(target)
@@ -89,7 +89,9 @@ fn move_storage(storage: Storage, config: &Path, legacy: &Path, target: &Path) -
             revision,
         )
         .unwrap();
-    let mut placement = bootstrap.pending_placement(&operation, &snapshot).unwrap();
+    let mut placement = bootstrap
+        .pending_placement_for_test(&operation, &snapshot)
+        .unwrap();
     placement
         .copy(&snapshot, &crate::storage::test_support::never_cancelled)
         .unwrap();

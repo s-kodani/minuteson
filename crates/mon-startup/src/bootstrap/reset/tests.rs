@@ -158,7 +158,7 @@ impl Fixture {
         (b, s, Uuid::new_v4().to_string())
     }
     fn fresh(&self) {
-        let (storage, b) = crate::startup_attention::admit_storage(&self.config, &self.data)
+        let (storage, b) = crate::bootstrap::admit_storage(&self.config, &self.data)
             .map_err(|e| format!("{e:?}"))
             .unwrap();
         assert_eq!(storage.root(), self.root);
@@ -189,7 +189,7 @@ fn explicit_reset_with_and_without_archive_excludes_model_payloads_even_with_ove
     for overlap in [false, true] {
         for archive in [false, true] {
             let f = Fixture::new(overlap);
-            assert!(crate::startup_attention::admit_storage(&f.config, &f.data).is_err());
+            assert!(crate::bootstrap::admit_storage(&f.config, &f.data).is_err());
             let (b, s, id) = f.prepare();
             let parent = f._temp.path().canonicalize().unwrap();
             let to = destination(&s, &parent, &id).unwrap();
@@ -448,13 +448,13 @@ fn registered_rejected_schema_resets_settings_and_keeps_the_selected_root() {
     db.execute_batch("UPDATE schema_migrations SET version=38,checksum='prerelease'")
         .unwrap();
     drop(db);
-    assert!(crate::startup_attention::admit_storage(&config, &data).is_err());
+    assert!(crate::bootstrap::admit_storage(&config, &data).is_err());
     let b = open(&config, &data).unwrap();
     let s = inspect(&b, &data).unwrap();
     let id = Uuid::new_v4().to_string();
     let to = destination(&s, &base, &id).unwrap();
     execute(b, &s, &id, Some(&to), &|_| {}).unwrap();
-    let (fresh, b) = crate::startup_attention::admit_storage(&config, &data)
+    let (fresh, b) = crate::bootstrap::admit_storage(&config, &data)
         .map_err(|e| format!("{e:?}"))
         .unwrap();
     assert_eq!(fresh.root(), root);

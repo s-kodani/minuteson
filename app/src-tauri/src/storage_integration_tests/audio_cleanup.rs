@@ -11,7 +11,7 @@ fn move_pending_cleanup(storage: Storage, config: &Path, legacy: &Path, target: 
         crate::bootstrap::set_test_root(config, &config.join("fixture-app-data"), storage.root());
     }
     let bootstrap = Bootstrap::open(config, legacy).unwrap();
-    bootstrap.initialize(&storage).unwrap();
+    bootstrap.initialize_for_test(&storage).unwrap();
     crate::native_fs::private_directories(target, true).unwrap();
     let snapshot = storage.prepare_relocation_snapshot(&|| false).unwrap();
     let revision = bootstrap.view().unwrap().revision;
@@ -26,7 +26,9 @@ fn move_pending_cleanup(storage: Storage, config: &Path, legacy: &Path, target: 
             revision,
         )
         .unwrap();
-    let mut placement = bootstrap.pending_placement(&operation, &snapshot).unwrap();
+    let mut placement = bootstrap
+        .pending_placement_for_test(&operation, &snapshot)
+        .unwrap();
     placement.copy(&snapshot, &|| false).unwrap();
     let handoff = snapshot.prepare_control_handoff(&|| false).unwrap();
     placement.install_history(&handoff, &|| false).unwrap();

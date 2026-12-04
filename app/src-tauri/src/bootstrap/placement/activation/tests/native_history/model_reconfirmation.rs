@@ -90,7 +90,7 @@ fn model_relocated_consent_requires_current_review_and_unknown_choice_without_re
     let lease = owner(&storage, &op);
     assert!(removal::run(&storage, &op, &lease, &crate::test_support::never_cancelled).is_err());
     assert!(file.exists());
-    let mut p = review(&storage, &b.models_root, &op, &lease);
+    let mut p = review(&storage, b.models_root_for_test(), &op, &lease);
     assert!(p.preview().unregistered_count > 0);
     assert!(p
         .execute(
@@ -171,7 +171,7 @@ fn model_relocated_consent_saved_policy_resumes_after_cold_cancel_and_supports_n
     let (b, storage) = f.open();
     let old = synthetic_consent_record(&storage, &op);
     let lease = owner(&storage, &op);
-    let mut p = review(&storage, &b.models_root, &op, &lease);
+    let mut p = review(&storage, b.models_root_for_test(), &op, &lease);
     let stop = Cell::new(false);
     assert!(p
         .execute(
@@ -198,7 +198,7 @@ fn model_relocated_consent_saved_policy_resumes_after_cold_cancel_and_supports_n
     let lease = owner(&storage, &op);
     let mut p = models::operations::Prepared::pending(
         &storage,
-        &b.models_root,
+        b.models_root_for_test(),
         &op,
         &lease,
         &crate::test_support::never_cancelled,
@@ -226,7 +226,7 @@ fn model_relocated_consent_saved_policy_resumes_after_cold_cancel_and_supports_n
     reappear(&file);
     let (b, storage) = f.open();
     let lease = owner(&storage, &op);
-    let mut p = review(&storage, &b.models_root, &op, &lease);
+    let mut p = review(&storage, b.models_root_for_test(), &op, &lease);
     assert!(
         p.execute(
             &storage,
@@ -380,7 +380,7 @@ fn model_relocated_consent_linked_model_never_adopts_external_body() {
     let lease = owner(&storage, &op);
     let p = models::operations::Prepared::pending(
         &storage,
-        &b.models_root,
+        b.models_root_for_test(),
         &op,
         &lease,
         &crate::test_support::never_cancelled,
@@ -442,7 +442,7 @@ fn model_relocated_consent_sigkill_after_commit_restores_wal_and_keeps_saved_pol
     let lease = owner(&storage, &op);
     let mut p = models::operations::Prepared::pending(
         &storage,
-        &b.models_root,
+        b.models_root_for_test(),
         &op,
         &lease,
         &crate::test_support::never_cancelled,
@@ -479,9 +479,9 @@ fn model_relocated_consent_repeat_moves_retain_all_native_anchors_and_original_m
     reappear(&file);
     let (b, storage) = f.open();
     let old = synthetic_consent_record(&storage, &op);
-    let native_models = b.models_root.clone();
+    let native_models = b.models_root_for_test().to_owned();
     let lease = owner(&storage, &op);
-    let mut p = review(&storage, &b.models_root, &op, &lease);
+    let mut p = review(&storage, b.models_root_for_test(), &op, &lease);
     p.execute(
         &storage,
         &lease,
@@ -498,7 +498,7 @@ fn model_relocated_consent_repeat_moves_retain_all_native_anchors_and_original_m
     for _ in 0..2 {
         let (b, storage) = f.open();
         assert!(!storage.data_write_blocked());
-        assert_eq!(b.models_root, native_models);
+        assert_eq!(b.models_root_for_test(), native_models);
         let next = f
             ._base
             .path()
@@ -516,7 +516,7 @@ fn model_relocated_consent_repeat_moves_retain_all_native_anchors_and_original_m
         let (b, storage) = f.open();
         assert!(storage.data_write_blocked());
         let lease = owner(&storage, &op);
-        let mut p = review(&storage, &b.models_root, &op, &lease);
+        let mut p = review(&storage, b.models_root_for_test(), &op, &lease);
         assert!(
             p.execute(
                 &storage,

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const source = (name: string) => readFileSync(new URL(`../src-tauri/src/${name}`, import.meta.url), "utf8");
+const source = (name: string) => readFileSync(new URL(`../../crates/mon-startup/src/${name}`, import.meta.url), "utf8");
 const storageSource = (name: string) => readFileSync(new URL(`../../crates/mon-storage/src/storage/${name}`, import.meta.url), "utf8");
 
 test("placement accepts only the current owned ledger and has no upgrade branch", () => {

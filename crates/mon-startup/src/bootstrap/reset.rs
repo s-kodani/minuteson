@@ -48,7 +48,7 @@ impl Location {
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Selection {
+pub struct Selection {
     config: Location,
     data: Location,
     meeting: Location,
@@ -57,17 +57,17 @@ pub(crate) struct Selection {
     model_parent: Option<Location>,
 }
 impl Selection {
-    pub(crate) fn root(&self) -> &Path {
+    pub fn root(&self) -> &Path {
         &self.meeting.path
     }
-    pub(crate) fn app_data(&self) -> &Path {
+    pub fn app_data(&self) -> &Path {
         &self.data.path
     }
     fn model_parent(&self) -> &Path {
         &self.model_parent.as_ref().unwrap_or(&self.data).path
     }
 }
-pub(crate) fn inspect(bootstrap: &Bootstrap, data: &Path) -> Result<Selection, String> {
+pub fn inspect(bootstrap: &Bootstrap, data: &Path) -> Result<Selection, String> {
     bootstrap.guard_directory()?;
     let state = bootstrap.state.lock().map_err(err)?;
     bootstrap.guard(&state)?;
@@ -110,12 +110,12 @@ pub(crate) fn inspect(bootstrap: &Bootstrap, data: &Path) -> Result<Selection, S
     let _ = entries(&selection)?;
     Ok(selection)
 }
-pub(crate) fn inspect_paths(config: &Path, data: &Path) -> Result<Selection, String> {
+pub fn inspect_paths(config: &Path, data: &Path) -> Result<Selection, String> {
     let bootstrap = Bootstrap::open_for_reset(config, data)?;
     let _lease = RootLease::acquire(bootstrap.root(), true)?;
     inspect(&bootstrap, data)
 }
-pub(crate) fn open(config: &Path, data: &Path) -> Result<Bootstrap, String> {
+pub fn open(config: &Path, data: &Path) -> Result<Bootstrap, String> {
     Bootstrap::open_for_reset(config, data)
 }
 
@@ -502,30 +502,26 @@ fn entries(s: &Selection) -> Result<(Vec<Location>, Vec<Entry>), String> {
     Ok((roots, result))
 }
 #[derive(Clone)]
-pub(crate) struct Archive {
+pub struct Archive {
     parent: Location,
     path: PathBuf,
 }
 impl Archive {
-    pub(crate) fn select(selection: &Selection, parent: &Path, id: &str) -> Result<Self, String> {
+    pub fn select(selection: &Selection, parent: &Path, id: &str) -> Result<Self, String> {
         let path = destination(selection, parent, id)?;
         Ok(Self {
             parent: Location::new(path.parent().ok_or("退避先の親がありません")?)?,
             path,
         })
     }
-    pub(crate) fn path(&self) -> &Path {
+    pub fn path(&self) -> &Path {
         &self.path
     }
-    pub(crate) fn verify(&self) -> Result<(), String> {
+    pub fn verify(&self) -> Result<(), String> {
         self.parent.verify()
     }
 }
-pub(crate) fn destination(
-    selection: &Selection,
-    parent: &Path,
-    id: &str,
-) -> Result<PathBuf, String> {
+pub fn destination(selection: &Selection, parent: &Path, id: &str) -> Result<PathBuf, String> {
     if !uuid(id) {
         return Err("操作IDが不正です".into());
     }
@@ -733,7 +729,7 @@ fn capture_writer_leases(data: &Path) -> Result<Vec<File>, String> {
     Ok(leases)
 }
 // Progress is separate from the immutable startup report.
-pub(crate) fn execute(
+pub fn execute(
     b: Bootstrap,
     s: &Selection,
     id: &str,
@@ -1314,7 +1310,7 @@ fn recover_record(
     }
     clear_record(j, &evidence.journal_file)
 }
-pub(crate) fn recover(config: &Path, data: &Path) -> Result<(), String> {
+pub fn recover(config: &Path, data: &Path) -> Result<(), String> {
     let path = config.join(JOURNAL);
     if !exists(&path)? {
         return Ok(());

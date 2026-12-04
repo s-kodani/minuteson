@@ -122,7 +122,7 @@ fn cancelled_selection_cannot_become_ready_in_the_gap_before_terminal_snapshot()
             crate::bootstrap::Bootstrap::open(&parent.join("config"), &parent.join("data"))
                 .unwrap();
         let storage = Storage::open(bootstrap.root().into()).unwrap();
-        bootstrap.initialize(&storage).unwrap();
+        bootstrap.initialize_for_test(&storage).unwrap();
         let (choosing, cancel, previous) = controller.begin(Kind::Relocation).unwrap();
         let completion = Work::Select(Kind::Relocation, Ok(Some(parent)), previous)
             .run_with_bootstrap(
@@ -161,7 +161,7 @@ fn relocation_controller_replays_terminal_cutover_and_rejects_every_new_operatio
     let bootstrap =
         crate::bootstrap::Bootstrap::open(&parent.join("config"), &parent.join("data")).unwrap();
     let storage = Storage::open(bootstrap.root().into()).unwrap();
-    bootstrap.initialize(&storage).unwrap();
+    bootstrap.initialize_for_test(&storage).unwrap();
     storage.create_meeting("original").unwrap();
     let controller = DataController::default();
     let (choosing, _, previous) = controller.begin(Kind::Relocation).unwrap();
@@ -211,7 +211,7 @@ fn pending_move_controller_keeps_changed_source_and_replays_receipt_without_rest
     let bootstrap =
         crate::bootstrap::Bootstrap::open(&parent.join("config"), &parent.join("data")).unwrap();
     let storage = Storage::open(bootstrap.root().into()).unwrap();
-    bootstrap.initialize(&storage).unwrap();
+    bootstrap.initialize_for_test(&storage).unwrap();
     storage.create_meeting("original").unwrap();
     let target = parent.join("legacy-target");
     std::fs::DirBuilder::new()
@@ -233,7 +233,9 @@ fn pending_move_controller_keeps_changed_source_and_replays_receipt_without_rest
                 bootstrap.view().unwrap().revision,
             )
             .unwrap();
-        let mut placement = bootstrap.pending_placement(&operation, &snapshot).unwrap();
+        let mut placement = bootstrap
+            .pending_placement_for_test(&operation, &snapshot)
+            .unwrap();
         assert!(placement.copy(&snapshot, &|| target_db.exists()).is_err());
     }
     let partial = std::fs::read(&target_db).unwrap();
@@ -286,7 +288,7 @@ fn relocation_controller_refresh_loss_keeps_selection_and_cancelled_copy_can_be_
     let bootstrap =
         crate::bootstrap::Bootstrap::open(&parent.join("config"), &parent.join("data")).unwrap();
     let storage = Storage::open(bootstrap.root().into()).unwrap();
-    bootstrap.initialize(&storage).unwrap();
+    bootstrap.initialize_for_test(&storage).unwrap();
     let controller = DataController::default();
     let (choosing, _, previous) = controller.begin(Kind::Relocation).unwrap();
     let ready = controller
