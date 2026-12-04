@@ -11,20 +11,24 @@ use std::process::{ChildStdin, ChildStdout, ExitStatus, Stdio};
 const PROCESS_POLICY: mon_native::process::Policy = mon_native::process::Purpose::Resident.policy();
 
 mod installation;
-#[cfg(all(test, windows))]
-pub(crate) use installation::prepare_installed;
-pub(crate) use installation::{prepare, prepare_job, resolve, Snapshot};
+#[cfg(all(any(test, feature = "test-support"), windows))]
+pub use installation::prepare_installed;
+#[cfg(windows)]
+pub use installation::windows_runtime_resources;
+pub use installation::{prepare, prepare_job, resolve, Snapshot};
+#[cfg(all(any(test, feature = "test-support"), unix))]
+pub mod test_support;
 #[cfg(all(test, unix))]
-pub(crate) mod tests;
+mod tests;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! { static ADMISSION: RefCell<Option<Snapshot>> = const { RefCell::new(None) }; }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! { static INSTALLED_ADMISSION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 
-#[cfg(test)]
-pub(crate) fn with_test_bundle<T>(
+#[cfg(any(test, feature = "test-support"))]
+pub fn with_test_bundle<T>(
     root: &Path,
     bundle: &Path,
     run: impl FnOnce() -> T,
@@ -42,21 +46,21 @@ pub(crate) fn with_test_bundle<T>(
 
 /// Explicit admission boundary for tests that exercise installed runtimes
 /// through product job preparation instead of a single supplied snapshot.
-#[cfg(test)]
-pub(crate) struct InstalledAdmission {
+#[cfg(any(test, feature = "test-support"))]
+pub struct InstalledAdmission {
     previous: bool,
     _thread: std::marker::PhantomData<std::rc::Rc<()>>,
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl InstalledAdmission {
-    pub(crate) fn enter() -> Self {
+    pub fn enter() -> Self {
         Self {
             previous: INSTALLED_ADMISSION.with(|cell| cell.replace(true)),
             _thread: std::marker::PhantomData,
         }
     }
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl Drop for InstalledAdmission {
     fn drop(&mut self) {
         INSTALLED_ADMISSION.with(|cell| cell.set(self.previous));
@@ -69,14 +73,14 @@ struct Job {
     snapshot: Snapshot,
     worker: Option<Worker>,
 }
-pub(crate) struct Scope;
+pub struct Scope;
 impl Scope {
-    pub(crate) fn enter(root: &Path, snapshot: Option<&Snapshot>) -> Result<Self, String> {
+    pub fn enter(root: &Path, snapshot: Option<&Snapshot>) -> Result<Self, String> {
         JOB.with(|cell| {
             if cell.borrow().is_some() {
                 return Err("推論セッションが重複しています".into());
             }
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             if snapshot.is_some_and(installation::is_synthetic) {
                 return Ok(Self);
             }
@@ -101,7 +105,7 @@ impl Drop for Scope {
 }
 // GPU selection is the only permitted retry within a job. A failed trial may
 // release its worker; a successful trial keeps the loaded model for inference.
-pub(crate) fn discard_trial() {
+pub fn discard_trial() {
     JOB.with(|cell| {
         if let Some(job) = cell.borrow_mut().as_mut() {
             job.worker.take();
@@ -345,7 +349,7 @@ impl Drop for Worker {
     }
 }
 
-pub(crate) fn enabled() -> bool {
+pub fn enabled() -> bool {
     JOB.with(|cell| cell.borrow().is_some())
 }
 
@@ -368,7 +372,7 @@ impl GenerationKey {
         })
     }
 }
-pub(crate) fn generation_ready_for(model: &Path, context: u32, layers: u32) -> bool {
+pub fn generation_ready_for(model: &Path, context: u32, layers: u32) -> bool {
     JOB.with(|cell| {
         cell.borrow()
             .as_ref()
@@ -386,7 +390,7 @@ pub(crate) fn generation_ready_for(model: &Path, context: u32, layers: u32) -> b
 
 // Native GPU admission clamps its requested upper bound to the model's actual
 // layer count. Only the verified successful trial may normalize this key.
-pub(crate) fn confirm_generation_layers(layers: u32) {
+pub fn confirm_generation_layers(layers: u32) {
     JOB.with(|cell| {
         if let Some(key) = cell
             .borrow_mut()
@@ -401,8 +405,8 @@ pub(crate) fn confirm_generation_layers(layers: u32) {
     });
 }
 
-#[cfg(test)]
-pub(crate) fn synthetic_enabled() -> bool {
+#[cfg(any(test, feature = "test-support"))]
+pub fn synthetic_enabled() -> bool {
     JOB.with(|cell| {
         cell.borrow()
             .as_ref()
@@ -412,7 +416,7 @@ pub(crate) fn synthetic_enabled() -> bool {
 
 /// A separate metadata-only session. It cannot change the job's cached model,
 /// context, placement or protocol state.
-pub(crate) struct Estimator {
+pub struct Estimator {
     worker: Option<Worker>,
     root: PathBuf,
     snapshot: Snapshot,
@@ -420,7 +424,7 @@ pub(crate) struct Estimator {
     sequence: u64,
 }
 impl Estimator {
-    pub(crate) fn open(snapshot: Option<&Snapshot>) -> Result<Self, String> {
+    pub fn open(snapshot: Option<&Snapshot>) -> Result<Self, String> {
         let directory = tempfile::tempdir().map_err(|e| e.to_string())?;
         let root = JOB
             .with(|cell| cell.borrow().as_ref().map(|j| j.root.clone()))
@@ -438,7 +442,7 @@ impl Estimator {
             sequence: 0,
         })
     }
-    pub(crate) fn run(
+    pub fn run(
         &mut self,
         args: Vec<String>,
         gpu: bool,
@@ -560,12 +564,12 @@ mod generation_key_tests {
     }
 }
 
-pub(crate) enum Run {
+pub enum Run {
     Direct(ManagedChild),
     Resident(u64),
 }
 impl Run {
-    pub(crate) fn spawn(
+    pub fn spawn(
         launch: &mut OwnedCommand,
         kind: &str,
         directory: &Path,
@@ -636,7 +640,7 @@ impl Run {
                 .map(Self::Resident)
         })
     }
-    pub(crate) fn try_wait(&mut self) -> Result<Option<ExitStatus>, String> {
+    pub fn try_wait(&mut self) -> Result<Option<ExitStatus>, String> {
         match self {
             Self::Direct(child) => child.child.try_wait().map_err(|e| e.to_string()),
             Self::Resident(id) => JOB.with(|cell| {

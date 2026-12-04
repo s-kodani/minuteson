@@ -26,7 +26,7 @@ mod internal_logs;
 #[cfg(test)]
 mod ipc_acl;
 mod job_history;
-mod local_engine;
+use mon_processing::local_engine;
 #[cfg(target_os = "macos")]
 mod macos_menu;
 mod model_application;

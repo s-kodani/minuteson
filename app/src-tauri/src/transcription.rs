@@ -2,7 +2,7 @@
 //! substitutions are involved. The scheduler owns input/output provenance.
 pub(crate) mod asr;
 pub(crate) mod commands;
-mod continuous;
+use mon_processing::transcription::continuous;
 mod guard;
 pub(crate) mod reazon_continuous;
 mod recovery;
@@ -13,7 +13,7 @@ pub(crate) mod vad;
 #[cfg(test)]
 pub(crate) mod wave;
 pub(crate) mod whisper;
-mod whisper_whole;
+use mon_processing::transcription::whisper_whole;
 pub(crate) mod whisper_whole_job;
 mod windowed_v4;
 mod windows_acceleration;

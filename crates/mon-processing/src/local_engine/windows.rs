@@ -1,4 +1,5 @@
-pub(crate) use mon_native::windows_job::{initialize, Job};
+pub use mon_native::windows_job::initialize;
+pub(super) use mon_native::windows_job::Job;
 
 #[cfg(test)]
 mod tests {

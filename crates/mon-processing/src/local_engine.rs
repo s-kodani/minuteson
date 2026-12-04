@@ -1,26 +1,28 @@
 //! Shared identity and lifetime guards for local native inference engines.
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
-pub(crate) mod resident;
+pub mod resident;
 pub use mon_native::file_verification::Fingerprint;
-pub(crate) use mon_native::file_verification::{verification, StableFile};
+pub use mon_native::file_verification::{verification, StableFile};
 #[cfg(target_os = "windows")]
-pub(crate) mod windows;
+pub mod windows;
 
 #[cfg(target_os = "macos")]
 mod guard_core;
+#[cfg(all(any(test, feature = "test-support"), target_os = "macos"))]
+mod guard_test_executable;
 #[cfg(all(test, target_os = "macos"))]
 mod guard_tests;
 
-pub(crate) struct ManagedChild {
-    pub(crate) child: Child,
+pub struct ManagedChild {
+    pub child: Child,
     #[cfg(target_os = "windows")]
     job: Option<windows::Job>,
     #[cfg(target_os = "macos")]
     owner: Option<std::os::unix::net::UnixStream>,
 }
 
-pub(crate) fn native_environment(command: &mut Command) {
+pub fn native_environment(command: &mut Command) {
     #[cfg(windows)]
     {
         if let Some(root) = std::env::var_os("SystemRoot") {
@@ -35,7 +37,7 @@ pub(crate) fn native_environment(command: &mut Command) {
 impl ManagedChild {
     // Import helpers already have their own parent-PID protocol. This preserves
     // that existing path; native inference uses OwnedCommand instead.
-    pub(crate) fn direct(child: Child) -> Self {
+    pub fn direct(child: Child) -> Self {
         Self {
             child,
             #[cfg(target_os = "windows")]
@@ -48,8 +50,8 @@ impl ManagedChild {
 
 /// Native inference uses an OS-owned lifetime: a macOS guardian or Windows jobs.
 /// No PID from a receipt, file or later scan is adopted.
-pub(crate) struct OwnedCommand {
-    pub(crate) command: Command,
+pub struct OwnedCommand {
+    pub command: Command,
     #[cfg(target_os = "windows")]
     job: Option<windows::Job>,
     #[cfg(target_os = "macos")]
@@ -58,10 +60,10 @@ pub(crate) struct OwnedCommand {
     owner: Option<std::os::unix::net::UnixStream>,
 }
 impl OwnedCommand {
-    pub(crate) fn new(program: &Path) -> Result<Self, String> {
+    pub fn new(program: &Path) -> Result<Self, String> {
         Self::for_purpose(program, mon_native::process::Purpose::Inference)
     }
-    pub(crate) fn for_purpose(
+    pub fn for_purpose(
         program: &Path,
         purpose: mon_native::process::Purpose,
     ) -> Result<Self, String> {
@@ -125,7 +127,7 @@ impl OwnedCommand {
             })
         }
     }
-    pub(crate) fn spawn(&mut self) -> Result<ManagedChild, std::io::Error> {
+    pub fn spawn(&mut self) -> Result<ManagedChild, std::io::Error> {
         #[cfg(target_os = "macos")]
         if self.owner.is_none() || self.receiver.is_none() {
             return Err(std::io::Error::other(
@@ -170,16 +172,16 @@ impl OwnedCommand {
     }
 }
 
-#[cfg(all(not(test), target_os = "macos"))]
+#[cfg(all(not(any(test, feature = "test-support")), target_os = "macos"))]
 fn guard_executable() -> Result<PathBuf, String> {
     std::env::current_exe().map_err(|e| e.to_string())
 }
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(any(test, feature = "test-support"), target_os = "macos"))]
 fn guard_executable() -> Result<PathBuf, String> {
-    guard_tests::executable()
+    guard_test_executable::executable()
 }
 #[cfg(target_os = "macos")]
-pub(crate) fn guard_entry() -> Option<i32> {
+pub fn guard_entry() -> Option<i32> {
     guard_core::dispatch(&std::env::args_os().skip(1).collect::<Vec<_>>())
 }
 impl Drop for ManagedChild {

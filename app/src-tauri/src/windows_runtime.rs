@@ -5,27 +5,13 @@ use crate::{
     model_download_recipe::{Recipe, BUNDLED_WINDOWS},
     model_inspection::Source,
 };
+pub(crate) use mon_processing::local_engine::resident::windows_runtime_resources as resources;
 use sha2::{Digest, Sha256};
 use std::{
     fs::File,
     io::{Read, Write},
     path::{Path, PathBuf},
 };
-pub(crate) fn resources() -> Result<PathBuf, String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let installed = exe
-        .parent()
-        .ok_or("アプリの場所がありません")?
-        .join("windows-runtime");
-    if installed.is_dir() {
-        return installed.canonicalize().map_err(|e| e.to_string());
-    }
-    // Build-tree runs use the same packaged resource directory as the installer.
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../.cache/windows-runtime/package")
-        .canonicalize()
-        .map_err(|_| "Windows推論ランタイムをビルドしてください".into())
-}
 pub(crate) fn catalog(root: &Path) -> Result<Vec<u8>, String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
     let mut source = Source::open_bundled(&root, "catalog.json")?;

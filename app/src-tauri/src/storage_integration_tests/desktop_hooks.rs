@@ -361,12 +361,10 @@ impl Suite for Real {
     }
 
     fn resident_fixture(&self, script: &str) -> (tempfile::TempDir, PathBuf, ResidentSnapshot) {
-        crate::local_engine::resident::tests::fixture(script)
+        crate::local_engine::resident::test_support::fixture(script)
     }
 
     fn enter_resident(&self, snapshot: ResidentSnapshot) -> Box<dyn std::any::Any> {
-        Box::new(crate::local_engine::resident::tests::Admission::enter(
-            snapshot,
-        ))
+        Box::new(crate::local_engine::resident::test_support::Admission::enter(snapshot))
     }
 }

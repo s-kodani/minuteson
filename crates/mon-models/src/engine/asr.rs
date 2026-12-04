@@ -124,6 +124,8 @@ pub enum BuiltIn {
 }
 
 impl BuiltIn {
+    pub const ALL: [Self; 2] = [Self::Whisper, Self::Transducer];
+
     fn lookup(id: &str) -> Result<Self, String> {
         match id {
             WHISPER => Ok(Self::Whisper),
@@ -202,7 +204,7 @@ pub fn engine(config: &AsrConfig) -> Engine {
 
 /// Resolve a fixed built-in worker identity independently of its launcher.
 pub fn worker_binary(worker: &str) -> Option<&'static str> {
-    [BuiltIn::Whisper, BuiltIn::Transducer]
+    BuiltIn::ALL
         .into_iter()
         .map(BuiltIn::descriptor)
         .find(|d| d.worker == worker)

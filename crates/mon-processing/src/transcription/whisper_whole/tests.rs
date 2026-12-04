@@ -1,5 +1,4 @@
 use super::*;
-use serde_json::json;
 
 #[test]
 fn framing_rejects_invalid_worker_messages() {
@@ -112,7 +111,7 @@ sys.exit(2 if fault=='exit' else 0)
         let model = root.join("model");
         std::fs::write(&model, b"model").unwrap();
         let audio = root.join("audio.wav");
-        let mut wav = crate::audio::wave::header(16_000).unwrap();
+        let mut wav = mon_media::audio::wave::header(16_000).unwrap();
         wav.resize(wav.len() + 32_000, 0);
         std::fs::write(&audio, wav).unwrap();
         let directory = root.join("run".repeat(65)).join("artifacts");
@@ -189,7 +188,7 @@ fn native_whisper_whole_adapter() {
     let model = read("MON_WHISPER_WHOLE_MODEL");
     let audio = read("MON_WHISPER_WHOLE_AUDIO");
     let mut wave = File::open(&audio.path).unwrap();
-    let frames = crate::audio::wave::inspect(&mut wave, audio.size)
+    let frames = mon_media::audio::wave::inspect(&mut wave, audio.size)
         .unwrap()
         .frames;
     let dir = tempfile::tempdir().unwrap();

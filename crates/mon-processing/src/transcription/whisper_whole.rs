@@ -1,9 +1,9 @@
 //! MONワーカーの全体入力モードを検証するアダプター。
 
-use super::asr::Segment;
 use super::continuous::{self, Attempt, Event, Mode};
-use super::vad::VadOptions;
 use crate::local_engine::{Fingerprint, OwnedCommand, StableFile};
+use mon_models::engine::asr::Segment;
+use mon_models::engine::vad::VadOptions;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{File, OpenOptions},
@@ -23,18 +23,18 @@ const DEVICE_CAPABILITY: &str = "whisper_whole_input_device_v1";
 const RESULT_VERSION: u32 = 1;
 const MAX_REQUEST: usize = 64 * 1024 + 1;
 const MAX_EVENT: usize = 4 * 1024;
-pub(super) const DEVICE_HEADROOM: u64 = 1024 * 1024 * 1024;
+pub const DEVICE_HEADROOM: u64 = 1024 * 1024 * 1024;
 const MAX_LOG: u64 = 128 * 1024;
 const HANDSHAKE: Duration = Duration::from_secs(5);
 const CANCEL_GRACE: Duration = Duration::from_secs(2);
 const POLL: Duration = Duration::from_millis(20);
 
-pub(super) use mon_models::engine::whisper_whole::{
+pub use mon_models::engine::whisper_whole::{
     Backend, Device, MAX_FRAMES, MAX_OUTPUT, MAX_PROBE_FRAMES,
 };
 
 #[derive(Clone, Copy)]
-pub(super) enum DeviceCheck<'a> {
+pub enum DeviceCheck<'a> {
     Legacy,
     Measure,
     Require(&'a Device),
@@ -46,12 +46,12 @@ impl DeviceCheck<'_> {
     }
 }
 
-pub(super) struct DeviceEvidence {
+pub struct DeviceEvidence {
     pub device: Device,
     pub available_bytes: u64,
 }
 
-pub(super) struct Request<'a> {
+pub struct Request<'a> {
     pub worker: &'a Fingerprint,
     pub model: &'a Fingerprint,
     pub audio: &'a Fingerprint,
@@ -67,14 +67,14 @@ pub(super) struct Request<'a> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Progress {
+pub enum Progress {
     LoadingModel,
     ReadingAudio(u64),
     Preprocessing,
     Decoding(u8),
 }
 
-pub(super) struct ResultFile {
+pub struct ResultFile {
     pub segments: Vec<Segment>,
     pub sha256: String,
     pub device: Option<DeviceEvidence>,
@@ -328,7 +328,7 @@ impl Request<'_> {
             })
             .collect::<Result<Vec<_>, String>>()?;
         let mut audio = File::open(&self.audio.path).map_err(|error| error.to_string())?;
-        let frames = crate::audio::wave::inspect(&mut audio, self.audio.size)?.frames;
+        let frames = mon_media::audio::wave::inspect(&mut audio, self.audio.size)?.frames;
         let expected = self.input_frames.get();
         if match self.device {
             DeviceCheck::Measure => expected > MAX_PROBE_FRAMES || frames < expected,
@@ -676,7 +676,7 @@ fn receive_events(
     }
 }
 
-pub(super) fn run(
+pub fn run(
     request: &Request<'_>,
     attempt: Attempt,
     cancelled: &dyn Fn() -> bool,
