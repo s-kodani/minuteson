@@ -17,19 +17,19 @@ pub(in crate::storage::deletion) const AUDIT_PROGRESS: &str =
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(super) struct Reference {
+pub struct Reference {
     operation_id: String,
     intent_hash: String,
-    pub(super) generation: u32,
+    pub generation: u32,
 }
 impl Reference {
-    pub(super) fn valid(&self) -> bool {
+    pub fn valid(&self) -> bool {
         audio::uuid(&self.operation_id)
             && intent::hash_valid(&self.intent_hash)
             && (1..=MAX_GENERATIONS).contains(&self.generation)
     }
 }
-pub(super) fn reserved(operation: &str, generation: u32, index: usize) -> String {
+pub fn reserved(operation: &str, generation: u32, index: usize) -> String {
     if generation == 0 {
         format!(".mon-delete-audio-{operation}-{index}")
     } else {
@@ -63,12 +63,12 @@ fn source_hash(saved: &Prepared) -> Result<String, String> {
         &serde_json::to_vec(&(&saved.header, saved.consent)).map_err(|e| e.to_string())?,
     ))
 }
-pub(super) struct Plan {
-    pub(super) snapshot: audio::Snapshot,
-    pub(super) policy: intent::Policy,
-    pub(super) paths: BTreeSet<String>,
-    pub(super) audits: Vec<String>,
-    pub(super) bytes: usize,
+pub struct Plan {
+    pub snapshot: audio::Snapshot,
+    pub policy: intent::Policy,
+    pub paths: BTreeSet<String>,
+    pub audits: Vec<String>,
+    pub bytes: usize,
 }
 fn add_paths(
     paths: &mut BTreeSet<String>,
@@ -180,7 +180,7 @@ fn read_record(
     policy_valid(&snapshot, &record.policy)?;
     Ok((record, snapshot, created))
 }
-pub(super) fn load(
+pub fn load(
     db: &Connection,
     saved: &Prepared,
     progress: &Progress,
@@ -258,7 +258,7 @@ pub(super) fn load(
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Review {
+pub struct Review {
     receipt: Receipt,
     snapshot: audio::Snapshot,
 }
@@ -332,7 +332,7 @@ fn capture_snapshot(
     Ok(snapshot)
 }
 impl Review {
-    pub(crate) fn capture(
+    pub fn capture(
         storage: &Storage,
         operation: &str,
         lease: &dyn MaintenanceAdmission,
@@ -383,7 +383,7 @@ impl Review {
         self.receipt.saved.operation()
     }
 }
-pub(crate) fn accept(
+pub fn accept(
     storage: &Storage,
     review: &Review,
     include_unregistered_audio: bool,

@@ -1186,7 +1186,7 @@ fn run_inner(
     event("filesRemoved");
     Ok(())
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn run_observed(
     storage: &Storage,
     receipt: &mut Receipt,

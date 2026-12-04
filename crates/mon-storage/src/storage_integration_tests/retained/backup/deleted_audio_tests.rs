@@ -2,11 +2,13 @@
 use crate::storage::test_support::delete_meeting_audio_with_admission;
 use crate::test_support::maintenance::global_lease;
 
-#[cfg(feature = "test-support")]
 fn deleted(storage: &Storage, meeting: &str) -> String {
+    #[cfg(feature = "test-support")]
     let lease = crate::analysis_worker::AnalysisController::default()
         .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
         .unwrap();
+    #[cfg(not(feature = "test-support"))]
+    let lease = crate::test_support::admission::Lease::maintenance_stub();
     delete_meeting_audio_with_admission(storage, meeting, &lease).unwrap()
 }
 use super::*;

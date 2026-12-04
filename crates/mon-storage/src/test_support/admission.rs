@@ -51,6 +51,8 @@ pub trait LiveController: Send {
     fn open_exit(&self) -> Result<(), String>;
     fn open_abort_shutdown(&self);
     fn open_export(&self) -> Result<Box<dyn Send>, String>;
+
+    fn open_require_storage_restart(&self);
 }
 
 static OPEN: OnceLock<fn() -> Box<dyn LiveController + Send>> = OnceLock::new();
@@ -166,11 +168,22 @@ impl Controller {
     pub fn begin_export(&self) -> Result<ExportGuard, String> {
         self.inner.open_export().map(ExportGuard)
     }
+
+    pub fn require_storage_restart(&self) {
+        self.inner.open_require_storage_restart();
+    }
 }
 
 pub struct Lease(Box<dyn MaintenanceAdmission + Send>);
 
 impl Lease {
+    #[cfg(all(not(feature = "test-support"), unix))]
+    pub(crate) fn maintenance_stub() -> Self {
+        Self(Box::new(
+            crate::test_support::maintenance::DataMaintenanceLease::default(),
+        ))
+    }
+
     pub fn validate_active(&self) -> Result<(), String> {
         self.0.validate_active()
     }

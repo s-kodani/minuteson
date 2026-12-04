@@ -56,7 +56,8 @@ mod fence_tests;
 mod file_tests;
 #[cfg(all(test, unix))]
 mod intent_tests;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(not(test), allow(dead_code))]
 mod tests;
 
 /// Reset workspaces use the same handle-bound, no-link traversal as deletion.

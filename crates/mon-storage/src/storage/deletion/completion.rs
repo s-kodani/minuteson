@@ -403,7 +403,7 @@ fn run_phases(
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn run_observed(
     storage: &Storage,
     receipt: &mut Receipt,

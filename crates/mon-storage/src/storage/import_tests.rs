@@ -966,7 +966,7 @@ fn import_cancellation_cleans_only_uncommitted_copy_and_conversion() {
         let helper = fake_helper(root.path());
         let original = root.path().join("source.wav");
         std::fs::write(&original, wav()).unwrap();
-        let selected = audio_import::inspect(
+        let selected = super::import_unix::inspect(
             &original,
             &helper,
             s.import_scratch().unwrap(),
@@ -974,7 +974,7 @@ fn import_cancellation_cleans_only_uncommitted_copy_and_conversion() {
         )
         .unwrap_or_else(|error| panic!("{phase}: {error}"));
         let stop = Cell::new(false);
-        assert!(audio_import::import(
+        assert!(super::import_unix::import(
             &s,
             selected,
             &helper,
@@ -1010,7 +1010,7 @@ fn inspected_source_changes_and_duplicate_starts_never_delete_an_active_import()
     let helper = fake_helper(root.path());
     let original = root.path().join("source.wav");
     std::fs::write(&original, wav()).unwrap();
-    let selected = audio_import::inspect(
+    let selected = super::import_unix::inspect(
         &original,
         &helper,
         s.import_scratch().unwrap(),
@@ -1029,7 +1029,7 @@ fn inspected_source_changes_and_duplicate_starts_never_delete_an_active_import()
     assert!(created);
     let directory = s.audio_import_directory(&active).unwrap();
     std::fs::write(directory.join("original.wav"), b"active copy").unwrap();
-    assert!(audio_import::import(
+    assert!(super::import_unix::import(
         &s,
         selected,
         &helper,
@@ -1047,7 +1047,7 @@ fn inspected_source_changes_and_duplicate_starts_never_delete_an_active_import()
     s.fail_audio_import(&active.id, "cancelled", "cancelled")
         .unwrap();
     s.cleanup_audio_import(&active.id).unwrap();
-    let selected = audio_import::inspect(
+    let selected = super::import_unix::inspect(
         &original,
         &helper,
         s.import_scratch().unwrap(),
@@ -1055,7 +1055,7 @@ fn inspected_source_changes_and_duplicate_starts_never_delete_an_active_import()
     )
     .unwrap();
     std::fs::write(&original, b"changed").unwrap();
-    assert!(audio_import::import(
+    assert!(super::import_unix::import(
         &s,
         selected,
         &helper,
@@ -1104,7 +1104,7 @@ fn native_import_all_formats_are_content_detected_and_survive_external_source_mo
             String::from_utf8_lossy(&result.stderr)
         );
         let s = Storage::open(root.path().join(format!("store-{name}"))).unwrap();
-        let selected = audio_import::inspect(
+        let selected = super::import_unix::inspect(
             &source,
             &helper,
             s.import_scratch().unwrap(),
@@ -1122,7 +1122,7 @@ fn native_import_all_formats_are_content_detected_and_survive_external_source_mo
         assert_eq!(selected.info.channels, 2);
         let original = std::fs::read(&source).unwrap();
         let proof = selected.proof.clone();
-        let saved = audio_import::import(
+        let saved = super::import_unix::import(
             &s,
             selected,
             &helper,
@@ -1202,7 +1202,7 @@ fn native_import_all_formats_are_content_detected_and_survive_external_source_mo
         String::from_utf8_lossy(&result.stderr)
     );
     let s = Storage::open(root.path().join("rejected")).unwrap();
-    assert!(audio_import::inspect(
+    assert!(super::import_unix::inspect(
         &video,
         &helper,
         s.import_scratch().unwrap(),
@@ -1210,7 +1210,7 @@ fn native_import_all_formats_are_content_detected_and_survive_external_source_mo
     )
     .is_err());
     std::fs::write(root.path().join("broken.wav"), b"not audio").unwrap();
-    assert!(audio_import::inspect(
+    assert!(super::import_unix::inspect(
         &root.path().join("broken.wav"),
         &helper,
         s.import_scratch().unwrap(),

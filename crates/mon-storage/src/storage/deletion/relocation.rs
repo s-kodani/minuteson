@@ -2,7 +2,7 @@
 //! evidence, not a deletion permit or a destination-root admission. In
 //! particular, it is deliberately not Deserialize: saved JSON cannot recreate
 //! the typed source validation performed while the native write fence is held.
-#[cfg(test)]
+#[cfg(all(any(test, feature = "test-support"), unix))]
 use super::intent;
 use super::{database, fs, startup};
 use crate::native_fs::Metadata;
@@ -271,7 +271,7 @@ fn completed_kind(
     }
 }
 impl Source {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::storage) fn capture(
         storage: &Storage,
         snapshot: &crate::storage::backup::relocation::NativeSnapshot<'_>,

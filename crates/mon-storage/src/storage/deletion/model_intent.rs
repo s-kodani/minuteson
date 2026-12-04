@@ -37,18 +37,18 @@ struct Chunk {
     data: String,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Prepared {
+pub struct Prepared {
     header: Header,
     snapshot: Snapshot,
     consent: i64,
     kept: bool,
 }
 #[path = "model_removal.rs"]
-pub(crate) mod removal;
+pub mod removal;
 fn uuid_valid(id: &str) -> bool {
     uuid::Uuid::parse_str(id).is_ok_and(|v| v.to_string() == id)
 }
-pub(super) fn hash_valid(hash: &str) -> bool {
+pub fn hash_valid(hash: &str) -> bool {
     hash.len() == 64
         && hash
             .bytes()
@@ -193,7 +193,7 @@ impl Prepared {
         }
         Ok(())
     }
-    pub(crate) fn verify_current(
+    pub fn verify_current(
         &self,
         storage: &Storage,
         lease: &dyn MaintenanceAdmission,
@@ -226,7 +226,7 @@ impl Prepared {
 
 // Strict typed readback. Nothing in this function removes files or obtains a
 // privileged DB writer. Unknown/corrupt delete_assets records stay fenced.
-pub(crate) fn read(db: &Connection, operation: &str) -> Result<Prepared, String> {
+pub fn read(db: &Connection, operation: &str) -> Result<Prepared, String> {
     read_with_progress(db, operation, None)
 }
 // Only the typed removal reader supplies an exact canonical state/progress.
@@ -328,7 +328,7 @@ fn read_with_progress(
     Ok(result)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(in crate::storage) fn mismatched_schema_header_fixture(db: &Connection, operation: &str) {
     let json: String = db
         .query_row(
@@ -378,8 +378,8 @@ pub fn authorize_review(storage: &Storage, operation: &str) -> Result<(), String
 }
 
 #[allow(clippy::too_many_arguments)]
-#[cfg(test)]
-pub(crate) fn prepare(
+#[cfg(any(test, feature = "test-support"))]
+pub fn prepare(
     storage: &Storage,
     root: &Path,
     operation: &str,
@@ -404,7 +404,7 @@ pub(crate) fn prepare(
     )
 }
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn prepare_mode(
+pub fn prepare_mode(
     storage: &Storage,
     root: &Path,
     operation: &str,
@@ -516,7 +516,7 @@ pub(crate) fn prepare_mode(
 
 // Keep is intentionally independent of the current package tree: it preserves
 // externally changed/missing files, and never adopts them as deletion targets.
-pub(crate) fn keep_unstarted(
+pub fn keep_unstarted(
     storage: &Storage,
     operation: &str,
     lease: &dyn MaintenanceAdmission,

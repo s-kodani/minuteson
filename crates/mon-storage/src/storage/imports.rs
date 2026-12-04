@@ -1,11 +1,15 @@
 mod legacy;
 use super::*;
 use crate::audio::VerifiedAudio;
-use crate::audio_import::{AudioInfo, FileEvidence, ImportManifest, ImportOptions};
-use mon_native::file_verification::Fingerprint;
+use crate::audio_import::{
+    available_bytes, check_cancelled, is_cancellation_error, AudioInfo, FileEvidence,
+    ImportManifest, ImportOptions, SavedAudio,
+};
+use mon_native::file_verification::{Fingerprint, StableFile};
 use rusqlite::TransactionBehavior;
+use sha2::{Digest, Sha256};
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Seek, Write};
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -609,6 +613,166 @@ fn insert_asset(
     db.execute("INSERT INTO file_assets(id,meeting_id,storage_scope,relative_path,media_type,size_bytes,hash_algorithm,content_hash,state,created_at,updated_at) VALUES(?1,?2,'meeting',?3,?4,?5,'sha256',?6,'ready',?7,?7)",params![id,meeting,relative,media,size,e.sha256,now]).map_err(|e|e.to_string())?;
     Ok(id)
 }
+
+pub fn import_configured(
+    storage: &Storage,
+    mut file: File,
+    file_name: &str,
+    proof: &Fingerprint,
+    info: &AudioInfo,
+    title: &str,
+    operation: &str,
+    options: &ImportOptions,
+    cancelled: &impl Fn() -> bool,
+    progress: &impl Fn(&str, u64),
+    decode: impl FnOnce(&Path, Option<&Path>, &Path) -> Result<AudioInfo, String>,
+) -> Result<ImportSnapshot, String> {
+    info.validate()?;
+    check_cancelled(cancelled)?;
+    if available_bytes(storage.import_scratch()?)? < info.required_bytes(proof.size)? {
+        return Err(
+            "保存先の空き容量が不足しています。原本と変換用音声の容量を確保してください".into(),
+        );
+    }
+    let (snapshot, created) =
+        storage.begin_audio_import_configured(title, operation, file_name, proof, info, options)?;
+    if snapshot.state == "ready" {
+        return Ok(snapshot);
+    }
+    if !created || snapshot.state != "copying" {
+        return Err("この取り込みは既に進行中または終了しています".into());
+    }
+    let _meeting_owner = storage.begin_meeting_work(&snapshot.meeting_id, "import", None)?;
+    let base = match storage.audio_import_directory(&snapshot) {
+        Ok(base) => base,
+        Err(error) => {
+            storage.fail_audio_import(&snapshot.id, "failed", &error)?;
+            return Err(error);
+        }
+    };
+    let original = base.join(format!("original.{}", info.detected_format));
+    let result = (|| -> Result<ImportSnapshot, String> {
+        let watch = StableFile::watch(proof)?;
+        file.rewind().map_err(|e| e.to_string())?;
+        let mut output = File::options()
+            .write(true)
+            .create_new(true)
+            .open(&original)
+            .map_err(|e| e.to_string())?;
+        let mut hash = Sha256::new();
+        let mut buffer = [0; 65536];
+        let mut size = 0;
+        loop {
+            check_cancelled(cancelled)?;
+            let count = file.read(&mut buffer).map_err(|e| e.to_string())?;
+            if count == 0 {
+                break;
+            }
+            size += count as u64;
+            if size > proof.size {
+                return Err("コピー中に元音声が変更されました".into());
+            }
+            output
+                .write_all(&buffer[..count])
+                .map_err(|e| e.to_string())?;
+            hash.update(&buffer[..count]);
+            progress("copying", size);
+        }
+        output.sync_all().map_err(|e| e.to_string())?;
+        drop(output);
+        watch.verify()?;
+        if size != proof.size || mon_core::hash::sha256_output_hex(hash.finalize()) != proof.sha256
+        {
+            return Err("管理コピーのハッシュが元音声と一致しません".into());
+        }
+        storage.audio_import_converting(&snapshot.id)?;
+        check_cancelled(cancelled)?;
+        if available_bytes(&base)? < info.required_bytes(0)? {
+            return Err("変換用音声を保存する容量が不足しています".into());
+        }
+        let caf = base.join("recording.wav");
+        progress("decoding", 0);
+        let decoded = decode(&original, Some(&caf), &base)?;
+        if decoded != *info {
+            return Err("管理コピーの復号結果が確認した音声と一致しません".into());
+        }
+        let decoded_proof = Fingerprint::capture(&caf, cancelled)?;
+        let mut audio = VerifiedAudio::open_cancellable(
+            File::open(&caf).map_err(|e| e.to_string())?,
+            decoded_proof.size,
+            &decoded_proof.sha256,
+            cancelled,
+        )?;
+        audio.require_wav()?;
+        let saved_audio = SavedAudio::for_source(&decoded)?;
+        if !saved_audio.matches(&audio.format) {
+            return Err("解析用PCMの形式・長さが復号結果と一致しません".into());
+        }
+        drop(audio);
+        progress("converting", decoded.frames);
+        check_cancelled(cancelled)?;
+        let manifest = ImportManifest {
+            schema_version: 4,
+            audio_format: Some("wav".into()),
+            saved_audio: Some(saved_audio),
+            meeting_id: snapshot.meeting_id.clone(),
+            import_id: snapshot.id.clone(),
+            original_file_name: file_name.to_owned(),
+            info: decoded.clone(),
+            original: FileEvidence {
+                size: proof.size,
+                sha256: proof.sha256.clone(),
+            },
+            audio: FileEvidence {
+                size: decoded_proof.size,
+                sha256: decoded_proof.sha256,
+            },
+        };
+        let mut pending = tempfile::Builder::new()
+            .prefix(".mon-import-manifest-")
+            .suffix(".part")
+            .tempfile_in(&base)
+            .map_err(|e| e.to_string())?;
+        pending
+            .write_all(&serde_json::to_vec(&manifest).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+        pending.as_file().sync_all().map_err(|e| e.to_string())?;
+        pending
+            .persist_noclobber(base.join("manifest.json"))
+            .map_err(|e| e.to_string())?;
+        crate::native_fs::sync_directory(&base)?;
+        progress("saving", decoded.frames);
+        crate::audio_finalization::complete(&|| cancelled() || storage.data_write_blocked(), || {
+            storage.finalize_audio_import_cancellable(&snapshot.id, cancelled)
+        })
+    })();
+    match result {
+        Ok(saved) => Ok(saved),
+        Err(error) => {
+            let cancellation = cancelled() && is_cancellation_error(&error);
+            if base.join("manifest.json").exists() && !cancellation {
+                storage.audio_import_pending_finalization(&snapshot.id, &error)?;
+                Err(format!(
+                    "取り込み音声の保存を完了できませんでした。元音声は保持しています: {error}"
+                ))
+            } else {
+                storage.fail_audio_import(
+                    &snapshot.id,
+                    if cancellation { "cancelled" } else { "failed" },
+                    &error,
+                )?;
+                storage.cleanup_audio_import(&snapshot.id).map_err(|cause| {
+                    format!("取り込みの一時ファイルを整理できませんでした。元ファイルは保持しています。{cause}")
+                })?;
+                Err(error)
+            }
+        }
+    }
+}
+
+#[cfg(all(any(test, feature = "test-support"), unix))]
+#[path = "import_unix.rs"]
+pub(crate) mod import_unix;
 
 #[cfg(any(test, feature = "test-support"))]
 #[path = "import_tests.rs"]

@@ -160,7 +160,7 @@ impl MeetingDb {
         self.connection.try_lock()
     }
 
-    #[cfg(all(test, unix))]
+    #[cfg(all(any(test, feature = "test-support"), unix))]
     fn clear_poison(&self) {
         self.connection.clear_poison();
     }
@@ -344,7 +344,7 @@ impl Storage {
         )
     }
     // macOS production always supplies its separate native model location.
-    #[cfg(any(test, not(target_os = "macos")))]
+    #[cfg(any(test, feature = "test-support", not(target_os = "macos")))]
     pub fn open(root: PathBuf) -> Result<Self, Box<dyn Error>> {
         #[cfg(any(unix, windows))]
         {

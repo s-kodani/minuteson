@@ -15,13 +15,13 @@ const INITIAL: &str = r#"{"version":1,"phase":"audioNotStarted"}"#;
 const KEPT: &str = r#"{"version":1,"phase":"audioKeptUnstarted"}"#;
 
 #[path = "audio_reconfirmation.rs"]
-pub(crate) mod reconfirmation;
+pub mod reconfirmation;
 #[path = "audio_removal.rs"]
-pub(crate) mod removal;
+pub mod removal;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct Policy {
+pub struct Policy {
     pub include_unregistered_audio: bool,
     pub retain_unclassified: bool,
 }
@@ -47,7 +47,7 @@ struct Chunk {
     data: String,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Prepared {
+pub struct Prepared {
     header: Header,
     snapshot: Snapshot,
     consent: i64,
@@ -144,22 +144,22 @@ impl Prepared {
         }
         Ok(())
     }
-    pub(crate) fn operation(&self) -> &str {
+    pub fn operation(&self) -> &str {
         &self.header.operation_id
     }
-    pub(crate) fn meeting(&self) -> &str {
+    pub fn meeting(&self) -> &str {
         &self.header.meeting_id
     }
-    pub(crate) fn kept(&self) -> bool {
+    pub fn kept(&self) -> bool {
         self.kept
     }
-    pub(super) fn snapshot(&self) -> &Snapshot {
+    pub fn snapshot(&self) -> &Snapshot {
         &self.snapshot
     }
-    pub(super) fn policy(&self) -> &Policy {
+    pub fn policy(&self) -> &Policy {
         &self.header.policy
     }
-    pub(super) fn origin_operation(&self) -> Option<&str> {
+    pub fn origin_operation(&self) -> Option<&str> {
         self.header.origin.as_ref().map(|o| o.operation_id.as_str())
     }
     fn capture_scope(
@@ -263,7 +263,7 @@ impl Prepared {
         }
         active(lease, check)
     }
-    pub(crate) fn verify_current(
+    pub fn verify_current(
         &self,
         storage: &Storage,
         lease: &dyn MaintenanceAdmission,
@@ -280,7 +280,7 @@ impl Prepared {
 }
 
 // Reading canonical saved evidence grants neither shared admission nor a writer.
-pub(crate) fn read(
+pub fn read(
     db: &Connection,
     operation: &str,
     check: &impl Fn() -> bool,
@@ -489,7 +489,7 @@ pub fn authorize_review(storage: &Storage, operation: &str) -> Result<(), String
     Ok(())
 }
 
-pub(crate) fn prepare(
+pub fn prepare(
     storage: &Storage,
     operation: &str,
     confirmed: &Census,
@@ -588,7 +588,7 @@ fn prepare_inner(
     Ok(saved)
 }
 
-pub(crate) fn keep_unstarted(
+pub fn keep_unstarted(
     storage: &Storage,
     operation: &str,
     lease: &dyn MaintenanceAdmission,

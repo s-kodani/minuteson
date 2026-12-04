@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path, sync::atomic::Ordering};
 
 #[path = "model_renewal.rs"]
-pub(crate) mod renewal;
+pub mod renewal;
 use renewal::Plan;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,7 +102,7 @@ impl Progress {
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Receipt {
+pub struct Receipt {
     saved: Prepared,
     progress: Progress,
     plan: Plan,
@@ -231,7 +231,7 @@ impl Receipt {
         }
         Ok(())
     }
-    pub(crate) fn completed(&self) -> bool {
+    pub fn completed(&self) -> bool {
         self.progress.phase == Phase::Completed
     }
     fn target(&self) -> Option<&Observation> {
@@ -546,7 +546,7 @@ fn resolve_unlocked(
     super::super::startup::resolve(storage, conn, r, check)
 }
 
-pub(crate) fn start(
+pub fn start(
     storage: &Storage,
     operation: &str,
     lease: &dyn MaintenanceAdmission,
@@ -692,7 +692,7 @@ fn run_directory(
     verify_unlocked(storage, r, &cancelled)?;
     resolve_unlocked(storage, r, lease, check)
 }
-pub(crate) fn run(
+pub fn run(
     storage: &Storage,
     operation: &str,
     lease: &dyn MaintenanceAdmission,

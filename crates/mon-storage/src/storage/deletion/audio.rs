@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct Track {
+pub struct Track {
     pub id: String,
     pub kind: String,
     pub state: String,
@@ -33,11 +33,11 @@ mod disposition {
         Unclassified,
     }
 }
-pub(crate) use disposition::Disposition;
+pub use disposition::Disposition;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Entry {
+pub struct Entry {
     pub relative_path: String,
     pub asset_id: Option<String>,
     pub disposition: Disposition,
@@ -49,7 +49,7 @@ pub(crate) struct Entry {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Retained {
+pub struct Retained {
     pub analysis_revisions: u64,
     pub utterances: u64,
     /// Current Markdown documents; no historical structured minutes are counted.
@@ -62,7 +62,7 @@ pub(crate) struct Retained {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Preview {
+pub struct Preview {
     pub schema_version: u32,
     pub inspection_id: String,
     pub meeting_id: String,
@@ -441,14 +441,14 @@ fn audio(disposition: &Disposition) -> bool {
 
 // The private, server-held observation fixes retained objects as well as audio.
 // It is deliberately NOT a Prepared meeting deletion or removal capability.
-pub(crate) struct Census {
+pub struct Census {
     meeting: MeetingCensus,
     records: Records,
     entries: Vec<Entry>,
     retained: Retained,
 }
 impl Census {
-    pub(crate) fn capture(
+    pub fn capture(
         storage: &Storage,
         meeting: &str,
         check: &impl Fn() -> bool,
@@ -600,18 +600,14 @@ impl Census {
         }
         Ok(mon_core::hash::sha256_hex(encoded))
     }
-    pub(crate) fn verify(
-        &self,
-        storage: &Storage,
-        check: &impl Fn() -> bool,
-    ) -> Result<(), String> {
+    pub fn verify(&self, storage: &Storage, check: &impl Fn() -> bool) -> Result<(), String> {
         let current = Self::capture(storage, &self.meeting.manifest().meeting_id, check)?;
         if current.hash()? != self.hash()? {
             return Err("確認後に音声対象・保持履歴が変更されています。再確認してください".into());
         }
         Ok(())
     }
-    pub(crate) fn preview(&self, inspection: &str) -> Result<Preview, String> {
+    pub fn preview(&self, inspection: &str) -> Result<Preview, String> {
         if !uuid(inspection) {
             return Err("音声だけの削除の検査IDが不正です".into());
         }
@@ -654,8 +650,8 @@ impl Census {
 
 #[cfg(any(test, feature = "test-support"))]
 #[path = "../../storage_integration_tests/retained/deletion/audio_tests.rs"]
-pub(crate) mod tests;
+pub mod tests;
 
 #[cfg(feature = "test-support")]
 #[path = "audio_test_support.rs"]
-pub(crate) mod test_support;
+pub mod test_support;

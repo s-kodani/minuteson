@@ -552,7 +552,7 @@ fn accept_inner(
     event("reviewCommitted");
     Ok(saved)
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn accept_observed(
     storage: &Storage,
     receipt: &mut removal::Receipt,
@@ -574,7 +574,7 @@ pub(super) fn accept_observed(
     *receipt = next;
     Ok(())
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn accept_database_observed(
     storage: &Storage,
     receipt: &completion::Receipt,

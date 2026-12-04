@@ -588,7 +588,7 @@ fn validate_root(storage: &Storage, root: &Path, package: &str) -> Result<(), St
 
 use crate::storage;
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn preview(
+pub fn preview(
     storage: &Storage,
     root: &Path,
     inspection: &str,

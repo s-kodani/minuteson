@@ -32,7 +32,7 @@ impl MaintenanceAdmission for DataMaintenanceLease {
     }
 }
 
-#[cfg(feature = "test-support")]
+#[cfg(all(any(test, feature = "test-support"), unix))]
 pub fn global_lease() -> DataMaintenanceLease {
     EXITED.set(false);
     DataMaintenanceLease

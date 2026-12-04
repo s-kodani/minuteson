@@ -41,7 +41,7 @@ fn absent(
     Ok(true)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn inspect(
     db: &Connection,
     anchor: &crate::storage::deletion::fs::RootAnchor,

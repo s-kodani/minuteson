@@ -12,7 +12,7 @@ use crate::storage::{
 use mon_core::operation::MaintenanceAdmission;
 use rusqlite::{params, Connection, TransactionBehavior};
 
-pub(super) fn validate_tables(saved: &Prepared, tables: &[Table]) -> Result<(), String> {
+pub fn validate_tables(saved: &Prepared, tables: &[Table]) -> Result<(), String> {
     let names = ["audio_chunks", "audio_tracks", "file_assets"];
     if tables.len() != 3
         || tables.iter().zip(names).any(|(t, n)| {
@@ -72,7 +72,7 @@ pub(in crate::storage::deletion::audio::intent) fn verify_available_state_inner(
 }
 // Presence/identity only, not a body scan or an execution permission. Text
 // artifacts and later minutes jobs may change normally after completion.
-pub(super) fn absent(
+pub fn absent(
     db: &Connection,
     anchor: &RootAnchor,
     r: &Receipt,
@@ -310,7 +310,7 @@ pub(in crate::storage) fn backup_deleted(
     super::super::super::cancel(check)?;
     Ok(meetings)
 }
-pub(crate) fn finish(
+pub fn finish(
     storage: &Storage,
     operation: &str,
     lease: &dyn MaintenanceAdmission,

@@ -9,7 +9,7 @@ use super::{
     MAX_ROOTS_PER_RECORD,
 };
 use crate::storage::{backup::relocation::control::ControlHandoff, placement::PlacementEvidence};
-#[cfg(all(test, unix))]
+#[cfg(all(any(test, feature = "test-support"), unix))]
 use mon_core::operation::MaintenanceAdmission;
 use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
@@ -27,9 +27,9 @@ pub(in crate::storage) use startup_admission::inspect_rebinding;
 #[serde(rename_all = "camelCase")]
 pub struct Report {
     pub(crate) operation_id: String,
-    pub(crate) checked_records: usize,
-    pub(crate) completed_records: usize,
-    pub(crate) kept_records: usize,
+    pub checked_records: usize,
+    pub completed_records: usize,
+    pub kept_records: usize,
     pub(crate) attention: Vec<(String, String)>,
     read_only: bool,
     execute_allowed: bool,
@@ -488,11 +488,8 @@ pub fn inspect(
 
 // Test fixtures own every supplied storage/model/audio path. Exercise the real
 // bootstrap, held snapshot, native copy and installed journal, not JSON mocks.
-#[cfg(all(test, unix))]
-pub(crate) fn synthetic_remove_kept_audio_record(
-    storage: &crate::storage::Storage,
-    operation: &str,
-) {
+#[cfg(all(any(test, feature = "test-support"), unix))]
+pub fn synthetic_remove_kept_audio_record(storage: &crate::storage::Storage, operation: &str) {
     use rusqlite::config::DbConfig;
     let db = storage.connection.lock().unwrap();
     assert_eq!(
@@ -523,16 +520,13 @@ pub(crate) fn synthetic_remove_kept_audio_record(
         .unwrap();
 }
 
-#[cfg(all(test, unix))]
-pub(crate) fn synthetic_consent_record(
-    storage: &crate::storage::Storage,
-    operation: &str,
-) -> String {
+#[cfg(all(any(test, feature = "test-support"), unix))]
+pub fn synthetic_consent_record(storage: &crate::storage::Storage, operation: &str) -> String {
     storage.connection.lock().unwrap().query_row("SELECT json_array(target_manifest_json,target_hash,consent_at,created_at) FROM maintenance_operations WHERE id=?1",[operation],|r|r.get(0)).unwrap()
 }
 
-#[cfg(all(test, unix))]
-pub(crate) fn synthetic_meeting_reconfirmation_records(
+#[cfg(all(any(test, feature = "test-support"), unix))]
+pub fn synthetic_meeting_reconfirmation_records(
     storage: &crate::storage::Storage,
 ) -> Vec<(String, String, i64)> {
     let db = storage.connection.lock().unwrap();
@@ -545,8 +539,8 @@ pub(crate) fn synthetic_meeting_reconfirmation_records(
     rows
 }
 
-#[cfg(all(test, unix))]
-pub(crate) fn synthetic_model_reconfirmation_records(
+#[cfg(all(any(test, feature = "test-support"), unix))]
+pub fn synthetic_model_reconfirmation_records(
     storage: &crate::storage::Storage,
 ) -> Vec<(String, String, String, i64)> {
     let db = storage.connection.lock().unwrap();
@@ -564,8 +558,8 @@ pub(crate) fn synthetic_model_reconfirmation_records(
     }).collect()
 }
 
-#[cfg(all(test, unix))]
-pub(crate) fn synthetic_reconfirmation_cancel_at(
+#[cfg(all(any(test, feature = "test-support"), unix))]
+pub fn synthetic_reconfirmation_cancel_at(
     storage: &crate::storage::Storage,
     operation: &str,
     lease: &dyn MaintenanceAdmission,
@@ -608,8 +602,8 @@ pub(crate) fn synthetic_reconfirmation_cancel_at(
         .unwrap();
 }
 
-#[cfg(all(test, unix))]
-pub(crate) fn synthetic_restored_audio_operation(
+#[cfg(all(any(test, feature = "test-support"), unix))]
+pub fn synthetic_restored_audio_operation(
     storage: &crate::storage::Storage,
     meeting: &str,
 ) -> String {
@@ -619,8 +613,8 @@ pub(crate) fn synthetic_restored_audio_operation(
     operation
 }
 
-#[cfg(all(test, unix))]
-pub(crate) fn synthetic_restored_audio_paths(
+#[cfg(all(any(test, feature = "test-support"), unix))]
+pub fn synthetic_restored_audio_paths(
     storage: &crate::storage::Storage,
     operation: &str,
 ) -> Vec<std::path::PathBuf> {
@@ -639,15 +633,70 @@ pub(crate) fn synthetic_restored_audio_paths(
         .collect()
 }
 
-#[cfg(all(test, unix))]
-pub(crate) fn synthetic_all_deletion_evidence(storage: &crate::storage::Storage) -> String {
+#[cfg(all(any(test, feature = "test-support"), unix))]
+pub fn synthetic_all_deletion_evidence(storage: &crate::storage::Storage) -> String {
     storage.connection.lock().unwrap().query_row(
         "SELECT json_array((SELECT json_group_array(json(item)) FROM (SELECT json_array(rowid,id,meeting_id,kind,state,restore_batch_id,target_manifest_json,target_hash,consent_at,progress_json,error_code,created_at,updated_at) item FROM maintenance_operations ORDER BY rowid)),(SELECT json_group_array(json(item)) FROM (SELECT json_array(rowid,operation_id,relative_path,kind,size_bytes,content_hash,identity_json,identity_hash) item FROM maintenance_paths ORDER BY rowid)))", [], |r| r.get(0),
     ).unwrap()
 }
 
-#[cfg(all(test, unix))]
-pub(crate) fn synthetic_audio_operation_record(
+#[cfg(all(feature = "test-support", unix))]
+static SYNTHETIC_COPY: std::sync::OnceLock<fn(&crate::storage::Storage) -> Report> =
+    std::sync::OnceLock::new();
+
+#[cfg(all(feature = "test-support", unix))]
+pub fn install_synthetic_copy_inspector(inspect: fn(&crate::storage::Storage) -> Report) {
+    let _ = SYNTHETIC_COPY.set(inspect);
+}
+
+#[cfg(all(feature = "test-support", unix))]
+pub fn inspect_synthetic_copy(storage: &crate::storage::Storage) -> Report {
+    SYNTHETIC_COPY
+        .get()
+        .copied()
+        .expect("合成コピーの検査が登録されていません。Desktop の統合テストから実行してください")(
+        storage,
+    )
+}
+
+#[cfg(all(feature = "test-support", unix))]
+pub fn synthetic_keep_meeting(storage: &crate::storage::Storage, meeting: &str) -> String {
+    let lease = crate::analysis_worker::AnalysisController::default()
+        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .unwrap();
+    let census = super::super::files::Census::capture(
+        storage,
+        meeting,
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
+    let operation = uuid::Uuid::new_v4().to_string();
+    super::super::intent::prepare(
+        storage,
+        &operation,
+        &census,
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
+    let mut pending = super::super::operations::Prepared::pending(
+        storage,
+        &operation,
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
+    assert!(
+        pending
+            .keep(storage, &lease, &pending.preview().confirmation_id, &|| {
+                false
+            })
+            .unwrap()
+            .retained
+    );
+    operation
+}
+
+#[cfg(all(any(test, feature = "test-support"), unix))]
+pub fn synthetic_audio_operation_record(
     storage: &crate::storage::Storage,
     operation: &str,
 ) -> String {

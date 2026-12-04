@@ -14,9 +14,9 @@ const MAX_PATHS: usize = 200_000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(super) struct Origin {
-    pub(super) operation_id: String,
-    pub(super) receipt_hash: String,
+pub struct Origin {
+    pub operation_id: String,
+    pub receipt_hash: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,7 +28,7 @@ pub(in crate::storage::deletion) struct Source {
     proof_bytes: usize,
 }
 impl Source {
-    pub(super) fn load(
+    pub fn load(
         db: &Connection,
         operation: &str,
         check: &dyn Fn() -> bool,
@@ -137,10 +137,10 @@ impl Source {
     pub(in crate::storage::deletion) fn paths(&self) -> BTreeSet<String> {
         self.paths.clone()
     }
-    pub(super) fn source_bytes(&self) -> usize {
+    pub fn source_bytes(&self) -> usize {
         self.proof_bytes
     }
-    pub(super) fn for_prepared(
+    pub fn for_prepared(
         db: &Connection,
         saved: &Prepared,
         check: &impl Fn() -> bool,
@@ -241,7 +241,7 @@ fn validate_historical(snapshot: &Snapshot, paths: &BTreeSet<String>) -> Result<
 // The full-meeting proof admits detached FKs for read-only metadata checking,
 // not live audio sources. Validate every renewal's ancestral membership in the
 // same oldest-first order, with identical cycle/count/aggregate-byte bounds.
-pub(super) fn validate_superseded(
+pub fn validate_superseded(
     db: &Connection,
     operation: &str,
     proof: &crate::storage::deletion::audio_supersession::Proof,
@@ -381,7 +381,7 @@ fn validate_superseded_chain(
     }
     super::super::cancel(check)
 }
-pub(super) fn capture(
+pub fn capture(
     storage: &Storage,
     db: &Connection,
     source: &Source,
@@ -417,7 +417,7 @@ pub(super) fn capture(
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Review {
+pub struct Review {
     source: Source,
     snapshot: Snapshot,
 }
@@ -445,7 +445,7 @@ impl Review {
         self.verify(storage, &db, &|| check() || lease.cancelled())?;
         active(lease, check)
     }
-    pub(crate) fn capture(
+    pub fn capture(
         storage: &Storage,
         operation: &str,
         lease: &dyn MaintenanceAdmission,
@@ -480,7 +480,7 @@ impl Review {
         }
         Ok(())
     }
-    pub(crate) fn preview(&self, inspection: &str) -> Result<Preview, String> {
+    pub fn preview(&self, inspection: &str) -> Result<Preview, String> {
         if !super::super::uuid(inspection) {
             return Err("音声再確認の検査IDが不正です".into());
         }
@@ -513,7 +513,7 @@ impl Review {
     }
 }
 
-pub(crate) fn accept(
+pub fn accept(
     storage: &Storage,
     operation: &str,
     review: &Review,
@@ -610,7 +610,7 @@ fn accept_inner(
     Ok(saved)
 }
 
-pub(super) fn clear_resolved_attention(
+pub fn clear_resolved_attention(
     storage: &Storage,
     db: &Connection,
     saved: &Prepared,
@@ -652,8 +652,8 @@ pub(super) fn clear_resolved_attention(
 
 // Read-only fixture observation through the already-owned connection. A
 // second SQLite connection would conflict with its exclusive locking mode.
-#[cfg(test)]
-pub(crate) fn synthetic_saved(storage: &Storage, operation: &str) -> (String, String) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn synthetic_saved(storage: &Storage, operation: &str) -> (String, String) {
     let mut db = storage.connection.lock().unwrap();
     let receipt = Receipt::load(
         &db,

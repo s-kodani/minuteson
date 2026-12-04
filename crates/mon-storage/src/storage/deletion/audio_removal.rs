@@ -20,9 +20,9 @@ use std::{
 };
 
 #[path = "audio_completion.rs"]
-pub(crate) mod completion;
+pub mod completion;
 #[path = "audio_renewal.rs"]
-pub(crate) mod renewal;
+pub mod renewal;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -102,7 +102,7 @@ impl Progress {
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Receipt {
+pub struct Receipt {
     saved: Prepared,
     progress: Progress,
     targets: Vec<Entry>,
@@ -127,25 +127,25 @@ fn targets(snapshot: &super::super::Snapshot) -> Result<Vec<Entry>, String> {
 }
 // Provisional canonical metadata, not a removal receipt. Source ancestry must
 // be verified oldest-first before this private frame can yield a Receipt.
-pub(super) struct SourceFrame(Receipt);
+pub struct SourceFrame(Receipt);
 impl SourceFrame {
-    pub(super) fn source_saved(&self) -> &Prepared {
+    pub fn source_saved(&self) -> &Prepared {
         &self.0.saved
     }
-    pub(super) fn source_seal(&self, db: &Connection) -> Result<String, String> {
+    pub fn source_seal(&self, db: &Connection) -> Result<String, String> {
         self.0.source_seal(db)
     }
-    pub(super) fn source_bytes(&self) -> usize {
+    pub fn source_bytes(&self) -> usize {
         self.0.proof_bytes
     }
-    pub(super) fn verify_available(
+    pub fn verify_available(
         &self,
         db: &Connection,
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
         completion::verify_available_state_inner(db, &self.0, check)
     }
-    pub(super) fn verify_superseded(
+    pub fn verify_superseded(
         &self,
         db: &Connection,
         proof: &crate::storage::deletion::audio_supersession::Proof,
@@ -164,7 +164,7 @@ impl SourceFrame {
         }
         Ok(())
     }
-    pub(super) fn validate(
+    pub fn validate(
         self,
         db: &Connection,
         ancestors: &BTreeSet<String>,
@@ -211,14 +211,14 @@ impl Receipt {
         }
         frame.validate(db, &ancestors, check)
     }
-    pub(super) fn source_frame(
+    pub fn source_frame(
         db: &Connection,
         operation: &str,
         check: &impl Fn() -> bool,
     ) -> Result<SourceFrame, String> {
         Ok(SourceFrame(Self::load_frame(db, operation, None, check)?))
     }
-    pub(super) fn superseded_frame(
+    pub fn superseded_frame(
         db: &Connection,
         operation: &str,
         proof: &crate::storage::deletion::audio_supersession::Proof,
@@ -279,10 +279,10 @@ impl Receipt {
     ) -> Result<(), String> {
         self.saved.verify_anchor(storage)
     }
-    pub(crate) fn files_removed(&self) -> bool {
+    pub fn files_removed(&self) -> bool {
         self.progress.phase != Phase::RemovingAudio
     }
-    pub(crate) fn completed(&self) -> bool {
+    pub fn completed(&self) -> bool {
         self.progress.phase == Phase::AudioDeletionCompleted
     }
     pub(in crate::storage::deletion) fn source_saved(&self) -> &Prepared {
@@ -303,10 +303,10 @@ impl Receipt {
             .map(|_| super::reconfirmation::Source::for_prepared(db, &self.saved, check))
             .transpose()
     }
-    pub(super) fn source_bytes(&self) -> usize {
+    pub fn source_bytes(&self) -> usize {
         self.proof_bytes
     }
-    pub(super) fn source_seal(&self, db: &Connection) -> Result<String, String> {
+    pub fn source_seal(&self, db: &Connection) -> Result<String, String> {
         let row: (i64, i64) = db
             .query_row(
                 "SELECT rowid,updated_at FROM maintenance_operations WHERE id=?1",
@@ -328,7 +328,7 @@ impl Receipt {
         .map_err(|e| e.to_string())?;
         Ok(super::hash(&bytes))
     }
-    pub(crate) fn processed_files(&self) -> usize {
+    pub fn processed_files(&self) -> usize {
         self.progress.next
     }
     pub(in crate::storage::deletion::audio) fn confirmed(&self) -> &Prepared {
@@ -727,7 +727,7 @@ fn inspect(
     Ok(())
 }
 
-pub(crate) fn start(
+pub fn start(
     storage: &Storage,
     operation: &str,
     lease: &dyn MaintenanceAdmission,
@@ -796,7 +796,7 @@ pub(crate) fn start(
     tx.commit().map_err(|e| e.to_string())?;
     Receipt::load(conn, operation, check)
 }
-pub(crate) fn run(
+pub fn run(
     storage: &Storage,
     operation: &str,
     lease: &dyn MaintenanceAdmission,

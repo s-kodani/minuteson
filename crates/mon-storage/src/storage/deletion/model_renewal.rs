@@ -20,13 +20,13 @@ const AUDIT_PROGRESS: &str = r#"{"modelReconfirmationRecorded":true}"#;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(super) struct Reference {
+pub struct Reference {
     operation_id: String,
     intent_hash: String,
-    pub(super) generation: u32,
+    pub generation: u32,
 }
 impl Reference {
-    pub(super) fn valid(&self) -> bool {
+    pub fn valid(&self) -> bool {
         intent::uuid_valid(&self.operation_id)
             && intent::hash_valid(&self.intent_hash)
             && self.generation > 0
@@ -35,9 +35,9 @@ impl Reference {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(super) struct CurrentRoot {
-    pub(super) storage_root: Identity,
-    pub(super) database: Identity,
+pub struct CurrentRoot {
+    pub storage_root: Identity,
+    pub database: Identity,
 }
 impl CurrentRoot {
     fn validate(&self) -> Result<(), String> {
@@ -48,18 +48,18 @@ impl CurrentRoot {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Plan {
+pub struct Plan {
     roots: Vec<String>,
-    pub(super) observations: Vec<Observation>,
+    pub observations: Vec<Observation>,
     #[serde(
         rename = "currentRoot",
         default,
         skip_serializing_if = "Option::is_none"
     )]
-    pub(super) current_root: Option<CurrentRoot>,
+    pub current_root: Option<CurrentRoot>,
 }
 impl Plan {
-    pub(super) fn identity(&self, saved: &Prepared) -> (Identity, Identity) {
+    pub fn identity(&self, saved: &Prepared) -> (Identity, Identity) {
         match &self.current_root {
             Some(root) => (root.storage_root.clone(), root.database.clone()),
             None => (
@@ -68,7 +68,7 @@ impl Plan {
             ),
         }
     }
-    pub(super) fn original(saved: &Prepared) -> Self {
+    pub fn original(saved: &Prepared) -> Self {
         let package = &saved.header.package_id;
         let observations = saved
             .snapshot
@@ -198,7 +198,7 @@ fn registered(saved: &Prepared) -> BTreeMap<String, Option<(Option<u64>, String)
         })
         .collect()
 }
-pub(super) fn review_roots(
+pub fn review_roots(
     plan: &Plan,
     progress: &Progress,
     operation: &str,
@@ -214,7 +214,7 @@ pub(super) fn review_roots(
     }
     Ok(roots.into_iter().collect())
 }
-pub(super) fn inventory(
+pub fn inventory(
     models_root: &Directory,
     saved: &Prepared,
     roots: &[String],
@@ -280,7 +280,7 @@ pub(in crate::storage::deletion::models) fn audit_source(json: &str) -> Result<S
     Ok(record.source_operation)
 }
 
-pub(super) fn audit_ids(
+pub fn audit_ids(
     db: &Connection,
     saved: &Prepared,
     progress: &Progress,
@@ -307,7 +307,7 @@ fn source_hash(saved: &Prepared) -> Result<String, String> {
             .as_bytes(),
     ))
 }
-pub(super) fn recorded_policy(
+pub fn recorded_policy(
     db: &Connection,
     saved: &Prepared,
     progress: &Progress,
@@ -408,11 +408,7 @@ fn read_record(
     }
     Ok((record, plan, created))
 }
-pub(super) fn active_plan(
-    db: &Connection,
-    saved: &Prepared,
-    progress: &Progress,
-) -> Result<Plan, String> {
+pub fn active_plan(db: &Connection, saved: &Prepared, progress: &Progress) -> Result<Plan, String> {
     let mut current = progress.confirmation.clone();
     let mut chain = Vec::new();
     let mut seen = BTreeSet::new();
@@ -462,7 +458,7 @@ pub(super) fn active_plan(
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct Review {
+pub struct Review {
     receipt: Receipt,
     plan: Plan,
     census_hash: String,
@@ -488,10 +484,10 @@ impl Review {
         self.verify(storage, &db, &|| check() || lease.cancelled())?;
         active(lease, check)
     }
-    pub(crate) fn census_hash(&self) -> &str {
+    pub fn census_hash(&self) -> &str {
         &self.census_hash
     }
-    pub(crate) fn entries(&self) -> Vec<Entry> {
+    pub fn entries(&self) -> Vec<Entry> {
         self.plan
             .observations
             .iter()
@@ -520,7 +516,7 @@ impl Review {
         Ok(())
     }
 }
-pub(crate) fn review(
+pub fn review(
     storage: &Storage,
     operation: &str,
     lease: &dyn MaintenanceAdmission,
@@ -566,7 +562,7 @@ pub(crate) fn review(
     active(lease, check)?;
     Ok(review)
 }
-pub(crate) fn accept(
+pub fn accept(
     storage: &Storage,
     review: &Review,
     expected_hash: &str,
@@ -731,8 +727,8 @@ fn accept_inner(
     event("committed");
     Ok(saved)
 }
-#[cfg(test)]
-pub(crate) fn accept_observed(
+#[cfg(any(test, feature = "test-support"))]
+pub fn accept_observed(
     storage: &Storage,
     review: &Review,
     include_unregistered: bool,
