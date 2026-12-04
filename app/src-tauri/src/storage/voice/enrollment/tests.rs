@@ -220,10 +220,10 @@ fn selected_manual_window_is_fixed_published_and_rejected_after_a_saved_edit() {
     s.check_voice_plan(&spec, &plan).unwrap();
     // Even read-back of a lost acceptance reply must retain the exact selection.
     let request: Start = serde_json::from_value(spec.parameters["voiceRequest"].clone()).unwrap();
-    assert_eq!(s.start_voice(request.clone()).unwrap().id, job.id);
+    assert_eq!(crate::voice::start(&s, request.clone()).unwrap().id, job.id);
     let mut changed = request;
     changed.selected_windows = Some(vec![]);
-    assert!(s.start_voice(changed).is_err());
+    assert!(crate::voice::start(&s, changed).is_err());
     pause_and_resume(&s, &job, &spec);
     s.publish_voice_result(
         &spec,
@@ -268,7 +268,7 @@ fn automatic_registration_uses_current_plan_and_replays_exact_request() {
         serde_json::to_value(&request).unwrap(),
         spec.parameters["voiceRequest"]
     );
-    assert_eq!(s.start_voice(request).unwrap().id, job.id);
+    assert_eq!(crate::voice::start(&s, request).unwrap().id, job.id);
     pause_and_resume(&s, &job, &spec);
     s.check_voice_plan(&spec, &plan).unwrap();
     s.publish_voice_result(

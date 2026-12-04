@@ -144,7 +144,7 @@ pub(crate) fn verify_transcription_can_run(parameters: &serde_json::Value) -> Re
     // 旧 ReazonSpeech ワーカーは空のヒントでも引数を要求する。固定済み
     // バイナリを差し替えると再現条件が崩れるため、新規実行へ案内する。
     let old_reazon = parameters["engine"].get("prompt").is_some()
-        && parameters["engine"]["backend"]["id"] == crate::transcription::asr::TRANSDUCER;
+        && parameters["engine"]["backend"]["id"] == mon_models::manifest::TRANSDUCER;
     if old_reazon
         || [
             &parameters["engine"]["prompt"],

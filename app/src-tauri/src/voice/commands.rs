@@ -78,7 +78,7 @@ pub(crate) async fn start_voice_job(
     let result: Result<VoiceStartReply, String> = async move {
         let app = minutes_app(&window)?;
         tauri::async_runtime::spawn_blocking(move || {
-            match app.state::<Storage>().start_voice(request) {
+            match voice::start(&app.state::<Storage>(), request) {
                 Ok(job) => {
                     if let Err(error) = AnalysisController::kick(&app) {
                         internal_logs::report_error("voice_matching", &error);

@@ -22,11 +22,12 @@ pub(crate) mod completion_preferences;
 pub(crate) mod current_minutes_fixture;
 #[allow(dead_code)] // Shared deletion admission and user confirmation follow.
 pub(crate) mod deletion;
-mod diarization;
+pub(crate) mod diarization;
 mod diarization_preferences;
 mod draft_splits;
 mod drafts;
 mod exports;
+mod feature_vectors;
 #[cfg(all(test, unix))]
 mod generation_tests;
 pub(crate) mod imports;
@@ -43,7 +44,7 @@ mod meeting_access_tests;
 pub(crate) mod meeting_audio;
 pub(crate) mod meeting_mix;
 mod meeting_playback;
-mod minutes_input;
+pub(crate) mod minutes_input;
 pub(crate) mod minutes_markdown;
 mod minutes_preferences;
 pub(crate) mod minutes_prompt_preferences;
@@ -71,7 +72,7 @@ pub(crate) mod speaker_assignment_update;
 pub(crate) mod speaker_completion;
 pub(crate) mod startup_diagnostics;
 pub(crate) mod transcript_consolidation;
-mod transcription;
+pub(crate) mod transcription;
 pub(crate) mod voice_preferences;
 #[cfg(all(test, target_os = "windows"))]
 mod windows_tests;
@@ -175,7 +176,7 @@ pub struct Storage {
     connection: MeetingDb,
     meeting_owners: meeting_access::Owners,
 
-    pub(crate) feature_vectors: Mutex<crate::speaker_features::Cache>,
+    feature_vectors: Mutex<feature_vectors::Cache>,
     job_store: jobs::JobStore,
     post_analysis_drain: Mutex<()>,
     voice_audio_lock: Mutex<()>,

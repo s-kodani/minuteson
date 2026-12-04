@@ -119,7 +119,7 @@ impl<'a> NotificationCheck<'a> {
             "superseded"
         }
         .to_string();
-        let warnings = crate::generation::markdown_job::notification_warnings(
+        let warnings = mon_core::job::minutes::notification_warnings(
             &spec,
             checkpoint.as_ref().ok_or("議事録の生成結果がありません")?,
         )?;

@@ -227,7 +227,7 @@ impl Storage {
         if let Some(num_speakers) = request.num_speakers {
             let source = self.recorded_analysis_input(&request.meeting_id)?.0;
             plan.speaker_counts_manifest = Some(source.manifest_hash);
-            plan.speaker_counts = vec![crate::diarization::TrackSettings {
+            plan.speaker_counts = vec![mon_core::job::TrackSettings {
                 track_id: source.tracks[0].id.clone(),
                 num_speakers: Some(num_speakers),
             }];
@@ -308,6 +308,7 @@ impl Storage {
         id: &str,
         version: i64,
         confirmed_target: Option<&Target>,
+        prepare: impl FnOnce() -> super::super::post_analysis::Prepared,
     ) -> Result<Publication, String> {
         self.require_data_writable()?;
         let flow = self
@@ -322,7 +323,7 @@ impl Storage {
         if flow.lock_version != version || !flow.replacement_ready {
             return Err("再生成の完了状態が変更されています".into());
         }
-        match self.complete_analysis_flow_with_confirmation(&flow, confirmed_target) {
+        match self.complete_analysis_flow_with_confirmation(&flow, confirmed_target, prepare) {
             Ok(next) => Ok(next),
             Err(cause) => {
                 // A changed confirmation can be opened again against the latest

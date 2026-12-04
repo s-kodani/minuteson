@@ -651,13 +651,13 @@ impl<F: Fn() -> bool> Inspection<'_, F> {
         let end: i64 = r.get(9).map_err(err)?;
         if !id(&sid)
             || !jobs::valid_hash(&model)
-            || extractor != crate::voice::EXTRACTOR
+            || extractor != mon_core::media::voice_identity::EXTRACTOR
             || start < 0
             || end <= start
         {
             return Err("登録した声のサンプルを読み取れませんでした".into());
         }
-        crate::voice::decode(&vector, usize::try_from(dimension).map_err(err)?)?;
+        mon_core::media::voice_identity::decode(&vector, usize::try_from(dimension).map_err(err)?)?;
         let original: Option<String> = r.get(5).map_err(err)?;
         let source_analysis: Option<String> = r.get(6).map_err(err)?;
         let _source_track: Option<String> = r.get(7).map_err(err)?;

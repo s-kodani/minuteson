@@ -15,8 +15,8 @@ pub(crate) mod sherpa;
 pub(crate) mod timeline;
 
 use crate::storage::{
-    AnalysisInput, DiarizationInput, JobKind, JobSnapshot, JobSpec, MinutesJobRequest,
-    RecordedAudioPlan, SpeakerInput, SpeakerSegmentInput, Storage, UtteranceInput,
+    AnalysisInput, DiarizationInput, JobSnapshot, JobSpec, MinutesJobRequest, RecordedAudioPlan,
+    SpeakerInput, SpeakerSegmentInput, Storage, UtteranceInput,
 };
 use serde::{Deserialize, Serialize};
 use sherpa::{Segment, SherpaConfig};
@@ -135,33 +135,7 @@ pub(crate) fn retry_preflight(
     optimization.finish(cancelled)
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct Parameters {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    optimization_version: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    resident_runtime: Option<crate::local_engine::resident::Snapshot>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    attribution_policy: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    completion_after: Option<bool>,
-    source: RecordedAudioPlan,
-    engine: SherpaConfig,
-    tracks: Vec<TrackSettings>,
-    manual_assignment_hash: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    known_input: Option<crate::storage::KnownInput>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    matching: Option<known::Policy>,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct Envelope {
-    schema_version: u32,
-    request: MinutesJobRequest,
-    diarization: Parameters,
-}
+use crate::storage::diarization::plan::Parameters;
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -199,14 +173,6 @@ struct ResultFile {
     run: Option<crate::storage::KnownRun>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     matching: Option<known::Policy>,
-}
-
-pub(crate) fn manual_assignment_hash(
-    lineages: &std::collections::BTreeSet<String>,
-) -> Result<String, String> {
-    Ok(mon_core::hash::sha256_hex(
-        serde_json::to_vec(lineages).map_err(|e| e.to_string())?,
-    ))
 }
 
 pub(crate) fn enqueue(
@@ -290,17 +256,6 @@ fn attribution_policy(
             .map_err(|e| e.to_string());
     }
     Ok(Some("all_detected_v1".into()))
-}
-fn validate_attribution_policy(p: &Parameters) -> Result<(), String> {
-    if p.resident_runtime.is_none()
-        || p.optimization_version != Some(crate::current_formats::OPTIMIZATION)
-    {
-        return Err("未対応の処理最適化です".into());
-    }
-    if p.attribution_policy.as_deref() != Some("all_detected_v1") {
-        return Err("話者割り当ての固定条件が不正です".into());
-    }
-    Ok(())
 }
 fn checked_checkpoint(
     job: &JobSnapshot,

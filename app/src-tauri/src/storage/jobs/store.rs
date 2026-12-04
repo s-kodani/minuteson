@@ -5,7 +5,7 @@ use super::{
 use crate::current_formats::{
     continuous_transcription, ContinuousMode, CONTINUOUS_TRANSCRIPTION, WHISPER_WHOLE_MODE,
 };
-use crate::transcription::whisper_whole_job;
+use crate::storage::transcription::whisper_whole;
 use mon_core::job::fixed_spec_hash;
 use rusqlite::{params, Connection, OptionalExtension, Row, Statement, Transaction};
 use serde_json::Value;
@@ -51,7 +51,7 @@ impl JobStore {
         }
         if whisper_whole {
             let checkpoint = serde_json::from_str(checkpoint_json).map_err(|e| e.to_string())?;
-            whisper_whole_job::validate_restart(completed_units, Some(&checkpoint))?;
+            whisper_whole::validate_restart(completed_units, Some(&checkpoint))?;
         }
         let sequence: i64 = transaction
             .query_row(
@@ -564,7 +564,7 @@ pub(in crate::storage) fn enqueue_in_transaction(
     }
     crate::current_formats::job(spec.kind.as_str(), &spec.parameters)?;
     if is_whisper_whole(spec) {
-        whisper_whole_job::validate_spec(spec)?;
+        whisper_whole::validate_spec(spec)?;
     }
     require_audio_source(transaction, spec.kind.as_str(), &spec.meeting_id)?;
     if spec.operation_id.trim().is_empty() || spec.operation_id.len() > 128 {
@@ -751,7 +751,7 @@ pub(in crate::storage) fn verify_latest_checkpoint(
         {
             if job.2 {
                 let checkpoint = serde_json::from_str(&json).map_err(|e| e.to_string())?;
-                whisper_whole_job::validate_restart(units, Some(&checkpoint))?;
+                whisper_whole::validate_restart(units, Some(&checkpoint))?;
             }
             Ok(())
         }

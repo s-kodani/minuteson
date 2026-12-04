@@ -176,7 +176,9 @@ fn regeneration_uses_start_time_global_models_and_waits_for_edit_barrier() {
     assert_eq!(s.load_transcript_draft(&m).unwrap().unwrap(), saved);
     assert_eq!(s.ready_analysis_flows().unwrap().len(), 1);
     let published = s
-        .publish_regenerated_flow(&m, &flow.id, flow.lock_version, None)
+        .publish_regenerated_flow(&m, &flow.id, flow.lock_version, None, || {
+            crate::analysis_flow::prepare_followup(&s)
+        })
         .unwrap();
     let published = published.published().unwrap();
     assert_eq!(published.stage, "review");
@@ -192,11 +194,13 @@ fn regeneration_uses_start_time_global_models_and_waits_for_edit_barrier() {
         r.operation_id
     );
     assert_eq!(
-        s.publish_regenerated_flow(&m, &flow.id, flow.lock_version, None)
-            .unwrap()
-            .published()
-            .unwrap()
-            .stage,
+        s.publish_regenerated_flow(&m, &flow.id, flow.lock_version, None, || {
+            crate::analysis_flow::prepare_followup(&s)
+        })
+        .unwrap()
+        .published()
+        .unwrap()
+        .stage,
         "review"
     );
     assert_eq!(s.load_current_analysis(&m).unwrap().unwrap(), new);
@@ -225,7 +229,9 @@ fn regeneration_later_edits_require_confirmation_and_publish_existing_output() {
         .unwrap();
     let flow = finish(&s, &m);
     let pending = s
-        .publish_regenerated_flow(&m, &flow.id, flow.lock_version, None)
+        .publish_regenerated_flow(&m, &flow.id, flow.lock_version, None, || {
+            crate::analysis_flow::prepare_followup(&s)
+        })
         .unwrap();
     let super::super::super::analysis_flows::regeneration::Publication::ConfirmationRequired {
         target,
@@ -246,10 +252,12 @@ fn regeneration_later_edits_require_confirmation_and_publish_existing_output() {
     // including across restart. Acceptance publishes those exact existing jobs.
     drop(s);
     let s = Storage::open(root.path().into()).unwrap();
-    s.publish_regenerated_flow(&m, &flow.id, flow.lock_version, Some(&target))
-        .unwrap()
-        .published()
-        .unwrap();
+    s.publish_regenerated_flow(&m, &flow.id, flow.lock_version, Some(&target), || {
+        crate::analysis_flow::prepare_followup(&s)
+    })
+    .unwrap()
+    .published()
+    .unwrap();
     assert_eq!(s.list_jobs(&m).unwrap(), jobs);
     assert_eq!(s.analysis_flow(&m).unwrap().unwrap().plan, plan);
     assert_eq!(
@@ -328,14 +336,24 @@ fn regeneration_restart_preserves_pending_publication_and_wrong_flow_cannot_publ
     let s = Storage::open(root.path().into()).unwrap();
     assert_eq!(s.ready_analysis_flows().unwrap().len(), 1);
     assert!(s
-        .publish_regenerated_flow(&m, &Uuid::new_v4().to_string(), flow.lock_version, None)
+        .publish_regenerated_flow(
+            &m,
+            &Uuid::new_v4().to_string(),
+            flow.lock_version,
+            None,
+            || crate::analysis_flow::prepare_followup(&s)
+        )
         .is_err());
     assert!(s
-        .publish_regenerated_flow(&m, &flow.id, flow.lock_version + 1, None)
+        .publish_regenerated_flow(&m, &flow.id, flow.lock_version + 1, None, || {
+            crate::analysis_flow::prepare_followup(&s)
+        })
         .is_err());
     assert_eq!(s.load_current_analysis(&m).unwrap().unwrap(), before);
-    s.publish_regenerated_flow(&m, &flow.id, flow.lock_version, None)
-        .unwrap();
+    s.publish_regenerated_flow(&m, &flow.id, flow.lock_version, None, || {
+        crate::analysis_flow::prepare_followup(&s)
+    })
+    .unwrap();
     assert!(s.ready_analysis_flows().unwrap().is_empty());
 }
 
@@ -351,7 +369,9 @@ fn regeneration_publication_failure_rolls_back_head_and_draft_then_stops_automat
     let flow = finish(&s, &m);
     s.connection.lock().unwrap().execute_batch("CREATE TRIGGER reject_regeneration_head BEFORE UPDATE OF current_analysis_id ON meetings BEGIN SELECT RAISE(ABORT,'synthetic publication failure'); END;").unwrap();
     assert!(s
-        .publish_regenerated_flow(&m, &flow.id, flow.lock_version, None)
+        .publish_regenerated_flow(&m, &flow.id, flow.lock_version, None, || {
+            crate::analysis_flow::prepare_followup(&s)
+        })
         .is_err());
     assert_eq!(s.load_current_analysis(&m).unwrap().unwrap(), prior);
     assert_eq!(s.load_transcript_draft(&m).unwrap().unwrap(), saved);
@@ -403,8 +423,10 @@ fn regeneration_failed_worker_and_success_never_change_human_minutes() {
     let next = request(&s, &m);
     crate::analysis_flow::regenerate(&s, &next, &crate::test_support::never_cancelled).unwrap();
     let flow = finish(&s, &m);
-    s.publish_regenerated_flow(&m, &flow.id, flow.lock_version, None)
-        .unwrap();
+    s.publish_regenerated_flow(&m, &flow.id, flow.lock_version, None, || {
+        crate::analysis_flow::prepare_followup(&s)
+    })
+    .unwrap();
     assert_ne!(s.load_current_analysis(&m).unwrap().unwrap().id, prior.id);
     assert_eq!(s.get_minutes_markdown(&m).unwrap(), Some(minutes.clone()));
     assert_eq!(
@@ -431,7 +453,9 @@ fn regeneration_stale_replacement_consent_preserves_newer_edits_and_can_be_confi
     edit(&s, &m, "確認対象の本文");
     let flow = finish(&s, &m);
     let pending = s
-        .publish_regenerated_flow(&m, &flow.id, flow.lock_version, None)
+        .publish_regenerated_flow(&m, &flow.id, flow.lock_version, None, || {
+            crate::analysis_flow::prepare_followup(&s)
+        })
         .unwrap();
     let crate::storage::analysis_flows::regeneration::Publication::ConfirmationRequired {
         target,
@@ -442,7 +466,9 @@ fn regeneration_stale_replacement_consent_preserves_newer_edits_and_can_be_confi
     };
     let newer = edit(&s, &m, "確認後に保存した本文");
     assert!(s
-        .publish_regenerated_flow(&m, &flow.id, flow.lock_version, Some(&target))
+        .publish_regenerated_flow(&m, &flow.id, flow.lock_version, Some(&target), || {
+            crate::analysis_flow::prepare_followup(&s)
+        })
         .is_err());
     assert_eq!(s.load_current_analysis(&m).unwrap().unwrap(), prior);
     assert_eq!(s.load_transcript_draft(&m).unwrap().unwrap(), newer);
@@ -450,10 +476,14 @@ fn regeneration_stale_replacement_consent_preserves_newer_edits_and_can_be_confi
     let mut wrong_head = target;
     wrong_head.analysis_id = Uuid::new_v4().to_string();
     assert!(s
-        .publish_regenerated_flow(&m, &flow.id, flow.lock_version, Some(&wrong_head))
+        .publish_regenerated_flow(&m, &flow.id, flow.lock_version, Some(&wrong_head), || {
+            crate::analysis_flow::prepare_followup(&s)
+        })
         .is_err());
     let pending = s
-        .publish_regenerated_flow(&m, &flow.id, flow.lock_version, None)
+        .publish_regenerated_flow(&m, &flow.id, flow.lock_version, None, || {
+            crate::analysis_flow::prepare_followup(&s)
+        })
         .unwrap();
     let crate::storage::analysis_flows::regeneration::Publication::ConfirmationRequired {
         target,
@@ -462,10 +492,12 @@ fn regeneration_stale_replacement_consent_preserves_newer_edits_and_can_be_confi
     else {
         panic!("expected confirmation");
     };
-    s.publish_regenerated_flow(&m, &flow.id, flow.lock_version, Some(&target))
-        .unwrap()
-        .published()
-        .unwrap();
+    s.publish_regenerated_flow(&m, &flow.id, flow.lock_version, Some(&target), || {
+        crate::analysis_flow::prepare_followup(&s)
+    })
+    .unwrap()
+    .published()
+    .unwrap();
     assert_ne!(s.load_current_analysis(&m).unwrap().unwrap().id, prior.id);
     assert_eq!(s.list_jobs(&m).unwrap().len(), 4);
 }
@@ -492,7 +524,9 @@ fn regeneration_previously_stopped_replacement_can_publish_without_new_jobs() {
     assert!(stopped.replacement_ready);
     assert!(!stopped.ready_to_publish);
     let pending = s
-        .publish_regenerated_flow(&m, &stopped.id, stopped.lock_version, None)
+        .publish_regenerated_flow(&m, &stopped.id, stopped.lock_version, None, || {
+            crate::analysis_flow::prepare_followup(&s)
+        })
         .unwrap();
     let crate::storage::analysis_flows::regeneration::Publication::ConfirmationRequired {
         target,
@@ -501,10 +535,12 @@ fn regeneration_previously_stopped_replacement_can_publish_without_new_jobs() {
     else {
         panic!("expected confirmation");
     };
-    s.publish_regenerated_flow(&m, &stopped.id, stopped.lock_version, Some(&target))
-        .unwrap()
-        .published()
-        .unwrap();
+    s.publish_regenerated_flow(&m, &stopped.id, stopped.lock_version, Some(&target), || {
+        crate::analysis_flow::prepare_followup(&s)
+    })
+    .unwrap()
+    .published()
+    .unwrap();
     assert_eq!(s.list_jobs(&m).unwrap().len(), 4);
     assert!(s
         .analysis_flow(&m)

@@ -385,19 +385,22 @@ pub(crate) fn real_managed_model_markdown_roundtrip(
     let engine = &preferences.payload.standard;
     let input = request(&storage, false);
     let enqueue = |input: MinutesJobRequest, expected: Option<MarkdownStamp>| {
-        generation::StartRequest {
-            input,
-            executable_path: engine.executable_path.clone().into(),
-            model_path: engine.model_path.clone().into(),
-            threads: engine.threads,
-            context_tokens: engine.context_tokens,
-            prediction_tokens: engine.prediction_tokens,
-            gpu_layers: engine.gpu_layers,
-            seed: engine.seed,
-            profile: "standard".into(),
-            prompt_budget: engine.prompt_budget,
-        }
-        .enqueue_markdown(&storage, expected)
+        generation::enqueue_markdown(
+            generation::StartRequest {
+                input,
+                executable_path: engine.executable_path.clone().into(),
+                model_path: engine.model_path.clone().into(),
+                threads: engine.threads,
+                context_tokens: engine.context_tokens,
+                prediction_tokens: engine.prediction_tokens,
+                gpu_layers: engine.gpu_layers,
+                seed: engine.seed,
+                profile: "standard".into(),
+                prompt_budget: engine.prompt_budget,
+            },
+            &storage,
+            expected,
+        )
         .unwrap()
     };
     let first = enqueue(input.clone(), None);

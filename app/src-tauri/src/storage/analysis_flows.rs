@@ -104,7 +104,7 @@ impl Storage {
         &self,
         meeting: &str,
         tracks: &[super::transcription::TrackPlan],
-    ) -> Result<Vec<crate::diarization::TrackSettings>, String> {
+    ) -> Result<Vec<mon_core::job::TrackSettings>, String> {
         let db = self
             .connection
             .lock()
@@ -132,7 +132,7 @@ impl Storage {
                 return Err("人数指定の保存音声がありません".into());
             };
             if count.is_some() {
-                counts.push(crate::diarization::TrackSettings {
+                counts.push(mon_core::job::TrackSettings {
                     track_id: track.id.clone(),
                     num_speakers: count,
                 });
@@ -147,16 +147,18 @@ impl Storage {
     pub(crate) fn complete_analysis_flow(
         &self,
         old: &AnalysisFlow,
+        prepare: impl FnOnce() -> super::post_analysis::Prepared,
     ) -> Result<AnalysisFlow, String> {
-        self.complete_analysis_flow_with_confirmation(old, None)?
+        self.complete_analysis_flow_with_confirmation(old, None, prepare)?
             .published()
     }
     fn complete_analysis_flow_with_confirmation(
         &self,
         old: &AnalysisFlow,
         confirmed_target: Option<&regeneration::Target>,
+        prepare: impl FnOnce() -> super::post_analysis::Prepared,
     ) -> Result<regeneration::Publication, String> {
-        let followup = super::post_analysis::prepare(self);
+        let followup = prepare();
         let mut db = self
             .connection
             .lock()
@@ -296,7 +298,7 @@ impl Storage {
     }
     pub(crate) fn preparation_progress(
         &self,
-    ) -> Result<Vec<crate::analysis_preparation::Progress>, String> {
+    ) -> Result<Vec<mon_core::observation::AnalysisPreparationProgress>, String> {
         let db = self
             .connection
             .lock()
@@ -304,7 +306,7 @@ impl Storage {
         let mut q=db.prepare("SELECT f.meeting_id,f.id,m.title,f.created_at,f.transcription_job_id IS NOT NULL FROM analysis_flows f JOIN meetings m ON m.id=f.meeting_id LEFT JOIN processing_jobs j ON j.id=f.transcription_job_id WHERE f.stage IN ('pending','transcription') AND (f.transcription_job_id IS NULL OR j.state IN ('queued','running'))").map_err(|e|e.to_string())?;
         let rows = q
             .query_map([], |r| {
-                Ok(crate::analysis_preparation::Progress {
+                Ok(mon_core::observation::AnalysisPreparationProgress {
                     meeting_id: r.get(0)?,
                     operation_id: r.get(1)?,
                     meeting_title: r.get(2)?,

@@ -857,8 +857,8 @@ pub(super) mod tests {
                     sample,
                     person,
                     "a".repeat(64),
-                    crate::voice::EXTRACTOR,
-                    crate::voice::encode(&[1., 0.]).unwrap(),
+                    mon_core::media::voice_identity::EXTRACTOR,
+                    mon_core::media::voice_identity::encode(&[1., 0.]).unwrap(),
                     r.meeting_id,
                     r.analysis_id
                 ],
