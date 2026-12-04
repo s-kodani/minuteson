@@ -7,16 +7,16 @@ use crate::{
     storage::RecordedAudioPlan,
 };
 
-pub(crate) struct FeatureInputs<'a, 'job>(&'a JobContext<'job>);
+pub struct FeatureInputs<'a, 'job>(&'a JobContext<'job>);
 
 impl<'a, 'job> JobContext<'job> {
-    pub(crate) fn speaker_features(&'a self) -> FeatureInputs<'a, 'job> {
+    pub fn speaker_features(&'a self) -> FeatureInputs<'a, 'job> {
         FeatureInputs(self)
     }
 }
 
 impl<'a> FeatureInputs<'a, '_> {
-    pub(crate) fn session(
+    pub fn session(
         &self,
         engine: &'a SherpaConfig,
         extractor: &'a ExtractorConfig,

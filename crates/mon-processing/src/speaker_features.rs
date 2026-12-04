@@ -1,20 +1,19 @@
 //! A job owns verified audio indexes and its warm model; only bounded feature
 //! vectors survive between jobs in the current Storage instance (never disk).
 use crate::{
-    audio,
     diarization::{embedding, sherpa::SherpaConfig},
     internal_logs::{self, Context},
     local_engine::{resident, Fingerprint, StableFile},
     storage::{RecordedAudioPlan, Storage},
     voice::Window,
 };
-use sha2::{Digest, Sha256};
+use mon_media::audio;
 use std::{
     path::Path,
     time::{Duration, Instant},
 };
 
-pub(crate) struct Session<'a> {
+pub struct Session<'a> {
     storage: &'a Storage,
     meeting: &'a str,
     engine: &'a SherpaConfig,
@@ -31,7 +30,7 @@ pub(crate) struct Session<'a> {
     extractions: usize,
 }
 impl<'a> Session<'a> {
-    pub(crate) fn new(
+    pub fn new(
         storage: &'a Storage,
         meeting: &'a str,
         engine: &'a SherpaConfig,
@@ -98,7 +97,7 @@ impl<'a> Session<'a> {
         }
         self.audio.verify()
     }
-    pub(crate) fn extract(
+    pub fn extract(
         &mut self,
         window: &Window,
         directory: &Path,
@@ -138,8 +137,8 @@ impl<'a> Session<'a> {
             .find(|t| t.id == window.track_id)
             .ok_or("声の参照先が共通音声にありません")?;
         let path = self.storage.meeting_mix_path(self.meeting, track)?;
-        let first = crate::audio_clock::frame_at(window.start_us, 16000)?;
-        let end = crate::audio_clock::frame_at(window.end_us, 16000)?;
+        let first = mon_media::clock::frame_at(window.start_us, 16000)?;
+        let end = mon_media::clock::frame_at(window.end_us, 16000)?;
         let wave = Fingerprint::capture_retained(&path, cancelled)?;
         let output = embedding::run(
             self.extractor,
@@ -170,7 +169,7 @@ impl<'a> Session<'a> {
         }
         Ok(vector)
     }
-    pub(crate) fn finish(&self, cancelled: &impl Fn() -> bool) -> Result<(), String> {
+    pub fn finish(&self, cancelled: &impl Fn() -> bool) -> Result<(), String> {
         self.verify()?;
         self.engine.verify(cancelled)?;
         self.extractor.helper.verify(cancelled)?;

@@ -1,6 +1,6 @@
-use crate::audio::PREVIEW_FRAMES;
-use crate::playback::PreparedAudio;
-use crate::resampling::Filter;
+use mon_core::media::resampling::Filter;
+use mon_media::audio::PREVIEW_FRAMES;
+use mon_media::playback::PreparedAudio;
 #[cfg(test)]
 use std::f64::consts::PI;
 use std::fs::OpenOptions;
@@ -83,7 +83,7 @@ pub fn write_window(
 // Diarization clusters the entire track, not independently numbered ASR
 // windows. Stream its mono WAV with global resampling phase and filter context
 // on both sides of each buffer. Memory does not grow with meeting duration.
-pub(crate) fn write_track(
+pub fn write_track(
     audio: &mut PreparedAudio,
     path: &Path,
     cancelled: &impl Fn() -> bool,
@@ -174,7 +174,7 @@ fn check_cancelled(cancelled: &impl Fn() -> bool) -> Result<(), String> {
     }
 }
 
-pub(crate) fn wav_header(frames: u32) -> [u8; 44] {
+pub fn wav_header(frames: u32) -> [u8; 44] {
     let mut header = [0; 44];
     header[..4].copy_from_slice(b"RIFF");
     header[4..8].copy_from_slice(&(36 + frames * 2).to_le_bytes());
@@ -194,9 +194,8 @@ pub(crate) fn wav_header(frames: u32) -> [u8; 44] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audio::{tests::caf_fixture, VerifiedAudio};
-    use crate::playback::AudioSpan;
-    use sha2::{Digest, Sha256};
+    use mon_media::playback::AudioSpan;
+    use mon_media::{audio::VerifiedAudio, test_support::caf_fixture};
 
     fn audio(rate: u32, channels: u32, samples: &[f32]) -> PreparedAudio {
         let mut file = tempfile::tempfile().unwrap();

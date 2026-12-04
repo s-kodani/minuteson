@@ -6,9 +6,11 @@ edition = "2021"
 publish = false
 
 [features]
-test-support = []
+test-support = ["mon-storage/test-support"]
 
 [dependencies]
+chrono = "0.4"
+mon-contracts = { path = "../mon-contracts" }
 mon-core = { path = "../mon-core" }
 mon-media = { path = "../mon-media" }
 mon-models = { path = "../mon-models" }
@@ -26,4 +28,5 @@ libc = "0.2"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Pipes", "Win32_System_Threading"] }
 
 [dev-dependencies]
+mon-media = { path = "../mon-media", features = ["test-support"] }
 mon-storage = { path = "../mon-storage", features = ["test-support"] }

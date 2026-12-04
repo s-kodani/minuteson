@@ -1,5 +1,4 @@
 //! Desktop adapter for a persisted processing job.
-use crate::local_engine::resident;
 use crate::storage::{JobSnapshot, Storage};
 use mon_processing::job_context::JobContext as ProcessingContext;
 use serde::Serialize;
@@ -8,7 +7,6 @@ use tauri::{AppHandle, Emitter};
 
 pub(crate) struct JobContext<'a> {
     processing: ProcessingContext<'a>,
-    storage: &'a Storage,
     app: Option<&'a AppHandle>,
 }
 
@@ -30,7 +28,6 @@ impl<'a> JobContext<'a> {
     ) -> Self {
         Self {
             processing: ProcessingContext::new(storage, job, stopping, progress),
-            storage,
             app: Some(app),
         }
     }
@@ -44,7 +41,6 @@ impl<'a> JobContext<'a> {
     ) -> Result<Self, String> {
         Ok(Self {
             processing: ProcessingContext::for_test(storage, job_id, stopping, progress)?,
-            storage,
             app: None,
         })
     }
@@ -54,24 +50,4 @@ impl<'a> JobContext<'a> {
             let _ = app.emit(event, payload);
         }
     }
-
-    pub(crate) fn enter_resident_runtime(
-        &self,
-        runtime: Option<&resident::Snapshot>,
-    ) -> Result<resident::Scope, String> {
-        resident::Scope::enter(self.storage.root(), runtime)
-    }
-
-    pub(crate) fn resolve_worker(
-        &self,
-        runtime: &resident::Snapshot,
-    ) -> Result<crate::local_engine::Fingerprint, String> {
-        resident::resolve(runtime, self.storage.root())
-    }
-
-    pub(crate) fn schedule_diarization_follow_up(&self) -> Result<(), String> {
-        crate::speaker_completion::after_analysis(self.storage, self.meeting_id())
-    }
 }
-
-mod speaker_features;

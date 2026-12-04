@@ -2639,7 +2639,9 @@ dependencies = [
 name = "mon-processing"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "libc",
+ "mon-contracts",
  "mon-core",
  "mon-media",
  "mon-models",

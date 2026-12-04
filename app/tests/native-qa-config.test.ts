@@ -55,7 +55,7 @@ test("native macOS packaging includes the generated headless embedding helper at
   assert.equal(macos.bundle.resources["../../probes/speaker-embedding/.build/mon-speaker-embedding"], "mon-speaker-embedding");
   const build = readFileSync(new URL("../build-macos.sh", import.meta.url), "utf8");
   assert.ok(build.includes('probes/speaker-embedding/build.sh" --out-dir "$app_dir/../probes/speaker-embedding/.build"'));
-  const runtime = readFileSync(new URL("../src-tauri/src/diarization/known.rs", import.meta.url), "utf8");
+  const runtime = readFileSync(new URL("../../crates/mon-processing/src/diarization/known.rs", import.meta.url), "utf8");
   assert.ok(runtime.includes('contents.join("Resources/mon-speaker-embedding")'));
 });
 

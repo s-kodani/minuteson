@@ -1,7 +1,6 @@
 use super::*;
-use crate::audio::{tests::caf_fixture, VerifiedAudio};
-use crate::playback::{AudioSpan, PreparedAudio};
-use sha2::{Digest, Sha256};
+use mon_media::playback::{AudioSpan, PreparedAudio};
+use mon_media::{audio::VerifiedAudio, test_support::caf_fixture};
 use std::io::Write;
 use std::path::PathBuf;
 

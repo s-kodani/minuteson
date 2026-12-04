@@ -4,7 +4,7 @@ use std::fs::File;
 use std::io::Read;
 use std::sync::atomic::AtomicBool;
 
-pub(crate) struct EngineLogs {
+pub struct EngineLogs {
     stop: Arc<AtomicBool>,
     worker: Option<std::thread::JoinHandle<()>>,
 }
@@ -69,7 +69,7 @@ impl Tail {
         self.pending.drain(..length);
     }
 }
-pub(crate) fn watch_engine(directory: &Path, names: &[&str], category: &str) -> Option<EngineLogs> {
+pub fn watch_engine(directory: &Path, names: &[&str], category: &str) -> Option<EngineLogs> {
     let service = GLOBAL.get()?.clone();
     let context = CONTEXT
         .with(|current| current.borrow().clone())

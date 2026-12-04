@@ -46,7 +46,7 @@ use mon_native::fs as native_fs;
 #[cfg(target_os = "windows")]
 mod platform_dialog;
 mod playback;
-mod processing_optimization;
+use mon_processing::processing_optimization;
 mod recorder;
 mod recorder_operation_notices;
 mod recorder_panel;
@@ -64,7 +64,8 @@ use mon_processing::restored_processing;
 mod rounded_windows;
 mod session;
 mod speaker_completion;
-mod speaker_features;
+#[cfg(test)]
+use mon_processing::speaker_features;
 mod startup_attention;
 mod startup_instance;
 #[cfg(any(target_os = "macos", windows))]

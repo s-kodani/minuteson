@@ -35,7 +35,7 @@ fn owned_name(name: &str) -> Option<i64> {
 pub(super) fn open_read(path: &Path) -> Result<File, String> {
     #[cfg(windows)]
     {
-        return crate::windows_files::read(path, true);
+        return mon_native::windows_files::read(path, true);
     }
     let metadata = path.symlink_metadata().map_err(|e| e.to_string())?;
     if !metadata.is_file() || metadata.file_type().is_symlink() {
@@ -102,7 +102,7 @@ impl Store {
         }
         std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
         #[cfg(windows)]
-        crate::windows_files::set_private(&root)?;
+        mon_native::windows_files::set_private(&root)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

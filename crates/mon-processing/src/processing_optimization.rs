@@ -1,19 +1,19 @@
 //! Required, frozen optimization policy for current jobs.
-pub(crate) struct Scope {
+pub struct Scope {
     files: crate::local_engine::verification::Scope,
-    audio: Option<crate::audio::reuse::Scope>,
+    audio: Option<mon_media::audio::reuse::Scope>,
 }
 impl Scope {
-    pub(crate) fn enter(version: Option<u32>) -> Result<Self, String> {
+    pub fn enter(version: Option<u32>) -> Result<Self, String> {
         if version != Some(crate::current_formats::OPTIMIZATION) {
             return Err("未対応の処理最適化です".into());
         }
         Ok(Self {
             files: crate::local_engine::verification::Scope::enter(true)?,
-            audio: Some(crate::audio::reuse::Scope::enter()?),
+            audio: Some(mon_media::audio::reuse::Scope::enter()?),
         })
     }
-    pub(crate) fn finish(&self, cancelled: &impl Fn() -> bool) -> Result<(), String> {
+    pub fn finish(&self, cancelled: &impl Fn() -> bool) -> Result<(), String> {
         if let Some(a) = &self.audio {
             a.verify()?;
         }
