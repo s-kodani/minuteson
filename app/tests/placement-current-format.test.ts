@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const source = (name: string) => readFileSync(new URL(`../src-tauri/src/${name}`, import.meta.url), "utf8");
+const storageSource = (name: string) => readFileSync(new URL(`../../crates/mon-storage/src/storage/${name}`, import.meta.url), "utf8");
 
 test("placement accepts only the current owned ledger and has no upgrade branch", () => {
   const ledger = source("bootstrap/placement.rs");
@@ -13,9 +14,9 @@ test("placement accepts only the current owned ledger and has no upgrade branch"
 });
 
 test("sealed placed images allow only the read-only exact39 adapter and preserve their census", () => {
-  const backup = source("storage/backup.rs");
-  const relocation = source("storage/backup/relocation.rs");
-  const adapter = source("storage/schema_40.rs");
+  const backup = storageSource("backup.rs");
+  const relocation = storageSource("backup/relocation.rs");
+  const adapter = storageSource("schema_40.rs");
   assert.doesNotMatch(backup + adapter, /27\.\.MIGRATIONS|apply_migrations|PRAGMA writable_schema/);
   const placed = backup.slice(backup.indexOf("fn validate_placed_database"), backup.indexOf("fn validate_database_contents"));
   assert.match(placed, /verify_database_schema\(db\)\.is_err\(\)/);
@@ -23,7 +24,7 @@ test("sealed placed images allow only the read-only exact39 adapter and preserve
   assert.match(placed, /validate_database_contents\(db, cancelled\)/);
   assert.match(adapter, /PRAGMA query_only/);
   assert.match(adapter, /objects\(db\)\? != objects\(&expected\)\?/);
-  const image = relocation.slice(relocation.indexOf("pub(crate) fn verify_placed_image_with_controls"));
+  const image = relocation.slice(relocation.indexOf("pub fn verify_placed_image_with_controls"));
   const hash = image.indexOf("expected.database_hash.clone()");
   const validation = image.indexOf("validate_placed_database(&mut db, cancelled)?");
   assert(hash >= 0 && validation > hash);

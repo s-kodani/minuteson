@@ -578,7 +578,7 @@ fn downloaded_placement_is_distinct_idempotent_private_and_persistent_without_ex
     );
     assert_eq!(reopened.list_meetings().unwrap().len(), 1);
     assert!(reopened
-        .prepare_backup_snapshot(&crate::test_support::never_cancelled)
+        .prepare_backup_snapshot_for_test(&crate::test_support::never_cancelled)
         .is_ok());
 }
 
@@ -676,7 +676,7 @@ fn download_record_rejects_origin_schema_hash_and_database_source_relabel() {
     assert!(storage.list_model_placements().is_err());
     // Model placement history is excluded from the current-content backup.
     assert!(storage
-        .prepare_backup_snapshot(&crate::test_support::never_cancelled)
+        .prepare_backup_snapshot_for_test(&crate::test_support::never_cancelled)
         .is_ok());
 }
 

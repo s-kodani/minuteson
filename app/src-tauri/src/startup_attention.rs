@@ -790,10 +790,7 @@ mod tests {
         let config = temp.path().join("config");
         let root = temp.path().join("app-data");
         let (storage, bootstrap) = admit_storage(&config, &root).unwrap();
-        crate::storage::with_test_database(&storage, |db| {
-            db.execute("UPDATE schema_migrations SET checksum='unrecognized'", [])
-                .unwrap();
-        });
+        mon_storage::test_support::database::set_unrecognized_schema_checksum(&storage);
         drop(storage);
         drop(bootstrap);
 
@@ -820,10 +817,7 @@ mod tests {
                 bootstrap.view().unwrap().revision,
             )
             .unwrap();
-        crate::storage::with_test_database(&storage, |db| {
-            db.execute("UPDATE schema_migrations SET checksum='unrecognized'", [])
-                .unwrap();
-        });
+        mon_storage::test_support::database::set_unrecognized_schema_checksum(&storage);
         drop(storage);
         drop(bootstrap);
 
@@ -900,7 +894,7 @@ mod tests {
                 "linked_root" => std::os::unix::fs::symlink(&foreign, &cache).unwrap(),
                 "attention" => {
                     let snapshot = crate::storage::read_cache::Snapshot::create(&config).unwrap();
-                    let file = snapshot.path().join("unknown");
+                    let file = snapshot.path_for_test().join("unknown");
                     std::fs::write(&file, b"SYNTHETIC UNOWNED DO NOT ERASE").unwrap();
                     retained = Some(file);
                     drop(snapshot);
@@ -983,7 +977,7 @@ mod tests {
         assert_eq!(storage.root(), selected);
         assert!(!storage.common_write_hold());
         assert!(storage
-            .prepare_backup_snapshot(&crate::test_support::never_cancelled)
+            .prepare_backup_snapshot_for_test(&crate::test_support::never_cancelled)
             .err()
             .unwrap()
             .contains("バックアップに使う一時ファイル"));

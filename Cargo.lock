@@ -2555,6 +2555,7 @@ dependencies = [
  "mon-media",
  "mon-models",
  "mon-native",
+ "mon-storage",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
@@ -2628,6 +2629,28 @@ dependencies = [
  "sha2 0.11.1",
  "tar",
  "tempfile",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "mon-storage"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "libc",
+ "mon-contracts",
+ "mon-core",
+ "mon-media",
+ "mon-models",
+ "mon-native",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "url",
+ "uuid",
  "windows-sys 0.61.2",
 ]
 

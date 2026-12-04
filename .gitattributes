@@ -6,5 +6,5 @@ third-party/model-licenses/*.txt -text -whitespace
 # The capture ABI build compares this header with cbindgen's LF output byte for byte.
 crates/mon-capture-ffi/include/mon_capture.h text eol=lf
 # Meeting database provenance hashes the exact embedded SQL bytes on both OSes.
-app/src-tauri/src/schema.sql text eol=lf
-app/src-tauri/src/storage/schema_43/*.sql text eol=lf
+crates/mon-storage/src/schema.sql text eol=lf
+crates/mon-storage/src/storage/schema_43/*.sql text eol=lf

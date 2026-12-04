@@ -1221,14 +1221,8 @@ fn windows_capture_stop_restores_current_audio_without_capture_history() {
     assert_eq!(restored_chunk.size, original_chunk.size);
     assert_eq!(restored_chunk.hash, original_chunk.hash);
     assert_eq!(restored_known.as_ref(), Some(&known));
-    let restored_session: String = crate::storage::with_test_database(&destination, |db| {
-        db.query_row(
-            "SELECT id FROM recording_sessions WHERE meeting_id=?1",
-            [restored_meeting],
-            |row| row.get(0),
-        )
-        .unwrap()
-    });
+    let restored_session: String =
+        mon_storage::test_support::database::recording_session_id(&destination, restored_meeting);
     assert_ne!(restored_session, session.id);
     // Portable restore does not synthesize local input diagnostics.
     assert!(destination

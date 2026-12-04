@@ -14,15 +14,20 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 TEST_TARGET = "mon_desktop_lib"
-SWIFT_FIXTURES = (
+STORAGE_TEST_TARGET = "mon_storage"
+LEGACY_SWIFT_FIXTURES = (
     "storage_integration_tests::swift_capture::"
     "swift_generated_pc_only_capture_publishes_wave_without_inventing_microphone_audio",
     "storage_integration_tests::swift_capture::"
     "swift_generated_single_wav_fixture_can_be_published_and_reopened",
 )
+SWIFT_FIXTURES = tuple(
+    name.replace("storage_integration_tests::swift_capture::", "storage::swift_capture::")
+    for name in LEGACY_SWIFT_FIXTURES
+)
 
 
-def build_library_tests(manifest, *, all_targets=False, targets=None):
+def build_library_tests(manifest, *, all_targets=False, targets=None, library_target=TEST_TARGET):
     command = ["cargo", "test", "--manifest-path", str(manifest), "--locked",
                *([] if all_targets else ["--lib"]), "--timings", "--no-run", "--message-format=json"]
     executables = []
@@ -50,7 +55,7 @@ def build_library_tests(manifest, *, all_targets=False, targets=None):
             target, profile = message.get("target"), message.get("profile")
             if (message.get("reason") == "compiler-artifact"
                     and isinstance(target, dict)
-                    and (all_targets or target.get("name") == TEST_TARGET)
+                    and (all_targets or target.get("name") == library_target)
                     and isinstance(profile, dict) and profile.get("test") is True
                     and isinstance(message.get("executable"), str)
                     and message["executable"]):
@@ -166,7 +171,10 @@ def collect_cargo_timings(manifest, executables, destination, phase, since_ns):
 
 def _run_native_tests(root, swift_fixture, suite, all_targets, threads, processes, metrics,
                       timing_directory=None):
-    manifest = (ROOT if root is None else Path(root)).resolve() / "app/src-tauri/Cargo.toml"
+    repository = (ROOT if root is None else Path(root)).resolve()
+    manifest = repository / "app/src-tauri/Cargo.toml"
+    storage_manifest = repository / "crates/mon-storage/Cargo.toml"
+    has_storage = storage_manifest.is_file()
     targets = {}
     executables = []
     def collect(phase, since_ns):
@@ -192,11 +200,27 @@ def _run_native_tests(root, swift_fixture, suite, all_targets, threads, processe
     if code:
         return code
     libraries = ([path for path in executables if targets[path] == TEST_TARGET]
-                 if all_targets else executables)
+                 if all_targets else list(executables))
     if len(libraries) != 1:
         raise ValueError(f"expected one {TEST_TARGET} test executable, found {len(executables)}")
     if len(executables) != len(set(executables)):
         raise ValueError("Cargo produced duplicate test executables")
+    storage_library = None
+    if has_storage:
+        start_storage = time.monotonic()
+        timing_storage = time.time_ns()
+        try:
+            code, storage_libraries, storage_linked = build_library_tests(
+                storage_manifest, library_target=STORAGE_TEST_TARGET)
+            if code:
+                return code
+            if len(storage_libraries) != 1:
+                raise ValueError(f"expected one {STORAGE_TEST_TARGET} test executable")
+            storage_library = storage_libraries[0]
+            executables.insert(0, storage_library)
+        finally:
+            metrics["buildSeconds"] += time.monotonic() - start_storage
+            collect("storage-build", timing_storage)
     for executable in executables:
         if not executable.is_absolute() or not executable.is_file():
             raise ValueError(f"Cargo did not produce an existing absolute test executable: {executable}")
@@ -205,12 +229,16 @@ def _run_native_tests(root, swift_fixture, suite, all_targets, threads, processe
     started = time.monotonic()
     try:
         environments = {}
+        first_failure = 0
         for executable in executables:
-            is_library = executable == libraries[0]
+            is_storage = executable == storage_library
+            is_library = is_storage or executable == libraries[0]
             if suite == "heavy" and not is_library:
                 continue
+            cwd = storage_manifest.parent if is_storage else manifest.parent
             with measured_phase(metrics, "runtimeEnvironment"):
-                environment = runtime_environment(executable, linked_paths, manifest.parent)
+                environment = runtime_environment(
+                    executable, storage_linked if is_storage else linked_paths, cwd)
             environments[executable] = environment
             with measured_phase(metrics, "libraryTests" if is_library else "otherTargets"):
                 if suite != "full" and is_library:
@@ -221,24 +249,36 @@ def _run_native_tests(root, swift_fixture, suite, all_targets, threads, processe
                     except ModuleNotFoundError:
                         from mon_rust_suites import run_suite
                     parallel = {"processes": processes} if processes != 1 else {}
-                    code = run_suite(executable, cwd=manifest.parent, env=environment,
+                    code = run_suite(executable, cwd=cwd, env=environment,
                                      suite=suite, threads=threads, **parallel)
                 else:
                     command = [str(executable)]
                     if threads is not None:
                         command.append(f"--test-threads={threads}")
-                    code = subprocess.run(command, cwd=manifest.parent, env=environment,
+                    code = subprocess.run(command, cwd=cwd, env=environment,
                                           check=False).returncode
-            if code:
-                return code
+            first_failure = first_failure or code
+            if first_failure and not has_storage:
+                return first_failure
+        if first_failure:
+            return first_failure
         if swift_fixture:
-            executable = libraries[0]
+            executable = storage_library if has_storage else libraries[0]
+            cwd = storage_manifest.parent if has_storage else manifest.parent
             environment = environments[executable]
-            command = [str(executable), "--exact", "--ignored", *SWIFT_FIXTURES]
+            fixtures = SWIFT_FIXTURES if has_storage else LEGACY_SWIFT_FIXTURES
+            command = [str(executable), "--exact", "--ignored", *fixtures]
             if threads is not None:
                 command.append(f"--test-threads={threads}")
             with measured_phase(metrics, "swiftFixture"):
-                code = subprocess.run(command, cwd=manifest.parent, env=environment,
+                if has_storage:
+                    listed = subprocess.run([*command, "--list"], cwd=cwd, env=environment,
+                                            capture_output=True, text=True, encoding="utf-8", check=True)
+                    names = {line.removesuffix(": test") for line in listed.stdout.splitlines()
+                             if line.endswith(": test")}
+                    if names != set(fixtures):
+                        raise ValueError("Swift fixture filters do not match the expected storage tests")
+                code = subprocess.run(command, cwd=cwd, env=environment,
                                       check=False).returncode
             if code:
                 return code

@@ -52,6 +52,7 @@ impl NativeFixture {
         Self::with_audio_path(kept, full, false)
     }
     fn with_audio_path(kept: bool, full: bool, long: bool) -> Self {
+        crate::storage_integration_tests::real_admission::install();
         let base = tempfile::tempdir().unwrap();
         let parent = base.path().canonicalize().unwrap();
         let config = parent.join("config");

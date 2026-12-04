@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-const source = readFileSync(new URL("../src-tauri/src/storage.rs", import.meta.url), "utf8");
-const adapter = readFileSync(new URL("../src-tauri/src/storage/schema_40.rs", import.meta.url), "utf8");
-const diagnostics = readFileSync(new URL("../src-tauri/src/storage/schema_41.rs", import.meta.url), "utf8");
-const jobFormat = readFileSync(new URL("../src-tauri/src/storage/schema_42.rs", import.meta.url), "utf8");
+const source = readFileSync(new URL("../../crates/mon-storage/src/storage.rs", import.meta.url), "utf8");
+const adapter = readFileSync(new URL("../../crates/mon-storage/src/storage/schema_40.rs", import.meta.url), "utf8");
+const diagnostics = readFileSync(new URL("../../crates/mon-storage/src/storage/schema_41.rs", import.meta.url), "utf8");
+const jobFormat = readFileSync(new URL("../../crates/mon-storage/src/storage/schema_42.rs", import.meta.url), "utf8");
 
 test("database startup admits only current or exact prior layouts before journal and recovery writes", () => {
   const journal = source.search(/connection\s*\.execute_batch\(\s*"PRAGMA journal_mode = WAL;/u);

@@ -156,13 +156,7 @@ fn selected_rows_only_read_exact_closed_windows_recordings() {
     assert_eq!(wrong["missingSessionIds"], json!([owner]));
 
     // A valid owner that returns to an active state must not be read as closed.
-    crate::storage::with_test_database(&storage, |db| {
-        db.execute(
-            "UPDATE recording_sessions SET state='recording' WHERE id=?1",
-            [&other_owner],
-        )
-        .unwrap();
-    });
+    mon_storage::test_support::database::mark_recording_active(&storage, &other_owner);
     let active = serde_json::to_value(
         archive
             .selected(

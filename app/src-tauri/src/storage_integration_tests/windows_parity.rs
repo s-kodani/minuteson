@@ -23,7 +23,7 @@ fn windows_parity_interrupted_meeting_deletion_reopens_and_continues_original_sc
         .begin_data_maintenance(false, false, &|| false)
         .unwrap();
     let mut prepared =
-        deletion::operations::Prepared::fresh(&storage, &meeting.id, &|| false).unwrap();
+        deletion::operations::Prepared::fresh_directory(&storage, &meeting.id, &|| false).unwrap();
     let preview = prepared.preview();
     let stop = std::cell::Cell::new(false);
     assert!(prepared
@@ -191,7 +191,7 @@ fn windows_parity_backup_restore_and_meeting_deletion_preserve_other_data() {
             .already_published
     );
     let mut deletion =
-        deletion::operations::Prepared::fresh(&storage, &meeting.id, &|| false).unwrap();
+        deletion::operations::Prepared::fresh_directory(&storage, &meeting.id, &|| false).unwrap();
     let preview = deletion.preview();
     assert!(preview.execute_allowed, "{:?}", preview.resume_reason);
     let lease = crate::analysis_worker::AnalysisController::default()

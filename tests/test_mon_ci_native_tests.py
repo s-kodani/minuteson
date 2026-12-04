@@ -82,6 +82,51 @@ class NativeCiTests(unittest.TestCase):
             self.assertEqual(native.run_native_tests(self.root), 0)
         run.assert_called_once_with([str(self.executable)], cwd=self.package, env=self.environment, check=False)
 
+    def test_storage_suite_and_swift_fixture_use_the_storage_package_directory(self):
+        storage_package = self.root / "crates/mon-storage"
+        storage_package.mkdir(parents=True)
+        (storage_package / "Cargo.toml").write_text("[package]\nname = 'mon-storage'\n", encoding="utf-8")
+        storage_executable = self.executable.with_name("storage.exe")
+        storage_executable.touch()
+        listed = "\n".join(f"{name}: test" for name in native.SWIFT_FIXTURES)
+        with patch.object(native, "build_library_tests", side_effect=[
+                (0, [self.executable], []), (0, [storage_executable], [])]) as build, \
+                patch.object(native.subprocess, "run", side_effect=[
+                    subprocess.CompletedProcess([], 0), subprocess.CompletedProcess([], 0),
+                    subprocess.CompletedProcess([], 0, listed), subprocess.CompletedProcess([], 0)]) as run:
+            self.assertEqual(native.run_native_tests(self.root, swift_fixture=True), 0)
+        self.assertEqual(build.call_args_list, [
+            call(self.manifest), call(storage_package / "Cargo.toml", library_target=native.STORAGE_TEST_TARGET),
+        ])
+        swift_command = [str(storage_executable), "--exact", "--ignored", *native.SWIFT_FIXTURES]
+        self.assertEqual(run.call_args_list, [
+            call([str(storage_executable)], cwd=storage_package, env=self.environment, check=False),
+            call([str(self.executable)], cwd=self.package, env=self.environment, check=False),
+            call([*swift_command, "--list"], cwd=storage_package, env=self.environment,
+                 capture_output=True, text=True, encoding="utf-8", check=True),
+            call(swift_command, cwd=storage_package, env=self.environment, check=False),
+        ])
+
+    def test_quick_suite_filters_both_desktop_and_storage_libraries(self):
+        storage_package = self.root / "crates/mon-storage"
+        storage_package.mkdir(parents=True)
+        (storage_package / "Cargo.toml").write_text("[package]\nname = 'mon-storage'\n", encoding="utf-8")
+        storage_executable = self.executable.with_name("storage.exe")
+        storage_executable.touch()
+        suite = MagicMock(return_value=0)
+        with patch.object(native, "build_library_tests", side_effect=[
+                (0, [self.executable], []), (0, [storage_executable], [])]), \
+                patch.dict("sys.modules", {"tools.mon_rust_suites": SimpleNamespace(run_suite=suite)}), \
+                patch.object(native.subprocess, "run") as run:
+            self.assertEqual(native.run_native_tests(self.root, suite="quick", threads=4), 0)
+        # Inserting the storage executable must not turn the desktop library into
+        # an unfiltered "other target" run.
+        run.assert_not_called()
+        self.assertEqual(suite.call_args_list, [
+            call(storage_executable, cwd=storage_package, env=self.environment, suite="quick", threads=4),
+            call(self.executable, cwd=self.package, env=self.environment, suite="quick", threads=4),
+        ])
+
     def test_build_failure_preserves_exit_code_and_never_launches_tests(self):
         with self.cargo([], code=101), patch.object(native.subprocess, "run") as run:
             self.assertEqual(native.run_native_tests(self.root, swift_fixture=True), 101)

@@ -1,0 +1,182 @@
+//! Storage fixture inputs shared by application integration tests.
+//! These helpers exist only in test builds and stay with storage.
+
+pub use super::analysis::tests::{input as analysis_input, saved_meeting};
+#[cfg(target_os = "windows")]
+pub use super::imports::tests::pending as pending_audio_import;
+pub use super::recordings::tests::saved_probe_fixture;
+use super::{with_test_database, Storage};
+
+/// Reuse one function item across cancellation-free test calls so generic
+/// storage paths do not specialize for every `|| false` closure.
+pub fn never_cancelled() -> bool {
+    false
+}
+
+#[cfg(unix)]
+pub fn worker_script(path_option: &str, body: &str) -> String {
+    // テストの観測ファイルも、実際のワーカーと同様に絶対パスから配置先を決める。
+    format!(
+        r#"#!/bin/sh
+set -e
+test "$PWD" = /
+worker_file=
+previous=
+for argument in "$@"; do
+    if [ "$previous" = '{path_option}' ]; then
+        worker_file=$argument
+        break
+    fi
+    case "$argument" in
+        /*.wav) if [ '{path_option}' = wave ]; then worker_file=$argument; break; fi ;;
+    esac
+    previous=$argument
+done
+case "$worker_file" in /*) ;; *) exit 2 ;; esac
+unit_dir=$(/usr/bin/dirname "$worker_file")
+test "$unit_dir" != /
+{body}
+"#
+    )
+}
+
+/// Absolute fixture identity without assuming a Unix root on Windows.
+pub fn absolute(path: &str) -> String {
+    if cfg!(windows) {
+        format!("C:{path}")
+    } else {
+        path.into()
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub mod relocation_identity {
+    use std::cell::Cell;
+
+    thread_local! {
+        static CHANGE: Cell<Option<(&'static str, bool)>> = const { Cell::new(None) };
+    }
+
+    /// 起動時に読んだ履歴の証拠をテスト内だけで差し替える。保存済み記録は保持する。
+    pub fn with_change<T>(scope: &'static str, device_only: bool, test: impl FnOnce() -> T) -> T {
+        struct Restore(Option<(&'static str, bool)>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                CHANGE.set(self.0);
+            }
+        }
+        let _restore = Restore(CHANGE.replace(Some((scope, device_only))));
+        test()
+    }
+
+    pub fn perturb(scope: &str, device: &mut u64, inode: &mut u64) {
+        if let Some((selected, device_only)) = CHANGE.get() {
+            if selected == scope {
+                if device_only {
+                    *device ^= 1;
+                } else {
+                    *inode ^= 1;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn backup_fixture_meeting(storage: &Storage, operation: &str) -> String {
+    super::backup::archive::tests::meeting(storage, operation)
+}
+
+#[cfg(any(feature = "test-support", feature = "test-support"))]
+pub fn deleted_current_meeting_for_test(storage: &Storage, operation: &str) -> String {
+    let meeting = backup_fixture_meeting(storage, operation);
+    let lease = crate::analysis_worker::AnalysisController::default()
+        .begin_data_maintenance(false, false, &never_cancelled)
+        .unwrap();
+    delete_meeting_audio_with_admission(storage, &meeting, &lease).unwrap();
+    meeting
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn delete_meeting_audio_with_admission(
+    storage: &Storage,
+    meeting: &str,
+    admission: &dyn mon_core::operation::MaintenanceAdmission,
+) -> Result<String, String> {
+    use super::deletion::audio;
+    let op = uuid::Uuid::new_v4().to_string();
+    let census = audio::Census::capture(storage, meeting, &never_cancelled)?;
+    audio::intent::prepare(
+        storage,
+        &op,
+        &census,
+        audio::intent::Policy {
+            include_unregistered_audio: true,
+            retain_unclassified: true,
+        },
+        admission,
+        &never_cancelled,
+    )?;
+    audio::intent::removal::start(storage, &op, admission, &never_cancelled)?;
+    audio::intent::removal::run(storage, &op, admission, &never_cancelled)?;
+    audio::intent::removal::completion::finish(storage, &op, admission, &never_cancelled)?;
+    Ok(op)
+}
+
+pub fn canonical_document(storage: &Storage, meeting: &str) -> serde_json::Value {
+    let relative: String = with_test_database(storage, |db| {
+        db.query_row(
+        "SELECT f.relative_path FROM meeting_audio_commits a JOIN file_assets f ON f.id=a.manifest_asset_id WHERE a.meeting_id=?1",
+        [meeting], |row| row.get(0)).unwrap()
+    });
+    serde_json::from_slice(&std::fs::read(storage.root().join(relative)).unwrap()).unwrap()
+}
+
+#[cfg(all(feature = "test-support", any(target_os = "macos", windows)))]
+pub mod flac_relocation {
+    pub use super::super::recordings::flac::test_support::*;
+}
+
+#[cfg(all(feature = "test-support", any(target_os = "macos", windows)))]
+pub mod audio_cleanup {
+    use super::Storage;
+    use std::path::PathBuf;
+
+    pub fn fixture() -> (tempfile::TempDir, Storage, String, Vec<PathBuf>) {
+        crate::storage::audio_publication::tests::fixture()
+    }
+
+    pub fn publish_single_wav(
+        storage: &Storage,
+        meeting: &str,
+        cancelled: &impl Fn() -> bool,
+        progress: &impl Fn(u64, u64),
+    ) -> Result<(), String> {
+        storage.publish_single_wav(meeting, cancelled, progress)
+    }
+
+    pub fn finish_pending_meeting_audio(storage: &Storage) -> Result<(), String> {
+        storage.finish_pending_meeting_audio()
+    }
+
+    pub fn wav(storage: &Storage, meeting: &str) -> PathBuf {
+        let plan = storage.verify_canonical_audio(meeting, &|| false).unwrap();
+        storage.meeting_mix_path(meeting, &plan.tracks[0]).unwrap()
+    }
+}
+
+#[cfg(feature = "test-support")]
+pub mod database;
+
+#[cfg(all(any(test, feature = "test-support"), unix))]
+pub mod transcription;
+
+#[cfg(all(any(test, feature = "test-support"), unix))]
+pub mod diarization;
+
+#[cfg(all(unix, feature = "test-support"))]
+pub mod analysis_flow;
+
+#[cfg(feature = "test-support")]
+#[path = "test_support_hosted.rs"]
+pub mod hosted;

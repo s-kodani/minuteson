@@ -1,8 +1,5 @@
 use super::*;
-use crate::{
-    analysis_worker::AnalysisController,
-    storage::{with_test_database, RecordingConfig},
-};
+use crate::{analysis_worker::AnalysisController, storage::RecordingConfig};
 use serde_json::{json, Value};
 use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
 use uuid::Uuid;
@@ -298,13 +295,7 @@ fn directory_replacement_symlink_and_lost_database_ownership_never_redirect_cach
     assert!(storage.closed_input_directory(&meeting, &owner).is_err());
     fs::remove_file(&output).unwrap();
     fs::rename(&moved, &output).unwrap();
-    with_test_database(&storage, |db| {
-        db.execute(
-            "UPDATE recording_sessions SET state='recording' WHERE id=?1",
-            [&owner],
-        )
-        .unwrap()
-    });
+    mon_storage::test_support::database::mark_recording_active(&storage, &owner);
     assert!(page(&controller, &storage, &lease, true)["recordings"]
         .as_array()
         .unwrap()

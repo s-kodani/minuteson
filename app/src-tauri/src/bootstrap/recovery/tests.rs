@@ -279,9 +279,10 @@ fn pending_maintenance_is_retained_readonly_across_restarts() {
     let f = Fixture::new();
     let (b, s) = f.start();
     let meeting = s.create_meeting("中断操作を保持").unwrap();
-    crate::storage::with_test_database(&s, |db| {
-        db.execute("INSERT INTO maintenance_operations(id,kind,state,target_manifest_json,target_hash,progress_json,created_at,updated_at) VALUES(?1,'prune_revisions','attention','{}',?2,'{}',1,1)", rusqlite::params![Uuid::new_v4().to_string(), "a".repeat(64)]).unwrap();
-    });
+    mon_storage::test_support::database::seed_revision_prune_attention(
+        &s,
+        &Uuid::new_v4().to_string(),
+    );
     drop(s);
     drop(b);
     f.change_birth();
@@ -298,14 +299,10 @@ fn pending_maintenance_is_retained_readonly_across_restarts() {
                 .unwrap()
                 .review_required
         );
-        crate::storage::with_test_database(&s, |db| {
-            assert_eq!(
-                db.query_row("SELECT state FROM maintenance_operations", [], |r| r
-                    .get::<_, String>(0))
-                    .unwrap(),
-                "attention"
-            );
-        });
+        assert_eq!(
+            mon_storage::test_support::database::maintenance_state(&s),
+            "attention"
+        );
         drop(s);
         drop(b);
     }
@@ -317,9 +314,7 @@ fn device_number_refresh_reconciles_an_existing_review_on_the_same_startup() {
     let (b, s) = f.start();
     let database = b.root().join("meetings.sqlite3");
     let operation = Uuid::new_v4().to_string();
-    crate::storage::with_test_database(&s, |db| {
-        db.execute("INSERT INTO maintenance_operations(id,kind,state,target_manifest_json,target_hash,progress_json,created_at,updated_at) VALUES(?1,'prune_revisions','attention','{}',?2,'{}',1,1)", rusqlite::params![operation, "a".repeat(64)]).unwrap();
-    });
+    mon_storage::test_support::database::seed_revision_prune_attention(&s, &operation);
     drop(s);
     drop(b);
     f.change_birth();
@@ -670,9 +665,7 @@ fn rebinding_subprocess_fixture() {
     }
     let s = b.open_storage().unwrap();
     if std::env::var("MON_REBINDING_ACTION").as_deref() == Ok("wal_writer") {
-        crate::storage::with_test_database(&s, |db| {
-            db.execute_batch("PRAGMA wal_autocheckpoint=0;").unwrap();
-        });
+        mon_storage::test_support::database::disable_wal_autocheckpoint(&s);
         s.create_meeting("WAL内の会議").unwrap();
         println!("WAL_READY");
         std::io::stdout().flush().unwrap();

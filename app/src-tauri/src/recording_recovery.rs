@@ -6,19 +6,7 @@ use std::sync::{
 };
 use tauri::{Emitter, Manager, WebviewWindow};
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Item {
-    pub session_id: String,
-    pub meeting_id: String,
-    pub meeting_title: String,
-    pub phase: String,
-    pub started_at_ms: Option<i64>,
-    pub error: Option<String>,
-    pub warning: Option<String>,
-    pub progress: Option<crate::operation_observation::Progress>,
-    pub no_audio: bool,
-}
+pub(crate) use mon_storage::recording_recovery::Item;
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Snapshot {

@@ -485,7 +485,7 @@ fn compatibility_restart_interrupts_pending_intent_without_running_or_deleting_m
     std::fs::write(path.join("stderr.log"), b"partial").unwrap();
     assert!(f
         .storage
-        .prepare_backup_snapshot(&crate::test_support::never_cancelled)
+        .prepare_backup_snapshot_for_test(&crate::test_support::never_cancelled)
         .is_err());
     drop(f.storage);
     let reopened = Storage::open(f.meetings.path().into()).unwrap();
@@ -508,7 +508,7 @@ fn compatibility_restart_interrupts_pending_intent_without_running_or_deleting_m
             .placement_recorded
     );
     assert!(reopened
-        .prepare_backup_snapshot(&crate::test_support::never_cancelled)
+        .prepare_backup_snapshot_for_test(&crate::test_support::never_cancelled)
         .is_ok());
 }
 

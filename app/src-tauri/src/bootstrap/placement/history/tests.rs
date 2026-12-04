@@ -1,6 +1,8 @@
 use super::super::tests::Fixture;
 use super::*;
-use crate::storage::backup::recovery::{Outcome, Source};
+use mon_storage::test_support::backup_recovery::{
+    prepare_recovery, recovery_listing, Outcome, Source,
+};
 use std::cell::Cell;
 use std::os::unix::fs::{symlink, DirBuilderExt};
 
@@ -642,12 +644,10 @@ fn kept_scratch(f: &Fixture) -> (String, PathBuf) {
         .storage
         .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
         .unwrap();
-    let path = stage.image().parent().unwrap().to_owned();
+    let path = stage.image_for_test().parent().unwrap().to_owned();
     std::fs::write(path.join("unknown"), b"kept old-root body").unwrap();
     drop(stage);
-    let id = f
-        .storage
-        .recovery_listing()
+    let id = recovery_listing(&f.storage)
         .unwrap()
         .items
         .iter()
@@ -655,10 +655,13 @@ fn kept_scratch(f: &Fixture) -> (String, PathBuf) {
         .unwrap()
         .operation_id
         .clone();
-    let mut confirm = f
-        .storage
-        .prepare_recovery(Source::Scratch, &id, &crate::test_support::never_cancelled)
-        .unwrap();
+    let mut confirm = prepare_recovery(
+        &f.storage,
+        Source::Scratch,
+        &id,
+        &crate::test_support::never_cancelled,
+    )
+    .unwrap();
     assert_eq!(
         confirm
             .resolve(
@@ -700,7 +703,7 @@ fn history_install_keeps_old_scratch_scope_on_target_startup_and_next_move_witho
     assert_eq!(old[0].kept_scratch_areas, 1);
     assert_eq!(old[0].unresolved_scratch_areas, 1);
     assert_eq!(old[0].source_root, f.storage.root().to_str().unwrap());
-    assert!(target.recovery_listing().unwrap().items.is_empty());
+    assert!(recovery_listing(&target).unwrap().items.is_empty());
     assert_eq!(
         std::fs::read(path.join("unknown")).unwrap(),
         b"kept old-root body"

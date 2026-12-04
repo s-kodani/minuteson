@@ -1,7 +1,7 @@
 //! Shared controller with real maintenance leases and synthetic, private fixtures.
 use super::*;
 use crate::analysis_worker::data_maintenance::DataMaintenanceLease;
-use crate::storage::deletion::models::tests::Fixture as Model;
+use mon_storage::test_support::model_deletion::Fixture as Model;
 
 struct Fixture {
     model: Model,

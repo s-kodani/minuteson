@@ -83,12 +83,12 @@ fn shared_startup_damage_allows_uninitialized_capture_to_exit_for_salvage_and_re
     let storage = bootstrap.open_storage().unwrap();
     let a = storage.create_meeting("meeting A").unwrap();
     let b = storage.create_meeting("meeting B").unwrap();
-    crate::storage::with_test_database(&storage, |db| {
-        let claim = serde_json::json!({"scope": {"meetingId": b.id}});
-        db.execute("INSERT INTO maintenance_operations(id,meeting_id,kind,state,target_manifest_json,target_hash,progress_json,created_at,updated_at)
-                    VALUES('capture-exit-conflict',?1,'delete_meeting','attention',?2,?3,'{}',0,0)",
-            rusqlite::params![a.id, claim.to_string(), "a".repeat(64)]).unwrap();
-    });
+    mon_storage::test_support::database::seed_conflicting_deletion(
+        &storage,
+        "capture-exit-conflict",
+        &a.id,
+        &b.id,
+    );
     drop(storage);
     drop(bootstrap);
 
