@@ -351,9 +351,9 @@ fn compatibility_timeout_is_failed_not_success_and_native_child_is_reaped() {
         &operation,
         &f.record.package_id,
         &f.record.review_hash,
-        // Allow the shell to start under parallel test load. The fixture still
-        // sleeps ten seconds, so this tests the deadline rather than completion.
-        Duration::from_secs(1),
+        // Give the shell time to record its PID under parallel macOS test load.
+        // The ten-second fixture still outlasts this deadline.
+        Duration::from_secs(5),
         &crate::test_support::never_cancelled,
     )
     .unwrap();
