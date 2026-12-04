@@ -108,7 +108,8 @@ def select(names, *, full=False, main=False):
         elif name.startswith(("app/src-tauri/", "crates/", "probes/", ".cargo/")) or name in ("Cargo.toml", "Cargo.lock"):
             checks.add("native")
             languages.add("rust")
-            if name.startswith(("app/src-tauri/src/", "crates/mon-storage/src/", "crates/mon-recording/src/")) or name in FRONTEND_TEST_INPUTS:
+            if name.startswith(("app/src-tauri/src/", "crates/mon-storage/src/", "crates/mon-recording/src/",
+                                "crates/mon-startup/src/")) or name in FRONTEND_TEST_INPUTS:
                 frontend_inputs_changed = True
             if path.suffix == ".swift" or name.startswith("probes/macos-"):
                 languages.add("swift")

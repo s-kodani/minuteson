@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["app/src-tauri", "crates/mon-contracts", "crates/mon-core", "crates/mon-media", "crates/mon-models", "crates/mon-native", "crates/mon-storage", "crates/mon-recording", "crates/mon-capture-ffi", "crates/mon-update-verify"]
+members = ["app/src-tauri", "crates/mon-contracts", "crates/mon-core", "crates/mon-media", "crates/mon-models", "crates/mon-native", "crates/mon-storage", "crates/mon-recording", "crates/mon-startup", "crates/mon-capture-ffi", "crates/mon-update-verify"]
 default-members = ["app/src-tauri"]
 exclude = ["third-party/vendor/flacenc-0.5.1"]
 
@@ -31,6 +31,9 @@ overflow-checks = true
 # Reduce the root package's oversized arm64 test text. All overrides here
 # remain test-only; production profiles and runtime checks stay intact.
 [profile.test.package.mon-desktop]
+opt-level = 1
+
+[profile.test.package.mon-startup]
 opt-level = 1
 
 [profile.test.package.mon-media]

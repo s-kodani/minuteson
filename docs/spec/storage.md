@@ -195,7 +195,7 @@ schema 41 の既知の LF／CRLF チェックサムとSQL構造を照合し、�
 
 排他が取れない、復元元・出力先の実体や容量を確認できない、元の起動設定・DB・確認済みの計画が変化した、引き継げる項目がゼロ、新しいDB・ファイルの検証または同期保存に失敗した場合は、切替を確定しません。
 
-[起動時のデータ復元ボタン](../../app/src/startup-attention.tsx)・[通常画面のデータ復元ボタン](../../app/src/main.tsx)・[起動経路](../../app/src-tauri/src/startup_attention.rs)・[書込みの保護](../../crates/mon-storage/src/storage.rs)・[削除対象の分類](../../crates/mon-storage/src/storage/deletion/fence.rs)・[復元の事前確認](../../crates/mon-storage/src/storage/salvage/inspect.rs)・[切替の条件](../../app/src-tauri/src/bootstrap/salvage.rs)
+[起動時のデータ復元ボタン](../../app/src/startup-attention.tsx)・[通常画面のデータ復元ボタン](../../app/src/main.tsx)・[起動経路](../../app/src-tauri/src/startup_attention.rs)・[起動時の操作可否](../../crates/mon-startup/src/startup_attention.rs)・[書込みの保護](../../crates/mon-storage/src/storage.rs)・[削除対象の分類](../../crates/mon-storage/src/storage/deletion/fence.rs)・[復元の事前確認](../../crates/mon-storage/src/storage/salvage/inspect.rs)・[切替の条件](../../app/src-tauri/src/bootstrap/salvage.rs)
 
 ## ログとプライバシー
 
