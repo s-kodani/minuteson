@@ -213,7 +213,7 @@ Rustの`incremental=false`や`rlib`のみの生成は、既定設定へ自動適
 
 `make check-browser`または`npm --prefix app run test:browser`は合成IPCを使う画面検査です。実機WebView、OS権限、実音声推論とは区別します。
 
-ASR変更時は `python3 tools/mon_rust_tests.py -- asr model_ transcription analysis_flow ipc_acl` で Desktop の接続を、`cargo test --locked -p mon-processing --lib` で解析入力やワーカー実行を確認します。実モデル資材と許可された合成音声がある場合のみ、`MON_ASR_ASSETS=/absolute/assets python3 tools/mon_rust_tests.py native_asr_models -- --ignored`で追加確認します。必要な資材と条件は当該テストの定義を確認してください。
+ASR変更時は `python3 tools/mon_rust_tests.py -- asr model_ transcription analysis_flow ipc_acl` で Desktop の接続を、`cargo test --locked -p mon-processing --lib` で解析入力やワーカー実行を確認します。実モデル資材と許可された合成音声がある場合のみ、`MON_ASR_ASSETS=/absolute/assets cargo test --locked -p mon-processing --lib native_asr_models -- --ignored` で追加確認します。必要な資材と条件は[テストの定義](../../crates/mon-processing/src/transcription/asr.rs)を確認してください。
 
 ## 任意の品質と性能評価
 

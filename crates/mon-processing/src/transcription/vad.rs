@@ -1,4 +1,4 @@
-pub(crate) use mon_models::engine::vad::VadOptions;
+pub use mon_models::engine::vad::VadOptions;
 
 #[cfg(all(test, unix))]
 mod tests {

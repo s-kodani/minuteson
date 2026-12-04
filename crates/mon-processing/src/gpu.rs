@@ -2,12 +2,12 @@
 //! another GPU when resuming a job. The system driver remains user managed.
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct Adapter {
+pub struct Adapter {
     pub name: String,
     pub uuid: String,
 }
 impl Adapter {
-    pub(crate) fn validate(&self) -> bool {
+    pub fn validate(&self) -> bool {
         !self.name.is_empty()
             && self.name.len() <= 256
             && self.uuid.len() == 32
@@ -16,13 +16,13 @@ impl Adapter {
                 .bytes()
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
     }
-    pub(crate) fn available(&self) -> bool {
+    pub fn available(&self) -> bool {
         // Both bundled engines explicitly select Vulkan0. Device reordering
         // must require a new job rather than execute on another adapter.
         self.validate() && adapters().first() == Some(self)
     }
 }
-pub(crate) fn adapters() -> Vec<Adapter> {
+pub fn adapters() -> Vec<Adapter> {
     #[cfg(windows)]
     {
         windows::adapters().unwrap_or_default()

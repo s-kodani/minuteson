@@ -6,8 +6,8 @@ use super::{
     vad::VadOptions,
 };
 use crate::{
-    analysis_worker::job_context::JobContext,
     current_formats::{CONTINUOUS_TRANSCRIPTION, REAZON_CONTINUOUS_MODE},
+    job_context::JobContext,
     local_engine::{resident::Snapshot, OwnedCommand, StableFile},
     storage::{
         model_profiles::jobs::{self as managed, Execution},
@@ -116,7 +116,7 @@ fn required_vad(engine: &AsrConfig) -> Result<VadOptions, String> {
 #[cfg(all(test, windows, target_arch = "x86_64"))]
 #[test]
 fn windows_continuous_vad_requires_the_certified_model_and_runtime() {
-    use crate::model_inspection::Target;
+    use mon_models::package::Target;
 
     let (package, engine) = managed::asr_test_fixture(0, Target::WindowsX86_64);
     let mut runtime: Snapshot = serde_json::from_value(json!({

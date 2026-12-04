@@ -2,10 +2,10 @@
 
 use super::asr::AsrConfig;
 use super::recovery::ReviewRange;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use super::vad;
 use super::{asr, guard, input, recovery, whisper, windows_acceleration, ProcessingError};
-use crate::analysis_worker::job_context::JobContext;
+use crate::job_context::JobContext;
 use crate::storage::model_profiles::jobs::{self as managed, Execution};
 use crate::storage::KnownInput;
 use crate::storage::{
@@ -42,10 +42,10 @@ fn verify_sources(
     Ok(plan)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct StartRequest {
+pub struct StartRequest {
     pub meeting_id: String,
     pub operation_id: String,
     pub executable_path: std::path::PathBuf,
@@ -58,7 +58,7 @@ pub(crate) struct StartRequest {
     pub profile: String,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl StartRequest {
     pub fn enqueue(self, storage: &Storage) -> Result<JobSnapshot, String> {
         let engine = AsrConfig {
@@ -91,17 +91,17 @@ impl StartRequest {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct RetryRequest {
+pub struct RetryRequest {
     pub meeting_id: String,
     pub job_id: String,
     pub operation_id: String,
     pub expected_spec_hash: String,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl RetryRequest {
     pub fn enqueue(self, storage: &Storage) -> Result<JobSnapshot, String> {
         let original = storage.get_job(&self.job_id)?;
@@ -128,8 +128,8 @@ impl RetryRequest {
     }
 }
 
-#[cfg(test)]
-pub(crate) fn retry_preflight(
+#[cfg(any(test, feature = "test-support"))]
+pub fn retry_preflight(
     storage: &Storage,
     original: &JobSnapshot,
     spec: &JobSpec,
@@ -201,7 +201,7 @@ fn verify_saved_outputs(
 // Frozen per job so old checkpoints keep their original decoding settings.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum RecognitionPolicy {
+pub enum RecognitionPolicy {
     GuardedV2,
     AdaptiveRecoveryV3,
     AdapterV1,
@@ -523,8 +523,8 @@ fn planned_units(
     Ok(units)
 }
 
-#[cfg(test)]
-pub(crate) fn enqueue(
+#[cfg(any(test, feature = "test-support"))]
+pub fn enqueue(
     storage: &Storage,
     meeting_id: &str,
     operation_id: &str,
@@ -536,7 +536,7 @@ pub(crate) fn enqueue(
     })
 }
 
-pub(crate) fn enqueue_cancellable(
+pub fn enqueue_cancellable(
     storage: &Storage,
     meeting_id: &str,
     operation_id: &str,
@@ -546,7 +546,7 @@ pub(crate) fn enqueue_cancellable(
 ) -> Result<JobSnapshot, String> {
     storage.require_model_storage()?;
     let verification = crate::local_engine::verification::Scope::join_or_enter(true)?;
-    let audio_verification = crate::audio::reuse::Scope::join_or_enter()?;
+    let audio_verification = mon_media::audio::reuse::Scope::join_or_enter()?;
     if !matches!(profile, "standard" | "high_accuracy") {
         return Err("解析プロファイルが不正です".into());
     }

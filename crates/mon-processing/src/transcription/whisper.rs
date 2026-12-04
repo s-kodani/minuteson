@@ -116,7 +116,7 @@ pub fn parse_output(bytes: &[u8], model: &Path, duration_us: i64) -> Result<Vec<
 // Normalize only machine-generated model-path metadata after the physical
 // output has passed the native parser. Save a separate logical result file;
 // the original native JSON remains intact for inspection.
-pub(crate) fn logical_output(
+pub fn logical_output(
     bytes: &[u8],
     runtime: &Path,
     logical: &Path,
@@ -149,7 +149,7 @@ pub fn run_unit(
 
 // Package compatibility checks execute the package's upstream CLI directly.
 // It reads a complete WAV and does not understand MON's worker range flags.
-pub(crate) fn run_standalone_unit(
+pub fn run_standalone_unit(
     config: &AsrConfig,
     directory: &Path,
     duration_us: i64,
@@ -168,7 +168,7 @@ pub(crate) fn run_standalone_unit(
 
 // Suppress non-speech tokens during decoding, never delete recognized words.
 // The caller fixes this choice in the job, rather than changing old replays.
-pub(crate) fn run_unit_with_suppression(
+pub fn run_unit_with_suppression(
     config: &AsrConfig,
     directory: &Path,
     duration_us: i64,
@@ -221,7 +221,7 @@ fn run(
     }
     if matches!(invocation, Invocation::Standalone) {
         let mut file = File::open(&input.proof.path).map_err(|e| e.to_string())?;
-        let layout = crate::audio::wave::inspect(&mut file, input.proof.size)?;
+        let layout = mon_media::audio::wave::inspect(&mut file, input.proof.size)?;
         if input.first_frame != 0 || input.end_frame != layout.frames {
             return Err("通常版Whisper CLIの動作確認には音声ファイル全体が必要です".into());
         }
@@ -644,7 +644,7 @@ mod tests {
         let unit = root.path().join("model-check-standalone");
         std::fs::create_dir(&unit).unwrap();
         let frames = 160_000;
-        let mut wav = crate::audio::wave::header(frames).unwrap();
+        let mut wav = mon_media::audio::wave::header(frames).unwrap();
         wav.resize(wav.len() + frames as usize * 2, 0);
         std::fs::write(unit.join("input.wav"), wav).unwrap();
         let result = run_standalone_unit(
@@ -666,8 +666,8 @@ mod tests {
     #[test]
     #[ignore = "requires MON_WHISPER_CLI, MON_WHISPER_MODEL and MON_WHISPER_INPUT_CAF"]
     fn real_whisper_cli_reads_converted_caf_and_emits_valid_japanese_segments() {
-        use crate::audio::VerifiedAudio;
-        use crate::playback::{AudioSpan, PreparedAudio};
+        use mon_media::audio::VerifiedAudio;
+        use mon_media::playback::{AudioSpan, PreparedAudio};
         let cli = PathBuf::from(std::env::var("MON_WHISPER_CLI").unwrap());
         let model = PathBuf::from(std::env::var("MON_WHISPER_MODEL").unwrap());
         let input = PathBuf::from(std::env::var("MON_WHISPER_INPUT_CAF").unwrap());

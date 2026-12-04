@@ -5,13 +5,14 @@ use std::path::Path;
 
 const HOST_HEADROOM: u64 = 6 * 1024 * 1024 * 1024;
 pub(super) fn has_host_headroom() -> bool {
-    crate::generation::available_memory().is_ok_and(|available| available >= HOST_HEADROOM)
+    crate::host_memory::available().is_ok_and(|available| available >= HOST_HEADROOM)
 }
 
 fn catalog_medium(model: &Fingerprint) -> bool {
-    let Ok(catalog) = serde_json::from_str::<Value>(include_str!(
-        "../../../../model-catalog/whisper-network.json"
-    )) else {
+    let Ok(catalog) = serde_json::from_str::<Value>(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../app/model-catalog/whisper-network.json"
+    ))) else {
         return false;
     };
     catalog["files"].as_array().is_some_and(|files| {
@@ -24,8 +25,20 @@ fn catalog_medium(model: &Fingerprint) -> bool {
     })
 }
 
-#[cfg(test)]
-thread_local! { pub(in crate::transcription) static FORCE_V4: Cell<bool> = const { Cell::new(false) }; }
+#[cfg(any(test, feature = "test-support"))]
+thread_local! { static FORCE_V4: Cell<bool> = const { Cell::new(false) }; }
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn with_forced_v4<T>(force: bool, run: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            FORCE_V4.with(|flag| flag.set(self.0));
+        }
+    }
+    let _restore = Restore(FORCE_V4.with(|flag| flag.replace(force)));
+    run()
+}
 
 fn choose_worker(runtime: &Snapshot) -> Option<(Snapshot, Backend)> {
     let (worker, backend) = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
@@ -124,7 +137,7 @@ pub(in crate::transcription) fn parameters(
     optimization_version: Option<u32>,
     cancelled: &impl Fn() -> bool,
 ) -> Result<Option<Value>, String> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if FORCE_V4.with(Cell::get) {
         return Ok(None);
     }

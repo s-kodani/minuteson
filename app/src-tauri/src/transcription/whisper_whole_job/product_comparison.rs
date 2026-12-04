@@ -1,8 +1,15 @@
-use super::*;
-use crate::{audio_import, local_engine::resident, storage::Storage};
+use crate::local_engine::Fingerprint;
+use crate::{
+    audio_import,
+    local_engine::resident::{self, Snapshot},
+    storage::{transcription::whisper_whole::Parameters, Storage},
+};
+use mon_processing::transcription::{asr::AsrConfig, vad::VadOptions, with_forced_v4};
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::time::Instant;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::BTreeMap,
     fs::{self, File},
     io::{Read, Seek, SeekFrom, Write},
@@ -123,17 +130,16 @@ fn whisper_whole_product_comparison() {
     let mix_hash = capture(&meeting_wave).sha256;
     let started = Instant::now();
     let job = resident::with_test_bundle(&root, &bundle, || {
-        let previous = admission::FORCE_V4.with(|flag| flag.replace(!expect_whole));
-        let job = super::super::enqueue_cancellable(
-            &storage,
-            &imported.meeting_id,
-            "whisper-product-comparison",
-            engine,
-            "standard",
-            &cancelled,
-        );
-        admission::FORCE_V4.with(|flag| flag.set(previous));
-        job
+        with_forced_v4(!expect_whole, || {
+            super::super::enqueue_cancellable(
+                &storage,
+                &imported.meeting_id,
+                "whisper-product-comparison",
+                engine,
+                "standard",
+                &cancelled,
+            )
+        })
     })
     .unwrap()
     .unwrap();
