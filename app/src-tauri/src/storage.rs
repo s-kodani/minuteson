@@ -52,6 +52,8 @@ mod model_checks;
 mod model_metadata;
 mod model_placements;
 pub(crate) mod model_profiles;
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) mod placement;
 mod playback;
 pub(crate) mod post_analysis;
 mod preferences;
@@ -194,7 +196,7 @@ pub struct Storage {
     #[cfg(any(unix, windows))]
     native_models_root: PathBuf,
     #[cfg(any(target_os = "macos", windows))]
-    restored_models: Option<crate::bootstrap::salvage::ModelBinding>,
+    restored_models: Option<mon_native::root_lease::placement::ModelBinding>,
     #[cfg(any(target_os = "macos", windows))]
     flac_history: Option<std::sync::Arc<recordings::flac::relocation::Aliases>>,
     #[cfg(any(target_os = "macos", windows))]
@@ -394,7 +396,7 @@ impl Storage {
     #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn open_with_model_binding(
         root: PathBuf,
-        binding: crate::bootstrap::salvage::ModelBinding,
+        binding: mon_native::root_lease::placement::ModelBinding,
     ) -> Result<Self, Box<dyn Error>> {
         let models_root = binding.models_root().to_owned();
         Self::open_inner(
@@ -413,7 +415,7 @@ impl Storage {
     pub(crate) fn open_after_direct_move(
         root: PathBuf,
         models_root: PathBuf,
-        binding: Option<crate::bootstrap::salvage::ModelBinding>,
+        binding: Option<mon_native::root_lease::placement::ModelBinding>,
         archive_hash: Option<&str>,
     ) -> Result<Self, Box<dyn Error>> {
         let archive = archive_hash
@@ -433,8 +435,8 @@ impl Storage {
 
     #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn open_with_history(
-        admission: &crate::bootstrap::placement::NativeHistoryAdmission<'_, '_>,
-        restored_models: Option<crate::bootstrap::salvage::ModelBinding>,
+        admission: &dyn placement::HistoryAdmission,
+        restored_models: Option<mon_native::root_lease::placement::ModelBinding>,
     ) -> Result<Self, Box<dyn Error>> {
         admission.verify()?;
         let flac_history = recordings::flac::relocation::admitted_history(admission)?;
@@ -460,8 +462,8 @@ impl Storage {
     pub(crate) fn open_recovered(
         root: PathBuf,
         models: PathBuf,
-        admission: &crate::bootstrap::recovery::Admission,
-        restored_models: Option<crate::bootstrap::salvage::ModelBinding>,
+        admission: &dyn placement::RecoveryAdmission,
+        restored_models: Option<mon_native::root_lease::placement::ModelBinding>,
     ) -> Result<Self, Box<dyn Error>> {
         Self::open_inner(
             root,
@@ -579,13 +581,13 @@ impl Storage {
             std::sync::Arc<recordings::flac::relocation::Aliases>,
         >,
         #[cfg(any(target_os = "macos", windows))] recovery: Option<
-            &crate::bootstrap::recovery::Admission,
+            &dyn placement::RecoveryAdmission,
         >,
         #[cfg(any(target_os = "macos", windows))] reset_guard: Option<
             std::sync::Arc<mon_native::root_lease::RootLease>,
         >,
         #[cfg(any(target_os = "macos", windows))] restored_models: Option<
-            crate::bootstrap::salvage::ModelBinding,
+            mon_native::root_lease::placement::ModelBinding,
         >,
         #[cfg(any(unix, windows))] archived_receipts: Option<&deletion::startup::ArchivedReceipts>,
     ) -> Result<Self, Box<dyn Error>> {

@@ -6,7 +6,8 @@ use super::intent::{
     removal::{self, renewal},
 };
 use super::{Entry, Snapshot};
-use crate::{analysis_worker::data_maintenance::DataMaintenanceLease, storage::Storage};
+use crate::storage::Storage;
+use mon_core::operation::MaintenanceAdmission;
 use rusqlite::params;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -118,7 +119,7 @@ impl Target {
         &self,
         storage: &Storage,
         root: &Path,
-        lease: &DataMaintenanceLease,
+        lease: &dyn MaintenanceAdmission,
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
         active(lease, check)?;
@@ -153,7 +154,7 @@ pub(crate) struct Prepared {
     root: PathBuf,
     target: Target,
 }
-fn active(lease: &DataMaintenanceLease, check: &impl Fn() -> bool) -> Result<(), String> {
+fn active(lease: &dyn MaintenanceAdmission, check: &impl Fn() -> bool) -> Result<(), String> {
     lease.validate_model_deletion()?;
     if check() {
         Err("モデル削除の操作を停止しました。既に消したファイルは復元しません".into())
@@ -396,7 +397,7 @@ impl Prepared {
         root: PathBuf,
         operation: String,
         target: Target,
-        lease: &DataMaintenanceLease,
+        lease: &dyn MaintenanceAdmission,
         check: &impl Fn() -> bool,
     ) -> Result<Self, String> {
         active(lease, check)?;
@@ -424,7 +425,7 @@ impl Prepared {
         root: &Path,
         package: &str,
         review: &str,
-        lease: &DataMaintenanceLease,
+        lease: &dyn MaintenanceAdmission,
         check: &impl Fn() -> bool,
     ) -> Result<Self, String> {
         active(lease, check)?;
@@ -449,7 +450,7 @@ impl Prepared {
         root: &Path,
         package: &str,
         review: &str,
-        lease: &DataMaintenanceLease,
+        lease: &dyn MaintenanceAdmission,
         check: &impl Fn() -> bool,
     ) -> Result<Self, String> {
         active(lease, check)?;
@@ -479,7 +480,7 @@ impl Prepared {
         storage: &Storage,
         root: &Path,
         operation: &str,
-        lease: &DataMaintenanceLease,
+        lease: &dyn MaintenanceAdmission,
         check: &impl Fn() -> bool,
     ) -> Result<Self, String> {
         active(lease, check)?;
@@ -506,7 +507,7 @@ impl Prepared {
     pub(crate) fn refresh(
         &mut self,
         storage: &Storage,
-        lease: &DataMaintenanceLease,
+        lease: &dyn MaintenanceAdmission,
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
         active(lease, check)?;
@@ -542,7 +543,7 @@ impl Prepared {
     pub(crate) fn review_remaining(
         &mut self,
         storage: &Storage,
-        lease: &DataMaintenanceLease,
+        lease: &dyn MaintenanceAdmission,
         confirmation: &str,
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
@@ -570,7 +571,7 @@ impl Prepared {
     pub(crate) fn execute(
         &mut self,
         storage: &Storage,
-        lease: &DataMaintenanceLease,
+        lease: &dyn MaintenanceAdmission,
         confirmation: &str,
         include_unregistered: bool,
         check: &impl Fn() -> bool,
@@ -617,7 +618,7 @@ impl Prepared {
     fn execute_inner(
         &mut self,
         storage: &Storage,
-        lease: &DataMaintenanceLease,
+        lease: &dyn MaintenanceAdmission,
         include: bool,
         check: &impl Fn() -> bool,
         progress: &impl Fn(&str),
@@ -693,7 +694,7 @@ impl Prepared {
     pub(crate) fn keep(
         &mut self,
         storage: &Storage,
-        lease: &DataMaintenanceLease,
+        lease: &dyn MaintenanceAdmission,
         confirmation: &str,
         check: &impl Fn() -> bool,
     ) -> Result<Receipt, String> {

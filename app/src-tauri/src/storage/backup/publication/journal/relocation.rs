@@ -1,8 +1,8 @@
 //! In-memory translation only: never rewrite an immutable restore intent or
 //! grant ownership to unregistered, missing, or substituted source objects.
 use super::*;
-use crate::bootstrap::placement::Placement;
 use crate::storage::backup::{relocation::NativeSnapshot, scratch::binding::Record};
+use crate::storage::placement::PlacementEvidence;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -106,7 +106,7 @@ pub(super) fn start_local_scope(
 }
 pub(in crate::storage::backup) fn build(
     snapshot: &NativeSnapshot<'_>,
-    placement: &Placement<'_>,
+    placement: &dyn PlacementEvidence,
     origin: &str,
     check: &impl Fn() -> bool,
 ) -> Result<Vec<Record>, String> {

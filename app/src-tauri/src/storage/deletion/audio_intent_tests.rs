@@ -1,6 +1,7 @@
 //! Synthetic Storage, files and real scheduler leases only; no user audio/IPC.
 use super::super::tests::Fixture;
 use super::*;
+use crate::analysis_worker::data_maintenance::DataMaintenanceLease;
 use crate::analysis_worker::AnalysisController;
 use crate::storage::deletion::audio::require_source;
 use std::cell::Cell;

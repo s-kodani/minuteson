@@ -242,7 +242,7 @@ impl ControlHandoff<'_, '_> {
         &self,
         operation: &str,
         target: &Path,
-        placement: &crate::bootstrap::placement::Placement<'_>,
+        placement: &dyn crate::storage::placement::PlacementEvidence,
         cancelled: &impl Fn() -> bool,
     ) -> Result<RegistryImage, String> {
         self.verify(cancelled)?;

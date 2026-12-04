@@ -1,7 +1,8 @@
 //! Durable audio-only consent. Proof-slot names encode observations, NEVER
 //! filesystem targets. This module does not delete files or historical rows.
 use super::{audio, Census, Disposition, Snapshot};
-use crate::{analysis_worker::data_maintenance::DataMaintenanceLease, storage::Storage};
+use crate::storage::Storage;
+use mon_core::operation::MaintenanceAdmission;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -60,7 +61,7 @@ fn hash_valid(s: &str) -> bool {
         && s.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
-fn active(lease: &DataMaintenanceLease, check: &impl Fn() -> bool) -> Result<(), String> {
+fn active(lease: &dyn MaintenanceAdmission, check: &impl Fn() -> bool) -> Result<(), String> {
     lease.validate_active()?;
     if check() {
         Err("音声だけの削除の操作を取り消しました。未処理の対象と文書履歴を保持します".into())
@@ -241,7 +242,7 @@ impl Prepared {
         &self,
         storage: &Storage,
         db: &Connection,
-        lease: &DataMaintenanceLease,
+        lease: &dyn MaintenanceAdmission,
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
         active(lease, check)?;
@@ -265,7 +266,7 @@ impl Prepared {
     pub(crate) fn verify_current(
         &self,
         storage: &Storage,
-        lease: &DataMaintenanceLease,
+        lease: &dyn MaintenanceAdmission,
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
         active(lease, check)?;
@@ -493,7 +494,7 @@ pub(crate) fn prepare(
     operation: &str,
     confirmed: &Census,
     policy: Policy,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
 ) -> Result<Prepared, String> {
     prepare_inner(storage, operation, confirmed, policy, lease, check, &|_| {})
@@ -504,7 +505,7 @@ fn prepare_inner(
     operation: &str,
     confirmed: &Census,
     policy: Policy,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
     event: &impl Fn(&str),
 ) -> Result<Prepared, String> {
@@ -590,7 +591,7 @@ fn prepare_inner(
 pub(crate) fn keep_unstarted(
     storage: &Storage,
     operation: &str,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
 ) -> Result<(), String> {
     keep_inner(storage, operation, lease, check, &|_| {})
@@ -598,7 +599,7 @@ pub(crate) fn keep_unstarted(
 fn keep_inner(
     storage: &Storage,
     operation: &str,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
     event: &impl Fn(&str),
 ) -> Result<(), String> {

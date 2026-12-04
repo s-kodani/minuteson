@@ -3,9 +3,9 @@
 //! its owned placement. Persisted facts are admitted behind bootstrap's live
 //! placement lease, and cannot mint either capability or delete consent.
 use super::*;
-use crate::bootstrap::placement::{NativeHistoryAdmission, Placement};
 use crate::storage::audio_publication::cleanup::relocation as cleanup_history;
 use crate::storage::backup::relocation::NativeSnapshot;
+use crate::storage::placement::{HistoryAdmission, PlacementEvidence};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -439,7 +439,7 @@ impl Source {
     pub(in crate::storage) fn bind_destination(
         &self,
         snapshot: &NativeSnapshot<'_>,
-        placement: &Placement<'_>,
+        placement: &dyn PlacementEvidence,
         operation: &str,
         cancelled: &impl Fn() -> bool,
     ) -> Result<Destination, String> {
@@ -520,7 +520,7 @@ struct Control {
     excluded_area: String,
 }
 pub(in crate::storage) fn admitted_history(
-    admission: &NativeHistoryAdmission<'_, '_>,
+    admission: &dyn HistoryAdmission,
 ) -> Result<Option<Arc<Aliases>>, String> {
     admission.verify()?;
     let saved = admission.control()?;

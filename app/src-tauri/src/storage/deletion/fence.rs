@@ -1,5 +1,6 @@
 //! Persistent deletion admission. Ordinary writes never clear a pending intent.
 use crate::storage::Storage;
+use mon_core::operation::MaintenanceAdmission;
 use rusqlite::{
     hooks::{AuthAction, AuthContext, Authorization},
     Connection,
@@ -620,7 +621,7 @@ pub(super) fn write_audio_prepared<'a>(
     storage: &'a Storage,
     db: &'a mut Connection,
     confirmed: &super::audio::intent::Prepared,
-    lease: &crate::analysis_worker::data_maintenance::DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
 ) -> Result<Writer<'a>, String> {
     lease.validate_active()?;
@@ -633,7 +634,7 @@ pub(super) fn write_audio_reconfirmation<'a>(
     storage: &'a Storage,
     db: &'a mut Connection,
     review: &super::audio::intent::reconfirmation::Review,
-    lease: &crate::analysis_worker::data_maintenance::DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
 ) -> Result<Writer<'a>, String> {
     lease.validate_active()?;
@@ -647,7 +648,7 @@ pub(super) fn write_audio_renewal<'a>(
     storage: &'a Storage,
     db: &'a mut Connection,
     review: &super::audio::intent::removal::renewal::Review,
-    lease: &crate::analysis_worker::data_maintenance::DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
 ) -> Result<Writer<'a>, String> {
     lease.validate_active()?;
@@ -660,7 +661,7 @@ pub(super) fn write_audio_removal<'a>(
     storage: &'a Storage,
     db: &'a mut Connection,
     receipt: &super::audio::intent::removal::Receipt,
-    lease: &crate::analysis_worker::data_maintenance::DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
 ) -> Result<Writer<'a>, String> {
     lease.validate_active()?;
@@ -674,7 +675,7 @@ pub(super) fn write_model_prepared<'a>(
     storage: &'a Storage,
     db: &'a mut Connection,
     confirmed: &super::models::intent::Prepared,
-    lease: &crate::analysis_worker::data_maintenance::DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
 ) -> Result<Writer<'a>, String> {
     lease.validate_model_deletion()?;
     confirmed.verify_saved(db)?;
@@ -687,7 +688,7 @@ pub(super) fn write_model_reconfirmation<'a>(
     db: &'a mut Connection,
     review: &super::models::intent::removal::renewal::Review,
     confirmed: &super::models::intent::removal::Receipt,
-    lease: &crate::analysis_worker::data_maintenance::DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
 ) -> Result<Writer<'a>, String> {
     lease.validate_model_deletion()?;
@@ -708,7 +709,7 @@ pub(super) fn write_model_removal<'a>(
     storage: &'a Storage,
     db: &'a mut Connection,
     confirmed: &super::models::intent::removal::Receipt,
-    lease: &crate::analysis_worker::data_maintenance::DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
 ) -> Result<Writer<'a>, String> {
     lease.validate_model_deletion()?;
     confirmed.verify_saved(db)?;

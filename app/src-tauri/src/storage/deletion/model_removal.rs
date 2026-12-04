@@ -4,10 +4,8 @@ use super::super::{hash_file, usages, Entry, Observation};
 use super::{active, read_with_progress, Prepared};
 use crate::storage::deletion::fs::NativeProof as _;
 use crate::storage::deletion::fs::{Directory, Proof};
-use crate::{
-    analysis_worker::data_maintenance::DataMaintenanceLease,
-    storage::{self, Storage},
-};
+use crate::storage::{self, Storage};
+use mon_core::operation::MaintenanceAdmission;
 use rusqlite::{params, Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path, sync::atomic::Ordering};
@@ -149,7 +147,7 @@ impl Receipt {
     pub(in crate::storage::deletion::models) fn verify_live(
         &self,
         storage: &Storage,
-        lease: &DataMaintenanceLease,
+        lease: &dyn MaintenanceAdmission,
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
         active(lease, check)?;
@@ -282,7 +280,7 @@ impl Receipt {
         storage: &Storage,
         db: &Connection,
         next: Progress,
-        lease: &DataMaintenanceLease,
+        lease: &dyn MaintenanceAdmission,
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
         active(lease, check)?;
@@ -528,7 +526,7 @@ fn save_unlocked(
     storage: &Storage,
     r: &mut Receipt,
     next: Progress,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
 ) -> Result<(), String> {
     let mut db = storage.connection.observed_lock()?;
@@ -539,7 +537,7 @@ fn save_unlocked(
 fn resolve_unlocked(
     storage: &Storage,
     r: &Receipt,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
 ) -> Result<(), String> {
     let mut db = storage.connection.observed_lock()?;
@@ -551,7 +549,7 @@ fn resolve_unlocked(
 pub(crate) fn start(
     storage: &Storage,
     operation: &str,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
 ) -> Result<Receipt, String> {
     active(lease, check)?;
@@ -628,7 +626,7 @@ pub(crate) fn start(
 fn run_directory(
     storage: &Storage,
     r: &mut Receipt,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
     event: &impl Fn(&str),
 ) -> Result<(), String> {
@@ -697,7 +695,7 @@ fn run_directory(
 pub(crate) fn run(
     storage: &Storage,
     operation: &str,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
 ) -> Result<Receipt, String> {
     run_inner(storage, operation, lease, check, &|_| {})
@@ -705,7 +703,7 @@ pub(crate) fn run(
 fn run_inner(
     storage: &Storage,
     operation: &str,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
     event: &impl Fn(&str),
 ) -> Result<Receipt, String> {
@@ -853,7 +851,7 @@ pub(in crate::storage) fn deleted(db: &Connection, package: &str) -> Result<bool
 pub(in crate::storage::deletion::models) fn run_observed(
     storage: &Storage,
     operation: &str,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
     event: &impl Fn(&str),
 ) -> Result<Receipt, String> {

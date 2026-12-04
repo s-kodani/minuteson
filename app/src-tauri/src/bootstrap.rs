@@ -436,7 +436,7 @@ pub(crate) struct Bootstrap {
     selected_identity: Identity,
     initial_origin: Origin,
     models_root: PathBuf,
-    restored_models: Option<salvage::ModelBinding>,
+    restored_models: Option<mon_native::root_lease::placement::ModelBinding>,
     invalid_salvage_journal: Option<(String, Option<salvage::Observed>)>,
     state: Mutex<State>,
     restart_required: std::sync::atomic::AtomicBool,

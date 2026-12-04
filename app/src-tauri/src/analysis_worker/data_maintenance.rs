@@ -647,6 +647,24 @@ impl DataMaintenanceLease {
     }
 }
 
+impl mon_core::operation::MaintenanceAdmission for DataMaintenanceLease {
+    fn validate_active(&self) -> Result<(), String> {
+        DataMaintenanceLease::validate_active(self)
+    }
+
+    fn validate_meeting(&self, meeting: &str) -> Result<(), String> {
+        DataMaintenanceLease::validate_meeting(self, meeting)
+    }
+
+    fn validate_model_deletion(&self) -> Result<(), String> {
+        DataMaintenanceLease::validate_model_deletion(self)
+    }
+
+    fn cancelled(&self) -> bool {
+        DataMaintenanceLease::cancelled(self)
+    }
+}
+
 impl Drop for DataMaintenanceLease {
     fn drop(&mut self) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());

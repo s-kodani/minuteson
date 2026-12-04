@@ -8,7 +8,8 @@ use rusqlite::{params, Connection, OpenFlags};
 use std::collections::BTreeMap;
 
 pub(super) mod activation;
-pub(crate) use activation::NativeHistoryAdmission;
+use crate::storage::placement::PlacementEvidence;
+pub(crate) use crate::storage::placement::Progress;
 mod history;
 
 const SCHEMA: &str = "
@@ -78,17 +79,6 @@ impl Drop for PlacementLock {
         let _ = self.0.unlock();
     }
 }
-#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Progress {
-    pub operation_id: String,
-    pub target: PathBuf,
-    pub state: String,
-    pub expected_paths: usize,
-    pub owned_paths: usize,
-    pub verified_paths: usize,
-}
-
 // Not deserializable. Activation rechecks source, payload and recovery history.
 pub(crate) struct Placement<'a> {
     bootstrap: &'a Bootstrap,
@@ -110,6 +100,32 @@ pub(crate) struct Placement<'a> {
     lock_path: PathBuf,
     lock_proof: ControlProof,
 }
+impl PlacementEvidence for Placement<'_> {
+    fn verify(
+        &self,
+        snapshot: &NativeSnapshot<'_>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(), String> {
+        Placement::verify(self, snapshot, &cancelled)
+    }
+
+    fn verify_handoff(
+        &self,
+        handoff: &ControlHandoff<'_, '_>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(), String> {
+        Placement::verify_handoff(self, handoff, &cancelled)
+    }
+
+    fn owned_path(&self, path: &str) -> Result<Option<Metadata>, String> {
+        Placement::owned_path(self, path)
+    }
+
+    fn progress(&self) -> Result<Progress, String> {
+        Placement::progress(self)
+    }
+}
+
 fn check(cancelled: &impl Fn() -> bool) -> Result<(), String> {
     if cancelled() {
         Err("移動先への配置を中断しました。旧保存先と途中コピーを保持します".into())

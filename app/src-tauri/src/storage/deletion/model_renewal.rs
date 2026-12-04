@@ -4,8 +4,9 @@ use super::super as intent;
 use super::super::super as models;
 use super::{active, Phase, Prepared, Progress, Receipt};
 use crate::storage::deletion::fs::{Directory, Identity};
-use crate::{analysis_worker::data_maintenance::DataMaintenanceLease, storage::Storage};
+use crate::storage::Storage;
 use models::{Entry, Observation};
+use mon_core::operation::MaintenanceAdmission;
 use rusqlite::{params, Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -476,7 +477,7 @@ impl Review {
     pub(in crate::storage::deletion::models) fn verify_live(
         &self,
         storage: &Storage,
-        lease: &DataMaintenanceLease,
+        lease: &dyn MaintenanceAdmission,
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
         active(lease, check)?;
@@ -522,7 +523,7 @@ impl Review {
 pub(crate) fn review(
     storage: &Storage,
     operation: &str,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
 ) -> Result<Review, String> {
     active(lease, check)?;
@@ -570,7 +571,7 @@ pub(crate) fn accept(
     review: &Review,
     expected_hash: &str,
     include_unregistered: bool,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
 ) -> Result<Receipt, String> {
     accept_inner(
@@ -588,7 +589,7 @@ fn accept_inner(
     review: &Review,
     expected_hash: &str,
     include_unregistered: bool,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
     event: &impl Fn(&str),
 ) -> Result<Receipt, String> {
@@ -735,7 +736,7 @@ pub(crate) fn accept_observed(
     storage: &Storage,
     review: &Review,
     include_unregistered: bool,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
     event: &impl Fn(&str),
 ) -> Result<Receipt, String> {

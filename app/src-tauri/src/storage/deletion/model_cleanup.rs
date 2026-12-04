@@ -2,10 +2,8 @@
 //! this journal never fences unrelated meeting writes. Every unlink still uses
 //! the shared descriptor-relative, proof-checked deletion capability.
 use super::{Directory, Entry, Observation, Proof, Snapshot};
-use crate::{
-    analysis_worker::data_maintenance::DataMaintenanceLease, model_placement::CatalogEntry,
-    storage::Storage,
-};
+use crate::{model_placement::CatalogEntry, storage::Storage};
+use mon_core::operation::MaintenanceAdmission;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -198,7 +196,7 @@ fn save(
     storage: &Storage,
     journal: &Journal,
     previous: Option<&Journal>,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
 ) -> Result<(), String> {
     active(storage, lease, check)?;
@@ -229,7 +227,7 @@ fn save(
 }
 fn active(
     storage: &Storage,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
 ) -> Result<(), String> {
     lease.validate_model_deletion()?;
@@ -496,7 +494,7 @@ fn verify_remaining(
 fn run_legacy(
     storage: &Storage,
     j: &mut Journal,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
 ) -> Result<(), String> {
     active(storage, lease, check)?;
@@ -701,7 +699,7 @@ pub(crate) fn execute(
     root: &Path,
     targets: Vec<Target>,
     job: &Job,
-    lease: &DataMaintenanceLease,
+    lease: &dyn MaintenanceAdmission,
 ) -> Result<(), String> {
     let check = || lease.cancelled();
     let mut keepers = BTreeMap::new();
