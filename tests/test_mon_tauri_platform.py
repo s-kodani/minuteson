@@ -102,7 +102,7 @@ class TauriPlatformTests(unittest.TestCase):
 
     def test_input_status_reason_lists_match_macos_helper_and_readers_per_input(self):
         swift = (ROOT / "probes/macos-capture/Sources/MONMacOSCapture/InputStatus.swift").read_text(encoding="utf8")
-        rust = (TAURI / "src/input_status.rs").read_text(encoding="utf8")
+        rust = (ROOT / "crates/mon-recording/src/input_status.rs").read_text(encoding="utf8")
         typescript = (ROOT / "app/src/recording-input-state.ts").read_text(encoding="utf8")
 
         swift_lists = re.search(
