@@ -107,6 +107,26 @@ class NativeCiTests(unittest.TestCase):
             call(swift_command, cwd=storage_package, env=self.environment, check=False),
         ])
 
+    def test_quick_suite_filters_both_desktop_and_storage_libraries(self):
+        storage_package = self.root / "crates/mon-storage"
+        storage_package.mkdir(parents=True)
+        (storage_package / "Cargo.toml").write_text("[package]\nname = 'mon-storage'\n", encoding="utf-8")
+        storage_executable = self.executable.with_name("storage.exe")
+        storage_executable.touch()
+        suite = MagicMock(return_value=0)
+        with patch.object(native, "build_library_tests", side_effect=[
+                (0, [self.executable], []), (0, [storage_executable], [])]), \
+                patch.dict("sys.modules", {"tools.mon_rust_suites": SimpleNamespace(run_suite=suite)}), \
+                patch.object(native.subprocess, "run") as run:
+            self.assertEqual(native.run_native_tests(self.root, suite="quick", threads=4), 0)
+        # Inserting the storage executable must not turn the desktop library into
+        # an unfiltered "other target" run.
+        run.assert_not_called()
+        self.assertEqual(suite.call_args_list, [
+            call(storage_executable, cwd=storage_package, env=self.environment, suite="quick", threads=4),
+            call(self.executable, cwd=self.package, env=self.environment, suite="quick", threads=4),
+        ])
+
     def test_build_failure_preserves_exit_code_and_never_launches_tests(self):
         with self.cargo([], code=101), patch.object(native.subprocess, "run") as run:
             self.assertEqual(native.run_native_tests(self.root, swift_fixture=True), 101)
