@@ -8,6 +8,7 @@ use crate::{
     storage::RecordingConfig,
 };
 use serde_json::{json, Value};
+use std::os::unix::fs::PermissionsExt;
 
 fn row(
     controller: &ArchivedInputs,
