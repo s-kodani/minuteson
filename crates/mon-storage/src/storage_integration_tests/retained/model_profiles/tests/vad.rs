@@ -15,8 +15,7 @@ fn tuning(f: &Fixture, index: usize, options: VadOptions) -> Result<ApplyPreview
         &|| false,
     )
 }
-#[test]
-fn vad_tuning_is_atomic_and_keeps_fixed_jobs_and_other_settings() {
+pub fn vad_tuning_is_atomic_and_keeps_fixed_jobs_and_other_settings() {
     let mut f = Fixture::new();
     let i = f.add(Engine::Whisper, true, false);
     let options = VadOptions {
@@ -122,8 +121,7 @@ fn vad_tuning_is_atomic_and_keeps_fixed_jobs_and_other_settings() {
     )
     .is_err());
 }
-#[test]
-fn vad_tuning_rejects_foreign_engine_invalid_ranges_and_cancellation() {
+pub fn vad_tuning_rejects_foreign_engine_invalid_ranges_and_cancellation() {
     let mut f = Fixture::new();
     let i = f.add(Engine::Sherpa, true, false);
     f.apply(i, ProfileName::Standard);

@@ -284,8 +284,8 @@ impl Storage {
             .map_err(|_| "DBロックを取得できません")?;
         read_flow(&db, meeting)
     }
-    #[cfg(test)]
-    pub(crate) fn ensure_analysis_flow(&self, meeting: &str) -> Result<AnalysisFlow, String> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn ensure_analysis_flow(&self, meeting: &str) -> Result<AnalysisFlow, String> {
         let mut db = self
             .connection
             .lock()

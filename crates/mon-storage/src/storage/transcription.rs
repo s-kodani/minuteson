@@ -6,7 +6,11 @@ pub mod continuous_runs;
 pub(crate) mod known;
 pub mod whisper_whole;
 
-// Retained integration tests hosted by mon-desktop `storage_integration_tests::retained::tests` (transcription_tests.rs).
+// Retained integration tests hosted by mon-desktop `storage_integration_tests::retained`.
+// Bodies stay here so they can read private recording rows. Desktop tests call them.
+#[cfg(all(feature = "test-support", unix))]
+#[path = "../storage_integration_tests/retained/transcription_tests.rs"]
+pub mod tests;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]

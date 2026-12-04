@@ -3,9 +3,11 @@
 mod hosted_admission;
 mod real_admission;
 
+#[cfg(all(test, unix))]
+mod desktop_hooks;
 #[cfg(test)]
 mod fixtures;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod retained;
 
 mod meeting_access;

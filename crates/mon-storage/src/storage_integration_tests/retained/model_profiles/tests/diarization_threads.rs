@@ -14,8 +14,7 @@ fn tuning(f: &Fixture, index: usize, threads: u32) -> Result<ApplyPreview, Strin
     )
 }
 
-#[test]
-fn cpu_thread_tuning_is_atomic_idempotent_and_keeps_models_quality_and_other_profiles() {
+pub fn cpu_thread_tuning_is_atomic_idempotent_and_keeps_models_quality_and_other_profiles() {
     let mut f = Fixture::new();
     let index = f.add(Engine::Sherpa, true, false);
     f.apply(index, ProfileName::Standard);
@@ -81,8 +80,7 @@ fn cpu_thread_tuning_is_atomic_idempotent_and_keeps_models_quality_and_other_pro
     );
 }
 
-#[test]
-fn cpu_thread_tuning_rejects_invalid_counts_other_models_and_changed_conditions() {
+pub fn cpu_thread_tuning_rejects_invalid_counts_other_models_and_changed_conditions() {
     let mut f = Fixture::new();
     let index = f.add(Engine::Sherpa, true, false);
     assert!(tuning(&f, index, 8).is_err(), "must already be selected");

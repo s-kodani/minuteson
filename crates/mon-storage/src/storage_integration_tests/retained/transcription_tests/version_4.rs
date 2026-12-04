@@ -21,8 +21,7 @@ for line in sys.stdin:
  print(json.dumps({'protocol':1,'id':r['id'],'op':'done'}),flush=True)
 "#;
 
-#[test]
-fn new_jobs_still_freeze_v4_for_whisper_and_reazon_speech() {
+pub fn new_jobs_still_freeze_v4_for_whisper_and_reazon_speech() {
     use mon_models::{engine::asr::BackendBinding, manifest::TRANSDUCER};
 
     let tmp = tempfile::tempdir().unwrap();
@@ -147,8 +146,7 @@ fn assert_original_spec(storage: &Storage, meeting: &str, config: &AsrConfig, jo
     assert_eq!(job.total_units, Some(2));
 }
 
-#[test]
-fn v4_fixed_bytes_cold_resume_and_retry_preserve_edited_results() {
+pub fn v4_fixed_bytes_cold_resume_and_retry_preserve_edited_results() {
     let (_tmp, root, runtime) = worker_fixture(WORKER);
     let (storage, meeting, config) = fixture(&root, 124);
     let admission = Admission::enter(runtime.clone());

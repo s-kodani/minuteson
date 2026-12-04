@@ -466,7 +466,7 @@ fn deletion_relocation_anchor_rejects_a_device_change_after_admission() {
     assert!(aliases.verify_anchor(&aliases.target, &changed).is_err());
 }
 
-#[cfg(all(any(test, feature = "test-support"), target_os = "macos"))]
+#[cfg(all(test, target_os = "macos"))]
 #[test]
 fn model_relocation_anchor_rejects_a_device_change_after_admission() {
     let mut aliases = synthetic_aliases();
@@ -687,7 +687,7 @@ fn private_wal_snapshot(
         let mut input = source.try_clone().map_err(|e| e.to_string())?;
         input.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
         let mut output = snapshot.create_file(name)?;
-        #[cfg(all(test, unix))]
+        #[cfg(all(any(test, feature = "test-support"), unix))]
         if name == "meetings.sqlite3" {
             read_copy_checkpoint("database_registered", snapshot.path());
         }
@@ -710,7 +710,7 @@ fn private_wal_snapshot(
             copied = copied
                 .checked_add(count as u64)
                 .ok_or("読取用コピーの容量が範囲外です")?;
-            #[cfg(all(test, unix))]
+            #[cfg(all(any(test, feature = "test-support"), unix))]
             if name == "meetings.sqlite3" {
                 read_copy_checkpoint("database_chunk", snapshot.path());
             }
@@ -721,7 +721,7 @@ fn private_wal_snapshot(
         crate::native_fs::sync_handle(&output).map_err(|e| e.to_string())?;
         verify_inspection_files(root, files)?;
     }
-    #[cfg(all(test, unix))]
+    #[cfg(all(any(test, feature = "test-support"), unix))]
     read_copy_checkpoint("wal_copied", snapshot.path());
     // SQLite may rebuild the WAL index, but only inside the owned copy. Record
     // its empty inode before SQLite can write any shared-memory payload.
@@ -729,13 +729,13 @@ fn private_wal_snapshot(
         .create_file("meetings.sqlite3-shm")?
         .sync_all()
         .map_err(|e| e.to_string())?;
-    #[cfg(all(test, unix))]
+    #[cfg(all(any(test, feature = "test-support"), unix))]
     read_copy_checkpoint("index_registered", snapshot.path());
     verify_inspection_files(root, files)?;
     Ok(snapshot)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(any(test, feature = "test-support"), unix))]
 fn read_copy_checkpoint(label: &str, path: &Path) {
     if std::env::var("MON_SYNTHETIC_READ_COPY_CHECKPOINT")
         .ok()
@@ -751,7 +751,7 @@ fn read_copy_checkpoint(label: &str, path: &Path) {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(any(test, feature = "test-support"), unix))]
 fn publish_read_copy_ready(
     marker: &Path,
     path: &Path,
@@ -794,4 +794,8 @@ fn verify_registry_unchanged(
     admission.verify()
 }
 
-// Retained integration tests hosted by mon-desktop `storage_integration_tests::retained::tests` (deletion/relocation/receiver/startup_admission_tests.rs).
+// Bodies stay in this module so they can use the private admission reader.
+// Desktop tests on macOS call them after installing the real controller.
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+#[path = "../../../../storage_integration_tests/retained/deletion/relocation/receiver/startup_admission_tests.rs"]
+pub mod tests;

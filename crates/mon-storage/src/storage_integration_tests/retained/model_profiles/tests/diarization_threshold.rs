@@ -15,8 +15,7 @@ fn tuning(f: &Fixture, index: usize, threshold: u32) -> Result<ApplyPreview, Str
     )
 }
 
-#[test]
-fn automatic_merge_tuning_is_bound_atomic_and_keeps_started_jobs_and_other_settings() {
+pub fn automatic_merge_tuning_is_bound_atomic_and_keeps_started_jobs_and_other_settings() {
     let mut f = Fixture::new();
     let index = f.add(Engine::Sherpa, true, false);
     f.apply(index, ProfileName::Standard);
@@ -77,8 +76,7 @@ fn automatic_merge_tuning_is_bound_atomic_and_keeps_started_jobs_and_other_setti
     );
 }
 
-#[test]
-fn automatic_merge_tuning_rejects_unselected_models_forgery_stale_input_and_cancellation() {
+pub fn automatic_merge_tuning_rejects_unselected_models_forgery_stale_input_and_cancellation() {
     let mut f = Fixture::new();
     let index = f.add(Engine::Sherpa, true, false);
     assert!(tuning(&f, index, 1300).is_err());

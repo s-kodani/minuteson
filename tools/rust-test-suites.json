@@ -130,7 +130,7 @@
       "reason": "Native root cutover repeatedly copies full databases, installs history, injects publication faults and SIGKILLs before/after admission; basic bootstrap and placement tests remain quick."
     },
     {
-      "prefix": "storage::deletion::relocation::receiver::startup_admission::tests::",
+      "prefix": "storage_integration_tests::retained::startup_admission::",
       "reason": "Native read-only startup admission builds owned WAL snapshots, corrupts file/control combinations and SIGKILLs each WAL-copy checkpoint before a cold bootstrap reopen."
     },
     {

@@ -95,8 +95,7 @@ fn minutes_start(f: &Fixture) -> crate::generation::StartRequest {
     }
 }
 
-#[test]
-fn minutes_admission_uses_sealed_metadata_and_worker_rejects_missing_model_before_inference() {
+pub fn minutes_admission_uses_sealed_metadata_and_worker_rejects_missing_model_before_inference() {
     let mut f = Fixture::new();
     ready(&mut f);
     let expected = llama(&f).0;
@@ -142,8 +141,7 @@ fn minutes_admission_uses_sealed_metadata_and_worker_rejects_missing_model_befor
         .is_none());
 }
 
-#[test]
-fn minutes_admission_rejects_unselected_paths_and_changed_settings_without_file_reads() {
+pub fn minutes_admission_rejects_unselected_paths_and_changed_settings_without_file_reads() {
     let mut f = Fixture::new();
     ready(&mut f);
     let mut start = minutes_start(&f);
@@ -261,8 +259,7 @@ pub(super) fn publication_fixture() -> (
     (f.root, f.app_data, f.storage, f.meeting, ids)
 }
 
-#[test]
-fn managed_jobs_all_three_engines_bind_partial_or_complete_profile_without_running_a_trial() {
+pub fn managed_jobs_all_three_engines_bind_partial_or_complete_profile_without_running_a_trial() {
     let mut f = Fixture::new();
     ready(&mut f);
     let calls = (0..3).map(|i| f.executed(i)).collect::<Vec<_>>();
@@ -300,8 +297,7 @@ fn managed_jobs_all_three_engines_bind_partial_or_complete_profile_without_runni
         .is_some());
 }
 
-#[test]
-fn managed_jobs_current_model_vad_executable_library_manifest_and_trial_artifact_mutations_cannot_enqueue(
+pub fn managed_jobs_current_model_vad_executable_library_manifest_and_trial_artifact_mutations_cannot_enqueue(
 ) {
     for target in [
         "model.bin",
@@ -355,8 +351,7 @@ fn managed_jobs_current_model_vad_executable_library_manifest_and_trial_artifact
         .is_err());
 }
 
-#[test]
-fn managed_jobs_stale_numeric_settings_manual_paths_other_profile_and_cancellation_cannot_bypass_application(
+pub fn managed_jobs_stale_numeric_settings_manual_paths_other_profile_and_cancellation_cannot_bypass_application(
 ) {
     let mut f = Fixture::new();
     let i = f.add(Engine::Whisper, true, false);
@@ -410,8 +405,7 @@ fn managed_jobs_stale_numeric_settings_manual_paths_other_profile_and_cancellati
         .is_some());
 }
 
-#[test]
-fn managed_jobs_transaction_gate_rejects_removed_or_forged_proof_and_head_changes_for_all_three_engines(
+pub fn managed_jobs_transaction_gate_rejects_removed_or_forged_proof_and_head_changes_for_all_three_engines(
 ) {
     let mut f = Fixture::new();
     ready(&mut f);
@@ -483,8 +477,7 @@ fn managed_jobs_transaction_gate_rejects_removed_or_forged_proof_and_head_change
     }
 }
 
-#[test]
-fn managed_jobs_fixed_execution_and_same_operation_survive_head_settings_and_trial_changes() {
+pub fn managed_jobs_fixed_execution_and_same_operation_survive_head_settings_and_trial_changes() {
     let mut f = Fixture::new();
     ready(&mut f);
     let jobs = enqueue_all(&f);
@@ -547,9 +540,8 @@ fn managed_jobs_fixed_execution_and_same_operation_survive_head_settings_and_tri
     );
 }
 
-#[test]
-fn managed_jobs_runtime_refuses_mutated_package_before_any_child_process_and_preserves_fixed_spec()
-{
+pub fn managed_jobs_runtime_refuses_mutated_package_before_any_child_process_and_preserves_fixed_spec(
+) {
     let mut f = Fixture::new();
     let i = f.add(Engine::Whisper, true, false);
     f.apply(i, ProfileName::Standard);
@@ -588,8 +580,7 @@ fn managed_jobs_runtime_refuses_mutated_package_before_any_child_process_and_pre
     assert_eq!(f.storage.fixed_job_input(&job.id).unwrap(), original);
 }
 
-#[test]
-fn managed_jobs_flow_freezes_both_engines_and_handoffs_use_old_proof_after_new_application() {
+pub fn managed_jobs_flow_freezes_both_engines_and_handoffs_use_old_proof_after_new_application() {
     let mut f = Fixture::new();
     ready(&mut f);
     f.storage.ensure_analysis_flow(&f.meeting).unwrap();
@@ -642,8 +633,7 @@ fn managed_jobs_flow_freezes_both_engines_and_handoffs_use_old_proof_after_new_a
         .is_err());
 }
 
-#[test]
-fn cpu_thread_tuning_keeps_started_flow_conditions_and_new_jobs_use_new_threads() {
+pub fn cpu_thread_tuning_keeps_started_flow_conditions_and_new_jobs_use_new_threads() {
     let mut f = Fixture::new();
     ready(&mut f);
     f.storage.ensure_analysis_flow(&f.meeting).unwrap();
@@ -728,8 +718,7 @@ fn cpu_thread_tuning_keeps_started_flow_conditions_and_new_jobs_use_new_threads(
     assert_eq!(spec.parameters["diarization"]["engine"]["threads"], 8);
 }
 
-#[test]
-fn managed_jobs_portable_decoder_accepts_other_supported_target_but_rejects_tampered_hash_roles_and_mixed_paths(
+pub fn managed_jobs_portable_decoder_accepts_other_supported_target_but_rejects_tampered_hash_roles_and_mixed_paths(
 ) {
     let mut f = Fixture::new();
     let i = f.add(Engine::Whisper, true, false);
@@ -798,8 +787,7 @@ fn managed_jobs_portable_decoder_accepts_other_supported_target_but_rejects_tamp
     .is_err());
 }
 
-#[test]
-fn managed_jobs_retry_all_three_engines_keeps_old_conditions_after_profile_changes() {
+pub fn managed_jobs_retry_all_three_engines_keeps_old_conditions_after_profile_changes() {
     let mut f = Fixture::new();
     ready(&mut f);
     let jobs = enqueue_all(&f);
@@ -858,8 +846,7 @@ fn managed_jobs_retry_all_three_engines_keeps_old_conditions_after_profile_chang
     }
 }
 
-#[test]
-fn managed_jobs_plan_save_rechecks_current_head_and_never_commits_a_stale_plan() {
+pub fn managed_jobs_plan_save_rechecks_current_head_and_never_commits_a_stale_plan() {
     let mut f = Fixture::new();
     ready(&mut f);
     let flow = f.storage.ensure_analysis_flow(&f.meeting).unwrap();
@@ -894,8 +881,8 @@ fn managed_jobs_plan_save_rechecks_current_head_and_never_commits_a_stale_plan()
     assert_eq!(saved.lock_version, flow.lock_version);
 }
 
-#[test]
-fn managed_jobs_diarization_and_minutes_runtime_reject_untracked_library_mutation_before_launch() {
+pub fn managed_jobs_diarization_and_minutes_runtime_reject_untracked_library_mutation_before_launch(
+) {
     for index in [1, 2] {
         let mut f = Fixture::new();
         ready(&mut f);
@@ -955,8 +942,7 @@ fn managed_jobs_diarization_and_minutes_runtime_reject_untracked_library_mutatio
     }
 }
 
-#[test]
-fn automatic_merge_tuning_keeps_started_flow_conditions_and_new_jobs_use_new_threshold() {
+pub fn automatic_merge_tuning_keeps_started_flow_conditions_and_new_jobs_use_new_threshold() {
     let mut f = Fixture::new();
     ready(&mut f);
     f.storage.ensure_analysis_flow(&f.meeting).unwrap();

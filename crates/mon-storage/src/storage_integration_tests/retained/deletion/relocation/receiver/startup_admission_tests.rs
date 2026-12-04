@@ -48,8 +48,7 @@ fn files(path: &Path) -> Vec<Option<Vec<u8>>> {
     })
     .collect()
 }
-#[test]
-fn deletion_startup_admission_requires_current_immutable_hash_and_rejects_old_shape() {
+pub fn deletion_startup_admission_requires_current_immutable_hash_and_rejects_old_shape() {
     use crate::{
         analysis_worker::AnalysisController, storage::deletion::operations, storage::Storage,
     };
@@ -134,8 +133,7 @@ fn deletion_startup_admission_requires_current_immutable_hash_and_rejects_old_sh
         .is_err());
     records(&db, &current).unwrap();
 }
-#[test]
-fn deletion_startup_admission_checkpointed_wal_mode_and_uri_characters_create_no_controls() {
+pub fn deletion_startup_admission_checkpointed_wal_mode_and_uri_characters_create_no_controls() {
     let base = tempfile::tempdir().unwrap();
     let path = base.path().join("owned ? # 日本語 %");
     std::fs::create_dir(&path).unwrap();
@@ -162,7 +160,7 @@ fn deletion_startup_admission_checkpointed_wal_mode_and_uri_characters_create_no
 
 fn crashed_wal(path: &Path) {
     let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "storage::deletion::relocation::receiver::startup_admission::tests::deletion_startup_admission_wal_child", "--ignored", "--nocapture"])
+            .args(["--exact", "storage_integration_tests::retained::startup_admission::deletion_startup_admission_wal_child", "--ignored", "--nocapture"])
             .env("MON_SYNTHETIC_STARTUP_WAL_ROOT", path).output().unwrap();
     assert!(
         output.status.success(),
@@ -171,8 +169,7 @@ fn crashed_wal(path: &Path) {
     );
 }
 
-#[test]
-fn deletion_startup_admission_crashed_wal_committed_frames_are_read_without_control_mutation() {
+pub fn deletion_startup_admission_crashed_wal_committed_frames_are_read_without_control_mutation() {
     for shm in [false, true] {
         let base = tempfile::tempdir().unwrap();
         let path = base.path().canonicalize().unwrap();
@@ -219,8 +216,8 @@ fn deletion_startup_admission_crashed_wal_committed_frames_are_read_without_cont
     }
 }
 
-#[test]
-fn read_cache_sigkill_during_owned_wal_copy_reopens_bootstrap_and_preserves_source_and_meeting() {
+pub fn read_cache_sigkill_during_owned_wal_copy_reopens_bootstrap_and_preserves_source_and_meeting()
+{
     use std::os::unix::process::ExitStatusExt;
     use std::time::{Duration, Instant};
     struct Child(std::process::Child);
@@ -262,7 +259,7 @@ fn read_cache_sigkill_during_owned_wal_copy_reopens_bootstrap_and_preserves_sour
         let retained = std::fs::read(source.join("retained.shm")).unwrap();
         let ready = config.join("synthetic-read-ready");
         let child = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "storage::deletion::relocation::receiver::startup_admission::tests::read_cache_sigkill_copy_child", "--ignored", "--nocapture"])
+                .args(["--exact", "storage_integration_tests::retained::startup_admission::read_cache_sigkill_copy_child", "--ignored", "--nocapture"])
                 .env("MON_SYNTHETIC_READ_COPY_CONFIG", &config)
                 .env("MON_SYNTHETIC_READ_COPY_LEGACY", &legacy_path)
                 .env("MON_SYNTHETIC_READ_COPY_SOURCE", &source)
@@ -340,8 +337,7 @@ fn read_cache_sigkill_during_owned_wal_copy_reopens_bootstrap_and_preserves_sour
     }
 }
 
-#[test]
-fn read_copy_ready_marker_is_complete_at_publication_and_never_overwrites_existing_material() {
+pub fn read_copy_ready_marker_is_complete_at_publication_and_never_overwrites_existing_material() {
     let base = tempfile::tempdir().unwrap();
     let marker = base.path().join("ready");
     let snapshot = base.path().join(".mon-read-cache/.mon-stage-synthetic");
@@ -365,9 +361,7 @@ fn read_copy_ready_marker_is_complete_at_publication_and_never_overwrites_existi
     assert_eq!(std::fs::read_dir(base.path()).unwrap().count(), 1);
 }
 
-#[test]
-#[ignore = "child process only; owned synthetic read-copy checkpoint required"]
-fn read_cache_sigkill_copy_child() {
+pub fn read_cache_sigkill_copy_child() {
     let env_path = |name| PathBuf::from(std::env::var_os(name).expect("owned synthetic path"));
     let config = env_path("MON_SYNTHETIC_READ_COPY_CONFIG");
     let legacy = env_path("MON_SYNTHETIC_READ_COPY_LEGACY");
@@ -388,8 +382,8 @@ fn read_cache_sigkill_copy_child() {
     panic!("requested checkpoint did not hold the child");
 }
 
-#[test]
-fn deletion_startup_admission_orphan_index_or_rollback_journal_refuses_without_recovery_writes() {
+pub fn deletion_startup_admission_orphan_index_or_rollback_journal_refuses_without_recovery_writes()
+{
     for kind in ["wal", "rollback"] {
         let base = tempfile::tempdir().unwrap();
         let path = base.path().canonicalize().unwrap();
@@ -412,8 +406,7 @@ fn deletion_startup_admission_orphan_index_or_rollback_journal_refuses_without_r
     }
 }
 
-#[test]
-fn deletion_startup_admission_control_appearance_after_anchor_is_not_adopted() {
+pub fn deletion_startup_admission_control_appearance_after_anchor_is_not_adopted() {
     let base = tempfile::tempdir().unwrap();
     let path = base.path().canonicalize().unwrap();
     let db = Connection::open(path.join("meetings.sqlite3")).unwrap();
@@ -427,8 +420,7 @@ fn deletion_startup_admission_control_appearance_after_anchor_is_not_adopted() {
     assert_eq!(files(&path), before);
 }
 
-#[test]
-fn deletion_startup_admission_file_content_change_during_read_is_rejected_without_repair() {
+pub fn deletion_startup_admission_file_content_change_during_read_is_rejected_without_repair() {
     for name in [
         "meetings.sqlite3",
         "meetings.sqlite3-wal",
@@ -459,9 +451,7 @@ fn deletion_startup_admission_file_content_change_during_read_is_rejected_withou
     }
 }
 
-#[test]
-#[ignore = "child process only; synthetic WAL fixture handoff required"]
-fn deletion_startup_admission_wal_child() {
+pub fn deletion_startup_admission_wal_child() {
     let path = std::env::var_os("MON_SYNTHETIC_STARTUP_WAL_ROOT").expect("owned synthetic root");
     let db = Connection::open(PathBuf::from(path).join("meetings.sqlite3")).unwrap();
     db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE synthetic(value TEXT); INSERT INTO synthetic VALUES('committed in WAL only');").unwrap();

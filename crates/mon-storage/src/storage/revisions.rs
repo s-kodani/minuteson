@@ -61,8 +61,8 @@ impl Storage {
     }
 
     #[allow(dead_code)]
-    #[cfg(test)]
-    pub fn verify_analysis_content_hash(&self, revision_id: &str) -> Result<bool, String> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn verify_analysis_content_hash(&self, revision_id: &str) -> Result<bool, String> {
         let mut connection = self
             .connection
             .lock()

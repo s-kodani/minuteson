@@ -1,18 +1,19 @@
 use super::*;
 use crate::model_inspection::{PackageFile, PackageManifest, Target};
+use crate::storage::test_support::transcription::pending_fixture;
 use mon_native::file_verification::Fingerprint;
 use std::os::unix::fs::PermissionsExt;
 
 #[path = "tests/diarization_threads.rs"]
-mod diarization_threads;
+pub mod diarization_threads;
 #[path = "tests/diarization_threshold.rs"]
-mod diarization_threshold;
+pub mod diarization_threshold;
 #[path = "tests/jobs.rs"]
-mod jobs;
+pub mod jobs;
 #[path = "tests/portable.rs"]
-mod portable;
+pub mod portable;
 #[path = "tests/vad.rs"]
-mod vad;
+pub mod vad;
 
 pub(in crate::storage) fn publication_fixture() -> (
     tempfile::TempDir,
@@ -69,8 +70,7 @@ impl Fixture {
     fn with_tracks(seconds: i64, two: bool) -> Self {
         let root = tempfile::tempdir().unwrap();
         let app_data = tempfile::tempdir().unwrap();
-        let (storage, meeting, engine) =
-            super::super::transcription::tests::pending_fixture(root.path(), seconds);
+        let (storage, meeting, engine) = pending_fixture(root.path(), seconds);
         if two {
             let relative = PathBuf::from("meetings")
                 .join(&meeting)
@@ -370,8 +370,7 @@ printf 'OfflineSpeakerDiarizationConfig(segmentation=OfflineSpeakerSegmentationM
     }
 }
 
-#[test]
-fn profile_application_three_engines_keep_parameters_other_profiles_meetings_and_fixed_jobs() {
+pub fn profile_application_three_engines_keep_parameters_other_profiles_meetings_and_fixed_jobs() {
     let mut f = Fixture::new();
     let baseline = f.storage.fixed_job_input(&f.baseline.id).unwrap();
     let meetings = f.storage.list_meetings().unwrap();
@@ -483,8 +482,7 @@ fn profile_application_three_engines_keep_parameters_other_profiles_meetings_and
     assert_eq!(reopened.fixed_job_input(&f.baseline.id).unwrap(), baseline);
 }
 
-#[test]
-fn profile_application_high_accuracy_is_separate_and_exact_retry_does_not_duplicate_or_overwrite_newer_head(
+pub fn profile_application_high_accuracy_is_separate_and_exact_retry_does_not_duplicate_or_overwrite_newer_head(
 ) {
     let mut f = Fixture::new();
     let index = f.add(Engine::Llama, true, false);
@@ -542,8 +540,7 @@ fn profile_application_high_accuracy_is_separate_and_exact_retry_does_not_duplic
     assert_eq!(f.count("model_profiles"), 2);
 }
 
-#[test]
-fn profile_application_stale_settings_head_or_altered_review_cannot_write() {
+pub fn profile_application_stale_settings_head_or_altered_review_cannot_write() {
     for condition in ["preferences", "head", "review", "digest", "identity"] {
         let mut f = Fixture::new();
         let index = f.add(Engine::Whisper, true, false);
@@ -593,8 +590,7 @@ fn profile_application_stale_settings_head_or_altered_review_cannot_write() {
     }
 }
 
-#[test]
-fn profile_application_transaction_failure_and_late_cancellation_roll_back_preferences_components_and_heads(
+pub fn profile_application_transaction_failure_and_late_cancellation_roll_back_preferences_components_and_heads(
 ) {
     for fail in [true, false] {
         let mut f = Fixture::new();
@@ -663,9 +659,8 @@ fn profile_application_transaction_failure_and_late_cancellation_roll_back_prefe
     }
 }
 
-#[test]
-fn profile_application_missing_failed_or_nonlatest_compatibility_never_executes_or_becomes_applied()
-{
+pub fn profile_application_missing_failed_or_nonlatest_compatibility_never_executes_or_becomes_applied(
+) {
     for condition in ["missing", "failed", "superseded", "cancelled"] {
         let mut f = Fixture::new();
         let index = f.add(Engine::Llama, condition != "missing", condition == "failed");
@@ -711,8 +706,8 @@ fn profile_application_missing_failed_or_nonlatest_compatibility_never_executes_
     }
 }
 
-#[test]
-fn profile_application_rechecks_current_model_and_trial_artifacts_without_changing_original_data() {
+pub fn profile_application_rechecks_current_model_and_trial_artifacts_without_changing_original_data(
+) {
     for condition in ["model", "artifact", "link", "pre_cancel"] {
         let mut f = Fixture::new();
         let index = f.add(Engine::Llama, true, false);
@@ -754,8 +749,7 @@ fn profile_application_rechecks_current_model_and_trial_artifacts_without_changi
     }
 }
 
-#[test]
-fn profile_application_manual_preferences_and_new_trials_mark_configuration_outdated_without_rewriting_history(
+pub fn profile_application_manual_preferences_and_new_trials_mark_configuration_outdated_without_rewriting_history(
 ) {
     let mut f = Fixture::new();
     let index = f.add(Engine::Llama, true, false);
@@ -812,8 +806,8 @@ fn profile_application_manual_preferences_and_new_trials_mark_configuration_outd
     }
 }
 
-#[test]
-fn profile_application_corrupted_heads_and_rehashed_invalid_component_are_not_silently_repaired() {
+pub fn profile_application_corrupted_heads_and_rehashed_invalid_component_are_not_silently_repaired(
+) {
     for condition in [
         "missing_head",
         "head_hash",
@@ -889,8 +883,7 @@ fn profile_application_corrupted_heads_and_rehashed_invalid_component_are_not_si
     }
 }
 
-#[test]
-fn profile_application_current_reopen_keeps_settings_and_backup_excludes_profile_history() {
+pub fn profile_application_current_reopen_keeps_settings_and_backup_excludes_profile_history() {
     let mut f = Fixture::new();
     let index = f.add(Engine::Llama, true, false);
     let before = f.storage.list_meetings().unwrap();
@@ -950,8 +943,7 @@ fn profile_application_current_reopen_keeps_settings_and_backup_excludes_profile
     assert_eq!(reopened.model_profiles().unwrap()[1], view);
 }
 
-#[test]
-fn profile_application_backup_maintenance_blocks_publication_and_later_application_preserves_snapshot(
+pub fn profile_application_backup_maintenance_blocks_publication_and_later_application_preserves_snapshot(
 ) {
     let mut f = Fixture::new();
     let index = f.add(Engine::Whisper, true, false);
@@ -995,8 +987,7 @@ fn profile_application_backup_maintenance_blocks_publication_and_later_applicati
     );
 }
 
-#[test]
-fn asr_models_switch_in_the_same_profile_and_execute_the_common_pipeline() {
+pub fn asr_models_switch_in_the_same_profile_and_execute_the_common_pipeline() {
     let mut f = Fixture::new();
     f.storage.acquire_local_inference_job().unwrap().unwrap();
     crate::transcription::process(&f.storage, &f.baseline.id, &|| false, &|_| {})
@@ -1026,9 +1017,8 @@ fn asr_models_switch_in_the_same_profile_and_execute_the_common_pipeline() {
     assert!(profile.components.iter().any(|c| c.engine == Engine::Asr));
     let plan = crate::analysis_flow::prepare(&f.storage, "standard", &|| false).unwrap();
     assert_eq!(
-        crate::transcription::asr::adapter(&plan.whisper)
+        crate::transcription::asr_descriptor(&plan.whisper)
             .unwrap()
-            .descriptor()
             .id,
         mon_models::manifest::TRANSDUCER
     );

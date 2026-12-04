@@ -19,6 +19,9 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub mod startup_admission;
+#[cfg(not(all(feature = "test-support", target_os = "macos")))]
 mod startup_admission;
 pub(in crate::storage) use startup_admission::admitted_history;
 pub(in crate::storage) use startup_admission::inspect_rebinding;

@@ -95,7 +95,7 @@ impl Storage {
             .map_err(|_| "DBロックを取得できません")?;
         load(&db)
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn save_minutes_preferences(
         &self,
         expected: i64,

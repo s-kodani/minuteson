@@ -9,10 +9,9 @@ use std::os::unix::fs::PermissionsExt;
 #[path = "transcription_tests/known_tests.rs"]
 pub(crate) mod known_tests;
 #[path = "transcription_tests/version_4.rs"]
-mod version_4;
+pub mod version_4;
 
-#[test]
-fn transcription_continuous_publication_is_atomic_and_does_not_resume_staged_output() {
+pub fn transcription_continuous_publication_is_atomic_and_does_not_resume_staged_output() {
     let temp = tempfile::tempdir().unwrap();
     let (storage, meeting, _) = fixture(temp.path(), 4);
     storage
@@ -107,8 +106,7 @@ pub(crate) fn fixture(root: &Path, seconds: i64) -> (Storage, String, AsrConfig)
     (storage, meeting, config)
 }
 
-#[test]
-fn guarded_transcription_finishes_with_review_ranges_instead_of_publishing_repetition() {
+pub fn guarded_transcription_finishes_with_review_ranges_instead_of_publishing_repetition() {
     let root = tempfile::tempdir().unwrap();
     let (storage, meeting, mut config) = fixture(root.path(), 4);
     let repeated = serde_json::json!({
@@ -142,8 +140,7 @@ fn guarded_transcription_finishes_with_review_ranges_instead_of_publishing_repet
 /// Capture inputs before the explicit canonical-WAV publication boundary.
 use crate::storage::test_support::transcription::pending_fixture;
 
-#[test]
-fn corrected_source_is_sealed_in_new_jobs_and_legacy_plan_bytes_keep_their_shape() {
+pub fn corrected_source_is_sealed_in_new_jobs_and_legacy_plan_bytes_keep_their_shape() {
     let root = tempfile::tempdir().unwrap();
     let (storage, meeting, config) = pending_fixture(root.path(), 4);
     let legacy = crate::storage::audio_publication::inputs::read(
@@ -213,8 +210,7 @@ fn corrected_source_is_sealed_in_new_jobs_and_legacy_plan_bytes_keep_their_shape
     assert!(!candidate.is_empty());
 }
 
-#[test]
-fn corrected_sealed_input_ignores_retired_piecewise_clock_after_publication() {
+pub fn corrected_sealed_input_ignores_retired_piecewise_clock_after_publication() {
     let root = tempfile::tempdir().unwrap();
     let (storage, meeting, config) = pending_fixture(root.path(), 4);
     {
@@ -263,8 +259,7 @@ fn corrected_sealed_input_ignores_retired_piecewise_clock_after_publication() {
     );
 }
 
-#[test]
-fn retry_after_engine_failure_reuses_only_durable_units_and_preserves_edits() {
+pub fn retry_after_engine_failure_reuses_only_durable_units_and_preserves_edits() {
     let root = tempfile::tempdir().unwrap();
     let (storage, meeting, mut config) = fixture(root.path(), 124);
     let gate = root.path().join("fail-second-unit");
@@ -378,8 +373,7 @@ fn retry_after_engine_failure_reuses_only_durable_units_and_preserves_edits() {
     assert_eq!(config["attempt"], 2);
 }
 
-#[test]
-fn retry_preflight_rejects_changed_files_and_checkpoint_without_new_job() {
+pub fn retry_preflight_rejects_changed_files_and_checkpoint_without_new_job() {
     for change in ["source", "model", "result", "checkpoint", "meeting", "hash"] {
         let root = tempfile::tempdir().unwrap();
         let (storage, meeting, config) = fixture(root.path(), 124);
@@ -454,8 +448,7 @@ fn retry_preflight_rejects_changed_files_and_checkpoint_without_new_job() {
     }
 }
 
-#[test]
-fn durable_units_pause_resume_and_publish_a_candidate_without_replacing_edits() {
+pub fn durable_units_pause_resume_and_publish_a_candidate_without_replacing_edits() {
     let directory = tempfile::tempdir().unwrap();
     let (storage, meeting, config) = fixture(directory.path(), 124);
     let job = enqueue(&storage, &meeting, "operation", config.clone(), "standard").unwrap();
@@ -551,8 +544,7 @@ fn durable_units_pause_resume_and_publish_a_candidate_without_replacing_edits() 
     );
 }
 
-#[test]
-fn changed_source_model_and_checkpointed_output_are_rejected() {
+pub fn changed_source_model_and_checkpointed_output_are_rejected() {
     for change in ["source", "model", "result", "spec", "pcm_reference"] {
         let directory = tempfile::tempdir().unwrap();
         let (storage, meeting, config) = fixture(directory.path(), 124);
@@ -636,8 +628,7 @@ fn changed_source_model_and_checkpointed_output_are_rejected() {
     }
 }
 
-#[test]
-fn user_pause_is_not_resumed_by_recording_and_candidate_completion_is_atomic() {
+pub fn user_pause_is_not_resumed_by_recording_and_candidate_completion_is_atomic() {
     let directory = tempfile::tempdir().unwrap();
     let (storage, meeting, config) = fixture(directory.path(), 4);
     let job = enqueue(&storage, &meeting, "operation", config, "standard").unwrap();
@@ -698,9 +689,7 @@ fn user_pause_is_not_resumed_by_recording_and_candidate_completion_is_atomic() {
     );
 }
 
-#[test]
-#[ignore = "requires MON_WHISPER_CLI, MON_WHISPER_MODEL and MON_WHISPER_INPUT_CAF"]
-fn real_whisper_worker_persists_output_checkpoint_and_candidate() {
+pub fn real_whisper_worker_persists_output_checkpoint_and_candidate() {
     use crate::audio::VerifiedAudio;
     let directory = tempfile::tempdir().unwrap();
     let (storage, meeting, mut config) = fixture(directory.path(), 4);
@@ -870,8 +859,7 @@ fn real_whisper_worker_persists_output_checkpoint_and_candidate() {
     eprintln!("real whisper.cpp worker integration: {} verified utterances, 1 durable unit, candidate adopted manually; cancelled job retried with all result assets reused and current edits preserved", view.utterances.len());
 }
 
-#[test]
-fn resident_transcription_keeps_durable_units_across_cold_resume() {
+pub fn resident_transcription_keeps_durable_units_across_cold_resume() {
     use crate::local_engine::resident::tests::{fixture as worker_fixture, Admission};
     let script = r#"import sys,json,os,pathlib
 for line in sys.stdin:

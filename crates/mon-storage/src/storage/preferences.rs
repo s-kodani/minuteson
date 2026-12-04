@@ -53,8 +53,8 @@ impl Storage {
         load(&connection)
     }
 
-    #[cfg(test)]
-    pub(crate) fn save_analysis_preferences(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn save_analysis_preferences(
         &self,
         expected_version: i64,
         payload: AnalysisPreferences,

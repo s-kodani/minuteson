@@ -955,3 +955,8 @@ pub(in crate::storage) fn current_packages(db: &Connection) -> Result<BTreeSet<S
 #[cfg(any(test, feature = "test-support"))]
 #[path = "../storage_integration_tests/retained/model_profiles/availability_tests.rs"]
 pub(in crate::storage) mod availability_tests;
+// Bodies stay in this module so they can use private profile rows. Desktop
+// tests install the real controllers and call the functions below.
+#[cfg(all(feature = "test-support", unix))]
+#[path = "../storage_integration_tests/retained/model_profiles/tests.rs"]
+pub mod tests;

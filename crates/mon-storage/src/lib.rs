@@ -31,3 +31,15 @@ pub mod analysis_worker {
         pub use crate::test_support::admission::Lease as DataMaintenanceLease;
     }
 }
+
+/// Desktop-only controllers used by retained storage tests. The product build
+/// does not enable `test-support`, so these modules stay out of the app binary.
+#[cfg(all(feature = "test-support", unix))]
+pub mod desktop_suite;
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub(crate) use desktop_suite::bootstrap;
+#[cfg(all(feature = "test-support", unix))]
+pub(crate) use desktop_suite::{
+    analysis_flow, diarization, generation, local_engine, model_application, model_compatibility,
+    transcription,
+};

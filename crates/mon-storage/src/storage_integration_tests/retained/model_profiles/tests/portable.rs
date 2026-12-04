@@ -1,6 +1,6 @@
 use super::*;
-use crate::model_download_recipe::RecipeExt;
 use crate::storage::model_profiles::portable::{export, Catalog};
+use mon_models::recipe::RecipeExt;
 use serde_json::{json, Value};
 
 fn catalog(f: &Fixture) -> Catalog {
@@ -16,8 +16,7 @@ fn decode(value: Value) -> Result<Catalog, String> {
     Ok(catalog)
 }
 
-#[test]
-fn portable_catalog_retains_download_origin_without_availability_or_current_host_execution() {
+pub fn portable_catalog_retains_download_origin_without_availability_or_current_host_execution() {
     let mut f = Fixture::new();
     let index = f.add(Engine::Whisper, false, false);
     let mut record = f.packages[index].record.clone();
@@ -36,18 +35,18 @@ fn portable_catalog_retains_download_origin_without_availability_or_current_host
         &record.files,
     )
     .unwrap();
-    let recipe = crate::model_download_recipe::Recipe {
+    let recipe = mon_models::recipe::Recipe {
         schema_version: 4,
         manifest: record.manifest.clone(),
         sources: record
             .manifest
             .files
             .iter()
-            .map(|file| crate::model_download_recipe::DownloadSource {
+            .map(|file| mon_models::recipe::DownloadSource {
                 relative_path: file.relative_path.clone(),
                 url: format!("https://example.com/{}", file.relative_path),
                 archive: (file.role == crate::model_inspection::Role::Executable).then(|| {
-                    crate::model_download_recipe::ArchiveMember {
+                    mon_models::recipe::ArchiveMember {
                         format: "tar".into(),
                         expected_size: 4096,
                         expected_hash: mon_core::hash::sha256_hex(b"synthetic origin archive"),
@@ -99,8 +98,7 @@ fn portable_catalog_retains_download_origin_without_availability_or_current_host
     assert!(historical.validate().is_err());
 }
 
-#[test]
-fn portable_model_catalog_preserves_unused_packages_all_versions_and_both_numeric_profiles_without_paths_or_execution(
+pub fn portable_model_catalog_preserves_unused_packages_all_versions_and_both_numeric_profiles_without_paths_or_execution(
 ) {
     let mut f = Fixture::new();
     for engine in [Engine::Whisper, Engine::Sherpa, Engine::Llama] {
@@ -198,8 +196,7 @@ fn portable_model_catalog_preserves_unused_packages_all_versions_and_both_numeri
     );
 }
 
-#[test]
-fn portable_model_catalog_rejects_unknown_fields_hash_roles_missing_packages_duplicate_heads_and_invalid_numeric_conditions(
+pub fn portable_model_catalog_rejects_unknown_fields_hash_roles_missing_packages_duplicate_heads_and_invalid_numeric_conditions(
 ) {
     let mut f = Fixture::new();
     let whisper = f.add(Engine::Whisper, true, false);
@@ -292,8 +289,7 @@ fn portable_model_catalog_rejects_unknown_fields_hash_roles_missing_packages_dup
     }
 }
 
-#[test]
-fn portable_model_catalog_rejects_corrupt_unused_package_but_current_backup_is_independent() {
+pub fn portable_model_catalog_rejects_corrupt_unused_package_but_current_backup_is_independent() {
     let mut f = Fixture::new();
     let index = f.add(Engine::Whisper, false, false);
     let output = tempfile::tempdir().unwrap();
@@ -318,8 +314,8 @@ fn portable_model_catalog_rejects_corrupt_unused_package_but_current_backup_is_i
         .is_ok());
 }
 
-#[test]
-fn portable_model_catalog_checks_superseded_profile_and_never_repairs_it_or_changes_current_head() {
+pub fn portable_model_catalog_checks_superseded_profile_and_never_repairs_it_or_changes_current_head(
+) {
     let mut f = Fixture::new();
     let whisper = f.add(Engine::Whisper, true, false);
     let llama = f.add(Engine::Llama, true, false);
@@ -344,8 +340,7 @@ fn portable_model_catalog_checks_superseded_profile_and_never_repairs_it_or_chan
     assert_eq!(threads, 0);
 }
 
-#[test]
-fn portable_model_catalog_cancellation_is_read_only_and_defaults_are_complete_without_managed_models(
+pub fn portable_model_catalog_cancellation_is_read_only_and_defaults_are_complete_without_managed_models(
 ) {
     let f = Fixture::new();
     let initial = catalog(&f);
