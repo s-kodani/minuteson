@@ -559,6 +559,57 @@ static void valid_late_qpc_keeps_its_original_timing(){
   test.finish();
 }
 
+static void microphone_preparation_timeout_keeps_system_connected(){
+  Directory directory;
+  product::Lane mic(directory.path/L"microphone.wav",1),system(directory.path/L"system.wav",2);
+  system.binding.connected();
+  const auto system_status=system.binding.status(),system_history=system.binding.history();
+  struct Gate {std::mutex mutex;std::condition_variable changed;bool open=false;};
+  auto gate=std::make_shared<Gate>();
+  const auto started=GetTickCount64(),expires=started+product::PreparationSchedule::timeout_ms;
+  mic.preparation_schedule.begin(started);
+  mic.binding.began();
+  mic.preparation=std::make_unique<product::NativePreparation>([gate](auto){
+    std::unique_lock lock(gate->mutex);
+    gate->changed.wait_for(lock,std::chrono::seconds(5),[&]{return gate->open;});
+    return product::PreparedInput{};
+  });
+
+  mic.check_preparation_timeout(expires-1);
+  require(mic.binding.state=="reconnecting","microphone timed out before its deadline");
+  mic.check_preparation_timeout(expires);
+  const auto status=mic.binding.status();
+  require(status["state"]=="disconnected"&&status["reason"]=="device_disconnected"
+    &&status["sourceEpoch"]==1&&status["interruptions"]==1,
+    "microphone timeout published an invalid or permanent failure");
+  require(mic.binding.events.size()==1&&mic.binding.events[0]["status"]==status,
+    "microphone timeout history disagrees with the published state");
+  require(mic.preparation_schedule.initial_resolved&&mic.preparation_schedule.cancelled
+    &&mic.input_retry.failures==1&&mic.input_retry.retry_at>expires*1000000ULL,
+    "microphone timeout did not schedule reacquisition");
+  require(!mic.preparation_schedule.may_start(mic.input_retry.retry_at/1000000ULL)
+    &&!mic.preparation->finished(),"microphone retry can overlap the outstanding preparation");
+  mic.check_preparation_timeout(expires+1);
+  require(mic.input_retry.failures==1,"cancelled preparation was counted as another timeout");
+  {
+    std::lock_guard lock(gate->mutex);
+    gate->open=true;
+  }
+  gate->changed.notify_all();
+  const auto deadline=GetTickCount64()+5000;
+  while(!mic.preparation->finished()&&GetTickCount64()<deadline)Sleep(1);
+  require(mic.preparation->finished()&&!mic.preparation->take(),
+    "cancelled microphone preparation remained pending or offered a late result");
+  require(system.binding.status()==system_status&&system.binding.history()==system_history,
+    "microphone timeout changed the healthy system lane");
+
+  system.preparation_schedule.begin(started);
+  system.binding.began();
+  system.check_preparation_timeout(expires);
+  require(system.binding.state=="unavailable"&&system.binding.reason=="acquisition_timeout",
+    "system preparation timeout changed its state or reason");
+}
+
 static void stop_waits_for_cancelled_preparation_cleanup(){
   Directory directory;product::Lane lane(directory.path/L"microphone.wav",1);
   struct Counts {std::atomic<unsigned> disposed{0};std::atomic<bool> entered{false};};
@@ -696,6 +747,7 @@ int wmain(int argc,wchar_t** argv){try{
   repeated_microphone_gaps_and_reconnects_preserve_live_wav();
   repeated_same_stream_system_gaps_preserve_live_wav();
   valid_late_qpc_keeps_its_original_timing();
+  microphone_preparation_timeout_keeps_system_connected();
   stop_waits_for_cancelled_preparation_cleanup();
   explicit_stop_bounds_bluetooth_cleanup_and_preserves_tail();
   for(const auto* stage:{"pcm_write","pcm_sync","receipt","tip","close"})failed_checkpoint_preserves_prior_prefix(stage);

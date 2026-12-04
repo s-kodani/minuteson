@@ -1,0 +1,14 @@
+name: Main build
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    uses: ./.github/workflows/desktop-platform-build.yml
+    with:
+      source_ref: ${{ github.sha }}

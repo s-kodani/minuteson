@@ -213,7 +213,7 @@ def discover(api):
                 continue
             saved = find_candidate(api, commit)
             if not saved:
-                raise ValueError("no completed main candidate; wait for main build or check artifact retention")
+                raise ValueError("no completed candidate for this SHA; check Release candidate or the legacy Main build run and artifact retention")
             if record.get("candidateArtifactId") not in (None, saved["artifactId"]):
                 raise ValueError("draft candidate changed; refusing artifact substitution")
             record.update(schemaVersion=2, sourceSha=commit, candidateArtifactId=saved["artifactId"], status="attaching")

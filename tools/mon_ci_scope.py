@@ -142,9 +142,12 @@ def changed_paths(base):
     if not re.fullmatch(r"[0-9a-f]{40}", base or "") or base == "0" * 40:
         return None
     # Renames are delete+add so moving code into docs never hides its deletion.
-    result = subprocess.run(["git", "diff", "--no-renames", "--name-only", "-z", base, "HEAD"],
-                            capture_output=True, check=True)
-    return result.stdout.decode("utf8").split("\0")
+    try:
+        result = subprocess.run(["git", "diff", "--no-renames", "--name-only", "-z", base, "HEAD"],
+                                capture_output=True, check=True)
+        return result.stdout.decode("utf8").split("\0")
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return None
 
 
 def pr_changes(base):
