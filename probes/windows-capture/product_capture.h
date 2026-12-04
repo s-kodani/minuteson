@@ -200,6 +200,12 @@ class Lane {
     mon_capture_input_fault(&input_retry,now_ms*1000000ULL);
     detach(reason,unavailable);
   }
+  void check_preparation_timeout(std::uint64_t now){
+    if(!preparation_schedule.timed_out(now))return;
+    preparation_schedule.initial_resolved=true;
+    const bool microphone=channels==1;
+    acquisition_failed(microphone?"device_disconnected":"acquisition_timeout",!microphone,now);
+  }
   void input_fault(){
     mon_capture_input_fault(&input_retry,GetTickCount64()*1000000ULL);
     if(input_fault_reports<16){++input_fault_reports;std::cerr<<"mon_capture_input_fault: lane="<<(channels==1?"microphone":"system")<<" attempt="<<input_retry.failures<<std::endl;}
