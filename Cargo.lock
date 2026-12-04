@@ -2555,6 +2555,7 @@ dependencies = [
  "mon-media",
  "mon-models",
  "mon-native",
+ "mon-recording",
  "mon-storage",
  "objc2",
  "objc2-app-kit",
@@ -2630,6 +2631,17 @@ dependencies = [
  "tar",
  "tempfile",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "mon-recording"
+version = "0.1.0"
+dependencies = [
+ "mon-core",
+ "mon-media",
+ "mon-storage",
+ "serde",
+ "uuid",
 ]
 
 [[package]]
