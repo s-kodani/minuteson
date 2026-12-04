@@ -20,6 +20,9 @@ pub use crate::storage::test_support::{
     delete_meeting_audio_with_admission, never_cancelled, saved_meeting, saved_probe_fixture,
 };
 
+#[cfg(all(any(test, feature = "test-support"), unix))]
+pub use crate::storage::test_support::worker_script;
+
 #[cfg(feature = "test-support")]
 pub use crate::storage::imports::tests::pending_wav;
 
