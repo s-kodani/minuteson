@@ -13,6 +13,7 @@ evaluation/runs/*
 !evaluation/runs/.gitkeep
 app/node_modules/
 app/dist/
+/target/
 app/src-tauri/target/
 app/src-tauri/target-unsigned/
 app/src-tauri/gen/
