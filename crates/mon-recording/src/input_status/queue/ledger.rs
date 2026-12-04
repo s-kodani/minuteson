@@ -57,7 +57,7 @@ fn validate(record: &Record) -> Result<(), String> {
 // The native Record above STILL requires identical owners. A destination must
 // independently bind its logical owner and immutable source before using this.
 fn validate_queue(p: &Publication, queue: &Queue, delivery_owner: &str) -> Result<(), String> {
-    if !crate::input_levels::valid_owner(delivery_owner)
+    if !mon_media::input_levels::valid_owner(delivery_owner)
         || p.schema_version != 3
         || crate::input_status::parse(
             &serde_json::to_vec(p).map_err(|e| e.to_string())?,
@@ -98,11 +98,11 @@ fn validate_queue(p: &Publication, queue: &Queue, delivery_owner: &str) -> Resul
                 || pending
                     .recipient
                     .as_deref()
-                    .is_some_and(|id| !crate::input_levels::valid_owner(id))
+                    .is_some_and(|id| !mon_media::input_levels::valid_owner(id))
                 || pending
                     .receive_id
                     .as_deref()
-                    .is_some_and(|id| !crate::input_levels::valid_owner(id))
+                    .is_some_and(|id| !mon_media::input_levels::valid_owner(id))
                 || pending.recipient.is_some() != pending.receive_id.is_some()
                 || (pending.recipient.is_some() && pending.target.is_none())
                 || (pending.rendered && pending.recipient.is_none())
@@ -144,7 +144,7 @@ fn validate_queue(p: &Publication, queue: &Queue, delivery_owner: &str) -> Resul
                         delivery_owner, event.status.interruptions
                     )
                 || !matches!(done.target.as_str(), "main" | "recorder")
-                || !crate::input_levels::valid_owner(&done.recipient_id)
+                || !mon_media::input_levels::valid_owner(&done.recipient_id)
                 || !event_valid(&event, name)
                 || event.sequence > lane.seen
                 || event.status.source_epoch > epoch
@@ -157,7 +157,7 @@ fn validate_queue(p: &Publication, queue: &Queue, delivery_owner: &str) -> Resul
                 || !delivery
                     .receive_id
                     .as_deref()
-                    .is_some_and(crate::input_levels::valid_owner)
+                    .is_some_and(mon_media::input_levels::valid_owner)
                 || delivery.lease_age_ms.is_none_or(|v| v > SAFE)
                 || history.is_some_and(|h| {
                     event.sequence > h.dropped_through && !h.events.contains(&event)
@@ -192,7 +192,7 @@ impl Ledger {
         directory: &File,
         owner: &str,
     ) -> Result<(Self, Option<(Publication, Queue)>), String> {
-        if !crate::input_levels::valid_owner(owner) {
+        if !mon_media::input_levels::valid_owner(owner) {
             return Err("通知台帳の録音IDが不正です".into());
         }
         let (store, bytes) = file::Store::open(directory)?;

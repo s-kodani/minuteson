@@ -2638,6 +2638,7 @@ name = "mon-recording"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "libc",
  "mon-core",
  "mon-media",
  "mon-native",

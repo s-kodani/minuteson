@@ -69,7 +69,8 @@ fn retained(seq: u64, sealed: bool) -> journal::Record {
 fn directory() -> (tempfile::TempDir, File) {
     let temp = tempfile::tempdir().unwrap();
     let file =
-        crate::input_levels::open_capture_directory(&temp.path().canonicalize().unwrap()).unwrap();
+        mon_media::input_levels::open_capture_directory(&temp.path().canonicalize().unwrap())
+            .unwrap();
     (temp, file)
 }
 fn act(q: &mut ArchiveQueue, b: &Batch, action: Action) -> Result<Receipt, String> {

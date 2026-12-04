@@ -221,6 +221,7 @@ struct ExitGuard(AtomicBool);
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     mon_storage::audio_finalization::install_error_log(internal_logs::report_error);
+    input_status::diagnostics::install_input_logs();
     #[cfg(target_os = "macos")]
     if let Some(code) = local_engine::guard_entry() {
         std::process::exit(code);

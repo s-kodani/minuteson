@@ -6,11 +6,9 @@ use super::{
     queue::{Action, ArchiveQueue, ArchivedBatch},
     Receipt,
 };
-use crate::{
-    analysis_worker::{data_maintenance::NoticeStorageLease, AnalysisController},
-    storage::Storage,
-};
+use mon_storage::storage::Storage;
 use serde::{Deserialize, Serialize};
+use std::marker::PhantomData;
 use std::time::Instant;
 use std::{
     collections::BTreeMap,
@@ -19,10 +17,34 @@ use std::{
 };
 
 const CACHE_LIMIT: usize = 128;
-pub(crate) const PAUSED: &str = "notification_history_paused";
+pub const PAUSED: &str = "notification_history_paused";
+
+pub trait NoticeLease {
+    fn validate_active(&self) -> Result<(), String>;
+}
+
+pub trait NoticeAdmission {
+    type Lease: NoticeLease;
+    fn try_begin_scoped_notice_storage(
+        &self,
+        meeting: Option<&str>,
+    ) -> Result<Option<Self::Lease>, String>;
+}
+
+struct InactiveAdmission<L>(PhantomData<fn() -> L>);
+
+impl<L: NoticeLease> NoticeAdmission for InactiveAdmission<L> {
+    type Lease = L;
+    fn try_begin_scoped_notice_storage(
+        &self,
+        _meeting: Option<&str>,
+    ) -> Result<Option<Self::Lease>, String> {
+        Err("通知履歴の所有がありません".into())
+    }
+}
 
 #[derive(Default)]
-pub(crate) struct ArchivedInputs(Mutex<BTreeMap<String, CachedEntry>>);
+pub struct ArchivedInputs(Mutex<BTreeMap<String, CachedEntry>>);
 struct CachedEntry {
     meeting: String,
     touched: Instant,
@@ -33,12 +55,13 @@ struct Entry {
     directory: File,
     reader: journal::Reader,
     queue: Option<ArchiveQueue>,
+    #[allow(dead_code)]
     touched: Instant,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Page {
+pub struct Page {
     schema_version: u8,
     recordings: Vec<Row>,
     next_cursor: Option<String>,
@@ -56,13 +79,13 @@ struct Row {
 
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct Target {
-    pub(crate) meeting_id: String,
-    pub(crate) session_id: String,
+pub struct Target {
+    pub meeting_id: String,
+    pub session_id: String,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SelectedRows {
+pub struct SelectedRows {
     schema_version: u8,
     recordings: Vec<Row>,
     missing_session_ids: Vec<String>,
@@ -70,8 +93,8 @@ pub(crate) struct SelectedRows {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct Acknowledge {
-    pub(crate) meeting_id: String,
+pub struct Acknowledge {
+    pub meeting_id: String,
     session_id: String,
     notice_id: String,
     recipient_id: String,
@@ -92,7 +115,8 @@ fn same_directory(a: &File, b: &File) -> Result<(), String> {
     {
         if a.metadata().map_err(|e| e.to_string())?.is_dir()
             && b.metadata().map_err(|e| e.to_string())?.is_dir()
-            && crate::windows_files::Identity::file(a)? == crate::windows_files::Identity::file(b)?
+            && mon_native::windows_files::Identity::file(a)?
+                == mon_native::windows_files::Identity::file(b)?
         {
             return Ok(());
         }
@@ -117,12 +141,12 @@ fn same_directory(a: &File, b: &File) -> Result<(), String> {
 }
 impl Entry {
     fn source(&mut self, owner: &str) -> (Option<journal::Record>, Option<&'static str>) {
-        match crate::input_levels::open_capture_file_at_optional(
+        match mon_media::input_levels::open_capture_file_at_optional(
             &self.directory,
             "input-events.json",
         ) {
             Ok(None) => {
-                super::diagnostics::read_result(
+                crate::input_diagnostics::read_result(
                     "archived-source/input-events.json",
                     Some(owner),
                     Some(&self.meeting),
@@ -131,7 +155,7 @@ impl Entry {
                 (None, Some("missing"))
             }
             Err(error) => {
-                super::diagnostics::read_result(
+                crate::input_diagnostics::read_result(
                     "archived-source/input-events.json",
                     Some(owner),
                     Some(&self.meeting),
@@ -141,7 +165,7 @@ impl Entry {
             }
             Ok(Some(_)) => match self.reader.read_record(owner) {
                 Ok(record) => {
-                    super::diagnostics::read_result(
+                    crate::input_diagnostics::read_result(
                         "archived-source/input-events.json",
                         Some(owner),
                         Some(&self.meeting),
@@ -150,7 +174,7 @@ impl Entry {
                     (Some(record), None)
                 }
                 Err(error) => {
-                    super::diagnostics::read_result(
+                    crate::input_diagnostics::read_result(
                         "archived-source/input-events.json",
                         Some(owner),
                         Some(&self.meeting),
@@ -161,10 +185,10 @@ impl Entry {
             },
         }
     }
-    fn refresh(
+    fn refresh<L: NoticeLease>(
         &mut self,
         owner: &str,
-        lease: &NoticeStorageLease,
+        lease: &L,
     ) -> Result<(Option<journal::Record>, Option<&'static str>), String> {
         let (source, issue) = self.source(owner);
         lease.validate_active()?;
@@ -175,10 +199,10 @@ impl Entry {
     }
 }
 impl ArchivedInputs {
-    fn entry(
+    fn entry<L: NoticeLease>(
         &self,
         storage: &Storage,
-        lease: &NoticeStorageLease,
+        lease: &L,
         meeting: &str,
         owner: &str,
     ) -> Result<Arc<Mutex<Entry>>, String> {
@@ -236,9 +260,9 @@ impl ArchivedInputs {
         lease.validate_active()?;
         Ok(value)
     }
-    fn verify(
+    fn verify<L: NoticeLease>(
         storage: &Storage,
-        lease: &NoticeStorageLease,
+        lease: &L,
         entry: &Entry,
         owner: &str,
     ) -> Result<(), String> {
@@ -249,7 +273,7 @@ impl ArchivedInputs {
         )
     }
 
-    pub(crate) fn evict(&self, meeting: Option<&str>) -> Result<(), String> {
+    pub fn evict(&self, meeting: Option<&str>) -> Result<(), String> {
         let mut entries = self
             .0
             .lock()
@@ -258,31 +282,31 @@ impl ArchivedInputs {
         Ok(())
     }
 
-    pub(crate) fn page_scoped(
+    pub fn page_scoped<A: NoticeAdmission>(
         &self,
         storage: &Storage,
-        analysis: &AnalysisController,
+        analysis: &A,
         after: Option<&str>,
         visible: &impl Fn() -> bool,
     ) -> Result<Page, String> {
-        self.page_inner(storage, None, Some(analysis), after, visible)
+        self.page_inner::<A::Lease, A>(storage, None, Some(analysis), after, visible)
     }
 
-    pub(crate) fn page(
+    pub fn page<L: NoticeLease>(
         &self,
         storage: &Storage,
-        lease: &NoticeStorageLease,
+        lease: &L,
         after: Option<&str>,
         visible: &impl Fn() -> bool,
     ) -> Result<Page, String> {
-        self.page_inner(storage, Some(lease), None, after, visible)
+        self.page_inner::<L, InactiveAdmission<L>>(storage, Some(lease), None, after, visible)
     }
 
-    fn page_inner(
+    fn page_inner<L: NoticeLease, A: NoticeAdmission<Lease = L>>(
         &self,
         storage: &Storage,
-        fallback: Option<&NoticeStorageLease>,
-        analysis: Option<&AnalysisController>,
+        fallback: Option<&L>,
+        analysis: Option<&A>,
         after: Option<&str>,
         visible: &impl Fn() -> bool,
     ) -> Result<Page, String> {
@@ -302,10 +326,10 @@ impl ArchivedInputs {
             next_cursor,
         })
     }
-    pub(crate) fn selected(
+    pub fn selected<A: NoticeAdmission>(
         &self,
         storage: &Storage,
-        analysis: &AnalysisController,
+        analysis: &A,
         targets: Vec<Target>,
         visible: &impl Fn() -> bool,
     ) -> Result<SelectedRows, String> {
@@ -313,8 +337,8 @@ impl ArchivedInputs {
         if targets.is_empty()
             || targets.len() > 32
             || targets.iter().any(|t| {
-                !crate::input_levels::valid_owner(&t.meeting_id)
-                    || !crate::input_levels::valid_owner(&t.session_id)
+                !mon_media::input_levels::valid_owner(&t.meeting_id)
+                    || !mon_media::input_levels::valid_owner(&t.session_id)
                     || !ids.insert(t.session_id.clone())
             })
         {
@@ -333,19 +357,20 @@ impl ArchivedInputs {
         }
         discovery.validate_active()?;
         drop(discovery);
-        let recordings = self.read_rows(storage, None, Some(analysis), rows, visible)?;
+        let recordings =
+            self.read_rows::<A::Lease, A>(storage, None, Some(analysis), rows, visible)?;
         Ok(SelectedRows {
             schema_version: 1,
             recordings,
             missing_session_ids,
         })
     }
-    fn read_rows(
+    fn read_rows<L: NoticeLease, A: NoticeAdmission<Lease = L>>(
         &self,
         storage: &Storage,
-        fallback: Option<&NoticeStorageLease>,
-        analysis: Option<&AnalysisController>,
-        rows: Vec<crate::storage::recordings::ClosedInputRecording>,
+        fallback: Option<&L>,
+        analysis: Option<&A>,
+        rows: Vec<mon_storage::storage::recordings::ClosedInputRecording>,
         visible: &impl Fn() -> bool,
     ) -> Result<Vec<Row>, String> {
         let mut recordings = Vec::with_capacity(rows.len());
@@ -400,7 +425,7 @@ impl ArchivedInputs {
                 }
                 Ok::<_, String>((batch, observed_at))
             })();
-            super::diagnostics::read_result(
+            crate::input_diagnostics::read_result(
                 "archived-notices/input-notices.json",
                 Some(&row.session_id),
                 Some(&row.meeting_id),
@@ -440,24 +465,24 @@ impl ArchivedInputs {
         }
         Ok(recordings)
     }
-    pub(crate) fn acknowledge(
+    pub fn acknowledge<L: NoticeLease>(
         &self,
         storage: &Storage,
-        lease: &NoticeStorageLease,
+        lease: &L,
         request: Acknowledge,
         visible: &impl Fn() -> bool,
     ) -> Result<Receipt, String> {
         if !visible() {
             return Err("保存後通知のメイン画面が表示されていません".into());
         }
-        if !crate::input_levels::valid_owner(&request.recipient_id)
+        if !mon_media::input_levels::valid_owner(&request.recipient_id)
             || request.notice_id.len() > 128
             || !(1..=super::SAFE).contains(&request.generation)
             || (matches!(request.action, AckAction::Receive)
                 && !request
                     .receive_id
                     .as_deref()
-                    .is_some_and(crate::input_levels::valid_owner))
+                    .is_some_and(mon_media::input_levels::valid_owner))
             || (!matches!(request.action, AckAction::Receive) && request.receive_id.is_some())
         {
             return Err("保存後通知の受付引数が不正です".into());
@@ -496,9 +521,87 @@ impl ArchivedInputs {
         }
         Ok(receipt)
     }
-}
 
-#[cfg(all(test, unix))]
-mod tests;
-#[cfg(all(test, windows))]
-mod windows_tests;
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn saturate_oldest_cache_for_test(
+        &self,
+        owner: &str,
+        meeting: &str,
+        directory: &File,
+    ) -> Result<(), String> {
+        let mut entries = self
+            .0
+            .lock()
+            .map_err(|_| "通知履歴のキャッシュを解放できません")?;
+        let mut active = entries
+            .remove(owner)
+            .ok_or("保存後通知の所有がありません")?;
+        active.touched = Instant::now() - std::time::Duration::from_secs(60);
+        entries.insert("zzzz-oldest".into(), active);
+        for n in 1..CACHE_LIMIT {
+            entries.insert(
+                format!("zz-{n}"),
+                CachedEntry {
+                    meeting: meeting.into(),
+                    touched: Instant::now(),
+                    value: Arc::new(Mutex::new(Entry {
+                        meeting: meeting.into(),
+                        directory: directory.try_clone().map_err(|e| e.to_string())?,
+                        reader: journal::Reader::pin_at(directory)?,
+                        queue: None,
+                        touched: Instant::now(),
+                    })),
+                },
+            );
+        }
+        Ok(())
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn cache_len_for_test(&self) -> Result<usize, String> {
+        Ok(self
+            .0
+            .lock()
+            .map_err(|_| "通知履歴のキャッシュを解放できません")?
+            .len())
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn cache_limit_for_test() -> usize {
+        CACHE_LIMIT
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_cached_entry_held_for_test<T>(
+        &self,
+        owner: &str,
+        body: impl FnOnce(&Self) -> T,
+    ) -> Result<T, String> {
+        let handle = self
+            .0
+            .lock()
+            .map_err(|_| "通知履歴のキャッシュを解放できません")?
+            .get(owner)
+            .ok_or("保存後通知の所有がありません")?
+            .value
+            .clone();
+        let held = handle
+            .lock()
+            .map_err(|_| "保存後通知の入力を確認できません")?;
+        let result = body(self);
+        drop(held);
+        Ok(result)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn cached_meeting_for_test(&self, owner: &str) -> Result<String, String> {
+        Ok(self
+            .0
+            .lock()
+            .map_err(|_| "通知履歴のキャッシュを解放できません")?
+            .get(owner)
+            .ok_or("保存後通知の所有がありません")?
+            .meeting
+            .clone())
+    }
+}

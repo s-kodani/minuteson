@@ -10,7 +10,7 @@ use std::{
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct Persistence {
+pub struct Persistence {
     requested_revision: u64,
     committed_revision: u64,
     state: State,
@@ -64,7 +64,7 @@ struct Report {
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Snapshot {
+pub struct Snapshot {
     schema_version: u8,
     owner_id: String,
     revision: u64,
@@ -79,7 +79,8 @@ fn bytes(
     name: &str,
     limit: u64,
 ) -> Result<Option<(Vec<u8>, SystemTime)>, String> {
-    let Some(file) = crate::input_levels::open_capture_file_at_optional(directory, name)? else {
+    let Some(file) = mon_media::input_levels::open_capture_file_at_optional(directory, name)?
+    else {
         return Ok(None);
     };
     let before = file.metadata().map_err(|e| e.to_string())?;
@@ -92,7 +93,7 @@ fn bytes(
         .read_to_end(&mut data)
         .map_err(|e| e.to_string())?;
     let read_end = file.metadata().map_err(|e| e.to_string())?;
-    let after = crate::input_levels::open_capture_file_at(directory, name)?
+    let after = mon_media::input_levels::open_capture_file_at(directory, name)?
         .metadata()
         .map_err(|e| e.to_string())?;
     let modified = before.modified().map_err(|e| e.to_string())?;
@@ -125,7 +126,7 @@ fn parse(data: &[u8], owner: &str) -> Result<Report, String> {
     let r: Report = serde_json::from_slice(data).map_err(|e| e.to_string())?;
     if data.is_empty()
         || data.len() > 4096
-        || !crate::input_levels::valid_owner(owner)
+        || !mon_media::input_levels::valid_owner(owner)
         || r.owner_id != owner
         || r.schema_version != 1
         || !(1..=SAFE).contains(&r.revision)
@@ -202,7 +203,7 @@ pub(super) fn archived_issue(directory: &File, owner: &str) -> Option<&'static s
         Err(error) => Some(error.as_str()),
         _ => None,
     };
-    super::diagnostics::read_result(
+    crate::input_diagnostics::read_result(
         "archived-final/manifest.json+input-events.json",
         Some(owner),
         None,
@@ -214,23 +215,23 @@ fn final_issue(directory: &File, owner: &str) -> Result<Option<&'static str>, St
     let Some((data, _)) = bytes(
         directory,
         "manifest.json",
-        crate::capture_manifest::MAX_BYTES,
+        mon_media::capture_manifest::MAX_BYTES,
     )?
     else {
         return retained_issue(directory, owner);
     };
-    crate::capture_manifest::validate_size(&data)?;
+    mon_media::capture_manifest::validate_size(&data)?;
     let final_report: Final = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
     if ![
-        crate::current_formats::CAPTURE,
-        crate::current_formats::LEGACY_CAPTURE,
+        mon_storage::current_formats::CAPTURE,
+        mon_storage::current_formats::LEGACY_CAPTURE,
     ]
     .contains(&final_report.schema_version)
     {
         return Err("非対応の録音診断形式です".into());
     }
     if final_report.recording_owner_id.as_deref() != Some(owner)
-        || !crate::input_levels::valid_owner(owner)
+        || !mon_media::input_levels::valid_owner(owner)
         || !matches!(final_report.state.as_str(), "saved" | "failed")
     {
         return Err("停止時の履歴診断の所有または状態が不正です".into());
@@ -265,7 +266,8 @@ fn final_issue(directory: &File, owner: &str) -> Result<Option<&'static str>, St
 }
 
 fn retained_issue(directory: &File, owner: &str) -> Result<Option<&'static str>, String> {
-    if crate::input_levels::open_capture_file_at_optional(directory, "input-events.json")?.is_none()
+    if mon_media::input_levels::open_capture_file_at_optional(directory, "input-events.json")?
+        .is_none()
     {
         return Ok(Some("unavailable"));
     }

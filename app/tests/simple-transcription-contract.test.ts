@@ -5,6 +5,7 @@ const source = (name: string) => readFileSync(new URL(`../src/${name}`, import.m
 const native = (name: string) => readFileSync(new URL(`../src-tauri/src/${name}`, import.meta.url), "utf8");
 
 const storageSource = (name: string) => readFileSync(new URL(`../../crates/mon-storage/src/${name}`, import.meta.url), "utf8");
+const mediaSource = (name: string) => readFileSync(new URL(`../../crates/mon-media/src/${name}`, import.meta.url), "utf8");
 test("meeting UI has no candidates, model preferences or global editing options", () => {
   const view = source("analysis.tsx") + source("transcript.tsx");
   assert.doesNotMatch(view, /adopt_analysis|restore_analysis|save_analysis_preferences|save_diarization_preferences|undo_transcript_edit|TranscriptRecovery|DiarizationPanel|文字起こしの編集オプション|編集オプション/);
@@ -42,7 +43,7 @@ test("individual speaker controls save only explicit input", () => {
   assert.match(view, /await queue.retry\(\); if \(mounted.current\) setAdding\(false\)/);
 });
 test("imports no longer persist a meeting model profile", () => {
-  const view = source("audio-import.tsx"), dto = native("audio_import.rs");
+  const view = source("audio-import.tsx"), dto = mediaSource("import.rs");
   assert.doesNotMatch(view, /import-analysis-profile|options:.*profile/);
   assert.doesNotMatch(view, /get_analysis_preferences|get_diarization_preferences|engineConfigured|diarizationConfigured|共通用語とAI設定を再確認/);
   assert.match(view, /全体設定で選んだモデルで文字起こしと話者分離を進めます/);

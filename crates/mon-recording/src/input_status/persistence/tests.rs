@@ -41,7 +41,8 @@ fn journal_diagnostics_closed_wire_and_independent_revision_domains() {
 fn journal_diagnostics_readback_cannot_refresh_same_heartbeat_or_clear_invalid_floor() {
     let temp = tempfile::tempdir().unwrap();
     let directory =
-        crate::input_levels::open_capture_directory(&temp.path().canonicalize().unwrap()).unwrap();
+        mon_media::input_levels::open_capture_directory(&temp.path().canonicalize().unwrap())
+            .unwrap();
     let wall = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
     let mut reader = Reader {
         clock: super::super::clock::Clock::fixed(wall),
@@ -104,7 +105,8 @@ fn journal_diagnostics_readback_cannot_refresh_same_heartbeat_or_clear_invalid_f
 fn journal_diagnostics_reject_links_and_oversize_without_modifying_foreign_evidence() {
     let temp = tempfile::tempdir().unwrap();
     let directory =
-        crate::input_levels::open_capture_directory(&temp.path().canonicalize().unwrap()).unwrap();
+        mon_media::input_levels::open_capture_directory(&temp.path().canonicalize().unwrap())
+            .unwrap();
     let foreign = temp.path().join("foreign");
     fs::write(&foreign, b"preserve").unwrap();
     let leaf = temp.path().join("input-journal-status.json");
@@ -122,7 +124,8 @@ fn journal_diagnostics_reject_links_and_oversize_without_modifying_foreign_evide
 fn journal_diagnostics_stop_errors_are_not_audio_failure_or_optimistic_confirmation() {
     let temp = tempfile::tempdir().unwrap();
     let directory =
-        crate::input_levels::open_capture_directory(&temp.path().canonicalize().unwrap()).unwrap();
+        mon_media::input_levels::open_capture_directory(&temp.path().canonicalize().unwrap())
+            .unwrap();
     write(
         temp.path(),
         "input-events.json",

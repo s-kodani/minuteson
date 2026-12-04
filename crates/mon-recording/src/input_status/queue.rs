@@ -5,17 +5,17 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-pub(crate) const LEASE_MS: u64 = 5000;
+pub const LEASE_MS: u64 = 5000;
 mod ledger;
 pub(super) use ledger::archive::ArchiveQueue;
-pub(crate) use ledger::archive::Batch as ArchivedBatch;
+pub use ledger::archive::Batch as ArchivedBatch;
 // Immutable transfer codec; archive publication and restored delivery binding
 // are separate consumers and must not treat its producer owner as authority.
 pub(super) use ledger::Ledger;
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(crate) struct Delivery {
+pub struct Delivery {
     sequence: u64,
     generation: u64,
     lease_age_ms: Option<u64>,
@@ -32,7 +32,7 @@ impl Delivery {
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
-pub(crate) struct Loss {
+pub struct Loss {
     microphone: u64,
     system: u64,
 }
@@ -44,13 +44,13 @@ impl Loss {
                 "通知履歴の保持不足 microphoneThrough={} systemThrough={}",
                 self.microphone, self.system
             );
-            super::diagnostics::read_result(stage, Some(owner), None, Some(&message));
+            crate::input_diagnostics::read_result(stage, Some(owner), None, Some(&message));
         }
     }
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum Action {
+pub enum Action {
     Receive,
     Render,
     Close,
@@ -233,7 +233,7 @@ impl Queue {
         receive_id: Option<&str>,
     ) -> Result<Receipt, String> {
         if matches!(action, Action::Receive)
-            && !receive_id.is_some_and(crate::input_levels::valid_owner)
+            && !receive_id.is_some_and(mon_media::input_levels::valid_owner)
         {
             return Err("通知受付の操作IDが不正です".into());
         }

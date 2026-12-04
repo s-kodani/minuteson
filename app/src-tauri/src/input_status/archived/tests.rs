@@ -1,5 +1,6 @@
 use super::*;
-use crate::{analysis_worker::AnalysisController, storage::RecordingConfig};
+use crate::analysis_worker::{data_maintenance::NoticeStorageLease, AnalysisController};
+use crate::storage::{RecordingConfig, Storage};
 use serde_json::{json, Value};
 use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
 use uuid::Uuid;
@@ -359,32 +360,16 @@ fn cache_eviction_is_bounded_and_fences_an_unrendered_old_recipient() {
         .unwrap();
     // Simulate the exact eviction boundary without 128 expensive DB migrations.
     let pinned = storage.closed_input_directory(&meeting, &owner).unwrap();
-    {
-        let mut entries = controller.0.lock().unwrap();
-        let mut active = entries.remove(&owner).unwrap();
-        active.touched = Instant::now() - std::time::Duration::from_secs(60);
-        // The least recently used owner sorts last: eviction must not depend
-        // on UUID order or starve low IDs when more than 128 recordings exist.
-        entries.insert("zzzz-oldest".into(), active);
-        for n in 1..CACHE_LIMIT {
-            entries.insert(
-                format!("zz-{n}"),
-                CachedEntry {
-                    meeting: meeting.clone(),
-                    touched: Instant::now(),
-                    value: Arc::new(Mutex::new(Entry {
-                        meeting: meeting.clone(),
-                        directory: pinned.try_clone().unwrap(),
-                        reader: journal::Reader::pin_at(&pinned).unwrap(),
-                        queue: None,
-                        touched: Instant::now(),
-                    })),
-                },
-            );
-        }
-    }
+    // The least recently used owner sorts last: eviction must not depend
+    // on UUID order or starve low IDs when more than 128 recordings exist.
+    controller
+        .saturate_oldest_cache_for_test(&owner, &meeting, &pinned)
+        .unwrap();
     let later = page(&controller, &storage, &lease, true);
-    assert_eq!(controller.0.lock().unwrap().len(), CACHE_LIMIT);
+    assert_eq!(
+        controller.cache_len_for_test().unwrap(),
+        ArchivedInputs::cache_limit_for_test()
+    );
     assert_eq!(
         later["recordings"][0]["batch"]["notices"][0]["delivery"]["generation"],
         2

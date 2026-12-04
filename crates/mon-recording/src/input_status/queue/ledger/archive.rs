@@ -26,7 +26,7 @@ struct Record {
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Batch {
+pub struct Batch {
     schema_version: u8,
     owner_id: String,
     revision: u64,
@@ -38,7 +38,7 @@ impl Batch {
     pub(in crate::input_status) fn hide_notices(&mut self) {
         self.notices.clear();
     }
-    pub(crate) fn account_wait(&mut self, elapsed: std::time::Duration) {
+    pub fn account_wait(&mut self, elapsed: std::time::Duration) {
         for notice in &mut self.notices {
             if let Some(delivery) = &mut notice.delivery {
                 delivery.account_persistence_time(elapsed);
@@ -114,7 +114,7 @@ fn bounds(record: &Record) -> Result<Publication, String> {
 fn validate(record: &Record) -> Result<(), String> {
     if record.schema_version != 2
         || !(1..=SAFE).contains(&record.revision)
-        || !crate::input_levels::valid_owner(&record.owner_id)
+        || !mon_media::input_levels::valid_owner(&record.owner_id)
         || record
             .history_issue
             .as_deref()
@@ -160,12 +160,15 @@ impl ArchiveQueue {
         source: Option<journal::Record>,
         issue: Option<&str>,
     ) -> Result<Option<Self>, String> {
-        if !crate::input_levels::valid_owner(owner) {
+        if !mon_media::input_levels::valid_owner(owner) {
             return Err("保存後通知の録音IDが不正です".into());
         }
         if source.is_none()
-            && crate::input_levels::open_capture_file_at_optional(directory, "input-notices.json")?
-                .is_none()
+            && mon_media::input_levels::open_capture_file_at_optional(
+                directory,
+                "input-notices.json",
+            )?
+            .is_none()
         {
             if issue == Some("invalid") {
                 return Err("保存した取得履歴を確認できません".into());
@@ -327,7 +330,7 @@ impl ArchiveQueue {
         visible: bool,
     ) -> Result<Receipt, String> {
         if !visible
-            || !crate::input_levels::valid_owner(recipient)
+            || !mon_media::input_levels::valid_owner(recipient)
             || id.len() > 128
             || !(1..=SAFE).contains(&generation)
         {

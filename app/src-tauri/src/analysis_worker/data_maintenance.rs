@@ -25,7 +25,7 @@ pub(super) struct NoticeWriter {
     pub(super) cancel: Arc<AtomicBool>,
     pub(super) meeting: Option<String>,
 }
-pub(crate) struct NoticeStorageLease {
+pub struct NoticeStorageLease {
     state: Arc<Mutex<State>>,
     shutdown: Arc<AtomicBool>,
     idle: Arc<Condvar>,
@@ -586,6 +586,23 @@ impl NoticeStorageLease {
         Ok(())
     }
 }
+
+impl mon_recording::input_status::archived::NoticeLease for NoticeStorageLease {
+    fn validate_active(&self) -> Result<(), String> {
+        NoticeStorageLease::validate_active(self)
+    }
+}
+
+impl mon_recording::input_status::archived::NoticeAdmission for AnalysisController {
+    type Lease = NoticeStorageLease;
+    fn try_begin_scoped_notice_storage(
+        &self,
+        meeting: Option<&str>,
+    ) -> Result<Option<Self::Lease>, String> {
+        AnalysisController::try_begin_scoped_notice_storage(self, meeting)
+    }
+}
+
 impl Drop for NoticeStorageLease {
     fn drop(&mut self) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());

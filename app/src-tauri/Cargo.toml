@@ -37,6 +37,7 @@ tokio = { version = "1", features = ["time", "sync"] }
 [dev-dependencies]
 mon-media = { path = "../../crates/mon-media", features = ["test-support"] }
 mon-native = { path = "../../crates/mon-native", features = ["test-support"] }
+mon-recording = { path = "../../crates/mon-recording", features = ["test-support"] }
 mon-storage = { path = "../../crates/mon-storage", features = ["test-support"] }
 tokio = { version = "1", features = ["test-util"] }
 
