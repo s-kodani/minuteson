@@ -4,8 +4,8 @@ use super::*;
 use crate::diarization::sherpa::SherpaConfig;
 use crate::generation::llama::LlamaConfig;
 use crate::local_engine::Fingerprint;
-use crate::model_compatibility::ProbeReport;
 use crate::transcription::asr::AsrConfig;
+use mon_models::compatibility::ProbeReport;
 use mon_models::job::FixedModel;
 use serde_json::{json, Value};
 
@@ -17,8 +17,8 @@ pub(crate) use tests::fixture as asr_test_fixture;
 // Only explicit engine arguments have execution fingerprints. Other libraries
 // and notices remain sealed in the snapshot and verified with the whole package.
 fn execution_file(
-    manifest: &crate::model_inspection::PackageManifest,
-    file: &crate::model_inspection::FileReport,
+    manifest: &mon_models::package::PackageManifest,
+    file: &mon_models::package::FileReport,
 ) -> bool {
     match file.role {
         Role::Notice => false,
@@ -340,7 +340,7 @@ impl Snapshot {
             directory = directory.parent().ok_or("管理モデルは未配置です")?;
         }
         let root = directory.parent().ok_or("管理モデルは未配置です")?;
-        crate::model_compatibility::verify_fixed_package(root, &self.package, cancel)
+        mon_models::compatibility::verify_fixed_package(root, &self.package, cancel)
     }
 }
 
@@ -655,8 +655,7 @@ impl Storage {
             current(&db, profile, &execution)?
         };
         if let Some((snapshot, root)) = selected {
-            let (record, _) = crate::model_compatibility::verify_success(
-                self,
+            let (record, _) = self.verify_model_check_success(
                 &root,
                 &snapshot.compatibility.operation_id,
                 &snapshot.package.package_id,

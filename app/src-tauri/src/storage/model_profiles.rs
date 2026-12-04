@@ -1,9 +1,9 @@
 //! Reviewed, atomic application to the existing engine preferences. These are
 //! immutable configuration records, not quality or current filesystem health.
 use super::*;
-use crate::model_compatibility::{canonical_id, CheckState};
-use crate::model_inspection::{Engine, Role};
+use mon_contracts::{Engine, Role};
 use mon_models::placement::PlacementRecord;
+use mon_models::{compatibility::CheckState, placement::canonical_id};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) mod jobs;

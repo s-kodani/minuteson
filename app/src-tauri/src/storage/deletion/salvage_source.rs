@@ -20,7 +20,7 @@ pub(crate) struct Parent {
 }
 
 fn directory<'a>(root: &Path, relative: &'a str) -> Result<(Parent, &'a str), String> {
-    if !crate::model_inspection::relative(relative) {
+    if !mon_models::package::relative(relative) {
         return Err("元ファイルの相対パスが不正です".into());
     }
     let mut directory = Directory::root(root)?;
@@ -70,7 +70,7 @@ impl Target {
     pub(crate) fn validate(&self, device: u64) -> Result<(), String> {
         self.parent.validate(true)?;
         self.proof.validate(false)?;
-        if !crate::model_inspection::relative(&self.relative)
+        if !mon_models::package::relative(&self.relative)
             || self.parent.device != device
             || self.proof.identity.device != device
         {

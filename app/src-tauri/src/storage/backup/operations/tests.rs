@@ -1,5 +1,5 @@
 use super::*;
-use crate::exports::Destination;
+use mon_native::publication::Destination;
 use publication::tests::all_rows;
 use std::cell::RefCell;
 

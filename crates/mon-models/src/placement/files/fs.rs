@@ -3,7 +3,7 @@
 use std::fs::{File, Metadata};
 use std::path::{Path, PathBuf};
 
-pub(crate) struct Directory {
+pub struct Directory {
     file: File,
     path: PathBuf,
     identity: Metadata,
@@ -11,11 +11,11 @@ pub(crate) struct Directory {
 
 #[cfg(unix)]
 impl Directory {
-    pub(crate) fn identity(&self) -> Result<super::DirectoryIdentity, String> {
+    pub fn identity(&self) -> Result<super::DirectoryIdentity, String> {
         self.verify()?;
         super::directory_identity(&self.file)
     }
-    pub(crate) fn move_child(
+    pub fn move_child(
         &self,
         source: &str,
         target: &Self,
@@ -76,7 +76,7 @@ impl Directory {
         Ok(true)
     }
     /// Read-only opening: no mkdir, chmod or synchronization of unknown entries.
-    pub(crate) fn open_existing(path: &Path) -> Result<Self, String> {
+    pub fn open_existing(path: &Path) -> Result<Self, String> {
         use std::os::unix::ffi::OsStrExt;
         if !path.is_absolute() || path.canonicalize().map_err(|e| e.to_string())? != path {
             return Err("モデル管理領域の読戻し先にリンクがあります".into());
@@ -120,7 +120,7 @@ impl Directory {
         }
         Ok(result)
     }
-    pub(crate) fn root(path: &Path) -> Result<Self, String> {
+    pub fn root(path: &Path) -> Result<Self, String> {
         use std::os::fd::AsRawFd;
         use std::os::unix::ffi::OsStrExt;
         if !path.is_absolute() {
@@ -163,7 +163,7 @@ impl Directory {
         };
         Self::from_fd(fd, parent.join(leaf))
     }
-    pub(crate) fn child(&self, name: &str, new_only: bool) -> Result<Self, String> {
+    pub fn child(&self, name: &str, new_only: bool) -> Result<Self, String> {
         use std::os::fd::AsRawFd;
         self.verify()?;
         let name_c = Self::name(name)?;
@@ -184,7 +184,7 @@ impl Directory {
         };
         Self::from_fd(fd, self.path.join(name))
     }
-    pub(crate) fn create(&self, relative: &str) -> Result<(File, Self), String> {
+    pub fn create(&self, relative: &str) -> Result<(File, Self), String> {
         use std::os::fd::{AsRawFd, FromRawFd};
         let mut parts = relative.split('/').collect::<Vec<_>>();
         let leaf = Self::name(parts.pop().ok_or("配置ファイル名がありません")?)?;
@@ -211,7 +211,7 @@ impl Directory {
         directory.sync()?;
         Ok((file, directory))
     }
-    pub(crate) fn available(&self) -> Result<u64, String> {
+    pub fn available(&self) -> Result<u64, String> {
         use std::os::fd::AsRawFd;
         let mut info = std::mem::MaybeUninit::<libc::statvfs>::uninit();
         if unsafe { libc::fstatvfs(self.file.as_raw_fd(), info.as_mut_ptr()) } != 0 {
@@ -221,7 +221,7 @@ impl Directory {
         u64::try_from(u128::from(info.f_bavail) * u128::from(info.f_frsize))
             .map_err(|_| "モデル空き容量が範囲外です".into())
     }
-    pub(crate) fn verify(&self) -> Result<(), String> {
+    pub fn verify(&self) -> Result<(), String> {
         use std::os::unix::fs::MetadataExt;
         let current = std::fs::symlink_metadata(&self.path).map_err(|e| e.to_string())?;
         let opened = self.file.metadata().map_err(|e| e.to_string())?;
@@ -239,7 +239,7 @@ impl Directory {
         }
         Ok(())
     }
-    pub(crate) fn verify_unchanged(&self) -> Result<(), String> {
+    pub fn verify_unchanged(&self) -> Result<(), String> {
         use std::os::unix::fs::MetadataExt;
         self.verify()?;
         let now = self.file.metadata().map_err(|e| e.to_string())?;
@@ -253,17 +253,15 @@ impl Directory {
         }
         Ok(())
     }
-    pub(crate) fn sync(&self) -> Result<(), String> {
+    pub fn sync(&self) -> Result<(), String> {
         self.sync_namespace().map(|_| ())
     }
-    pub(crate) fn sync_namespace(
-        &self,
-    ) -> Result<mon_native::durability::NamespaceDurability, String> {
+    pub fn sync_namespace(&self) -> Result<mon_native::durability::NamespaceDurability, String> {
         self.verify()?;
         mon_native::durability::directory_sync_result(self.file.sync_all())
             .map_err(|e| e.to_string())
     }
-    pub(crate) fn path(&self) -> &Path {
+    pub fn path(&self) -> &Path {
         &self.path
     }
 }

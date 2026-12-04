@@ -186,7 +186,7 @@ fn copy_checked(
     cancelled: &impl Fn() -> bool,
 ) -> Result<(), String> {
     check(cancelled)?;
-    let mut source = crate::model_inspection::Source::open(source, relative)?;
+    let mut source = mon_models::package::Source::open(source, relative)?;
     let mut output = target.create(leaf)?;
     let proof = publication_files::Identity::file(&output)?;
     let result = (|| {
@@ -235,7 +235,7 @@ fn directory(parent: &Directory, leaf: &str) -> Result<Directory, String> {
 }
 
 fn target_file(root: &Directory, relative: &str) -> Result<(Directory, String), String> {
-    if !crate::model_inspection::relative(relative) {
+    if !mon_models::package::relative(relative) {
         return Err("復元先の相対パスが不正です".into());
     }
     let (parent, leaf) = relative.rsplit_once('/').ok_or("復元先の親がありません")?;
@@ -270,7 +270,7 @@ pub(crate) fn build(
     let stage = Directory::open(&workspace.join("salvage-assets"))?;
     let root = Directory::open(&destination_root.canonicalize().map_err(err)?)?;
     let models_root = destination_models.canonicalize().map_err(err)?;
-    let model_dir = crate::model_placement::fs::Directory::open_existing(&models_root)?;
+    let model_dir = mon_models::placement::files::fs::Directory::open_existing(&models_root)?;
     let summary = ResultSummary {
         operation_id: operation.clone(),
         source_root: plan.preview.source_root.clone(),
@@ -386,13 +386,19 @@ pub(crate) fn build(
         );
         model.validate()?;
         let source = workspace.join("salvage-models").join(&model.package_id);
-        let report = crate::model_inspection::inspect(&source, cancelled)?;
+        let report = mon_models::package::inspect(&source, cancelled)?;
         if report.review_hash != model.review_hash {
             return Err("復元するモデルの内容が事前確認と一致しません".into());
         }
         let destination = model_dir.child(&model.package_id, true)?;
-        crate::model_placement::copy_package(&source, &report, &destination, None, cancelled)?;
-        if crate::model_inspection::inspect(destination.path(), cancelled)?.review_hash
+        mon_models::placement::files::copy_package(
+            &source,
+            &report,
+            &destination,
+            None,
+            cancelled,
+        )?;
+        if mon_models::package::inspect(destination.path(), cancelled)?.review_hash
             != model.review_hash
         {
             return Err("復元先モデルの内容を確認できません".into());

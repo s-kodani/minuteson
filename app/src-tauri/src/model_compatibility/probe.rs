@@ -1,54 +1,11 @@
 use super::*;
 use crate::local_engine::Fingerprint;
 use crate::model_placement::fs::Directory;
+use mon_models::compatibility::{artifacts, check_cancelled, verify_package};
 use std::fs::File;
-use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::io::Write;
 use std::time::{Duration, Instant};
 
-fn check_cancelled(cancelled: &impl Fn() -> bool) -> Result<(), String> {
-    if cancelled() {
-        Err("モデル互換性確認を取り消しました".into())
-    } else {
-        Ok(())
-    }
-}
-fn package_path(models_root: &Path, package: &str) -> Result<PathBuf, String> {
-    if !models_root.is_absolute() || !canonical_id(package) {
-        return Err("モデル管理領域・IDが不正です".into());
-    }
-    let root_meta = models_root.symlink_metadata().map_err(|e| e.to_string())?;
-    if !root_meta.is_dir() {
-        return Err("モデル管理領域が通常フォルダーではありません".into());
-    }
-    let root = models_root.canonicalize().map_err(|e| e.to_string())?;
-    let path = root.join(package);
-    let meta = path.symlink_metadata().map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    use std::os::unix::fs::PermissionsExt;
-    #[cfg(unix)]
-    let private = meta.permissions().mode() & 0o077 == 0;
-    #[cfg(windows)]
-    let private = crate::windows_files::ordinary(&meta);
-    if !meta.is_dir() || !private || path.canonicalize().map_err(|e| e.to_string())? != path {
-        return Err("モデル配置先の実体・権限が不正です".into());
-    }
-    Ok(path)
-}
-pub(super) fn verify_package(
-    models_root: &Path,
-    record: &PlacementRecord,
-    cancelled: &impl Fn() -> bool,
-) -> Result<PathBuf, String> {
-    check_cancelled(cancelled)?;
-    let path = package_path(models_root, &record.package_id)?;
-    crate::local_engine::verification::inventory(&path)?;
-    let report = crate::model_inspection::inspect(&path, cancelled)?;
-    if report.review_hash != record.review_hash {
-        return Err("配置済みモデルの全構成・容量・SHAが変わっています".into());
-    }
-    Ok(path)
-}
 fn fingerprints(record: &PlacementRecord, directory: &Path, role: Role) -> Vec<Fingerprint> {
     record
         .files
@@ -67,80 +24,6 @@ fn one(record: &PlacementRecord, directory: &Path, role: Role) -> Result<Fingerp
         return Err("互換性確認に必要なモデル構成がありません".into());
     }
     Ok(files.into_iter().next().unwrap())
-}
-fn artifact(
-    directory: &Path,
-    name: &str,
-    cancelled: &impl Fn() -> bool,
-) -> Result<Artifact, String> {
-    let path = directory.join(name);
-    let meta = path.symlink_metadata().map_err(|e| e.to_string())?;
-    if !meta.is_file()
-        || meta.len() > 16 * 1024 * 1024
-        || path.canonicalize().map_err(|e| e.to_string())? != path
-    {
-        return Err("互換性の証拠が通常ファイルではないか上限を超えています".into());
-    }
-    let mut file = File::open(&path).map_err(|e| e.to_string())?;
-    let before = file.metadata().map_err(|e| e.to_string())?;
-    let mut hash = Sha256::new();
-    let mut count = 0_u64;
-    let mut buffer = [0_u8; 65536];
-    loop {
-        check_cancelled(cancelled)?;
-        let n = file.read(&mut buffer).map_err(|e| e.to_string())?;
-        if n == 0 {
-            break;
-        }
-        count = count
-            .checked_add(n as u64)
-            .ok_or("互換性の証拠容量が範囲外です")?;
-        if count > 16 * 1024 * 1024 {
-            return Err("互換性の証拠が増大しました".into());
-        }
-        hash.update(&buffer[..n]);
-    }
-    #[cfg(unix)]
-    use std::os::unix::fs::MetadataExt;
-    let same = |current: &std::fs::Metadata| {
-        #[cfg(unix)]
-        if current.dev() != before.dev()
-            || current.ino() != before.ino()
-            || current.ctime() != before.ctime()
-            || current.ctime_nsec() != before.ctime_nsec()
-        {
-            return false;
-        }
-        #[cfg(windows)]
-        if !crate::windows_files::ordinary(current) {
-            return false;
-        }
-        current.is_file()
-            && current.len() == before.len()
-            && current.modified().ok() == before.modified().ok()
-    };
-    if count != before.len()
-        || !same(&meta)
-        || !same(&file.metadata().map_err(|e| e.to_string())?)
-        || !same(&path.symlink_metadata().map_err(|e| e.to_string())?)
-    {
-        return Err("照合中に互換性の証拠が変更されました".into());
-    }
-    Ok(Artifact {
-        name: name.into(),
-        size: count,
-        sha256: mon_core::hash::sha256_output_hex(hash.finalize()),
-    })
-}
-fn artifacts(
-    directory: &Path,
-    record: &PlacementRecord,
-    cancelled: &impl Fn() -> bool,
-) -> Result<Vec<Artifact>, String> {
-    artifact_names(record.manifest.engine)
-        .iter()
-        .map(|name| artifact(directory, name, cancelled))
-        .collect()
 }
 fn wave(directory: &Directory) -> Result<(), String> {
     let (mut file, parent) = directory.create("input.wav")?;
@@ -284,53 +167,6 @@ fn run(
     }
     check_cancelled(cancelled)
 }
-pub(super) fn verify_success(
-    storage: &Storage,
-    models_root: &Path,
-    operation: &str,
-    package: &str,
-    expected_review: &str,
-    cancelled: &impl Fn() -> bool,
-) -> Result<(PlacementRecord, PathBuf), String> {
-    if !canonical_id(operation) {
-        return Err("互換性確認の操作IDが不正です".into());
-    }
-    check_cancelled(cancelled)?;
-    let record = storage.model_package_for_check(package, expected_review)?;
-    let (summary, report) = storage
-        .model_check_record(operation)?
-        .ok_or("互換性の成功記録がありません")?;
-    if summary.package_id != record.package_id
-        || summary.review_hash != record.review_hash
-        || summary.state != CheckState::Succeeded
-    {
-        return Err("最新の成功した互換性確認と対象が一致しません".into());
-    }
-    let report = report.ok_or("互換性の成功証拠がありません")?;
-    report.validate(&record)?;
-    let package_path = verify_package(models_root, &record, cancelled)?;
-    let check_root = models_root
-        .parent()
-        .ok_or("モデル管理領域の親がありません")?
-        .canonicalize()
-        .map_err(|e| e.to_string())?
-        .join("model-checks");
-    if !check_root
-        .symlink_metadata()
-        .map_err(|e| e.to_string())?
-        .is_dir()
-    {
-        return Err("互換性の記録領域が通常フォルダーではありません".into());
-    }
-    let directory = check_root.join(operation);
-    if directory.canonicalize().map_err(|e| e.to_string())? != directory
-        || artifacts(&directory, &record, cancelled)? != report.artifacts
-    {
-        return Err("保存済みの互換性試行の証拠が欠損・変更されています".into());
-    }
-    check_cancelled(cancelled)?;
-    Ok((record, package_path))
-}
 pub(super) fn check(
     storage: &Storage,
     models_root: &Path,
@@ -354,8 +190,7 @@ pub(super) fn check(
                 "この操作は再利用できません。新しい操作として互換性を確認してください".into(),
             );
         }
-        verify_success(
-            storage,
+        storage.verify_model_check_success(
             models_root,
             operation,
             package,
