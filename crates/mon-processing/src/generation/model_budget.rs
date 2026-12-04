@@ -84,9 +84,10 @@ impl Capacity {
     pub(crate) fn reviewed(model: &Fingerprint) -> Result<Self, String> {
         // Official model cards and fixed revisions are reviewed per catalog
         // entry. Capacity binds exact model bytes, including quantization.
-        let choices: Vec<serde_json::Value> = serde_json::from_str(include_str!(
-            "../../../model-catalog/model-definitions.json"
-        ))
+        let choices: Vec<serde_json::Value> = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../app/model-catalog/model-definitions.json"
+        )))
         .map_err(|_| "モデル選択情報を読み取れません")?;
         Self::reviewed_from(model, &choices)
     }
@@ -223,7 +224,7 @@ impl Capacity {
         }
         Err("非対応の旧トークン予算です".into())
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn synthetic(engine: &LlamaConfig, context: u32, output: u32) -> Self {
         Self {
             model_sha256: engine.model.sha256.clone(),
@@ -236,7 +237,7 @@ impl Capacity {
             execution_context_tokens: None,
         }
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn synthetic_model_adaptive(
         engine: &LlamaConfig,
         context: u32,
@@ -324,9 +325,10 @@ mod tests {
     }
     #[test]
     fn all_catalog_llms_bind_independent_exact_bytes_and_never_exceed_output_caps() {
-        let choices: Vec<serde_json::Value> = serde_json::from_str(include_str!(
-            "../../../model-catalog/model-definitions.json"
-        ))
+        let choices: Vec<serde_json::Value> = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../app/model-catalog/model-definitions.json"
+        )))
         .unwrap();
         let mut seen = std::collections::BTreeSet::new();
         for choice in choices

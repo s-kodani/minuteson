@@ -88,9 +88,9 @@ class Worker:
 
 
 def system_prompt(name):
-    text = (ROOT/'app/src-tauri/src/generation/markdown.rs').read_text()
+    text = (ROOT/'crates/mon-processing/src/generation/markdown.rs').read_text()
     encoded = re.search(r'const ' + name + r': &str = ("(?:[^"\\]|\\.)*");', text)[1]
-    completion=(ROOT/'app/src-tauri/src/generation/markdown_job.rs').read_text()
+    completion=(ROOT/'crates/mon-processing/src/generation/markdown_job.rs').read_text()
     suffix=json.loads(re.search(r'const CUSTOM_COMPLETION: &str =\s*("(?:[^"\\]|\\.)*");',completion)[1])
     return json.loads(encoded) + suffix
 

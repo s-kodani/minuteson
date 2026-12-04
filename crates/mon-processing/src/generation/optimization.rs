@@ -3,7 +3,6 @@
 use super::llama::LlamaConfig;
 use crate::local_engine::{resident, OwnedCommand};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
     cell::RefCell,
     collections::BTreeMap,
@@ -20,7 +19,7 @@ pub(super) struct Policy {
     pub prefix_reuse: bool,
     pub evidence_hash: String,
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Evidence {
@@ -40,12 +39,12 @@ struct Evidence {
     cpu_qualified: bool,
     metal_qualified: bool,
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn median(mut a: [u64; 3]) -> u64 {
     a.sort_unstable();
     a[1]
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn select(
     engine: &LlamaConfig,
     runtime: Option<&resident::Snapshot>,
@@ -122,7 +121,7 @@ impl Policy {
         Ok(())
     }
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl Evidence {
     fn accepted(&self) -> bool {
         self.cpu_qualified
@@ -519,9 +518,10 @@ mod tests {
     #[test]
     fn memory_aware_policy_requires_exact_counting_for_every_catalog_model() {
         let (_, mut engine, _) = Scope::fixture();
-        let definitions: Vec<serde_json::Value> = serde_json::from_str(include_str!(
-            "../../../model-catalog/model-definitions.json"
-        ))
+        let definitions: Vec<serde_json::Value> = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../app/model-catalog/model-definitions.json"
+        )))
         .unwrap();
         let runtime = resident::Snapshot {
             gpu: None,

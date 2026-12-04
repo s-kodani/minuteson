@@ -1,7 +1,7 @@
 //! Markdown-only generation. No candidate adoption or structured evidence.
 use super::runtime::Sample;
 use super::{markdown, markdown_plan as plan, model_budget::Capacity, Artifact, Task};
-use crate::analysis_worker::job_context::JobContext;
+use crate::job_context::JobContext;
 use crate::storage::minutes_markdown::{content_hash, GenerationTarget, MarkdownStamp};
 use crate::storage::model_profiles::jobs::{self as managed, Execution};
 use crate::storage::{JobKind, JobSnapshot, JobSpec, MinutesInput, MinutesJobRequest, Storage};
@@ -80,7 +80,8 @@ struct Output {
     batches: Vec<Vec<Artifact>>,
 }
 
-pub(crate) fn enqueue(
+#[cfg(any(test, feature = "test-support"))]
+pub fn enqueue(
     storage: &Storage,
     request: MinutesJobRequest,
     engine: super::llama::LlamaConfig,
@@ -128,8 +129,8 @@ pub(crate) fn enqueue_prepared(
     )
 }
 
-#[cfg(test)]
-pub(crate) fn enqueue_prepared_synthetic(
+#[cfg(any(test, feature = "test-support"))]
+pub fn enqueue_prepared_synthetic(
     storage: &Storage,
     request: MinutesJobRequest,
     engine: super::llama::LlamaConfig,
@@ -150,8 +151,8 @@ pub(crate) fn enqueue_prepared_synthetic(
         Some(selection),
     )
 }
-#[cfg(test)]
-pub(crate) fn enqueue_synthetic(
+#[cfg(any(test, feature = "test-support"))]
+pub fn enqueue_synthetic(
     storage: &Storage,
     request: MinutesJobRequest,
     engine: super::llama::LlamaConfig,
@@ -172,8 +173,8 @@ pub(crate) fn enqueue_synthetic(
         None,
     )
 }
-#[cfg(test)]
-pub(crate) fn enqueue_synthetic_citations(
+#[cfg(any(test, feature = "test-support"))]
+pub fn enqueue_synthetic_citations(
     storage: &Storage,
     request: MinutesJobRequest,
     engine: super::llama::LlamaConfig,
@@ -192,8 +193,8 @@ pub(crate) fn enqueue_synthetic_citations(
         None,
     )
 }
-#[cfg(test)]
-pub(crate) fn enqueue_synthetic_model_adaptive(
+#[cfg(any(test, feature = "test-support"))]
+pub fn enqueue_synthetic_model_adaptive(
     storage: &Storage,
     request: MinutesJobRequest,
     engine: super::llama::LlamaConfig,
@@ -212,8 +213,8 @@ pub(crate) fn enqueue_synthetic_model_adaptive(
         None,
     )
 }
-#[cfg(test)]
-pub(crate) fn enqueue_synthetic_inline(
+#[cfg(any(test, feature = "test-support"))]
+pub fn enqueue_synthetic_inline(
     storage: &Storage,
     request: MinutesJobRequest,
     engine: super::llama::LlamaConfig,
@@ -232,8 +233,8 @@ pub(crate) fn enqueue_synthetic_inline(
         None,
     )
 }
-#[cfg(test)]
-pub(crate) fn enqueue_synthetic_compact(
+#[cfg(any(test, feature = "test-support"))]
+pub fn enqueue_synthetic_compact(
     storage: &Storage,
     request: MinutesJobRequest,
     engine: super::llama::LlamaConfig,
@@ -252,8 +253,8 @@ pub(crate) fn enqueue_synthetic_compact(
         None,
     )
 }
-#[cfg(test)]
-pub(crate) fn enqueue_synthetic_concise(
+#[cfg(any(test, feature = "test-support"))]
+pub fn enqueue_synthetic_concise(
     storage: &Storage,
     request: MinutesJobRequest,
     engine: super::llama::LlamaConfig,
@@ -272,8 +273,8 @@ pub(crate) fn enqueue_synthetic_concise(
         None,
     )
 }
-#[cfg(test)]
-pub(crate) fn enqueue_synthetic_custom(
+#[cfg(any(test, feature = "test-support"))]
+pub fn enqueue_synthetic_custom(
     storage: &Storage,
     request: MinutesJobRequest,
     engine: super::llama::LlamaConfig,
@@ -292,6 +293,7 @@ pub(crate) fn enqueue_synthetic_custom(
         None,
     )
 }
+#[cfg(any(test, feature = "test-support"))]
 fn enqueue_with_capacity(
     storage: &Storage,
     request: MinutesJobRequest,
@@ -380,7 +382,7 @@ fn enqueue_with_selection(
             new_runtime.as_ref(),
         )?)
     } else {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         {
             super::optimization::select(
                 &engine,
@@ -390,7 +392,7 @@ fn enqueue_with_selection(
                 prompt_version,
             )?
         }
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         return Err("現行の議事録実行計画が必要です".into());
     };
     let prepared_token_plan = if selected_optimization
@@ -708,7 +710,7 @@ fn acceleration_context(p: &Parameters) -> Result<u32, String> {
     Ok(p.capacity.token_configuration(&p.engine)?.context_tokens)
 }
 fn validate_capacity(p: &Parameters) -> Result<(), String> {
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     if !p.capacity.is_memory_aware() {
         return Err("現行の議事録実行計画が必要です".into());
     }
@@ -1121,7 +1123,7 @@ fn replay_with(
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn retry_preflight(
     storage: &Storage,
     job: &JobSnapshot,
@@ -1272,8 +1274,8 @@ fn infer(
     }
     Ok(Some((text, invalid, artifacts)))
 }
-#[cfg(test)]
-pub(crate) fn process(
+#[cfg(any(test, feature = "test-support"))]
+pub fn process(
     storage: &Storage,
     job_id: &str,
     stopping: &impl Fn() -> bool,
@@ -1281,8 +1283,8 @@ pub(crate) fn process(
 ) -> Result<Option<String>, String> {
     process_observed(storage, job_id, stopping, progress, &|_| {})
 }
-#[cfg(test)]
-pub(crate) fn process_observed(
+#[cfg(any(test, feature = "test-support"))]
+pub fn process_observed(
     storage: &Storage,
     job_id: &str,
     stopping: &impl Fn() -> bool,

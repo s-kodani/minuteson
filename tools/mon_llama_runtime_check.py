@@ -156,7 +156,7 @@ def inputs(directory, model, qwen3, metal=False, expected=True):
     else: args+=['--log-verbosity','4']
     if qwen3:
         # Use the exact production template rather than a second implementation.
-        source=(ROOT/'app/src-tauri/src/generation/llama.rs').read_text()
+        source=(ROOT/'crates/mon-processing/src/generation/llama.rs').read_text()
         template=re.search(r'const QWEN3_NON_THINKING_TEMPLATE: &str = r#"(.*?)"#;',source).group(1)
         args+=['--top-p','0.8','--top-k','20','--min-p','0','--presence-penalty','1.5','--chat-template',template]
     return args

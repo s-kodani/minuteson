@@ -144,7 +144,7 @@ mod tests {
                     size: file.expected_size.unwrap(),
                     sha256: file.expected_hash.clone().unwrap(),
                 };
-                crate::generation::model_budget::Capacity::reviewed(&proof).unwrap();
+                mon_processing::generation::check_reviewed_limits(&proof).unwrap();
                 assert_eq!(
                     (
                         limits.max_input_tokens,

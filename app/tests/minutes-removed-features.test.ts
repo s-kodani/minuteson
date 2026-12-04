@@ -80,11 +80,16 @@ test("structured minutes export is removed and only exact Markdown publishing re
 });
 test("structured worker execution and candidate publication are removed from the product",()=>{
   const root=new URL("../src-tauri/src/",import.meta.url);
-  const worker=readFileSync(new URL("generation.rs",root),"utf8");
-  assert.doesNotMatch(worker,/fn (?:run_task|run_merge|save_items|save_task_output|enqueue_version|enqueue_previous|enqueue_legacy|enqueue_prompt_v3)\b|llama::run_unit|finish_minutes_candidate/);
+  const processingRoot=new URL("../../crates/mon-processing/src/",import.meta.url);
+  const adapter=readFileSync(new URL("generation.rs",root),"utf8");
+  const worker=readFileSync(new URL("generation.rs",processingRoot),"utf8");
+  assert.match(adapter,/mon_processing::generation::run\(context,/);
   assert.match(worker,/if mon_core::job::is_markdown\(&spec\)\s*\{\s*return markdown_job::run\(context, observe\);\s*\}\s*Err\(REMOVED_GENERATION.into\(\)\)/);
-  assert.equal(existsSync(new URL("generation/stored_fixture.rs",root)),false);
-  assert.doesNotMatch(worker,/mod adaptive;|mod merge;|mod plan;|mod result;|struct Parameters|struct Checkpoint/);
+  for(const source of [adapter,worker]) {
+    assert.doesNotMatch(source,/fn (?:run_task|run_merge|save_items|save_task_output|enqueue_version|enqueue_previous|enqueue_legacy|enqueue_prompt_v3)\b|llama::run_unit|finish_minutes_candidate/);
+    assert.doesNotMatch(source,/mod adaptive;|mod merge;|mod plan;|mod result;|struct Parameters|struct Checkpoint/);
+  }
+  for(const base of [root,processingRoot]) assert.equal(existsSync(new URL("generation/stored_fixture.rs",base)),false);
   for(const path of ["storage/minutes.rs","storage/minutes_drafts.rs","storage/stored_minutes_fixture.rs"]) assert.equal(existsSync(new URL(path,storageRoot)),false,path);
   assert.equal(existsSync(new URL("minutes_document.rs",root)),false);
   const admission=readFileSync(new URL("storage/minutes_input.rs",storageRoot),"utf8");
