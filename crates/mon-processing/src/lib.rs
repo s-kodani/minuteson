@@ -1,5 +1,6 @@
 pub mod analysis_flow;
 pub mod job_context;
+pub mod local_engine;
 pub mod restored_processing;
 pub mod transcription;
 

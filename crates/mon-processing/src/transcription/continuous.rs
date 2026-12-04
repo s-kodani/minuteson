@@ -3,17 +3,17 @@
 use std::num::NonZeroU64;
 use uuid::Uuid;
 
-pub(super) use crate::current_formats::ContinuousMode as Mode;
+pub use mon_storage::current_formats::ContinuousMode as Mode;
 
-pub(super) struct Attempt {
-    pub(super) id: Uuid,
-    pub(super) mode: Mode,
-    pub(super) input_frames: NonZeroU64,
-    pub(super) max_output_bytes: NonZeroU64,
+pub struct Attempt {
+    pub id: Uuid,
+    pub mode: Mode,
+    pub input_frames: NonZeroU64,
+    pub max_output_bytes: NonZeroU64,
     cancel_requested: bool,
 }
 
-pub(super) enum Progress {
+pub enum Progress {
     Preparing,
     InputFrames(u64),
     ReazonSpeechVad {
@@ -25,7 +25,7 @@ pub(super) enum Progress {
     WhisperDecodePercent(u8),
 }
 
-pub(super) enum Event {
+pub enum Event {
     Progress(Progress),
     // このメタデータを検証してから、出力ファイルと内容を検証する。
     Finished {
@@ -36,7 +36,7 @@ pub(super) enum Event {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum InvalidEvent {
+pub enum InvalidEvent {
     StaleAttempt,
     UnexpectedCancellationState,
     InvalidProgress,
@@ -44,7 +44,7 @@ pub(super) enum InvalidEvent {
 }
 
 impl Attempt {
-    pub(super) fn new(mode: Mode, input_frames: NonZeroU64, max_output_bytes: NonZeroU64) -> Self {
+    pub fn new(mode: Mode, input_frames: NonZeroU64, max_output_bytes: NonZeroU64) -> Self {
         Self {
             id: Uuid::new_v4(),
             mode,
@@ -54,11 +54,11 @@ impl Attempt {
         }
     }
 
-    pub(super) fn request_cancel(&mut self) {
+    pub fn request_cancel(&mut self) {
         self.cancel_requested = true;
     }
 
-    pub(super) fn validate(&self, attempt_id: Uuid, event: Event) -> Result<(), InvalidEvent> {
+    pub fn validate(&self, attempt_id: Uuid, event: Event) -> Result<(), InvalidEvent> {
         if attempt_id != self.id {
             return Err(InvalidEvent::StaleAttempt);
         }

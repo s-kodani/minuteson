@@ -1,22 +1,42 @@
 //! Path-free, immutable worker identity. Runtime bytes stay outside meeting
 //! backups and are retained by content hash across app upgrades.
 use super::*;
-#[cfg(unix)]
+use mon_models::engine::asr::BuiltIn;
+#[cfg(all(unix, any(test, feature = "test-support")))]
 use std::os::unix::fs::PermissionsExt;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use mon_models::engine::resident::ensure_directory;
-pub(crate) use mon_models::engine::resident::Snapshot;
+pub use mon_models::engine::resident::Snapshot;
 
-pub(crate) fn resolve(snapshot: &Snapshot, root: &Path) -> Result<Fingerprint, String> {
+pub fn resolve(snapshot: &Snapshot, root: &Path) -> Result<Fingerprint, String> {
     snapshot.resolve_from(root, || Ok(resources()?.join(&snapshot.name)))
 }
 
-fn resources() -> Result<PathBuf, String> {
-    #[cfg(windows)]
-    {
-        return Ok(crate::windows_runtime::resources()?.join("workers"));
+#[cfg(windows)]
+pub fn windows_runtime_resources() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let installed = exe
+        .parent()
+        .ok_or("アプリの場所がありません")?
+        .join("windows-runtime");
+    if installed.is_dir() {
+        return installed.canonicalize().map_err(|e| e.to_string());
     }
+    // Build-tree runs use the same packaged resource directory as the installer.
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.cache/windows-runtime/package")
+        .canonicalize()
+        .map_err(|_| "Windows推論ランタイムをビルドしてください".into())
+}
+
+#[cfg(windows)]
+fn resources() -> Result<PathBuf, String> {
+    Ok(windows_runtime_resources()?.join("workers"))
+}
+
+#[cfg(not(windows))]
+fn resources() -> Result<PathBuf, String> {
     let executable = std::env::current_exe().map_err(|e| e.to_string())?;
     let parent = executable.parent().ok_or("アプリの実行位置がありません")?;
     if parent.file_name().is_some_and(|v| v == "MacOS") {
@@ -30,10 +50,10 @@ fn resources() -> Result<PathBuf, String> {
         .canonicalize()
         .map_err(|_| "常駐推論ランタイムをビルドしてください".to_string())?)
 }
-pub(crate) fn prepare(root: &Path, engine: &str) -> Result<Option<Snapshot>, String> {
+pub fn prepare(root: &Path, engine: &str) -> Result<Option<Snapshot>, String> {
     // Unit fixtures use frozen synthetic engines on every OS. Real bundled
     // runtime tests opt into prepare_installed rather than ambient resources.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     {
         if let Some(snapshot) = super::ADMISSION.with(|v| v.borrow().clone()) {
             snapshot.accepts(engine)?;
@@ -45,18 +65,16 @@ pub(crate) fn prepare(root: &Path, engine: &str) -> Result<Option<Snapshot>, Str
         }
         synthetic(root, engine).map(Some)
     }
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     {
         prepare_installed(root, engine)
     }
 }
 
-pub(crate) fn prepare_installed(root: &Path, engine: &str) -> Result<Option<Snapshot>, String> {
+pub fn prepare_installed(root: &Path, engine: &str) -> Result<Option<Snapshot>, String> {
     #[cfg(windows)]
     {
-        let path = crate::windows_runtime::resources()?
-            .join("workers")
-            .join("runtime-index.json");
+        let path = resources()?.join("runtime-index.json");
         let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
         if bytes.len() > 65536 {
             return Err("Windows推論定義が上限を超えています".into());
@@ -93,9 +111,9 @@ fn prepare_bundled(root: &Path, engine: &str, bundle: &Path) -> Result<Snapshot,
     let mut engines = ["llama", "sherpa"]
         .into_iter()
         .chain(
-            crate::transcription::asr::registry()
+            BuiltIn::ALL
                 .into_iter()
-                .map(|adapter| adapter.descriptor().worker),
+                .map(|engine| engine.descriptor().worker),
         )
         .collect::<std::collections::BTreeSet<_>>();
     if snapshots.len() != engines.len() {
@@ -115,7 +133,7 @@ fn prepare_bundled(root: &Path, engine: &str, bundle: &Path) -> Result<Snapshot,
     Ok(snapshot)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn use_test_bundle(root: &Path, bundle: &Path) -> Result<Snapshot, String> {
     let snapshot = prepare_bundled(root, "whisper", bundle)?;
     if snapshot.gpu.is_some() {
@@ -126,7 +144,7 @@ pub(super) fn use_test_bundle(root: &Path, bundle: &Path) -> Result<Snapshot, St
 }
 
 // Reuse the frozen worker on lost admission responses.
-pub(crate) fn prepare_job(
+pub fn prepare_job(
     storage: &crate::storage::Storage,
     meeting: &str,
     operation: &str,
@@ -155,20 +173,18 @@ pub(crate) fn prepare_job(
     prepare(storage.root(), engine)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 const SYNTHETIC: &[u8] = b"# MON unit-test engine substitute\n";
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn is_synthetic(snapshot: &Snapshot) -> bool {
-    use sha2::Digest;
     snapshot.sha256 == mon_core::hash::sha256_hex(SYNTHETIC)
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn synthetic(root: &Path, engine: &str) -> Result<Snapshot, String> {
-    use sha2::Digest;
     let snapshot = Snapshot {
         protocol: 1,
         engine: engine.into(),
-        name: crate::transcription::asr::worker_binary(engine)
+        name: mon_models::engine::asr::worker_binary(engine)
             .map(str::to_owned)
             .unwrap_or_else(|| format!("mon-{engine}-worker")),
         bytes: SYNTHETIC.len() as u64,
@@ -197,7 +213,6 @@ fn synthetic(root: &Path, engine: &str) -> Result<Snapshot, String> {
 #[cfg(test)]
 mod bundled_runtime_tests {
     use super::*;
-    use sha2::Digest;
 
     #[test]
     fn unit_preparation_uses_owned_synthetic_workers_without_installed_resources() {
@@ -374,7 +389,6 @@ mod bundled_runtime_tests {
 #[cfg(all(test, unix))]
 mod installation_tests {
     use super::*;
-    use sha2::Digest;
 
     #[test]
     fn first_installation_can_finish_shared_verification_after_staging_cleanup() {
