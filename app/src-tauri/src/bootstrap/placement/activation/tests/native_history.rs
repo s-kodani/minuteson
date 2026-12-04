@@ -1,16 +1,20 @@
 //! Real owned snapshots, journals, bootstrap and Storage; synthetic audio only.
 //! Selection uses the production cutover coordinator, including actual copy
 //! proofs, source retirement and durable config publication.
-use super::super::*;
 use crate::{
     analysis_worker::AnalysisController,
     storage::deletion::{audio, operations},
 };
+use crate::{bootstrap::Bootstrap, storage::Storage};
+use mon_core::hash::sha256_hex as hash;
+use mon_startup::bootstrap::{activation_fixture::ChildGuard, fixture::CONFIG_NAME as NAME};
 use rusqlite::config::DbConfig;
+use rusqlite::{params, Connection, OpenFlags};
 use std::{
-    os::unix::fs::{symlink, DirBuilderExt},
-    path::PathBuf,
+    os::unix::fs::{symlink, DirBuilderExt, MetadataExt},
+    path::{Path, PathBuf},
 };
+use uuid::Uuid;
 
 struct NativeFixture {
     _base: tempfile::TempDir,
@@ -199,7 +203,7 @@ impl NativeFixture {
             )
             .unwrap();
         let mut p = bootstrap
-            .pending_placement(&self.operation, &snapshot)
+            .pending_placement_for_test(&self.operation, &snapshot)
             .unwrap();
         p.copy(&snapshot, &crate::test_support::never_cancelled)
             .unwrap();
@@ -212,7 +216,7 @@ impl NativeFixture {
             .unwrap()
             .require_clean()
             .unwrap();
-        let confirmation = p.pending.confirmation_id.clone();
+        let confirmation = p.confirmation_id_for_test().to_owned();
         let revision = bootstrap.view().unwrap().revision;
         let selected = p
             .activate_for_restart(
@@ -614,7 +618,7 @@ fn synthetic_model(f: &NativeFixture, completed: bool) -> (String, PathBuf) {
         storage::deletion::models,
     };
     let storage = f.storage.as_ref().unwrap();
-    let root = &f.bootstrap.as_ref().unwrap().models_root;
+    let root = f.bootstrap.as_ref().unwrap().models_root_for_test();
     let source = f._base.path().join("synthetic-model-source");
     std::fs::create_dir(&source).unwrap();
     std::fs::write(source.join("cli"), b"SYNTHETIC DO NOT EXECUTE").unwrap();
@@ -772,7 +776,12 @@ fn deletion_startup_admission_substituted_native_models_root_is_rejected_before_
 {
     let mut f = NativeFixture::new(false, false);
     let (_, file) = synthetic_model(&f, false);
-    let root = f.bootstrap.as_ref().unwrap().models_root.clone();
+    let root = f
+        .bootstrap
+        .as_ref()
+        .unwrap()
+        .models_root_for_test()
+        .to_owned();
     f.select();
     drop(Bootstrap::open(&f.config, &f.legacy).unwrap());
     let retained = root.with_extension("retained");

@@ -1,8 +1,6 @@
-use super::super::tests::Fixture;
+use super::super::fixture::Fixture;
 use super::*;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-
-mod native_history;
 
 fn select(f: &Fixture) {
     let s = f
@@ -492,19 +490,7 @@ fn activation_cutover_child() {
     panic!("configured activation checkpoint was not reached");
 }
 
-struct ChildGuard {
-    child: std::process::Child,
-    reader: Option<std::thread::JoinHandle<()>>,
-}
-impl Drop for ChildGuard {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        if let Some(reader) = self.reader.take() {
-            let _ = reader.join();
-        }
-    }
-}
+use super::fixture::ChildGuard;
 
 #[test]
 fn activation_actual_sigkill_before_selection_after_selection_and_after_admission_restarts_safely()

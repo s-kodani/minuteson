@@ -17,7 +17,7 @@ pub(super) struct Recovery {
     pending: Vec<String>,
 }
 
-pub(crate) use crate::startup_attention::Recovery as RecoveryView;
+pub use crate::startup_attention::Recovery as RecoveryView;
 
 impl Recovery {
     pub(super) fn validate(&self) -> Result<(), String> {
@@ -79,7 +79,7 @@ impl Recovery {
 }
 
 // Only Bootstrap constructs this process-local admission, after inspection.
-pub(crate) struct Admission {
+pub struct Admission {
     root: Root,
     previous: Root,
     workspace: PathBuf,
@@ -255,7 +255,7 @@ impl Bootstrap {
         Ok(())
     }
 
-    pub(crate) fn recovery_view(&self) -> Result<Option<RecoveryView>, String> {
+    pub fn recovery_view(&self) -> Result<Option<RecoveryView>, String> {
         let state = self
             .state
             .lock()
@@ -268,7 +268,7 @@ impl Bootstrap {
             .map(|r| r.view(&self.config)))
     }
 
-    pub(crate) fn recovery_view_for_storage(
+    pub fn recovery_view_for_storage(
         &self,
         storage: &Storage,
     ) -> Result<Option<RecoveryView>, String> {
@@ -283,10 +283,7 @@ impl Bootstrap {
         Ok(view)
     }
 
-    pub(crate) fn startup_recovery_view(
-        &self,
-        storage: &Storage,
-    ) -> Result<Option<RecoveryView>, String> {
+    pub fn startup_recovery_view(&self, storage: &Storage) -> Result<Option<RecoveryView>, String> {
         // Retained history still binds the scratch/cache generation. Its
         // presence alone is not a recovery event in this process. Keep an
         // unresolved review visible so the startup write guard stays active.
@@ -368,7 +365,7 @@ impl Bootstrap {
         Ok(true)
     }
 
-    pub(crate) fn recheck_recovery_review(&self) -> Result<bool, String> {
+    pub fn recheck_recovery_review(&self) -> Result<bool, String> {
         let mut state = self
             .state
             .lock()
@@ -439,6 +436,9 @@ fn recovery_checkpoint(_name: &str) {
         }
     }
 }
+
+#[cfg(all(any(test, feature = "test-support"), unix))]
+pub mod fixture;
 
 #[cfg(all(test, unix))]
 mod tests;

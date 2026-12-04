@@ -1,11 +1,10 @@
 //! Pending move review and non-destructive retention. Retention is a durable
 //! choice, never a capability to adopt, activate, overwrite, or delete a copy.
 use super::*;
-use crate::data_controller::{MovePreview, MoveReceipt};
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct KeptMove {
+pub struct KeptMove {
     pub operation_id: String,
     pub source: PathBuf,
     pub destination: PathBuf,
@@ -27,7 +26,7 @@ struct KeptDocument {
     sha256: String,
 }
 
-pub(crate) struct Review {
+pub struct Review {
     pending: PendingMove,
     revision: u64,
     preview: MovePreview,
@@ -250,7 +249,7 @@ impl Bootstrap {
         Ok(kept)
     }
 
-    pub(crate) fn prepare_pending_move(
+    pub fn prepare_pending_move(
         &self,
         storage: &Storage,
         cancelled: &impl Fn() -> bool,
@@ -314,7 +313,7 @@ impl Bootstrap {
                 .filter(|n| *n <= 9_007_199_254_740_991)
                 .ok_or("移動容量が範囲外です")?;
             preview.available_bytes =
-                crate::audio_import::available_bytes(&pending.target)?.min(9_007_199_254_740_991);
+                mon_media::import::available_bytes(&pending.target)?.min(9_007_199_254_740_991);
             if missing(
                 &self
                     .config
@@ -430,7 +429,7 @@ impl Bootstrap {
 }
 
 impl Review {
-    pub(crate) fn preview(&self) -> MovePreview {
+    pub fn preview(&self) -> MovePreview {
         self.preview.clone()
     }
     fn guard(
@@ -449,7 +448,7 @@ impl Review {
         }
         Ok(())
     }
-    pub(crate) fn resume(
+    pub fn resume(
         &self,
         b: &Bootstrap,
         s: &Storage,
@@ -490,7 +489,7 @@ impl Review {
             delete_source: false,
         })
     }
-    pub(crate) fn keep(
+    pub fn keep(
         &self,
         b: &Bootstrap,
         s: &Storage,

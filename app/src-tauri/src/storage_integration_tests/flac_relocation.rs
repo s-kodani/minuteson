@@ -12,7 +12,7 @@ fn relocate_pending(storage: Storage, plan_name: &str) -> (tempfile::TempDir, St
     let target = control_root.join("target");
     crate::bootstrap::set_test_root(&config, &config.join("fixture-app-data"), &source);
     let bootstrap = Bootstrap::open(&config, &source).unwrap();
-    bootstrap.initialize(&storage).unwrap();
+    bootstrap.initialize_for_test(&storage).unwrap();
     crate::native_fs::private_directories(&target, false).unwrap();
     let snapshot = storage.prepare_relocation_snapshot(&|| false).unwrap();
     let revision = bootstrap.view().unwrap().revision;
@@ -27,7 +27,9 @@ fn relocate_pending(storage: Storage, plan_name: &str) -> (tempfile::TempDir, St
             revision,
         )
         .unwrap();
-    let mut placement = bootstrap.pending_placement(&operation, &snapshot).unwrap();
+    let mut placement = bootstrap
+        .pending_placement_for_test(&operation, &snapshot)
+        .unwrap();
     placement.copy(&snapshot, &|| false).unwrap();
     let handoff = snapshot.prepare_control_handoff(&|| false).unwrap();
     let document: Value = serde_json::from_slice(handoff.bytes()).unwrap();

@@ -132,12 +132,12 @@ fn inspect_synthetic_copy(
     let app_data = base.join("app-data");
     let initial = Bootstrap::open(&config, &app_data).unwrap();
     let seed = crate::storage::Storage::open(initial.root().to_owned()).unwrap();
-    initial.initialize(&seed).unwrap();
+    initial.initialize_for_test(&seed).unwrap();
     drop(seed);
     drop(initial);
     crate::bootstrap::set_test_root(&config, &app_data, storage.root());
     let bootstrap = Bootstrap::open(&config, &app_data).unwrap();
-    bootstrap.initialize(storage).unwrap();
+    bootstrap.initialize_for_test(storage).unwrap();
     let target = base.join("copy");
     std::fs::DirBuilder::new()
         .mode(0o700)
@@ -156,7 +156,9 @@ fn inspect_synthetic_copy(
             0,
         )
         .unwrap();
-    let mut placement = bootstrap.pending_placement(&operation, &snapshot).unwrap();
+    let mut placement = bootstrap
+        .pending_placement_for_test(&operation, &snapshot)
+        .unwrap();
     placement
         .copy(&snapshot, &crate::storage::test_support::never_cancelled)
         .unwrap();

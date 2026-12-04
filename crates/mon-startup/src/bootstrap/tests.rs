@@ -753,3 +753,16 @@ fn bootstrap_actual_subprocess_lock_blocks_other_instances_and_is_released_after
         .is_ok());
     assert_eq!(std::fs::read(f.config.join(NAME)).unwrap(), encoded);
 }
+
+#[test]
+fn bootstrap_mount_policy_rejects_remote_and_read_only_flags_without_claiming_performance() {
+    assert!(roots::mount_supported(libc::MNT_LOCAL as u32, b"apfs"));
+    assert!(!roots::mount_supported(0, b"apfs"));
+    assert!(!roots::mount_supported(
+        libc::MNT_LOCAL as u32 | libc::MNT_RDONLY as u32,
+        b"apfs"
+    ));
+    for kind in [b"smbfs".as_slice(), b"nfs", b"exfat", b"hfs", b"unknown"] {
+        assert!(!roots::mount_supported(libc::MNT_LOCAL as u32, kind));
+    }
+}

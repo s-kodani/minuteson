@@ -11,6 +11,7 @@ use crate::storage::deletion::models::operations as model_deletion;
 use crate::storage::deletion::operations as deletion;
 use crate::storage::Storage;
 use mon_contracts::{AppError, DeletionKind};
+pub(crate) use mon_startup::{MovePreview, MoveReceipt};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::{
@@ -44,35 +45,6 @@ pub(crate) enum Kind {
     Deletion,
     AudioDeletion,
     ModelDeletion,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct MovePreview {
-    pub confirmation_id: String,
-    pub operation_id: String,
-    pub source: PathBuf,
-    pub destination: PathBuf,
-    pub meeting_count: usize,
-    pub file_count: Option<usize>,
-    pub required_bytes: u64,
-    pub available_bytes: u64,
-    pub pending: bool,
-    pub resume_allowed: bool,
-    pub resume_reason: Option<String>,
-    pub copied_paths: Option<usize>,
-    pub expected_paths: Option<usize>,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct MoveReceipt {
-    pub operation_id: String,
-    pub source: PathBuf,
-    pub destination: PathBuf,
-    pub restart_required: bool,
-    pub retained: bool,
-    pub delete_source: bool,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]

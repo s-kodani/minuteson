@@ -6,20 +6,30 @@ edition = "2021"
 publish = false
 
 [features]
-test-support = []
+test-support = ["dep:tempfile", "mon-storage/test-support"]
 
 [dependencies]
 mon-contracts = { path = "../mon-contracts" }
 mon-core = { path = "../mon-core" }
 mon-storage = { path = "../mon-storage" }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = { version = "3", optional = true }
 
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
 mon-native = { path = "../mon-native" }
+mon-media = { path = "../mon-media" }
+chrono = "0.4"
+rusqlite = { version = "0.43", features = ["bundled", "backup", "hooks"] }
+sha2 = "0.11"
+uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
 
 [dev-dependencies]
+tempfile = "3"
 mon-storage = { path = "../mon-storage", features = ["test-support"] }
-serde_json = "1"

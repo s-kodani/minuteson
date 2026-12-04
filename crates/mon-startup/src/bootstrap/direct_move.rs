@@ -166,7 +166,7 @@ impl Journal {
 }
 
 impl Bootstrap {
-    pub(crate) fn cleanup_old_copy_after_startup(
+    pub fn cleanup_old_copy_after_startup(
         &self,
         storage: &Storage,
         report: &impl Fn(u64, u64),

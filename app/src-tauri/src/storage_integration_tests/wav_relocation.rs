@@ -9,7 +9,7 @@ fn move_storage(storage: Storage, config: &Path, legacy: &Path, target: &Path) -
         crate::bootstrap::set_test_root(config, legacy, storage.root());
     }
     let bootstrap = Bootstrap::open(config, legacy).unwrap();
-    bootstrap.initialize(&storage).unwrap();
+    bootstrap.initialize_for_test(&storage).unwrap();
     std::fs::DirBuilder::new()
         .mode(0o700)
         .create(target)
@@ -27,7 +27,9 @@ fn move_storage(storage: Storage, config: &Path, legacy: &Path, target: &Path) -
             revision,
         )
         .unwrap();
-    let mut placement = bootstrap.pending_placement(&operation, &snapshot).unwrap();
+    let mut placement = bootstrap
+        .pending_placement_for_test(&operation, &snapshot)
+        .unwrap();
     placement.copy(&snapshot, &|| false).unwrap();
     let handoff = snapshot.prepare_control_handoff(&|| false).unwrap();
     let control: serde_json::Value = serde_json::from_slice(handoff.bytes()).unwrap();

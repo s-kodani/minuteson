@@ -13,7 +13,7 @@ CREATE TRIGGER admission_retained BEFORE DELETE ON admission BEGIN SELECT RAISE(
 // Borrowed from a live, OS-locked placement owner and the selected bootstrap
 // record. JSON cannot construct this capability. It authorizes history reads
 // at this root only; it grants neither original consent nor an unlink permit.
-pub(crate) struct NativeHistoryAdmission<'a, 'b> {
+pub struct NativeHistoryAdmission<'a, 'b> {
     placement: &'a Placement<'b>,
     root: Root,
     activation: Activation,
@@ -318,7 +318,7 @@ impl Placement<'_> {
         Ok(())
     }
 
-    pub(crate) fn activate_for_restart(
+    pub fn activate_for_restart(
         &mut self,
         handoff: &ControlHandoff<'_, '_>,
         confirmation: &str,
@@ -431,11 +431,12 @@ impl Placement<'_> {
 }
 
 impl Bootstrap {
-    pub(crate) fn open_storage(&self) -> Result<Storage, String> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn open_storage(&self) -> Result<Storage, String> {
         self.admit_storage().map_err(Into::into)
     }
 
-    pub(crate) fn admit_storage(&self) -> Result<Storage, StartupStorageError> {
+    pub(in crate::bootstrap) fn admit_storage(&self) -> Result<Storage, StartupStorageError> {
         let record = {
             let state = self
                 .state
@@ -562,18 +563,18 @@ impl Bootstrap {
     }
 }
 
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 fn activation_checkpoint(_: &str) {}
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 fn fault(_: &str) -> Result<(), String> {
     Ok(())
 }
 pub(in crate::bootstrap) fn publication_checkpoint() -> Result<(), String> {
     fault("after_rename")
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 std::thread_local! { static FAULT: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) }; }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn fault(name: &str) -> Result<(), String> {
     if FAULT.with(|f| f.get() == Some(name)) {
         Err(format!("injected activation failure: {name}"))
@@ -581,7 +582,7 @@ fn fault(name: &str) -> Result<(), String> {
         Ok(())
     }
 }
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn activation_checkpoint(name: &str) {
     if std::env::var("MON_ACTIVATION_TEST_CHECKPOINT").as_deref() == Ok(name) {
         println!("MON_ACTIVATION_READY={name}");
@@ -594,3 +595,6 @@ fn activation_checkpoint(name: &str) {
 
 #[cfg(all(test, unix))]
 mod tests;
+
+#[cfg(all(unix, any(test, feature = "test-support")))]
+pub mod fixture;

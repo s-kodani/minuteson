@@ -1,8 +1,10 @@
 //! Production folder confirmation/publication, crash recovery and admission.
-use super::super::ChildGuard;
 use super::*;
 use crate::storage::deletion::relocation::receiver::{
     synthetic_all_deletion_evidence as evidence, synthetic_keep_meeting as keep,
+};
+use mon_startup::bootstrap::{
+    activation_fixture::set_publication_fault, fixture::saved_move_selection,
 };
 use std::{io::BufRead, os::unix::process::ExitStatusExt, sync::mpsc, time::Duration};
 
@@ -189,11 +191,11 @@ fn deletion_cutover_publication_errors_before_selection_and_after_rename_keep_ol
             &crate::test_support::never_cancelled,
             &|phase| {
                 if phase == "switching" {
-                    FAULT.with(|fault| fault.set(Some(boundary)));
+                    set_publication_fault(Some(boundary));
                 }
             },
         );
-        FAULT.with(|fault| fault.set(None));
+        set_publication_fault(None);
         assert!(result.unwrap_err().contains("injected activation failure"));
         assert!(storage.restart_required());
         assert!(storage
@@ -323,29 +325,16 @@ fn deletion_cutover_sigkill_selection_admission_and_tamper_use_only_durable_owne
         }
         drop(child);
         let target = &f.target;
-        let document: Document =
-            serde_json::from_slice(&std::fs::read(f.config.join(NAME)).unwrap()).unwrap();
+        let (selected, operation) = saved_move_selection(&f.config).unwrap();
         assert_eq!(
-            document.record.current.path,
+            selected,
             if phase == "before_selection" {
                 old.clone()
             } else {
                 target.clone()
             }
         );
-        let operation = document
-            .record
-            .activation
-            .as_ref()
-            .map(|a| &a.pending.operation_id)
-            .or_else(|| {
-                document
-                    .record
-                    .pending_move
-                    .as_ref()
-                    .map(|p| &p.operation_id)
-            })
-            .unwrap();
+        let operation = operation.unwrap();
         let owner =
             Connection::open(f.config.join(format!(".relocation-{operation}.sqlite3"))).unwrap();
         assert_eq!(

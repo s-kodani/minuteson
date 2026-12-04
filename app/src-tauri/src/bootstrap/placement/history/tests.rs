@@ -1,5 +1,14 @@
-use super::super::tests::Fixture;
-use super::*;
+use crate::{bootstrap::Bootstrap, storage::Storage};
+use mon_core::hash::sha256_hex as hash;
+use mon_native::root_lease::Identity;
+use mon_startup::bootstrap::{
+    fixture::CONFIG_NAME as NAME,
+    placement_fixture::{Fixture, JOURNAL, REGISTRY},
+};
+use rusqlite::{params, Connection, OpenFlags};
+use std::{io::Write, path::Path, path::PathBuf};
+use uuid::Uuid;
+
 use mon_storage::test_support::backup_recovery::{
     prepare_recovery, recovery_listing, Outcome, Source,
 };
@@ -89,7 +98,10 @@ fn deletion_relocation_history_install_binds_only_owned_destination_without_rewr
             .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
             .unwrap();
         f.intent(&s);
-        let mut p = f.bootstrap.pending_placement(&f.operation, &s).unwrap();
+        let mut p = f
+            .bootstrap
+            .pending_placement_for_test(&f.operation, &s)
+            .unwrap();
         p.copy(&s, &crate::test_support::never_cancelled).unwrap();
         let h = s
             .prepare_control_handoff(&crate::test_support::never_cancelled)
@@ -201,7 +213,10 @@ fn deletion_relocation_receiver_kept_audio_is_read_only_history() {
         .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
         .unwrap();
     f.intent(&s);
-    let mut p = f.bootstrap.pending_placement(&f.operation, &s).unwrap();
+    let mut p = f
+        .bootstrap
+        .pending_placement_for_test(&f.operation, &s)
+        .unwrap();
     p.copy(&s, &crate::test_support::never_cancelled).unwrap();
     let h = s
         .prepare_control_handoff(&crate::test_support::never_cancelled)
@@ -248,7 +263,10 @@ fn deletion_relocation_receiver_does_not_admit_old_consent_to_normal_storage_sta
         .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
         .unwrap();
     f.intent(&s);
-    let mut p = f.bootstrap.pending_placement(&f.operation, &s).unwrap();
+    let mut p = f
+        .bootstrap
+        .pending_placement_for_test(&f.operation, &s)
+        .unwrap();
     p.copy(&s, &crate::test_support::never_cancelled).unwrap();
     let h = s
         .prepare_control_handoff(&crate::test_support::never_cancelled)
@@ -302,7 +320,10 @@ fn deletion_relocation_receiver_requires_installed_history_and_preserves_cancell
         .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
         .unwrap();
     f.intent(&s);
-    let mut p = f.bootstrap.pending_placement(&f.operation, &s).unwrap();
+    let mut p = f
+        .bootstrap
+        .pending_placement_for_test(&f.operation, &s)
+        .unwrap();
     p.copy(&s, &crate::test_support::never_cancelled).unwrap();
     let h = s
         .prepare_control_handoff(&crate::test_support::never_cancelled)
@@ -357,7 +378,10 @@ fn deletion_relocation_receiver_rejects_native_row_or_proof_change_without_repai
             .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
             .unwrap();
         f.intent(&s);
-        let mut p = f.bootstrap.pending_placement(&f.operation, &s).unwrap();
+        let mut p = f
+            .bootstrap
+            .pending_placement_for_test(&f.operation, &s)
+            .unwrap();
         p.copy(&s, &crate::test_support::never_cancelled).unwrap();
         let h = s
             .prepare_control_handoff(&crate::test_support::never_cancelled)
@@ -402,7 +426,10 @@ fn deletion_relocation_receiver_rejects_forged_origin_even_with_recomputed_json_
         .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
         .unwrap();
     f.intent(&s);
-    let mut p = f.bootstrap.pending_placement(&f.operation, &s).unwrap();
+    let mut p = f
+        .bootstrap
+        .pending_placement_for_test(&f.operation, &s)
+        .unwrap();
     p.copy(&s, &crate::test_support::never_cancelled).unwrap();
     let h = s
         .prepare_control_handoff(&crate::test_support::never_cancelled)
@@ -446,7 +473,10 @@ fn deletion_relocation_receiver_rejects_replaced_owned_parent_after_installation
             .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
             .unwrap();
         f.intent(&s);
-        let mut p = f.bootstrap.pending_placement(&f.operation, &s).unwrap();
+        let mut p = f
+            .bootstrap
+            .pending_placement_for_test(&f.operation, &s)
+            .unwrap();
         p.copy(&s, &crate::test_support::never_cancelled).unwrap();
         let h = s
             .prepare_control_handoff(&crate::test_support::never_cancelled)
@@ -479,7 +509,10 @@ fn deletion_relocation_history_install_rejects_replaced_destination_parent_and_k
         .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
         .unwrap();
     f.intent(&s);
-    let mut p = f.bootstrap.pending_placement(&f.operation, &s).unwrap();
+    let mut p = f
+        .bootstrap
+        .pending_placement_for_test(&f.operation, &s)
+        .unwrap();
     p.copy(&s, &crate::test_support::never_cancelled).unwrap();
     let h = s
         .prepare_control_handoff(&crate::test_support::never_cancelled)
@@ -506,7 +539,10 @@ fn deletion_relocation_cutover_rejects_changed_owned_image_before_retirement_or_
         .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
         .unwrap();
     f.intent(&s);
-    let mut p = f.bootstrap.pending_placement(&f.operation, &s).unwrap();
+    let mut p = f
+        .bootstrap
+        .pending_placement_for_test(&f.operation, &s)
+        .unwrap();
     p.copy(&s, &crate::test_support::never_cancelled).unwrap();
     let h = s
         .prepare_control_handoff(&crate::test_support::never_cancelled)
@@ -516,12 +552,12 @@ fn deletion_relocation_cutover_rejects_changed_owned_image_before_retirement_or_
     // A deletion history is no longer a blanket refusal. A real unowned change
     // must still fail before either old-source retirement or config publication.
     std::fs::write(f.target.join("unowned.txt"), b"KEEP UNOWNED IMAGE").unwrap();
-    let before = std::fs::read(f.bootstrap.config.join(NAME)).unwrap();
-    let confirmation = p.pending.confirmation_id.clone();
+    let before = std::fs::read(f.bootstrap.config_for_test().join(NAME)).unwrap();
+    let confirmation = p.confirmation_id_for_test().to_owned();
     p.activate_for_restart(&h, &confirmation, 1, &crate::test_support::never_cancelled)
         .unwrap_err();
     assert_eq!(
-        std::fs::read(f.bootstrap.config.join(NAME)).unwrap(),
+        std::fs::read(f.bootstrap.config_for_test().join(NAME)).unwrap(),
         before
     );
     assert_eq!(f.bootstrap.view().unwrap().meeting_root, f.storage.root());
@@ -543,7 +579,10 @@ fn restore_rebinding_current_reopen_preserves_installed_history_and_meeting_data
         .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
         .unwrap();
     f.intent(&s);
-    let mut p = f.bootstrap.pending_placement(&f.operation, &s).unwrap();
+    let mut p = f
+        .bootstrap
+        .pending_placement_for_test(&f.operation, &s)
+        .unwrap();
     p.copy(&s, &crate::test_support::never_cancelled).unwrap();
     let h = s
         .prepare_control_handoff(&crate::test_support::never_cancelled)
@@ -589,7 +628,10 @@ fn history_install_preserves_rows_and_old_root_and_is_idempotent() {
         .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
         .unwrap();
     f.intent(&s);
-    let mut p = f.bootstrap.pending_placement(&f.operation, &s).unwrap();
+    let mut p = f
+        .bootstrap
+        .pending_placement_for_test(&f.operation, &s)
+        .unwrap();
     p.copy(&s, &crate::test_support::never_cancelled).unwrap();
     let h = s
         .prepare_control_handoff(&crate::test_support::never_cancelled)
@@ -687,7 +729,10 @@ fn history_install_keeps_old_scratch_scope_on_target_startup_and_next_move_witho
         .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
         .unwrap();
     f.intent(&s);
-    let mut p = f.bootstrap.pending_placement(&f.operation, &s).unwrap();
+    let mut p = f
+        .bootstrap
+        .pending_placement_for_test(&f.operation, &s)
+        .unwrap();
     p.copy(&s, &crate::test_support::never_cancelled).unwrap();
     let h = s
         .prepare_control_handoff(&crate::test_support::never_cancelled)
@@ -722,14 +767,9 @@ fn history_install_keeps_old_scratch_scope_on_target_startup_and_next_move_witho
     )
     .unwrap();
     let seed = Storage::open(b.root().into()).unwrap();
-    b.initialize(&seed).unwrap();
+    b.initialize_for_test(&seed).unwrap();
     drop(seed);
-    {
-        let mut state = b.state.lock().unwrap();
-        let mut record = state.loaded.as_ref().unwrap().record.clone();
-        record.current = Root::inspect(&f.target).unwrap();
-        b.write(&mut state, record).unwrap();
-    }
+    b.replace_current_root_for_test(&f.target).unwrap();
     drop(b);
     let b = Bootstrap::open(
         &bdir,
@@ -753,7 +793,7 @@ fn history_install_keeps_old_scratch_scope_on_target_startup_and_next_move_witho
         0,
     )
     .unwrap();
-    let mut second = b.pending_placement(&op, &native).unwrap();
+    let mut second = b.pending_placement_for_test(&op, &native).unwrap();
     second
         .copy(&native, &crate::test_support::never_cancelled)
         .unwrap();
@@ -802,7 +842,10 @@ fn history_install_cancel_after_owned_record_reopens_and_resumes_same_inode() {
         .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
         .unwrap();
     f.intent(&s);
-    let mut p = f.bootstrap.pending_placement(&f.operation, &s).unwrap();
+    let mut p = f
+        .bootstrap
+        .pending_placement_for_test(&f.operation, &s)
+        .unwrap();
     p.copy(&s, &crate::test_support::never_cancelled).unwrap();
     let h = s
         .prepare_control_handoff(&crate::test_support::never_cancelled)
@@ -820,7 +863,10 @@ fn history_install_cancel_after_owned_record_reopens_and_resumes_same_inode() {
     let identity =
         Identity::read(&std::fs::symlink_metadata(f.target.join(REGISTRY)).unwrap()).unwrap();
     drop(p);
-    let p = f.bootstrap.pending_placement(&f.operation, &s).unwrap();
+    let p = f
+        .bootstrap
+        .pending_placement_for_test(&f.operation, &s)
+        .unwrap();
     assert_eq!(
         p.install_history(&h, &crate::test_support::never_cancelled)
             .unwrap()
@@ -843,7 +889,10 @@ fn history_install_refuses_copied_registry_changes_or_owned_file_replacement_and
             .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
             .unwrap();
         f.intent(&s);
-        let mut p = f.bootstrap.pending_placement(&f.operation, &s).unwrap();
+        let mut p = f
+            .bootstrap
+            .pending_placement_for_test(&f.operation, &s)
+            .unwrap();
         p.copy(&s, &crate::test_support::never_cancelled).unwrap();
         let h = s
             .prepare_control_handoff(&crate::test_support::never_cancelled)
@@ -894,7 +943,10 @@ fn history_install_cold_restart_continues_owned_or_resends_installed_without_rew
             .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
             .unwrap();
         f.intent(&s);
-        let mut p = f.bootstrap.pending_placement(&f.operation, &s).unwrap();
+        let mut p = f
+            .bootstrap
+            .pending_placement_for_test(&f.operation, &s)
+            .unwrap();
         p.copy(&s, &crate::test_support::never_cancelled).unwrap();
         let h = s
             .prepare_control_handoff(&crate::test_support::never_cancelled)
@@ -908,8 +960,13 @@ fn history_install_cold_restart_continues_owned_or_resends_installed_without_rew
                 .is_err());
         }
         let original = std::fs::read(f.target.join(REGISTRY)).unwrap();
-        let config = f.bootstrap.config.clone();
-        let app_data = f.bootstrap.models_root.parent().unwrap().to_owned();
+        let config = f.bootstrap.config_for_test().to_owned();
+        let app_data = f
+            .bootstrap
+            .models_root_for_test()
+            .parent()
+            .unwrap()
+            .to_owned();
         let old_root = f.storage.root().to_owned();
         drop(p);
         drop(h);
@@ -924,7 +981,7 @@ fn history_install_cold_restart_continues_owned_or_resends_installed_without_rew
         let control = native
             .prepare_control_handoff(&crate::test_support::never_cancelled)
             .unwrap();
-        let p = b.pending_placement(&f.operation, &native).unwrap();
+        let p = b.pending_placement_for_test(&f.operation, &native).unwrap();
         assert_eq!(
             p.install_history(&control, &crate::test_support::never_cancelled)
                 .unwrap()
@@ -953,7 +1010,10 @@ fn history_install_refuses_unproven_journal_registry_creation_gap_and_control_me
             .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
             .unwrap();
         f.intent(&s);
-        let mut p = f.bootstrap.pending_placement(&f.operation, &s).unwrap();
+        let mut p = f
+            .bootstrap
+            .pending_placement_for_test(&f.operation, &s)
+            .unwrap();
         p.copy(&s, &crate::test_support::never_cancelled).unwrap();
         let h = s
             .prepare_control_handoff(&crate::test_support::never_cancelled)
@@ -962,7 +1022,7 @@ fn history_install_refuses_unproven_journal_registry_creation_gap_and_control_me
         match mode {
             0 => std::fs::write(&journal, b"").unwrap(),
             1 => {
-                drop(Local::open(&p, true).unwrap());
+                p.initialize_history_journal_for_test().unwrap();
                 std::fs::write(f.target.join(REGISTRY), b"creation gap, unclaimed").unwrap();
             }
             2 | 3 => {
@@ -1030,7 +1090,7 @@ fn history_install_current_shared_app_parent_keeps_models_and_control_at_source(
         0,
     )
     .unwrap();
-    let mut p = b.pending_placement(&op, &s).unwrap();
+    let mut p = b.pending_placement_for_test(&op, &s).unwrap();
     p.copy(&s, &crate::test_support::never_cancelled).unwrap();
     let h = s
         .prepare_control_handoff(&crate::test_support::never_cancelled)
@@ -1062,7 +1122,7 @@ fn history_install_crash_child() {
     let native = source
         .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
         .unwrap();
-    let mut p = b.pending_placement(&op, &native).unwrap();
+    let mut p = b.pending_placement_for_test(&op, &native).unwrap();
     p.copy(&native, &crate::test_support::never_cancelled)
         .unwrap();
     let h = native
@@ -1082,7 +1142,7 @@ fn history_install_crash_child() {
     };
     if mode == "partial" {
         let _ = p.install_history(&h, &|| {
-            if p.pending.target.join(REGISTRY).exists() {
+            if p.target_for_test().join(REGISTRY).exists() {
                 signal();
             }
             false
@@ -1113,8 +1173,13 @@ fn history_install_sigkill_preserves_old_root_and_resumes_owned_or_resends_insta
             .unwrap();
         f.intent(&s);
         drop(s);
-        let config = f.bootstrap.config.clone();
-        let app_data = f.bootstrap.models_root.parent().unwrap().to_owned();
+        let config = f.bootstrap.config_for_test().to_owned();
+        let app_data = f
+            .bootstrap
+            .models_root_for_test()
+            .parent()
+            .unwrap()
+            .to_owned();
         let root = f.storage.root().to_owned();
         drop(f.storage);
         drop(f.bootstrap);
@@ -1155,7 +1220,7 @@ fn history_install_sigkill_preserves_old_root_and_resumes_owned_or_resends_insta
         let h = native
             .prepare_control_handoff(&crate::test_support::never_cancelled)
             .unwrap();
-        let p = b.pending_placement(&f.operation, &native).unwrap();
+        let p = b.pending_placement_for_test(&f.operation, &native).unwrap();
         p.install_history(&h, &crate::test_support::never_cancelled)
             .unwrap();
         p.verify(&native, &crate::test_support::never_cancelled)

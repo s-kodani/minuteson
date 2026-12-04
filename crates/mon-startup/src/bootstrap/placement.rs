@@ -9,7 +9,9 @@ use std::collections::BTreeMap;
 
 pub(super) mod activation;
 use crate::storage::placement::PlacementEvidence;
-pub(crate) use crate::storage::placement::Progress;
+pub use crate::storage::placement::Progress;
+#[cfg(all(unix, any(test, feature = "test-support")))]
+pub use activation::fixture as activation_fixture;
 mod history;
 
 const SCHEMA: &str = "
@@ -80,7 +82,7 @@ impl Drop for PlacementLock {
     }
 }
 // Not deserializable. Activation rechecks source, payload and recovery history.
-pub(crate) struct Placement<'a> {
+pub struct Placement<'a> {
     bootstrap: &'a Bootstrap,
     pending: PendingMove,
     path: PathBuf,
@@ -156,7 +158,7 @@ fn descriptor(fd: Descriptor) -> Result<File, String> {
 }
 
 impl Bootstrap {
-    pub(crate) fn pending_placement<'a>(
+    pub(super) fn pending_placement<'a>(
         &'a self,
         operation: &str,
         snapshot: &NativeSnapshot<'_>,
@@ -728,7 +730,7 @@ impl Placement<'_> {
         self.metadata_matches(node, &m)?;
         Ok(m)
     }
-    pub(crate) fn owned_path(&self, path: &str) -> Result<Option<Metadata>, String> {
+    pub fn owned_path(&self, path: &str) -> Result<Option<Metadata>, String> {
         self.guard()?;
         let Some(node) = self.nodes.get(path) else {
             return Ok(None);
@@ -738,7 +740,7 @@ impl Placement<'_> {
         }
         Ok(Some(self.node_path(node)?))
     }
-    pub(crate) fn progress(&self) -> Result<Progress, String> {
+    pub fn progress(&self) -> Result<Progress, String> {
         self.guard()?;
         let state: String = self
             .db
@@ -753,7 +755,7 @@ impl Placement<'_> {
             verified_paths: self.nodes.values().filter(|n| n.state == "copied").count(),
         })
     }
-    pub(crate) fn copy(
+    pub fn copy(
         &mut self,
         snapshot: &NativeSnapshot<'_>,
         cancelled: &impl Fn() -> bool,
@@ -777,7 +779,7 @@ impl Placement<'_> {
             .try_fold(0u64, |sum, n| {
                 sum.checked_add(n.entry.size).ok_or("配置容量が範囲外です")
             })?;
-        if crate::audio_import::available_bytes(&self.pending.target)?
+        if mon_media::import::available_bytes(&self.pending.target)?
             < bytes
                 .checked_add(16 * 1024 * 1024)
                 .ok_or("配置容量が範囲外です")?
@@ -942,7 +944,7 @@ impl Placement<'_> {
         }
         Ok(())
     }
-    pub(crate) fn verify(
+    pub fn verify(
         &self,
         snapshot: &NativeSnapshot<'_>,
         cancelled: &impl Fn() -> bool,
@@ -965,7 +967,7 @@ impl Placement<'_> {
         self.guard()
     }
 
-    pub(crate) fn verify_handoff(
+    pub fn verify_handoff(
         &self,
         handoff: &ControlHandoff<'_, '_>,
         cancelled: &impl Fn() -> bool,
@@ -1022,3 +1024,17 @@ impl Placement<'_> {
 
 #[cfg(all(test, unix))]
 mod tests;
+
+#[cfg(all(unix, any(test, feature = "test-support")))]
+pub mod fixture;
+
+#[cfg(all(unix, any(test, feature = "test-support")))]
+impl Placement<'_> {
+    pub fn confirmation_id_for_test(&self) -> &str {
+        &self.pending.confirmation_id
+    }
+
+    pub fn target_for_test(&self) -> &Path {
+        &self.pending.target
+    }
+}

@@ -1,20 +1,19 @@
 //! 保存先の確認をファイルの実体と結び付け、検証済みのコピーだけを選択する。
 use super::*;
-use crate::data_controller::{MovePreview, MoveReceipt};
 use crate::storage::backup::relocation::direct::{Destination, Inventory};
 
-pub(crate) enum Prepared {
+pub enum Prepared {
     New(NewMove),
     Pending(Box<super::move_recovery::Review>),
 }
 impl Prepared {
-    pub(crate) fn preview(&self) -> MovePreview {
+    pub fn preview(&self) -> MovePreview {
         match self {
             Self::New(p) => p.preview(),
             Self::Pending(p) => p.preview(),
         }
     }
-    pub(crate) fn refresh(
+    pub fn refresh(
         &mut self,
         b: &Bootstrap,
         s: &Storage,
@@ -29,8 +28,8 @@ impl Prepared {
             }
         }
     }
-    #[cfg(test)]
-    pub(crate) fn publish(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn publish(
         &mut self,
         b: &Bootstrap,
         s: &Storage,
@@ -41,7 +40,7 @@ impl Prepared {
         self.publish_with_cleanup(b, s, confirmation, false, cancelled, progress)
     }
 
-    pub(crate) fn publish_with_cleanup(
+    pub fn publish_with_cleanup(
         &mut self,
         b: &Bootstrap,
         s: &Storage,
@@ -58,7 +57,7 @@ impl Prepared {
             Self::Pending(p) => p.resume(b, s, confirmation, cancelled, progress),
         }
     }
-    pub(crate) fn keep(
+    pub fn keep(
         &mut self,
         b: &Bootstrap,
         s: &Storage,
@@ -71,7 +70,7 @@ impl Prepared {
         }
     }
 }
-pub(crate) struct NewMove {
+pub struct NewMove {
     preview: MovePreview,
     parent: PathBuf,
     parent_file: File,
@@ -108,7 +107,7 @@ pub(super) fn capacity(parent: &Path) -> Result<u64, String> {
 }
 
 impl Bootstrap {
-    pub(crate) fn prepare_move(
+    pub fn prepare_move(
         &self,
         storage: &Storage,
         parent: &Path,
@@ -202,7 +201,7 @@ fn check_parent_writable(parent: &File) -> Result<(), String> {
 }
 
 impl NewMove {
-    pub(crate) fn preview(&self) -> MovePreview {
+    pub fn preview(&self) -> MovePreview {
         self.preview.clone()
     }
 
@@ -251,7 +250,7 @@ impl NewMove {
         Ok(record.revision)
     }
 
-    pub(crate) fn refresh(
+    pub fn refresh(
         &mut self,
         bootstrap: &Bootstrap,
         storage: &Storage,
@@ -301,7 +300,7 @@ impl NewMove {
         Ok(())
     }
 
-    pub(crate) fn publish(
+    pub fn publish(
         &mut self,
         bootstrap: &Bootstrap,
         storage: &Storage,
@@ -429,6 +428,9 @@ impl NewMove {
         Ok(())
     }
 }
+
+#[cfg(any(test, feature = "test-support"))]
+pub mod fixture;
 
 #[cfg(test)]
 mod tests;
