@@ -16,7 +16,7 @@ Rust のファイルを移すと、Rust 以外の場所にあるパスの参照�
 - Rust のソースをパスで読む Python のテスト（`tests/*.py`）。
 - `docs/` の Markdown の相対リンク（`python tools/mon_docs.py` で検査する）。
 - `.gitattributes` のパス指定（SQL などの改行の指定）。
-- CI のテストの分類（`tools/rust-test-suites.json`、`tools/mon_ci_native_tests.py`、`tools/mon_ci_scope.py`）。
+- CI のテストの分類（`tools/rust-test-suites.json`、`tools/mon_ci_native_tests.py`、`tools/mon_ci_scope.py`）と、先に開始するテスト名（`.config/nextest.toml`）。
 
 Rust だけの変更でも、CI の対象判定によってはフロントエンドや Python のテストが PR で実行されず、main で初めて落ちる。上の検査は手元で実行する。
 

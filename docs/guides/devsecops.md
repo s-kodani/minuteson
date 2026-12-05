@@ -54,7 +54,7 @@ make check-docs
 make check-security
 ```
 
-`check-security`は固定版スキャナーを取得し、コミット済みのSHA-256と照合して利用します。ネットワーク接続が必要です。CodeQLの全言語解析はGitHub CIで実行し、ローカルの依存・秘密情報検査と区別します。ツール版とハッシュの正本は[検査ツール定義](../../tools/security-tools.json)です。
+`check-security`は固定版スキャナーを取得し、コミット済みのSHA-256と照合して利用します。ネットワーク接続が必要です。CodeQLの全言語解析はGitHub CIで実行し、ローカルの依存・秘密情報検査と区別します。ツール版とハッシュの正本は[検査ツール定義](../../tools/security-tools.json)です。CIのRustテストを実行するcargo-nextest（Apache-2.0 OR MIT、配布物に含まない）は、コミットSHAで固定した[taiki-e/install-action](https://github.com/taiki-e/install-action)で版を指定して取得します。Actionは固定したコミットに含まれる一覧のSHA-256でバイナリを照合し、一覧にない版を別の方法で入れないように`fallback: none`にします。ActionはDependabotで更新します。nextestの版は自動では更新されないため、上げるときはワークフローの`tool`と[nextestの設定](../../.config/nextest.toml)の`nextest-version`を合わせます。
 
 ## 検出時の対応と例外
 

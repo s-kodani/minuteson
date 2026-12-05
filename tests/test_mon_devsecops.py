@@ -18,6 +18,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -401,12 +402,35 @@ class DesktopWorkflowTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertNotIn('incorrectly continued', result.stdout)
 
+    def assert_nextest_installed_before_native_tests(self, steps):
+        install, = [index for index, step in enumerate(steps)
+                    if step.get("uses", "").startswith("taiki-e/install-action@")]
+        first = next(index for index, step in enumerate(steps) if "mon_ci_native_tests.py" in step.get("run", ""))
+        self.assertLess(install, first)
+
+    def test_nextest_comes_from_the_commit_pinned_action_at_the_configured_version(self):
+        config = tomllib.loads((release.ROOT / ".config/nextest.toml").read_text(encoding="utf-8"))
+        version = config["nextest-version"]
+        jobs = self.workflow["jobs"]
+        for name in ("python", "native"):
+            with self.subTest(job=name):
+                step, = [item for item in jobs[name]["steps"]
+                         if item.get("uses", "").startswith("taiki-e/install-action@")]
+                self.assertRegex(step["uses"], r"\Ataiki-e/install-action@[0-9a-f]{40}\Z")
+                # No fallback: only the checksummed release listed by the pinned action.
+                self.assertEqual(step["with"], {"tool": f"cargo-nextest@{version}", "fallback": "none"})
+        python = [step.get("uses", "") + step.get("run", "") for step in jobs["python"]["steps"]]
+        self.assertLess(next(index for index, text in enumerate(python) if "install-action" in text),
+                        next(index for index, text in enumerate(python) if "unittest discover -s tests -v" in text))
+
     def test_pr_and_main_keep_quick_rust_and_validate_native_capture_on_both_platforms(self):
         for event in ("pull_request", "push"):
             for operating_system in ("Windows", "macOS"):
                 with self.subTest(event=event, os=operating_system):
                     commands = self.native_commands(event=event, operating_system=operating_system)
-                    self.assertIn("--suite quick --processes 2 --threads 4", commands)
+                    self.assertIn("--suite quick --threads 8", commands)
+                    self.assert_nextest_installed_before_native_tests(
+                        self.native_steps(event=event, operating_system=operating_system))
                     self.assertIn("--timings-json", commands)
                     for excluded in ("tauri:windows:qa:build", "tauri:windows:store:build", "--swift-fixture",
                                      "--suite full"):
@@ -444,6 +468,9 @@ class DesktopWorkflowTests(unittest.TestCase):
             self.assertIn("build-core.sh", macos)
             self.assertIn("swift test", macos)
             self.assertIn("--suite full --swift-fixture", macos)
+            for operating_system in ("Windows", "macOS"):
+                self.assert_nextest_installed_before_native_tests(
+                    self.native_steps(event, full, suite, operating_system))
             self.assertNotIn("--suite quick", windows + macos)
             self.assertNotIn("--processes", windows + macos)
             self.assertNotIn("--threads", windows + macos)
@@ -968,7 +995,8 @@ class RustShadowScopeTests(unittest.TestCase):
         # The shared step leaves out exactly the libraries that run with suite selection.
         from mon_ci_native_tests import DEDICATED_PACKAGES
         self.assertEqual(set(re.findall(r"--exclude (\S+)", shared["run"])),
-                         {"mon-desktop", *(f"mon-{name}" for name, _ in DEDICATED_PACKAGES)})
+                         {"mon-desktop", *DEDICATED_PACKAGES})
+
         finish = steps["Record Rust quick shadow comparison"]
         self.assertEqual(finish["run"], "python tools/mon_ci_rust_shadow.py finish")
         self.assertEqual(finish["if"], "always() && matrix.scope == 'desktop'")

@@ -411,8 +411,8 @@ def run_units(executable, cwd, environment, processes, threads, selected, extra,
 
 
 def dedicated_manifests(root):
-    """The libraries the CI native entry builds on its own, in its order."""
-    manifests = (root / "crates" / f"mon-{name}" / "Cargo.toml" for name, _ in native.DEDICATED_PACKAGES)
+    """The libraries the CI native entry classifies beside the desktop, built on their own here."""
+    manifests = (root / "crates" / name / "Cargo.toml" for name in native.DEDICATED_PACKAGES)
     return [manifest for manifest in manifests if manifest.is_file()]
 
 

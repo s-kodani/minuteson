@@ -101,6 +101,14 @@ Windows全件CIは同じrunner内で「資材準備→native全件・実モデ�
 
 CIのRustテストは`--lib`相当だけをコンパイル・実行します。0件のバイナリテストとdoctestの追加コンパイルを省略し、実アプリのリンクは最終パッケージで確認します。手動CLIの`--all-targets`は必要な診断用に残します。パッケージ生成や全件CIの成功を実機確認・配布条件の承認とは扱いません。
 
+CIとWindowsのネイティブ検査（`tools/mon_ci_native_tests.py`）は、デスクトップと`mon-storage`・`mon-startup`・`mon-processing`・`mon-integration-tests`のライブラリを1回の`cargo test -p … --no-run`でまとめてビルドし、同じ対象を[cargo-nextest](https://nexte.st/)で実行します。まとめてビルドすると依存のfeatureが統合され、専用クレート自身のテストでもdev-dependenciesが指定する`test-support`が有効になります。製品のビルドはdev-dependenciesを含めないため変わりません。nextestはテストごとに別のプロセスを使い、実行ファイルをまたいで同時に実行します。そのため、プロセス内で一度だけ作る共有物はテストごとに作り直します。
+
+quick・heavyはスイート定義から作ったfiltersetで選び、実行前にnextestの一覧が定義どおりの選択になることを確かめます。1件の失敗では打ち切らず、失敗の自動再試行は行いません。長時間のテストは[nextestの設定](../../.config/nextest.toml)で最初に開始します。Swiftのfixtureは、同じビルドからignoredの2件だけを実行します。
+
+手元で実行するには、先にcargo-nextestを入れます。[公式の配布済みバイナリ](https://nexte.st/docs/installation/pre-built-binaries/)を使うか、`cargo install --locked cargo-nextest --version 0.9.152`でビルドします。版は[nextestの設定](../../.config/nextest.toml)の`nextest-version`以上が必要で、CIの版は[DevSecOps運用](devsecops.md#ローカル検査)のとおり固定します。
+
+`--timings-json`を指定すると、ビルドと実行の時間のJSON、Cargo timings、テストごとの時間を含むJUnit（`junit/tests.xml`、Swiftのfixtureは`junit/swift.xml`）を同じフォルダーに残します。CIでは各OSの`rust-tests-<OS>`成果物で確認できます。
+
 実モデル・実機・専用連携を必要とする既存のignoredテストは、各テストの条件を満たした専用コマンドで呼び出します。`full`でも全ignoredテストを一括実行しません。
 
 ## 重複削減と残す保証
@@ -148,9 +156,9 @@ make build-rust-tests
 make rust-test-cache
 ```
 
-このランナーはmacOS／Unix専用です。CIのネイティブ検査と同じく、デスクトップと`mon-storage`・`mon-startup`・`mon-processing`・`mon-integration-tests`のライブラリを個別にビルドし、quick・heavy・fullの分類を適用します。`make test-rust-quick`はそのほかの共有クレートも含めて確認します。直接ランナーを呼ぶ場合は`--workspace`でそのほかの共有クレートも対象にします。テスト名を指定した重点検査は、デスクトップのライブラリが対象です。通常・全件は一度ビルドして対象テストとdoc testを実行し、重いスイートではdoc testを繰り返しません。重点検査は指定フィルターのライブラリ検査に限定します。通常側と重い側の間でCargoのビルドプロファイルは変えず、同じキャッシュを使います。
+このランナーはmacOS／Unix専用です。CIのネイティブ検査と同じ、デスクトップと`mon-storage`・`mon-startup`・`mon-processing`・`mon-integration-tests`のライブラリにquick・heavy・fullの分類を適用します。このランナーはそれらを個別にビルドし、libtestで実行します。`make test-rust-quick`はそのほかの共有クレートも含めて確認します。直接ランナーを呼ぶ場合は`--workspace`でそのほかの共有クレートも対象にします。テスト名を指定した重点検査は、デスクトップのライブラリが対象です。通常・全件は一度ビルドして対象テストとdoc testを実行し、重いスイートではdoc testを繰り返しません。重点検査は指定フィルターのライブラリ検査に限定します。通常側と重い側の間でCargoのビルドプロファイルは変えず、同じキャッシュを使います。
 
-日常用のMakeターゲットは4プロセス×4スレッドで実行します。対象名を列挙して重複なく分け、モジュールを交互に割り当てます。直接呼び出すCLIの既定は従来の1プロセスです。CIの通常側は2プロセス×4スレッドに抑えます。並列数の変更は`--processes`と`--threads`で指定し、失敗の自動再試行は行いません。
+日常用のMakeターゲットは4プロセス×4スレッドで実行します。対象名を列挙して重複なく分け、モジュールを交互に割り当てます。直接呼び出すCLIの既定は従来の1プロセスです。このランナーの並列数の変更は`--processes`と`--threads`で指定し、失敗の自動再試行は行いません。
 
 `.cache/rust-tests`を所有付き共有キャッシュとして再利用します。標準ビルド並列数は最大4、終了後のソフト予算は10,240 MiB、開始前は2,048 MiB以上の空きを要求します。実行中の厳密な上限ではありません。`--jobs`で1〜16を指定できます。状態確認では回収せず、明示的な整理は`python3 tools/mon_rust_tests.py --clean`です。子プロセスが終了していない、所有不明、リンクがある領域を回収しません。
 
@@ -160,7 +168,7 @@ make rust-test-cache
 
 通常側はQAビルドなしで実行できます。`TAURI_CONFIG`で配布用リソースの準備を無効化し、デスクトップパッケージのbin・統合検査・doc testも含める場合は`--all-targets`を指定します。共有クレートは別のCargoコマンドで確認します。
 
-Windowsでも通常・重いスイートには`--processes`と`--threads`を指定できます。既定は1プロセスで、CIと同じ並列設定は`--processes 2 --threads 4`です。全件スイートは従来の1プロセスを維持します。
+cargo-nextestが必要です（[入れ方](#通常重い検証全件の使い分け)）。同時に実行するテスト数は`--threads`で指定します。省略時はCPU数で、CIの通常側は`--threads 8`です。
 
 ```powershell
 $env:TAURI_CONFIG = '{"bundle":{"resources":null,"externalBin":null,"active":false}}'
