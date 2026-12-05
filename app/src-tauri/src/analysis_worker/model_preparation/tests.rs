@@ -9,7 +9,11 @@ use std::cell::Cell;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
-use std::sync::{atomic::AtomicUsize, mpsc};
+use std::sync::{
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+    mpsc,
+};
+use std::time::Instant;
 
 const PREFIX: usize = 512;
 const WAIT: Duration = Duration::from_secs(6);
@@ -240,7 +244,7 @@ fn synthetic_model_download(mode: Response) {
                         || (phase.get() == 1 && complete_progress.get() >= 2))
                 {
                     phase.set(phase.get() + 1);
-                    controller.state.lock().unwrap().reserve_recording();
+                    controller.reserve_recording_for_test();
                 }
                 if !lease.recording_requested() {
                     return cancelled();
@@ -292,13 +296,13 @@ fn synthetic_model_download(mode: Response) {
         struct ReleaseOnUnwind<'a>(&'a AnalysisController);
         impl Drop for ReleaseOnUnwind<'_> {
             fn drop(&mut self) {
-                self.0.request_shutdown(&self.0.state.lock().unwrap(), true);
+                self.0.request_shutdown_for_test();
                 self.0.release_recording();
             }
         }
         let _release = ReleaseOnUnwind(&controller);
         initial.recv_timeout(WAIT).unwrap();
-        controller.state.lock().unwrap().reserve_recording();
+        controller.reserve_recording_for_test();
         let phases = if mode == Response::Resume { 3 } else { 1 };
         for phase in 0..phases {
             assert_eq!(pause.recv_timeout(WAIT).unwrap(), phase);
@@ -336,7 +340,7 @@ fn synthetic_model_download(mode: Response) {
             }
             if matches!(mode, Response::Exit | Response::UserCancel) {
                 if mode == Response::Exit {
-                    controller.request_shutdown(&controller.state.lock().unwrap(), true);
+                    controller.request_shutdown_for_test();
                 } else {
                     user_cancelled.store(true, Ordering::SeqCst);
                 }
@@ -403,22 +407,4 @@ fn synthetic_model_download_rejects_corruption_and_preserves_shutdown_evidence()
 #[test]
 fn synthetic_model_download_user_cancel_does_not_resume_after_save() {
     synthetic_model_download(Response::UserCancel);
-}
-
-#[test]
-fn recording_deadline_still_requires_acknowledged_model_download_pause() {
-    let controller = AnalysisController::default();
-    let lease = controller
-        .begin_preparation(false, false, &|| false, true)
-        .unwrap();
-    controller.state.lock().unwrap().reserve_recording();
-    assert!(controller
-        .wait_for_recording(Duration::from_millis(10))
-        .is_err());
-    controller.release_recording();
-    assert!(!lease.recording_requested());
-    assert!(!lease.cancelled());
-    assert!(controller.wait_idle(Duration::ZERO).is_err());
-    drop(lease);
-    controller.wait_idle(Duration::ZERO).unwrap();
 }

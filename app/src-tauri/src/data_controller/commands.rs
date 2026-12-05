@@ -313,7 +313,7 @@ pub(crate) fn get_data_operation_availability(
                 {
                     "重複モデルを整理中".to_owned()
                 } else {
-                    AnalysisController::blocker_message(kind).to_owned()
+                    mon_admission::Admission::blocker_message(kind).to_owned()
                 }
             });
             let code = kind.map(|kind| {

@@ -112,7 +112,8 @@ def select(names, *, full=False, main=False):
             checks.add("native")
             languages.add("rust")
             if name.startswith(("app/src-tauri/src/", "crates/mon-storage/src/", "crates/mon-recording/src/",
-                                "crates/mon-startup/src/", "crates/mon-processing/src/")) or name in FRONTEND_TEST_INPUTS:
+                                "crates/mon-startup/src/", "crates/mon-processing/src/",
+                                "crates/mon-admission/src/")) or name in FRONTEND_TEST_INPUTS:
                 frontend_inputs_changed = True
             if path.suffix == ".swift" or name.startswith("probes/macos-"):
                 languages.add("swift")

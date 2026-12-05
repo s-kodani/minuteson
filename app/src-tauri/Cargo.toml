@@ -13,6 +13,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+mon-admission = { path = "../../crates/mon-admission" }
 mon-contracts = { path = "../../crates/mon-contracts" }
 mon-core = { path = "../../crates/mon-core" }
 mon-media = { path = "../../crates/mon-media" }
@@ -36,6 +37,7 @@ semver = "1"
 tokio = { version = "1", features = ["time", "sync"] }
 
 [dev-dependencies]
+mon-admission = { path = "../../crates/mon-admission", features = ["test-support"] }
 mon-media = { path = "../../crates/mon-media", features = ["test-support"] }
 mon-native = { path = "../../crates/mon-native", features = ["test-support"] }
 mon-recording = { path = "../../crates/mon-recording", features = ["test-support"] }

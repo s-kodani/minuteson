@@ -638,6 +638,7 @@ class SecurityPolicyTests(unittest.TestCase):
         paths = (
             'app/src-tauri/src/storage/backup/scratch.rs',
             'app/src-tauri/src/generation.rs',
+            'crates/mon-admission/src/data_maintenance.rs',
             'app/src-tauri/release-entitlements/Info.plist',
             'app/src-tauri/release-entitlements/main.plist',
             'probes/macos-capture/Package.swift',

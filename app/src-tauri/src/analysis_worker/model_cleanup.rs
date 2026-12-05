@@ -1,6 +1,8 @@
-use super::{data_maintenance::DataMaintenanceLease, model_preparation::ModelPreparationLease, *};
+//! Desktop execution, history and IPC view of the duplicate model cleanup.
+use super::{data_maintenance::DataMaintenanceLease, *};
 use crate::storage::deletion::models::cleanup;
 use crate::{import_controller::ImportController, job_history, session::SessionStore};
+use mon_admission::model_preparation::ModelPreparationLease;
 use serde::Serialize;
 use tauri::WebviewWindow;
 
@@ -11,8 +13,15 @@ const PENDING: &str = "モデル設定は反映済み。重複モデルの整理
 #[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Snapshot {
-    pub(super) revision: u64,
-    pub(super) active: Option<Job>,
+    revision: u64,
+    active: Option<Job>,
+}
+
+fn snapshot(controller: &AnalysisController) -> Result<Snapshot, String> {
+    controller.model_cleanup_state().map(|state| Snapshot {
+        revision: state.revision,
+        active: state.active,
+    })
 }
 
 struct Running<'a> {
@@ -29,7 +38,7 @@ impl Drop for Running<'_> {
 }
 
 fn publish(app: &AppHandle) {
-    if let Ok(snapshot) = app.state::<AnalysisController>().model_cleanup_snapshot() {
+    if let Ok(snapshot) = snapshot(&app.state::<AnalysisController>()) {
         let _ = app.emit_to("main", "model-cleanup-changed", snapshot);
     }
 }
@@ -58,18 +67,6 @@ fn job(id: Option<&str>, target: &str, applied_package: Option<&str>) -> Job {
 }
 
 impl AnalysisController {
-    fn model_cleanup_snapshot(&self) -> Result<Snapshot, String> {
-        self.state
-            .lock()
-            .map(|state| state.model_cleanup.clone())
-            .map_err(|_| "モデル整理の状態を確認できません".into())
-    }
-
-    pub(crate) fn model_cleanup_active(&self) -> bool {
-        self.model_cleanup_snapshot()
-            .is_ok_and(|state| state.active.is_some())
-    }
-
     fn start_model_cleanup<'a>(
         app: &'a AppHandle,
         job: &Job,
@@ -81,7 +78,7 @@ impl AnalysisController {
             job.clone(),
             recording,
             importing.busy || importing.recording_blocked,
-            preparation.map(|lease| &lease.cancel),
+            preparation,
         )?;
         Ok(lease.map(|lease| {
             let running = Running {
@@ -136,9 +133,7 @@ impl AnalysisController {
             Ok(true) => {}
             Ok(false) => history(&job, "attention", Some(PENDING)),
             Err(error) => {
-                controller
-                    .model_cleanup_disabled
-                    .store(true, Ordering::Release);
+                controller.disable_model_cleanup();
                 crate::internal_logs::report_error("model_cleanup", &error);
                 history(&job, "attention", Some(PENDING));
             }
@@ -148,11 +143,7 @@ impl AnalysisController {
     pub(super) fn cleanup_models(app: &AppHandle) {
         let controller = app.state::<Self>();
         let storage = app.state::<Storage>();
-        while !storage.data_write_blocked()
-            && !controller.shutdown.load(Ordering::Acquire)
-            && !controller.model_cleanup_disabled.load(Ordering::Acquire)
-            && !controller.model_cleanup_suspended.load(Ordering::Acquire)
-        {
+        while !storage.data_write_blocked() && controller.model_cleanup_allowed() {
             let result = (|| -> Result<bool, String> {
                 let Some(target) = cleanup::plan(&storage, None)?.into_iter().next() else {
                     return Ok(false);
@@ -204,9 +195,7 @@ impl AnalysisController {
                 Ok(true) => {}
                 Ok(false) => break,
                 Err(error) => {
-                    controller
-                        .model_cleanup_disabled
-                        .store(true, Ordering::Release);
+                    controller.disable_model_cleanup();
                     crate::internal_logs::report_error("model_cleanup", &error);
                     break;
                 }
@@ -221,7 +210,6 @@ pub(crate) fn get_model_cleanup(
 ) -> Result<Snapshot, mon_contracts::AppError> {
     let app = crate::data_app(&window)
         .map_err(|error| mon_contracts::AppError::from_command("get_model_cleanup", error))?;
-    app.state::<AnalysisController>()
-        .model_cleanup_snapshot()
+    snapshot(&app.state::<AnalysisController>())
         .map_err(|error| mon_contracts::AppError::from_command("get_model_cleanup", error))
 }

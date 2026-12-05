@@ -12,6 +12,21 @@ pub trait MaintenanceAdmission {
     fn cancelled(&self) -> bool;
 }
 
+/// A live permission to touch notification history. The holder keeps it until
+/// the actual file I/O has ended.
+pub trait NoticeLease {
+    fn validate_active(&self) -> Result<(), String>;
+}
+
+/// Grants notification history leases. `None` means admission is paused.
+pub trait NoticeAdmission {
+    type Lease: NoticeLease;
+    fn try_begin_scoped_notice_storage(
+        &self,
+        meeting: Option<&str>,
+    ) -> Result<Option<Self::Lease>, String>;
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Worker,

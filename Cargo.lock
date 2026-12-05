@@ -2514,6 +2514,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "mon-admission"
+version = "0.1.0"
+dependencies = [
+ "mon-core",
+ "mon-models",
+ "mon-storage",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
 name = "mon-capture-ffi"
 version = "0.1.0"
 dependencies = [
@@ -2550,6 +2563,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "libc",
+ "mon-admission",
  "mon-contracts",
  "mon-core",
  "mon-media",

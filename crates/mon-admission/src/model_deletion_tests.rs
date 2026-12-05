@@ -4,7 +4,7 @@ use std::sync::{Arc, Barrier};
 
 #[test]
 fn automatic_cleanup_waits_across_preparation_steps_until_application_succeeds() {
-    let controller = AnalysisController::default();
+    let controller = Admission::default();
     assert!(!controller.model_cleanup_suspended.load(Ordering::Acquire));
     let placement = controller
         .begin_model_preparation(false, false, &|| false)
@@ -22,7 +22,7 @@ fn automatic_cleanup_waits_across_preparation_steps_until_application_succeeds()
 
 #[test]
 fn model_cleanup_handoff_keeps_one_owner_and_releases_the_visible_gate() {
-    let controller = AnalysisController::default();
+    let controller = Admission::default();
     let preparation = controller
         .begin_model_preparation(false, false, &|| false)
         .unwrap();
@@ -38,7 +38,7 @@ fn model_cleanup_handoff_keeps_one_owner_and_releases_the_visible_gate() {
         .is_none());
     assert!(!controller.model_cleanup_active());
     let cleanup = controller
-        .begin_model_cleanup(job.clone(), false, false, Some(&preparation.cancel))
+        .begin_model_cleanup(job.clone(), false, false, Some(&preparation))
         .unwrap()
         .unwrap();
     drop(preparation);
@@ -64,7 +64,7 @@ fn model_cleanup_handoff_keeps_one_owner_and_releases_the_visible_gate() {
 
 #[test]
 fn model_deletion_coexists_with_existing_and_new_notification_owners() {
-    let c = AnalysisController::default();
+    let c = Admission::default();
     let writer = c.begin_notice_storage().unwrap();
     let lease = c.begin_model_deletion(false, false, &|| false).unwrap();
     writer.validate_active().unwrap();
@@ -86,7 +86,7 @@ fn model_deletion_coexists_with_existing_and_new_notification_owners() {
 
 #[test]
 fn model_and_general_or_meeting_proofs_are_not_interchangeable() {
-    let c = AnalysisController::default();
+    let c = Admission::default();
     let global = c.begin_data_maintenance(false, false, &|| false).unwrap();
     assert!(global.validate_model_deletion().is_err());
     drop(global);
@@ -107,7 +107,7 @@ fn model_and_general_or_meeting_proofs_are_not_interchangeable() {
 #[test]
 fn model_deletion_preserves_all_other_admission_gates() {
     for gate in 0..12 {
-        let c = AnalysisController::default();
+        let c = Admission::default();
         {
             let mut s = c.state.lock().unwrap();
             s.busy = gate == 0;
@@ -134,7 +134,7 @@ fn model_deletion_preserves_all_other_admission_gates() {
         );
         assert!(c.state.lock().unwrap().model_deletion.is_none());
     }
-    let c = AnalysisController::default();
+    let c = Admission::default();
     let model = c.begin_model_deletion(false, false, &|| false).unwrap();
     assert!(c.begin_model_deletion(false, false, &|| false).is_err());
     assert!(c.begin_data_maintenance(false, false, &|| false).is_err());
@@ -155,7 +155,7 @@ fn model_deletion_preserves_all_other_admission_gates() {
 #[test]
 fn model_admission_races_cannot_acquire_two_conflicting_owners() {
     for other in 0..5 {
-        let c = Arc::new(AnalysisController::default());
+        let c = Arc::new(Admission::default());
         let start = Arc::new(Barrier::new(3));
         let finish = Arc::new(Barrier::new(3));
         let (tx, rx) = std::sync::mpsc::channel();
@@ -201,7 +201,7 @@ fn model_admission_races_cannot_acquire_two_conflicting_owners() {
 
 #[test]
 fn model_shutdown_and_stale_release_never_revive_or_unlock_another_owner() {
-    let c = AnalysisController::default();
+    let c = Admission::default();
     let lease = c.begin_model_deletion(false, false, &|| false).unwrap();
     c.begin_exit().unwrap();
     assert!(lease.cancelled());
@@ -224,7 +224,7 @@ fn model_shutdown_and_stale_release_never_revive_or_unlock_another_owner() {
 
 #[test]
 fn model_unwind_releases_only_model_ownership_and_preserves_notifications() {
-    let c = AnalysisController::default();
+    let c = Admission::default();
     let writer = c.begin_notice_storage().unwrap();
     c.state.lock().unwrap().wake = true;
     assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

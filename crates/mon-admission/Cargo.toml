@@ -1,0 +1,21 @@
+[package]
+license = "MIT"
+name = "mon-admission"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+test-support = []
+
+[dependencies]
+mon-core = { path = "../mon-core" }
+mon-storage = { path = "../mon-storage" }
+
+[dev-dependencies]
+mon-models = { path = "../mon-models" }
+mon-storage = { path = "../mon-storage", features = ["test-support"] }
+rusqlite = { version = "0.43", features = ["bundled", "backup", "hooks"] }
+serde_json = "1"
+tempfile = "3"
+uuid = { version = "1", features = ["v4"] }
