@@ -1,4 +1,4 @@
-use crate::storage::{JobKind, JobSpec, Storage};
+use mon_storage::storage::{JobKind, JobSpec, Storage};
 use mon_storage::test_support::{post_analysis::*, post_analysis_voice::*};
 use std::path::Path;
 fn saved(root: &Path) -> (Storage, String) {
@@ -10,19 +10,20 @@ fn saved(root: &Path) -> (Storage, String) {
 fn save_analysis(storage: &Storage, meeting: &str) {
     storage.ensure_analysis_flow(meeting).unwrap();
     for _ in 0..2 {
-        crate::analysis_flow::advance(storage, &|| false, &|_| {}).unwrap();
+        mon_processing::analysis_flow::advance(storage, &|| false, &|_| {}).unwrap();
         let job = storage.acquire_local_inference_job().unwrap().unwrap();
         match job.kind {
             JobKind::Transcription => {
-                crate::transcription::process(storage, &job.id, &|| false, &|_| {}).unwrap();
+                mon_processing::transcription::process(storage, &job.id, &|| false, &|_| {})
+                    .unwrap();
             }
             JobKind::Diarization => {
-                crate::diarization::process(storage, &job.id, &|| false, &|_| {}).unwrap();
+                mon_processing::diarization::process(storage, &job.id, &|| false, &|_| {}).unwrap();
             }
             _ => panic!("unexpected fixture job"),
         }
     }
-    crate::analysis_flow::advance(storage, &|| false, &|_| {}).unwrap();
+    mon_processing::analysis_flow::advance(storage, &|| false, &|_| {}).unwrap();
 }
 
 #[test]
@@ -304,7 +305,7 @@ fn completion_publication_commits_the_next_intent_before_any_callback_or_restart
         record_execution_intent(&storage, &meeting, Some(&analysis), &plan, Some(&mut spec));
     let job = storage.acquire_local_inference_job().unwrap().unwrap();
     let old_snapshot = read_intent(&storage, &intent.id).unwrap();
-    let decision = crate::storage::speaker_completion::Decision {
+    let decision = mon_storage::storage::speaker_completion::Decision {
         needs_review: false,
         lineage: plan.targets[0].lineage.clone(),
         speaker_id: Some(plan.references[0].speaker_id.clone()),

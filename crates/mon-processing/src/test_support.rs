@@ -1,3 +1,5 @@
+#[cfg(unix)]
+pub mod markdown;
 pub use mon_storage::test_support::never_cancelled;
 #[cfg(unix)]
 pub use mon_storage::test_support::worker_script;

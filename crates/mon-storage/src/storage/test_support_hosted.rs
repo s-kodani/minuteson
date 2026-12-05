@@ -1,4 +1,4 @@
-//! Desktop integration tests call these after installing the real controller.
+//! Integration tests call these after installing the real admission.
 #![allow(dead_code)]
 pub mod storage_integration_tests_retained_backup_deleted_audio_tests {
     #[cfg(unix)]

@@ -2,8 +2,6 @@
 //! in `mon-storage`.
 pub(crate) mod commands;
 
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) use mon_storage::storage::model_application::preview;
 pub(crate) use mon_storage::storage::model_application::{apply, preview_with_vad};
-#[cfg(all(test, unix))]
-pub(crate) use mon_storage::storage::model_application::{
-    preview, preview_with_threads, preview_with_tuning,
-};

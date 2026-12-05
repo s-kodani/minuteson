@@ -492,7 +492,7 @@ fn trial_recipe_at(
             .iter()
             .find(|file| file.role == crate::model_inspection::Role::Llm)
             .unwrap();
-        crate::storage_integration_tests::markdown_generation::real_managed_model_markdown_roundtrip(
+        mon_processing::test_support::markdown::real_managed_model_markdown_roundtrip(
             temporary_storage.unwrap(),
             models,
             model.expected_hash.as_deref().unwrap(),

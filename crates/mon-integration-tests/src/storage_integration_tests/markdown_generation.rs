@@ -1,14 +1,11 @@
-use crate::generation::{self, markdown_job};
-use crate::storage::{
-    minutes_markdown::{self, MarkdownStamp, SaveMarkdownRequest},
-    model_profiles,
-};
-use crate::storage::{JobSnapshot, MinutesJobRequest, Storage};
 use mon_models::engine::llama::LlamaConfig;
 use mon_native::file_verification::Fingerprint;
-use mon_storage::test_support::{self, database};
+use mon_processing::generation::{self, markdown_job};
+use mon_processing::test_support::markdown::{claim, process, request, request_text, save};
+use mon_storage::storage::{minutes_markdown::MarkdownStamp, Storage};
+use mon_storage::test_support::database;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use uuid::Uuid;
 
 pub(crate) fn engine(root: &Path, kind: &str) -> LlamaConfig {
@@ -112,10 +109,10 @@ print(json.dumps({{'markdown':text}},ensure_ascii=False))
     LlamaConfig {
         executable: Fingerprint::capture(
             &executable,
-            &crate::storage::test_support::never_cancelled,
+            &mon_storage::storage::test_support::never_cancelled,
         )
         .unwrap(),
-        model: Fingerprint::capture(&model, &crate::storage::test_support::never_cancelled)
+        model: Fingerprint::capture(&model, &mon_storage::storage::test_support::never_cancelled)
             .unwrap(),
         threads: 1,
         context_tokens: if kind == "wide" { 16384 } else { 8192 },
@@ -124,44 +121,6 @@ print(json.dumps({{'markdown':text}},ensure_ascii=False))
         seed: 1,
     }
 }
-fn request(storage: &Storage, long: bool) -> MinutesJobRequest {
-    request_text_units(
-        storage,
-        if long {
-            "点検日・異なる作業を確認します。".repeat(500)
-        } else {
-            "点検日を確認します".into()
-        },
-        if long { 5 } else { 1 },
-    )
-}
-fn request_text(storage: &Storage, text: String) -> MinutesJobRequest {
-    request_text_units(storage, text, 1)
-}
-fn request_text_units(storage: &Storage, text: String, copies: usize) -> MinutesJobRequest {
-    let meeting = test_support::saved_meeting(storage);
-    std::fs::create_dir_all(storage.root().join("meetings").join(&meeting.id)).unwrap();
-    let mut input = test_support::analysis_input();
-    input.utterances[0].text = text;
-    for _ in 1..copies {
-        input.utterances.push(input.utterances[0].clone());
-    }
-    let id = storage
-        .create_analysis_candidate(&meeting.id, input)
-        .unwrap();
-    let committed = storage
-        .commit_analysis_candidate(&meeting.id, &id, 0, false)
-        .unwrap();
-    MinutesJobRequest {
-        meeting_id: meeting.id,
-        operation_id: Uuid::new_v4().to_string(),
-        expected_analysis_id: id,
-        expected_content_hash: committed.content_hash,
-        expected_meeting_lock_version: committed.meeting_lock_version,
-        expected_draft: None,
-    }
-}
-
 #[test]
 fn incomplete_markdown_preserves_human_body_and_never_commits_a_partial_unit() {
     let root = tempfile::tempdir().unwrap();
@@ -183,7 +142,7 @@ fn incomplete_markdown_preserves_human_body_and_never_commits_a_partial_unit() {
     let error = markdown_job::process(
         &storage,
         &job.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|_| {},
     )
     .unwrap_err();
@@ -226,7 +185,7 @@ fn model_budget_drives_actual_cli_and_saves_more_than_480_characters_without_tru
     assert!(markdown_job::process(
         &storage,
         &job.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|_| {}
     )
     .unwrap()
@@ -275,7 +234,7 @@ fn model_adaptive_cli_merges_both_drafts_after_restart_with_variable_output_and_
     assert!(process(
         &storage,
         &job.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|j| {
             if j.state == "running" && j.completed_units == 1 {
                 storage.request_job_pause(&job.id, "user").unwrap();
@@ -298,7 +257,7 @@ fn model_adaptive_cli_merges_both_drafts_after_restart_with_variable_output_and_
     assert!(process(
         &storage,
         &job.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|_| {}
     )
     .unwrap()
@@ -353,192 +312,12 @@ fn unknown_selected_model_is_rejected_before_enqueuing_or_running_an_engine() {
     assert!(error.contains("minutes_model_limits_unknown"));
     assert!(!root.path().join("calls").exists());
 }
-fn save(
-    storage: &Storage,
-    meeting: &str,
-    expected: Option<MarkdownStamp>,
-    text: &str,
-) -> minutes_markdown::MarkdownDocument {
-    storage
-        .save_minutes_markdown(SaveMarkdownRequest {
-            meeting_id: meeting.into(),
-            operation_id: Uuid::new_v4().to_string(),
-            expected,
-            markdown: text.into(),
-        })
-        .unwrap()
-}
 pub(crate) fn calls(root: &Path) -> usize {
     std::fs::read_to_string(root.join("calls"))
         .unwrap_or_default()
         .lines()
         .count()
 }
-fn claim(storage: &Storage, job: &JobSnapshot) {
-    assert_eq!(
-        storage.acquire_local_inference_job().unwrap().unwrap().id,
-        job.id
-    );
-}
-
-// Only the opt-in real-asset test calls this. Its entire Storage and package
-// are test-owned; no user's meeting, setting or original model is changed.
-pub(crate) fn real_managed_model_markdown_roundtrip(
-    storage: Storage,
-    models: PathBuf,
-    expected_model_hash: &str,
-    label: &str,
-) {
-    let root = storage.root().to_owned();
-    let preferences = storage.minutes_preferences().unwrap();
-    let profiles = storage.model_profiles().unwrap();
-    let engine = &preferences.payload.standard;
-    let input = request(&storage, false);
-    let enqueue = |input: MinutesJobRequest, expected: Option<MarkdownStamp>| {
-        generation::enqueue_markdown(
-            generation::StartRequest {
-                input,
-                executable_path: engine.executable_path.clone().into(),
-                model_path: engine.model_path.clone().into(),
-                threads: engine.threads,
-                context_tokens: engine.context_tokens,
-                prediction_tokens: engine.prediction_tokens,
-                gpu_layers: engine.gpu_layers,
-                seed: engine.seed,
-                profile: "standard".into(),
-                prompt_budget: engine.prompt_budget,
-            },
-            &storage,
-            expected,
-        )
-        .unwrap()
-    };
-    let first = enqueue(input.clone(), None);
-    let (spec, _) = storage.fixed_job_input(&first.id).unwrap();
-    assert!(
-        model_profiles::jobs::read(&spec.profile_snapshot)
-            .unwrap()
-            .is_some(),
-        "managed model proof must not be bypassed"
-    );
-    assert_eq!(
-        spec.parameters["generation"]["capacity"]["modelSha256"],
-        expected_model_hash
-    );
-    assert_eq!(
-        spec.parameters["generation"]["capacity"]["maxOutputTokens"],
-        8192
-    );
-    let started = std::time::Instant::now();
-    claim(&storage, &first);
-    assert_eq!(
-        process(
-            &storage,
-            &first.id,
-            &crate::storage::test_support::never_cancelled,
-            &|_| {}
-        )
-        .unwrap(),
-        Some(input.meeting_id.clone())
-    );
-    let generated = storage
-        .get_minutes_markdown(&input.meeting_id)
-        .unwrap()
-        .unwrap();
-    assert!(!generated.markdown.trim().is_empty());
-    assert_eq!(
-        generated.content_hash,
-        minutes_markdown::content_hash(&generated.markdown)
-    );
-    assert_eq!(storage.get_job(&first.id).unwrap().state, "succeeded");
-    println!(
-        "{label} real managed Markdown generation: {:.3}s; {} bytes",
-        started.elapsed().as_secs_f64(),
-        generated.markdown.len()
-    );
-    let human = save(
-        &storage,
-        &input.meeting_id,
-        Some(generated.stamp_for_test()),
-        "# QA human edit\n人間が明示的に保存した点検日\n",
-    );
-    assert_eq!(
-        storage
-            .notification_output(&first.id)
-            .unwrap()
-            .publication_state,
-        "superseded"
-    );
-    let mut again = input.clone();
-    again.operation_id = Uuid::new_v4().to_string();
-    again.expected_meeting_lock_version = storage
-        .get_meeting(&input.meeting_id)
-        .unwrap()
-        .unwrap()
-        .lock_version;
-    let second = enqueue(again, Some(human.stamp_for_test()));
-    assert_eq!(
-        storage
-            .get_minutes_markdown(&input.meeting_id)
-            .unwrap()
-            .unwrap(),
-        human,
-        "enqueue cannot overwrite human text"
-    );
-    claim(&storage, &second);
-    let started = std::time::Instant::now();
-    assert_eq!(
-        process(
-            &storage,
-            &second.id,
-            &crate::storage::test_support::never_cancelled,
-            &|_| {}
-        )
-        .unwrap(),
-        Some(input.meeting_id.clone())
-    );
-    let regenerated = storage
-        .get_minutes_markdown(&input.meeting_id)
-        .unwrap()
-        .unwrap();
-    assert!(regenerated.lock_version > human.lock_version);
-    assert_eq!(storage.get_job(&second.id).unwrap().state, "succeeded");
-    println!(
-        "{label} real managed explicit regeneration: {:.3}s; {} bytes",
-        started.elapsed().as_secs_f64(),
-        regenerated.markdown.len()
-    );
-    for table in ["minutes_revisions", "minutes_items", "evidence_links"] {
-        assert_eq!(database::table_count(&storage, table), 0);
-    }
-    assert_eq!(storage.minutes_preferences().unwrap(), preferences);
-    assert_eq!(storage.model_profiles().unwrap(), profiles);
-    drop(storage);
-    let reopened = Storage::open_with_models(root, models).unwrap();
-    assert_eq!(
-        reopened
-            .get_minutes_markdown(&input.meeting_id)
-            .unwrap()
-            .unwrap(),
-        regenerated
-    );
-    assert_eq!(reopened.get_job(&first.id).unwrap().state, "succeeded");
-    assert_eq!(reopened.get_job(&second.id).unwrap().state, "succeeded");
-    assert_eq!(reopened.minutes_preferences().unwrap(), preferences);
-    assert_eq!(reopened.model_profiles().unwrap(), profiles);
-    println!("real managed generation, human edit, explicit overwrite and cold reopen retained; no structured revision or evidence rows");
-}
-// Share one dispatcher instantiation instead of compiling the full generation
-// pipeline again for every synthetic callback type.
-pub(crate) fn process(
-    storage: &Storage,
-    job: &str,
-    stopping: &dyn Fn() -> bool,
-    progress: &dyn Fn(JobSnapshot),
-) -> Result<Option<String>, String> {
-    generation::process(storage, job, &stopping, &progress)
-}
-
 #[test]
 fn markdown_worker_publishes_exact_model_text_directly_and_reopen_keeps_it_without_candidates() {
     let root = tempfile::tempdir().unwrap();
@@ -558,7 +337,7 @@ fn markdown_worker_publishes_exact_model_text_directly_and_reopen_keeps_it_witho
         process(
             &storage,
             &job.id,
-            &crate::storage::test_support::never_cancelled,
+            &mon_storage::storage::test_support::never_cancelled,
             &|_| {}
         )
         .unwrap(),
@@ -616,7 +395,7 @@ fn markdown_regeneration_replaces_one_body_without_structured_versions_or_edit_h
     process(
         &storage,
         &first.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|_| {},
     )
     .unwrap()
@@ -650,7 +429,7 @@ fn markdown_regeneration_replaces_one_body_without_structured_versions_or_edit_h
     process(
         &storage,
         &second.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|_| {},
     )
     .unwrap()
@@ -704,7 +483,7 @@ fn markdown_worker_preserves_human_save_after_start_and_rejects_initial_result_c
     assert!(process(
         &storage,
         &job.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|_| {}
     )
     .unwrap_err()
@@ -739,7 +518,7 @@ fn markdown_invalid_model_result_and_changed_engine_never_replace_saved_human_te
         assert!(process(
             &storage,
             &job.id,
-            &crate::storage::test_support::never_cancelled,
+            &mon_storage::storage::test_support::never_cancelled,
             &|_| {}
         )
         .is_err());
@@ -768,7 +547,7 @@ fn markdown_completed_unit_pauses_resumes_after_reopen_and_does_not_rerun_the_mo
     assert!(process(
         &storage,
         &job.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|j| {
             if j.state == "running" {
                 storage.request_job_pause(&job.id, "user").unwrap();
@@ -790,7 +569,7 @@ fn markdown_completed_unit_pauses_resumes_after_reopen_and_does_not_rerun_the_mo
     assert!(process(
         &storage,
         &job.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|_| {}
     )
     .unwrap()
@@ -836,7 +615,7 @@ fn citation_generation_saves_links_and_warning_after_a_completed_checkpoint_resu
         let result = process(
             &storage,
             &job.id,
-            &crate::storage::test_support::never_cancelled,
+            &mon_storage::storage::test_support::never_cancelled,
             &|j| {
                 if j.state == "running" && Some(j.completed_units) == j.total_units {
                     storage.request_job_pause(&job.id, "user").unwrap();
@@ -859,7 +638,7 @@ fn citation_generation_saves_links_and_warning_after_a_completed_checkpoint_resu
         assert!(process(
             &storage,
             &job.id,
-            &crate::storage::test_support::never_cancelled,
+            &mon_storage::storage::test_support::never_cancelled,
             &|_| {}
         )
         .unwrap()
@@ -904,7 +683,7 @@ fn markdown_partial_merge_resumes_exact_subunits_and_rejects_tampered_raw_bytes(
         assert!(process(
             &storage,
             &job.id,
-            &crate::storage::test_support::never_cancelled,
+            &mon_storage::storage::test_support::never_cancelled,
             &|j| {
                 if j.state == "running"
                     && storage
@@ -942,7 +721,7 @@ fn markdown_partial_merge_resumes_exact_subunits_and_rejects_tampered_raw_bytes(
         let result = process(
             &storage,
             &job.id,
-            &crate::storage::test_support::never_cancelled,
+            &mon_storage::storage::test_support::never_cancelled,
             &|_| {
                 if !first_new_batch.get() {
                     assert_eq!(
@@ -1018,7 +797,7 @@ fn markdown_terminal_retry_reuses_verified_units_without_publishing_on_failure_o
         assert!(process(
             &storage,
             &job.id,
-            &crate::storage::test_support::never_cancelled,
+            &mon_storage::storage::test_support::never_cancelled,
             &|j| {
                 if j.state == "running" && j.completed_units == 1 {
                     storage.request_job_pause(&job.id, "user").unwrap();
@@ -1065,7 +844,7 @@ fn markdown_terminal_retry_reuses_verified_units_without_publishing_on_failure_o
         assert!(process(
             &storage,
             &next.id,
-            &crate::storage::test_support::never_cancelled,
+            &mon_storage::storage::test_support::never_cancelled,
             &|_| {}
         )
         .unwrap()
@@ -1115,7 +894,7 @@ fn inline_evidence_generation_keeps_sentence_links_through_merge_pause_and_cold_
     assert!(process(
         &storage,
         &job.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|j| {
             if j.state == "running" {
                 storage.request_job_pause(&job.id, "user").unwrap();
@@ -1136,7 +915,7 @@ fn inline_evidence_generation_keeps_sentence_links_through_merge_pause_and_cold_
     process(
         &storage,
         &job.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|_| {},
     )
     .unwrap()
@@ -1203,7 +982,7 @@ fn arbitrary_format_saves_exact_output_without_warning_after_reopen() {
             process(
                 &storage,
                 &job.id,
-                &crate::storage::test_support::never_cancelled,
+                &mon_storage::storage::test_support::never_cancelled,
                 &|_| {}
             )
             .unwrap(),
@@ -1269,7 +1048,7 @@ fn compact_generation_replays_across_pause_and_cold_reopen_and_checks_second_lin
     markdown_job::process_observed(
         &storage,
         &job.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|j| {
             if j.state == "running" {
                 storage.request_job_pause(&job.id, "user").unwrap();
@@ -1291,7 +1070,7 @@ fn compact_generation_replays_across_pause_and_cold_reopen_and_checks_second_lin
     process(
         &storage,
         &job.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|_| {},
     )
     .unwrap()
@@ -1367,10 +1146,10 @@ fn real_metal_generation_pins_choice_before_first_unit_and_resumes_after_reopen(
     let engine = LlamaConfig {
         executable: Fingerprint::capture(
             &executable,
-            &crate::storage::test_support::never_cancelled,
+            &mon_storage::storage::test_support::never_cancelled,
         )
         .unwrap(),
-        model: Fingerprint::capture(&model, &crate::storage::test_support::never_cancelled)
+        model: Fingerprint::capture(&model, &mon_storage::storage::test_support::never_cancelled)
             .unwrap(),
         threads: 4,
         context_tokens: 8192,
@@ -1383,7 +1162,7 @@ fn real_metal_generation_pins_choice_before_first_unit_and_resumes_after_reopen(
     markdown_job::process(
         &storage,
         &job.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|j| {
             if j.state == "running" {
                 storage.request_job_pause(&job.id, "user").unwrap();
@@ -1409,7 +1188,7 @@ fn real_metal_generation_pins_choice_before_first_unit_and_resumes_after_reopen(
     markdown_job::process(
         &storage,
         &job.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|_| {},
     )
     .unwrap()
@@ -1463,7 +1242,7 @@ fn concise_summary_replays_after_final_checkpoint_and_never_caps_human_markdown(
     process(
         &storage,
         &job.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|j| {
             if j.state == "running" {
                 storage.request_job_pause(&job.id, "user").unwrap();
@@ -1480,7 +1259,7 @@ fn concise_summary_replays_after_final_checkpoint_and_never_caps_human_markdown(
     process(
         &storage,
         &job.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|_| {},
     )
     .unwrap()
@@ -1572,7 +1351,7 @@ fn custom_prompts_are_frozen_for_admission_replay_resume_and_new_generation() {
         process(
             &storage,
             &job.id,
-            &crate::storage::test_support::never_cancelled,
+            &mon_storage::storage::test_support::never_cancelled,
             &|j| {
                 if j.state == "running" {
                     storage.request_job_pause(&job.id, "user").unwrap();
@@ -1588,7 +1367,7 @@ fn custom_prompts_are_frozen_for_admission_replay_resume_and_new_generation() {
         process(
             &storage,
             &job.id,
-            &crate::storage::test_support::never_cancelled,
+            &mon_storage::storage::test_support::never_cancelled,
             &|_| {},
         )
         .unwrap()
@@ -1623,7 +1402,7 @@ fn custom_prompts_are_frozen_for_admission_replay_resume_and_new_generation() {
         process(
             &storage,
             &new_job.id,
-            &crate::storage::test_support::never_cancelled,
+            &mon_storage::storage::test_support::never_cancelled,
             &|_| {},
         )
         .unwrap()
@@ -1704,7 +1483,7 @@ fn custom_retry_keeps_original_prompts_and_durable_output() {
     process(
         &storage,
         &job.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|j| {
             if j.state == "running" {
                 storage.request_job_pause(&job.id, "user").unwrap();
@@ -1734,7 +1513,7 @@ fn custom_retry_keeps_original_prompts_and_durable_output() {
     process(
         &storage,
         &retry.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|_| {},
     )
     .unwrap()
