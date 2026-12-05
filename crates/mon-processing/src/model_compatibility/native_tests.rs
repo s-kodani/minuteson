@@ -4,13 +4,13 @@ use super::*;
 #[ignore = "requires an existing Sherpa package in MON_SHERPA_PACKAGE; copies it into isolated storage"]
 fn real_sherpa_package_passes_preparation_and_profile_application() {
     let source = std::path::PathBuf::from(std::env::var_os("MON_SHERPA_PACKAGE").unwrap());
-    let inspected = crate::model_inspection::inspect(&source, &|| false).unwrap();
+    let inspected = mon_models::package::inspect(&source, &|| false).unwrap();
     assert_eq!(inspected.manifest.engine, Engine::Sherpa);
     let root = tempfile::tempdir().unwrap();
     let models = root.path().join("models");
     let storage = Storage::open_with_models(root.path().join("data"), models.clone()).unwrap();
     let package = uuid::Uuid::new_v4().to_string();
-    crate::model_placement::place(
+    mon_storage::model_placement::place(
         &storage,
         &models,
         &source,
@@ -39,7 +39,7 @@ fn real_sherpa_package_passes_preparation_and_profile_application() {
         &|| false,
     )
     .unwrap();
-    let preview = crate::model_application::preview_with_vad(
+    let preview = mon_storage::storage::model_application::preview_with_vad(
         &storage,
         &models,
         crate::storage::model_profiles::ProfileName::Standard,
@@ -52,7 +52,7 @@ fn real_sherpa_package_passes_preparation_and_profile_application() {
         &|| false,
     )
     .unwrap();
-    crate::model_application::apply(
+    mon_storage::storage::model_application::apply(
         &storage,
         &models,
         &uuid::Uuid::new_v4().to_string(),

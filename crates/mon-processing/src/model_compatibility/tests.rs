@@ -1,6 +1,6 @@
 use super::*;
 use crate::local_engine::Fingerprint;
-use crate::model_inspection::{PackageFile, PackageManifest, Target};
+use mon_models::package::{PackageFile, PackageManifest, Target};
 use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
 
@@ -89,9 +89,8 @@ fn fixture(engine: Engine, script: Option<&str>) -> Fixture {
     )
     .unwrap();
     let report =
-        crate::model_inspection::inspect(source.path(), &crate::test_support::never_cancelled)
-            .unwrap();
-    crate::model_placement::place(
+        mon_models::package::inspect(source.path(), &crate::test_support::never_cancelled).unwrap();
+    mon_storage::model_placement::place(
         &storage,
         &models,
         source.path(),

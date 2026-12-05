@@ -1,7 +1,7 @@
 use super::*;
 use crate::local_engine::Fingerprint;
-use crate::model_placement::fs::Directory;
 use mon_models::compatibility::{artifacts, check_cancelled, verify_package};
+use mon_models::placement::files::fs::Directory;
 use std::fs::File;
 use std::io::Write;
 use std::time::{Duration, Instant};

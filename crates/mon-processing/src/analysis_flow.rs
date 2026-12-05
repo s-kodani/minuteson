@@ -1,5 +1,15 @@
-//! Freezes file identities and managed model selections for an analysis flow.
-use crate::storage::{analysis_flows::plan::Plan, model_profiles::jobs::Execution, Storage};
+//! Durable automatic transcription and speaker processing. Freezes file
+//! identities and managed model selections, then hands work to the one shared
+//! inference worker, which keeps recording priority and a single CLI.
+use crate::storage::{
+    analysis_flows::{
+        plan::{saved_plan, Plan},
+        regeneration::Request,
+        AnalysisFlow,
+    },
+    model_profiles::jobs::Execution,
+    MinutesJobRequest, Storage,
+};
 use mon_models::engine::{asr::AsrConfig, sherpa::CaptureMode};
 use mon_native::file_verification::{verification, Fingerprint};
 
@@ -61,4 +71,320 @@ pub fn prepare(
         speaker_counts: vec![],
         speaker_counts_manifest: None,
     })
+}
+
+pub fn prepare_followup(storage: &Storage) -> crate::storage::post_analysis::Prepared {
+    let result = (|| {
+        let preferences = storage.diarization_preferences()?.payload.standard;
+        let value = serde_json::to_value(&preferences).map_err(|e| e.to_string())?;
+        let execution = (|| {
+            let engine = preferences
+                .capture(crate::diarization::sherpa::CaptureMode::Retained, &|| false)?;
+            let managed = storage.prepare_model_selection(
+                "standard",
+                crate::storage::model_profiles::jobs::Execution::Sherpa(&engine),
+                &|| false,
+            )?;
+            let extractor = crate::diarization::embedding::ExtractorConfig::capture(
+                &crate::diarization::known::helper_path()?,
+                &engine,
+            )?;
+            let runtime = crate::local_engine::resident::prepare(storage.root(), "sherpa")?;
+            Ok(crate::storage::post_analysis::Execution {
+                engine,
+                extractor,
+                managed,
+                runtime,
+            })
+        })();
+        Ok::<_, String>((value, execution))
+    })();
+    match result {
+        Ok((preferences, execution)) => crate::storage::post_analysis::Prepared {
+            preferences,
+            execution,
+        },
+        Err(error) => crate::storage::post_analysis::Prepared {
+            preferences: serde_json::Value::Null,
+            execution: Err(error),
+        },
+    }
+}
+
+pub fn regenerate(
+    storage: &Storage,
+    request: &Request,
+    cancelled: &impl Fn() -> bool,
+) -> Result<AnalysisFlow, String> {
+    storage.regenerate_analysis(
+        request,
+        cancelled,
+        || prepare(storage, "standard", cancelled),
+        |phase, completed, total| {
+            crate::analysis_preparation::update(
+                &request.meeting_id,
+                &request.operation_id,
+                phase,
+                completed,
+                total,
+            )
+        },
+    )
+}
+
+pub fn advance(
+    storage: &Storage,
+    cancelled: &impl Fn() -> bool,
+    changed: &impl Fn(AnalysisFlow),
+) -> Result<(), String> {
+    for mut flow in storage.pending_analysis_flows()? {
+        let _meeting_owner = match storage.begin_meeting_work(&flow.meeting_id, "job", None) {
+            Ok(owner) => owner,
+            Err(_) => continue,
+        };
+        let _verification = crate::local_engine::verification::Scope::join_or_enter(true)?;
+        let _audio_verification = mon_media::audio::reuse::Scope::join_or_enter()?;
+        let _preparing = (flow.stage == "pending"
+            || flow.stage == "transcription" && flow.transcription_job.is_none())
+        .then(|| crate::analysis_preparation::begin(&flow.meeting_id, &flow.id));
+        for _ in 0..4 {
+            if cancelled() {
+                return Ok(());
+            }
+            match step(storage, &flow, cancelled) {
+                Ok(Some(next)) => {
+                    changed(next.clone());
+                    flow = next;
+                }
+                Ok(None) => break,
+                Err(error) => {
+                    if cancelled() {
+                        return Ok(());
+                    }
+                    let stage = if flow.plan.is_none() {
+                        "configuration"
+                    } else {
+                        "attention"
+                    };
+                    let next = storage.update_analysis_flow(
+                        &flow,
+                        stage,
+                        flow.plan.clone(),
+                        flow.transcription_job.as_ref(),
+                        flow.diarization_job.as_ref(),
+                        Some(&error),
+                    )?;
+                    changed(next);
+                    break;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+fn step(
+    storage: &Storage,
+    flow: &AnalysisFlow,
+    cancelled: &impl Fn() -> bool,
+) -> Result<Option<AnalysisFlow>, String> {
+    let save = |stage, plan, trans, diar| {
+        storage
+            .update_analysis_flow(flow, stage, plan, trans, diar, None)
+            .map(Some)
+    };
+    if flow.stage == "pending" {
+        storage.ensure_meeting_mix(&flow.meeting_id, cancelled, &|done, total| {
+            crate::analysis_preparation::update(
+                &flow.meeting_id,
+                &flow.id,
+                "mix",
+                Some(done),
+                Some(total),
+            )
+        })?;
+        crate::analysis_preparation::update(&flow.meeting_id, &flow.id, "verifying", None, None);
+        let mut plan = prepare(storage, &flow.profile, cancelled)?;
+        let input = storage.recorded_analysis_input(&flow.meeting_id)?.0;
+        plan.speaker_counts = storage.initial_speaker_counts(&flow.meeting_id, &input.tracks)?;
+        if !plan.speaker_counts.is_empty() {
+            plan.speaker_counts_manifest = Some(input.manifest_hash);
+        }
+        return save(
+            "transcription",
+            Some(serde_json::to_value(plan).map_err(|e| e.to_string())?),
+            None,
+            None,
+        );
+    }
+    let plan = saved_plan(
+        flow.plan.clone().ok_or("固定条件がありません")?,
+        &flow.profile,
+    )?;
+    match flow.stage.as_str() {
+        "transcription" => {
+            if let Some(job) = &flow.transcription_job {
+                if matches!(job.state.as_str(), "failed" | "cancelled") {
+                    return save("attention", flow.plan.clone(), Some(job), None);
+                }
+                if job.state == "succeeded" {
+                    return save("diarization", flow.plan.clone(), Some(job), None);
+                }
+            } else {
+                let operation = format!("flow:{}:transcription", flow.id);
+                let job = if let Some(job) = storage.flow_job_by_operation(&operation)? {
+                    job
+                } else {
+                    crate::transcription::enqueue_cancellable(
+                        storage,
+                        &flow.meeting_id,
+                        &operation,
+                        plan.whisper,
+                        &plan.profile,
+                        cancelled,
+                    )?
+                };
+                return save("transcription", flow.plan.clone(), Some(&job), None);
+            }
+        }
+        "diarization" => {
+            if let Some(job) = &flow.diarization_job {
+                if matches!(job.state.as_str(), "failed" | "cancelled") {
+                    return save(
+                        "attention",
+                        flow.plan.clone(),
+                        flow.transcription_job.as_ref(),
+                        Some(job),
+                    );
+                }
+                if job.state == "succeeded" {
+                    // Regeneration waits for the main window's edit barrier.
+                    // It flushes even an open text field before the native CAS;
+                    // later human edits therefore win without being discarded.
+                    if plan.replacement.is_some() {
+                        return Ok(None);
+                    }
+                    return storage
+                        .complete_analysis_flow(flow, || prepare_followup(storage))
+                        .map(Some);
+                }
+            } else {
+                let trans = flow
+                    .transcription_job
+                    .as_ref()
+                    .ok_or("成功した文字起こしがありません")?;
+                let id = trans
+                    .output_analysis_id
+                    .as_deref()
+                    .ok_or("文字起こし出力がありません")?;
+                let source = storage
+                    .load_visible_analysis(&flow.meeting_id, id)?
+                    .ok_or("文字起こし候補がありません")?;
+                let operation = format!("flow:{}:diarization", flow.id);
+                let job = if let Some(job) = storage.flow_job_by_operation(&operation)? {
+                    job
+                } else {
+                    let request = MinutesJobRequest {
+                        meeting_id: flow.meeting_id.clone(),
+                        operation_id: operation,
+                        expected_analysis_id: source.id,
+                        expected_content_hash: source.content_hash,
+                        expected_meeting_lock_version: storage
+                            .get_meeting(&flow.meeting_id)?
+                            .ok_or("会議がありません")?
+                            .lock_version,
+                        expected_draft: None,
+                    };
+                    let input = storage.recorded_analysis_input(&flow.meeting_id)?.0;
+                    if plan
+                        .speaker_counts_manifest
+                        .as_ref()
+                        .is_some_and(|hash| hash != &input.manifest_hash)
+                        || plan
+                            .speaker_counts
+                            .iter()
+                            .any(|count| !input.tracks.iter().any(|t| t.id == count.track_id))
+                    {
+                        return Err(
+                            "話者数を指定した後に保存音声が変わりました。生成し直してください"
+                                .into(),
+                        );
+                    }
+                    let tracks = input
+                        .tracks
+                        .iter()
+                        .map(|t| crate::diarization::TrackSettings {
+                            track_id: t.id.clone(),
+                            num_speakers: plan
+                                .speaker_counts
+                                .iter()
+                                .find(|count| count.track_id == t.id)
+                                .and_then(|count| count.num_speakers),
+                        })
+                        .collect();
+                    crate::diarization::enqueue_source(
+                        storage,
+                        request,
+                        plan.sherpa,
+                        &plan.profile,
+                        tracks,
+                        Some(&trans.id),
+                    )?
+                };
+                return save("diarization", flow.plan.clone(), Some(trans), Some(&job));
+            }
+        }
+        _ => {}
+    }
+    Ok(None)
+}
+
+// Private-data verification must never advance another meeting's pending work.
+#[cfg(any(test, feature = "test-support"))]
+pub fn advance_selected_for_test(storage: &Storage, meeting: &str) -> Result<AnalysisFlow, String> {
+    let mut flow = storage
+        .analysis_flow(meeting)?
+        .ok_or("対象の解析工程がありません")?;
+    for _ in 0..4 {
+        match step(storage, &flow, &|| false)? {
+            Some(next) => flow = next,
+            None => break,
+        }
+    }
+    Ok(flow)
+}
+
+pub fn continue_flow(
+    storage: &Storage,
+    meeting: &str,
+    expected: i64,
+) -> Result<AnalysisFlow, String> {
+    let flow = storage
+        .analysis_flow(meeting)?
+        .ok_or("解析工程がありません")?;
+    if flow.lock_version != expected {
+        return Err("確認後に解析工程が変化しています".into());
+    }
+    let stage = match flow.stage.as_str() {
+        "configuration" => "pending",
+        "attention" => {
+            if flow
+                .transcription_job
+                .as_ref()
+                .is_some_and(|j| j.state == "succeeded")
+            {
+                "diarization"
+            } else {
+                "transcription"
+            }
+        }
+        _ => return Err("準備待ちまたは引継ぎ失敗だけ再開できます".into()),
+    };
+    storage.update_analysis_flow(
+        &flow,
+        stage,
+        flow.plan.clone(),
+        flow.transcription_job.as_ref(),
+        flow.diarization_job.as_ref(),
+        None,
+    )
 }
