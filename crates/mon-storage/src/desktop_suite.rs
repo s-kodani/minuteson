@@ -1,6 +1,7 @@
-//! Hooks for retained tests that need both private storage rows and Desktop controllers.
-//! Desktop installs one `Suite` before calling the test functions. Product builds leave
-//! this module out because they do not enable `test-support`.
+//! Hooks for retained tests that need both private storage rows and the crates above
+//! storage. `mon-integration-tests` installs one `Suite` before calling the test
+//! functions. Product builds leave this module out because they do not enable
+//! `test-support`.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -20,7 +21,7 @@ use crate::storage::model_profiles::jobs::Snapshot as ManagedSnapshot;
 use crate::storage::model_profiles::{ApplyPreview, ProfileName, ProfileView};
 use crate::storage::{JobSnapshot, MinutesJobRequest, Storage};
 
-const MISSING: &str = "Desktop の統合テストから実行してください";
+const MISSING: &str = "統合テストから実行してください";
 
 static SUITE: OnceLock<&'static dyn Suite> = OnceLock::new();
 

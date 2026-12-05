@@ -32,8 +32,9 @@ pub mod analysis_worker {
     }
 }
 
-/// Desktop-only controllers used by retained storage tests. The product build
-/// does not enable `test-support`, so these modules stay out of the app binary.
+/// Stand-ins that forward retained storage tests to the implementations above this
+/// crate. The product build does not enable `test-support`, so these modules stay
+/// out of the app binary.
 #[cfg(all(feature = "test-support", unix))]
 pub mod desktop_suite;
 #[cfg(all(feature = "test-support", target_os = "macos"))]

@@ -960,12 +960,13 @@ pub(in crate::storage) fn current_packages(db: &Connection) -> Result<BTreeSet<S
     Ok(packages)
 }
 
-// Retained integration tests hosted by mon-desktop `storage_integration_tests::retained::tests` (model_profiles/tests.rs).
+// Retained integration tests hosted by mon-integration-tests
+// `storage_integration_tests::retained` (model_profiles/tests.rs).
 #[cfg(any(test, feature = "test-support"))]
 #[path = "../storage_integration_tests/retained/model_profiles/availability_tests.rs"]
 pub(in crate::storage) mod availability_tests;
-// Bodies stay in this module so they can use private profile rows. Desktop
-// tests install the real controllers and call the functions below.
+// Bodies stay in this module so they can use private profile rows. The integration
+// tests install the real implementations and call the functions below.
 #[cfg(all(feature = "test-support", unix))]
 #[path = "../storage_integration_tests/retained/model_profiles/tests.rs"]
 pub mod tests;

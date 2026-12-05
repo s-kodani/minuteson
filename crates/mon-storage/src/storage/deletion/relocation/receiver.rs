@@ -657,7 +657,7 @@ pub fn inspect_synthetic_copy(storage: &crate::storage::Storage) -> Report {
     SYNTHETIC_COPY
         .get()
         .copied()
-        .expect("合成コピーの検査が登録されていません。Desktop の統合テストから実行してください")(
+        .expect("合成コピーの検査が登録されていません。統合テストから実行してください")(
         storage,
     )
 }
