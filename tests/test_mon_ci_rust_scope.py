@@ -291,7 +291,9 @@ class RepositoryGraphTests(unittest.TestCase):
     def test_representative_changes_select_every_expected_reverse_dependency(self):
         self.assertEqual(self.selected("crates/mon-processing"), {"mon-processing", "mon-desktop"})
         self.assertEqual(self.selected("crates/mon-storage"),
-                         {"mon-storage", "mon-processing", "mon-startup", "mon-recording", "mon-desktop"})
+                         {"mon-storage", "mon-processing", "mon-startup", "mon-recording", "mon-admission",
+                          "mon-desktop"})
+        self.assertEqual(self.selected("crates/mon-admission"), {"mon-admission", "mon-desktop"})
         self.assertEqual(self.selected("app/src-tauri"), {"mon-desktop"})
         self.assertEqual(self.selected("crates/mon-core"),
                          {entry["package"] for entry in self.libraries.values()})

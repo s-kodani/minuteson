@@ -1,9 +1,11 @@
 //! Actual data work shares admission with inference, recording and model work.
 //! Cancellation never releases admission before the worker finishes cleanup.
 use super::*;
+use mon_core::operation::{MaintenanceAdmission, NoticeAdmission, NoticeLease};
+use mon_storage::storage::deletion;
 use std::sync::Arc;
 
-pub(crate) struct DataMaintenanceLease {
+pub struct DataMaintenanceLease {
     state: Arc<Mutex<State>>,
     idle: Arc<Condvar>,
     shutdown: Arc<AtomicBool>,
@@ -17,7 +19,7 @@ enum MaintenanceScope {
     ModelDeletion,
 }
 
-pub(crate) struct ExportAdmissionLease {
+pub struct ExportAdmissionLease {
     state: Arc<Mutex<State>>,
     owner: Arc<AtomicBool>,
 }
@@ -48,15 +50,15 @@ impl Drop for MeetingReservation<'_> {
     }
 }
 
-impl AnalysisController {
-    pub(crate) fn notice_storage_busy(&self, meeting: Option<&str>) -> bool {
+impl Admission {
+    pub fn notice_storage_busy(&self, meeting: Option<&str>) -> bool {
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         state
             .notice_writers
             .iter()
             .any(|w| !w.housekeeping && (meeting.is_none() || w.meeting.as_deref() == meeting))
     }
-    pub(crate) fn notice_storage_paused(&self, meeting: Option<&str>) -> bool {
+    pub fn notice_storage_paused(&self, meeting: Option<&str>) -> bool {
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         !state
             .admission(
@@ -68,22 +70,22 @@ impl AnalysisController {
             )
             .can_reserve()
     }
-    pub(crate) fn require_storage_restart(&self) {
+    pub fn require_storage_restart(&self) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         state.storage_restart_required = true;
         state.cancel_notice_writers();
         state.wake = false;
     }
     // Informational only. Actual starts recheck all gates atomically.
-    pub(crate) fn data_operation_blocker(&self) -> Result<Option<String>, String> {
+    pub fn data_operation_blocker(&self) -> Result<Option<String>, String> {
         // Short notification reads/writes drain after maintenance reserves its
         // admission. Sampling them here makes idle backup buttons flicker.
         self.operation_blocker(true)
     }
-    pub(crate) fn deletion_operation_blocker(&self) -> Result<Option<String>, String> {
+    pub fn deletion_operation_blocker(&self) -> Result<Option<String>, String> {
         self.operation_blocker(true)
     }
-    pub(crate) fn data_operation_blocker_kind(&self) -> Result<Option<Kind>, String> {
+    pub fn data_operation_blocker_kind(&self) -> Result<Option<Kind>, String> {
         let state = self
             .state
             .lock()
@@ -94,7 +96,7 @@ impl AnalysisController {
             .admission(request, self.shutdown.load(Ordering::SeqCst))
             .blocker())
     }
-    pub(crate) fn blocker_message(kind: Kind) -> &'static str {
+    pub fn blocker_message(kind: Kind) -> &'static str {
         match kind {
             Kind::Shutdown => "終了処理中",
             Kind::Restart => "保存先の切替後は終了して再起動が必要です",
@@ -124,7 +126,7 @@ impl AnalysisController {
 
     /// Startup reset can replace a refused/restart-fenced database, while
     /// retaining the same exclusion of active recording/import/model work.
-    pub(crate) fn begin_startup_reset_maintenance(
+    pub fn begin_startup_reset_maintenance(
         &self,
         recording_active: bool,
         import_blocked: bool,
@@ -135,7 +137,7 @@ impl AnalysisController {
             })
     }
 
-    pub(crate) fn begin_data_maintenance(
+    pub fn begin_data_maintenance(
         &self,
         recording_active: bool,
         import_blocked: bool,
@@ -144,7 +146,7 @@ impl AnalysisController {
         self.begin_data_maintenance_inner(recording_active, import_blocked, cancelled, false, false)
     }
 
-    pub(crate) fn begin_data_maintenance_wait(
+    pub fn begin_data_maintenance_wait(
         &self,
         recording_active: bool,
         import_blocked: bool,
@@ -153,7 +155,7 @@ impl AnalysisController {
         self.begin_data_maintenance_inner(recording_active, import_blocked, cancelled, false, true)
     }
 
-    pub(crate) fn begin_deletion_wait(
+    pub fn begin_deletion_wait(
         &self,
         recording_active: bool,
         import_blocked: bool,
@@ -162,7 +164,7 @@ impl AnalysisController {
         self.begin_data_maintenance_inner(recording_active, import_blocked, cancelled, false, true)
     }
 
-    pub(crate) fn meeting_deletion_blocker(&self) -> Result<Option<String>, String> {
+    pub fn meeting_deletion_blocker(&self) -> Result<Option<String>, String> {
         let state = self
             .state
             .lock()
@@ -184,7 +186,7 @@ impl AnalysisController {
             }))
     }
 
-    pub(crate) fn begin_meeting_deletion(
+    pub fn begin_meeting_deletion(
         &self,
         storage: &Storage,
         meeting: &str,
@@ -265,7 +267,7 @@ impl AnalysisController {
     }
 
     #[cfg(any(unix, windows))]
-    pub(crate) fn begin_deletion_maintenance(
+    pub fn begin_deletion_maintenance(
         &self,
         storage: &Storage,
         operation: &str,
@@ -273,7 +275,7 @@ impl AnalysisController {
         import_blocked: bool,
         cancelled: &impl Fn() -> bool,
     ) -> Result<DataMaintenanceLease, String> {
-        crate::storage::deletion::operations::authorize_review(storage, Some(operation))?;
+        deletion::operations::authorize_review(storage, Some(operation))?;
         self.begin_data_maintenance_inner(
             recording_active,
             import_blocked,
@@ -357,7 +359,7 @@ impl AnalysisController {
     }
 
     #[cfg(any(unix, windows))]
-    pub(crate) fn begin_audio_deletion_maintenance(
+    pub fn begin_audio_deletion_maintenance(
         &self,
         storage: &Storage,
         operation: &str,
@@ -365,7 +367,7 @@ impl AnalysisController {
         import_blocked: bool,
         cancelled: &impl Fn() -> bool,
     ) -> Result<DataMaintenanceLease, String> {
-        crate::storage::deletion::audio::intent::authorize_review(storage, operation)?;
+        deletion::audio::intent::authorize_review(storage, operation)?;
         self.begin_data_maintenance_inner(
             recording_active,
             import_blocked,
@@ -376,7 +378,7 @@ impl AnalysisController {
     }
 
     #[cfg(any(unix, windows))]
-    pub(crate) fn begin_model_deletion_maintenance(
+    pub fn begin_model_deletion_maintenance(
         &self,
         storage: &Storage,
         operation: &str,
@@ -384,7 +386,7 @@ impl AnalysisController {
         import_blocked: bool,
         cancelled: &impl Fn() -> bool,
     ) -> Result<DataMaintenanceLease, String> {
-        crate::storage::deletion::models::intent::authorize_review(storage, operation)?;
+        deletion::models::intent::authorize_review(storage, operation)?;
         self.begin_model_deletion_inner(
             recording_active,
             import_blocked,
@@ -393,7 +395,7 @@ impl AnalysisController {
         )
     }
 
-    pub(crate) fn begin_model_deletion(
+    pub fn begin_model_deletion(
         &self,
         recording_active: bool,
         import_blocked: bool,
@@ -429,57 +431,7 @@ impl AnalysisController {
         Ok(self.reserve_model_deletion(&mut state, Arc::new(AtomicBool::new(false))))
     }
 
-    pub(super) fn begin_model_cleanup(
-        &self,
-        job: model_cleanup::Job,
-        recording_active: bool,
-        import_blocked: bool,
-        preparation: Option<&Arc<AtomicBool>>,
-    ) -> Result<Option<DataMaintenanceLease>, String> {
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| "モデル整理の状態を取得できません")?;
-        if recording_active
-            || import_blocked
-            || preparation.is_none() && self.model_cleanup_suspended.load(Ordering::Acquire)
-        {
-            return Ok(None);
-        }
-        let preparation = match preparation {
-            Some(owner) => {
-                if owner.load(Ordering::Acquire)
-                    || !state
-                        .model_preparation
-                        .as_ref()
-                        .is_some_and(|active| operation::same_owner(active, owner))
-                {
-                    return Ok(None);
-                }
-                state.model_preparation.take()
-            }
-            None => None,
-        };
-        let request = Request::new(Kind::ModelDeletion, Scope::ModelCatalog);
-        if !state
-            .admission(request, self.shutdown.load(Ordering::SeqCst))
-            .can_reserve()
-        {
-            if preparation.is_some() {
-                state.model_preparation = preparation;
-            }
-            return Ok(None);
-        }
-        let lease = self.reserve_model_deletion(
-            &mut state,
-            preparation.unwrap_or_else(|| Arc::new(AtomicBool::new(false))),
-        );
-        state.model_cleanup.revision += 1;
-        state.model_cleanup.active = Some(job);
-        Ok(Some(lease))
-    }
-
-    fn reserve_model_deletion(
+    pub(super) fn reserve_model_deletion(
         &self,
         state: &mut State,
         cancel: Arc<AtomicBool>,
@@ -494,7 +446,7 @@ impl AnalysisController {
         }
     }
 
-    pub(crate) fn begin_export(&self) -> Result<ExportAdmissionLease, String> {
+    pub fn begin_export(&self) -> Result<ExportAdmissionLease, String> {
         let mut state = self
             .state
             .lock()
@@ -520,17 +472,17 @@ impl AnalysisController {
     // data copying, meeting/audio deletion or root cutover. Model deletion is
     // independent. Never reuse the Markdown lease or
     // make recording wait for a notification fsync.
-    pub(crate) fn begin_notice_storage(&self) -> Result<NoticeStorageLease, String> {
+    pub fn begin_notice_storage(&self) -> Result<NoticeStorageLease, String> {
         self.begin_scoped_notice_storage(None)
     }
-    pub(crate) fn begin_scoped_notice_storage(
+    pub fn begin_scoped_notice_storage(
         &self,
         meeting: Option<&str>,
     ) -> Result<NoticeStorageLease, String> {
         self.try_begin_scoped_notice_storage(meeting)?
             .ok_or_else(|| "データ操作・保存先切替・終了処理中は通知履歴を保存できません".into())
     }
-    pub(crate) fn try_begin_scoped_notice_storage(
+    pub fn try_begin_scoped_notice_storage(
         &self,
         meeting: Option<&str>,
     ) -> Result<Option<NoticeStorageLease>, String> {
@@ -538,7 +490,7 @@ impl AnalysisController {
     }
     /// The same admission for background housekeeping of one meeting's files.
     /// The owner must watch `notice_storage_paused` and release when it is set.
-    pub(crate) fn try_begin_housekeeping(
+    pub fn try_begin_housekeeping(
         &self,
         meeting: &str,
     ) -> Result<Option<NoticeStorageLease>, String> {
@@ -549,7 +501,7 @@ impl AnalysisController {
         meeting: Option<&str>,
         housekeeping: bool,
     ) -> Result<Option<NoticeStorageLease>, String> {
-        if meeting.is_some_and(|id| !crate::input_levels::valid_owner(id)) {
+        if meeting.is_some_and(|id| !mon_core::capture::request::valid_owner(id)) {
             return Err("通知履歴の会議IDが不正です".into());
         }
         let mut state = self
@@ -587,7 +539,7 @@ impl AnalysisController {
 }
 
 impl NoticeStorageLease {
-    pub(crate) fn validate_active(&self) -> Result<(), String> {
+    pub fn validate_active(&self) -> Result<(), String> {
         let state = self
             .state
             .lock()
@@ -606,19 +558,19 @@ impl NoticeStorageLease {
     }
 }
 
-impl mon_recording::input_status::archived::NoticeLease for NoticeStorageLease {
+impl NoticeLease for NoticeStorageLease {
     fn validate_active(&self) -> Result<(), String> {
         NoticeStorageLease::validate_active(self)
     }
 }
 
-impl mon_recording::input_status::archived::NoticeAdmission for AnalysisController {
+impl NoticeAdmission for Admission {
     type Lease = NoticeStorageLease;
     fn try_begin_scoped_notice_storage(
         &self,
         meeting: Option<&str>,
     ) -> Result<Option<Self::Lease>, String> {
-        AnalysisController::try_begin_scoped_notice_storage(self, meeting)
+        Admission::try_begin_scoped_notice_storage(self, meeting)
     }
 }
 
@@ -633,29 +585,29 @@ impl Drop for NoticeStorageLease {
 }
 
 impl DataMaintenanceLease {
-    pub(crate) fn meeting(&self) -> Option<&str> {
+    pub fn meeting(&self) -> Option<&str> {
         match &self.scope {
             MaintenanceScope::Meeting(id) => Some(id),
             _ => None,
         }
     }
-    pub(crate) fn is_model_deletion(&self) -> bool {
+    pub fn is_model_deletion(&self) -> bool {
         matches!(self.scope, MaintenanceScope::ModelDeletion)
     }
-    pub(crate) fn validate_meeting(&self, meeting: &str) -> Result<(), String> {
+    pub fn validate_meeting(&self, meeting: &str) -> Result<(), String> {
         self.validate_active()?;
         if self.meeting().is_some_and(|id| id != meeting) {
             return Err("削除予約の会議が一致しません".into());
         }
         Ok(())
     }
-    pub(crate) fn validate_active(&self) -> Result<(), String> {
+    pub fn validate_active(&self) -> Result<(), String> {
         if self.is_model_deletion() {
             return Err("モデル削除の所有では会議・音声・全体保守を実行できません".into());
         }
         self.validate_owned()
     }
-    pub(crate) fn validate_model_deletion(&self) -> Result<(), String> {
+    pub fn validate_model_deletion(&self) -> Result<(), String> {
         if !self.is_model_deletion() {
             return Err("モデル削除専用の実行排他を保持していません。対象を保持します".into());
         }
@@ -678,12 +630,12 @@ impl DataMaintenanceLease {
         }
         Ok(())
     }
-    pub(crate) fn cancelled(&self) -> bool {
+    pub fn cancelled(&self) -> bool {
         self.cancel.load(Ordering::SeqCst) || self.shutdown.load(Ordering::SeqCst)
     }
 }
 
-impl mon_core::operation::MaintenanceAdmission for DataMaintenanceLease {
+impl MaintenanceAdmission for DataMaintenanceLease {
     fn validate_active(&self) -> Result<(), String> {
         DataMaintenanceLease::validate_active(self)
     }

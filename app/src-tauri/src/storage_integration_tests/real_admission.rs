@@ -23,8 +23,7 @@ impl LiveController for AnalysisController {
         import_blocked: bool,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Box<dyn MaintenanceAdmission + Send>, String> {
-        Ok(Box::new(AnalysisController::begin_data_maintenance(
-            self,
+        Ok(Box::new(self.begin_data_maintenance(
             recording_active,
             import_blocked,
             &|| cancelled(),
@@ -39,16 +38,13 @@ impl LiveController for AnalysisController {
         import_blocked: bool,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Box<dyn MaintenanceAdmission + Send>, String> {
-        Ok(Box::new(
-            AnalysisController::begin_audio_deletion_maintenance(
-                self,
-                storage,
-                operation,
-                recording_active,
-                import_blocked,
-                &|| cancelled(),
-            )?,
-        ))
+        Ok(Box::new(self.begin_audio_deletion_maintenance(
+            storage,
+            operation,
+            recording_active,
+            import_blocked,
+            &|| cancelled(),
+        )?))
     }
 
     fn open_model_deletion(
@@ -57,8 +53,7 @@ impl LiveController for AnalysisController {
         import_blocked: bool,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Box<dyn MaintenanceAdmission + Send>, String> {
-        Ok(Box::new(AnalysisController::begin_model_deletion(
-            self,
+        Ok(Box::new(self.begin_model_deletion(
             recording_active,
             import_blocked,
             &|| cancelled(),
@@ -73,16 +68,13 @@ impl LiveController for AnalysisController {
         import_blocked: bool,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Box<dyn MaintenanceAdmission + Send>, String> {
-        Ok(Box::new(
-            AnalysisController::begin_model_deletion_maintenance(
-                self,
-                storage,
-                operation,
-                recording_active,
-                import_blocked,
-                &|| cancelled(),
-            )?,
-        ))
+        Ok(Box::new(self.begin_model_deletion_maintenance(
+            storage,
+            operation,
+            recording_active,
+            import_blocked,
+            &|| cancelled(),
+        )?))
     }
 
     fn open_deletion_maintenance(
@@ -93,8 +85,7 @@ impl LiveController for AnalysisController {
         import_blocked: bool,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Box<dyn MaintenanceAdmission + Send>, String> {
-        Ok(Box::new(AnalysisController::begin_deletion_maintenance(
-            self,
+        Ok(Box::new(self.begin_deletion_maintenance(
             storage,
             operation,
             recording_active,
@@ -104,19 +95,19 @@ impl LiveController for AnalysisController {
     }
 
     fn open_exit(&self) -> Result<(), String> {
-        AnalysisController::begin_exit(self)
+        self.begin_exit()
     }
 
     fn open_abort_shutdown(&self) {
-        AnalysisController::abort_shutdown(self);
+        self.abort_shutdown();
     }
 
     fn open_export(&self) -> Result<Box<dyn Send>, String> {
-        Ok(Box::new(AnalysisController::begin_export(self)?))
+        Ok(Box::new(self.begin_export()?))
     }
 
     fn open_require_storage_restart(&self) {
-        AnalysisController::require_storage_restart(self);
+        self.require_storage_restart();
     }
 }
 

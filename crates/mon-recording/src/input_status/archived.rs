@@ -19,17 +19,7 @@ use std::{
 const CACHE_LIMIT: usize = 128;
 pub const PAUSED: &str = "notification_history_paused";
 
-pub trait NoticeLease {
-    fn validate_active(&self) -> Result<(), String>;
-}
-
-pub trait NoticeAdmission {
-    type Lease: NoticeLease;
-    fn try_begin_scoped_notice_storage(
-        &self,
-        meeting: Option<&str>,
-    ) -> Result<Option<Self::Lease>, String>;
-}
+pub use mon_core::operation::{NoticeAdmission, NoticeLease};
 
 struct InactiveAdmission<L>(PhantomData<fn() -> L>);
 
