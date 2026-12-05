@@ -57,6 +57,7 @@ void atomic_json(const fs::path& path,const Json& value,bool durable=true){
   const auto elapsed=GetTickCount64()-started;if(elapsed>=250)std::cerr<<"mon_capture_io: file="<<utf8(path.filename().wstring())<<" durable="<<durable<<" elapsedMs="<<elapsed<<std::endl;
 }
 #include "metadata_worker.h"
+#include "telemetry_writer.h"
 bool process_is_running(HANDLE process){
   return process&&process!=INVALID_HANDLE_VALUE&&WaitForSingleObject(process,0)==WAIT_TIMEOUT;
 }
@@ -105,6 +106,7 @@ Json microphones(){
 #include "endpoint_changes.h"
 #include "raw_segments.h"
 #include "live_wav.h"
+#include "waveform_report.h"
 #include "async_capture.h"
 struct CaptureApartment {
   CaptureApartment(){acquisition(CoInitializeEx(nullptr,COINIT_MULTITHREADED),"initialize WASAPI preparation thread");}
