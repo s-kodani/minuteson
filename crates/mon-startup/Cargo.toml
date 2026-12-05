@@ -6,7 +6,12 @@ edition = "2021"
 publish = false
 
 [features]
-test-support = ["dep:tempfile", "mon-storage/test-support"]
+test-support = [
+    "dep:mon-admission",
+    "dep:tempfile",
+    "mon-admission/test-support",
+    "mon-storage/test-support",
+]
 
 [dependencies]
 mon-contracts = { path = "../mon-contracts" }
@@ -29,7 +34,12 @@ windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
+# Only the macOS startup fixture uses admission; products never enable it.
+mon-admission = { path = "../mon-admission", optional = true }
 
 [dev-dependencies]
+mon-admission = { path = "../mon-admission", features = ["test-support"] }
+mon-models = { path = "../mon-models" }
+mon-recording = { path = "../mon-recording" }
 tempfile = "3"
 mon-storage = { path = "../mon-storage", features = ["test-support"] }

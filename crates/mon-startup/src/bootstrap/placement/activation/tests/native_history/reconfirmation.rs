@@ -32,8 +32,8 @@ fn reappear(f: &NativeFixture) -> (PathBuf, PathBuf) {
     std::fs::write(&original, b"ORIGINAL ROOT MUST REMAIN").unwrap();
     (target, original)
 }
-fn review(storage: &Storage, operation: &str) -> (AnalysisController, operations::Prepared) {
-    let controller = AnalysisController::default();
+fn review(storage: &Storage, operation: &str) -> (Admission, operations::Prepared) {
+    let controller = Admission::default();
     let p =
         operations::Prepared::pending(storage, operation, &crate::test_support::never_cancelled)
             .unwrap();
@@ -221,7 +221,7 @@ fn deletion_relocated_reconfirmation_saved_consent_survives_cold_stop_and_repeat
     drop(b);
     let (b, storage) = f.open();
     assert!(storage.data_write_blocked());
-    let controller = AnalysisController::default();
+    let controller = Admission::default();
     let lease = controller
         .begin_deletion_maintenance(
             &storage,
@@ -368,7 +368,7 @@ fn deletion_relocated_reconfirmation_all_precommit_boundaries_roll_back_audit_an
     let operation = f.full_deletion.as_deref().unwrap();
     let (_b, storage) = f.open();
     let old = immutable(&storage, operation);
-    let controller = AnalysisController::default();
+    let controller = Admission::default();
     let lease = controller
         .begin_deletion_maintenance(
             &storage,
@@ -425,7 +425,7 @@ fn deletion_relocated_reconfirmation_unowned_database_copy_has_no_review_or_dele
         &crate::test_support::never_cancelled
     )
     .is_err());
-    let controller = AnalysisController::default();
+    let controller = Admission::default();
     assert!(controller
         .begin_deletion_maintenance(
             &storage,
@@ -456,7 +456,7 @@ fn deletion_relocated_reconfirmation_external_link_is_never_censused_or_adopted(
         operations::Prepared::pending(&storage, operation, &crate::test_support::never_cancelled)
             .unwrap();
     assert!(!p.preview().execute_allowed && !p.preview().reconfirmation_allowed);
-    let controller = AnalysisController::default();
+    let controller = Admission::default();
     let lease = controller
         .begin_deletion_maintenance(
             &storage,
@@ -575,7 +575,7 @@ fn deletion_relocated_reconfirmation_crash_after_new_consent_restores_wal_and_re
     assert_eq!(immutable(&storage, operation), old);
     let recorded = audits(&storage);
     assert_eq!(recorded.len(), 1);
-    let controller = AnalysisController::default();
+    let controller = Admission::default();
     let lease = controller
         .begin_deletion_maintenance(
             &storage,

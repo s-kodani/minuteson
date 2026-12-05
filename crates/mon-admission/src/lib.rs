@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 pub mod data_maintenance;
 pub mod model_cleanup;
 pub mod model_preparation;
+#[cfg(feature = "test-support")]
+pub mod test_support;
 
 #[cfg(test)]
 mod tests;
