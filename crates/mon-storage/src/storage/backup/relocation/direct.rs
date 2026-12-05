@@ -1,6 +1,7 @@
 use super::*;
+use crate::storage::deletion::startup;
 #[cfg(any(test, feature = "test-support"))]
-use crate::storage::{deletion::startup, RECORDING_REBINDING_PENDING_SQL};
+use crate::storage::RECORDING_REBINDING_PENDING_SQL;
 #[cfg(any(test, feature = "test-support"))]
 use mon_core::observation;
 #[cfg(any(test, feature = "test-support"))]
