@@ -1,11 +1,11 @@
-use crate::storage::Storage;
+use mon_storage::storage::Storage;
 use mon_storage::test_support::restore_history::{kept_restore, retained_after_reopen};
 use rusqlite::{params, Connection};
 use uuid::Uuid;
 
 #[test]
 fn history_install_preserves_restore_keep_receipt_on_destination_startup() {
-    use crate::bootstrap::Bootstrap;
+    use mon_startup::bootstrap::Bootstrap;
     use std::os::unix::fs::DirBuilderExt;
     let fixture = kept_restore();
     let first = &fixture.first;
@@ -19,7 +19,7 @@ fn history_install_preserves_restore_keep_receipt_on_destination_startup() {
     drop(seed);
     drop(b);
     // The test prepares a source bootstrap record, not a production cutover.
-    crate::bootstrap::set_test_root(&config, &data, fixture.storage.root());
+    mon_startup::bootstrap::set_test_root(&config, &data, fixture.storage.root());
     let b = Bootstrap::open(&config, &data).unwrap();
     let target = base.join("destination");
     std::fs::DirBuilder::new()
@@ -28,7 +28,7 @@ fn history_install_preserves_restore_keep_receipt_on_destination_startup() {
         .unwrap();
     let native = fixture
         .storage
-        .prepare_relocation_snapshot(&crate::storage::test_support::never_cancelled)
+        .prepare_relocation_snapshot(&mon_storage::storage::test_support::never_cancelled)
         .unwrap();
     let op = Uuid::new_v4().to_string();
     b.begin_move(
@@ -40,13 +40,19 @@ fn history_install_preserves_restore_keep_receipt_on_destination_startup() {
     )
     .unwrap();
     let mut p = b.pending_placement_for_test(&op, &native).unwrap();
-    p.copy(&native, &crate::storage::test_support::never_cancelled)
-        .unwrap();
+    p.copy(
+        &native,
+        &mon_storage::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     let control = native
-        .prepare_control_handoff(&crate::storage::test_support::never_cancelled)
+        .prepare_control_handoff(&mon_storage::storage::test_support::never_cancelled)
         .unwrap();
-    p.install_history(&control, &crate::storage::test_support::never_cancelled)
-        .unwrap();
+    p.install_history(
+        &control,
+        &mon_storage::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     assert_eq!(
         Connection::open(target.join(".mon-scratch.sqlite3"))
             .unwrap()
@@ -89,7 +95,7 @@ fn history_install_preserves_restore_keep_receipt_on_destination_startup() {
     assert_eq!(read(&old), read(&new));
 }
 
-use crate::bootstrap::Bootstrap;
+use mon_startup::bootstrap::Bootstrap;
 use mon_storage::test_support::restore_history::{
     corrupt_source_proof, fixture, history_count, manifest, pending, retry, start_scope, state,
     PendingRestoreFixture,
@@ -113,7 +119,7 @@ fn move_storage(source: &Storage) -> (tempfile::TempDir, PathBuf) {
     b.initialize_for_test(&seed).unwrap();
     drop(seed);
     drop(b);
-    crate::bootstrap::set_test_root(&config, &data, source.root());
+    mon_startup::bootstrap::set_test_root(&config, &data, source.root());
     let b = Bootstrap::open(&config, &data).unwrap();
     let target = parent.join("destination");
     std::fs::DirBuilder::new()
@@ -121,7 +127,7 @@ fn move_storage(source: &Storage) -> (tempfile::TempDir, PathBuf) {
         .create(&target)
         .unwrap();
     let native = source
-        .prepare_relocation_snapshot(&crate::storage::test_support::never_cancelled)
+        .prepare_relocation_snapshot(&mon_storage::storage::test_support::never_cancelled)
         .unwrap();
     let op = Uuid::new_v4().to_string();
     b.begin_move(
@@ -133,16 +139,22 @@ fn move_storage(source: &Storage) -> (tempfile::TempDir, PathBuf) {
     )
     .unwrap();
     let mut p = b.pending_placement_for_test(&op, &native).unwrap();
-    p.copy(&native, &crate::storage::test_support::never_cancelled)
-        .unwrap();
+    p.copy(
+        &native,
+        &mon_storage::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     let h = native
-        .prepare_control_handoff(&crate::storage::test_support::never_cancelled)
+        .prepare_control_handoff(&mon_storage::storage::test_support::never_cancelled)
         .unwrap();
     let before = std::fs::read(target.join("meetings.sqlite3")).unwrap();
-    p.install_history(&h, &crate::storage::test_support::never_cancelled)
+    p.install_history(&h, &mon_storage::storage::test_support::never_cancelled)
         .unwrap();
-    p.verify(&native, &crate::storage::test_support::never_cancelled)
-        .unwrap();
+    p.verify(
+        &native,
+        &mon_storage::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     assert_eq!(
         std::fs::read(target.join("meetings.sqlite3")).unwrap(),
         before

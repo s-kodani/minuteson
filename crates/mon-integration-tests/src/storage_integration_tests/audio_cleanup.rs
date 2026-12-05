@@ -1,4 +1,4 @@
-use crate::storage::Storage;
+use mon_storage::storage::Storage;
 use mon_storage::test_support::audio_cleanup::{
     finish_pending_meeting_audio, fixture, publish_single_wav, wav,
 };
@@ -6,13 +6,17 @@ use std::path::Path;
 use uuid::Uuid;
 
 fn move_pending_cleanup(storage: Storage, config: &Path, legacy: &Path, target: &Path) -> Storage {
-    use crate::bootstrap::Bootstrap;
+    use mon_startup::bootstrap::Bootstrap;
     if !config.join("bootstrap.json").exists() {
-        crate::bootstrap::set_test_root(config, &config.join("fixture-app-data"), storage.root());
+        mon_startup::bootstrap::set_test_root(
+            config,
+            &config.join("fixture-app-data"),
+            storage.root(),
+        );
     }
     let bootstrap = Bootstrap::open(config, legacy).unwrap();
     bootstrap.initialize_for_test(&storage).unwrap();
-    crate::native_fs::private_directories(target, true).unwrap();
+    mon_native::fs::private_directories(target, true).unwrap();
     let snapshot = storage.prepare_relocation_snapshot(&|| false).unwrap();
     let revision = bootstrap.view().unwrap().revision;
     let operation = Uuid::new_v4().to_string();
@@ -48,7 +52,7 @@ fn move_pending_cleanup(storage: Storage, config: &Path, legacy: &Path, target: 
 
 #[test]
 fn pending_cleanup_resumes_after_repeated_native_moves_and_cold_reopens() {
-    use crate::bootstrap::Bootstrap;
+    use mon_startup::bootstrap::Bootstrap;
     let (_temp, storage, meeting, originals) = fixture();
     let owner = storage.begin_meeting_work(&meeting, "job", None).unwrap();
     assert!(publish_single_wav(&storage, &meeting, &|| false, &|_, _| {}).is_err());

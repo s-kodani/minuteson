@@ -1,7 +1,7 @@
 //! Real native placement, selection and cold admission; not generic copying.
-use crate::bootstrap::Bootstrap;
-use crate::storage::Storage;
 use mon_core::hash::sha256_hex as hash;
+use mon_startup::bootstrap::Bootstrap;
+use mon_storage::storage::Storage;
 use mon_storage::test_support::flac_relocation::macos::*;
 use mon_storage::test_support::flac_relocation::recover_completed_recordings;
 use rusqlite::{params, Connection};
@@ -56,7 +56,7 @@ fn assert_plan_metadata(storage: &Storage, base: &Path, expected: &Plan) {
     }
 }
 
-fn resume(storage: &Storage, session: &str) -> crate::storage::recordings::RecordingSession {
+fn resume(storage: &Storage, session: &str) -> mon_storage::storage::recordings::RecordingSession {
     let review = storage.review_partial_recording(session).unwrap();
     storage.recover_legacy_recording(&review, true).unwrap()
 }
@@ -65,7 +65,11 @@ fn move_storage(storage: Storage, config: &Path, legacy: &Path, target: &Path) -
     // Register the current fixture explicitly; production never adopts an
     // unregistered pre-bootstrap DB as a legacy default root.
     if !config.join("bootstrap.json").exists() {
-        crate::bootstrap::set_test_root(config, &config.join("fixture-app-data"), storage.root());
+        mon_startup::bootstrap::set_test_root(
+            config,
+            &config.join("fixture-app-data"),
+            storage.root(),
+        );
     }
     let bootstrap = Bootstrap::open(config, legacy).unwrap();
     assert_eq!(bootstrap.root(), storage.root());
@@ -75,7 +79,7 @@ fn move_storage(storage: Storage, config: &Path, legacy: &Path, target: &Path) -
         .create(target)
         .unwrap();
     let snapshot = storage
-        .prepare_relocation_snapshot(&crate::storage::test_support::never_cancelled)
+        .prepare_relocation_snapshot(&mon_storage::storage::test_support::never_cancelled)
         .unwrap();
     let revision = bootstrap.view().unwrap().revision;
     let operation = Uuid::new_v4().to_string();
@@ -93,10 +97,13 @@ fn move_storage(storage: Storage, config: &Path, legacy: &Path, target: &Path) -
         .pending_placement_for_test(&operation, &snapshot)
         .unwrap();
     placement
-        .copy(&snapshot, &crate::storage::test_support::never_cancelled)
+        .copy(
+            &snapshot,
+            &mon_storage::storage::test_support::never_cancelled,
+        )
         .unwrap();
     let handoff = snapshot
-        .prepare_control_handoff(&crate::storage::test_support::never_cancelled)
+        .prepare_control_handoff(&mon_storage::storage::test_support::never_cancelled)
         .unwrap();
     let envelope: Value = serde_json::from_slice(handoff.bytes()).unwrap();
     assert_eq!(envelope["version"], 5);
@@ -104,14 +111,17 @@ fn move_storage(storage: Storage, config: &Path, legacy: &Path, target: &Path) -
         .as_array()
         .is_some_and(|w| !w.is_empty()));
     placement
-        .install_history(&handoff, &crate::storage::test_support::never_cancelled)
+        .install_history(
+            &handoff,
+            &mon_storage::storage::test_support::never_cancelled,
+        )
         .unwrap();
     placement
         .activate_for_restart(
             &handoff,
             &confirmation,
             revision + 1,
-            &crate::storage::test_support::never_cancelled,
+            &mon_storage::storage::test_support::never_cancelled,
         )
         .unwrap();
     assert!(storage.restart_required());
@@ -782,7 +792,7 @@ fn flac_relocation_source_capture_cancel_and_busy_converter_never_mint_ownership
     let original = tree(f.base.parent().unwrap());
     let snapshot = f
         .storage
-        .prepare_relocation_snapshot(&crate::storage::test_support::never_cancelled)
+        .prepare_relocation_snapshot(&mon_storage::storage::test_support::never_cancelled)
         .unwrap();
     assert!(capture_source(&f.storage, &snapshot, &|| true).is_err());
     let directory = Directory::open(&f.base).unwrap();
@@ -794,7 +804,7 @@ fn flac_relocation_source_capture_cancel_and_busy_converter_never_mint_ownership
     let error = match capture_source(
         &f.storage,
         &snapshot,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
     ) {
         Ok(_) => panic!("busy converter granted FLAC handoff"),
         Err(error) => error,
@@ -804,7 +814,7 @@ fn flac_relocation_source_capture_cancel_and_busy_converter_never_mint_ownership
     assert!(capture_source(
         &f.storage,
         &snapshot,
-        &crate::storage::test_support::never_cancelled
+        &mon_storage::storage::test_support::never_cancelled
     )
     .unwrap()
     .is_some());
