@@ -819,7 +819,8 @@ class RustShadowScopeTests(unittest.TestCase):
 
     def test_shadow_prs_keep_checks_for_inputs_outside_the_cargo_graph(self):
         for name in ("app/tests/fixtures/model-license-llama-b11960-macos.json",
-                     "tests/contracts/model-recipes.json", "tests/fixtures/audio-import/manifest.json"):
+                     "tests/contracts/model-recipes.json", "tests/contracts/minutes-optimization-prompts.json",
+                     "tests/fixtures/audio-import/manifest.json"):
             with self.subTest(name=name):
                 self.assertTrue((release.ROOT / name).parent.is_dir())
                 outputs, _, _ = self.run_scope([("M", name)])

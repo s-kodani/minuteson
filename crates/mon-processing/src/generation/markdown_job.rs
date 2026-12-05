@@ -853,6 +853,31 @@ fn publication(
 use mon_core::job::minutes::notification_warnings;
 
 #[cfg(test)]
+mod evaluation_prompt_tests {
+    use super::*;
+    use serde_json::json;
+
+    // tools/mon_minutes_optimization_eval.py reads this file instead of Rust sources.
+    #[test]
+    fn evaluation_tool_snapshot_matches_the_app_instructions() {
+        let snapshot: Value = serde_json::from_str(include_str!(
+            "../../../../tests/contracts/minutes-optimization-prompts.json"
+        ))
+        .unwrap();
+        let version = markdown::PromptVersion::CustomPromptsV5;
+        assert_eq!(
+            snapshot,
+            json!({
+                "promptVersion": version,
+                "extract": task_system(version.extract_system(), version),
+                "merge": task_system(version.merge_system(), version),
+            }),
+            "update tests/contracts/minutes-optimization-prompts.json to the app instructions"
+        );
+    }
+}
+
+#[cfg(test)]
 mod citation_replay_tests {
     use super::*;
     use crate::local_engine::Fingerprint;

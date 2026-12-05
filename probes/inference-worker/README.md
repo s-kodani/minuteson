@@ -110,3 +110,7 @@ screening comparisons and never modifies this allowlist or real meetings. Its
 report requires content review; keyword and link checks alone are insufficient
 approval. The default output budget is 8192 tokens. Smaller diagnostic budgets
 must be recorded and must not be presented as production qualification.
+It evaluates the frozen `customPromptsV5` instructions, not the
+`citationIdsV7` instructions that new jobs use by default. It reads them from
+`tests/contracts/minutes-optimization-prompts.json`; a `mon-processing` test
+fails when that file differs from the app.

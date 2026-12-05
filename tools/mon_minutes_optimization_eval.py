@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Opt-in synthetic content/throughput comparison. Never edits the evidence
 allowlist or a real meeting. Content checks are screening; report needs review.
-Uses the pinned native worker protocol and current built-in minutes prompts.
+Uses the pinned native worker protocol and the frozen customPromptsV5 minutes
+prompts, not the citationIdsV7 prompts that new jobs use by default.
 """
 import argparse
 import hashlib
@@ -88,11 +89,10 @@ class Worker:
 
 
 def system_prompt(name):
-    text = (ROOT/'crates/mon-processing/src/generation/markdown.rs').read_text()
-    encoded = re.search(r'const ' + name + r': &str = ("(?:[^"\\]|\\.)*");', text)[1]
-    completion=(ROOT/'crates/mon-processing/src/generation/markdown_job.rs').read_text()
-    suffix=json.loads(re.search(r'const CUSTOM_COMPLETION: &str =\s*("(?:[^"\\]|\\.)*");',completion)[1])
-    return json.loads(encoded) + suffix
+    # 'extract' or 'merge', exactly as the app sends it. Rust sources are not
+    # parsed: a mon-processing test keeps this file identical to the app.
+    path = ROOT/'tests/contracts/minutes-optimization-prompts.json'
+    return json.loads(path.read_text(encoding='utf-8'))[name]
 
 
 def fixture(case, facts):
@@ -163,8 +163,8 @@ def main():
         p.error('prediction-tokens must be 64..8192')
     if not 1 <= args.runs <= 3:
         p.error('runs must be 1..3')
-    corpus=json.loads((ROOT/'tests/fixtures/minutes-optimization.json').read_text())
-    extract, merge = system_prompt('CONCISE_SYSTEM'), system_prompt('CONCISE_MERGE_SYSTEM')
+    corpus=json.loads((ROOT/'tests/fixtures/minutes-optimization.json').read_text(encoding='utf-8'))
+    extract, merge = system_prompt('extract'), system_prompt('merge')
     report=dict(schemaVersion=1,predictionTokens=args.prediction_tokens,backend=args.backend,runs=args.runs,workerSha256=hashlib.file_digest(args.worker.open('rb'),'sha256').hexdigest(),modelSha256=hashlib.file_digest(args.model.open('rb'),'sha256').hexdigest(),reviewRequired=True,approved=False,cases=[])
     with tempfile.TemporaryDirectory(prefix='mon-minutes-evaluation-') as temp:
         for case in corpus['cases']:
