@@ -104,9 +104,3 @@ checks for both CPU and Metal, and at least a 10% median speed improvement.
 new jobs use the existing partitioning and full context reset while benefiting
 from shared physical-file verification. Existing version 7 jobs remain valid.
 Stored token-count memos permit read-only merge replay without loading a model.
-
-`tools/mon_minutes_optimization_eval.py` runs synthetic short/medium/long
-screening comparisons and never modifies this allowlist or real meetings. Its
-report requires content review; keyword and link checks alone are insufficient
-approval. The default output budget is 8192 tokens. Smaller diagnostic budgets
-must be recorded and must not be presented as production qualification.
