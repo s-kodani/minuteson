@@ -27,6 +27,7 @@ okf_version: "0.2"
 - [アーキテクチャ図](spec/architecture.md) — 構成、処理フロー、共通ライブラリとコード生成。
 - [ER図](spec/data-model.md) — 主要テーブルのキーと関連。
 - [画面遷移図](spec/screens.md) — メイン画面、確認ダイアログ、補助ウィンドウ。
+- [録音データフローのアニメーション](diagrams/recording-flow.html) — マイクとPC音声が1本のWAVに保存されるまでを、通常時・高負荷時・エラー時で再生するHTML。
 
 ## 文書の管理
 

@@ -1,6 +1,7 @@
 """Validate the repository's OKF bundle and local Markdown references offline."""
 import argparse
 from collections import Counter
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -12,6 +13,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 LINK = re.compile(r"!?\[[^\]\n]*\]\(<?([^\s)>]+)>?(?:\s+[^)]*)?\)")
 SOURCE = re.compile(r"https://github\.com/s-kodani/minuteson/(?:blob|tree)/([0-9a-f]{40})/(.+)")
+CODE_FACTS = re.compile(r'<script type="application/json" id="code-facts">\s*(.*?)\s*</script>', re.S)
 
 
 def prose(text):
@@ -32,6 +34,41 @@ def anchors(text):
         counts[slug] += 1
     result.update(re.findall(r'<a\s+(?:id|name)=["\']([^"\']+)', text))
     return result
+
+
+def code_facts(root):
+    """HTML diagrams embed the implementation values they depict; a changed value means a stale diagram."""
+    errors = []
+    for page in sorted((root / "docs").rglob("*.html")):
+        relative = page.relative_to(root).as_posix()
+        match = CODE_FACTS.search(page.read_text(encoding="utf8"))
+        if not match:
+            errors.append(f"{relative}: missing code-facts")
+            continue
+        try:
+            facts = json.loads(match[1])["facts"]
+            if not isinstance(facts, list) or not facts:
+                raise ValueError("facts must be a non-empty list")
+        except (ValueError, KeyError, TypeError) as error:
+            errors.append(f"{relative}: invalid code-facts: {error}")
+            continue
+        for fact in facts:
+            try:
+                label, name, expected = fact["label"], fact["file"], fact["expect"]
+                pattern = re.compile(fact["pattern"])
+            except (KeyError, TypeError, re.error) as error:
+                errors.append(f"{relative}: invalid code fact: {error}")
+                continue
+            source = (root / name).resolve()
+            if not source.is_relative_to(root) or not source.is_file():
+                errors.append(f"{relative}: code fact file is missing ({label}): {name}")
+                continue
+            found = pattern.search(source.read_text(encoding="utf8"))
+            value = None if not found else found[1] if pattern.groups else found[0]
+            if value != expected:
+                errors.append(f"{relative}: code fact changed ({label}): {name} has {value!r}, expected {expected!r}. "
+                              "Update the diagram and its code-facts")
+    return errors
 
 
 def validate(root=ROOT):
@@ -101,6 +138,7 @@ def validate(root=ROOT):
             pending.extend(graph.get(file, set()))
     for file in sorted(pages - visited):
         errors.append(f"{file.relative_to(root)}: unreachable from docs/index.md")
+    errors.extend(code_facts(root))
     return errors
 
 
