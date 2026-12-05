@@ -3,6 +3,9 @@
 use super::*;
 use crate::storage::backup::relocation::control::{verify_registry_image, ControlHandoff};
 
+#[cfg(all(test, target_os = "macos"))]
+mod tests;
+
 pub(super) const JOURNAL: &str = ".mon-handoff.sqlite3";
 pub(super) const REGISTRY: &str = ".mon-scratch.sqlite3";
 const SCHEMA:&str="
