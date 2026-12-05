@@ -1,3 +1,15 @@
+---
+type: Guide
+title: "ミニパネルの波形を保存音声から作る設計"
+description: "保存用WAVの合成処理で波形区間を集計し、保存した音声を必ず棒として描き、PC音声の再生なしを無音として描く。"
+tags: [capture, recording, ui]
+status: draft
+sources:
+  - resource: "https://github.com/s-kodani/minuteson/blob/897e122379aee5a30dc7a530596cf831b2cce907/docs/spec/recording.md"
+  - resource: "https://github.com/s-kodani/minuteson/blob/897e122379aee5a30dc7a530596cf831b2cce907/crates/mon-core/src/capture/wav.rs"
+  - resource: "https://github.com/s-kodani/minuteson/blob/897e122379aee5a30dc7a530596cf831b2cce907/app/src/recorder-waveform-state.ts"
+---
+
 # ミニパネルの波形を保存音声から作る（設計）
 
 ## 目的と背景

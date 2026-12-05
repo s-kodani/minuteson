@@ -1,3 +1,13 @@
+---
+type: Guide
+title: "ミニパネルの波形を保存音声から作る実装計画"
+description: "合成処理の波形区間、音量値ファイルの第2版、両OSの発行、画面の作業分担と検証の手順。"
+tags: [capture, recording, ui]
+status: draft
+sources:
+  - resource: "https://github.com/s-kodani/minuteson/blob/897e122379aee5a30dc7a530596cf831b2cce907/docs/superpowers/specs/2026-12-06-recorder-waveform-saved-audio-design.md"
+---
+
 # ミニパネルの波形を保存音声から作る Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
