@@ -1,7 +1,146 @@
+import AVFoundation
+import CoreMedia
 import Foundation
+import MONCaptureCore
+import ScreenCaptureKit
 import XCTest
 
 @testable import MONMacOSCapture
+
+private let second: Int64 = 1_000_000_000
+
+private final class QuietControl: @unchecked Sendable {
+  private let lock = NSLock()
+  private var time: Int64 = 100 * second
+  private var attempts = 0
+  private var failing = 0
+  private var held = false
+  private var latest: QuietSource?
+  private var activation: (@Sendable (SystemAudioRecorder, QuietSource) throws -> Void)?
+  func now() -> Int64 { lock.withLock { time } }
+  func advance() { lock.withLock { time += 60 * second } }
+  func failAttempts(_ count: Int) { lock.withLock { failing = count } }
+  func hold(_ value: Bool) { lock.withLock { held = value } }
+  var isHeld: Bool { lock.withLock { held } }
+  var source: QuietSource? { lock.withLock { latest } }
+  func beforeActivation(
+    _ action: @escaping @Sendable (SystemAudioRecorder, QuietSource) throws -> Void
+  ) {
+    lock.withLock { activation = action }
+  }
+  func make(_ recorder: SystemAudioRecorder) throws -> QuietSource {
+    try lock.withLock {
+      attempts += 1
+      if attempts <= failing { throw ProbeError.capture("synthetic preparation failure") }
+      let action = activation
+      let source = QuietSource()
+      source.starting = { [weak recorder, weak source] in
+        guard let recorder, let source else { return }
+        try action?(recorder, source)
+      }
+      latest = source
+      return source
+    }
+  }
+}
+
+private final class QuietSource: SystemCaptureStream, @unchecked Sendable {
+  let native: SCStream? = nil
+  let applicationName: String? = nil
+  let bundleIdentifier: String? = nil
+  var starting: (() throws -> Void)?
+  func start() async throws { try starting?() }
+  func stop() async throws {}
+  func requestStop(_ completion: @escaping @Sendable (Error?) -> Void) { completion(nil) }
+  func detach() throws {}
+}
+
+/// 実際の録音所有者・正規化 FIFO・共通ミキサーを通し、PC 音声の時刻を進める
+/// 呼び出しだけを手で発行する。音声取得だけを制御用の入力に置き換える。
+private struct QuietRecording {
+  let root: URL
+  let commits = RawSegmentCommitWorker()
+  let writer: LiveWavSession
+  let raw: RawRecordingSegments
+  let recorder: SystemAudioRecorder
+  let control = QuietControl()
+  let origin: Int64
+
+  init(root: URL, origin: Int64 = second) throws {
+    self.root = root
+    self.origin = origin
+    let owner = UUID().uuidString.lowercased()
+    writer = try LiveWavSession(output: root, owner: owner, commits: commits)
+    raw = try RawRecordingSegments(
+      output: root, owner: owner, lane: "system", commits: commits, wavSession: writer)
+    let control = control
+    recorder = SystemAudioRecorder(
+      outputURL: root.appendingPathComponent("system.wav"), clock: try CaptureClockDomain.live(),
+      retries: true, factory: { recorder, _ in
+        while control.isHeld { try await Task.sleep(for: .milliseconds(5)) }
+        return try control.make(recorder)
+      }, now: { control.now() }, rawSegments: raw)
+  }
+
+  /// PC 音声の時刻を `origin + offset` まで進める観測を1回発行し、反映を待つ。
+  func observe(through offset: Int64) throws {
+    recorder.observeUnreceived(at: origin + offset + 250_000_000)
+    try await_("system frontier") { writer.captureGeometry().systemEnd == origin + offset }
+    try raw.drainNormalization()
+  }
+
+  func await_(_ label: String, _ condition: () -> Bool) throws {
+    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+    while !condition() {
+      guard ContinuousClock.now < deadline else { throw ProbeError.capture("timed out: \(label)") }
+      Thread.sleep(forTimeInterval: 0.005)
+    }
+  }
+
+  var state: String? { recorder.snapshot().systemRecovery?.state }
+
+  func end() {
+    if let source = control.source { recorder.sourceEnded(source) }
+  }
+
+  func reconnect() throws {
+    control.advance()
+    recorder.maintain()
+    try await_("reconnection") { state == "connected" && !recorder.acquisitionPending }
+  }
+
+  func deliver(from source: QuietSource, at start: Int64, frames: Int) throws {
+    let format = try XCTUnwrap(
+      AVAudioFormat(
+        commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false))
+    let buffer = try XCTUnwrap(
+      AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)))
+    buffer.frameLength = AVAudioFrameCount(frames)
+    for index in 0..<frames { buffer.floatChannelData![0][index] = 0.25 }
+    var time = AudioTimeStamp()
+    time.mHostTime = mach_absolute_time()
+    time.mSampleTime = 0
+    time.mFlags = [.hostTimeValid, .sampleTimeValid]
+    recorder.receive(
+      from: source,
+      sampleBuffer: try CoreAudioTapSample.copy(buffer.audioBufferList, time: time, format: format),
+      observation: .timestamp(start))
+    try raw.drainNormalization()
+  }
+
+  /// マイクを `seconds` 秒分渡し、確定した PC 音声の区間を返す。
+  func systemBins(microphoneSeconds seconds: Double) throws -> [Int16] {
+    let total = Int(seconds * 16000)
+    for first in stride(from: 0, to: total, by: 4000) {
+      let count = min(4000, total - first)
+      try writer.append(
+        lane: "microphone", epoch: 0, pcm: [Int16](repeating: 3200, count: count),
+        start: origin + Int64(first) * 62_500, end: origin + Int64(first + count) * 62_500,
+        acquiredNanoseconds: 0)
+    }
+    return try XCTUnwrap(writer.waveformSnapshot()).systemBins
+  }
+}
 
 final class UnreceivedSystemAudioTests: XCTestCase, @unchecked Sendable {
   private func directory() throws -> URL {
@@ -247,5 +386,125 @@ final class UnreceivedSystemAudioTests: XCTestCase, @unchecked Sendable {
       var changed = original
       XCTAssertThrowsError(try changed.finalizeTestClock(clock, window: unfinished))
     }
+  }
+
+  private let gap = [Int16](repeating: -2, count: 4)
+  private let quiet = [Int16](repeating: -1, count: 4)
+
+  func testQuietNeedsAConnectedPreviousFrontierOfTheSameAcquisition() async throws {
+    let root = try directory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let recording = try QuietRecording(root: root)
+    recording.control.failAttempts(1)
+    do {
+      try await recording.recorder.start(targetPID: nil)
+      XCTFail("preparation must fail")
+    } catch {}
+    XCTAssertEqual(recording.state, "unavailable")
+
+    // ストリームがない間は、続けて時刻を進めても無音にしない。
+    try recording.observe(through: 1 * second)
+    try recording.observe(through: 2 * second)
+    try recording.reconnect()
+    // 準備中に止まっていた時刻を進める、接続直後の最初の呼び出し。
+    try recording.observe(through: 3 * second)
+    try recording.observe(through: 4 * second)
+
+    // 取得し直しの間は時刻を進めず、接続の世代が変わった直後も無音にしない。
+    recording.end()
+    recording.control.hold(true)
+    recording.control.advance()
+    recording.recorder.maintain()
+    XCTAssertTrue(recording.recorder.acquisitionPending)
+    recording.recorder.observeUnreceived(at: recording.origin + 20 * second)
+    try recording.raw.drainNormalization()
+    XCTAssertEqual(recording.writer.captureGeometry().systemEnd, recording.origin + 4 * second)
+    recording.control.hold(false)
+    try recording.await_("replacement") {
+      recording.state == "connected" && !recording.recorder.acquisitionPending
+    }
+    try recording.observe(through: 5 * second)
+    try recording.observe(through: 6 * second)
+
+    // 切断した取得を所有したままの呼び出し。
+    recording.end()
+    XCTAssertEqual(recording.state, "disconnected")
+    try recording.observe(through: 7 * second)
+
+    XCTAssertEqual(
+      try recording.systemBins(microphoneSeconds: 7),
+      gap + gap + gap + quiet + gap + quiet + gap)
+    _ = try? await recording.recorder.stopRecording()
+  }
+
+  func testPCMSavedWhileConnectedLetsTheNextSilenceBeQuiet() async throws {
+    let root = try directory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    // 録音側は直近に PCM を受けた間の観測を省くため、実際の時計を使う。
+    let origin = try XCTUnwrap(PCMInputLevel.nowNanoseconds())
+    let recording = try QuietRecording(root: root, origin: origin)
+    try await recording.recorder.start(targetPID: nil)
+    let source = try XCTUnwrap(recording.control.source)
+    try recording.deliver(from: source, at: origin, frames: 8000)
+    try recording.observe(through: 2 * second)
+    let bins = try recording.systemBins(microphoneSeconds: 2)
+    XCTAssertEqual(bins.count, 8)
+    XCTAssertTrue(bins.prefix(2).allSatisfy { $0 > 0 }, "\(bins)")
+    XCTAssertEqual(Array(bins.dropFirst(2)), [Int16](repeating: -1, count: 6))
+    _ = try? await recording.recorder.stopRecording()
+  }
+
+  func testPCMBeforeActivationDoesNotMakeTheFirstSilenceQuiet() async throws {
+    let root = try directory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let origin = try XCTUnwrap(PCMInputLevel.nowNanoseconds())
+    let recording = try QuietRecording(root: root, origin: origin)
+    let deliver = recording
+    recording.control.beforeActivation { _, source in
+      try deliver.deliver(from: source, at: origin, frames: 8000)
+    }
+    try await recording.recorder.start(targetPID: nil)
+    XCTAssertEqual(recording.state, "connected")
+    // 直前の PCM のため省かれる観測は、位置を進めた記録にしない。
+    recording.recorder.observeUnreceived(at: origin + second / 2)
+    try recording.observe(through: 2 * second)
+    try recording.observe(through: 3 * second)
+    let bins = try recording.systemBins(microphoneSeconds: 3)
+    XCTAssertTrue(bins.prefix(2).allSatisfy { $0 > 0 }, "\(bins)")
+    XCTAssertEqual(Array(bins.dropFirst(2)), [Int16](repeating: -2, count: 6) + quiet)
+    _ = try? await recording.recorder.stopRecording()
+  }
+
+  /// 保存が120秒以上遅れて受け付けなかった PC 音声は、再生がない区間ではない。
+  func testPCMRefusedByStorageBacklogIsNeverReportedAsQuiet() async throws {
+    let root = try directory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let recording = try QuietRecording(root: root)
+    try await recording.recorder.start(targetPID: nil)
+    let source = try XCTUnwrap(recording.control.source)
+    try recording.observe(through: 1 * second)
+    try recording.observe(through: 2 * second)
+    var reserved: Int64 = 0
+    while recording.commits.reserveAcquired(lane: "system", nanoseconds: second) {
+      reserved += second
+    }
+    try recording.deliver(from: source, at: recording.origin + 2 * second, frames: 8000)
+    recording.commits.releaseAcquired(lane: "system", nanoseconds: reserved)
+    // 受け付けなかった範囲を越えるまでは無音にしない。
+    try recording.observe(through: 2 * second + 250_000_000)
+    try recording.observe(through: 3 * second)
+    try recording.observe(through: 4 * second)
+    XCTAssertEqual(
+      try recording.systemBins(microphoneSeconds: 4), gap + quiet + gap + quiet)
+    _ = try? await recording.recorder.stopRecording()
+  }
+}
+
+extension MonWaveformSnapshot {
+  var microphoneBins: [Int16] {
+    withUnsafeBytes(of: microphone) { Array($0.bindMemory(to: Int16.self).prefix(Int(count))) }
+  }
+  var systemBins: [Int16] {
+    withUnsafeBytes(of: system) { Array($0.bindMemory(to: Int16.self).prefix(Int(count))) }
   }
 }

@@ -96,6 +96,88 @@ final class LiveWavSessionTests: XCTestCase {
     XCTAssertEqual(last["missingRanges"] as? [[Int]], [])
   }
 
+  func testQuietIsRecordedOnlyForQuietSystemObservations() throws {
+    let root = try directory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let writer = try LiveWavSession(
+      output: root, owner: UUID().uuidString.lowercased(), commits: RawSegmentCommitWorker())
+    XCTAssertNil(writer.waveformSnapshot())
+    let start: Int64 = 1_000_000_000
+    let second: Int64 = 1_000_000_000
+    try writer.observeUnreceived(lane: "system", through: start + second, quiet: false)
+    try writer.observeUnreceived(lane: "system", through: start + 2 * second, quiet: true)
+    try writer.observeUnreceived(lane: "system", through: start + 3 * second)
+    try append(writer, lane: "microphone", value: 3200, frames: 32_000, start: start)
+    // マイクには無音を指定できないので、合成処理へは渡さない。
+    try writer.observeUnreceived(lane: "microphone", through: start + 3 * second, quiet: true)
+
+    let snapshot = try XCTUnwrap(writer.waveformSnapshot())
+    XCTAssertTrue(snapshot.available)
+    XCTAssertEqual(snapshot.origin_ns, start)
+    XCTAssertEqual(snapshot.first_bin, 0)
+    XCTAssertEqual(
+      snapshot.systemBins,
+      [-2, -2, -2, -2, -1, -1, -1, -1, -2, -2, -2, -2])
+    XCTAssertEqual(
+      snapshot.microphoneBins,
+      [98, 98, 98, 98, 98, 98, 98, 98, -2, -2, -2, -2])
+    XCTAssertTrue(snapshot.has_quiet)
+    XCTAssertEqual(snapshot.quiet_through_ns, start + 2 * second)
+    try writer.closeLane("microphone")
+    try writer.closeLane("system")
+    try writer.finish()
+  }
+
+  func testShortTestWavPublishesNoWaveform() throws {
+    let root = try directory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let writer = try LiveWavSession(
+      output: root, owner: UUID().uuidString.lowercased(), commits: RawSegmentCommitWorker(),
+      fileName: "system.wav", onlyLane: 1)
+    try append(writer, lane: "system", value: 3200, frames: 16_000, start: 1_000_000_000)
+    try writer.observeUnreceived(lane: "system", through: 3_000_000_000, quiet: true)
+    XCTAssertNil(writer.waveformSnapshot())
+  }
+
+  func testWaveformSnapshotDoesNotWaitForTheBlockedDSPOwner() throws {
+    let root = try directory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let commits = RawSegmentCommitWorker()
+    let writer = try LiveWavSession(
+      output: root, owner: UUID().uuidString.lowercased(), commits: commits)
+    let entered = DispatchSemaphore(value: 0)
+    let release = DispatchSemaphore(value: 0)
+    try commits.beginControl()
+    commits.submit(lane: "system", bytes: RawSegmentCommitWorker.controlReserveBytes) {
+      entered.signal()
+      _ = release.wait(timeout: .now() + 10)
+    }
+    XCTAssertEqual(entered.wait(timeout: .now() + 2), .success)
+    var reservations = 0
+    while commits.tryBeginSegment() { reservations += 1 }
+    for lane in ["microphone", "system"] {
+      try append(writer, lane: lane, value: 3000, frames: 16_000, start: 1_000_000_000)
+      try writer.closeLane(lane)
+    }
+    let finished = DispatchSemaphore(value: 0)
+    // 確定処理は保存の空きを DSP の所有キューで待つ。
+    DispatchQueue.global().async {
+      try? writer.finish()
+      finished.signal()
+    }
+    XCTAssertEqual(finished.wait(timeout: .now() + 0.3), .timedOut)
+    let read = DispatchSemaphore(value: 0)
+    DispatchQueue.global().async {
+      _ = writer.waveformSnapshot()
+      read.signal()
+    }
+    let result = read.wait(timeout: .now() + 1)
+    release.signal()
+    for _ in 0..<reservations { commits.abandonSegment() }
+    XCTAssertEqual(result, .success)
+    XCTAssertEqual(finished.wait(timeout: .now() + 5), .success)
+  }
+
   func testStorageReservationsPauseAndResumeWavOutput() throws {
     try verifyStorageReservationPressure(jobLimit: false)
     try verifyStorageReservationPressure(jobLimit: true)

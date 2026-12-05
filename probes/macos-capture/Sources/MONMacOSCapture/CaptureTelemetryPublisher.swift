@@ -1,4 +1,5 @@
 import Foundation
+import MONCaptureCore
 
 /// One bounded timer owns telemetry IO and revisions. Native reconfiguration
 /// may wait for Bluetooth on the control thread; it must not age the other
@@ -14,17 +15,21 @@ final class CaptureTelemetryPublisher: @unchecked Sendable {
   private let publishesStatus: Bool
   private let snapshots: @Sendable () -> (TrackStats, TrackStats)
   private let journal: @Sendable () -> Void
+  /// 合成処理が写し取り済みの波形区間。DSP の処理を待たずに返すこと。
+  private let waveform: @Sendable () -> MonWaveformSnapshot?
 
   init(
     output: URL, owner: String, publishesStatus: Bool,
     snapshots: @escaping @Sendable () -> (TrackStats, TrackStats),
-    journal: @escaping @Sendable () -> Void = {}
+    journal: @escaping @Sendable () -> Void = {},
+    waveform: @escaping @Sendable () -> MonWaveformSnapshot? = { nil }
   ) {
     self.output = output
     self.owner = owner
     self.publishesStatus = publishesStatus
     self.snapshots = snapshots
     self.journal = journal
+    self.waveform = waveform
     queue.setSpecific(key: key, value: 1)
   }
 
@@ -68,11 +73,19 @@ final class CaptureTelemetryPublisher: @unchecked Sendable {
       ).publish(to: output)
     }
     journal()
+    let bins = waveform()
+    // 合成処理の時刻と同じ時計で、経過時間と無音の新しさを測る。
     let now = PCMInputLevel.nowNanoseconds()
+    var systemLevel = system.inputLevel.snapshot(at: now)
+    if let now {
+      systemLevel = InputLevelTrack.system(systemLevel, snapshot: bins, nowNanoseconds: now)
+    }
     try? InputLevelReport(
       ownerId: owner, revision: revision,
-      microphone: microphone.inputLevel.snapshot(at: now),
-      system: system.inputLevel.snapshot(at: now)
+      microphone: microphone.inputLevel.snapshot(at: now), system: systemLevel,
+      waveform: now.flatMap { now in
+        bins.flatMap { WaveformReport.make($0, nowNanoseconds: now) }
+      }
     ).publish(to: output)
   }
 }

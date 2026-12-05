@@ -150,6 +150,8 @@ final class RawRecordingSegments: @unchecked Sendable {
   private var admittedSequence: UInt64 = 0
   private var processedSequence: UInt64 = 0
   private var unreceivedObservationQueued = false
+  /// 保存の遅れで受け付けなかった入力の終わり。そこまでの時刻は再生がない区間ではない。
+  private var refusedThrough: Int64?
 
   /// Snapshot contains normalized 16kHz frames, never native acquisition frames.
   /// Only rawSegments.sealedFrames describes the durable prefix while recording.
@@ -301,6 +303,7 @@ final class RawRecordingSegments: @unchecked Sendable {
       }
       guard commits.reserveAcquired(lane: lane, nanoseconds: duration) else {
         if wavSession?.recoversCapacity == true {
+          refusedThrough = max(refusedThrough ?? 0, timestamp + duration)
           mon_capture_pressure(1, lane == "microphone" ? 0 : 1, timestamp, timestamp + duration, UInt64(frames))
           return
         }
@@ -356,6 +359,8 @@ final class RawRecordingSegments: @unchecked Sendable {
         admittedFormat = buffer.format
         admittedSourceEnd = sourceEnd
         admittedSequence = payload.sequence
+        // 受け付けた入力が合成処理の位置を、受け付けなかった範囲より先へ進める。
+        refusedThrough = nil
         lastAdmissionNanoseconds = PCMInputLevel.nowNanoseconds()
       } catch {
         pendingBytes -= bytes
@@ -386,13 +391,19 @@ final class RawRecordingSegments: @unchecked Sendable {
 
   /// This event is enqueued behind all admitted PCM under the admission lock.
   /// A timer cannot bypass a converter or publish a frontier over its backlog.
-  func observeUnreceived(at now: Int64) {
-    guard let wavSession else { return }
-    lock.withLock {
+  /// `quiet` は、進める範囲に再生がないと取得の所有者が確かめた場合だけ指定する。
+  /// 時刻を進める観測を並べた場合に true を返す。
+  @discardableResult
+  func observeUnreceived(at now: Int64, quiet: Bool = false) -> Bool {
+    guard let wavSession else { return false }
+    return lock.withLock {
       guard accepting, failure == nil, admissionFailure == nil, !unreceivedObservationQueued,
         lastAdmissionNanoseconds.map({ now - $0 > 750_000_000 }) ?? true
-      else { return }
+      else { return false }
       let frontier = admittedSequence
+      let through = max(0, now - 250_000_000)
+      let quiet = quiet && refusedThrough == nil
+      if refusedThrough.map({ through >= $0 }) ?? false { refusedThrough = nil }
       unreceivedObservationQueued = true
       queue.async { [self] in
         defer { lock.withLock { unreceivedObservationQueued = false } }
@@ -406,11 +417,12 @@ final class RawRecordingSegments: @unchecked Sendable {
           }
           if converter != nil { outputEpoch += 1 }
           converter = nil
-          try wavSession.observeUnreceived(lane: lane, through: max(0, now - 250_000_000))
+          try wavSession.observeUnreceived(lane: lane, through: through, quiet: quiet)
         } catch {
           lock.withLock { if failure == nil { failure = String(describing: error) } }
         }
       }
+      return true
     }
   }
 
