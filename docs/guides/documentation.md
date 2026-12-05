@@ -37,6 +37,8 @@ sources:
 ---
 ```
 
+アンカーは、GitHubが見出しから作る小文字の形で書きます。リポジトリの外を指す相対リンクは書きません。リンクの検査（[lychee](devsecops.md#文書のリンク検査)）は、アンカーの大文字と小文字を区別しません。リポジトリの外のファイルが手元に実在する場合は、そのリンクを検出しません。全角空白を含む見出しは、lycheeが作るアンカーがGitHubと異なるため、見出しに全角空白を使いません。
+
 `type`は`Specification`・`Guide`・`ADR`を使います。`status`は`draft`・`stable`・`deprecated`です。内容への相対リンクはGitHubでそのまま辿れる形にします。本文で参照するファイルと、フロントマターの根拠は用途を分けます。
 
 `sources`には確認したコード・設定・過去の判断記録を記載します。GitHubの出典は完全なコミットSHAへ固定します。削除する旧資料は整理前コミットのURLで参照できます。日付・理由・検証結果を推測して補いません。作成者を記録する場合は`generated`、独立して内容確認した場合だけ`verified`を使い、実際のactorとタイムゾーン付き日時を指定します。
@@ -57,4 +59,4 @@ sources:
 
 開発計画・進捗日誌・工程ごとのテスト件数や一時パスは通常の文書へ戻しません。過去の経緯は`git log -- docs`やコミット固定の出典を参照します。版ごとのリリース準備・配布・評価の確認状況は文書へ記載せず、公開状況は[GitHub Releases](https://github.com/s-kodani/minuteson/releases)で確認します（[ADR 0015](../adr/0015-release-status-outside-docs.md)）。
 
-文書も実装と同じPRで更新し、更新先または不要の理由をPRへ記載します。`make check-docs`が上記の形式・参照・到達性を検査します。本文と実装の意味の一致は実装担当者が確認します。[開発フロー](development-workflow.md)と[DevSecOps運用](devsecops.md)に従ってください。
+文書も実装と同じPRで更新し、更新先または不要の理由をPRへ記載します。`make check-docs`が上記の形式・参照・到達性を検査します。形式・出典・到達性・`code-facts`は`tools/mon_docs.py`、ローカルのリンク先とアンカーはlycheeが確かめます。本文と実装の意味の一致は実装担当者が確認します。[開発フロー](development-workflow.md)と[DevSecOps運用](devsecops.md)に従ってください。
