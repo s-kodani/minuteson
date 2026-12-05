@@ -5,14 +5,14 @@ use super::Request;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::fs::{File, Metadata, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 #[cfg(test)]
 mod admission_tests;
@@ -29,6 +29,8 @@ CREATE TRIGGER runs_retained BEFORE DELETE ON runs BEGIN SELECT RAISE(ABORT,'cap
 ";
 const RECORD_LIMIT: usize = 16 * 1024;
 const DATABASE_LIMIT: u64 = 16 * 1024 * 1024;
+const LOCK_RETRY_TIMEOUT: Duration = Duration::from_millis(100);
+const LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(5);
 type Schema = Vec<(String, String, String)>;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -223,14 +225,33 @@ fn open_at(pin: &File, name: &str, create: bool, maximum: u64) -> Result<File, S
     regular(&file, maximum)?;
     Ok(file)
 }
-fn lock(file: &File) -> Result<(), String> {
+fn try_lock(file: &File) -> io::Result<()> {
     if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        return Err(format!(
-            "テストの所有または取得プロセスの終了が未確認です: {}",
-            std::io::Error::last_os_error()
-        ));
+        return Err(io::Error::last_os_error());
     }
     Ok(())
+}
+fn retry_lock(mut attempt: impl FnMut() -> io::Result<()>, timeout: Duration) -> io::Result<()> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let error = match attempt() {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => error,
+            Err(error) => return Err(error),
+        };
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(error);
+        }
+        std::thread::sleep(remaining.min(LOCK_RETRY_INTERVAL));
+        if Instant::now() >= deadline {
+            return Err(error);
+        }
+    }
+}
+fn lock(file: &File, timeout: Duration) -> Result<(), String> {
+    retry_lock(|| try_lock(file), timeout)
+        .map_err(|error| format!("テストの所有または取得プロセスの終了が未確認です: {error}"))
 }
 fn hash(value: &str) -> String {
     mon_core::hash::sha256_hex(value.as_bytes())
@@ -312,7 +333,16 @@ impl Registry {
             return Err("テスト所有領域の固定に失敗しました".into());
         }
         let owner = open_at(&pin, "owner.lock", new, 0)?;
-        lock(&owner)?;
+        // After an abnormal exit, a child still awaiting exec can hold a
+        // reference to the previous registry's lock.
+        lock(
+            &owner,
+            if new {
+                Duration::ZERO
+            } else {
+                LOCK_RETRY_TIMEOUT
+            },
+        )?;
         let file = open_at(&pin, "ownership.sqlite3", new, DATABASE_LIMIT)?;
         let mut certificate_file = open_at(&pin, "root-proof.json", new, RECORD_LIMIT as u64)?;
         let actual = RootProof {
@@ -456,7 +486,7 @@ impl Registry {
                 return Err("以前のテストの所有が残っているか、開始IDは受付済みです".into());
             }
             let lease = open_at(&self.pin, &lease_name(&request.run_id), true, 0)?;
-            lock(&lease)?;
+            lock(&lease, Duration::ZERO)?;
             let path = self.root.join(payload_name(&request.run_id));
             // No capture can start before this durable insert. A creation
             // interrupted before the insert may leave empty, unregistered
@@ -680,7 +710,9 @@ impl Area {
         // Never explicitly unlock the description shared with the helper.
         self.release_parent_lease();
         let file = self.lease_file()?;
-        lock(&file)?;
+        // An unrelated spawn can retain the close-on-exec writer
+        // description briefly. Require a fresh exclusive lock on every try.
+        lock(&file, LOCK_RETRY_TIMEOUT)?;
         let quiet = Quiet {
             registry: self.registry.clone(),
             run_id: self.record.request.run_id.clone(),
