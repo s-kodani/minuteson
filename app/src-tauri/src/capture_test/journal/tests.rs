@@ -175,7 +175,16 @@ fn quiet_drop_preexec_child() {
             registry.collect(record.clone()).unwrap();
             assert!(registry.pending().unwrap().is_empty());
         } else {
-            assert!(area.quiet().is_err());
+            let started = Instant::now();
+            let error = area.quiet().err().expect("writer still holds the lease");
+            assert!(started.elapsed() >= LOCK_RETRY_TIMEOUT);
+            assert_eq!(
+                error,
+                format!(
+                    "テストの所有または取得プロセスの終了が未確認です: {}",
+                    io::Error::from_raw_os_error(libc::EWOULDBLOCK)
+                )
+            );
             assert!(registry.collect(record.clone()).is_err());
             assert!(path.exists());
             assert_eq!(registry.pending().unwrap().len(), 1);
@@ -211,6 +220,52 @@ fn run_in_isolated_process(test: &str) -> bool {
         "the isolated journal test did not run: {stdout}"
     );
     true
+}
+
+#[test]
+fn collection_lock_retries_when_a_retained_writer_copy_closes() {
+    const TEST: &str =
+        "capture_test::journal::tests::collection_lock_retries_when_a_retained_writer_copy_closes";
+    if run_in_isolated_process(TEST) {
+        return;
+    }
+    let fixture = tempfile::tempdir().unwrap();
+    let registry = Registry::open(fixture.path()).unwrap();
+    let area = registry.allocate(request()).unwrap();
+    let file = area.lease_file().unwrap();
+    let mut retained = Some(
+        area.lease
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .try_clone()
+            .unwrap(),
+    );
+    area.release_parent_lease();
+
+    retry_lock(
+        || {
+            let result = try_lock(&file);
+            if let Some(copy) = retained.take() {
+                assert_eq!(
+                    result.as_ref().unwrap_err().raw_os_error(),
+                    Some(libc::EWOULDBLOCK)
+                );
+                // Release the last copy after observing actual contention so
+                // the test does not depend on when another thread runs.
+                drop(copy);
+            }
+            result
+        },
+        LOCK_RETRY_TIMEOUT,
+    )
+    .unwrap();
+    assert!(retained.is_none());
+    drop(file);
+
+    let quiet = area.quiet().unwrap();
+    remove_empty(&area, &quiet);
 }
 
 #[test]
