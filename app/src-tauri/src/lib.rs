@@ -135,6 +135,8 @@ use capture_test::commands::{
     prepare_capture_test_playback, reconcile_capture_test_start, start_capture_test,
 };
 use data_controller::commands::data_app;
+#[cfg(any(target_os = "macos", windows))]
+use data_controller::commands::get_storage_bootstrap;
 use data_controller::commands::{
     cancel_data_operation, dismiss_data_job, get_data_operation, get_data_operation_availability,
     get_meeting_deletion_availability, list_data_jobs, list_restored_meeting_ids,
@@ -147,8 +149,6 @@ use data_controller::commands::{
     review_model_body_deletion, review_pending_audio_deletion, review_pending_deletion,
     review_pending_model_deletion,
 };
-#[cfg(any(target_os = "macos", windows))]
-use data_controller::commands::{get_storage_bootstrap, review_storage_move};
 use data_controller::DataController;
 use diarization::commands::get_diarization_preferences;
 use exports::commands::{export_plain_minutes_markdown, get_plain_minutes_export_status};
@@ -408,23 +408,6 @@ pub fn run() {
                         internal_logs::report_error(category, &error);
                     }
                 };
-                #[cfg(any(target_os = "macos", windows))]
-                {
-                    let startup = handle.state::<startup_attention::Startup>();
-                    let selection = handle.state::<bootstrap::Bootstrap>();
-                    let cleaned =
-                        selection.cleanup_old_copy_after_startup(&storage, &|completed, total| {
-                            startup.move_cleanup_progress(Some((completed, total)));
-                        });
-                    startup.move_cleanup_progress(None);
-                    match cleaned {
-                        Ok(Some(notice)) => {
-                            storage.startup_diagnostic(None, "move_cleanup", &notice)
-                        }
-                        Ok(None) => {}
-                        Err(error) => recover("move_cleanup", Err(error)),
-                    }
-                }
                 #[cfg(any(unix, windows))]
                 if !storage.common_write_hold() {
                     recover(

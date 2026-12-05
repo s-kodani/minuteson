@@ -104,8 +104,6 @@ pub struct Report {
     #[serde(skip_serializing_if = "Option::is_none")]
     recording_recovery: Option<Progress>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    move_cleanup: Option<Progress>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     reset: Option<ResetAvailability>,
 }
 impl Report {
@@ -141,7 +139,6 @@ impl Default for Startup {
             common_write_hold: false,
             recovery: None,
             recording_recovery: None,
-            move_cleanup: None,
             reset: None,
         }))
     }
@@ -150,20 +147,6 @@ impl Startup {
     pub fn set_reset_availability(&self, availability: ResetAvailability) {
         if let Ok(mut report) = self.0.lock() {
             report.reset = Some(availability);
-        }
-    }
-
-    #[cfg(any(target_os = "macos", windows))]
-    pub fn move_cleanup_progress(&self, progress: Option<(u64, u64)>) {
-        if let Ok(mut state) = self.0.lock() {
-            if state.phase == Phase::Starting {
-                state.move_cleanup = progress.map(|(completed, total)| Progress {
-                    stage: "deleting_move_source".into(),
-                    completed,
-                    total: Some(total),
-                    unit: "files",
-                });
-            }
         }
     }
 
@@ -213,7 +196,6 @@ impl Startup {
             Phase::Ready
         };
         state.failure = failure;
-        state.move_cleanup = None;
         Ok(())
     }
     pub fn ready(&self) -> Result<(), String> {
@@ -754,7 +736,7 @@ mod tests {
 
     #[cfg(any(target_os = "macos", windows))]
     #[test]
-    fn unfinished_move_keeps_startup_salvage_unavailable_even_for_an_unverified_schema() {
+    fn retired_move_does_not_block_salvage_for_an_unverified_schema() {
         let temp = tempfile::tempdir().unwrap();
         let config = temp.path().join("config");
         let root = temp.path().join("app-data");
@@ -776,7 +758,7 @@ mod tests {
 
         let failure = admission_failure(&config, &root);
         assert_eq!(failure.stage, Stage::StorageAdmission);
-        assert!(!failure.salvage_available);
+        assert!(failure.salvage_available);
         assert_eq!(std::fs::read_dir(target).unwrap().count(), 0);
     }
     #[cfg(target_os = "macos")]

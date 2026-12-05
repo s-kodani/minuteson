@@ -1,8 +1,12 @@
 use super::*;
+#[cfg(any(test, feature = "test-support"))]
 use crate::storage::{deletion::startup, RECORDING_REBINDING_PENDING_SQL};
+#[cfg(any(test, feature = "test-support"))]
 use mon_core::observation;
-pub mod cleanup;
+#[cfg(any(test, feature = "test-support"))]
+mod cleanup;
 
+#[cfg(any(test, feature = "test-support"))]
 #[derive(PartialEq, Eq)]
 pub struct Inventory {
     entries: Vec<Observed>,
@@ -14,6 +18,7 @@ pub struct Inventory {
     pub bytes: u64,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn generation(db: &Connection) -> Result<(u64, i64), String> {
     let external_changes = db
         .query_row("PRAGMA data_version", [], |r| r.get(0))
@@ -21,6 +26,7 @@ fn generation(db: &Connection) -> Result<(u64, i64), String> {
     Ok((db.total_changes(), external_changes))
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn wal_proof(root: &Path) -> Result<Option<Proof>, String> {
     let path = root.join("meetings.sqlite3-wal");
     match crate::native_fs::symlink_metadata(&path) {
@@ -33,6 +39,7 @@ fn wal_proof(root: &Path) -> Result<Option<Proof>, String> {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl Storage {
     pub fn relocation_inventory(&self, cancelled: &impl Fn() -> bool) -> Result<Inventory, String> {
         self.managed_anchor.verify()?;
@@ -119,6 +126,7 @@ impl Storage {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl Inventory {
     fn verify_database(&self, storage: &Storage) -> Result<(), String> {
         let db = storage
@@ -135,11 +143,13 @@ impl Inventory {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub struct DirectCopy<'a> {
     maintenance: Maintenance<'a>,
     current: Inventory,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl DirectCopy<'_> {
     pub fn copy(
         &mut self,
@@ -298,6 +308,7 @@ pub(in crate::storage) fn load_archive(
     serde_json::from_slice(&bytes).map_err(|e| e.to_string())
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub struct Destination {
     root: PathBuf,
     owned: BTreeMap<PathBuf, Metadata>,
@@ -306,6 +317,7 @@ pub struct Destination {
     pins: Vec<File>,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl Destination {
     fn write_control(&mut self, name: &str, contents: &[u8]) -> Result<String, String> {
         if contents.len() > MAX_MANIFEST {

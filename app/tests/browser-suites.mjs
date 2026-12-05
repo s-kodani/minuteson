@@ -72,7 +72,6 @@ export const browserSuites = [
   ["capture-test-unreceived", null, "capture-test-unreceived-browser-check.js"],
   ["capture-test-quiet", null, "capture-test-quiet-browser-check.js"],
   ["data-action", "data-save-browser-fixture.js", "data-action-confirmation-browser-check.js"],
-  ["move", "data-save-browser-fixture.js", "storage-move-browser-check.js"],
   ["info-production", "browser-fixture.js", "info-production-browser-check.js"],
   ["info-headings", "browser-fixture.js", "info-headings-browser-check.js"],
   ["theme", "theme-browser-fixture.js", "theme-browser-check.js"],

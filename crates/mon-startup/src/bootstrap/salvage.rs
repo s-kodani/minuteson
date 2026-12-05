@@ -395,7 +395,7 @@ fn copy_controls(
             n.checked_add(file.len)
                 .ok_or("元の会議データが大きすぎてコピーできません")
         })?;
-    if movement::capacity(&scratch.path)? < required {
+    if roots::capacity(&scratch.path)? < required {
         return Err("元の会議データをコピーする空き容量が不足しています。空き容量の多い復元先を選んでください".into());
     }
     crate::operation_observation::stage("copying_salvage_database", Some(required), "bytes");
@@ -845,7 +845,7 @@ impl Session {
                 .journal
                 .parent
                 .as_ref()
-                .and_then(|p| movement::capacity(&p.path).ok()),
+                .and_then(|p| roots::capacity(&p.path).ok()),
             source_selectable: self.registered_source.is_none() && self.journal.workspace.is_none(),
             preview: if result.is_none() {
                 self.plan()?.map(|p| p.preview)
@@ -1048,7 +1048,7 @@ impl Session {
         }
         let plan = self.plan()?.ok_or("復元できる内容を確認してください")?;
         let (source, parent) = self.guard_inputs()?;
-        if movement::capacity(&parent.path)? < plan.preview.required_bytes {
+        if roots::capacity(&parent.path)? < plan.preview.required_bytes {
             return Err("復元するデータを保存する空き容量が不足しています。空き容量の多い復元先を選んでください".into());
         }
         let workspace =

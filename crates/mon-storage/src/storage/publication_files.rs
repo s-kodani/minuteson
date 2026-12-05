@@ -177,6 +177,8 @@ pub struct Stamp {
     identity: Identity,
     size: u64,
     modified: (i64, i64),
+    // NTFS can update ChangeTime when only extended attributes change.
+    #[cfg(unix)]
     changed: (i64, i64),
 }
 impl Stamp {
@@ -186,6 +188,7 @@ impl Stamp {
             identity: Identity::file(file)?,
             size: m.len(),
             modified: (m.mtime(), m.mtime_nsec()),
+            #[cfg(unix)]
             changed: (m.ctime(), m.ctime_nsec()),
         })
     }
@@ -217,6 +220,7 @@ impl LegacyNativeManifestStamp {
             identity: Identity::read(&m)?,
             size: m.len(),
             modified: (m.mtime(), m.mtime_nsec()),
+            #[cfg(unix)]
             changed: (m.ctime(), m.ctime_nsec()),
         }))
     }

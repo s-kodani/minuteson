@@ -227,21 +227,6 @@ pub(crate) fn get_audio_deletion_paths(
     })
 }
 
-#[cfg(any(target_os = "macos", windows))]
-#[tauri::command]
-pub(crate) async fn review_storage_move(
-    window: WebviewWindow,
-) -> Result<data_controller::Snapshot, mon_contracts::AppError> {
-    let result: Result<data_controller::Snapshot, String> = async move {
-        let app = data_app(&window)?;
-        tauri::async_runtime::spawn_blocking(move || DataController::review_move(&app))
-            .await
-            .map_err(|e| e.to_string())?
-    }
-    .await;
-    result.map_err(|message| mon_contracts::AppError::from_command("review_storage_move", message))
-}
-
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DataAvailability {
@@ -333,7 +318,7 @@ pub(crate) fn get_data_operation_availability(
             });
             let code = kind.map(|kind| {
                 if kind == mon_core::operation::Kind::Restart {
-                    "relocation_restart_required"
+                    "storage_restart_required"
                 } else {
                     "operation_active"
                 }

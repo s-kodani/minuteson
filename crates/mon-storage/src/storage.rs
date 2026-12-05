@@ -242,6 +242,7 @@ impl Storage {
     }
 
     #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn keep_sqlite_controls_on_close(&self, keep: bool) -> Result<(), String> {
         self.connection
             .lock()

@@ -318,6 +318,7 @@ impl Placement<'_> {
         Ok(())
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn activate_for_restart(
         &mut self,
         handoff: &ControlHandoff<'_, '_>,
@@ -464,25 +465,6 @@ impl Bootstrap {
                 error
             }
         };
-        let notify_interrupted = |storage: &Storage| {
-            if let Some(record) = &record {
-                match self.interrupted_direct_moves(record) {
-                    Ok(moves) => {
-                        for entry in moves {
-                            storage.startup_diagnostic(
-                                None,
-                                &format!("move_interrupted_{}", entry.operation_id),
-                                &format!(
-                                    "保存先の変更が中断されました。途中コピーを保持しています: {}",
-                                    entry.destination.display()
-                                ),
-                            );
-                        }
-                    }
-                    Err(error) => storage.startup_diagnostic(None, "move_interrupted", &error),
-                }
-            }
-        };
         if let Some(recovery) = record
             .as_ref()
             .filter(|record| record.origin == Origin::Recovered)
@@ -495,7 +477,6 @@ impl Bootstrap {
                 storage.startup_diagnostic(None, "read_cache", error);
             }
             self.initialize(&storage)?;
-            notify_interrupted(&storage);
             return Ok(storage);
         }
         let restored_models = self.restored_models.clone();
@@ -538,7 +519,6 @@ impl Bootstrap {
             storage.startup_diagnostic(None, "read_cache", error);
         }
         self.initialize(&storage)?;
-        notify_interrupted(&storage);
         Ok(storage)
     }
     pub(in crate::bootstrap) fn admit_activation(&self) -> Result<(), String> {

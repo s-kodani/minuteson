@@ -3,6 +3,7 @@
 use crate::native_fs::Metadata;
 use crate::startup_attention::{Failure, Stage};
 use crate::storage::Storage;
+#[cfg(any(test, feature = "test-support"))]
 use crate::{MovePreview, MoveReceipt};
 use mon_native::root_lease::{
     files::{absolute, directory, regular},
@@ -42,7 +43,9 @@ const STAMP: &[u8] = b"MON bootstrap 1\n";
 const LIMIT: u64 = 32 * 1024;
 
 mod direct_move;
+#[cfg(any(test, feature = "test-support"))]
 pub mod move_recovery;
+#[cfg(any(test, feature = "test-support"))]
 pub mod movement;
 #[allow(dead_code)] // Native coordinator/UI and cutover integration follow.
 mod placement;
@@ -239,8 +242,14 @@ pub struct View {
     pub origin: String,
     pub recovery: Option<recovery::RecoveryView>,
     pub salvage_available: bool,
+    #[cfg(any(test, feature = "test-support"))]
+    #[serde(skip)]
     pub pending_operation_id: Option<String>,
+    #[cfg(any(test, feature = "test-support"))]
+    #[serde(skip)]
     pub pending_target: Option<PathBuf>,
+    #[cfg(any(test, feature = "test-support"))]
+    #[serde(skip)]
     pub kept_moves: Vec<move_recovery::KeptMove>,
 }
 pub struct Bootstrap {
@@ -312,6 +321,9 @@ impl Bootstrap {
             .map_err(|_| "起動設定ロックを取得できません")?
             .loaded = loaded.take();
         if !resetting {
+            if resume_salvage {
+                result.retire_legacy_move()?;
+            }
             result
                 .recover_selection()
                 .map_err(|error| result.with_salvage_issue(error))?;
@@ -775,14 +787,16 @@ impl Bootstrap {
             .into(),
             recovery: r.recovery.as_ref().map(|r| r.view(&self.config)),
             salvage_available: r.salvage.is_some(),
+            #[cfg(any(test, feature = "test-support"))]
             pending_operation_id: r.pending_move.as_ref().map(|p| p.operation_id.clone()),
+            #[cfg(any(test, feature = "test-support"))]
             pending_target: r.pending_move.as_ref().map(|p| p.target.clone()),
+            #[cfg(any(test, feature = "test-support"))]
             kept_moves: self.kept_moves(r)?,
         })
     }
     // Internal intent lifecycle for relocation. No command accepts these paths;
     // only a later verified-copy capability may activate a new current root.
-    #[allow(dead_code)]
     #[cfg(any(test, feature = "test-support"))]
     pub fn begin_move(
         &self,
@@ -859,6 +873,7 @@ impl Bootstrap {
         self.view()
     }
     #[allow(dead_code)]
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg(any(test, feature = "test-support"))]
     pub fn cancel_move(&self, operation: &str) -> Result<View, String> {
         let mut state = self
@@ -1190,6 +1205,8 @@ impl From<StartupStorageError> for String {
 
 #[cfg(any(target_os = "macos", windows))]
 mod roots;
+#[cfg(any(test, feature = "test-support"))]
+use roots::capacity;
 #[cfg(any(target_os = "macos", windows))]
 use roots::{local, Root};
 

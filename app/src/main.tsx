@@ -465,10 +465,6 @@ function MainWindow() {
         <main className={`content${detail ? " meeting-detail-content" : ""}`} aria-label="会議ワークスペース" tabIndex={-1}>
           <JobNotifications locked={navigationLocked} onOpen={openNotifiedMeeting} />
           {dataOperation.writeState?.readOnly && <StorageRecoveryNotice state={dataOperation.writeState} onRecheck={dataOperation.refreshWriteState}
-            relocationGuidance={dataOperation.snapshot?.restartRequired || dataOperation.availability?.reasonCode === "relocation_restart_required"
-              ? "保存先の切替を反映するには、設定の「データと保存」から終了し、アプリを起動してください。"
-              : dataOperation.snapshot?.relocationPreview?.pending || dataOperation.snapshot?.kind === "relocation" && dataOperation.snapshot.attentionRequired
-                ? "設定の「データと保存」で未完了の移動の状態を確認してください。" : undefined}
             disabled={navigationLocked || modelCleanupActive || !!savingRecording && recordingActive(savingRecording)} />}
           {writeStateUnverified && dataOperation.writeStateError && <p className="workspace-warning meeting-list-notice" role="status">保存先の書き込み可否を再確認しています。会議を閲覧できます。</p>}
           {selectedNotices?.length ? <Callout className="workspace-warning meeting-diagnostic-notice" title={selectedDiagnosticSummary!.label}>

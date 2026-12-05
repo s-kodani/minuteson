@@ -1463,22 +1463,6 @@
       }
     },
     {
-      "name": "review_storage_move",
-      "handler": "review_storage_move",
-      "roles": [
-        "main"
-      ],
-      "signature": {
-        "async": true,
-        "arguments": [],
-        "response": {
-          "type": "Result<data_controller::Snapshot,mon_contracts::AppError>",
-          "ok": "data_controller::Snapshot",
-          "error": "mon_contracts::AppError"
-        }
-      }
-    },
-    {
       "name": "get_data_operation_availability",
       "handler": "get_data_operation_availability",
       "roles": [

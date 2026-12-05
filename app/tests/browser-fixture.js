@@ -171,7 +171,7 @@ mockIPC(async (command, args) => {
       meetingId, available:true, audioDeleted:fixture.unknownAudioMeetingIds.includes(meetingId) ? null : fixture.deletedAudioMeetingIds.includes(meetingId), blockers:[],
     }));
     case "record_meeting_open_failure": return null;
-    case "get_storage_bootstrap": return {meetingRoot:"/synthetic/meetings",activeMeetingRoot:"/synthetic/meetings",restartRequired:false,modelsRoot:"/synthetic/models",bootstrapPath:"/synthetic/config/bootstrap.json",revision:0,origin:"default",pendingOperationId:null,pendingTarget:null,keptMoves:[]};
+    case "get_storage_bootstrap": return {meetingRoot:"/synthetic/meetings",activeMeetingRoot:"/synthetic/meetings",restartRequired:false,modelsRoot:"/synthetic/models",bootstrapPath:"/synthetic/config/bootstrap.json",revision:0,origin:"default"};
     case "get_minutes_markdown": return null;
     case "get_model_download_guidance": return {pending:false};
     case "dismiss_model_download_guidance": return {pending:false};

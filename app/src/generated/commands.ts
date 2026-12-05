@@ -62,7 +62,6 @@ export interface CommandArguments {
   "review_pending_audio_deletion": { "operationId": string };
   "get_audio_deletion_paths": { "confirmationId": string; "offset": number };
   "get_storage_bootstrap": Record<string, never>;
-  "review_storage_move": Record<string, never>;
   "get_data_operation_availability": Record<string, never>;
   "get_meeting_deletion_availability": { "meetingIds": Array<string> };
   "list_restored_meeting_ids": Record<string, never>;
@@ -1201,15 +1200,6 @@ export const commandContracts = {
     "response": {
       "type": "Result<bootstrap::View,mon_contracts::AppError>",
       "ok": "bootstrap::View",
-      "error": "mon_contracts::AppError"
-    }
-  },
-  "review_storage_move": {
-    "async": true,
-    "arguments": [],
-    "response": {
-      "type": "Result<data_controller::Snapshot,mon_contracts::AppError>",
-      "ok": "data_controller::Snapshot",
       "error": "mon_contracts::AppError"
     }
   },

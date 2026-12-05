@@ -158,6 +158,7 @@ fn descriptor(fd: Descriptor) -> Result<File, String> {
 }
 
 impl Bootstrap {
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn pending_placement<'a>(
         &'a self,
         operation: &str,
