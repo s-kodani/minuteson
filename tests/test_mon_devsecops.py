@@ -731,20 +731,21 @@ class SecurityPolicyTests(unittest.TestCase):
             scope.security_pr_plan(values, [(status, css)])
             self.assertTrue(values['has_codeql'])
 
-    def test_pr_codeql_runs_languages_on_both_sides_of_boundaries(self):
+    def test_pr_codeql_runs_boundary_languages_except_rust_and_swift(self):
+        every_pr_language = {"actions", "javascript-typescript", "python", "c-cpp"}
         cases = {
-            "app/src/ipc.ts": {"javascript-typescript", "rust"},
-            "app/src-tauri/permissions/application.toml": {"javascript-typescript", "rust"},
-            "app/src-tauri/src/voice/commands.rs": {"javascript-typescript", "rust"},
-            "app/src-tauri/src/storage/analysis.rs": {"rust"},
-            "crates/mon-update-verify/src/main.rs": {"rust"},
-            "probes/windows-capture/wav_mixer_tests.cpp": {"rust", "c-cpp"},
-            "probes/macos-capture/Sources/MONMacOSCapture/App.swift": {"rust", "swift"},
-            "crates/mon-capture-ffi/src/lib.rs": {"javascript-typescript", "rust", "c-cpp", "swift"},
-            "Cargo.lock": {"rust", "c-cpp", "swift", "javascript-typescript"},
-            "app/package-lock.json": set(scope.LANGUAGES),
-            ".github/workflows/security.yml": set(scope.LANGUAGES),
-            "unclassified/path": set(scope.LANGUAGES),
+            "app/src/ipc.ts": {"javascript-typescript"},
+            "app/src-tauri/permissions/application.toml": {"javascript-typescript"},
+            "app/src-tauri/src/voice/commands.rs": {"javascript-typescript"},
+            "app/src-tauri/src/storage/analysis.rs": set(),
+            "crates/mon-update-verify/src/main.rs": set(),
+            "probes/windows-capture/wav_mixer_tests.cpp": {"c-cpp"},
+            "probes/macos-capture/Sources/MONMacOSCapture/App.swift": set(),
+            "crates/mon-capture-ffi/src/lib.rs": {"javascript-typescript", "c-cpp"},
+            "Cargo.lock": {"javascript-typescript", "c-cpp"},
+            "app/package-lock.json": every_pr_language,
+            ".github/workflows/security.yml": every_pr_language,
+            "unclassified/path": every_pr_language,
         }
         for path, expected in cases.items():
             with self.subTest(path=path):
@@ -752,7 +753,89 @@ class SecurityPolicyTests(unittest.TestCase):
                 dependencies_before = values['dependencies']
                 scope.security_pr_plan(values, [('M', path)])
                 self.assertEqual({job['language'] for job in values['codeql']['include']}, expected)
+                self.assertEqual(values['has_codeql'], bool(expected))
                 self.assertEqual(values['dependencies'], dependencies_before)
+
+    def run_security_scope(self, changes, *, event='pull_request', full=False, source_ref=''):
+        """Run the scope program with the environment that security.yml gives this event."""
+        workflow = yaml.safe_load((release.ROOT / '.github/workflows/security.yml').read_text(encoding='utf-8'))
+        classifier = next(step for step in workflow['jobs']['changes']['steps'] if step.get('id') == 'scope')
+        context = {'inputs.full': full, 'inputs.source_ref': source_ref, 'github.event_name': event,
+                   'github.ref': 'refs/pull/1/merge' if event == 'pull_request' else 'refs/heads/main'}
+        environment = {
+            key: str(DesktopWorkflowTests.expression(classifier['env'][key], context)).lower()
+            for key in ('MON_FULL', 'MON_MAIN', 'MON_SECURITY_PR')
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            output, summary = Path(temporary) / 'output', Path(temporary) / 'summary'
+            environment.update(MON_BASE=SHA, MON_DESKTOP='false', MON_DESKTOP_PR='false',
+                               GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=str(summary))
+            names = None if changes is None else [path for _, path in changes]
+            with patch.dict(os.environ, environment), \
+                    patch.object(scope, 'pr_changes', return_value=changes), \
+                    patch.object(scope, 'changed_paths', return_value=names):
+                scope.main()
+            values = {key: json.loads(value) for key, value in
+                      (line.split('=', 1) for line in output.read_text().splitlines())}
+            text = summary.read_text(encoding='utf-8') if summary.is_file() else ''
+        return values, {job['language'] for job in values['codeql']['include']}, text
+
+    def test_pr_summary_names_omitted_languages_and_the_gate_accepts_the_plan(self):
+        workflow = yaml.safe_load((release.ROOT / '.github/workflows/security.yml').read_text(encoding='utf-8'))
+        script = '\n'.join(workflow['jobs']['gate']['steps'][0]['run'].splitlines()[1:-1])
+        cases = (
+            ('crates/mon-processing/src/generation.rs', set(), 'rust'),
+            ('probes/macos-capture/Sources/MONMacOSCapture/App.swift', set(), 'rust, swift'),
+            ('app/src/ipc.ts', {'javascript-typescript'}, 'rust'),
+            ('.github/workflows/security.yml',
+             {'actions', 'javascript-typescript', 'python', 'c-cpp'}, 'rust, swift'),
+            ('app/src/style.css', {'javascript-typescript'}, None),
+            ('tools/mon_release.py', {'python'}, None),
+        )
+        for path, expected, omitted in cases:
+            with self.subTest(path=path):
+                values, languages, summary = self.run_security_scope([('M', path)])
+                self.assertEqual(languages, expected)
+                self.assertEqual(values['has_codeql'], bool(expected))
+                if omitted:
+                    self.assertIn(f'{omitted} omitted on PRs (analyzed by main pushes, nightly and manual runs)',
+                                  summary)
+                    self.assertNotIn('No code changes', summary)
+                else:
+                    self.assertNotIn('omitted on PRs', summary)
+                results = {'MON_CHANGES': 'success', 'MON_POLICY': 'success', 'MON_DOCS': 'success',
+                           'MON_CODEQL': 'success' if expected else 'skipped',
+                           'MON_HAS_CODEQL': str(values['has_codeql']).lower(), 'MON_PRIVATE': 'false'}
+                with patch.dict(os.environ, results):
+                    exec(compile(script, 'security-gate', 'exec'), {})
+
+    def test_pr_without_a_diff_selects_every_pr_language(self):
+        values, languages, summary = self.run_security_scope(None)
+        self.assertEqual(languages, {'actions', 'javascript-typescript', 'python', 'c-cpp'})
+        self.assertTrue(values['dependencies'])
+        self.assertIn('Diff unavailable: all PR CodeQL languages selected', summary)
+        self.assertIn('rust, swift omitted on PRs', summary)
+
+    def test_main_nightly_and_manual_security_runs_keep_all_six_languages(self):
+        every_language = {'actions', 'javascript-typescript', 'python', 'rust', 'c-cpp', 'swift'}
+        runs = (
+            ('main push', {'event': 'push', 'source_ref': SHA}),
+            ('nightly', {'event': 'schedule', 'full': True, 'source_ref': SHA}),
+            ('manual', {'event': 'workflow_dispatch'}),
+            ('release candidate', {'event': 'workflow_dispatch', 'full': True, 'source_ref': SHA}),
+        )
+        paths = (
+            'crates/mon-processing/src/generation.rs',
+            'probes/macos-capture/Sources/MONMacOSCapture/App.swift',
+            'app/src/ipc.ts', 'app/src/style.css', '.github/workflows/security.yml',
+        )
+        for run, arguments in runs:
+            for path in paths:
+                with self.subTest(run=run, path=path):
+                    values, languages, summary = self.run_security_scope([('M', path)], **arguments)
+                    self.assertEqual(languages, every_language)
+                    self.assertTrue(values['has_codeql'])
+                    self.assertNotIn('omitted on PRs', summary)
 
     def test_security_workflow_uses_pr_selection_and_exact_sha_for_sarif_upload(self):
         workflow = yaml.safe_load((release.ROOT / '.github/workflows/security.yml').read_text(encoding='utf-8'))
