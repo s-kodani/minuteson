@@ -150,6 +150,12 @@
    "file": "probes/windows-capture/live_wav.h",
    "pattern": "available\\.QuadPart<([0-9A-Z*]+)\\)",
    "expect": "16ULL*1024*1024"
+  },
+  {
+   "label": "確定記録の削除は部分救出と診断の不整合を除く",
+   "file": "crates/mon-storage/src/storage/recordings/wav/receipts.rs",
+   "pattern": "partial.. != serde_json::Value::Bool.false.[^;]*(diagnosticsKnown).. != serde_json::Value::Bool.true.",
+   "expect": "diagnosticsKnown"
   }
  ]
 }
@@ -372,7 +378,7 @@ details p { margin: 10px 0 0; color: var(--muted); max-width: 72ch; }
             <tr><td>WAVの書込み範囲</td><td class="m">録音世代の開始からの実経過+5秒まで。超える部分は書かず omittedCapture に記録</td><td><code>wav.rs</code> · <code>live_wav.h</code></td></tr>
             <tr><td>QPC時計</td><td class="m">WASAPIが返すQPC時刻を使う。取得時刻より5秒超古いなど使えない時刻は推定へ切り替え</td><td><code>probes/windows-capture/packet_clock.h</code></td></tr>
             <tr><td>再取得の間隔</td><td class="m">1・2・4・8・16・30秒、正常3秒で復帰</td><td><code>crates/mon-core/src/capture/input.rs</code></td></tr>
-            <tr><td>回復用の記録</td><td class="m">wav-*.json · single-wav.json</td><td><code>crates/mon-storage/src/storage/recordings/wav/recovery.rs</code> · <code>crates/mon-recording/src/recording_recovery.rs</code></td></tr>
+            <tr><td>回復用の記録</td><td class="m">wav-*.json · single-wav.json。登録と整理が完了した録音はwav-*.jsonを削除(部分救出・診断の不整合・整理せず残した中間WAVの分は保持)</td><td><code>crates/mon-storage/src/storage/recordings/wav/recovery.rs</code> · <code>receipts.rs</code> · <code>crates/mon-recording/src/recording_recovery.rs</code></td></tr>
           </tbody>
         </table>
       </div>
@@ -455,6 +461,7 @@ SCEN.normal = {
     {T: 43, fn: S => { S.finStart[0] = S.T; S.recLabel = 'ヘッダー確定'; addLog(S, 'info', 'WAVヘッダーを確定(RIFFの予約領域を必要時RF64へ)'); }},
     {T: 45, fn: S => { S.finStart[1] = S.T; S.recLabel = '検証中'; addLog(S, 'info', '形式・SHA-256・フレーム数を確定記録と照合'); }},
     {T: 47, fn: S => { S.finStart[2] = S.T; S.recLabel = 'DB登録'; addLog(S, 'info', 'DBへ登録。再生・解析に使う正式な音声になる'); }},
+    {T: 48, fn: S => addLog(S, 'info', '保存完了を確認し、役目を終えた確定記録 wav-*.json を削除')},
     {T: 49, fn: S => { S.badge = {kind: 'ok', text: '録音済み'}; S.recLabel = '完了'; addLog(S, 'ok', '完了: recording.wav (16kHz・mono・PCM16)'); }}
   ],
   phases: [
@@ -480,7 +487,7 @@ SCEN.normal = {
      body: 'WAVヘッダーを確定し、形式・ハッシュ・フレーム数を検証してからDBへ登録します。停止後に全体を作り直すことはしません。',
      ref: 'docs/spec/recording.md'},
     {T: 49,  kind: 'ok', title: '録音済み',
-     body: '16kHz・mono・PCM16のrecording.wav 1ファイルになりました。音声本体は約115.2MB/時です。',
+     body: '16kHz・mono・PCM16のrecording.wav 1ファイルになりました。音声本体は約115.2MB/時です。登録と整理の完了を確認した後、回復に使った確定記録(wav-*.json)は削除します。',
      ref: 'docs/spec/recording.md'}
   ]
 };
@@ -698,7 +705,7 @@ SCEN.storage = {
      body: '確定記録のない末尾は読み飛ばし、取得終了時刻も推測しません。検証できた連続範囲でWAVを確定します。',
      ref: 'docs/spec/recording.md'},
     {T: 39,    kind: 'warn', title: '一部だけ保存して登録する',
-     body: '音声の一部だけを救出した場合は保存済みとして扱い、保存できなかった部分があることを同じセッションの通知・履歴に1件で伝えます。',
+     body: '音声の一部だけを救出した場合は保存済みとして扱い、保存できなかった部分があることを同じセッションの通知・履歴に1件で伝えます。この場合は元の音声と確定記録を削除せずに保持します。',
      ref: 'docs/spec/recording.md'}
   ]
 };
