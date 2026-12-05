@@ -28,14 +28,14 @@ struct InputLevelTrack: Encodable {
   /// PC 音声の取得は正常で、再生がないため音声が届いていない。
   static let quiet = unknown("quiet")
 
-  /// 直近1秒に PC 音声がなく、合成処理の無音範囲がその1秒に届いていれば quiet にする。
+  /// 直近1秒の測定値がなく、合成処理の無音範囲がその1秒に届いていれば quiet にする。
+  /// 取得し直した後の unavailable も対象にする（無音範囲は同じ取得が接続中の間だけ残る）。
   /// 波形がない場合（5秒テストと時刻原点の確定前）は元の値のままにする。
   static func system(
     _ track: InputLevelTrack, snapshot: MonWaveformSnapshot?, nowNanoseconds: Int64
   ) -> InputLevelTrack {
-    let stale =
-      track.state == "waiting" || (track.state == "measured" && (track.ageMs ?? 0) > 1000)
-    guard stale, let snapshot, snapshot.available, snapshot.has_quiet,
+    let recent = track.state == "measured" && track.ageMs.map { $0 <= 1000 } == true
+    guard !recent, let snapshot, snapshot.available, snapshot.has_quiet,
       snapshot.quiet_through_ns >= nowNanoseconds - 1_000_000_000
     else { return track }
     return .quiet

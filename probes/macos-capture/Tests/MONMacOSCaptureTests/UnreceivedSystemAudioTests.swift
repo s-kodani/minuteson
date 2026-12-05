@@ -437,6 +437,28 @@ final class UnreceivedSystemAudioTests: XCTestCase, @unchecked Sendable {
     _ = try? await recording.recorder.stopRecording()
   }
 
+  func testSilenceAfterReconnectionIsQuietWhileTheLevelStaysUnavailable() async throws {
+    let root = try directory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let recording = try QuietRecording(root: root)
+    try await recording.recorder.start(targetPID: nil)
+    recording.end()
+    try recording.reconnect()
+    try recording.observe(through: 1 * second)
+    try recording.observe(through: 2 * second)
+    XCTAssertEqual(try recording.systemBins(microphoneSeconds: 2), gap + quiet)
+
+    let now = recording.origin + 2 * second + 500_000_000
+    // 無効になった音量値は、次の PCM まで unavailable のまま残る。
+    let level = recording.recorder.snapshot().inputLevel.snapshot(at: now)
+    XCTAssertEqual(level.state, "unavailable")
+    XCTAssertEqual(
+      InputLevelTrack.system(
+        level, snapshot: recording.writer.waveformSnapshot(), nowNanoseconds: now
+      ).state, "quiet")
+    _ = try? await recording.recorder.stopRecording()
+  }
+
   func testPCMSavedWhileConnectedLetsTheNextSilenceBeQuiet() async throws {
     let root = try directory()
     defer { try? FileManager.default.removeItem(at: root) }

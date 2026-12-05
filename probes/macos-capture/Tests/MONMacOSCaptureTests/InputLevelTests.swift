@@ -326,7 +326,9 @@ final class InputLevelTests: XCTestCase {
     XCTAssertEqual(state(measured(1001), recent), "quiet")
     XCTAssertEqual(state(measured(1000), recent), "measured")
     XCTAssertEqual(state(measured(1001), old), "measured")
-    XCTAssertEqual(state(.unknown("unavailable"), recent), "unavailable")
+    // 取得し直しで無効になった音量値も、無音範囲が新しければ quiet にする。
+    XCTAssertEqual(state(.unknown("unavailable"), recent), "quiet")
+    XCTAssertEqual(state(.unknown("unavailable"), old), "unavailable")
     // 無音の記録がない場合と、5秒テスト（波形なし）と原点の確定前。
     XCTAssertEqual(state(.unknown("waiting"), waveform(microphone: [], system: [])), "waiting")
     XCTAssertEqual(state(.unknown("waiting"), nil), "waiting")
