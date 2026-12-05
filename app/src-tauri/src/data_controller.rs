@@ -307,6 +307,15 @@ impl DataController {
             .clone())
     }
 
+    /// A running data operation, an open confirmation or exit: background
+    /// housekeeping must not change files meanwhile. A completed operation may
+    /// keep its selection only to replay a lost reply.
+    pub(crate) fn holds_files(&self) -> bool {
+        self.state.lock().map_or(true, |s| {
+            s.closing || s.snapshot.busy || s.selection.is_some() && s.snapshot.phase != "completed"
+        })
+    }
+
     fn begin(&self, kind: Kind) -> Result<(Snapshot, Arc<AtomicBool>, Option<Selection>), String> {
         let mut s = self
             .state
@@ -1229,3 +1238,6 @@ pub(crate) mod restored_audio_synthetic;
 
 #[cfg(all(test, any(unix, windows)))]
 mod model_deletion_tests;
+
+#[cfg(all(test, any(unix, windows)))]
+mod wav_receipt_tests;
