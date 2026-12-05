@@ -1,5 +1,5 @@
-use crate::analysis_worker::{data_maintenance::DataMaintenanceLease, AnalysisController};
-use crate::storage::deletion::{
+use mon_admission::{data_maintenance::DataMaintenanceLease, Admission};
+use mon_storage::storage::deletion::{
     audio::operations as audio_operations,
     automatic::{audio, model},
     models::operations as model_operations,
@@ -10,8 +10,12 @@ use mon_storage::test_support::{
 use std::cell::Cell;
 
 fn lease() -> DataMaintenanceLease {
-    AnalysisController::default()
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+    Admission::default()
+        .begin_data_maintenance(
+            false,
+            false,
+            &mon_storage::storage::test_support::never_cancelled,
+        )
         .unwrap()
 }
 
@@ -24,7 +28,7 @@ fn automatic_audio_cleanup_cancels_unstarted_and_finishes_fixed_scope_only() {
             &f.storage,
             &f.meeting,
             &lease,
-            &crate::storage::test_support::never_cancelled,
+            &mon_storage::storage::test_support::never_cancelled,
         )
         .unwrap();
         let preview = p.preview();
@@ -50,7 +54,7 @@ fn automatic_audio_cleanup_cancels_unstarted_and_finishes_fixed_scope_only() {
             &f.storage,
             &lease,
             &preview.operation_id,
-            &crate::storage::test_support::never_cancelled
+            &mon_storage::storage::test_support::never_cancelled
         )
         .unwrap());
         assert_eq!(f.path.exists(), !started);
@@ -66,7 +70,7 @@ fn automatic_audio_cleanup_cancels_unstarted_and_finishes_fixed_scope_only() {
 fn automatic_model_cleanup_cancels_unstarted_and_finishes_fixed_scope_only() {
     for started in [false, true] {
         let f = ModelFixture::new();
-        let lease = AnalysisController::default()
+        let lease = Admission::default()
             .begin_model_deletion(false, false, &|| false)
             .unwrap();
         let mut p = model_operations::Prepared::fresh(
@@ -75,7 +79,7 @@ fn automatic_model_cleanup_cancels_unstarted_and_finishes_fixed_scope_only() {
             &f.package,
             &f.review,
             &lease,
-            &crate::storage::test_support::never_cancelled,
+            &mon_storage::storage::test_support::never_cancelled,
         )
         .unwrap();
         let preview = p.preview();
@@ -112,30 +116,34 @@ fn automatic_model_cleanup_cancels_unstarted_and_finishes_fixed_scope_only() {
     }
 }
 
-use crate::storage::deletion::operations::listing;
+use mon_storage::storage::deletion::operations::listing;
 use mon_storage::test_support::meeting_deletion::Fixture;
 
 #[test]
 fn automatic_cleanup_requires_active_admission_and_honors_cancellation() {
     let f = Fixture::new();
     let p = f.pending();
-    assert!(crate::storage::deletion::automatic::meeting(
+    assert!(mon_storage::storage::deletion::automatic::meeting(
         &f.storage,
         &lease(),
         &p.preview().operation_id,
         &|| true
     )
     .is_err());
-    let analysis = crate::analysis_worker::AnalysisController::default();
+    let analysis = mon_admission::Admission::default();
     let invalid = analysis
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(
+            false,
+            false,
+            &mon_storage::storage::test_support::never_cancelled,
+        )
         .unwrap();
     analysis.begin_exit().unwrap();
-    assert!(crate::storage::deletion::automatic::meeting(
+    assert!(mon_storage::storage::deletion::automatic::meeting(
         &f.storage,
         &invalid,
         &p.preview().operation_id,
-        &crate::storage::test_support::never_cancelled
+        &mon_storage::storage::test_support::never_cancelled
     )
     .is_err());
     assert!(f.audio.exists());
@@ -147,9 +155,13 @@ fn deletion_actual_lease_cancellation_stops_even_when_caller_check_ignores_it() 
     let f = Fixture::new();
     let mut p = f.prepared();
     let id = p.preview().confirmation_id.clone();
-    let analysis = crate::analysis_worker::AnalysisController::default();
+    let analysis = mon_admission::Admission::default();
     let lease = analysis
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(
+            false,
+            false,
+            &mon_storage::storage::test_support::never_cancelled,
+        )
         .unwrap();
     assert!(p
         .execute(
@@ -157,7 +169,7 @@ fn deletion_actual_lease_cancellation_stops_even_when_caller_check_ignores_it() 
             &lease,
             &id,
             false,
-            &crate::storage::test_support::never_cancelled,
+            &mon_storage::storage::test_support::never_cancelled,
             &|phase| if phase == "delete_scope_fixed" {
                 analysis.begin_exit().unwrap()
             }

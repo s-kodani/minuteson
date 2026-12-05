@@ -1,8 +1,8 @@
-use crate::storage::{
+use mon_core::media::voice_identity::{self as voice, Window};
+use mon_storage::storage::{
     voice::{Plan, Start},
     JobKind, JobSnapshot, JobSpec, Storage,
 };
-use mon_core::media::voice_identity::{self as voice, Window};
 use mon_storage::test_support::voice::{fixture as storage_fixture, *};
 use std::path::PathBuf;
 use uuid::Uuid;
@@ -43,7 +43,7 @@ fn enqueue_with_model(
 ) -> (JobSnapshot, JobSpec, Plan) {
     let c = s.voice_context(m).unwrap();
     let fp = mon_native::file_verification::Fingerprint {
-        path: PathBuf::from(crate::storage::test_support::absolute("/test-only")),
+        path: PathBuf::from(mon_storage::storage::test_support::absolute("/test-only")),
         size: 1,
         sha256: "a".repeat(64),
     };
@@ -62,10 +62,11 @@ fn enqueue_with_model(
         min_duration_off_ms: 0,
     };
     let plan = Plan {
-        resident_runtime: crate::local_engine::resident::prepare(s.root(), "sherpa").unwrap(),
+        resident_runtime: mon_processing::local_engine::resident::prepare(s.root(), "sherpa")
+            .unwrap(),
         matching_options: (!registration).then(Default::default),
         matching_policy: (!registration).then(voice::MatchingPolicy::fixed),
-        schema_version: crate::current_formats::VOICE,
+        schema_version: mon_storage::current_formats::VOICE,
         engine,
         extractor: mon_models::engine::embedding::ExtractorConfig {
             library_index: 0,
@@ -131,7 +132,7 @@ pub(super) fn register(s: &Storage, m: &str, speaker: &str) -> String {
 fn user_matching_plan_is_frozen_and_deduplication_tracks_model_registry_and_preferences() {
     let (_root, s, m, speaker) = fixture();
     let (_, mut spec, mut plan) = enqueue(&s, &m, &speaker, false);
-    plan.schema_version = crate::current_formats::VOICE;
+    plan.schema_version = mon_storage::current_formats::VOICE;
     plan.matching_options = Some(VoiceMatchingPreferences::default());
     plan.matching_policy = Some(voice::MatchingPolicy::fixed());
     spec.operation_id = Uuid::new_v4().to_string();
@@ -179,7 +180,7 @@ fn user_thresholds_override_evaluated_policy_and_candidate_floor_but_require_cle
         let (_root, s, m, speaker) = fixture();
         seed_person(&s, &m);
         let (_job, spec, mut plan) = enqueue(&s, &m, &speaker, false);
-        plan.schema_version = crate::current_formats::VOICE;
+        plan.schema_version = mon_storage::current_formats::VOICE;
         plan.matching_policy = Some(voice::MatchingPolicy::fixed());
         plan.matching_options = Some(VoiceMatchingPreferences {
             similarity_threshold_milli: threshold,
@@ -510,10 +511,15 @@ fn lost_acceptance_and_completion_replies_reuse_the_original_registration() {
     let (_root, s, m, speaker) = fixture();
     let (job, spec, plan) = enqueue(&s, &m, &speaker, true);
     let request: Start = serde_json::from_value(spec.parameters["voiceRequest"].clone()).unwrap();
-    assert_eq!(crate::voice::start(&s, request.clone()).unwrap().id, job.id);
+    assert_eq!(
+        mon_processing::voice::start(&s, request.clone())
+            .unwrap()
+            .id,
+        job.id
+    );
     let mut changed = request.clone();
     changed.person_name = Some("別の名前".into());
-    assert!(crate::voice::start(&s, changed).is_err());
+    assert!(mon_processing::voice::start(&s, changed).is_err());
     s.publish_voice_result(
         &spec,
         &plan,
@@ -521,7 +527,10 @@ fn lost_acceptance_and_completion_replies_reuse_the_original_registration() {
         &job.id,
     )
     .unwrap();
-    assert_eq!(crate::voice::start(&s, request).unwrap().state, "succeeded");
+    assert_eq!(
+        mon_processing::voice::start(&s, request).unwrap().state,
+        "succeeded"
+    );
     assert_eq!(s.voice_people().unwrap().len(), 1);
     assert_eq!(s.voice_people().unwrap()[0].samples.len(), 1);
 }

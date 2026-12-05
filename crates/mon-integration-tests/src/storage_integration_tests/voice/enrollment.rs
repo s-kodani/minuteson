@@ -1,5 +1,5 @@
 use super::{enqueue, enqueue_selected, fixture, JobSnapshot, JobSpec, Start, Storage};
-use crate::storage::{AnalysisInput, SpeakerInput, SpeakerSegmentInput, UtteranceInput};
+use mon_storage::storage::{AnalysisInput, SpeakerInput, SpeakerSegmentInput, UtteranceInput};
 use mon_storage::test_support::voice::assign_manual;
 
 fn pause_and_resume(s: &Storage, job: &JobSnapshot, spec: &JobSpec) {
@@ -22,15 +22,20 @@ fn selected_manual_window_is_fixed_published_and_rejected_after_a_saved_edit() {
     let c = s.voice_context(&m).unwrap();
     let selected = vec![c.registration_candidates[0].window.clone()];
     let (job, spec, plan) = enqueue_selected(&s, &m, &manual, true, Some(selected.clone()));
-    assert_eq!(plan.schema_version, crate::current_formats::VOICE);
+    assert_eq!(plan.schema_version, mon_storage::current_formats::VOICE);
     assert_eq!(plan.windows, selected);
     s.check_voice_plan(&spec, &plan).unwrap();
     // Even read-back of a lost acceptance reply must retain the exact selection.
     let request: Start = serde_json::from_value(spec.parameters["voiceRequest"].clone()).unwrap();
-    assert_eq!(crate::voice::start(&s, request.clone()).unwrap().id, job.id);
+    assert_eq!(
+        mon_processing::voice::start(&s, request.clone())
+            .unwrap()
+            .id,
+        job.id
+    );
     let mut changed = request;
     changed.selected_windows = Some(vec![]);
-    assert!(crate::voice::start(&s, changed).is_err());
+    assert!(mon_processing::voice::start(&s, changed).is_err());
     pause_and_resume(&s, &job, &spec);
     s.publish_voice_result(
         &spec,
@@ -66,7 +71,7 @@ fn selected_manual_window_is_fixed_published_and_rejected_after_a_saved_edit() {
 fn automatic_registration_uses_current_plan_and_replays_exact_request() {
     let (_root, s, m, speaker) = fixture();
     let (job, spec, plan) = enqueue(&s, &m, &speaker, true);
-    assert_eq!(plan.schema_version, crate::current_formats::VOICE);
+    assert_eq!(plan.schema_version, mon_storage::current_formats::VOICE);
     assert!(spec.parameters["voiceRequest"]
         .get("selectedWindows")
         .is_none());
@@ -75,7 +80,10 @@ fn automatic_registration_uses_current_plan_and_replays_exact_request() {
         serde_json::to_value(&request).unwrap(),
         spec.parameters["voiceRequest"]
     );
-    assert_eq!(crate::voice::start(&s, request).unwrap().id, job.id);
+    assert_eq!(
+        mon_processing::voice::start(&s, request).unwrap().id,
+        job.id
+    );
     pause_and_resume(&s, &job, &spec);
     s.check_voice_plan(&spec, &plan).unwrap();
     s.publish_voice_result(

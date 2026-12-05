@@ -1,6 +1,6 @@
-use crate::analysis_worker::AnalysisController;
-use crate::storage::{deletion::operations::Prepared, JobKind, JobSnapshot, JobSpec};
-use crate::storage::{test_support, Storage};
+use mon_admission::Admission;
+use mon_storage::storage::{deletion::operations::Prepared, JobKind, JobSnapshot, JobSpec};
+use mon_storage::storage::{test_support, Storage};
 
 fn job(storage: &Storage, meeting: &str, operation: &str) -> JobSnapshot {
     storage
@@ -42,7 +42,7 @@ fn scoped_deletion_removes_stale_recording_while_other_job_saves_and_finishes() 
             lifecycle,
             &stale_analysis,
         );
-        let controller = AnalysisController::default();
+        let controller = Admission::default();
         let lease = controller
             .begin_meeting_deletion(&storage, &target)
             .unwrap();
@@ -132,7 +132,7 @@ fn interrupted_scoped_deletion_keeps_its_fence_and_can_resume() {
     let storage = Storage::open(root.path().join("data")).unwrap();
     let target = storage.create_meeting("削除を中断する会議").unwrap().id;
     let other = storage.create_meeting("影響しない会議").unwrap().id;
-    let controller = AnalysisController::default();
+    let controller = Admission::default();
     let lease = controller
         .begin_meeting_deletion(&storage, &target)
         .unwrap();
@@ -192,7 +192,7 @@ fn cold_restart_preserves_only_the_pending_meeting_deletion_scope() {
     let storage = Storage::open(path.clone()).unwrap();
     let target = storage.create_meeting("再起動して保持").unwrap().id;
     let other = storage.create_meeting("別の会議").unwrap();
-    let controller = AnalysisController::default();
+    let controller = Admission::default();
     let lease = controller
         .begin_meeting_deletion(&storage, &target)
         .unwrap();
@@ -254,7 +254,7 @@ fn reserved_target_jobs_do_not_starve_other_meetings() {
     let other = test_support::saved_meeting(&storage).id;
     let target_job = job(&storage, &target, "first");
     let other_job = job(&storage, &other, "second");
-    let controller = AnalysisController::default();
+    let controller = Admission::default();
     let _lease = controller
         .begin_meeting_deletion(&storage, &target)
         .unwrap();
@@ -280,11 +280,11 @@ fn live_owner_blocks_only_its_meeting_until_cleanup_releases_it() {
         assert!(!status[0].available);
         assert_eq!(status[0].blockers[0].kind, kind);
         assert!(status[1].available);
-        assert!(AnalysisController::default()
+        assert!(Admission::default()
             .begin_meeting_deletion(&storage, &target)
             .is_err());
         drop(owner);
-        let controller = AnalysisController::default();
+        let controller = Admission::default();
         let lease = controller
             .begin_meeting_deletion(&storage, &target)
             .unwrap();
@@ -299,7 +299,7 @@ fn confirmation_does_not_authorize_deleting_a_newly_started_job() {
     let root = tempfile::tempdir().unwrap();
     let storage = Storage::open(root.path().join("data")).unwrap();
     let target = storage.create_meeting("対象").unwrap().id;
-    let controller = AnalysisController::default();
+    let controller = Admission::default();
     let lease = controller
         .begin_meeting_deletion(&storage, &target)
         .unwrap();

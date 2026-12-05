@@ -1,19 +1,23 @@
-use crate::analysis_worker::AnalysisController;
+use mon_admission::Admission;
 use mon_storage::test_support::audio_deletion::*;
 
 #[test]
 fn completion_requires_files_finished_and_live_actual_lease() {
     let (_root, storage, meeting, path) = fixture();
-    let controller = AnalysisController::default();
+    let controller = Admission::default();
     let lease = controller
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(
+            false,
+            false,
+            &mon_storage::storage::test_support::never_cancelled,
+        )
         .unwrap();
     let op = prepare(&storage, &meeting, &lease);
     assert!(finish(
         &storage,
         &op,
         &lease,
-        &crate::storage::test_support::never_cancelled
+        &mon_storage::storage::test_support::never_cancelled
     )
     .is_err());
     assert!(path.exists());
@@ -21,21 +25,21 @@ fn completion_requires_files_finished_and_live_actual_lease() {
         &storage,
         &op,
         &lease,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
     )
     .unwrap();
     assert!(finish(
         &storage,
         &op,
         &lease,
-        &crate::storage::test_support::never_cancelled
+        &mon_storage::storage::test_support::never_cancelled
     )
     .is_err());
     run(
         &storage,
         &op,
         &lease,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
     )
     .unwrap();
     assert!(finish(&storage, &op, &lease, &|| true).is_err());
@@ -45,7 +49,7 @@ fn completion_requires_files_finished_and_live_actual_lease() {
         &storage,
         &op,
         &lease,
-        &crate::storage::test_support::never_cancelled
+        &mon_storage::storage::test_support::never_cancelled
     )
     .is_err());
     assert_eq!(phase(&storage, &op), "cleanup");

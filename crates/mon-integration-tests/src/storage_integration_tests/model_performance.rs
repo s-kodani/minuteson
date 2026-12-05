@@ -1,6 +1,6 @@
 //! Private synthetic packages; no downloaded engine is executed or removed.
-use crate::analysis_worker::AnalysisController;
-use crate::storage::{deletion::models::operations, Storage};
+use mon_admission::Admission;
+use mon_storage::storage::{deletion::models::operations, Storage};
 use mon_storage::test_support::model_deletion::*;
 use std::cell::Cell;
 #[cfg(windows)]
@@ -9,7 +9,7 @@ use std::path::PathBuf;
 #[test]
 fn model_delete_and_resume_keep_notification_owners_active() {
     let f = Fixture::new();
-    let c = AnalysisController::default();
+    let c = Admission::default();
     let history = c.begin_notice_storage().unwrap();
     let owner = c.begin_model_deletion(false, false, &|| false).unwrap();
     let mut p =
@@ -67,7 +67,7 @@ fn model_delete_and_resume_keep_notification_owners_active() {
 #[test]
 fn global_maintenance_cannot_authorize_model_body_removal() {
     let f = Fixture::new();
-    let c = AnalysisController::default();
+    let c = Admission::default();
     let global = c.begin_data_maintenance(false, false, &|| false).unwrap();
     assert!(operations::Prepared::fresh(
         &f.storage,
@@ -85,14 +85,14 @@ fn global_maintenance_cannot_authorize_model_body_removal() {
 #[test]
 fn model_review_hashes_outside_database_lock_and_retains_exact_consent() {
     let f = Fixture::new();
-    let owner = AnalysisController::default()
+    let owner = Admission::default()
         .begin_model_deletion(false, false, &|| false)
         .unwrap();
-    let _measure = crate::operation_observation::Scope::enter("test", |_| {});
+    let _measure = mon_core::observation::Scope::enter("test", |_| {});
     let observed = Cell::new(false);
     let mut prepared =
         operations::Prepared::fresh(&f.storage, &f.root, &f.package, &f.review, &owner, &|| {
-            if crate::operation_observation::measurements().1 > 0 {
+            if mon_core::observation::measurements().1 > 0 {
                 if let Some(count) = try_meeting_count(&f.storage) {
                     assert_eq!(count, 1);
                     observed.set(true);
@@ -122,8 +122,8 @@ fn model_review_hashes_outside_database_lock_and_retains_exact_consent() {
 fn model_removal_releases_database_and_write_bypass_at_every_boundary() {
     for inject_unknown in [false, true] {
         let f = Fixture::new();
-        let _cache = crate::storage::deletion::verification::Scope::enter();
-        let owner = AnalysisController::default()
+        let _cache = mon_storage::storage::deletion::verification::Scope::enter();
+        let owner = Admission::default()
             .begin_model_deletion(false, false, &|| false)
             .unwrap();
         let p = operations::Prepared::fresh(
@@ -181,12 +181,12 @@ fn benchmark_model_review_and_removal() {
         }
         file.sync_all().unwrap();
         drop(file);
-        let owner = AnalysisController::default()
+        let owner = Admission::default()
             .begin_model_deletion(false, false, &|| false)
             .unwrap();
         let _cache = (std::env::var("MON_OPERATION_BENCH_UNCACHED").as_deref() != Ok("1"))
-            .then(crate::storage::deletion::verification::Scope::enter);
-        let _measure = crate::operation_observation::Scope::enter("benchmark", |_| {});
+            .then(mon_storage::storage::deletion::verification::Scope::enter);
+        let _measure = mon_core::observation::Scope::enter("benchmark", |_| {});
         let started = std::time::Instant::now();
         let mut p = operations::Prepared::fresh(
             &f.storage,
@@ -198,12 +198,12 @@ fn benchmark_model_review_and_removal() {
         )
         .unwrap();
         let review_ms = started.elapsed().as_millis();
-        let review_reads = crate::operation_observation::measurements();
+        let review_reads = mon_core::observation::measurements();
         // Preview and execution are distinct native workers. Never reuse pins
         // across the human confirmation boundary in the measured path.
         drop(_cache);
         let _cache = (std::env::var("MON_OPERATION_BENCH_UNCACHED").as_deref() != Ok("1"))
-            .then(crate::storage::deletion::verification::Scope::enter);
+            .then(mon_storage::storage::deletion::verification::Scope::enter);
         let started = std::time::Instant::now();
         let result = p
             .execute(
@@ -219,8 +219,8 @@ fn benchmark_model_review_and_removal() {
         println!(
             "{}",
             serde_json::json!({"bytes":bytes,"run":run,"reviewMs":review_ms,"removalMs":started.elapsed().as_millis(),
-            "reviewReadBytes":review_reads.0,"reviewChecks":review_reads.1,"totalReadBytes":crate::operation_observation::measurements().0,
-            "totalChecks":crate::operation_observation::measurements().1})
+            "reviewReadBytes":review_reads.0,"reviewChecks":review_reads.1,"totalReadBytes":mon_core::observation::measurements().0,
+            "totalChecks":mon_core::observation::measurements().1})
         );
     }
 }
@@ -238,7 +238,7 @@ fn windows_native_appdata_spelling_reviews_and_deletes_only_the_confirmed_model(
     // Parent pins intentionally protect this model root until the assertion ends.
     drop(opened);
     drop(canonical);
-    let owner = AnalysisController::default()
+    let owner = Admission::default()
         .begin_model_deletion(false, false, &|| false)
         .unwrap();
     let mut p =
@@ -261,11 +261,11 @@ fn windows_native_appdata_spelling_reviews_and_deletes_only_the_confirmed_model(
 #[test]
 fn directory_model_request_deletes_the_copy_without_reading_model_contents() {
     let f = Fixture::new();
-    let controller = crate::analysis_worker::AnalysisController::default();
+    let controller = mon_admission::Admission::default();
     let lease = controller
         .begin_model_deletion(false, false, &|| false)
         .unwrap();
-    let _measurement = crate::operation_observation::Scope::enter("test", |_| {});
+    let _measurement = mon_core::observation::Scope::enter("test", |_| {});
     let mut p = operations::Prepared::fresh_directory(
         &f.storage,
         &f.root,
@@ -301,14 +301,14 @@ fn directory_model_request_deletes_the_copy_without_reading_model_contents() {
     assert!(!f.root.join(&f.package).exists());
     assert_eq!(std::fs::read(&outside).unwrap(), b"keep");
     assert_eq!(f.storage.list_meetings().unwrap().len(), 1);
-    assert_eq!(crate::operation_observation::measurements(), (0, 0));
+    assert_eq!(mon_core::observation::measurements(), (0, 0));
     assert!(has_placement_history(&f.storage, &f.package).unwrap());
 }
 
 #[test]
 fn directory_model_request_resumes_after_cold_reopen_without_rechecking_contents() {
     let mut f = Fixture::new();
-    let controller = crate::analysis_worker::AnalysisController::default();
+    let controller = mon_admission::Admission::default();
     let lease = controller
         .begin_model_deletion(false, false, &|| false)
         .unwrap();
@@ -346,8 +346,8 @@ fn directory_model_request_resumes_after_cold_reopen_without_rechecking_contents
     let lease = controller
         .begin_model_deletion_maintenance(&f.storage, &operation, false, false, &|| false)
         .unwrap();
-    let _measurement = crate::operation_observation::Scope::enter("test", |_| {});
-    assert!(crate::storage::deletion::automatic::model(
+    let _measurement = mon_core::observation::Scope::enter("test", |_| {});
+    assert!(mon_storage::storage::deletion::automatic::model(
         &f.storage,
         &f.root,
         &lease,
@@ -356,6 +356,6 @@ fn directory_model_request_resumes_after_cold_reopen_without_rechecking_contents
     )
     .unwrap());
     assert!(!f.root.join(&f.package).exists());
-    assert_eq!(crate::operation_observation::measurements(), (0, 0));
+    assert_eq!(mon_core::observation::measurements(), (0, 0));
     assert_eq!(f.storage.list_meetings().unwrap().len(), 1);
 }

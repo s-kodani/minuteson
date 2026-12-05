@@ -2600,9 +2600,18 @@ dependencies = [
 name = "mon-integration-tests"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "mon-admission",
+ "mon-core",
+ "mon-models",
+ "mon-native",
+ "mon-processing",
  "mon-startup",
  "mon-storage",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "uuid",
 ]
 
 [[package]]

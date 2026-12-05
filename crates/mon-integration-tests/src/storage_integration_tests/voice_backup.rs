@@ -1,20 +1,20 @@
-use crate::storage::Storage;
+use mon_storage::storage::Storage;
 use mon_storage::test_support::backup::with_prepared_restore;
 
 #[test]
 fn owned_voice_audio_roundtrips_without_its_deleted_source_meeting() {
     use super::voice::{fixture, register};
-    use crate::storage::deletion::operations;
+    use mon_storage::storage::deletion::operations;
     let (_root, storage, meeting, speaker) = fixture();
     let person = register(&storage, &meeting, &speaker);
     let id = storage.voice_people().unwrap()[0].samples[0].id.clone();
     let before = std::fs::read(
         storage
             .root()
-            .join(crate::storage::voice::audio::relative(&person, &id).unwrap()),
+            .join(mon_storage::storage::voice::audio::relative(&person, &id).unwrap()),
     )
     .unwrap();
-    let controller = crate::analysis_worker::AnalysisController::default();
+    let controller = mon_admission::Admission::default();
     let lease = controller
         .begin_data_maintenance(false, false, &|| false)
         .unwrap();
@@ -55,7 +55,7 @@ fn owned_voice_audio_roundtrips_without_its_deleted_source_meeting() {
         assert!(p.samples[0].audio_available);
         let file = restored
             .root()
-            .join(crate::storage::voice::audio::relative(&p.id, &p.samples[0].id).unwrap());
+            .join(mon_storage::storage::voice::audio::relative(&p.id, &p.samples[0].id).unwrap());
         assert_eq!(std::fs::read(file).unwrap(), before);
         assert_eq!(
             restored
@@ -75,7 +75,7 @@ fn owned_voice_audio_roundtrips_without_its_deleted_source_meeting() {
 #[cfg(unix)]
 mod retained {
     use super::Storage;
-    use crate::storage::{AnalysisInput, SpeakerInput, SpeakerSegmentInput, UtteranceInput};
+    use mon_storage::storage::{AnalysisInput, SpeakerInput, SpeakerSegmentInput, UtteranceInput};
     use mon_storage::test_support::{
         audio_cleanup::publish_single_wav, backup::*, backup_fixture_meeting,
         voice::SpeakerNameEdit,
@@ -236,7 +236,7 @@ mod retained {
         let (_root, storage, meeting, speaker) = super::super::voice::fixture();
         let person = super::super::voice::register(&storage, &meeting, &speaker);
         let id = storage.voice_people().unwrap()[0].samples[0].id.clone();
-        let relative = crate::storage::voice::audio::relative(&person, &id).unwrap();
+        let relative = mon_storage::storage::voice::audio::relative(&person, &id).unwrap();
         let bytes = std::fs::read(storage.root().join(&relative)).unwrap();
         let snapshot = storage.prepare_relocation_snapshot(&|| false).unwrap();
         snapshot.verify(&|| false).unwrap();

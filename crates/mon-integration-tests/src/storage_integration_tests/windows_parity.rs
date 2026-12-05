@@ -1,5 +1,5 @@
 //! Native Windows tests that use the actual deletion admission controller.
-use crate::storage::{deletion, test_support, Storage};
+use mon_storage::storage::{deletion, test_support, Storage};
 use std::path::PathBuf;
 
 #[test]
@@ -18,7 +18,7 @@ fn windows_parity_interrupted_meeting_deletion_reopens_and_continues_original_sc
             .register_ready_meeting_asset(&meeting.id, &relative, "audio/flac")
             .unwrap();
     }
-    let controller = crate::analysis_worker::AnalysisController::default();
+    let controller = mon_admission::Admission::default();
     let lease = controller
         .begin_data_maintenance(false, false, &|| false)
         .unwrap();
@@ -91,7 +91,7 @@ fn windows_parity_audio_deletion_and_deleted_audio_backup_roundtrip_keep_meeting
     let storage = Storage::open(root.join("data")).unwrap();
     let (import, base, _) = test_support::pending_audio_import(&storage, "audio-delete");
     storage.finalize_audio_import(&import.id).unwrap();
-    let controller = crate::analysis_worker::AnalysisController::default();
+    let controller = mon_admission::Admission::default();
     let lease = controller
         .begin_data_maintenance(false, false, &|| false)
         .unwrap();
@@ -194,7 +194,7 @@ fn windows_parity_backup_restore_and_meeting_deletion_preserve_other_data() {
         deletion::operations::Prepared::fresh_directory(&storage, &meeting.id, &|| false).unwrap();
     let preview = deletion.preview();
     assert!(preview.execute_allowed, "{:?}", preview.resume_reason);
-    let lease = crate::analysis_worker::AnalysisController::default()
+    let lease = mon_admission::Admission::default()
         .begin_data_maintenance(false, false, &|| false)
         .unwrap();
     let result = deletion
