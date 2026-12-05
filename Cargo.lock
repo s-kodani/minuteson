@@ -2597,6 +2597,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mon-integration-tests"
+version = "0.1.0"
+dependencies = [
+ "mon-admission",
+ "mon-startup",
+ "mon-storage",
+]
+
+[[package]]
 name = "mon-media"
 version = "0.1.0"
 dependencies = [

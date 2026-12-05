@@ -152,6 +152,30 @@ class NativeCiTests(unittest.TestCase):
                 run.assert_any_call([str(startup_executable), "--test-threads=4"],
                                     cwd=startup_package, env=self.environment, check=False)
 
+    def test_integration_harness_uses_native_suite_selection_and_package_directory(self):
+        harness = self.root / "crates/mon-integration-tests"
+        harness.mkdir(parents=True)
+        manifest = harness / "Cargo.toml"
+        manifest.touch()
+        executable = self.executable.with_name("integration.exe")
+        executable.touch()
+        for mode in ("quick", "heavy", "full"):
+            with self.subTest(mode=mode), patch.object(native, "build_library_tests", side_effect=[
+                    (0, [self.executable], []), (0, [executable], [])]) as build, \
+                    patch("tools.mon_rust_suites.run_suite", return_value=0) as suite, \
+                    patch.object(native.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+                self.assertEqual(native.run_native_tests(self.root, suite=mode, threads=4), 0)
+            self.assertEqual(build.call_args_list, [
+                call(self.manifest), call(manifest, library_target=native.INTEGRATION_TEST_TARGET),
+            ])
+            if mode == "full":
+                suite.assert_not_called()
+                run.assert_any_call([str(executable), "--test-threads=4"],
+                                    cwd=harness, env=self.environment, check=False)
+            else:
+                run.assert_not_called()
+                suite.assert_any_call(executable, cwd=harness, env=self.environment, suite=mode, threads=4)
+
     def test_build_failure_preserves_exit_code_and_never_launches_tests(self):
         with self.cargo([], code=101), patch.object(native.subprocess, "run") as run:
             self.assertEqual(native.run_native_tests(self.root, swift_fixture=True), 101)

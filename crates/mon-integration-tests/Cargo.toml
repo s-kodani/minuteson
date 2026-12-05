@@ -1,0 +1,15 @@
+[package]
+license = "MIT"
+name = "mon-integration-tests"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Test code only: real parts are joined in one test process. Nothing depends on
+# this crate, and a product build compiles an empty library.
+[dev-dependencies]
+mon-admission = { path = "../mon-admission", features = ["test-support"] }
+mon-storage = { path = "../mon-storage", features = ["test-support"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+mon-startup = { path = "../mon-startup", features = ["test-support"] }

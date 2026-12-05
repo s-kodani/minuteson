@@ -22,8 +22,10 @@ if os.name != "nt":
     import fcntl
 
 try:
+    from tools import mon_ci_native_tests as native
     from tools import mon_rust_suites as suites
 except ModuleNotFoundError:
+    import mon_ci_native_tests as native
     import mon_rust_suites as suites
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -408,6 +410,33 @@ def run_units(executable, cwd, environment, processes, threads, selected, extra,
     return next((code for code in codes if code), 0)
 
 
+def dedicated_manifests(root):
+    """The libraries the CI native entry builds on its own, in its order."""
+    manifests = (root / "crates" / f"mon-{name}" / "Cargo.toml" for name, _ in native.DEDICATED_PACKAGES)
+    return [manifest for manifest in manifests if manifest.is_file()]
+
+
+def run_targets(targets, environment, *, suite, processes, threads, selected, extra, lock_fd):
+    """Run (executable, package directory, classified) targets until one fails.
+
+    Classified libraries follow the quick/heavy rules, as in the CI native entry.
+    Other targets stay whole and are left out of the heavy suite.
+    """
+    for executable, cwd, classified in targets:
+        if suite != "full" and classified:
+            arguments = ([] if selected is None else [selected]) + extra
+            code = suites.run_suite(executable, cwd=cwd, env=environment, suite=suite,
+                                    threads=threads, extra=arguments, pass_fds=(lock_fd,),
+                                    processes=processes)
+        elif suite == "heavy":
+            continue
+        else:
+            code = run_units(executable, cwd, environment, processes, threads, selected, extra, lock_fd)
+        if code:
+            return code
+    return 0
+
+
 def main(argv=None):
     arguments = sys.argv[1:] if argv is None else argv
     split = arguments.index("--") if "--" in arguments else len(arguments)
@@ -466,16 +495,32 @@ def main(argv=None):
         # host features to a combined workspace build, invalidating Tauri and
         # the desktop cache even when their own source/dependencies are fresh.
         core = common + ["--workspace", "--exclude", "mon-desktop"]
+        # A focused check stays on the desktop library. Every other run covers
+        # the same dedicated libraries as the CI native entry.
+        dedicated = [] if focused else dedicated_manifests(ROOT)
+        core_libraries = core + [argument for shared in dedicated
+                                 for argument in ("--exclude", shared.parent.name)] + ["--lib"]
         command = common + (["--lib"] if focused else [])
         started = time.monotonic()
         built, code = started, 1
         finished = False
         try:
             build_code = 0
-            executables = []
+            executables, libraries = [], []
             if options.workspace and not focused:
-                build_code, _ = build(core + ["--lib", "--no-run", "--message-format=json"],
+                build_code, _ = build(core_libraries + ["--no-run", "--message-format=json"],
                                       environment, ROOT, cache.lock_fd)
+            for shared in dedicated:
+                if build_code:
+                    break
+                build_code, outputs = build(
+                    ["cargo", "test", "--locked", "--offline", "--jobs", str(options.jobs),
+                     "--manifest-path", str(shared), "--lib", "--no-run", "--message-format=json"],
+                    environment, shared.parent, cache.lock_fd)
+                if not build_code:
+                    if len(outputs) != 1:
+                        raise ValueError(f"expected one {shared.parent.name} test executable")
+                    libraries.append((outputs[0], shared.parent, True))
             if not build_code:
                 build_code, executables = build(command + ["--no-run", "--message-format=json"],
                                                 environment, manifest.parent, cache.lock_fd)
@@ -486,28 +531,14 @@ def main(argv=None):
                 raise ValueError("Cargo produced no test executable")
             if not code and not options.build_only:
                 if options.workspace and not focused and options.suite != "heavy":
-                    code = subprocess.run(core + ["--lib"], cwd=ROOT, env=environment,
+                    code = subprocess.run(core_libraries, cwd=ROOT, env=environment,
                                           pass_fds=(cache.lock_fd,)).returncode
-                for executable in executables:
-                    if code:
-                        break
-                    # Only the desktop library owns these heavy test rules.
-                    # Other packages and bin/integration targets remain normal.
-                    desktop = executable.name.startswith("mon_desktop_lib-")
-                    if options.suite != "full" and desktop:
-                        arguments = ([] if options.filter is None else [options.filter]) + extra
-                        code = suites.run_suite(executable, cwd=manifest.parent, env=environment,
-                                                suite=options.suite, threads=options.threads,
-                                                extra=arguments, pass_fds=(cache.lock_fd,),
-                                                processes=options.processes)
-                    elif options.suite == "heavy":
-                        continue
-                    else:
-                        code = run_units(executable, manifest.parent, environment,
-                                         options.processes, options.threads, options.filter, extra,
-                                         cache.lock_fd)
-                    if code:
-                        break
+                if not code:
+                    desktop = [(executable, manifest.parent, executable.name.startswith("mon_desktop_lib-"))
+                               for executable in executables]
+                    code = run_targets(libraries + desktop, environment, suite=options.suite,
+                                       processes=options.processes, threads=options.threads,
+                                       selected=options.filter, extra=extra, lock_fd=cache.lock_fd)
                 if not code and not focused and options.suite != "heavy":
                     # Cargo --no-run excludes doc tests. Preserve full-check
                     # coverage, including future binary/integration test targets.
