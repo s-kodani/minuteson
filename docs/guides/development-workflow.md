@@ -123,6 +123,32 @@ mainのコード変更では、[Main build](../../.github/workflows/main-validat
 
 Actionsの**Desktop platform validation → Run workflow**では`quick`／`full`を選びます。既定は`full`で、QAインストーラー・MSIXの内容検証を含みます。この診断用実行はバイナリを配布せず、JSON証跡と診断を残します。ローカルのコマンド・分類は[テストガイド](testing.md)を参照してください。
 
+### Rustテストのクレート単位の選別（記録と照合）
+
+PRの**Desktop platform validation**は、変更したクレートと、それに依存するクレートを「候補」として計算し、記録します。**この記録でテストは省略しません。** ネイティブの対象になったPRは、これまでどおり両OSで全クレートのquickを実行し、`CI gate`の判定も変わりません。候補による省略は、記録を照合して選び漏れがないことを確かめたあと、別のPRで有効にします。main、夜間、手動実行、リリース候補では記録しません。
+
+候補を絞るのは、差分がワークスペースのライブラリクレートの`src/`配下の通常のRustソースだけの場合です。追加・削除・移動は、旧パスと新パスの両方の所有クレートを数えます。逆依存は`cargo metadata`の通常・dev・build・optionalの依存と、全OSの`cfg`の依存を合わせてたどり、両OSで同じ候補を使います。次の場合は候補を作らず、全クレートとして記録します。
+
+- ルートやメンバーの`Cargo.toml`、`Cargo.lock`、`rust-toolchain.toml`、`.cargo/`、`build.rs`、CIの定義と工具、資材やfixtureなど、通常のソース以外を含む変更
+- クレートの外、バイナリのソース、ライブラリを持たないクレートの変更
+- 変更したソースで、`include!`・`include_str!`・`#[path]`・`CARGO_MANIFEST_DIR`・クレート外を指すパスの記述が増減または変化した場合
+- 差分やCargoのメタデータを取得できない場合、依存表に未知の辺がある場合、確認していないCargoのtargetがある場合
+
+判定の正本は[候補の計算](../../tools/mon_ci_rust_scope.py)、実行結果の記録は[記録の工具](../../tools/mon_ci_rust_shadow.py)です。Cargoの依存表に現れない入力を補うため、PRではネイティブの対象になるRustソースの変更でPythonの工具テストとNodeのテストも実行し、`.cargo/`などの共通ビルド設定の変更ではブラウザーも実行します。Rustが読み込む`app/tests/fixtures/`・`tests/contracts/`・`tests/fixtures/`の変更（案内用の文書を除く）は、ネイティブも実行します。
+
+| 記録 | 場所 | 内容 |
+| --- | --- | --- |
+| 候補の計画 | `changes`ジョブのサマリー「Rust quick shadow plan」と、成果物`rust-shadow-plan-attempt-*`の`plan.json` | 比較元と実行したSHA、差分、`selection`（`candidates`／`all`／`not-applicable`）と理由、変更クレート、候補、依存グラフ |
+| 照合の結果 | 各OSのnativeジョブのサマリー「Rust quick shadow」と、成果物`rust-tests-<OS>`の`shadow.json` | テスト実行ファイルごとのpackage、target、features、候補かどうか、テスト名と結果（`passed`／`failed`／`ignored`／`heavy`／`not-run`）、heavyとして除いた分類規則 |
+
+照合は次の順で確認します。
+
+1. `selection`が`candidates`で、`comparable`が`true`の実行を比較の対象にします。`false`は、全クレート扱い、ビルドの失敗、失敗による打ち切り、計画と実行した対象の不一致（`missingTargets`・`unexpectedTargets`）などで、全体を比較できないことを示します。
+2. `outsideCandidateFailures`に候補外の失敗があれば、選び漏れの退行の候補です。`test`が空の項目は、テスト名を出さずにプロセスが失敗したことを示します。同じSHAで再現し、不安定なテストや環境の失敗と区別します。`comparable`が`false`でも、この一覧は確認します。
+3. 全件が成功した実行だけでは、選び漏れがないことは示せません。期待する逆依存がすべて候補になることは、[候補の自動テスト](../../tests/test_mon_ci_rust_scope.py)でも確認します。
+
+記録の作成に失敗しても、テストの内容と成否は変わりません。その場合はサマリーや成果物の欠落、ログの`[rust-shadow]`で確認します。
+
 ## 文書を同じPRで更新する
 
 開発フローの正本はこの文書、資格情報とGitHub設定の正本は[DevSecOps運用](devsecops.md)です。OS固有の配布処理は各配布ガイドを参照します。PRに更新先または不要の理由を書きます。CIはOKF形式、リンク・アンカー、参照先、目次到達性を検査し、実装との意味の一致は担当者が確認します。

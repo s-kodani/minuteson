@@ -48,6 +48,7 @@ jobs:
       browser_suites: ${{ steps.scope.outputs.browser_suites }}
       python: ${{ steps.scope.outputs.python }}
       frontend: ${{ steps.scope.outputs.frontend }}
+      rust_shadow: ${{ steps.scope.outputs.rust_shadow }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,6 +65,13 @@ jobs:
           if os.environ['MON_BUILD_RELEASE'] == 'true' and (os.environ['MON_CI_FULL'] != 'true' or os.environ['GITHUB_REF'] != 'refs/heads/main'):
               raise SystemExit('Final packaging requires full validation on main')
           PY
+      - name: Install pinned Cargo for the Rust shadow plan
+        # Advisory: without Cargo metadata the plan records that nothing could be narrowed.
+        if: github.event_name == 'pull_request' && inputs.source_ref == ''
+        continue-on-error: true
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master（toolchain 入力を使用）
+        with:
+          toolchain: '1.100.1'
       - id: scope
         env:
           MON_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -71,7 +79,18 @@ jobs:
           MON_MAIN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           MON_DESKTOP: 'true'
           MON_DESKTOP_PR: ${{ github.event_name == 'pull_request' && inputs.source_ref == '' }}
+          # Record the crate-level candidates on PRs; every planned test still runs.
+          MON_RUST_SHADOW: 'true'
         run: python3 tools/mon_ci_scope.py
+      - name: Upload the Rust shadow plan
+        if: always() && github.event_name == 'pull_request' && inputs.source_ref == ''
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-shadow-plan-attempt-${{ github.run_attempt }}
+          path: output/rust-shadow/plan.json
+          if-no-files-found: ignore
+          retention-days: 7
   python:
     needs: changes
     if: needs.changes.outputs.python == 'true'
@@ -442,7 +461,9 @@ jobs:
       - name: Shared Rust core tests
         if: matrix.scope == 'desktop'
         # The four-hour synthetic prefix remains in full validation after moving to mon-media.
-        run: cargo test --workspace --exclude mon-desktop --exclude mon-storage --exclude mon-startup --exclude mon-processing --locked --lib ${{ env.MON_CI_FULL != 'true' && '-- --skip recording_segments::tests::four_hour_raw_prefix_exceeds_legacy_chunk_count_without_unbounded_descriptors' || '' }}
+        env:
+          MON_RUST_SHADOW_PLAN: ${{ needs.changes.outputs.rust_shadow }}
+        run: python tools/mon_ci_rust_shadow.py shared cargo test --workspace --exclude mon-desktop --exclude mon-storage --exclude mon-startup --exclude mon-processing --locked --lib ${{ env.MON_CI_FULL != 'true' && '-- --skip recording_segments::tests::four_hour_raw_prefix_exceeds_legacy_chunk_count_without_unbounded_descriptors' || '' }}
       - name: Build updater verifier
         if: matrix.scope == 'updater'
         run: cargo build --locked -p mon-update-verify
@@ -479,6 +500,7 @@ jobs:
         if: env.MON_CI_FULL != 'true' && matrix.scope == 'desktop'
         env:
           TAURI_CONFIG: '{"bundle":{"resources":null,"externalBin":null,"active":false}}'
+          MON_RUST_SHADOW_PLAN: ${{ needs.changes.outputs.rust_shadow }}
         run: python tools/mon_ci_native_tests.py --suite quick --processes 2 --threads 4 --timings-json output/rust-tests/${{ runner.os }}.json
       - name: Windows capture regression tests without packaged resources
         # Rust-only quick checks do not execute WASAPI ownership, Bluetooth
@@ -664,6 +686,12 @@ jobs:
           path: output/ci-windows-runtime/${{ steps.windows_runtime_key.outputs.package-key }}.tar
           if-no-files-found: error
           retention-days: 1
+      - name: Record Rust quick shadow comparison
+        if: always() && matrix.scope == 'desktop'
+        continue-on-error: true
+        env:
+          MON_RUST_SHADOW_PLAN: ${{ needs.changes.outputs.rust_shadow }}
+        run: python tools/mon_ci_rust_shadow.py finish
       - name: Upload Rust timing diagnostics
         if: always() && matrix.scope == 'desktop'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

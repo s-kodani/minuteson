@@ -32,6 +32,9 @@ CAPTURE_TEST_PATHS = {
     "windows-2022": r"probes/windows-capture/[^/]+_tests\.cpp",
 }
 UPDATER_SOURCE = "crates/mon-update-verify/src/main.rs"
+SHARED_RUST_INPUTS = ("Cargo.toml", "Cargo.lock", "rust-toolchain", "rust-toolchain.toml")
+# Rust tests include or read these files from outside their packages.
+RUST_TEST_INPUT_ROOTS = ("app/tests/fixtures/", "tests/contracts/", "tests/fixtures/")
 PRESENTATION_STYLES = frozenset({
     "app/src/credits.css", "app/src/settings-footer.css", "app/src/transcript-groups.css",
 })
@@ -264,6 +267,40 @@ def desktop_plan(checks, changes):
     }, reason
 
 
+def widen_for_rust_readers(values, names):
+    """JavaScript and Python tests read Rust sources outside Cargo's dependency graph."""
+    if not any(job["scope"] == "desktop" for job in values["native_matrix"]["include"]):
+        return
+    code = [name for name in names if not documentation(name)]
+    if any(name in SHARED_RUST_INPUTS or name.startswith(".cargo/") for name in code):
+        # Shared build inputs take the existing whole-component path; browser covers npm test.
+        values.update(python=True, frontend=False, browser=True)
+    elif any(name.endswith(".rs") for name in code):
+        values.update(python=True, frontend=not values["browser"])
+
+
+def record_rust_shadow(values, changes, base):
+    from mon_ci_rust_scope import plan
+
+    code = None if changes is None else [(status, name) for status, name in changes if not documentation(name)]
+    report = plan(code, base, values["native_matrix"]["include"], Path.cwd().resolve())
+    output = Path("output/rust-shadow/plan.json")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    compact_keys = ("schemaVersion", "mode", "baseSha", "sourceSha", "selection", "reason",
+                    "candidatePackages", "quickTargets")
+    values["rust_shadow"] = {key: report[key] for key in compact_keys if key in report}
+    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(summary, "a", encoding="utf-8") as stream:
+            stream.write(
+                f"### Rust quick shadow plan\n\n"
+                f"- Selection: {report['selection']}. {report['reason']}\n"
+                f"- Candidates: {', '.join(report['candidatePackages']) or 'no narrower selection'}\n"
+                f"- Base: `{report['baseSha']}`, tested SHA: `{report['sourceSha']}`\n"
+                "- Record only: planned desktop jobs run their full quick suite.\n\n"
+            )
+
+
 def main():
     full = os.environ.get("MON_FULL") == "true"
     base = os.environ.get("MON_BASE", "")
@@ -289,8 +326,19 @@ def main():
                 languages = ", ".join(entry["language"] for entry in values["codeql"]["include"])
                 stream.write(f"### Security validation scope\n\n{reason}\n\n- CodeQL: {languages or 'none'}\n")
     if desktop:
+        shadow = pr and os.environ.get("MON_RUST_SHADOW") == "true"
+        if shadow and any(name.startswith(RUST_TEST_INPUT_ROOTS) and not documentation(name)
+                          for name in names or []):
+            values["native"] = True
         plan, reason = desktop_plan(values, changes)
         values.update(plan)
+        if shadow:
+            widen_for_rust_readers(values, names or [])
+            try:
+                record_rust_shadow(values, changes, base)
+            except Exception as error:  # Advisory only: planned jobs never depend on it.
+                values.pop("rust_shadow", None)
+                print(f"Cannot record the Rust shadow plan: {error}")
         if names is None:
             reason = "Diff unavailable: full component coverage"
         if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
