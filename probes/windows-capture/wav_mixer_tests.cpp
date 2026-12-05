@@ -59,6 +59,33 @@ static void disparate_wasapi_clocks_keep_live_wav_progressing(LiveMixer* mixer,u
     "stream clock reset reapplied a host anchor or lost the PC timestamp errors");
 }
 
+static void waveform_snapshot_through_ffi(){
+  auto* mixer=mon_wav_mixer_new();require(mixer,"waveform mixer unavailable");
+  struct Free {LiveMixer* value;~Free(){mon_wav_mixer_free(value);}} free{mixer};
+  MonWaveformSnapshot snapshot{};
+  require(!mon_wav_mixer_waveform(nullptr,&snapshot)&&!mon_wav_mixer_waveform(mixer,nullptr),
+    "waveform snapshot accepted NULL");
+  require(mon_wav_mixer_waveform(mixer,&snapshot)&&!snapshot.available&&snapshot.count==0&&!snapshot.has_quiet,
+    "waveform appeared before the capture origin");
+  constexpr std::int64_t start=1000000000LL,end=start+500000000LL;
+  const std::vector<std::int16_t> mic(1600,16384);
+  for(std::uint64_t packet=0;packet<5;++packet){
+    const auto from=start+static_cast<std::int64_t>(packet)*100000000LL;
+    require(mon_wav_mixer_push(mixer,0,1,packet+1,mic.data(),mic.size(),from,from+100000000LL),"waveform PCM rejected");
+  }
+  require(mon_wav_mixer_advance_quiet(mixer,1,0,end,true),"quiet barrier rejected");
+  Output output;
+  require(mon_wav_mixer_drain(mixer,end,&output,Output::write)&&output.pcm.size()==8000,"waveform drain failed");
+  require(mon_wav_mixer_waveform(mixer,&snapshot),"waveform snapshot failed");
+  require(snapshot.available&&snapshot.origin_ns==start&&snapshot.first_bin==0&&snapshot.count==2,
+    "waveform origin or bin range differs");
+  require(snapshot.microphone[0]==500&&snapshot.microphone[1]==500&&snapshot.system[0]==-1&&snapshot.system[1]==-1,
+    "waveform values differ from the saved audio");
+  require(snapshot.has_quiet&&snapshot.quiet_through_ns==end,"quiet frontier missing");
+  require(!mon_wav_mixer_advance_quiet(mixer,0,5,end,true)&&!mon_wav_mixer_advance_quiet(nullptr,1,0,end,true),
+    "quiet barrier accepted the microphone or NULL");
+}
+
 int main(){try{
   auto* mixer=mon_wav_mixer_new();require(mixer,"mixer unavailable");
   struct Free {LiveMixer* value;~Free(){mon_wav_mixer_free(value);}} free{mixer};
@@ -82,6 +109,7 @@ int main(){try{
     require(clock_mixer.value,"clock mixer unavailable");
     disparate_wasapi_clocks_keep_live_wav_progressing(clock_mixer.value,switch_at);
   }
+  waveform_snapshot_through_ffi();
   std::cout<<"live WAV C ABI: ordered barriers, interval gain, gap provenance and closure passed\n";
   return 0;
 }catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}}
