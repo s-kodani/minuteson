@@ -146,6 +146,23 @@ class NativeCiTests(unittest.TestCase):
             self.assertNotIn("--filterset", command)
             self.assertNotIn("--test-threads", command)
 
+    def test_a_test_binary_rewritten_after_the_build_is_reported_without_failing(self):
+        report = self.root / "diagnostics/rust-tests.json"
+        message = {"reason": "compiler-artifact", "profile": {"test": True},
+                   "executable": str(self.executable)}
+        built_ns = self.executable.stat().st_mtime_ns
+        for rewrite, expected in ((False, []), (True, ["test binary.exe"])):
+            def run(command, **options):
+                if rewrite and command[2] == "list":
+                    os.utime(self.executable, ns=(built_ns, built_ns + 1_000_000_000))
+                return self.run_command(command, **options)
+            output = io.StringIO()
+            with self.subTest(rewrite=rewrite), self.cargo([message]), redirect_stdout(output), \
+                    patch.object(native.subprocess, "run", side_effect=run):
+                self.assertEqual(native.run_native_tests(self.root, timings_json=report), 0)
+                self.assertEqual(json.loads(report.read_text())["rebuiltAfterBuild"], expected)
+                self.assertEqual("::warning::" in output.getvalue(), rewrite)
+
     def test_build_failure_preserves_exit_code_and_never_lists_or_runs_tests(self):
         with self.cargo(code=101):
             self.assertEqual(self.run_native(swift_fixture=True), 101)

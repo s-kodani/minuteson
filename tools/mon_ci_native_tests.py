@@ -167,6 +167,19 @@ def run_tests(repository, selection, options, *, report, destination, metrics):
                 print(f"[rust-tests] Cannot stage the JUnit report: {error}", file=sys.stderr)
 
 
+def modification_times(paths):
+    return {path: path.stat().st_mtime_ns if path.is_file() else None for path in paths}
+
+
+def report_rebuilds(built, metrics):
+    """nextest builds again before it lists or runs; say so if that rewrote a test binary."""
+    changed = modification_times(built)
+    metrics["rebuiltAfterBuild"] = sorted(path.name for path in built if changed[path] != built[path])
+    if metrics["rebuiltAfterBuild"]:
+        print("::warning::[rust-tests] Rebuilt after the build step: "
+              f"{', '.join(metrics['rebuiltAfterBuild'])}. See docs/guides/testing.md.", flush=True)
+
+
 @contextmanager
 def measured_phase(metrics, name):
     started = time.monotonic()
@@ -262,6 +275,7 @@ def _run_native_tests(repository, swift_fixture, suite, all_targets, threads, me
         collect("build", timing_started_ns)
     if code:
         return code
+    built = modification_times(executables)
     started = time.monotonic()
     try:
         filterset = suites_module().filterset(suite)
@@ -306,6 +320,7 @@ def _run_native_tests(repository, swift_fixture, suite, all_targets, threads, me
         return 0
     finally:
         metrics["executionSeconds"] = time.monotonic() - started
+        report_rebuilds(built, metrics)
 
 
 def run_native_tests(root=None, swift_fixture=False, *, suite="full", all_targets=False,
@@ -322,7 +337,7 @@ def run_native_tests(root=None, swift_fixture=False, *, suite="full", all_target
     metrics = {"schemaVersion": 2, "suite": suite,
                "platform": f"{host.system}-{host.release}-{host.machine}",
                "cpuCount": os.cpu_count(), "allTargets": all_targets, "threads": threads,
-               "buildSeconds": 0,
+               "buildSeconds": 0, "rebuiltAfterBuild": [],
                "phaseSeconds": {name: 0 for name in ("diagnosticContext", "inventory", "tests",
                                                      "swiftFixture", "docTests")},
                "executionSeconds": 0, "exitCode": 1}
