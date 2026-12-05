@@ -105,7 +105,7 @@ CIとWindowsのネイティブ検査（`tools/mon_ci_native_tests.py`）は、�
 
 quick・heavyはスイート定義から作ったfiltersetで選び、実行前にnextestの一覧が定義どおりの選択になることを確かめます。1件の失敗では打ち切らず、失敗の自動再試行は行いません。長時間のテストは[nextestの設定](../../.config/nextest.toml)で最初に開始します。Swiftのfixtureは、同じビルドからignoredの2件だけを実行します。
 
-手元で実行するには、先にcargo-nextestを入れます。[公式の配布済みバイナリ](https://nexte.st/docs/installation/pre-built-binaries/)を使うか、`cargo install --locked cargo-nextest --version 0.9.152`でビルドします。版は[nextestの設定](../../.config/nextest.toml)の`nextest-version`以上が必要で、CIの版は[DevSecOps運用](devsecops.md#ローカル検査)のとおり固定します。
+手元で実行するには、先にcargo-nextestを入れます。[公式の配布済みバイナリ](https://nexte.st/docs/installation/pre-built-binaries/)を使うか、`cargo install --locked cargo-nextest --version 0.9.152`でビルドします。版は[nextestの設定](../../.config/nextest.toml)の`nextest-version`以上が必要で、CIの版は[DevSecOps運用](devsecops.md#検査ツールの固定と更新)のとおり固定します。
 
 `--timings-json`を指定すると、ビルドと実行の時間のJSON、Cargo timings、テストごとの時間を含むJUnit（`junit/tests.xml`、Swiftのfixtureは`junit/swift.xml`）を同じフォルダーに残します。CIでは各OSの`rust-tests-<OS>`成果物で確認できます。
 

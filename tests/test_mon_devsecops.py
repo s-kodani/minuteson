@@ -1013,6 +1013,126 @@ class RustShadowScopeTests(unittest.TestCase):
         self.assertEqual(jobs["gate"]["needs"], ["changes", "python", "frontend", "browser", "native"])
 
 
+class SecurityToolPinTests(unittest.TestCase):
+    """Scanners come from standard, pinned sources; the checks and stop conditions stay."""
+
+    def setUp(self):
+        self.workflows = {path.name: yaml.safe_load(path.read_text(encoding="utf-8"))
+                          for path in (release.ROOT / ".github/workflows").glob("*.yml")}
+        self.policy = self.workflows["security.yml"]["jobs"]["policy"]
+        self.steps = {step.get("name"): step for step in self.policy["steps"]}
+
+    def scans(self, base):
+        selected = []
+        for name in ("Redacted secret scan of the PR commits", "Redacted secret scan of the full history"):
+            condition = self.steps[name]["if"].removeprefix("${{ ").removesuffix(" }}")
+            self.assertIn(condition, ("github.event.pull_request.base.sha",
+                                      "!github.event.pull_request.base.sha"))
+            if bool(base) != condition.startswith("!"):
+                selected.append(self.steps[name])
+        return selected
+
+    def test_container_actions_are_digest_pinned_and_only_run_on_linux_runners(self):
+        images = []
+        for workflow, definition in self.workflows.items():
+            for job in definition["jobs"].values():
+                for step in job.get("steps", []):
+                    uses = step.get("uses", "")
+                    if uses.startswith("docker://"):
+                        with self.subTest(workflow=workflow, image=uses):
+                            self.assertEqual(job["runs-on"], "ubuntu-24.04")
+                            self.assertRegex(uses, r"\Adocker://[a-z0-9./-]+:v?\d+\.\d+\.\d+@sha256:[0-9a-f]{64}\Z")
+                        images.append(uses.removeprefix("docker://").split(":")[0])
+        self.assertEqual(sorted(images), ["ghcr.io/gitleaks/gitleaks", "ghcr.io/gitleaks/gitleaks",
+                                          "rhysd/actionlint"])
+
+    def test_actionlint_keeps_the_checks_of_the_previous_runner_install(self):
+        step = self.steps["Workflow validation"]
+        self.assertTrue(step["uses"].startswith("docker://rhysd/actionlint:"))
+        # shellcheck stays off; the image's pyflakes was not available to the previous binary.
+        self.assertEqual(step["with"], {"args": "-shellcheck= -pyflakes="})
+        self.assertNotIn("if", step)
+        self.assertEqual(self.steps["Exception policy validation"]["run"], "python tools/mon_security.py exceptions")
+
+    def test_gitleaks_scans_pr_commits_or_the_full_history_with_the_same_arguments(self):
+        checkout = self.policy["steps"][0]
+        self.assertEqual(checkout["with"]["fetch-depth"], 0)
+        base = "github.event.pull_request.base.sha"
+        pull, = self.scans(base=SHA)
+        full, = self.scans(base=None)
+        arguments = "git --redact=100 --config .gitleaks.toml"
+        self.assertEqual(full["with"], {"args": arguments})
+        self.assertEqual(pull["with"], {"args": arguments + f" --log-opts=${{{{ {base} }}}}..${{{{ github.event.pull_request.head.sha }}}}"})
+        for step in (pull, full):
+            # The container runs as root over the runner's checkout; Git must trust it.
+            self.assertEqual(step["env"], {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "safe.directory",
+                                           "GIT_CONFIG_VALUE_0": "/github/workspace"})
+        self.assertEqual(pull["uses"], full["uses"])
+
+    def test_osv_scanner_comes_from_the_pinned_action_before_the_unchanged_gate(self):
+        names = [step.get("name") for step in self.policy["steps"]]
+        install = self.steps["Install pinned OSV-Scanner"]
+        scan = self.steps["Dependency and native-engine vulnerabilities"]
+        self.assertRegex(install["uses"], r"\Ataiki-e/install-action@[0-9a-f]{40}\Z")
+        self.assertEqual(install["with"]["fallback"], "none")
+        self.assertRegex(install["with"]["tool"], r"\Aosv-scanner@\d+\.\d+\.\d+\Z")
+        self.assertEqual(install["if"], scan["if"])
+        self.assertEqual(scan["run"], "python tools/mon_security.py scan")
+        self.assertLess(names.index("Install pinned OSV-Scanner"),
+                        names.index("Dependency and native-engine vulnerabilities"))
+
+    def test_the_custom_downloader_is_gone(self):
+        self.assertFalse((release.ROOT / "tools/mon_ci_tools.py").exists())
+        self.assertFalse((release.ROOT / "tools/security-tools.json").exists())
+        for path in [release.ROOT / "Makefile", *(release.ROOT / ".github/workflows").glob("*.yml")]:
+            with self.subTest(path=path.name):
+                text = path.read_text(encoding="utf-8")
+                self.assertNotIn("mon_ci_tools", text)
+                self.assertNotIn(".cache/security-tools", text)
+
+    def test_local_check_requires_the_pinned_versions_before_scanning(self):
+        makefile = (release.ROOT / "Makefile").read_text(encoding="utf-8")
+        recipe = makefile.split("\ncheck-security:\n", 1)[1].split("\n\n", 1)[0]
+        self.assertEqual([line.strip() for line in recipe.splitlines()], [
+            "python3 tools/mon_security.py tools",
+            "actionlint -shellcheck=''",
+            "gitleaks git --redact=100 --config .gitleaks.toml",
+            "python3 tools/mon_security.py scan",
+        ])
+        pinned = security.pinned_versions()
+        self.assertEqual(set(pinned), {"actionlint", "gitleaks", "osv-scanner"})
+        outputs = {"actionlint": f"{pinned['actionlint']}\ninstalled by downloading from release page\n",
+                   "gitleaks": f"{pinned['gitleaks']}\n",
+                   "osv-scanner": f"osv-scanner version: {pinned['osv-scanner']}\nosv-scalibr version: 0.0.1\n"}
+
+        def answer(command, **_):
+            return subprocess.CompletedProcess(command, 0, outputs[command[0]])
+        with patch.object(security.subprocess, "run", side_effect=answer):
+            self.assertEqual(security.check_tools(), pinned)
+        outputs["gitleaks"] = "8.0.0\n"
+        del outputs["actionlint"]
+
+        def missing(command, **options):
+            if command[0] not in outputs:
+                raise FileNotFoundError(command[0])
+            return answer(command, **options)
+        with patch.object(security.subprocess, "run", side_effect=missing):
+            with self.assertRaises(ValueError) as raised:
+                security.check_tools()
+        message = str(raised.exception)
+        self.assertIn(f"gitleaks {pinned['gitleaks']} is required (found 8.0.0)", message)
+        self.assertIn(f"https://github.com/gitleaks/gitleaks/releases/tag/v{pinned['gitleaks']}", message)
+        self.assertIn(f"actionlint {pinned['actionlint']} is required (not found on PATH)", message)
+        self.assertNotIn("osv-scanner", message)
+
+    def test_dependency_scan_uses_the_scanner_on_the_search_path(self):
+        with tempfile.TemporaryDirectory() as temporary, patch.object(
+                security.subprocess, "run", return_value=subprocess.CompletedProcess([], 127)) as run:
+            with self.assertRaisesRegex(ValueError, "OSV scanner failed"):
+                security.scan(Path(temporary) / "output", root=Path(temporary))
+        self.assertEqual(run.call_args.args[0][:2], ["osv-scanner", "scan"])
+
+
 class DocumentationTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()

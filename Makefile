@@ -133,7 +133,7 @@ check-docs:
 	python3 tools/mon_docs.py
 
 check-security:
-	python3 tools/mon_ci_tools.py
-	.cache/security-tools/actionlint -shellcheck=''
-	.cache/security-tools/gitleaks git --redact=100 --config .gitleaks.toml
+	python3 tools/mon_security.py tools
+	actionlint -shellcheck=''
+	gitleaks git --redact=100 --config .gitleaks.toml
 	python3 tools/mon_security.py scan

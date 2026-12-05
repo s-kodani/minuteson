@@ -54,7 +54,25 @@ make check-docs
 make check-security
 ```
 
-`check-security`は固定版スキャナーを取得し、コミット済みのSHA-256と照合して利用します。ネットワーク接続が必要です。CodeQLの全言語解析はGitHub CIで実行し、ローカルの依存・秘密情報検査と区別します。ツール版とハッシュの正本は[検査ツール定義](../../tools/security-tools.json)です。CIのRustテストを実行するcargo-nextest（Apache-2.0 OR MIT、配布物に含まない）は、コミットSHAで固定した[taiki-e/install-action](https://github.com/taiki-e/install-action)で版を指定して取得します。Actionは固定したコミットに含まれる一覧のSHA-256でバイナリを照合し、一覧にない版を別の方法で入れないように`fallback: none`にします。ActionはDependabotで更新します。nextestの版は自動では更新されないため、上げるときはワークフローの`tool`と[nextestの設定](../../.config/nextest.toml)の`nextest-version`を合わせます。
+`make check-security`は、PATHにあるactionlint・gitleaks・OSV-Scannerを使います。各公式の配布物（[actionlint](https://github.com/rhysd/actionlint/releases)、[gitleaks](https://github.com/gitleaks/gitleaks/releases)、[OSV-Scanner](https://github.com/google/osv-scanner/releases)）から、[セキュリティのワークフロー](../../.github/workflows/security.yml)で固定した版を入れます。版が違う場合や見つからない場合は、必要な版と公式の配布ページを表示して、検査の前に停止します。OSV-Scannerの検査にはネットワーク接続が必要です。CodeQLの全言語解析はGitHub CIで実行し、ローカルの依存・秘密情報検査と区別します。
+
+## 検査ツールの固定と更新
+
+版の正本は各ワークフローです。独自の取得スクリプトは使いません。
+
+| ツール | CIでの入れ方と固定 | 更新 |
+| --- | --- | --- |
+| actionlint | 公式のDockerイメージ`rhysd/actionlint`を版とダイジェストで指定。`-shellcheck= -pyflakes=`でワークフローの構文と式を検査 | 手動 |
+| gitleaks | 公式のDockerイメージ`ghcr.io/gitleaks/gitleaks`を版とダイジェストで指定。checkoutの全履歴（`fetch-depth: 0`）を読めるよう、コンテナ内のGitで作業フォルダーを`safe.directory`にする | 手動 |
+| OSV-Scanner | コミットSHAで固定した[taiki-e/install-action](https://github.com/taiki-e/install-action)の`tool: osv-scanner@版`。Actionに含まれる一覧のSHA-256で照合し、`fallback: none` | ActionはDependabot、版は手動 |
+| cargo-nextest（Rustのテストの実行。Apache-2.0 OR MIT、配布物に含まない） | 同じinstall-actionの`tool: cargo-nextest@版` | ActionはDependabot、版は手動（[nextestの設定](../../.config/nextest.toml)の`nextest-version`も合わせる） |
+
+gitleaksとactionlintのDockerイメージは、コンテナのActionを使うためLinuxのランナー（`ubuntu-24.04`）だけで実行します。Dependabotは`docker://`の参照を更新しないため、毎週の保守で次の手順により確認します。
+
+1. 公式のReleaseで新しい版と変更点を確認します。
+2. `docker buildx imagetools inspect ghcr.io/gitleaks/gitleaks:v<版>`、`docker buildx imagetools inspect rhysd/actionlint:<版>`などで、イメージの索引（index）の`Digest`を確認します。
+3. ワークフローの版とダイジェスト（行末の版のコメントも）を一緒に更新します。OSV-Scannerは`tool`の版を、固定中のinstall-actionの一覧にある版へ更新します。
+4. 手元にも同じ版を入れて`make check-security`を実行し、PRの`Security validation`で検査の件数と停止条件が保たれることを確認します。
 
 ## 検出時の対応と例外
 
