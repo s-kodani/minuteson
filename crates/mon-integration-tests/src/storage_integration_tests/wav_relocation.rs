@@ -1,4 +1,5 @@
-use crate::{bootstrap::Bootstrap, storage::Storage};
+use mon_startup::bootstrap::Bootstrap;
+use mon_storage::storage::Storage;
 use mon_storage::test_support::wav_relocation::*;
 use std::io::Write;
 use std::os::unix::fs::DirBuilderExt;
@@ -6,7 +7,7 @@ use std::path::Path;
 
 fn move_storage(storage: Storage, config: &Path, legacy: &Path, target: &Path) -> Storage {
     if !config.join("bootstrap.json").exists() {
-        crate::bootstrap::set_test_root(config, legacy, storage.root());
+        mon_startup::bootstrap::set_test_root(config, legacy, storage.root());
     }
     let bootstrap = Bootstrap::open(config, legacy).unwrap();
     bootstrap.initialize_for_test(&storage).unwrap();

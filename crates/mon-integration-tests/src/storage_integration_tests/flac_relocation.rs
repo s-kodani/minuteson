@@ -1,19 +1,19 @@
-use crate::storage::Storage;
+use mon_storage::storage::Storage;
 use mon_storage::test_support::flac_relocation::*;
 use serde_json::Value;
 use uuid::Uuid;
 
 fn relocate_pending(storage: Storage, plan_name: &str) -> (tempfile::TempDir, Storage) {
-    use crate::bootstrap::Bootstrap;
+    use mon_startup::bootstrap::Bootstrap;
     let source = storage.root().to_owned();
     let control = tempfile::tempdir().unwrap();
     let control_root = control.path().canonicalize().unwrap();
     let config = control_root.join("config");
     let target = control_root.join("target");
-    crate::bootstrap::set_test_root(&config, &config.join("fixture-app-data"), &source);
+    mon_startup::bootstrap::set_test_root(&config, &config.join("fixture-app-data"), &source);
     let bootstrap = Bootstrap::open(&config, &source).unwrap();
     bootstrap.initialize_for_test(&storage).unwrap();
-    crate::native_fs::private_directories(&target, false).unwrap();
+    mon_native::fs::private_directories(&target, false).unwrap();
     let snapshot = storage.prepare_relocation_snapshot(&|| false).unwrap();
     let revision = bootstrap.view().unwrap().revision;
     let operation = Uuid::new_v4().to_string();
@@ -77,11 +77,11 @@ fn completed_prefix_native_relocation_resumes_same_plan_and_chunk_ids() {
     resumed.verify(&reopened).unwrap();
     drop(resumed);
     let rebound = read_plan(
-        &std::fs::read(crate::native_fs::join(&target, &relative).join(COMPLETED_PLAN)).unwrap(),
+        &std::fs::read(mon_native::fs::join(&target, &relative).join(COMPLETED_PLAN)).unwrap(),
     );
     assert_eq!(rebound, plan);
     assert_eq!(
-        std::fs::read(crate::native_fs::join(&target, &relative).join(COMPLETED_PLAN)).unwrap(),
+        std::fs::read(mon_native::fs::join(&target, &relative).join(COMPLETED_PLAN)).unwrap(),
         plan_bytes
     );
     assert_eq!(
@@ -94,7 +94,7 @@ fn completed_prefix_native_relocation_resumes_same_plan_and_chunk_ids() {
     assert_eq!(canonical.tracks.len(), 1);
     assert_eq!(canonical.tracks[0].kind, "processed");
     assert_eq!(
-        std::fs::read(crate::native_fs::join(&target, &relative).join(COMPLETED_PLAN)).unwrap(),
+        std::fs::read(mon_native::fs::join(&target, &relative).join(COMPLETED_PLAN)).unwrap(),
         plan_bytes
     );
 }
@@ -115,7 +115,7 @@ fn partial_prefix_native_relocation_preserves_legacy_plan_before_direct_wav_resc
     let publication = legacy_partial_publication(&reopened, &review).unwrap();
     publication.verify(&reopened).unwrap();
     drop(publication);
-    let relocated_plan = crate::native_fs::join(reopened.root(), &relative).join(PARTIAL_PLAN);
+    let relocated_plan = mon_native::fs::join(reopened.root(), &relative).join(PARTIAL_PLAN);
     let resumed = read_plan(&std::fs::read(&relocated_plan).unwrap());
     assert_eq!(resumed, plan);
     assert_eq!(std::fs::read(&relocated_plan).unwrap(), plan_bytes);
