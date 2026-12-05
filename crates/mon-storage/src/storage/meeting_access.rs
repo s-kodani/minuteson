@@ -22,6 +22,7 @@ pub struct Availability {
     pub blockers: Vec<Blocker>,
 }
 pub(crate) type Owners = Arc<Mutex<HashMap<String, HashMap<String, Blocker>>>>;
+pub(super) const RECEIPT_HOUSEKEEPING: &str = "receipt_housekeeping";
 pub struct MeetingWork {
     owners: Owners,
     meeting: String,
@@ -129,6 +130,34 @@ impl Storage {
             token,
         })
     }
+    /// Own a meeting only for housekeeping that yields to everything else: no
+    /// other work (playback aside) and no pending meeting or audio deletion.
+    pub(super) fn begin_idle_meeting_work(
+        &self,
+        meeting: &str,
+        kind: &str,
+    ) -> Result<Option<MeetingWork>, String> {
+        let db = self
+            .connection
+            .lock()
+            .map_err(|_| "DBロックを取得できません")?;
+        if reserved(&db, meeting)? || super::deletion::fence::audio_pending(&db, meeting)? {
+            return Ok(None);
+        }
+        // Every admission takes the connection lock first, so the owners cannot
+        // grow between this observation and the registration below.
+        if self
+            .meeting_owners
+            .lock()
+            .map_err(|_| "会議の実行状態を確認できません")?
+            .get(meeting)
+            .is_some_and(|work| work.values().any(|owner| owner.kind != "playback"))
+        {
+            return Ok(None);
+        }
+        self.begin_meeting_work_locked(&db, meeting, kind, None)
+            .map(Some)
+    }
     pub fn meeting_deletion_availability(
         &self,
         ids: &[String],
@@ -150,11 +179,18 @@ impl Storage {
                     return Err("会議IDが不正です".into());
                 }
                 // Playback is stopped and its native handles drained by the explicit
-                // delete action. It must not make that action itself unavailable.
+                // delete action, which also stops receipt housekeeping first.
+                // Neither may make that action itself unavailable.
                 let mut blockers: Vec<_> = owners
                     .get(id)
                     .into_iter()
-                    .flat_map(|o| o.values().filter(|b| b.kind != "playback").cloned())
+                    .flat_map(|o| {
+                        o.values()
+                            .filter(|b| {
+                                !matches!(b.kind.as_str(), "playback" | RECEIPT_HOUSEKEEPING)
+                            })
+                            .cloned()
+                    })
                     .collect();
                 if let Err(reason) = self.require_data_writable() {
                     blockers.push(Blocker {
