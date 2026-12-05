@@ -78,7 +78,9 @@ final class CaptureTelemetryPublisher: @unchecked Sendable {
     let now = PCMInputLevel.nowNanoseconds()
     var systemLevel = system.inputLevel.snapshot(at: now)
     if let now {
-      systemLevel = InputLevelTrack.system(systemLevel, snapshot: bins, nowNanoseconds: now)
+      systemLevel = InputLevelTrack.system(
+        systemLevel, snapshot: bins, nowNanoseconds: now,
+        connected: system.systemRecovery?.state == "connected")
     }
     try? InputLevelReport(
       ownerId: owner, revision: revision,

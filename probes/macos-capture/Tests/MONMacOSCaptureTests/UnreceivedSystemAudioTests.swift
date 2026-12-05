@@ -454,8 +454,47 @@ final class UnreceivedSystemAudioTests: XCTestCase, @unchecked Sendable {
     XCTAssertEqual(level.state, "unavailable")
     XCTAssertEqual(
       InputLevelTrack.system(
-        level, snapshot: recording.writer.waveformSnapshot(), nowNanoseconds: now
+        level, snapshot: recording.writer.waveformSnapshot(), nowNanoseconds: now, connected: true
       ).state, "quiet")
+    _ = try? await recording.recorder.stopRecording()
+  }
+
+  func testPublishedQuietEndsAtDisconnectionWhileTheQuietRangeIsStillRecent() async throws {
+    let root = try directory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    // 発行側は実際の時計で無音範囲の新しさを測る。範囲の終わりを少し先に置き、
+    // 切断後の発行でも1秒以内に保つ。
+    let origin = try XCTUnwrap(PCMInputLevel.nowNanoseconds()) + 3 * second
+    let recording = try QuietRecording(root: root, origin: origin)
+    try await recording.recorder.start(targetPID: nil)
+    try recording.observe(through: 1 * second)
+    try recording.observe(through: 2 * second)
+    XCTAssertEqual(try recording.systemBins(microphoneSeconds: 2), gap + quiet)
+
+    func published() throws -> (system: String?, quietThrough: Int64) {
+      let writer = recording.writer
+      let recorder = recording.recorder
+      let publisher = CaptureTelemetryPublisher(
+        output: root, owner: UUID().uuidString.lowercased(), publishesStatus: false,
+        snapshots: { (TrackStats(), recorder.snapshot()) },
+        waveform: { writer.waveformSnapshot() })
+      publisher.start()
+      publisher.stop()
+      let value = try XCTUnwrap(
+        JSONSerialization.jsonObject(
+          with: Data(contentsOf: root.appendingPathComponent("input-levels.json")))
+          as? [String: Any])
+      return (
+        (value["system"] as? [String: Any])?["state"] as? String,
+        try XCTUnwrap(writer.waveformSnapshot()).quiet_through_ns)
+    }
+    XCTAssertEqual(try published().system, "quiet")
+    recording.end()
+    XCTAssertEqual(recording.state, "disconnected")
+    let after = try published()
+    XCTAssertGreaterThanOrEqual(
+      after.quietThrough, try XCTUnwrap(PCMInputLevel.nowNanoseconds()) - second)
+    XCTAssertEqual(after.system, "unavailable")
     _ = try? await recording.recorder.stopRecording()
   }
 

@@ -318,8 +318,11 @@ final class InputLevelTests: XCTestCase {
     func measured(_ age: Int64) -> InputLevelTrack {
       InputLevelTrack(state: "measured", windowFrames: 480, ageMs: age, rms: 0.1, peak: 0.3)
     }
-    func state(_ track: InputLevelTrack, _ snapshot: MonWaveformSnapshot?) -> String {
-      InputLevelTrack.system(track, snapshot: snapshot, nowNanoseconds: now).state
+    func state(
+      _ track: InputLevelTrack, _ snapshot: MonWaveformSnapshot?, connected: Bool = true
+    ) -> String {
+      InputLevelTrack.system(track, snapshot: snapshot, nowNanoseconds: now, connected: connected)
+        .state
     }
     XCTAssertEqual(state(.unknown("waiting"), recent), "quiet")
     XCTAssertEqual(state(.unknown("waiting"), old), "waiting")
@@ -329,6 +332,10 @@ final class InputLevelTests: XCTestCase {
     // 取得し直しで無効になった音量値も、無音範囲が新しければ quiet にする。
     XCTAssertEqual(state(.unknown("unavailable"), recent), "quiet")
     XCTAssertEqual(state(.unknown("unavailable"), old), "unavailable")
+    // 切断した直後は、直前の無音範囲が1秒以内でも quiet にしない。
+    XCTAssertEqual(state(.unknown("unavailable"), recent, connected: false), "unavailable")
+    XCTAssertEqual(state(.unknown("waiting"), recent, connected: false), "waiting")
+    XCTAssertEqual(state(measured(1001), recent, connected: false), "measured")
     // 無音の記録がない場合と、5秒テスト（波形なし）と原点の確定前。
     XCTAssertEqual(state(.unknown("waiting"), waveform(microphone: [], system: [])), "waiting")
     XCTAssertEqual(state(.unknown("waiting"), nil), "waiting")
@@ -336,7 +343,9 @@ final class InputLevelTests: XCTestCase {
     unavailable.available = false
     XCTAssertEqual(state(.unknown("waiting"), unavailable), "waiting")
     XCTAssertEqual(
-      try json(InputLevelTrack.system(measured(1001), snapshot: recent, nowNanoseconds: now)),
+      try json(
+        InputLevelTrack.system(
+          measured(1001), snapshot: recent, nowNanoseconds: now, connected: true)),
       [
         "state": "quiet", "windowFrames": NSNull(), "ageMs": NSNull(), "rms": NSNull(),
         "peak": NSNull(),
@@ -352,9 +361,13 @@ final class InputLevelTests: XCTestCase {
     let snapshot = waveform(
       microphone: [5], system: [-1], firstBin: 3, origin: now - 2_000_000_000,
       quietThrough: now + 5_000_000_000)
+    var connected = TrackStats()
+    connected.systemRecovery = .init(
+      state: "connected", sourceEpoch: 1, interruptions: 0, reason: nil)
+    let system = connected
     let publisher = CaptureTelemetryPublisher(
       output: directory, owner: owner, publishesStatus: false,
-      snapshots: { (TrackStats(), TrackStats()) }, waveform: { snapshot })
+      snapshots: { (TrackStats(), system) }, waveform: { snapshot })
     publisher.start()
     publisher.stop()
     let fields = try XCTUnwrap(
