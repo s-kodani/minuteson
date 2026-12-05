@@ -261,7 +261,7 @@ enum CaptureSession {
           snapshots: { (mic.snapshot(), standalone ? tap.snapshot() : system.snapshot()) },
           journal: {
             if let inputEvents { try? journalStatus?.publish(inputEvents.persistence()) }
-          })
+          }, waveform: { [liveWav] in liveWav?.waveformSnapshot() })
         telemetry?.start()
       }
       if options.stopOnFile {

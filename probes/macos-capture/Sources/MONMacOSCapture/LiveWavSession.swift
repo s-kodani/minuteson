@@ -74,6 +74,8 @@ final class LiveWavSession: @unchecked Sendable {
   private var credits: [Credit] = []
   private var finished = false
   private var callbackError: Error?
+  /// DSP の所有キューが写し取り、`lock` で保護する。発行側は DSP を待たない。
+  private var waveform: MonWaveformSnapshot?
 
   init(
     output: URL, owner: String, commits: RawSegmentCommitWorker,
@@ -129,6 +131,8 @@ final class LiveWavSession: @unchecked Sendable {
   var failureDetail: String? { lock.withLock { failure?.detail } }
   var recoversCapacity: Bool { persistent }
   func snapshot() -> SingleWavStatus { lock.withLock { status } }
+  /// 直近の合成後に写し取った波形区間。5秒テストの短い WAV では持たない。
+  func waveformSnapshot() -> MonWaveformSnapshot? { lock.withLock { waveform } }
   func requireHealthy() throws {
     if let failure = lock.withLock({ failure }) { throw failure }
   }
@@ -207,13 +211,16 @@ final class LiveWavSession: @unchecked Sendable {
 
   /// A FIFO observation follows every PCM callback already admitted by this
   /// lane. It must never be issued by a timer directly against the mixer.
-  func observeUnreceived(lane: String, through: Int64) throws {
+  /// `quiet` は、PC 音声の取得が接続し続けていて進める範囲に再生がないと、録音側が
+  /// 確かめた場合だけ指定する。波形にだけ使い、マイクでは無視する。
+  func observeUnreceived(lane: String, through: Int64, quiet: Bool = false) throws {
     try dsp.sync {
       try requireHealthy()
       guard !finished, onlyLane == nil else { return }
       let lane = index(lane)
       let through = max(through, ends[Int(lane)])
-      guard mon_wav_mixer_advance(mixer, lane, sequence[Int(lane)], through) else {
+      let quiet = quiet && lane == 1
+      guard mon_wav_mixer_advance_quiet(mixer, lane, sequence[Int(lane)], through, quiet) else {
         throw WavInputError(code: MonWavOrder)
       }
       ends[Int(lane)] = through
@@ -309,6 +316,14 @@ final class LiveWavSession: @unchecked Sendable {
       }
     if let callbackError { throw callbackError }
     guard success else { throw ProbeError.capture("WAV timestamp ordering failed") }
+    if persistent { cacheWaveform() }
+  }
+
+  /// 合成処理を変更する呼び出しと同じ DSP の所有キューでだけ呼ぶ。
+  private func cacheWaveform() {
+    var value = MonWaveformSnapshot()
+    guard mon_wav_mixer_waveform(mixer, &value) else { return }
+    lock.withLock { waveform = value }
   }
 
   private func elapsedNanoseconds() throws -> UInt64? {
