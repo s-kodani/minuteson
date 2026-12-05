@@ -6,7 +6,7 @@ edition = "2021"
 publish = false
 
 [features]
-test-support = []
+test-support = ["mon-storage/test-support"]
 
 [dependencies]
 mon-core = { path = "../mon-core" }

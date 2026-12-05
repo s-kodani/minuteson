@@ -1,6 +1,7 @@
 //! Repeated moves through held snapshots, real placement ownership and cold
 //! bootstrap admission. All data is synthetic; selection uses production code.
 use super::*;
+pub(super) use crate::bootstrap::native_fixture::select_current;
 use crate::storage::deletion::relocation::receiver::{
     synthetic_consent_record, synthetic_keep_meeting, synthetic_restored_audio_operation,
 };
@@ -12,46 +13,6 @@ fn target(f: &NativeFixture) -> PathBuf {
         .create(&path)
         .unwrap();
     path.canonicalize().unwrap()
-}
-
-pub(super) fn select_current(b: &Bootstrap, storage: &Storage, target: &Path) -> serde_json::Value {
-    let snapshot = storage
-        .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
-        .unwrap();
-    let operation = Uuid::new_v4().to_string();
-    b.begin_move(
-        &operation,
-        &Uuid::new_v4().to_string(),
-        target,
-        snapshot.manifest_hash(),
-        b.view().unwrap().revision,
-    )
-    .unwrap();
-    let mut p = b.pending_placement_for_test(&operation, &snapshot).unwrap();
-    p.copy(&snapshot, &crate::test_support::never_cancelled)
-        .unwrap();
-    let h = snapshot
-        .prepare_control_handoff(&crate::test_support::never_cancelled)
-        .unwrap();
-    let control: serde_json::Value = serde_json::from_slice(h.bytes()).unwrap();
-    p.install_history(&h, &crate::test_support::never_cancelled)
-        .unwrap();
-    p.inspect_deletion_handoff(&h, &crate::test_support::never_cancelled)
-        .unwrap()
-        .require_clean()
-        .unwrap();
-    let confirmation = p.confirmation_id_for_test().to_owned();
-    let selected = p
-        .activate_for_restart(
-            &h,
-            &confirmation,
-            b.view().unwrap().revision,
-            &crate::test_support::never_cancelled,
-        )
-        .unwrap();
-    assert_eq!(selected.meeting_root, target);
-    assert!(selected.restart_required && storage.restart_required());
-    control
 }
 
 fn record<'a>(control: &'a serde_json::Value, operation: &str) -> &'a serde_json::Value {
@@ -88,7 +49,7 @@ fn delete_current(storage: &Storage) -> String {
         operations::Prepared::fresh(storage, &meeting.id, &crate::test_support::never_cancelled)
             .unwrap();
     let operation = p.preview().operation_id;
-    let lease = AnalysisController::default()
+    let lease = Admission::default()
         .begin_data_maintenance(false, false, &crate::test_support::never_cancelled)
         .unwrap();
     assert!(
@@ -184,7 +145,7 @@ fn assert_kept_current(
         std::fs::read(current.join(&f.audio)).unwrap(),
         b"SYNTHETIC AUDIO"
     );
-    let lease = AnalysisController::default()
+    let lease = Admission::default()
         .begin_data_maintenance(false, false, &crate::test_support::never_cancelled)
         .unwrap();
     assert!(audio::intent::removal::start(
@@ -318,7 +279,7 @@ fn deletion_repeat_moves_full_supersession_and_new_current_consent_preserve_all_
         let (b, storage) = f.open();
         assert!(storage.data_write_blocked());
         assert_eq!(synthetic_meeting_reconfirmation_records(&storage), recorded);
-        let controller = AnalysisController::default();
+        let controller = Admission::default();
         let mut p =
             operations::Prepared::pending(&storage, &op, &crate::test_support::never_cancelled)
                 .unwrap();
@@ -428,7 +389,7 @@ fn deletion_repeat_moves_restored_unavailable_audio_and_supersession_survive_reb
                 &crate::test_support::never_cancelled,
             )
             .unwrap();
-            let lease = AnalysisController::default()
+            let lease = Admission::default()
                 .begin_data_maintenance(false, false, &crate::test_support::never_cancelled)
                 .unwrap();
             assert!(
@@ -500,7 +461,7 @@ fn deletion_repeat_moves_models_keep_native_root_and_never_reuse_moved_consent()
         if !completed {
             assert_eq!(std::fs::read(&file).unwrap(), b"SYNTHETIC MODEL");
         }
-        let lease = AnalysisController::default()
+        let lease = Admission::default()
             .begin_model_deletion(false, false, &crate::test_support::never_cancelled)
             .unwrap();
         assert!(models::intent::removal::start(

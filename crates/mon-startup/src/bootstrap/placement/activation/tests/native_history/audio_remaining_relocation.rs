@@ -1,12 +1,12 @@
 //! Owned copies and real cold Bootstrap; only synthetic audio and private DBs.
 //! Production cutover retains all typed history and current-consent checks.
 use super::*;
-use crate::analysis_worker::data_maintenance::DataMaintenanceLease;
 use crate::storage::deletion::relocation::receiver::synthetic_audio_operation_record;
 use audio::intent::{self, reconfirmation, removal::renewal};
+use mon_admission::data_maintenance::DataMaintenanceLease;
 
 fn owner(storage: &Storage, operation: &str) -> DataMaintenanceLease {
-    AnalysisController::default()
+    Admission::default()
         .begin_audio_deletion_maintenance(
             storage,
             operation,
@@ -386,7 +386,7 @@ fn audio_remaining_relocation_long_history_survives_full_purge_and_two_owned_mov
             )
         })
         .collect();
-    let lease = AnalysisController::default()
+    let lease = Admission::default()
         .begin_data_maintenance(false, false, &crate::test_support::never_cancelled)
         .unwrap();
     let mut prepared =
@@ -475,7 +475,7 @@ fn audio_remaining_relocation_fences_changed_audit_progress_without_native_recor
         .items
         .iter()
         .any(|i| i.operation_id == child && !i.review_allowed && i.error_message.is_some()));
-    assert!(AnalysisController::default()
+    assert!(Admission::default()
         .begin_audio_deletion_maintenance(
             &storage,
             &child,
@@ -484,7 +484,7 @@ fn audio_remaining_relocation_fences_changed_audit_progress_without_native_recor
             &crate::test_support::never_cancelled
         )
         .is_err());
-    let lease = AnalysisController::default()
+    let lease = Admission::default()
         .begin_data_maintenance(false, false, &crate::test_support::never_cancelled)
         .unwrap();
     assert!(audio::operations::Prepared::pending(

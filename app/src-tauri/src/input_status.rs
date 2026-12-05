@@ -7,7 +7,7 @@ pub(crate) mod diagnostics;
 pub(crate) use mon_recording::input_status::archived::{
     Acknowledge, ArchivedInputs, Target, PAUSED,
 };
-#[cfg(test)]
+#[cfg(all(test, windows))]
 pub(crate) use mon_recording::input_status::journal;
 pub(crate) use mon_recording::input_status::{
     archived, notice_window_visible, persistence, queue, Receipt, Snapshot, StatusReader,

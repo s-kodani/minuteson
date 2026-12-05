@@ -2691,10 +2691,13 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "libc",
+ "mon-admission",
  "mon-contracts",
  "mon-core",
  "mon-media",
+ "mon-models",
  "mon-native",
+ "mon-recording",
  "mon-storage",
  "rusqlite",
  "serde",

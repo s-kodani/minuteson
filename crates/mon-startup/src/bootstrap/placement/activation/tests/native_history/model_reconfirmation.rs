@@ -28,11 +28,8 @@ fn reappear(file: &Path) {
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(file, b"SYNTHETIC REAPPEARED MODEL").unwrap();
 }
-fn owner(
-    storage: &Storage,
-    op: &str,
-) -> crate::analysis_worker::data_maintenance::DataMaintenanceLease {
-    AnalysisController::default()
+fn owner(storage: &Storage, op: &str) -> mon_admission::data_maintenance::DataMaintenanceLease {
+    Admission::default()
         .begin_model_deletion_maintenance(
             storage,
             op,
@@ -46,7 +43,7 @@ fn review(
     storage: &Storage,
     root: &Path,
     op: &str,
-    lease: &crate::analysis_worker::data_maintenance::DataMaintenanceLease,
+    lease: &mon_admission::data_maintenance::DataMaintenanceLease,
 ) -> models::operations::Prepared {
     let mut p = models::operations::Prepared::pending(
         storage,
@@ -344,7 +341,7 @@ fn model_relocated_consent_unowned_database_copy_never_gets_review_or_execution(
     let storage = Storage::open(root).unwrap();
     assert!(storage.data_write_blocked());
     let old = synthetic_consent_record(&storage, &op);
-    assert!(AnalysisController::default()
+    assert!(Admission::default()
         .begin_model_deletion_maintenance(
             &storage,
             &op,
@@ -353,7 +350,7 @@ fn model_relocated_consent_unowned_database_copy_never_gets_review_or_execution(
             &crate::test_support::never_cancelled
         )
         .is_err());
-    let lease = AnalysisController::default()
+    let lease = Admission::default()
         .begin_model_deletion(false, false, &crate::test_support::never_cancelled)
         .unwrap();
     assert!(renewal::review(&storage, &op, &lease, &crate::test_support::never_cancelled).is_err());
