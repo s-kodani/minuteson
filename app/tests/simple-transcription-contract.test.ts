@@ -5,6 +5,7 @@ const source = (name: string) => readFileSync(new URL(`../src/${name}`, import.m
 const native = (name: string) => readFileSync(new URL(`../src-tauri/src/${name}`, import.meta.url), "utf8");
 
 const storageSource = (name: string) => readFileSync(new URL(`../../crates/mon-storage/src/${name}`, import.meta.url), "utf8");
+const processingSource = (name: string) => readFileSync(new URL(`../../crates/mon-processing/src/${name}`, import.meta.url), "utf8");
 const mediaSource = (name: string) => readFileSync(new URL(`../../crates/mon-media/src/${name}`, import.meta.url), "utf8");
 test("meeting UI has no candidates, model preferences or global editing options", () => {
   const view = source("analysis.tsx") + source("transcript.tsx");
@@ -61,5 +62,5 @@ test("automatic utterance publication checks ownership and commits head and stag
   assert.match(storage, /publication_state='committed'/);
   assert.match(storage, /UPDATE meetings SET current_analysis_id=\?1/);
   assert.match(storage, /tx.commit\(\)/);
-  assert.match(native("analysis_flow.rs"), /storage\s*\.complete_analysis_flow\(flow, \|\| prepare_followup\(storage\)\)/);
+  assert.match(processingSource("analysis_flow.rs"), /storage\s*\.complete_analysis_flow\(flow, \|\| prepare_followup\(storage\)\)/);
 });

@@ -44,6 +44,7 @@ pub mod minutes_input;
 pub mod minutes_markdown;
 mod minutes_preferences;
 pub mod minutes_prompt_preferences;
+pub mod model_application;
 mod model_checks;
 mod model_metadata;
 mod model_placements;

@@ -31,3 +31,6 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 [dev-dependencies]
 mon-media = { path = "../mon-media", features = ["test-support"] }
 mon-storage = { path = "../mon-storage", features = ["test-support"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+rusqlite = { version = "0.43", features = ["bundled", "backup", "hooks"] }

@@ -1,5 +1,4 @@
 mod analysis_flow;
-mod analysis_preparation;
 mod analysis_worker;
 mod app_updates;
 mod application_close;
@@ -71,6 +70,7 @@ mod startup_recovery_review;
 mod startup_reset;
 mod startup_salvage;
 mod startup_window;
+use mon_processing::analysis_preparation;
 pub(crate) use mon_storage::storage;
 mod storage_commands;
 #[cfg(test)]

@@ -1,5 +1,5 @@
 //! Transient observations. Durable flow/job reads remain authoritative.
-pub(crate) use mon_core::observation::AnalysisPreparationProgress as Progress;
+pub use mon_core::observation::AnalysisPreparationProgress as Progress;
 use std::{
     collections::BTreeMap,
     sync::{Mutex, OnceLock},
@@ -9,12 +9,12 @@ fn entries() -> &'static Mutex<BTreeMap<String, Progress>> {
     static STATE: OnceLock<Mutex<BTreeMap<String, Progress>>> = OnceLock::new();
     STATE.get_or_init(Mutex::default)
 }
-pub(crate) struct Scope {
+pub struct Scope {
     meeting: String,
     operation: String,
     owns: bool,
 }
-pub(crate) fn begin(meeting: &str, operation: &str) -> Scope {
+pub fn begin(meeting: &str, operation: &str) -> Scope {
     let mut owns = false;
     if let Ok(mut entries) = entries().lock() {
         if !entries
@@ -44,7 +44,7 @@ pub(crate) fn begin(meeting: &str, operation: &str) -> Scope {
     }
 }
 
-pub(crate) fn update(
+pub fn update(
     meeting: &str,
     operation: &str,
     phase: &str,
@@ -63,7 +63,7 @@ pub(crate) fn update(
         }
     }
 }
-pub(crate) fn snapshot() -> Vec<Progress> {
+pub fn snapshot() -> Vec<Progress> {
     entries()
         .lock()
         .map(|m| m.values().cloned().collect())
