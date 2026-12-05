@@ -2,6 +2,9 @@ use super::super::fixture::Fixture;
 use super::*;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 
+#[cfg(target_os = "macos")]
+mod native_history;
+
 fn select(f: &Fixture) {
     let s = f
         .storage

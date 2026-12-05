@@ -1,10 +1,8 @@
 //! Production folder confirmation/publication, crash recovery and admission.
 use super::*;
+use crate::bootstrap::{activation_fixture::set_publication_fault, fixture::saved_move_selection};
 use crate::storage::deletion::relocation::receiver::{
     synthetic_all_deletion_evidence as evidence, synthetic_keep_meeting as keep,
-};
-use mon_startup::bootstrap::{
-    activation_fixture::set_publication_fault, fixture::saved_move_selection,
 };
 use std::{io::BufRead, os::unix::process::ExitStatusExt, sync::mpsc, time::Duration};
 
@@ -33,7 +31,7 @@ fn mixed(completed_model: bool) -> (NativeFixture, PathBuf) {
     let mut full =
         operations::Prepared::fresh(storage, &restored, &crate::test_support::never_cancelled)
             .unwrap();
-    let lease = AnalysisController::default()
+    let lease = Admission::default()
         .begin_data_maintenance(false, false, &crate::test_support::never_cancelled)
         .unwrap();
     assert!(

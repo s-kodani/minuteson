@@ -9,7 +9,7 @@ fn purge(storage: &Storage, meeting: &str) {
     let mut p =
         operations::Prepared::fresh(storage, meeting, &crate::test_support::never_cancelled)
             .unwrap();
-    let lease = AnalysisController::default()
+    let lease = Admission::default()
         .begin_data_maintenance(false, false, &crate::test_support::never_cancelled)
         .unwrap();
     assert!(

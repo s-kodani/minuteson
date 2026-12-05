@@ -12,8 +12,8 @@ fn policy() -> intent::Policy {
 fn lease(
     storage: &Storage,
     operation: &str,
-) -> crate::analysis_worker::data_maintenance::DataMaintenanceLease {
-    AnalysisController::default()
+) -> mon_admission::data_maintenance::DataMaintenanceLease {
+    Admission::default()
         .begin_audio_deletion_maintenance(
             storage,
             operation,

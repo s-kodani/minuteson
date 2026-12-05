@@ -47,6 +47,8 @@ mod direct_move;
 pub mod move_recovery;
 #[cfg(any(test, feature = "test-support"))]
 pub mod movement;
+#[cfg(all(target_os = "macos", any(test, feature = "test-support")))]
+pub mod native_fixture;
 #[allow(dead_code)] // Native coordinator/UI and cutover integration follow.
 mod placement;
 #[cfg(all(unix, any(test, feature = "test-support")))]

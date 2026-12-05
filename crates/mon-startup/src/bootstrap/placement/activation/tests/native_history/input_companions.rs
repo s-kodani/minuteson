@@ -1,11 +1,11 @@
 //! Real owned cutovers and cold admission; only synthetic closed-recording
 //! evidence. No device capture, product launch or portability claim.
 use super::*;
-use crate::input_status::journal::RecordingInputHistory;
-use crate::{
-    analysis_worker::data_maintenance::NoticeStorageLease,
-    input_status::archived::{Acknowledge, ArchivedInputs},
-    storage::RecordingConfig,
+use crate::storage::RecordingConfig;
+use mon_admission::data_maintenance::NoticeStorageLease;
+use mon_recording::input_status::{
+    archived::{Acknowledge, ArchivedInputs},
+    journal::RecordingInputHistory,
 };
 use serde_json::{json, Value};
 use std::os::unix::fs::PermissionsExt;
@@ -113,7 +113,7 @@ fn closed_input_companions_two_owned_moves_keep_loss_and_diagnostics_and_fence_o
     for rendered in [false, true] {
         let mut f = NativeFixture::new(false, false);
         let (meeting, owner, source, journal, manifest) = seed(f.storage.as_ref().unwrap());
-        let admission = AnalysisController::default();
+        let admission = Admission::default();
         let original = ArchivedInputs::default();
         let lease = admission.begin_notice_storage().unwrap();
         let initial = row(&original, f.storage.as_ref().unwrap(), &lease, &owner);

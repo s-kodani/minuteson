@@ -13,7 +13,7 @@ fn policy() -> intent::Policy {
     }
 }
 fn keep_new(storage: &Storage, original: &str) -> String {
-    let lease = AnalysisController::default()
+    let lease = Admission::default()
         .begin_audio_deletion_maintenance(
             storage,
             original,
@@ -47,7 +47,7 @@ fn purge(storage: &Storage, meeting: &str) -> String {
         operations::Prepared::fresh(storage, meeting, &crate::test_support::never_cancelled)
             .unwrap();
     let id = prepared.preview().operation_id.clone();
-    let lease = AnalysisController::default()
+    let lease = Admission::default()
         .begin_data_maintenance(false, false, &crate::test_support::never_cancelled)
         .unwrap();
     assert!(
@@ -79,7 +79,7 @@ fn verify_kept(storage: &Storage, kept: &str, expected: &str) {
     assert!(row[1].is_null());
     assert_eq!(row[3], "recovered");
     assert_eq!(row[8], r#"{"version":1,"phase":"audioKeptUnstarted"}"#);
-    assert!(AnalysisController::default()
+    assert!(Admission::default()
         .begin_audio_deletion_maintenance(
             storage,
             kept,
@@ -88,7 +88,7 @@ fn verify_kept(storage: &Storage, kept: &str, expected: &str) {
             &crate::test_support::never_cancelled
         )
         .is_err());
-    let lease = AnalysisController::default()
+    let lease = Admission::default()
         .begin_data_maintenance(false, false, &crate::test_support::never_cancelled)
         .unwrap();
     assert!(
@@ -211,7 +211,7 @@ fn kept_audio_owned_restored_baseline_and_kept_child_survive_purge_cold_start_an
     // Format 8 retains canonical meeting audio, rather than unrelated assets
     // registered against an empty draft. Use a real saved/deleted meeting.
     purge(storage, &f.meeting);
-    crate::storage_integration_tests::fixtures::deleted_current_meeting_for_test(
+    crate::bootstrap::native_fixture::deleted_current_meeting_for_test(
         storage,
         "kept-current-source",
     );
