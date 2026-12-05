@@ -1,0 +1,95 @@
+name: Rust cache experiment cell
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        type: string
+        required: true
+      workspace_crates:
+        type: boolean
+        required: true
+      cold:
+        type: boolean
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/s-kodani/issue-253-cache-benchmark-v2' && (inputs.runner == 'macos-15' || inputs.runner == 'windows-2022')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 120
+    env:
+      PYTHONUTF8: '1'
+      MON_CACHE_COLD: ${{ inputs.cold }}
+      MON_CACHE_WORKSPACE: ${{ inputs.workspace_crates }}
+      MON_CACHE_INCREMENTAL: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Configure scoped Windows CI exclusions
+        if: runner.os == 'Windows'
+        run: tools/configure-windows-ci.ps1 -ReportDevDrive
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # 1.100.1
+        with:
+          toolchain: '1.100.1'
+          components: rustfmt
+      - name: Restore Rust build cache
+        id: rust_cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: . -> app/src-tauri/target
+          prefix-key: mon253-bench-v2-${{ github.run_id }}-${{ github.run_attempt }}
+          shared-key: workspace-${{ inputs.workspace_crates }}
+          cache-workspace-crates: ${{ inputs.workspace_crates }}
+          save-if: ${{ inputs.cold }}
+      - name: Record restored Rust cache
+        env:
+          MON_CI_RUST_CACHE_HIT: ${{ steps.rust_cache.outputs.cache-hit }}
+        run: python tools/mon_ci_cache_benchmark.py restored
+      - name: Install frontend dependencies
+        run: npm ci --prefix app
+      - name: Rust formatting
+        run: cargo fmt --all --check
+      - name: Enable and report NTFS last-access updates on Windows
+        if: runner.os == 'Windows'
+        run: |
+          fsutil behavior set disablelastaccess 0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          fsutil behavior query disablelastaccess
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Shared Rust core tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --workspace --exclude mon-desktop --exclude mon-storage --exclude mon-startup --exclude mon-processing --locked --lib --timings -- --skip recording_segments::tests::four_hour_raw_prefix_exceeds_legacy_chunk_count_without_unbounded_descriptors
+          cp app/src-tauri/target/cargo-timings/cargo-timing.html output/cache-benchmark/core-cargo-timing.html
+      - name: Quick native Rust tests
+        env:
+          MON_CI_RUST_CACHE_HIT: ${{ steps.rust_cache.outputs.cache-hit }}
+          TAURI_CONFIG: '{"bundle":{"resources":null,"externalBin":null,"active":false}}'
+        run: python tools/mon_ci_native_tests.py --suite quick --processes 2 --threads 4 --timings-json output/rust-tests/quick.json
+      - name: Record Rust target before cache save
+        if: always()
+        env:
+          MON_CI_RUST_CACHE_HIT: ${{ steps.rust_cache.outputs.cache-hit }}
+        run: python tools/mon_ci_cache_benchmark.py built
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: rust-cache-${{ inputs.cold && 'cold' || 'warm' }}-${{ inputs.runner }}-workspace-${{ inputs.workspace_crates }}-incremental-0-${{ github.run_attempt }}
+          path: |
+            output/rust-tests/
+            output/cache-benchmark/
+          retention-days: 7

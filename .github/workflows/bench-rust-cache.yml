@@ -1,0 +1,61 @@
+name: Rust cache experiment
+
+on:
+  push:
+    branches: [s-kodani/issue-253-cache-benchmark-v2]
+
+permissions:
+  contents: read
+
+jobs:
+  cold:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2022]
+        workspace_crates: [false, true]
+    name: cold / ${{ matrix.os }} / workspace=${{ matrix.workspace_crates }}
+    uses: ./.github/workflows/bench-rust-cache-cell.yml
+    with:
+      runner: ${{ matrix.os }}
+      workspace_crates: ${{ matrix.workspace_crates }}
+      cold: true
+  warm:
+    needs: cold
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2022]
+        workspace_crates: [false, true]
+    name: warm / ${{ matrix.os }} / workspace=${{ matrix.workspace_crates }}
+    uses: ./.github/workflows/bench-rust-cache-cell.yml
+    with:
+      runner: ${{ matrix.os }}
+      workspace_crates: ${{ matrix.workspace_crates }}
+      cold: false
+  receipt:
+    if: always()
+    needs: [cold, warm]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - name: Record this attempt's jobs and cache archive sizes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          prefix="mon253-bench-v2-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > jobs.json
+          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/caches" -f ref="$GITHUB_REF" -f key="$prefix" -F per_page=100 > caches.json
+          jq -r '.actions_caches[] | "- \(.key): \(.size_in_bytes) bytes"' caches.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-cache-experiment-receipt-${{ github.run_attempt }}
+          path: |
+            jobs.json
+            caches.json
+          if-no-files-found: error
+          retention-days: 7

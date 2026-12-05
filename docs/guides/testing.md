@@ -137,6 +137,20 @@ PRブランチで全件実行を測る場合は、`gh workflow run desktop-platf
 
 Windowsの全件ジョブは、初回のビルドと全件検査・QAインストーラー・MSIX作成に最大180分を確保します。通常ジョブとmacOSの上限は120分です。
 
+### Issue #253 の Rust キャッシュ計測
+
+`s-kodani/issue-253-cache-benchmark-v2` への push で [Rust cache experiment](../../.github/workflows/bench-rust-cache.yml) が起動します。macOS と Windows で `CARGO_INCREMENTAL=0` に固定し、ワークスペース成果物を保存する条件と外部依存だけを保存する条件を比べます。cold 4 ジョブが新規キーに保存し、warm 4 ジョブが同じ SHA を別ランナーで検証します。再試行は全ジョブを対象にします。キーに実行 ID と試行番号が含まれるため、失敗したジョブだけを再実行すると cold で保存したキーを使えません。
+
+receipt の `jobs.json` で待ち時間と復元・テスト・保存の所要時間を確認し、`caches.json` で保存されたアーカイブのバイト数を比較します。各条件の `restored.json` と `built.json` は展開済みの target の容量、`quick.json` と Cargo timings はビルドと実行の内訳を記録します。warm の完全一致を確認し、失敗した組やランナーイメージが変わった組は集計から外します。
+
+計測結果の確認後に、PowerShell で対象の実行 ID と試行番号を指定してキャッシュを整理します。`gh cache list` の出力でブランチと接頭辞を確認してから、表示された ID を個別に削除します。
+
+```powershell
+$ref = 'refs/heads/s-kodani/issue-253-cache-benchmark-v2'
+gh cache list --repo s-kodani/minuteson --ref $ref --key 'mon253-bench-v2-<RUN_ID>-<RUN_ATTEMPT>-' --json id,key,ref,sizeInBytes
+gh cache delete '<CACHE_ID>' --repo s-kodani/minuteson
+```
+
 ## macOSのRust本体とキャッシュ
 
 ```sh
