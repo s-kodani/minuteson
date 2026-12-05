@@ -21,7 +21,7 @@ sources:
 
 ## セキュリティと文書の検査
 
-`make check-docs`と`make check-security`を実行します。準備、検査範囲、例外とCI判定は[DevSecOps運用](devsecops.md)、PRからの流れは[開発フロー](development-workflow.md)を参照してください。
+`make check-docs`と`make check-security`を実行します。`make check-docs`には固定版の[lychee](devsecops.md#文書のリンク検査)が必要です。準備、検査範囲、例外とCI判定は[DevSecOps運用](devsecops.md)、PRからの流れは[開発フロー](development-workflow.md)を参照してください。
 
 ## 通常の検査
 

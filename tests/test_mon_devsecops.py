@@ -18,6 +18,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -1013,18 +1014,26 @@ class DocumentationTests(unittest.TestCase):
         self.guide = self.root / "docs/guide.md"
         self.guide.write_text('---\ntype: Guide\ntitle: Test\ndescription: Test\ntags: [test]\nstatus: stable\nsources:\n  - resource: https://example.com/spec\n---\n# 日本語の見出し\n\n[Self](#日本語の見出し)\n')
 
-    def test_valid_bundle_and_broken_anchor_missing_link_or_orphan(self):
+    def test_valid_bundle_or_orphan(self):
         self.assertEqual(docs.validate(self.root), [])
-        self.guide.write_text(self.guide.read_text() + "\n[Bad](#does-not-exist)\n[Missing](missing.rs)\n")
-        self.assertEqual(len(docs.validate(self.root)), 2)
         (self.root / "docs/orphan.md").write_text(self.guide.read_text())
+        self.assertEqual(len(docs.validate(self.root)), 1)
         self.assertTrue(any("unreachable" in error for error in docs.validate(self.root)))
 
-    def test_invalid_yaml_type_and_escaping_symlink_are_rejected(self):
+    def test_pages_are_reachable_through_directory_and_anchor_links(self):
+        (self.root / "docs/area").mkdir()
+        (self.root / "docs/area/index.md").write_text("# Area\n\n[Page](page.md#日本語の見出し)\n")
+        (self.root / "docs/area/page.md").write_text(self.guide.read_text())
+        self.guide.write_text(self.guide.read_text() + "\n[Area](area/)\n")
+        self.assertEqual(docs.validate(self.root), [])
+
+    def test_link_targets_and_anchors_are_left_to_lychee(self):
+        self.guide.write_text(self.guide.read_text() + "\n[Bad](#does-not-exist)\n[Missing](missing.rs)\n")
+        self.assertEqual(docs.validate(self.root), [])
+
+    def test_invalid_yaml_type_is_rejected(self):
         self.guide.write_text(self.guide.read_text().replace("type: Guide", "type: ''"))
         self.assertTrue(any("type" in error for error in docs.validate(self.root)))
-        self.guide.write_text(self.guide.read_text() + "\n[Escape](../../outside.md)\n")
-        self.assertTrue(any("escaping" in error for error in docs.validate(self.root)))
 
     def test_historical_sources_checked_at_commit_not_current_path(self):
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
@@ -1054,6 +1063,28 @@ class DocumentationTests(unittest.TestCase):
         self.assertTrue(any("code fact file is missing" in error for error in docs.validate(self.root)))
         page.write_text("<p>no facts</p>")
         self.assertTrue(any("missing code-facts" in error for error in docs.validate(self.root)))
+
+
+class DocumentationLinkCheckTests(unittest.TestCase):
+    """CI and make check-docs run the same offline lychee check of local links and anchors."""
+    def test_ci_uses_the_commit_pinned_action_and_version_on_the_same_files_as_make(self):
+        workflow = yaml.safe_load((release.ROOT / ".github/workflows/security.yml").read_text(encoding="utf-8"))
+        steps = workflow["jobs"]["docs"]["steps"]
+        step = next(item for item in steps if item.get("uses", "").startswith("lycheeverse/lychee-action@"))
+        self.assertRegex(step["uses"], r"\Alycheeverse/lychee-action@[0-9a-f]{40}\Z")
+        self.assertRegex(step["with"]["lycheeVersion"], r"\Av\d+\.\d+\.\d+\Z")
+        self.assertNotIn("if", step)
+        self.assertNotIn("fail", step["with"])
+        makefile = (release.ROOT / "Makefile").read_text(encoding="utf-8")
+        recipe = re.search(r"^check-docs:\n((?:\t.*\n)+)", makefile, re.M)[1].splitlines()
+        self.assertEqual(recipe, ["\tpython3 tools/mon_docs.py", "\tlychee " + step["with"]["args"]])
+        guide = (release.ROOT / "docs/guides/devsecops.md").read_text(encoding="utf-8")
+        self.assertIn(step["with"]["lycheeVersion"].removeprefix("v"), guide)
+
+    def test_standard_configuration_checks_only_local_links_with_anchors(self):
+        config = tomllib.loads((release.ROOT / "lychee.toml").read_text(encoding="utf-8"))
+        self.assertEqual(config, {"offline": True, "include_fragments": "anchor-only",
+                                  "index_files": ["index.md", "."], "no_progress": True})
 
 
 class ReleaseTests(unittest.TestCase):
