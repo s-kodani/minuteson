@@ -40,6 +40,8 @@ mon-admission = { path = "../mon-admission", optional = true }
 [dev-dependencies]
 mon-admission = { path = "../mon-admission", features = ["test-support"] }
 mon-models = { path = "../mon-models" }
-mon-recording = { path = "../mon-recording" }
 tempfile = "3"
 mon-storage = { path = "../mon-storage", features = ["test-support"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+mon-recording = { path = "../mon-recording", features = ["test-support"] }
