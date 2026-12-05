@@ -847,10 +847,27 @@ class SecurityPolicyTests(unittest.TestCase):
                        if step.get('uses', '').startswith('github/codeql-action/analyze@'))
         self.assertEqual(analyze['with']['upload'], "${{ inputs.source_ref == '' || inputs.source_ref == github.sha }}")
 
+    def test_desktop_browser_selection_names_real_suites_and_greps_exactly_them(self):
+        # Playwright's --grep silently ignores an alternative that matches no test.
+        names = json.loads(subprocess.run(
+            ["node", "--input-type=module", "-e",
+             "import { browserSuites } from './app/tests/browser-suites.mjs';"
+             "console.log(JSON.stringify(browserSuites.map(([name]) => name)))"],
+            cwd=release.ROOT, capture_output=True, check=True, encoding="utf-8").stdout)
+        listed = {*scope.BROWSER_SMOKE, *(suite for suites in scope.FOCUSED_BROWSER.values() for suite in suites)}
+        self.assertEqual(listed - set(names), set())
+        for path in scope.FOCUSED_BROWSER:
+            with self.subTest(path=path):
+                plan, _ = scope.desktop_plan(scope.select([path]), [("M", path)])
+                # Playwright matches --grep against "<project> <file> <title>".
+                selected = {name for name in names
+                            if re.search(plan["browser_grep"], f"chromium regression.spec.mjs {name}")}
+                self.assertEqual(selected, set(plan["browser_suites"]))
+
     def test_desktop_full_does_not_use_pr_subset(self):
         checks = scope.select([], full=True)
         plan, _ = scope.desktop_plan(checks, None)
-        self.assertEqual(plan['browser_suites'], ())
+        self.assertEqual((plan['browser_suites'], plan['browser_grep']), ((), '.*'))
         self.assertEqual(plan['native_matrix']['include'],
                          [{'os': os, 'scope': 'desktop'} for os in scope.NATIVE_OS])
 
