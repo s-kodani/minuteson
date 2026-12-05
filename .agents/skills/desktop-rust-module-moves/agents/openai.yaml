@@ -1,0 +1,3 @@
+interface:
+  display_name: "Rust のモジュール移動とクレート分割"
+  short_description: "移動先の参照・OS別のコンパイル・テストの件数・CI の絞り込みを確かめる"
