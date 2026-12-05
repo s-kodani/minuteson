@@ -1,10 +1,9 @@
 import {isTauri} from "./ipc.ts";
 import {useEffect,useState} from "react";
-import type {VisibleLevel} from "./input-level-state";
+import {unavailableReading,type VisibleLevel} from "./input-level-state.ts";
 import {startInputLevelPoller,type LevelDisplay} from "./input-level-poller.ts";
 
 type Window="main"|"recorder";
-const unavailable=()=>({microphone:{state:"unavailable"} as VisibleLevel,system:{state:"unavailable"} as VisibleLevel});
 export function useRecordingLevels(owner:string|null,windowLabel:Window){
   return useOwnedLevels(owner,"recording",windowLabel);
 }
@@ -13,18 +12,18 @@ export function useCaptureTestLevels(owner:string|null){
   return useOwnedLevels(owner,"test","main");
 }
 function useOwnedLevels(owner:string|null,kind:"recording"|"test",windowLabel:Window){
-  const [display,setDisplay]=useState<LevelDisplay>({owner:null,revision:null,...unavailable()});
+  const [display,setDisplay]=useState<LevelDisplay>({owner:null,revision:null,...unavailableReading()});
   useEffect(()=>{
-    setDisplay({owner,revision:null,...unavailable()});
+    setDisplay({owner,revision:null,...unavailableReading()});
     if(!owner||!isTauri())return;
     return startInputLevelPoller({owner,kind,windowLabel,onUpdate:setDisplay});
   },[owner,kind,windowLabel]);
-  return display.owner===owner?display:{revision:null,...unavailable()};
+  return display.owner===owner?display:{revision:null,...unavailableReading()};
 }
 
 export function InputLevelMeter({label,level}:{label:string;level:VisibleLevel}){
   if(level.state!=="measured")return <span className="input-level" data-level-state={level.state}>{
-    {waiting:"入力: 音声未受信",unavailable:"入力: 確認できません",stale:"入力: 測定値の更新が止まっています"}[level.state]
+    {quiet:"入力: 無音",waiting:"入力: 音声未受信",unavailable:"入力: 確認できません",stale:"入力: 測定値の更新が止まっています"}[level.state]
   }</span>;
   const db=(value:number|null)=>value===null?"無音":`${value.toFixed(1)} dBFS`;
   const text=`平均 ${db(level.rmsDbFS)} ／ピーク ${db(level.peakDbFS)}`;
