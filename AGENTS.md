@@ -11,6 +11,12 @@
 - Rust のコードを変更したら、コミットの前に `cargo fmt --all` を実行し、`cargo fmt --all --check` が通ることを確認する。CI の `native` ジョブは整形の差分で失敗する。
 - 別の担当（ワーカー）に作業を指示する場合も、この確認を指示に含め、PR を作る前に結果を確かめる。
 
+## 録音データフロー図の保守
+
+- 録音パイプライン（`probes/windows-capture/`、`probes/macos-capture/Sources/`、`crates/mon-core/src/capture/`、`crates/mon-core/src/media/voice.rs`、`crates/mon-capture-ffi/`、録音の保存・回復処理）のふるまいを変える場合は、同じ作業で[録音データフローのアニメーション](docs/diagrams/recording-flow.html)への影響を確認し、必要なら更新する。draw.io・PNG・[録音の仕様](docs/spec/recording.md)と内容をそろえる。
+- 図に表した数値や判定を変えたら、HTML内の`code-facts`も更新する。`make check-docs`が実装との不一致を検出する。
+- 更新が不要な場合は、PRの「ドキュメント」欄に理由を書く。
+
 ## 検証後の後片付け
 
 - 検証用の生成物（テスト一覧、ログ、比較用に展開したソースやその圧縮ファイル、一時的なビルドのターゲット、検証用の補助スクリプトなど）は、作業ごとのフォルダー `output/<作業名>/`（例：`output/issue-255/`）の下に作る。`output/` は `.gitignore` の対象なので、誤ってコミットされない。リポジトリの直下や `tools/` などの管理対象のフォルダーには置かない。
