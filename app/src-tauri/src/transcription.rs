@@ -12,9 +12,13 @@ mod whisper_whole_job {
 use crate::analysis_worker::{job_context::JobContext, runners::JobRunner};
 use crate::storage::JobSnapshot;
 use mon_contracts::ProcessingError;
+#[cfg(all(test, any(windows, target_os = "macos")))]
+pub(crate) use mon_processing::transcription::enqueue_cancellable;
+#[cfg(all(test, windows))]
+pub(crate) use mon_processing::transcription::whisper;
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) use mon_processing::transcription::StartRequest;
-pub(crate) use mon_processing::transcription::{asr, enqueue_cancellable, vad, whisper};
+pub(crate) use mon_processing::transcription::{asr, vad};
 #[cfg(test)]
 pub(crate) use mon_processing::transcription::{process, wave};
 
