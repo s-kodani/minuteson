@@ -18,7 +18,7 @@ mod data_controller;
 mod diarization;
 mod exports;
 mod generation;
-mod gpu;
+use mon_processing::gpu;
 mod import_controller;
 mod input_levels;
 mod input_status;

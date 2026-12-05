@@ -6,8 +6,8 @@ use super::continuous::{Attempt, Mode};
 use super::vad::VadOptions;
 use super::whisper_whole::Device;
 use super::whisper_whole::{self, Backend, DeviceCheck, Progress, Request, ResultFile};
-use crate::analysis_worker::job_context::JobContext;
 use crate::current_formats::{CONTINUOUS_TRANSCRIPTION, WHISPER_WHOLE_MODE};
+use crate::job_context::JobContext;
 use crate::local_engine::{resident::Snapshot, Fingerprint};
 use crate::storage::model_profiles::jobs::{self as managed, Execution};
 use crate::storage::{
@@ -28,6 +28,8 @@ use mon_models::engine::whisper_whole::MAX_INFERENCE_SECONDS;
 use mon_models::engine::whisper_whole::{deadline, Preparation};
 
 pub(super) mod admission;
+#[cfg(any(test, feature = "test-support"))]
+pub use admission::with_forced_v4;
 
 pub(super) fn run(context: &JobContext<'_>, spec: JobSpec) -> Result<Option<String>, String> {
     run_with_worker(context, spec, whisper_whole::run)
@@ -216,7 +218,5 @@ fn run_with_worker(
     result
 }
 
-#[cfg(all(test, any(windows, target_os = "macos")))]
-mod product_comparison;
 #[cfg(test)]
 mod tests;

@@ -1,38 +1,28 @@
-//! Local ASR execution through registered adapters. No shell, network, speaker inference or text
-//! substitutions are involved. The scheduler owns input/output provenance.
-pub(crate) mod asr;
+//! Desktop IPC and integration tests for local ASR.
 pub(crate) mod commands;
-use mon_processing::transcription::continuous;
-mod guard;
-pub(crate) mod reazon_continuous;
-mod recovery;
-pub(crate) mod transducer;
-pub(crate) use mon_processing::transcription::input;
-pub(crate) use recovery::ReviewRange;
-pub(crate) mod vad;
 #[cfg(test)]
-pub(crate) use mon_processing::transcription::wave;
-pub(crate) mod whisper;
-use mon_processing::transcription::whisper_whole;
-pub(crate) mod whisper_whole_job;
-mod windowed_v4;
-mod windows_acceleration;
-
-pub(crate) use mon_contracts::ProcessingError;
-#[cfg(test)]
-pub(crate) use windowed_v4::{enqueue, RetryRequest, StartRequest};
-pub(crate) use windowed_v4::{enqueue_cancellable, RecognitionPolicy};
+mod recovery {
+    mod tests;
+}
+#[cfg(all(test, any(windows, target_os = "macos")))]
+mod whisper_whole_job {
+    mod product_comparison;
+}
 
 use crate::analysis_worker::{job_context::JobContext, runners::JobRunner};
 use crate::storage::JobSnapshot;
+use mon_contracts::ProcessingError;
+pub(crate) use mon_processing::transcription::{asr, enqueue_cancellable, vad, whisper};
 #[cfg(test)]
-use crate::storage::Storage;
+pub(crate) use mon_processing::transcription::{
+    enqueue, process, wave, RetryRequest, StartRequest,
+};
 
 pub(crate) struct Runner;
 
 impl JobRunner for Runner {
     fn run(&self, context: &JobContext<'_>) -> Result<(), ProcessingError> {
-        run(context).map(|_| ())
+        mon_processing::transcription::run(context).map(|_| ())
     }
 
     fn failure_code(&self, job: &JobSnapshot, error: &ProcessingError) -> &'static str {
@@ -41,33 +31,5 @@ impl JobRunner for Runner {
         } else {
             job.kind.failure_code()
         }
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn process(
-    storage: &Storage,
-    job_id: &str,
-    stopping: &impl Fn() -> bool,
-    progress: &impl Fn(JobSnapshot),
-) -> Result<Option<String>, ProcessingError> {
-    run(&JobContext::for_test(storage, job_id, stopping, progress)?)
-}
-
-fn run(context: &JobContext<'_>) -> Result<Option<String>, ProcessingError> {
-    use crate::current_formats::{continuous_transcription, ContinuousMode};
-
-    let (spec, checkpoint) = context.fixed_input()?;
-    match continuous_transcription(&spec.parameters) {
-        Some(ContinuousMode::WhisperWholeInput) => {
-            whisper_whole_job::run(context, spec).map_err(Into::into)
-        }
-        Some(ContinuousMode::ReazonSpeechContinuousVad) => {
-            if checkpoint.is_some_and(|data| data != serde_json::json!({"restart":true})) {
-                return Err("連続 VAD の再試行情報が不正です".into());
-            }
-            reazon_continuous::run(context, spec).map_err(Into::into)
-        }
-        None => windowed_v4::run(context, spec, checkpoint),
     }
 }

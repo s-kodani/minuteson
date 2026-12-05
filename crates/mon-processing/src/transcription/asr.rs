@@ -6,13 +6,13 @@ use crate::local_engine::Fingerprint;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-pub(crate) use mon_contracts::BackendManifest;
+pub use mon_contracts::BackendManifest;
 use mon_models::engine::asr::BuiltIn;
-pub(crate) use mon_models::engine::asr::{engine, BackendBinding, BackendPreferences, Descriptor};
+pub use mon_models::engine::asr::{engine, BackendBinding, BackendPreferences, Descriptor};
 pub use mon_models::engine::asr::{AsrConfig, Segment};
-pub(crate) use mon_models::manifest::{TRANSDUCER, WHISPER};
+pub use mon_models::manifest::{TRANSDUCER, WHISPER};
 
-pub(crate) trait AsrAdapter: Sync {
+pub trait AsrAdapter: Sync {
     fn descriptor(&self) -> Descriptor;
     fn recognition_policy(&self) -> super::RecognitionPolicy {
         super::RecognitionPolicy::AdapterV1
@@ -71,7 +71,7 @@ struct WhisperAdapter;
 struct TransducerAdapter;
 static WHISPER_ADAPTER: WhisperAdapter = WhisperAdapter;
 static TRANSDUCER_ADAPTER: TransducerAdapter = TransducerAdapter;
-pub(crate) fn registry() -> [&'static dyn AsrAdapter; 2] {
+pub fn registry() -> [&'static dyn AsrAdapter; 2] {
     [&WHISPER_ADAPTER, &TRANSDUCER_ADAPTER]
 }
 fn lookup<'a>(
@@ -83,10 +83,10 @@ fn lookup<'a>(
         .find(|a| a.descriptor().id == id)
         .ok_or_else(|| "未対応の文字起こしバックエンドです".into())
 }
-pub(crate) fn find(id: &str) -> Result<&'static dyn AsrAdapter, String> {
+pub fn find(id: &str) -> Result<&'static dyn AsrAdapter, String> {
     lookup(registry(), id)
 }
-pub(crate) fn adapter(config: &AsrConfig) -> Result<&'static dyn AsrAdapter, String> {
+pub fn adapter(config: &AsrConfig) -> Result<&'static dyn AsrAdapter, String> {
     find(config.backend.as_ref().map_or(WHISPER, |b| b.id.as_str()))
 }
 impl AsrAdapter for WhisperAdapter {
@@ -154,7 +154,7 @@ impl AsrAdapter for TransducerAdapter {
     }
 }
 
-pub(crate) use mon_models::engine::asr::worker_binary;
+pub use mon_models::engine::asr::worker_binary;
 
 #[cfg(test)]
 mod tests {
@@ -321,7 +321,7 @@ mod tests {
             .canonicalize()
             .unwrap();
         #[cfg(windows)]
-        let library = crate::windows_runtime::resources()
+        let library = crate::local_engine::resident::windows_runtime_resources()
             .unwrap()
             .join("sherpa/sherpa-onnx-c-api.dll");
         #[cfg(not(windows))]
@@ -331,7 +331,7 @@ mod tests {
         let audio = assets.join("japanese-voiced-test.wav");
         let mut file = std::fs::File::open(&audio).unwrap();
         let length = file.metadata().unwrap().len();
-        let layout = crate::audio::wave::inspect(&mut file, length).unwrap();
+        let layout = mon_media::audio::wave::inspect(&mut file, length).unwrap();
         assert!(layout.frames > 16000);
         for variant in ["int8-fp32", "fp32"] {
             let root = tempfile::tempdir().unwrap();

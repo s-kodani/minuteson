@@ -1,6 +1,8 @@
 pub mod analysis_flow;
 pub mod analysis_worker;
 pub mod diarization;
+pub mod gpu;
+pub mod host_memory;
 pub mod internal_logs;
 pub mod processing_optimization;
 pub mod speaker_completion;

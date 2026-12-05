@@ -34,11 +34,7 @@ struct Token {
     text: String,
 }
 
-pub(crate) fn parse(
-    bytes: &[u8],
-    config: &AsrConfig,
-    duration: i64,
-) -> Result<Vec<Segment>, String> {
+pub fn parse(bytes: &[u8], config: &AsrConfig, duration: i64) -> Result<Vec<Segment>, String> {
     if bytes.len() as u64 > PROCESS_POLICY.result_bytes || duration <= 0 {
         return Err("ASR出力のサイズ・時間が不正です".into());
     }
@@ -86,7 +82,7 @@ pub(crate) fn parse(
     Ok(output.segments)
 }
 
-pub(crate) fn run(
+pub fn run(
     config: &AsrConfig,
     directory: &Path,
     duration: i64,

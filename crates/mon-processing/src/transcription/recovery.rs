@@ -38,7 +38,7 @@ pub(super) struct State {
     remaining: Vec<Range>,
     leaves: Vec<Leaf>,
 }
-pub(crate) use mon_core::job::ReviewRange;
+pub use mon_core::job::ReviewRange;
 
 fn micros(frame: u64) -> i64 {
     (frame * 1_000_000 / RATE) as i64
