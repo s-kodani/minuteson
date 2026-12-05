@@ -71,6 +71,11 @@ pub mod audio_deletion {
     pub use crate::storage::deletion::audio::test_support::*;
 }
 
+#[cfg(all(feature = "test-support", any(unix, windows)))]
+pub mod wav_receipts {
+    pub use crate::storage::recordings::wav::receipts::test_support::*;
+}
+
 #[cfg(all(any(test, feature = "test-support"), unix))]
 pub use crate::storage::test_support::diarization;
 

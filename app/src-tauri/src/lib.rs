@@ -79,6 +79,8 @@ mod storage_commands;
 mod storage_integration_tests;
 mod transcription;
 mod voice;
+#[cfg(any(unix, windows))]
+mod wav_receipt_maintenance;
 #[cfg(target_os = "windows")]
 mod window_chrome;
 mod window_environment;
@@ -460,6 +462,10 @@ pub fn run() {
                     }
                 }
                 internal_logs::phase("application", None, None, "ready", None);
+                #[cfg(any(unix, windows))]
+                if !storage.data_write_blocked() {
+                    wav_receipt_maintenance::run_after_startup(&handle);
+                }
             });
             Ok(())
         })

@@ -381,6 +381,8 @@ impl Storage {
             }) {
                 Ok(_) => {
                     self.clear_startup_diagnostic(&item.meeting_id, "audio_recovery");
+                    #[cfg(any(unix, windows))]
+                    self.retire_saved_wav_receipts(&item.meeting_id);
                     recovered.push(item.session_id.clone());
                     item.phase = "succeeded".into();
                 }

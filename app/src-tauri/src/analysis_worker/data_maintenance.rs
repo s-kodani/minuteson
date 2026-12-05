@@ -24,6 +24,9 @@ pub(crate) struct ExportAdmissionLease {
 pub(super) struct NoticeWriter {
     pub(super) cancel: Arc<AtomicBool>,
     pub(super) meeting: Option<String>,
+    /// File housekeeping stops by itself within one file, so a data operation
+    /// does not report that it is waiting for notification history.
+    housekeeping: bool,
 }
 pub struct NoticeStorageLease {
     state: Arc<Mutex<State>>,
@@ -51,7 +54,7 @@ impl AnalysisController {
         state
             .notice_writers
             .iter()
-            .any(|w| meeting.is_none() || w.meeting.as_deref() == meeting)
+            .any(|w| !w.housekeeping && (meeting.is_none() || w.meeting.as_deref() == meeting))
     }
     pub(crate) fn notice_storage_paused(&self, meeting: Option<&str>) -> bool {
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -531,6 +534,21 @@ impl AnalysisController {
         &self,
         meeting: Option<&str>,
     ) -> Result<Option<NoticeStorageLease>, String> {
+        self.try_begin_meeting_files(meeting, false)
+    }
+    /// The same admission for background housekeeping of one meeting's files.
+    /// The owner must watch `notice_storage_paused` and release when it is set.
+    pub(crate) fn try_begin_housekeeping(
+        &self,
+        meeting: &str,
+    ) -> Result<Option<NoticeStorageLease>, String> {
+        self.try_begin_meeting_files(Some(meeting), true)
+    }
+    fn try_begin_meeting_files(
+        &self,
+        meeting: Option<&str>,
+        housekeeping: bool,
+    ) -> Result<Option<NoticeStorageLease>, String> {
         if meeting.is_some_and(|id| !crate::input_levels::valid_owner(id)) {
             return Err("通知履歴の会議IDが不正です".into());
         }
@@ -557,6 +575,7 @@ impl AnalysisController {
         state.notice_writers.push(NoticeWriter {
             cancel: cancel.clone(),
             meeting: meeting.map(str::to_owned),
+            housekeeping,
         });
         Ok(Some(NoticeStorageLease {
             state: self.state.clone(),

@@ -7,6 +7,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 pub(in crate::storage) mod generations;
+pub mod receipts;
 
 #[cfg(windows)]
 mod windows;
