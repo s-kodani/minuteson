@@ -503,7 +503,7 @@ fn copy_file_to(
 }
 
 impl Storage {
-    #[allow(dead_code)] // Controller/cutover integration follows this primitive.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn prepare_relocation_snapshot(
         &self,
         cancelled: &impl Fn() -> bool,

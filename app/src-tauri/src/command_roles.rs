@@ -64,7 +64,6 @@ pub fn permits(command: &str, role: &str) -> bool {
         "review_pending_audio_deletion" => matches!(role, "main"),
         "get_audio_deletion_paths" => matches!(role, "main"),
         "get_storage_bootstrap" => matches!(role, "main"),
-        "review_storage_move" => matches!(role, "main"),
         "get_data_operation_availability" => matches!(role, "main"),
         "get_meeting_deletion_availability" => matches!(role, "main"),
         "list_restored_meeting_ids" => matches!(role, "main"),

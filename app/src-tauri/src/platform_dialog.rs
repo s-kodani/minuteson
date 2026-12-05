@@ -62,26 +62,17 @@ pub(crate) async fn open_audio(window: &WebviewWindow) -> Result<Option<PathBuf>
     receive(receiver).await
 }
 
-pub(crate) async fn open_data(
-    window: &WebviewWindow,
-    folder: bool,
-) -> Result<Option<PathBuf>, String> {
+pub(crate) async fn open_backup(window: &WebviewWindow) -> Result<Option<PathBuf>, String> {
     let (send, receiver) = mpsc::channel();
-    let dialog = window.dialog().file().set_parent(window);
-    if folder {
-        dialog
-            .set_title("会議保存先の親フォルダーを選択")
-            .pick_folder(move |value| {
-                let _ = send.send(value);
-            });
-    } else {
-        dialog
-            .set_title("バックアップから追加復元")
-            .add_filter("MinutesOnバックアップ", &["monbackup"])
-            .pick_file(move |value| {
-                let _ = send.send(value);
-            });
-    }
+    window
+        .dialog()
+        .file()
+        .set_parent(window)
+        .set_title("バックアップから追加復元")
+        .add_filter("MinutesOnバックアップ", &["monbackup"])
+        .pick_file(move |value| {
+            let _ = send.send(value);
+        });
     receive(receiver).await
 }
 

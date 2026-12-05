@@ -1,6 +1,8 @@
 use super::*;
+#[cfg(any(test, feature = "test-support"))]
 use crate::bootstrap::move_recovery::KeptMove;
 
+#[cfg(any(test, feature = "test-support"))]
 const PREFIX: &str = ".relocation-direct-";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,6 +31,88 @@ impl Selection {
     }
 }
 
+impl Bootstrap {
+    pub(super) fn retire_legacy_move(&self) -> Result<(), String> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| "起動設定ロックを取得できません")?;
+        self.guard(&state)?;
+        let Some(loaded) = &state.loaded else {
+            return Ok(());
+        };
+        let mut record = loaded.record.clone();
+        let pending = record.pending_move.take();
+        let cleanup = record
+            .direct_move
+            .as_mut()
+            .and_then(|m| m.cleanup_hash.take());
+        if pending.is_none() && cleanup.is_none() {
+            return Ok(());
+        }
+        if record.current.admit().is_err() {
+            // 既存の起動診断や救出が、現在のルートの異常を扱う。
+            return Ok(());
+        }
+        record.revision = record
+            .revision
+            .checked_add(1)
+            .ok_or("起動設定の版が上限です")?;
+        self.archive_legacy_move(loaded)?;
+        self.write(&mut state, record)
+    }
+
+    fn archive_legacy_move(&self, loaded: &Loaded) -> Result<(), String> {
+        let name = format!(".retired-move-{}.json", loaded.bytes_hash);
+        let encoded = std::ffi::CString::new(name.as_str()).unwrap();
+        let fd = unsafe {
+            libc::openat(
+                self.directory.as_raw_fd(),
+                encoded.as_ptr(),
+                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+                0,
+            )
+        };
+        if fd >= 0 {
+            let file = unsafe { File::from_raw_fd(fd) };
+            let metadata = crate::native_fs::metadata(&file).map_err(|e| e.to_string())?;
+            let mut bytes = Vec::new();
+            if !regular(&metadata, true) || metadata.len() != loaded.bytes.len() as u64 {
+                return Err("旧保存先変更の保全記録を確認できません".into());
+            }
+            file.take(LIMIT + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|e| e.to_string())?;
+            if bytes != loaded.bytes {
+                return Err("旧保存先変更の保全記録が起動設定と一致しません".into());
+            }
+        } else {
+            let error = std::io::Error::last_os_error();
+            if error.kind() != std::io::ErrorKind::NotFound {
+                return Err(error.to_string());
+            }
+            let temp = format!(".retired-move-{}.tmp", Uuid::new_v4());
+            recovery::write_new(&self.config.join(&temp), &loaded.bytes)?;
+            let temp = std::ffi::CString::new(temp).unwrap();
+            self.guard_directory()?;
+            if unsafe {
+                libc::renameatx_np(
+                    self.directory.as_raw_fd(),
+                    temp.as_ptr(),
+                    self.directory.as_raw_fd(),
+                    encoded.as_ptr(),
+                    libc::RENAME_EXCL,
+                )
+            } != 0
+            {
+                return Err(std::io::Error::last_os_error().to_string());
+            }
+        }
+        crate::native_fs::sync_handle(&self.directory).map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
 #[derive(PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(super) struct Journal {
@@ -37,10 +121,12 @@ pub(super) struct Journal {
     target: PathBuf,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn journal_name(operation: &str) -> String {
     format!("{PREFIX}{operation}.json")
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl Journal {
     pub(super) fn begin(
         bootstrap: &Bootstrap,
@@ -165,41 +251,8 @@ impl Journal {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl Bootstrap {
-    pub fn cleanup_old_copy_after_startup(
-        &self,
-        storage: &Storage,
-        report: &impl Fn(u64, u64),
-    ) -> Result<Option<String>, String> {
-        let selected = {
-            let state = self
-                .state
-                .lock()
-                .map_err(|_| "起動設定ロックを取得できません")?;
-            self.guard(&state)?;
-            let record = &state.loaded.as_ref().ok_or("起動設定が未確定です")?.record;
-            let Some(hash) = record
-                .direct_move
-                .as_ref()
-                .and_then(|s| s.cleanup_hash.as_ref())
-            else {
-                return Ok(None);
-            };
-            if self.selected != record.current.path
-                || storage.root() != self.selected
-                || storage.restart_required()
-            {
-                return Err("新しい保存先を開いてからコピー元の削除を再確認します".into());
-            }
-            record.current.verify()?;
-            // 設定公開の直後に終了した場合も、現在の選択を同期してから旧先を削除する。
-            crate::native_fs::sync_handle(&self.directory)
-                .map_err(|error| format!("新しい保存先の設定を同期できません: {error}"))?;
-            (record.current.path.clone(), hash.clone())
-        };
-        crate::storage::backup::relocation::direct::cleanup::run(&selected.0, &selected.1, report)
-    }
-
     pub(super) fn interrupted_direct_moves(
         &self,
         record: &Record,

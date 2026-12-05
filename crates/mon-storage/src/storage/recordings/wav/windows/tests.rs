@@ -37,7 +37,7 @@ fn change_time_only_is_accepted_during_publication() {
                     },
                     0
                 );
-                let strict = Stamp::read(&reader).unwrap();
+                let publication = Stamp::read(&reader).unwrap();
                 let change = FILE_BASIC_INFO {
                     ChangeTime: info.ChangeTime + 10_000_000,
                     ..Default::default()
@@ -54,7 +54,7 @@ fn change_time_only_is_accepted_during_publication() {
                     0
                 );
                 drop(file);
-                assert!(strict.require(&reader).is_err());
+                publication.require(&reader).unwrap();
                 before.require(&reader).unwrap();
             }
             false

@@ -3,13 +3,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const panel = readFileSync(new URL("../src/data-save.tsx", import.meta.url), "utf8");
-test("data settings place the storage action immediately after restore in the shared action row", () => {
-  const row = panel.slice(panel.indexOf('className="analysis-actions data-save-primary-actions"'), panel.indexOf('{storage && <><p>会議保存先:'));
+test("data settings keep backup and restore in order with the active storage path", () => {
+  const row = panel.slice(panel.indexOf('className="analysis-actions data-save-primary-actions"'), panel.indexOf('{storage && <>'));
+  assert.match(panel, /会議保存先:.*storage.meetingRoot/);
   assert.ok(row.indexOf("バックアップを作成") < row.indexOf("バックアップから追加復元"));
-  assert.ok(row.indexOf("バックアップから追加復元") < row.indexOf("会議保存先を変更"));
-  assert.match(row, /disabled=\{!canAct \|\| !!storage.pendingOperationId\}/);
-  assert.match(row, /choose\("relocation", false, event.currentTarget\)/);
-  assert.equal((panel.match(/>会議保存先を変更<\/button>/g) ?? []).length, 1);
   assert.doesNotMatch(panel, />状態を再確認<\/button>/);
 });
 test("backup and restore notices describe current saved documents without removed draft or evidence UI", () => {
@@ -22,7 +19,7 @@ test("removing manual status refresh preserves automatic verification and uncert
   assert.match(operation, /observeSnapshots<DataSnapshot>/);
   assert.match(operation, /intervalMs: 1000, schedule: browserSchedule, focus: browserFocus/);
   assert.match(panel, /同じ操作の結果を確認/);
-  assert.match(panel, /未完了移動を確認/);
+  assert.doesNotMatch(panel, /会議保存先を変更|未完了移動を確認/);
 });
 test("data availability must be read for the current snapshot revision before its next phase", () => {
   const operation = readFileSync(new URL("../src/data-operation.ts", import.meta.url), "utf8");

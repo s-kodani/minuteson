@@ -48,7 +48,7 @@ mockIPC(async (command, args) => {
     if (d.listFail) throw Error("模擬削除一覧失敗");
     return { items: structuredClone(d.items), deletingMeetingIds: d.items.map(i => i.meetingId).filter(Boolean), writeBlocked: d.blocked, restartRequired: d.restart, reason: d.blocked ? d.restart ? "削除解決後の再起動が必要" : "未完了削除のため書込停止" : null };
   }
-  if (command === "get_data_operation_availability" && d.restart) return { available: false, reason: "保存先の切替後は終了して再起動が必要です", reasonCode: "relocation_restart_required", deletionAvailable: false, deletionReason: "保存先の切替後は終了して再起動が必要です", deletionReasonCode: "relocation_restart_required" };
+  if (command === "get_data_operation_availability" && d.restart) return { available: false, reason: "保存先の切替後は終了して再起動が必要です", reasonCode: "storage_restart_required", deletionAvailable: false, deletionReason: "保存先の切替後は終了して再起動が必要です", deletionReasonCode: "storage_restart_required" };
   if (command === "review_meeting_deletion" || command === "review_pending_deletion") {
     if (d.reviewRejected) { d.reviewRejected=false; throw "meeting_deletion_not_started:確認の直前に対象会議の処理が始まりました"; }
     if (command === "review_pending_deletion" && d.invalidPendingReview) throw Error("模擬完了記録の検証失敗");

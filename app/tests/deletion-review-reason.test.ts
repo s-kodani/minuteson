@@ -48,7 +48,7 @@ test("deletion admission uses its native lane while retaining real blockers and 
 });
 
 test("recovery admission uses its own fixed code independently of translated copy", () => {
-  const code = "relocation_restart_required" as const;
+  const code = "storage_restart_required" as const;
   const value = {available:false,reason:"保存先の変更後に再起動してください",reasonCode:code,deletionAvailable:false,deletionReason:"再起動待ち",deletionReasonCode:code};
   assertDataAvailability(value);
   assert.equal(deletionAvailability(value).reasonCode, code);
@@ -59,10 +59,10 @@ test("recovery admission uses its own fixed code independently of translated cop
 
 test("identical Japanese text cannot authorize pending deletion recovery with a different reason code", () => {
   const reason = "保存先の切替後は終了して再起動が必要です";
-  assert.equal(permitsDeletionRecovery({reasonCode:"relocation_restart_required",reason} as Parameters<typeof permitsDeletionRecovery>[0], true), true);
+  assert.equal(permitsDeletionRecovery({reasonCode:"storage_restart_required",reason} as Parameters<typeof permitsDeletionRecovery>[0], true), true);
   for (const reasonCode of [undefined, null, "operation_active", "recording_active"] as const) {
     assert.equal(permitsDeletionRecovery({reasonCode,reason} as Parameters<typeof permitsDeletionRecovery>[0], true), false);
   }
-  assert.equal(permitsDeletionRecovery({reasonCode:"relocation_restart_required"}, false), false);
+  assert.equal(permitsDeletionRecovery({reasonCode:"storage_restart_required"}, false), false);
   assert.equal(permitsDeletionRecovery(null, true), false);
 });

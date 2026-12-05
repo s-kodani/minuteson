@@ -62,7 +62,6 @@ tauri::generate_handler![
     review_pending_audio_deletion,
     get_audio_deletion_paths,
     get_storage_bootstrap,
-    review_storage_move,
     get_data_operation_availability,
     get_meeting_deletion_availability,
     list_restored_meeting_ids,

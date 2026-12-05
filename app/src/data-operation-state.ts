@@ -1,11 +1,8 @@
-import { nativeAbsolutePath } from "./native-path.ts";
 import { checkedStageProgress, type StageProgress } from "./stage-progress.ts";
 import { assertModelDeletionPreview, assertModelDeletionReceipt, type ModelDeletionPreview, type ModelDeletionReceipt } from "./model-deletion-operation-state.ts";
 import { assertDeletionPreview, assertDeletionReceipt, type DeletionPreview, type DeletionReceipt } from "./deletion-state.ts";
 import { assertAudioDeletionPreview, assertAudioDeletionReceipt, type AudioDeletionPreview, type AudioDeletionReceipt } from "./audio-deletion-operation-state.ts";
-export type DataKind = "backup" | "restore" | "relocation" | "deletion" | "audio_deletion" | "model_deletion";
-export interface MovePreview { confirmationId: string; operationId: string; source: string; destination: string; meetingCount: number; fileCount: number | null; requiredBytes: number; availableBytes: number; pending: boolean; resumeAllowed: boolean; resumeReason: string | null; copiedPaths: number | null; expectedPaths: number | null }
-export interface MoveReceipt { operationId: string; source: string; destination: string; restartRequired: boolean; retained: boolean; deleteSource?: boolean }
+export type DataKind = "backup" | "restore" | "deletion" | "audio_deletion" | "model_deletion";
 export interface BackupPreview { confirmationId: string; destination: string; replacesExisting: boolean }
 export interface RegistryCounts { people: number; samples: number; audio: number; links: number }
 export interface RestorePreview {
@@ -27,12 +24,12 @@ export interface DataSnapshot { progress?: StageProgress | null; modelDeletionPr
   revision: number; token: string | null; kind: DataKind | null; phase: string; busy: boolean;
   backupPreview: BackupPreview | null; restorePreview: RestorePreview | null;
   backupReceipt: BackupReceipt | null; restoreReceipt: RestoreReceipt | null;
-  relocationPreview: MovePreview | null; relocationReceipt: MoveReceipt | null; restartRequired: boolean;
+  restartRequired: boolean;
   deletionPreview?: DeletionPreview | null; deletionReceipt?: DeletionReceipt | null;
   audioDeletionPreview?: AudioDeletionPreview | null; audioDeletionReceipt?: AudioDeletionReceipt | null;
   errorMessage: string | null; attentionRequired: boolean; retryAllowed: boolean;
 }
-export interface DataRequest { token: string; confirmationId: string; action: "refresh" | "publish" | "publish_and_delete_source" | "keep" | "delete_including_unregistered" | "review_remaining" }
+export interface DataRequest { token: string; confirmationId: string; action: "refresh" | "publish" | "keep" | "delete_including_unregistered" | "review_remaining" }
 export interface DataJob { snapshot: DataSnapshot; startedAtMs: number; finishedAtMs: number | null }
 export function assertDataJobs(value: unknown): asserts value is DataJob[] {
   if (!Array.isArray(value)) throw Error("データジョブ一覧を確認できません。");
@@ -45,7 +42,7 @@ export function assertDataJobs(value: unknown): asserts value is DataJob[] {
     seen.add(job.snapshot.token);
   }
 }
-export type DataAvailabilityReasonCode = "recording_active" | "import_active" | "operation_active" | "relocation_restart_required" | "meeting_deletion_pending";
+export type DataAvailabilityReasonCode = "recording_active" | "import_active" | "operation_active" | "storage_restart_required" | "meeting_deletion_pending";
 export interface DataAvailability { available: boolean; reason: string | null; reasonCode: DataAvailabilityReasonCode | null; deletionAvailable: boolean; deletionReason: string | null; deletionReasonCode: DataAvailabilityReasonCode | null }
 export interface StorageWriteState { readOnly: boolean; reasons: string[]; salvageAvailable: boolean }
 export function checkedStorageWriteState(input: unknown): StorageWriteState {
@@ -57,7 +54,7 @@ export function checkedStorageWriteState(input: unknown): StorageWriteState {
   return { readOnly: value.readOnly, reasons: value.reasons, salvageAvailable: Object.hasOwn(value, "salvageAvailable") && value.salvageAvailable === true };
 }
 export function assertDataAvailability(value: DataAvailability): void {
-  const codes = ["recording_active", "import_active", "operation_active", "relocation_restart_required", "meeting_deletion_pending"];
+  const codes = ["recording_active", "import_active", "operation_active", "storage_restart_required", "meeting_deletion_pending"];
   if (!value || typeof value.available !== "boolean" || !(value.reason === null || typeof value.reason === "string") || value.available !== (value.reason === null)) throw Error("利用可能状態を確認できません。");
   if (!(value.reasonCode === null ? value.available : !value.available && codes.includes(value.reasonCode))) throw Error("利用可能状態の理由を確認できません。");
   if ((typeof value.deletionAvailable !== "boolean" || !(value.deletionReason === null || typeof value.deletionReason === "string") || value.deletionAvailable !== (value.deletionReason === null))) throw Error("削除の受付状態を確認できません。");
@@ -71,10 +68,10 @@ export function assertDataSnapshot(s: DataSnapshot): void {
   checkedStageProgress(s?.progress);
   for (const r of [s?.restorePreview, s?.restoreReceipt]) { if (r?.registry && ![r.registry.people,r.registry.samples,r.registry.audio,r.registry.links].every(integer)) throw Error("人物・登録音声の件数が不正です。"); }
   const fail = () => { throw Error("バックアップ／復元の状態が不正です。状態を再確認してください。"); };
-  if (!s || !integer(s.revision) || !["idle", "choosing", "verifying", "reading", "reconstructing", "publishing", "copying", "handoff", "switching", "ready", "completed", "failed", "cancelling", "cancelled", "discarding", "attention", "verifying_delete_scope", "fixing_delete_scope", "delete_scope_fixed", "deleting_files", "deleting_database", "verifying_audio_delete_scope", "fixing_audio_delete_scope", "audio_delete_scope_fixed", "deleting_audio_files", "fixing_audio_unavailable", "audio_delete_completed", "verifying_model_delete_scope", "fixing_model_delete_scope", "model_delete_scope_fixed", "deleting_model_files", "model_delete_completed"].includes(s.phase)
+  if (!s || !integer(s.revision) || !["idle", "choosing", "verifying", "reading", "reconstructing", "publishing", "ready", "completed", "failed", "cancelling", "cancelled", "discarding", "attention", "verifying_delete_scope", "fixing_delete_scope", "delete_scope_fixed", "deleting_files", "deleting_database", "verifying_audio_delete_scope", "fixing_audio_delete_scope", "audio_delete_scope_fixed", "deleting_audio_files", "fixing_audio_unavailable", "audio_delete_completed", "verifying_model_delete_scope", "fixing_model_delete_scope", "model_delete_scope_fixed", "deleting_model_files", "model_delete_completed"].includes(s.phase)
     || typeof s.busy !== "boolean" || typeof s.attentionRequired !== "boolean" || typeof s.retryAllowed !== "boolean"
     || typeof s.restartRequired !== "boolean"
-    || (s.token !== null && (typeof s.token !== "string" || !uuid.test(s.token))) || ![null, "backup", "restore", "relocation", "deletion", "audio_deletion", "model_deletion"].includes(s.kind)
+    || (s.token !== null && (typeof s.token !== "string" || !uuid.test(s.token))) || ![null, "backup", "restore", "deletion", "audio_deletion", "model_deletion"].includes(s.kind)
     || (s.errorMessage !== null && typeof s.errorMessage !== "string")) fail();
   if (["verifying_delete_scope", "fixing_delete_scope", "delete_scope_fixed", "deleting_files", "deleting_database"].includes(s.phase) && (s.kind !== "deletion" || !s.busy)) fail();
   if (["verifying_audio_delete_scope", "fixing_audio_delete_scope", "audio_delete_scope_fixed", "deleting_audio_files", "fixing_audio_unavailable", "audio_delete_completed"].includes(s.phase) && (s.kind !== "audio_deletion" || !s.busy)) fail();
@@ -104,26 +101,6 @@ export function assertDataSnapshot(s: DataSnapshot): void {
       || (s.restorePreview && (r.batchId !== s.restorePreview.batchId || r.archiveId !== s.restorePreview.archiveId
         || r.deletedAudioMeetingCount !== s.restorePreview.deletedAudioMeetingCount || r.deletedAudioAssetCount !== s.restorePreview.deletedAudioAssetCount))) fail();
   }
-  const path = (p: unknown): p is string => nativeAbsolutePath(p);
-  if (s.relocationPreview !== null) {
-    const p = s.relocationPreview;
-    if (!p || s.kind !== "relocation" || !uuid.test(p.confirmationId) || !uuid.test(p.operationId)
-      || !path(p.source) || !path(p.destination) || p.source === p.destination
-      || ![p.meetingCount, p.requiredBytes, p.availableBytes].every(integer) || (p.fileCount !== null && !integer(p.fileCount))
-      || typeof p.pending !== "boolean" || typeof p.resumeAllowed !== "boolean" || (p.resumeReason !== null && (typeof p.resumeReason !== "string" || !p.resumeReason))
-      || (p.resumeAllowed !== (p.resumeReason === null))
-      || ((p.copiedPaths === null) !== (p.expectedPaths === null))
-      || (p.copiedPaths !== null && (!integer(p.copiedPaths) || !integer(p.expectedPaths) || p.copiedPaths > p.expectedPaths!))
-      || (!p.pending && (!p.resumeAllowed || p.fileCount === null || p.copiedPaths !== null))
-      || (p.pending && p.resumeAllowed && (p.fileCount === null || p.copiedPaths === null))) fail();
-  }
-  if (s.relocationReceipt !== null) {
-    const r = s.relocationReceipt, p = s.relocationPreview;
-    if (!r || s.kind !== "relocation" || !uuid.test(r.operationId) || !path(r.source) || !path(r.destination) || r.source === r.destination
-      || typeof r.retained !== "boolean" || r.restartRequired !== !r.retained || s.restartRequired !== r.restartRequired
-      || (r.deleteSource !== undefined && (typeof r.deleteSource !== "boolean" || (r.deleteSource && (r.retained || p?.pending))))
-      || !p || (r.retained && !p.pending) || p.operationId !== r.operationId || p.source !== r.source || p.destination !== r.destination) fail();
-  }
   if (s.deletionPreview != null) { assertDeletionPreview(s.deletionPreview); if (s.kind !== "deletion") fail(); }
   if (s.deletionReceipt != null) {
     assertDeletionReceipt(s.deletionReceipt, s.deletionPreview);
@@ -140,10 +117,10 @@ export function assertDataSnapshot(s: DataSnapshot): void {
     if (s.kind !== "model_deletion" || s.restartRequired !== s.modelDeletionReceipt.restartRequired) fail();
   }
   const pendingDeletion = (s.kind === "model_deletion" && !!s.modelDeletionPreview?.pending) || (s.kind === "deletion" && !!s.deletionPreview?.pending) || (s.kind === "audio_deletion" && !!s.audioDeletionPreview?.pending);
-  const hasResult = !!(s.backupReceipt || s.restoreReceipt || s.relocationReceipt || s.deletionReceipt || s.audioDeletionReceipt || s.modelDeletionReceipt);
+  const hasResult = !!(s.backupReceipt || s.restoreReceipt || s.deletionReceipt || s.audioDeletionReceipt || s.modelDeletionReceipt);
   if ((s.phase === "completed") !== hasResult || (hasResult && (s.busy || s.attentionRequired || s.retryAllowed))
-    || (s.phase === "ready" && (s.busy || !s.retryAllowed || !(s.backupPreview || s.restorePreview || s.relocationPreview || s.deletionPreview || s.audioDeletionPreview || s.modelDeletionPreview)))
-    || (s.restartRequired && !pendingDeletion && (s.busy || s.retryAllowed || !["relocation", "deletion", "audio_deletion", "model_deletion"].includes(s.kind!) || (!s.relocationReceipt && !s.deletionReceipt && !s.audioDeletionReceipt && !s.modelDeletionReceipt && !s.attentionRequired)))
+    || (s.phase === "ready" && (s.busy || !s.retryAllowed || !(s.backupPreview || s.restorePreview || s.deletionPreview || s.audioDeletionPreview || s.modelDeletionPreview)))
+    || (s.restartRequired && !pendingDeletion && (s.busy || s.retryAllowed || !["deletion", "audio_deletion", "model_deletion"].includes(s.kind!) || (!s.deletionReceipt && !s.audioDeletionReceipt && !s.modelDeletionReceipt && !s.attentionRequired)))
     || ((s.busy || s.retryAllowed || hasResult || s.attentionRequired) && (!s.token || !s.kind))) fail();
 }
 export function acceptDataSnapshot(current: DataSnapshot | null, next: DataSnapshot): DataSnapshot {
@@ -157,7 +134,6 @@ export function acceptDataSnapshot(current: DataSnapshot | null, next: DataSnaps
 }
 export function dataRequest(s: DataSnapshot, action: DataRequest["action"]): DataRequest {
   assertDataSnapshot(s);
-  if (action === "publish_and_delete_source" && (s.kind !== "relocation" || !s.relocationPreview || s.relocationPreview.pending)) throw Error("コピー元の削除を含む保存先変更を再確認してください。");
   if (s.kind === "audio_deletion") {
     const p = s.audioDeletionPreview;
     if (!s.token || !p || s.busy || s.audioDeletionReceipt || (s.restartRequired && !p.pending)) throw Error("音声削除の現在の状態を再確認してください。");
@@ -196,12 +172,10 @@ export function dataRequest(s: DataSnapshot, action: DataRequest["action"]): Dat
     return { token: s.token, confirmationId: p.confirmationId, action };
   }
   if (["delete_including_unregistered", "review_remaining"].includes(action)) throw Error("削除以外の操作には使用できません。");
-  const id = s.backupPreview?.confirmationId ?? s.restorePreview?.confirmationId ?? s.relocationPreview?.confirmationId;
-  if (!s.token || !id || s.busy || !s.retryAllowed || s.attentionRequired || s.restartRequired || (action === "refresh" && s.kind !== "restore" && s.kind !== "relocation")) throw Error("確認済みの操作を再確認してください。");
-  const keepingMove = action === "keep" && s.kind === "relocation" && s.relocationPreview?.pending;
-  if (action === "keep" && (!keepingMove || s.phase !== "ready")) throw Error("最新の確認内容を再確認してください。");
+  const id = s.backupPreview?.confirmationId ?? s.restorePreview?.confirmationId;
+  if (!s.token || !id || s.busy || !s.retryAllowed || s.attentionRequired || s.restartRequired || (action === "refresh" && s.kind !== "restore")) throw Error("確認済みの操作を再確認してください。");
+  if (action === "keep") throw Error("最新の確認内容を再確認してください。");
   if (action === "publish" && s.kind === "restore" && (s.phase !== "ready" || !s.restorePreview || s.restorePreview.availableBytes < s.restorePreview.requiredBytes)) throw Error("復元内容と容量を再確認してください。");
-  if ((action === "publish" || action === "publish_and_delete_source") && s.kind === "relocation" && (s.phase !== "ready" || !s.relocationPreview?.resumeAllowed || s.relocationPreview.availableBytes < s.relocationPreview.requiredBytes)) throw Error("保存先と容量を再確認してください。");
   return { token: s.token, confirmationId: id, action };
 }
-export const dataPhaseLabel = (phase: string) => ({ idle: "操作を選択", choosing: "ファイル・フォルダー選択中", reading: "バックアップを読み込み中", verifying: "内容と空き容量を確認中", reconstructing: "追加する会議を確認中", copying: "会議データと音声をコピー中", handoff: "新しい保存先に切り替えられるか確認中", switching: "保存先を切替中", ready: "確認待ち", publishing: "保存を確定中", completed: "完了", failed: "要対応", cancelling: "安全に取消中", cancelled: "取消済み", discarding: "確認用コピーを整理中", attention: "保存結果の確認が必要" } as Record<string, string>)[phase] ?? phase;
+export const dataPhaseLabel = (phase: string) => ({ idle: "操作を選択", choosing: "ファイル・フォルダー選択中", reading: "バックアップを読み込み中", verifying: "内容と空き容量を確認中", reconstructing: "追加する会議を確認中", ready: "確認待ち", publishing: "保存を確定中", completed: "完了", failed: "要対応", cancelling: "安全に取消中", cancelled: "取消済み", discarding: "確認用コピーを整理中", attention: "保存結果の確認が必要" } as Record<string, string>)[phase] ?? phase;

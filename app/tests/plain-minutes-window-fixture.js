@@ -55,7 +55,7 @@ export async function installPlainMinutesWindowFixture(page) {
           data.ui = { ...data.ui, payload:copy(args.payload), lockVersion:data.ui.lockVersion + 1 };
           return copy(data.ui);
         }
-        if (cmd === "get_data_operation") return { revision: 0, token: null, kind: null, phase: "idle", busy: false, backupPreview: null, restorePreview: null, backupReceipt: null, restoreReceipt: null, relocationPreview: null, relocationReceipt: null, restartRequired: false, errorMessage: null, attentionRequired: false, retryAllowed: false };
+        if (cmd === "get_data_operation") return { revision: 0, token: null, kind: null, phase: "idle", busy: false, backupPreview: null, restorePreview: null, backupReceipt: null, restoreReceipt: null, restartRequired: false, errorMessage: null, attentionRequired: false, retryAllowed: false };
         if (cmd === "get_data_operation_availability") return { available: true, reason: null, reasonCode: null, deletionAvailable: true, deletionReason: null, deletionReasonCode: null };
         if (cmd === "list_restored_meeting_ids") return [];
         if (cmd === "get_audio_import") return { revision: 0, phase: "idle", busy: false, recordingBlocked: false, token: null, fileName:null, saved: null, errorMessage: null };

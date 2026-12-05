@@ -260,8 +260,6 @@ pub(crate) enum ModelTarget {
 pub(super) enum Work {
     Select(Kind, Result<Option<PathBuf>, String>, Option<Selection>),
     Request(Selection, Request),
-    #[cfg(any(target_os = "macos", windows))]
-    PendingMove(Option<Selection>),
     #[cfg(any(unix, windows))]
     Deletion(String, bool, Option<Selection>),
     #[cfg(any(unix, windows))]
@@ -275,7 +273,6 @@ pub(super) struct Completion {
     pub selection: Option<Selection>,
     pub backup: Option<BackupReceipt>,
     pub restore: Option<RestoreReceipt>,
-    pub relocation: Option<MoveReceipt>,
     #[cfg(any(unix, windows))]
     pub deletion: Option<deletion::Receipt>,
     #[cfg(any(unix, windows))]
@@ -298,137 +295,6 @@ impl Completion {
 }
 
 impl Work {
-    #[cfg(test)]
-    #[cfg(any(target_os = "macos", windows))]
-    pub(super) fn run_with_bootstrap(
-        self,
-        storage: &Storage,
-        bootstrap: &crate::bootstrap::Bootstrap,
-        cancelled: &impl Fn() -> bool,
-        progress: &impl Fn(&str),
-    ) -> Completion {
-        self.run_with_bootstrap_admitted(storage, bootstrap, cancelled, progress, None)
-    }
-    #[cfg(any(target_os = "macos", windows))]
-    pub(super) fn run_with_bootstrap_admitted(
-        self,
-        storage: &Storage,
-        bootstrap: &crate::bootstrap::Bootstrap,
-        cancelled: &impl Fn() -> bool,
-        progress: &impl Fn(&str),
-        admission: Option<&crate::analysis_worker::data_maintenance::DataMaintenanceLease>,
-    ) -> Completion {
-        match self {
-            Self::PendingMove(previous) => {
-                let result = catch_unwind(AssertUnwindSafe(|| {
-                    drop(previous);
-                    bootstrap
-                        .prepare_pending_move(storage, cancelled, progress)
-                        .map(|p| {
-                            Selection::Relocation(crate::bootstrap::movement::Prepared::Pending(
-                                Box::new(p),
-                            ))
-                        })
-                }))
-                .unwrap_or_else(|_| {
-                    Err("未完了移動の確認が予期せず停止しました。ファイルを保持します".into())
-                });
-                match result {
-                    Ok(selection) => Completion {
-                        selection: Some(selection),
-                        ..Completion::default()
-                    },
-                    Err(error) => Completion {
-                        error: Some(error),
-                        cancelled: cancelled(),
-                        ..Completion::default()
-                    },
-                }
-            }
-            Self::Select(Kind::Relocation, path, previous) => {
-                let result = catch_unwind(AssertUnwindSafe(|| {
-                    drop(previous);
-                    if cancelled() {
-                        return Err("保存先の選択を取り消しました".into());
-                    }
-                    let Some(parent) = path? else {
-                        return Ok(None);
-                    };
-                    let prepared = bootstrap.prepare_move(storage, &parent, cancelled, progress)?;
-                    if cancelled() {
-                        return Err("保存先の確認を取り消しました".into());
-                    }
-                    Ok(Some(Selection::Relocation(prepared)))
-                }))
-                .unwrap_or_else(|_| {
-                    Err("保存先の確認が予期せず停止しました。旧保存先を保持します".into())
-                });
-                match result {
-                    Ok(selection) => Completion {
-                        selection,
-                        ..Completion::default()
-                    },
-                    Err(error) => Completion {
-                        error: Some(error),
-                        cancelled: cancelled(),
-                        ..Completion::default()
-                    },
-                }
-            }
-            Self::Request(Selection::Relocation(mut prepared), request) => {
-                let mut completion = Completion::default();
-                let result = catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
-                    match request.action {
-                        Action::Refresh => {
-                            prepared.refresh(bootstrap, storage, cancelled, progress)?
-                        }
-                        Action::Publish | Action::PublishAndDeleteSource => {
-                            completion.relocation = Some(prepared.publish_with_cleanup(
-                                bootstrap,
-                                storage,
-                                &request.confirmation_id,
-                                request.action == Action::PublishAndDeleteSource,
-                                cancelled,
-                                progress,
-                            )?)
-                        }
-                        Action::Keep => {
-                            completion.relocation = Some(prepared.keep(
-                                bootstrap,
-                                storage,
-                                &request.confirmation_id,
-                                cancelled,
-                            )?)
-                        }
-                        _ => return Err("確認対象と保存先変更の操作が一致しません".into()),
-                    }
-                    Ok(())
-                }));
-                completion.restart_required = storage.restart_required();
-                match result {
-                    Ok(Ok(())) => {}
-                    Ok(Err(error)) => completion.error = Some(error),
-                    Err(_) => {
-                        completion.error = Some(
-                            "保存先変更が予期せず停止しました。旧保存先と途中コピーを保持します"
-                                .into(),
-                        )
-                    }
-                }
-                if completion.error.is_some() {
-                    completion.attention = completion.restart_required
-                        || bootstrap
-                            .view()
-                            .map_or(true, |v| v.pending_operation_id.is_some());
-                    completion.cancelled = !completion.attention && cancelled();
-                }
-                completion.selection = Some(Selection::Relocation(prepared));
-                completion
-            }
-            other => other.run_admitted(storage, cancelled, progress, admission),
-        }
-    }
-
     #[cfg(test)]
     pub(super) fn run(
         self,
@@ -545,10 +411,6 @@ impl Work {
                     },
                 }
             }
-            #[cfg(any(target_os = "macos", windows))]
-            Self::PendingMove(_) => {
-                Completion::failed("起動設定から未完了移動を確認してください".into())
-            }
             Self::Select(kind, path, previous) => {
                 let result = catch_unwind(AssertUnwindSafe(|| {
                     drop(previous);
@@ -566,7 +428,6 @@ impl Work {
                         Kind::Restore => Selection::Restore(
                             storage.prepare_additive_restore(&path, cancelled, progress)?,
                         ),
-                        Kind::Relocation => return Err("このOSの保存先変更は保留中です".into()),
                         Kind::Deletion => {
                             return Err("会議または未完了削除の一覧から確認してください".into())
                         }
@@ -638,9 +499,6 @@ impl Work {
                                     cancelled,
                                 )?)
                             }
-                            Action::PublishAndDeleteSource => {
-                                return Err("この確認はコピー元の削除を許可しません".into())
-                            }
                         }
                         Ok(())
                     }));
@@ -694,9 +552,6 @@ impl Work {
                                     cancelled,
                                 )?)
                             }
-                            Action::PublishAndDeleteSource => {
-                                return Err("この確認はコピー元の削除を許可しません".into())
-                            }
                         }
                         Ok(())
                     }));
@@ -747,9 +602,6 @@ impl Work {
                                         cancelled,
                                     )?,
                                 )
-                            }
-                            Action::PublishAndDeleteSource => {
-                                return Err("この確認はコピー元の削除を許可しません".into())
                             }
                         }
                         Ok(())

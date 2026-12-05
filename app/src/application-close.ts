@@ -22,7 +22,7 @@ export function assertCloseContext(c: CloseContext) {
   assertCloseRecording(c.recording); assertCloseImport(c.importing); assertDataSnapshot(c.data);
   if (!c.activity || typeof c.activity.analysisBusy !== "boolean" || typeof c.activity.modelPreparationBusy !== "boolean" || (dataNeedsConsent(c.data) && (!c.data.token || !c.data.kind))) throw Error("終了対象を検証できません。最新の状態を再確認してください。");
 }
-const dataReview = (s: DataSnapshot) => JSON.stringify([s.backupPreview?.confirmationId, s.restorePreview?.confirmationId, s.relocationPreview?.confirmationId, s.deletionPreview?.confirmationId, s.audioDeletionPreview?.confirmationId]);
+const dataReview = (s: DataSnapshot) => JSON.stringify([s.backupPreview?.confirmationId, s.restorePreview?.confirmationId, s.deletionPreview?.confirmationId, s.audioDeletionPreview?.confirmationId]);
 // Progress and a winning publication are not a different operation. A new
 // token, new scope, or an unreviewed admission always requires new consent.
 export function assertCloseTargets(expected: CloseContext, actual: CloseContext) {
@@ -37,7 +37,7 @@ export function closeMessage(c: CloseContext) {
   if (importNeedsConsent(c.importing)) parts.push(c.importing.busy ? "進行中の音声取り込みを取り消し、安全な停止を待ちます。未確定の取り込み物だけを整理し、元ファイルと保存済み会議は保持します。" : "音声取り込みの確認内容を破棄します。元ファイルは変更しません。");
   if (dataNeedsConsent(c.data)) {
     const s = c.data;
-    parts.push(s.kind === "audio_deletion" ? "音声削除の停止を待ちます。未完了記録・残りの音声・文字起こし・議事録を保持します。既に消した音声は復元しません。" : s.kind === "deletion" ? "会議削除の停止を待ちます。未完了記録と残りの対象を保持します。既に消したデータは復元しません。" : s.kind === "relocation" ? "保存先変更の停止を待ちます。旧保存先と途中コピーを保持し、切替が完了済みなら手動再起動が必要です。" : s.busy ? "バックアップ／追加復元を取り消し、安全な停止を待ちます。公開済みの結果と既存会議は保持します。" : "バックアップ／追加復元の確認内容を破棄します。既存会議と元バックアップは保持します。");
+    parts.push(s.kind === "audio_deletion" ? "音声削除の停止を待ちます。未完了記録・残りの音声・文字起こし・議事録を保持します。既に消した音声は復元しません。" : s.kind === "deletion" ? "会議削除の停止を待ちます。未完了記録と残りの対象を保持します。既に消したデータは復元しません。" : s.busy ? "バックアップ／追加復元を取り消し、安全な停止を待ちます。公開済みの結果と既存会議は保持します。" : "バックアップ／追加復元の確認内容を破棄します。既存会議と元バックアップは保持します。");
   }
   parts.push("実行中の解析・モデル準備があれば、安全な区切りで停止して終了します。保存済みの音声・文書と確定した途中結果を保持し、解析は再起動後に再実行できます。");
   parts.push("未保存編集を保存し、実際の停止を確認してからアプリを終了します。受付の応答が失われても取消・終了を自動再送しません。");
@@ -45,7 +45,7 @@ export function closeMessage(c: CloseContext) {
 }
 export function closeTarget(c: CloseContext, productName = "MinutesOn") {
   const s = c.data;
-  return [importNeedsConsent(c.importing) ? c.importing.fileName ?? "選択中の音声取り込み" : "", dataNeedsConsent(s) ? s.backupPreview?.destination ?? s.relocationPreview?.destination ?? s.deletionPreview?.title ?? s.audioDeletionPreview?.meetingId ?? s.restorePreview?.meetingTitles.join("、") ?? "確認中のデータ操作" : "", c.activity.recordingRecoveryBusy ? "録音の保存" : c.activity.analysisBusy || c.activity.modelPreparationBusy ? "実行中の解析・モデル準備" : ""].filter(Boolean).join(" / ") || productName;
+  return [importNeedsConsent(c.importing) ? c.importing.fileName ?? "選択中の音声取り込み" : "", dataNeedsConsent(s) ? s.backupPreview?.destination ?? s.deletionPreview?.title ?? s.audioDeletionPreview?.meetingId ?? s.restorePreview?.meetingTitles.join("、") ?? "確認中のデータ操作" : "", c.activity.recordingRecoveryBusy ? "録音の保存" : c.activity.analysisBusy || c.activity.modelPreparationBusy ? "実行中の解析・モデル準備" : ""].filter(Boolean).join(" / ") || productName;
 }
 export const recordingSavesBusy = (s: RecoverySnapshot) => ["scanning", "running"].includes(s.phase) || s.items.some(i => ["queued", "running"].includes(i.phase));
 const inventory = (s: RecoverySnapshot) => s.items.map(i => i.sessionId).sort();

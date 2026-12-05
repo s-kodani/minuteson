@@ -124,19 +124,6 @@ async (page, capturePath = path => path, detailUI) => {
   }
   results.push("startup label and CSS progress form one natural-width group at desktop, narrow and small-window widths; QA name and reduced motion remain supported");
 
-  await page.setViewportSize({ width: 1000, height: 800 });
-  await page.goto("http://127.0.0.1:1420/?fixture=starting");
-  await page.waitForFunction(() => !!window.startupFixture);
-  await page.evaluate(() => {
-    window.startupFixture.report = { schemaVersion: 1, phase: "starting", failure: null,
-      moveCleanup: { stage: "deleting_move_source", completed: 1, total: 4, unit: "files" } };
-  });
-  const cleanupBar = page.getByRole("progressbar", { name: "移動後のコピー元を削除しています…" });
-  await cleanupBar.waitFor();
-  check(await cleanupBar.getAttribute("aria-valuenow") === "25", "startup did not show source deletion progress");
-  check((await commands()).every(command => command === "get_startup_report"), "source deletion progress invoked another native command");
-  results.push("source deletion progress is shown during new-root startup");
-
   for (const [role, path, width, height] of [["main", "/src/main.tsx", 1360, 900], ["recorder", "/src/recorder-panel.tsx", 227, 101], ["recording-confirmation", "/src/recording-confirmation.tsx", 420, 280]]) {
     const moduleURL = url => url.pathname === path;
     const { promise: heldModule, resolve: releaseModule } = Promise.withResolvers();

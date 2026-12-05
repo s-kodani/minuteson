@@ -51,9 +51,9 @@ test("plain Markdown native output keeps detached admission and result checks ca
 
 test("backup selection focus waits for its acknowledged token, terminal state and enabled visible UI", () => {
   const panel=readFileSync(new URL("../src/data-save.tsx",import.meta.url),"utf8");
-  assert.match(panel,/choose\("backup", false, event.currentTarget\)/);
-  assert.match(panel,/choose\("restore", false, event.currentTarget\)/);
-  assert.match(panel,/button\?\.focus\(\{ preventScroll: true \}\)/);
+  assert.match(panel,/choose\("backup", event.currentTarget\)/);
+  assert.match(panel,/choose\("restore", event.currentTarget\)/);
+  assert.match(panel,/button\.focus\(\{ preventScroll: true \}\)/);
   assert.match(panel,/if \(selected.token && selectionOpener\) selectionFocusReturn.current = \{ token: selected.token, target: selectionOpener \}/);
   assert.match(panel,/if \(!entry \|\| open \|\| !canAct \|\| !visible \|\| !s\) return/);
   assert.match(panel,/if \(s.token !== entry.token\) \{ selectionFocusReturn.current = null; return; \}/);

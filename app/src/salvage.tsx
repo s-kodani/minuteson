@@ -369,11 +369,10 @@ function assertRecheckRecoveryReviewResult(value: unknown): asserts value is Rec
     || v.reasons.some(reason => typeof reason !== "string" || !reason)) throw Error("保存先の再確認結果を確認できませんでした。");
 }
 
-export function StorageRecoveryNotice({ state, disabled, onRecheck, relocationGuidance }: {
+export function StorageRecoveryNotice({ state, disabled, onRecheck }: {
   state: StorageWriteState;
   disabled: boolean;
   onRecheck: () => Promise<void>;
-  relocationGuidance?: string;
 }) {
   const [checking, setChecking] = useState(false);
   const [restartPending, setRestartPending] = useState(false);
@@ -406,7 +405,6 @@ export function StorageRecoveryNotice({ state, disabled, onRecheck, relocationGu
       <button type="button" className="secondary" disabled={checking || disabled} onClick={() => void recheck()}>保存先の状態を再確認</button>
       {restartPending && <p role="status">中断操作の確認が完了しました。再起動すると通常どおり利用できます。</p>}
       {restartPending && <button type="button" disabled={checking || disabled} onClick={() => void restart()}>再起動して書き込みを再開</button>}
-      {relocationGuidance && <p>{relocationGuidance}</p>}
       {checking && <p role="status">保存先の状態を確認しています。</p>}
       {error && <p role="alert">{error}</p>}
     </>}

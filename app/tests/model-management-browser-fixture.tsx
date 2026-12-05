@@ -18,7 +18,7 @@ const copy = structuredClone(f.entries[0]); copy.packageId = "55555555-5555-4555
 f.entries.push(copy);
 f.cleanupUnused = async () => { f.entries[1].bodyRemoved = true; await emit("model-inventory-changed", null); };
 f.deletionMode = "normal";
-const idle = () => ({ revision: 0, token: null, kind: null, phase: "idle", busy: false, backupPreview: null, restorePreview: null, backupReceipt: null, restoreReceipt: null, relocationPreview: null, relocationReceipt: null, deletionPreview: null, deletionReceipt: null, audioDeletionPreview: null, audioDeletionReceipt: null, modelDeletionPreview: null, modelDeletionReceipt: null, restartRequired: false, errorMessage: null, attentionRequired: false, retryAllowed: false });
+const idle = () => ({ revision: 0, token: null, kind: null, phase: "idle", busy: false, backupPreview: null, restorePreview: null, backupReceipt: null, restoreReceipt: null, deletionPreview: null, deletionReceipt: null, audioDeletionPreview: null, audioDeletionReceipt: null, modelDeletionPreview: null, modelDeletionReceipt: null, restartRequired: false, errorMessage: null, attentionRequired: false, retryAllowed: false });
 let state: any = idle(), pending = false;
 const empty = { items: [], writeBlocked: false, restartRequired: false, reason: null };
 function preview(entry: any, operationId = crypto.randomUUID()) {

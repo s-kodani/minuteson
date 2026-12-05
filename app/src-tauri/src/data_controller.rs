@@ -11,7 +11,6 @@ use crate::storage::deletion::models::operations as model_deletion;
 use crate::storage::deletion::operations as deletion;
 use crate::storage::Storage;
 use mon_contracts::{AppError, DeletionKind};
-pub(crate) use mon_startup::{MovePreview, MoveReceipt};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::{
@@ -41,7 +40,6 @@ pub(crate) fn finish_interrupted_deletions(app: &AppHandle) -> Result<(), String
 pub(crate) enum Kind {
     Backup,
     Restore,
-    Relocation,
     Deletion,
     AudioDeletion,
     ModelDeletion,
@@ -52,7 +50,6 @@ pub(crate) enum Kind {
 pub(crate) enum Action {
     Refresh,
     Publish,
-    PublishAndDeleteSource,
     Keep,
     DeleteIncludingUnregistered,
     ReviewRemaining,
@@ -79,8 +76,6 @@ pub(crate) struct Snapshot {
     pub restore_preview: Option<RestorePreview>,
     pub backup_receipt: Option<BackupReceipt>,
     pub restore_receipt: Option<RestoreReceipt>,
-    pub relocation_preview: Option<MovePreview>,
-    pub relocation_receipt: Option<MoveReceipt>,
     #[cfg(any(unix, windows))]
     pub deletion_preview: Option<deletion::Preview>,
     #[cfg(any(unix, windows))]
@@ -112,8 +107,6 @@ impl Default for Snapshot {
             restore_preview: None,
             backup_receipt: None,
             restore_receipt: None,
-            relocation_preview: None,
-            relocation_receipt: None,
             #[cfg(any(unix, windows))]
             deletion_preview: None,
             #[cfg(any(unix, windows))]
@@ -137,8 +130,6 @@ impl Default for Snapshot {
 enum Selection {
     Backup(PreparedBackup),
     Restore(PreparedRestore),
-    #[cfg(any(target_os = "macos", windows))]
-    Relocation(crate::bootstrap::movement::Prepared),
     #[cfg(any(unix, windows))]
     Deletion(deletion::Prepared),
     #[cfg(any(unix, windows))]
@@ -152,8 +143,6 @@ impl Selection {
         match self {
             Self::Backup(p) => p.preview().confirmation_id,
             Self::Restore(p) => p.preview().confirmation_id,
-            #[cfg(any(target_os = "macos", windows))]
-            Self::Relocation(p) => p.preview().confirmation_id,
             #[cfg(any(unix, windows))]
             Self::Deletion(p) => p.preview().confirmation_id,
             #[cfg(any(unix, windows))]
@@ -388,7 +377,6 @@ impl DataController {
             && (s.snapshot.busy
                 || s.snapshot.backup_receipt.is_some()
                 || s.snapshot.restore_receipt.is_some()
-                || s.snapshot.relocation_receipt.is_some()
                 || deletion_completed
                 || s.snapshot.attention_required
                 || (matches!(request.action, Action::Refresh | Action::ReviewRemaining)
@@ -446,17 +434,6 @@ impl DataController {
             (Selection::Backup(_), Action::Publish)
                 | (Selection::Restore(_), Action::Publish | Action::Refresh)
         );
-        #[cfg(any(target_os = "macos", windows))]
-        let allowed = allowed
-            || match (selection, request.action) {
-                (Selection::Relocation(_), Action::Refresh) => true,
-                (Selection::Relocation(p), Action::Publish) => p.preview().resume_allowed,
-                (Selection::Relocation(p), Action::PublishAndDeleteSource) => {
-                    !p.preview().pending && p.preview().resume_allowed
-                }
-                (Selection::Relocation(p), Action::Keep) => p.preview().pending,
-                _ => false,
-            };
         #[cfg(any(unix, windows))]
         let allowed = allowed
             || match (selection, request.action) {
@@ -541,28 +518,18 @@ impl DataController {
         if !allowed {
             return Err("確認した対象と実行する操作が一致しません".into());
         }
-        if s.snapshot.kind == Some(Kind::Relocation)
-            && matches!(
-                request.action,
-                Action::Publish | Action::PublishAndDeleteSource | Action::Keep
-            )
-            && s.snapshot.phase != "ready"
-        {
-            return Err("保存先変更の確認が失効しています。同じ対象を再確認してください".into());
-        }
         if matches!(
             s.snapshot.kind,
             Some(Kind::Deletion | Kind::AudioDeletion | Kind::ModelDeletion)
         ) && matches!(
             request.action,
-            Action::Publish | Action::PublishAndDeleteSource | Action::DeleteIncludingUnregistered
+            Action::Publish | Action::DeleteIncludingUnregistered
         ) && s.snapshot.phase != "ready"
         {
             return Err("削除確認が失効しています。残りの状態を再検査してください".into());
         }
         if s.snapshot.backup_receipt.is_some()
             || s.snapshot.restore_receipt.is_some()
-            || s.snapshot.relocation_receipt.is_some()
             || deletion_completed
         {
             return Err("この操作は完了済みです。別の操作を明示して選択してください".into());
@@ -596,7 +563,7 @@ impl DataController {
         s.request = Some(request.clone());
         s.history_operation = matches!(
             request.action,
-            Action::Publish | Action::PublishAndDeleteSource | Action::DeleteIncludingUnregistered
+            Action::Publish | Action::DeleteIncludingUnregistered
         )
         .then(|| history_operation(&s.snapshot))
         .flatten();
@@ -631,7 +598,6 @@ impl DataController {
         s.selection = completion.selection;
         s.snapshot.backup_receipt = completion.backup;
         s.snapshot.restore_receipt = completion.restore;
-        s.snapshot.relocation_receipt = completion.relocation;
         #[cfg(any(unix, windows))]
         {
             s.snapshot.deletion_receipt = completion.deletion;
@@ -649,7 +615,6 @@ impl DataController {
         let deletion_completed = false;
         let published = s.snapshot.backup_receipt.is_some()
             || s.snapshot.restore_receipt.is_some()
-            || s.snapshot.relocation_receipt.is_some()
             || deletion_completed;
         // Publication wins over late cancellation. Never label a committed
         // restore cancelled or destroy its receipt after a successful commit.
@@ -673,11 +638,6 @@ impl DataController {
         };
         s.snapshot.restore_preview = match &s.selection {
             Some(Selection::Restore(p)) => Some(p.preview()),
-            _ => None,
-        };
-        s.snapshot.relocation_preview = match &s.selection {
-            #[cfg(any(target_os = "macos", windows))]
-            Some(Selection::Relocation(p)) => Some(p.preview()),
             _ => None,
         };
         #[cfg(any(unix, windows))]
@@ -772,16 +732,6 @@ impl DataController {
                 Work::Select(kind, path, previous),
             );
         });
-        Ok(snapshot)
-    }
-
-    #[cfg(any(target_os = "macos", windows))]
-    pub(crate) fn review_move(app: &AppHandle) -> Result<Snapshot, String> {
-        let lease = work::Admission::acquire(app)?;
-        let (snapshot, cancel, previous) = app.state::<Self>().begin(Kind::Relocation)?;
-        let token = snapshot.token.clone().ok_or("確認操作IDがありません")?;
-        Self::emit(app, snapshot.clone());
-        Self::launch(app, token, cancel, lease, Work::PendingMove(previous));
         Ok(snapshot)
     }
 
@@ -1074,15 +1024,6 @@ impl DataController {
                         Self::emit(&worker, snapshot);
                     }
                 };
-                #[cfg(any(target_os = "macos", windows))]
-                let completion = work.run_with_bootstrap_admitted(
-                    &worker.state::<Storage>(),
-                    &worker.state::<crate::bootstrap::Bootstrap>(),
-                    &cancelled,
-                    &progress,
-                    lease.proof(),
-                );
-                #[cfg(not(any(target_os = "macos", windows)))]
                 let completion = work.run_admitted(
                     &worker.state::<Storage>(),
                     &cancelled,
@@ -1131,7 +1072,6 @@ impl DataController {
             } else if s.selection.is_some()
                 && s.snapshot.backup_receipt.is_none()
                 && s.snapshot.restore_receipt.is_none()
-                && s.snapshot.relocation_receipt.is_none()
                 && !s.snapshot.attention_required
                 && {
                     #[cfg(any(unix, windows))]
@@ -1274,9 +1214,6 @@ impl DataController {
             #[cfg(any(unix, windows))]
             if s.snapshot.audio_deletion_receipt.is_none() {
                 s.snapshot.audio_deletion_preview = None;
-            }
-            if s.snapshot.relocation_receipt.is_none() {
-                s.snapshot.relocation_preview = None;
             }
             s.snapshot.retry_allowed = false;
         }
