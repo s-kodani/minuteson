@@ -10,7 +10,7 @@ use mon_core::hash::sha256_hex as hash;
 use rusqlite::config::DbConfig;
 use rusqlite::{params, Connection, OpenFlags};
 use std::{
-    os::unix::fs::{symlink, DirBuilderExt, MetadataExt},
+    os::unix::fs::{symlink, DirBuilderExt},
     path::{Path, PathBuf},
 };
 use uuid::Uuid;
