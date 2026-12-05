@@ -1,6 +1,6 @@
 //! Integration coverage that requires the application's actual controllers.
 
-mod hosted_admission;
+#[cfg(unix)]
 pub(crate) mod real_admission;
 
 #[cfg(all(test, unix))]

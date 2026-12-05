@@ -639,6 +639,7 @@ class SecurityPolicyTests(unittest.TestCase):
             'app/src-tauri/src/storage/backup/scratch.rs',
             'app/src-tauri/src/generation.rs',
             'crates/mon-admission/src/data_maintenance.rs',
+            'crates/mon-integration-tests/src/storage_integration_tests/real_admission.rs',
             'app/src-tauri/release-entitlements/Info.plist',
             'app/src-tauri/release-entitlements/main.plist',
             'probes/macos-capture/Package.swift',
@@ -879,7 +880,12 @@ class RustShadowScopeTests(unittest.TestCase):
         shared = steps["Shared Rust core tests"]
         self.assertTrue(shared["run"].startswith(
             "python tools/mon_ci_rust_shadow.py shared cargo test --workspace --exclude mon-desktop "
-            "--exclude mon-storage --exclude mon-startup --exclude mon-processing --locked --lib "))
+            "--exclude mon-storage --exclude mon-startup --exclude mon-processing "
+            "--exclude mon-integration-tests --locked --lib "))
+        # The shared step leaves out exactly the libraries that run with suite selection.
+        from mon_ci_native_tests import DEDICATED_PACKAGES
+        self.assertEqual(set(re.findall(r"--exclude (\S+)", shared["run"])),
+                         {"mon-desktop", *(f"mon-{name}" for name, _ in DEDICATED_PACKAGES)})
         finish = steps["Record Rust quick shadow comparison"]
         self.assertEqual(finish["run"], "python tools/mon_ci_rust_shadow.py finish")
         self.assertEqual(finish["if"], "always() && matrix.scope == 'desktop'")

@@ -36,6 +36,42 @@ class RustTestInventoryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             runner.batches(["x" * 513], 512)
 
+    def test_every_library_the_ci_entry_runs_alone_is_run_alone_here_too(self):
+        names = [f"mon-{name}" for name, _ in runner.native.DEDICATED_PACKAGES]
+        self.assertEqual(names, ["mon-storage", "mon-startup", "mon-processing", "mon-integration-tests"])
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.assertEqual(runner.dedicated_manifests(root), [])
+            for name in reversed(names):
+                (root / "crates" / name).mkdir(parents=True)
+                (root / "crates" / name / "Cargo.toml").touch()
+            self.assertEqual(runner.dedicated_manifests(root),
+                             [root / "crates" / name / "Cargo.toml" for name in names])
+
+    def test_classified_libraries_follow_the_suite_and_other_targets_stay_whole(self):
+        library = (Path("/mon_startup-1"), Path("/crates/mon-startup"), True)
+        other = (Path("/export-schema-1"), Path("/app"), False)
+        for suite, selected, whole in (("quick", [library], [other]), ("heavy", [library], []),
+                                       ("full", [], [library, other])):
+            with self.subTest(suite=suite), \
+                    patch.object(runner.suites, "run_suite", return_value=0) as classified, \
+                    patch.object(runner, "run_units", return_value=0) as units:
+                code = runner.run_targets([library, other], {}, suite=suite, processes=2, threads=3,
+                                          selected=None, extra=[], lock_fd=7)
+            self.assertEqual(code, 0)
+            self.assertEqual([(item.args[0], item.kwargs["cwd"], item.kwargs["suite"])
+                              for item in classified.call_args_list],
+                             [(executable, cwd, suite) for executable, cwd, _ in selected])
+            self.assertEqual([item.args[:2] for item in units.call_args_list],
+                             [(executable, cwd) for executable, cwd, _ in whole])
+
+    def test_a_failing_target_stops_the_remaining_ones(self):
+        targets = [(Path("/a"), Path("/a"), True), (Path("/b"), Path("/b"), True)]
+        with patch.object(runner.suites, "run_suite", return_value=5) as classified:
+            self.assertEqual(runner.run_targets(targets, {}, suite="quick", processes=1, threads=1,
+                                                selected=None, extra=[], lock_fd=7), 5)
+        classified.assert_called_once()
+
 
 @unittest.skipIf(os.name == "nt", "The shared Rust test cache requires POSIX file locks and descriptor-relative I/O")
 class RustRunnerTests(unittest.TestCase):
@@ -379,6 +415,65 @@ class RustRunnerTests(unittest.TestCase):
         self.assertEqual(suite.call_args.kwargs["suite"], "heavy")
         units.assert_not_called()
         doc.assert_not_called()
+
+    def dedicated(self, *names):
+        for name in names:
+            manifest = self.repository / "crates" / name / "Cargo.toml"
+            manifest.parent.mkdir(parents=True)
+            manifest.touch()
+
+    def test_dedicated_libraries_are_built_alone_and_keep_the_ci_suite_selection(self):
+        self.dedicated("mon-storage", "mon-integration-tests")
+        outputs = {"mon-storage": Path("/mon_storage-1"),
+                   "mon-integration-tests": Path("/mon_integration_tests-1"),
+                   "src-tauri": Path("/mon_desktop_lib-1")}
+
+        def build(command, environment, cwd, lock_fd):
+            return 0, [] if "--workspace" in command else [outputs[cwd.name]]
+
+        for arguments, suite in ((["--workspace"], "quick"), ([], "heavy")):
+            with self.subTest(suite=suite), patch.object(runner, "ROOT", self.repository), \
+                    redirect_stdout(io.StringIO()), \
+                    patch.object(runner, "build", side_effect=build) as built, \
+                    patch.object(runner.suites, "run_suite", return_value=0) as classified, \
+                    patch.object(runner, "run_units", return_value=0), \
+                    patch.object(runner.subprocess, "run",
+                                 return_value=subprocess.CompletedProcess([], 0)) as run:
+                self.assertEqual(runner.main(["--cache-dir", str(self.cache.path), "--min-free-mib", "0",
+                                              "--suite", suite, *arguments]), 0)
+            commands = [item.args[0] for item in built.call_args_list]
+            if arguments:
+                shared = commands.pop(0)
+                for name in ("mon-desktop", "mon-storage", "mon-integration-tests"):
+                    self.assertEqual(shared[shared.index(name) - 1], "--exclude")
+                # Doc tests of the dedicated libraries stay in the shared run.
+                self.assertNotIn("mon-storage", run.call_args_list[-1].args[0])
+            self.assertEqual([Path(item.args[2]).name for item in built.call_args_list[-3:]],
+                             ["mon-storage", "mon-integration-tests", "src-tauri"])
+            for command in commands[:2]:
+                self.assertIn("--lib", command)
+            self.assertEqual([(item.args[0], Path(item.kwargs["cwd"]).name)
+                              for item in classified.call_args_list],
+                             [(executable, name) for name, executable in outputs.items()])
+
+    def test_dedicated_build_failure_prevents_desktop_build_and_execution(self):
+        self.dedicated("mon-startup")
+        with patch.object(runner, "ROOT", self.repository), redirect_stdout(io.StringIO()), \
+                patch.object(runner, "build", return_value=(19, [])) as build, \
+                patch.object(runner.suites, "run_suite") as classified:
+            self.assertEqual(runner.main(["--cache-dir", str(self.cache.path), "--min-free-mib", "0",
+                                          "--suite", "heavy"]), 19)
+        build.assert_called_once()
+        classified.assert_not_called()
+
+    def test_focused_check_stays_on_the_desktop_library(self):
+        self.dedicated("mon-startup")
+        with patch.object(runner, "ROOT", self.repository), redirect_stdout(io.StringIO()), \
+                patch.object(runner, "build", return_value=(0, [Path("/mon_desktop_lib-1")])) as build, \
+                patch.object(runner, "run_units", return_value=0):
+            self.assertEqual(runner.main(["--cache-dir", str(self.cache.path), "--min-free-mib", "0",
+                                          "audio"]), 0)
+        build.assert_called_once()
 
     def test_shared_build_failure_prevents_desktop_build_and_execution(self):
         with patch.object(runner, "ROOT", self.repository), redirect_stdout(io.StringIO()), \
