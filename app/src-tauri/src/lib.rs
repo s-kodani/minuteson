@@ -64,8 +64,6 @@ use mon_processing::restored_processing;
 mod rounded_windows;
 mod session;
 mod speaker_completion;
-#[cfg(test)]
-use mon_processing::speaker_features;
 mod startup_attention;
 mod startup_instance;
 #[cfg(any(target_os = "macos", windows))]
