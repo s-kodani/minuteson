@@ -29,7 +29,17 @@ SWIFT_FIXTURES = tuple(
 )
 
 
-def build_library_tests(manifest, *, all_targets=False, targets=None, library_target=TEST_TARGET):
+def shadow_module():
+    # Imported only for a recorded PR run; other callers keep the plain runner.
+    try:
+        from tools import mon_ci_rust_shadow
+    except ModuleNotFoundError:
+        import mon_ci_rust_shadow
+    return mon_ci_rust_shadow
+
+
+def build_library_tests(manifest, *, all_targets=False, targets=None, library_target=TEST_TARGET,
+                        records=None):
     command = ["cargo", "test", "--manifest-path", str(manifest), "--locked",
                *([] if all_targets else ["--lib"]), "--timings", "--no-run", "--message-format=json"]
     executables = []
@@ -65,6 +75,8 @@ def build_library_tests(manifest, *, all_targets=False, targets=None, library_ta
                 executables.append(executable)
                 if targets is not None:
                     targets[executable] = target.get("name")
+                if records is not None:
+                    shadow_module().observe_artifact(message, records)
         return child.wait(), executables, linked_paths
 
 
@@ -172,13 +184,14 @@ def collect_cargo_timings(manifest, executables, destination, phase, since_ns):
 
 
 def _run_native_tests(root, swift_fixture, suite, all_targets, threads, processes, metrics,
-                      timing_directory=None):
+                      timing_directory=None, records=None):
     repository = (ROOT if root is None else Path(root)).resolve()
     manifest = repository / "app/src-tauri/Cargo.toml"
     storage_manifest = repository / "crates/mon-storage/Cargo.toml"
     has_storage = storage_manifest.is_file()
     targets = {}
     executables = []
+    recording = {} if records is None else {"records": records}
     def collect(phase, since_ns):
         if timing_directory is not None:
             try:
@@ -193,9 +206,9 @@ def _run_native_tests(root, swift_fixture, suite, all_targets, threads, processe
     try:
         if all_targets:
             code, executables, linked_paths = build_library_tests(
-                manifest, all_targets=True, targets=targets)
+                manifest, all_targets=True, targets=targets, **recording)
         else:
-            code, executables, linked_paths = build_library_tests(manifest)
+            code, executables, linked_paths = build_library_tests(manifest, **recording)
     finally:
         metrics["buildSeconds"] = time.monotonic() - started
         collect("build", timing_started_ns)
@@ -221,7 +234,7 @@ def _run_native_tests(root, swift_fixture, suite, all_targets, threads, processe
         timing_shared = time.time_ns()
         try:
             code, shared_outputs, shared_linked = build_library_tests(
-                shared_manifest, library_target=library_target)
+                shared_manifest, library_target=library_target, **recording)
             if code:
                 return code
             if len(shared_outputs) != 1:
@@ -260,6 +273,8 @@ def _run_native_tests(root, swift_fixture, suite, all_targets, threads, processe
                     except ModuleNotFoundError:
                         from mon_rust_suites import run_suite
                     parallel = {"processes": processes} if processes != 1 else {}
+                    if records is not None and (record := records.get(executable.resolve())):
+                        parallel["observer"] = shadow_module().TargetObserver(record)
                     code = run_suite(executable, cwd=cwd, env=environment,
                                      suite=suite, threads=threads, **parallel)
                 else:
@@ -333,6 +348,8 @@ def run_native_tests(root=None, swift_fixture=False, *, suite="full", all_target
     timing_directory = Path(timings_json).parent / "cargo-timings" if timings_json is not None else None
     if timing_directory is not None:
         metrics["cargoTimingReports"] = []
+    # A PR shadow run additionally records each quick target and test outcome.
+    records = {} if suite == "quick" and os.environ.get("MON_RUST_SHADOW_PLAN") else None
     started = time.monotonic()
     try:
         if timings_json is not None:
@@ -340,10 +357,15 @@ def run_native_tests(root=None, swift_fixture=False, *, suite="full", all_target
             with measured_phase(metrics, "diagnosticContext"):
                 metrics["context"] = diagnostic_context(manifest)
         metrics["exitCode"] = _run_native_tests(
-            root, swift_fixture, suite, all_targets, threads, processes, metrics, timing_directory)
+            root, swift_fixture, suite, all_targets, threads, processes, metrics, timing_directory,
+            records)
         return metrics["exitCode"]
     finally:
         metrics["totalSeconds"] = time.monotonic() - started
+        if records is not None:
+            shadow = shadow_module()
+            shadow.write_report((ROOT if root is None else Path(root)).resolve() / shadow.WORK / "quick.json",
+                                {"exitCode": metrics["exitCode"], "targets": list(records.values())})
         print(f"[rust-tests] Suite {suite}; build {metrics['buildSeconds']:.2f}s; "
               f"execution {metrics['executionSeconds']:.2f}s; "
               f"total {metrics['totalSeconds']:.2f}s; exit {metrics['exitCode']}", flush=True)
