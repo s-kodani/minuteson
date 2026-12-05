@@ -2679,6 +2679,7 @@ dependencies = [
  "mon-native",
  "mon-storage",
  "pulldown-cmark",
+ "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
