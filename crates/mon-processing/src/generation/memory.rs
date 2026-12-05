@@ -2,11 +2,10 @@
 //! complete prospective allocation; a warm resident context is never charged
 //! against free memory for a second time.
 use super::llama::LlamaConfig;
-use crate::local_engine::resident::{self, Estimator, Snapshot};
-pub(crate) use mon_processing::host_memory::available;
 #[cfg(test)]
-use mon_processing::host_memory::page_availability;
-use mon_processing::host_memory::unavailable;
+use crate::host_memory::page_availability;
+use crate::host_memory::{available, unavailable};
+use crate::local_engine::resident::{self, Estimator, Snapshot};
 use serde::Deserialize;
 use serde_json::json;
 use std::time::Duration;
@@ -223,7 +222,7 @@ pub(super) fn select_context(
     if upper < lower {
         return Err("議事録の入力と出力に必要な処理枠がありません".into());
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if !resident::enabled() || resident::synthetic_enabled() {
         return Ok(upper);
     }
@@ -302,7 +301,7 @@ pub(super) fn guard(
     purpose: MemoryCheckPurpose,
     cancelled: &impl Fn() -> bool,
 ) -> Result<(), String> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if !resident::enabled() || resident::synthetic_enabled() {
         return Ok(());
     }
@@ -500,7 +499,7 @@ mod tests {
         );
         let mut config = LlamaConfig {
             executable: Fingerprint::capture(
-                &crate::windows_runtime::resources()
+                &crate::local_engine::resident::windows_runtime_resources()
                     .unwrap()
                     .join("llama/llama-completion.exe"),
                 &|| false,

@@ -1,8 +1,12 @@
 pub mod analysis_flow;
 pub mod analysis_worker;
 pub mod diarization;
+pub mod generation;
+#[cfg(any(test, feature = "test-support"))]
 pub mod gpu;
-pub mod host_memory;
+#[cfg(not(any(test, feature = "test-support")))]
+mod gpu;
+mod host_memory;
 pub mod internal_logs;
 pub mod processing_optimization;
 pub mod speaker_completion;

@@ -18,6 +18,7 @@ mod data_controller;
 mod diarization;
 mod exports;
 mod generation;
+#[cfg(all(test, target_os = "windows"))]
 use mon_processing::gpu;
 mod import_controller;
 mod input_levels;
@@ -46,7 +47,6 @@ use mon_native::fs as native_fs;
 #[cfg(target_os = "windows")]
 mod platform_dialog;
 mod playback;
-use mon_processing::processing_optimization;
 mod recorder;
 mod recorder_operation_notices;
 mod recorder_panel;

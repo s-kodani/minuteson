@@ -1,7 +1,7 @@
 //! Desktop access to internal logs and analysis history.
 pub(crate) use mon_processing::internal_logs::{
-    current_context, detail, initialize, observe, phase, report_error, runtime, transition,
-    watch_engine, Context, LogService, Scope,
+    detail, initialize, observe, phase, report_error, runtime, transition, Context, LogService,
+    Scope,
 };
 use mon_processing::internal_logs::{Page, Query};
 use std::time::Duration;

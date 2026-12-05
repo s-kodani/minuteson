@@ -130,7 +130,7 @@ impl<'de> Deserialize<'de> for StrictValue {
     }
 }
 
-pub(crate) use mon_models::engine::llama::LlamaConfig;
+pub use mon_models::engine::llama::LlamaConfig;
 
 // Only the official completion adapter's exact end marker is allowed after
 // one JSON object. Never search arbitrary logs for a plausible JSON substring,
@@ -237,7 +237,7 @@ pub(crate) fn run_unit(
         &|_| {},
     )
 }
-pub(crate) fn run_compatibility_check(
+pub fn run_compatibility_check(
     config: &LlamaConfig,
     directory: &Path,
     system_prompt: &str,

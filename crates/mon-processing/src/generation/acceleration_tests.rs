@@ -22,7 +22,7 @@ fn windows_real_llama_vulkan_trial_and_cpu_fallback() {
         .unwrap();
     let config = LlamaConfig {
         executable: Fingerprint::capture(
-            &crate::windows_runtime::resources()
+            &crate::local_engine::resident::windows_runtime_resources()
                 .unwrap()
                 .join("llama/llama-completion.exe"),
             &|| false,
@@ -173,8 +173,11 @@ fn pinned_choices_roundtrip_without_paths_or_implicit_cpu_switches() {
 
 #[test]
 fn every_catalog_model_and_other_model_bytes_are_eligible_for_auto_metal() {
-    let choices: Vec<serde_json::Value> =
-        serde_json::from_str(include_str!("../../../model-catalog/macos.json")).unwrap();
+    let choices: Vec<serde_json::Value> = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../app/model-catalog/macos.json"
+    )))
+    .unwrap();
     let mut count = 0;
     for choice in choices
         .iter()

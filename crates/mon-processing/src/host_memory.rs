@@ -1,11 +1,11 @@
 //! Platform-specific available memory for local inference.
 
-pub fn unavailable() -> String {
+pub(crate) fn unavailable() -> String {
     "議事録生成に利用できるメモリ量を取得できません。生成前に停止しました。（minutes_memory_unavailable）".into()
 }
 
 #[cfg(windows)]
-pub fn available() -> Result<u64, String> {
+pub(crate) fn available() -> Result<u64, String> {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
     status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
@@ -22,8 +22,13 @@ pub fn available() -> Result<u64, String> {
     Ok(bytes)
 }
 
-#[cfg(any(target_os = "macos", any(test, feature = "test-support")))]
-fn available_from_pages(free: u64, inactive: u64, page: u64, total: u64) -> Result<u64, String> {
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn page_availability(
+    free: u64,
+    inactive: u64,
+    page: u64,
+    total: u64,
+) -> Result<u64, String> {
     if page == 0 || total == 0 {
         return Err(unavailable());
     }
@@ -35,7 +40,7 @@ fn available_from_pages(free: u64, inactive: u64, page: u64, total: u64) -> Resu
 }
 
 #[cfg(target_os = "macos")]
-pub fn available() -> Result<u64, String> {
+pub(crate) fn available() -> Result<u64, String> {
     // Speculative pages are already part of free_count. Purgeable/compressed
     // pages must not be added separately to these reclaimable page counts.
     unsafe extern "C" {
@@ -87,7 +92,7 @@ pub fn available() -> Result<u64, String> {
     {
         return Err(unavailable());
     }
-    available_from_pages(
+    page_availability(
         stats.free_count.into(),
         stats.inactive_count.into(),
         page as u64,
@@ -95,11 +100,6 @@ pub fn available() -> Result<u64, String> {
     )
 }
 #[cfg(not(any(windows, target_os = "macos")))]
-pub fn available() -> Result<u64, String> {
+pub(crate) fn available() -> Result<u64, String> {
     Err(unavailable())
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn page_availability(free: u64, inactive: u64, page: u64, total: u64) -> Result<u64, String> {
-    available_from_pages(free, inactive, page, total)
 }
