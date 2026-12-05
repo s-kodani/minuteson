@@ -686,6 +686,146 @@ static void explicit_stop_bounds_bluetooth_cleanup_and_preserves_tail(){
   require(late->disposed==1,"owned Stop worker outlived Lane without safely releasing its source");
 }
 
+// The session's own frontier step with a real lane, mixer and waveform: PC audio
+// without packets is quiet only between two frontiers of one live connection.
+static void pc_quiet_never_covers_preparation_or_an_earlier_connection(){
+  Directory directory;auto pending=std::make_shared<product::StoragePending>();
+  auto recording=std::make_shared<product::LiveWav>(directory.path,recording_owner,pending);
+  product::Lane pc(directory.path/L"system.wav",2);
+  pc.wav=std::make_unique<product::WavInput>(pc.path,1,2,recording);
+  product::QuietFrontier quiet;
+  constexpr std::uint64_t origin=100000000ULL,second=10000000ULL;
+  require(!recording->waveform(),"waveform appeared before the capture origin");
+  std::vector<std::int16_t> mic(160,10000);
+  recording->push(0,1,mic.data(),mic.size(),origin*100,(origin+100000)*100,pending->acquire(0,480));
+  const auto turn=[&](unsigned seconds){
+    const auto through=origin+seconds*second;
+    if(pc.reader)pc.reader->queue.observe(through);
+    product::advance_frontier(*recording,pc,1,through+second,through,quiet);
+    recording->advance(0,static_cast<std::int64_t>(through*100));
+    recording->drain(static_cast<std::int64_t>(through*100));
+  };
+  const auto bind=[&]{
+    product::PreparedInput ready;ready.matching_position_rate=true;ready.reader=std::make_unique<ManualWavReader>();
+    pc.adopt(std::move(ready));
+  };
+  const auto retire=[&]{
+    pc.acquisition_failed("stream_stopped");
+    const auto deadline=GetTickCount64()+5000;
+    while(pc.retirement&&GetTickCount64()<deadline){pc.poll_retirement();Sleep(1);}
+    require(!pc.retirement&&!pc.reader,"native retirement did not release the PC source");
+  };
+  // The session's publication half a second after the quiet frontier.
+  const auto published=[&](unsigned seconds){
+    return product::input_levels_json("owner",1,pc.level(),pc.level(),product::acquisition_live(pc),
+      recording->waveform(),(origin+seconds*second+second/2)*100)["system"]["state"];
+  };
+
+  // Preparing: an uncancelled preparation holds the frontier where it is.
+  struct Gate {std::mutex mutex;std::condition_variable changed;bool open=false;};
+  auto gate=std::make_shared<Gate>();
+  pc.preparation_schedule.begin(GetTickCount64());pc.binding.began();
+  pc.preparation=std::make_unique<product::NativePreparation>([gate](auto){
+    std::unique_lock lock(gate->mutex);
+    gate->changed.wait_for(lock,std::chrono::seconds(5),[&]{return gate->open;});
+    product::PreparedInput ready;ready.matching_position_rate=true;ready.reader=std::make_unique<ManualWavReader>();
+    return ready;
+  });
+  turn(1);turn(2);
+  {std::lock_guard lock(gate->mutex);gate->open=true;}gate->changed.notify_all();
+  // Adopt the prepared source exactly as the session's reconnect step does.
+  std::optional<product::PreparedInput> prepared;
+  const auto prepared_by=GetTickCount64()+5000;
+  while(!(prepared=pc.preparation->take())&&GetTickCount64()<prepared_by)Sleep(1);
+  require(prepared.has_value(),"gated preparation did not offer its source");
+  pc.adopt(std::move(*prepared));pc.preparation.reset();
+  turn(2);turn(3);
+  // Disconnected: the host timer advances an absent input without quiet.
+  retire();turn(4);
+  bind();turn(5);turn(6);
+  require(published(6)=="quiet","connected PC audio without playback was not published quiet");
+  // A new generation without any disconnected frontier turn in between.
+  retire();
+  require(published(6)=="waiting","disconnected PC audio kept the quiet state of its last range");
+  bind();turn(7);turn(8);
+  // A stopping source still owns the lane, even while its queue reports idle.
+  pc.stop_acquisition();pc.retiring_reader->queue.observe(origin+9*second);
+  require(pc.retirement&&pc.binding.state=="connected","stop did not leave an owned retirement");
+  require(published(8)=="waiting","retiring PC audio was published quiet");
+  product::advance_frontier(*recording,pc,1,origin+10*second,origin+9*second,quiet);
+  recording->advance(0,static_cast<std::int64_t>((origin+9*second)*100));
+  recording->drain(static_cast<std::int64_t>((origin+9*second)*100));
+
+  const auto snapshot=recording->waveform();
+  require(snapshot&&snapshot->origin_ns==static_cast<std::int64_t>(origin*100)
+    &&snapshot->first_bin==0&&snapshot->count==36,"frontier turns did not finalize nine seconds of bins");
+  for(unsigned bin=0;bin<36;++bin){
+    const auto at=bin/4;
+    const bool wanted=at==2||at==5||at==7;
+    require(snapshot->system[bin]==(wanted?-1:-2),"PC quiet range differs from the connected frontiers");
+    require(snapshot->microphone[bin]!=-1,"microphone range was reported quiet");
+  }
+  require(snapshot->has_quiet&&snapshot->quiet_through_ns==static_cast<std::int64_t>((origin+8*second)*100),
+    "latest quiet frontier differs");
+}
+
+// PCM refused because unsaved storage is full was received but never saved. No
+// quiet advance may cover it, even when the idle observation has moved past it.
+static void refused_pc_audio_is_never_quiet(){
+  Directory directory;auto pending=std::make_shared<product::StoragePending>();
+  auto recording=std::make_shared<product::LiveWav>(directory.path,recording_owner,pending);
+  product::Lane pc(directory.path/L"system.wav",2);
+  pc.wav=std::make_unique<product::WavInput>(pc.path,1,2,recording);
+  product::QuietFrontier quiet;
+  constexpr std::uint64_t origin=100000000ULL,second=10000000ULL,tenth=second/10;
+  std::vector<std::int16_t> mic(160,10000);
+  recording->push(0,1,mic.data(),mic.size(),origin*100,(origin+100000)*100,pending->acquire(0,480));
+  const auto turn=[&](unsigned seconds){
+    const auto through=origin+seconds*second;
+    pc.reader->queue.observe(through);
+    product::advance_frontier(*recording,pc,1,through+second,through,quiet);
+    recording->advance(0,static_cast<std::int64_t>(through*100));
+    recording->drain(static_cast<std::int64_t>(through*100));
+  };
+  const auto packet=[&](std::uint64_t at){
+    product::CapturePacket value;value.frames=480;value.time=at-100000;value.arrival=at;
+    value.samples.assign(960,0.5f);return value;
+  };
+  const auto bind=[&](std::optional<std::uint64_t> prepared){
+    product::PreparedInput ready;ready.matching_position_rate=true;ready.reader=std::make_unique<ManualWavReader>();
+    if(prepared)ready.reader->queue.push(packet(*prepared));
+    pc.adopt(std::move(ready));
+  };
+  bind(std::nullopt);turn(1);turn(2);
+  require(pending->try_acquire(1,mon_capture_limit(12)*48000/1000000000).has_value(),"test could not fill PC audio storage");
+  // Refused at the acquisition queue.
+  pc.reader->queue.push(packet(origin+25*tenth));
+  require(!pc.reader->queue.pending_frames(),"full storage accepted PC audio");
+  turn(3);turn(4);
+  // The refused packet may be newer than the lagging idle observation.
+  pc.reader->queue.push(packet(origin+52*tenth));
+  turn(5);turn(6);turn(7);
+  // Refused by the converter input when no queue credit was carried.
+  const std::vector<float> pcm(960,0.5f);
+  pc.wav->append(pcm.data(),480,origin+75*tenth,origin+75*tenth+100000,false,0);
+  turn(8);turn(9);
+  // Refused while a prepared source hands its buffered audio to the recording.
+  pc.acquisition_failed("stream_stopped");
+  const auto deadline=GetTickCount64()+5000;
+  while(pc.retirement&&GetTickCount64()<deadline){pc.poll_retirement();Sleep(1);}
+  require(!pc.retirement&&!pc.reader,"native retirement did not release the PC source");
+  bind(origin+102*tenth);
+  turn(10);turn(11);turn(12);
+
+  const auto snapshot=recording->waveform();
+  require(snapshot&&snapshot->count==48,"refused-audio turns did not finalize twelve seconds of bins");
+  for(unsigned bin=0;bin<48;++bin){
+    const auto at=bin/4;
+    const bool wanted=at==1||at==3||at==6||at==8||at==11;
+    require(snapshot->system[bin]==(wanted?-1:-2),"refused PC audio was recorded as quiet, or quiet did not resume");
+  }
+}
+
 int wmain(int argc,wchar_t** argv){try{
   if(argc==3&&std::wstring_view(argv[1])==L"--pressure-fixtures"){
     const fs::path fixtures=argv[2];
@@ -750,6 +890,8 @@ int wmain(int argc,wchar_t** argv){try{
   microphone_preparation_timeout_keeps_system_connected();
   stop_waits_for_cancelled_preparation_cleanup();
   explicit_stop_bounds_bluetooth_cleanup_and_preserves_tail();
+  pc_quiet_never_covers_preparation_or_an_earlier_connection();
+  refused_pc_audio_is_never_quiet();
   for(const auto* stage:{"pcm_write","pcm_sync","receipt","tip","close"})failed_checkpoint_preserves_prior_prefix(stage);
   std::cout<<"live WAV native: exact PCM, single file, reservations, checkpoint failures, 100-second gated storage, closure and test WAV passed\n";
   return 0;

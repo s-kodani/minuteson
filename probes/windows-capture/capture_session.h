@@ -1,13 +1,36 @@
 #pragma once
 // Included inside namespace product. CLI owns parsing only; this session owns
 // native stream lifetimes and delegates policy/commits to the Rust core.
+
+// A live acquisition owns this input: not preparing, disconnected or retiring.
+bool acquisition_live(const Lane& lane){
+  return lane.started&&lane.reader&&!lane.retiring_reader&&!lane.retirement&&lane.binding.state=="connected";
+}
+// One control turn of one input. A frontier follows the complete admitted
+// FIFO. Never let a control timer seal across unread packets or the
+// converter's retained halo. PC audio is quiet only when this turn verified
+// that nothing is waiting on a live source which the previous turn also saw,
+// and the advanced range starts after any PCM refused for lack of storage.
+void advance_frontier(LiveWav& recording,Lane& lane,unsigned index,std::uint64_t now,std::uint64_t idle_through,QuietFrontier& system_quiet){
+  if(lane.queued())return;
+  auto through=lane.wav->normalized_through();
+  bool idle=false;
+  if(!lane.measured||now-lane.measured>7500000){
+    if(auto frontier=lane.idle_frontier(idle_through)){
+      lane.wav->drain_converter();through=std::max(through,static_cast<std::int64_t>(*frontier*100));idle=true;
+    }
+  }
+  bool quiet=index==1&&system_quiet.advance(acquisition_live(lane),lane.binding.lifecycle.epoch,idle);
+  quiet=quiet&&recording.frontier(index)>=static_cast<std::int64_t>(recording.pending()->refused_through(index)*100);
+  recording.advance(index,through,quiet);
+}
 struct CaptureSession {
   Settings s;
   explicit CaptureSession(Settings settings):s(std::move(settings)){}
   int run(){
     Handle generation_lease;
   ScopedAudioPriority audio_priority;
-  Json manifest,journal_persistence=nullptr;std::unique_ptr<MetadataWorker> metadata;
+  Json manifest,journal_persistence=nullptr;std::unique_ptr<MetadataWorker> metadata;std::unique_ptr<TelemetryWriter> telemetry;
   auto storage_pending=std::make_shared<StoragePending>();std::shared_ptr<RawCommitWorker> commits;
   std::shared_ptr<LiveWav> live_wav;
   std::unique_ptr<Lane> mic_lane,system_lane;
@@ -58,6 +81,7 @@ struct CaptureSession {
     if(s.test)manifest["captureTest"]=Json{{"ownerId",s.owner},{"durationSeconds",5},{"windowStartNs",nullptr},{"windowEndNs",nullptr},{"firstSavedCaptureNs",nullptr},{"completed",false}};
     atomic_json(s.output/L"manifest.json",manifest);
     metadata=std::make_unique<MetadataWorker>(s.output,s.owner);
+    telemetry=std::make_unique<TelemetryWriter>(s.output);
     diagnostics("starting",nullptr);
     if(s.synthetic_startup_delay_ms)Sleep(s.synthetic_startup_delay_ms);
     Handle parent(OpenProcess(SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION,FALSE,s.parent));if(!parent.value)throw std::runtime_error("capture parent unavailable");
@@ -136,6 +160,7 @@ struct CaptureSession {
     std::unique_ptr<SelectionPreparation> selection_preparation;
     PreparationSchedule selection_schedule;
     std::uint64_t next_status=0;
+    QuietFrontier system_quiet;
     std::string selection_error;
     while(true){
       if(commits)commits->check();
@@ -208,21 +233,10 @@ struct CaptureSession {
         }
       }
       if(live_wav){
-        // A frontier follows the complete admitted FIFO. Never let a control
-        // timer seal across unread packets or the converter's retained halo.
         const auto now=qpc();
         const auto observed=s.synthetic?static_cast<std::uint64_t>(std::max(mic.wav->normalized_through(),system.wav->normalized_through())/100):now;
         const auto idle_through=observed>EndpointMixer::latency_frames*10000000/48000?observed-EndpointMixer::latency_frames*10000000/48000:0;
-        for(unsigned index=0;index<2;++index){auto& lane=index?system:mic;
-          if(lane.queued())continue;
-          auto through=lane.wav->normalized_through();
-          if(!lane.measured||now-lane.measured>7500000){
-            if(auto frontier=lane.idle_frontier(idle_through)){
-              lane.wav->drain_converter();through=std::max(through,static_cast<std::int64_t>(*frontier*100));
-            }
-          }
-          live_wav->advance(index,through);
-        }
+        for(unsigned index=0;index<2;++index)advance_frontier(*live_wav,index?system:mic,index,now,idle_through,system_quiet);
         live_wav->drain(static_cast<std::int64_t>(now*100));
       }
       const auto estimates=mic.clock.estimated_packets+system.clock.estimated_packets;
@@ -232,7 +246,10 @@ struct CaptureSession {
       }
       if(GetTickCount64()>=next_status){
         next_status=GetTickCount64()+250;++revision;
-        metadata->observe(L"input-levels.json",Json{{"schemaVersion",1},{"ownerId",s.owner},{"revision",revision},{"microphone",mic.level()},{"system",system.level()}});
+        // The waveform is copied from the mixer on this thread; its disk write
+        // never waits behind durable metadata.
+        telemetry->publish(L"input-levels.json",input_levels_json(s.owner,revision,mic.level(),system.level(),
+          acquisition_live(system),live_wav?live_wav->waveform():std::nullopt,qpc()*100));
         publish_status(false);selection();
       }
       auto request=s.output/L"microphone-selection.request";
@@ -281,7 +298,7 @@ struct CaptureSession {
     if(!mic.acquisition_closed()||!system.acquisition_closed()){if(commits)commits->wait();throw std::runtime_error("音声入力の準備処理の終了を確認できません。確定済み原音声を保持しています。録音を回復してください");}
     if(mic.raw){mic.raw->finish();system.raw->finish();commits->wait();}
     if(live_wav){live_wav->advance(0,static_cast<std::int64_t>(closed*100));live_wav->advance(1,static_cast<std::int64_t>(closed*100));live_wav->drain(static_cast<std::int64_t>(closed*100));live_wav->finish();}
-    mic.binding.stopped();system.binding.stopped();publish_status(true);metadata->finish();journal_persistence=metadata->persistence();if(!metadata->error().empty()){manifest["inputDiagnosticsState"]="unconfirmed";manifest["inputEventJournalError"]=metadata->error();}metadata.reset();
+    mic.binding.stopped();system.binding.stopped();publish_status(true);telemetry->finish();metadata->finish();journal_persistence=metadata->persistence();if(!metadata->error().empty()){manifest["inputDiagnosticsState"]="unconfirmed";manifest["inputEventJournalError"]=metadata->error();}metadata.reset();
     const auto mic_received=live_wav?mic.wav->frames:mic.frames;
     const auto system_received=live_wav?system.wav->frames:system.frames;
     if(!mic_received&&!system_received)throw std::runtime_error("マイク・PC音声を取得できませんでした。Windowsのマイク権限と入力機器を確認してください");
@@ -306,6 +323,7 @@ struct CaptureSession {
     for(auto* lane:{mic_lane.get(),system_lane.get()})if(lane){try{lane->close();}catch(...) {}if(lane->raw){try{lane->raw->drain();lane->raw->seal();}catch(...) {}}}
     if(commits){try{commits->wait();}catch(...) {}}
     if(live_wav){try{live_wav->preserve_prefix();}catch(...) {}}
+    if(telemetry)telemetry->finish();
     if(metadata){metadata->finish();metadata.reset();}
     try{diagnostics("failed",error.what());}catch(...){}
     if(!manifest.is_null()){

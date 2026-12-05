@@ -242,7 +242,16 @@ class LiveWav {
     }
     return outcome;
   }
-  void advance(unsigned lane,std::int64_t through){through=std::max(frontiers_.at(lane),through);if(!mon_wav_mixer_advance(mixer_.get(),lane,sequence_.at(lane),through))throw WavInputError(MonWavOrder);frontiers_[lane]=through;}
+  // `quiet` records the advanced range as PC audio without playback.
+  void advance(unsigned lane,std::int64_t through,bool quiet=false){through=std::max(frontiers_.at(lane),through);if(!mon_wav_mixer_advance_quiet(mixer_.get(),lane,sequence_.at(lane),through,quiet))throw WavInputError(MonWavOrder);frontiers_[lane]=through;}
+  // Time through which one input has been admitted or advanced.
+  std::int64_t frontier(unsigned lane)const{return frontiers_.at(lane);}
+  // Reads the DSP-owned mixer: call only from the session thread that feeds it.
+  std::optional<MonWaveformSnapshot> waveform()const{
+    MonWaveformSnapshot snapshot{};
+    if(!mon_wav_mixer_waveform(mixer_.get(),&snapshot)||!snapshot.available)return std::nullopt;
+    return snapshot;
+  }
   void drain_available(std::int64_t through,MonWavIncoming incoming={}){
     check();Sink sink{this,{}};
     const auto ok=mon_wav_mixer_drain_available(mixer_.get(),through,elapsed_ns(),incoming,&sink,Sink::space,Sink::write,Sink::omit);
@@ -322,6 +331,7 @@ class WavInput {
       else{
         if(!storage_gap_)drain_converter();
         storage_gap_=true;
+        recording_->pending()->refused(lane_,end);
         mon_capture_pressure(1,lane_,static_cast<std::int64_t>(time*100),static_cast<std::int64_t>(end*100),count);
         return;
       }
