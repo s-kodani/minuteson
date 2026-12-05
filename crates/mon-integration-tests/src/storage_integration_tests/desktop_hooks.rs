@@ -1,5 +1,5 @@
-//! Connects retained mon-storage tests to the Desktop controllers they already called
-//! when storage lived in this crate.
+//! Connects retained mon-storage tests to the product implementations the Desktop
+//! application calls. Every method here runs the real one.
 use std::path::{Path, PathBuf};
 
 use mon_contracts::ProcessingError;
@@ -26,7 +26,7 @@ pub fn install() {
 struct Real;
 
 #[cfg(target_os = "macos")]
-struct Opened(crate::bootstrap::Bootstrap);
+struct Opened(mon_startup::bootstrap::Bootstrap);
 
 #[cfg(target_os = "macos")]
 impl BootstrapOps for Opened {
@@ -48,7 +48,7 @@ impl Suite for Real {
         engine: AsrConfig,
         profile: &str,
     ) -> Result<JobSnapshot, String> {
-        crate::transcription::enqueue(storage, meeting_id, operation_id, engine, profile)
+        mon_processing::transcription::enqueue(storage, meeting_id, operation_id, engine, profile)
     }
 
     fn transcription_process(
@@ -58,7 +58,9 @@ impl Suite for Real {
         stopping: &dyn Fn() -> bool,
         progress: &dyn Fn(JobSnapshot),
     ) -> Result<Option<String>, ProcessingError> {
-        crate::transcription::process(storage, job_id, &|| stopping(), &|job| progress(job))
+        mon_processing::transcription::process(storage, job_id, &|| stopping(), &|job| {
+            progress(job)
+        })
     }
 
     fn transcription_start(
@@ -66,7 +68,7 @@ impl Suite for Real {
         storage: &Storage,
         request: mon_storage::desktop_suite::transcription::StartRequest,
     ) -> Result<JobSnapshot, String> {
-        crate::transcription::StartRequest {
+        mon_processing::transcription::StartRequest {
             meeting_id: request.meeting_id,
             operation_id: request.operation_id,
             executable_path: request.executable_path,
@@ -85,7 +87,7 @@ impl Suite for Real {
         storage: &Storage,
         request: mon_storage::desktop_suite::transcription::RetryRequest,
     ) -> Result<JobSnapshot, String> {
-        crate::transcription::RetryRequest {
+        mon_processing::transcription::RetryRequest {
             meeting_id: request.meeting_id,
             job_id: request.job_id,
             operation_id: request.operation_id,
@@ -95,7 +97,7 @@ impl Suite for Real {
     }
 
     fn asr_descriptor(&self, config: &AsrConfig) -> Result<Descriptor, String> {
-        Ok(crate::transcription::asr::adapter(config)?.descriptor())
+        Ok(mon_processing::transcription::asr::adapter(config)?.descriptor())
     }
 
     fn preview(
@@ -108,7 +110,7 @@ impl Suite for Real {
         check: &str,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<ApplyPreview, String> {
-        crate::model_application::preview(
+        mon_storage::storage::model_application::preview(
             storage,
             models_root,
             name,
@@ -130,7 +132,7 @@ impl Suite for Real {
         diarization_threads: Option<u32>,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<ApplyPreview, String> {
-        crate::model_application::preview_with_threads(
+        mon_storage::storage::model_application::preview_with_threads(
             storage,
             models_root,
             name,
@@ -154,7 +156,7 @@ impl Suite for Real {
         diarization_cluster_threshold_milli: Option<u32>,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<ApplyPreview, String> {
-        crate::model_application::preview_with_tuning(
+        mon_storage::storage::model_application::preview_with_tuning(
             storage,
             models_root,
             name,
@@ -180,7 +182,7 @@ impl Suite for Real {
         whisper_vad_options: Option<VadOptions>,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<ApplyPreview, String> {
-        crate::model_application::preview_with_vad(
+        mon_storage::storage::model_application::preview_with_vad(
             storage,
             models_root,
             name,
@@ -202,7 +204,13 @@ impl Suite for Real {
         preview: &ApplyPreview,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<ProfileView, String> {
-        crate::model_application::apply(storage, models_root, operation, preview, &|| cancelled())
+        mon_storage::storage::model_application::apply(
+            storage,
+            models_root,
+            operation,
+            preview,
+            &|| cancelled(),
+        )
     }
 
     fn compatibility_check(
@@ -214,7 +222,7 @@ impl Suite for Real {
         expected_review: &str,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<CheckSummary, String> {
-        crate::model_compatibility::check(
+        mon_processing::model_compatibility::check(
             storage,
             models_root,
             operation,
@@ -232,7 +240,7 @@ impl Suite for Real {
         profile: &str,
         tracks: Vec<TrackSettings>,
     ) -> Result<JobSnapshot, String> {
-        crate::diarization::enqueue(storage, request, engine, profile, tracks)
+        mon_processing::diarization::enqueue(storage, request, engine, profile, tracks)
     }
 
     fn diarization_process(
@@ -242,7 +250,7 @@ impl Suite for Real {
         stopping: &dyn Fn() -> bool,
         progress: &dyn Fn(JobSnapshot),
     ) -> Result<Option<String>, String> {
-        crate::diarization::process(storage, job_id, &|| stopping(), &|job| progress(job))
+        mon_processing::diarization::process(storage, job_id, &|| stopping(), &|job| progress(job))
     }
 
     fn diarization_retry(
@@ -250,7 +258,7 @@ impl Suite for Real {
         storage: &Storage,
         request: mon_storage::desktop_suite::diarization::RetryRequest,
     ) -> Result<JobSnapshot, String> {
-        crate::diarization::RetryRequest {
+        mon_processing::diarization::RetryRequest {
             meeting_id: request.meeting_id,
             job_id: request.job_id,
             operation_id: request.operation_id,
@@ -266,7 +274,7 @@ impl Suite for Real {
         stopping: &dyn Fn() -> bool,
         progress: &dyn Fn(JobSnapshot),
     ) -> Result<Option<String>, String> {
-        crate::generation::process(storage, job_id, &|| stopping(), &|job| progress(job))
+        mon_processing::generation::process(storage, job_id, &|| stopping(), &|job| progress(job))
     }
 
     fn generation_retry(
@@ -274,7 +282,7 @@ impl Suite for Real {
         storage: &Storage,
         request: mon_storage::desktop_suite::generation::RetryRequest,
     ) -> Result<JobSnapshot, String> {
-        crate::generation::RetryRequest {
+        mon_processing::generation::RetryRequest {
             meeting_id: request.meeting_id,
             job_id: request.job_id,
             operation_id: request.operation_id,
@@ -291,7 +299,7 @@ impl Suite for Real {
         prompt_budget: usize,
         selection: ManagedSnapshot,
     ) -> Result<JobSnapshot, String> {
-        crate::generation::markdown_job::enqueue_prepared_synthetic(
+        mon_processing::generation::markdown_job::enqueue_prepared_synthetic(
             storage,
             request,
             engine,
@@ -309,7 +317,7 @@ impl Suite for Real {
         prompt_budget: usize,
         expected: Option<mon_storage::storage::minutes_markdown::MarkdownStamp>,
     ) -> Result<JobSnapshot, String> {
-        crate::generation::markdown_job::enqueue_synthetic(
+        mon_processing::generation::markdown_job::enqueue_synthetic(
             storage,
             request,
             engine,
@@ -326,7 +334,7 @@ impl Suite for Real {
         stopping: &dyn Fn() -> bool,
         progress: &dyn Fn(JobSnapshot),
     ) -> Result<Option<String>, String> {
-        crate::generation::markdown_job::process(storage, job_id, &|| stopping(), &|job| {
+        mon_processing::generation::markdown_job::process(storage, job_id, &|| stopping(), &|job| {
             progress(job)
         })
     }
@@ -337,7 +345,7 @@ impl Suite for Real {
         profile: &str,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Plan, String> {
-        crate::analysis_flow::prepare(storage, profile, &|| cancelled())
+        mon_processing::analysis_flow::prepare(storage, profile, &|| cancelled())
     }
 
     fn advance_flow(
@@ -346,7 +354,7 @@ impl Suite for Real {
         cancelled: &dyn Fn() -> bool,
         changed: &dyn Fn(AnalysisFlow),
     ) -> Result<(), String> {
-        crate::analysis_flow::advance(storage, &|| cancelled(), &|flow| changed(flow))
+        mon_processing::analysis_flow::advance(storage, &|| cancelled(), &|flow| changed(flow))
     }
 
     #[cfg(target_os = "macos")]
@@ -355,16 +363,16 @@ impl Suite for Real {
         config: &Path,
         legacy: &Path,
     ) -> Result<Box<dyn BootstrapOps>, String> {
-        Ok(Box::new(Opened(crate::bootstrap::Bootstrap::open(
+        Ok(Box::new(Opened(mon_startup::bootstrap::Bootstrap::open(
             config, legacy,
         )?)))
     }
 
     fn resident_fixture(&self, script: &str) -> (tempfile::TempDir, PathBuf, ResidentSnapshot) {
-        crate::local_engine::resident::test_support::fixture(script)
+        mon_processing::local_engine::resident::test_support::fixture(script)
     }
 
     fn enter_resident(&self, snapshot: ResidentSnapshot) -> Box<dyn std::any::Any> {
-        Box::new(crate::local_engine::resident::test_support::Admission::enter(snapshot))
+        Box::new(mon_processing::local_engine::resident::test_support::Admission::enter(snapshot))
     }
 }

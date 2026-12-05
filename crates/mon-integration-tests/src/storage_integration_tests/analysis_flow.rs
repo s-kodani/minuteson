@@ -1,8 +1,8 @@
-use crate::storage::{
+use mon_processing::{analysis_flow, diarization, transcription};
+use mon_storage::storage::{
     analysis_flows::AnalysisFlow, AnalysisPreferences, DiarizationPreferences, MinutesJobRequest,
     Storage, TranscriptDraft,
 };
-use crate::{analysis_flow, diarization, transcription};
 use mon_storage::test_support::{
     analysis_flow::*, diarization::extraction_fixture, speaker_completion::UtteranceEdit,
     voice::SpeakerNameEdit,
@@ -42,7 +42,7 @@ fn pending_fixture(root: &Path) -> (Storage, String) {
     let proof = |p: &Path| {
         mon_native::file_verification::Fingerprint::capture(
             p,
-            &crate::storage::test_support::never_cancelled,
+            &mon_storage::storage::test_support::never_cancelled,
         )
         .unwrap()
     };
@@ -83,7 +83,12 @@ fn pending_fixture(root: &Path) -> (Storage, String) {
     (s, m)
 }
 fn advance(s: &Storage) {
-    analysis_flow::advance(s, &crate::storage::test_support::never_cancelled, &|_| {}).unwrap();
+    analysis_flow::advance(
+        s,
+        &mon_storage::storage::test_support::never_cancelled,
+        &|_| {},
+    )
+    .unwrap();
 }
 fn transcribe(s: &Storage) -> String {
     let job = s.acquire_local_inference_job().unwrap().unwrap();
@@ -91,7 +96,7 @@ fn transcribe(s: &Storage) -> String {
     transcription::process(
         s,
         &job.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|_| {},
     )
     .unwrap()
@@ -103,7 +108,7 @@ fn diarize(s: &Storage) -> String {
     diarization::process(
         s,
         &job.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|_| {},
     )
     .unwrap()
@@ -114,7 +119,7 @@ fn diarize(s: &Storage) -> String {
 fn imported_meeting_uses_global_settings_not_import_profile() {
     let root = tempfile::tempdir().unwrap();
     let (s, old) = fixture(root.path());
-    let options = crate::audio_import::ImportOptions { num_speakers: None };
+    let options = mon_media::import::ImportOptions { num_speakers: None };
     let (import, _, _) = pending_configured_import(&s, "global-import", &options);
     s.finalize_audio_import(&import.id).unwrap();
     let m = import.meeting_id;
@@ -292,7 +297,9 @@ fn initial_utterance_publication_rolls_back_stage_and_revision_when_head_write_f
     let flow = s.analysis_flow(&m).unwrap().unwrap();
     reject_head(&s);
     assert!(s
-        .complete_analysis_flow(&flow, || crate::analysis_flow::prepare_followup(&s))
+        .complete_analysis_flow(&flow, || mon_processing::analysis_flow::prepare_followup(
+            &s
+        ))
         .is_err());
     let unchanged = s.analysis_flow(&m).unwrap().unwrap();
     assert_eq!(unchanged.stage, "diarization");
@@ -301,8 +308,10 @@ fn initial_utterance_publication_rolls_back_stage_and_revision_when_head_write_f
     let publication = publication_state(&s, &output);
     assert_eq!(publication, "candidate");
     allow_head(&s);
-    s.complete_analysis_flow(&flow, || crate::analysis_flow::prepare_followup(&s))
-        .unwrap();
+    s.complete_analysis_flow(&flow, || {
+        mon_processing::analysis_flow::prepare_followup(&s)
+    })
+    .unwrap();
     assert_eq!(s.load_current_analysis(&m).unwrap().unwrap().id, output);
 }
 
@@ -319,7 +328,7 @@ fn failed_diarization_keeps_saved_input_and_requires_a_fresh_global_generation()
     assert!(diarization::process(
         &s,
         &job.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|_| {}
     )
     .is_err());
@@ -347,14 +356,18 @@ fn failed_diarization_keeps_saved_input_and_requires_a_fresh_global_generation()
     );
     std::fs::remove_file(root.path().join("fail-diarization")).unwrap();
     assert_eq!(s.analysis_flow(&m).unwrap().unwrap().stage, "attention");
-    let next = crate::storage::analysis_flows::regeneration::Request {
+    let next = mon_storage::storage::analysis_flows::regeneration::Request {
         meeting_id: m.clone(),
         operation_id: Uuid::new_v4().to_string(),
         expected: s.regeneration_admission(&m).unwrap(),
         num_speakers: None,
     };
-    crate::analysis_flow::regenerate(&s, &next, &crate::storage::test_support::never_cancelled)
-        .unwrap();
+    mon_processing::analysis_flow::regenerate(
+        &s,
+        &next,
+        &mon_storage::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     advance(&s);
     transcribe(&s);
     advance(&s);
@@ -468,10 +481,12 @@ fn flow_plan_is_immutable_hashed_and_job_scope_is_guarded() {
     assert!(redirect_diarization(&s).is_err());
     damage_flow_plan(&s);
     assert!(s.analysis_flow(&m).is_err());
-    assert!(
-        analysis_flow::advance(&s, &crate::storage::test_support::never_cancelled, &|_| {})
-            .is_err()
-    );
+    assert!(analysis_flow::advance(
+        &s,
+        &mon_storage::storage::test_support::never_cancelled,
+        &|_| {}
+    )
+    .is_err());
 }
 
 #[test]
@@ -592,7 +607,7 @@ fn initial_import_speaker_count_survives_reopen_and_reaches_diarization() {
     let root = tempfile::tempdir().unwrap();
     let (s, _) = fixture(root.path());
     let before = s.diarization_preferences().unwrap();
-    let options = crate::audio_import::ImportOptions {
+    let options = mon_media::import::ImportOptions {
         num_speakers: Some(5),
         ..Default::default()
     };
@@ -605,7 +620,8 @@ fn initial_import_speaker_count_survives_reopen_and_reaches_diarization() {
     let input = s.recorded_analysis_input(&m).unwrap().0;
     let flow = s.analysis_flow(&m).unwrap().unwrap();
     let plan =
-        crate::storage::analysis_flows::plan::saved_plan(flow.plan.unwrap(), "standard").unwrap();
+        mon_storage::storage::analysis_flows::plan::saved_plan(flow.plan.unwrap(), "standard")
+            .unwrap();
     assert_eq!(plan.speaker_counts.len(), 1);
     assert_eq!(plan.speaker_counts[0].track_id, input.tracks[0].id);
     assert_eq!(plan.speaker_counts[0].num_speakers, Some(5));
@@ -651,7 +667,8 @@ fn initial_recording_meeting_speaker_count_binds_the_mixed_source_after_reopen()
     advance(&s);
     let flow = s.analysis_flow(&m).unwrap().unwrap();
     let plan =
-        crate::storage::analysis_flows::plan::saved_plan(flow.plan.unwrap(), "standard").unwrap();
+        mon_storage::storage::analysis_flows::plan::saved_plan(flow.plan.unwrap(), "standard")
+            .unwrap();
     let input = s.recorded_analysis_input(&m).unwrap().0;
     assert_eq!(plan.speaker_counts.len(), 1);
     for track in &input.tracks {

@@ -2602,7 +2602,9 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "mon-admission",
+ "mon-contracts",
  "mon-core",
+ "mon-media",
  "mon-models",
  "mon-native",
  "mon-processing",

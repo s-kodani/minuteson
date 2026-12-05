@@ -2,11 +2,9 @@
 pub(crate) mod commands;
 use crate::analysis_worker::{job_context::JobContext, runners::JobRunner};
 use mon_contracts::ProcessingError;
-#[cfg(test)]
+#[cfg(all(test, windows))]
 pub(crate) use mon_processing::generation::markdown_job;
 pub(crate) use mon_processing::generation::{enqueue_markdown, llama, StartRequest};
-#[cfg(all(test, unix))]
-pub(crate) use mon_processing::generation::{process, RetryRequest};
 
 pub(crate) struct Runner;
 

@@ -1,9 +1,9 @@
 pub(crate) mod commands;
+#[cfg(test)]
+pub(crate) use mon_processing::diarization::process;
 pub(crate) use mon_processing::diarization::{
     embedding, enqueue, enqueue_source, known, sherpa, TrackSettings,
 };
-#[cfg(test)]
-pub(crate) use mon_processing::diarization::{process, RetryRequest, StartRequest};
 
 use crate::analysis_worker::{
     job_context::JobContext,

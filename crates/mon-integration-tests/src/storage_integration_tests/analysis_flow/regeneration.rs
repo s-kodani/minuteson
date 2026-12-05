@@ -1,5 +1,5 @@
 use super::*;
-use crate::storage::analysis_flows::regeneration::Request;
+use mon_storage::storage::analysis_flows::regeneration::Request;
 
 pub(crate) fn complete_initial(s: &Storage, meeting: &str) {
     s.ensure_analysis_flow(meeting).unwrap();
@@ -29,9 +29,12 @@ fn regeneration_explicit_speaker_count_is_frozen_and_replay_cannot_change_it() {
         .clone();
     let mut r = request(&s, &m);
     r.num_speakers = Some(5);
-    let flow =
-        crate::analysis_flow::regenerate(&s, &r, &crate::storage::test_support::never_cancelled)
-            .unwrap();
+    let flow = mon_processing::analysis_flow::regenerate(
+        &s,
+        &r,
+        &mon_storage::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     assert_eq!(
         flow.plan.as_ref().unwrap()["speakerCounts"][0]["numSpeakers"],
         5
@@ -60,10 +63,10 @@ fn regeneration_explicit_speaker_count_is_frozen_and_replay_cannot_change_it() {
         s.diarization_preferences().unwrap().lock_version,
         before.lock_version
     );
-    let next = crate::analysis_flow::regenerate(
+    let next = mon_processing::analysis_flow::regenerate(
         &s,
         &request(&s, &m),
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
     )
     .unwrap();
     assert!(next.plan.as_ref().unwrap().get("speakerCounts").is_none());
@@ -76,7 +79,7 @@ fn regeneration_invalid_meeting_counts_never_start_a_flow() {
     for count in [0, 101, u32::MAX] {
         let mut r = request(&s, &m);
         r.num_speakers = Some(count);
-        assert!(crate::analysis_flow::regenerate(&s, &r, &|| false).is_err());
+        assert!(mon_processing::analysis_flow::regenerate(&s, &r, &|| false).is_err());
         assert!(s.analysis_flow(&m).unwrap().is_none());
     }
 }
@@ -100,15 +103,22 @@ fn failed_first_transcription_starts_a_new_global_settings_flow_without_retrying
     s.save_analysis_preferences(1, preferences).unwrap();
     let r = request(&s, &m);
     assert!(r.expected.target.is_none());
-    let next =
-        crate::analysis_flow::regenerate(&s, &r, &crate::storage::test_support::never_cancelled)
-            .unwrap();
+    let next = mon_processing::analysis_flow::regenerate(
+        &s,
+        &r,
+        &mon_storage::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     assert_eq!(next.id, r.operation_id);
     assert_eq!(next.plan.as_ref().unwrap()["whisper"]["threads"], 2);
     assert_eq!(
-        crate::analysis_flow::regenerate(&s, &r, &crate::storage::test_support::never_cancelled)
-            .unwrap()
-            .id,
+        mon_processing::analysis_flow::regenerate(
+            &s,
+            &r,
+            &mon_storage::storage::test_support::never_cancelled
+        )
+        .unwrap()
+        .id,
         next.id
     );
     advance(&s);
@@ -164,9 +174,12 @@ fn regeneration_uses_start_time_global_models_and_waits_for_edit_barrier() {
     preferences.standard.threads = 2;
     s.save_analysis_preferences(1, preferences).unwrap();
     let r = request(&s, &m);
-    let accepted =
-        crate::analysis_flow::regenerate(&s, &r, &crate::storage::test_support::never_cancelled)
-            .unwrap();
+    let accepted = mon_processing::analysis_flow::regenerate(
+        &s,
+        &r,
+        &mon_storage::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     assert_eq!(accepted.id, r.operation_id);
     assert_eq!(accepted.plan.as_ref().unwrap()["whisper"]["threads"], 2);
     let plan = accepted.plan.clone();
@@ -180,7 +193,7 @@ fn regeneration_uses_start_time_global_models_and_waits_for_edit_barrier() {
     assert_eq!(s.ready_analysis_flows().unwrap().len(), 1);
     let published = s
         .publish_regenerated_flow(&m, &flow.id, flow.lock_version, None, || {
-            crate::analysis_flow::prepare_followup(&s)
+            mon_processing::analysis_flow::prepare_followup(&s)
         })
         .unwrap();
     let published = published.published_for_test().unwrap();
@@ -191,14 +204,18 @@ fn regeneration_uses_start_time_global_models_and_waits_for_edit_barrier() {
     assert!(s.load_transcript_draft(&m).unwrap().is_none());
     assert_eq!(s.list_jobs(&m).unwrap().len(), 4);
     assert_eq!(
-        crate::analysis_flow::regenerate(&s, &r, &crate::storage::test_support::never_cancelled)
-            .unwrap()
-            .id,
+        mon_processing::analysis_flow::regenerate(
+            &s,
+            &r,
+            &mon_storage::storage::test_support::never_cancelled
+        )
+        .unwrap()
+        .id,
         r.operation_id
     );
     assert_eq!(
         s.publish_regenerated_flow(&m, &flow.id, flow.lock_version, None, || {
-            crate::analysis_flow::prepare_followup(&s)
+            mon_processing::analysis_flow::prepare_followup(&s)
         })
         .unwrap()
         .published_for_test()
@@ -217,8 +234,12 @@ fn regeneration_later_edits_require_confirmation_and_publish_existing_output() {
     edit(&s, &m, "開始前の修正");
     let prior = s.load_current_analysis(&m).unwrap().unwrap();
     let r = request(&s, &m);
-    crate::analysis_flow::regenerate(&s, &r, &crate::storage::test_support::never_cancelled)
-        .unwrap();
+    mon_processing::analysis_flow::regenerate(
+        &s,
+        &r,
+        &mon_storage::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     let later = edit(&s, &m, "処理中に保存した修正");
     let mut payload = later.payload.clone();
     payload.speaker_names.push(SpeakerNameEdit {
@@ -232,10 +253,10 @@ fn regeneration_later_edits_require_confirmation_and_publish_existing_output() {
     let flow = finish(&s, &m);
     let pending = s
         .publish_regenerated_flow(&m, &flow.id, flow.lock_version, None, || {
-            crate::analysis_flow::prepare_followup(&s)
+            mon_processing::analysis_flow::prepare_followup(&s)
         })
         .unwrap();
-    let crate::storage::analysis_flows::regeneration::Publication::ConfirmationRequired {
+    let mon_storage::storage::analysis_flows::regeneration::Publication::ConfirmationRequired {
         target,
         meeting_title,
         ..
@@ -255,7 +276,7 @@ fn regeneration_later_edits_require_confirmation_and_publish_existing_output() {
     drop(s);
     let s = Storage::open(root.path().into()).unwrap();
     s.publish_regenerated_flow(&m, &flow.id, flow.lock_version, Some(&target), || {
-        crate::analysis_flow::prepare_followup(&s)
+        mon_processing::analysis_flow::prepare_followup(&s)
     })
     .unwrap()
     .published_for_test()
@@ -277,20 +298,20 @@ fn regeneration_missing_models_cancel_and_stale_confirmation_leave_public_text_a
     let r = request(&s, &m);
     let flow = s.analysis_flow(&m).unwrap().unwrap();
     let prior = s.load_current_analysis(&m).unwrap().unwrap();
-    assert!(crate::analysis_flow::regenerate(&s, &r, &|| true).is_err());
+    assert!(mon_processing::analysis_flow::regenerate(&s, &r, &|| true).is_err());
     let later = edit(&s, &m, "確認後に変更した本文");
-    assert!(crate::analysis_flow::regenerate(
+    assert!(mon_processing::analysis_flow::regenerate(
         &s,
         &r,
-        &crate::storage::test_support::never_cancelled
+        &mon_storage::storage::test_support::never_cancelled
     )
     .is_err());
     let current = request(&s, &m);
     std::fs::remove_file(root.path().join("model.bin")).unwrap();
-    assert!(crate::analysis_flow::regenerate(
+    assert!(mon_processing::analysis_flow::regenerate(
         &s,
         &current,
-        &crate::storage::test_support::never_cancelled
+        &mon_storage::storage::test_support::never_cancelled
     )
     .is_err());
     assert_eq!(s.analysis_flow(&m).unwrap().unwrap().id, flow.id);
@@ -306,13 +327,16 @@ fn regeneration_operation_identity_replay_and_competing_starts_are_checked() {
     complete_initial(&s, &m);
     let r = request(&s, &m);
     let competing = request(&s, &m);
-    let first =
-        crate::analysis_flow::regenerate(&s, &r, &crate::storage::test_support::never_cancelled)
-            .unwrap();
-    assert!(crate::analysis_flow::regenerate(
+    let first = mon_processing::analysis_flow::regenerate(
+        &s,
+        &r,
+        &mon_storage::storage::test_support::never_cancelled,
+    )
+    .unwrap();
+    assert!(mon_processing::analysis_flow::regenerate(
         &s,
         &competing,
-        &crate::storage::test_support::never_cancelled
+        &mon_storage::storage::test_support::never_cancelled
     )
     .is_err());
     let mut changed = r.clone();
@@ -320,10 +344,10 @@ fn regeneration_operation_identity_replay_and_competing_starts_are_checked() {
     assert!(s.regeneration_replay(&changed).is_err());
     let mut invalid = r.clone();
     invalid.operation_id = "not-a-uuid".into();
-    assert!(crate::analysis_flow::regenerate(
+    assert!(mon_processing::analysis_flow::regenerate(
         &s,
         &invalid,
-        &crate::storage::test_support::never_cancelled
+        &mon_storage::storage::test_support::never_cancelled
     )
     .is_err());
     advance(&s);
@@ -340,8 +364,12 @@ fn regeneration_restart_preserves_pending_publication_and_wrong_flow_cannot_publ
     complete_initial(&s, &m);
     let r = request(&s, &m);
     let before = s.load_current_analysis(&m).unwrap().unwrap();
-    crate::analysis_flow::regenerate(&s, &r, &crate::storage::test_support::never_cancelled)
-        .unwrap();
+    mon_processing::analysis_flow::regenerate(
+        &s,
+        &r,
+        &mon_storage::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     let flow = finish(&s, &m);
     drop(s);
     let s = Storage::open(root.path().into()).unwrap();
@@ -352,17 +380,17 @@ fn regeneration_restart_preserves_pending_publication_and_wrong_flow_cannot_publ
             &Uuid::new_v4().to_string(),
             flow.lock_version,
             None,
-            || crate::analysis_flow::prepare_followup(&s)
+            || mon_processing::analysis_flow::prepare_followup(&s)
         )
         .is_err());
     assert!(s
         .publish_regenerated_flow(&m, &flow.id, flow.lock_version + 1, None, || {
-            crate::analysis_flow::prepare_followup(&s)
+            mon_processing::analysis_flow::prepare_followup(&s)
         })
         .is_err());
     assert_eq!(s.load_current_analysis(&m).unwrap().unwrap(), before);
     s.publish_regenerated_flow(&m, &flow.id, flow.lock_version, None, || {
-        crate::analysis_flow::prepare_followup(&s)
+        mon_processing::analysis_flow::prepare_followup(&s)
     })
     .unwrap();
     assert!(s.ready_analysis_flows().unwrap().is_empty());
@@ -376,13 +404,17 @@ fn regeneration_publication_failure_rolls_back_head_and_draft_then_stops_automat
     let saved = edit(&s, &m, "上書き失敗でも残す");
     let prior = s.load_current_analysis(&m).unwrap().unwrap();
     let r = request(&s, &m);
-    crate::analysis_flow::regenerate(&s, &r, &crate::storage::test_support::never_cancelled)
-        .unwrap();
+    mon_processing::analysis_flow::regenerate(
+        &s,
+        &r,
+        &mon_storage::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     let flow = finish(&s, &m);
     reject_regeneration_head(&s);
     assert!(s
         .publish_regenerated_flow(&m, &flow.id, flow.lock_version, None, || {
-            crate::analysis_flow::prepare_followup(&s)
+            mon_processing::analysis_flow::prepare_followup(&s)
         })
         .is_err());
     assert_eq!(s.load_current_analysis(&m).unwrap().unwrap(), prior);
@@ -403,16 +435,22 @@ fn regeneration_failed_worker_and_success_never_change_human_minutes() {
     let prior = s.load_current_analysis(&m).unwrap().unwrap();
     let draft = edit(&s, &m, "再生成が失敗しても残す本文");
     let minutes = s
-        .save_minutes_markdown(crate::storage::minutes_markdown::SaveMarkdownRequest {
-            meeting_id: m.clone(),
-            operation_id: Uuid::new_v4().to_string(),
-            expected: None,
-            markdown: "# 人間の議事録\r\n\n修正をそのまま保持する。\n".into(),
-        })
+        .save_minutes_markdown(
+            mon_storage::storage::minutes_markdown::SaveMarkdownRequest {
+                meeting_id: m.clone(),
+                operation_id: Uuid::new_v4().to_string(),
+                expected: None,
+                markdown: "# 人間の議事録\r\n\n修正をそのまま保持する。\n".into(),
+            },
+        )
         .unwrap();
     let r = request(&s, &m);
-    crate::analysis_flow::regenerate(&s, &r, &crate::storage::test_support::never_cancelled)
-        .unwrap();
+    mon_processing::analysis_flow::regenerate(
+        &s,
+        &r,
+        &mon_storage::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     advance(&s);
     transcribe(&s);
     advance(&s);
@@ -421,7 +459,7 @@ fn regeneration_failed_worker_and_success_never_change_human_minutes() {
     assert!(diarization::process(
         &s,
         &job.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|_| {}
     )
     .is_err());
@@ -434,11 +472,15 @@ fn regeneration_failed_worker_and_success_never_change_human_minutes() {
     assert_eq!(s.get_minutes_markdown(&m).unwrap(), Some(minutes.clone()));
     std::fs::remove_file(root.path().join("fail-diarization")).unwrap();
     let next = request(&s, &m);
-    crate::analysis_flow::regenerate(&s, &next, &crate::storage::test_support::never_cancelled)
-        .unwrap();
+    mon_processing::analysis_flow::regenerate(
+        &s,
+        &next,
+        &mon_storage::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     let flow = finish(&s, &m);
     s.publish_regenerated_flow(&m, &flow.id, flow.lock_version, None, || {
-        crate::analysis_flow::prepare_followup(&s)
+        mon_processing::analysis_flow::prepare_followup(&s)
     })
     .unwrap();
     assert_ne!(s.load_current_analysis(&m).unwrap().unwrap().id, prior.id);
@@ -462,20 +504,20 @@ fn regeneration_stale_replacement_consent_preserves_newer_edits_and_can_be_confi
     let (s, m) = fixture(root.path());
     complete_initial(&s, &m);
     let prior = s.load_current_analysis(&m).unwrap().unwrap();
-    crate::analysis_flow::regenerate(
+    mon_processing::analysis_flow::regenerate(
         &s,
         &request(&s, &m),
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
     )
     .unwrap();
     edit(&s, &m, "確認対象の本文");
     let flow = finish(&s, &m);
     let pending = s
         .publish_regenerated_flow(&m, &flow.id, flow.lock_version, None, || {
-            crate::analysis_flow::prepare_followup(&s)
+            mon_processing::analysis_flow::prepare_followup(&s)
         })
         .unwrap();
-    let crate::storage::analysis_flows::regeneration::Publication::ConfirmationRequired {
+    let mon_storage::storage::analysis_flows::regeneration::Publication::ConfirmationRequired {
         target,
         ..
     } = pending
@@ -485,7 +527,7 @@ fn regeneration_stale_replacement_consent_preserves_newer_edits_and_can_be_confi
     let newer = edit(&s, &m, "確認後に保存した本文");
     assert!(s
         .publish_regenerated_flow(&m, &flow.id, flow.lock_version, Some(&target), || {
-            crate::analysis_flow::prepare_followup(&s)
+            mon_processing::analysis_flow::prepare_followup(&s)
         })
         .is_err());
     assert_eq!(s.load_current_analysis(&m).unwrap().unwrap(), prior);
@@ -495,15 +537,15 @@ fn regeneration_stale_replacement_consent_preserves_newer_edits_and_can_be_confi
     wrong_head.analysis_id = Uuid::new_v4().to_string();
     assert!(s
         .publish_regenerated_flow(&m, &flow.id, flow.lock_version, Some(&wrong_head), || {
-            crate::analysis_flow::prepare_followup(&s)
+            mon_processing::analysis_flow::prepare_followup(&s)
         })
         .is_err());
     let pending = s
         .publish_regenerated_flow(&m, &flow.id, flow.lock_version, None, || {
-            crate::analysis_flow::prepare_followup(&s)
+            mon_processing::analysis_flow::prepare_followup(&s)
         })
         .unwrap();
-    let crate::storage::analysis_flows::regeneration::Publication::ConfirmationRequired {
+    let mon_storage::storage::analysis_flows::regeneration::Publication::ConfirmationRequired {
         target,
         ..
     } = pending
@@ -511,7 +553,7 @@ fn regeneration_stale_replacement_consent_preserves_newer_edits_and_can_be_confi
         panic!("expected confirmation");
     };
     s.publish_regenerated_flow(&m, &flow.id, flow.lock_version, Some(&target), || {
-        crate::analysis_flow::prepare_followup(&s)
+        mon_processing::analysis_flow::prepare_followup(&s)
     })
     .unwrap()
     .published_for_test()
@@ -525,10 +567,10 @@ fn regeneration_previously_stopped_replacement_can_publish_without_new_jobs() {
     let root = tempfile::tempdir().unwrap();
     let (s, m) = fixture(root.path());
     complete_initial(&s, &m);
-    crate::analysis_flow::regenerate(
+    mon_processing::analysis_flow::regenerate(
         &s,
         &request(&s, &m),
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
     )
     .unwrap();
     edit(&s, &m, "旧バージョンで保持された修正");
@@ -547,10 +589,10 @@ fn regeneration_previously_stopped_replacement_can_publish_without_new_jobs() {
     assert!(!stopped.ready_to_publish);
     let pending = s
         .publish_regenerated_flow(&m, &stopped.id, stopped.lock_version, None, || {
-            crate::analysis_flow::prepare_followup(&s)
+            mon_processing::analysis_flow::prepare_followup(&s)
         })
         .unwrap();
-    let crate::storage::analysis_flows::regeneration::Publication::ConfirmationRequired {
+    let mon_storage::storage::analysis_flows::regeneration::Publication::ConfirmationRequired {
         target,
         ..
     } = pending
@@ -558,7 +600,7 @@ fn regeneration_previously_stopped_replacement_can_publish_without_new_jobs() {
         panic!("expected confirmation");
     };
     s.publish_regenerated_flow(&m, &stopped.id, stopped.lock_version, Some(&target), || {
-        crate::analysis_flow::prepare_followup(&s)
+        mon_processing::analysis_flow::prepare_followup(&s)
     })
     .unwrap()
     .published_for_test()

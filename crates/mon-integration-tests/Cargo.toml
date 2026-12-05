@@ -9,7 +9,9 @@ publish = false
 # this crate, and a product build compiles an empty library.
 [dev-dependencies]
 mon-admission = { path = "../mon-admission", features = ["test-support"] }
+mon-contracts = { path = "../mon-contracts" }
 mon-core = { path = "../mon-core" }
+mon-media = { path = "../mon-media" }
 mon-models = { path = "../mon-models" }
 mon-native = { path = "../mon-native" }
 mon-processing = { path = "../mon-processing", features = ["test-support"] }

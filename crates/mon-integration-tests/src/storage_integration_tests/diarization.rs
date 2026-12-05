@@ -1,9 +1,9 @@
-use crate::diarization::{self, sherpa::SherpaConfig, TrackSettings};
-use crate::storage::{
+use mon_native::file_verification::Fingerprint;
+use mon_processing::diarization::{self, sherpa::SherpaConfig, TrackSettings};
+use mon_storage::storage::{
     AnalysisInput, DraftStamp, JobSnapshot, MinutesJobRequest, SpeakerInput, Storage,
     UtteranceInput,
 };
-use mon_native::file_verification::Fingerprint;
 use mon_storage::test_support::{
     database,
     diarization::*,
@@ -36,7 +36,7 @@ fn manual_split_ranges_text_original_scope_and_explicit_unknown_survive_reinfere
         .clone();
     let chars: Vec<_> = text.chars().collect();
     let mut p = draft.payload.clone();
-    p.schema_version = crate::current_formats::TRANSCRIPT_DRAFT;
+    p.schema_version = mon_storage::current_formats::TRANSCRIPT_DRAFT;
     p.utterance_splits.push(UtteranceSplit {
         source_utterance_id: u.id.clone(),
         source_effective_text: text.clone(),
@@ -80,7 +80,7 @@ fn manual_split_ranges_text_original_scope_and_explicit_unknown_survive_reinfere
     let candidate = diarization::process(
         &s,
         &job.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|_| {},
     )
     .unwrap()
@@ -116,7 +116,7 @@ fn merging_into_added_speaker_survives_fixed_diarization_and_manual_preservation
     let original = storage.load_current_analysis(&meeting).unwrap().unwrap();
     let draft = storage.load_transcript_draft(&meeting).unwrap().unwrap();
     let mut payload = draft.payload.clone();
-    payload.schema_version = crate::current_formats::TRANSCRIPT_DRAFT;
+    payload.schema_version = mon_storage::current_formats::TRANSCRIPT_DRAFT;
     let id = format!("manual:{}", Uuid::new_v4());
     payload.manual_speakers.push(ManualSpeaker {
         id: id.clone(),
@@ -153,7 +153,7 @@ fn merging_into_added_speaker_survives_fixed_diarization_and_manual_preservation
     let candidate = diarization::process(
         &storage,
         &job.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|_| {},
     )
     .unwrap()
@@ -288,16 +288,19 @@ pub(super) fn fixture(
     std::fs::write(&cli, b"fixture").unwrap();
     let library = extraction_fixture(root);
     let mut config = SherpaConfig {
-        executable: Fingerprint::capture(&cli, &crate::storage::test_support::never_cancelled)
-            .unwrap(),
+        executable: Fingerprint::capture(
+            &cli,
+            &mon_storage::storage::test_support::never_cancelled,
+        )
+        .unwrap(),
         segmentation_model: Fingerprint::capture(
             &segmentation,
-            &crate::storage::test_support::never_cancelled,
+            &mon_storage::storage::test_support::never_cancelled,
         )
         .unwrap(),
         embedding_model: Fingerprint::capture(
             &embedding,
-            &crate::storage::test_support::never_cancelled,
+            &mon_storage::storage::test_support::never_cancelled,
         )
         .unwrap(),
         runtime_libraries: vec![library],
@@ -313,7 +316,7 @@ pub(super) fn fixture(
     std::fs::write(&cli,format!("#!/bin/sh\nprintf x >> {}\nfor arg in \"$@\"; do if test \"$arg\" = '--clustering.num-clusters=3'; then printf '%s' {};exit 0;fi;done\nprintf '%s' {}\n",quote(root.join("cli-calls").to_str().unwrap()),quote(&fixed),quote(&auto))).unwrap();
     std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
     config.executable =
-        Fingerprint::capture(&cli, &crate::storage::test_support::never_cancelled).unwrap();
+        Fingerprint::capture(&cli, &mon_storage::storage::test_support::never_cancelled).unwrap();
     (storage, meeting, config, request)
 }
 
@@ -350,7 +353,7 @@ pub(super) fn pause_after_first(storage: &Storage, job: &str) {
         diarization::process(
             storage,
             job,
-            &crate::storage::test_support::never_cancelled,
+            &mon_storage::storage::test_support::never_cancelled,
             &|j| {
                 if j.completed_units == 1 && j.state == "running" {
                     storage.request_job_pause(&j.id, "user").unwrap();
@@ -376,7 +379,7 @@ fn fixed_speaker_count_is_applied_once_to_the_whole_meeting_without_a_quality_cl
     let id = diarization::process(
         &s,
         &job.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|_| {},
     )
     .unwrap()
@@ -405,7 +408,7 @@ fn fixed_edited_input_publishes_candidate_without_changing_current_or_draft() {
     let candidate = diarization::process(
         &s,
         &job.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|_| {},
     )
     .unwrap()
@@ -488,7 +491,7 @@ fn retry_inherits_verified_tracks_and_the_original_input_despite_later_edits() {
     let id = diarization::process(
         &s,
         &retry.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|_| {},
     )
     .unwrap()
@@ -537,7 +540,7 @@ fn source_models_and_saved_artifacts_are_checked_before_more_inference_or_retry(
             diarization::process(
                 &s,
                 &job.id,
-                &crate::storage::test_support::never_cancelled,
+                &mon_storage::storage::test_support::never_cancelled,
                 &|_| {}
             )
             .is_err(),
@@ -570,7 +573,7 @@ fn fixed_snapshot_enqueue_and_candidate_success_are_atomic() {
     let failure = diarization::process(
         &s,
         &job.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|_| {},
     )
     .unwrap_err();
@@ -584,7 +587,7 @@ fn fixed_snapshot_enqueue_and_candidate_success_are_atomic() {
     assert!(diarization::process(
         &s,
         &job.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|_| {}
     )
     .unwrap()
@@ -672,7 +675,7 @@ fn current_playback_rejects_changed_speaker_segments() {
     let id = diarization::process(
         &s,
         &job.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|_| {},
     )
     .unwrap()
@@ -711,7 +714,7 @@ fn playback_rejects_internal_or_no_longer_visible_revisions() {
     let first = diarization::process(
         &s,
         &job.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|_| {},
     )
     .unwrap()
@@ -722,7 +725,7 @@ fn playback_rejects_internal_or_no_longer_visible_revisions() {
     let second = diarization::process(
         &s,
         &next.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|_| {},
     )
     .unwrap()
@@ -750,7 +753,7 @@ fn explicit_unknown_assignment_and_names_survive_adoption_and_next_diarization()
     let id = diarization::process(
         &s,
         &job.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|_| {},
     )
     .unwrap()
@@ -769,7 +772,7 @@ fn explicit_unknown_assignment_and_names_survive_adoption_and_next_diarization()
     let candidate = diarization::process(
         &s,
         &next.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|_| {},
     )
     .unwrap()
@@ -832,7 +835,7 @@ fn a_changed_current_head_does_not_reparent_or_silently_adopt_the_old_input_resu
     let id = diarization::process(
         &s,
         &job.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|_| {},
     )
     .unwrap()
@@ -873,7 +876,7 @@ fn a_validly_hashed_but_wrong_result_origin_is_rejected_before_more_inference() 
     assert!(diarization::process(
         &s,
         &job.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|_| {}
     )
     .unwrap_err()
@@ -896,7 +899,7 @@ fn recording_and_exit_pause_kill_and_reap_unfinished_whole_track_without_a_check
         .unwrap();
         c.executable = Fingerprint::capture(
             &c.executable.path,
-            &crate::storage::test_support::never_cancelled,
+            &mon_storage::storage::test_support::never_cancelled,
         )
         .unwrap();
         let job = enqueue(&s, r, c);
@@ -962,7 +965,7 @@ fn failed_checkpoint_commit_does_not_reuse_an_uncommitted_native_result() {
     assert!(diarization::process(
         &s,
         &job.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|_| {}
     )
     .unwrap_err()
@@ -985,7 +988,7 @@ fn failed_checkpoint_commit_does_not_reuse_an_uncommitted_native_result() {
     assert!(diarization::process(
         &s,
         &retry.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|_| {}
     )
     .unwrap()
@@ -996,7 +999,7 @@ fn failed_checkpoint_commit_does_not_reuse_an_uncommitted_native_result() {
 #[test]
 #[ignore = "requires MON_SHERPA_CLI, MON_SHERPA_SEGMENTATION, MON_SHERPA_EMBEDDING, MON_SHERPA_INPUT_CAF"]
 fn real_sherpa_worker_commits_checked_tracks_and_a_candidate_without_replacing_edits() {
-    use crate::audio::VerifiedAudio;
+    use mon_media::audio::VerifiedAudio;
     let root = tempfile::tempdir().unwrap();
     let (s, m, _, r) = fixture(root.path(), false);
     let old = s.load_current_analysis(&m).unwrap().unwrap();
@@ -1052,7 +1055,7 @@ fn real_sherpa_worker_commits_checked_tracks_and_a_candidate_without_replacing_e
     let id = diarization::process(
         &s,
         &job.id,
-        &crate::storage::test_support::never_cancelled,
+        &mon_storage::storage::test_support::never_cancelled,
         &|_| {},
     )
     .unwrap()
