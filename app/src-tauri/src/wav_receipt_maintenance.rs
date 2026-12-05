@@ -19,8 +19,8 @@ pub(crate) fn run(
         if stopped() || data.holds_files() || storage.data_write_blocked() {
             break;
         }
-        // Refused while backup, restore, movement, this meeting's deletion,
-        // restart or exit owns the files. Recording and inference continue.
+        // Refused while a data operation, this meeting's deletion, restart or
+        // exit owns the files. Recording and inference continue.
         let Some(admission) = analysis.try_begin_housekeeping(&meeting)? else {
             continue;
         };
