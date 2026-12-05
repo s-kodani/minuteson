@@ -932,6 +932,22 @@ class DocumentationTests(unittest.TestCase):
         self.guide.write_text(self.guide.read_text().replace("historical.rs", "missing.rs"))
         self.assertTrue(any("source does not exist" in error for error in docs.validate(self.root)))
 
+    def test_html_diagram_code_facts_must_match_the_implementation(self):
+        (self.root / "src").mkdir()
+        source = self.root / "src/limits.rs"
+        source.write_text("pub const LIMIT: u64 = 120;\n")
+        (self.root / "docs/diagrams").mkdir()
+        page = self.root / "docs/diagrams/flow.html"
+        fact = {"label": "上限", "file": "src/limits.rs", "pattern": r"LIMIT: u64 = ([0-9]+);", "expect": "120"}
+        page.write_text('<script type="application/json" id="code-facts">' + json.dumps({"facts": [fact]}) + "</script>")
+        self.assertEqual(docs.validate(self.root), [])
+        source.write_text("pub const LIMIT: u64 = 60;\n")
+        self.assertTrue(any("code fact changed (上限)" in error for error in docs.validate(self.root)))
+        source.unlink()
+        self.assertTrue(any("code fact file is missing" in error for error in docs.validate(self.root)))
+        page.write_text("<p>no facts</p>")
+        self.assertTrue(any("missing code-facts" in error for error in docs.validate(self.root)))
+
 
 class ReleaseTests(unittest.TestCase):
     def test_github_client_compares_a_resolved_commit_to_main(self):
