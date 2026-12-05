@@ -2,6 +2,7 @@
 //! for the duration of a call. No allocator ownership crosses this boundary.
 use mon_core::capture::commit::RawPrefix;
 use mon_core::capture::wav::{LiveMixer, RecordingInputError, RecordingInputIssue, WavPrefix};
+use mon_core::capture::waveform::{WAVEFORM_BINS, WAVEFORM_GAP};
 use mon_core::capture::{limits, request, supervisor::InputLifecycle};
 use mon_core::media::voice::VoiceConverter;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -473,6 +474,78 @@ pub unsafe extern "C" fn mon_wav_mixer_advance(
         if let Err(error) = result { eprintln!("mon_wav_mixer_advance: {error}; lane={lane}; sequence={sequence}; through={through_ns}"); }
         result.is_ok()
     })).unwrap_or(false)
+}
+
+/// `mon_wav_mixer_advance` に加え、`quiet` なら進めた範囲を再生のない区間として波形に残す。
+/// PC 音声（lane 1）の取得が接続中で、待っている音声がないときだけ指定する。
+#[no_mangle]
+pub unsafe extern "C" fn mon_wav_mixer_advance_quiet(
+    value: *mut LiveMixer,
+    lane: u32,
+    sequence: u64,
+    through_ns: i64,
+    quiet: bool,
+) -> bool {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(value) = value.as_mut() else { return false; };
+        let result = value.advance_with_quiet(lane, sequence, through_ns, quiet);
+        if let Err(error) = result { eprintln!("mon_wav_mixer_advance_quiet: {error}; lane={lane}; sequence={sequence}; through={through_ns}; quiet={quiet}"); }
+        result.is_ok()
+    })).unwrap_or(false)
+}
+
+/// 保存用 WAV の確定済み波形区間。1区間は 4000 フレーム（250ms）。
+#[repr(C)]
+pub struct MonWaveformSnapshot {
+    /// 原点が確定していれば true
+    pub available: bool,
+    pub origin_ns: i64,
+    /// `microphone[0]` と `system[0]` の区間番号
+    pub first_bin: u64,
+    /// 0..=120
+    pub count: u32,
+    /// 0..=1000, -2=gap
+    pub microphone: [i16; 120],
+    /// 0..=1000, -1=quiet, -2=gap
+    pub system: [i16; 120],
+    pub has_quiet: bool,
+    /// 最新の無音範囲の終わり
+    pub quiet_through_ns: i64,
+}
+const _: () = assert!(WAVEFORM_BINS == 120);
+
+/// 波形区間を写し取る。合成処理を変更する呼び出しと同じスレッドかロックの中で呼ぶ。
+/// 原点が確定するまでは `available` が false で区間を持たない。
+#[no_mangle]
+pub unsafe extern "C" fn mon_wav_mixer_waveform(
+    value: *const LiveMixer,
+    out: *mut MonWaveformSnapshot,
+) -> bool {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(value) = value.as_ref() else {
+            return false;
+        };
+        if out.is_null() {
+            return false;
+        }
+        let snapshot = value.waveform();
+        let count = snapshot.microphone.len();
+        let mut result = MonWaveformSnapshot {
+            available: snapshot.origin_ns.is_some(),
+            origin_ns: snapshot.origin_ns.unwrap_or(0),
+            first_bin: snapshot.first_bin,
+            count: count as u32,
+            microphone: [WAVEFORM_GAP; WAVEFORM_BINS],
+            system: [WAVEFORM_GAP; WAVEFORM_BINS],
+            has_quiet: snapshot.quiet_through_ns.is_some(),
+            quiet_through_ns: snapshot.quiet_through_ns.unwrap_or(0),
+        };
+        result.microphone[..count].copy_from_slice(&snapshot.microphone);
+        result.system[..count].copy_from_slice(&snapshot.system);
+        out.write(result);
+        true
+    }))
+    .unwrap_or(false)
 }
 
 #[no_mangle]
