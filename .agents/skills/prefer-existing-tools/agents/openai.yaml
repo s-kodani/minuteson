@@ -1,0 +1,3 @@
+interface:
+  display_name: "既存のツールを先に探す"
+  short_description: "自前の仕組みを作る前に、保守されている既存のツール・機能で足りるかを調べる"
