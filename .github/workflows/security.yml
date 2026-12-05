@@ -115,6 +115,12 @@ jobs:
           cache-dependency-path: tools/requirements-security.txt
       - run: python -m pip install -r tools/requirements-security.txt
       - run: python tools/mon_docs.py
+      # Dependabot updates the action; lycheeVersion is updated by hand (docs/guides/devsecops.md).
+      - name: Local link and anchor check
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
+        with:
+          lycheeVersion: v0.24.2
+          args: "'docs/**/*.md' README.md SECURITY.md"
   codeql:
     needs: changes
     if: github.event.repository.private == false && needs.changes.outputs.has_codeql == 'true'

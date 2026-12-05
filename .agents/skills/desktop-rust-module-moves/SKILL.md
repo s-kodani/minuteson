@@ -14,7 +14,7 @@ Rust のファイルを移すと、Rust 以外の場所にあるパスの参照�
 
 - Rust のソースをパスで読むフロントエンドのテスト（`app/tests/*.test.ts`）。ソースの文字列を正規表現で検査するものは、移動に伴う呼び出し側の書き方の変化（`crate::` → クレート名、引数の改行）にも合わせる。
 - Rust のソースをパスで読む Python のテスト（`tests/*.py`）。
-- `docs/` の Markdown の相対リンク（`python tools/mon_docs.py` で検査する）。
+- `docs/` の Markdown の相対リンク（`make check-docs` の lychee で検査する）。
 - `.gitattributes` のパス指定（SQL などの改行の指定）。
 - CI のテストの分類（`tools/rust-test-suites.json`、`tools/mon_ci_native_tests.py`、`tools/mon_ci_scope.py`）と、先に開始するテスト名（`.config/nextest.toml`）。
 
@@ -22,7 +22,7 @@ Rust だけの変更でも、CI の対象判定によってはフロントエン
 
 - フロントエンド：`app` で `node --experimental-strip-types --test tests/*.test.ts`
 - Python：`python3 -m unittest discover -s tests`（一部だけでなく全件）
-- 文書：`python tools/mon_docs.py`
+- 文書：`make check-docs`（`make` がない場合は `python tools/mon_docs.py` と `lychee 'docs/**/*.md' README.md SECURITY.md`）
 
 ## OS ごとにしかコンパイルされないコードを確かめる
 
