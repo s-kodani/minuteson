@@ -13,6 +13,8 @@ LANGUAGES = {
     "c-cpp": ("windows-2022", "none"),
     "swift": ("macos-15-intel", "manual"),
 }
+# Pull requests do not wait for these; main pushes, nightly and manual runs analyze them.
+PR_OMITTED_LANGUAGES = ("rust", "swift")
 CHECKS = ("python", "frontend", "browser", "native", "dependencies")
 NATIVE_OS = ("macos-15", "windows-2022")
 BROWSER_SMOKE = (
@@ -216,9 +218,17 @@ def security_pr_plan(values, changes):
             languages.update(("rust", "c-cpp"))
         if name.startswith("crates/mon-capture-ffi/") or path.name in ("Cargo.toml", "Cargo.lock"):
             languages.update(("rust", "c-cpp", "swift"))
+    if changes is None:
+        reason = "Diff unavailable: all PR CodeQL languages selected"
+    else:
+        reason = "Boundary or unclassified change" if languages else "No code changes"
+    # Omit only after collecting the boundaries, so the reason names what this change touches.
+    if omitted := [language for language in PR_OMITTED_LANGUAGES if language in languages]:
+        reason += f"; {', '.join(omitted)} omitted on PRs (analyzed by main pushes, nightly and manual runs)"
+    languages.difference_update(PR_OMITTED_LANGUAGES)
     values["codeql"] = codeql_matrix(languages)
     values["has_codeql"] = bool(languages)
-    return "Boundary or unclassified change" if languages else "No code changes"
+    return reason
 
 
 def updater_has_no_rust_dependents():
@@ -321,8 +331,6 @@ def main():
                     main=os.environ.get("MON_MAIN") == "true")
     if security_pr:
         reason = security_pr_plan(values, changes)
-        if names is None:
-            reason = "Diff unavailable: all CodeQL languages selected"
         if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
             with open(summary, "a", encoding="utf-8") as stream:
                 languages = ", ".join(entry["language"] for entry in values["codeql"]["include"])
