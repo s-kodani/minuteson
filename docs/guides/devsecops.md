@@ -36,13 +36,23 @@ mainのコード変更、日次、手動実行、Release candidateは、RustとS
 | Gitleaks | 初期・通常ブランチの全履歴、PRの追加コミット。秘密情報を検出すると停止し、値はログで伏せます |
 | OSV-Scanner | Cargo・npmの固定依存と、ビルド定義・モデルカタログから抽出したネイティブ依存の版・コミット。CVSS 7.0以上と重大度不明を停止します |
 | CodeQL | Actions、JS/TS、Python、Rust、C/C++、Swift。SARIF内のHigh以上のセキュリティ指摘と重大度不明を停止します。Swiftは実ビルドで解析します |
-| 文書検査 | OKFメタデータ、内部リンク・アンカー、コード参照、目次到達性 |
+| 文書検査 | OKFメタデータ、コード参照、目次到達性、図の`code-facts`（`mon_docs.py`）と、ローカルのリンク先・アンカー（lychee） |
 
 低・中程度の指摘と保守終了の通知は診断成果物で確認します。別名IDは同一の指摘としてまとめ、既知の重大度を共有します。検査サービスへの通信失敗、壊れた出力、必要なジョブの取消・未実施は成功にしません。CodeQLが非公開設定により省略された場合は、その未実施を明示します。解析未実施の状態をSAST合格と扱いません。
 
 OSVのネイティブ依存の収録範囲は完全ではありません。SDK、CRT、OSライブラリ、モデルデータはこの脆弱性検査の対象外です。取得時の既存ハッシュ照合は維持し、毎週の保守時に固定資材と上流の更新・通知も確認します。SBOMにはCargoの通常・ビルド依存、npmの製品依存、ネイティブ取得定義を記録し、任意ダウンロード資材が含まれる範囲も明示します。
 
 CodeQLの解析ジョブが成功しても安全とは断定せず、検出結果を別途評価します。独自IPC・OS権限・保存操作の安全性は既存テストと変更レビューでも確認します。
+
+## 文書のリンク検査
+
+ローカルのリンク先とアンカーは、lycheeをオフラインで実行して確かめます。外部のURLは検査しません。設定は[lychee.toml](../../lychee.toml)、対象のファイルは[Makefile](../../Makefile)の`check-docs`と[セキュリティのワークフロー](../../.github/workflows/security.yml)で指定します。
+
+`make check-docs`は、PATHにある[lychee](https://github.com/lycheeverse/lychee) 0.24.2も使います。公式の手順で、CIと同じ版を入れます。Windowsは`winget install --id lycheeverse.lychee --exact --version 0.24.2`、各OSは[公式のRelease](https://github.com/lycheeverse/lychee/releases/tag/lychee-v0.24.2)の配布物か`cargo install lychee --version 0.24.2 --locked`で入れます。
+
+CIは、コミットSHAで固定した公式の[lycheeverse/lychee-action](https://github.com/lycheeverse/lychee-action)で、版を固定したlychee（Apache-2.0 OR MIT、配布物に含まない）を公式のReleaseから取得します。このActionは取得したファイルのハッシュを照合しません。このジョブの権限は`contents: read`だけです。
+
+DependabotはActionのコミットを更新しますが、`lycheeVersion`の版は更新しません。版を上げるときは、公式のReleaseで変更点を確認し、ワークフローの`lycheeVersion`とこの文書の版を一緒に更新して、手元でも同じ版で`make check-docs`を実行します。
 
 ## ローカル検査
 

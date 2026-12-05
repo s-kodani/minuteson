@@ -1,11 +1,12 @@
-"""Validate the repository's OKF bundle and local Markdown references offline."""
+"""Validate the repository's OKF bundle, reachability and diagram code facts offline.
+
+Link targets and anchors are checked by lychee (lychee.toml), not here.
+"""
 import argparse
-from collections import Counter
 import json
 from pathlib import Path
 import re
 import subprocess
-import unicodedata
 from urllib.parse import unquote, urlsplit
 
 import yaml
@@ -17,23 +18,8 @@ CODE_FACTS = re.compile(r'<script type="application/json" id="code-facts">\s*(.*
 
 
 def prose(text):
-    # Ignore examples rather than treating their links/headings as live content.
+    # Ignore examples rather than treating their links as live content.
     return re.sub(r"(?ms)^\s*(`{3,}|~{3,})[^\n]*\n.*?^\s*\1\s*$", "", text)
-
-
-def anchors(text):
-    counts, result = Counter(), set()
-    for line in prose(text).splitlines():
-        match = re.match(r"^#{1,6}\s+(.+?)\s*#*\s*$", line)
-        if not match:
-            continue
-        label = re.sub(r"!?\[([^]]*)\]\([^)]*\)", r"\1", match[1])
-        label = re.sub(r"<[^>]+>", "", label).strip().lower()
-        slug = "".join(c for c in label if c in "_- " or unicodedata.category(c)[0] in "LN").replace(" ", "-")
-        result.add(slug + (f"-{counts[slug]}" if counts[slug] else ""))
-        counts[slug] += 1
-    result.update(re.findall(r'<a\s+(?:id|name)=["\']([^"\']+)', text))
-    return result
 
 
 def code_facts(root):
@@ -117,19 +103,13 @@ def validate(root=ROOT):
         graph[file] = set()
         for target in LINK.findall(prose(body)):
             url = urlsplit(target)
-            if url.scheme or url.netloc:
+            if url.scheme or url.netloc or not url.path:
                 continue
-            destination = (file.parent / unquote(url.path)).resolve() if url.path else file
-            if not destination.is_relative_to(root) or not destination.exists():
-                errors.append(f"{relative}: missing or escaping target: {target}")
-                continue
+            destination = (file.parent / unquote(url.path)).resolve()
             if destination.is_dir():
                 destination = destination / "index.md"
             if destination in pages:
                 graph[file].add(destination)
-            if url.fragment and destination.suffix == ".md" and destination.is_file():
-                if unquote(url.fragment) not in anchors(destination.read_text(encoding="utf8")):
-                    errors.append(f"{relative}: missing anchor: {target}")
     visited, pending = set(), [root / "docs/index.md"]
     while pending:
         file = pending.pop()
