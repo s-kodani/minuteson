@@ -1,5 +1,5 @@
 use super::*;
-use crate::storage::voice::audio::relative;
+use mon_storage::storage::voice::audio::relative;
 use mon_storage::test_support::never_cancelled as NEVER;
 
 #[test]

@@ -1,20 +1,15 @@
-use crate::storage::{JobSpec, Storage, TranscriptDraftPayload};
-use crate::{
-    current_formats, local_engine, storage::completion_preferences::CompletionPreferences,
-};
 use mon_core::job::ExecutionProgress;
 use mon_native::file_verification::Fingerprint;
+use mon_storage::current_formats;
+use mon_storage::storage::completion_preferences::CompletionPreferences;
 use mon_storage::storage::speaker_completion::{Decision, Plan};
 use mon_storage::storage::transcript_consolidation;
+use mon_storage::storage::TranscriptDraftPayload;
 use mon_storage::test_support::speaker_completion::*;
 use serde_json::json;
 use uuid::Uuid;
 
-pub(super) fn fixture() -> (tempfile::TempDir, Storage, String, JobSpec, Plan) {
-    mon_storage::test_support::speaker_completion::fixture(|root| {
-        local_engine::resident::prepare(root, "sherpa")
-    })
-}
+pub(super) use mon_processing::test_support::speaker_completion_fixture as fixture;
 
 fn decision(plan: &Plan, apply: bool) -> Decision {
     Decision {
@@ -430,7 +425,7 @@ fn previous_completion_algorithms_are_rejected_without_publication() {
 #[cfg(unix)]
 #[test]
 fn feature_session_reuses_worker_vectors_and_checks_source_on_cache_hits() {
-    use crate::speaker_features::Session;
+    use mon_processing::speaker_features::Session;
     use std::os::unix::fs::PermissionsExt;
     let (_root, s, meeting, _spec, mut plan) = fixture();
     let helper = s.root().join("fake-embedding");
@@ -459,7 +454,7 @@ else:
     plan.engine.runtime_libraries = vec![proof.clone()];
     plan.extractor.helper = proof.clone();
     plan.extractor.library = proof.clone();
-    let runtime = crate::local_engine::resident::Snapshot {
+    let runtime = mon_processing::local_engine::resident::Snapshot {
         gpu: None,
         continuous_vad: false,
         whisper_whole_input: None,
@@ -474,13 +469,13 @@ else:
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::copy(&helper, dir.join(&runtime.name)).unwrap();
     let temp = tempfile::tempdir().unwrap();
-    let window = crate::voice::Window {
+    let window = mon_processing::voice::Window {
         speaker_id: "a".into(),
         track_id: "track".into(),
         start_us: 0,
         end_us: 3_000_000,
     };
-    let context = crate::internal_logs::Context {
+    let context = mon_processing::internal_logs::Context {
         category: "voice_matching".into(),
         meeting_id: Some(meeting.clone()),
         job_id: None,

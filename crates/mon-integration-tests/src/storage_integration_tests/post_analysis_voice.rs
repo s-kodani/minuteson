@@ -1,5 +1,5 @@
-use crate::storage::transcript_consolidation;
-use crate::storage::{DraftStamp, JobKind, JobSnapshot, JobSpec, Storage, TranscriptDraft};
+use mon_storage::storage::transcript_consolidation;
+use mon_storage::storage::{DraftStamp, JobKind, JobSnapshot, JobSpec, Storage, TranscriptDraft};
 use mon_storage::test_support::{
     never_cancelled as NEVER, post_analysis_voice::*, speaker_completion::UtteranceEdit,
 };
@@ -37,7 +37,7 @@ fn acquire_matching(
     storage: &Storage,
     meeting: &str,
     intent: &Intent,
-) -> (JobSnapshot, JobSpec, crate::storage::voice::Plan) {
+) -> (JobSnapshot, JobSpec, mon_storage::storage::voice::Plan) {
     storage.drain_post_analysis(&NEVER).unwrap();
     let completion = {
         let state = read_intent(&storage, &intent.id).unwrap();
@@ -50,10 +50,10 @@ fn acquire_matching(
     let job = storage.acquire_local_inference_job().unwrap().unwrap();
     assert_eq!(Some(&job.id), completion.completion_job_id.as_ref());
     let (spec, _) = storage.fixed_job_input(&job.id).unwrap();
-    let plan: crate::storage::speaker_completion::Plan =
+    let plan: mon_storage::storage::speaker_completion::Plan =
         serde_json::from_value(spec.parameters["completion"].clone()).unwrap();
     let speaker = plan.references[0].speaker_id.clone();
-    let result = crate::storage::speaker_completion::Decision {
+    let result = mon_storage::storage::speaker_completion::Decision {
         needs_review: false,
         lineage: plan.targets[0].lineage.clone(),
         speaker_id: Some(speaker.clone()),
@@ -80,7 +80,7 @@ fn acquire_matching(
     assert_eq!(job.kind, JobKind::VoiceMatching);
     assert_eq!(job.operation_id, intent.matching_operation_id);
     let (spec, _) = storage.fixed_job_input(&job.id).unwrap();
-    let plan: crate::storage::voice::Plan =
+    let plan: mon_storage::storage::voice::Plan =
         serde_json::from_value(spec.parameters["voice"].clone()).unwrap();
     (job, spec, plan)
 }
@@ -259,7 +259,7 @@ fn queued_matching_keeps_the_transcript_edit() {
 fn assert_matching_rejected(
     storage: &Storage,
     spec: &JobSpec,
-    plan: &crate::storage::voice::Plan,
+    plan: &mon_storage::storage::voice::Plan,
     job: &str,
 ) {
     let features = plan

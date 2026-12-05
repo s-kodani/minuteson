@@ -215,7 +215,8 @@ fn concurrent_publication_and_worker_drains_do_not_poison_or_duplicate_an_intent
 }
 #[test]
 fn eligible_completion_uses_its_own_hash_domain_and_the_intent_voice_guard() {
-    let (root, storage, meeting, _, mut plan) = super::speaker_completion::fixture();
+    let (root, storage, meeting, _, mut plan) =
+        mon_processing::test_support::speaker_completion_fixture();
     let proof = |name: &str| {
         let path = root.path().join(name);
         std::fs::write(&path, name).unwrap();
@@ -248,7 +249,8 @@ fn eligible_completion_uses_its_own_hash_domain_and_the_intent_voice_guard() {
 }
 #[test]
 fn unmanaged_execution_conditions_are_excluded_from_current_backup() {
-    let (_root, storage, meeting, spec, plan) = super::speaker_completion::fixture();
+    let (_root, storage, meeting, spec, plan) =
+        mon_processing::test_support::speaker_completion_fixture();
     record_execution_intent(
         &storage,
         &meeting,
@@ -295,7 +297,8 @@ fn concurrently_deleted_intent_is_skipped_without_poisoning_the_drain() {
 }
 #[test]
 fn completion_publication_commits_the_next_intent_before_any_callback_or_restart() {
-    let (root, storage, meeting, mut spec, plan) = super::speaker_completion::fixture();
+    let (root, storage, meeting, mut spec, plan) =
+        mon_processing::test_support::speaker_completion_fixture();
     let analysis = spec.input_analysis_id.clone().unwrap();
     let intent =
         record_execution_intent(&storage, &meeting, Some(&analysis), &plan, Some(&mut spec));
