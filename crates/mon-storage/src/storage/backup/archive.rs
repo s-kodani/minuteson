@@ -494,7 +494,7 @@ fn validate_manifest(m: &Manifest) -> Result<(), String> {
     // 復元先のSQL定義は本体で管理し、アーカイブからは読み込まない。
     if !matches!(
         (m.format_version, m.schema_version),
-        (8, 39..=42) | (crate::current_formats::BACKUP, SCHEMA_VERSION)
+        (8, 39..=42) | (9, 43) | (crate::current_formats::BACKUP, SCHEMA_VERSION)
     ) {
         return Err(
             "このバックアップ形式には対応していません。新しい形式で作成してください".into(),
@@ -658,6 +658,13 @@ pub(crate) fn read(
     } else {
         serde_json::from_reader(contents_file).map_err(|e| e.to_string())?
     };
+    for meeting in &contents.meetings {
+        // タグは format 10 から。それ以前の内容に紛れ込んだタグは受け入れない。
+        if manifest.format_version < 10 && !meeting.tags.is_empty() {
+            return Err("このバックアップ形式にはタグを含められません".into());
+        }
+        super::super::meeting_tags::verify_names(&meeting.tags)?;
+    }
     contents.verify_audio(&assets, cancelled)?;
     let lookup = |_meeting: &str, id: &str| -> Result<String, String> {
         manifest

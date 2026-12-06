@@ -1,0 +1,164 @@
+// Only synthetic IPC (the fixture's tag backend follows the Rust rules); no real meetings.
+async (page,capturePath)=>{
+  const results=[],check=(ok,message)=>{if(!ok)throw Error(message);};
+  const titles=["定例会議（週次）","新製品の企画レビュー","採用面接の振り返り","顧客A 要件ヒアリング","月次の経営報告","社内勉強会","障害対応の振り返り"];
+  const seed={"meeting-0":["定例","プロジェクトA"],"meeting-1":["プロジェクトA"],"meeting-2":["採用"],"meeting-3":["顧客A","ヒアリング"],"meeting-4":["定例","経営","QBR"]};
+  await page.getByRole("button",{name:"会議A",exact:true}).waitFor();
+  await page.evaluate(([titles,seed])=>{window.monBrowserFixture.seedMeetings(titles);window.monBrowserFixture.tags.seed(seed);},[titles,seed]);
+  const reload=async()=>{await page.getByRole("button",{name:"再読込",exact:true}).click();await page.locator(".meeting-table tbody tr").nth(titles.length-1).waitFor();};
+  await reload();
+  const rows=()=>page.locator(".meeting-table tbody tr");
+  const row=title=>rows().filter({has:page.locator(".meeting-name").filter({hasText:title})});
+  const chips=()=>page.locator(".tag-filter-chip");
+  const chip=name=>chips().filter({hasText:name}).first();
+  const shown=()=>rows().locator(".meeting-name").allInnerTexts();
+  const names=async locator=>(await locator.locator(".tag-chip").allInnerTexts()).map(text=>text.trim());
+  const search=page.getByRole("searchbox",{name:"会議名を検索",exact:true});
+
+  // 一覧：会議名の下のタグと、上のタグの帯（名前順・件数つき）。
+  check(JSON.stringify(await names(row("定例会議")))===JSON.stringify(["プロジェクトA","定例"]),"row tags are missing or not in name order");
+  check(await row("障害対応").locator(".tag-list").count()===0,"a meeting without tags must not show an empty tag list");
+  check(await row("定例会議").getByRole("list",{name:"タグ",exact:true}).count()===1,"row tag list has no accessible name");
+  const band=(await chips().allInnerTexts()).map(text=>text.replace(/\s*\d+$/,"").trim());
+  check(JSON.stringify(band)===JSON.stringify(["QBR","ヒアリング","プロジェクトA","定例","採用","経営","顧客A"]),"filter band is not the used tags in name order: "+band);
+  check(await chip("定例").innerText().then(text=>/2$/.test(text.trim())),"filter chip lacks its meeting count");
+  check(await page.locator(".tag-filter-summary").innerText()==="","summary shown with no selection");
+  check(await page.getByRole("button",{name:"選択をすべて外す",exact:true}).count()===0,"clear button shown with no selection");
+  results.push("list shows tags under names and a name-ordered band of used tags with counts");
+
+  // 絞り込み：トグル・OR・検索との組み合わせ・解除。
+  await chip("定例").click();
+  check(await chip("定例").getAttribute("aria-pressed")==="true","chip is not pressed");
+  check((await shown()).join()==="定例会議（週次）,月次の経営報告","single tag filter mismatch: "+await shown());
+  check((await page.locator(".tag-filter-summary").innerText()).includes("「定例」のどれかが付いた会議を表示しています（2件）"),"summary text mismatch");
+  await chip("採用").click();
+  check((await shown()).join()==="定例会議（週次）,採用面接の振り返り,月次の経営報告","OR filter mismatch: "+await shown());
+  await search.fill("経営");
+  check((await shown()).join()==="月次の経営報告","tag filter and name search are not combined");
+  await search.fill("");
+  await chip("定例").click();
+  check(await chip("定例").getAttribute("aria-pressed")==="false"&&(await shown()).join()==="採用面接の振り返り","second press must remove the tag from the filter");
+  await search.fill("定例");
+  check(await page.locator(".empty-meetings").innerText()==="条件に合う会議はありません。","empty result message missing");
+  await search.fill("");
+  await page.getByRole("button",{name:"選択をすべて外す",exact:true}).click();
+  check((await shown()).length===titles.length&&await chips().evaluateAll(list=>list.every(item=>item.getAttribute("aria-pressed")==="false")),"clear all did not restore the list");
+  results.push("band filters by toggling, ORs several tags, combines with the name search and clears");
+
+  // 行の操作メニュー → タグを編集。
+  const trigger=title=>row(title).getByRole("button",{name:/の操作$/});
+  await trigger("障害対応").click();
+  await page.getByRole("menuitem",{name:"タグを編集",exact:true}).click();
+  const dialog=page.getByRole("dialog",{name:"タグを編集",exact:true});
+  await dialog.waitFor();
+  const input=dialog.getByLabel("名前を入力して付ける");
+  check(await input.evaluate(element=>element===document.activeElement),"tag editor must focus the name field");
+  await input.fill("ｑｂｒ");
+  check((await dialog.locator(".tag-help-text").innerText()).includes("既存のタグ「QBR」を付けます"),"same-name hint missing");
+  await input.press("Enter");
+  await dialog.locator(".tag-chip").filter({hasText:"QBR"}).waitFor();
+  check((await names(row("障害対応"))).join()==="QBR"&&await chip("QBR").innerText().then(text=>/2$/.test(text.trim())),"full-width input must attach the existing QBR tag");
+  await input.fill("新しい種類");
+  check((await dialog.locator(".tag-help-text").innerText()).includes("新しいタグ「新しい種類」を登録して付けます"),"new-name hint missing");
+  await input.press("Enter");
+  await dialog.locator(".tag-chip").filter({hasText:"新しい種類"}).waitFor();
+  check(await chips().filter({hasText:"新しい種類"}).count()===1,"new tag is not offered in the band");
+  await input.fill("あいうえおかきくけこさしすせそたちつてとな");
+  check(await dialog.locator(".tag-error").innerText()==="タグ名は20文字以内で入力してください。"&&await input.getAttribute("aria-invalid")==="true","over-length name must show its reason");
+  await input.press("Enter");
+  check((await names(dialog)).length===2,"over-length name was attached");
+  await input.fill("　 qbr ");
+  await input.press("Enter");
+  check((await dialog.locator(".tag-error").innerText()).includes("すでに付いています"),"already attached tag must explain");
+  await input.fill("");
+  await dialog.getByRole("button",{name:"定例",exact:true}).click();
+  await dialog.locator(".tag-chip").filter({hasText:"定例"}).waitFor();
+  check(await dialog.getByRole("button",{name:"定例",exact:true}).count()===0,"attached tag still offered as a choice");
+  await page.evaluate(()=>{window.monBrowserFixture.tags.failure="模擬の保存失敗";});
+  await dialog.getByRole("button",{name:"採用",exact:true}).click();
+  await dialog.locator(".tag-error").filter({hasText:"模擬の保存失敗"}).waitFor();
+  check(await dialog.getByRole("button",{name:"採用",exact:true}).count()===1,"failed save must keep the choice available");
+  await page.evaluate(()=>{window.monBrowserFixture.tags.failure="";});
+  await dialog.getByRole("button",{name:"タグ「新しい種類」を外す",exact:true}).click();
+  await dialog.locator(".tag-chip").filter({hasText:"新しい種類"}).waitFor({state:"detached"});
+  check(await chips().filter({hasText:"新しい種類"}).count()===0,"a tag no meeting uses must disappear from the band");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({state:"hidden"});
+  check(await page.evaluate(()=>document.activeElement?.getAttribute("aria-label"))==="障害対応の振り返りの操作","focus must return to the row menu button");
+  results.push("row menu edits tags: attach, same-name merge, new tag, length and duplicate reasons, save failure, remove, vanishing tag and focus return");
+
+  // 絞り込み中のタグが使われなくなったら、選択からも外れる。
+  await chip("採用").click();
+  check((await shown()).join()==="採用面接の振り返り","setup for vanishing selection");
+  await trigger("採用面接").click();
+  await page.getByRole("menuitem",{name:"タグを編集",exact:true}).click();
+  await dialog.getByRole("button",{name:"タグ「採用」を外す",exact:true}).click();
+  await dialog.locator(".tag-chip").filter({hasText:"採用"}).waitFor({state:"detached"});
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({state:"hidden"});
+  check((await shown()).length===titles.length&&await chips().filter({hasText:"採用"}).count()===0,"selection of a vanished tag must be dropped");
+  results.push("removing the last use of a selected tag drops it from the band and the filter");
+
+  // 会議詳細：作成日時の右に、タグ・「×」・「＋」。
+  await page.locator(".meeting-name").filter({hasText:"定例会議"}).click();
+  await page.locator(".meeting-title-row h1").waitFor();
+  const meta=page.locator(".meeting-detail-meta");
+  check((await meta.innerText()).includes("作成"),"detail created-at line missing");
+  const heading=await meta.locator("p").boundingBox(),inline=await meta.locator(".meeting-tags-inline").boundingBox();
+  check(inline.x>=heading.x+heading.width-1&&Math.abs((inline.y+inline.height/2)-(heading.y+heading.height/2))<heading.height,"tags are not to the right of the created-at text");
+  check((await names(meta)).join()==="プロジェクトA,定例","detail tags mismatch");
+  const add=page.getByRole("button",{name:"タグを追加",exact:true});
+  await add.click();
+  const popover=page.getByRole("dialog",{name:"タグを追加",exact:true});
+  await popover.waitFor();
+  check(await popover.getByLabel("名前を入力して付ける").evaluate(element=>element===document.activeElement),"popover must focus the name field");
+  check(await add.getAttribute("aria-expanded")==="true","plus button lacks expanded state");
+  check(await popover.getByRole("button",{name:"定例",exact:true}).count()===0&&await popover.getByRole("button",{name:"経営",exact:true}).count()===1,"popover must offer only unattached existing tags");
+  await popover.getByRole("button",{name:"経営",exact:true}).click();
+  await meta.locator(".tag-chip").filter({hasText:"経営"}).waitFor();
+  await popover.getByLabel("名前を入力して付ける").fill("詳細で作る");
+  await popover.getByLabel("名前を入力して付ける").press("Enter");
+  await meta.locator(".tag-chip").filter({hasText:"詳細で作る"}).waitFor();
+  await page.keyboard.press("Escape");
+  await popover.waitFor({state:"hidden"});
+  check(await page.evaluate(()=>document.activeElement?.getAttribute("aria-label"))==="タグを追加","Escape must return focus to the plus button");
+  await add.click();await popover.waitFor();
+  await page.locator(".meeting-title-row h1").click();
+  await popover.waitFor({state:"hidden"});
+  await meta.getByRole("button",{name:"タグ「詳細で作る」を外す",exact:true}).focus();
+  await page.keyboard.press("Enter");
+  await meta.locator(".tag-chip").filter({hasText:"詳細で作る"}).waitFor({state:"detached"});
+  check((await page.evaluate(()=>window.monBrowserFixture.tags.snapshot().registry.map(tag=>tag.name))).includes("詳細で作る")===false,"vanished tag remains in the backend registry");
+  await page.evaluate(()=>{window.monBrowserFixture.tags.failure="模擬の保存失敗";});
+  await meta.getByRole("button",{name:"タグ「経営」を外す",exact:true}).click();
+  await meta.locator(".tag-inline-error").filter({hasText:"模擬の保存失敗"}).waitFor();
+  check(await meta.locator(".tag-chip").filter({hasText:"経営"}).count()===1,"failed removal must keep the tag");
+  await page.evaluate(()=>{window.monBrowserFixture.tags.failure="";});
+  results.push("detail shows tags right of the created-at text; the plus popover attaches existing and new names, Esc/outside close it, the cross removes, failures are shown");
+
+  // 狭い幅と、タグが多いときの畳み。
+  await page.setViewportSize({width:390,height:800});
+  check(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1),"detail overflows horizontally at 390px");
+  await page.screenshot({path:capturePath("meeting-tags-detail-390.png")});
+  await page.setViewportSize({width:1280,height:900});
+  await page.locator(".sidebar").getByRole("button",{name:"会議一覧",exact:true}).click();
+  await page.getByRole("heading",{name:"会議一覧",exact:true}).waitFor();
+  const many=Array.from({length:40},(_,index)=>`タグ${index+1}`);
+  await page.evaluate(([seed,many])=>window.monBrowserFixture.tags.seed({...seed,"meeting-5":many}),[seed,many]);
+  await reload();
+  const toggle=page.getByRole("button",{name:/^すべてのタグを表示（\d+件）$/});
+  await toggle.waitFor();
+  check(await toggle.getAttribute("aria-expanded")==="false","collapsed toggle lacks aria-expanded=false");
+  const list=page.locator(".tag-filter-list");
+  const collapsedHeight=await list.evaluate(element=>element.clientHeight);
+  check(collapsedHeight<=72&&await list.evaluate(element=>element.scrollHeight>element.clientHeight),"band must collapse to two rows when it overflows");
+  await toggle.click();
+  const open=page.getByRole("button",{name:"一部だけ表示",exact:true});
+  check(await open.getAttribute("aria-expanded")==="true","expanded toggle lacks aria-expanded=true");
+  check(await list.evaluate(element=>element.scrollHeight<=element.clientHeight+1),"expanded band still clips tags");
+  await open.click();
+  await page.setViewportSize({width:390,height:800});
+  check(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1),"list overflows horizontally at 390px");
+  results.push("band collapses past two rows with an expandable toggle and the list keeps no horizontal overflow at 390px");
+  return {passed:results.length,results};
+}

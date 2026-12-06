@@ -20,6 +20,7 @@ mon-native = { path = "../mon-native" }
 # Only the test-support feature, which dev-dependencies enable, uses the fake workers.
 mon-test-worker = { path = "../mon-test-worker", optional = true }
 base64 = "0.22"
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 chrono = "0.4"
 rusqlite = { version = "0.43", features = ["bundled", "backup", "hooks"] }
 serde = { version = "1", features = ["derive"] }

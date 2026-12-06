@@ -78,6 +78,9 @@ pub(in crate::storage) struct MeetingContents {
     pub(in crate::storage) track: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::storage) salvage: Option<super::super::salvage_schema::MeetingRecord>,
+    // format 10 から。format 8・9 の内容には無く、タグなしとして復元する。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(in crate::storage) tags: Vec<String>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -295,6 +298,7 @@ impl Contents {
             }
             let markdown =
                 super::super::minutes_markdown::read(db, &meeting.id)?.map(|m| m.markdown);
+            let tags = super::super::meeting_tags::names_of(db, &meeting.id)?;
             let track = audio.as_ref().map(|a| a.track.clone()).unwrap_or_else(id);
             meetings.push(MeetingContents {
                 meeting,
@@ -311,6 +315,7 @@ impl Contents {
                 matches,
                 track,
                 salvage,
+                tags,
             });
         }
         mon_core::observation::report("collecting_meetings", total, total, "meetings");
@@ -617,6 +622,7 @@ impl Contents {
                 .map(|a| get("analysis_revisions", &a.id))
                 .transpose()?;
             tx.execute("INSERT INTO meetings(id,title,started_at_utc_ms,duration_us,lifecycle,source_type,next_analysis_no,created_at,updated_at,lock_version) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,0)",params![mid,m.meeting.title,m.started_at,m.duration,m.meeting.lifecycle,if m.meeting.source_type.is_some()||analysis.is_some() {Some(source)} else {None},if analysis.is_some(){2}else{1},m.meeting.created_at,m.meeting.updated_at]).map_err(err)?;
+            super::super::meeting_tags::restore(&tx, &mid, &m.tags)?;
             insert_asset(
                 &tx,
                 &mid,

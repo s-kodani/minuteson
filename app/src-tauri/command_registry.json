@@ -2615,6 +2615,80 @@
       }
     },
     {
+      "name": "list_meeting_tags",
+      "handler": "list_meeting_tags",
+      "roles": [
+        "main"
+      ],
+      "signature": {
+        "async": true,
+        "arguments": [],
+        "response": {
+          "type": "Result<storage::meeting_tags::MeetingTags,mon_contracts::AppError>",
+          "ok": "storage::meeting_tags::MeetingTags",
+          "error": "mon_contracts::AppError"
+        }
+      }
+    },
+    {
+      "name": "add_meeting_tag",
+      "handler": "add_meeting_tag",
+      "roles": [
+        "main"
+      ],
+      "signature": {
+        "async": false,
+        "arguments": [
+          {
+            "name": "meeting_id",
+            "wireName": "meetingId",
+            "type": "String",
+            "optional": false
+          },
+          {
+            "name": "name",
+            "wireName": "name",
+            "type": "String",
+            "optional": false
+          }
+        ],
+        "response": {
+          "type": "Result<storage::meeting_tags::MeetingTags,mon_contracts::AppError>",
+          "ok": "storage::meeting_tags::MeetingTags",
+          "error": "mon_contracts::AppError"
+        }
+      }
+    },
+    {
+      "name": "remove_meeting_tag",
+      "handler": "remove_meeting_tag",
+      "roles": [
+        "main"
+      ],
+      "signature": {
+        "async": false,
+        "arguments": [
+          {
+            "name": "meeting_id",
+            "wireName": "meetingId",
+            "type": "String",
+            "optional": false
+          },
+          {
+            "name": "name",
+            "wireName": "name",
+            "type": "String",
+            "optional": false
+          }
+        ],
+        "response": {
+          "type": "Result<storage::meeting_tags::MeetingTags,mon_contracts::AppError>",
+          "ok": "storage::meeting_tags::MeetingTags",
+          "error": "mon_contracts::AppError"
+        }
+      }
+    },
+    {
       "name": "get_current_analysis",
       "handler": "get_current_analysis",
       "roles": [

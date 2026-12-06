@@ -10,6 +10,7 @@ import { toasts } from "../src/toast";
 import { emit } from "@tauri-apps/api/event";
 import { dataIdleRead } from "./data-idle-browser-fixture.js";
 import { stampFixtureDraft } from "./transcript-draft-fixture.js";
+import { createTagBackend } from "./meeting-tags-fixture.js";
 
 const meetings = ["会議A", "会議B"].map((title, index) => ({ id: `meeting-${index}`, title, lifecycle: "recorded", sourceType:"recording", createdAt: 1791028800000, updatedAt: 1791028800000, lockVersion: 1 }));
 const analysisColorKeys = value => Object.fromEntries(value.speakers.map(s => [s.id,
@@ -39,6 +40,7 @@ const fixture = window.monBrowserFixture = { calls: [], failSave: false, failPla
     { id: "job-failed", kind: "transcription", state: "failed", completedUnits: 2, totalUnits: 3, errorCode: "engine_failed", outputAnalysisId: null, pauseReason: null, specHash: "b".repeat(64), retryOfJobId: null, attempt: 1 }],
   currentId: analysis.id, previousId: null, candidateVisible: true, candidate, archivedDrafts: {},
 };
+fixture.tags = createTagBackend(id => meetings.some(meeting => meeting.id === id));
 fixture.publishPlaybackTimeline=value=>playbackTimeline.publish(value);
 fixture.releasePlaybackTimeline=owner=>playbackTimeline.release(owner);
 fixture.beginTranscriptionAdmission=(meeting,title,operation)=>transcriptionAdmissions.begin(meeting,title,operation);
@@ -75,6 +77,15 @@ fixture.emitUiPreferences = () => emit("ui-preferences-changed",fixture.uiPrefer
 fixture.setUtterances = utterances => { analysis.utterances = structuredClone(utterances); };
 fixture.seedLongMeetingList = () => {
   meetings.push(...Array.from({length:30},(_,index)=>({...structuredClone(meetings[0]),id:`list-fixture-${index}`,title:`一覧スクロール確認 ${index+1}`})));
+};
+// Rename the two stock meetings and append synthetic ones with distinct dates (list-heavy checks).
+fixture.seedMeetings = titles => {
+  const base = structuredClone(meetings[0]);
+  titles.forEach((title, index) => {
+    const row = meetings[index] ?? Object.assign(structuredClone(base), { id: `meeting-${index}`, lockVersion: 1 });
+    row.title = title; row.createdAt = 1791028800000 - index * 86400000 * 2 - index * 1234567;
+    if (!meetings[index]) meetings.push(row);
+  });
 };
 // Selected metadata exposes the real VAD fields without files or model execution.
 fixture.seedSelectedWhisper = () => {
@@ -240,6 +251,8 @@ mockIPC(async (command, args) => {
       meeting.title=args.title.trim();meeting.lockVersion++;return structuredClone(meeting);
     }
     case "list_meetings": return structuredClone(meetings);
+    case "list_meeting_tags": return fixture.tags.snapshot();
+    case "add_meeting_tag": case "remove_meeting_tag": return fixture.tags.change(command, args.meetingId, args.name);
     case "get_meeting":
       if (fixture.failMeetingRead) throw Error("模擬会議読込失敗");
       return fixture.missingMeetingId === args.id ? null : meetings.find((meeting) => meeting.id === args.id) ?? null;
