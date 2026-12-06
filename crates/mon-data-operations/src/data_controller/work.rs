@@ -57,18 +57,21 @@ impl Work {
     pub(super) fn run(
         self,
         storage: &Storage,
-        cancelled: &impl Fn() -> bool,
-        progress: &impl Fn(&str),
+        cancelled: &dyn Fn() -> bool,
+        progress: &dyn Fn(&str),
     ) -> Completion {
         self.run_admitted(storage, cancelled, progress, None)
     }
     pub fn run_admitted(
         self,
         storage: &Storage,
-        cancelled: &impl Fn() -> bool,
-        progress: &impl Fn(&str),
+        cancelled: &dyn Fn() -> bool,
+        progress: &dyn Fn(&str),
         admission: Option<&DataMaintenanceLease>,
     ) -> Completion {
+        // One concrete callback type for the storage operations below. A generic
+        // callback here would copy their whole call tree once per closure type.
+        let (cancelled, progress) = (&cancelled, &progress);
         match self {
             #[cfg(any(unix, windows))]
             Self::ModelDeletion(target, root, previous) => {
