@@ -6,7 +6,7 @@ use mon_test_worker::Step;
 pub fn fixture(steps: &[Step]) -> (tempfile::TempDir, PathBuf, Snapshot) {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().canonicalize().unwrap();
-    let bytes = mon_test_worker::executable_bytes(steps);
+    let bytes = mon_test_worker::executable_bytes();
     let snapshot = Snapshot {
         gpu: None,
         continuous_vad: false,

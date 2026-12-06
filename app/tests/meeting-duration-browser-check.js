@@ -59,7 +59,8 @@ async (page) => {
     check(await frame.evaluate(el => document.activeElement === el), `${width}px: Tab does not reach the scrollable frame`);
     for (let i = 0; i < 40 && await frame.evaluate(el => el.scrollLeft < el.scrollWidth - el.clientWidth - 1); i++) {
       await page.keyboard.press("ArrowRight");
-      await page.clock.runFor(100);
+      // WebKit animates keyboard scrolling in real time; the fake clock does not advance it.
+      await page.waitForTimeout(100);
     }
     const end = await frame.evaluate(el => {
       const box = el.getBoundingClientRect(), menu = el.querySelector("tbody tr .meeting-row-actions button, tbody tr td:last-child button").getBoundingClientRect(), pill = el.querySelector(".state-pill").getBoundingClientRect();

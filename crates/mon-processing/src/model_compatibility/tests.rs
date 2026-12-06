@@ -130,6 +130,11 @@ fn fixture(engine: Engine, script: Option<&[Step]>) -> Fixture {
         &crate::test_support::never_cancelled,
     )
     .unwrap();
+    // The package keeps only the files its manifest lists, so the steps follow the executable.
+    mon_test_worker::copy_steps(
+        &engine_cli,
+        &models.join(&package).join(engine_cli.file_name().unwrap()),
+    );
     let record = storage
         .model_package_for_check(&package, &report.review_hash)
         .unwrap();

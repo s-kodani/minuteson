@@ -114,7 +114,7 @@ fn copied_and_renamed_worker_keeps_its_steps_and_rewritten_steps_replace_them() 
     let copy = dir
         .path()
         .join(format!("copied-engine{}", std::env::consts::EXE_SUFFIX));
-    std::fs::copy(&worker, &copy).unwrap();
+    copy_worker(&worker, &copy);
     assert_eq!(Command::new(&copy).status().unwrap().code(), Some(5));
     set_steps(&worker, &[Step::Exit { code: 6 }]);
     assert_eq!(Command::new(&worker).status().unwrap().code(), Some(6));

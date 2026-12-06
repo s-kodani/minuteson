@@ -112,8 +112,9 @@ nextestは一覧と実行の前にもCargoのビルドを呼びますが、ビ�
 
 ### 両OSで同じに動く偽のワーカーと補助関数
 
-製品が起動するワーカー（`llama-completion`・話者分離・文字起こしなど）の偽物は、シェルやPythonのスクリプトではなく、専用クレート`mon-test-worker`の実行ファイルで作ります。テストは`mon_test_worker::install`で実行ファイルを製品が起動する名前（Windowsは`.exe`付き）にコピーし、コピーの末尾に埋め込んだ手順（引数の記録・標準出力・標準エラー・終了コード・待機・目印ファイルの有無による分岐・PIDの書き出し・常駐など）を実行させます。本物のワーカーとのやり取りも手順で真似ます。常駐ランタイムのJSON行の要求には`op`ごとの手順で応答し（`Step::JsonLines`・`Step::Reply`）、Whisperの全体入力のプロトコルは要求の検査・応答・結果ファイルの手順を並べて組み立てます。議事録の生成モデルは、製品が書いたプロンプトとスキーマをテストの種類ごとに検査する`Step::MinutesModel`です。WindowsにシェルやPythonがなくても、両OSで同じRustのコードが動きます。
+製品が起動するワーカー（`llama-completion`・話者分離・文字起こしなど）の偽物は、シェルやPythonのスクリプトではなく、専用クレート`mon-test-worker`の実行ファイルで作ります。テストは`mon_test_worker::install`で、ビルドした実行ファイルを中身を変えずに製品が起動する名前（Windowsは`.exe`付き）にコピーし、隣の手順のファイル（実行ファイルの名前に`.steps`を足したもの。`mon_test_worker::steps_path`）に書いた手順（引数の記録・標準出力・標準エラー・終了コード・待機・目印ファイルの有無による分岐・PIDの書き出し・常駐など）を実行させます。本物のワーカーとのやり取りも手順で真似ます。常駐ランタイムのJSON行の要求には`op`ごとの手順で応答し（`Step::JsonLines`・`Step::Reply`）、Whisperの全体入力のプロトコルは要求の検査・応答・結果ファイルの手順を並べて組み立てます。議事録の生成モデルは、製品が書いたプロンプトとスキーマをテストの種類ごとに検査する`Step::MinutesModel`です。WindowsにシェルやPythonがなくても、両OSで同じRustのコードが動きます。
 
+- 実行ファイルは書き換えません。書き換えたarm64の実行ファイルを並列の負荷の中ですぐ起動すると、macOSがSIGKILLで終了させることがあるためです。手順だけを`.steps`のファイルに書くので、実行ファイルを別の場所へコピー・改名する検査は、手順のファイルも一緒にコピーします（`mon_test_worker::copy_worker`）。実行ファイルのバイト列（大きさとSHA-256）は手順によらず同じで、常駐ランタイムの検査は`mon_test_worker::executable_bytes()`を使います。
 - 実行ファイルは`cargo build -p mon-test-worker --locked`で作ります。ライブラリのテストのビルド（`--lib`）はバイナリを作らないため、`tools/mon_ci_native_tests.py`と`make build-rust-tests`・`make test-rust-focused`が先に実行します。`cargo test`や`cargo nextest`を直接使う場合は、先にこのコマンドを実行します。作っていないと、実行すべきコマンドを示してパニックします。
 - `mon-test-worker`に依存するクレート（`dev-dependencies`、または`test-support`だけが有効にするoptionalの依存）は、このクレートが変わるとPRのクレート別の選別（[選別の仕組み](development-workflow.md#rustテストのクレート単位の選別)）に含まれます。
 - 強制終了の検査には`mon_native::test_support`の`kill_self`（自分を`kill -9`相当で終了）、`kill_child`、`was_killed`（Unixはシグナル、Windowsは専用の終了コード）を使います。

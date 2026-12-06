@@ -119,7 +119,7 @@ fn fingerprint_bytes(fingerprint: &Fingerprint) -> serde_json::Value {
 // 音声のIDやパスは、このテストで払い出された値を使う。
 fn assert_original_spec(storage: &Storage, meeting: &str, config: &AsrConfig, job: &JobSnapshot) {
     let (source, known) = storage.recorded_analysis_input(meeting).unwrap();
-    let worker_file = mon_test_worker::executable_bytes(&worker());
+    let worker_file = mon_test_worker::executable_bytes();
     let worker = json!({
         "protocol": 1,
         "engine": "whisper",

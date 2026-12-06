@@ -1,9 +1,9 @@
 //! Fake worker executables for tests, the same on every operating system.
 //!
-//! A test calls [`install`] to copy the built `mon-test-worker` executable under
-//! the name the product launches (`llama-completion`, `fake-worker`, ...). The
-//! copy reads the steps appended to it and runs them, so a test needs no shell
-//! or Python script. The executable is a separate target of this package, built by
+//! A test calls [`install`] to copy the built `mon-test-worker` executable, unchanged,
+//! under the name the product launches (`llama-completion`, `fake-worker`, ...). The copy
+//! reads the steps from the file next to it ([`steps_path`]) and runs them, so a test
+//! needs no shell or Python script. The executable is a separate target of this package, built by
 //! `cargo build -p mon-test-worker --locked` (see docs/guides/testing.md).
 //!
 //! Paths and texts in the steps may contain placeholders:
@@ -159,10 +159,19 @@ pub struct Rule {
     pub steps: Vec<Step>,
 }
 
-/// The marker after the steps that `install` appends to the copied executable. The
-/// steps travel with the file, so a product that copies or renames the executable
-/// (a model package, for example) still runs the same fake.
-const MAGIC: &[u8; 16] = b"MON-TEST-STEPS-1";
+/// The extension added to the executable's file name for the file that holds its steps
+/// (`llama-completion` -> `llama-completion.steps`). The executable itself is never
+/// modified: rewriting a signed arm64 executable and launching it at once can make macOS
+/// kill the new process with SIGKILL when many are started in parallel.
+const STEPS_EXTENSION: &str = ".steps";
+
+/// The file next to `executable` that holds its steps. A product that copies or renames
+/// the executable must copy this file too; tests use [`copy_worker`].
+pub fn steps_path(executable: &Path) -> PathBuf {
+    let mut name = executable.as_os_str().to_os_string();
+    name.push(STEPS_EXTENSION);
+    PathBuf::from(name)
+}
 
 const BUILD_COMMAND: &str = "cargo build -p mon-test-worker --locked";
 
@@ -182,19 +191,13 @@ pub fn built_worker() -> PathBuf {
     panic!("mon-test-worker is not built; run `{BUILD_COMMAND}` and run the tests again");
 }
 
-/// Copy the fake worker to `directory/name` (with the platform's executable suffix) and
-/// append the steps to the copy. Returns the installed path.
+/// Copy the built fake worker, unchanged, to `directory/name` (with the platform's
+/// executable suffix) and write the steps next to it. Returns the installed path.
 pub fn install(directory: &Path, name: &str, steps: &[Step]) -> PathBuf {
-    let destination = directory.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
-    set_steps_from(&built_worker(), &destination, steps);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&destination, std::fs::Permissions::from_mode(0o700))
-            .expect("make the fake worker executable");
-    }
-    warm_up(&destination);
-    destination
+    install_at(
+        &directory.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)),
+        steps,
+    )
 }
 
 /// The argument with which the worker exits at once without running its steps.
@@ -214,18 +217,20 @@ fn warm_up(executable: &Path) {
     assert!(status.success(), "the fake worker did not start: {status}");
 }
 
-/// The bytes of a fake worker with the steps. A test that records an executable's size
-/// and SHA-256 before placing it (a resident runtime, for example) uses these bytes.
-pub fn executable_bytes(steps: &[Step]) -> Vec<u8> {
-    let mut bytes = std::fs::read(built_worker()).expect("read the fake worker");
-    append_steps(&mut bytes, steps);
-    bytes
+/// The bytes of every fake worker executable. They do not depend on the steps, so a test
+/// that records an executable's size and SHA-256 before placing it (a resident runtime,
+/// for example) uses these bytes.
+pub fn executable_bytes() -> Vec<u8> {
+    std::fs::read(built_worker()).expect("read the fake worker")
 }
 
-/// Write the fake worker to exactly `path`, without adding the executable suffix: the
-/// product chose the name. Returns the path.
+/// Copy the built fake worker, unchanged, to exactly `path`, without adding the
+/// executable suffix: the product chose the name. The steps go to [`steps_path`]. Returns
+/// the path.
 pub fn install_at(path: &Path, steps: &[Step]) -> PathBuf {
-    std::fs::write(path, executable_bytes(steps)).expect("write the fake worker");
+    // The steps first, so the executable never starts without them.
+    write_steps(path, steps);
+    std::fs::copy(built_worker(), path).expect("copy the fake worker");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -236,17 +241,23 @@ pub fn install_at(path: &Path, steps: &[Step]) -> PathBuf {
     path.to_path_buf()
 }
 
-fn append_steps(bytes: &mut Vec<u8>, steps: &[Step]) {
-    let json = serde_json::to_vec(steps).expect("serialize the steps");
-    bytes.extend_from_slice(&json);
-    bytes.extend_from_slice(&(json.len() as u64).to_le_bytes());
-    bytes.extend_from_slice(MAGIC);
+/// Copy an installed worker and its steps, as a product copies or renames an executable
+/// (a model package, for example) and the copy still runs the same fake.
+pub fn copy_worker(from: &Path, to: &Path) {
+    copy_steps(from, to);
+    std::fs::copy(from, to).expect("copy the fake worker");
+}
+
+/// Copy only the steps of the installed worker `from` next to the executable `to`, which
+/// a product placed without them (a model package keeps the files its manifest lists).
+pub fn copy_steps(from: &Path, to: &Path) {
+    std::fs::copy(steps_path(from), steps_path(to)).expect("copy the fake worker's steps");
 }
 
 /// Replace the steps of an installed worker, as a test rewrites a fake script in place.
+/// Only the steps file changes; the executable stays as it was.
 pub fn set_steps(executable: &Path, steps: &[Step]) {
-    set_steps_from(&built_worker(), executable, steps);
-    warm_up(executable);
+    write_steps(executable, steps);
 }
 
 /// The steps of an installed worker, as a test reads a fake script to wrap it.
@@ -254,23 +265,15 @@ pub fn steps(executable: &Path) -> Vec<Step> {
     read_steps(executable).expect("read the fake worker's steps")
 }
 
-fn set_steps_from(source: &Path, destination: &Path, steps: &[Step]) {
-    let mut bytes = std::fs::read(source).expect("read the fake worker");
-    append_steps(&mut bytes, steps);
-    std::fs::write(destination, bytes).expect("write the fake worker");
+fn write_steps(executable: &Path, steps: &[Step]) {
+    let json = serde_json::to_vec(steps).expect("serialize the steps");
+    std::fs::write(steps_path(executable), json).expect("write the fake worker's steps");
 }
 
-/// The steps appended to the executable at `path`.
+/// The steps in the steps file of the executable at `path`.
 fn read_steps(path: &Path) -> Result<Vec<Step>, String> {
-    let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
-    let tail = bytes
-        .len()
-        .checked_sub(MAGIC.len() + 8)
-        .filter(|&tail| &bytes[tail + 8..] == MAGIC)
-        .ok_or("no steps are appended")?;
-    let length = u64::from_le_bytes(bytes[tail..tail + 8].try_into().unwrap()) as usize;
-    let start = tail.checked_sub(length).ok_or("the steps are truncated")?;
-    serde_json::from_slice(&bytes[start..tail]).map_err(|error| error.to_string())
+    let bytes = std::fs::read(steps_path(path)).map_err(|error| error.to_string())?;
+    serde_json::from_slice(&bytes).map_err(|error| error.to_string())
 }
 
 /// The values the placeholders take while the steps run.

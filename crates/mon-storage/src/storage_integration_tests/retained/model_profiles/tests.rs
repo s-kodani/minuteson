@@ -262,7 +262,7 @@ impl Fixture {
             text: "ran\n".into(),
         }];
         steps.extend(body);
-        crate::storage::test_support::fake_worker(
+        let engine_worker = crate::storage::test_support::fake_worker(
             source.path(),
             "engine-cli",
             match engine {
@@ -331,6 +331,8 @@ impl Fixture {
             &crate::storage::test_support::never_cancelled,
         )
         .unwrap();
+        // The package keeps only the files its manifest lists, so the steps follow the executable.
+        mon_test_worker::copy_steps(&engine_worker, &models.join(&id).join(ENGINE_CLI));
         let record = self
             .storage
             .model_package_for_check(&id, &inspected.review_hash)

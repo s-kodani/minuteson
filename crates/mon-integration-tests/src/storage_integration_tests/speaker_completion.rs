@@ -500,7 +500,7 @@ fn feature_session_reuses_worker_vectors_and_checks_source_on_cache_hits() {
     };
     let dir = s.root().join("inference-runtimes").join(&runtime.sha256);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::copy(&helper, dir.join(&runtime.name)).unwrap();
+    mon_test_worker::copy_worker(&helper, &dir.join(&runtime.name));
     let temp = tempfile::tempdir().unwrap();
     let window = mon_processing::voice::Window {
         speaker_id: "a".into(),
