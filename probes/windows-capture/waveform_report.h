@@ -20,13 +20,15 @@ inline Json waveform_json(const MonWaveformSnapshot& snapshot,std::uint64_t now_
     {"system",waveform_lane_json(snapshot,snapshot.system,true)}};
 }
 // PC audio is reported quiet only while its acquisition is live, without a
-// measurement from the last second, and while the mixer recorded a quiet range
-// reaching into that second.
+// measurement from the last 500 ms, and while the mixer recorded a quiet range
+// reaching into the last second. The shorter measurement age delivers quiet
+// before the screen considers the last measurement stale.
 inline Json system_level_with_quiet(Json level,const MonWaveformSnapshot* snapshot,std::uint64_t now_ns,bool connected) {
   constexpr std::int64_t window_ns=1000000000;
+  constexpr std::uint64_t measured_ms=500;
   if(!connected||!snapshot||!snapshot->has_quiet
     ||snapshot->quiet_through_ns<static_cast<std::int64_t>(now_ns)-window_ns)return level;
-  if(level.at("state")=="measured"&&level.at("ageMs").get<std::uint64_t>()<=1000)return level;
+  if(level.at("state")=="measured"&&level.at("ageMs").get<std::uint64_t>()<=measured_ms)return level;
   return Json{{"state","quiet"},{"windowFrames",nullptr},{"ageMs",nullptr},{"rms",nullptr},{"peak",nullptr}};
 }
 // The complete input-levels.json publication. Without a snapshot (the
