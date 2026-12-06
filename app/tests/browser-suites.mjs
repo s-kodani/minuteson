@@ -132,6 +132,7 @@ export const browserSuites = [
   ["row-menu-confirmation", "audio-deletion-browser-fixture.js", "row-menu-confirmation-browser-check.js"],
   ["row-menu-disabled", "audio-deletion-browser-fixture.js", "row-menu-disabled-browser-check.js"],
   ["row-menu-activation", "deletion-browser-fixture.js", "row-menu-activation-browser-check.js"],
+  ["meeting-bulk-selection", "bulk-deletion-browser-fixture.js", "meeting-bulk-selection-browser-check.js"],
 ];
 
 export const fixtureReadiness = {
@@ -148,4 +149,5 @@ export const fixtureReadiness = {
   "audio-deletion-browser-fixture.js": "audioDeletionFixture", "theme-browser-fixture.js": "themeFixture",
   "toast-browser-fixture.tsx": "toastFixture",
   "capture-scope-browser-fixture.tsx": "scopeFixture",
+  "bulk-deletion-browser-fixture.js": "bulkFixtureReady",
 };
