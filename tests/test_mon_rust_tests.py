@@ -37,7 +37,7 @@ class RustTestInventoryTests(unittest.TestCase):
             runner.batches(["x" * 513], 512)
 
     def test_every_library_the_ci_entry_runs_alone_is_run_alone_here_too(self):
-        names = [f"mon-{name}" for name, _ in runner.native.DEDICATED_PACKAGES]
+        names = list(runner.native.DEDICATED_PACKAGES)
         self.assertEqual(names, ["mon-storage", "mon-startup", "mon-processing", "mon-integration-tests"])
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

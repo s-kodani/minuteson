@@ -61,6 +61,23 @@ def select_tests(names, suite, rules=None):
     return [name for name in names if suite == "full" or heavy(name) == (suite == "heavy")]
 
 
+def filterset(suite, rules=None):
+    """The same partition as select_tests, as a cargo-nextest filterset.
+
+    Only library targets are classified. Rule names are validated Rust paths, so
+    they need no escaping.
+    """
+    if suite not in SUITES:
+        raise ValueError("unknown Rust suite")
+    if suite == "full":
+        return None
+    rules = heavy_rules() if rules is None else rules
+    terms = " | ".join(f"test(/^{rule['prefix']}/)" if "prefix" in rule else f"test(={rule['name']})"
+                       for rule in rules)
+    heavy = f"(kind(lib) & ({terms}))"
+    return heavy if suite == "heavy" else f"not {heavy}"
+
+
 def exact_batches(names, maximum=8000):
     """Bound UTF-16 command length too, for Windows CreateProcess's limit."""
     group, size = [], 0
@@ -78,12 +95,8 @@ def exact_batches(names, maximum=8000):
 
 
 def run_suite(executable, *, cwd, env, suite="full", threads=None, extra=(), pass_fds=(), report_path=None,
-              processes=1, observer=None):
-    """Run an explicit partition without changing libtest's ignored-test policy.
-
-    An observer sees the inventory and forwards each launch so results can be
-    recorded; it never changes which tests run or the exit code.
-    """
+              processes=1):
+    """Run an explicit partition without changing libtest's ignored-test policy."""
     started = time.monotonic()
     if not 1 <= processes <= 4:
         raise ValueError("test processes must be between 1 and 4")
@@ -99,12 +112,6 @@ def run_suite(executable, *, cwd, env, suite="full", threads=None, extra=(), pas
     names = listed(extra)
     rules = heavy_rules()
     selected = select_tests(names, suite, rules)
-    if observer is not None:
-        try:
-            observer.start(names, selected, listed(extra + ["--ignored"]), rules)
-        except (OSError, ValueError, subprocess.SubprocessError) as error:
-            print(f"[rust-tests] Cannot record test inventory: {error}", file=sys.stderr)
-            observer = None
     # Listing/control flags would otherwise turn a test invocation into a silent
     # no-op. Focused full runs retain the legacy argument path in their runner.
     if any(arg in {"--list", "--help", "-h"} for arg in extra):
@@ -152,10 +159,7 @@ def run_suite(executable, *, cwd, env, suite="full", threads=None, extra=(), pas
         def execute(command):
             if failed.is_set():
                 return None
-            if observer is None:
-                result = subprocess.run(command, check=False, **options).returncode
-            else:
-                result = observer.run(command, **options)
+            result = subprocess.run(command, check=False, **options).returncode
             if result:
                 failed.set()
             return result
@@ -169,8 +173,6 @@ def run_suite(executable, *, cwd, env, suite="full", threads=None, extra=(), pas
             with ThreadPoolExecutor(max_workers=processes) as pool:
                 codes = list(pool.map(execute, commands))
             code = next((value for value in codes if value), 0)
-    if observer is not None:
-        observer.finish(code)
     if report_path:
         write_report(report_path, {"suite": suite, "executable": str(executable),
                                   "selected": selected, "inventoried": len(names),
