@@ -18,9 +18,20 @@ fn child_pid() -> Step {
         path: "{unit_dir}/child.pid".into(),
     }
 }
+/// Whether the child that wrote `pid_file` still runs. A child stopped before it wrote
+/// its ID leaves no file; one that survived the stop writes it soon after.
 fn process_exists(pid_file: &Path) -> bool {
-    let pid = std::fs::read_to_string(pid_file).unwrap();
-    mon_native::test_support::process_exists(pid.parse().unwrap())
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        let pid = std::fs::read_to_string(pid_file).ok();
+        if let Some(pid) = pid.and_then(|pid| pid.parse().ok()) {
+            return mon_native::test_support::process_exists(pid);
+        }
+        if std::time::Instant::now() > deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }
 
 #[test]
