@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["app/src-tauri", "crates/mon-admission", "crates/mon-contracts", "crates/mon-core", "crates/mon-integration-tests", "crates/mon-media", "crates/mon-models", "crates/mon-native", "crates/mon-storage", "crates/mon-recording", "crates/mon-startup", "crates/mon-processing", "crates/mon-capture-ffi", "crates/mon-update-verify"]
+members = ["app/src-tauri", "crates/mon-admission", "crates/mon-contracts", "crates/mon-core", "crates/mon-integration-tests", "crates/mon-media", "crates/mon-model-download", "crates/mon-models", "crates/mon-native", "crates/mon-storage", "crates/mon-recording", "crates/mon-startup", "crates/mon-processing", "crates/mon-capture-ffi", "crates/mon-update-verify"]
 default-members = ["app/src-tauri"]
 exclude = ["third-party/vendor/flacenc-0.5.1"]
 
@@ -39,6 +39,9 @@ opt-level = 1
 opt-level = 1
 
 [profile.test.package.mon-media]
+opt-level = 1
+
+[profile.test.package.mon-model-download]
 opt-level = 1
 
 [profile.test.package.mon-admission]

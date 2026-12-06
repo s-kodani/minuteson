@@ -152,7 +152,7 @@ pub(super) fn fixture_fetch(
     progress: &mut dyn FnMut(u64),
     deadline: Duration,
 ) -> Result<(), String> {
-    let parsed = tauri::Url::parse(url).unwrap();
+    let parsed = url::Url::parse(url).unwrap();
     assert_eq!(parsed.scheme(), "http");
     assert_eq!(parsed.host_str(), Some("127.0.0.1"));
     super::transfer::fetch(

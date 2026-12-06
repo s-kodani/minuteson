@@ -757,6 +757,7 @@ class SecurityPolicyTests(unittest.TestCase):
             'app/src-tauri/src/storage/backup/scratch.rs',
             'app/src-tauri/src/generation.rs',
             'crates/mon-admission/src/data_maintenance.rs',
+            'crates/mon-model-download/src/model_download.rs',
             'crates/mon-integration-tests/src/storage_integration_tests/real_admission.rs',
             'app/src-tauri/release-entitlements/Info.plist',
             'app/src-tauri/release-entitlements/main.plist',

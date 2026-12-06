@@ -79,8 +79,10 @@ fn sherpa_trial(choice: &str) {
 }
 
 fn trial(choice_id: &str, local: &impl Fn(&str) -> PathBuf, expected_calls: usize) {
-    let options: Value =
-        serde_json::from_str(include_str!("../../../../../model-catalog/macos.json")).unwrap();
+    let options: Value = serde_json::from_str(include_str!(
+        "../../../../../../app/model-catalog/macos.json"
+    ))
+    .unwrap();
     let choice = options
         .as_array()
         .unwrap()
@@ -595,8 +597,10 @@ fn real_seed_stopped_abnormal_native_qa_with_reused_official_assets() {
         assert_eq!(count, 0, "no recording or unfinished analysis jobs");
     }
     let (bootstrap, storage) = native_fixture_storage(&meetings, &models);
-    let catalog: Value =
-        serde_json::from_str(include_str!("../../../../../model-catalog/macos.json")).unwrap();
+    let catalog: Value = serde_json::from_str(include_str!(
+        "../../../../../../app/model-catalog/macos.json"
+    ))
+    .unwrap();
     let mut allowed = catalog
         .as_array()
         .unwrap()
@@ -674,8 +678,10 @@ fn real_seed_stopped_abnormal_native_qa_with_reused_official_assets() {
             Some((&meetings, &models, &storage)),
         );
     }
-    let catalog: Value =
-        serde_json::from_str(include_str!("../../../../../model-catalog/macos.json")).unwrap();
+    let catalog: Value = serde_json::from_str(include_str!(
+        "../../../../../../app/model-catalog/macos.json"
+    ))
+    .unwrap();
     let assets = PathBuf::from(std::env::var("MON_QA_SHERPA_ASSETS").unwrap());
     let notices = PathBuf::from(std::env::var("MON_QA_SHERPA_NOTICES").unwrap());
     let archive = PathBuf::from(std::env::var("MON_QA_LLAMA_ARCHIVE").unwrap());

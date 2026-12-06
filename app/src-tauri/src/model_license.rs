@@ -4,10 +4,7 @@ use mon_models::license::LicenseReview;
 use serde::Deserialize;
 use tauri::{Manager, WebviewWindow};
 
-pub(crate) use mon_models::license::{
-    credit_notices, embedded_download_notice, official_summary, validate_download_policy,
-    LicenseSummary,
-};
+pub(crate) use mon_models::license::{credit_notices, validate_download_policy};
 
 #[derive(Deserialize)]
 #[serde(untagged)]

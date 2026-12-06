@@ -46,9 +46,10 @@ pub(crate) fn options(root: &Path) -> Result<Vec<Choice>, String> {
     {
         return Err("ASRランタイム定義が不正です".into());
     }
-    let mut choices: Vec<Choice> =
-        serde_json::from_str(include_str!("../../model-catalog/asr-transducer.json"))
-            .map_err(|e| e.to_string())?;
+    let mut choices: Vec<Choice> = serde_json::from_str(include_str!(
+        "../../../app/model-catalog/asr-transducer.json"
+    ))
+    .map_err(|e| e.to_string())?;
     for choice in &mut choices {
         for file in index.files.iter().rev() {
             choice.recipe.manifest.files.insert(0, file.clone());

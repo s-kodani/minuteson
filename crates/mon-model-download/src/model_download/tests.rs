@@ -929,7 +929,7 @@ fn stage_fixture(
         cancelled,
         progress,
         &mut |url, size, hash, output, cancel, notify| {
-            let path = tauri::Url::parse(url).unwrap().path().to_string();
+            let path = url::Url::parse(url).unwrap().path().to_string();
             transport::fixture_fetch(
                 &server.url(&path),
                 size,

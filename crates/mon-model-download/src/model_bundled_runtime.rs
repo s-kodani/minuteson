@@ -65,7 +65,7 @@ struct Variant {
     bytes: u64,
     sha256: String,
 }
-pub(crate) struct Bundle {
+pub struct Bundle {
     index: Index,
     evidence: Source,
     archive: Option<Source>,
@@ -78,7 +78,7 @@ fn check(cancelled: &dyn Fn() -> bool) -> Result<(), String> {
     }
 }
 impl Bundle {
-    pub(crate) fn open(root: &Path) -> Result<Self, String> {
+    pub fn open(root: &Path) -> Result<Self, String> {
         // Do NOT canonicalize a caller-supplied link into a trusted root.
         let mut evidence = Source::open(root, "runtime-index.json")
             .map_err(|_| "文字起こし用の同梱情報を読めません。アプリを再確認してください")?;
@@ -107,7 +107,7 @@ impl Bundle {
             info.as_object_mut().unwrap().remove(key);
         }
         let expected: serde_json::Value = serde_json::from_str(include_str!(
-            "../../model-catalog/whisper-runtime-build.json"
+            "../../../app/model-catalog/whisper-runtime-build.json"
         ))
         .map_err(|_| "固定された同梱定義が不正です")?;
         // This is packaging metadata, not OS certificate verification. A
@@ -154,7 +154,7 @@ impl Bundle {
     pub(crate) fn recipe(&self) -> Result<Recipe, String> {
         self.recipe_for("medium")
     }
-    pub(crate) fn recipes(&self) -> Result<Vec<(String, Recipe)>, String> {
+    pub fn recipes(&self) -> Result<Vec<(String, Recipe)>, String> {
         Self::variants()?
             .into_iter()
             .map(|v| {
@@ -164,9 +164,10 @@ impl Bundle {
             .collect()
     }
     fn variants() -> Result<Vec<Variant>, String> {
-        let variants: Vec<Variant> =
-            serde_json::from_str(include_str!("../../model-catalog/whisper-variants.json"))
-                .map_err(|_| "文字起こしモデルの候補情報が不正です")?;
+        let variants: Vec<Variant> = serde_json::from_str(include_str!(
+            "../../../app/model-catalog/whisper-variants.json"
+        ))
+        .map_err(|_| "文字起こしモデルの候補情報が不正です")?;
         let names: Vec<_> = variants.iter().map(|v| v.name.as_str()).collect();
         if names != ["medium", "large-v3", "large-v3-turbo"]
             || variants.iter().any(|v| {
@@ -185,9 +186,10 @@ impl Bundle {
             .into_iter()
             .find(|v| v.name == name)
             .ok_or("非対応の文字起こしモデルです")?;
-        let mut network: Network =
-            serde_json::from_str(include_str!("../../model-catalog/whisper-network.json"))
-                .map_err(|_| "文字起こしモデルの固定配布情報が不正です")?;
+        let mut network: Network = serde_json::from_str(include_str!(
+            "../../../app/model-catalog/whisper-network.json"
+        ))
+        .map_err(|_| "文字起こしモデルの固定配布情報が不正です")?;
         let path = format!("models/ggml-{name}.bin");
         network.files[0].relative_path = path.clone();
         network.files[0].expected_size = Some(variant.bytes);
@@ -218,9 +220,10 @@ impl Bundle {
                 }),
             });
         }
-        let vad: Network =
-            serde_json::from_str(include_str!("../../model-catalog/whisper-vad-network.json"))
-                .map_err(|_| "VADの固定配布情報が不正です")?;
+        let vad: Network = serde_json::from_str(include_str!(
+            "../../../app/model-catalog/whisper-vad-network.json"
+        ))
+        .map_err(|_| "VADの固定配布情報が不正です")?;
         network.files.extend(vad.files);
         network.sources.extend(vad.sources);
         files.extend(network.files);

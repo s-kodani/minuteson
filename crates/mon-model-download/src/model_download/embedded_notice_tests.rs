@@ -5,8 +5,10 @@ use crate::model_inspection::{PackageFile, Role, Target};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 fn fixture(lightweight: bool) -> (Recipe, Vec<(String, Vec<u8>)>) {
-    let choices: Vec<crate::model_asr_catalog::Choice> =
-        serde_json::from_str(include_str!("../../../model-catalog/asr-transducer.json")).unwrap();
+    let choices: Vec<crate::model_asr_catalog::Choice> = serde_json::from_str(include_str!(
+        "../../../../app/model-catalog/asr-transducer.json"
+    ))
+    .unwrap();
     let mut recipe = choices
         .into_iter()
         .find(|choice| {

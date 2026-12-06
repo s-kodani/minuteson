@@ -2567,6 +2567,7 @@ dependencies = [
  "mon-contracts",
  "mon-core",
  "mon-media",
+ "mon-model-download",
  "mon-models",
  "mon-native",
  "mon-processing",
@@ -2633,6 +2634,27 @@ dependencies = [
  "tempfile",
  "uuid",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "mon-model-download"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "mon-core",
+ "mon-models",
+ "mon-native",
+ "mon-processing",
+ "mon-recording",
+ "mon-startup",
+ "mon-storage",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "url",
+ "uuid",
 ]
 
 [[package]]

@@ -30,11 +30,10 @@ use mon_processing::local_engine;
 #[cfg(target_os = "macos")]
 mod macos_menu;
 mod model_application;
-mod model_asr_catalog;
 #[cfg(target_os = "macos")]
-mod model_bundled_runtime;
+use mon_model_download::model_bundled_runtime;
 mod model_compatibility;
-mod model_download;
+use mon_model_download::model_download;
 mod model_download_ipc;
 mod model_download_recipe;
 mod model_inspection;
@@ -88,7 +87,7 @@ mod windows_appearance;
 mod windows_files;
 #[cfg(all(test, target_os = "windows"))]
 mod windows_integration_tests;
-#[cfg(target_os = "windows")]
+#[cfg(all(test, target_os = "windows"))]
 mod windows_runtime;
 
 pub(crate) use mon_media::capture_manifest;

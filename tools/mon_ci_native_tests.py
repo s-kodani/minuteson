@@ -19,9 +19,10 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 DESKTOP_PACKAGE = "mon-desktop"
-# The whole workspace is built and run here. The local runner classifies these
-# libraries beside the desktop one, and a run without their test targets stops.
-DEDICATED_PACKAGES = ("mon-storage", "mon-startup", "mon-processing", "mon-integration-tests")
+# The whole workspace is built and run here. A run without these libraries'
+# test targets stops.
+DEDICATED_PACKAGES = ("mon-storage", "mon-startup", "mon-processing", "mon-model-download",
+                      "mon-integration-tests")
 NEXTEST_CONFIG = Path(".config/nextest.toml")
 # The changes job writes the plan as data; the runner never runs anything from it.
 SELECTION_ENVIRONMENT = "MON_RUST_SELECTION"

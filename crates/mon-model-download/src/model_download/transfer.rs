@@ -12,7 +12,7 @@ use std::os::unix::fs::MetadataExt;
 const CANCELLED: &str = "モデルの取得を中断しました。途中ファイルは保全します";
 const INVALID_RESPONSE: &str = "配布元のHTTP応答を確認できません";
 
-pub(crate) struct Control<'a> {
+pub struct Control<'a> {
     pub cancelled: &'a dyn Fn() -> bool,
     pub pause_requested: &'a dyn Fn() -> bool,
     pub checkpoint: &'a dyn Fn() -> bool,
