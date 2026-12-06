@@ -8,11 +8,12 @@ use std::cell::Cell;
 use std::path::PathBuf;
 
 struct Fixture {
-    _base: tempfile::TempDir,
     storage: Storage,
     meeting: String,
     other: String,
     directory: PathBuf,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    _base: tempfile::TempDir,
 }
 impl Fixture {
     fn new() -> Self {

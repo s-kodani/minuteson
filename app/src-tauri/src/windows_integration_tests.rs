@@ -17,11 +17,12 @@ fn helper() -> PathBuf {
 }
 
 struct DriftFixture {
-    _temp: tempfile::TempDir,
     storage: Storage,
     session: String,
     meeting: String,
     directory: PathBuf,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    _temp: tempfile::TempDir,
 }
 impl DriftFixture {
     fn new() -> Self {

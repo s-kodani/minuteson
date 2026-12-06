@@ -4,10 +4,11 @@ use restore_ids::BatchPreparation;
 use std::cell::Cell;
 
 pub(super) struct Fixture {
-    pub(super) output: tempfile::TempDir,
     pub(super) source: archive::VerifiedArchive,
-    pub(super) target_root: tempfile::TempDir,
     pub(super) target: Storage,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    pub(super) output: tempfile::TempDir,
+    pub(super) target_root: tempfile::TempDir,
 }
 pub(super) fn fixture() -> Fixture {
     static ARCHIVE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();

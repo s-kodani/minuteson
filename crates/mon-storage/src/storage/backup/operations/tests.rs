@@ -90,10 +90,11 @@ fn restore_operation_capacity_confirmation_is_rechecked_before_durable_reservati
 }
 
 struct Fixture {
-    output: tempfile::TempDir,
-    target_root: tempfile::TempDir,
     target: Storage,
     path: PathBuf,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    output: tempfile::TempDir,
+    target_root: tempfile::TempDir,
 }
 fn fixture() -> Fixture {
     static ARCHIVE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();

@@ -115,11 +115,12 @@ fn guided_model_placement_rejects_changed_declaration_bytes_and_cancel_before_an
 }
 
 struct Fixture {
+    storage: Storage,
+    report: Report,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
     source: tempfile::TempDir,
     meetings: tempfile::TempDir,
     app_data: tempfile::TempDir,
-    storage: Storage,
-    report: Report,
 }
 fn fixture() -> Fixture {
     let source = tempfile::tempdir().unwrap();

@@ -2,11 +2,12 @@ use super::*;
 use std::os::unix::fs::DirBuilderExt;
 
 struct Fixture {
-    _base: tempfile::TempDir,
     bootstrap: Bootstrap,
     storage: Storage,
     target: PathBuf,
     operation: String,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    _base: tempfile::TempDir,
 }
 impl Fixture {
     fn new(copy: bool) -> Self {

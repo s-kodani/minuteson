@@ -56,7 +56,9 @@ fn model_check_outcome_uses_structured_state_before_message_wording() {
 #[test]
 fn worker_imports_more_than_queue_capacity_and_coalesces_progress_before_persisting() {
     let dir = tempfile::tempdir().unwrap();
-    let service = Service::start(dir.path().into(), None);
+    // 後に宣言して先に破棄し、DB を閉じてから一時フォルダーを削除する。
+    let history = ModelHistoryFixture::new(dir.path().into());
+    let service = history.service();
     let time = now();
     let entries = (0..4200)
         .map(|id| (entry(&format!("{id:05}"), "succeeded", time), None))
