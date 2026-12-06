@@ -729,26 +729,27 @@ mod tests {
         fs::write(path.join("input-levels.json"), b"{invalid}").unwrap();
         assert!(reader.read(&path, OWNER).is_err());
     }
-    #[cfg(unix)]
     #[test]
     fn symlink_file_parent_and_hard_link_never_supply_telemetry() {
-        use std::os::unix::fs::symlink;
+        use mon_native::test_support::symlink;
         let (temp, path) = directory();
         let real = path.join("real");
         fs::create_dir(&real).unwrap();
         write(&real, &report());
         let link = path.join("link");
-        symlink(&real, &link).unwrap();
+        if !symlink(&real, &link) {
+            return;
+        }
         let mut reader = LevelReader::default();
         assert!(reader.read(&link, OWNER).is_err());
         assert!(open_capture_file(&link, "input-levels.json").is_err());
-        symlink(
+        if symlink(
             real.join("input-levels.json"),
             path.join("input-levels.json"),
-        )
-        .unwrap();
-        assert!(reader.read(&path, OWNER).is_err());
-        fs::remove_file(path.join("input-levels.json")).unwrap();
+        ) {
+            assert!(reader.read(&path, OWNER).is_err());
+            fs::remove_file(path.join("input-levels.json")).unwrap();
+        }
         fs::hard_link(
             real.join("input-levels.json"),
             path.join("input-levels.json"),

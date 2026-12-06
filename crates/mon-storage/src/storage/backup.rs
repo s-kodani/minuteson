@@ -282,7 +282,7 @@ impl Storage {
     }
 
     /// Retains the prepared snapshot and its write fence until the test drops it.
-    #[cfg(all(any(test, feature = "test-support"), unix))]
+    #[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
     pub fn prepare_backup_snapshot_for_test(
         &self,
         cancelled: &impl Fn() -> bool,
@@ -865,7 +865,7 @@ mod tests;
 #[path = "backup/edit_recovery_tests.rs"]
 mod edit_recovery_tests;
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 #[path = "backup/voice_tests.rs"]
 mod voice_tests;
 

@@ -935,13 +935,13 @@ impl DataController {
 #[cfg(test)]
 mod tests;
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod deletion_tests;
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod audio_deletion_tests;
 
-#[cfg(all(unix, any(test, feature = "test-support")))]
+#[cfg(all(any(unix, windows), any(test, feature = "test-support")))]
 pub mod restored_audio_synthetic;
 
 #[cfg(all(test, any(unix, windows)))]

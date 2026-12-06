@@ -50,11 +50,11 @@ pub(in crate::storage) mod startup;
 #[cfg(any(unix, windows))]
 pub mod verification;
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod fence_tests;
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod file_tests;
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod intent_tests;
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(not(test), allow(dead_code))]

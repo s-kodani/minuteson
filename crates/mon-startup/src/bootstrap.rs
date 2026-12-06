@@ -54,7 +54,7 @@ pub mod movement;
 pub mod native_fixture;
 #[allow(dead_code)] // Native coordinator/UI and cutover integration follow.
 mod placement;
-#[cfg(all(unix, any(test, feature = "test-support")))]
+#[cfg(all(any(unix, windows), any(test, feature = "test-support")))]
 pub use placement::{activation_fixture, fixture as placement_fixture};
 pub mod recovery;
 pub mod reset;
@@ -966,7 +966,7 @@ pub fn set_test_root(config: &Path, data: &Path, root: &Path) {
     b.write(&mut state, record).unwrap();
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod tests;
 #[cfg(all(test, windows))]
 mod windows_tests {
@@ -1215,5 +1215,5 @@ use roots::capacity;
 #[cfg(any(target_os = "macos", windows))]
 use roots::{local, Root};
 
-#[cfg(all(unix, any(test, feature = "test-support")))]
+#[cfg(all(any(unix, windows), any(test, feature = "test-support")))]
 pub mod fixture;

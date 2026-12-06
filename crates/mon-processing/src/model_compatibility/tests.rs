@@ -1,7 +1,7 @@
 use super::*;
 use crate::local_engine::Fingerprint;
 use mon_models::package::{PackageFile, PackageManifest, Target};
-use std::os::unix::fs::PermissionsExt;
+use mon_test_worker::Step;
 use std::time::Duration;
 
 struct Fixture {
@@ -13,7 +13,7 @@ struct Fixture {
     app_data: tempfile::TempDir,
     meetings: tempfile::TempDir,
 }
-fn fixture(engine: Engine, script: Option<&str>) -> Fixture {
+fn fixture(engine: Engine, script: Option<&[Step]>) -> Fixture {
     let source = tempfile::tempdir().unwrap();
     let app_data = tempfile::tempdir().unwrap();
     let meetings = tempfile::tempdir().unwrap();
@@ -36,32 +36,62 @@ fn fixture(engine: Engine, script: Option<&str>) -> Fixture {
         )
         .unwrap();
     }
-    let native=match engine {
-        Engine::Whisper | Engine::Asr=>"model=; output=\nwhile [ \"$#\" -gt 0 ]; do case \"$1\" in --model) model=\"$2\"; shift;; --output-file) output=\"$2\"; shift;; esac; shift; done\nprintf '{\"model\":{\"multilingual\":true},\"params\":{\"model\":\"%s\",\"language\":\"ja\",\"translate\":false},\"transcription\":[]}' \"$model\" > \"$output.json\"".into(),
-        Engine::Llama=>"printf '{\"ok\":true}'".into(),
-        Engine::Sherpa=> {
-            let proof=|name: &str| {let mut p=Fingerprint::capture(&source.path().join(name),&||false).unwrap();p.path=models.join(&package).join(name);p};
-            let config=crate::diarization::sherpa::SherpaConfig {executable:proof("seg.onnx"),segmentation_model:proof("seg.onnx"),embedding_model:proof("embed.onnx"),runtime_libraries:vec![],threads:1,cluster_threshold_milli:500,window_shift_milli:500,min_duration_on_ms:300,min_duration_off_ms:500};
-            format!("printf '%s\\nStarted\\n' '{}'",config.expected_header(None))
-        },
+    let native = match engine {
+        Engine::Whisper | Engine::Asr => vec![Step::WriteFile {
+            path: "{arg:--output-file}.json".into(),
+            text: "{\"model\":{\"multilingual\":true},\"params\":{\"model\":\"{json_arg:--model}\",\"language\":\"ja\",\"translate\":false},\"transcription\":[]}".into(),
+        }],
+        Engine::Llama => vec![Step::Stdout {
+            text: "{\"ok\":true}".into(),
+        }],
+        Engine::Sherpa => {
+            let proof = |name: &str| {
+                let mut p = Fingerprint::capture(&source.path().join(name), &|| false).unwrap();
+                p.path = models.join(&package).join(name);
+                p
+            };
+            let config = crate::diarization::sherpa::SherpaConfig {
+                executable: proof("seg.onnx"),
+                segmentation_model: proof("seg.onnx"),
+                embedding_model: proof("embed.onnx"),
+                runtime_libraries: vec![],
+                threads: 1,
+                cluster_threshold_milli: 500,
+                window_shift_milli: 500,
+                min_duration_on_ms: 300,
+                min_duration_off_ms: 500,
+            };
+            vec![Step::Stdout {
+                text: format!("{}\nStarted\n", config.expected_header(None)),
+            }]
+        }
     };
     let path_option = match engine {
         Engine::Whisper | Engine::Asr => "--output-file",
         Engine::Llama => "--file",
         Engine::Sherpa => "wave",
     };
-    let body = crate::test_support::worker_script(path_option, &format!(
-        "printf '%s\\n' \"$@\" > \"$unit_dir/args.log\"\n/usr/bin/env > \"$unit_dir/env.log\"\necho ran >> \"$unit_dir/executed.marker\"\n{}",
-        script.unwrap_or(&native)
-    ));
-    std::fs::write(source.path().join("engine-cli"), body).unwrap();
-    std::fs::set_permissions(
-        source.path().join("engine-cli"),
-        std::fs::Permissions::from_mode(0o700),
-    )
-    .unwrap();
+    let mut body = vec![
+        Step::RecordArgs {
+            path: "{unit_dir}/args.log".into(),
+        },
+        Step::WriteEnvironment {
+            path: "{unit_dir}/env.log".into(),
+        },
+        Step::AppendFile {
+            path: "{unit_dir}/executed.marker".into(),
+            text: "ran\n".into(),
+        },
+    ];
+    body.extend_from_slice(script.unwrap_or(&native));
+    let engine_cli =
+        crate::test_support::fake_worker(source.path(), "engine-cli", path_option, &body);
     let mut files = vec![PackageFile {
-        relative_path: "engine-cli".into(),
+        relative_path: engine_cli
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned(),
         role: Role::Executable,
         expected_size: None,
         expected_hash: None,
@@ -135,16 +165,11 @@ fn pid_gone(path: &Path) {
     let pid = std::fs::read_to_string(path)
         .unwrap()
         .trim()
-        .parse::<i32>()
+        .parse::<u32>()
         .unwrap();
-    assert_eq!(
-        unsafe { libc::kill(pid, 0) },
-        -1,
+    assert!(
+        !mon_native::test_support::process_exists(pid),
         "native trial must have stopped before completion"
-    );
-    assert_eq!(
-        std::io::Error::last_os_error().raw_os_error(),
-        Some(libc::ESRCH)
     );
 }
 
@@ -249,7 +274,15 @@ fn compatibility_three_adapters_preserve_data_store_exact_cpu_evidence_and_repea
 fn compatibility_failure_and_new_explicit_retry_keep_completed_history_fixed() {
     let f = fixture(
         Engine::Llama,
-        Some("if [ -f \"$unit_dir/../permit\" ]; then printf '{\"ok\":true}'; else exit 7; fi"),
+        Some(&[
+            Step::ExitUnlessExists {
+                path: "{unit_dir}/../permit".into(),
+                code: 7,
+            },
+            Step::Stdout {
+                text: "{\"ok\":true}".into(),
+            },
+        ]),
     );
     let first = uuid::Uuid::new_v4().to_string();
     assert_eq!(trial(&f, &first).state, CheckState::Failed);
@@ -306,7 +339,12 @@ fn compatibility_failure_and_new_explicit_retry_keep_completed_history_fixed() {
 fn compatibility_cancel_waits_for_the_actual_native_child_and_retains_partial_logs() {
     let f = fixture(
         Engine::Llama,
-        Some("echo $$ > \"$unit_dir/pid\"; exec /bin/sleep 10"),
+        Some(&[
+            Step::WritePid {
+                path: "{unit_dir}/pid".into(),
+            },
+            Step::SleepMs { millis: 10_000 },
+        ]),
     );
     let operation = uuid::Uuid::new_v4().to_string();
     let path = directory(&f, &operation);
@@ -342,7 +380,12 @@ fn compatibility_cancel_waits_for_the_actual_native_child_and_retains_partial_lo
 fn compatibility_timeout_is_failed_not_success_and_native_child_is_reaped() {
     let f = fixture(
         Engine::Llama,
-        Some("echo $$ > \"$unit_dir/pid\"; exec /bin/sleep 10"),
+        Some(&[
+            Step::WritePid {
+                path: "{unit_dir}/pid".into(),
+            },
+            Step::SleepMs { millis: 10_000 },
+        ]),
     );
     let operation = uuid::Uuid::new_v4().to_string();
     let summary = probe::check(
@@ -374,11 +417,7 @@ fn compatibility_preflight_rejects_missing_changed_models_and_foreign_trial_dire
         if collision {
             let path = directory(&f, &operation);
             std::fs::create_dir_all(&path).unwrap();
-            std::fs::set_permissions(
-                path.parent().unwrap(),
-                std::fs::Permissions::from_mode(0o700),
-            )
-            .unwrap();
+            mon_native::test_support::set_private(path.parent().unwrap(), 0o700);
             std::fs::write(path.join("foreign"), b"keep").unwrap();
         } else {
             std::fs::write(

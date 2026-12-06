@@ -9,7 +9,7 @@ use super::{
     MAX_ROOTS_PER_RECORD,
 };
 use crate::storage::{backup::relocation::control::ControlHandoff, placement::PlacementEvidence};
-#[cfg(all(any(test, feature = "test-support"), unix))]
+#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 use mon_core::operation::MaintenanceAdmission;
 use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
@@ -493,7 +493,7 @@ pub fn inspect(
 
 // Test fixtures own every supplied storage/model/audio path. Exercise the real
 // bootstrap, held snapshot, native copy and installed journal, not JSON mocks.
-#[cfg(all(any(test, feature = "test-support"), unix))]
+#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 pub fn synthetic_remove_kept_audio_record(storage: &crate::storage::Storage, operation: &str) {
     use rusqlite::config::DbConfig;
     let db = storage.connection.lock().unwrap();
@@ -525,12 +525,12 @@ pub fn synthetic_remove_kept_audio_record(storage: &crate::storage::Storage, ope
         .unwrap();
 }
 
-#[cfg(all(any(test, feature = "test-support"), unix))]
+#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 pub fn synthetic_consent_record(storage: &crate::storage::Storage, operation: &str) -> String {
     storage.connection.lock().unwrap().query_row("SELECT json_array(target_manifest_json,target_hash,consent_at,created_at) FROM maintenance_operations WHERE id=?1",[operation],|r|r.get(0)).unwrap()
 }
 
-#[cfg(all(any(test, feature = "test-support"), unix))]
+#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 pub fn synthetic_meeting_reconfirmation_records(
     storage: &crate::storage::Storage,
 ) -> Vec<(String, String, i64)> {
@@ -544,7 +544,7 @@ pub fn synthetic_meeting_reconfirmation_records(
     rows
 }
 
-#[cfg(all(any(test, feature = "test-support"), unix))]
+#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 pub fn synthetic_model_reconfirmation_records(
     storage: &crate::storage::Storage,
 ) -> Vec<(String, String, String, i64)> {
@@ -563,7 +563,7 @@ pub fn synthetic_model_reconfirmation_records(
     }).collect()
 }
 
-#[cfg(all(any(test, feature = "test-support"), unix))]
+#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 pub fn synthetic_reconfirmation_cancel_at(
     storage: &crate::storage::Storage,
     operation: &str,
@@ -607,7 +607,7 @@ pub fn synthetic_reconfirmation_cancel_at(
         .unwrap();
 }
 
-#[cfg(all(any(test, feature = "test-support"), unix))]
+#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 pub fn synthetic_restored_audio_operation(
     storage: &crate::storage::Storage,
     meeting: &str,
@@ -618,7 +618,7 @@ pub fn synthetic_restored_audio_operation(
     operation
 }
 
-#[cfg(all(any(test, feature = "test-support"), unix))]
+#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 pub fn synthetic_restored_audio_paths(
     storage: &crate::storage::Storage,
     operation: &str,
@@ -638,23 +638,23 @@ pub fn synthetic_restored_audio_paths(
         .collect()
 }
 
-#[cfg(all(any(test, feature = "test-support"), unix))]
+#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 pub fn synthetic_all_deletion_evidence(storage: &crate::storage::Storage) -> String {
     storage.connection.lock().unwrap().query_row(
         "SELECT json_array((SELECT json_group_array(json(item)) FROM (SELECT json_array(rowid,id,meeting_id,kind,state,restore_batch_id,target_manifest_json,target_hash,consent_at,progress_json,error_code,created_at,updated_at) item FROM maintenance_operations ORDER BY rowid)),(SELECT json_group_array(json(item)) FROM (SELECT json_array(rowid,operation_id,relative_path,kind,size_bytes,content_hash,identity_json,identity_hash) item FROM maintenance_paths ORDER BY rowid)))", [], |r| r.get(0),
     ).unwrap()
 }
 
-#[cfg(all(feature = "test-support", unix))]
+#[cfg(all(feature = "test-support", any(unix, windows)))]
 static SYNTHETIC_COPY: std::sync::OnceLock<fn(&crate::storage::Storage) -> Report> =
     std::sync::OnceLock::new();
 
-#[cfg(all(feature = "test-support", unix))]
+#[cfg(all(feature = "test-support", any(unix, windows)))]
 pub fn install_synthetic_copy_inspector(inspect: fn(&crate::storage::Storage) -> Report) {
     let _ = SYNTHETIC_COPY.set(inspect);
 }
 
-#[cfg(all(feature = "test-support", unix))]
+#[cfg(all(feature = "test-support", any(unix, windows)))]
 pub fn inspect_synthetic_copy(storage: &crate::storage::Storage) -> Report {
     SYNTHETIC_COPY
         .get()
@@ -664,7 +664,7 @@ pub fn inspect_synthetic_copy(storage: &crate::storage::Storage) -> Report {
     )
 }
 
-#[cfg(all(feature = "test-support", unix))]
+#[cfg(all(feature = "test-support", any(unix, windows)))]
 pub fn synthetic_keep_meeting(storage: &crate::storage::Storage, meeting: &str) -> String {
     let lease = crate::analysis_worker::AnalysisController::default()
         .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
@@ -700,7 +700,7 @@ pub fn synthetic_keep_meeting(storage: &crate::storage::Storage, meeting: &str) 
     operation
 }
 
-#[cfg(all(any(test, feature = "test-support"), unix))]
+#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 pub fn synthetic_audio_operation_record(
     storage: &crate::storage::Storage,
     operation: &str,

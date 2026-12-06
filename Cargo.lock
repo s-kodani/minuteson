@@ -2564,6 +2564,7 @@ dependencies = [
  "chrono",
  "mon-admission",
  "mon-core",
+ "mon-native",
  "mon-storage",
  "serde",
  "serde_json",
@@ -2591,6 +2592,7 @@ dependencies = [
  "mon-recording",
  "mon-startup",
  "mon-storage",
+ "mon-test-worker",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
@@ -2646,6 +2648,7 @@ dependencies = [
  "mon-recording",
  "mon-startup",
  "mon-storage",
+ "mon-test-worker",
  "rusqlite",
  "serde_json",
  "tempfile",
@@ -2717,6 +2720,7 @@ dependencies = [
  "flate2",
  "libc",
  "mon-core",
+ "mon-test-worker",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -2737,6 +2741,7 @@ dependencies = [
  "mon-models",
  "mon-native",
  "mon-storage",
+ "mon-test-worker",
  "pulldown-cmark",
  "rusqlite",
  "serde",
@@ -2757,6 +2762,7 @@ dependencies = [
  "mon-native",
  "mon-startup",
  "mon-storage",
+ "mon-test-worker",
  "rusqlite",
  "serde",
  "serde_json",
@@ -2801,6 +2807,7 @@ dependencies = [
  "mon-media",
  "mon-models",
  "mon-native",
+ "mon-test-worker",
  "rusqlite",
  "serde",
  "serde_json",
@@ -2809,6 +2816,15 @@ dependencies = [
  "url",
  "uuid",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "mon-test-worker"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

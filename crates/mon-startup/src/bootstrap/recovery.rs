@@ -3,9 +3,6 @@
 use super::*;
 use crate::storage::placement::RecoveryAdmission;
 use mon_native::root_lease::placement::{observation, verify_observation, ContentGuard};
-// 子モジュールの試験が `use super::*` 経由で使う。
-#[cfg(all(test, unix))]
-use std::os::unix::fs::DirBuilderExt;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -438,8 +435,8 @@ fn recovery_checkpoint(_name: &str) {
     }
 }
 
-#[cfg(all(any(test, feature = "test-support"), unix))]
+#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 pub mod fixture;
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod tests;

@@ -44,6 +44,10 @@ pub(in crate::input_status::queue::ledger) struct Store {
     identity: (u32, u64, u32),
     expected: Option<Stamp>,
     failed: Option<String>,
+    #[cfg(test)]
+    pub(in crate::input_status::queue::ledger) fail_after_rename: bool,
+    #[cfg(test)]
+    pub(in crate::input_status::queue::ledger) before_commit_delay: std::time::Duration,
 }
 impl Store {
     pub(in crate::input_status::queue::ledger) fn open(
@@ -75,6 +79,10 @@ impl Store {
                 identity,
                 expected,
                 failed: None,
+                #[cfg(test)]
+                fail_after_rename: false,
+                #[cfg(test)]
+                before_commit_delay: std::time::Duration::ZERO,
             },
             initial.map(|(_, bytes)| bytes),
         ))
@@ -104,6 +112,8 @@ impl Store {
     ) -> Result<(), String> {
         let result = (|| {
             self.verify()?;
+            #[cfg(test)]
+            std::thread::sleep(self.before_commit_delay);
             if bytes.is_empty() || bytes.len() as u64 > LIMIT {
                 return Err("通知台帳の保存容量が不正です".into());
             }
@@ -124,6 +134,10 @@ impl Store {
                 return Err("通知台帳の確定内容が一致しません".into());
             }
             self.expected = Some(stamp);
+            #[cfg(test)]
+            if self.fail_after_rename {
+                return Err("synthetic post-rename sync failure".into());
+            }
             self.verify_inner()
         })();
         if let Err(error) = &result {

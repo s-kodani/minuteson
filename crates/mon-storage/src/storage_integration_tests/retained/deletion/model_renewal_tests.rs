@@ -183,7 +183,7 @@ pub(in crate::storage) fn model_deletion_renewal_exact_staged_root_and_reappeare
         }
         let sibling = f.root.join("UNRELATED-MODEL");
         std::fs::create_dir(&sibling).unwrap();
-        std::os::unix::fs::symlink("/not-readable", sibling.join("KEEP")).unwrap();
+        mon_native::symlink_or_return!("/not-readable", sibling.join("KEEP"));
         let view = renewal::review(
             &f.storage,
             &op,
@@ -677,7 +677,7 @@ pub(in crate::storage) fn model_deletion_renewal_links_root_replacement_and_rese
         if case == 0 {
             let held = f.root.parent().unwrap().join("held-cli");
             std::fs::rename(f.path("cli"), &held).unwrap();
-            std::os::unix::fs::symlink(&held, f.path("cli")).unwrap();
+            mon_native::symlink_or_return!(&held, f.path("cli"));
             assert!(renewal::review(
                 &f.storage,
                 &op,
@@ -782,9 +782,8 @@ pub(in crate::storage) fn model_deletion_renewal_sigkill_at_audit_boundaries_is_
             let output=std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact","storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_model_renewal_tests::model_deletion_renewal_crash_child","--ignored","--nocapture"])
                 .env("MON_MODEL_RENEWAL_TEST_ROOT",&root).env("MON_MODEL_RENEWAL_TEST_MODELS",&f.root).env("MON_MODEL_RENEWAL_TEST_OPERATION",&op).env("MON_MODEL_RENEWAL_TEST_BOUNDARY",boundary).output().unwrap();
-            assert_eq!(
-                output.status.signal(),
-                Some(libc::SIGKILL),
+            assert!(
+                mon_native::test_support::was_killed(output.status),
                 "{completed}/{boundary}: {}",
                 String::from_utf8_lossy(&output.stderr)
             );
@@ -871,9 +870,7 @@ pub(in crate::storage) fn model_deletion_renewal_crash_child() {
         &crate::storage::test_support::never_cancelled,
         &|event| {
             if event == boundary {
-                unsafe {
-                    libc::kill(std::process::id() as i32, libc::SIGKILL);
-                }
+                mon_native::test_support::kill_self();
             }
         },
     )
@@ -927,9 +924,8 @@ pub(in crate::storage) fn model_deletion_renewal_sigkill_resumes_reserved_files_
         let output=std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact","storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_model_removal_tests::model_deletion_body_crash_child","--ignored","--nocapture"])
             .env("MON_MODEL_REMOVAL_TEST_ROOT",&root).env("MON_MODEL_REMOVAL_TEST_MODELS",&f.root).env("MON_MODEL_REMOVAL_TEST_OPERATION",&op).env("MON_MODEL_REMOVAL_TEST_BOUNDARY",boundary).output().unwrap();
-        assert_eq!(
-            output.status.signal(),
-            Some(libc::SIGKILL),
+        assert!(
+            mon_native::test_support::was_killed(output.status),
             "{boundary}: {}",
             String::from_utf8_lossy(&output.stderr)
         );

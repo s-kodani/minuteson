@@ -157,18 +157,24 @@ mod tests {
         assert!(Applications::parse(&vec![b' '; 256 * 1024 + 1]).is_err());
     }
 
-    #[cfg(unix)]
     #[test]
     fn application_catalog_invokes_only_the_read_only_command_and_rejects_nonzero_exit() {
-        use std::os::unix::fs::PermissionsExt;
+        use mon_test_worker::Step;
         let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("catalog-helper");
-        let body = format!("#!/bin/sh\nset -eu\n[ \"$#\" -eq 1 ]\n[ \"$1\" = --list-capture-applications ]\nprintf '%s' '{}'\n", catalog());
-        std::fs::write(&path, &body).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut steps = vec![
+            Step::RequireArgs {
+                args: vec!["--list-capture-applications".into()],
+                code: 1,
+            },
+            Step::Stdout {
+                text: catalog().to_string(),
+            },
+        ];
+        let path = mon_test_worker::install(temp.path(), "catalog-helper", &steps);
         assert_eq!(read(&path).unwrap().applications.len(), 2);
         assert!(crate::capture_inputs::read_metadata(&path, "--output").is_err());
-        std::fs::write(&path, format!("{body}exit 7\n")).unwrap();
+        steps.push(Step::Exit { code: 7 });
+        mon_test_worker::set_steps(&path, &steps);
         assert!(read(&path).is_err());
     }
 }

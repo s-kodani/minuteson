@@ -31,6 +31,7 @@ libc = "0.2"
 mon-processing = { path = "../mon-processing" }
 
 [dev-dependencies]
+mon-native = { path = "../mon-native", features = ["test-support"] }
 mon-processing = { path = "../mon-processing", features = ["test-support"] }
 mon-storage = { path = "../mon-storage", features = ["test-support"] }
 tempfile = "3"

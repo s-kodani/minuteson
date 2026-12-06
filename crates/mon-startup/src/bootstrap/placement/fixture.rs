@@ -1,5 +1,4 @@
 use super::*;
-use std::os::unix::fs::DirBuilderExt;
 
 pub const JOURNAL: &str = super::history::JOURNAL;
 pub const REGISTRY: &str = super::history::REGISTRY;
@@ -35,10 +34,7 @@ impl Fixture {
             .register_ready_meeting_asset(&meeting, Path::new(&relative), "audio/flac")
             .unwrap();
         let target = parent.join("target");
-        std::fs::DirBuilder::new()
-            .mode(0o700)
-            .create(&target)
-            .unwrap();
+        mon_native::fs::private_directories(&target, false).unwrap();
         Self {
             _base: base,
             bootstrap: b,

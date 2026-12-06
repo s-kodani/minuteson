@@ -1,5 +1,4 @@
 use mon_core::job::ExecutionProgress;
-#[cfg(unix)]
 use mon_native::file_verification::Fingerprint;
 use mon_storage::current_formats;
 use mon_storage::storage::completion_preferences::CompletionPreferences;
@@ -423,31 +422,64 @@ fn previous_completion_algorithms_are_rejected_without_publication() {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn feature_session_reuses_worker_vectors_and_checks_source_on_cache_hits() {
     use mon_processing::speaker_features::Session;
-    use std::os::unix::fs::PermissionsExt;
+    use mon_test_worker::{Condition, Rule, Step};
     let (_root, s, meeting, _spec, mut plan) = fixture();
     let helper = s.root().join("fake-embedding");
     // Both old one-shot and resident protocols return the same exact vector.
-    let script = r#"#!/usr/bin/python3
-import sys,json,os
-out=lambda args: dict(schemaVersion=1,engine='sherpa-onnx',engineVersion='1.13.8',sampleRate=16000,firstFrame=int(args[args.index('--first-frame')+1]),endFrame=int(args[args.index('--end-frame')+1]),dimension=2,status='ready',reason=None,vectorBits=['3e800000','bf400000'])
-if '--mon-resident-v1' not in sys.argv:
- print(json.dumps(out(sys.argv[1:])))
-else:
- for line in sys.stdin:
-  r=json.loads(line)
-  if r['op']=='shutdown': break
-  if r['op']=='infer':
-   with open(r['directory']+'/'+r['stdout'],'w') as f: json.dump(out(r['args']),f)
-   with open(r['directory']+'/'+r['stderr'],'w') as f: f.write('')
-   with open(os.path.dirname(os.path.dirname(os.path.dirname(sys.argv[0])))+'/calls','a') as f: f.write(str(os.getpid())+'\n')
-  print(json.dumps(dict(protocol=1,id=r['id'],op='ready' if r['op']=='init' else 'done',message='canonical_pcm_range_v1')),flush=True)
-"#;
-    std::fs::write(&helper, script).unwrap();
-    std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let output = |first: &str, end: &str| {
+        format!(
+            r#"{{"schemaVersion": 1, "engine": "sherpa-onnx", "engineVersion": "1.13.8", "sampleRate": 16000, "firstFrame": {first}, "endFrame": {end}, "dimension": 2, "status": "ready", "reason": null, "vectorBits": ["3e800000", "bf400000"]}}"#
+        )
+    };
+    let reply = |op: &str| Step::Reply {
+        json: json!({"protocol": 1, "id": "{request:id}", "op": op, "message": "canonical_pcm_range_v1"}),
+    };
+    let resident = Step::JsonLines {
+        rules: vec![
+            Rule {
+                op: "shutdown".into(),
+                steps: vec![Step::Exit { code: 0 }],
+            },
+            Rule {
+                op: "infer".into(),
+                steps: vec![
+                    Step::WriteFile {
+                        path: "{request:directory}/{request:stdout}".into(),
+                        text: output("{request_arg:--first-frame}", "{request_arg:--end-frame}"),
+                    },
+                    Step::WriteFile {
+                        path: "{request:directory}/{request:stderr}".into(),
+                        text: String::new(),
+                    },
+                    // The data root is two levels above the runtime's folder.
+                    Step::AppendFile {
+                        path: "{exe_dir}/../../calls".into(),
+                        text: "{pid}\n".into(),
+                    },
+                    reply("done"),
+                ],
+            },
+            Rule {
+                op: "*".into(),
+                steps: vec![reply("ready")],
+            },
+        ],
+    };
+    mon_test_worker::install_at(
+        &helper,
+        &[Step::If {
+            condition: Condition::ArgPresent {
+                arg: "--mon-resident-v1".into(),
+            },
+            then: vec![resident],
+            otherwise: vec![Step::Stdout {
+                text: output("{arg:--first-frame}", "{arg:--end-frame}") + "\n",
+            }],
+        }],
+    );
     let proof = Fingerprint::capture(&helper, &|| false).unwrap();
     plan.engine.executable = proof.clone();
     plan.engine.segmentation_model = proof.clone();
@@ -462,7 +494,7 @@ else:
         windows_continuous_vad_libraries: None,
         protocol: 1,
         engine: "sherpa".into(),
-        name: "mon-sherpa-worker".into(),
+        name: format!("mon-sherpa-worker{}", std::env::consts::EXE_SUFFIX),
         bytes: proof.size,
         sha256: proof.sha256.clone(),
     };

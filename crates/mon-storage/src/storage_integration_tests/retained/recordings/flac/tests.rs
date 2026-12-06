@@ -1222,7 +1222,7 @@ fn partial_recovery_commit_marker_cannot_invent_another_review_or_known_end() {
 }
 
 #[test]
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn partial_recovery_symlinked_input_and_replaced_directory_are_retained_not_adopted() {
     let fixture = partial_fixture();
     let external = tempfile::tempdir().unwrap();
@@ -1231,7 +1231,7 @@ fn partial_recovery_symlinked_input_and_replaced_directory_are_retained_not_adop
     write(&target, &original);
     let path = fixture.base.join("raw-microphone-00000001.caf");
     std::fs::remove_file(&path).unwrap();
-    std::os::unix::fs::symlink(&target, &path).unwrap();
+    mon_native::symlink_or_return!(&target, &path);
     let review = fixture
         .storage
         .review_partial_recording(&fixture.session.id)
@@ -1239,7 +1239,7 @@ fn partial_recovery_symlinked_input_and_replaced_directory_are_retained_not_adop
     assert_eq!(review.summary.lanes[0].state, "unreadable");
     let previous = fixture.base.with_file_name(Uuid::new_v4().to_string());
     std::fs::rename(&fixture.base, &previous).unwrap();
-    std::os::unix::fs::symlink(&previous, &fixture.base).unwrap();
+    mon_native::symlink_or_return!(&previous, &fixture.base);
     assert!(fixture
         .storage
         .recover_partial_recording(&review, true)

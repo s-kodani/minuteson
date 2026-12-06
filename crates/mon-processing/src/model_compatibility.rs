@@ -1,7 +1,7 @@
 //! Explicit local smoke trials. Not publisher authentication, quality scoring,
 //! profile application, or permission to silently run a package on startup.
 use crate::storage::Storage;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 use mon_models::compatibility::artifact_names;
 use mon_models::compatibility::{settings, CheckState, CheckSummary, ProbeReport};
 use mon_models::package::{Engine, Role};
@@ -54,5 +54,5 @@ pub fn verify_success(
 
 #[cfg(test)]
 mod native_tests;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests;

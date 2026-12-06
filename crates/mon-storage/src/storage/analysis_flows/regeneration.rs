@@ -79,7 +79,7 @@ pub enum Publication {
     },
 }
 impl Publication {
-    #[cfg(all(any(test, feature = "test-support"), unix))]
+    #[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
     pub fn published_for_test(self) -> Result<AnalysisFlow, String> {
         self.published()
     }

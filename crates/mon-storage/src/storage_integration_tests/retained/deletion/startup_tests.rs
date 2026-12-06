@@ -66,7 +66,7 @@ impl Fixture {
             storage
                 .register_ready_meeting_asset(
                     id,
-                    path.strip_prefix(storage.root()).unwrap(),
+                    &mon_native::test_support::slash(path.strip_prefix(storage.root()).unwrap()),
                     "audio/flac",
                 )
                 .unwrap();
@@ -563,7 +563,7 @@ pub(in crate::storage) fn deletion_startup_exact_sibling_regular_files_links_and
     for link in [false, true] {
         let mut f = Fixture::new();
         if link {
-            std::os::unix::fs::symlink(&f.keep, &f.reserved).unwrap();
+            mon_native::symlink_or_return!(&f.keep, &f.reserved);
         } else {
             std::fs::write(&f.reserved, b"FOREIGN REGULAR ROOT").unwrap();
         }
@@ -782,7 +782,7 @@ pub(in crate::storage) fn deletion_startup_current_v3_scope_switch_keeps_reserve
     storage
         .register_ready_meeting_asset(
             &meeting,
-            file.strip_prefix(storage.root()).unwrap(),
+            &mon_native::test_support::slash(file.strip_prefix(storage.root()).unwrap()),
             "audio/flac",
         )
         .unwrap();

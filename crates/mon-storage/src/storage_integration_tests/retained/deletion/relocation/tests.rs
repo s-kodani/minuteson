@@ -8,7 +8,7 @@ use crate::{
     },
 };
 use rusqlite::{config::DbConfig, OpenFlags};
-use std::{cell::Cell, os::unix::fs::symlink};
+use std::cell::Cell;
 
 struct Fixture {
     storage: Storage,
@@ -36,7 +36,7 @@ impl Fixture {
         storage
             .register_ready_meeting_asset(
                 &meeting,
-                path.strip_prefix(storage.root()).unwrap(),
+                &mon_native::test_support::slash(path.strip_prefix(storage.root()).unwrap()),
                 "audio/flac",
             )
             .unwrap();
@@ -595,7 +595,7 @@ pub(in crate::storage) fn deletion_relocation_source_root_or_kept_parent_symlink
     let directory = f.audio.parent().unwrap();
     let moved = directory.with_extension("retained");
     std::fs::rename(directory, &moved).unwrap();
-    symlink(&moved, directory).unwrap();
+    mon_native::symlink_or_return!(&moved, directory);
     assert!(f
         .storage
         .prepare_relocation_snapshot(&crate::storage::test_support::never_cancelled)

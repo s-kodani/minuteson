@@ -241,7 +241,7 @@ fn rejected_initialization_commit_leaves_empty_database_and_explicit_retry_succe
     verify_database_schema(&db).unwrap();
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 #[ignore = "parent-owned synthetic initialization child only"]
 fn initialization_sigkill_child() {
@@ -274,11 +274,10 @@ fn initialization_sigkill_child() {
     panic!("owned initialization child did not pause");
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn actual_sigkill_during_new_initialization_never_leaves_partial_schema_and_cold_retry_succeeds() {
     use std::{
-        os::unix::process::ExitStatusExt,
         process::{Command, Stdio},
         time::{Duration, Instant},
     };
@@ -317,7 +316,9 @@ fn actual_sigkill_during_new_initialization_never_leaves_partial_schema_and_cold
         std::thread::sleep(Duration::from_millis(10));
     }
     child.0.kill().unwrap();
-    assert_eq!(child.0.wait().unwrap().signal(), Some(libc::SIGKILL));
+    assert!(mon_native::test_support::was_killed(
+        child.0.wait().unwrap()
+    ));
     let db = Connection::open(temp.path().join("meetings.sqlite3")).unwrap();
     assert!(schema(&db).is_empty());
     drop(db);

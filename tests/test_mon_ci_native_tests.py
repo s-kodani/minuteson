@@ -337,6 +337,24 @@ class NativeCiTests(unittest.TestCase):
         self.assertIn("cargo-nextest is not installed", errors.getvalue())
         self.assertIn("docs/guides/testing.md", errors.getvalue())
 
+    def test_fake_worker_executable_is_built_after_the_tests_and_before_they_run(self):
+        # `cargo test --lib` leaves binaries out; the tests copy this one.
+        self.package("crates/mon-test-worker", "mon-test-worker")
+        self.tests["mon-test-worker"] = {"regular::passes": False}
+        with self.cargo():
+            self.assertEqual(self.run_native(suite="quick"), 0)
+        build = ["cargo", "build", "--manifest-path", str(self.manifest), "--locked", "-p", "mon-test-worker"]
+        self.assertEqual(self.commands()[0], build)
+        self.assertIn("mon-test-worker", native.DEDICATED_PACKAGES)
+
+    def test_a_failed_fake_worker_build_stops_before_any_test_runs(self):
+        self.package("crates/mon-test-worker", "mon-test-worker")
+        self.codes["tests"] = 101
+        with self.cargo():
+            self.assertEqual(self.run_native(suite="quick"), 101)
+        self.assertEqual(self.commands("list"), [])
+        self.assertEqual(self.commands("run"), [])
+
     def test_invalid_selection_options_are_rejected_before_build(self):
         with patch.object(native.subprocess, "Popen") as popen:
             for options, message in ((dict(suite="other"), "unknown"), (dict(threads=0), "threads"),

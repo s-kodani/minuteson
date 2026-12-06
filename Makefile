@@ -10,8 +10,12 @@ RUST_IGNORED_TEST := cargo nextest run --locked --lib --run-ignored only --no-te
 # quick は配布用の資材がなくてもビルドできるようにする。環境変数の TAURI_CONFIG があればそれを使う。
 NO_RESOURCES_TAURI_CONFIG := {"bundle":{"resources":null,"externalBin":null,"active":false}}
 
+# テストが製品の起動名へコピーする偽のワーカー（crates/mon-test-worker）は、ライブラリのテストのビルドには含まれない。
+FAKE_WORKER := cargo build -p mon-test-worker --locked
+
 build-rust-tests:
 	cargo test --workspace --locked --no-run
+	$(FAKE_WORKER)
 
 test-rust:
 	python3 tools/mon_ci_native_tests.py --suite full --all-targets
@@ -26,6 +30,7 @@ test-rust-heavy:
 
 test-rust-focused:
 	$(if $(strip $(RUST_TEST_FILTER)),,$(error RUST_TEST_FILTER にテスト名の一部を指定してください))
+	$(FAKE_WORKER)
 	cargo nextest run --workspace --locked --lib --no-tests=fail "$(RUST_TEST_FILTER)"
 
 check: lint test build-macos-probe check-app check-browser check-caf-playback check-capture-clock check-input-levels check-input-status check-input-history check-input-journal check-capture-test check-microphone-recovery check-system-recovery check-capture-ending check-pc-only-capture check-recording-raw-prefix check-single-wav check-speaker-embedding

@@ -607,7 +607,7 @@ fn build_candidate(
     })
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 #[path = "known_tests.rs"]
 mod tests;
 

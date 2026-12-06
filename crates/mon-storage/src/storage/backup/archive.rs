@@ -803,6 +803,6 @@ fn validate_inventory(
 #[path = "archive_tests.rs"]
 pub(in crate::storage) mod tests;
 
-#[cfg(all(any(test, feature = "test-support"), unix))]
+#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 #[path = "../../storage_integration_tests/retained/backup/deleted_audio_tests.rs"]
 pub(in crate::storage) mod deleted_audio_tests;

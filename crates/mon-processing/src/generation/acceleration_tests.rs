@@ -1,4 +1,5 @@
 use super::*;
+use mon_test_worker::Step;
 #[cfg(windows)]
 #[test]
 #[ignore = "requires SHA-verified real models in MON_WINDOWS_PARITY_ASSETS"]
@@ -218,17 +219,9 @@ fn every_catalog_model_and_other_model_bytes_are_eligible_for_auto_metal() {
     assert!(!Policy::AutoMetalV2.accepts(&c));
 }
 
-#[cfg(unix)]
-fn automatic_config(root: &Path, script: &str) -> LlamaConfig {
-    use std::os::unix::fs::PermissionsExt;
-    let executable = root.join("engine");
+fn automatic_config(root: &Path, body: &[Step]) -> LlamaConfig {
+    let executable = crate::test_support::fake_worker(root, "engine", "--file", body);
     let model = root.join("model.gguf");
-    std::fs::write(
-        &executable,
-        crate::test_support::worker_script("--file", script),
-    )
-    .unwrap();
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
     std::fs::write(&model, b"different model bytes").unwrap();
     let mut c = config();
     c.executable = crate::local_engine::Fingerprint::capture(
@@ -242,14 +235,23 @@ fn automatic_config(root: &Path, script: &str) -> LlamaConfig {
     c
 }
 #[test]
-#[cfg(unix)]
 fn auto_trial_pins_actual_model_layers_and_works_below_the_old_memory_floor() {
     let root = tempfile::tempdir().unwrap();
     let c = automatic_config(
         root.path(),
-        r#"printf '%s\n' "$@" > "$unit_dir/args.log"
-printf '%s\n' 'using device MTL0 (Apple GPU)' 'load_tensors: offloaded 29/29 layers to GPU' >&2
-printf '%s' '{"ok":true}'"#,
+        &[
+            Step::RecordArgs {
+                path: "{unit_dir}/args.log".into(),
+            },
+            Step::Stderr {
+                text:
+                    "using device MTL0 (Apple GPU)\nload_tensors: offloaded 29/29 layers to GPU\n"
+                        .into(),
+            },
+            Step::Stdout {
+                text: r#"{"ok":true}"#.into(),
+            },
+        ],
     );
     let resolved = resolve(
         Policy::AutoMetalV2,
@@ -271,18 +273,36 @@ printf '%s' '{"ok":true}'"#,
     assert!(!root.path().join("gpu-trial-1").exists());
 }
 #[test]
-#[cfg(unix)]
 fn auto_trial_reduces_layers_after_gpu_failure_and_pins_the_successful_partial_offload() {
     let root = tempfile::tempdir().unwrap();
     let c = automatic_config(
         root.path(),
-        r#"while [ "$1" != '--gpu-layers' ]; do shift; done
-shift
-printf '%s\n' 'using device MTL0 (Apple GPU)' >&2
-if [ "$1" = 256 ]; then printf '%s\n' 'failed to allocate buffer' >&2; exit 1; fi
-[ "$1" = 32 ] || exit 2
-printf '%s\n' 'load_tensors: offloaded 32/37 layers to GPU' >&2
-printf '%s' '{"ok":true}'"#,
+        &[
+            Step::Stderr {
+                text: "using device MTL0 (Apple GPU)\n".into(),
+            },
+            Step::IfArg {
+                option: "--gpu-layers".into(),
+                value: "256".into(),
+                steps: vec![
+                    Step::Stderr {
+                        text: "failed to allocate buffer\n".into(),
+                    },
+                    Step::Exit { code: 1 },
+                ],
+            },
+            Step::RequireArg {
+                option: "--gpu-layers".into(),
+                value: "32".into(),
+                code: 2,
+            },
+            Step::Stderr {
+                text: "load_tensors: offloaded 32/37 layers to GPU\n".into(),
+            },
+            Step::Stdout {
+                text: r#"{"ok":true}"#.into(),
+            },
+        ],
     );
     let resolved = resolve(
         Policy::AutoMetalV2,
@@ -301,10 +321,17 @@ printf '%s' '{"ok":true}'"#,
     assert!(!root.path().join("gpu-trial-2").exists());
 }
 #[test]
-#[cfg(unix)]
 fn auto_trial_without_device_uses_cpu_and_cancellation_never_pins_cpu() {
     let root = tempfile::tempdir().unwrap();
-    let c = automatic_config(root.path(), "printf 'no GPU device' >&2; exit 1");
+    let c = automatic_config(
+        root.path(),
+        &[
+            Step::Stderr {
+                text: "no GPU device".into(),
+            },
+            Step::Exit { code: 1 },
+        ],
+    );
     let resolved = resolve(
         Policy::AutoMetalV2,
         &c,
@@ -324,7 +351,17 @@ fn auto_trial_without_device_uses_cpu_and_cancellation_never_pins_cpu() {
     let root = tempfile::tempdir().unwrap();
     let c = automatic_config(
         root.path(),
-        "/usr/bin/touch \"$unit_dir/stopped\"; printf 'using device MTL0\\n' >&2; /bin/sleep 2; exit 1",
+        &[
+            Step::WriteFile {
+                path: "{unit_dir}/stopped".into(),
+                text: String::new(),
+            },
+            Step::Stderr {
+                text: "using device MTL0\n".into(),
+            },
+            Step::SleepMs { millis: 2000 },
+            Step::Exit { code: 1 },
+        ],
     );
     assert!(resolve(Policy::AutoMetalV2, &c, 8192, root.path(), &|| root
         .path()

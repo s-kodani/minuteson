@@ -4,107 +4,17 @@ use mon_processing::generation::{self, markdown_job};
 use mon_processing::test_support::markdown::{claim, process, request, request_text, save};
 use mon_storage::storage::{minutes_markdown::MarkdownStamp, Storage};
 use mon_storage::test_support::database;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use uuid::Uuid;
 
 pub(crate) fn engine(root: &Path, kind: &str) -> LlamaConfig {
-    let executable = root.join("llama-completion");
-    let model = root.join("model.gguf");
-    let script = format!(
-        r#"#!/usr/bin/python3
-import sys,json,pathlib
-args=sys.argv[1:]
-def arg(name): return args[args.index(name)+1]
-base=pathlib.Path(arg('--model')).parent
-with (base/'calls').open('a') as f: f.write('call\n')
-p=json.loads(pathlib.Path(arg('--file')).read_text())
-schema=json.loads(pathlib.Path(arg('--json-schema-file')).read_text())
-assert list(schema['properties'])==['markdown']
-assert 'utteranceId' not in json.dumps(p) and 'speakerId' not in json.dumps(p)
-kind={kind:?}
-if kind in ('citations', 'citation_warnings'):
-    system=pathlib.Path(arg('--system-prompt-file')).read_text()
-    assert 'citationId' in system and 'sourceCitationIds' in system
-    assert '[[A2]]' in system and '{{{{A2}}}}' in system
-    if kind=='citation_warnings':
-        assert system.startswith('CUSTOM_CITATION_MERGE' if 'drafts' in p else 'CUSTOM_CITATION_EXTRACT')
-    marker=lambda id:'[['+id+']]'
-    if 'utterances' in p:
-        assert all('citationId' in u and 'audioLink' not in u for u in p['utterances'])
-        ids=list(dict.fromkeys(u['citationId'] for u in p['utterances']))
-    else:
-        import re
-        ids=list(dict.fromkeys(re.findall(r'A[1-9][0-9]*',' '.join(p['drafts']))+p.get('sourceCitationIds',[])))
-        assert 'sourceLinks' not in p and 'audio:' not in json.dumps(p)
-    text='# 点検会議\n\n確認しました。'+''.join(map(marker,ids))
-    if kind=='citation_warnings': text+=marker('A9999')+'\n\n- [00:01:14–00:01:25] を確認。'
-    print(json.dumps({{'markdown':text}},ensure_ascii=False));sys.exit(0)
-if kind=='custom':
-    system=pathlib.Path(arg('--system-prompt-file')).read_text()
-    assert system.startswith('CUSTOM_MERGE_' if 'drafts' in p else 'CUSTOM_EXTRACT_')
-    assert '簡潔' not in system and '500文字' not in system
-    with (base/'systems').open('a') as f: f.write(json.dumps(system,ensure_ascii=False)+'\n')
-    text='# 自由な文書\n\n| 項目 | 内容 |\n| --- | --- |\n| 状況 | 確認中 |\n\n## 要約\n'+('長い文章。'*140)
-    print(json.dumps({{'markdown':text}},ensure_ascii=False));sys.exit(0)
-if kind=='concise':
-    system=pathlib.Path(arg('--system-prompt-file')).read_text()
-    assert '500文字以内' in system
-    link=p['utterances'][0]['audioLink']
-    text='# 議事録\n\n## 要約\n'+('確認する。'+link)*160+'\n\n## 決定事項\n- 決定事項はそのまま保持する。'+link+'\n\n## ToDo\n- 作業を確認する。'+link
-    print(json.dumps({{'markdown':text}},ensure_ascii=False));sys.exit(0)
-if kind=='invalid': print(json.dumps({{'items':[]}}));sys.exit(0)
-if kind=='truncated': print('{{"markdown":"unfinished');sys.exit(0)
-if kind=='budget':
-    system=pathlib.Path(arg('--system-prompt-file')).read_bytes()
-    prompt=pathlib.Path(arg('--file')).read_bytes()
-    expected=min(8192,int(arg('--ctx-size'))-len(system)-len(prompt)-512)
-    assert int(arg('--predict'))==expected and expected>2048
-    assert 'maxLength' not in schema['properties']['markdown']
-    print(json.dumps({{'markdown':'# 点検会議\n'+'- 確認する事項\n'*100}},ensure_ascii=False));sys.exit(0)
-if kind=='model_maximum':
-    system=pathlib.Path(arg('--system-prompt-file')).read_bytes()
-    prompt=pathlib.Path(arg('--file')).read_bytes()
-    assert int(arg('--ctx-size'))==32768
-    assert int(arg('--predict'))==8192
-    assert len(system)+len(prompt)+512+8192<=32768
-    print(json.dumps({{'markdown':'# モデル上限で生成\n- 確認事項を統合しました。'}},ensure_ascii=False));sys.exit(0)
-if kind=='model_adaptive':
-    system=pathlib.Path(arg('--system-prompt-file')).read_bytes()
-    prompt=pathlib.Path(arg('--file')).read_bytes()
-    expected=min(32768,40960-len(system)-len(prompt)-512)
-    assert int(arg('--ctx-size'))==40960
-    assert int(arg('--predict'))==expected and expected>=8192
-    assert 'maxLength' not in schema['properties']['markdown']
-    with (base/'allocations').open('a') as f:
-        f.write(json.dumps({{'output':expected,'input':len(system)+len(prompt)+512,'merge':'drafts' in p}})+'\n')
-    left='左'*1092
-    right='右'*2196+'x'
-    if 'utterances' in p:
-        text=left if len((base/'calls').read_text().splitlines())==1 else right
-    else:
-        assert p['drafts']==[left,right]
-        text='# 統合した議事録\n- 左右の確認事項を統合しました。'
-    print(json.dumps({{'markdown':text}},ensure_ascii=False));sys.exit(0)
-if kind in ('inline_evidence','compact_evidence'):
-    system=pathlib.Path(arg('--system-prompt-file')).read_text()
-    assert '要約（続）' in system and '直後' in system and '再生区間セクション' in system
-    if 'utterances' in p:
-        for u in p['utterances']:
-            if kind=='inline_evidence': assert u['audioLink']=='['+u['start']+'–'+u['end']+'](audio:'+u['start']+'-'+u['end']+')'
-            else: assert 'start' not in u and 'end' not in u and u.get('partial',True) is True and '.' not in u['audioLink']
-        text='# 議事録\n\n## 要約\n範囲を確認する。'+p['utterances'][0]['audioLink']
-    else:
-        assert all('## 要約\n' in d and '](audio:' in d for d in p['drafts'])
-        text=p['drafts'][0]
-    print(json.dumps({{'markdown':text}},ensure_ascii=False));sys.exit(0)
-if kind=='wide' and 'utterances' in p: text='異なる確認事項\n'*500
-else: text=' \n# 点検会議\n- 点検日\n[区間](audio:00:00:00.100001-00:00:00.799999)\n'
-print(json.dumps({{'markdown':text}},ensure_ascii=False))
-"#
+    // The minutes model checks what the product wrote for the kind of test.
+    let executable = mon_test_worker::install(
+        root,
+        "llama-completion",
+        &[mon_test_worker::Step::MinutesModel { kind: kind.into() }],
     );
-    std::fs::write(&executable, script).unwrap();
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let model = root.join("model.gguf");
     std::fs::write(&model, b"synthetic GGUF").unwrap();
     LlamaConfig {
         executable: Fingerprint::capture(

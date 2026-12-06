@@ -918,6 +918,6 @@ fn run_inner(
     Ok(r)
 }
 
-#[cfg(all(any(test, feature = "test-support"), unix))]
+#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 #[path = "../../storage_integration_tests/retained/deletion/audio_removal_tests.rs"]
 pub(in crate::storage) mod tests;

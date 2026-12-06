@@ -2,7 +2,8 @@ use super::*;
 use crate::input_status::{queue::Action, StatusReader};
 use serde_json::{json, Value};
 use std::fs;
-use std::os::unix::fs::{symlink, PermissionsExt};
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
 
 const OWNER: &str = "735027d4-a03e-43d3-830a-21e767dfaf88";
 const RECIPIENT: &str = "ed134978-12fc-4c5e-8e3f-372acbd44ad0";
@@ -138,9 +139,14 @@ fn replaced_leaf_and_lock_fail_closed_without_overwriting_foreign_bytes() {
         let (temp, mut reader) = fixture(2);
         let first = reader.read(OWNER, Some("main")).unwrap();
         let original = temp.path().join(name);
-        fs::rename(&original, temp.path().join(format!("kept-{name}"))).unwrap();
+        if !mon_native::test_support::rename_substitution(
+            &original,
+            temp.path().join(format!("kept-{name}")),
+        ) {
+            continue;
+        }
         fs::write(&original, b"foreign").unwrap();
-        fs::set_permissions(&original, fs::Permissions::from_mode(0o600)).unwrap();
+        mon_native::test_support::set_private(&original, 0o600);
         assert!(action(&mut reader, &first, 0, Action::Receive).is_err());
         assert_eq!(fs::read(&original).unwrap(), b"foreign");
         assert!(reader.queue.lanes[0]
@@ -213,7 +219,13 @@ fn strict_ledger_rejects_duplicate_missing_unknown_owner_event_and_claim_fields(
 
 #[test]
 fn private_regular_bounded_ledger_and_lock_are_required_symlinks_and_hardlinks_are_retained() {
-    for kind in ["symlink", "hardlink", "public", "oversize", "malformed"] {
+    // A permission bit that makes a file public exists on Unix only.
+    let kinds: &[&str] = if cfg!(unix) {
+        &["symlink", "hardlink", "public", "oversize", "malformed"]
+    } else {
+        &["symlink", "hardlink", "oversize", "malformed"]
+    };
+    for &kind in kinds {
         let (temp, mut reader) = fixture(2);
         reader.read(OWNER, Some("main")).unwrap();
         drop(reader);
@@ -221,19 +233,25 @@ fn private_regular_bounded_ledger_and_lock_are_required_symlinks_and_hardlinks_a
         let kept = temp.path().join("kept");
         fs::rename(&leaf, &kept).unwrap();
         match kind {
-            "symlink" => symlink(&kept, &leaf).unwrap(),
+            "symlink" => {
+                if !mon_native::test_support::symlink(&kept, &leaf) {
+                    continue;
+                }
+            }
             "hardlink" => fs::hard_link(&kept, &leaf).unwrap(),
+            #[cfg(unix)]
             "public" => {
+                use std::os::unix::fs::PermissionsExt;
                 fs::copy(&kept, &leaf).unwrap();
                 fs::set_permissions(&leaf, fs::Permissions::from_mode(0o644)).unwrap();
             }
             "oversize" => {
                 fs::write(&leaf, vec![b' '; LIMIT as usize + 1]).unwrap();
-                fs::set_permissions(&leaf, fs::Permissions::from_mode(0o600)).unwrap();
+                mon_native::test_support::set_private(&leaf, 0o600);
             }
             _ => {
                 fs::write(&leaf, b"{}").unwrap();
-                fs::set_permissions(&leaf, fs::Permissions::from_mode(0o600)).unwrap();
+                mon_native::test_support::set_private(&leaf, 0o600);
             }
         }
         let before = fs::read(&leaf).unwrap();
@@ -246,10 +264,9 @@ fn private_regular_bounded_ledger_and_lock_are_required_symlinks_and_hardlinks_a
 
 #[test]
 fn heartbeat_does_not_rewrite_delivery_and_loss_floor_survives_restart() {
-    use std::os::unix::fs::MetadataExt;
     let (temp, mut reader) = fixture(100);
     let first = reader.read(OWNER, Some("main")).unwrap();
-    let baseline = fs::metadata(temp.path().join("input-notices.json")).unwrap();
+    let baseline = mon_native::fs::metadata(&temp.path().join("input-notices.json")).unwrap();
     let mut p = publication(100);
     p.revision += 1;
     fs::write(
@@ -259,7 +276,7 @@ fn heartbeat_does_not_rewrite_delivery_and_loss_floor_survives_restart() {
     .unwrap();
     reader.read(OWNER, Some("main")).unwrap();
     assert_eq!(
-        fs::metadata(temp.path().join("input-notices.json"))
+        mon_native::fs::metadata(&temp.path().join("input-notices.json"))
             .unwrap()
             .ino(),
         baseline.ino()
@@ -333,7 +350,9 @@ fn pinned_directory_survives_path_rename_without_writing_replacement_directory()
     let (temp, mut reader) = fixture(2);
     let snapshot = reader.read(OWNER, Some("main")).unwrap();
     let renamed = temp.path().with_extension("retained-notice-ledger");
-    fs::rename(temp.path(), &renamed).unwrap();
+    if !mon_native::test_support::rename_substitution(temp.path(), &renamed) {
+        return;
+    }
     fs::create_dir(temp.path()).unwrap();
     fs::write(temp.path().join("input-notices.json"), b"FOREIGN").unwrap();
     action(&mut reader, &snapshot, 0, Action::Receive).unwrap();
@@ -364,11 +383,15 @@ fn lock_links_and_nonempty_lock_are_rejected_without_adopting_a_writer() {
         let kept = temp.path().join("kept-lock");
         fs::rename(&lock, &kept).unwrap();
         match kind {
-            "symlink" => symlink(&kept, &lock).unwrap(),
+            "symlink" => {
+                if !mon_native::test_support::symlink(&kept, &lock) {
+                    continue;
+                }
+            }
             "hardlink" => fs::hard_link(&kept, &lock).unwrap(),
             _ => {
                 fs::write(&lock, b"FOREIGN").unwrap();
-                fs::set_permissions(&lock, fs::Permissions::from_mode(0o600)).unwrap();
+                mon_native::test_support::set_private(&lock, 0o600);
             }
         }
         let before = fs::read(&lock).unwrap();

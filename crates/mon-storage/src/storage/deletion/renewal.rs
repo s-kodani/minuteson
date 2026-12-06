@@ -597,7 +597,7 @@ pub(super) fn accept_database_observed(
     )
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod history_bounds_tests {
     use super::*;
     #[test]

@@ -1,5 +1,4 @@
 use super::*;
-use std::os::unix::fs::symlink;
 
 struct Fixture {
     _directory: tempfile::TempDir,
@@ -9,11 +8,7 @@ struct Fixture {
 }
 impl Fixture {
     fn create_target(&self) {
-        use std::os::unix::fs::DirBuilderExt;
-        std::fs::DirBuilder::new()
-            .mode(0o700)
-            .create(&self.target)
-            .unwrap();
+        mon_native::fs::private_directories(&self.target, false).unwrap();
     }
     fn new() -> Self {
         let directory = tempfile::tempdir().unwrap();
@@ -46,6 +41,8 @@ fn tree_file(path: &Path, name: &str, content: &[u8]) {
     std::fs::write(path.join(name), content).unwrap();
 }
 
+// POSIX record locks (`fcntl`) have no Windows counterpart.
+#[cfg(unix)]
 #[test]
 fn bootstrap_live_identity_checks_preserve_database_posix_locks() {
     use std::os::fd::AsRawFd;
@@ -109,6 +106,8 @@ fn bootstrap_live_identity_checks_preserve_database_posix_locks() {
     }
 }
 
+// Windows の既定の保存先は app-data 自体で、macOS は app-data/data（起動時の選択の前提が macOS 固有）
+#[cfg(unix)]
 #[test]
 fn bootstrap_fresh_initialization_separates_data_models_and_control_then_reopens_same_database() {
     let f = Fixture::new();
@@ -122,15 +121,14 @@ fn bootstrap_fresh_initialization_separates_data_models_and_control_then_reopens
     b.initialize(&s).unwrap();
     assert_eq!(std::fs::read(f.config.join(NAME)).unwrap(), saved);
     assert_eq!(
-        std::fs::metadata(f.config.join(NAME))
+        crate::native_fs::metadata(&f.config.join(NAME))
             .unwrap()
-            .permissions()
             .mode()
             & 0o777,
         0o600
     );
     assert_eq!(
-        std::fs::metadata(b.root()).unwrap().permissions().mode() & 0o777,
+        crate::native_fs::metadata(b.root()).unwrap().mode() & 0o777,
         0o700
     );
     drop(s);
@@ -143,6 +141,8 @@ fn bootstrap_fresh_initialization_separates_data_models_and_control_then_reopens
         b"model remains"
     );
 }
+// Windows の既定の保存先は app-data 自体で、macOS は app-data/data（起動時の選択の前提が macOS 固有）
+#[cfg(unix)]
 #[test]
 fn bootstrap_unregistered_old_layout_is_not_adopted_or_converted() {
     let f = Fixture::new();
@@ -172,6 +172,8 @@ fn bootstrap_unregistered_old_layout_is_not_adopted_or_converted() {
     );
 }
 
+// Windows の既定の保存先は app-data 自体で、macOS は app-data/data（起動時の選択の前提が macOS 固有）
+#[cfg(unix)]
 #[test]
 fn bootstrap_shared_os_config_and_app_data_parent_uses_current_data_directory() {
     let mut f = Fixture::new();
@@ -191,10 +193,18 @@ fn bootstrap_shared_os_config_and_app_data_parent_uses_current_data_directory() 
     drop(b);
     assert_eq!(f.start().1.list_meetings().unwrap(), vec![meeting]);
 }
+// Windows の既定の保存先は app-data 自体で、macOS は app-data/data（起動時の選択の前提が macOS 固有）
+#[cfg(unix)]
 #[test]
 fn bootstrap_corrupt_missing_oversized_or_public_configuration_never_falls_back_to_empty_database()
 {
-    for case in ["json", "missing", "size", "permissions", "hash"] {
+    let cases: &[&str] = if cfg!(unix) {
+        &["json", "missing", "size", "permissions", "hash"]
+    } else {
+        // A private file cannot be made public by a permission bit on Windows.
+        &["json", "missing", "size", "hash"]
+    };
+    for &case in cases {
         let f = Fixture::new();
         let (b, s) = f.start();
         let meeting = s.create_meeting("must remain").unwrap();
@@ -207,6 +217,7 @@ fn bootstrap_corrupt_missing_oversized_or_public_configuration_never_falls_back_
                 std::fs::rename(f.config.join(NAME), f.config.join("retained.json")).unwrap()
             }
             "size" => std::fs::write(f.config.join(NAME), vec![b' '; LIMIT as usize + 1]).unwrap(),
+            #[cfg(unix)]
             "permissions" => std::fs::set_permissions(
                 f.config.join(NAME),
                 std::fs::Permissions::from_mode(0o644),
@@ -225,6 +236,8 @@ fn bootstrap_corrupt_missing_oversized_or_public_configuration_never_falls_back_
         assert_eq!(source.list_meetings().unwrap(), vec![meeting]);
     }
 }
+// Windows の既定の保存先は app-data 自体で、macOS は app-data/data（起動時の選択の前提が macOS 固有）
+#[cfg(unix)]
 #[test]
 fn bootstrap_rehashed_unknown_version_fields_paths_and_revision_are_rejected() {
     for case in ["version", "field", "path", "revision", "intent"] {
@@ -262,6 +275,8 @@ fn bootstrap_rehashed_unknown_version_fields_paths_and_revision_are_rejected() {
         assert!(!f.legacy.join("meetings.sqlite3").exists());
     }
 }
+// Windows の既定の保存先は app-data 自体で、macOS は app-data/data（起動時の選択の前提が macOS 固有）
+#[cfg(unix)]
 #[test]
 fn bootstrap_missing_replaced_or_linked_root_and_database_are_not_recreated_or_adopted() {
     for case in [
@@ -285,7 +300,7 @@ fn bootstrap_missing_replaced_or_linked_root_and_database_are_not_recreated_or_a
                 tree_file(&root, "foreign", b"foreign");
             }
             if case == "root_link" {
-                symlink(&f.target, &root).unwrap();
+                mon_native::symlink_or_return!(&f.target, &root);
             }
         } else {
             let db = root.join("meetings.sqlite3");
@@ -299,7 +314,7 @@ fn bootstrap_missing_replaced_or_linked_root_and_database_are_not_recreated_or_a
                     std::fs::copy(&f.target, &db).unwrap();
                 }
                 if case == "db_link" {
-                    symlink(&f.target, &db).unwrap();
+                    mon_native::symlink_or_return!(&f.target, &db);
                 }
             }
         }
@@ -346,13 +361,14 @@ fn bootstrap_owner_drop_releases_its_lock_despite_a_retained_duplicate_descripto
     // shared flock while a duplicate survives. This reproduces the old
     // lifetime bug without depending on concurrent-spawn scheduling.
     let control_path = f.config.join("synthetic-negative-control.lock");
-    let bare = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&control_path)
-        .unwrap();
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let bare = options.open(&control_path).unwrap();
     bare.try_lock().unwrap();
     let retained = bare.try_clone().unwrap();
     drop(bare);
@@ -533,8 +549,8 @@ fn bootstrap_initialization_gap_marker_stops_automatic_default_selection_without
     let f = Fixture::new();
     let b = Bootstrap::open(&f.config, &f.legacy).unwrap();
     let planned = b.root().to_path_buf();
-    std::fs::write(f.config.join(LOCK), STAMP).unwrap();
     drop(b);
+    std::fs::write(f.config.join(LOCK), STAMP).unwrap();
     assert!(Bootstrap::open(&f.config, &f.legacy).is_err());
     assert!(!planned.join("meetings.sqlite3").exists());
     assert!(!f.legacy.join("meetings.sqlite3").exists());
@@ -572,12 +588,12 @@ fn bootstrap_linked_control_files_parent_replacement_and_ambiguous_legacy_are_re
         match case {
             "config_link" => {
                 std::fs::rename(f.config.join(NAME), &f.target).unwrap();
-                symlink(&f.target, f.config.join(NAME)).unwrap();
+                mon_native::symlink_or_return!(&f.target, f.config.join(NAME));
             }
             "config_hardlink" => std::fs::hard_link(f.config.join(NAME), &f.target).unwrap(),
             "lock_link" => {
                 std::fs::rename(f.config.join(LOCK), &f.target).unwrap();
-                symlink(&f.target, f.config.join(LOCK)).unwrap();
+                mon_native::symlink_or_return!(&f.target, f.config.join(LOCK));
             }
             "ambiguous" => {
                 // Before bootstrap introduction, neither of two candidate DBs
@@ -591,6 +607,8 @@ fn bootstrap_linked_control_files_parent_replacement_and_ambiguous_legacy_are_re
         assert!(Bootstrap::open(&f.config, &f.legacy).is_err(), "{case}");
     }
 }
+// Windows の既定の保存先は app-data 自体で、macOS は app-data/data（起動時の選択の前提が macOS 固有）
+#[cfg(unix)]
 #[test]
 fn bootstrap_uninitialized_legacy_empty_database_is_not_silently_populated_with_new_schema() {
     let f = Fixture::new();
@@ -656,12 +674,16 @@ fn bootstrap_move_intent_refuses_nonempty_or_public_destination_and_preserves_ex
         std::fs::read(f.target.join("foreign")).unwrap(),
         b"must stay"
     );
-    let public = f.target.with_extension("public");
-    std::fs::create_dir(&public).unwrap();
-    std::fs::set_permissions(&public, std::fs::Permissions::from_mode(0o755)).unwrap();
-    assert!(b
-        .begin_move(&id, &consent, &public, &"a".repeat(64), 0)
-        .is_err());
+    // A directory that is public by its permission bits exists on Unix only.
+    #[cfg(unix)]
+    {
+        let public = f.target.with_extension("public");
+        std::fs::create_dir(&public).unwrap();
+        std::fs::set_permissions(&public, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(b
+            .begin_move(&id, &consent, &public, &"a".repeat(64), 0)
+            .is_err());
+    }
     assert_eq!(std::fs::read(f.config.join(NAME)).unwrap(), old);
 }
 
@@ -754,6 +776,8 @@ fn bootstrap_actual_subprocess_lock_blocks_other_instances_and_is_released_after
     assert_eq!(std::fs::read(f.config.join(NAME)).unwrap(), encoded);
 }
 
+// The mount flags are those of macOS `statfs`.
+#[cfg(unix)]
 #[test]
 fn bootstrap_mount_policy_rejects_remote_and_read_only_flags_without_claiming_performance() {
     assert!(roots::mount_supported(libc::MNT_LOCAL as u32, b"apfs"));

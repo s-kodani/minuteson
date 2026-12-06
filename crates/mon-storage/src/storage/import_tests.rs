@@ -854,7 +854,6 @@ fn ready_import_metadata_and_track_roles_are_immutable_and_scoped() {
     assert!(!row.contains("path"));
 }
 
-#[cfg(unix)]
 #[test]
 fn import_symlink_paths_and_cleanup_links_never_touch_external_audio() {
     let root = tempfile::tempdir().unwrap();
@@ -863,7 +862,7 @@ fn import_symlink_paths_and_cleanup_links_never_touch_external_audio() {
     let (snapshot, base, _) = pending(&s, "link");
     let external = outside.path().join("original.wav");
     std::fs::rename(base.join("original.wav"), &external).unwrap();
-    std::os::unix::fs::symlink(&external, base.join("original.wav")).unwrap();
+    mon_native::symlink_or_return!(&external, base.join("original.wav"));
     assert!(s.finalize_audio_import(&snapshot.id).is_err());
     s.fail_audio_import(&snapshot.id, "failed", "symlink")
         .unwrap();

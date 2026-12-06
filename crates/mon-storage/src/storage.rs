@@ -28,7 +28,7 @@ mod draft_splits;
 mod drafts;
 mod exports;
 mod feature_vectors;
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod generation_tests;
 pub mod imports;
 #[cfg(test)]
@@ -165,7 +165,7 @@ impl MeetingDb {
         self.connection.try_lock()
     }
 
-    #[cfg(all(any(test, feature = "test-support"), unix))]
+    #[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
     fn clear_poison(&self) {
         self.connection.clear_poison();
     }
@@ -1386,7 +1386,7 @@ mod tests {
             .is_ok());
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn exclusive_wal_reopen_uses_no_shared_index_and_preserves_large_rows() {
         let temp = tempfile::tempdir().unwrap();
@@ -1471,7 +1471,7 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     #[ignore = "subprocess-only read-only check of parent-owned synthetic WAL database"]
     fn exclusive_wal_external_reader_fixture() {
@@ -1576,10 +1576,9 @@ mod tests {
             .is_err());
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn symlink_to_outside_is_not_registered() {
-        use std::os::unix::fs::symlink;
         let temp = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
         let storage = Storage::open(temp.path().to_owned()).unwrap();
@@ -1589,7 +1588,7 @@ mod tests {
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         let outside_file = outside.path().join("other.flac");
         std::fs::write(&outside_file, b"private").unwrap();
-        symlink(&outside_file, &file).unwrap();
+        mon_native::symlink_or_return!(&outside_file, &file);
         assert!(storage
             .register_ready_meeting_asset(&meeting.id, &relative, "audio/flac")
             .is_err());

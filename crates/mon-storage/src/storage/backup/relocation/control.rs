@@ -412,5 +412,5 @@ impl RegistryImage {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod tests;

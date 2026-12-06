@@ -183,6 +183,7 @@ pub(in crate::storage) fn root_renewal_native_cold_review_lists_exact_siblings_a
             .unwrap()
             .to_str()
             .unwrap()
+            .replace(std::path::MAIN_SEPARATOR, "/")
             .to_string()]
     );
     let done = p
@@ -316,6 +317,7 @@ pub(in crate::storage) fn root_renewal_second_generation_handles_another_reserve
                     .unwrap()
                     .to_str()
                     .unwrap()
+                    .replace(std::path::MAIN_SEPARATOR, "/")
         })
         .unwrap();
     let second = f
@@ -345,6 +347,7 @@ pub(in crate::storage) fn root_renewal_second_generation_handles_another_reserve
             .unwrap()
             .to_str()
             .unwrap()
+            .replace(std::path::MAIN_SEPARATOR, "/")
             .to_string()
     ));
     assert!(r.manifest.reservation_roots.contains(
@@ -353,6 +356,7 @@ pub(in crate::storage) fn root_renewal_second_generation_handles_another_reserve
             .unwrap()
             .to_str()
             .unwrap()
+            .replace(std::path::MAIN_SEPARATOR, "/")
             .to_string()
     ));
     assert_eq!(audit_count(&f), 2);
@@ -375,8 +379,9 @@ pub(in crate::storage) fn current_renewal_chain_retains_all_reserved_names_and_r
         .strip_prefix(f.storage.root())
         .unwrap()
         .to_str()
-        .unwrap();
-    assert!(first_roots.iter().any(|p| p == relative));
+        .unwrap()
+        .replace(std::path::MAIN_SEPARATOR, "/");
+    assert!(first_roots.contains(&relative));
     std::fs::write(f.file.parent().unwrap().join("extra"), b"SECOND SCOPE").unwrap();
     accept(&f, &mut r, true);
     assert!(first_roots
@@ -417,7 +422,7 @@ fn root_renewal_exact_sibling_links_or_files_are_retained_without_following_exte
         let (r, reserved) = paused_root(&f, "renamed");
         std::fs::remove_dir(&reserved).unwrap();
         if link {
-            std::os::unix::fs::symlink(f.base.path().join("models"), &reserved).unwrap();
+            mon_native::symlink_or_return!(f.base.path().join("models"), &reserved);
         } else {
             std::fs::write(&reserved, b"KEEP FOREIGN FILE").unwrap();
         }

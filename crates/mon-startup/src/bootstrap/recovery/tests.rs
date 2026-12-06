@@ -1,6 +1,8 @@
 use super::fixture::*;
 use super::*;
 
+// デバイス番号の変更を許容するのは macOS だけ（mon_native::identity の matches_persistent_identity）
+#[cfg(unix)]
 #[test]
 fn changed_device_updates_bootstrap_without_recovery_and_is_idempotent() {
     let f = Fixture::new();
@@ -32,6 +34,8 @@ fn changed_device_updates_bootstrap_without_recovery_and_is_idempotent() {
     }
 }
 
+// Windows の既定の保存先は app 自体で、旧領域を同じフォルダー内へ退避する前提が macOS 固有
+#[cfg(unix)]
 #[test]
 fn copied_root_retains_stale_scratch_and_audio_and_uses_new_workspace() {
     let f = Fixture::new();
@@ -152,6 +156,8 @@ fn copied_database_is_adopted_but_empty_or_foreign_schema_preserves_configuratio
     }
 }
 
+// デバイス番号の変更を許容するのは macOS だけ（mon_native::identity の matches_persistent_identity）
+#[cfg(unix)]
 #[test]
 fn runtime_database_replacement_remains_rejected_after_rebinding() {
     let f = Fixture::new();
@@ -207,6 +213,8 @@ fn pending_maintenance_is_retained_readonly_across_restarts() {
     }
 }
 
+// デバイス番号の変更を許容するのは macOS だけ（mon_native::identity の matches_persistent_identity）
+#[cfg(unix)]
 #[test]
 fn device_number_refresh_reconciles_an_existing_review_on_the_same_startup() {
     let f = Fixture::new();
@@ -249,10 +257,7 @@ fn pending_move_is_archived_without_activating_or_erasing_destination() {
     let f = Fixture::new();
     let (b, s) = f.start();
     let target = f._temp.path().canonicalize().unwrap().join("target");
-    std::fs::DirBuilder::new()
-        .mode(0o700)
-        .create(&target)
-        .unwrap();
+    mon_native::fs::private_directories(&target, false).unwrap();
     b.begin_move(
         &Uuid::new_v4().to_string(),
         &Uuid::new_v4().to_string(),
@@ -278,15 +283,14 @@ fn pending_move_is_archived_without_activating_or_erasing_destination() {
     assert_ne!(b.root(), target);
 }
 
+// デバイス番号の変更を許容するのは macOS だけ（mon_native::identity の matches_persistent_identity）
+#[cfg(unix)]
 #[test]
 fn device_number_refresh_keeps_pending_move_intent() {
     let f = Fixture::new();
     let (b, s) = f.start();
     let target = f._temp.path().canonicalize().unwrap().join("target");
-    std::fs::DirBuilder::new()
-        .mode(0o700)
-        .create(&target)
-        .unwrap();
+    mon_native::fs::private_directories(&target, false).unwrap();
     b.begin_move(
         &Uuid::new_v4().to_string(),
         &Uuid::new_v4().to_string(),
@@ -307,6 +311,8 @@ fn device_number_refresh_keeps_pending_move_intent() {
     assert_eq!(record.current, Root::metadata(b.root()).unwrap());
 }
 
+// 使うのはデバイス番号の変更を許す macOS のテストだけ。
+#[cfg(unix)]
 fn stale_journal(root: &Path, field: &str) {
     let db = rusqlite::Connection::open(root.join(".mon-scratch.sqlite3")).unwrap();
     let json: String = db
@@ -324,6 +330,7 @@ fn stale_journal(root: &Path, field: &str) {
     db.execute_batch("CREATE TRIGGER metadata_fixed BEFORE UPDATE ON metadata BEGIN SELECT RAISE(ABORT,'scratch root is immutable'); END;").unwrap();
 }
 
+#[cfg(unix)]
 fn journal_device(root: &Path) -> u64 {
     let db = rusqlite::Connection::open(root.join(".mon-scratch.sqlite3")).unwrap();
     let (json, digest): (String, String) = db
@@ -337,6 +344,8 @@ fn journal_device(root: &Path) -> u64 {
         .unwrap()
 }
 
+// デバイス番号の変更を許容するのは macOS だけ（mon_native::identity の matches_persistent_identity）
+#[cfg(unix)]
 #[test]
 fn device_change_with_old_scratch_and_read_cache_devices_still_starts_normally() {
     let f = Fixture::new();
@@ -359,6 +368,8 @@ fn device_change_with_old_scratch_and_read_cache_devices_still_starts_normally()
     }
 }
 
+// デバイス番号の変更を許容するのは macOS だけ（mon_native::identity の matches_persistent_identity）
+#[cfg(unix)]
 #[test]
 fn journal_inode_or_birth_change_selects_a_new_generation() {
     for (cache_only, field) in [(true, "inode"), (false, "birth_nanos")] {
@@ -385,6 +396,8 @@ fn journal_inode_or_birth_change_selects_a_new_generation() {
     }
 }
 
+// デバイス番号の変更を許容するのは macOS だけ（mon_native::identity の matches_persistent_identity）
+#[cfg(unix)]
 #[test]
 fn recovery_workspace_checks_device_and_birth_separately() {
     for field in ["device", "birth"] {

@@ -1,7 +1,6 @@
 //! Real WAL recovery across the kept-meeting and FK-detachment transaction.
 use super::*;
 use crate::analysis_worker::AnalysisController;
-use std::os::unix::process::ExitStatusExt;
 
 #[cfg(feature = "test-support")]
 #[ignore = "child only; parent supplies private kept-meeting fixture"]
@@ -64,7 +63,7 @@ pub(in crate::storage) fn kept_meeting_supersession_sigkill_before_and_after_row
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         child.kill().unwrap();
-        assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+        assert!(mon_native::test_support::was_killed(child.wait().unwrap()));
         let (root, full, meeting, other, kept, originals): (
             PathBuf,
             String,

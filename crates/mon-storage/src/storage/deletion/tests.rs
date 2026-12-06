@@ -454,8 +454,9 @@ fn operation_state(db: &Connection, operation: &str) -> String {
 }
 
 #[test]
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn deletion_database_purge_removes_unique_text_from_database_and_wal_without_removing_other_rows() {
+    #[cfg(unix)]
     use std::os::unix::fs::MetadataExt;
     let f = Fixture::new();
     let path = f._root.path().join("meetings.sqlite3");
@@ -483,7 +484,7 @@ fn deletion_database_purge_removes_unique_text_from_database_and_wal_without_rem
     drop(db);
     let scope = f.scope();
     let operation = f.consent(&scope);
-    let original = std::fs::metadata(&path).unwrap();
+    let original = crate::native_fs::metadata(&path).unwrap();
     let db = f.storage.connection.lock().unwrap();
     erase_confirmed_rows(
         &db,
@@ -517,7 +518,7 @@ fn deletion_database_purge_removes_unique_text_from_database_and_wal_without_rem
         other
     );
     assert_eq!(count(&db, "model_packages"), 1);
-    let after = std::fs::metadata(&path).unwrap();
+    let after = crate::native_fs::metadata(&path).unwrap();
     assert_eq!((original.dev(), original.ino()), (after.dev(), after.ino()));
     assert_eq!(
         db.query_row("PRAGMA freelist_count", [], |r| r.get::<_, i64>(0))
@@ -850,7 +851,7 @@ fn deletion_database_purge_refuses_active_other_meeting_work_before_completion()
 }
 
 #[test]
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[ignore = "subprocess fixture; invoked by the deletion SIGKILL test"]
 fn deletion_checkpoint_child_fixture() {
     let base = std::path::PathBuf::from(std::env::var("MON_DELETE_TEST_BASE").unwrap());
@@ -881,11 +882,10 @@ fn deletion_checkpoint_child_fixture() {
 }
 
 #[test]
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn deletion_sigkill_during_rows_after_commit_after_vacuum_and_after_completion_recovers_safely() {
     use super::completion;
     use crate::storage::test_support::never_cancelled as check;
-    use std::os::unix::process::ExitStatusExt;
     for phase in ["rowsErased", "rowsCommitted", "vacuumed", "completed"] {
         let base = tempfile::tempdir().unwrap();
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
@@ -914,7 +914,7 @@ fn deletion_sigkill_during_rows_after_commit_after_vacuum_and_after_completion_r
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         child.kill().unwrap();
-        assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+        assert!(mon_native::test_support::was_killed(child.wait().unwrap()));
         let (path, operation, scope, other): (std::path::PathBuf, String, Scope, String) =
             serde_json::from_slice(&std::fs::read(ready).unwrap()).unwrap();
         assert!(path

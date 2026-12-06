@@ -156,7 +156,7 @@ fn history_schema_refuses_fk_corruption_and_any_unknown_temp_object() {
 }
 
 #[test]
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn audio_use_refuses_a_missing_journal_in_old_and_current_databases() {
     let meeting = uuid::Uuid::new_v4().to_string();
     let db = database();

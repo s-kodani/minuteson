@@ -376,10 +376,9 @@ fn changed_missing_unsafe_and_nonready_assets_are_rejected_without_mutating_sour
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn symlinked_parent_and_file_are_rejected_even_if_bytes_and_hash_match() {
-    use std::os::unix::fs::symlink;
     for parent in [false, true] {
         let root = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
@@ -393,9 +392,9 @@ fn symlinked_parent_and_file_are_rejected_even_if_bytes_and_hash_match() {
         std::fs::remove_file(&path).unwrap();
         if parent {
             std::fs::rename(path.parent().unwrap(), root.path().join("original-audio")).unwrap();
-            symlink(outside.path(), path.parent().unwrap()).unwrap();
+            mon_native::symlink_or_return!(outside.path(), path.parent().unwrap());
         } else {
-            symlink(&external, &path).unwrap();
+            mon_native::symlink_or_return!(&external, &path);
         }
         assert!(storage
             .prepare_backup_snapshot(&crate::storage::test_support::never_cancelled)

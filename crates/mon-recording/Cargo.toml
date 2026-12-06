@@ -32,7 +32,9 @@ windows-sys = { version = "0.61", features = ["Win32_System_Pipes", "Win32_Syste
 libc = "0.2"
 
 [dev-dependencies]
+mon-native = { path = "../mon-native", features = ["test-support"] }
 mon-media = { path = "../mon-media", features = ["test-support"] }
+mon-test-worker = { path = "../mon-test-worker" }
 mon-storage = { path = "../mon-storage", features = ["test-support"] }
 
 [target.'cfg(any(target_os = "macos", windows))'.dev-dependencies]

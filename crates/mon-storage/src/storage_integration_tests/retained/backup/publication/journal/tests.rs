@@ -518,7 +518,7 @@ fn restore_journal_published_batch_never_reclaims_or_rewrites_its_files_after_re
     assert_eq!(all_rows(&target.connection.lock().unwrap()), before);
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn restore_journal_substituted_parent_and_unknown_files_are_preserved_without_recursive_deletion() {
     let f = fixture();
@@ -534,7 +534,7 @@ fn restore_journal_substituted_parent_and_unknown_files_are_preserved_without_re
     let new = paths(&sealed, &root);
     let moved = outside.path().join("moved");
     std::fs::rename(&new[0], &moved).unwrap();
-    std::os::unix::fs::symlink(&moved, &new[0]).unwrap();
+    mon_native::symlink_or_return!(&moved, &new[0]);
     let outside_file = moved.join("outside.txt");
     std::fs::write(&outside_file, b"outside").unwrap();
     let unknown = new[1].join("restored").join("unknown.txt");

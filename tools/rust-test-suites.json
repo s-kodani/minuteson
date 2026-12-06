@@ -296,6 +296,470 @@
     {
       "name": "recording_segments::tests::four_hour_raw_prefix_exceeds_legacy_chunk_count_without_unbounded_descriptors",
       "reason": "Synthetic four-hour raw prefix in mon-media; CI quick has always left it to full validation."
+    },
+    {
+      "name": "storage::deletion::models::startup::tests::model_startup_completed_scan_retains_invalid_ids_and_walks_large_history",
+      "reason": "Brought to Windows by #296; 16.6 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_model_renewal_tests::model_deletion_renewal_generation_bound_is_enforced_without_replacing_evidence",
+      "reason": "Brought to Windows by #296; 9.9 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "data_controller::audio_deletion_tests::long_audio_controller_ancestral_remaining_path_is_paged_and_cold_resumed",
+      "reason": "Brought to Windows by #296; 9.8 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "data_controller::audio_deletion_tests::audio_controller_ancestral_remaining_path_is_paged_and_requires_new_explicit_choice",
+      "reason": "Brought to Windows by #296; 8.6 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_model_renewal_tests::model_deletion_renewal_sigkill_at_audit_boundaries_is_atomic_and_preserves_original",
+      "reason": "Brought to Windows by #296; 8.1 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_model_removal_tests::model_deletion_body_cancellation_and_cold_resume_at_every_journal_boundary",
+      "reason": "Brought to Windows by #296; 6.9 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::voice_backup::retained::current_speaker_person_and_voice_links_keep_shared_identity_and_match_states",
+      "reason": "Brought to Windows by #296; 6.6 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage::deletion::removal::tests::file_removal_sigkill_at_eight_boundaries_reopens_and_finishes_without_touching_other_data",
+      "reason": "Brought to Windows by #296; 6.4 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_model_renewal_tests::model_deletion_renewal_sigkill_resumes_reserved_files_from_saved_new_scope",
+      "reason": "Brought to Windows by #296; 6.2 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_model_removal_tests::model_deletion_body_process_sigkill_resumes_every_persisted_boundary_without_history_loss",
+      "reason": "Brought to Windows by #296; 5.6 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "data_controller::audio_deletion_tests::audio_controller_completed_reappearance_uses_source_admission_then_new_saved_operation",
+      "reason": "Brought to Windows by #296; 5.3 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::hosted_admission::storage_integration_tests_retained_backup_deleted_audio_tests::deleted_audio_current_documents_roundtrip_three_times_with_available_neighbor_and_replay",
+      "reason": "Brought to Windows by #296; 5.1 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_audio_removal_tests::audio_removal_preserves_all_text_rows_manifests_directories_external_and_neighbor_files",
+      "reason": "Brought to Windows by #296; 5.1 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_model_renewal_tests::model_deletion_renewal_completed_cancel_and_cancelled_lease_do_not_leave_a_phantom_fence",
+      "reason": "Brought to Windows by #296; 4.9 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::hosted_admission::storage_integration_tests_retained_backup_deleted_audio_tests::deleted_audio_reappeared_body_link_or_parent_is_never_silently_omitted",
+      "reason": "Brought to Windows by #296; 4.7 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "bootstrap::move_recovery::tests::pending_review_changed_copied_bytes_and_control_file_are_never_overwritten",
+      "reason": "Brought to Windows by #296; 4.3 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "data_controller::audio_deletion_tests::audio_controller_remaining_availability_reappearance_and_unsafe_links",
+      "reason": "Brought to Windows by #296; 4.1 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::model_profiles::jobs::managed_jobs_current_model_vad_executable_library_manifest_and_trial_artifact_mutations_cannot_enqueue",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 29.4 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::markdown_generation::custom_prompts_are_frozen_for_admission_replay_resume_and_new_generation",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 26.2 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::diarization::source_models_and_saved_artifacts_are_checked_before_more_inference_or_retry",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 26.2 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "transcription::whisper_whole::tests::fixtures::accepts_only_the_attempts_valid_closed_result",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 26.0 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::transcription::retry_preflight_rejects_changed_files_and_checkpoint_without_new_job",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 21.8 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::model_profiles::profile_application_stale_settings_head_or_altered_review_cannot_write",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 20.9 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::model_profiles::jobs::managed_jobs_diarization_and_minutes_runtime_reject_untracked_library_mutation_before_launch",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 20.6 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::model_profiles::profile_application_missing_failed_or_nonlatest_compatibility_never_executes_or_becomes_applied",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 18.4 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::transcription::changed_source_model_and_checkpointed_output_are_rejected",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 18.3 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::model_profiles::jobs::managed_jobs_all_three_engines_bind_partial_or_complete_profile_without_running_a_trial",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 16.1 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::model_profiles::asr_models_switch_in_the_same_profile_and_execute_the_common_pipeline",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 16.0 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::model_profiles::profile_application_corrupted_heads_and_rehashed_invalid_component_are_not_silently_repaired",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 15.9 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::model_profiles::profile_application_rechecks_current_model_and_trial_artifacts_without_changing_original_data",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 15.4 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::markdown_generation::markdown_partial_merge_resumes_exact_subunits_and_rejects_tampered_raw_bytes",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 14.8 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::model_profiles::diarization_threshold::automatic_merge_tuning_rejects_unselected_models_forgery_stale_input_and_cancellation",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 13.4 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::model_profiles::jobs::managed_jobs_fixed_execution_and_same_operation_survive_head_settings_and_trial_changes",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 13.1 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::model_profiles::jobs::managed_jobs_flow_freezes_both_engines_and_handoffs_use_old_proof_after_new_application",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 13.0 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::model_profiles::jobs::managed_jobs_plan_save_rechecks_current_head_and_never_commits_a_stale_plan",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 12.5 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::model_profiles::jobs::automatic_merge_tuning_keeps_started_flow_conditions_and_new_jobs_use_new_threshold",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 12.4 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::model_profiles::diarization_threads::cpu_thread_tuning_rejects_invalid_counts_other_models_and_changed_conditions",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 12.4 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::model_profiles::jobs::cpu_thread_tuning_keeps_started_flow_conditions_and_new_jobs_use_new_threads",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 12.4 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::diarization::recording_and_exit_pause_kill_and_reap_unfinished_whole_track_without_a_checkpoint",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 12.3 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::model_profiles::jobs::managed_jobs_transaction_gate_rejects_removed_or_forged_proof_and_head_changes_for_all_three_engines",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 12.1 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::model_profiles::jobs::managed_jobs_retry_all_three_engines_keeps_old_conditions_after_profile_changes",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 12.0 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::model_profiles::portable::portable_model_catalog_preserves_unused_packages_all_versions_and_both_numeric_profiles_without_paths_or_execution",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 11.6 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::model_profiles::jobs::minutes_admission_uses_sealed_metadata_and_worker_rejects_missing_model_before_inference",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 10.8 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "transcription::whisper_whole::tests::fixtures::cancels_cooperatively_and_reaps_an_unresponsive_worker",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 10.5 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::model_profiles::jobs::minutes_admission_rejects_unselected_paths_and_changed_settings_without_file_reads",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 10.2 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::analysis_flow::regeneration::regeneration_missing_models_cancel_and_stale_confirmation_leave_public_text_and_flow_intact",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 10.0 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::model_profiles::profile_application_three_engines_keep_parameters_other_profiles_meetings_and_fixed_jobs",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 9.9 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::markdown_generation::citation_generation_saves_links_and_warning_after_a_completed_checkpoint_resumes",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 9.7 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::post_analysis::saved_transcript_and_one_frozen_intent_survive_reopen_without_callback",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 9.5 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::analysis_flow::regeneration::regeneration_explicit_speaker_count_is_frozen_and_replay_cannot_change_it",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 9.5 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::analysis_flow::regeneration::regeneration_later_edits_require_confirmation_and_publish_existing_output",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 9.3 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::post_analysis::concurrently_deleted_intent_is_skipped_without_poisoning_the_drain",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 9.2 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::analysis_flow::failed_diarization_keeps_saved_input_and_requires_a_fresh_global_generation",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 9.0 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::analysis_flow::regeneration::regeneration_publication_failure_rolls_back_head_and_draft_then_stops_automatic_retry",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 9.0 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::markdown_generation::arbitrary_format_saves_exact_output_without_warning_after_reopen",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 8.6 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::model_profiles::profile_application_transaction_failure_and_late_cancellation_roll_back_preferences_components_and_heads",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 8.6 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::analysis_flow::handoff_and_adoption_protect_existing_current_and_saved_edits",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 8.5 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::post_analysis::job_registration_and_intent_acknowledgement_are_atomic",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 8.4 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::analysis_flow::imported_audio_saves_utterances_and_freezes_explicit_minutes_input",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 8.2 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::analysis_flow::regeneration::regeneration_restart_preserves_pending_publication_and_wrong_flow_cannot_publish",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 8.2 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::analysis_flow::regeneration::regeneration_uses_start_time_global_models_and_waits_for_edit_barrier",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 8.1 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::post_analysis::concurrent_publication_and_worker_drains_do_not_poison_or_duplicate_an_intent",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 8.1 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::analysis_flow::missing_speaker_model_explains_settings_and_resume_preserves_audio",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 8.1 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::analysis_flow::regeneration::regeneration_stale_replacement_consent_preserves_newer_edits_and_can_be_confirmed_again",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 8.0 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::analysis_flow::imported_meeting_uses_global_settings_not_import_profile",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 8.0 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::post_analysis::followup_backup_keeps_current_transcript_without_job_or_intent_history",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 8.0 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::analysis_flow::cancelled_coordinator_does_not_start_and_reopen_keeps_interrupted_job_for_explicit_resume",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 7.9 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::analysis_flow::automatic_flow_freezes_job_conditions_and_saves_utterances_without_adoption",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 7.7 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::post_analysis::automatic_analysis_saves_followup_for_an_existing_voice_registry",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 7.7 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::post_analysis::reversible_meeting_reservation_pauses_without_poisoning_the_intent",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 7.5 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::model_profiles::vad::vad_tuning_rejects_foreign_engine_invalid_ranges_and_cancellation",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 7.5 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::analysis_flow::regeneration::failed_first_transcription_starts_a_new_global_settings_flow_without_retrying_the_old_job",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 7.3 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::analysis_flow::regeneration::regeneration_failed_worker_and_success_never_change_human_minutes",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 7.2 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::model_profiles::diarization_threshold::automatic_merge_tuning_is_bound_atomic_and_keeps_started_jobs_and_other_settings",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 7.0 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::post_analysis::drain_is_idempotent_after_restart_and_cancellation_preserves_pending_work",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 7.0 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::analysis_flow::model_drift_blocks_handoff_without_losing_text_and_same_plan_can_be_retried",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 6.9 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::analysis_flow::regeneration::regeneration_previously_stopped_replacement_can_publish_without_new_jobs",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 6.9 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::transcription::version_4::v4_fixed_bytes_cold_resume_and_retry_preserve_edited_results",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 6.8 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::model_profiles::vad::vad_tuning_is_atomic_and_keeps_fixed_jobs_and_other_settings",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 6.8 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::analysis_flow::initial_utterance_publication_rolls_back_stage_and_revision_when_head_write_fails",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 6.7 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::diarization::playback_rejects_internal_or_no_longer_visible_revisions",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 6.7 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::markdown_generation::inline_evidence_generation_keeps_sentence_links_through_merge_pause_and_cold_reopen",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 6.7 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::model_profiles::diarization_threads::cpu_thread_tuning_is_atomic_idempotent_and_keeps_models_quality_and_other_profiles",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 6.7 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::analysis_flow::regeneration::regeneration_operation_identity_replay_and_competing_starts_are_checked",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 6.7 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::analysis_flow::initial_import_speaker_count_survives_reopen_and_reaches_diarization",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 6.7 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::diarization::fixed_snapshot_enqueue_and_candidate_success_are_atomic",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 6.5 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::analysis_flow::initial_recording_meeting_speaker_count_binds_the_mixed_source_after_reopen",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 6.5 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::model_profiles::portable::portable_model_catalog_checks_superseded_profile_and_never_repairs_it_or_changes_current_head",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 6.5 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::analysis_flow::unrelated_candidate_cannot_be_a_fixed_input_without_a_flow_and_original_checks_remain",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 6.5 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::analysis_flow::job_attach_failure_retains_durable_job_and_recovery_does_not_enqueue_a_duplicate",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 6.4 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::diarization::a_changed_current_head_does_not_reparent_or_silently_adopt_the_old_input_result",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 6.3 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::transcription::resident_transcription_keeps_durable_units_across_cold_resume",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 6.3 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::diarization::retry_inherits_verified_tracks_and_the_original_input_despite_later_edits",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 6.2 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::analysis_flow::regeneration::regeneration_invalid_meeting_counts_never_start_a_flow",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 6.2 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::markdown_generation::compact_generation_replays_across_pause_and_cold_reopen_and_checks_second_links",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 6.2 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::diarization::manual_split_ranges_text_original_scope_and_explicit_unknown_survive_reinference_candidate",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 6.2 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::diarization::fixed_speaker_count_is_applied_once_to_the_whole_meeting_without_a_quality_claim",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 6.1 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::model_profiles::portable::portable_model_catalog_rejects_unknown_fields_hash_roles_missing_packages_duplicate_heads_and_invalid_numeric_conditions",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 6.1 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::diarization::current_playback_rejects_changed_speaker_segments",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 5.9 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::analysis_flow::flow_plan_is_immutable_hashed_and_job_scope_is_guarded",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 5.8 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::transcription::retry_after_engine_failure_reuses_only_durable_units_and_preserves_edits",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 5.5 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::diarization::explicit_unknown_assignment_and_names_survive_adoption_and_next_diarization",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 5.2 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::diarization::merging_into_added_speaker_survives_fixed_diarization_and_manual_preservation",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 5.2 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::diarization::fixed_edited_input_publishes_candidate_without_changing_current_or_draft",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 5.1 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::speaker_completion::feature_session_reuses_worker_vectors_and_checks_source_on_cache_hits",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 5.1 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::diarization::failed_checkpoint_commit_does_not_reuse_an_uncommitted_native_result",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 4.8 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::model_profiles::jobs::managed_jobs_runtime_refuses_mutated_package_before_any_child_process_and_preserves_fixed_spec",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 4.8 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::diarization::a_validly_hashed_but_wrong_result_origin_is_rejected_before_more_inference",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 4.7 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::model_profiles::profile_application_current_reopen_keeps_settings_and_backup_excludes_profile_history",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 4.4 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::model_profiles::jobs::managed_jobs_stale_numeric_settings_manual_paths_other_profile_and_cancellation_cannot_bypass_application",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 4.4 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::model_profiles::jobs::managed_jobs_portable_decoder_accepts_other_supported_target_but_rejects_tampered_hash_roles_and_mixed_paths",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 4.3 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::transcription::guarded_transcription_finishes_with_review_ranges_instead_of_publishing_repetition",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 4.3 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::markdown_generation::markdown_invalid_model_result_and_changed_engine_never_replace_saved_human_text",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 4.3 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::retained::model_profiles::profile_application_backup_maintenance_blocks_publication_and_later_application_preserves_snapshot",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 4.2 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::diarization::stale_start_wrong_tracks_and_sql_result_redirection_are_rejected",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 4.2 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "tests::equals_options_frame_spans_and_argument_conditions_read_the_arguments",
+      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 4.0 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
     }
   ]
 }

@@ -275,5 +275,5 @@ fn retained_issue(directory: &File, owner: &str) -> Result<Option<&'static str>,
     Ok((!record.sealed).then_some("unconfirmed"))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod tests;

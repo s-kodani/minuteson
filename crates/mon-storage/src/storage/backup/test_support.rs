@@ -41,7 +41,7 @@ pub fn with_prepared_restore(
     });
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod voice;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub use voice::*;
