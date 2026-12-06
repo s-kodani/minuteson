@@ -19,6 +19,8 @@ class SystemCapture final : public CaptureReader {
     bool queue_ended=false;
   };
   std::atomic<bool> stopping_{false};
+  // 0 while no output is open, otherwise since when at least one has been open.
+  std::atomic<std::uint64_t> capturing_since_{0};
   std::thread thread_;
   std::mutex startup_mutex_;
   std::condition_variable startup_changed_;
@@ -234,6 +236,10 @@ class SystemCapture final : public CaptureReader {
                 ++it;
               }catch(const InputFailure& error){failed(it->first,error);auto retired=it++;retire(retired);}
             }
+            // Reopening can leave no output at all while this reader stays
+            // connected. Publish that before this turn's idle observation.
+            if(streams.empty())capturing_since_.store(0,std::memory_order_release);
+            else if(!capturing_since_.load(std::memory_order_relaxed))capturing_since_.store(qpc(),std::memory_order_release);
             if(!announced&&!streams.empty()){
               announced=true;std::cerr<<"mon_capture_system: source=render_endpoints count="<<streams.size()<<std::endl;startup();
             }
@@ -265,6 +271,10 @@ class SystemCapture final : public CaptureReader {
     });
     std::unique_lock lock(startup_mutex_);startup_changed_.wait(lock,[&]{return startup_finished_;});
     if(startup_error_){auto error=startup_error_;lock.unlock();queue.discard_waiters();if(thread_.joinable())thread_.join();std::rethrow_exception(error);}
+  }
+  std::optional<std::uint64_t> capturing_since() override{
+    const auto since=capturing_since_.load(std::memory_order_acquire);
+    return since?std::optional<std::uint64_t>(since):std::nullopt;
   }
   void stop() override{stopping_.store(true,std::memory_order_release);if(thread_.joinable())thread_.join();}
   void discard() override{queue.discard_waiters();stop();}

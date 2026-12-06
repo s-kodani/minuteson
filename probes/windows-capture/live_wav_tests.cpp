@@ -415,7 +415,10 @@ static void auxiliary_clock_capacity_does_not_reject_shared_pcm(){
 }
 
 class ManualWavReader final : public product::CaptureReader {
- public: void stop()override{}
+ public:
+  std::optional<std::uint64_t> since=0;
+  std::optional<std::uint64_t> capturing_since()override{return since;}
+  void stop()override{}
 };
 struct ReconnectWav {
   static constexpr std::uint64_t origin=100000000,packet_ticks=100000;
@@ -826,6 +829,53 @@ static void refused_pc_audio_is_never_quiet(){
   }
 }
 
+// A connected PC lane whose capture has no open output captures nothing. Its
+// frontier still advances, but that time is a gap rather than quiet.
+static void pc_audio_without_an_open_output_is_never_quiet(){
+  Directory directory;auto pending=std::make_shared<product::StoragePending>();
+  auto recording=std::make_shared<product::LiveWav>(directory.path,recording_owner,pending);
+  product::Lane pc(directory.path/L"system.wav",2);
+  pc.wav=std::make_unique<product::WavInput>(pc.path,1,2,recording);
+  product::QuietFrontier quiet;
+  constexpr std::uint64_t origin=100000000ULL,second=10000000ULL,tenth=second/10;
+  std::vector<std::int16_t> mic(160,10000);
+  recording->push(0,1,mic.data(),mic.size(),origin*100,(origin+100000)*100,pending->acquire(0,480));
+  const auto turn=[&](unsigned seconds){
+    const auto through=origin+seconds*second;
+    pc.reader->queue.observe(through);
+    product::advance_frontier(*recording,pc,1,through+second,through,quiet);
+    require(recording->frontier(1)==static_cast<std::int64_t>(through*100),"output availability changed the PC frontier");
+    recording->advance(0,static_cast<std::int64_t>(through*100));
+    recording->drain(static_cast<std::int64_t>(through*100));
+  };
+  const auto published=[&](std::uint64_t at){
+    return product::input_levels_json("owner",1,pc.level(),pc.level(),product::acquisition_live(pc),
+      recording->waveform(),at*100)["system"]["state"];
+  };
+  product::PreparedInput ready;ready.matching_position_rate=true;ready.reader=std::make_unique<ManualWavReader>();
+  pc.adopt(std::move(ready));
+  auto& source=static_cast<ManualWavReader&>(*pc.reader);
+  turn(1);turn(2);
+  require(published(origin+25*tenth)=="quiet","open PC output without playback was not published quiet");
+  source.since=std::nullopt;
+  require(published(origin+25*tenth)=="waiting","PC audio without an open output was published quiet");
+  turn(3);turn(4);
+  source.since=origin+4*second;turn(5);turn(6);
+  // Reopened between two turns, neither of which saw the missing output.
+  source.since=origin+65*tenth;turn(7);turn(8);
+  // The idle observation may still trail the reopening on the first turn after it.
+  source.since=std::nullopt;turn(9);
+  source.since=origin+102*tenth;turn(10);turn(11);turn(12);
+
+  const auto snapshot=recording->waveform();
+  require(snapshot&&snapshot->count==48,"turns without an output did not finalize twelve seconds of bins");
+  for(unsigned bin=0;bin<48;++bin){
+    const auto at=bin/4;
+    const bool wanted=at==1||at==5||at==7||at==11;
+    require(snapshot->system[bin]==(wanted?-1:-2),"time without an open PC output was recorded as quiet, or quiet did not resume");
+  }
+}
+
 int wmain(int argc,wchar_t** argv){try{
   if(argc==3&&std::wstring_view(argv[1])==L"--pressure-fixtures"){
     const fs::path fixtures=argv[2];
@@ -892,6 +942,7 @@ int wmain(int argc,wchar_t** argv){try{
   explicit_stop_bounds_bluetooth_cleanup_and_preserves_tail();
   pc_quiet_never_covers_preparation_or_an_earlier_connection();
   refused_pc_audio_is_never_quiet();
+  pc_audio_without_an_open_output_is_never_quiet();
   for(const auto* stage:{"pcm_write","pcm_sync","receipt","tip","close"})failed_checkpoint_preserves_prior_prefix(stage);
   std::cout<<"live WAV native: exact PCM, single file, reservations, checkpoint failures, 100-second gated storage, closure and test WAV passed\n";
   return 0;

@@ -231,6 +231,10 @@ class CaptureReader {
  public:
   PacketQueue queue;
   virtual AlignmentDiagnostics alignment_diagnostics(){return {};}
+  // Capture time (100 ns) from which this reader has had an open source without
+  // interruption, or nullopt while it has none. Time before it, or without it,
+  // was not captured, even though the idle frontier moves across it.
+  virtual std::optional<std::uint64_t> capturing_since(){return 0;}
   virtual void stop()=0;
   // Unadopted/cancelled inputs have no recording consumer to drain them.
   virtual void discard(){stop();}
