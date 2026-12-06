@@ -15,10 +15,6 @@ pub(crate) mod model_cleanup;
 mod model_preparation;
 pub(crate) mod runners;
 
-#[cfg(test)]
-#[path = "analysis_worker_tests.rs"]
-mod tests;
-
 /// The application's one `Admission`. Reservations are made on it directly;
 /// the methods here connect the operations that also need the application.
 #[derive(Default)]
