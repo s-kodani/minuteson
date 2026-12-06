@@ -581,6 +581,11 @@ function MainWindow() {
               }),
             }}
             actions={{ select: selectMeeting, reload: reloadMeetings, clearRestoredFilter: () => void navigate(() => setRestoredFilter(null)), trackMenu: trackDeletionMenu }}
+            bulk={{
+              rows: meetings.map(meeting => ({ id: meeting.id, title: meeting.title, hasAudio: ["recorded", "imported"].includes(meeting.lifecycle) })),
+              gate: kind => kind === "delete" ? deletion.bulkReason : audioDeletion.bulkReason,
+              run: (kind, targets, progress, signal) => kind === "delete" ? deletion.runBulkDeletion(targets, progress, signal) : audioDeletion.runBulkAudioDeletion(targets, progress, signal),
+            }}
             />}
           />}
         </main>
