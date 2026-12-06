@@ -232,7 +232,7 @@ class NativeCiTests(unittest.TestCase):
                    "executable": str(self.executable)}
         built_ns = self.executable.stat().st_mtime_ns
         for rewrite, expected in ((False, []), (True, ["test binary.exe"])):
-            def run(command, **options):
+            def run(command, *, rewrite=rewrite, **options):
                 if rewrite and command[2] == "list":
                     os.utime(self.executable, ns=(built_ns, built_ns + 1_000_000_000))
                 return self.run_command(command, **options)
@@ -462,7 +462,7 @@ class NativeCiTests(unittest.TestCase):
         for git_result in (OSError("git unavailable"), subprocess.TimeoutExpired("git", 10),
                            subprocess.CompletedProcess([], 128, ""),
                            subprocess.CompletedProcess([], 0, "unrelated diagnostic text")):
-            def query(command, **_):
+            def query(command, *, git_result=git_result, **_):
                 if command[0] != "git":
                     return subprocess.CompletedProcess(command, 0, "rustc fixture")
                 if isinstance(git_result, Exception):

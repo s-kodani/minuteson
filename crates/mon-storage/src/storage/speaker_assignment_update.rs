@@ -100,6 +100,8 @@ pub(super) fn manual_lineages(
 }
 // A known-run result is evidence only inside its frozen continuous runs.
 // Explicit gaps alone cannot describe every clock discontinuity.
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 #[cfg(test)]
 fn saved_runs(
     tx: &Transaction<'_>,
@@ -141,12 +143,16 @@ fn saved_runs(
             .collect(),
     ))
 }
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 #[cfg(test)]
 fn within_run(runs: &[(String, i64, i64)], track: &str, start: i64, end: i64) -> bool {
     runs.iter()
         .any(|(id, from, to)| id == track && start >= *from && end <= *to)
 }
 impl Storage {
+    // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+    #[allow(dead_code)]
     #[cfg(test)]
     pub(crate) fn update_speaker_assignments(&self, request: &Request) -> Result<Reply, String> {
         self.require_data_writable()?;

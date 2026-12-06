@@ -110,7 +110,7 @@ export function useMeetingDeletion({ operation, locked, withSavedEdits, onDelete
   useEffect(() => {
     if (!s || s.kind !== "deletion") { setOpen(false); return; }
     if (s.busy || receipt) setOpen(false);
-    if (unknown && exchange.reconcile(s, preview?.confirmationId, (now, c) => now.kind === "deletion" && now.revision > c.revision && (now.busy || ["failed", "cancelled", "attention"].includes(now.phase) || (c.pending ? now.deletionPreview?.operationId === c.id : now.deletionPreview?.meetingId === c.id)))) { }
+    if (unknown && exchange.reconcile(s, preview?.confirmationId, (now, c) => now.kind === "deletion" && now.revision > c.revision && (now.busy || ["failed", "cancelled", "attention"].includes(now.phase) || (c.pending ? now.deletionPreview?.operationId === c.id : now.deletionPreview?.meetingId === c.id)))) { /* 照合の結果だけを使う。ここでは何もしない。 */ }
     if (s.phase === "ready" && preview && !rpcBusy && !locked && !unknown && opened.current !== preview.confirmationId) { opened.current = preview.confirmationId; setOpen(true); }
     if (receipt && completed.current !== s.token) {
       completed.current = s.token; setToastEvent(s.token ?? ""); setError("");

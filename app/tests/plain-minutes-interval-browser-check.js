@@ -72,6 +72,6 @@ async page=>{
   results.push("navigation releases interval ownership and removes the shared controls");
   return results;
   } catch(cause) {
-    throw Error(`${stage}: ${String(cause)}; calls=${JSON.stringify(await page.evaluate(()=>window.__mon.intervalCalls))}; UI=${await page.locator('.meeting-playback-dock').innerText()}`);
+    throw Error(`${stage}: ${String(cause)}; calls=${JSON.stringify(await page.evaluate(()=>window.__mon.intervalCalls))}; UI=${await page.locator('.meeting-playback-dock').innerText()}`, { cause });
   }
 }

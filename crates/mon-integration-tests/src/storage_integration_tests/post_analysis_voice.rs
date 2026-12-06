@@ -40,7 +40,7 @@ fn acquire_matching(
 ) -> (JobSnapshot, JobSpec, mon_storage::storage::voice::Plan) {
     storage.drain_post_analysis(&NEVER).unwrap();
     let completion = {
-        let state = read_intent(&storage, &intent.id).unwrap();
+        let state = read_intent(storage, &intent.id).unwrap();
         assert_eq!(
             state.phase, "completion_enqueued",
             "後続処理を開始できませんでした"
@@ -69,7 +69,7 @@ fn acquire_matching(
     assert_ne!(before_matching.analysis_id, intent.current_analysis_id);
     assert_ne!(before_matching.working_hash, intent.working_hash);
     {
-        let state = read_intent(&storage, &intent.id).unwrap();
+        let state = read_intent(storage, &intent.id).unwrap();
         assert_eq!(state.phase, "matching_pending");
         assert_eq!(state.current_analysis_id, before_matching.analysis_id);
         assert_eq!(state.working_hash, before_matching.working_hash);
@@ -106,10 +106,7 @@ fn queue_and_publish_followups(storage: &Storage, meeting: &str, intent: &Intent
         .iter()
         .any(|m| m.state == "automatic"));
     storage.drain_post_analysis(&NEVER).unwrap();
-    assert_eq!(
-        read_intent(&storage, &intent.id).unwrap().phase,
-        "completed"
-    );
+    assert_eq!(read_intent(storage, &intent.id).unwrap().phase, "completed");
 }
 
 #[test]

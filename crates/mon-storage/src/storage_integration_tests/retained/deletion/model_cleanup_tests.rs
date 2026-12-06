@@ -59,7 +59,7 @@ pub(in crate::storage) fn folder_cleanup_resumes_original_job_and_preserves_unow
         let (f, mut journal) = setup();
         let controller = AnalysisController::default();
         let lease = controller
-            .begin_model_deletion(false, false, &|| false)
+            .begin_model_deletion(false, false, || false)
             .unwrap();
         let job = folder_job(&journal.keeper.record.package_id);
         journal.version = 2;
@@ -133,7 +133,7 @@ pub(in crate::storage) fn folder_cleanup_reads_each_package_once_and_records_thr
 
     let controller = AnalysisController::default();
     let lease = controller
-        .begin_model_deletion(false, false, &|| false)
+        .begin_model_deletion(false, false, || false)
         .unwrap();
     let (old, mut journal) = setup_with_fixture(Fixture::with_weight_size(32 * 1024 * 1024));
     let (new, candidate) = setup_with_fixture(Fixture::with_weight_size(32 * 1024 * 1024));
@@ -213,7 +213,7 @@ pub(in crate::storage) fn automatic_cleanup_removes_only_duplicate_body_keeps_hi
     let (f, mut j) = setup();
     let controller = AnalysisController::default();
     let lease = controller
-        .begin_model_deletion(false, false, &|| false)
+        .begin_model_deletion(false, false, || false)
         .unwrap();
     save(&f.storage, &j, None, &lease, &|| false).unwrap();
     assert!(!f.storage.data_write_blocked());
@@ -250,7 +250,7 @@ pub(in crate::storage) fn automatic_cleanup_resumes_after_journaled_rename_and_r
         let (f, mut j) = setup();
         let controller = AnalysisController::default();
         let lease = controller
-            .begin_model_deletion(false, false, &|| false)
+            .begin_model_deletion(false, false, || false)
             .unwrap();
         save(&f.storage, &j, None, &lease, &|| false).unwrap();
         let models = Directory::root(&f.root).unwrap();
@@ -275,7 +275,7 @@ pub(in crate::storage) fn automatic_cleanup_resumes_after_journaled_rename_and_r
         let f = f.cold();
         assert!(!f.storage.data_write_blocked());
         let lease = controller
-            .begin_model_deletion(false, false, &|| false)
+            .begin_model_deletion(false, false, || false)
             .unwrap();
         let mut saved = {
             let db = f.storage.connection.lock().unwrap();
@@ -293,7 +293,7 @@ pub(in crate::storage) fn automatic_cleanup_rejects_changed_keeper_unknown_files
         let (f, mut j) = setup();
         let controller = AnalysisController::default();
         let lease = controller
-            .begin_model_deletion(false, false, &|| false)
+            .begin_model_deletion(false, false, || false)
             .unwrap();
         if change == "keeper" {
             std::fs::write(
@@ -324,7 +324,7 @@ pub(in crate::storage) fn automatic_cleanup_journal_never_accepts_other_models_o
     let (f2, j) = setup();
     let controller = AnalysisController::default();
     let lease = controller
-        .begin_model_deletion(false, false, &|| false)
+        .begin_model_deletion(false, false, || false)
         .unwrap();
     save(&f2.storage, &j, None, &lease, &|| false).unwrap();
     let db = f2.storage.connection.lock().unwrap();
@@ -460,7 +460,7 @@ pub(in crate::storage) fn automatic_cleanup_sweep_retires_old_profile_body_after
     let before = serde_json::to_value(f.storage.model_profiles().unwrap()).unwrap();
     let controller = AnalysisController::default();
     let lease = controller
-        .begin_model_deletion(false, false, &|| false)
+        .begin_model_deletion(false, false, || false)
         .unwrap();
     let job = Job {
         id: uuid::Uuid::new_v4().to_string(),

@@ -711,7 +711,8 @@ impl LiveMixer {
                 let Some(end) = self
                     .lanes
                     .iter()
-                    .filter_map(|lane| (lane.spans.len() > 1).then(|| lane.spans[0].end))
+                    .filter(|&lane| lane.spans.len() > 1)
+                    .map(|lane| lane.spans[0].end)
                     .min()
                 else {
                     return Ok(());

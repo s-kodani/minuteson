@@ -7,6 +7,10 @@ publish = false
 
 # Test code only: the controller's real fixtures for other crates' tests. A
 # product build never enables it.
+
+[lints]
+workspace = true
+
 [features]
 test-support = ["mon-admission/test-support", "mon-storage/test-support"]
 

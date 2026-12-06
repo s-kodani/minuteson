@@ -10,7 +10,9 @@ use crate::storage::Storage;
 use mon_core::operation::MaintenanceAdmission;
 use rusqlite::params;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
+use sha2::Digest;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 

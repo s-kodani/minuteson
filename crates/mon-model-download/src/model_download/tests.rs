@@ -816,7 +816,7 @@ fn loopback_fixture_requires_complete_bounded_headers_even_when_fragmented_or_in
     impl Read for Fragmented {
         fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
             self.calls += 1;
-            if self.calls % 3 == 0 {
+            if self.calls.is_multiple_of(3) {
                 return Err(std::io::ErrorKind::Interrupted.into());
             }
             self.data.read(&mut buffer[..1])

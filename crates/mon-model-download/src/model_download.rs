@@ -20,7 +20,9 @@ use crate::model_download_recipe::{validate_url, Recipe, Review, MAX_RECIPE};
 use crate::model_inspection::{self, Report, Source};
 use crate::model_placement::fs::Directory;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
+use sha2::Digest;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 

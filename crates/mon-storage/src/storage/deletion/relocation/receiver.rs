@@ -13,7 +13,9 @@ use crate::storage::{backup::relocation::control::ControlHandoff, placement::Pla
 use mon_core::operation::MaintenanceAdmission;
 use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
-use sha2::{Digest, Sha256};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
+use sha2::Digest;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -665,7 +667,7 @@ pub fn inspect_synthetic_copy(storage: &crate::storage::Storage) -> Report {
 #[cfg(all(feature = "test-support", unix))]
 pub fn synthetic_keep_meeting(storage: &crate::storage::Storage, meeting: &str) -> String {
     let lease = crate::analysis_worker::AnalysisController::default()
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
     let census = super::super::files::Census::capture(
         storage,

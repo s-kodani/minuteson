@@ -69,7 +69,6 @@ class TauriPlatformTests(unittest.TestCase):
         self.assertGreaterEqual(min(versions), (2, 7, 4))
 
     def test_every_registered_command_is_in_the_acl_manifest_and_has_an_explicit_role(self):
-        source = (TAURI / "src/lib.rs").read_text(encoding="utf8")
         handler = (TAURI / "src/command_handler.rs").read_text(encoding="utf8").split("tauri::generate_handler![", 1)[1].split("]", 1)[0]
         commands = re.findall(r"^\s*(?:\w+::)*(\w+),\s*$", handler, re.M)
         manifest = re.findall(r'"(\w+)"', (TAURI / "app_commands.rs").read_text(encoding="utf8"))

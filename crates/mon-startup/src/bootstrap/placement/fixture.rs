@@ -14,6 +14,11 @@ pub struct Fixture {
     // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
     pub _base: tempfile::TempDir,
 }
+impl Default for Fixture {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 impl Fixture {
     pub fn new() -> Self {
         let base = tempfile::tempdir().unwrap();

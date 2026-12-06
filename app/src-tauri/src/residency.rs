@@ -261,11 +261,11 @@ fn set_monitor_error(app: &tauri::AppHandle, error: Option<String>) {
 fn monitor_available() -> bool {
     #[cfg(windows)]
     {
-        return crate::startup_instance::residency_available();
+        crate::startup_instance::residency_available()
     }
     #[cfg(target_os = "macos")]
     {
-        return macos::available();
+        macos::available()
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     false
@@ -493,8 +493,8 @@ fn confirmed_absence(app: &tauri::AppHandle) -> bool {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        return windows::observe(std::process::id(), &probe) == policy::Observation::Absent
-            && !windows::paused();
+        windows::observe(std::process::id(), &probe) == policy::Observation::Absent
+            && !windows::paused()
     }
     #[cfg(target_os = "macos")]
     {
@@ -507,8 +507,7 @@ fn confirmed_absence(app: &tauri::AppHandle) -> bool {
         {
             return false;
         }
-        return macos::observation(std::process::id()) == policy::Observation::Absent
-            && !macos::paused();
+        macos::observation(std::process::id()) == policy::Observation::Absent && !macos::paused()
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     false

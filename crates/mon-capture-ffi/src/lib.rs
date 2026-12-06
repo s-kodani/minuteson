@@ -1,5 +1,10 @@
 //! Versioned C ABI for shared capture decisions. Borrowed inputs are read only
 //! for the duration of a call. No allocator ownership crosses this boundary.
+// 各 extern 関数の前提（借用した入力は呼び出しの間だけ読まれる、所有は境界を越えない、
+// ライフサイクルと prefix は1つのネイティブの制御・書き込みスレッドに属する）は、上のモジュール説明と
+// 生成する C ヘッダー（include/mon_capture.h）の冒頭に書いてある。関数ごとの `# Safety` を足すと
+// ABI ヘッダーの全関数の説明が変わり、ヘッダーを使う Swift 側のビルドの入力も変わるため、この crate だけ対象外にする。
+#![allow(clippy::missing_safety_doc)]
 use mon_core::capture::commit::RawPrefix;
 use mon_core::capture::wav::{LiveMixer, RecordingInputError, RecordingInputIssue, WavPrefix};
 use mon_core::capture::waveform::{WAVEFORM_BINS, WAVEFORM_GAP};
@@ -762,10 +767,7 @@ pub unsafe extern "C" fn mon_capture_lifecycle(state: *mut InputLifecycle, actio
                 -1
             }
         }
-        3 | 4 => state
-            .interrupt(action == 4)
-            .map(|first| i32::from(first))
-            .unwrap_or(-1),
+        3 | 4 => state.interrupt(action == 4).map(i32::from).unwrap_or(-1),
         5 => {
             state.stop();
             1

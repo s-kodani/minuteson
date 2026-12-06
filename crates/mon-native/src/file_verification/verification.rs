@@ -291,6 +291,22 @@ pub fn inventory(root: &Path) -> Result<(), String> {
         Ok(())
     })
 }
+// Release evidence only for a completed, verified disposable input. Models and
+// durable artifacts remain retained until the final job-wide physical check.
+pub fn release(path: &Path) -> Result<(), String> {
+    let path = path.canonicalize().map_err(|e| e.to_string())?;
+    CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if let Some(cache) = c.as_mut() {
+            if let Some(e) = cache.entries.get_mut(&path) {
+                e.watched.verify()?;
+                verify_audit(e)?;
+            }
+            cache.entries.remove(&path);
+        }
+        Ok(())
+    })
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -382,20 +398,4 @@ mod tests {
         let _scope = Scope::enter(false).unwrap();
         assert!(CACHE.with(|c| c.borrow().is_none()));
     }
-}
-// Release evidence only for a completed, verified disposable input. Models and
-// durable artifacts remain retained until the final job-wide physical check.
-pub fn release(path: &Path) -> Result<(), String> {
-    let path = path.canonicalize().map_err(|e| e.to_string())?;
-    CACHE.with(|c| {
-        let mut c = c.borrow_mut();
-        if let Some(cache) = c.as_mut() {
-            if let Some(e) = cache.entries.get_mut(&path) {
-                e.watched.verify()?;
-                verify_audit(e)?;
-            }
-            cache.entries.remove(&path);
-        }
-        Ok(())
-    })
 }

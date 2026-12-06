@@ -9,7 +9,7 @@ use std::cell::Cell;
 #[cfg(feature = "test-support")]
 fn lease() -> DataMaintenanceLease {
     AnalysisController::default()
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap()
 }
 fn policy() -> Policy {
@@ -161,13 +161,11 @@ pub(in crate::storage) fn audio_consent_is_atomic_typed_and_preserves_all_docume
         .unwrap();
     assert!(f.storage.data_write_blocked());
     assert_eq!(std::fs::read(&f.path).unwrap(), original_audio);
-    assert_eq!(
-        f.storage
-            .get_minutes_markdown(&f.meeting)
-            .unwrap()
-            .is_some(),
-        true
-    );
+    assert!(f
+        .storage
+        .get_minutes_markdown(&f.meeting)
+        .unwrap()
+        .is_some());
 }
 
 #[cfg(feature = "test-support")]
@@ -568,7 +566,7 @@ pub(in crate::storage) fn audio_consent_cold_keep_recovers_stale_audio_jobs_afte
             &op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     keep_unstarted(
@@ -596,7 +594,7 @@ pub(in crate::storage) fn audio_consent_requires_active_real_lease_for_save_veri
     let op = uuid::Uuid::new_v4().to_string();
     let controller = AnalysisController::default();
     let owner = controller
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
     let saved = save(&f, &op, &census, &owner);
     controller.begin_exit().unwrap();
@@ -631,7 +629,7 @@ pub(in crate::storage) fn audio_consent_requires_active_real_lease_for_save_veri
         (false, false, true),
     ] {
         assert!(controller
-            .begin_audio_deletion_maintenance(&f.storage, &op, recording, importing, &|| cancel)
+            .begin_audio_deletion_maintenance(&f.storage, &op, recording, importing, || cancel)
             .is_err());
     }
     let export = controller.begin_export().unwrap();
@@ -641,7 +639,7 @@ pub(in crate::storage) fn audio_consent_requires_active_real_lease_for_save_veri
             &op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled
+            crate::storage::test_support::never_cancelled
         )
         .is_err());
     drop(export);
@@ -651,7 +649,7 @@ pub(in crate::storage) fn audio_consent_requires_active_real_lease_for_save_veri
             &op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     assert!(controller
@@ -660,7 +658,7 @@ pub(in crate::storage) fn audio_consent_requires_active_real_lease_for_save_veri
             &op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled
+            crate::storage::test_support::never_cancelled
         )
         .is_err());
     keep_unstarted(
@@ -1062,7 +1060,7 @@ pub(in crate::storage) fn audio_consent_crash_child() {
         )
         .unwrap();
         let owner = controller
-            .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+            .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
             .unwrap();
         prepare_inner(
             &storage,
@@ -1083,7 +1081,7 @@ pub(in crate::storage) fn audio_consent_crash_child() {
                 &operation,
                 false,
                 false,
-                &crate::storage::test_support::never_cancelled,
+                crate::storage::test_support::never_cancelled,
             )
             .unwrap();
         keep_inner(

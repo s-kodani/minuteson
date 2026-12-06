@@ -91,7 +91,7 @@ pub fn backup_fixture_meeting(storage: &Storage, operation: &str) -> String {
 pub fn deleted_current_meeting_for_test(storage: &Storage, operation: &str) -> String {
     let meeting = backup_fixture_meeting(storage, operation);
     let lease = crate::analysis_worker::AnalysisController::default()
-        .begin_data_maintenance(false, false, &never_cancelled)
+        .begin_data_maintenance(false, false, never_cancelled)
         .unwrap();
     delete_meeting_audio_with_admission(storage, &meeting, &lease).unwrap();
     meeting

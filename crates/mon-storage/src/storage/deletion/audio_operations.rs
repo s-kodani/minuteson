@@ -75,6 +75,8 @@ pub struct Listing {
     pub restart_required: bool,
     pub reason: Option<String>,
 }
+// 短命で数の少ない値のため、Box による間接参照は不要。変形の構築・照合の箇所を広く変えずに済ませる。
+#[allow(clippy::large_enum_variant)]
 enum Target {
     Fresh(Census),
     Unstarted(intent::Prepared),
@@ -127,6 +129,8 @@ pub fn authorize_review(storage: &Storage, operation: Option<&str>) -> Result<()
         storage.require_data_writable()
     }
 }
+// 短命で数の少ない値のため、Box による間接参照は不要。変形の構築・照合の箇所を広く変えずに済ませる。
+#[allow(clippy::large_enum_variant)]
 enum Loaded {
     Native(Target),
     Restored(super::restored::Source),
@@ -199,10 +203,9 @@ pub fn listing(storage: &Storage) -> Result<Listing, String> {
         let rows = q
             .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
             .map_err(|e| e.to_string())?;
-        let collected = rows
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| e.to_string())?;
-        collected
+
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?
     };
     if rows.len() > 100 {
         return Err("音声削除の確認待ち件数が安全上限を超えています".into());
@@ -434,7 +437,7 @@ impl Prepared {
     pub fn page(&self, confirmation: &str, offset: usize) -> Result<PathPage, String> {
         self.confirmation(confirmation)?;
         let entries = self.target.snapshot().entries()?;
-        if offset > entries.len() || offset % 50 != 0 {
+        if offset > entries.len() || !offset.is_multiple_of(50) {
             return Err("音声削除一覧の位置が不正です".into());
         }
         let end = offset.saturating_add(50).min(entries.len());

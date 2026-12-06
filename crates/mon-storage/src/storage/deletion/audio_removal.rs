@@ -1,5 +1,8 @@
 //! Audio files only, retaining every directory, text and historical row.
 //! FilesRemoved is NOT operation completion: the durable write fence remains.
+// 公開範囲が pub(crate)・pub(in …) の関数が、同じモジュール階層の内側だけで使う、より狭い可視性の型を受け渡す。
+// 型は呼び出し側の階層でしか構築できないため、可視性は広げずにこの警告だけ対象外にする。
+#![allow(private_interfaces)]
 use super::super::{audio, MeetingCensus};
 use super::{active, read_with_progress, Prepared};
 use crate::storage::deletion::fs::NativeProof as _;
@@ -13,7 +16,11 @@ use crate::storage::{
 use mon_core::operation::MaintenanceAdmission;
 use rusqlite::{params, Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
+use sha2::Digest;
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::Read,
@@ -347,7 +354,7 @@ impl Receipt {
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
         active(lease, check)?;
-        let mut db = storage.connection.observed_lock()?;
+        let db = storage.connection.observed_lock()?;
         verify_remaining(storage, &db, self, &|| check() || lease.cancelled())?;
         active(lease, check)
     }
@@ -535,7 +542,7 @@ fn verify_observation(
     scope: &crate::storage::deletion::database::Scope,
     unavailable: bool,
     current: &MeetingCensus,
-    check: &impl Fn() -> bool,
+    _check: &impl Fn() -> bool,
 ) -> Result<(), String> {
     if current.scope() != scope {
         return Err("音声削除の保持範囲が変更されています".into());
@@ -635,7 +642,7 @@ fn verify_observation(
     r.verify_anchor(storage)
 }
 fn check_unlocked(storage: &Storage, r: &Receipt, check: &impl Fn() -> bool) -> Result<(), String> {
-    let mut db = storage.connection.observed_lock()?;
+    let db = storage.connection.observed_lock()?;
     r.verify_saved(&db, check)?;
     r.metadata(storage, &db, check)
 }
@@ -645,7 +652,7 @@ fn verify_unlocked(
     check: &impl Fn() -> bool,
 ) -> Result<(), String> {
     if r.completed() {
-        let mut db = storage.connection.observed_lock()?;
+        let db = storage.connection.observed_lock()?;
         return verify_remaining(storage, &db, r, check);
     }
     check_unlocked(storage, r, check)?;
@@ -813,7 +820,7 @@ fn run_inner(
 ) -> Result<Receipt, String> {
     active(lease, check)?;
     let mut r = {
-        let mut db = storage.connection.observed_lock()?;
+        let db = storage.connection.observed_lock()?;
         Receipt::load(&db, operation, &|| check() || lease.cancelled())?
     };
     let cancelled = || check() || lease.cancelled();

@@ -142,6 +142,6 @@ async (page) => {
   results.push("removed review opener falls back to its existing panel heading without restoring a detached node");
   return { passed: results.length, results };
   } catch (cause) {
-    throw Error(`after ${results.length} completed cases (${results.at(-1) ?? "opening"}): ${cause}; active=${await page.evaluate(() => document.activeElement?.outerHTML)}; body=${await page.locator('body').innerText()}`);
+    throw Error(`after ${results.length} completed cases (${results.at(-1) ?? "opening"}): ${cause}; active=${await page.evaluate(() => document.activeElement?.outerHTML)}; body=${await page.locator('body').innerText()}`, { cause });
   }
 }

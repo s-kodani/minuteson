@@ -119,7 +119,7 @@ pub(in crate::storage) fn deleted_selected_model_keeps_profiles_readable_and_all
     let before = history(&f.storage);
     let controller = crate::analysis_worker::AnalysisController::default();
     let lease = controller
-        .begin_model_deletion(false, false, &|| false)
+        .begin_model_deletion(false, false, || false)
         .unwrap();
     let mut deletion = Prepared::fresh_directory(
         &f.storage,

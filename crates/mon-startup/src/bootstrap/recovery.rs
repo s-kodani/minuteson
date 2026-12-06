@@ -3,7 +3,8 @@
 use super::*;
 use crate::storage::placement::RecoveryAdmission;
 use mon_native::root_lease::placement::{observation, verify_observation, ContentGuard};
-#[cfg(unix)]
+// 子モジュールの試験が `use super::*` 経由で使う。
+#[cfg(all(test, unix))]
 use std::os::unix::fs::DirBuilderExt;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -244,7 +245,7 @@ impl Bootstrap {
             &workspace.join("recovery.json"),
             &serde_json::to_vec(&record).map_err(|e| e.to_string())?,
         )?;
-        crate::native_fs::sync_path(&&workspace)?;
+        crate::native_fs::sync_path(&workspace)?;
         recovery_checkpoint("before_publication");
         actual.verify()?;
         verify_observation(&actual.path, &source_observation)?;

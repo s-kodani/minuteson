@@ -454,7 +454,7 @@ impl Registry {
         self.check_files()?;
         let held = self.db.lock().map_err(|_| "テスト所有台帳のロック失敗")?;
         let db = held.as_ref().ok_or("テスト所有台帳は終了しています")?;
-        if schema(&db)? != self.expected_schema {
+        if schema(db)? != self.expected_schema {
             return Err("テスト所有台帳の形式が変更されています".into());
         }
         let (proof, digest): (String, String) = db
@@ -465,7 +465,7 @@ impl Registry {
         if (proof, digest) != self.saved_proof {
             return Err("テスト所有台帳の実体が一致しません".into());
         }
-        let result = action(&db)?;
+        let result = action(db)?;
         self.check_files()?;
         Ok(result)
     }

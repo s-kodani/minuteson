@@ -6,6 +6,8 @@ use serde_json::Value;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::Path;
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 #[cfg(test)]
 use std::process::Command;
 use std::process::Stdio;

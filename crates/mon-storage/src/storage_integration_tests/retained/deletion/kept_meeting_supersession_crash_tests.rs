@@ -10,7 +10,7 @@ pub(in crate::storage) fn kept_meeting_supersession_checkpoint_child() {
     let phase = std::env::var("MON_KEPT_MEETING_CRASH_PHASE").unwrap();
     let f = KeptMeeting::at(tempfile::tempdir_in(&base).unwrap(), Some(true));
     let lease = AnalysisController::default()
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
     let mut receipt = f.begin();
     let full = receipt.confirmed().operation().to_owned();
@@ -116,7 +116,7 @@ pub(in crate::storage) fn kept_meeting_supersession_sigkill_before_and_after_row
                 &full,
                 false,
                 false,
-                &crate::storage::test_support::never_cancelled,
+                crate::storage::test_support::never_cancelled,
             )
             .unwrap();
         let mut p = operations::Prepared::pending(

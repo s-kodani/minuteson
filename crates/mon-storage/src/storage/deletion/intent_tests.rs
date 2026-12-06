@@ -53,7 +53,7 @@ impl Fixture {
         .unwrap()
     }
     fn counts(&self) -> (i64, i64) {
-        let mut db = self.storage.connection.lock().unwrap();
+        let db = self.storage.connection.lock().unwrap();
         (
             db.query_row("SELECT count(*) FROM maintenance_operations", [], |r| {
                 r.get(0)
@@ -131,7 +131,7 @@ fn deletion_intent_roundtrips_observations_without_payload_or_other_meeting_targ
     .unwrap();
     assert_eq!(loaded.manifest(), census.manifest());
     assert_eq!(loaded.consent_at(), p.consent_at());
-    let mut db = f.storage.connection.lock().unwrap();
+    let db = f.storage.connection.lock().unwrap();
     let json: String = db
         .query_row(
             "SELECT target_manifest_json FROM maintenance_operations WHERE id=?1",
@@ -548,7 +548,7 @@ fn deletion_intent_saved_rows_reject_missing_extra_hash_content_identity_and_pat
 fn deletion_intent_existing_sql_guards_keep_confirmation_and_paths_immutable() {
     let f = Fixture::new();
     f.prepare();
-    let mut db = f.storage.connection.lock().unwrap();
+    let db = f.storage.connection.lock().unwrap();
     for sql in [
         "UPDATE maintenance_operations SET consent_at=consent_at+1 WHERE id=?1",
         "UPDATE maintenance_operations SET target_hash=printf('%064d',0) WHERE id=?1",
@@ -708,7 +708,6 @@ fn deletion_intent_read_validates_manifest_fields_even_when_outer_hash_is_recomp
         let mut value_json: serde_json::Value = serde_json::from_str(&json).unwrap();
         value_json[field] = value;
         let altered = serde_json::to_string(&value_json).unwrap();
-        use sha2::{Digest, Sha256};
         conn.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER, false)
             .unwrap();
         conn.execute(

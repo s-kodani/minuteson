@@ -205,6 +205,8 @@ fn unavailable_protocol_cannot_hide_vectors_or_unknown_reasons() {
     }
 }
 
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 fn write_wave(path: &Path) {
     let frames = 80000_u32;
     let data = frames * 2;
@@ -227,13 +229,19 @@ fn write_wave(path: &Path) {
     std::fs::write(path, bytes).unwrap();
 }
 
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 struct Fixture {
     directory: tempfile::TempDir,
     engine: SherpaConfig,
     config: ExtractorConfig,
     wave: Fingerprint,
 }
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 impl Fixture {
+    // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+    #[allow(dead_code)]
     fn fake(mode: &str) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().canonicalize().unwrap();

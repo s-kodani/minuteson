@@ -23,6 +23,9 @@ pub(super) fn capacity(parent: &Path) -> Result<u64, String> {
     crate::windows_files::available(parent)
 }
 #[cfg(unix)]
+// libc の statvfs の型の幅は OS で違う（macOS の f_frsize は u64、Linux などでは別の幅）。
+// OS をまたいで同じ式にするため、同じ型への変換を許す。
+#[allow(clippy::unnecessary_cast)]
 pub(super) fn capacity(parent: &Path) -> Result<u64, String> {
     let path = std::ffi::CString::new(parent.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
     let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();

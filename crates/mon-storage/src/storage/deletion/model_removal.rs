@@ -121,7 +121,7 @@ impl Receipt {
         &self,
         storage: &Storage,
     ) -> Result<bool, String> {
-        let mut db = storage.connection.observed_lock()?;
+        let db = storage.connection.observed_lock()?;
         self.verify_saved(&db)?;
         renewal::recorded_policy(&db, &self.saved, &self.progress)
     }
@@ -151,7 +151,7 @@ impl Receipt {
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
         active(lease, check)?;
-        let mut db = storage.connection.observed_lock()?;
+        let db = storage.connection.observed_lock()?;
         verify_remaining(storage, &db, self, &|| check() || lease.cancelled())?;
         active(lease, check)
     }
@@ -409,7 +409,7 @@ fn verify_remaining(
     verify_tree(storage, r, check)
 }
 fn verify_tree(
-    storage: &Storage,
+    _storage: &Storage,
     r: &Receipt,
     check: &impl Fn() -> bool,
 ) -> Result<Directory, String> {
@@ -453,8 +453,12 @@ fn verify_tree(
             }
             continue;
         }
-        if index == r.progress.next && r.progress.pending.is_some() {
-            let pending = r.progress.pending.as_ref().unwrap();
+        if let Some(pending) = r
+            .progress
+            .pending
+            .as_ref()
+            .filter(|_| index == r.progress.next)
+        {
             if let Some(staged) = staged {
                 let proof = staged
                     .proof
@@ -518,7 +522,7 @@ fn verify_unlocked(
     Ok(models)
 }
 fn check_metadata(storage: &Storage, r: &Receipt) -> Result<(), String> {
-    let mut db = storage.connection.observed_lock()?;
+    let db = storage.connection.observed_lock()?;
     r.verify_saved(&db)?;
     r.metadata(storage, &db)
 }
@@ -554,7 +558,7 @@ pub fn start(
 ) -> Result<Receipt, String> {
     active(lease, check)?;
     let saved = {
-        let mut db = storage.connection.observed_lock()?;
+        let db = storage.connection.observed_lock()?;
         super::read(&db, operation)?
     };
     let current = super::super::capture_mode(
@@ -709,7 +713,7 @@ fn run_inner(
 ) -> Result<Receipt, String> {
     active(lease, check)?;
     let mut r = {
-        let mut db = storage.connection.observed_lock()?;
+        let db = storage.connection.observed_lock()?;
         Receipt::load(&db, operation)?
     };
     if r.saved.snapshot.directory_scope {

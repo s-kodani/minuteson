@@ -1,5 +1,7 @@
 use super::*;
 use mon_models::compatibility::{artifact_names, settings, Artifact};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 use mon_models::package::{
     review_hash, FileReport, PackageFile, PackageManifest, Target, MANIFEST,
 };
@@ -7,6 +9,8 @@ use mon_models::{engine::asr::BackendBinding, manifest::TRANSDUCER};
 
 // Use the shipped model definitions, with synthetic worker/DLL identities.
 // These tests never load weights or run an executable.
+// 試験と Windows x86_64 の再エクスポート（asr_test_fixture）だけが使う。それ以外の構成では未使用。
+#[cfg_attr(not(any(test, all(windows, target_arch = "x86_64"))), allow(dead_code))]
 pub fn fixture(choice: usize, target: Target) -> (Snapshot, AsrConfig) {
     let catalog: Value = serde_json::from_str(include_str!(
         "../../../../../../app/model-catalog/asr-transducer.json"

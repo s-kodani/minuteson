@@ -13,6 +13,8 @@ pub(in crate::storage) mod tests;
 pub(in crate::storage) mod writer;
 
 impl Storage {
+    // 試験用（test・test-support）でだけ使う。製品の構成では使われない。
+    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     pub(crate) fn finish_pending_meeting_audio(&self) -> Result<(), String> {
         self.finish_pending_audio(false)
     }

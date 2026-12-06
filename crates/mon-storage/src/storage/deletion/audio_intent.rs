@@ -1,11 +1,13 @@
 //! Durable audio-only consent. Proof-slot names encode observations, NEVER
 //! filesystem targets. This module does not delete files or historical rows.
+// 公開範囲が pub(crate)・pub(in …) の関数が、同じモジュール階層の内側だけで使う、より狭い可視性の型を受け渡す。
+// 型は呼び出し側の階層でしか構築できないため、可視性は広げずにこの警告だけ対象外にする。
+#![allow(private_interfaces)]
 use super::{audio, Census, Disposition, Snapshot};
 use crate::storage::Storage;
 use mon_core::operation::MaintenanceAdmission;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::sync::atomic::Ordering;
 
 const MAX_BYTES: usize = 64 * 1024 * 1024;
@@ -85,7 +87,7 @@ fn decode_chunk(json: &str) -> Result<Vec<u8>, String> {
     if value.version != 1
         || value.data.is_empty()
         || value.data.len() > CHUNK * 2
-        || value.data.len() % 2 != 0
+        || !value.data.len().is_multiple_of(2)
     {
         return Err("音声削除の分割証拠の形式・容量が不正です".into());
     }
@@ -270,7 +272,7 @@ impl Prepared {
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
         active(lease, check)?;
-        let mut db = storage
+        let db = storage
             .connection
             .lock()
             .map_err(|_| "DBロックを取得できません")?;
@@ -452,7 +454,7 @@ fn read_snapshot(
 }
 
 pub fn authorize_review(storage: &Storage, operation: &str) -> Result<(), String> {
-    let mut db = storage
+    let db = storage
         .connection
         .lock()
         .map_err(|_| "DBロックを取得できません")?;

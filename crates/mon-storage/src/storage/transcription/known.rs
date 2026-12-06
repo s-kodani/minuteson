@@ -283,6 +283,8 @@ impl Storage {
         Ok(audio)
     }
 
+    // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+    #[allow(dead_code)]
     pub(crate) fn prepare_analysis_run(
         &self,
         meeting: &str,

@@ -1,4 +1,5 @@
 use super::*;
+use sha2::Sha256;
 
 #[test]
 #[ignore = "requires official local assets and explicit permission for a synthetic CPU trial"]
@@ -353,7 +354,7 @@ fn trial_recipe_at(
     let package = id();
     let start = Instant::now();
     place(
-        &storage,
+        storage,
         &models,
         &root,
         &operation,
@@ -370,7 +371,7 @@ fn trial_recipe_at(
     let start = Instant::now();
     let check_id = id();
     let result = crate::model_compatibility::check(
-        &storage,
+        storage,
         &models,
         &check_id,
         &package,
@@ -422,7 +423,7 @@ fn trial_recipe_at(
     }
     let profiles = storage.model_profiles().unwrap();
     let preview = crate::model_application::preview(
-        &storage,
+        storage,
         &models,
         crate::storage::model_profiles::ProfileName::Standard,
         &package,
@@ -432,7 +433,7 @@ fn trial_recipe_at(
     )
     .unwrap();
     let applied = crate::model_application::apply(
-        &storage,
+        storage,
         &models,
         &id(),
         &preview,

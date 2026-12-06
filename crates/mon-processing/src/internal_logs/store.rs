@@ -32,6 +32,8 @@ fn owned_name(name: &str) -> Option<i64> {
         .then(|| time.parse().ok())
         .flatten()
 }
+// Windows では先頭の分岐で return するため、以降は他の OS 用のコードになる。
+#[cfg_attr(windows, allow(unreachable_code))]
 pub(super) fn open_read(path: &Path) -> Result<File, String> {
     #[cfg(windows)]
     {

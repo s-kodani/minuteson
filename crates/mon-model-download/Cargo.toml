@@ -5,6 +5,9 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+[lints]
+workspace = true
+
 [features]
 # Acquisition entry points that only tests call. Enabled from dev-dependencies only.
 test-support = ["dep:url"]

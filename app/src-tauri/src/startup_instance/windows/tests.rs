@@ -7,6 +7,8 @@ use std::{
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 use windows_sys::Win32::{Foundation::*, System::Pipes::*, UI::WindowsAndMessaging::*};
 
 struct Fixture {
@@ -78,6 +80,8 @@ fn process_helper() {
         }
         supervisor::test_prepare(&mut command).unwrap();
         crate::local_engine::windows::initialize().unwrap();
+        // この子プロセスの終了は、worker-pid を読む親の試験側が扱う（常駐の孤児・喪失を再現するため待たない）。
+        #[allow(clippy::zombie_processes)]
         let worker = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",

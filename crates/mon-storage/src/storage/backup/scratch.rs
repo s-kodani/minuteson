@@ -436,6 +436,8 @@ impl Registry {
         self.check_schema(&db)?;
         let id = Uuid::new_v4().to_string();
         let path = self.root.join(format!(".mon-stage-{id}"));
+        // unix では DirBuilderExt::mode が &mut self を要する。Windows では変更しないため警告を抑える。
+        #[cfg_attr(windows, allow(unused_mut))]
         let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
         {
@@ -1026,6 +1028,8 @@ pub(super) fn directories(path: &Path) -> Result<(), String> {
         if let Some(r) = &owner {
             r.check_creation(&context.area, &current)?;
         }
+        // unix では DirBuilderExt::mode が &mut self を要する。Windows では変更しないため警告を抑える。
+        #[cfg_attr(windows, allow(unused_mut))]
         let mut b = std::fs::DirBuilder::new();
         #[cfg(unix)]
         {

@@ -274,8 +274,6 @@ impl SpanAudio {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(unix)]
-    use sha2::{Digest, Sha256};
 
     #[cfg(unix)]
     #[test]

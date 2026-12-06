@@ -5,6 +5,11 @@ pub struct Fixture {
     pub(super) config: PathBuf,
     pub data: PathBuf,
 }
+impl Default for Fixture {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 impl Fixture {
     pub fn new() -> Self {
         let temp = tempfile::tempdir().unwrap();
@@ -20,15 +25,18 @@ impl Fixture {
         let storage = bootstrap.open_storage().unwrap();
         (bootstrap, storage)
     }
+    #[cfg(test)]
     pub(super) fn change_device(&self) {
         self.change_saved_root(|root| {
             root.directory.device += 100;
             root.database.device += 100;
         });
     }
+    #[cfg(test)]
     pub(super) fn change_birth(&self) {
         self.change_saved_root(|root| root.database.birth_ns += 1);
     }
+    #[cfg(test)]
     pub(super) fn change_saved_root(&self, change: impl FnOnce(&mut Root)) {
         let path = self.config.join(NAME);
         let mut doc: Document = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();

@@ -2,7 +2,7 @@
 //! profile application, or permission to silently run a package on startup.
 use crate::storage::Storage;
 #[cfg(all(test, unix))]
-use mon_models::compatibility::{artifact_names, Artifact};
+use mon_models::compatibility::artifact_names;
 use mon_models::compatibility::{settings, CheckState, CheckSummary, ProbeReport};
 use mon_models::package::{Engine, Role};
 use mon_models::placement::{canonical_id, PlacementRecord};

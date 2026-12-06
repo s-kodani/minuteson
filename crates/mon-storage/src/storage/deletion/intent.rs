@@ -490,7 +490,7 @@ impl Prepared {
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
         cancel(check)?;
-        let mut db = storage
+        let db = storage
             .connection
             .lock()
             .map_err(|_| "DBロックを取得できません")?;
@@ -695,7 +695,7 @@ pub(super) fn read(
     operation: &str,
     check: &impl Fn() -> bool,
 ) -> Result<Prepared, String> {
-    let mut db = storage
+    let db = storage
         .connection
         .lock()
         .map_err(|_| "DBロックを取得できません")?;
@@ -712,7 +712,7 @@ pub(super) fn read_keepable(
     operation: &str,
     check: &impl Fn() -> bool,
 ) -> Result<Prepared, String> {
-    let mut db = storage
+    let db = storage
         .connection
         .lock()
         .map_err(|_| "DBロックを取得できません")?;

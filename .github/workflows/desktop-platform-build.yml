@@ -96,8 +96,13 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-          cache-dependency-path: tools/requirements-security.txt
-      - run: python -m pip install -r tools/requirements-security.txt
+          cache-dependency-path: |
+            tools/requirements-security.txt
+            tools/requirements-lint.txt
+      - run: python -m pip install -r tools/requirements-security.txt -r tools/requirements-lint.txt
+      - name: Python lint (ruff)
+        # 設定は ruff.toml。警告は失敗にする。
+        run: ruff check tools tests
       # The tooling tests run the native runner against a synthetic Cargo workspace.
       - name: Install pinned cargo-nextest
         uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
@@ -195,12 +200,14 @@ jobs:
           python -m unittest discover -s tests -p test_mon_windows_build_evidence.py -v
           python -m unittest discover -s tests -p test_mon_windows_installer_publication.py -v
           python -m unittest discover -s tests -p test_mon_windows_unsigned.py -v
-      - name: Frontend tests and build
+      - name: Frontend lint, tests and build
+        # ESLint の警告は失敗にする。app/ のソースの変更は browser ジョブが担当するため、ここで実行する。
         if: matrix.primary
         working-directory: app
         shell: bash
         run: |
           set -euo pipefail
+          npm run lint
           npm test
           npm run build
       - name: Restore browser engine
@@ -350,7 +357,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master（toolchain 入力を使用）
         with:
           toolchain: '1.100.1'
-          components: rustfmt
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         id: rust_cache
         with:
@@ -461,6 +468,18 @@ jobs:
         run: npm ci --prefix app
       - name: Rust formatting
         run: cargo fmt --all --check
+      - name: Rust lint (clippy)
+        # Windows と macOS で cfg が異なるため、両方の OS で実行する。警告は失敗にする。
+        if: matrix.scope == 'desktop'
+        env:
+          TAURI_CONFIG: '{"bundle":{"resources":null,"externalBin":null,"active":false}}'
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Rust lint (clippy, product build)
+        # --all-targets は test-support を有効にするため、製品の構成（ライブラリと実行ファイルだけ）の警告を見つけられない。
+        if: matrix.scope == 'desktop'
+        env:
+          TAURI_CONFIG: '{"bundle":{"resources":null,"externalBin":null,"active":false}}'
+        run: cargo clippy --workspace --locked -- -D warnings
       - name: Install pinned cargo-nextest
         if: matrix.scope == 'desktop'
         uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8

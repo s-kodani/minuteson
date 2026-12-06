@@ -5,6 +5,9 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+[lints]
+workspace = true
+
 [dependencies]
 mon-contracts = { path = "../mon-contracts" }
 serde = { version = "1", features = ["derive"] }

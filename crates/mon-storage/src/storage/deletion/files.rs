@@ -7,8 +7,12 @@ use super::{
 use crate::storage::Storage;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
+use sha2::Digest;
 use std::collections::{BTreeMap, BTreeSet};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 use std::io::Read;
 
 pub(super) const MAX_ENTRIES: usize = 200_000;
@@ -446,8 +450,8 @@ fn walk(
                     registered: records.assets.get(&child_path).cloned(),
                     stage_hint: {
                         let hint = records.flac_files.hint(&child_path, &file)?;
-                        let hint = hint.or_else(|| records.hint(&child_path));
-                        hint
+
+                        hint.or_else(|| records.hint(&child_path))
                     },
                 },
             );

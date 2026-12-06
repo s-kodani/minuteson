@@ -162,6 +162,6 @@ async (page, _capturePath, detailUI) => {
     const box = await modal(title).boundingBox(); check(box.x >= 23.9 && box.x + box.width <= 336.1 && await modal(title).evaluate(e => e.scrollWidth <= e.clientWidth + 1), "close modal clipped on small screen"); await page.screenshot({ path: "application-close-360.png" }); await page.keyboard.press("Escape"); await modal(title).waitFor({ state: "hidden" }); check(await count("finish_main_close") === 0, "layout inspection quit");
     results.push("model preparation closing explains checkpoint retention and fits a 360px viewport");
     return { passed: results.length, results };
-  } catch (cause) { throw Error(`${stage}: ${String(cause)}; body=${await page.locator("body").innerText()}`); }
+  } catch (cause) { throw Error(`${stage}: ${String(cause)}; body=${await page.locator("body").innerText()}`, { cause }); }
   finally { await page.goto("about:blank"); await context.unrouteAll(); await page.setViewportSize({ width: 1280, height: 720 }); }
 }

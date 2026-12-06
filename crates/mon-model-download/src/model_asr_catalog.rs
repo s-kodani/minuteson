@@ -12,6 +12,8 @@ use std::{
     io::{Read, Write},
     path::Path,
 };
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Index {
@@ -20,13 +22,19 @@ struct Index {
     archive_sha256: String,
     files: Vec<PackageFile>,
 }
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 #[derive(Deserialize)]
 pub(crate) struct Choice {
     pub id: String,
+    // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+    #[allow(dead_code)]
     pub label: String,
     pub description: String,
     pub recipe: Recipe,
 }
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 pub(crate) fn options(root: &Path) -> Result<Vec<Choice>, String> {
     let mut source = Source::open(root, "asr-index.json")?;
     let mut bytes = Vec::new();
@@ -71,12 +79,16 @@ pub(crate) fn options(root: &Path) -> Result<Vec<Choice>, String> {
     }
     Ok(choices)
 }
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 pub(crate) fn validate(root: &Path, recipe: &Recipe) -> Result<(), String> {
     if !options(root)?.iter().any(|c| &c.recipe == recipe) {
         return Err("アプリ同梱ASRモデル定義と一致しません".into());
     }
     Ok(())
 }
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 pub(crate) fn fetch(
     root: &Path,
     size: u64,

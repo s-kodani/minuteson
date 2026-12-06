@@ -39,7 +39,7 @@ impl Kept {
             )
             .unwrap();
         let lease = AnalysisController::default()
-            .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+            .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
             .unwrap();
         let parent = uuid::Uuid::new_v4().to_string();
         let policy = audio::intent::Policy {
@@ -174,7 +174,7 @@ impl Kept {
         )
         .unwrap();
         let lease = AnalysisController::default()
-            .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+            .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
             .unwrap();
         assert!(
             prepared
@@ -303,7 +303,7 @@ pub(in crate::storage) fn kept_audio_supersession_kept_only_is_v2_and_never_beco
     drop(db);
     assert!(audio::intent::authorize_review(&f.storage, &f.operation).is_err());
     let lease = AnalysisController::default()
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
     assert!(audio::intent::removal::start(
         &f.storage,
@@ -424,7 +424,7 @@ pub(in crate::storage) fn kept_audio_supersession_cancel_rolls_back_marker_and_f
             &full,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     let mut pending = operations::Prepared::pending(

@@ -227,6 +227,8 @@ fn enqueue_all(f: &Fixture) -> Vec<JobSnapshot> {
     vec![w, d, m]
 }
 
+// unix 専用の保持された試験の補助。現時点では呼び出し元がないため、削除せず警告だけ抑える。
+#[allow(dead_code)]
 pub(super) fn publication_fixture() -> (
     tempfile::TempDir,
     tempfile::TempDir,

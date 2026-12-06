@@ -101,7 +101,7 @@ fn config() -> LlamaConfig {
 }
 fn choice() -> Resolved {
     let c = config();
-    Resolved::Metal { proof:Proof { schema_version:2, engine_sha256:c.executable.sha256,model_sha256:c.model.sha256,context_tokens:40960,gpu_layers:256,device:DEVICE.into(),result:"{\"ok\":true}\n[end of text]".into(),log:format!("llama_prepare_model_devices: using device MTL0 (Apple M1 Max)\nload_tensors: offloaded 256/256 layers to GPU\n") } }
+    Resolved::Metal { proof:Proof { schema_version:2, engine_sha256:c.executable.sha256,model_sha256:c.model.sha256,context_tokens:40960,gpu_layers:256,device:DEVICE.into(),result:"{\"ok\":true}\n[end of text]".into(),log:"llama_prepare_model_devices: using device MTL0 (Apple M1 Max)\nload_tensors: offloaded 256/256 layers to GPU\n".to_string() } }
 }
 #[test]
 fn exact_bytes_and_separate_positive_gpu_proof_are_required() {

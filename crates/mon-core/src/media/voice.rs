@@ -70,7 +70,7 @@ impl VoiceConverter {
         if self.failed
             || self.finished
             || input.is_empty()
-            || input.len() % self.channels != 0
+            || !input.len().is_multiple_of(self.channels)
             || input.len() / self.channels > MAX_INPUT_FRAMES
             || start < 0
             || end <= start
@@ -390,8 +390,7 @@ mod tests {
         assert_eq!(intervals.first().unwrap().0, 1_000_000_000);
         let preceding = intervals
             .iter()
-            .filter(|(start, _)| *start < 1_100_000_000)
-            .last()
+            .rfind(|(start, _)| *start < 1_100_000_000)
             .unwrap();
         let following = intervals
             .iter()

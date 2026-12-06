@@ -1,5 +1,7 @@
 use super::*;
 use crate::audio_import::ImportOptions;
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 use serde_json::{json, Value};
 use std::sync::OnceLock;
 

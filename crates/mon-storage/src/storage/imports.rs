@@ -770,7 +770,7 @@ pub fn import_configured(
     }
 }
 
-#[cfg(all(any(test, feature = "test-support"), unix))]
+#[cfg(all(test, unix))]
 #[path = "import_unix.rs"]
 pub(crate) mod import_unix;
 

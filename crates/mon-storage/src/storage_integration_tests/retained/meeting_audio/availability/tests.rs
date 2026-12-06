@@ -13,12 +13,16 @@ fn diagnostics(storage: &Storage) -> Vec<serde_json::Value> {
         .clone()
 }
 
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 fn insert_scope(db: &Connection, meeting: Option<&str>, target: &str, state: &str) -> String {
     let operation = uuid::Uuid::new_v4().to_string();
     db.execute("INSERT INTO maintenance_operations(id,meeting_id,kind,state,target_manifest_json,target_hash,progress_json,created_at,updated_at) VALUES(?1,?2,'delete_assets',?3,?4,?5,'{}',0,0)", params![operation,meeting,state,target,"a".repeat(64)]).unwrap();
     operation
 }
 
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 fn scope_database() -> Connection {
     let db = Connection::open_in_memory().unwrap();
     // Comparison fixtures deliberately include orphaned/corrupt claims.

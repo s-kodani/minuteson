@@ -264,7 +264,7 @@ fn frame_header(h: [u8; 4]) -> Result<(u32, u32, u64, usize, usize), String> {
         17
     };
     let tag_offset = 4 + if h[1] & 1 == 0 { 2 } else { 0 } + side;
-    if length < 4 || length > 4096 {
+    if !(4..=4096).contains(&length) {
         return Err("MP3フレーム長が不正です".into());
     }
     Ok((rate, channels, frames, length, tag_offset))

@@ -2,7 +2,6 @@
 LunarG's documented copy_only mode supplies the compiler and import library;
 GPU drivers and the user's Vulkan loader are never installed or replaced.
 """
-import os
 from pathlib import Path
 import subprocess
 from mon_windows_parity_assets import Fetch

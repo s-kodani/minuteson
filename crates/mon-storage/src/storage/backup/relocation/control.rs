@@ -124,7 +124,7 @@ impl<'storage> NativeSnapshot<'storage> {
         let mut file = private_file(&path)?;
         file.write_all(&bytes).map_err(|e| e.to_string())?;
         let proof = seal_written_file(&path, file)?;
-        crate::native_fs::sync_path(&self.stage.path())?;
+        crate::native_fs::sync_path(self.stage.path())?;
         let result = ControlHandoff {
             snapshot: self,
             registry,
@@ -295,7 +295,7 @@ impl ControlHandoff<'_, '_> {
         )?;
         drop(db);
         let proof = seal_written_file(&path, file)?;
-        crate::native_fs::sync_path(&self.snapshot.stage.path())?;
+        crate::native_fs::sync_path(self.snapshot.stage.path())?;
         let (size, hash) = relocation_digest(&path, cancelled)?;
         self.verify(cancelled)?;
         Ok(RegistryImage {
@@ -408,7 +408,7 @@ impl RegistryImage {
         {
             return Err("移行用台帳のコピー中に内容・実体が変更されています".into());
         }
-        crate::native_fs::sync_handle(&output).map_err(|e| e.to_string())
+        crate::native_fs::sync_handle(output).map_err(|e| e.to_string())
     }
 }
 

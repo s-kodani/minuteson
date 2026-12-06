@@ -76,22 +76,6 @@ pub(crate) async fn open_backup(window: &WebviewWindow) -> Result<Option<PathBuf
     receive(receiver).await
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cancellation_is_not_an_error_and_relative_paths_are_rejected() {
-        assert_eq!(local_path(None).unwrap(), None);
-        assert!(local_path(Some(FilePath::Path("relative.wav".into()))).is_err());
-        let path = PathBuf::from(r"C:\会議 記録\音声.wav");
-        assert_eq!(
-            local_path(Some(FilePath::Path(path.clone()))).unwrap(),
-            Some(path)
-        );
-    }
-}
-
 /// Directory selection is exposed only through an owned application command.
 pub(crate) async fn pick_directory(
     window: &WebviewWindow,
@@ -107,4 +91,20 @@ pub(crate) async fn pick_directory(
             let _ = send.send(value);
         });
     receive(receiver).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancellation_is_not_an_error_and_relative_paths_are_rejected() {
+        assert_eq!(local_path(None).unwrap(), None);
+        assert!(local_path(Some(FilePath::Path("relative.wav".into()))).is_err());
+        let path = PathBuf::from(r"C:\会議 記録\音声.wav");
+        assert_eq!(
+            local_path(Some(FilePath::Path(path.clone()))).unwrap(),
+            Some(path)
+        );
+    }
 }

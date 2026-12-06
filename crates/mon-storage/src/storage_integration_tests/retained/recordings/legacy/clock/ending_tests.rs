@@ -1,6 +1,8 @@
 use super::tests::{corrected, unpublished, write};
 use crate::playback::PlaybackStore;
 use crate::storage::meeting_playback::{MeetingPlaybackMode, MeetingPlaybackRequest};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 use crate::storage::recordings::{load_session, RecordingConfig};
 use crate::storage::test_support::canonical_document;
 use crate::storage::Storage;

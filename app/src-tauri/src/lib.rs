@@ -3,6 +3,8 @@ mod analysis_worker;
 mod app_updates;
 mod application_close;
 mod audio;
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 pub(crate) use mon_storage::audio_finalization;
 mod audio_import;
 #[cfg(any(target_os = "macos", windows))]
@@ -12,7 +14,6 @@ mod capture_scope;
 mod capture_test;
 mod command_roles;
 mod credits;
-pub(crate) use mon_storage::current_formats;
 mod data_controller;
 mod diarization;
 mod exports;
@@ -57,6 +58,8 @@ mod recording_windows;
 mod recording_writes;
 mod resampling;
 mod residency;
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 use mon_processing::restored_processing;
 #[cfg(target_os = "macos")]
 mod rounded_windows;
@@ -88,7 +91,8 @@ mod windows_integration_tests;
 #[cfg(all(test, target_os = "windows"))]
 mod windows_runtime;
 
-pub(crate) use mon_media::capture_manifest;
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 pub(crate) use mon_media::clock as audio_clock;
 
 #[cfg(test)]
@@ -97,6 +101,8 @@ mod test_support;
 #[cfg(test)]
 mod test_profile_guards {
     #[test]
+    // cfg! の値を固定で検査するのが目的の試験（プロファイルの設定が変わったら落とす）。
+    #[allow(clippy::assertions_on_constants)]
     fn efficient_test_profile_preserves_debug_assertions_and_overflow_panics() {
         assert!(cfg!(debug_assertions));
         assert!(std::panic::catch_unwind(|| debug_assert!(std::hint::black_box(false))).is_err());
@@ -104,7 +110,7 @@ mod test_profile_guards {
             std::hint::black_box(u64::MAX) + std::hint::black_box(1_u64)
         })
         .is_err());
-        use sha2::{Digest, Sha256};
+
         assert_eq!(
             mon_core::hash::sha256_hex(vec![0x5a; 1024 * 1024]),
             "bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
@@ -185,6 +191,8 @@ use recorder::commands::{
 use recorder::RecorderController;
 use recorder_panel::commands::{hide_recorder_panel, open_main_window};
 use recording_confirmation::StopDecisionStore;
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 use recording_confirmation_window::{
     decide_recording_confirmation, get_recording_confirmation, request_recording_confirmation,
 };

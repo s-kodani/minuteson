@@ -42,7 +42,7 @@ impl Fixture {
             .unwrap();
         std::fs::write(directory.join("retained.md"), b"SYNTHETIC PRIVATE TEXT").unwrap();
         let lease = AnalysisController::default()
-            .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+            .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
             .unwrap();
         let operation = uuid::Uuid::new_v4().to_string();
         audio::intent::prepare(
@@ -291,7 +291,7 @@ pub(in crate::storage) fn deletion_relocation_kept_audio_and_meeting_are_preserv
     assert_eq!(f.original(), before);
     assert_eq!(std::fs::read(&f.audio).unwrap(), b"SYNTHETIC AUDIO BODY");
     let lease = AnalysisController::default()
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
     assert!(audio::intent::removal::start(
         &f.storage,
@@ -631,7 +631,7 @@ pub(in crate::storage) fn deletion_relocation_approved_model_root_is_required_fo
         .unwrap();
         let op = uuid::Uuid::new_v4().to_string();
         let lease = AnalysisController::default()
-            .begin_model_deletion(false, false, &crate::storage::test_support::never_cancelled)
+            .begin_model_deletion(false, false, crate::storage::test_support::never_cancelled)
             .unwrap();
         super::super::models::intent::prepare(
             &f.storage,

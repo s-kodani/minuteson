@@ -120,6 +120,8 @@ pub fn parse(bytes: &[u8], first: u64, end: u64) -> Result<Output, String> {
 struct Log {
     path: std::path::PathBuf,
     file: File,
+    // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+    #[allow(dead_code)]
     identity: std::fs::Metadata,
     limit: u64,
 }

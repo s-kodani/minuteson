@@ -398,7 +398,7 @@ fn symlinked_archive_data_is_rejected_but_model_contents_are_never_read() {
     let (b, s, id) = f.prepare();
     std::fs::set_permissions(
         f.data.join("models/large/model.bin"),
-        std::fs::Permissions::from_mode(0),
+        std::fs::Permissions::from_mode(0o0),
     )
     .unwrap();
     let to = destination(&s, &f._temp.path().canonicalize().unwrap(), &id).unwrap();

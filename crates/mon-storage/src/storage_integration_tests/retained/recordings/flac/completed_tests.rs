@@ -72,6 +72,8 @@ pub(crate) fn compact_fixture(gap: bool) -> Fixture {
     fixture
 }
 
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 fn wave(fixture: &Fixture) -> Vec<u8> {
     let plan = fixture
         .storage
@@ -84,6 +86,8 @@ fn wave(fixture: &Fixture) -> Vec<u8> {
     std::fs::read(path).unwrap()
 }
 
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 fn pending_wave(fixture: &Fixture) -> PathBuf {
     let directories: Vec<_> =
         std::fs::read_dir(fixture.base.parent().unwrap().join("meeting-wave"))
@@ -99,6 +103,8 @@ fn pending_wave(fixture: &Fixture) -> PathBuf {
     directory.join(receipt["name"].as_str().unwrap())
 }
 
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 fn assert_no_flac(fixture: &Fixture) {
     fn visit(directory: &Path) {
         for item in std::fs::read_dir(directory).unwrap() {

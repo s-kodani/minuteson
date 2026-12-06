@@ -118,7 +118,7 @@ impl ClockAudio {
         let last_index = self
             .layout
             .spans
-            .partition_point(|span| end - 1 >= frame_at(span.end_us, rate).unwrap_or(u64::MAX));
+            .partition_point(|span| end > frame_at(span.end_us, rate).unwrap_or(u64::MAX));
         if self
             .layout
             .spans

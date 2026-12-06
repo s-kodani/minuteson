@@ -323,7 +323,7 @@ class ReleaseTests(unittest.TestCase):
     def test_entitlement_mismatch_and_extra_debug_or_library_exception_are_rejected(self):
         for value in [{}, {"com.apple.security.get-task-allow": True},
                       {"com.apple.security.device.audio-input": True, "com.apple.security.cs.disable-library-validation": True}]:
-            def command(argv, **kwargs):
+            def command(argv, *, value=value, **kwargs):
                 if "--entitlements" in argv:
                     return plistlib.dumps(value), b""
                 return self.signed(argv, **kwargs)
@@ -588,7 +588,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertFalse((self.root / "distribution/build-result.json").exists())
 
     def test_asr_metadata_alone_cannot_substitute_for_native_certificate_verification(self):
-        runtime = release.asr_module()
+        release.asr_module()
         directory = self.app / "Contents/Resources/asr-runtime"
         index_path = directory / "runtime-index.json"
         index = json.loads(index_path.read_text())

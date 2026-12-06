@@ -85,6 +85,8 @@ pub mod voice;
 pub use analysis::AnalysisPresentation;
 pub use analysis::AnalysisView;
 pub use analysis::{AnalysisInput, UtteranceInput};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 #[cfg(test)]
 pub(crate) use analysis::{AnalysisSpeaker, AnalysisUtterance};
 pub use analysis::{SpeakerInput, SpeakerSegmentInput};
@@ -105,6 +107,8 @@ pub use minutes_preferences::{MinutesPreferences, MinutesPreferencesSnapshot};
 pub use preferences::{AnalysisPreferences, PreferencesSnapshot};
 pub use recordings::valid_microphone_uid;
 pub use recordings::RecordingConfig;
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 #[cfg(test)]
 pub(crate) use revisions::CommittedAnalysis;
 pub use transcription::{RecordedAudioPlan, TrackPlan};

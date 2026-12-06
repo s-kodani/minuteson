@@ -16,8 +16,6 @@ use mon_contracts::ProcessingError;
 pub(crate) use mon_processing::transcription::enqueue_cancellable;
 #[cfg(all(test, windows))]
 pub(crate) use mon_processing::transcription::whisper;
-#[cfg(all(test, target_os = "macos"))]
-pub(crate) use mon_processing::transcription::StartRequest;
 pub(crate) use mon_processing::transcription::{asr, vad};
 #[cfg(test)]
 pub(crate) use mon_processing::transcription::{process, wave};

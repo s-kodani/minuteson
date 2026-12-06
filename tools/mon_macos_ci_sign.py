@@ -75,4 +75,4 @@ if __name__ == "__main__":
     try:
         main()
     except (ValueError, OSError, subprocess.SubprocessError):
-        raise SystemExit("macOS CI signing failed (credentials and command output redacted)")
+        raise SystemExit("macOS CI signing failed (credentials and command output redacted)") from None

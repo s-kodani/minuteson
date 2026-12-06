@@ -131,5 +131,5 @@ async (page, capturePath, detailUI) => {
       await released();results.push(`${platform}: quitting stops an active test and deletes its audio before application close`);
     }
     return {passed:results.length,results};
-  }catch(cause){throw Error(`after ${results.length} cases: ${cause}; body=${await page.locator('body').innerText()}`);}
+  }catch(cause){throw Error(`after ${results.length} cases: ${cause}; body=${await page.locator('body').innerText()}`, { cause });}
 }

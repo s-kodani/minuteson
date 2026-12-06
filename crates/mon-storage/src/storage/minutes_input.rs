@@ -81,6 +81,8 @@ impl Storage {
         })
     }
 
+    // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+    #[allow(dead_code)]
     pub(crate) fn enqueue_markdown_minutes_job_configured(
         &self,
         request: MinutesJobRequest,
@@ -297,7 +299,7 @@ pub(super) fn input_updated(
         apply_edits(&mut view, &draft.payload);
     }
     Ok(working_hash(
-        &tx,
+        tx,
         &view,
         &title,
         created_at,
@@ -448,7 +450,7 @@ pub(super) fn working_hash(
             .ok_or("話者の由来がありません")?;
         speakers.push((lineage, &speaker.label, &speaker.display_name));
     }
-    speakers.sort_by(|a, b| a.0.cmp(&b.0));
+    speakers.sort_by(|a, b| a.0.cmp(b.0));
     let mut utterances = vec![];
     for utterance in &view.utterances {
         let lineage = utterance_lineages

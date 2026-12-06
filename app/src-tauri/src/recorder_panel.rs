@@ -292,8 +292,10 @@ mod tests {
 
     #[test]
     fn only_an_unfocused_active_recording_can_show_the_panel() {
-        let mut snapshot = RecordingSnapshot::default();
-        snapshot.phase = RecordingPhase::Recording;
+        let mut snapshot = RecordingSnapshot {
+            phase: RecordingPhase::Recording,
+            ..Default::default()
+        };
         assert!(wants_panel(&snapshot, false, false, false));
         assert!(!wants_panel(&snapshot, true, false, false));
         assert!(!wants_panel(&snapshot, false, true, false));

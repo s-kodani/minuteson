@@ -156,7 +156,7 @@ pub(in crate::storage) fn root_renewal_native_cold_review_lists_exact_siblings_a
             &operation,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     let mut p = operations::Prepared::pending(

@@ -5,4 +5,6 @@ pub(crate) use mon_models::package::Inspector;
 #[cfg(all(test, windows))]
 pub(crate) use mon_models::package::Source;
 #[cfg(test)]
-pub(crate) use mon_models::package::{Engine, PackageFile, PackageManifest, Role, Target};
+// Windows の試験だけが使う。macOS の試験では参照しない。
+#[cfg_attr(not(windows), allow(unused_imports))]
+pub(crate) use mon_models::package::{Engine, Target};

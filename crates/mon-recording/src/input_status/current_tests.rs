@@ -7,10 +7,10 @@ const OWNER: &str = "735027d4-a03e-43d3-830a-21e767dfaf88";
 fn lane(sequence: u64, input: &str) -> Value {
     let interruptions = sequence / 2 + sequence % 2;
     json!({
-        "state": if sequence % 2 == 0 { "connected" } else { "disconnected" },
+        "state": if sequence.is_multiple_of(2) { "connected" } else { "disconnected" },
         "sourceEpoch": sequence / 2 + 1,
         "interruptions": interruptions,
-        "reason": if sequence % 2 == 0 { Value::Null } else if input == "microphone" {
+        "reason": if sequence.is_multiple_of(2) { Value::Null } else if input == "microphone" {
             json!("device_disconnected")
         } else {
             json!("stream_stopped")

@@ -1,4 +1,6 @@
 use super::*;
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 use crate::audio::VerifiedAudio;
 use mon_media::test_support::caf_fixture;
 

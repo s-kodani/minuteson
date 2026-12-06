@@ -168,6 +168,6 @@ async (page, capturePath, detailUI) => {
     }
     results.push("input preparation remains readable without horizontal clipping in light 1280px and dark 960px layouts");
     return {passed:results.length,results};
-  }catch(cause){throw Error(`${stage}: ${cause}; body=${await page.locator("body").innerText()}`);}
+  }catch(cause){throw Error(`${stage}: ${cause}; body=${await page.locator("body").innerText()}`, { cause });}
   finally{await page.goto("about:blank");await context.unrouteAll();}
 }

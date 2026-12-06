@@ -11,7 +11,7 @@ pub(in crate::storage) mod removing;
 #[cfg(feature = "test-support")]
 fn lease() -> DataMaintenanceLease {
     AnalysisController::default()
-        .begin_model_deletion(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_model_deletion(false, false, crate::storage::test_support::never_cancelled)
         .unwrap()
 }
 fn consent(
@@ -303,7 +303,7 @@ pub(in crate::storage) fn model_deletion_consent_requires_live_lease_even_with_v
     let p = f.preview().unwrap();
     let controller = AnalysisController::default();
     let owner = controller
-        .begin_model_deletion(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_model_deletion(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
     let op = uuid::Uuid::new_v4().to_string();
     let saved = consent(
@@ -348,7 +348,7 @@ pub(in crate::storage) fn model_deletion_consent_requires_live_lease_even_with_v
             &op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     intent::keep_unstarted(
@@ -502,10 +502,10 @@ pub(in crate::storage) fn model_deletion_consent_cold_keep_requires_restart_befo
     let controller = AnalysisController::default();
     controller.require_storage_restart();
     assert!(controller
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .is_err());
     assert!(controller
-        .begin_model_deletion(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_model_deletion(false, false, crate::storage::test_support::never_cancelled)
         .is_err());
     let owner = controller
         .begin_model_deletion_maintenance(
@@ -513,7 +513,7 @@ pub(in crate::storage) fn model_deletion_consent_cold_keep_requires_restart_befo
             &op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     intent::keep_unstarted(
@@ -785,7 +785,7 @@ pub(in crate::storage) fn model_deletion_consent_resume_admission_checks_native_
         (false, false, true),
     ] {
         assert!(controller
-            .begin_model_deletion_maintenance(&f.storage, &op, recording, importing, &|| cancel)
+            .begin_model_deletion_maintenance(&f.storage, &op, recording, importing, || cancel)
             .is_err());
     }
     assert!(controller
@@ -794,7 +794,7 @@ pub(in crate::storage) fn model_deletion_consent_resume_admission_checks_native_
             &uuid::Uuid::new_v4().to_string(),
             false,
             false,
-            &crate::storage::test_support::never_cancelled
+            crate::storage::test_support::never_cancelled
         )
         .is_err());
     let export = controller.begin_export().unwrap();
@@ -804,7 +804,7 @@ pub(in crate::storage) fn model_deletion_consent_resume_admission_checks_native_
             &op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled
+            crate::storage::test_support::never_cancelled
         )
         .is_err());
     drop(export);
@@ -814,7 +814,7 @@ pub(in crate::storage) fn model_deletion_consent_resume_admission_checks_native_
             &op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     assert!(controller
@@ -823,7 +823,7 @@ pub(in crate::storage) fn model_deletion_consent_resume_admission_checks_native_
             &op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled
+            crate::storage::test_support::never_cancelled
         )
         .is_err());
     intent::keep_unstarted(

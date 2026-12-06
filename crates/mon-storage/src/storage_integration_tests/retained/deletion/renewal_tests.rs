@@ -11,11 +11,11 @@ pub(in crate::storage) mod root_renewal_tests;
 #[cfg(feature = "test-support")]
 fn lease() -> DataMaintenanceLease {
     AnalysisController::default()
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap()
 }
 fn snapshot(f: &Fixture) -> (String, String, i64, String) {
-    let mut db = f.storage.connection.lock().unwrap();
+    let db = f.storage.connection.lock().unwrap();
     let (json, hash, consent): (String, String, i64) = db.query_row(
         "SELECT target_manifest_json,target_hash,consent_at FROM maintenance_operations WHERE id=?1",
         params![f.operation], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
@@ -268,7 +268,7 @@ pub(in crate::storage) fn renewal_partial_deletion_requires_separate_unknown_con
     assert_eq!(original, snapshot(&f));
     assert!(!f.file.exists());
     assert!(extra.exists()); // Recording renewed consent does not delete anything.
-    let mut db = f.storage.connection.lock().unwrap();
+    let db = f.storage.connection.lock().unwrap();
     let audit_id = &r.progress.confirmation.as_ref().unwrap().operation_id;
     let audit: (Option<String>, String, String) = db
         .query_row(
@@ -597,7 +597,7 @@ pub(in crate::storage) fn renewal_real_lease_cancellation_overrides_caller_and_r
         let before = r.progress_json().unwrap();
         let analysis = AnalysisController::default();
         let admitted = analysis
-            .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+            .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
             .unwrap();
         if point == "before" {
             analysis.begin_exit().unwrap();
@@ -881,7 +881,7 @@ pub(in crate::storage) fn renewal_many_remaining_files_store_observations_separa
     )
     .unwrap();
     let id = &r.progress.confirmation.as_ref().unwrap().operation_id;
-    let mut db = f.storage.connection.lock().unwrap();
+    let db = f.storage.connection.lock().unwrap();
     let (bytes, paths): (i64,i64) = db.query_row("SELECT length(CAST(target_manifest_json AS BLOB)),(SELECT count(*) FROM maintenance_paths WHERE operation_id=?1) FROM maintenance_operations WHERE id=?1",params![id],|row|Ok((row.get(0)?,row.get(1)?))).unwrap();
     assert!(bytes < 65536);
     assert_eq!(paths, 203);

@@ -22,7 +22,7 @@ struct Fixture {
 fn delete(storage: &Storage, meeting: &str) -> String {
     let analysis = AnalysisController::default();
     let admission = analysis
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
     let mut p = operations::Prepared::fresh(
         storage,
@@ -219,7 +219,7 @@ fn finish_operation(storage: &Storage, operation: &str) {
             operation,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     let mut p = operations::Prepared::pending(
@@ -271,7 +271,7 @@ pub(in crate::storage) fn deletion_startup_canonical_file_completion_keeps_exist
             &f.operation,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     let receipt = completion::read(
@@ -330,7 +330,7 @@ pub(in crate::storage) fn deletion_startup_canonical_file_completion_keeps_exist
             &f.operation,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     assert!(
@@ -614,7 +614,7 @@ pub(in crate::storage) fn deletion_startup_completed_audits_are_verified_against
     .unwrap();
     let analysis = AnalysisController::default();
     let admission = analysis
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
     let mut files = renewal::accept_database(
         f.storage(),
@@ -831,7 +831,7 @@ pub(in crate::storage) fn deletion_startup_current_v3_scope_switch_keeps_reserve
     )
     .unwrap();
     let lease = AnalysisController::default()
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
     renewal::accept(
         storage,
@@ -958,7 +958,7 @@ pub(in crate::storage) fn deletion_startup_reappearance_defers_mutable_recovery_
         (false, false, true),
     ] {
         assert!(controller
-            .begin_deletion_maintenance(f.storage(), &f.operation, recording, importing, &|| {
+            .begin_deletion_maintenance(f.storage(), &f.operation, recording, importing, || {
                 cancelled
             })
             .is_err());
@@ -970,12 +970,12 @@ pub(in crate::storage) fn deletion_startup_reappearance_defers_mutable_recovery_
             &f.operation,
             false,
             false,
-            &crate::storage::test_support::never_cancelled
+            crate::storage::test_support::never_cancelled
         )
         .is_err());
     drop(export);
     let other_work = controller
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
     assert!(controller
         .begin_deletion_maintenance(
@@ -983,7 +983,7 @@ pub(in crate::storage) fn deletion_startup_reappearance_defers_mutable_recovery_
             &f.operation,
             false,
             false,
-            &crate::storage::test_support::never_cancelled
+            crate::storage::test_support::never_cancelled
         )
         .is_err());
     drop(other_work);

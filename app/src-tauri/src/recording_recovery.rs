@@ -1,5 +1,7 @@
 //! Desktop dispatch for recording recovery snapshots and history.
 use mon_recording::recording_recovery::{observe_recorder_state, Events, Reservation, SaveRequest};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 pub(crate) use mon_recording::recording_recovery::{Item, Recovery, Snapshot};
 use tauri::{Emitter, Manager, WebviewWindow};
 
@@ -346,8 +348,10 @@ mod tests {
 
     #[test]
     fn partial_save_warning_updates_the_same_success_history_once() {
-        let mut running = Snapshot::default();
-        running.items = vec![item("one", "running")];
+        let running = Snapshot {
+            items: vec![item("one", "running")],
+            ..Default::default()
+        };
         let mut completed = running.clone();
         completed.phase = "completed".into();
         completed.items[0].phase = "succeeded".into();
@@ -369,8 +373,10 @@ mod tests {
 
     #[test]
     fn skipped_inventory_settles_the_same_queued_history_as_cancelled() {
-        let mut queued = Snapshot::default();
-        queued.items = vec![item("deleted", "queued")];
+        let queued = Snapshot {
+            items: vec![item("deleted", "queued")],
+            ..Default::default()
+        };
         let mut skipped = queued.clone();
         skipped.items[0].phase = "skipped".into();
         let records = history_changes(&queued, &skipped);

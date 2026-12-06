@@ -11,6 +11,11 @@
 - Rust のコードを変更したら、コミットの前に `cargo fmt --all` を実行し、`cargo fmt --all --check` が通ることを確認する。CI の `native` ジョブは整形の差分で失敗する。
 - 別の担当（ワーカー）に作業を指示する場合も、この確認を指示に含め、PR を作る前に結果を確かめる。
 
+## コミット前の静的解析
+
+- Rust を変更したら `make lint-rust`（`cargo clippy --workspace --all-targets --locked -- -D warnings`と、製品の構成の`cargo clippy --workspace --locked -- -D warnings`）、`app/` の TypeScript を変更したら `make lint-app`、`tools/`・`tests/` の Python を変更したら `make lint-python` を実行し、警告が 0 件であることを確認する。CI は警告で失敗する。
+- 警告は直す。警告を消すために、`cfg(test)`・`test-support`・OS 別のコードを削除しない。別の構成で使われる import やコードは、理由を添えた `allow` か `cfg_attr` にする。手順と方針は[開発フローの「静的解析」](docs/guides/development-workflow.md)を参照する。
+
 ## 録音データフロー図の保守
 
 - 録音パイプライン（`probes/windows-capture/`、`probes/macos-capture/Sources/`、`crates/mon-core/src/capture/`、`crates/mon-core/src/media/voice.rs`、`crates/mon-capture-ffi/`、録音の保存・回復処理）のふるまいを変える場合は、同じ作業で[録音データフローのアニメーション](docs/diagrams/recording-flow.html)への影響を確認し、必要なら更新する。draw.io・PNG・[録音の仕様](docs/spec/recording.md)と内容をそろえる。

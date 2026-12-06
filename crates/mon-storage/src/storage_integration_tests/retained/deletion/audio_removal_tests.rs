@@ -9,7 +9,7 @@ use std::cell::Cell;
 #[cfg(feature = "test-support")]
 fn owner() -> DataMaintenanceLease {
     AnalysisController::default()
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap()
 }
 fn prepare_fixture(f: &Fixture, lease: &DataMaintenanceLease) -> String {
@@ -46,7 +46,7 @@ fn resume(f: &Fixture, op: &str) -> DataMaintenanceLease {
             op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap()
 }
@@ -145,7 +145,7 @@ pub(in crate::storage) fn flac_workspace_audio_removal_reopens_after_rename_unli
                 &operation,
                 false,
                 false,
-                &crate::storage::test_support::never_cancelled,
+                crate::storage::test_support::never_cancelled,
             )
             .unwrap();
         assert!(run(
@@ -350,7 +350,7 @@ pub(in crate::storage) fn audio_removal_start_requires_unchanged_consent_real_le
     let f = Fixture::new();
     let controller = AnalysisController::default();
     let lease = controller
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
     let op = prepare_fixture(&f, &lease);
     controller.begin_exit().unwrap();
@@ -728,7 +728,7 @@ fn resume_attempt(f: &Fixture, op: &str) -> Result<DataMaintenanceLease, String>
         op,
         false,
         false,
-        &crate::storage::test_support::never_cancelled,
+        crate::storage::test_support::never_cancelled,
     )
 }
 
@@ -885,7 +885,7 @@ pub(in crate::storage) fn audio_removal_cancelled_shared_owner_cannot_run_even_i
     let f = Fixture::new();
     let c = AnalysisController::default();
     let lease = c
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
     let op = prepare_fixture(&f, &lease);
     start(
@@ -1039,7 +1039,7 @@ pub(in crate::storage) fn audio_removal_sigkill_preserves_exact_reserved_audio_a
                 &op,
                 false,
                 false,
-                &crate::storage::test_support::never_cancelled,
+                crate::storage::test_support::never_cancelled,
             )
             .unwrap();
         let r = run(
@@ -1089,7 +1089,7 @@ pub(in crate::storage) fn audio_removal_crash_child() {
             &op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     run_inner(

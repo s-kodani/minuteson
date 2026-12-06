@@ -7,7 +7,6 @@ use mon_storage::test_support::{
     analysis_flow::*, diarization::extraction_fixture, speaker_completion::UtteranceEdit,
     voice::SpeakerNameEdit,
 };
-use serde_json::Value;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
@@ -609,7 +608,6 @@ fn initial_import_speaker_count_survives_reopen_and_reaches_diarization() {
     let before = s.diarization_preferences().unwrap();
     let options = mon_media::import::ImportOptions {
         num_speakers: Some(5),
-        ..Default::default()
     };
     let (import, _, _) = pending_configured_import(&s, "initial-count", &options);
     s.finalize_audio_import(&import.id).unwrap();

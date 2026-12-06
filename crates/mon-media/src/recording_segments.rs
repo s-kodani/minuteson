@@ -191,7 +191,7 @@ fn open_at(directory: &File, name: &str) -> Result<Option<File>, String> {
         {
             return Err("原PCMの実体・リンク数が不正です".into());
         }
-        return Ok(Some(file));
+        Ok(Some(file))
     }
     #[cfg(unix)]
     {

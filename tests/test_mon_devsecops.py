@@ -34,7 +34,6 @@ import mon_macos_release as mac
 import mon_release as release
 import mon_main_build as main_build
 import mon_store_provenance as provenance
-import mon_updater_artifacts as updater
 import mon_release_artifacts as artifacts
 import mon_security as security
 import mon_store_submission as store
@@ -155,7 +154,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
                 run.assert_not_called()
         for dirty, contained in ((True, True), (False, False), (False, True)):
             calls = []
-            def run(args, **kwargs):
+            def run(args, *, calls=calls, contained=contained, dirty=dirty, **kwargs):
                 calls.append(args)
                 return subprocess.CompletedProcess(args, 0 if args[1] != 'merge-base' or contained else 1,
                                                    ' M unreviewed.py' if args[1] == 'status' and dirty else '')
@@ -235,6 +234,39 @@ class DesktopWorkflowTests(unittest.TestCase):
                 for steps in (capture, updater):
                     self.assertIn("Rust formatting", steps)
                     self.assertNotIn("Quick native Rust tests without packaged resources", steps)
+
+    def test_desktop_scope_runs_clippy_with_warnings_denied_on_both_systems(self):
+        command = "cargo clippy --workspace --all-targets --locked -- -D warnings"
+        for operating_system in ("Windows", "macOS"):
+            with self.subTest(os=operating_system):
+                for scope, expected in (("desktop", True), ("capture", False), ("updater", False)):
+                    commands = [step.get("run", "") for step in self.native_steps(
+                        operating_system=operating_system, native_scope=scope)]
+                    self.assertEqual(command in commands, expected, scope)
+        for job in ("browser", "native"):
+            toolchains = [step for step in self.workflow["jobs"][job]["steps"]
+                          if step.get("uses", "").startswith("dtolnay/rust-toolchain@")]
+            self.assertTrue(toolchains)
+            if job == "native":
+                for step in toolchains:
+                    self.assertEqual(step["with"]["components"], "rustfmt, clippy")
+
+    def test_python_and_typescript_lint_run_in_ci_with_pinned_tools(self):
+        repository = Path(__file__).resolve().parents[1]
+        python_steps = self.workflow["jobs"]["python"]["steps"]
+        install = next(step for step in python_steps if "requirements-lint.txt" in step.get("run", ""))
+        lint = next(step for step in python_steps if step.get("name") == "Python lint (ruff)")
+        self.assertLess(python_steps.index(install), python_steps.index(lint))
+        self.assertEqual(lint["run"], "ruff check tools tests")
+        requirements = (repository / "tools/requirements-lint.txt").read_text(encoding="utf8")
+        self.assertRegex(requirements, r"(?m)^ruff==\d+\.\d+\.\d+ \\$")
+        self.assertIn("--hash=sha256:", requirements)
+        browser = {step.get("name"): step for step in self.workflow["jobs"]["browser"]["steps"]}
+        self.assertIn("npm run lint", browser["Frontend lint, tests and build"]["run"])
+        manifest = json.loads((repository / "app/package.json").read_text(encoding="utf8"))
+        for name in ("eslint", "@eslint/js", "typescript-eslint", "globals"):
+            self.assertRegex(manifest["devDependencies"][name], r"^\d+\.\d+\.\d+$", name)
+        self.assertEqual(manifest["scripts"]["lint"], "eslint .")
 
     def test_native_cache_is_exact_and_only_successful_trusted_main_jobs_save(self):
         context = {"github.ref": "refs/heads/main", "github.workflow": "Desktop platform validation",
@@ -389,7 +421,7 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.assertEqual(commands.count('tauri:windows:store:build'), 1)
         self.assertLess(commands.index('collect --flavor windows'), commands.index('tauri:windows:store:build'))
         self.assertIn('--suite full', commands)
-        self.assertNotIn('--all-targets', commands)
+        self.assertNotRegex(commands, r'mon_ci_native_tests\.py[^\n]*--all-targets')
         uploads = [step['with'] for step in steps if step.get('uses', '').startswith('actions/upload-artifact@')]
         for name in ('release-windows', 'release-store'):
             upload = next(item for item in uploads if item['name'] == name)
@@ -448,7 +480,8 @@ class DesktopWorkflowTests(unittest.TestCase):
     def test_required_browser_check_failure_cannot_be_masked_by_a_later_success(self):
         cases = (
             ('Check generated command contracts', 'python tools/mon_contracts.py --check', 'python tools/mon_model_catalog.py --check'),
-            ('Frontend tests and build', 'npm test', 'npm run build'),
+            ('Frontend lint, tests and build', 'npm run lint', 'npm test'),
+            ('Frontend lint, tests and build', 'npm test', 'npm run build'),
         )
         for name, check, later in cases:
             with self.subTest(step=name):
@@ -478,7 +511,7 @@ class DesktopWorkflowTests(unittest.TestCase):
         for name in ('Check generated command contracts', 'Check generated IPC types and validators',
                      'Check application permissions and platform configuration',
                      'Dependency notice generation tests', 'Installer identity and safe publication tests',
-                     'Frontend tests and build'):
+                     'Frontend lint, tests and build'):
             self.assertEqual(steps[name]['if'], 'matrix.primary', name)
         for name in ('Install frontend dependencies', 'Install browser engine'):
             self.assertNotIn('primary', str(steps[name].get('if', '')), name)

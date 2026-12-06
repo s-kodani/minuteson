@@ -267,7 +267,7 @@ class NativeFailureReportTests(unittest.TestCase):
     def test_each_failed_phase_preserves_prior_results_and_stops_later_models(self):
         for phase in ('acquisition', 'verification', 'extraction', 'direct', 'resident'):
             calls = []
-            def check(choice, root, fetch, models, worker, metal, metrics):
+            def check(choice, root, fetch, models, worker, metal, metrics, *, calls=calls, phase=phase):
                 calls.append(root)
                 if len(calls) == 1:
                     return dict(directSeconds=0.1, residentThreeRequestsSeconds=0.2)

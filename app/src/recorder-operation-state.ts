@@ -49,6 +49,6 @@ export async function relayOperation(bridge: OperationBridge, source: OperationS
     if (!active()) return null;
     const reread = checkedOperations(await bridge.read());
     if (reread.entries.find(e => e.source === source)?.message === message) return reread;
-    throw Error(`操作結果は保持しています。通知の共有状態を確認してください: ${String(cause)}`);
+    throw Error(`操作結果は保持しています。通知の共有状態を確認してください: ${String(cause)}`, { cause });
   }
 }

@@ -143,7 +143,7 @@ export class RecoverableRead<T=unknown>{
       return false;
     }
     if(meta.revision<=this.floor)return false;
-    let accepted=false;
+    let accepted:boolean;
     try{accepted=this.session.accept(value,requestedAt);}catch(error){
       this.readError=error;
       this.failed=true;

@@ -1,6 +1,5 @@
 """Main output selection keeps the locally tested source and build immutable."""
 from copy import deepcopy
-import json
 import os
 from pathlib import Path
 import sys

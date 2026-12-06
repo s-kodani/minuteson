@@ -26,6 +26,8 @@ pub struct OptionView {
     token_limits: Option<TokenLimits>,
     license_summary: crate::model_license::LicenseSummary,
 }
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 fn options() -> Result<Vec<OptionView>, String> {
     let choices: Vec<Choice> =
         serde_json::from_str(include_str!("../../../app/model-catalog/macos.json"))

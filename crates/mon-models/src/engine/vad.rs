@@ -28,13 +28,13 @@ impl Default for VadOptions {
 impl VadOptions {
     pub fn validate(&self) -> Result<(), String> {
         if !(10..=990).contains(&self.threshold_milli)
-            || self.threshold_milli % 10 != 0
+            || !self.threshold_milli.is_multiple_of(10)
             || !(1..=5000).contains(&self.min_speech_duration_ms)
             || !(1..=5000).contains(&self.min_silence_duration_ms)
             || !(1..=120).contains(&self.max_speech_duration_s)
             || self.speech_pad_ms > 1000
             || self.samples_overlap_ms > 1000
-            || self.samples_overlap_ms % 10 != 0
+            || !self.samples_overlap_ms.is_multiple_of(10)
             || self.min_speech_duration_ms > self.max_speech_duration_s * 1000
         {
             return Err("VADの数値が入力範囲外か、最小発話時間が最大発話区間を超えています".into());
@@ -64,9 +64,11 @@ mod tests {
     use super::*;
     #[test]
     fn vad_settings_reject_invalid_combinations_and_preserve_disabled_values() {
-        let mut v = VadOptions::default();
-        v.enabled = false;
-        v.threshold_milli = 990;
+        let v = VadOptions {
+            enabled: false,
+            threshold_milli: 990,
+            ..Default::default()
+        };
         v.validate().unwrap();
         for field in 0..8 {
             let mut bad = v;

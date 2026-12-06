@@ -10,6 +10,8 @@ use std::time::Duration;
 pub(super) mod citations;
 pub(super) mod format;
 
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 pub(crate) use mon_core::job::minutes::{
     schema, system, PromptVersion, CITATION_MARKER_RULE, CONCISE_SYSTEM,
 };
@@ -33,6 +35,8 @@ pub(crate) fn text(value: Value) -> Result<String, String> {
     Ok(markdown)
 }
 
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 pub(crate) fn run(
     config: &LlamaConfig,
     directory: &Path,

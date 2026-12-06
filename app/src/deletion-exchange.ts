@@ -30,10 +30,10 @@ export class DeletionExchange {
     catch (cause) {
       if (operationNotStarted(cause, this.notStartedCode)) {
         this.choice.current = null; this.setUnknown(false); notStarted?.();
-        throw Error(operationFailureMessage(cause, this.notStartedCode));
+        throw Error(operationFailureMessage(cause, this.notStartedCode), { cause });
       }
       this.setUnknown(true);
-      throw Error(`確認の受付を確定できません。削除は実行せず、同じ確認の状態を読み直してください: ${errorMessage(cause)}`);
+      throw Error(`確認の受付を確定できません。削除は実行せず、同じ確認の状態を読み直してください: ${errorMessage(cause)}`, { cause });
     }
   };
   send = async (request: DataRequest, revision: number, action: () => Promise<void>, notStarted?: () => void) => {
@@ -42,10 +42,10 @@ export class DeletionExchange {
     catch (cause) {
       if (operationNotStarted(cause, this.notStartedCode)) {
         this.pending.current = null; this.setUnknown(false); notStarted?.();
-        throw Error(operationFailureMessage(cause, this.notStartedCode));
+        throw Error(operationFailureMessage(cause, this.notStartedCode), { cause });
       }
       this.setUnknown(true);
-      throw Error(`受付結果を確定できません。別の削除を始めず、同じ操作の結果を確認してください: ${errorMessage(cause)}`);
+      throw Error(`受付結果を確定できません。別の削除を始めず、同じ操作の結果を確認してください: ${errorMessage(cause)}`, { cause });
     }
   };
   reconcile = (snapshot: DataSnapshot, confirmation: string | undefined, matchesReview: (snapshot: DataSnapshot, choice: DeletionChoice) => boolean): boolean => {

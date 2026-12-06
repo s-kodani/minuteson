@@ -15,7 +15,6 @@ import subprocess
 import sys
 import tempfile
 import tarfile
-import urllib.request
 import zipfile
 # Support both direct CLI execution and file-based release/test imports.
 import importlib.util

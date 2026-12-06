@@ -2,6 +2,8 @@
 use super::*;
 use crate::storage::backup::relocation::direct::{Destination, Inventory};
 
+// 短命で数の少ない値のため、Box による間接参照は不要。変形の構築・照合の箇所を広く変えずに済ませる。
+#[allow(clippy::large_enum_variant)]
 pub enum Prepared {
     New(NewMove),
     Pending(Box<super::move_recovery::Review>),
@@ -23,7 +25,7 @@ impl Prepared {
         match self {
             Self::New(p) => p.refresh(b, s, cancelled, progress),
             Self::Pending(p) => {
-                *p = Box::new(b.prepare_pending_move(s, cancelled, progress)?);
+                **p = b.prepare_pending_move(s, cancelled, progress)?;
                 Ok(())
             }
         }

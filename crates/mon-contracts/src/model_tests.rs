@@ -1,6 +1,8 @@
 use crate::{PackageManifest, Recipe};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
+use sha2::Digest;
 
 #[test]
 fn recipe_and_manifest_bytes_retain_the_legacy_golden_hashes() {

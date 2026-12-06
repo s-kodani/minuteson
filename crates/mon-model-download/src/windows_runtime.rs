@@ -71,4 +71,6 @@ pub fn fetch(
     source.verify()?;
     output.sync_all().map_err(|e| e.to_string())
 }
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 pub(crate) const URI: &str = BUNDLED_WINDOWS;

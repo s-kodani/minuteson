@@ -1,5 +1,7 @@
 //! Durable meeting storage and the native admission around it.
 
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 pub(crate) use mon_core::observation as operation_observation;
 pub(crate) use mon_media::audio;
 pub(crate) use mon_media::capture_manifest;
@@ -8,6 +10,8 @@ pub(crate) use mon_media::import as audio_import;
 pub(crate) use mon_media::input_levels;
 #[cfg(any(unix, windows))]
 pub(crate) use mon_media::recording_segments;
+// 試験でだけ使う。
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) use mon_models::package as model_inspection;
 pub(crate) use mon_native::fs as native_fs;
 #[cfg(windows)]

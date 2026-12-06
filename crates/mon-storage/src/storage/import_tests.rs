@@ -1,6 +1,8 @@
 use super::*;
 use crate::audio_import;
 use mon_media::test_support::caf_fixture;
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 use std::cell::Cell;
 
 #[test]
@@ -54,6 +56,8 @@ fn info() -> AudioInfo {
         duration_us: 4_000_000,
     }
 }
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 fn wav() -> Vec<u8> {
     wav_for(&info())
 }
@@ -467,6 +471,8 @@ fn saving_observations_follow_boundaries_and_finish_short_output_frame_progress(
         160
     );
 }
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 fn count(s: &Storage, table: &str, meeting: &str) -> i64 {
     s.connection
         .lock()
@@ -479,6 +485,8 @@ fn count(s: &Storage, table: &str, meeting: &str) -> i64 {
         .unwrap()
 }
 
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 fn options() -> audio_import::ImportOptions {
     audio_import::ImportOptions { num_speakers: None }
 }
@@ -939,7 +947,7 @@ fn compact_import_upgrade_retains_old_pcm_until_commit_and_resumes_without_reenc
         .is_ok());
 }
 
-#[cfg(unix)]
+#[cfg(all(test, unix))]
 fn fake_helper(root: &Path) -> Fingerprint {
     use std::os::unix::fs::PermissionsExt;
     let wav = root.join("fixture.wav");
@@ -1227,13 +1235,11 @@ fn initial_import_rejects_out_of_range_speaker_counts_before_saving() {
     for count in [0, 101, u32::MAX] {
         let configured = audio_import::ImportOptions {
             num_speakers: Some(count),
-            ..Default::default()
         };
         assert!(configured.validate().is_err());
     }
     let configured = audio_import::ImportOptions {
         num_speakers: Some(5),
-        ..Default::default()
     };
     let (import, _, _) = pending_configured(&s, "count-replay", &configured);
     assert_eq!(

@@ -1,8 +1,12 @@
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 use super::*;
 use crate::storage::recordings::{load_session, tests::saved_probe_fixture};
 use crate::storage::test_support::canonical_document;
 use crate::storage::Storage;
 use serde_json::{json, Value};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 use sha2::Digest;
 use std::path::{Path, PathBuf};
 
@@ -352,7 +356,7 @@ fn corrected_capture_gaps_are_saved_as_missing_time_and_only_known_runs_are_play
         4000000
     );
     let db = storage.connection.lock().unwrap();
-    let (track, first, last, reason, recovered): (String, i64, i64, String, i64) = db
+    let (_track, first, last, reason, recovered): (String, i64, i64, String, i64) = db
         .query_row(
             "SELECT track_id,start_us,end_us,reason_code,recovered FROM audio_gaps",
             [],

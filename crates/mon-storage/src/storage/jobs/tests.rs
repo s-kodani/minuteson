@@ -78,7 +78,7 @@ fn notification_jobs_cross_meetings_and_keep_watched_terminal_work_beyond_histor
         .finish_job(&active.id, 0, "cancelled", None)
         .unwrap();
     assert!(storage
-        .notification_jobs(&[active.id.clone()])
+        .notification_jobs(std::slice::from_ref(&active.id))
         .unwrap()
         .iter()
         .any(|row| row.job.id == active.id && row.job.state == "cancelled"));

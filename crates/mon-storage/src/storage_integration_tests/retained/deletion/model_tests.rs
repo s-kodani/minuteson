@@ -5,6 +5,8 @@ use mon_models::manifest::MANIFEST;
 use mon_models::package::{
     self as model_inspection, Engine, PackageFile, PackageManifest, Role, Target,
 };
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 use std::{cell::Cell, path::PathBuf};
 
 #[path = "model_intent_tests.rs"]
@@ -162,6 +164,12 @@ impl Fixture {
         } else {
             self.root.join(&self.package).join(relative)
         }
+    }
+}
+
+impl Default for Fixture {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

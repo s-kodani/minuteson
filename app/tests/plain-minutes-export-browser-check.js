@@ -1,4 +1,4 @@
-async (page,capturePath) => {
+async (page,_capturePath) => {
   const results=[],check=(ok,message)=>{if(!ok)throw Error(message);};
   const panel=()=>page.getByRole("region",{name:"議事録",exact:true});
   const button=label=>panel().getByRole("button",{name:label,exact:true});

@@ -1,6 +1,10 @@
 use super::database::*;
 use crate::storage::{current_minutes_fixture as minutes_fixture, Storage};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 use rusqlite::{config::DbConfig, params, Connection};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 use std::cell::Cell;
 
 pub(super) struct Fixture {

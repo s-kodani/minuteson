@@ -7,8 +7,7 @@ async (page, capturePath, detailUI) => {
   const refresh=()=>page.getByRole("button",{name:"アプリ一覧を再確認",exact:true,includeHidden:true});
   const details=()=>page.getByRole("region",{name:"PC音声の取得設定",exact:true});
   const begin=async()=>{await start().click();};
-  const section=()=>page.getByRole("region",{name:"録音の入力準備",exact:true});
-  const modal=()=>page.getByRole("dialog",{name:"選択した会議の録音を開始しますか？",exact:true});
+    const modal=()=>page.getByRole("dialog",{name:"選択した会議の録音を開始しますか？",exact:true});
   const accept=()=>modal().getByRole("button",{name:"録音を開始する",exact:true});
   const count=command=>page.evaluate(c=>window.closeFixture.calls.filter(x=>x.command===c).length,command);
   const boot=async()=>{
@@ -116,6 +115,6 @@ async (page, capturePath, detailUI) => {
     }
     results.push("production application scope is readable in light 1280px and dark 960px layouts without horizontal overflow");
     return {passed:results.length,results};
-  }catch(cause){throw Error(`${stage}: ${cause}; body=${await page.locator("body").innerText()}`);}
+  }catch(cause){throw Error(`${stage}: ${cause}; body=${await page.locator("body").innerText()}`, { cause });}
   finally{await page.goto("about:blank");await context.unrouteAll();}
 }

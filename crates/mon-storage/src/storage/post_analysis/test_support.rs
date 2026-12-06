@@ -31,7 +31,7 @@ pub fn seed_completion_intent(
         .unwrap();
         record_fixed(
             &tx,
-            &meeting,
+            meeting,
             spec.input_analysis_id.as_deref().unwrap(),
             true,
             Ok(Execution {

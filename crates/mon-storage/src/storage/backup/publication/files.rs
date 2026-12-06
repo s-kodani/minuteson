@@ -42,6 +42,8 @@ fn sync_directory(path: &Path) -> Result<(), String> {
 impl<'a> Installed<'a> {
     fn create_directory(&mut self, path: PathBuf) -> Result<(), String> {
         directory(path.parent().ok_or("追加復元の親パスがありません")?)?;
+        // unix では DirBuilderExt::mode が &mut self を要する。Windows では変更しないため警告を抑える。
+        #[cfg_attr(windows, allow(unused_mut))]
         let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
         {

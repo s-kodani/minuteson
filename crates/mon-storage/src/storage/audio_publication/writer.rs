@@ -171,6 +171,8 @@ impl Pending {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+    #[allow(unused_imports)]
     use sha2::{Digest, Sha256};
     use std::io::Write;
 

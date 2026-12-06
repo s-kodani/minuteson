@@ -152,10 +152,10 @@ impl OwnedCommand {
                 let _ = child.wait();
                 return Err(error);
             }
-            return Ok(ManagedChild {
+            Ok(ManagedChild {
                 child,
                 job: Some(job),
-            });
+            })
         }
         #[cfg(not(target_os = "windows"))]
         let child = self.command.spawn()?;

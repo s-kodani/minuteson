@@ -5,6 +5,9 @@ version = "1.1.1"
 description = "Local meeting recording and minutes"
 edition = "2021"
 
+[lints]
+workspace = true
+
 [lib]
 name = "mon_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]

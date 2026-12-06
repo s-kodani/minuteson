@@ -89,7 +89,7 @@ fn windows_parity_audio_deletion_and_deleted_audio_backup_roundtrip_keep_meeting
     let source = root.join("外部原本.wav");
     std::fs::write(&source, b"external original remains").unwrap();
     let storage = Storage::open(root.join("data")).unwrap();
-    let (import, base, _) = test_support::pending_audio_import(&storage, "audio-delete");
+    let (import, _base, _) = test_support::pending_audio_import(&storage, "audio-delete");
     storage.finalize_audio_import(&import.id).unwrap();
     let controller = mon_admission::Admission::default();
     let lease = controller
