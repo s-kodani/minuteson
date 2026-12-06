@@ -87,6 +87,8 @@ pub struct Checkpoint {
     pub audio: Option<AudioProof>,
 }
 
+// 試験用（test・test-support）でだけ使う。製品の構成では使われない。
+#[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
 struct Chunk {
     id: String,
     // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
@@ -97,6 +99,8 @@ struct Chunk {
     stamp: Stamp,
     receipt: Stamp,
 }
+// 試験用（test・test-support）でだけ使う。製品の構成では使われない。
+#[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
 struct Track {
     // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
     #[allow(dead_code)]
@@ -105,6 +109,8 @@ struct Track {
     directory: Directory,
     chunks: Vec<Chunk>,
 }
+// 試験用（test・test-support）でだけ使う。製品の構成では使われない。
+#[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
 pub(super) struct Publication {
     root: Directory,
     plan_name: &'static str,
@@ -127,6 +133,8 @@ fn uuid(value: &str) -> bool {
     crate::input_levels::valid_owner(value)
 }
 impl Publication {
+    // 試験用（test・test-support）でだけ使う。製品の構成では使われない。
+    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     pub(super) fn prepare_completed(
         storage: &Storage,
         base: &Path,
@@ -169,6 +177,8 @@ impl Publication {
         )
     }
 
+    // 試験用（test・test-support）でだけ使う。製品の構成では使われない。
+    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     pub(super) fn prepare_recovery(
         storage: &Storage,
         base: &Path,
@@ -236,6 +246,8 @@ impl Publication {
         )
     }
 
+    // 試験用（test・test-support）でだけ使う。製品の構成では使われない。
+    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     fn prepare_groups(
         storage: &Storage,
         base: &Path,
@@ -385,6 +397,8 @@ impl Publication {
         Ok(result)
     }
 
+    // 試験用（test・test-support）でだけ使う。製品の構成では使われない。
+    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     pub(super) fn recovery_document(
         &mut self,
         storage: &Storage,
@@ -434,6 +448,8 @@ impl Publication {
             hash: hash(&bytes),
         })
     }
+    // 試験用（test・test-support）でだけ使う。製品の構成では使われない。
+    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     pub(super) fn verify(&self, storage: &Storage) -> Result<(), String> {
         storage.require_data_writable()?;
         storage.managed_anchor.verify()?;
@@ -558,6 +574,8 @@ impl Publication {
     }
 }
 
+// 試験用（test・test-support）でだけ使う。製品の構成では使われない。
+#[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
 fn convert(
     storage: &Storage,
     directory: &Directory,
@@ -579,6 +597,8 @@ fn convert(
     )
 }
 
+// 試験用（test・test-support）でだけ使う。製品の構成では使われない。
+#[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
 fn convert_inner(
     storage: &Storage,
     directory: &Directory,
@@ -813,6 +833,8 @@ fn convert_inner(
 /// JSON is not authentication that arbitrary valid FLAC came from this input.
 /// Reconcile all decoded samples with pinned raw PCM and its defined 24-bit
 /// quantization, including when resuming a previously published checkpoint.
+// 試験用（test・test-support）でだけ使う。製品の構成では使われない。
+#[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
 fn verify_derived_audio(
     storage: &Storage,
     file: &File,

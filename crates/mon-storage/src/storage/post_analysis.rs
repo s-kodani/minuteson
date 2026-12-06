@@ -34,6 +34,8 @@ macro_rules! intent_types {
         $visibility struct Intent {
             pub id: String,
             pub meeting_id: String,
+            // 試験用（test・test-support）でだけ使う。製品の構成では使われない。
+            #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
             pub analysis_id: String,
             pub current_analysis_id: String,
             pub working_hash: String,

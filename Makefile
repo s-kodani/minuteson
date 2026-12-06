@@ -122,9 +122,11 @@ check-microphone-recovery: prepare-capture-core
 test:
 	python3 -m unittest discover -s tests -v
 
-# clippy の警告は失敗にする。CI の native ジョブ（Windows・macOS）と同じ実行。
+# clippy の警告は失敗にする。CI の native ジョブ（Windows・macOS）と同じ2回の実行。
+# --all-targets は test-support を有効にするため、製品の構成（test-support なし）は2回目で確かめる。
 lint-rust:
 	cargo clippy --workspace --all-targets --locked -- -D warnings
+	cargo clippy --workspace --locked -- -D warnings
 
 # ESLint の警告は失敗にする（app/eslint.config.mjs）。CI の browser ジョブ（Frontend lint, tests and build）と同じ実行。
 lint-app:

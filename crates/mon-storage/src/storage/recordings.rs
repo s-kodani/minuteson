@@ -231,6 +231,8 @@ impl Storage {
             }))
     }
 
+    // 試験用（test・test-support）でだけ使う。製品の構成では使われない。
+    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     pub(crate) fn recover_completed_recordings(&self) -> Result<Vec<String>, String> {
         self.recover_recordings_observed(&|_| {}, &|_| {})
     }
@@ -268,6 +270,8 @@ impl Storage {
         self.verify_canonical_audio(meeting, cancelled)?;
         complete()
     }
+    // 試験用（test・test-support）でだけ使う。製品の構成では使われない。
+    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     pub(crate) fn recover_recordings_observed(
         &self,
         inventory: &impl Fn(Vec<crate::recording_recovery::Item>),

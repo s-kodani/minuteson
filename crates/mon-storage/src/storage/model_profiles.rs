@@ -750,6 +750,8 @@ impl Storage {
             })
             .collect()
     }
+    // 試験用（test・test-support）でだけ使う。製品の構成では使われない。
+    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     pub(crate) fn preview_model_profile_with_tuning(
         &self,
         name: ProfileName,

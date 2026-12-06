@@ -13,7 +13,7 @@
 
 ## コミット前の静的解析
 
-- Rust を変更したら `make lint-rust`（`cargo clippy --workspace --all-targets --locked -- -D warnings`）、`app/` の TypeScript を変更したら `make lint-app`、`tools/`・`tests/` の Python を変更したら `make lint-python` を実行し、警告が 0 件であることを確認する。CI は警告で失敗する。
+- Rust を変更したら `make lint-rust`（`cargo clippy --workspace --all-targets --locked -- -D warnings`と、製品の構成の`cargo clippy --workspace --locked -- -D warnings`）、`app/` の TypeScript を変更したら `make lint-app`、`tools/`・`tests/` の Python を変更したら `make lint-python` を実行し、警告が 0 件であることを確認する。CI は警告で失敗する。
 - 警告は直す。警告を消すために、`cfg(test)`・`test-support`・OS 別のコードを削除しない。別の構成で使われる import やコードは、理由を添えた `allow` か `cfg_attr` にする。手順と方針は[開発フローの「静的解析」](docs/guides/development-workflow.md)を参照する。
 
 ## 録音データフロー図の保守

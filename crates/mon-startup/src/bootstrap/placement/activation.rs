@@ -1,7 +1,11 @@
 //! Selection precedes first-launch admission. Only the owned placement journal
 //! records admission; bootstrap contains no user-supplied "verified" flag.
 use super::*;
-use crate::storage::{backup::relocation::control::ControlHandoff, placement::HistoryAdmission};
+use crate::storage::placement::HistoryAdmission;
+// 再起動の試験用の関数（activate_for_restart）でだけ使う。
+#[cfg(any(test, feature = "test-support"))]
+use crate::storage::backup::relocation::control::ControlHandoff;
+#[cfg(any(test, feature = "test-support"))]
 use std::sync::atomic::Ordering;
 
 pub(super) const ADMISSION_SCHEMA: &str = "

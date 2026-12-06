@@ -10,6 +10,8 @@ pub(crate) use mon_media::import as audio_import;
 pub(crate) use mon_media::input_levels;
 #[cfg(any(unix, windows))]
 pub(crate) use mon_media::recording_segments;
+// 試験でだけ使う。
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) use mon_models::package as model_inspection;
 pub(crate) use mon_native::fs as native_fs;
 #[cfg(windows)]

@@ -96,6 +96,8 @@ pub fn prepare_installed(root: &Path, engine: &str) -> Result<Option<Snapshot>, 
     }
 }
 
+// Windows の製品では使わない（Windows 以外の分岐と試験が使う）。
+#[cfg_attr(windows, allow(dead_code))]
 fn prepare_bundled(root: &Path, engine: &str, bundle: &Path) -> Result<Snapshot, String> {
     let mut bytes = Vec::new();
     File::open(bundle.join("runtime-index.json"))
