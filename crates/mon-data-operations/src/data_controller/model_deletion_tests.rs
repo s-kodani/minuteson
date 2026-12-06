@@ -1,6 +1,7 @@
 //! Shared controller with real maintenance leases and synthetic, private fixtures.
 use super::*;
-use crate::analysis_worker::data_maintenance::DataMaintenanceLease;
+use mon_admission::data_maintenance::DataMaintenanceLease;
+use mon_admission::Admission as AnalysisController;
 use mon_storage::test_support::model_deletion::Fixture as Model;
 
 struct Fixture {

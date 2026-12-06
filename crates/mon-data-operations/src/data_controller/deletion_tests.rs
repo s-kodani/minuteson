@@ -1,4 +1,5 @@
 use super::*;
+use mon_admission::Admission as AnalysisController;
 
 #[test]
 fn cold_deletion_native_resume_keeps_only_the_confirmed_meeting_protected() {

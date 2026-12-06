@@ -1008,7 +1008,7 @@ class RustShadowScopeTests(unittest.TestCase):
         self.assertTrue(shared["run"].startswith(
             "python tools/mon_ci_rust_shadow.py shared cargo test --workspace --exclude mon-desktop "
             "--exclude mon-storage --exclude mon-startup --exclude mon-processing "
-            "--exclude mon-integration-tests --locked --lib "))
+            "--exclude mon-integration-tests --exclude mon-data-operations --locked --lib "))
         # The shared step leaves out exactly the libraries that run with suite selection.
         from mon_ci_native_tests import DEDICATED_PACKAGES
         self.assertEqual(set(re.findall(r"--exclude (\S+)", shared["run"])),

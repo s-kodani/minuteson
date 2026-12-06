@@ -293,9 +293,10 @@ class RepositoryGraphTests(unittest.TestCase):
                          {"mon-processing", "mon-integration-tests", "mon-desktop"})
         self.assertEqual(self.selected("crates/mon-storage"),
                          {"mon-storage", "mon-processing", "mon-startup", "mon-recording", "mon-admission",
-                          "mon-integration-tests", "mon-desktop"})
+                          "mon-data-operations", "mon-integration-tests", "mon-desktop"})
         self.assertEqual(self.selected("crates/mon-admission"),
-                         {"mon-admission", "mon-startup", "mon-integration-tests", "mon-desktop"})
+                         {"mon-admission", "mon-startup", "mon-data-operations",
+                          "mon-integration-tests", "mon-desktop"})
         # Only tests live in the harness, so nothing else depends on it.
         self.assertEqual(self.selected("crates/mon-integration-tests"), {"mon-integration-tests"})
         self.assertEqual(self.selected("app/src-tauri"), {"mon-desktop"})

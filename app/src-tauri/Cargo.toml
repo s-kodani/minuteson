@@ -16,6 +16,7 @@ tauri-build = { version = "2", features = [] }
 mon-admission = { path = "../../crates/mon-admission" }
 mon-contracts = { path = "../../crates/mon-contracts" }
 mon-core = { path = "../../crates/mon-core" }
+mon-data-operations = { path = "../../crates/mon-data-operations" }
 mon-media = { path = "../../crates/mon-media" }
 mon-models = { path = "../../crates/mon-models" }
 mon-native = { path = "../../crates/mon-native" }

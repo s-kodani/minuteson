@@ -38,7 +38,8 @@ class RustTestInventoryTests(unittest.TestCase):
 
     def test_every_library_the_ci_entry_runs_alone_is_run_alone_here_too(self):
         names = list(runner.native.DEDICATED_PACKAGES)
-        self.assertEqual(names, ["mon-storage", "mon-startup", "mon-processing", "mon-integration-tests"])
+        self.assertEqual(names, ["mon-storage", "mon-startup", "mon-processing", "mon-integration-tests",
+                          "mon-data-operations"])
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             self.assertEqual(runner.dedicated_manifests(root), [])

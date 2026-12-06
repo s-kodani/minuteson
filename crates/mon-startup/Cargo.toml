@@ -44,4 +44,5 @@ tempfile = "3"
 mon-storage = { path = "../mon-storage", features = ["test-support"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
+mon-data-operations = { path = "../mon-data-operations", features = ["test-support"] }
 mon-recording = { path = "../mon-recording", features = ["test-support"] }
