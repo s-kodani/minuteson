@@ -12,8 +12,8 @@ pub fn run(
     storage: &Storage,
     analysis: &Admission,
     data: &DataController,
-    stopped: &impl Fn() -> bool,
-    report: &impl Fn(&str),
+    stopped: &dyn Fn() -> bool,
+    report: &dyn Fn(&str),
 ) -> Result<u64, String> {
     let mut removed = 0;
     for meeting in storage.wav_receipt_meetings()? {
