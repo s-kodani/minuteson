@@ -91,24 +91,28 @@ mod tests {
         }
     }
     #[test]
-    #[cfg(unix)]
     fn local_adapter_returns_only_the_exact_markdown_without_rich_item_schema() {
         use crate::local_engine::Fingerprint;
-        use std::os::unix::fs::PermissionsExt;
+        use mon_test_worker::Step;
         let root = tempfile::tempdir().unwrap();
-        let executable = root.path().join("llama-completion");
+        let executable = crate::test_support::fake_worker(
+            root.path(),
+            "llama-completion",
+            "--file",
+            &[
+                Step::RecordArgs {
+                    path: "{unit_dir}/args.log".into(),
+                },
+                Step::Stdout {
+                    text: concat!(
+                        r#"{"markdown":" \n# 会議\n- 点検日\n"}"#,
+                        "\n[end of text]\n"
+                    )
+                    .into(),
+                },
+            ],
+        );
         let model = root.path().join("model.gguf");
-        std::fs::write(
-            &executable,
-            crate::test_support::worker_script(
-                "--file",
-                r#"printf '%s\n' "$@" > "$unit_dir/args.log"
-printf '%s\n' '{"markdown":" \n# 会議\n- 点検日\n"}' '[end of text]'
-"#,
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
         std::fs::write(&model, b"synthetic GGUF").unwrap();
         let config = LlamaConfig {
             executable: Fingerprint::capture(&executable, &crate::test_support::never_cancelled)
