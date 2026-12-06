@@ -16,11 +16,11 @@ async (page,capturePath)=>{
   const search=page.getByRole("searchbox",{name:"会議名を検索",exact:true});
 
   // 一覧：会議名の下のタグと、上のタグの帯（名前順・件数つき）。
-  check(JSON.stringify(await names(row("定例会議")))===JSON.stringify(["プロジェクトA","定例"]),"row tags are missing or not in name order");
+  check(JSON.stringify(await names(row("定例会議")))===JSON.stringify(["プロジェクトA","定例"]),"row tags are missing or not in Japanese dictionary order");
   check(await row("障害対応").locator(".tag-list").count()===0,"a meeting without tags must not show an empty tag list");
   check(await row("定例会議").getByRole("list",{name:"タグ",exact:true}).count()===1,"row tag list has no accessible name");
   const band=(await chips().allInnerTexts()).map(text=>text.replace(/\s*\d+$/,"").trim());
-  check(JSON.stringify(band)===JSON.stringify(["QBR","ヒアリング","プロジェクトA","定例","採用","経営","顧客A"]),"filter band is not the used tags in name order: "+band);
+  check(JSON.stringify(band)===JSON.stringify(["QBR","ヒアリング","プロジェクトA","経営","顧客A","採用","定例"]),"filter band is not the used tags in Japanese dictionary order: "+band);
   check(await chip("定例").innerText().then(text=>/2$/.test(text.trim())),"filter chip lacks its meeting count");
   check(await page.locator(".tag-filter-summary").innerText()==="","summary shown with no selection");
   check(await page.getByRole("button",{name:"選択をすべて外す",exact:true}).count()===0,"clear button shown with no selection");
@@ -52,6 +52,8 @@ async (page,capturePath)=>{
   const dialog=page.getByRole("dialog",{name:"タグを編集",exact:true});
   await dialog.waitFor();
   const input=dialog.getByLabel("名前を入力して付ける");
+  const pickable=(await dialog.locator(".tag-choice").allInnerTexts()).map(text=>text.trim());
+  check(JSON.stringify(pickable)===JSON.stringify(["QBR","ヒアリング","プロジェクトA","経営","顧客A","採用","定例"]),"existing tag choices are not in Japanese dictionary order: "+pickable);
   check(await input.evaluate(element=>element===document.activeElement),"tag editor must focus the name field");
   await input.fill("ｑｂｒ");
   check((await dialog.locator(".tag-help-text").innerText()).includes("既存のタグ「QBR」を付けます"),"same-name hint missing");

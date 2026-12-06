@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checkTagName, tagKey, tagLength } from "../src/meeting-tags-state.ts";
+import { checkTagName, compareTagNames, sortSnapshot, tagKey, tagLength } from "../src/meeting-tags-state.ts";
 
 const registry = [{ name: "QBR", count: 2 }, { name: "定例", count: 1 }];
 
@@ -21,4 +21,29 @@ test("names that differ only in width or case are the same tag and keep the exis
 
 test("a tag already on the meeting is explained instead of attached twice", () => {
   assert.deepEqual(checkTagName("ｑｂｒ", registry, ["QBR"]), { ok: false, message: "「QBR」はすでに付いています。" });
+});
+
+test("tags are ordered like a Japanese dictionary: hiragana and katakana are the same sound and letter case is ignored", () => {
+  const order = (names: string[]) => [...names].sort(compareTagNames);
+  assert.deepEqual(order(["ば", "あ", "か", "い"]), ["あ", "い", "か", "ば"]);
+  assert.deepEqual(order(["かき", "アイ", "あお", "カ"]), ["アイ", "あお", "カ", "かき"]);
+  assert.deepEqual(order(["さ", "ア", "い", "カ"]), ["ア", "い", "カ", "さ"]);
+  assert.deepEqual(order(["abd", "ABC", "abb", "Abc"]), ["abb", "ABC", "Abc", "abd"]);
+  assert.deepEqual(order(["漢字", "かな", "Zeta"]), ["Zeta", "かな", "漢字"]);
+});
+
+test("equal sounds keep a stable order whatever the input order", () => {
+  assert.deepEqual(["ア", "あ", "ｱ"].sort(compareTagNames), ["ｱ", "あ", "ア"].sort(compareTagNames));
+  assert.deepEqual(["B", "b", "a"].sort(compareTagNames), ["b", "a", "B"].sort(compareTagNames));
+  assert.equal(compareTagNames("あ", "ア"), -compareTagNames("ア", "あ"));
+});
+
+test("a snapshot from the backend is reordered for both the list and the picker", () => {
+  const sorted = sortSnapshot({
+    byMeeting: { m1: ["定例", "ヒアリング", "QBR", "あいさつ"] },
+    registry: [{ name: "定例", count: 1 }, { name: "ヒアリング", count: 1 }, { name: "qbr", count: 2 }, { name: "あいさつ", count: 3 }],
+  });
+  assert.deepEqual(sorted.byMeeting.m1, ["QBR", "あいさつ", "ヒアリング", "定例"]);
+  assert.deepEqual(sorted.registry.map(tag => tag.name), ["qbr", "あいさつ", "ヒアリング", "定例"]);
+  assert.equal(sorted.registry[0].count, 2);
 });

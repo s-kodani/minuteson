@@ -8,11 +8,20 @@ export const MAX_TAG_LENGTH = 20;
 export const tagKey = (name: string) => name.trim().normalize("NFKC").toLowerCase();
 export const tagLength = (name: string) => [...name.trim()].length;
 
+const collator = new Intl.Collator("ja", { sensitivity: "base" });
+/** タグの表示順。日本語の辞書に近い順（ひらがなとカタカナは同じ音、英字は大文字・小文字を区別しない）。同じなら正規化した名前の文字コード順で決める。 */
+export function compareTagNames(a: string, b: string): number {
+  const result = collator.compare(a, b);
+  if (result) return result;
+  const [ka, kb] = [tagKey(a), tagKey(b)];
+  return ka < kb ? -1 : ka > kb ? 1 : a < b ? -1 : a > b ? 1 : 0;
+}
+
 export interface TagCount { name: string; count: number }
 export interface MeetingTagsSnapshot {
-  /** 会議ごとの、付いているタグ（名前順）。 */
+  /** 会議ごとの、付いているタグ（日本語の辞書に近い順）。 */
   byMeeting: Readonly<Record<string, readonly string[]>>;
-  /** どれかの会議に付いているタグだけ。名前順。 */
+  /** どれかの会議に付いているタグだけ。日本語の辞書に近い順。 */
   registry: readonly TagCount[];
 }
 
@@ -30,6 +39,14 @@ export function checkTagName(raw: string, registry: readonly TagCount[], attache
   const shown = known?.name ?? name;
   if (attached.some(item => tagKey(item) === key)) return { ok: false, message: `「${shown}」はすでに付いています。` };
   return { ok: true, name: shown, existing: !!known };
+}
+
+/** Rust 側の並び（文字コード順）を、画面に出す日本語の辞書に近い順へ並べ直す。 */
+export function sortSnapshot(value: MeetingTagsSnapshot): MeetingTagsSnapshot {
+  return {
+    byMeeting: Object.fromEntries(Object.entries(value.byMeeting).map(([id, names]) => [id, [...names].sort(compareTagNames)])),
+    registry: [...value.registry].sort((a, b) => compareTagNames(a.name, b.name)),
+  };
 }
 
 const empty: MeetingTagsSnapshot = { byMeeting: {}, registry: [] };
@@ -55,7 +72,7 @@ export async function refreshMeetingTags(): Promise<void> {
   try {
     const value = await invoke<MeetingTagsSnapshot>("list_meeting_tags");
     if (!valid(value)) throw Error("タグの形式を確認できません。");
-    if (epoch === readEpoch) publish(value);
+    if (epoch === readEpoch) publish(sortSnapshot(value));
   } catch { /* 前回のタグを表示し続ける。次の再読込で取り直す。 */ }
 }
 
@@ -65,7 +82,7 @@ async function change(command: "add_meeting_tag" | "remove_meeting_tag", meeting
     const value = await invoke<MeetingTagsSnapshot>(command, { meetingId, name });
     if (!valid(value)) throw Error("タグの形式を確認できません。");
     ++readEpoch;
-    publish(value);
+    publish(sortSnapshot(value));
     return { ok: true };
   } catch (cause) { return { ok: false, message: messageOf(cause) }; }
 }

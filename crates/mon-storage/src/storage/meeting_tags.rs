@@ -54,7 +54,7 @@ pub struct TagCount {
     pub count: u32,
 }
 
-/// 一覧と詳細へ渡すタグ。並びはどちらも名前順（正規化した名前の文字コード順）。
+/// 一覧と詳細へ渡すタグ。並びはどちらも正規化した名前の文字コード順。画面は受け取ったあとで日本語の辞書に近い順へ並べ直す（app/src/meeting-tags-state.ts の `compareTagNames`）。
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MeetingTags {
