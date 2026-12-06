@@ -141,6 +141,7 @@ class PacketQueue {
         else{
           if(ingress_)ingress_->release(bytes,duration);
           storage_gap_=true;
+          storage_->refused(lane_,packet.arrival);
           rejected(1);
           return;
         }
@@ -180,6 +181,7 @@ class PacketQueue {
           const auto duration=(std::uint64_t(i->frames)*1000000000+47999)/48000;
           frames_-=i->frames;bytes_-=bytes;nanoseconds_-=duration;
           if(ingress_)ingress_->release(bytes,duration);
+          storage->refused(lane,i->arrival);
           mon_capture_pressure(1,lane,static_cast<std::int64_t>(i->time*100),
             static_cast<std::int64_t>(i->time*100+duration),i->frames);
         }
@@ -229,6 +231,10 @@ class CaptureReader {
  public:
   PacketQueue queue;
   virtual AlignmentDiagnostics alignment_diagnostics(){return {};}
+  // Capture time (100 ns) from which this reader has had an open source without
+  // interruption, or nullopt while it has none. Time before it, or without it,
+  // was not captured, even though the idle frontier moves across it.
+  virtual std::optional<std::uint64_t> capturing_since(){return 0;}
   virtual void stop()=0;
   // Unadopted/cancelled inputs have no recording consumer to drain them.
   virtual void discard(){stop();}

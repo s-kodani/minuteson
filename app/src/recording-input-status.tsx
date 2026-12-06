@@ -97,10 +97,6 @@ export function RecordingInputProvider({children,windowLabel}:{children:ReactNod
   },[owner,windowLabel]);
   return <Context.Provider value={view.owner===owner?view:{...empty(),owner}}>{children}</Context.Provider>;
 }
-export function useRecordingInputValue(owner:string|null,input:InputKind):VisibleInput{
-  const view=useContext(Context);
-  return view.owner===owner&&owner?view[input]:unknown()[input];
-}
 export function RecordingInputStatus({owner,input,indicator=false,showPrefix=true}:{owner:string|null;input:InputKind;indicator?:boolean;showPrefix?:boolean}){
   const view=useContext(Context),value=view.owner===owner&&owner?view[input]:unknown()[input];
   const label=input==="microphone"?"マイクの取得状態":"PC音声の取得状態",status=inputLabel(value,input);

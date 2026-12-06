@@ -216,7 +216,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
           self.normalPreparation == nil, self.engine === source,
           self.configurationRevision == work.revision
         else { return }
-        self.rawSegments?.observeUnreceived(at: now)
+        self.rawSegments?.observeUnreceived(at: now, quiet: false)
       }
     }
     if let source { source.afterAcceptedPCM(observation) } else { observation() }
