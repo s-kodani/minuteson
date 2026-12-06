@@ -15,14 +15,15 @@ pub(in crate::storage) mod durable;
 mod performance;
 
 pub struct Fixture {
-    _source: tempfile::TempDir,
-    _meetings: tempfile::TempDir,
-    _app_data: tempfile::TempDir,
     pub source: PathBuf,
     pub root: PathBuf,
     pub package: String,
     pub review: String,
     pub storage: Storage,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    _source: tempfile::TempDir,
+    _meetings: tempfile::TempDir,
+    _app_data: tempfile::TempDir,
 }
 impl Fixture {
     pub fn new() -> Self {

@@ -193,12 +193,13 @@ fn cold_deletion_native_resume_keeps_only_the_confirmed_meeting_protected() {
 }
 
 struct Fixture {
-    _root: tempfile::TempDir,
     storage: Storage,
     id: String,
     other: String,
     audio: PathBuf,
     controller: DataController,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    _root: tempfile::TempDir,
 }
 impl Fixture {
     fn new() -> Self {

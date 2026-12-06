@@ -4,12 +4,13 @@ use rusqlite::{config::DbConfig, params};
 use std::{cell::Cell, path::PathBuf};
 
 struct Fixture {
-    base: tempfile::TempDir,
     storage: Storage,
     meeting: String,
     other: String,
     file: PathBuf,
     operation: String,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    base: tempfile::TempDir,
 }
 impl Fixture {
     fn new() -> Self {

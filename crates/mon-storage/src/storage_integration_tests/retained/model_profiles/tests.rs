@@ -54,12 +54,13 @@ struct Package {
     _source: tempfile::TempDir,
 }
 struct Fixture {
-    root: tempfile::TempDir,
-    app_data: tempfile::TempDir,
     storage: Storage,
     meeting: String,
     baseline: JobSnapshot,
     packages: Vec<Package>,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    root: tempfile::TempDir,
+    app_data: tempfile::TempDir,
 }
 impl Fixture {
     fn new() -> Self {

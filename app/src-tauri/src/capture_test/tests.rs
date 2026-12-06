@@ -14,7 +14,8 @@ pub(super) fn request() -> Request {
         },
     }
 }
-fn controller() -> (CaptureTests, tempfile::TempDir) {
+// 呼び出し側で一時フォルダーを後に破棄するため、先に返す。
+fn controller() -> (tempfile::TempDir, CaptureTests) {
     let fixture = tempfile::tempdir().unwrap();
     let controller = CaptureTests::default();
     {
@@ -22,7 +23,7 @@ fn controller() -> (CaptureTests, tempfile::TempDir) {
         state.ownership.configure(fixture.path()).unwrap();
         assert_eq!(state.ownership.reconcile().phase, "clear");
     }
-    (controller, fixture)
+    (fixture, controller)
 }
 #[cfg(target_os = "macos")]
 fn cleanup_after_unrelated_forks(directory: &files::TestDirectory) -> Result<(), String> {
@@ -127,7 +128,7 @@ fn shared_startup_damage_allows_uninitialized_capture_to_exit_for_salvage_and_re
 #[test]
 #[cfg(target_os = "macos")]
 fn production_owned_directory_passes_only_its_explicit_lease_to_the_helper_command() {
-    let (controller, _fixture) = controller();
+    let (_fixture, controller) = controller();
     let request = request();
     controller.reserve(request.clone()).unwrap();
     let directory = controller
@@ -186,7 +187,7 @@ fn unrelated_fork_before_exec_keeps_cleanup_fenced_until_its_cloexec_copy_closes
     use std::os::fd::AsRawFd;
     use std::os::unix::{net::UnixStream, process::CommandExt};
 
-    let (controller, _fixture) = controller();
+    let (_fixture, controller) = controller();
     let request = request();
     controller.reserve(request.clone()).unwrap();
     let directory = controller
@@ -239,7 +240,7 @@ fn unrelated_fork_before_exec_keeps_cleanup_fenced_until_its_cloexec_copy_closes
 }
 #[test]
 fn test_admission_is_single_owner_one_shot_and_has_no_meeting_identity() {
-    let (controller, _fixture) = controller();
+    let (_fixture, controller) = controller();
     let request = request();
     let first = controller.reserve(request.clone()).unwrap();
     assert_eq!(first.run_id, request.run_id);
@@ -260,7 +261,7 @@ fn test_admission_is_single_owner_one_shot_and_has_no_meeting_identity() {
 }
 #[test]
 fn absent_start_reconciliation_retires_late_requests_without_releasing_recovery_or_another_run() {
-    let (controller, _fixture) = controller();
+    let (_fixture, controller) = controller();
     let rejected = request();
     assert!(controller
         .reconcile_start(&rejected.run_id)
@@ -296,7 +297,7 @@ fn absent_start_reconciliation_retires_late_requests_without_releasing_recovery_
 }
 #[test]
 fn test_exit_seal_rechecks_pending_tests_and_blocks_late_capture_until_abort() {
-    let (controller, _fixture) = controller();
+    let (_fixture, controller) = controller();
     controller.seal_exit().unwrap();
     assert!(controller.reserve(request()).is_err());
     assert!(controller.require_empty().is_err());
@@ -433,7 +434,7 @@ fn test_watch_deadline_and_cancel_reap_only_the_owned_fake_process() {
 #[cfg(unix)]
 #[test]
 fn test_failed_exit_confirmation_keeps_owner_busy_and_retries_same_process() {
-    let (controller, _fixture) = controller();
+    let (_fixture, controller) = controller();
     let request = request();
     controller.reserve(request.clone()).unwrap();
     let child = Arc::new(Probe(Mutex::new(

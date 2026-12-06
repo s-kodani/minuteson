@@ -6,12 +6,13 @@ use crate::analysis_worker::AnalysisController;
 pub(in crate::storage) mod crash;
 
 struct KeptMeeting {
-    base: tempfile::TempDir,
     storage: Storage,
     meeting: String,
     other: String,
     kept: String,
     originals: Vec<(String, String, String)>,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    base: tempfile::TempDir,
 }
 fn row(db: &Connection, id: &str) -> String {
     db.query_row("SELECT json_array(rowid,id,kind,state,restore_batch_id,target_manifest_json,target_hash,consent_at,progress_json,error_code,created_at,updated_at) FROM maintenance_operations WHERE id=?1", [id], |r| r.get(0)).unwrap()

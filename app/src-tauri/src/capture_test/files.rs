@@ -235,13 +235,24 @@ pub(super) struct TestDirectory {
     pin: File,
     #[cfg(any(target_os = "macos", windows))]
     owner: Option<super::journal::Area>,
+    /// テストでは親も一時フォルダーにする。Drop の片付けは未知のファイルやリンクが
+    /// あると何も削除しないため、テストが失敗した場合は親の破棄で回収する。
+    /// `pin` より後に破棄するので末尾に置く。
+    #[cfg(test)]
+    _scratch: Option<tempfile::TempDir>,
 }
 impl TestDirectory {
     #[cfg(any(test, not(target_os = "macos")))]
     pub(super) fn new() -> Result<Self, String> {
-        let directory = tempfile::Builder::new()
-            .prefix("mon-owned-capture-test-")
-            .tempdir()
+        let mut builder = tempfile::Builder::new();
+        builder.prefix("mon-owned-capture-test-");
+        #[cfg(not(test))]
+        let directory = builder.tempdir().map_err(|e| e.to_string())?;
+        #[cfg(test)]
+        let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
+        #[cfg(test)]
+        let directory = builder
+            .tempdir_in(scratch.path())
             .map_err(|e| e.to_string())?;
         let path = directory.path().canonicalize().map_err(|e| e.to_string())?;
         #[cfg(windows)]
@@ -256,6 +267,8 @@ impl TestDirectory {
             pin,
             #[cfg(any(target_os = "macos", windows))]
             owner: None,
+            #[cfg(test)]
+            _scratch: Some(scratch),
         })
     }
     #[cfg(any(target_os = "macos", windows))]
@@ -271,6 +284,8 @@ impl TestDirectory {
             path: owner.path(),
             pin: owner.pin_directory()?,
             owner: Some(owner),
+            #[cfg(test)]
+            _scratch: None,
         })
     }
     #[cfg(any(target_os = "macos", windows))]
