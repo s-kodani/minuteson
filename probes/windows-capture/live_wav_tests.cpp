@@ -876,6 +876,197 @@ static void pc_audio_without_an_open_output_is_never_quiet(){
   }
 }
 
+// PC audio resuming after quiet: nothing played from the last quiet frontier to
+// the first PCM, so that span stays quiet. Times are milliseconds after the origin.
+struct QuietEdge {
+  static constexpr std::uint64_t origin=100000000ULL,ms=10000;
+  Directory directory;
+  std::shared_ptr<product::StoragePending> pending=std::make_shared<product::StoragePending>();
+  std::shared_ptr<product::LiveWav> recording=std::make_shared<product::LiveWav>(directory.path,recording_owner,pending);
+  product::Lane pc{directory.path/L"system.wav",2};
+  product::QuietFrontier quiet;
+  std::uint64_t mic_sequence=0;
+  QuietEdge(){
+    pc.wav=std::make_unique<product::WavInput>(pc.path,1,2,recording);
+    microphone(0);bind();
+  }
+  static std::int64_t time(std::uint64_t at){return static_cast<std::int64_t>((origin+at*ms)*100);}
+  void bind(){
+    product::PreparedInput ready;ready.matching_position_rate=true;ready.reader=std::make_unique<ManualWavReader>();
+    pc.adopt(std::move(ready));
+  }
+  void retire(){
+    pc.acquisition_failed("stream_stopped");
+    const auto deadline=GetTickCount64()+5000;
+    while(pc.retirement&&GetTickCount64()<deadline){pc.poll_retirement();Sleep(1);}
+    require(!pc.retirement&&!pc.reader,"native retirement did not release the PC source");
+  }
+  ManualWavReader& source(){return static_cast<ManualWavReader&>(*pc.reader);}
+  void microphone(std::uint64_t at){
+    const std::vector<std::int16_t> pcm(160,10000);
+    recording->push(0,1,pcm.data(),pcm.size(),time(at),time(at+10),pending->acquire(0,480));
+  }
+  // One control turn whose PC idle frontier and microphone barrier are `at`.
+  void turn(std::uint64_t at){
+    const auto through=origin+at*ms;
+    if(pc.reader)pc.reader->queue.observe(through);
+    product::advance_frontier(*recording,pc,1,through+1000*ms,through,quiet);
+    recording->advance(0,time(at));recording->drain(time(at));
+  }
+  void play(std::uint64_t at){
+    const std::vector<float> pcm(960,0.5f);
+    pc.wav->append(pcm.data(),480,origin+at*ms,origin+(at+10)*ms,false,0);
+  }
+  MonWaveformSnapshot bins(){
+    const auto snapshot=recording->waveform();
+    require(snapshot&&snapshot->first_bin==0,"quiet edge waveform is unavailable");
+    return *snapshot;
+  }
+};
+
+static void pc_audio_resuming_after_quiet_leaves_no_gap(){
+  QuietEdge test;
+  test.turn(500);test.turn(1000);
+  // The quiet frontier at several bin phases, then PCM 300 or 350 ms later.
+  const std::array<std::pair<unsigned,unsigned>,7> edges{{{2000,300},{4220,300},{6249,300},{8100,300},{10150,350},{12000,350},{14200,350}}};
+  for(const auto& [frontier,gap]:edges){
+    test.turn(frontier-500);test.turn(frontier);
+    test.play(frontier+gap);
+  }
+  test.turn(16000);test.turn(16500);
+  const auto snapshot=test.bins();
+  require(snapshot.count==66,"quiet edge turns did not finalize every bin");
+  for(unsigned bin=2;bin<snapshot.count;++bin)require(snapshot.system[bin]!=-2,"playback after quiet left a gap");
+  for(const auto& [frontier,gap]:edges){
+    require(snapshot.system[(frontier+gap)/250]>0,"resumed PC audio lost its bar");
+    for(unsigned bin=(frontier+249)/250;bin<(frontier+gap)/250;++bin)
+      require(snapshot.system[bin]==-1,"span before the resumed PC audio is not quiet");
+  }
+}
+
+// The session's own path: the lane pumps the resumed packet from its queue,
+// maps its clock and converts it before the turn's frontier step.
+static void pumped_pc_audio_after_quiet_leaves_no_gap(){
+  QuietEdge test;
+  test.turn(500);test.turn(1000);
+  product::CapturePacket packet;packet.frames=480;packet.time=QuietEdge::origin+1350*QuietEdge::ms;
+  packet.arrival=packet.time+10*QuietEdge::ms;packet.samples.assign(960,0.5f);
+  test.pc.reader->queue.push(std::move(packet));test.pc.pump();
+  require(test.pc.recent.back()["mappedStart100ns"]==QuietEdge::origin+1350*QuietEdge::ms,"resumed packet moved from its capture time");
+  test.turn(2000);
+  const auto snapshot=test.bins();
+  require(snapshot.count==8&&snapshot.system[4]==-1&&snapshot.system[5]>0,"pumped PC audio after quiet left a gap");
+}
+
+// The same inputs with and without the extension: only the waveform differs.
+// Receipts carry the WAV's coverage, missing ranges and PCM hashes.
+static void extending_quiet_leaves_wav_and_receipts_unchanged(){
+  const auto run=[](bool extend){
+    QuietEdge test;
+    for(std::uint64_t at=10;at<=12000;at+=10){
+      // The microphone also stops for a while, leaving ranges without any input.
+      if(at<3000||at>=7000)test.microphone(at);else test.recording->advance(0,QuietEdge::time(at));
+      if(at%2000==1000){
+        test.pc.wav->drain_converter();
+        test.recording->advance(1,QuietEdge::time(at),true,
+          extend?product::LiveWav::QuietSource([](std::int64_t){return true;}):product::LiveWav::QuietSource{});
+      }
+      if(at%2000==1350)test.play(at);
+      test.recording->drain(QuietEdge::time(at));
+    }
+    const auto waveform=test.bins();
+    test.pc.wav->drain_converter();test.recording->finish();
+    auto saved=bytes(test.directory.path/L"recording.wav");
+    const auto checkpoints=test.recording->status()["checkpoints"].get<unsigned>();
+    require(checkpoints>=3,"comparison recording produced too few receipts");
+    for(unsigned i=1;i<=checkpoints;++i){
+      std::ostringstream name;name<<"wav-"<<std::setw(8)<<std::setfill('0')<<i<<".json";
+      const auto receipt=bytes(test.directory.path/product::wide(name.str()));
+      saved.insert(saved.end(),receipt.begin(),receipt.end());
+    }
+    return std::pair{saved,std::vector<std::int16_t>(waveform.system,waveform.system+waveform.count)};
+  };
+  const auto extended=run(true),plain=run(false);
+  require(extended.first==plain.first,"extending quiet changed the WAV or its receipts");
+  require(extended.second!=plain.second,"extending quiet left the waveform unchanged");
+}
+
+// A PC input the mixer discards for its clock must not move the quiet frontier
+// to its start: that would change which later audio still reaches the WAV.
+static void pc_audio_discarded_for_its_clock_never_extends_quiet(){
+  const auto run=[](bool future,bool extend){
+    QuietEdge test;
+    test.turn(500);test.turn(1000);
+    // Without a source, the same quiet frontier can never be extended.
+    if(!extend)test.recording->advance(1,QuietEdge::time(1000),true);
+    const std::vector<std::int16_t> pcm(160,20000);
+    const auto push=[&](std::int64_t start,std::int64_t end){
+      return test.recording->push(1,1,pcm.data(),pcm.size(),start,end,test.pending->acquire(1,480));
+    };
+    auto start=QuietEdge::time(1350),end=start+1000000000LL;
+    if(future){end=static_cast<std::int64_t>(product::qpc()*100)+120000000000LL;start=end-10000000LL;}
+    const auto discarded=push(start,end);
+    require(discarded.code==(future?MonWavFutureTime:MonWavClockRatio)&&discarded.discarded==pcm.size(),
+      "test input was not discarded for its clock");
+    require(test.recording->frontier(1)==QuietEdge::time(1000),"discarded PC audio moved the quiet frontier");
+    test.recording->advance(0,QuietEdge::time(2000));test.recording->drain(QuietEdge::time(2000));
+    const auto later=push(QuietEdge::time(1100),QuietEdge::time(1110));
+    require(later.code==MonWavAccepted&&!later.discarded,"discarded PC audio displaced later audio");
+    test.recording->advance(0,QuietEdge::time(3000));test.recording->advance(1,QuietEdge::time(3000));
+    test.recording->drain(QuietEdge::time(3000));test.recording->finish();
+    auto saved=bytes(test.directory.path/L"recording.wav");
+    const auto receipt=bytes(test.directory.path/L"wav-00000001.json");
+    saved.insert(saved.end(),receipt.begin(),receipt.end());
+    return saved;
+  };
+  for(const bool future:{true,false})
+    require(run(future,true)==run(future,false),"discarded PC audio changed the WAV or its receipt");
+}
+
+// Input pressure can mix past the quiet PC frontier. PC audio wholly behind that
+// point is discarded, so it extends nothing.
+static void pc_audio_behind_the_mixed_frontier_never_extends_quiet(){
+  QuietEdge test;
+  test.turn(500);test.turn(1000);
+  // Undrained microphone audio fills the mixer's span allowance.
+  for(std::uint64_t at=1000;test.recording->mixed_through()<=QuietEdge::time(1030);at+=10){
+    require(at<60000,"input pressure never mixed past the PC frontier");
+    test.microphone(at);
+  }
+  const std::vector<std::int16_t> pcm(160,20000);
+  const auto outcome=test.recording->push(1,1,pcm.data(),pcm.size(),QuietEdge::time(1020),QuietEdge::time(1030),
+    test.pending->acquire(1,480));
+  require(outcome.code==MonWavMixedFrontier&&outcome.discarded==pcm.size(),"test input was not wholly behind the mixed frontier");
+  require(test.recording->frontier(1)==QuietEdge::time(1000),"PC audio behind the mixed frontier moved the quiet frontier");
+}
+
+// The bin [1000,1250) lies wholly between the quiet frontier at 1000 and the PCM at 1350.
+template<class Between>static std::int16_t bin_after_quiet(Between between){
+  QuietEdge test;
+  test.turn(500);test.turn(1000);
+  between(test);
+  test.play(1350);
+  test.turn(2000);
+  require(test.bins().count==8,"quiet edge turns did not finalize two seconds");
+  require(test.bins().microphone[4]==-2,"microphone gap was reported as audio or quiet");
+  return test.bins().system[4];
+}
+
+static void pc_quiet_extends_only_from_an_uninterrupted_quiet_frontier(){
+  require(bin_after_quiet([](QuietEdge&){})==-1,"uninterrupted quiet did not reach the resumed PC audio");
+  // Microphone PCM is delivered between PC turns and changes only its own lane.
+  require(bin_after_quiet([](QuietEdge& test){test.microphone(1350);})==-1,"microphone PCM ended the PC quiet frontier");
+  require(bin_after_quiet([](QuietEdge& test){test.recording->advance(1,QuietEdge::time(1000));})==-2,
+    "an advance without quiet was extended");
+  require(bin_after_quiet([](QuietEdge& test){test.pending->refused(1,QuietEdge::origin+1100*QuietEdge::ms);})==-2,
+    "refused PC audio was extended over");
+  require(bin_after_quiet([](QuietEdge& test){test.retire();test.bind();})==-2,"a new connection generation inherited the quiet frontier");
+  require(bin_after_quiet([](QuietEdge& test){test.retire();})==-2,"disconnected PC audio extended the quiet frontier");
+  require(bin_after_quiet([](QuietEdge& test){test.source().since=std::nullopt;})==-2,"PC audio without an open output was extended");
+  require(bin_after_quiet([](QuietEdge& test){test.source().since=QuietEdge::origin+1100*QuietEdge::ms;})==-2,
+    "an output reopened after the quiet frontier was extended over");
+}
+
 int wmain(int argc,wchar_t** argv){try{
   if(argc==3&&std::wstring_view(argv[1])==L"--pressure-fixtures"){
     const fs::path fixtures=argv[2];
@@ -943,6 +1134,12 @@ int wmain(int argc,wchar_t** argv){try{
   pc_quiet_never_covers_preparation_or_an_earlier_connection();
   refused_pc_audio_is_never_quiet();
   pc_audio_without_an_open_output_is_never_quiet();
+  pc_quiet_extends_only_from_an_uninterrupted_quiet_frontier();
+  pc_audio_resuming_after_quiet_leaves_no_gap();
+  pumped_pc_audio_after_quiet_leaves_no_gap();
+  extending_quiet_leaves_wav_and_receipts_unchanged();
+  pc_audio_discarded_for_its_clock_never_extends_quiet();
+  pc_audio_behind_the_mixed_frontier_never_extends_quiet();
   for(const auto* stage:{"pcm_write","pcm_sync","receipt","tip","close"})failed_checkpoint_preserves_prior_prefix(stage);
   std::cout<<"live WAV native: exact PCM, single file, reservations, checkpoint failures, 100-second gated storage, closure and test WAV passed\n";
   return 0;
