@@ -2,11 +2,12 @@ use super::*;
 use std::path::PathBuf;
 
 pub struct Fixture {
-    _root: tempfile::TempDir,
     pub storage: Storage,
     pub(crate) meeting: String,
     pub(crate) other: String,
     pub audio: PathBuf,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    _root: tempfile::TempDir,
 }
 impl Fixture {
     pub fn new() -> Self {

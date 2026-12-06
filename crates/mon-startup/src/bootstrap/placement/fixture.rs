@@ -5,13 +5,14 @@ pub const JOURNAL: &str = super::history::JOURNAL;
 pub const REGISTRY: &str = super::history::REGISTRY;
 
 pub struct Fixture {
-    pub _base: tempfile::TempDir,
     pub bootstrap: Bootstrap,
     pub storage: Storage,
     pub target: PathBuf,
     pub operation: String,
     pub relative: String,
     pub meeting: String,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    pub _base: tempfile::TempDir,
 }
 impl Fixture {
     pub fn new() -> Self {

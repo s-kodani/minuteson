@@ -6,10 +6,11 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 mod retirement;
 
 struct Fixture {
-    _root: tempfile::TempDir,
     storage: Storage,
     meeting: String,
     relative: String,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    _root: tempfile::TempDir,
 }
 impl Fixture {
     fn new() -> Self {

@@ -31,7 +31,6 @@ pub fn deleted_current_meeting_for_test(storage: &Storage, operation: &str) -> S
 }
 
 pub struct NativeFixture {
-    pub _base: tempfile::TempDir,
     pub bootstrap: Option<Bootstrap>,
     pub storage: Option<Storage>,
     pub config: PathBuf,
@@ -42,6 +41,8 @@ pub struct NativeFixture {
     pub deletion: String,
     pub audio: String,
     pub full_deletion: Option<String>,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    pub _base: tempfile::TempDir,
 }
 
 impl NativeFixture {
