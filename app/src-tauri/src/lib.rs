@@ -204,9 +204,9 @@ use speaker_completion::commands::{
 use std::sync::atomic::{AtomicBool, Ordering};
 use storage::Storage;
 use storage_commands::{
-    dismiss_model_download_guidance, get_meeting, get_meeting_list_diagnostics,
-    get_model_download_guidance, get_storage_write_state, get_ui_preferences, list_meetings,
-    rename_meeting, save_ui_preferences,
+    add_meeting_tag, dismiss_model_download_guidance, get_meeting, get_meeting_list_diagnostics,
+    get_model_download_guidance, get_storage_write_state, get_ui_preferences, list_meeting_tags,
+    list_meetings, remove_meeting_tag, rename_meeting, save_ui_preferences,
 };
 use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 use transcription::commands::{

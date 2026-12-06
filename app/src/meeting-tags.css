@@ -1,0 +1,80 @@
+/* 会議のタグ（#342）。既存の変数・角丸・文字の大きさ（12〜13px、角丸6〜8px）に合わせる。 */
+.tag-list { display:flex; flex-wrap:wrap; gap:6px; margin:0; padding:0; list-style:none; }
+.tag-chip { display:inline-flex; align-items:center; gap:2px; max-width:100%; min-height:24px; padding:2px 8px; border-radius:6px; background:var(--raised); color:var(--secondary-text); font-size:12px; line-height:20px; overflow-wrap:anywhere; }
+.meeting-table .tag-list { margin-top:6px; }
+
+/* 外せるタグ（会議詳細・編集画面）。「×」は見た目は小さく、押せる範囲は広げる。 */
+.tag-chip-removable { padding-right:2px; }
+.tag-chip-removable > span { min-width:0; overflow-wrap:anywhere; }
+button.tag-remove { position:relative; display:inline-flex; align-items:center; justify-content:center; flex:none; width:20px; height:20px; min-width:20px; min-height:20px; padding:0; border:0; border-radius:4px; background:transparent; color:var(--secondary-text); }
+button.tag-remove::after { content:""; position:absolute; inset:-6px -4px; }
+button.tag-remove svg { width:12px; height:12px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; }
+button.tag-remove:hover:not(:disabled) { background:var(--border); color:var(--text); filter:none; }
+button.tag-remove:disabled { background:transparent; color:var(--muted); }
+
+/* 会議詳細：作成日時の右 */
+.meeting-detail-meta { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; }
+.meeting-detail-meta > p { margin:0; }
+.meeting-tags-inline { display:flex; flex-wrap:wrap; align-items:center; gap:6px; min-width:0; }
+.tag-none { color:var(--muted); font-size:12px; }
+button.tag-add-button { display:inline-flex; align-items:center; justify-content:center; position:relative; width:24px; height:24px; min-width:24px; min-height:24px; padding:0; border:1px dashed var(--input-border); border-radius:6px; background:transparent; color:var(--secondary-text); }
+button.tag-add-button::after { content:""; position:absolute; inset:-8px; }
+button.tag-add-button svg { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; }
+button.tag-add-button:hover:not(:disabled),button.tag-add-button[aria-expanded="true"] { border-style:solid; border-color:var(--primary-border); background:var(--raised); color:var(--text); filter:none; }
+button.tag-add-button:disabled { background:transparent; }
+.tag-inline-error { flex-basis:100%; color:var(--danger-text); font-size:12px; }
+
+/* 入力と選択（popover と編集画面で共通） */
+.tag-popover { position:fixed; inset:auto; margin:0; padding:14px; border:1px solid var(--border); border-radius:12px; background:var(--surface); color:var(--text); box-shadow:var(--floating-shadow,0 8px 24px #0002); overflow:auto; }
+.tag-popover:not(:popover-open) { display:none; }
+.tag-popover-actions { display:flex; justify-content:flex-end; margin-top:12px; }
+.tag-picker { display:grid; gap:16px; min-width:0; font-size:13px; }
+.tag-picker-section { display:grid; gap:8px; min-width:0; margin:0; }
+.tag-picker h3 { margin:0; color:var(--muted); font-size:12px; font-weight:500; }
+.tag-picker label { color:var(--muted); font-size:12px; }
+.tag-input-row { display:flex; gap:8px; }
+.tag-input-row input { flex:1 1 auto; min-width:0; min-height:40px; padding:9px 12px; border:1px solid var(--input-border); border-radius:8px; background:var(--surface); color:var(--text); font:inherit; font-size:13px; line-height:20px; }
+.tag-input-row input[aria-invalid="true"] { border-color:var(--danger-text); }
+.tag-input-row button { flex:none; }
+.tag-help { display:flex; gap:8px; margin:0; color:var(--muted); font-size:12px; line-height:1.6; }
+.tag-count { flex:none; font-variant-numeric:tabular-nums; }
+.tag-count-over { color:var(--danger-text); font-weight:700; }
+.tag-error { margin:0; color:var(--danger-text); font-size:12px; line-height:1.6; }
+.tag-error:empty { display:none; }
+.tag-empty { margin:0; color:var(--muted); font-size:12px; }
+.tag-choices { display:flex; flex-wrap:wrap; gap:8px; margin:0; padding:0; list-style:none; }
+button.tag-choice { display:inline-flex; align-items:center; gap:4px; min-height:32px; padding:4px 10px; border:1px solid var(--border); border-radius:8px; background:var(--surface); color:var(--text); font-size:13px; font-weight:500; overflow-wrap:anywhere; text-align:left; }
+button.tag-choice svg { width:12px; height:12px; flex:none; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; color:var(--muted); }
+button.tag-choice:hover:not(:disabled) { background:var(--raised); filter:none; }
+
+/* 一覧の編集画面 */
+.meeting-tags-dialog { width:min(480px,calc(100vw - 32px)); }
+.meeting-tags-dialog > .common-modal-body:not([hidden]),.meeting-tags-dialog { min-width:0; }
+.meeting-tags-dialog h2 { margin:0 0 6px; }
+.meeting-tags-target { margin:0 0 16px; color:var(--muted); font-size:13px; overflow-wrap:anywhere; }
+
+/* 一覧の上：タグで絞り込み */
+.tag-filter { display:grid; gap:8px; margin-top:14px; }
+.tag-filter-head { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:28px; }
+.tag-filter-label { color:var(--muted); font-size:12px; }
+button.tag-filter-clear { min-height:28px; padding:2px 10px; font-size:12px; }
+.tag-filter-list { display:flex; flex-wrap:wrap; gap:8px; margin:0; padding:0; list-style:none; }
+button.tag-filter-chip { display:inline-flex; align-items:center; gap:6px; min-height:32px; padding:4px 12px; border:1px solid var(--border); border-radius:8px; background:var(--surface); color:var(--text); font-size:13px; font-weight:500; overflow-wrap:anywhere; text-align:left; }
+button.tag-filter-chip small { color:var(--muted); font-size:11px; font-variant-numeric:tabular-nums; }
+button.tag-filter-chip:hover:not(:disabled) { background:var(--raised); filter:none; }
+button.tag-filter-chip[aria-pressed="true"] { border-color:var(--primary); background:var(--selection); font-weight:700; }
+button.tag-filter-chip[aria-pressed="true"]::before { content:"✓"; font-size:12px; }
+button.tag-filter-chip:disabled { background:var(--surface); }
+.tag-filter-list[data-collapsed] { max-height:72px; overflow:hidden; }
+button.tag-filter-more { justify-self:start; min-height:28px; padding:2px 10px; font-size:12px; }
+.tag-filter-summary { margin:0; color:var(--secondary-text); font-size:12px; }
+.tag-filter-summary:empty { display:none; }
+
+@media (forced-colors:active) {
+  button.tag-filter-chip[aria-pressed="true"] { border:2px solid Highlight; }
+  .tag-chip { border:1px solid CanvasText; }
+}
+@media (max-width:760px) {
+  .tag-input-row { flex-direction:column; }
+  .tag-input-row button { width:100%; }
+}

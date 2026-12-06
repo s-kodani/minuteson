@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CaptureMeeting } from "./capture-actions";
 import { invoke, isTauri } from "./ipc.ts";
+import { refreshMeetingTags } from "./meeting-tags-state.ts";
 
 interface MeetingDiagnostic { meetingId: string | null; reason: string; message: string }
 type ListStatus = "loading" | "ready" | "failed";
@@ -15,6 +16,7 @@ export function useMeetingList() {
   const refresh = useCallback(async (readRows = () => invoke<CaptureMeeting[]>("list_meetings")) => {
     if (!isTauri()) return;
     const epoch = ++read.current;
+    void refreshMeetingTags();
     void invoke<{ items: MeetingDiagnostic[] }>("get_meeting_list_diagnostics").then(value => {
       if (!value || !Array.isArray(value.items) || value.items.some(item => !item || (item.meetingId !== null && typeof item.meetingId !== "string") || typeof item.reason !== "string" || !item.reason || typeof item.message !== "string" || !item.message)) throw Error("会議の診断を確認できません。");
       if (epoch === read.current) { setDiagnostics(value.items); setDiagnosticError(""); }

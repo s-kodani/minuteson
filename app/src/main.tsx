@@ -54,6 +54,9 @@ import { MeetingAudioProvider } from "./meeting-audio";
 import {ActiveMicrophoneSelection,CaptureInputSelection,useCaptureInputs} from "./capture-inputs";
 import { RecordingShell } from "./main-shells/recording-shell";
 import { LibraryPanels, LibraryShell } from "./main-shells/library-shell";
+import { rowMenuReturnTarget } from "./row-menu";
+import { MeetingTagsDialog } from "./meeting-tags";
+import { useMeetingTags } from "./meeting-tags-state";
 import { MeetingEditorHeader, MeetingEditorShell, MeetingRenameDialog, type DetailTab } from "./main-shells/meeting-editor-shell";
 import {CaptureTestPanel,useCaptureTest} from "./capture-test";
 import {RecordingInputProvider} from "./recording-input-status";
@@ -94,6 +97,13 @@ function MainWindow() {
   const savingRecording = state.kind === "ready" ? state.snapshot : null;
   usePublishProgress("recording-save", recordingSaveJobs(savingRecording, recovery.snapshot, meetings.find(meeting => meeting.id === savingRecording?.meetingId)?.title));
   const [meetingQuery, setMeetingQuery] = useState("");
+  const tagState = useMeetingTags();
+  const [tagFilterNames, setTagFilterNames] = useState<string[]>([]);
+  // 付いている会議がなくなったタグは、選択からも外れる。
+  const selectedTags = tagFilterNames.filter(name => tagState.registry.some(tag => tag.name === name));
+  useEffect(() => { if (selectedTags.length !== tagFilterNames.length) setTagFilterNames(selectedTags); }, [selectedTags.length, tagFilterNames.length]);
+  const [tagEditId, setTagEditId] = useState<string | null>(null);
+  const tagEditReturn = useRef<HTMLElement | null>(null);
   const [meetingError, setMeetingError] = useState("");
   const [meetingBusy, setMeetingBusy] = useState(false);
   const [selectedMeeting, setSelectedMeeting] = useState<Meeting | null>(null);
@@ -411,7 +421,8 @@ function MainWindow() {
       }
     });
   };
-  const shownMeetings = meetings.filter(meeting => (!restoredFilter || restoredFilter.includes(meeting.id)) && meeting.title.toLocaleLowerCase("ja-JP").includes(meetingQuery.toLocaleLowerCase("ja-JP")));
+  const shownMeetings = meetings.filter(meeting => (!restoredFilter || restoredFilter.includes(meeting.id)) && meeting.title.toLocaleLowerCase("ja-JP").includes(meetingQuery.toLocaleLowerCase("ja-JP"))
+    && (!selectedTags.length || (tagState.byMeeting[meeting.id] ?? []).some(name => selectedTags.includes(name))));
   const meetingScreen = screen === "overview" || screen === "meetings";
   const detail = screen === "overview" && !!selectedMeeting;
   // Keep the data operation mounted and reveal its controls after the model panel above it.
@@ -459,7 +470,8 @@ function MainWindow() {
         {detail && <MeetingEditorHeader meeting={selectedMeeting} meetingError={meetingError} activeTab={detailTab}
           navigationLocked={navigationLocked} onSwitchTab={switchDetailTab}
           rename={{ opener: renameOpener, locked: selectedWriteLocked || meetingBusy, open: () => { setRenameTitle(selectedMeeting.title); setRenameOpen(true); } }}
-          menu={{ content: deletionMenu(selectedMeeting), onOpenChange: open => trackDeletionMenu(selectedMeeting.id, open) }} />}
+          menu={{ content: deletionMenu(selectedMeeting), onOpenChange: open => trackDeletionMenu(selectedMeeting.id, open) }}
+          tags={{ attached: tagState.byMeeting[selectedMeeting.id] ?? [], registry: tagState.registry, locked: selectedWriteLocked || meetingBusy }} />}
         <div className="workspace-surface">
         <AppUpdateBanner />
         <main className={`content${detail ? " meeting-detail-content" : ""}`} aria-label="会議ワークスペース" tabIndex={-1}>
@@ -564,6 +576,9 @@ function MainWindow() {
             }}
             playbackHost={playbackHost} withSavedEdits={withSavedEdits}
             library={<LibraryShell screen="meetings" hidden={detail} locked={navigationLocked} meetingError={meetingError} restoredOnly={!!restoredFilter}
+            tagFilter={{ tags: tagState.registry, selected: selectedTags,
+              toggle: name => setTagFilterNames(selectedTags.includes(name) ? selectedTags.filter(item => item !== name) : [...selectedTags, name]),
+              clear: () => setTagFilterNames([]) }}
             search={{ query: meetingQuery, update: setMeetingQuery }}
             list={{
               hasMeetings: meetings.length > 0, status: meetingList.status, error: meetingList.error,
@@ -577,10 +592,12 @@ function MainWindow() {
                   retry: recoveryItem?.error && <RecordingSaveRetry snapshot={recovery.snapshot} meetingId={meeting.id} locked={writeLocked} />,
                   menu: deletionMenu(meeting),
                   deletionPending: !!dataOperation.deletionListing?.deletingMeetingIds.includes(meeting.id),
+                  tags: tagState.byMeeting[meeting.id] ?? [],
                 };
               }),
             }}
-            actions={{ select: selectMeeting, reload: reloadMeetings, clearRestoredFilter: () => void navigate(() => setRestoredFilter(null)), trackMenu: trackDeletionMenu }}
+            actions={{ select: selectMeeting, reload: reloadMeetings, clearRestoredFilter: () => void navigate(() => setRestoredFilter(null)), trackMenu: trackDeletionMenu,
+              editTags: id => { tagEditReturn.current = rowMenuReturnTarget(document.activeElement as HTMLElement | null); setTagEditId(id); } }}
             />}
           />}
         </main>
@@ -591,6 +608,8 @@ function MainWindow() {
     </div>
     <MeetingRenameDialog open={renameOpen && !!selectedMeeting} busy={meetingBusy} locked={selectedWriteLocked}
       title={renameTitle} opener={renameOpener} onDismiss={() => setRenameOpen(false)} onTitleChange={setRenameTitle} onSubmit={renameMeeting} />
+    <MeetingTagsDialog meeting={meetings.find(meeting => meeting.id === tagEditId) ?? null} attached={tagState.byMeeting[tagEditId ?? ""] ?? []} registry={tagState.registry}
+      locked={writeLocked} restoreTarget={() => tagEditReturn.current} onDismiss={() => setTagEditId(null)} />
     <ModelDownloadGuidance locked={writeLocked} onOpenModels={async () => { await openSettings(); }} />
     <ModelRuntimeGuidance locked={writeLocked || state.kind !== "ready" || !["idle", "error"].includes(state.snapshot.phase)} onOpenModels={async () => {
       await openSettings();

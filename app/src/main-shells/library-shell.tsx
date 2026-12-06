@@ -3,6 +3,8 @@ import { IconButton } from "../action-icon";
 import { InfoPopover } from "../info-popover";
 import { isTauri } from "../ipc";
 import { JobList } from "../job-list";
+import { TagFilterBar, TagList } from "../meeting-tags";
+import type { TagCount } from "../meeting-tags-state";
 import { RowMenu } from "../row-menu";
 import { SettingsFooter } from "../settings-footer";
 import { ThemeSettingsPanel } from "../theme";
@@ -63,6 +65,7 @@ interface MeetingRow {
   retry: ReactNode;
   menu: ReactNode;
   deletionPending: boolean;
+  tags: readonly string[];
 }
 
 interface LibraryMeetingListProps {
@@ -70,6 +73,7 @@ interface LibraryMeetingListProps {
   locked: boolean;
   meetingError: string;
   restoredOnly: boolean;
+  tagFilter: { tags: readonly TagCount[]; selected: readonly string[]; toggle: (name: string) => void; clear: () => void };
   search: { query: string; update: (value: string) => void };
   list: {
     rows: readonly MeetingRow[];
@@ -84,6 +88,7 @@ interface LibraryMeetingListProps {
     reload: () => void;
     clearRestoredFilter: () => void;
     trackMenu: (id: string, open: boolean) => void;
+    editTags: (id: string) => void;
   };
 }
 
@@ -109,9 +114,10 @@ export function LibraryShell(props: LibraryShellProps) {
   }
 }
 
-function LibraryMeetingList({ hidden, locked, meetingError, restoredOnly, search, list, actions }: LibraryMeetingListProps) {
+function LibraryMeetingList({ hidden, locked, meetingError, restoredOnly, tagFilter, search, list, actions }: LibraryMeetingListProps) {
   return <section className="meetings-card" aria-label="保存済み会議" hidden={hidden}>
     <div className="card-head"><input type="search" className="meeting-search" aria-label="会議名を検索" placeholder="会議名を検索" value={search.query} onChange={event => search.update(event.target.value)} /><IconButton label="再読込" icon="refresh" onClick={actions.reload} disabled={!isTauri() || locked} /></div>
+    <TagFilterBar tags={tagFilter.tags} selected={tagFilter.selected} shown={list.rows.length} locked={locked} onToggle={tagFilter.toggle} onClear={tagFilter.clear} />
     {!hidden && <IssueNotice scope="main" type="meeting-operation" label="会議の操作" message={meetingError} />}
     {restoredOnly && <p className="meeting-list-notice">今回復元した会議を表示しています。<button type="button" className="small-secondary" data-screen-navigation disabled={locked} onClick={actions.clearRestoredFilter}>すべての会議を表示</button></p>}
     {list.status === "loading" && <p className="empty-meetings" role="status">保存済み会議を読み込んでいます。</p>}
@@ -119,14 +125,15 @@ function LibraryMeetingList({ hidden, locked, meetingError, restoredOnly, search
     <IssueNotice scope="main" type="meeting-list" label="会議一覧" message={list.error} />
     {list.status === "ready" && list.diagnosticError && <p className="meeting-list-notice" role="status">会議の利用状態を取得できませんでした。会議一覧の「再読込」を選んでください。</p>}
     {list.diagnostics.map(item => <p key={`${item.reason}:${item.message}`} className="meeting-list-notice" role="status">{item.message}</p>)}
-    {list.rows.length === 0 ? list.status === "ready" && <p className="empty-meetings">{search.query ? "条件に合う会議はありません。" : restoredOnly ? "対象の復元会議は現在の一覧にありません。" : "保存済み会議はありません。"}</p> : <div className="meeting-table-frame">
+    {list.rows.length === 0 ? list.status === "ready" && <p className="empty-meetings">{search.query || tagFilter.selected.length ? "条件に合う会議はありません。" : restoredOnly ? "対象の復元会議は現在の一覧にありません。" : "保存済み会議はありません。"}</p> : <div className="meeting-table-frame">
       <table className="meeting-table"><thead><tr><th scope="col">会議名</th><th scope="col">作成日時</th><th scope="col">状態</th><th scope="col"><span className="sr-only">操作</span></th></tr></thead>
         <tbody>{list.rows.map(row => <tr key={row.id}>
-            <td><button type="button" className="meeting-name" data-screen-navigation onClick={() => actions.select(row.id)} disabled={locked}>{row.title}</button>{row.restored && <small className="restore-badge">バックアップから復元</small>}</td>
+            <td><button type="button" className="meeting-name" data-screen-navigation onClick={() => actions.select(row.id)} disabled={locked}>{row.title}</button>{row.restored && <small className="restore-badge">バックアップから復元</small>}<TagList names={row.tags} /></td>
             <td className="meeting-date">{new Date(row.createdAt).toLocaleString("ja-JP")}</td>
             <td><span className="state-pill">{row.status}</span>{row.recoveryWarning && <small role="status">保存状態を確認できません。表示は前回取得した状態です。</small>}</td>
             <td><RowMenu label={`${row.title}の操作`} disabled={locked} onOpenChange={open => actions.trackMenu(row.id, open)}>
               <button type="button" role="menuitem" data-screen-navigation onClick={() => actions.select(row.id)} disabled={locked}>開く</button>
+              <button type="button" role="menuitem" onClick={() => actions.editTags(row.id)} disabled={locked}>タグを編集</button>
               {row.retry}{row.menu}{row.deletionPending && <span role="status">会議の削除が完了していません。</span>}
             </RowMenu></td>
           </tr>)}</tbody>

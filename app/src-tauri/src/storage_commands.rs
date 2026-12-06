@@ -147,6 +147,49 @@ pub(crate) async fn get_meeting(
 }
 
 #[tauri::command]
+pub(crate) async fn list_meeting_tags(
+    window: WebviewWindow,
+) -> Result<storage::meeting_tags::MeetingTags, mon_contracts::AppError> {
+    let result: Result<storage::meeting_tags::MeetingTags, String> = async move {
+        require_main_window(&window, "Only the main window can list meeting tags")?;
+        let app = window.app_handle().clone();
+        tauri::async_runtime::spawn_blocking(move || app.state::<Storage>().list_meeting_tags())
+            .await
+            .map_err(|e| e.to_string())?
+    }
+    .await;
+    result.map_err(|message| mon_contracts::AppError::from_command("list_meeting_tags", message))
+}
+
+#[tauri::command]
+pub(crate) fn add_meeting_tag(
+    window: WebviewWindow,
+    storage: State<'_, Storage>,
+    meeting_id: String,
+    name: String,
+) -> Result<storage::meeting_tags::MeetingTags, mon_contracts::AppError> {
+    let result: Result<storage::meeting_tags::MeetingTags, String> = (|| {
+        require_main_window(&window, "Only the main window can change meeting tags")?;
+        storage.add_meeting_tag(&meeting_id, &name)
+    })();
+    result.map_err(|message| mon_contracts::AppError::from_command("add_meeting_tag", message))
+}
+
+#[tauri::command]
+pub(crate) fn remove_meeting_tag(
+    window: WebviewWindow,
+    storage: State<'_, Storage>,
+    meeting_id: String,
+    name: String,
+) -> Result<storage::meeting_tags::MeetingTags, mon_contracts::AppError> {
+    let result: Result<storage::meeting_tags::MeetingTags, String> = (|| {
+        require_main_window(&window, "Only the main window can change meeting tags")?;
+        storage.remove_meeting_tag(&meeting_id, &name)
+    })();
+    result.map_err(|message| mon_contracts::AppError::from_command("remove_meeting_tag", message))
+}
+
+#[tauri::command]
 pub(crate) fn rename_meeting(
     window: WebviewWindow,
     storage: State<'_, Storage>,

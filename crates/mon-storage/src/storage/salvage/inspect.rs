@@ -533,6 +533,7 @@ impl<F: Fn() -> bool> Inspection<'_, F> {
             segments: Vec::new(),
             matches: Vec::new(),
             salvage: Some(record),
+            tags: Vec::new(),
         });
         Ok(())
     }
