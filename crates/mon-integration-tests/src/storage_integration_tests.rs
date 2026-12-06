@@ -18,6 +18,8 @@ mod hosted_admission;
 #[cfg(unix)]
 mod markdown_generation;
 mod meeting_access;
+#[cfg(any(target_os = "macos", windows))]
+mod model_download_preparation;
 mod model_performance;
 #[cfg(unix)]
 mod post_analysis;

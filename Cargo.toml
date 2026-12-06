@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["app/src-tauri", "crates/mon-admission", "crates/mon-contracts", "crates/mon-core", "crates/mon-integration-tests", "crates/mon-media", "crates/mon-models", "crates/mon-native", "crates/mon-storage", "crates/mon-recording", "crates/mon-startup", "crates/mon-processing", "crates/mon-capture-ffi", "crates/mon-update-verify"]
+members = ["app/src-tauri", "crates/mon-admission", "crates/mon-contracts", "crates/mon-core", "crates/mon-data-operations", "crates/mon-history", "crates/mon-integration-tests", "crates/mon-media", "crates/mon-model-download", "crates/mon-models", "crates/mon-native", "crates/mon-storage", "crates/mon-recording", "crates/mon-startup", "crates/mon-processing", "crates/mon-capture-ffi", "crates/mon-update-verify"]
 default-members = ["app/src-tauri"]
 exclude = ["third-party/vendor/flacenc-0.5.1"]
 
@@ -17,13 +17,12 @@ strip = "symbols"
 [profile.test]
 strip = "symbols"
 debug = 0
-# Reuse one test cache through tools/mon_rust_tests.py. Its 10 GiB post-run
-# budget trims incremental state first, without retaining per-task caches.
-# Explicit partitioning still limits individual code-generation units.
+# Keep incremental state for repeated local test builds. Explicit partitioning
+# still limits individual code-generation units.
 incremental = true
 codegen-units = 256
 # false still enables local ThinLTO. Disable its very large intermediate
-# bitcode in tests so the latest incremental generation fits the cache budget.
+# bitcode in tests so incremental state stays small.
 lto = "off"
 debug-assertions = true
 overflow-checks = true
@@ -42,7 +41,19 @@ opt-level = 1
 [profile.test.package.mon-media]
 opt-level = 1
 
+[profile.test.package.mon-model-download]
+opt-level = 1
+
 [profile.test.package.mon-admission]
+opt-level = 1
+
+[profile.test.package.mon-history]
+opt-level = 1
+
+[profile.test.package.mon-data-operations]
+opt-level = 1
+
+[profile.test.package.mon-recording]
 opt-level = 1
 
 [profile.test.package.mon-integration-tests]

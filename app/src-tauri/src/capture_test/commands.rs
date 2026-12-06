@@ -57,11 +57,9 @@ pub(crate) async fn start_capture_test(
     let result: Result<capture_test::Snapshot, String> = async move {
         require_main_window(&window, "録音前テストはメイン画面から開始してください")?;
         let app = window.app_handle().clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            capture_test::CaptureTests::start(&app, request)
-        })
-        .await
-        .map_err(|e| e.to_string())?
+        tauri::async_runtime::spawn_blocking(move || capture_test::start(&app, request))
+            .await
+            .map_err(|e| e.to_string())?
     }
     .await;
     result.map_err(|message| mon_contracts::AppError::from_command("start_capture_test", message))
@@ -75,11 +73,9 @@ pub(crate) async fn cancel_capture_test(
     let result: Result<capture_test::Snapshot, String> = async move {
         require_main_window(&window, "録音前テストはメイン画面から停止してください")?;
         let app = window.app_handle().clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            capture_test::CaptureTests::cancel(&app, &run_id)
-        })
-        .await
-        .map_err(|e| e.to_string())?
+        tauri::async_runtime::spawn_blocking(move || capture_test::cancel(&app, &run_id))
+            .await
+            .map_err(|e| e.to_string())?
     }
     .await;
     result.map_err(|message| mon_contracts::AppError::from_command("cancel_capture_test", message))
@@ -93,11 +89,9 @@ pub(crate) async fn discard_capture_test(
     let result: Result<(), String> = async move {
         require_main_window(&window, "録音前テストはメイン画面から閉じてください")?;
         let app = window.app_handle().clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            capture_test::CaptureTests::discard(&app, &run_id)
-        })
-        .await
-        .map_err(|e| e.to_string())?
+        tauri::async_runtime::spawn_blocking(move || capture_test::discard(&app, &run_id))
+            .await
+            .map_err(|e| e.to_string())?
     }
     .await;
     result.map_err(|message| mon_contracts::AppError::from_command("discard_capture_test", message))
@@ -111,11 +105,9 @@ pub(crate) async fn get_capture_test_levels(
     let result: Result<input_levels::InputLevels, String> = async move {
         require_main_window(&window, "録音前テストはメイン画面から確認してください")?;
         let app = window.app_handle().clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            capture_test::CaptureTests::levels(&app, &run_id)
-        })
-        .await
-        .map_err(|e| e.to_string())?
+        tauri::async_runtime::spawn_blocking(move || capture_test::levels(&app, &run_id))
+            .await
+            .map_err(|e| e.to_string())?
     }
     .await;
     result.map_err(|message| {
@@ -134,12 +126,7 @@ pub(crate) async fn prepare_capture_test_playback(
         require_main_window(&window, "録音前テストはメイン画面から再生してください")?;
         let app = window.app_handle().clone();
         tauri::async_runtime::spawn_blocking(move || {
-            capture_test::CaptureTests::prepare_playback(
-                &app,
-                &run_id,
-                &track_kind,
-                &preparation_id,
-            )
+            capture_test::prepare_playback(&app, &run_id, &track_kind, &preparation_id)
         })
         .await
         .map_err(|e| e.to_string())?

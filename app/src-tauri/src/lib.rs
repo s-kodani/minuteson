@@ -30,11 +30,10 @@ use mon_processing::local_engine;
 #[cfg(target_os = "macos")]
 mod macos_menu;
 mod model_application;
-mod model_asr_catalog;
 #[cfg(target_os = "macos")]
-mod model_bundled_runtime;
+use mon_model_download::model_bundled_runtime;
 mod model_compatibility;
-mod model_download;
+use mon_model_download::model_download;
 mod model_download_ipc;
 mod model_download_recipe;
 mod model_inspection;
@@ -73,8 +72,6 @@ mod startup_window;
 use mon_processing::analysis_preparation;
 pub(crate) use mon_storage::storage;
 mod storage_commands;
-#[cfg(test)]
-mod storage_integration_tests;
 mod transcription;
 mod voice;
 #[cfg(any(unix, windows))]
@@ -88,7 +85,7 @@ mod windows_appearance;
 mod windows_files;
 #[cfg(all(test, target_os = "windows"))]
 mod windows_integration_tests;
-#[cfg(target_os = "windows")]
+#[cfg(all(test, target_os = "windows"))]
 mod windows_runtime;
 
 pub(crate) use mon_media::capture_manifest;
@@ -391,7 +388,7 @@ pub fn run() {
                 internal_logs::report_error("application", &message);
             }
             if !storage.data_write_blocked() {
-                if let Err(error) = capture_test::CaptureTests::initialize(app.handle(), &root) {
+                if let Err(error) = capture_test::initialize(app.handle(), &root) {
                     storage.startup_diagnostic(None, "capture_test", &error);
                     internal_logs::report_error("capture_test", &error);
                 }

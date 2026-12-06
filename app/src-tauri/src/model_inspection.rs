@@ -1,7 +1,8 @@
 //! Desktop commands for model preflight and operation cancellation.
 pub(crate) mod commands;
 
-pub(crate) use mon_models::package::{
-    inspect, inspect_declared, review_hash, Engine, FileReport, Inspector, PackageFile,
-    PackageManifest, Report, Role, Source, Target, MANIFEST,
-};
+pub(crate) use mon_models::package::Inspector;
+#[cfg(all(test, windows))]
+pub(crate) use mon_models::package::Source;
+#[cfg(test)]
+pub(crate) use mon_models::package::{Engine, PackageFile, PackageManifest, Role, Target};

@@ -2523,6 +2523,7 @@ dependencies = [
  "rusqlite",
  "serde_json",
  "tempfile",
+ "tokio",
  "uuid",
 ]
 
@@ -2557,6 +2558,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "mon-data-operations"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "mon-admission",
+ "mon-core",
+ "mon-storage",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
 name = "mon-desktop"
 version = "1.1.1"
 dependencies = [
@@ -2566,7 +2581,10 @@ dependencies = [
  "mon-admission",
  "mon-contracts",
  "mon-core",
+ "mon-data-operations",
+ "mon-history",
  "mon-media",
+ "mon-model-download",
  "mon-models",
  "mon-native",
  "mon-processing",
@@ -2597,6 +2615,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "mon-history"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "mon-core",
+ "mon-native",
+ "mon-storage",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
 name = "mon-integration-tests"
 version = "0.1.0"
 dependencies = [
@@ -2604,10 +2637,13 @@ dependencies = [
  "mon-admission",
  "mon-contracts",
  "mon-core",
+ "mon-history",
  "mon-media",
+ "mon-model-download",
  "mon-models",
  "mon-native",
  "mon-processing",
+ "mon-recording",
  "mon-startup",
  "mon-storage",
  "rusqlite",
@@ -2633,6 +2669,27 @@ dependencies = [
  "tempfile",
  "uuid",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "mon-model-download"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "mon-core",
+ "mon-models",
+ "mon-native",
+ "mon-processing",
+ "mon-recording",
+ "mon-startup",
+ "mon-storage",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "url",
+ "uuid",
 ]
 
 [[package]]
@@ -2698,7 +2755,9 @@ dependencies = [
  "mon-core",
  "mon-media",
  "mon-native",
+ "mon-startup",
  "mon-storage",
+ "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
@@ -2715,6 +2774,7 @@ dependencies = [
  "mon-admission",
  "mon-contracts",
  "mon-core",
+ "mon-data-operations",
  "mon-media",
  "mon-models",
  "mon-native",

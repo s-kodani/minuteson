@@ -9,5 +9,6 @@ pub mod manifest;
 pub mod package;
 pub mod placement;
 pub mod recipe;
+pub mod recipe_review;
 pub mod transfer;
 pub mod voice_names;

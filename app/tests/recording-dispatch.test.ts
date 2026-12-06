@@ -49,7 +49,7 @@ test("input preparation has no permanent permission-help button or modal",()=>{
   assert.doesNotMatch(source,/requestAccess|start_capture_test|start_recording/);
 });
 test("production recording and five-second tests select audio-only taps with no screen fallback",()=>{
-  for(const file of ["../../crates/mon-recording/src/capture_process.rs","../src-tauri/src/capture_test.rs"]){
+  for(const file of ["../../crates/mon-recording/src/capture_process.rs","../../crates/mon-recording/src/capture_test.rs"]){
     const native=readFileSync(new URL(file,import.meta.url),"utf8");
     assert.match(native,/\.arg\("--backend"\)\s*\.arg\((?:crate::recorder::)?capture_backend\(\)\)/);
     assert.doesNotMatch(native,/\.arg\("screencapturekit"\)/);

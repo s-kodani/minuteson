@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Build native tests once with Cargo; run quick, heavy or full with cargo-nextest."""
+"""Build native tests once with Cargo; run quick, heavy or full with cargo-nextest.
+
+A pull request may narrow the quick run to the packages its plan names. The build
+stays whole, so dependency features and cached artifacts match the main build.
+"""
 import argparse
 from contextlib import contextmanager
 import hashlib
@@ -15,10 +19,14 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 DESKTOP_PACKAGE = "mon-desktop"
-# Libraries run with suite selection beside the desktop package, here and in the
-# local runner. The workflow's shared step excludes exactly these.
-DEDICATED_PACKAGES = ("mon-storage", "mon-startup", "mon-processing", "mon-integration-tests")
+# The whole workspace is built and run here. A run without these libraries'
+# test targets stops.
+DEDICATED_PACKAGES = ("mon-storage", "mon-startup", "mon-processing", "mon-history",
+                      "mon-model-download", "mon-data-operations", "mon-recording",
+                      "mon-integration-tests")
 NEXTEST_CONFIG = Path(".config/nextest.toml")
+# The changes job writes the plan as data; the runner never runs anything from it.
+SELECTION_ENVIRONMENT = "MON_RUST_SELECTION"
 PROFILE = "ci"
 SWIFT_PACKAGE = "mon-storage"
 SWIFT_FIXTURES = (
@@ -27,15 +35,6 @@ SWIFT_FIXTURES = (
     "storage::swift_capture::"
     "swift_generated_single_wav_fixture_can_be_published_and_reopened",
 )
-
-
-def shadow_module():
-    # Imported only for a recorded PR run; other callers keep the plain runner.
-    try:
-        from tools import mon_ci_rust_shadow
-    except ModuleNotFoundError:
-        import mon_ci_rust_shadow
-    return mon_ci_rust_shadow
 
 
 def suites_module():
@@ -53,19 +52,18 @@ def require_nextest(repository):
         raise ValueError("cargo-nextest is not installed; see docs/guides/testing.md")
 
 
-def workspace_packages(repository):
+def required_packages(repository):
     return [DESKTOP_PACKAGE, *(name for name in DEDICATED_PACKAGES
                                if (repository / "crates" / name / "Cargo.toml").is_file())]
 
 
 def selection_arguments(repository, all_targets):
     """One package and target selection for both Cargo and nextest, so nothing rebuilds."""
-    return ["--manifest-path", str(repository / "Cargo.toml"), "--locked",
-            *(value for package in workspace_packages(repository) for value in ("-p", package)),
+    return ["--manifest-path", str(repository / "Cargo.toml"), "--locked", "--workspace",
             *([] if all_targets else ["--lib"])]
 
 
-def build_tests(repository, selection, *, records=None):
+def build_tests(repository, selection):
     """Compile every selected test target in one Cargo invocation."""
     command = ["cargo", "test", *selection, "--timings", "--no-run", "--message-format=json"]
     executables = []
@@ -91,8 +89,6 @@ def build_tests(repository, selection, *, records=None):
                     and isinstance(profile, dict) and profile.get("test") is True
                     and isinstance(message.get("executable"), str) and message["executable"]):
                 executables.append(Path(message["executable"]))
-                if records is not None:
-                    shadow_module().observe_artifact(message, records)
         return child.wait(), executables
 
 
@@ -113,8 +109,11 @@ def matched_tests(suite):
             if case["filter-match"]["status"] == "matches"}
 
 
-def check_selection(listing, packages, suite):
-    """Refuse to run unless nextest selects exactly the declared quick, heavy or full tests."""
+def check_selection(listing, packages, suite, only=None):
+    """Refuse to run unless nextest selects exactly the declared quick, heavy or full tests.
+
+    `only` names the packages a plan restricts the run to; every other package selects nothing.
+    """
     suites = suites_module()
     rules = suites.heavy_rules()
     targets = list(listing["rust-suites"].values())
@@ -131,6 +130,8 @@ def check_selection(listing, packages, suite):
             selected = set(suites.select_tests(names, suite, rules))
         else:
             selected = set() if suite == "heavy" else set(names)
+        if only is not None and item["package-name"] not in only:
+            selected = set()
         differences = matched_tests(item) ^ (selected - ignored)
         if differences:
             raise ValueError(f"nextest selection differs from the declared {suite} suite in "
@@ -141,6 +142,62 @@ def check_selection(listing, packages, suite):
         print(f"[rust-tests] suite={suite}: {len(selected)} of {len(names)} inventoried tests in "
               f"{item['binary-id']} (ignored tests retain libtest policy)", flush=True)
     return counts
+
+
+def head_sha(repository):
+    try:
+        query = subprocess.run(["git", "-C", str(repository), "rev-parse", "HEAD"], capture_output=True,
+                               text=True, encoding="utf-8", errors="replace", timeout=10, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return query.stdout.strip() if query.returncode == 0 else None
+
+
+def planned_packages(repository, listing, suite):
+    """The packages a PR plan restricts the quick run to, or None; with the reason it was not used."""
+    raw = os.environ.get(SELECTION_ENVIRONMENT, "")
+    if suite != "quick" or not raw:
+        return None, None
+    try:
+        plan = json.loads(raw)
+    except ValueError:
+        return None, "the plan is not valid JSON"
+    if not isinstance(plan, dict):
+        return None, "the plan is not an object"
+    if plan.get("selection") != "candidates":
+        return None, f"the plan has no narrower selection ({plan.get('reason') or plan.get('selection')})"
+    candidates = plan.get("candidatePackages")
+    if not (isinstance(candidates, list) and candidates and all(isinstance(name, str) for name in candidates)):
+        return None, "the plan names no candidate packages"
+    if plan.get("sourceSha") != head_sha(repository):
+        return None, "the plan was made for another commit"
+    libraries = {item["package-name"] for item in listing["rust-suites"].values() if item["kind"] == "lib"}
+    if unknown := sorted(set(candidates) - libraries):
+        return None, f"candidate packages are not workspace libraries: {', '.join(unknown)}"
+    return sorted(set(candidates)), plan.get("reason")
+
+
+def report_selection(metrics, packages, reason):
+    narrowed = packages is not None
+    metrics["rustSelection"] = {"narrowed": narrowed, "packages": packages or [], "reason": reason}
+    if reason is None and not narrowed:
+        return
+    if narrowed:
+        print(f"[rust-tests] Running only the plan's packages: {', '.join(packages)} ({reason})", flush=True)
+    else:
+        print(f"[rust-tests] Running every package: {reason}", flush=True)
+    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+        lines = [f"### Rust quick tests — {os.environ.get('RUNNER_OS', platform.system())}", ""]
+        if narrowed:
+            lines += ["- Ran the tests of: " + ", ".join(f"`{name}`" for name in packages) + f" ({reason}).",
+                      "- The other libraries run on the main push, where every package runs."]
+        else:
+            lines += [f"- Ran every package: {reason}."]
+        try:
+            with open(summary, "a", encoding="utf-8") as stream:
+                stream.write("\n".join(lines) + "\n\n")
+        except OSError as error:
+            print(f"[rust-tests] Cannot write the summary: {error}", file=sys.stderr)
 
 
 def junit_report(repository):
@@ -249,8 +306,7 @@ def collect_cargo_timings(repository, executables, destination, phase, since_ns)
     return reports
 
 
-def _run_native_tests(repository, swift_fixture, suite, all_targets, threads, metrics,
-                      diagnostics=None, records=None):
+def _run_native_tests(repository, swift_fixture, suite, all_targets, threads, metrics, diagnostics=None):
     selection = selection_arguments(repository, all_targets)
     report = junit_report(repository)
     executables = []
@@ -268,8 +324,7 @@ def _run_native_tests(repository, swift_fixture, suite, all_targets, threads, me
     started = time.monotonic()
     timing_started_ns = time.time_ns()
     try:
-        code, executables = build_tests(repository, selection,
-                                        **({} if records is None else {"records": records}))
+        code, executables = build_tests(repository, selection)
     finally:
         metrics["buildSeconds"] = time.monotonic() - started
         collect("build", timing_started_ns)
@@ -280,17 +335,24 @@ def _run_native_tests(repository, swift_fixture, suite, all_targets, threads, me
     try:
         filterset = suites_module().filterset(suite)
         selected = [] if filterset is None else ["--filterset", filterset]
+        required = required_packages(repository)
+        no_tests = []
         with measured_phase(metrics, "inventory"):
             listing = list_tests(repository, selection, *selected)
-            metrics["inventory"] = check_selection(listing, workspace_packages(repository), suite)
-        if records is not None:
-            shadow_module().observe_inventory(records, listing)
+            metrics["inventory"] = check_selection(listing, required, suite)
+            packages, reason = planned_packages(repository, listing, suite)
+            if packages is not None:
+                terms = " | ".join(f"package(={name})" for name in packages)
+                selected = ["--filterset", f"({filterset}) & ({terms})"]
+                listing = list_tests(repository, selection, *selected)
+                metrics["inventory"] = check_selection(listing, required, suite, only=set(packages))
+                # A plan may name only packages that have no quick tests.
+                no_tests = ["--no-tests", "pass"]
+            report_selection(metrics, packages, reason)
         concurrency = [] if threads is None else ["--test-threads", str(threads)]
         with measured_phase(metrics, "tests"):
-            code = run_tests(repository, selection, [*concurrency, *selected],
+            code = run_tests(repository, selection, [*concurrency, *selected, *no_tests],
                              report=report, destination=junit("tests"), metrics=metrics)
-        if records is not None:
-            shadow_module().observe_results(records, report, code)
         if code:
             return code
         if swift_fixture:
@@ -345,22 +407,16 @@ def run_native_tests(root=None, swift_fixture=False, *, suite="full", all_target
     if diagnostics is not None:
         metrics["cargoTimingReports"] = []
         metrics["junitReports"] = []
-    # A PR shadow run additionally records each quick target and test outcome.
-    records = {} if suite == "quick" and os.environ.get("MON_RUST_SHADOW_PLAN") else None
     started = time.monotonic()
     try:
         if diagnostics is not None:
             with measured_phase(metrics, "diagnosticContext"):
                 metrics["context"] = diagnostic_context(repository)
         metrics["exitCode"] = _run_native_tests(
-            repository, swift_fixture, suite, all_targets, threads, metrics, diagnostics, records)
+            repository, swift_fixture, suite, all_targets, threads, metrics, diagnostics)
         return metrics["exitCode"]
     finally:
         metrics["totalSeconds"] = time.monotonic() - started
-        if records is not None:
-            shadow = shadow_module()
-            shadow.write_report(repository / shadow.WORK / "quick.json",
-                                {"exitCode": metrics["exitCode"], "targets": list(records.values())})
         print(f"[rust-tests] Suite {suite}; build {metrics['buildSeconds']:.2f}s; "
               f"execution {metrics['executionSeconds']:.2f}s; "
               f"total {metrics['totalSeconds']:.2f}s; exit {metrics['exitCode']}", flush=True)
@@ -378,7 +434,7 @@ def main(argv=None):
                         help="also run the ignored Swift capture fixtures from the same build")
     parser.add_argument("--suite", choices=("quick", "heavy", "full"), default="full")
     parser.add_argument("--all-targets", action="store_true",
-                        help="also build and run package binary/integration targets and desktop doc tests")
+                        help="also build and run workspace binary/integration targets and desktop doc tests")
     parser.add_argument("--threads", type=int, choices=range(1, 65),
                         help="tests run at once across all targets; defaults to the CPU count")
     parser.add_argument("--timings-json", type=Path)

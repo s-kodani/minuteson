@@ -47,7 +47,7 @@ the loaded model's layers plus its output layer. The automatic trial's upper
 bound of 256 and the saved actual count therefore share the same session when
 they describe full offload. A different effective count still fails explicitly.
 
-Run `python3 tools/mon_rust_tests.py resident_` for lifecycle, cold resume,
+Run `make test-rust-focused RUST_TEST_FILTER=resident_` for lifecycle, cold resume,
 identity, protocol and cancellation checks. The opt-in
 `tests/test_mon_inference_runtime_native.py` compares three requests (speech,
 silence, speech, or distinct JSON requests) against single-shot engines. It also

@@ -3,9 +3,6 @@
 use super::*;
 use mon_admission::model_preparation::ModelPreparationLease;
 
-#[cfg(test)]
-mod tests;
-
 struct WakeWorker<'a>(&'a AppHandle);
 
 impl Drop for WakeWorker<'_> {

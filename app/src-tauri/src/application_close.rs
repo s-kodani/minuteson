@@ -12,17 +12,7 @@ pub(crate) struct CloseExpectations {
     pub recording_save: Option<RecordingSaveExpectation>,
 }
 
-pub(crate) fn require_target(
-    expected: &Option<String>,
-    actual: &Option<String>,
-) -> Result<(), String> {
-    if expected != actual {
-        return Err(
-            "終了対象の処理が変更されました。別の処理には取消・終了を送っていません".into(),
-        );
-    }
-    Ok(())
-}
+pub(crate) use mon_core::operation::require_target;
 #[cfg(test)]
 mod tests {
     use super::*;

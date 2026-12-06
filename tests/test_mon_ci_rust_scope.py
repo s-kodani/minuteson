@@ -1,4 +1,4 @@
-"""Behavioral tests for the advisory crate-level Rust test plan."""
+"""Behavioral tests for the crate-level Rust test plan."""
 import json
 from pathlib import Path
 import re
@@ -268,7 +268,7 @@ class RustScopeTests(unittest.TestCase):
                 report = rust_scope.plan(changes, BASE, matrix, self.root)
                 self.assertEqual((report["selection"], report["candidatePackages"]), (selection, []))
                 self.assertIn(reason, report["reason"])
-                self.assertEqual(report["mode"], "shadow")
+                self.assertNotIn("mode", report)
                 if selection == "all":
                     self.assertRegex(report["sourceSha"], r"^[0-9a-f]{40}$")
                 json.dumps(report)
@@ -289,13 +289,21 @@ class RepositoryGraphTests(unittest.TestCase):
                 for package in rust_scope.reverse_closure(self.edges, changed)}
 
     def test_representative_changes_select_every_expected_reverse_dependency(self):
+        # The Windows transport owns its curl through the processing crate.
         self.assertEqual(self.selected("crates/mon-processing"),
-                         {"mon-processing", "mon-integration-tests", "mon-desktop"})
+                         {"mon-processing", "mon-model-download", "mon-integration-tests", "mon-desktop"})
         self.assertEqual(self.selected("crates/mon-storage"),
                          {"mon-storage", "mon-processing", "mon-startup", "mon-recording", "mon-admission",
-                          "mon-integration-tests", "mon-desktop"})
+                          "mon-model-download", "mon-history", "mon-data-operations", "mon-integration-tests",
+                          "mon-desktop"})
+        # The synthetic download test joins both in the integration harness.
+        self.assertEqual(self.selected("crates/mon-model-download"),
+                         {"mon-model-download", "mon-integration-tests", "mon-desktop"})
+        self.assertEqual(self.selected("crates/mon-history"),
+                         {"mon-history", "mon-integration-tests", "mon-desktop"})
         self.assertEqual(self.selected("crates/mon-admission"),
-                         {"mon-admission", "mon-startup", "mon-integration-tests", "mon-desktop"})
+                         {"mon-admission", "mon-startup", "mon-model-download", "mon-data-operations",
+                          "mon-recording", "mon-integration-tests", "mon-desktop"})
         # Only tests live in the harness, so nothing else depends on it.
         self.assertEqual(self.selected("crates/mon-integration-tests"), {"mon-integration-tests"})
         self.assertEqual(self.selected("app/src-tauri"), {"mon-desktop"})
