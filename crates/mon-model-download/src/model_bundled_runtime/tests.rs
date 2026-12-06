@@ -10,7 +10,7 @@ fn fixture() -> (tempfile::TempDir, std::path::PathBuf, Vec<u8>, Value) {
     std::fs::create_dir(&root).unwrap();
     let bytes = b"synthetic non-executable archive bytes".to_vec();
     let mut value: Value = serde_json::from_str(include_str!(
-        "../../../model-catalog/whisper-runtime-build.json"
+        "../../../../app/model-catalog/whisper-runtime-build.json"
     ))
     .unwrap();
     value["archive"] =
@@ -41,7 +41,7 @@ fn read_only_catalog_and_review_separate_bundle_network_and_unverified_readiness
     // Catalog disclosures require the pinned notice identities even when the
     // executable/archive are inert fixtures. Keep the synthetic runtime bytes.
     let policy: Value = serde_json::from_str(include_str!(
-        "../../../model-catalog/model-license-policy.json"
+        "../../../../app/model-catalog/model-license-policy.json"
     ))
     .unwrap();
     let notice = |name: &str| {

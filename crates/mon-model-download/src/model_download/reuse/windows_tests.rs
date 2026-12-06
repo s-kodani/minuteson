@@ -17,7 +17,7 @@ fn fixture() -> (tempfile::TempDir, PathBuf, CatalogEntry, Recipe) {
     let package_id = uuid::Uuid::new_v4().to_string();
     let package = root.child(&package_id, true).unwrap();
     let choices: Vec<crate::model_asr_catalog::Choice> = serde_json::from_str(include_str!(
-        "../../../../model-catalog/asr-transducer.json"
+        "../../../../../app/model-catalog/asr-transducer.json"
     ))
     .unwrap();
     let lightweight = &choices

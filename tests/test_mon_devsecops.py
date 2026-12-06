@@ -666,6 +666,7 @@ class SecurityPolicyTests(unittest.TestCase):
             'app/src-tauri/src/storage/backup/scratch.rs',
             'app/src-tauri/src/generation.rs',
             'crates/mon-admission/src/data_maintenance.rs',
+            'crates/mon-model-download/src/model_download.rs',
             'crates/mon-integration-tests/src/storage_integration_tests/real_admission.rs',
             'app/src-tauri/release-entitlements/Info.plist',
             'app/src-tauri/release-entitlements/main.plist',
@@ -1008,7 +1009,7 @@ class RustShadowScopeTests(unittest.TestCase):
         self.assertTrue(shared["run"].startswith(
             "python tools/mon_ci_rust_shadow.py shared cargo test --workspace --exclude mon-desktop "
             "--exclude mon-storage --exclude mon-startup --exclude mon-processing "
-            "--exclude mon-integration-tests --locked --lib "))
+            "--exclude mon-model-download --exclude mon-integration-tests --locked --lib "))
         # The shared step leaves out exactly the libraries that run with suite selection.
         from mon_ci_native_tests import DEDICATED_PACKAGES
         self.assertEqual(set(re.findall(r"--exclude (\S+)", shared["run"])),

@@ -4,14 +4,14 @@ use super::*;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Catalog {
+pub struct Catalog {
     pub supported: bool,
     pub entries: Vec<Entry>,
     pub unknown_entries: u32,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Entry {
+pub struct Entry {
     operation_id: String,
     recipe_hash: Option<String>,
     model_name: Option<String>,
@@ -80,7 +80,7 @@ fn entry(root: &Path, id: String) -> Entry {
     }
     entry
 }
-pub(crate) fn catalog(root: &Path, cancelled: &impl Fn() -> bool) -> Result<Catalog, String> {
+pub fn catalog(root: &Path, cancelled: &impl Fn() -> bool) -> Result<Catalog, String> {
     check(cancelled)?;
     match std::fs::symlink_metadata(root) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {

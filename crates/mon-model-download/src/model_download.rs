@@ -6,11 +6,11 @@ use crate::model_download_recipe::{RecipeExt, RecipeReviewExt};
 #[cfg(any(target_os = "macos", windows))]
 mod archive;
 mod archive_reuse;
-pub(crate) mod catalog;
+pub mod catalog;
 mod placement;
 mod reuse;
 mod transfer;
-pub(crate) use transfer::Control as DownloadControl;
+pub use transfer::Control as DownloadControl;
 #[cfg(target_os = "macos")]
 mod transport;
 #[cfg(windows)]
@@ -35,7 +35,7 @@ fn check(cancelled: &impl Fn() -> bool) -> Result<(), String> {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct DownloadReceipt {
+pub struct DownloadReceipt {
     pub operation_id: String,
     pub recipe_hash: String,
     pub directory: PathBuf,
@@ -65,10 +65,10 @@ struct Completion {
 /// changed evidence is an error, not a projection to an empty/successful state.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Readback {
-    pub(crate) state: &'static str,
-    pub(crate) review: Review,
-    pub(crate) receipt: Option<DownloadReceipt>,
+pub struct Readback {
+    pub state: &'static str,
+    pub review: Review,
+    pub receipt: Option<DownloadReceipt>,
     #[serde(skip)]
     recipe: Recipe,
     #[serde(skip)]
@@ -107,7 +107,7 @@ fn read_record<T: serde::de::DeserializeOwned>(
     Ok((record, source))
 }
 
-pub(crate) fn readback(
+pub fn readback(
     staging_root: &Path,
     operation_id: &str,
     expected_recipe_hash: &str,
@@ -184,7 +184,7 @@ pub(crate) fn readback(
 
 /// Separate explicit managed copy, after readback of native-owned staging.
 /// It does not probe/execute a downloaded file or apply an engine profile.
-pub(crate) fn place(
+pub fn place(
     storage: &crate::storage::Storage,
     models_root: &Path,
     staging_root: &Path,
@@ -207,7 +207,7 @@ pub(crate) fn place(
     )
 }
 
-pub(crate) fn place_with_progress(
+pub fn place_with_progress(
     storage: &crate::storage::Storage,
     models_root: &Path,
     staging_root: &Path,
@@ -235,7 +235,7 @@ pub(crate) fn place_with_progress(
 /// registers a package, resumes, or deletes partial files. Explicit archive
 /// members are streamed to private non-executable files, never disk-extracted.
 /// Successful download is not manual_import and is not installed/ready.
-pub(crate) fn download(
+pub fn download(
     staging_root: &Path,
     operation_id: &str,
     recipe: &Recipe,
@@ -386,8 +386,8 @@ type Fetch<'a> = dyn FnMut(
     ) -> Result<(), String>
     + 'a;
 
-#[cfg(test)]
-pub(crate) fn download_platform(
+#[cfg(any(test, feature = "test-support"))]
+pub fn download_platform(
     staging_root: &Path,
     bundle_root: &Path,
     reusable: Option<(&Path, &[crate::model_placement::CatalogEntry])>,
@@ -409,7 +409,7 @@ pub(crate) fn download_platform(
     )
 }
 
-pub(crate) fn download_platform_with_control(
+pub fn download_platform_with_control(
     staging_root: &Path,
     bundle_root: &Path,
     reusable: Option<(&Path, &[crate::model_placement::CatalogEntry])>,
@@ -459,8 +459,8 @@ pub(crate) fn download_platform_with_control(
     }
 }
 
-#[cfg(all(test, windows))]
-pub(crate) fn windows_offline_parity_stage(
+#[cfg(all(any(test, feature = "test-support"), windows))]
+pub fn windows_offline_parity_stage(
     staging: &Path,
     bundle: &Path,
     operation: &str,
@@ -716,8 +716,8 @@ mod embedded_notice_tests;
 #[path = "model_download/archive_reuse_tests.rs"]
 mod archive_reuse_tests;
 
-#[cfg(test)]
-pub(crate) fn stage_http_fixture(
+#[cfg(any(test, feature = "test-support"))]
+pub fn stage_http_fixture(
     root: &Path,
     operation: &str,
     recipe: &Recipe,
@@ -725,7 +725,7 @@ pub(crate) fn stage_http_fixture(
     control: &DownloadControl<'_>,
     progress: &mut impl FnMut(u64, u64),
 ) -> Result<DownloadReceipt, String> {
-    let origin = tauri::Url::parse(origin).unwrap();
+    let origin = url::Url::parse(origin).unwrap();
     assert_eq!(origin.scheme(), "http");
     assert_eq!(origin.host_str(), Some("127.0.0.1"));
     stage_with_control(
@@ -736,7 +736,7 @@ pub(crate) fn stage_http_fixture(
         control,
         progress,
         &mut |url, size, hash, file, _, report| {
-            let path = tauri::Url::parse(url).unwrap();
+            let path = url::Url::parse(url).unwrap();
             let mut url = origin.clone();
             url.set_path(path.path());
             transfer::fetch(
