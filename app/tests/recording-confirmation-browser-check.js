@@ -226,6 +226,6 @@ async (page, capturePath = path => path, detailUI) => {
   check((await state()).recording.phase==="error"&&(await state()).calls.filter(c=>c.command==="synthetic-stop").length===1,"failed save dismissal retried or declared success");
   results.push("mini close remains independent after failed saving and preserves error without replaying stop");
   return {passed:results.length,results};
- }catch(cause){throw Error(`${stage}: ${String(cause)}; mini=${await mini.locator("body").innerText()}; modal=${await modal.locator("body").innerText()}; decision=${JSON.stringify((await page.evaluate(()=>window.recordingFixture.read())).decision)}`);}
+ }catch(cause){throw Error(`${stage}: ${String(cause)}; mini=${await mini.locator("body").innerText()}; modal=${await modal.locator("body").innerText()}; decision=${JSON.stringify((await page.evaluate(()=>window.recordingFixture.read())).decision)}`, { cause });}
  finally{await mini.close();await modal.close();await page.goto("about:blank");await context.unrouteAll();}
 }

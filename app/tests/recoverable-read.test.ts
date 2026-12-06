@@ -10,10 +10,9 @@ const waiting:LevelTrack={state:"waiting",windowFrames:null,ageMs:null,rms:null,
 const level=(revision:number)=>({schemaVersion:2 as const,ownerId:id,revision,reportAgeMs:0,microphone:measured,system:waiting,waveform:null});
 const binding=():MicrophoneStatus=>({state:"connected",sourceEpoch:1,interruptions:0,reason:null});
 const status=(revision:number)=>({schemaVersion:4 as const,ownerId:id,revision,reportAgeMs:0,microphone:binding(),system:binding(),notices:[],noticeLoss:{microphone:0,system:0}});
-const journalPersistence=(r:number):JournalPersistence=>({requestedRevision:r,committedRevision:r,state:"confirmed",closed:false});
 
 test("hung reads stay at one in-flight before the timeout, then retry with backoff and a hard ceiling",async()=>{
-  let mono=1000,wall=10000;const anomalies:RecoverableAnomaly[]=[];const pending:Array<(v:unknown)=>void>=[];
+  const wall=10000;let mono=1000;const anomalies:RecoverableAnomaly[]=[];const pending:Array<(v:unknown)=>void>=[];
   const clock=sharedClock(mono,wall);const session=new InputLevelSession();session.reset(id);
   const poll=new RecoverableRead(id,session,clock,{mono:()=>mono,wall:()=>wall,graceMs:0,
     revision:v=>{try{return {revision:checkedInputLevels(v,id).revision,reportAgeMs:0};}catch{return null;}},
@@ -86,7 +85,7 @@ test("connection status recovers after clock reversal with newer reports",async(
 });
 
 test("one failed read clears display but polling continues and the next success recovers",async()=>{
-  let mono=1000,wall=10000,shouldFail=true;const anomalies:RecoverableAnomaly[]=[];
+  const wall=10000;let mono=1000,shouldFail=true;const anomalies:RecoverableAnomaly[]=[];
   const clock=sharedClock(mono,wall);const session=new InputLevelSession();session.reset(id);
   const poll=new RecoverableRead(id,session,clock,{mono:()=>mono,wall:()=>wall,graceMs:0,
     revision:v=>{try{return {revision:checkedInputLevels(v,id).revision,reportAgeMs:0};}catch{return null;}},
@@ -107,7 +106,7 @@ test("one failed read clears display but polling continues and the next success 
 });
 
 test("stall and recovery each fire once",async()=>{
-  let mono=1000,wall=10000;let fresh=false;const events:string[]=[];
+  const wall=10000;let mono=1000;let fresh=false;const events:string[]=[];
   const clock=sharedClock(mono,wall);const session=new InputLevelSession();session.reset(id);
   const poll=new RecoverableRead(id,session,clock,{mono:()=>mono,wall:()=>wall,graceMs:0,
     revision:v=>{try{return {revision:checkedInputLevels(v,id).revision,reportAgeMs:(v as {reportAgeMs:number}).reportAgeMs};}catch{return null;}},
@@ -162,7 +161,7 @@ test("two consecutive clock reversals stay bounded",async()=>{
 });
 
 test("startup grace suppresses immediate stall reports after sleep",async()=>{
-  let mono=1000,wall=10000;const anomalies:RecoverableAnomaly[]=[];
+  const wall=10000;let mono=1000;const anomalies:RecoverableAnomaly[]=[];
   const clock=sharedClock(mono,wall);const session=new InputLevelSession();session.reset(id);
   const poll=new RecoverableRead(id,session,clock,{mono:()=>mono,wall:()=>wall,
     revision:v=>{try{return {revision:checkedInputLevels(v,id).revision,reportAgeMs:5000};}catch{return null;}},
@@ -177,7 +176,7 @@ test("startup grace suppresses immediate stall reports after sleep",async()=>{
 });
 
 test("each read result reaches onRead at once: the reply error, then null on recovery",async()=>{
-  let mono=1000,wall=10000,fail=true;const results:unknown[]=[];
+  const mono=1000,wall=10000;let fail=true;const results:unknown[]=[];
   const clock=sharedClock(mono,wall);const session=new RecordingInputSession();session.reset(id);
   const poll=new RecoverableRead(id,session,clock,{mono:()=>mono,wall:()=>wall,
     revision:v=>{try{return {revision:checkedInputStatus(v,id).revision,reportAgeMs:0};}catch{return null;}},

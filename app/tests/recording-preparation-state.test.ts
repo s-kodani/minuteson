@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {newRecordingPreparation,recordingTitle,sameRecordingPreparation,validRecordingTitle,validRecordingPreparation} from "../src/recording-preparation-state.ts";
+import {newRecordingPreparation,recordingTitle,sameRecordingPreparation,validRecordingTitle} from "../src/recording-preparation-state.ts";
 
 const id="735027d4-a03e-43d3-830a-21e767dfaf88";
 test("preparation fills a local wall-clock title without persisting or starting",()=>{

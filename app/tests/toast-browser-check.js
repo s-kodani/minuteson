@@ -133,6 +133,6 @@ async page => {
     const state = await page.evaluate(async () => {
       return { hidden: document.hidden, focus: document.activeElement?.outerHTML, modals: [...document.querySelectorAll('dialog[open]')].map(e => e.outerHTML), controller: window.toastFixture.debugState() };
     });
-    throw Error(`after ${results.length} cases (${results.at(-1) ?? "setup"}): ${cause}; cards=${JSON.stringify(cards)}; state=${JSON.stringify(state)}`);
+    throw Error(`after ${results.length} cases (${results.at(-1) ?? "setup"}): ${cause}; cards=${JSON.stringify(cards)}; state=${JSON.stringify(state)}`, { cause });
   }
 }

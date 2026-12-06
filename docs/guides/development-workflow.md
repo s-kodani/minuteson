@@ -62,6 +62,52 @@ Rust 1.100系では、Windowsの録音ヘルパーがRustの静的ライブラ�
 2. `.github/workflows/`で`dtolnay/rust-toolchain`を使う箇所の`toolchain`を同じ版へ揃え、入力を受け取るActionの固定コミットを確認します。`rust-toolchain.toml`はワークフローの指定より優先されるため、片方だけを変えると指定と実際の版が食い違います。[設定の一致を確かめるテスト](../../tests/test_mon_rust_toolchain.py)で検出できます。
 3. この節の固定版と互換性の記述を更新します。
 
+## 静的解析（clippy・ESLint・ruff）
+
+Rust・TypeScript・Pythonに、各言語の標準の静的解析を入れています。警告はすべて失敗として扱います。警告を残したままマージしません。
+
+| 言語 | ツール | 版の固定 | 設定 | 手元での実行 | CIでの実行 |
+| --- | --- | --- | --- | --- | --- |
+| Rust | clippy | [`rust-toolchain.toml`](../../rust-toolchain.toml)の`components`（Rustの版と同じ） | [`Cargo.toml`](../../Cargo.toml)の`[workspace.lints.clippy]` | `make lint-rust` | `native`ジョブの`Rust lint (clippy)`（WindowsとmacOSの両方） |
+| TypeScript | ESLint（`@eslint/js`と`typescript-eslint`の推奨設定） | [`app/package.json`](../../app/package.json)の`devDependencies`（範囲指定なし）と`package-lock.json` | [`app/eslint.config.mjs`](../../app/eslint.config.mjs) | `make lint-app`（`npm --prefix app run lint`） | `browser`ジョブの`Frontend lint, tests and build` |
+| Python | ruff | [`tools/requirements-lint.txt`](../../tools/requirements-lint.txt)（版とハッシュ） | [`ruff.toml`](../../ruff.toml) | `make lint-python` | `python`ジョブの`Python lint (ruff)` |
+
+`make lint`は3つをまとめて実行します。
+
+### 手元での実行
+
+```sh
+# Rust: rust-toolchain.toml の版で、clippy も一緒に入ります。
+cargo clippy --workspace --all-targets --locked -- -D warnings
+
+# TypeScript: npm ci の後。
+npm ci --prefix app
+npm --prefix app run lint
+
+# Python: ハッシュを照合して導入します（仮想環境を推奨）。
+python3 -m pip install -r tools/requirements-lint.txt
+ruff check tools tests
+```
+
+警告が出たら、コードを直します。直せない例外は、規則ごと外さずに、理由を添えた局所の除外にします。
+
+### 規則と除外の方針
+
+- **Rust**：clippyの既定の規則と、コンパイラ自身の警告（未使用のimport・変数・コードなど）を対象にします。`[workspace.lints.clippy]`で対象外にしているのは次の3つです。理由は`Cargo.toml`のコメントにあります。`too_many_arguments`と`type_complexity`は設計の好みに属し、`chunks_exact_to_as_chunks`は録音・再生・変換の音声処理の書き換えが広く、clippyの自動修正がコンパイルできない書き換えを出すためです。
+- **Rustの除外の書き方**：`allow`は、その項目に付けます。WindowsとmacOSでは`cfg`が異なるため、片方のOSだけで出る警告があります。**警告を消すために、`cfg(test)`・`test-support`・OS別のコードを削除しません。** 別の構成で使われているimportやコードは、理由を添えた`#[allow(...)]`か、`#[cfg_attr(windows, allow(...))]`のように片方のOSだけの除外にします。型の幅がOSで違う値（例：`libc::S_IFMT`）のキャストは、一方で不要に見えても残して、`#[allow(clippy::unnecessary_cast)]`で除外します。`mon-capture-ffi`だけは、`missing_safety_doc`を対象外にしています。関数ごとの`# Safety`を足すと、生成するCヘッダー`include/mon_capture.h`と、それを使うSwiftの入力が変わるためです。
+- **TypeScript**：`@eslint/js`と`typescript-eslint`の`recommended`です。次の調整だけを加えています。テストは`any`を許し、`tests/**/*.js`のブラウザー用の断片は式文として評価されるため`no-unused-expressions`を外します。`src/**`は入力検証で制御文字を拒否する正規表現があるため`no-control-regex`を外します。先頭が`_`の未使用の変数・引数は、`tsc`の`noUnusedParameters`と同じく意図した無視とします。
+- **Python**：`E4`・`E7`・`E9`・`F`（従来の既定）と、flake8-bugbearの`B`です。1行に複数の文を書く`E701`・`E702`（このリポジトリの書き方）と、`zip`の`strict`を求める`B905`は対象外です。`sys.path`を調整してからimportするテストは、`ruff.toml`の`per-file-ignores`で`E402`をファイル単位で外しています。構文エラーも`E9`で検出するため、`python3 -m compileall`は使いません。
+
+### 版の更新
+
+どのツールも版を固定し、更新は依存の更新と同じように、専用のPRで行います。
+
+1. **clippy**：Rustの版と同じです。[Rustの版の固定](#rustの版の固定)の手順に従います。版を上げると新しい規則が増えるため、警告を直してから`channel`を更新します。
+2. **ESLint**：`app`で`npm install --save-dev --save-exact eslint@<版> @eslint/js@<版> typescript-eslint@<版> globals@<版>`を実行し、`package.json`と`package-lock.json`を一緒に更新します。`typescript-eslint`が対応する`typescript`と`eslint`の範囲、Nodeの版を確認します。
+3. **ruff**：`tools/requirements-lint.txt`の版と、PyPIの公開ファイル（全プラットフォームのwheelとsdist）のSHA-256を更新します。導入は`python3 -m pip install --require-hashes -r tools/requirements-lint.txt`で確かめます。
+
+どの更新でも、警告の件数が増えた箇所を直し、`make lint-rust`・`make lint-app`・`make lint-python`が通ることをPRで確かめます。
+
 ## Issue・PRの形式
 
 本文は日本語を既定とし、1つの目的に絞ります。大きな変更は先にIssueで課題・目的・範囲を共有し、PRには関連Issueを記載します。

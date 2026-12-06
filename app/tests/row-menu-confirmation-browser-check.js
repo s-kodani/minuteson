@@ -30,5 +30,5 @@ async (page, capturePath, detailUI) => {
   check(await page.evaluate(()=>window.dataFixture.calls.filter(c=>c.command==="start_data_operation").length)===1,"audio deletion sent duplicate requests");
   results.push("detail audio deletion preserves the meeting detail after cancellation and confirmed deletion");
   return { passed: results.length, results };
-  } catch (cause) { throw Error(`${cause}; body=${await page.locator('body').innerText()}; calls=${JSON.stringify(await page.evaluate(() => window.dataFixture.calls.filter(c => /review|start_|stop_|flush/u.test(c.command))))}`); }
+  } catch (cause) { throw Error(`${cause}; body=${await page.locator('body').innerText()}; calls=${JSON.stringify(await page.evaluate(() => window.dataFixture.calls.filter(c => /review|start_|stop_|flush/u.test(c.command))))}`, { cause }); }
 }

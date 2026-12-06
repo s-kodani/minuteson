@@ -133,5 +133,5 @@ async (page, _capturePath, detailUI) => {
     }
     results.push("input evidence is explicitly separate from durable CAF writing and saving success");
     return {passed:results.length,results};
-  }catch(cause){throw Error(`after ${results.length} cases: ${cause}; body=${await page.locator('body').innerText()}`);}
+  }catch(cause){throw Error(`after ${results.length} cases: ${cause}; body=${await page.locator('body').innerText()}`, { cause });}
 }

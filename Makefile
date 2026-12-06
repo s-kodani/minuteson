@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := check
 
-.PHONY: check test lint lint-rust build-macos-probe check-app check-browser prepare-capture-core check-caf-playback check-capture-clock check-input-levels check-input-status check-input-history check-input-journal check-capture-test check-microphone-recovery check-system-recovery check-capture-ending check-pc-only-capture check-recording-raw-prefix check-speaker-embedding build-rust-tests test-rust test-rust-quick test-rust-heavy test-rust-focused
+.PHONY: check test lint lint-rust lint-app lint-python build-macos-probe check-app check-browser prepare-capture-core check-caf-playback check-capture-clock check-input-levels check-input-status check-input-history check-input-journal check-capture-test check-microphone-recovery check-system-recovery check-capture-ending check-pc-only-capture check-recording-raw-prefix check-speaker-embedding build-rust-tests test-rust test-rust-quick test-rust-heavy test-rust-focused
 
 # Rust のテストは CI と同じ分け方と選び方で実行する。ワークスペースの全ライブラリを
 # tools/mon_ci_native_tests.py（cargo-nextest と tools/rust-test-suites.json の filterset）が
@@ -126,8 +126,16 @@ test:
 lint-rust:
 	cargo clippy --workspace --all-targets --locked -- -D warnings
 
-lint: lint-rust
-	python3 -m compileall -q tools tests
+# ESLint の警告は失敗にする（app/eslint.config.mjs）。CI の browser ジョブ（Frontend lint, tests and build）と同じ実行。
+lint-app:
+	npm --prefix app run lint
+
+# ruff の警告は失敗にする（ruff.toml）。構文エラーも検出する。版は tools/requirements-lint.txt で固定する。
+# 手元では `python3 -m pip install -r tools/requirements-lint.txt` で導入する。
+lint-python:
+	ruff check tools tests
+
+lint: lint-rust lint-app lint-python
 	python3 tools/mon_eval.py validate
 	plutil -lint probes/macos-capture/Info.plist
 	plutil -lint probes/macos-capture/PrivacyInfo.xcprivacy

@@ -77,7 +77,7 @@ export function DataSavePanel({ operation, visible, locked, withSavedEdits, onPr
       pending.current = null; setUnknown(false); setOpen(false);
     } catch (cause) {
       setUnknown(true);
-      throw Error(`受付結果を確定できません。別の操作を始めず、同じ操作の結果を確認してください: ${String(cause)}`);
+      throw Error(`受付結果を確定できません。別の操作を始めず、同じ操作の結果を確認してください: ${String(cause)}`, { cause });
     }
   };
   const submit = async (action: DataRequest["action"]) => {
@@ -109,7 +109,7 @@ export function DataSavePanel({ operation, visible, locked, withSavedEdits, onPr
           latest.current.accept(selected);
           pendingChoice.current = null; setUnknown(false);
         } catch (cause) {
-          setUnknown(true); throw Error(`選択の受付状態を確認してください。新しい復元はまだ確定していません: ${String(cause)}`);
+          setUnknown(true); throw Error(`選択の受付状態を確認してください。新しい復元はまだ確定していません: ${String(cause)}`, { cause });
         }
       }, propagate);
       if (propagate) await withConfirmedEdits(withSavedEdits, action); else await withSavedEdits(action);

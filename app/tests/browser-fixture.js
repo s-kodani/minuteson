@@ -1,3 +1,4 @@
+/* global versions */
 import { playbackTimeline } from "../src/playback-follow";
 import { transcriptionAdmissions } from "/src/transcription-admission.ts";
 import {projectTranscript} from "../src/transcript-state";

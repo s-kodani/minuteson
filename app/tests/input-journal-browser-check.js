@@ -70,5 +70,5 @@ async (page,capturePath=path=>path)=>{
     await set("invalid",3,1);await waitLog("live-journal-notice",'"state":"invalid"');await quiet();
     results.push("mini reports writer failure and invalidity internally and stays within its native geometry");
     return {passed:results.length,results};
-  }catch(cause){throw Error("after "+results.length+" cases: "+cause+"; body="+await page.locator("body").innerText());}
+  }catch(cause){throw Error("after "+results.length+" cases: "+cause+"; body="+await page.locator("body").innerText(), { cause });}
 }

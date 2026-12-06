@@ -1,0 +1,27 @@
+# Python の静的解析（ruff）の設定。実行は `make lint-python`。
+# 手順と、規則を足す・版を上げる条件は docs/guides/development-workflow.md の「静的解析」を参照する。
+# ruff の版は tools/requirements-lint.txt（ハッシュ付き）で固定する。
+target-version = "py312"
+extend-exclude = ["output", "third-party"]
+
+[lint]
+# E4・E7・E9・F は ruff の従来の既定。B は flake8-bugbear（見落としやすい誤り）。
+select = ["E4", "E7", "E9", "F", "B"]
+ignore = [
+    # 1行に複数の文を書くのはこのリポジトリの書き方（短い条件や代入をまとめる）。
+    "E701",
+    "E702",
+    # zip の strict は、長さの一致を前提にした既存の箇所が多く、不一致の扱いを個別に決める必要がある。
+    "B905",
+]
+
+[lint.per-file-ignores]
+# tools/ を import するため、sys.path を調整してから import する。
+"tests/test_mon_ci_rust_scope.py" = ["E402"]
+"tests/test_mon_ci_rust_selection.py" = ["E402"]
+"tests/test_mon_inference_runtime_build.py" = ["E402"]
+"tests/test_mon_llama_runtime_check.py" = ["E402"]
+"tests/test_mon_model_catalog.py" = ["E402"]
+"tests/test_mon_report.py" = ["E402"]
+"tests/test_mon_third_party_notices.py" = ["E402"]
+"tests/test_mon_windows_workers.py" = ["E402"]

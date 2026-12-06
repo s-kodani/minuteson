@@ -1,7 +1,6 @@
 """Acquire the pinned JSON parser used by the Windows capture protocol."""
 from pathlib import Path
 import hashlib
-import urllib.request
 ROOT=Path(__file__).resolve().parents[1]
 def main():
     directory=ROOT/'.cache/windows-capture-headers';directory.mkdir(parents=True,exist_ok=True)

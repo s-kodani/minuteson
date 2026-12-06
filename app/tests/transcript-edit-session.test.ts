@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { retainedTextRows } from "../src/transcript-edit-session.ts";
-import { canonicalPayload, type DraftPayload, type Utterance } from "../src/transcript-state.ts";
+import type { Utterance } from "../src/transcript-state.ts";
 const utterance: Utterance = { id: "u", startUs: 0, endUs: 1, effectiveText: "点検日", recognizedText: "点検日", speakerIds: ["a"], attributionState: "assigned" };
 test("all matching rows and retained edits stay in canonical order without pagination", () => {
   const rows = Array.from({ length: 103 }, (_, i) => ({ ...utterance, id: String(i) })), before = structuredClone(rows);

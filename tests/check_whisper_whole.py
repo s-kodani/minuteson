@@ -77,7 +77,7 @@ def invalid(work):
         b"x" * (64 * 1024 + 1),
     ]
     for line in invalid_lines:
-        def exchange(child):
+        def exchange(child, *, line=line):
             ready(child)
             child.stdin.write(line + b"\n")
             child.stdin.flush()
@@ -198,7 +198,7 @@ def real(work, model, audio, backend):
         with wave.open(str(source), "rb") as raw:
             frames = raw.getnframes()
 
-        def cancel(child):
+        def cancel(child, *, source=source, frames=frames, phase=phase, stopped=stopped):
             ready(child)
             send(child, infer(model, source, frames, backend))
             while True:

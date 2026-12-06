@@ -301,4 +301,4 @@ if __name__ == "__main__":
     except ReleaseNotesError as error:
         raise SystemExit(str(error)) from None
     except (ValueError, KeyError, OSError):
-        raise SystemExit("Store operation failed; inspect release state and Partner Center (credentials redacted)")
+        raise SystemExit("Store operation failed; inspect release state and Partner Center (credentials redacted)") from None

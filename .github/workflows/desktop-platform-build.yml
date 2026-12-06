@@ -96,8 +96,13 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-          cache-dependency-path: tools/requirements-security.txt
-      - run: python -m pip install -r tools/requirements-security.txt
+          cache-dependency-path: |
+            tools/requirements-security.txt
+            tools/requirements-lint.txt
+      - run: python -m pip install -r tools/requirements-security.txt -r tools/requirements-lint.txt
+      - name: Python lint (ruff)
+        # 設定は ruff.toml。警告は失敗にする。
+        run: ruff check tools tests
       # The tooling tests run the native runner against a synthetic Cargo workspace.
       - name: Install pinned cargo-nextest
         uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
@@ -195,12 +200,14 @@ jobs:
           python -m unittest discover -s tests -p test_mon_windows_build_evidence.py -v
           python -m unittest discover -s tests -p test_mon_windows_installer_publication.py -v
           python -m unittest discover -s tests -p test_mon_windows_unsigned.py -v
-      - name: Frontend tests and build
+      - name: Frontend lint, tests and build
+        # ESLint の警告は失敗にする。app/ のソースの変更は browser ジョブが担当するため、ここで実行する。
         if: matrix.primary
         working-directory: app
         shell: bash
         run: |
           set -euo pipefail
+          npm run lint
           npm test
           npm run build
       - name: Restore browser engine

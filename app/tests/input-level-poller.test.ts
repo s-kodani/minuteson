@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import {createInputLevelPoller,type LevelDisplay} from "../src/input-level-poller.ts";
 import {InputDiagnosticLog} from "../src/input-diagnostic-log.ts";
 import {RecorderWaveformHistory} from "../src/recorder-waveform-state.ts";
-import type {RecoverableAnomaly} from "../src/recoverable-read.ts";
 const id="735027d4-a03e-43d3-830a-21e767dfaf88";
 const flush=async()=>{for(let i=0;i<3;i++)await Promise.resolve();};
 const level=(revision:number,waveform:object|null=null)=>({
@@ -27,7 +26,7 @@ test("poller exposes tick without setInterval",async()=>{
 });
 
 test("one in-flight read until hung timeout then retries",async()=>{
-  let mono=1000,wall=10000;const pending:Array<(v:unknown)=>void>=[];const updates:LevelDisplay[]=[];
+  const wall=10000;let mono=1000;const pending:Array<(v:unknown)=>void>=[];const updates:LevelDisplay[]=[];
   const {tick,dispose}=createInputLevelPoller({owner:id,kind:"recording",mono:()=>mono,wall:()=>wall,
     invoke:()=>new Promise(resolve=>pending.push(resolve)),
     onUpdate:v=>updates.push(v),
@@ -44,7 +43,7 @@ test("one in-flight read until hung timeout then retries",async()=>{
 });
 
 test("late responses never change the displayed revision",async()=>{
-  let mono=1000,wall=10000,rev=1;const pending:Array<(v:unknown)=>void>=[];const updates:LevelDisplay[]=[];
+  const mono=1000,wall=10000;let rev=1;const pending:Array<(v:unknown)=>void>=[];const updates:LevelDisplay[]=[];
   const {tick,dispose}=createInputLevelPoller({owner:id,kind:"recording",mono:()=>mono,wall:()=>wall,
     invoke:()=>new Promise(resolve=>pending.push(resolve)),
     onUpdate:v=>updates.push(v),
@@ -56,7 +55,7 @@ test("late responses never change the displayed revision",async()=>{
 });
 
 test("failed read shows unavailable then recovers on the next success",async()=>{
-  let mono=1000,wall=10000,fail=true;const updates:LevelDisplay[]=[];
+  const mono=1000,wall=10000;let fail=true;const updates:LevelDisplay[]=[];
   const diagnostic=new InputDiagnosticLog(()=>Promise.resolve());
   const {tick,dispose}=createInputLevelPoller({owner:id,kind:"recording",mono:()=>mono,wall:()=>wall,diagnostic,
     invoke:()=>fail?Promise.reject(new Error("down")):Promise.resolve(level(2)),

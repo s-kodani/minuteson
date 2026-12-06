@@ -82,7 +82,8 @@ class WindowsRuntimeCacheTests(unittest.TestCase):
         build.assert_not_called()
 
     def test_only_release_candidate_and_nightly_on_main_may_have_published(self):
-        verify = lambda: cache.verify_attestation(self.archive, self.bundle, self.repository, self.repository_id)
+        def verify():
+            return cache.verify_attestation(self.archive, self.bundle, self.repository, self.repository_id)
         for caller, event in ((RELEASE, 'workflow_dispatch'), (NIGHTLY, 'schedule'), (NIGHTLY, 'workflow_dispatch')):
             with self.subTest(caller=caller, event=event), patch.object(
                     cache.subprocess, 'run', return_value=self.attestation(caller, event)):
