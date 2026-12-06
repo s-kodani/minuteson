@@ -1,13 +1,12 @@
 ---
 type: "Guide"
 title: "テストと任意の品質評価"
-description: "共通・OS別の検査コマンド、Rustキャッシュと品質評価の使い分け。"
+description: "共通・OS別の検査コマンド、Rustテストと品質評価の使い分け。"
 tags: ["testing", "evaluation", "maintenance"]
 status: "stable"
 sources:
   - resource: "https://github.com/s-kodani/minuteson/blob/15cf879bd48bf9e77eba3ee17a6aa8633a06da6e/tools/mon_ci_cache.py"
   - resource: "https://github.com/s-kodani/minuteson/blob/0648448fa12d6997d9611c34d4a65a1d6a53727f/Makefile"
-  - resource: "https://github.com/s-kodani/minuteson/blob/0648448fa12d6997d9611c34d4a65a1d6a53727f/tools/mon_rust_tests.py"
   - resource: "https://github.com/s-kodani/minuteson/blob/0648448fa12d6997d9611c34d4a65a1d6a53727f/tools/mon_ci_native_tests.py"
   - resource: "https://github.com/s-kodani/minuteson/blob/0648448fa12d6997d9611c34d4a65a1d6a53727f/tools/rust-test-suites.json"
   - resource: "https://github.com/s-kodani/minuteson/blob/bddf5c66505d0d2c097eb55ae05806b9389f306b/.github/workflows/desktop-platform-build.yml"
@@ -103,7 +102,7 @@ Windows全件CIは同じrunner内で「資材準備→native全件・実モデ�
 
 CIのRustテストは`--lib`相当だけをコンパイル・実行します。0件のバイナリテストとdoctestの追加コンパイルを省略し、実アプリのリンクは最終パッケージで確認します。手動CLIの`--all-targets`は必要な診断用に残します。パッケージ生成や全件CIの成功を実機確認・配布条件の承認とは扱いません。
 
-CIとWindowsのネイティブ検査（`tools/mon_ci_native_tests.py`）は、ワークスペースの全ライブラリを1回の`cargo test --workspace --lib --no-run`でまとめてビルドし、同じ対象を[cargo-nextest](https://nexte.st/)で実行します。まとめてビルドすると依存のfeatureが統合され、各クレート自身のテストでもdev-dependenciesが指定する`test-support`が有効になります。製品のビルドはdev-dependenciesを含めないため変わりません。nextestはテストごとに別のプロセスを使い、実行ファイルをまたいで同時に実行します。そのため、プロセス内で一度だけ作る共有物はテストごとに作り直します。
+CIと手元のネイティブ検査（`tools/mon_ci_native_tests.py`）は、ワークスペースの全ライブラリを1回の`cargo test --workspace --lib --no-run`でまとめてビルドし、同じ対象を[cargo-nextest](https://nexte.st/)で実行します。まとめてビルドすると依存のfeatureが統合され、各クレート自身のテストでもdev-dependenciesが指定する`test-support`が有効になります。製品のビルドはdev-dependenciesを含めないため変わりません。nextestはテストごとに別のプロセスを使い、実行ファイルをまたいで同時に実行します。そのため、プロセス内で一度だけ作る共有物はテストごとに作り直します。
 
 quick・heavyはスイート定義から作ったfiltersetで選び、実行前にnextestの一覧が定義どおりの選択になることを確かめます。1件の失敗では打ち切らず、失敗の自動再試行は行いません。長時間のテストは[nextestの設定](../../.config/nextest.toml)で最初に開始します。Swiftのfixtureは、同じビルドからignoredの2件だけを実行します。
 
@@ -153,22 +152,33 @@ PRブランチで全件実行を測る場合は、`gh workflow run desktop-platf
 
 Windowsの全件ジョブは、初回のビルドと全件検査・QAインストーラー・MSIX作成に最大180分を確保します。通常ジョブとmacOSの上限は120分です。
 
-## macOSのRust本体とキャッシュ
+## 手元のRustテスト
+
+手元の実行もCIと同じ分け方と選び方にします。ワークスペースの全ライブラリを[ネイティブ検査](../../tools/mon_ci_native_tests.py)からcargo-nextestで実行します。先にcargo-nextestを入れます。[公式の配布済みバイナリ](https://nexte.st/docs/installation/pre-built-binaries/)を使うか、`cargo install --locked cargo-nextest --version 0.9.152`でビルドします。必要な版は[nextestの設定](../../.config/nextest.toml)の`nextest-version`以上で、CIの版の固定は[DevSecOps運用](devsecops.md#検査ツールの固定と更新)にあります。ない場合、ネイティブ検査はビルドの前に失敗します。
 
 ```sh
 make test-rust-quick
 make test-rust-heavy
-python3 tools/mon_rust_tests.py --suite full
-python3 tools/mon_rust_tests.py recording_segments::tests
+make test-rust
+make test-rust-focused RUST_TEST_FILTER=recording_segments::tests
 make build-rust-tests
-make rust-test-cache
 ```
 
-このランナーはmacOS／Unix専用です。デスクトップと`mon-storage`・`mon-startup`・`mon-processing`・`mon-integration-tests`のライブラリにquick・heavy・fullの分類を適用し、それらを個別にビルドしてlibtestで実行します。`make test-rust-quick`はそのほかの共有クレートも含めて確認します。直接ランナーを呼ぶ場合は`--workspace`でそのほかの共有クレートも対象にします。このランナーはそのほかの共有クレートを分類せず、`mon-media`の4時間分のテストもquickで実行し、heavyでは実行しません（CIのネイティブ検査とは異なります）。テスト名を指定した重点検査は、デスクトップのライブラリが対象です。通常・全件は一度ビルドして対象テストとdoc testを実行し、重いスイートではdoc testを繰り返しません。重点検査は指定フィルターのライブラリ検査に限定します。通常側と重い側の間でCargoのビルドプロファイルは変えず、同じキャッシュを使います。
+| ターゲット | 実行する内容 |
+| --- | --- |
+| `test-rust-quick` | ワークスペースの全ライブラリのquick。bin・統合検査とデスクトップのdoc testを含む。4時間分の合成テストはheavyなので含まない |
+| `test-rust-heavy` | ワークスペースの全ライブラリのheavy |
+| `test-rust` | ワークスペースの全ライブラリの全件。bin・統合検査とデスクトップのdoc testを含む |
+| `test-rust-focused` | ワークスペースの全ライブラリから、名前に`RUST_TEST_FILTER`を含むテスト。一致するテストが0件なら失敗する |
+| `build-rust-tests` | ワークスペースのテストのビルドだけ |
 
-日常用のMakeターゲットは4プロセス×4スレッドで実行します。対象名を列挙して重複なく分け、モジュールを交互に割り当てます。直接呼び出すCLIの既定は従来の1プロセスです。このランナーの並列数の変更は`--processes`と`--threads`で指定し、失敗の自動再試行は行いません。
+クレートを指定した重点実行には`cargo nextest run --locked -p <パッケージ> --lib <テスト名>`を使います。ignoredのテストは、専用のMakeターゲットか`cargo nextest run --locked -p <パッケージ> --lib --run-ignored only --no-tests=fail <テスト名>`で呼び出します。失敗の自動再試行は行いません。
 
-`.cache/rust-tests`を所有付き共有キャッシュとして再利用します。標準ビルド並列数は最大4、終了後のソフト予算は10,240 MiB、開始前は2,048 MiB以上の空きを要求します。実行中の厳密な上限ではありません。`--jobs`で1〜16を指定できます。状態確認では回収せず、明示的な整理は`python3 tools/mon_rust_tests.py --clean`です。子プロセスが終了していない、所有不明、リンクがある領域を回収しません。
+ビルド先はCargo標準の`app/src-tauri/target`で、通常の`cargo`のコマンドと共有します。同時に走る`cargo`のビルドはCargoのロックで順番を待ちますが、テストの実行中は排他しません。同じチェックアウトでテストを実行している間は、別のビルドを重ねないでください。
+
+ビルド先の容量には自動の上限がなく、開始前の空き容量の確認もありません。`du -sh app/src-tauri/target`で確認し、`cargo clean`で整理します。`cargo clean`はすべてのビルド成果物を削除するため、次回は最初からビルドします。以前のランナーが使った`.cache/rust-tests`と`.cache/rust-tests.lock`は使わないため、残っていれば削除できます。
+
+`make test-rust-quick`は、環境変数`TAURI_CONFIG`がない場合に配布用リソースの準備を無効にする値を設定します。ほかのMakeターゲット、直接の`cargo`、`tauri dev`はこの値を設定しません。同じビルド先で`TAURI_CONFIG`の有無や値を切り替えると、`mon-desktop`が作り直されます。続けて実行する場合は同じ値を環境変数に設定してください。
 
 `make check`はPython・Rust・画面・ブラウザー・Swift録音プローブ・専用連携をまとめて実行します。実マイク録音の品質評価とは別です。
 
@@ -208,17 +218,18 @@ Windowsの通常PR検証でも、固定ヘッダーと録音ヘルパーだけ�
 通常スイートの目標は、依存キャッシュがある端末でコード変更後のビルドから完了まで約5分です。初回コンパイル、配布物の作成、CIの起動待ち、画面・セキュリティ検証を含む全体の5分保証ではありません。テストを分けてもコンパイル対象のソース自体は減らないため、無変更時だけ速い結果を変更後の結果と扱いません。
 
 ```sh
-python3 tools/mon_rust_tests.py --workspace --suite quick --processes 4 --threads 4 --timings-json /private/tmp/mon-rust-quick.json
+time make test-rust-quick
 ```
 
 Windowsは`python tools/mon_ci_native_tests.py --suite quick --all-targets --timings-json "$env:TEMP/mon-rust-quick.json"`でワークスペース全体を計測します。端末のOS・CPU・メモリ・Rust版と、テスト件数、ビルド・実行・合計時間を併せて確認してください。他のビルドを重ねず、代表的な実装変更とテスト変更の後で連続3回300秒以内となった環境だけを達成済みとします。Macの計測をWindowsの達成結果へ転用しません。分類定義に過去の遅い実行の根拠があっても、最新ソースの5分達成を示すものではありません。
 
 CIの計測JSONは既存の`buildSeconds`・`executionSeconds`・`totalSeconds`を維持し、`phaseSeconds`で通常テスト・追加ターゲット・Swift fixture・doc testなどを分けます。`executionSeconds`にはdoc test用Cargoのコンパイルも含むため、テスト本体だけの時間とは扱いません。Windowsは資材準備・QA・Storeの時間も別JSONに記録します。
 
-個別ケースの診断には、Cargoが出力したdesktop libtest実行ファイルの絶対パスを指定します。`--test`は複数指定でき、不明・ignored・指定スイート外の名前は実行前に拒否します。`--repeat 3`は各ケースを単独で3回実行します。これらの合計を並列suiteの所要時間とは扱いません。
+個別ケースの診断には、cargo-nextestで同時実行を1件にして繰り返します。`--stress-count 3`は選んだテストを3回実行し、`--profile ci`はテストごとの時間をJUnit（`app/src-tauri/target/nextest/ci/junit.xml`）に残します。対象は`-E`のfiltersetで選び、複数の場合は`|`で並べます。一致するテストが0件なら失敗し、ignoredのテストは実行しません。これらの時間の合計を並列suiteの所要時間とは扱いません。
 
 ```sh
-python3 tools/mon_rust_suites.py /absolute/path/to/mon_desktop_lib-executable --suite quick --test storage::backup::operations::tests::restore_operation_preview_fully_reconstructs_read_only_reports_capacity_terms_and_cleans_owned_copies_on_drop --repeat 3 --profile-json /private/tmp/mon-backup-profile.json
+cargo nextest run --locked -p mon-storage --lib --profile ci --test-threads 1 --stress-count 3 --no-tests=fail \
+  -E 'test(=storage::backup::operations::tests::restore_operation_preview_fully_reconstructs_read_only_reports_capacity_and_cleans_owned_copies_on_drop)'
 ```
 
 Rustの`incremental=false`や`rlib`のみの生成は、既定設定へ自動適用しません。同じ入力・runner・依存キャッシュ条件でコンパイルと実行の合計を3回比較し、10%以上の短縮と両OSの配布物検証が揃った候補だけ採用します。比較では無変更のworkspace出力を再利用した結果を、新しいcheckoutの初期コンパイルと混同しません。
@@ -240,7 +251,7 @@ npm --prefix app run test:browser:list -- --grep workspace
 
 CIでは実行全体を30分で打ち切ります。打ち切った時点で再実行を終えていないテストは、失敗の詳細の注釈が出ないため、実行の要約の注釈とレポートで確認します。
 
-ASR変更時は `python3 tools/mon_rust_tests.py -- asr model_ transcription analysis_flow ipc_acl` で Desktop の接続を、`cargo test --locked -p mon-processing --lib` で解析入力やワーカー実行を確認します。実モデル資材と許可された合成音声がある場合のみ、`MON_ASR_ASSETS=/absolute/assets cargo test --locked -p mon-processing --lib native_asr_models -- --ignored` で追加確認します。必要な資材と条件は[テストの定義](../../crates/mon-processing/src/transcription/asr.rs)を確認してください。
+ASR変更時は `cargo nextest run --locked -p mon-desktop --lib --no-tests=fail asr model_ transcription analysis_flow ipc_acl` で Desktop の接続を、`cargo test --locked -p mon-processing --lib` で解析入力やワーカー実行を確認します。実モデル資材と許可された合成音声がある場合のみ、`MON_ASR_ASSETS=/absolute/assets cargo test --locked -p mon-processing --lib native_asr_models -- --ignored` で追加確認します。必要な資材と条件は[テストの定義](../../crates/mon-processing/src/transcription/asr.rs)を確認してください。
 
 ## 任意の品質と性能評価
 
