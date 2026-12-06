@@ -22,6 +22,5 @@ ignore = [
 "tests/test_mon_inference_runtime_build.py" = ["E402"]
 "tests/test_mon_llama_runtime_check.py" = ["E402"]
 "tests/test_mon_model_catalog.py" = ["E402"]
-"tests/test_mon_report.py" = ["E402"]
 "tests/test_mon_third_party_notices.py" = ["E402"]
 "tests/test_mon_windows_workers.py" = ["E402"]
