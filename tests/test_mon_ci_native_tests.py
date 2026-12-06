@@ -2,6 +2,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -69,6 +70,7 @@ class NativeCiTests(unittest.TestCase):
         """Answer a list command the way nextest applies the same filterset."""
         filterset = command[command.index("--filterset") + 1] if "--filterset" in command else None
         ignored_only = "--run-ignored" in command
+        restricted = set(re.findall(r"package\(=([\w-]+)\)", filterset or ""))
         suites = {}
         for package, tests in self.tests.items():
             cases = {}
@@ -81,7 +83,8 @@ class NativeCiTests(unittest.TestCase):
                     matched = True
                 else:
                     heavy = name == HEAVY
-                    matched = not heavy if filterset.startswith("not ") else heavy
+                    matched = not heavy if "not (kind(lib)" in filterset else heavy
+                    matched = matched and (not restricted or package in restricted)
                 cases[name] = {"ignored": ignored,
                                "filter-match": {"status": "matches" if matched else "mismatch"}}
             suites[package] = {"binary-id": package, "package-name": package, "kind": "lib",
@@ -136,6 +139,85 @@ class NativeCiTests(unittest.TestCase):
         self.assertIn("[rust-tests] suite=quick: 1 of 2 inventoried tests in mon-desktop "
                       "(ignored tests retain libtest policy)", self.output)
         self.assertIn("4 of 4 inventoried tests in mon-storage", self.output)
+
+    def plan(self, **values):
+        return json.dumps({"selection": "candidates", "candidatePackages": ["mon-storage"],
+                           "reason": "fixture", "sourceSha": "a" * 40, **values})
+
+    def run_planned(self, plan, *, sha="a" * 40, **options):
+        with patch.dict(os.environ, {"MON_RUST_SELECTION": plan}), \
+                patch.object(native, "head_sha", return_value=sha), self.cargo():
+            return self.run_native(suite="quick", threads=8, **options)
+
+    def test_a_pr_plan_lists_and_runs_only_the_candidate_packages_from_the_same_build(self):
+        report = self.root / "output/rust-tests/plan.json"
+        self.assertEqual(self.run_planned(self.plan(), timings_json=report), 0)
+        selected = self.selection()
+        quick = native.suites_module().filterset("quick")
+        narrowed = f"({quick}) & (package(=mon-storage))"
+        self.assertEqual(self.commands(), [
+            [*NEXTEST, "list", *selected, "--profile", "ci", "--message-format", "json", "--filterset", quick],
+            [*NEXTEST, "list", *selected, "--profile", "ci", "--message-format", "json", "--filterset", narrowed],
+            [*NEXTEST, "run", *selected, "--profile", "ci", "--test-threads", "8", "--filterset", narrowed,
+             "--no-tests", "pass"],
+        ])
+        self.assertIn("suite=quick: 0 of 2 inventoried tests in mon-desktop", self.output)
+        self.assertIn("suite=quick: 4 of 4 inventoried tests in mon-storage", self.output)
+        metrics = json.loads(report.read_text())
+        self.assertEqual(metrics["rustSelection"], {"narrowed": True, "packages": ["mon-storage"],
+                                                    "reason": "fixture"})
+
+    def test_a_plan_that_cannot_be_trusted_runs_every_package(self):
+        cases = {
+            "another commit": (self.plan(), {"sha": "b" * 40}),
+            "no narrower selection": (self.plan(selection="all", reason="Shared configuration changed"), {}),
+            "not valid JSON": ("{broken", {}),
+            "no candidates": (self.plan(candidatePackages=[]), {}),
+            "candidate that is not a workspace library": (self.plan(candidatePackages=["mon-gone"]), {}),
+        }
+        for label, (plan, options) in cases.items():
+            self.calls = []
+            with self.subTest(label=label):
+                self.assertEqual(self.run_planned(plan, timings_json=self.root / "plan.json", **options), 0)
+                self.assertEqual(len(self.commands("list")), 1)
+                self.assertNotIn("package(=", " ".join(self.commands("run")[0]))
+                self.assertNotIn("--no-tests", self.commands("run")[0])
+                self.assertIn("Running every package", self.output)
+                self.assertFalse(json.loads((self.root / "plan.json").read_text())["rustSelection"]["narrowed"])
+
+    def test_only_the_quick_suite_follows_a_plan(self):
+        for suite in ("heavy", "full"):
+            self.calls = []
+            with self.subTest(suite=suite), patch.dict(os.environ, {"MON_RUST_SELECTION": self.plan()}), \
+                    patch.object(native, "head_sha", return_value="a" * 40), self.cargo():
+                self.assertEqual(self.run_native(suite=suite), 0)
+                self.assertNotIn("package(=", " ".join(self.commands("run")[0]))
+
+    def test_a_candidate_without_tests_passes_instead_of_failing_on_no_tests(self):
+        self.tests["mon-integration-tests"] = {}
+        self.assertEqual(self.run_planned(self.plan(candidatePackages=["mon-integration-tests"])), 0)
+        self.assertEqual(self.commands("run")[0][-2:], ["--no-tests", "pass"])
+
+    def test_a_narrowed_nextest_selection_that_differs_from_the_plan_never_runs(self):
+        def select_everything(listing):
+            for suite in listing["rust-suites"].values():
+                for case in suite["testcases"].values():
+                    if not case["ignored"]:
+                        case["filter-match"]["status"] = "matches"
+            return listing
+        self.listing_override = select_everything
+        with self.assertRaisesRegex(ValueError, "differs from the declared"):
+            self.run_planned(self.plan())
+        self.assertEqual(self.commands("run"), [])
+
+    def test_a_plan_summary_names_the_packages_that_ran(self):
+        summary = self.root / "summary.md"
+        with patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(summary), "RUNNER_OS": "Windows"}):
+            self.assertEqual(self.run_planned(self.plan()), 0)
+        text = summary.read_text(encoding="utf-8")
+        self.assertIn("### Rust quick tests — Windows", text)
+        self.assertIn("`mon-storage`", text)
+        self.assertIn("main", text)
 
     def test_full_suite_runs_without_a_filterset_and_leaves_threads_to_nextest(self):
         with self.cargo():

@@ -1,4 +1,4 @@
-"""Compute an advisory workspace Rust test plan for a desktop PR."""
+"""Compute the workspace Rust test plan of a desktop PR: which packages' quick tests it must run."""
 from collections import defaultdict
 import json
 import os
@@ -198,7 +198,7 @@ def calculate(changes, base, root, *, metadata=cargo_metadata, read_references=r
 
 
 def plan(changes, base, native_matrix, root):
-    report = {"schemaVersion": 1, "mode": "shadow", "baseSha": base,
+    report = {"schemaVersion": 1, "baseSha": base,
               "sourceSha": os.environ.get("GITHUB_SHA"), "changes": changes,
               "nativeMatrix": native_matrix, "selection": "all", "candidatePackages": []}
     if not any(job["scope"] == "desktop" for job in native_matrix):

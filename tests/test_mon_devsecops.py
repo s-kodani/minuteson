@@ -459,6 +459,40 @@ class DesktopWorkflowTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertNotIn('incorrectly continued', result.stdout)
 
+    def test_windows_browser_tests_run_in_two_shards_and_the_one_time_checks_run_once_per_os(self):
+        job = self.workflow['jobs']['browser']
+        self.assertEqual(job['name'], 'browser (${{ matrix.label }})')
+        include = job['strategy']['matrix']['include']
+        shards = {}
+        for entry in include:
+            shards.setdefault(entry['os'], []).append(entry)
+        self.assertEqual({name: sorted(entry['shard'] for entry in entries) for name, entries in shards.items()},
+                         {'macos-15': ['1/1'], 'windows-2022': ['1/2', '2/2']})
+        self.assertEqual(len({entry['label'] for entry in include}), len(include))
+        self.assertEqual(len({entry['suffix'] for entry in include}), len(include))
+        for entries in shards.values():
+            # Each OS runs its shared checks exactly once, in the first shard.
+            primary = [entry['shard'] for entry in entries if entry['primary']]
+            self.assertEqual(primary, [next(entry['shard'] for entry in entries if entry['shard'].startswith('1/'))])
+        steps = {step.get('name'): step for step in job['steps']}
+        for name in ('Check generated command contracts', 'Check generated IPC types and validators',
+                     'Check application permissions and platform configuration',
+                     'Dependency notice generation tests', 'Installer identity and safe publication tests',
+                     'Frontend tests and build'):
+            self.assertEqual(steps[name]['if'], 'matrix.primary', name)
+        for name in ('Install frontend dependencies', 'Install browser engine'):
+            self.assertNotIn('primary', str(steps[name].get('if', '')), name)
+        runs = [step for step in job['steps'] if 'test:browser' in step.get('run', '')]
+        self.assertEqual(len(runs), 2)
+        for step in runs:
+            self.assertEqual(step['env']['MON_BROWSER_SHARD'], '${{ matrix.shard }}')
+            self.assertIn('--shard "$MON_BROWSER_SHARD"', step['run'])
+        for step in job['steps']:
+            if step.get('uses', '').startswith('actions/cache/save@'):
+                self.assertIn('matrix.primary', step['if'])
+            if step.get('uses', '').startswith('actions/upload-artifact@'):
+                self.assertIn('matrix.suffix', step['with']['name'])
+
     def assert_nextest_installed_before_native_tests(self, steps):
         install, = [index for index, step in enumerate(steps)
                     if step.get("uses", "").startswith("taiki-e/install-action@")]
@@ -972,12 +1006,12 @@ class SecurityPolicyTests(unittest.TestCase):
             self.assertIn("Diff unavailable", summary.read_text())
 
 
-class RustShadowScopeTests(unittest.TestCase):
+class RustSelectionScopeTests(unittest.TestCase):
     def run_scope(self, changes, **environment):
         with tempfile.TemporaryDirectory() as temporary, chdir(temporary):
             root = Path(temporary)
             values = {"MON_BASE": SHA, "MON_FULL": "false", "MON_MAIN": "false", "MON_DESKTOP": "true",
-                      "MON_DESKTOP_PR": "true", "MON_RUST_SHADOW": "true", "MON_SECURITY_PR": "false",
+                      "MON_DESKTOP_PR": "true", "MON_RUST_SELECTION": "true", "MON_SECURITY_PR": "false",
                       "GITHUB_OUTPUT": str(root / "output.txt"), "GITHUB_STEP_SUMMARY": str(root / "summary"),
                       **environment}
             with patch.dict(os.environ, values), patch.object(scope, "pr_changes", return_value=changes), \
@@ -985,100 +1019,91 @@ class RustShadowScopeTests(unittest.TestCase):
                 scope.main()
             outputs = dict(line.split("=", 1) for line in (root / "output.txt").read_text().splitlines())
             outputs = {key: json.loads(value) for key, value in outputs.items()}
-            plan = root / "output/rust-shadow/plan.json"
             summary = root / "summary"
-            return (outputs, json.loads(plan.read_text()) if plan.is_file() else None,
-                    summary.read_text(encoding="utf-8") if summary.is_file() else "")
+            return outputs, summary.read_text(encoding="utf-8") if summary.is_file() else ""
 
-    def test_pr_records_a_plan_without_narrowing_the_planned_checks(self):
+    def test_pr_plans_the_rust_packages_without_narrowing_the_planned_jobs(self):
         change = [("M", "crates/mon-processing/src/generation.rs"), ("M", "docs/guides/testing.md")]
-        outputs, plan, summary = self.run_scope(change)
-        # This directory is not a checkout, so the advisory plan keeps everything.
-        self.assertEqual((outputs["rust_shadow"]["mode"], outputs["rust_shadow"]["selection"]), ("shadow", "all"))
-        self.assertEqual(plan["changes"], [["M", "crates/mon-processing/src/generation.rs"]])
-        self.assertEqual(plan["baseSha"], SHA)
+        outputs, summary = self.run_scope(change)
+        # This directory is not a checkout, so the plan falls back to every package.
+        self.assertEqual(outputs["rust_selection"]["selection"], "all")
+        self.assertEqual(outputs["rust_selection"]["baseSha"], SHA)
+        self.assertEqual(outputs["rust_selection"]["candidatePackages"], [])
+        self.assertNotIn("mode", outputs["rust_selection"])
         self.assertEqual(outputs["native_matrix"]["include"],
                          [{"os": label, "scope": "desktop"} for label in scope.NATIVE_OS])
-        self.assertIn("### Rust quick shadow plan", summary)
+        self.assertIn("### Rust quick test selection", summary)
         # Tests outside Cargo's graph read Rust sources.
         self.assertEqual((outputs["python"], outputs["frontend"], outputs["browser"]), (True, True, False))
 
-    def test_shadow_prs_keep_checks_for_inputs_outside_the_cargo_graph(self):
+    def test_prs_keep_checks_for_inputs_outside_the_cargo_graph(self):
         for name in ("app/tests/fixtures/model-license-llama-b11960-macos.json",
                      "tests/contracts/model-recipes.json", "tests/fixtures/audio-import/manifest.json"):
             with self.subTest(name=name):
                 self.assertTrue((release.ROOT / name).parent.is_dir())
-                outputs, _, _ = self.run_scope([("M", name)])
+                outputs, _ = self.run_scope([("M", name)])
                 self.assertTrue(outputs["native"])
                 self.assertEqual(len(outputs["native_matrix"]["include"]), 2)
         # Their reviewed guidance file stays a documentation change.
-        outputs, _, _ = self.run_scope([("M", "tests/fixtures/audio-import/README.md")])
+        outputs, _ = self.run_scope([("M", "tests/fixtures/audio-import/README.md")])
         self.assertFalse(outputs["native"])
         for name in ("Cargo.lock", ".cargo/config.toml", "rust-toolchain.toml"):
             with self.subTest(name=name):
-                outputs, _, _ = self.run_scope([("M", name)])
+                outputs, _ = self.run_scope([("M", name)])
                 self.assertEqual((outputs["native"], outputs["python"], outputs["browser"]), (True, True, True))
                 self.assertEqual(outputs["browser_suites"], [])
-        outputs, plan, _ = self.run_scope([("M", "app/src/main.ts")])
-        self.assertEqual((outputs["native"], plan["selection"]), (False, "not-applicable"))
+        outputs, _ = self.run_scope([("M", "app/src/main.ts")])
+        self.assertEqual((outputs["native"], outputs["rust_selection"]["selection"]), (False, "not-applicable"))
 
     def test_unavailable_diff_and_planner_errors_leave_the_planned_jobs_alone(self):
-        outputs, plan, _ = self.run_scope(None)
+        outputs, _ = self.run_scope(None)
         self.assertTrue(all(outputs[key] for key in scope.CHECKS))
-        self.assertEqual((plan["selection"], plan["changes"]), ("all", None))
+        self.assertEqual(outputs["rust_selection"]["selection"], "all")
         change = [("M", "crates/mon-processing/src/lib.rs")]
         with patch.object(rust_scope, "plan", side_effect=RecursionError("unexpected")):
-            outputs, plan, _ = self.run_scope(change)
-        self.assertNotIn("rust_shadow", outputs)
-        self.assertIsNone(plan)
+            outputs, _ = self.run_scope(change)
+        self.assertNotIn("rust_selection", outputs)
         self.assertEqual(len(outputs["native_matrix"]["include"]), 2)
 
     def test_security_main_and_manual_runs_never_start_the_rust_selection(self):
         change = [("M", "crates/mon-processing/src/lib.rs")]
         for environment in ({"MON_DESKTOP": "false", "MON_SECURITY_PR": "true"},
                             {"MON_DESKTOP_PR": "false", "MON_MAIN": "true"},
-                            {"MON_FULL": "true"}, {"MON_RUST_SHADOW": ""}):
+                            {"MON_FULL": "true"}, {"MON_RUST_SELECTION": ""}):
             with self.subTest(environment=environment), \
                     patch.object(rust_scope, "plan", side_effect=AssertionError("must not run")) as plan:
-                outputs, _, _ = self.run_scope(change, **environment)
+                outputs, _ = self.run_scope(change, **environment)
                 plan.assert_not_called()
-                self.assertNotIn("rust_shadow", outputs)
+                self.assertNotIn("rust_selection", outputs)
 
-    def test_workflow_records_around_the_unchanged_tests_and_keeps_the_gate(self):
+    def test_workflow_hands_the_plan_only_to_the_quick_run_and_keeps_the_gate(self):
         jobs = yaml.safe_load((release.ROOT / ".github/workflows/desktop-platform-build.yml")
                               .read_text(encoding="utf-8"))["jobs"]
         changes, native = jobs["changes"], jobs["native"]
-        self.assertEqual(changes["outputs"]["rust_shadow"], "${{ steps.scope.outputs.rust_shadow }}")
+        self.assertEqual(changes["outputs"]["rust_selection"], "${{ steps.scope.outputs.rust_selection }}")
         classifier = next(step for step in changes["steps"] if step.get("id") == "scope")
-        self.assertEqual(classifier["env"]["MON_RUST_SHADOW"], "true")
+        self.assertEqual(classifier["env"]["MON_RUST_SELECTION"], "true")
         toolchain = next(step for step in changes["steps"] if "rust-toolchain@" in step.get("uses", ""))
-        upload = next(step for step in changes["steps"] if "upload-artifact@" in step.get("uses", ""))
-        for step in (toolchain, upload):
-            self.assertIn("github.event_name == 'pull_request'", step["if"])
-            self.assertTrue(step["continue-on-error"])
+        # Without Cargo the plan names no narrower selection, so every package runs.
+        self.assertIn("github.event_name == 'pull_request'", toolchain["if"])
+        self.assertTrue(toolchain["continue-on-error"])
         self.assertEqual(toolchain["with"]["toolchain"], "1.100.1")
-        self.assertEqual(upload["with"]["path"], "output/rust-shadow/plan.json")
         self.assertLess(changes["steps"].index(toolchain), changes["steps"].index(classifier))
-        self.assertLess(changes["steps"].index(classifier), changes["steps"].index(upload))
+        self.assertFalse([step for step in changes["steps"] if "upload-artifact@" in step.get("uses", "")])
         steps = {step.get("name"): step for step in native["steps"]}
         # Every workspace library is built and run by the native entry, once per job.
         self.assertFalse([step for step in native["steps"] if "cargo test" in step.get("run", "")])
         from mon_ci_native_tests import selection_arguments
         self.assertIn("--workspace", selection_arguments(release.ROOT, False))
-
-        finish = steps["Record Rust quick shadow comparison"]
-        self.assertEqual(finish["run"], "python tools/mon_ci_rust_shadow.py finish")
-        self.assertEqual(finish["if"], "always() && matrix.scope == 'desktop'")
-        self.assertTrue(finish["continue-on-error"])
-        for step in (steps["Quick native Rust tests without packaged resources"], finish):
-            self.assertEqual(step["env"]["MON_RUST_SHADOW_PLAN"], "${{ needs.changes.outputs.rust_shadow }}")
-        names = [step.get("name") for step in native["steps"]]
-        self.assertLess(names.index("Record Rust quick shadow comparison"),
-                        names.index("Upload Rust timing diagnostics"))
-        # Selection is advisory: no job or step condition may depend on it.
+        self.assertEqual([step["name"] for step in native["steps"] if "MON_RUST_SELECTION" in step.get("env", {})],
+                         ["Quick native Rust tests without packaged resources"])
+        quick = steps["Quick native Rust tests without packaged resources"]
+        self.assertEqual(quick["env"]["MON_RUST_SELECTION"], "${{ needs.changes.outputs.rust_selection }}")
+        self.assertFalse([name for name in steps if name and "shadow" in name.lower()])
+        # Only the planned PR quick run narrows; no job or step condition may depend on the plan.
         for definition in jobs.values():
             for item in (definition, *definition.get("steps", [])):
-                self.assertNotIn("rust_shadow", str(item.get("if", "")))
+                self.assertNotIn("rust_selection", str(item.get("if", "")))
         self.assertEqual(jobs["gate"]["needs"], ["changes", "python", "frontend", "browser", "native"])
 
 
