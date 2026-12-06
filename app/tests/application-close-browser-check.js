@@ -25,7 +25,7 @@ async (page, _capturePath, detailUI) => {
   let stage = "setup";
   try {
     stage = "start-decline"; await boot(true); await page.getByRole("button", { name: "録音を開始", exact: true }).click(); await modal(startTitle).waitFor();
-    check((await modal(startTitle).innerText()).includes("終了検査の会議") && await modal(startTitle).getByRole("combobox", { name: "会議全体の話者数", exact: true }).isVisible() && await modal(startTitle).getByRole("button", { name: "確認をキャンセル", exact: true }).evaluate(e => e === document.activeElement), "start omitted target or unsafe focus");
+    check((await modal(startTitle).innerText()).includes("終了検査の会議") && await modal(startTitle).getByRole("group", { name: "会議全体の話者数", exact: true }).isVisible() && await modal(startTitle).getByRole("button", { name: "確認をキャンセル", exact: true }).evaluate(e => e === document.activeElement), "start omitted target or unsafe focus");
     await page.keyboard.press("Enter"); await modal(startTitle).waitFor({ state: "hidden" }); check(await count("start_recording") === 0, "initial Enter started recording");
     results.push("recording start reviews the exact meeting and speaker count; initial Enter cancels without device access");
 
@@ -53,7 +53,7 @@ async (page, _capturePath, detailUI) => {
     stage = "start-import-scope"; await boot(true); await configureImport(false);
     const importBeforeDecline = await page.evaluate(() => JSON.stringify(window.closeFixture.importing));
     await page.getByRole("button", { name: "録音を開始", exact: true }).click(); await start().waitFor();
-    check(await modal(startTitle).getByRole("combobox", { name: "会議全体の話者数", exact: true }).isVisible() && await modal(startTitle).locator(".confirmation-impact").count() === 0, "recording start did not use the compact speaker confirmation");
+    check(await modal(startTitle).getByRole("group", { name: "会議全体の話者数", exact: true }).isVisible() && await modal(startTitle).locator(".confirmation-impact").count() === 0, "recording start did not use the compact speaker confirmation");
     await page.keyboard.press("Escape"); await modal(startTitle).waitFor({ state: "hidden" });
     check(await count("start_recording") === 0 && await count("cancel_audio_import") === 0 && await page.evaluate(before => JSON.stringify(window.closeFixture.importing) === before, importBeforeDecline), "decline altered the selected import or started recording");
     results.push("starting with a selected import uses the compact speaker confirmation and declining retains the exact import token and review");

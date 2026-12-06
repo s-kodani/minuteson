@@ -15,8 +15,13 @@ pub struct ImportOptions {
     pub num_speakers: Option<u32>,
 }
 impl ImportOptions {
+    /// 保存済みの取り込み条件を読むときの検査（以前の上限100人を保つ）。
     pub fn validate(&self) -> Result<(), String> {
         mon_core::job::validate_speaker_count(self.num_speakers)
+    }
+    /// 新しく受け取る取り込み条件の検査（上限50人）。
+    pub fn validate_requested(&self) -> Result<(), String> {
+        mon_core::job::validate_requested_speaker_count(self.num_speakers)
     }
 }
 
