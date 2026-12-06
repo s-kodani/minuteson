@@ -2558,6 +2558,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "mon-data-operations"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "mon-admission",
+ "mon-core",
+ "mon-storage",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
 name = "mon-desktop"
 version = "1.1.1"
 dependencies = [
@@ -2567,6 +2581,7 @@ dependencies = [
  "mon-admission",
  "mon-contracts",
  "mon-core",
+ "mon-data-operations",
  "mon-history",
  "mon-media",
  "mon-model-download",
@@ -2756,6 +2771,7 @@ dependencies = [
  "mon-admission",
  "mon-contracts",
  "mon-core",
+ "mon-data-operations",
  "mon-media",
  "mon-models",
  "mon-native",
