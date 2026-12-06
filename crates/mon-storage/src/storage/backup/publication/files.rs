@@ -205,12 +205,12 @@ impl<'a> Installed<'a> {
             if !same_inode(&entry.metadata, &now) {
                 return Err("追加復元の専用保存先が変更されています".into());
             }
+            // Windows の `native_fs::Metadata` は、ハンドルから読んだリンク数（nNumberOfLinks）と、
+            // ACL から導いた mode（非公開なら 0o600/0o700、それ以外は 0o777）を返す。
             #[cfg(unix)]
-            {
-                use std::os::unix::fs::{MetadataExt, PermissionsExt};
-                if now.permissions().mode() & 0o077 != 0 || (!entry.directory && now.nlink() != 1) {
-                    return Err("追加復元の非公開権限・リンク数が変更されています".into());
-                }
+            use std::os::unix::fs::MetadataExt;
+            if now.mode() & 0o077 != 0 || (!entry.directory && now.nlink() != 1) {
+                return Err("追加復元の非公開権限・リンク数が変更されています".into());
             }
             if let Some(proof) = &entry.proof {
                 if digest_file(&entry.path, check)? != *proof {

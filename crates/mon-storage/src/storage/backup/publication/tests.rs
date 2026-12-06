@@ -543,7 +543,6 @@ fn restore_publication_rechecks_new_provenance_ids_across_domains_without_retain
     ));
 }
 
-#[cfg(unix)]
 #[test]
 fn restore_install_detects_late_links_and_cleanup_preserves_outside_and_unknown_files() {
     let f = fixture();
