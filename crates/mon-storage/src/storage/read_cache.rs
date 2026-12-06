@@ -6,7 +6,10 @@ use super::backup::scratch::{self, Registry, Stage};
 use mon_native::windows_io as libc;
 use std::fs::File;
 #[cfg(unix)]
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+// 子モジュールの試験が `use super::*` 経由で使う。
+#[cfg(all(test, unix))]
+use std::os::unix::fs::DirBuilderExt;
 #[cfg(windows)]
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::Path;

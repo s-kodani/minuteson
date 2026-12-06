@@ -559,7 +559,7 @@ impl Storage {
             pending.complete(hash.clone())?;
             let path = pending.path();
             #[cfg(not(windows))]
-            let file = pending.completed_file()?;
+            let file = &pending.completed_file()?;
             #[cfg(windows)]
             let file = {
                 let previously_checked = pending.completed_file()?;

@@ -1080,7 +1080,7 @@ pub(in crate::storage) fn completion_sigkill_each_atomic_boundary_is_cleanup_or_
                 &op,
                 false,
                 false,
-                &crate::storage::test_support::never_cancelled,
+                crate::storage::test_support::never_cancelled,
             )
             .unwrap();
         finish(
@@ -1121,7 +1121,7 @@ pub(in crate::storage) fn audio_completion_crash_child() {
             &op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     finish_inner(

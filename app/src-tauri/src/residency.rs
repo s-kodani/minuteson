@@ -265,7 +265,7 @@ fn monitor_available() -> bool {
     }
     #[cfg(target_os = "macos")]
     {
-        return macos::available();
+        macos::available()
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     false
@@ -507,8 +507,7 @@ fn confirmed_absence(app: &tauri::AppHandle) -> bool {
         {
             return false;
         }
-        return macos::observation(std::process::id()) == policy::Observation::Absent
-            && !macos::paused();
+        macos::observation(std::process::id()) == policy::Observation::Absent && !macos::paused()
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     false

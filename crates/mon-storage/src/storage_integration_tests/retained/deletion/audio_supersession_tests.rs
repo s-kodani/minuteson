@@ -49,7 +49,7 @@ impl Fixture {
         )
         .unwrap();
         let lease = AnalysisController::default()
-            .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+            .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
             .unwrap();
         let audio_operation = uuid::Uuid::new_v4().to_string();
         audio::intent::prepare(
@@ -255,7 +255,7 @@ pub(in crate::storage) fn audio_supersession_actual_shared_controller_deletes_ro
     let preview = prepared.preview();
     assert!(preview.execute_allowed);
     let lease = AnalysisController::default()
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
     let receipt = prepared
         .execute(
@@ -390,7 +390,7 @@ pub(in crate::storage) fn audio_supersession_committed_rows_survive_cold_restart
             &op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     assert!(
@@ -629,7 +629,7 @@ pub(in crate::storage) fn audio_supersession_parent_reconfirmation_resolves_reap
             &parent,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     prepared

@@ -62,7 +62,7 @@ pub fn deletion_startup_admission_requires_current_immutable_hash_and_rejects_ol
     )
     .unwrap();
     let lease = AnalysisController::default()
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
     deletion
         .execute(

@@ -182,7 +182,7 @@ pub(crate) async fn open_app_update_page(
         #[cfg(target_os = "macos")]
         {
             let _ = destination;
-            return Err("更新はアプリ内の「再起動して更新」から適用してください".into());
+            Err("更新はアプリ内の「再起動して更新」から適用してください".into())
         }
         #[cfg(windows)]
         {

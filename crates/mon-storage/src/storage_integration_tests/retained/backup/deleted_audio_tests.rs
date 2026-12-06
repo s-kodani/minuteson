@@ -4,7 +4,7 @@ use crate::storage::test_support::delete_meeting_audio_with_admission;
 #[cfg(feature = "test-support")]
 fn deleted(storage: &Storage, meeting: &str) -> String {
     let lease = crate::analysis_worker::AnalysisController::default()
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
     delete_meeting_audio_with_admission(storage, meeting, &lease).unwrap()
 }

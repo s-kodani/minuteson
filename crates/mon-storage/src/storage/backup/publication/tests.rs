@@ -1,6 +1,7 @@
 use super::*;
 use restore_fixed::FixedData;
 use restore_ids::BatchPreparation;
+#[cfg(test)]
 use std::cell::Cell;
 
 pub(super) struct Fixture {

@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(test)]
 use crate::storage::voice::test_support::fixture;
 
 pub fn assign_manual(s: &Storage, m: &str, merge: bool) -> String {

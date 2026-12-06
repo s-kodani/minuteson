@@ -45,10 +45,10 @@ fn resources() -> Result<PathBuf, String> {
             .ok_or("アプリのResourcesがありません")?
             .join("Resources/inference-runtime"));
     }
-    Ok(Path::new(env!("CARGO_MANIFEST_DIR"))
+    Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../.cache/inference-runtime/package")
         .canonicalize()
-        .map_err(|_| "常駐推論ランタイムをビルドしてください".to_string())?)
+        .map_err(|_| "常駐推論ランタイムをビルドしてください".to_string())
 }
 pub fn prepare(root: &Path, engine: &str) -> Result<Option<Snapshot>, String> {
     // Unit fixtures use frozen synthetic engines on every OS. Real bundled

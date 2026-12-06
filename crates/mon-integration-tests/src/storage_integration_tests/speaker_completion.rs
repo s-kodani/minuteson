@@ -1,4 +1,6 @@
 use mon_core::job::ExecutionProgress;
+#[cfg(unix)]
+use mon_native::file_verification::Fingerprint;
 use mon_storage::current_formats;
 use mon_storage::storage::completion_preferences::CompletionPreferences;
 use mon_storage::storage::speaker_completion::{Decision, Plan};

@@ -3,6 +3,8 @@
 mod mp3;
 
 #[cfg(test)]
+// Windows の試験だけが使う。macOS の試験では参照しない。
+#[cfg_attr(not(windows), allow(unused_imports))]
 pub(crate) use mon_media::import::ImportManifest;
 // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
 #[allow(unused_imports)]

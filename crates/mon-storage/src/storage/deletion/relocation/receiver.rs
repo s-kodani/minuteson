@@ -667,7 +667,7 @@ pub fn inspect_synthetic_copy(storage: &crate::storage::Storage) -> Report {
 #[cfg(all(feature = "test-support", unix))]
 pub fn synthetic_keep_meeting(storage: &crate::storage::Storage, meeting: &str) -> String {
     let lease = crate::analysis_worker::AnalysisController::default()
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
     let census = super::super::files::Census::capture(
         storage,

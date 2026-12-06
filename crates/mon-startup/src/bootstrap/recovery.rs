@@ -3,7 +3,8 @@
 use super::*;
 use crate::storage::placement::RecoveryAdmission;
 use mon_native::root_lease::placement::{observation, verify_observation, ContentGuard};
-#[cfg(unix)]
+// 子モジュールの試験が `use super::*` 経由で使う。
+#[cfg(all(test, unix))]
 use std::os::unix::fs::DirBuilderExt;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]

@@ -7,7 +7,7 @@ use crate::storage::deletion::{fence, operations, renewal};
 #[cfg(feature = "test-support")]
 fn lease() -> DataMaintenanceLease {
     AnalysisController::default()
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap()
 }
 #[cfg(feature = "test-support")]
@@ -194,7 +194,7 @@ pub(in crate::storage) fn database_renewal_after_cold_completion_retains_actual_
             &operation,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     renewal::accept_database(
@@ -210,7 +210,7 @@ pub(in crate::storage) fn database_renewal_after_cold_completion_retains_actual_
     assert!(!storage.restart_required());
     assert!(storage.data_write_blocked());
     assert!(analysis
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .is_err());
     assert!(analysis.begin_export().is_err());
     let admitted = analysis
@@ -219,7 +219,7 @@ pub(in crate::storage) fn database_renewal_after_cold_completion_retains_actual_
             &operation,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     let mut pending = operations::Prepared::pending(
@@ -243,7 +243,7 @@ pub(in crate::storage) fn database_renewal_after_cold_completion_retains_actual_
     assert!(receipt.deleted && receipt.restart_required);
     drop(admitted);
     assert!(analysis
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .is_err());
     assert!(storage.require_data_writable().is_err());
     assert!(!f.file.exists());
@@ -330,7 +330,7 @@ fn root_json(f: &Fixture) -> String {
         .unwrap()
 }
 fn evidence(f: &Fixture) -> (String, String, i64, Vec<(String, String)>) {
-    let mut db = f.f.storage.connection.lock().unwrap();
+    let db = f.f.storage.connection.lock().unwrap();
     let (json, hash, consent) = db.query_row(
         "SELECT target_manifest_json,target_hash,consent_at FROM maintenance_operations WHERE id=?1",
         params![f.operation], |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
@@ -419,7 +419,7 @@ pub(in crate::storage) fn database_renewal_all_three_stages_preserve_original_ev
             f.f.storage.get_meeting(&f.f.meeting).unwrap().is_some(),
             !phase.rows_committed()
         );
-        let mut db = f.f.storage.connection.lock().unwrap();
+        let db = f.f.storage.connection.lock().unwrap();
         assert!(fence::has_pending(&db).unwrap());
         assert!(f.f.storage.data_write_blocked());
         assert!(original
@@ -964,7 +964,7 @@ pub(in crate::storage) fn database_renewal_refuses_changed_review_and_cancelled_
     .unwrap();
     let controller = AnalysisController::default();
     let admitted = controller
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
     controller.begin_exit().unwrap();
     assert!(renewal::accept_database(

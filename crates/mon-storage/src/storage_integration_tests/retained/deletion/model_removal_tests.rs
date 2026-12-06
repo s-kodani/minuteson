@@ -181,7 +181,7 @@ pub(in crate::storage) fn model_deletion_body_cancellation_and_cold_resume_at_ev
                 &op,
                 false,
                 false,
-                &crate::storage::test_support::never_cancelled,
+                crate::storage::test_support::never_cancelled,
             )
             .unwrap();
         assert!(
@@ -464,7 +464,7 @@ pub(in crate::storage) fn model_deletion_body_cancelled_real_lease_rejects_resum
     let f = Fixture::new();
     let controller = AnalysisController::default();
     let owner = controller
-        .begin_model_deletion(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_model_deletion(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
     let op = prepare(&f, false, &owner);
     removal::start(
@@ -491,7 +491,7 @@ pub(in crate::storage) fn model_deletion_body_cancelled_real_lease_rejects_resum
             &op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     assert!(removal::run(
@@ -605,7 +605,7 @@ pub(in crate::storage) fn model_deletion_body_process_sigkill_resumes_every_pers
                 &op,
                 false,
                 false,
-                &crate::storage::test_support::never_cancelled,
+                crate::storage::test_support::never_cancelled,
             )
             .unwrap();
         assert!(
@@ -642,7 +642,7 @@ pub(in crate::storage) fn model_deletion_body_crash_child() {
             &op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     removal::run_observed(

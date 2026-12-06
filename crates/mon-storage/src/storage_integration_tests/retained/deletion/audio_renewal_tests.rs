@@ -9,7 +9,7 @@ use std::cell::Cell;
 #[cfg(feature = "test-support")]
 fn owner() -> DataMaintenanceLease {
     AnalysisController::default()
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap()
 }
 fn started(f: &Fixture, lease: &DataMaintenanceLease) -> String {
@@ -146,7 +146,7 @@ pub(in crate::storage) fn ancestral_unobserved_reservation_requires_new_choice_a
             &op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     let current = Receipt::load(
@@ -327,7 +327,7 @@ fn ancestral_full_meeting_purge(long: bool) {
     );
     assert_eq!(fixed(&f, &parent), parent_record);
     assert_eq!(fixed(&f, &op), child_record);
-    let mut db = f.storage.connection.lock().unwrap();
+    let db = f.storage.connection.lock().unwrap();
     for id in [&parent, &op] {
         assert_eq!(
             db.query_row(
@@ -560,7 +560,7 @@ pub(in crate::storage) fn changed_remaining_requires_new_consent_preserves_origi
         &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
-    assert_eq!(current.policy.include_unregistered_audio, false);
+    assert!(!current.policy.include_unregistered_audio);
     assert_eq!(current.progress.version, 4);
     assert_eq!(current.audits.len(), 1);
     assert_eq!(fixed(&f, &op), original);
@@ -713,7 +713,7 @@ pub(in crate::storage) fn real_lease_and_unchanged_database_metadata_are_require
     let f = Fixture::new();
     let controller = AnalysisController::default();
     let lease = controller
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
     let op = started(&f, &lease);
     std::fs::write(&f.path, b"NEW").unwrap();
@@ -897,7 +897,7 @@ pub(in crate::storage) fn long_audio_unchanged_reserved_rename_cold_resumes_with
             &op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     finish(&f, &op, &lease);
@@ -1020,7 +1020,7 @@ pub(in crate::storage) fn long_audio_changed_staged_path_requires_new_choice_and
             &op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     finish(&f, &op, &lease);
@@ -1206,7 +1206,7 @@ pub(in crate::storage) fn long_audio_forged_canonical_reserved_membership_is_not
             .entries
             .sort_by(|a, b| a.path.cmp(&b.path));
         snapshot.historical_audio.insert(path);
-        let mut db = f.storage.connection.lock().unwrap();
+        let db = f.storage.connection.lock().unwrap();
         snapshot.validate(&db).unwrap();
         assert!(crate::storage::deletion::intent::validate_observations(
             &db,
@@ -1385,7 +1385,7 @@ pub(in crate::storage) fn committed_consent_wins_late_cancellation_but_cold_resu
             &op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     assert!(
@@ -1858,7 +1858,7 @@ pub(in crate::storage) fn real_sigkill_before_and_after_commit_cold_reads_only_t
                 &op,
                 false,
                 false,
-                &crate::storage::test_support::never_cancelled,
+                crate::storage::test_support::never_cancelled,
             )
             .unwrap();
         if boundary == "beforeAudioRenewalCommit" {
@@ -1923,7 +1923,7 @@ pub(in crate::storage) fn audio_renewal_crash_child() {
             &operation,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     let review = Review::capture(

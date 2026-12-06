@@ -148,7 +148,9 @@ fn inspect_prefix(
     #[cfg(windows)]
     let file = &pinned.file;
     #[cfg(not(windows))]
-    let file = directory.required(&advertised.file_name, false)?;
+    let file_owned = directory.required(&advertised.file_name, false)?;
+    #[cfg(not(windows))]
+    let file = &file_owned;
     identity_matches(file, &reservation, recover_saved_owner)?;
     let stamp = AudioStamp::read(file)?;
     mon_core::observation::file_check();
@@ -305,7 +307,7 @@ fn inspect_prefix(
         && origin.is_some();
     Ok(Verified {
         #[cfg(not(windows))]
-        file,
+        file: file_owned,
         #[cfg(windows)]
         file: pinned,
         stamp,

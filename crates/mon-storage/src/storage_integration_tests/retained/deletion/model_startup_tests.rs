@@ -15,7 +15,7 @@ fn lease(f: &Fixture, op: &str) -> DataMaintenanceLease {
             op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap()
 }
@@ -28,7 +28,7 @@ fn finish(f: &Fixture) -> String {
 #[cfg(feature = "test-support")]
 fn finish_with_id(f: &Fixture, op: &str) {
     let owner = AnalysisController::default()
-        .begin_model_deletion(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_model_deletion(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
     let view = models::preview(
         &f.storage,
@@ -97,7 +97,7 @@ fn accept(f: &Fixture, op: &str, owner: &DataMaintenanceLease) {
     .unwrap();
 }
 fn stale(f: &Fixture) {
-    let mut db = f.storage.connection.lock().unwrap();
+    let db = f.storage.connection.lock().unwrap();
     let meeting: String = db
         .query_row("SELECT id FROM meetings LIMIT 1", [], |r| r.get(0))
         .unwrap();
@@ -142,7 +142,7 @@ pub(in crate::storage) fn history_model_consent_with_mismatched_schema_is_reject
     let f = Fixture::new();
     let op = uuid::Uuid::new_v4().to_string();
     let owner = AnalysisController::default()
-        .begin_model_deletion(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_model_deletion(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
     let view = models::preview(
         &f.storage,
@@ -281,7 +281,7 @@ pub(in crate::storage) fn model_startup_defers_stale_jobs_but_never_bypasses_act
         (false, false, true),
     ] {
         assert!(controller
-            .begin_model_deletion_maintenance(&f.storage, &op, recording, importing, &|| cancelled)
+            .begin_model_deletion_maintenance(&f.storage, &op, recording, importing, || cancelled)
             .is_err());
     }
     let owner = controller
@@ -290,14 +290,14 @@ pub(in crate::storage) fn model_startup_defers_stale_jobs_but_never_bypasses_act
             &op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     assert!(controller
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .is_err());
     assert!(controller
-        .begin_model_deletion(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_model_deletion(false, false, crate::storage::test_support::never_cancelled)
         .is_err());
     accept(&f, &op, &owner);
     removal::run(
@@ -368,7 +368,7 @@ pub(in crate::storage) fn model_startup_changed_completed_receipt_never_unlocks_
         let op = finish(&f);
         stale(&f);
         {
-            let mut db = f.storage.connection.lock().unwrap();
+            let db = f.storage.connection.lock().unwrap();
             db.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER, false)
                 .unwrap();
             db.execute_batch("PRAGMA ignore_check_constraints=ON;")
@@ -460,7 +460,7 @@ pub(in crate::storage) fn model_startup_wrong_native_root_never_inspects_saved_f
     let f = Fixture::new();
     let op = finish(&f);
     let foreign = tempfile::tempdir().unwrap();
-    let mut db = f.storage.connection.lock().unwrap();
+    let db = f.storage.connection.lock().unwrap();
     assert_eq!(
         inspect(
             &db,

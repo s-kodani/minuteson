@@ -5,7 +5,6 @@ use crate::transcription::{
     RetryRequest,
 };
 use mon_media::test_support::caf_fixture;
-use std::os::unix::fs::PermissionsExt;
 #[path = "transcription_tests/known_tests.rs"]
 pub(crate) mod known_tests;
 #[path = "transcription_tests/version_4.rs"]

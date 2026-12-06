@@ -947,7 +947,7 @@ fn compact_import_upgrade_retains_old_pcm_until_commit_and_resumes_without_reenc
         .is_ok());
 }
 
-#[cfg(unix)]
+#[cfg(all(test, unix))]
 fn fake_helper(root: &Path) -> Fingerprint {
     use std::os::unix::fs::PermissionsExt;
     let wav = root.join("fixture.wav");

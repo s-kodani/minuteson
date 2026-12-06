@@ -20,7 +20,7 @@ fn row(db: &Connection, id: &str) -> String {
 #[cfg(feature = "test-support")]
 fn keep(storage: &Storage, meeting: &str) -> String {
     let lease = AnalysisController::default()
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
     let id = uuid::Uuid::new_v4().to_string();
     intent::prepare(
@@ -73,11 +73,7 @@ impl KeptMeeting {
         let mut ids = Vec::new();
         if let Some(kept) = audio_kept {
             let lease = AnalysisController::default()
-                .begin_data_maintenance(
-                    false,
-                    false,
-                    &crate::storage::test_support::never_cancelled,
-                )
+                .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
                 .unwrap();
             let id = uuid::Uuid::new_v4().to_string();
             audio::intent::prepare(
@@ -191,7 +187,7 @@ impl KeptMeeting {
         )
         .unwrap();
         let lease = AnalysisController::default()
-            .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+            .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
             .unwrap();
         assert!(
             p.execute(
@@ -431,7 +427,7 @@ pub(in crate::storage) fn kept_meeting_supersession_cancel_rolls_back_then_cold_
             &full,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     let mut p = operations::Prepared::pending(

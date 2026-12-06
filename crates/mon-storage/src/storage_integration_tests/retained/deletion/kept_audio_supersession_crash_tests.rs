@@ -10,7 +10,7 @@ pub(in crate::storage) fn kept_audio_supersession_checkpoint_child() {
     let phase = std::env::var("MON_KEPT_AUDIO_CRASH_PHASE").unwrap();
     let f = Kept::at(tempfile::tempdir_in(&base).unwrap(), true);
     let lease = AnalysisController::default()
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
     let mut receipt = f.begin();
     let full = receipt.confirmed().operation().to_owned();
@@ -118,7 +118,7 @@ pub(in crate::storage) fn kept_audio_supersession_sigkill_on_both_sides_of_rows_
                 &full,
                 false,
                 false,
-                &crate::storage::test_support::never_cancelled,
+                crate::storage::test_support::never_cancelled,
             )
             .unwrap();
         let mut pending = operations::Prepared::pending(

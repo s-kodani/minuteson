@@ -11,7 +11,7 @@ use std::os::unix::process::ExitStatusExt;
 #[cfg(feature = "test-support")]
 fn owner() -> DataMaintenanceLease {
     AnalysisController::default()
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap()
 }
 fn policy() -> Policy {
@@ -77,7 +77,7 @@ fn resume(f: &Fixture, op: &str) -> DataMaintenanceLease {
             op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap()
 }
@@ -421,7 +421,7 @@ pub(in crate::storage) fn audio_reconfirmation_current_inventory_changes_cancel_
                 &original,
                 false,
                 false,
-                &crate::storage::test_support::never_cancelled,
+                crate::storage::test_support::never_cancelled,
             )
             .unwrap();
         let review = Review::capture(
@@ -655,7 +655,7 @@ pub(in crate::storage) fn audio_reconfirmation_changed_original_seal_and_unowned
             &original,
             false,
             false,
-            &crate::storage::test_support::never_cancelled
+            crate::storage::test_support::never_cancelled
         )
         .is_err());
 }
@@ -844,7 +844,7 @@ pub(in crate::storage) fn audio_reconfirmation_crash_child() {
             &source,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     let review = Review::capture(

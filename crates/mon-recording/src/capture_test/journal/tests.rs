@@ -955,6 +955,8 @@ fn journal_crash_child() {
         .stderr(Stdio::null());
     let descriptor = area.inherit(&mut command).unwrap();
     command.env("MON_CAPTURE_TEST_JOURNAL_LEASE_FD", descriptor.to_string());
+    // この試験の親は直後に自分を SIGKILL する。wait() できないのが試験の目的なので、子は孤児のまま残す。
+    #[allow(clippy::zombie_processes)]
     let _helper = command.spawn().unwrap();
     drop(command);
     wait_until(|| fixture.join("helper-ready").exists());

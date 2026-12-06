@@ -433,6 +433,8 @@ impl Destination {
         Ok(())
     }
 
+    // `mut` は Windows の self.pins.clear() が要る。それ以外の OS では不要。
+    #[cfg_attr(not(windows), allow(unused_mut))]
     pub fn discard(mut self) -> Result<(), String> {
         self.verify_tree(&|| false)?;
         #[cfg(windows)]

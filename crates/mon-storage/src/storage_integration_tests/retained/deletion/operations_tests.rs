@@ -2,11 +2,11 @@ use super::*;
 #[cfg(feature = "test-support")]
 fn lease() -> crate::analysis_worker::data_maintenance::DataMaintenanceLease {
     crate::analysis_worker::AnalysisController::default()
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap()
 }
 use super::test_support::Fixture;
-use std::{cell::Cell, path::PathBuf};
+use std::cell::Cell;
 #[cfg(feature = "test-support")]
 pub(in crate::storage) fn deletion_review_is_read_only_and_wrong_confirmation_never_writes_or_removes(
 ) {
@@ -505,7 +505,7 @@ pub(in crate::storage) fn deletion_matching_database_copy_cannot_adopt_original_
     let destination = tempfile::tempdir().unwrap();
     let mut copy = rusqlite::Connection::open(destination.path().join("meetings.sqlite3")).unwrap();
     {
-        let mut db = f.storage.connection.lock().unwrap();
+        let db = f.storage.connection.lock().unwrap();
         rusqlite::backup::Backup::new(&db, &mut copy)
             .unwrap()
             .run_to_completion(32, std::time::Duration::from_millis(1), None)
@@ -603,7 +603,7 @@ pub(in crate::storage) fn directory_request_removes_changed_unknown_files_withou
     assert!(f.storage.get_meeting(&f.meeting).unwrap().is_none());
     f.unaffected();
     assert_eq!(crate::operation_observation::measurements(), (0, 0));
-    let mut db = f.storage.connection.lock().unwrap();
+    let db = f.storage.connection.lock().unwrap();
     assert_eq!(
         db.query_row("PRAGMA secure_delete", [], |r| r.get::<_, i64>(0))
             .unwrap(),

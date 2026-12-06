@@ -169,6 +169,8 @@ fn monotonic_ns() -> Option<u64> {
 }
 
 #[cfg(target_os = "macos")]
+// libc の mach_timebase_info は mach2 クレートへの移行を促す非推奨。依存を足さず、この呼び出しの範囲だけ許す。
+#[allow(deprecated)]
 fn monotonic_ns() -> Option<u64> {
     unsafe extern "C" {
         fn mach_continuous_time() -> u64;

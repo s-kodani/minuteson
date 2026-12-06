@@ -164,7 +164,7 @@ fn deletion_fence_arms_after_durable_confirmation_and_keeps_read_views_and_porta
 fn deletion_fence_blocks_all_database_mutations_pragmas_schema_and_new_attachments() {
     let f = Fixture::new();
     f.prepare();
-    let mut db = f.storage.connection.lock().unwrap();
+    let db = f.storage.connection.lock().unwrap();
     let tables: Vec<String> = db
         .prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'")
         .unwrap()
@@ -210,7 +210,7 @@ fn deletion_fence_invalidates_cached_writes_at_confirmation_and_writes_prepared_
 ) {
     let f = Fixture::new();
     {
-        let mut db = f.storage.connection.lock().unwrap();
+        let db = f.storage.connection.lock().unwrap();
         let mut q = db
             .prepare_cached("UPDATE meetings SET title='should be denied' WHERE id=?1")
             .unwrap();
@@ -445,7 +445,7 @@ fn deletion_fence_keep_unstarted_preserves_changed_files_intent_paths_and_origin
     assert_eq!(f.state(), "recovered");
     assert!(!f.storage.data_write_blocked());
     assert!(!f.storage.restart_required());
-    let mut db = f.storage.connection.lock().unwrap();
+    let db = f.storage.connection.lock().unwrap();
     assert_eq!(
         db.query_row(
             "SELECT consent_at FROM maintenance_operations WHERE id=?1",

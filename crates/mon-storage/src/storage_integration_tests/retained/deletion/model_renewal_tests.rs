@@ -310,7 +310,7 @@ pub(in crate::storage) fn model_deletion_renewal_completed_source_preserves_comp
             &op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     assert!(removal::run(
@@ -536,7 +536,7 @@ pub(in crate::storage) fn model_deletion_renewal_multiple_generations_and_partia
             &op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     assert!(removal::run(
@@ -800,7 +800,7 @@ pub(in crate::storage) fn model_deletion_renewal_sigkill_at_audit_boundaries_is_
                     &op,
                     false,
                     false,
-                    &crate::storage::test_support::never_cancelled,
+                    crate::storage::test_support::never_cancelled,
                 )
                 .unwrap();
             if boundary != "committed" {
@@ -853,7 +853,7 @@ pub(in crate::storage) fn model_deletion_renewal_crash_child() {
             &op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     let view = renewal::review(
@@ -941,7 +941,7 @@ pub(in crate::storage) fn model_deletion_renewal_sigkill_resumes_reserved_files_
                 &op,
                 false,
                 false,
-                &crate::storage::test_support::never_cancelled,
+                crate::storage::test_support::never_cancelled,
             )
             .unwrap();
         assert!(removal::run(
@@ -1122,7 +1122,7 @@ pub(in crate::storage) fn model_deletion_renewal_completed_cancel_and_cancelled_
         let f = Fixture::new();
         let controller = AnalysisController::default();
         let mut owner = controller
-            .begin_model_deletion(false, false, &crate::storage::test_support::never_cancelled)
+            .begin_model_deletion(false, false, crate::storage::test_support::never_cancelled)
             .unwrap();
         let op = prepare(&f, false, &owner);
         let fixed = receipt(&f, &op);
@@ -1186,7 +1186,7 @@ pub(in crate::storage) fn model_deletion_renewal_completed_cancel_and_cancelled_
                     &op,
                     false,
                     false,
-                    &crate::storage::test_support::never_cancelled,
+                    crate::storage::test_support::never_cancelled,
                 )
                 .unwrap();
         }

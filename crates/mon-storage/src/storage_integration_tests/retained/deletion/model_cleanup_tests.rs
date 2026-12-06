@@ -133,7 +133,7 @@ pub(in crate::storage) fn folder_cleanup_reads_each_package_once_and_records_thr
 
     let controller = AnalysisController::default();
     let lease = controller
-        .begin_model_deletion(false, false, &|| false)
+        .begin_model_deletion(false, false, || false)
         .unwrap();
     let (old, mut journal) = setup_with_fixture(Fixture::with_weight_size(32 * 1024 * 1024));
     let (new, candidate) = setup_with_fixture(Fixture::with_weight_size(32 * 1024 * 1024));
