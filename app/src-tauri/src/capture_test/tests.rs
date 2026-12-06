@@ -1004,8 +1004,8 @@ fn test_private_levels_use_the_pinned_file_and_do_not_fabricate_measured_silence
     let directory = files::TestDirectory::new().unwrap();
     let r = request();
     let waiting = serde_json::json!({"state":"waiting","windowFrames":null,"ageMs":null,"rms":null,"peak":null});
-    let publication = serde_json::json!({"schemaVersion":1,"ownerId":r.run_id,"revision":1,
-        "microphone":waiting,"system":waiting});
+    let publication = serde_json::json!({"schemaVersion":2,"ownerId":r.run_id,"revision":1,
+        "microphone":waiting,"system":waiting,"waveform":null});
     std::fs::write(
         directory.path.join("input-levels.json"),
         serde_json::to_vec(&publication).unwrap(),

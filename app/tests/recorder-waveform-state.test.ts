@@ -1,119 +1,114 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {RecorderWaveformHistory,waveformBars,type WaveformSample} from "../src/recorder-waveform-state.ts";
-import type {VisibleLevel} from "../src/input-level-state.ts";
-const measured=(peak:number):VisibleLevel=>({state:"measured",rms:peak/2,peak,rmsDbFS:null,peakDbFS:null,clipping:peak>=1});
-const missing=(state:"stale"|"waiting"|"unavailable"):VisibleLevel=>({state});
-// Real clocks: the WebView's performance.now() and an epoch-sized Date.now().
-const startMono=50_000,startWall=1_795_740_000_000;
-// Drives the history the way the panel does: one read per 100 ms paint, and a
-// new native revision every `publishMs` while `live(ms)` is true.
-function panel(publishMs:number){
-  const history=new RecorderWaveformHistory();
-  let ms=0,revision=0,last:readonly WaveformSample[]=[];
-  const run=(duration:number,live:(at:number)=>boolean,state:VisibleLevel=missing("stale"),connected=true)=>{
-    for(const end=ms+duration;ms<end;){
-      const published=Math.floor(ms/publishMs);ms+=100;
-      if(live(ms)&&Math.floor(ms/publishMs)>published)revision++;
-      last=history.read(revision||null,live(ms)?measured(.5):state,connected,startMono+ms,startWall+ms);
-    }
-    return last;
-  };
-  return {run,read:(level:VisibleLevel,connected=true)=>last=history.read(revision||null,level,connected,startMono+ms,startWall+ms)};
-}
-const bars=(values:readonly WaveformSample[])=>values.filter(value=>value!==null).length;
-const blanks=(values:readonly WaveformSample[])=>values.filter(value=>value===null).length;
+import {RecorderWaveformHead,RecorderWaveformHistory,waveformBars,waveformBinMs,waveformDisplayDelayMs,type WaveformSlot} from "../src/recorder-waveform-state.ts";
+// The recorder time at which `bin` is the right-most displayed slot.
+const headFor=(bin:number)=>(bin+1)*250+1000;
+const lane=(firstBin:number,...bins:(number|null)[])=>({firstBin,bins});
+const tail=(values:readonly WaveformSlot[],count:number)=>values.slice(-count);
 
-test("waveform retains actual separate samples and cannot animate repeated or older publications",()=>{
-  const mic=new RecorderWaveformHistory(),pc=new RecorderWaveformHistory();
-  assert.deepEqual(mic.read(1,measured(.25),true,startMono,startWall),[.25]);
-  assert.deepEqual(pc.read(1,measured(.75),true,startMono,startWall),[.75]);
-  assert.deepEqual(mic.read(1,measured(.25),true,startMono+100,startWall+100),[.25]);
-  assert.deepEqual(mic.read(0,measured(.5),true,startMono+200,startWall+200),[.25]);
-  assert.deepEqual(mic.read(2,measured(0),true,startMono+250,startWall+250),[.25,0]);
-  assert.deepEqual(pc.read(2,measured(2),true,startMono+250,startWall+250),[.75,1]);
+test("the shared time axis is 64 bars of 250 ms shown one second late",()=>{
+  assert.deepEqual([waveformBars,waveformBinMs,waveformDisplayDelayMs],[64,250,1000]);
 });
 
-test("the first read with epoch-sized clocks neither stalls nor invents gaps",()=>{
+test("merge_places_bins_by_index_and_fills_late_gaps",()=>{
   const history=new RecorderWaveformHistory();
-  const started=performance.now();
-  assert.deepEqual(history.read(null,missing("unavailable"),false,startMono,startWall),[]);
-  assert.deepEqual(history.read(1,measured(.4),true,startMono+100,startWall+100),[.4]);
-  assert.ok(performance.now()-started<50,"first read walked the epoch as blank slots");
+  history.merge(lane(10,300,400,500));
+  assert.deepEqual(tail(history.slots(headFor(12)),5),[null,null,.3,.4,.5]);
+  history.merge(lane(8,100,200));
+  assert.deepEqual(tail(history.slots(headFor(12)),5),[.1,.2,.3,.4,.5]);
+  assert.equal(history.slots(headFor(12)).length,waveformBars);
 });
 
-test("every missing state blanks the right edge at once and keeps earlier bars",()=>{
-  for(const [level,connected] of [[missing("stale"),true],[missing("waiting"),true],[missing("unavailable"),true],[measured(.5),false]] as const){
-    const view=panel(250);
-    assert.deepEqual(view.run(1000,()=>true),[.5,.5,.5,.5]);
-    const gap=view.read(level,connected);
-    assert.deepEqual(gap,[.5,.5,.5,.5,null],`${level.state}/${connected}`);
+test("right_edge_lags_by_display_delay",()=>{
+  const history=new RecorderWaveformHistory();
+  history.merge(lane(11,110,120));
+  assert.equal(history.slots(13*250+1000).at(-1),.12);
+  assert.equal(history.slots(13*250+999).at(-1),.11);
+});
+
+test("bins_beyond_head_are_hidden",()=>{
+  const history=new RecorderWaveformHistory();
+  // The publication's recorder time lags behind its confirmed bins.
+  history.merge(lane(0,10,20,30,40,50,60,70,80,90,100));
+  const slots=history.slots(headFor(2));
+  assert.deepEqual(tail(slots,4),[null,.01,.02,.03]);
+  assert.equal(slots.filter(value=>value!==null).length,3);
+});
+
+test("quiet_and_gap_are_distinct",()=>{
+  const history=new RecorderWaveformHistory();
+  history.merge(lane(5,-1,null,0,1000));
+  assert.deepEqual(tail(history.slots(headFor(8)),4),["quiet",null,0,1]);
+});
+
+test("first_value_wins",()=>{
+  const history=new RecorderWaveformHistory();
+  history.merge(lane(5,500,null));
+  history.merge(lane(5,900,900,900));
+  assert.deepEqual(tail(history.slots(headFor(7)),3),[.5,null,.9]);
+});
+
+test("clock_reset_keeps_history",()=>{
+  const history=new RecorderWaveformHistory();
+  history.merge(lane(40,400,410));
+  history.slots(headFor(200));
+  // The caller rebuilds the time mapping; an earlier head still finds the bins.
+  assert.deepEqual(tail(history.slots(headFor(41)),2),[.4,.41]);
+});
+
+test("empty_until_origin",()=>{
+  const history=new RecorderWaveformHistory(),head=new RecorderWaveformHead();
+  assert.equal(head.read(null,50_000,1_795_740_000_000),null);
+  // Less than one displayed bin has elapsed, or the head is unusable.
+  for(const headMs of [0,1249,Number.NaN])assert.deepEqual(history.slots(headMs),[]);
+  assert.ok(history.slots(headFor(100)).every(value=>value===null));
+});
+
+test("only the newest 120 bins are retained, including across a long omitted range",()=>{
+  const history=new RecorderWaveformHistory();
+  history.merge(lane(0,...Array<number>(120).fill(100)));
+  history.merge(lane(120,200));
+  assert.equal(history.slots(headFor(63)).at(-1-63),null,"bin 0 outlived the retention");
+  assert.equal(history.slots(headFor(64)).at(-1-63),.1);
+  history.merge(lane(1000,300));
+  assert.ok(history.slots(headFor(120)).every(value=>value===null));
+  assert.equal(history.slots(headFor(1000)).at(-1),.3);
+  // A publication older than the retained range cannot return.
+  history.merge(lane(100,400));
+  assert.ok(history.slots(headFor(100)).every(value=>value===null));
+});
+
+test("a lane without confirmed bins leaves the history untouched",()=>{
+  const history=new RecorderWaveformHistory();
+  history.merge(lane(500,300));
+  history.merge(lane(0));
+  assert.equal(history.slots(headFor(500)).at(-1),.3);
+});
+
+test("unchanged slots keep the same array so repaints can be skipped",()=>{
+  const history=new RecorderWaveformHistory();
+  history.merge(lane(10,300));
+  const first=history.slots(headFor(10));
+  assert.equal(history.slots(headFor(10)+100),first);
+  assert.notEqual(history.slots(headFor(11)),first);
+});
+
+test("the time axis keeps moving from the last estimate while reads fail",()=>{
+  const head=new RecorderWaveformHead();
+  assert.equal(head.read(5000,100,100_000),5000);
+  assert.equal(head.read(null,600,100_500),5500);
+  // Sleep pauses performance.now() but not the wall clock.
+  assert.equal(head.read(null,600,103_000),8000);
+  assert.equal(head.read(4900,700,103_100),4900,"a new publication replaces the estimate");
+});
+
+test("a reversed screen clock drops only the time mapping until the next publication",()=>{
+  for(const [mono,wall] of [[1999,102_000],[2000,101_999],[Number.NaN,102_000]]){
+    const head=new RecorderWaveformHead();
+    head.read(5000,100,100_000);
+    assert.equal(head.read(null,2000,102_000),7000);
+    assert.equal(head.read(null,mono,wall),null);
+    assert.equal(head.read(null,3000,103_000),null);
+    assert.equal(head.read(7000,3100,103_100),7000);
   }
-  // A paint without any revision (for example right after a clock rebuild)
-  // must not leave the last bar at the right edge either.
-  const history=new RecorderWaveformHistory();
-  history.read(1,measured(.5),true,startMono,startWall);
-  assert.deepEqual(history.read(null,measured(.5),true,startMono+100,startWall+100),[.5,null]);
-});
-
-test("gap width equals outage time divided by the publication spacing on 100 ms and 250 ms publishers",()=>{
-  for(const publishMs of [100,250]){
-    const view=panel(publishMs);
-    view.run(2000,()=>true);
-    const before=view.run(0,()=>true);
-    // Slots keep entering on the right while the outage lasts.
-    const during=view.run(1000,()=>false);
-    assert.ok(blanks(during)>=Math.floor(1000/publishMs),`${publishMs} ms: gap did not advance during the outage`);
-    const after=view.run(1000,()=>false);
-    assert.equal(blanks(after),Math.floor(2000/publishMs),`${publishMs} ms: gap is not proportional to the outage`);
-    assert.equal(bars(after),bars(before));
-    // Resuming adds the next bar after the gap without counting the gap again:
-    // only the time until that bar's publication (under two slots) is added.
-    const resumed=view.run(publishMs,()=>true);
-    assert.equal(resumed.at(-1),.5);
-    assert.ok(blanks(resumed)-blanks(after)<=2,`${publishMs} ms: resume double-counted the gap`);
-  }
-});
-
-test("a missed outage still leaves a proportional gap when the next bar arrives",()=>{
-  const history=new RecorderWaveformHistory();
-  for(let i=1;i<=5;i++)history.read(i,measured(.5),true,startMono+i*250,startWall+i*250);
-  // A suspended timer never observed the outage; 3 s later a new value arrives.
-  const resumed=history.read(6,measured(.2),true,startMono+4250,startWall+4250);
-  assert.equal(resumed.at(-1),.2);
-  assert.equal(blanks(resumed),11);
-});
-
-test("a long outage drains the history and a new owner starts empty",()=>{
-  const view=panel(100);
-  view.run(2000,()=>true);
-  assert.ok(bars(view.run(0,()=>true))>0);
-  assert.deepEqual(view.run(100*waveformBars+100,()=>false),[]);
-  assert.deepEqual(new RecorderWaveformHistory().read(null,missing("unavailable"),false,startMono,startWall),[]);
-});
-
-test("history stays bounded and unchanged reads keep the same array",()=>{
-  const view=panel(100);
-  const full=view.run(20_000,()=>true);
-  assert.equal(full.length,waveformBars);
-  assert.equal(view.read(measured(.5)),full);
-});
-
-test("a paused monotonic clock still advances on wall time and a reversed wall clock never rewinds",()=>{
-  const history=new RecorderWaveformHistory();
-  history.read(1,measured(.5),true,startMono,startWall);
-  history.read(2,measured(.5),true,startMono+250,startWall+250);
-  // Sleep: performance.now() paused while the wall clock moved 1 s.
-  assert.deepEqual(history.read(2,missing("stale"),true,startMono+250,startWall+1250),[.5,.5,null,null,null,null]);
-  // A wall clock stepped backwards adds no slots and keeps the history.
-  assert.deepEqual(history.read(2,missing("stale"),true,startMono+250,startWall-60_000),[.5,.5,null,null,null,null]);
-});
-
-test("a brief disconnect never re-adds the same revision when it reconnects",()=>{
-  const history=new RecorderWaveformHistory();
-  history.read(1,measured(.5),true,startMono,startWall);
-  history.read(2,measured(.4),true,startMono+250,startWall+250);
-  assert.deepEqual(history.read(2,measured(.4),false,startMono+350,startWall+350),[.5,.4,null]);
-  assert.deepEqual(history.read(2,measured(.4),true,startMono+600,startWall+600),[.5,.4,null,null]);
-  assert.deepEqual(history.read(3,measured(.6),true,startMono+850,startWall+850),[.5,.4,null,null,null,.6]);
 });

@@ -1,5 +1,6 @@
 #pragma once
 #include "../../crates/mon-capture-ffi/include/mon_capture.h"
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <exception>
@@ -13,7 +14,7 @@ namespace product {
 // Compact bytes/jobs include both assemblers and the in-flight disk job.
 class StoragePending {
   mutable std::mutex mutex_;
-  std::array<std::uint64_t,2> acquired_{},committed_{},discarded_{};
+  std::array<std::uint64_t,2> acquired_{},committed_{},discarded_{},refused_through_{};
   std::uint64_t bytes_=0;
   std::uint32_t jobs_=0;
   std::exception_ptr error_;
@@ -28,6 +29,12 @@ class StoragePending {
       return std::nullopt;
     acquired_[lane]+=frames;return acquired_[lane];
   }
+  // Capture time (100 ns) through which received PCM was refused for lack of
+  // unsaved storage. That span is a gap, never audio that did not arrive.
+  void refused(unsigned lane,std::uint64_t through){
+    std::lock_guard lock(mutex_);refused_through_.at(lane)=std::max(refused_through_.at(lane),through);
+  }
+  std::uint64_t refused_through(unsigned lane)const{std::lock_guard lock(mutex_);return refused_through_.at(lane);}
   std::uint64_t acquire(unsigned lane,std::uint64_t frames){
     if(const auto end=try_acquire(lane,frames))return *end;
     throw std::runtime_error("保存先への書込みが遅れ、未保存音声が120秒の上限に達しました。確定済み音声を保持しています");

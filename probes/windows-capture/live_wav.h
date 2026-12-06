@@ -23,6 +23,9 @@ class WavWriteError : public std::exception {
 class LiveWav {
  public:
   using Hook=std::function<void(const char*,std::uint64_t)>;
+  // Whether the PC source which claimed quiet up to `frontier` is still the one
+  // capturing, with no interruption since that frontier.
+  using QuietSource=std::function<bool(std::int64_t frontier)>;
  private:
   struct Job {
     std::vector<BYTE> pcm;
@@ -43,6 +46,8 @@ class LiveWav {
   std::array<std::uint64_t,2> seen_source_ends_{};
   std::array<std::uint64_t,2> sequence_{};
   std::array<std::int64_t,2> frontiers_{};
+  // Set only while the latest update of PC audio was a quiet advance.
+  QuietSource quiet_source_;
   MonWavPrefix planned_=mon_wav_prefix_empty(),durable_=mon_wav_prefix_empty();
   std::vector<BYTE> pcm_;
   std::vector<std::pair<std::uint64_t,std::uint64_t>> missing_;
@@ -199,6 +204,25 @@ class LiveWav {
     const auto now=qpc();
     return (now-std::min(now,*recording_started_))*100;
   }
+  // Nothing played between a quiet frontier and the PC audio resuming after it:
+  // advance quiet to that audio's start before the mixer admits it. The WAV is
+  // unchanged, since PC audio has no PCM there either way.
+  void extend_quiet(std::size_t count,std::int64_t start,std::int64_t end,std::int64_t observed){
+    const auto source=std::exchange(quiet_source_,{});
+    const auto frontier=frontiers_[1];
+    if(!source||start<=frontier||static_cast<std::int64_t>(pending_->refused_through(1)*100)>frontier||!source(frontier))return;
+    // Input the mixer will discard entirely moves its frontier differently, so
+    // advancing to its start could change the WAV. These mirror the mixer's
+    // `push_recording`: its time, future-time and clock-ratio checks, and PCM
+    // wholly behind the mixed frontier. A capacity drop cannot be known here;
+    // it leaves the lane at this PCM's end either way.
+    const auto width=end-start,samples=static_cast<std::int64_t>(count),signal=samples*62500;
+    if(width<=0||end>observed+60000000000LL||signal>width*64||width>signal*64)return;
+    const auto mixed=mixed_through();
+    if(mixed>start&&(std::min(mixed-start,width)*samples+width-1)/width>=samples)return;
+    if(!mon_wav_mixer_advance_quiet(mixer_.get(),1,sequence_[1],start,true))throw WavInputError(MonWavOrder);
+    frontiers_[1]=start;
+  }
   bool finish_mixer(Sink& sink){
     return recording_started_?mon_wav_mixer_finish_recording(mixer_.get(),elapsed_ns(),&sink,Sink::write,Sink::omit)
       :mon_wav_mixer_finish(mixer_.get(),&sink,Sink::write);
@@ -229,6 +253,7 @@ class LiveWav {
     check();const auto sequence=sequence_.at(lane)+1;
     const auto observed=static_cast<std::int64_t>(qpc()*100);
     drain_available(observed,MonWavIncoming{lane,count,start,end});
+    if(lane==1)extend_quiet(count,start,end,observed);
     const auto outcome=mon_wav_mixer_push_recording(mixer_.get(),lane,epoch,sequence,pcm,count,start,end,observed);
     if(outcome.code>=MonWavInvalidInput&&outcome.code!=MonWavCapacityDropped)throw WavInputError(outcome.code);
     if(source_end<seen_source_ends_[lane])throw std::logic_error("WAV source credit reversed");
@@ -242,7 +267,22 @@ class LiveWav {
     }
     return outcome;
   }
-  void advance(unsigned lane,std::int64_t through){through=std::max(frontiers_.at(lane),through);if(!mon_wav_mixer_advance(mixer_.get(),lane,sequence_.at(lane),through))throw WavInputError(MonWavOrder);frontiers_[lane]=through;}
+  // `quiet` records the advanced range as PC audio without playback. With
+  // `source`, that quiet may later reach the start of the next PC audio.
+  void advance(unsigned lane,std::int64_t through,bool quiet=false,QuietSource source={}){
+    through=std::max(frontiers_.at(lane),through);
+    if(!mon_wav_mixer_advance_quiet(mixer_.get(),lane,sequence_.at(lane),through,quiet))throw WavInputError(MonWavOrder);
+    frontiers_[lane]=through;
+    if(lane==1)quiet_source_=quiet?std::move(source):QuietSource{};
+  }
+  // Time through which one input has been admitted or advanced.
+  std::int64_t frontier(unsigned lane)const{return frontiers_.at(lane);}
+  // Reads the DSP-owned mixer: call only from the session thread that feeds it.
+  std::optional<MonWaveformSnapshot> waveform()const{
+    MonWaveformSnapshot snapshot{};
+    if(!mon_wav_mixer_waveform(mixer_.get(),&snapshot)||!snapshot.available)return std::nullopt;
+    return snapshot;
+  }
   void drain_available(std::int64_t through,MonWavIncoming incoming={}){
     check();Sink sink{this,{}};
     const auto ok=mon_wav_mixer_drain_available(mixer_.get(),through,elapsed_ns(),incoming,&sink,Sink::space,Sink::write,Sink::omit);
@@ -322,6 +362,7 @@ class WavInput {
       else{
         if(!storage_gap_)drain_converter();
         storage_gap_=true;
+        recording_->pending()->refused(lane_,end);
         mon_capture_pressure(1,lane_,static_cast<std::int64_t>(time*100),static_cast<std::int64_t>(end*100),count);
         return;
       }

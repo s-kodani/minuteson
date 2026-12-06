@@ -381,6 +381,55 @@ void final_stop_waits_for_cancelled_open_disposal(){
   require(stopped&&bluetooth->opens==1&&bluetooth->released==1&&!bluetooth->live&&!bluetooth->wrong_thread,"cancelled late native open survived final stop");
   require(!healthy->live&&healthy->released==healthy->opens&&!healthy->wrong_thread,"final stop retained the healthy native owner");
 }
+// With its only output reopening, PC capture stays connected and keeps moving
+// the idle frontier, but reports that nothing is being captured.
+void coverage_ends_while_every_render_output_is_reopening(){
+  auto stats=std::make_shared<EndpointStats>();auto devices=Microsoft::WRL::Make<ReplugEnumerator>(stats);
+  const auto started=product::qpc();
+  product::SystemCapture reader([devices]{ComPtr<IMMDeviceEnumerator> value;devices.As(&value);return value;});
+  EndpointRelease release{stats};
+  const auto first=reader.capturing_since();
+  require(first&&*first>=started&&*first<=product::qpc(),"started PC capture did not report when its output opened");
+  wait_for([&]{return stats->packets.load()==1;},"initial render audio did not arrive");
+  stats->open_entered=false;stats->block_open=true;
+  auto notifications=devices->callback();require(notifications.Get()!=nullptr,"render endpoint notifications were not owned");
+  notifications->OnDeviceStateChanged(ReplugDevice::id,DEVICE_STATE_UNPLUGGED);
+  notifications->OnDeviceStateChanged(ReplugDevice::id,DEVICE_STATE_ACTIVE);
+  wait_for([&]{return stats->open_entered.load()&&!reader.capturing_since();},"PC capture without any open output still reported coverage");
+  std::uint64_t consumed=0;std::optional<std::uint64_t> idle;
+  const auto observe=[&]{while(auto packet=reader.queue.pop())consumed=packet->sequence;return reader.queue.observed_through(consumed);};
+  wait_for([&]{return (idle=observe()).has_value();},"PC capture without an output stopped observing its frontier");
+  wait_for([&]{const auto next=observe();return next&&*next>*idle;},"PC capture without an output stopped moving its frontier");
+  require(!reader.capturing_since(),"coverage returned before the output reopened");
+  const auto reopened=product::qpc();
+  stats->release_open=true;
+  wait_for([&]{observe();return reader.capturing_since().has_value();},"reopened output did not restore coverage");
+  require(*reader.capturing_since()>=reopened,"restored coverage claimed the time without an output");
+  reader.stop();while(reader.queue.pop()){}
+  require(!stats->live&&!stats->overlaps&&!stats->wrong_thread&&stats->released==stats->opens,"output reopening leaked a native owner");
+}
+void coverage_continues_while_another_output_stays_open(){
+  auto bluetooth=std::make_shared<EndpointStats>(),healthy=std::make_shared<EndpointStats>();
+  bluetooth->continuous=healthy->continuous=true;
+  auto devices=Microsoft::WRL::Make<ReplugEnumerator>(bluetooth,healthy);
+  product::SystemCapture reader([devices]{ComPtr<IMMDeviceEnumerator> value;devices.As(&value);return value;});
+  EndpointRelease release{bluetooth};
+  const auto consume=[&]{while(reader.queue.pop()){}};
+  wait_for([&]{consume();return bluetooth->packets>5&&healthy->packets>5;},"both render owners did not start");
+  const auto since=reader.capturing_since();require(since.has_value(),"two open outputs reported no coverage");
+  bluetooth->open_entered=false;bluetooth->block_open=true;
+  auto notifications=devices->callback();
+  notifications->OnDeviceStateChanged(ReplugDevice::id,DEVICE_STATE_UNPLUGGED);
+  notifications->OnDeviceStateChanged(ReplugDevice::id,DEVICE_STATE_ACTIVE);
+  wait_for([&]{consume();return bluetooth->open_entered.load();},"revoked output did not start reopening");
+  const auto peer=healthy->packets.load();
+  wait_for([&]{consume();return healthy->packets>peer+20;},"reopening output stalled its healthy peer");
+  require(reader.capturing_since()==since,"one reopening output ended the coverage of an open peer");
+  bluetooth->release_open=true;
+  wait_for([&]{consume();return bluetooth->opens==2;},"revoked output did not reopen");
+  require(reader.capturing_since()==since,"a rejoining output restarted the coverage");
+  reader.stop();consume();
+}
 void endpoint_ingress_has_one_aggregate_budget(){
   auto budget=std::make_shared<product::PacketIngressBudget>();
   {
@@ -530,6 +579,8 @@ int main(){
     rapid_replug_discards_only_the_unadopted_opening();
     endpoint_failures_retry_without_restarting_the_peer();
     final_stop_waits_for_cancelled_open_disposal();
+    coverage_ends_while_every_render_output_is_reopening();
+    coverage_continues_while_another_output_stays_open();
     endpoint_ingress_has_one_aggregate_budget();
     full_mixed_output_preserves_native_tail_and_stop();
     cancelled_unadopted_full_output_disposes_without_a_consumer();

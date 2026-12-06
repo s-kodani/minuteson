@@ -66,6 +66,38 @@ typedef struct MonWavInputResult {
   int64_t through_ns;
 } MonWavInputResult;
 
+/**
+ * 保存用 WAV の確定済み波形区間。1区間は 4000 フレーム（250ms）。
+ */
+typedef struct MonWaveformSnapshot {
+  /**
+   * 原点が確定していれば true
+   */
+  bool available;
+  int64_t origin_ns;
+  /**
+   * `microphone[0]` と `system[0]` の区間番号
+   */
+  uint64_t first_bin;
+  /**
+   * 0..=120
+   */
+  uint32_t count;
+  /**
+   * 0..=1000, -2=gap
+   */
+  int16_t microphone[120];
+  /**
+   * 0..=1000, -1=quiet, -2=gap
+   */
+  int16_t system[120];
+  bool has_quiet;
+  /**
+   * 最新の無音範囲の終わり
+   */
+  int64_t quiet_through_ns;
+} MonWaveformSnapshot;
+
 typedef struct MonWavPrefix {
   uint64_t frames;
   uint32_t checkpoints;
@@ -189,6 +221,23 @@ bool mon_wav_mixer_advance(struct LiveMixer *value,
                            uint32_t lane,
                            uint64_t sequence,
                            int64_t through_ns);
+
+/**
+ * `mon_wav_mixer_advance` に加え、`quiet` なら進めた範囲を再生のない区間として波形に残す。
+ * PC 音声（lane 1）の取得が接続中で、待っている音声がないときだけ指定する。
+ */
+bool mon_wav_mixer_advance_quiet(struct LiveMixer *value,
+                                 uint32_t lane,
+                                 uint64_t sequence,
+                                 int64_t through_ns,
+                                 bool quiet);
+
+/**
+ * 波形区間を写し取る。合成処理を変更する呼び出しと同じスレッドかロックの中で呼ぶ。
+ * 原点が確定するまでは `available` が false で区間を持たない。
+ */
+bool mon_wav_mixer_waveform(const struct LiveMixer *value,
+                            struct MonWaveformSnapshot *out);
 
 bool mon_wav_mixer_drain(struct LiveMixer *value,
                          int64_t through_ns,
