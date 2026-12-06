@@ -138,5 +138,5 @@ pub fn copy_package(
     destination.sync()
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests;

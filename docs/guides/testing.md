@@ -104,11 +104,21 @@ CIのRustテストは`--lib`相当だけをコンパイル・実行します。0
 
 CIと手元のネイティブ検査（`tools/mon_ci_native_tests.py`）は、ワークスペースの全ライブラリを1回の`cargo test --workspace --lib --no-run`でまとめてビルドし、同じ対象を[cargo-nextest](https://nexte.st/)で実行します。まとめてビルドすると依存のfeatureが統合され、各クレート自身のテストでもdev-dependenciesが指定する`test-support`が有効になります。製品のビルドはdev-dependenciesを含めないため変わりません。nextestはテストごとに別のプロセスを使い、実行ファイルをまたいで同時に実行します。そのため、プロセス内で一度だけ作る共有物はテストごとに作り直します。
 
-quick・heavyはスイート定義から作ったfiltersetで選び、実行前にnextestの一覧が定義どおりの選択になることを確かめます。ライブラリのテスト対象が必ず1つあるパッケージは、デスクトップと`mon-storage`・`mon-startup`・`mon-processing`・`mon-history`・`mon-model-download`・`mon-data-operations`・`mon-recording`・`mon-integration-tests`で、欠けている場合は実行しません（`tools/mon_ci_native_tests.py`の`DEDICATED_PACKAGES`）。1件の失敗では打ち切らず、失敗の自動再試行は行いません。長時間のテストは[nextestの設定](../../.config/nextest.toml)で最初に開始します。Swiftのfixtureは、同じビルドからignoredの2件だけを実行します。
+quick・heavyはスイート定義から作ったfiltersetで選び、実行前にnextestの一覧が定義どおりの選択になることを確かめます。ライブラリのテスト対象が必ず1つあるパッケージは、デスクトップと`mon-storage`・`mon-startup`・`mon-processing`・`mon-history`・`mon-model-download`・`mon-data-operations`・`mon-recording`・`mon-integration-tests`・`mon-test-worker`で、欠けている場合は実行しません（`tools/mon_ci_native_tests.py`の`DEDICATED_PACKAGES`）。1件の失敗では打ち切らず、失敗の自動再試行は行いません。長時間のテストは[nextestの設定](../../.config/nextest.toml)で最初に開始します。Swiftのfixtureは、同じビルドからignoredの2件だけを実行します。
 
 nextestは一覧と実行の前にもCargoのビルドを呼びますが、ビルドの手順の後は作り直さないのが正常です。テストの実行ファイルが書き換わった場合は、失敗にせず警告を表示し、時間のJSONの`rebuiltAfterBuild`に名前を残します。原因は`CARGO_LOG=cargo::compiler::fingerprint=info`を付けて同じCargoのコマンドを2回実行し、2回目の`stale:`の行で確かめます。ビルドスクリプトが監視するパスへ自分で書き込むと起きるため、`app/src-tauri/build.rs`は`permissions/`全体ではなく、手で管理する`permissions/application.toml`だけを読んで監視します。コンパイル中のマクロが`OUT_DIR`へ書いたファイルでも同じことが起きます。macOSでは`generate_context!`と`include_image!`がアイコンと`Info.plist`を書くため、この書き込みを作り直しの対象にしない`tauri-codegen` 2.7.4以上（[tauri#16318](https://github.com/tauri-apps/tauri/issues/16318)の修正）を使います。
 
 手元で実行するには、先にcargo-nextestを入れます。[公式の配布済みバイナリ](https://nexte.st/docs/installation/pre-built-binaries/)を使うか、`cargo install --locked cargo-nextest --version 0.9.152`でビルドします。版は[nextestの設定](../../.config/nextest.toml)の`nextest-version`以上が必要で、CIの版は[DevSecOps運用](devsecops.md#検査ツールの固定と更新)のとおり固定します。
+
+### 両OSで同じに動く偽のワーカーと補助関数
+
+製品が起動するワーカー（`llama-completion`・話者分離・文字起こしなど）の偽物は、シェルやPythonのスクリプトではなく、専用クレート`mon-test-worker`の実行ファイルで作ります。テストは`mon_test_worker::install`で実行ファイルを製品が起動する名前（Windowsは`.exe`付き）にコピーし、横に置く`<名前>.steps.json`の手順（引数の記録・標準出力・標準エラー・終了コード・待機・目印ファイルの有無による分岐・PIDの書き出し・常駐など）を実行させます。WindowsにシェルやPythonがなくても、両OSで同じRustのコードが動きます。
+
+- 実行ファイルは`cargo build -p mon-test-worker --locked`で作ります。ライブラリのテストのビルド（`--lib`）はバイナリを作らないため、`tools/mon_ci_native_tests.py`と`make build-rust-tests`・`make test-rust-focused`が先に実行します。`cargo test`や`cargo nextest`を直接使う場合は、先にこのコマンドを実行します。作っていないと、実行すべきコマンドを示してパニックします。
+- `mon-test-worker`を`dev-dependencies`に持つクレートは、このクレートが変わるとPRのクレート別の選別（[選別の仕組み](development-workflow.md#rustテストのクレート単位の選別)）に含まれます。
+- 強制終了の検査には`mon_native::test_support`の`kill_self`（自分を`kill -9`相当で終了）、`kill_child`、`was_killed`（Unixはシグナル、Windowsは専用の終了コード）を使います。
+- シンボリックリンクは`mon_native::test_support::symlink`で作ります。Windowsは作成に権限（開発者モードか管理者）が要ります。GitHubのrunnerでは作れ、CI（環境変数`CI`あり）では権限がないと失敗します。権限のない手元の端末では、ディレクトリはジャンクションで代用し、ファイルのリンクが要るテストは理由を表示して中断します。
+- `test-support`の機能は`dev-dependencies`からだけ有効にします。製品のビルドには入りません。
 
 `--timings-json`を指定すると、ビルドと実行の時間のJSON、Cargo timings、テストごとの時間を含むJUnit（`junit/tests.xml`、Swiftのfixtureは`junit/swift.xml`）を同じフォルダーに残します。CIでは各OSの`rust-tests-<OS>`成果物で確認できます。
 

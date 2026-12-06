@@ -23,7 +23,10 @@ DESKTOP_PACKAGE = "mon-desktop"
 # test targets stops.
 DEDICATED_PACKAGES = ("mon-storage", "mon-startup", "mon-processing", "mon-history",
                       "mon-model-download", "mon-data-operations", "mon-recording",
-                      "mon-integration-tests")
+                      "mon-integration-tests", "mon-test-worker")
+# The fake workers that tests install under the names the product launches. The
+# libraries' test build does not build binaries, so the runner builds this one.
+FAKE_WORKER_PACKAGE = "mon-test-worker"
 NEXTEST_CONFIG = Path(".config/nextest.toml")
 # The changes job writes the plan as data; the runner never runs anything from it.
 SELECTION_ENVIRONMENT = "MON_RUST_SELECTION"
@@ -90,6 +93,15 @@ def build_tests(repository, selection):
                     and isinstance(message.get("executable"), str) and message["executable"]):
                 executables.append(Path(message["executable"]))
         return child.wait(), executables
+
+
+def build_fake_worker(repository):
+    """Build the fake worker executable that the tests copy; `cargo test --lib` leaves binaries out."""
+    if not (repository / "crates" / FAKE_WORKER_PACKAGE / "Cargo.toml").is_file():
+        return 0
+    command = ["cargo", "build", "--manifest-path", str(repository / "Cargo.toml"), "--locked",
+               "-p", FAKE_WORKER_PACKAGE]
+    return subprocess.run(command, cwd=repository, check=False).returncode
 
 
 def nextest_command(action, selection, *options):
@@ -325,6 +337,8 @@ def _run_native_tests(repository, swift_fixture, suite, all_targets, threads, me
     timing_started_ns = time.time_ns()
     try:
         code, executables = build_tests(repository, selection)
+        if not code:
+            code = build_fake_worker(repository)
     finally:
         metrics["buildSeconds"] = time.monotonic() - started
         collect("build", timing_started_ns)

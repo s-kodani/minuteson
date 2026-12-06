@@ -307,8 +307,15 @@ class RepositoryGraphTests(unittest.TestCase):
         # Only tests live in the harness, so nothing else depends on it.
         self.assertEqual(self.selected("crates/mon-integration-tests"), {"mon-integration-tests"})
         self.assertEqual(self.selected("app/src-tauri"), {"mon-desktop"})
+        # The fake worker depends on nothing, so a change to the core leaves it out.
         self.assertEqual(self.selected("crates/mon-core"),
-                         {entry["package"] for entry in self.libraries.values()})
+                         {entry["package"] for entry in self.libraries.values()} - {"mon-test-worker"})
+        # Every crate whose tests install the fake worker runs when the worker changes.
+        self.assertEqual(self.selected("crates/mon-test-worker"),
+                         {"mon-test-worker", "mon-native", "mon-admission", "mon-data-operations",
+                          "mon-history", "mon-integration-tests", "mon-media", "mon-model-download",
+                          "mon-models", "mon-processing", "mon-recording", "mon-startup", "mon-storage",
+                          "mon-desktop"})
 
     def test_no_rust_source_pulls_another_packages_source_around_cargo(self):
         # Ownership by crate folder is only sound while no crate compiles or reads

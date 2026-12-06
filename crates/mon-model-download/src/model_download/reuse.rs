@@ -102,10 +102,25 @@ mod windows_tests;
 #[path = "reuse/speaker_embedding_tests.rs"]
 mod speaker_embedding_tests;
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::model_download_recipe::RecipeExt;
+    // The recipe names the target the product runs on.
+    const TARGET: &str = if cfg!(windows) {
+        "windows_x86_64"
+    } else {
+        "macos_aarch64"
+    };
+    /// The physical path of a temporary directory. Windows models live under an ordinary
+    /// absolute path, never a `\?\` one.
+    fn physical(path: &std::path::Path) -> std::path::PathBuf {
+        if cfg!(windows) {
+            path.to_path_buf()
+        } else {
+            path.canonicalize().unwrap()
+        }
+    }
     #[test]
     fn asr_model_acquisition_reuses_weights_when_only_the_runtime_recipe_changes() {
         acquisition_reuses_weights(Role::Asr, "whisper.cpp");
@@ -116,18 +131,19 @@ mod tests {
     }
     fn acquisition_reuses_weights(role: Role, engine_name: &str) {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = physical(temp.path());
         let models = root.join("models");
-        std::fs::create_dir(&models).unwrap();
+        crate::native_fs::private_directories(&models, false).unwrap();
         let id = uuid::Uuid::new_v4().to_string();
         let package = models.join(&id);
+        crate::native_fs::private_directories(&package, false).unwrap();
         std::fs::create_dir_all(package.join("models")).unwrap();
         let weights = b"existing GGML bytes kept across adapter updates";
         let engine = b"new runtime bytes";
         let sha = |bytes: &[u8]| mon_core::hash::sha256_hex(bytes);
         std::fs::write(package.join("models/model.bin"), weights).unwrap();
         let recipe:super::super::Recipe=serde_json::from_value(serde_json::json!({"schemaVersion":4,"manifest":{
-            "schemaVersion":1,"engine":engine_name,"engineVersion":"v1.9.4","modelName":"Whisper test","modelVersion":"unchanged","quantization":null,"target":"macos_aarch64","licenseRef":"test",
+            "schemaVersion":1,"engine":engine_name,"engineVersion":"v1.9.4","modelName":"Whisper test","modelVersion":"unchanged","quantization":null,"target":TARGET,"licenseRef":"test",
             "files":[{"relativePath":"bin/engine","role":"executable","expectedSize":engine.len(),"expectedHash":sha(engine)},
                      {"relativePath":"models/model.bin","role":role,"expectedSize":weights.len(),"expectedHash":sha(weights)}]},
             "sources":[{"relativePath":"bin/engine","url":"https://runtime.invalid/engine"},{"relativePath":"models/model.bin","url":"https://weights.invalid/model"}]})).unwrap();
@@ -196,15 +212,16 @@ mod tests {
     #[test]
     fn reused_bytes_are_copied_only_after_recorded_identity_and_hash_checks() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = physical(temp.path());
         let id = uuid::Uuid::new_v4().to_string();
         let package = root.join(&id);
+        crate::native_fs::private_directories(&package, false).unwrap();
         std::fs::create_dir_all(package.join("models")).unwrap();
         let path = package.join("models/model.bin");
         let data = b"exact installed ASR weights";
         std::fs::write(&path, data).unwrap();
         let hash = mon_core::hash::sha256_hex(data);
-        let recipe:super::super::Recipe=serde_json::from_value(serde_json::json!({"schemaVersion":4,"manifest":{"schemaVersion":1,"engine":"whisper.cpp","engineVersion":"v1.9.4","modelName":"test","modelVersion":"fixed","quantization":null,"target":"macos_aarch64","licenseRef":"test","files":[{"relativePath":"models/model.bin","role":"asr","expectedSize":data.len(),"expectedHash":hash}]},"sources":[{"relativePath":"models/model.bin","url":"https://example.com/model"}]})).unwrap();
+        let recipe:super::super::Recipe=serde_json::from_value(serde_json::json!({"schemaVersion":4,"manifest":{"schemaVersion":1,"engine":"whisper.cpp","engineVersion":"v1.9.4","modelName":"test","modelVersion":"fixed","quantization":null,"target":TARGET,"licenseRef":"test","files":[{"relativePath":"models/model.bin","role":"asr","expectedSize":data.len(),"expectedHash":hash}]},"sources":[{"relativePath":"models/model.bin","url":"https://example.com/model"}]})).unwrap();
         let mut entry = CatalogEntry {
             backend_id: None,
             package_id: id,
@@ -243,7 +260,10 @@ mod tests {
                 }
                 if mode == "symlink" {
                     std::fs::remove_file(&path).unwrap();
-                    std::os::unix::fs::symlink(root.join("output"), &path).unwrap();
+                    if !mon_native::test_support::symlink(root.join("output"), &path) {
+                        std::fs::write(&path, data).unwrap();
+                        continue;
+                    }
                 }
                 let result = found[0].copy(
                     data.len() as u64,

@@ -39,7 +39,6 @@ fn guided_model_preflight_rejects_invalid_declaration_and_cancellation_without_w
     assert!(!dir.path().join(MANIFEST).exists());
 }
 
-#[cfg(unix)]
 #[test]
 fn guided_model_preflight_rejects_symlink_files_without_following_them() {
     let (dir, mut manifest) = fixture(Engine::Llama);
@@ -47,7 +46,9 @@ fn guided_model_preflight_rejects_symlink_files_without_following_them() {
     std::fs::remove_file(dir.path().join(MANIFEST)).unwrap();
     let model = dir.path().join(&manifest.files[1].relative_path);
     std::fs::rename(&model, dir.path().join("real-model")).unwrap();
-    std::os::unix::fs::symlink(dir.path().join("real-model"), &model).unwrap();
+    if !mon_native::test_support::symlink(dir.path().join("real-model"), &model) {
+        return;
+    }
     assert!(inspect_declared(dir.path(), &manifest, &|| false).is_err());
     assert!(!dir.path().join(MANIFEST).exists());
 }
@@ -273,25 +274,29 @@ fn unknown_duplicate_and_oversized_manifest_are_rejected() {
     assert!(inspect_fixture(&dir).unwrap_err().contains("64KiB"));
     assert!(inspect_for_target(Path::new("relative"), Target::MacosAarch64, &|| false).is_err());
 }
-#[cfg(unix)]
 #[test]
 fn symlink_leaf_parent_root_and_manifest_are_rejected() {
-    use std::os::unix::fs::symlink;
+    use mon_native::test_support::symlink;
     for leaf in [MANIFEST, "engine-cli", "weights/model.bin"] {
         let (dir, _) = fixture(Engine::Whisper);
         let outside = tempfile::tempdir().unwrap();
         let target = outside.path().join("source");
         std::fs::rename(dir.path().join(leaf), &target).unwrap();
-        symlink(&target, dir.path().join(leaf)).unwrap();
+        if !symlink(&target, dir.path().join(leaf)) {
+            return;
+        }
         assert!(inspect_fixture(&dir).is_err());
     }
     let (dir, _) = fixture(Engine::Whisper);
     let outside = tempfile::tempdir().unwrap();
     std::fs::rename(dir.path().join("weights"), outside.path().join("weights")).unwrap();
-    symlink(outside.path().join("weights"), dir.path().join("weights")).unwrap();
+    assert!(symlink(
+        outside.path().join("weights"),
+        dir.path().join("weights")
+    ));
     assert!(inspect_fixture(&dir).is_err());
     let link = outside.path().join("package");
-    symlink(dir.path(), &link).unwrap();
+    assert!(symlink(dir.path(), &link));
     assert!(inspect_for_target(&link, Target::MacosAarch64, &|| false).is_err());
 }
 #[test]

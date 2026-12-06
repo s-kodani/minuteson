@@ -9,6 +9,8 @@ pub mod identity;
 pub mod process;
 pub mod publication;
 pub mod root_lease;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 pub mod transport;
 #[cfg(windows)]
 pub mod windows_files;
