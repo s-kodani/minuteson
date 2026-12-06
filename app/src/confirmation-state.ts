@@ -43,7 +43,7 @@ export class ConfirmationController<Parent, Opener> {
   setSpeakerCount(id: string, value: number | null) {
     const view = this.snapshot, pending = this.pending;
     if (!view || view.id !== id || view.phase !== "choosing" || view.speakerCount === undefined || !pending
-      || value !== null && (!Number.isInteger(value) || value < 1 || value > 100)) return;
+      || value !== null && (!Number.isInteger(value) || value < 1 || value > 50)) return;
     this.publish({ ...view, speakerCount: value });
     pending.options.onSpeakerCountChange?.(value);
   }

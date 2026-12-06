@@ -76,7 +76,7 @@ fn regeneration_explicit_speaker_count_is_frozen_and_replay_cannot_change_it() {
 fn regeneration_invalid_meeting_counts_never_start_a_flow() {
     let root = tempfile::tempdir().unwrap();
     let (s, m) = fixture(root.path());
-    for count in [0, 101, u32::MAX] {
+    for count in [0, 51, u32::MAX] {
         let mut r = request(&s, &m);
         r.num_speakers = Some(count);
         assert!(mon_processing::analysis_flow::regenerate(&s, &r, &|| false).is_err());

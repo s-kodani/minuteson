@@ -23,8 +23,9 @@ pub struct SpeakerCounts {
     pub num_speakers: Option<u32>,
 }
 impl SpeakerCounts {
+    /// 新しく受け取る人数指定の検査（録音の開始と解析のやり直し）。保存済みの値は検査しない。
     pub(crate) fn validate_count(count: Option<u32>) -> Result<(), String> {
-        mon_core::job::validate_speaker_count(count)
+        mon_core::job::validate_requested_speaker_count(count)
     }
     pub fn validate(&self) -> Result<(), String> {
         Self::validate_count(self.num_speakers)
@@ -748,7 +749,7 @@ pub mod tests {
         let root = tempfile::tempdir().unwrap();
         let s = Storage::open(root.path().into()).unwrap();
         let m = s.create_meeting("人数指定").unwrap();
-        for count in [0, 101, u32::MAX] {
+        for count in [0, 51, u32::MAX] {
             let counts = SpeakerCounts {
                 num_speakers: Some(count),
             };

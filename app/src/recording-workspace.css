@@ -7,7 +7,7 @@
 .recording-title-field,.capture-microphone-selection,.capture-application-selection{display:grid;align-content:start;gap:8px;min-width:0;}
 .recording-workspace input,.recording-workspace select{width:100%;min-width:0;max-width:100%;box-sizing:border-box;font:inherit;font-size:14px;line-height:20px;color:var(--text);background-color:var(--surface);border:1px solid var(--input-border);border-radius:8px;padding:9px 12px;min-height:40px;}
 /* Keep the chevron visible even when a field background is customized. */
-.recording-workspace .capture-input-selection select,.recording-workspace .active-microphone-selection select,.recording-workspace .speaker-count-fields select{
+.recording-workspace .capture-input-selection select,.recording-workspace .active-microphone-selection select{
   -webkit-appearance:none;appearance:none;cursor:pointer;padding-right:48px;background-color:var(--raised);
   background-image:conic-gradient(from 315deg at 50% 100%,var(--text) 90deg,transparent 0),linear-gradient(var(--input-border),var(--input-border));
   background-position:right 12px center,right 38px center;background-size:12px 6px,1px 22px;background-repeat:no-repeat;
@@ -16,7 +16,7 @@
 .recording-workspace select:focus-visible{outline:2px solid var(--focus);outline-offset:2px;}
 .recording-workspace select:disabled{cursor:not-allowed;color:var(--muted);opacity:.65;}
 @media(forced-colors:active){
-  .recording-workspace .capture-input-selection select,.recording-workspace .active-microphone-selection select,.recording-workspace .speaker-count-fields select{-webkit-appearance:auto;appearance:auto;background-image:none;padding-right:12px;}
+  .recording-workspace .capture-input-selection select,.recording-workspace .active-microphone-selection select{-webkit-appearance:auto;appearance:auto;background-image:none;padding-right:12px;}
 }
 .recording-workspace .capture-input-selection{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;max-width:none;padding:0;margin:0;border:0;border-radius:0;align-items:start;}
 .recording-workspace .capture-input-selection label{display:block;}
@@ -34,7 +34,6 @@
 .recording-preparation-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;align-items:start;}
 .recording-workspace .speaker-count-fields{margin:0;min-width:0;}
 .recording-workspace .speaker-count-fields>.info-field{gap:8px;min-width:0;font-size:14px;}
-.recording-workspace .speaker-count-fields select{width:180px;max-width:100%;}
 .recording-workspace .capture-test-panel{display:grid;gap:8px;margin:0;padding:0;border:0;border-radius:0;min-width:0;}
 .recording-workspace .capture-test-panel h3{font-size:14px;margin:0;}
 .recording-workspace .capture-test-panel>button{justify-self:start;}

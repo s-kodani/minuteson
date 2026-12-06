@@ -245,7 +245,7 @@ impl ImportController {
     }
     pub(crate) fn start(app: &AppHandle, request: StartRequest) -> Result<Snapshot, String> {
         app.state::<Storage>().require_data_writable()?;
-        request.options.validate()?;
+        request.options.validate_requested()?;
         if app.state::<SessionStore>().snapshot().is_active() {
             return Err("録音中は取り込みを開始できません".into());
         }
