@@ -437,6 +437,71 @@ final class UnreceivedSystemAudioTests: XCTestCase, @unchecked Sendable {
     _ = try? await recording.recorder.stopRecording()
   }
 
+  /// 無音で 2秒まで進めた後に 2.35秒から始まる PC 音声を渡し、区間を返す。
+  private func resumption(
+    _ between: (QuietRecording, QuietSource) async throws -> QuietSource
+  ) async throws -> [Int16] {
+    let root = try directory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    // 録音側は受け付けた PCM の後の観測を省くため、実際の時計に合わせる。
+    let origin = try XCTUnwrap(PCMInputLevel.nowNanoseconds())
+    let recording = try QuietRecording(root: root, origin: origin)
+    try await recording.recorder.start(targetPID: nil)
+    try recording.observe(through: 1 * second)
+    try recording.observe(through: 2 * second)
+    let source = try await between(recording, try XCTUnwrap(recording.control.source))
+    // 変換器が短い入力を保持しても、同じ条件が最初の出力に適用される。
+    try recording.deliver(from: source, at: origin + 2_350_000_000, frames: 8)
+    try recording.deliver(from: source, at: origin + 2_350_500_000, frames: 8000)
+    let bins = try recording.systemBins(microphoneSeconds: 3)
+    _ = try? await recording.recorder.stopRecording()
+    XCTAssertGreaterThan(bins.count, 9, "\(bins)")
+    XCTAssertGreaterThan(bins[9], 0, "\(bins)")
+    return Array(bins.prefix(9))
+  }
+
+  func testPlaybackAfterSilenceStaysQuietUpToTheFirstPCM() async throws {
+    let bins = try await resumption { _, source in source }
+    XCTAssertEqual(bins, gap + quiet + [-1])
+  }
+
+  func testPlaybackFromANewAcquisitionDoesNotExtendTheEarlierQuiet() async throws {
+    let bins = try await resumption { recording, _ in
+      recording.end()
+      try recording.reconnect()
+      return try XCTUnwrap(recording.control.source)
+    }
+    XCTAssertEqual(bins, gap + quiet + [-2])
+  }
+
+  func testPlaybackAfterRefusedPCMDoesNotExtendTheEarlierQuiet() async throws {
+    let bins = try await resumption { recording, source in
+      var reserved: Int64 = 0
+      while recording.commits.reserveAcquired(lane: "system", nanoseconds: second) {
+        reserved += second
+      }
+      try recording.deliver(from: source, at: recording.origin + 2_050_000_000, frames: 800)
+      recording.commits.releaseAcquired(lane: "system", nanoseconds: reserved)
+      return source
+    }
+    XCTAssertEqual(bins, gap + quiet + [-2])
+  }
+
+  func testPlaybackAfterAFrontierThatWasNotQuietStaysBlank() async throws {
+    let root = try directory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let origin = try XCTUnwrap(PCMInputLevel.nowNanoseconds())
+    let recording = try QuietRecording(root: root, origin: origin)
+    try await recording.recorder.start(targetPID: nil)
+    // 接続直後の最初の更新は無音ではない。
+    try recording.observe(through: 1 * second)
+    try recording.deliver(
+      from: try XCTUnwrap(recording.control.source), at: origin + 1_350_000_000, frames: 8000)
+    let bins = try recording.systemBins(microphoneSeconds: 2)
+    XCTAssertEqual(Array(bins.prefix(5)), gap + [-2])
+    _ = try? await recording.recorder.stopRecording()
+  }
+
   func testSilenceAfterReconnectionIsQuietWhileTheLevelStaysUnavailable() async throws {
     let root = try directory()
     defer { try? FileManager.default.removeItem(at: root) }

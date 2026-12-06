@@ -61,7 +61,7 @@ final class SystemPCMWriter: @unchecked Sendable {
 
   func append(
     _ sample: CMSampleBuffer, observation: CaptureClockObservation?, sourceEpoch: UInt64,
-    levelsEnabled: Bool, receivedAt: Int64?
+    levelsEnabled: Bool, receivedAt: Int64?, continuesQuiet: Bool = false
   ) throws {
     lock.lock()
     defer { lock.unlock() }
@@ -102,7 +102,9 @@ final class SystemPCMWriter: @unchecked Sendable {
     }
     if let rawSegments {
       do {
-        try rawSegments.enqueue(sample, observation: observation, sourceEpoch: sourceEpoch)
+        try rawSegments.enqueue(
+          sample, observation: observation, sourceEpoch: sourceEpoch,
+          continuesQuiet: continuesQuiet)
       } catch let fault as CaptureInputFault {
         formatChanged = true  // Rejected input did not fail the persistent writer.
         throw fault

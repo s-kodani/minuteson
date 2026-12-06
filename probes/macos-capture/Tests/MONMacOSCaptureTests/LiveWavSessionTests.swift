@@ -2,6 +2,7 @@ import AVFoundation
 import CryptoKit
 import Darwin
 import Foundation
+import MONCaptureCore
 import XCTest
 
 @testable import MONMacOSCapture
@@ -126,6 +127,229 @@ final class LiveWavSessionTests: XCTestCase {
     try writer.closeLane("microphone")
     try writer.closeLane("system")
     try writer.finish()
+  }
+
+  private let millisecond: Int64 = 1_000_000
+
+  private func pc(
+    _ writer: LiveWavSession, start: Int64, frames: Int = 4000, continuesQuiet: Bool = true
+  ) throws {
+    try writer.append(
+      lane: "system", epoch: 0, pcm: [Int16](repeating: 3200, count: frames), start: start,
+      end: start + Int64(frames) * 62_500, acquiredNanoseconds: 0, continuesQuiet: continuesQuiet)
+  }
+
+  /// 無音で F まで進めた後、`gap` 後に始まる PC 音声を渡し、確定した区間を返す。
+  private func resumption(phase: Int64, gap: Int64, continuesQuiet: Bool) throws
+    -> MonWaveformSnapshot
+  {
+    let root = try directory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let writer = try LiveWavSession(
+      output: root, owner: UUID().uuidString.lowercased(), commits: RawSegmentCommitWorker())
+    let base: Int64 = 1_000_000_000
+    let frontier = base + 1000 * millisecond + phase * millisecond
+    try append(writer, lane: "microphone", value: 3200, frames: 48_000, start: base)
+    try writer.observeUnreceived(lane: "system", through: frontier, quiet: true)
+    try pc(writer, start: frontier + gap * millisecond, continuesQuiet: continuesQuiet)
+    try writer.observeUnreceived(lane: "system", through: base + 3000 * millisecond)
+    return try XCTUnwrap(writer.waveformSnapshot())
+  }
+
+  func testResumedPCMKeepsTheQuietRangeUpToItsStart() throws {
+    for gap: Int64 in [300, 350] {
+      for phase: Int64 in [0, 1, 100, 150, 200, 249] {
+        let frontier = 1000 + phase
+        let start = frontier + gap
+        for continuesQuiet in [true, false] {
+          let bins = try resumption(phase: phase, gap: gap, continuesQuiet: continuesQuiet)
+            .systemBins
+          XCTAssertEqual(bins.count, 12)
+          for (index, value) in bins.enumerated() {
+            let from = Int64(index) * 250
+            let label = "gap=\(gap) phase=\(phase) quiet=\(continuesQuiet) bin=\(index) \(bins)"
+            if from + 250 <= start {
+              // 区間全体が [F, S) にあると、先に S まで進めない場合は空白になる。
+              let unmarked = !continuesQuiet && from >= frontier
+              XCTAssertEqual(value, unmarked ? -2 : -1, label)
+            } else if from < start + 250 {
+              XCTAssertGreaterThan(value, 0, label)
+            } else {
+              XCTAssertEqual(value, -2, label)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  func testQuietIsNotExtendedUnlessTheLastFrontierWasQuiet() throws {
+    let root = try directory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let writer = try LiveWavSession(
+      output: root, owner: UUID().uuidString.lowercased(), commits: RawSegmentCommitWorker())
+    let base: Int64 = 1_000_000_000
+    func at(_ value: Int64) -> Int64 { base + value * millisecond }
+    try append(writer, lane: "microphone", value: 3200, frames: 64_000, start: base)
+    // 無音の後に、無音でない時刻の更新がある。
+    try writer.observeUnreceived(lane: "system", through: at(250), quiet: true)
+    try writer.observeUnreceived(lane: "system", through: at(500))
+    try pc(writer, start: at(1000))
+    // PCM の後に、無音の時刻の更新がない。
+    try pc(writer, start: at(2000))
+    // 受け渡しを挟むと、その前の無音の更新は使わない。
+    try writer.observeUnreceived(lane: "system", through: at(2500), quiet: true)
+    try pc(writer, start: at(2500), continuesQuiet: false)
+    try pc(writer, start: at(3250))
+    try writer.observeUnreceived(lane: "system", through: at(4000))
+    let bins = try XCTUnwrap(writer.waveformSnapshot()).systemBins
+    XCTAssertEqual(bins.count, 16)
+    XCTAssertEqual([0, 1, 9].map { bins[$0] }, [-1, -2, -1], "\(bins)")
+    XCTAssertEqual([2, 3, 5, 6, 7, 11, 12, 14, 15].map { bins[$0] }, Array(repeating: -2, count: 9), "\(bins)")
+    XCTAssertTrue([4, 8, 10, 13].allSatisfy { bins[$0] > 0 }, "\(bins)")
+  }
+
+  func testMicrophonePCMNeverExtendsQuiet() throws {
+    let root = try directory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let writer = try LiveWavSession(
+      output: root, owner: UUID().uuidString.lowercased(), commits: RawSegmentCommitWorker())
+    let base: Int64 = 1_000_000_000
+    try append(writer, lane: "system", value: 3200, frames: 32_000, start: base)
+    try writer.observeUnreceived(lane: "microphone", through: base + 500 * millisecond, quiet: true)
+    try writer.append(
+      lane: "microphone", epoch: 0, pcm: [Int16](repeating: 3200, count: 4000),
+      start: base + 1000 * millisecond, end: base + 1250 * millisecond, acquiredNanoseconds: 0,
+      continuesQuiet: true)
+    try writer.observeUnreceived(lane: "microphone", through: base + 2000 * millisecond)
+    let snapshot = try XCTUnwrap(writer.waveformSnapshot())
+    XCTAssertEqual(Array(snapshot.microphoneBins.prefix(4)), [-2, -2, -2, -2])
+    XCTAssertFalse(snapshot.has_quiet)
+  }
+
+  /// 再生の前後で無音を延ばしても延ばさなくても、保存する WAV と証跡は同じになる。
+  /// 時刻の検査で除かれる PCM の開始までは、合成処理の位置を進めない。
+  func testExtendingQuietDoesNotChangeTheSavedWav() throws {
+    let base = try XCTUnwrap(PCMInputLevel.nowNanoseconds())
+    func record(continuesQuiet: Bool) throws -> (wav: Data, receipts: [NSDictionary], quiet: Int64) {
+      let root = try directory()
+      defer { try? FileManager.default.removeItem(at: root) }
+      let writer = try LiveWavSession(
+        output: root, owner: UUID().uuidString.lowercased(), commits: RawSegmentCommitWorker())
+      func at(_ value: Int64) -> Int64 { base + value * millisecond }
+      try append(writer, lane: "microphone", value: 1200, frames: 96_000, start: base)
+      try writer.observeUnreceived(lane: "system", through: at(1000), quiet: true)
+      try pc(writer, start: at(1300), continuesQuiet: continuesQuiet)
+      try writer.observeUnreceived(lane: "system", through: at(2500), quiet: true)
+      try pc(writer, start: at(120_000), continuesQuiet: continuesQuiet)
+      try pc(writer, start: at(2800), continuesQuiet: continuesQuiet)
+      try writer.observeUnreceived(lane: "system", through: at(4000), quiet: true)
+      try pc(writer, start: at(4350), continuesQuiet: continuesQuiet)
+      let quiet = try XCTUnwrap(writer.waveformSnapshot()).quiet_through_ns - base
+      try writer.closeLane("microphone")
+      try writer.closeLane("system")
+      try writer.finish(endNanoseconds: at(6000))
+      let receipts = try (0..<writer.snapshot().checkpoints).map { sequence -> NSDictionary in
+        let file = root.appendingPathComponent(String(format: "wav-%08u.json", sequence + 1))
+        var value = try XCTUnwrap(
+          JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        value["ownerId"] = nil
+        value["previousEntrySHA256"] = nil
+        return value as NSDictionary
+      }
+      return (try Data(contentsOf: root.appendingPathComponent("recording.wav")), receipts, quiet)
+    }
+    let extended = try record(continuesQuiet: true)
+    let original = try record(continuesQuiet: false)
+    XCTAssertEqual(extended.quiet, 4350 * millisecond)
+    XCTAssertEqual(original.quiet, 4000 * millisecond)
+    XCTAssertEqual(extended.wav, original.wav)
+    XCTAssertEqual(extended.wav.count, 80 + 96_000 * 2)
+    XCTAssertEqual(extended.receipts, original.receipts)
+  }
+
+  /// 実経過時間の上限で保存を省略する範囲も、追加の更新の有無で変わらない。経過時間を
+  /// 固定するため、録音側と同じ順序で合成処理を直接呼ぶ。
+  func testExtendingQuietDoesNotChangeOmissionsAtTheElapsedBudget() throws {
+    final class Sink {
+      var writes: [String] = []
+      var omissions: [String] = []
+    }
+    func record(extends: Bool) throws -> Sink {
+      let mixer = try XCTUnwrap(mon_wav_mixer_new())
+      defer { mon_wav_mixer_free(mixer) }
+      let sink = Sink()
+      let context = Unmanaged.passUnretained(sink).toOpaque()
+      let base: Int64 = 1_000_000_000
+      let observed = base + 40_000 * millisecond
+      func at(_ value: Int64) -> Int64 { base + value * millisecond }
+      var sequence: [UInt64] = [0, 0]
+      func drain() {
+        XCTAssertTrue(
+          mon_wav_mixer_drain_recording(
+            mixer, observed, 1_000_000_000, context,
+            { context, pcm, count, first, _, coverage in
+              let sink = Unmanaged<Sink>.fromOpaque(context!).takeUnretainedValue()
+              let samples = Array(UnsafeBufferPointer(start: pcm, count: count))
+              sink.writes.append("\(first) \(coverage) \(samples)")
+              return true
+            },
+            { context, frame, start, end in
+              let sink = Unmanaged<Sink>.fromOpaque(context!).takeUnretainedValue()
+              sink.omissions.append("\(frame) \(start) \(end)")
+              return true
+            }))
+      }
+      func push(_ lane: UInt32, _ start: Int64) {
+        let pcm = [Int16](repeating: lane == 0 ? 1200 : 3200, count: 4000)
+        sequence[Int(lane)] += 1
+        let result = mon_wav_mixer_push_recording(
+          mixer, lane, 0, sequence[Int(lane)], pcm, pcm.count, at(start), at(start + 250), observed)
+        XCTAssertEqual(result.code, MonWavAccepted)
+        XCTAssertTrue(
+          mon_wav_mixer_advance(mixer, lane, sequence[Int(lane)], at(start + 250)))
+        drain()
+      }
+      func quiet(_ through: Int64) {
+        XCTAssertTrue(mon_wav_mixer_advance_quiet(mixer, 1, sequence[1], at(through), true))
+        drain()
+      }
+      func silent(_ through: Int64) {
+        XCTAssertTrue(mon_wav_mixer_advance(mixer, 0, sequence[0], at(through)))
+        drain()
+      }
+      push(0, 0)
+      quiet(1000)
+      silent(1000)
+      // 経過時間 1秒と猶予5秒を超える空白を省略した後に、再生を再開する。
+      for resumption: Int64 in [20_000, 30_000] {
+        quiet(resumption)
+        silent(resumption + 1000)
+        if extends { quiet(resumption + 350) }
+        push(1, resumption + 350)
+        push(0, resumption + 1000)
+      }
+      XCTAssertTrue(
+        mon_wav_mixer_finish_recording(
+          mixer, 1_000_000_000, context,
+          { context, pcm, count, first, _, coverage in
+            let sink = Unmanaged<Sink>.fromOpaque(context!).takeUnretainedValue()
+            let samples = Array(UnsafeBufferPointer(start: pcm, count: count))
+            sink.writes.append("\(first) \(coverage) \(samples)")
+            return true
+          },
+          { context, frame, start, end in
+            let sink = Unmanaged<Sink>.fromOpaque(context!).takeUnretainedValue()
+            sink.omissions.append("\(frame) \(start) \(end)")
+            return true
+          }))
+      return sink
+    }
+    let extended = try record(extends: true)
+    let original = try record(extends: false)
+    XCTAssertFalse(original.omissions.isEmpty)
+    XCTAssertEqual(extended.omissions, original.omissions)
+    XCTAssertEqual(extended.writes, original.writes)
   }
 
   func testShortTestWavPublishesNoWaveform() throws {

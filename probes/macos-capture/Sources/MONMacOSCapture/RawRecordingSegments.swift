@@ -45,6 +45,7 @@ final class RawRecordingSegments: @unchecked Sendable {
     let bytes: Int
     let durationNanoseconds: Int64
     let sequence: UInt64
+    let continuesQuiet: Bool
   }
   private struct Entry: Encodable {
     let schemaVersion = 3
@@ -152,6 +153,8 @@ final class RawRecordingSegments: @unchecked Sendable {
   private var unreceivedObservationQueued = false
   /// 保存の遅れで受け付けなかった入力の終わり。そこまでの時刻は再生がない区間ではない。
   private var refusedThrough: Int64?
+  /// 正規化の直列キューだけで使う。次に合成へ渡す PCM の開始までは無音を延ばせない。
+  private var quietBlocked = false
 
   /// Snapshot contains normalized 16kHz frames, never native acquisition frames.
   /// Only rawSegments.sealedFrames describes the durable prefix while recording.
@@ -235,16 +238,17 @@ final class RawRecordingSegments: @unchecked Sendable {
   }
 
   func enqueue(
-    _ sample: CMSampleBuffer, observation: CaptureClockObservation?, sourceEpoch: UInt64
+    _ sample: CMSampleBuffer, observation: CaptureClockObservation?, sourceEpoch: UInt64,
+    continuesQuiet: Bool = false
   ) throws {
     try enqueue(
       CaptureInputFault.copy(sample), observation: observation, sourceFrame: nil,
-      sourceEpoch: sourceEpoch)
+      sourceEpoch: sourceEpoch, continuesQuiet: continuesQuiet)
   }
 
   func enqueue(
     _ buffer: AVAudioPCMBuffer, observation: CaptureClockObservation?, sourceFrame: Int64?,
-    sourceEpoch: UInt64 = 0
+    sourceEpoch: UInt64 = 0, continuesQuiet: Bool = false
   ) throws {
     let frames = Int(buffer.frameLength)
     try CaptureInputFault.validate(buffer)
@@ -333,7 +337,8 @@ final class RawRecordingSegments: @unchecked Sendable {
         let payload = Payload(
           buffer: copy, observation: observation, sourceFrame: sourceFrame,
           sourceEpoch: sourceEpoch, bytes: bytes, durationNanoseconds: duration,
-          sequence: admittedSequence + 1)
+          sequence: admittedSequence + 1,
+          continuesQuiet: continuesQuiet && refusedThrough == nil)
         // Keep admission and queue ordering under one lock. finish() cannot drain
         // before an already accepted callback has actually entered the queue.
         queue.async { [self] in
@@ -417,6 +422,8 @@ final class RawRecordingSegments: @unchecked Sendable {
           }
           if converter != nil { outputEpoch += 1 }
           converter = nil
+          // この観測が位置の最後の更新になるため、以前の入力による制限は残さない。
+          quietBlocked = false
           try wavSession.observeUnreceived(lane: lane, through: through, quiet: quiet)
         } catch {
           lock.withLock { if failure == nil { failure = String(describing: error) } }
@@ -588,6 +595,8 @@ final class RawRecordingSegments: @unchecked Sendable {
       converter = nil
       outputEpoch += 1
     }
+    // 直前の入力の出力を渡し終えてから、この入力の条件を次の出力に適用する。
+    if !payload.continuesQuiet { quietBlocked = true }
     if converter == nil {
       converter = try VoicePCM(rate: rate, channels: channels)
       converterInputFrames = 0
@@ -626,7 +635,8 @@ final class RawRecordingSegments: @unchecked Sendable {
         .reduce(Int64(0)) { $0 + $1.nanoseconds }
       let outcome = try wavSession.append(
         lane: lane, epoch: outputEpoch, pcm: pcm, start: start, end: end,
-        acquiredNanoseconds: acquired)
+        acquiredNanoseconds: acquired, continuesQuiet: !quietBlocked)
+      quietBlocked = false
       lock.withLock {
         compactStats.sampleRate = 16000
         compactStats.channels = 1

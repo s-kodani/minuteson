@@ -575,8 +575,7 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
         let epoch = status?.sourceEpoch ?? 0
         // 合成処理は直前の位置からの範囲を無音にする。両端で同じ取得が接続中の場合だけ
         // 指定し、準備中・切断中に止まっていた範囲は空白のままにする。
-        let quiet =
-          connected && self.frontierConnection.map { $0.connected && $0.epoch == epoch } == true
+        let quiet = connected && self.frontierWasConnected(epoch: epoch)
         if self.rawSegments?.observeUnreceived(at: now, quiet: quiet) == true {
           self.frontierConnection = (connected, epoch)
         }
@@ -587,6 +586,11 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
     } else {
       queue.async(execute: observation)
     }
+  }
+
+  /// `lock` を保持して呼ぶ。位置の直前の更新が、同じ世代の取得が接続中のものか。
+  private func frontierWasConnected(epoch: UInt64) -> Bool {
+    frontierConnection.map { $0.connected && $0.epoch == epoch } == true
   }
 
   func confirmedScope() -> (pid_t?, CaptureApplicationIdentity?) {
@@ -658,10 +662,12 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
         pcm.invalidateLevels()
         return
       }
+      let connected = recovery?.status.state == "connected"
       try pcm.append(
         sampleBuffer, observation: observation, sourceEpoch: token.epoch,
-        levelsEnabled: levelsEnabled, receivedAt: receivedAt)
-      frontierConnection = (recovery?.status.state == "connected", token.epoch)
+        levelsEnabled: levelsEnabled, receivedAt: receivedAt,
+        continuesQuiet: connected && frontierWasConnected(epoch: token.epoch))
+      frontierConnection = (connected, token.epoch)
       inputRetry.valid(at: now() ?? 0)
     } catch SystemPCMWriter.AppendError.formatChanged {
       if recoversInputData {
