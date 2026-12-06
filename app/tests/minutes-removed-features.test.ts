@@ -92,7 +92,7 @@ test("structured worker execution and candidate publication are removed from the
   assert.equal(existsSync(new URL("minutes_document.rs",root)),false);
   const admission=readFileSync(new URL("storage/minutes_input.rs",storageRoot),"utf8");
   for(const name of ["enqueue_minutes_job","enqueue_minutes_job_configured"])
-    assert.match(admission,new RegExp('#\\[cfg\\(any\\(test, all\\(unix, feature = "test-support"\\)\\)\\)\\]\\r?\\n    pub\\(crate\\) fn '+name+"\\("));
+    assert.match(admission,new RegExp('#\\[cfg\\(any\\(test, feature = "test-support"\\)\\)\\]\\r?\\n    pub\\(crate\\) fn '+name+"\\("));
 });
 test("opening plain minutes never migrates or publishes a removed structured document",()=>{
   const root=new URL("../src-tauri/src/",import.meta.url);
