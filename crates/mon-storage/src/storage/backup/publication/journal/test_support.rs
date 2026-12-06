@@ -2,10 +2,11 @@ use super::super::tests;
 use super::*;
 
 pub struct KeptRestore {
-    _target_root: tempfile::TempDir,
     pub storage: Storage,
     pub first: PathBuf,
     pub operation_id: String,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    _target_root: tempfile::TempDir,
 }
 
 pub fn kept_restore() -> KeptRestore {

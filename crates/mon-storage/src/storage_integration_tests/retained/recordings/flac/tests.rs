@@ -10,10 +10,11 @@ pub(super) mod completed;
 use std::os::unix::fs::OpenOptionsExt;
 
 pub struct Fixture {
-    pub temp: tempfile::TempDir,
     pub storage: Storage,
     pub session: RecordingSession,
     pub base: PathBuf,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    pub temp: tempfile::TempDir,
 }
 pub fn write(path: &Path, bytes: &[u8]) {
     let mut options = std::fs::OpenOptions::new();

@@ -11,12 +11,13 @@ use rusqlite::{config::DbConfig, OpenFlags};
 use std::{cell::Cell, os::unix::fs::symlink};
 
 struct Fixture {
-    _base: tempfile::TempDir,
     storage: Storage,
     meeting: String,
     other: String,
     audio: PathBuf,
     operation: String,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    _base: tempfile::TempDir,
 }
 impl Fixture {
     #[cfg(feature = "test-support")]

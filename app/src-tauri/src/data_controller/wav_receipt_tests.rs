@@ -7,10 +7,11 @@ use std::cell::{Cell, RefCell};
 use std::thread::JoinHandle;
 
 struct App {
-    root: tempfile::TempDir,
     storage: Arc<Storage>,
     analysis: Arc<AnalysisController>,
     data: Arc<DataController>,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    root: tempfile::TempDir,
 }
 
 impl App {

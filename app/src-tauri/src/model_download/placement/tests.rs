@@ -2,13 +2,14 @@ use super::*;
 use std::cell::Cell;
 
 struct Fixture {
-    _temp: tempfile::TempDir,
     storage: crate::storage::Storage,
     staging: PathBuf,
     models: PathBuf,
     receipt: DownloadReceipt,
     package: String,
     recipe: Recipe,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    _temp: tempfile::TempDir,
 }
 impl Fixture {
     fn new() -> Self {

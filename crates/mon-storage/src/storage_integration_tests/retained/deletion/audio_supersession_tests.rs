@@ -15,7 +15,6 @@ pub(in crate::storage) mod kept_history;
 pub(in crate::storage) mod kept_meeting;
 
 struct Fixture {
-    base: tempfile::TempDir,
     storage: Storage,
     meeting: String,
     other: String,
@@ -23,6 +22,8 @@ struct Fixture {
     audio_record: String,
     paths: String,
     directory: PathBuf,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    base: tempfile::TempDir,
 }
 impl Fixture {
     #[cfg(feature = "test-support")]

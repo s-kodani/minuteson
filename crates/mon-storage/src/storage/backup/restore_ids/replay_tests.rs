@@ -4,11 +4,12 @@ use crate::storage::backup::restore_ids::tests::fixture;
 use std::cell::Cell;
 
 struct Fixture {
-    _root: tempfile::TempDir,
     storage: Storage,
-    output: tempfile::TempDir,
     source: VerifiedArchive,
     batch: String,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    _root: tempfile::TempDir,
+    output: tempfile::TempDir,
 }
 fn fixture_with_archive() -> Fixture {
     let root = tempfile::tempdir().unwrap();
