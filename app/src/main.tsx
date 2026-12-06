@@ -23,7 +23,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "re
 import { formatElapsed, useRecordingSession } from "./session";
 import { phaseLabel } from "./recording-phase";
 import { meetingStatusLabel } from "./meeting-status";
-import { meetingDiagnosticPresentation, meetingDiagnosticSummary } from "./meeting-diagnostics";
+import { meetingAudioUnavailable, meetingDiagnosticPresentation, meetingDiagnosticSummary } from "./meeting-diagnostics";
 import { backgroundReadFailure } from "./background-read-failure";
 import { flushPendingEdits } from "./draft-save";
 import { useSavedNavigation } from "./saved-navigation";
@@ -571,7 +571,7 @@ function MainWindow() {
               rows: shownMeetings.map(meeting => {
                 const recoveryItem = recoveryMeetingState(recovery.snapshot, meeting.id);
                 return {
-                  id: meeting.id, title: meeting.title, createdAt: meeting.createdAt, restored: restoredIds.includes(meeting.id),
+                  id: meeting.id, title: meeting.title, createdAt: meeting.createdAt, durationUs: meetingAudioUnavailable(meetingList.byMeeting.get(meeting.id)) ? null : meeting.audioDurationUs ?? null, restored: restoredIds.includes(meeting.id),
                   status: meetingStatusLabel(meeting, state, recovery.snapshot, meetingList.byMeeting.get(meeting.id)),
                   recoveryWarning: !!recovery.error && !!recoveryItem,
                   retry: recoveryItem?.error && <RecordingSaveRetry snapshot={recovery.snapshot} meetingId={meeting.id} locked={writeLocked} />,

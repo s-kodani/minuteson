@@ -16,6 +16,36 @@ pub(in crate::storage) fn superseded_asset(db: &Connection, id: &str) -> Result<
         [id],|r|r.get(0)).map_err(|e|e.to_string())
 }
 
+/// 保存済みの正式な音声（`read_metadata` と同じ表・条件）の長さ（μs）を、会議ごとに1回の
+/// クエリでまとめて読む。一覧用で、整合の厳密な検証（`valid`）と音声ファイルの確認は
+/// 音声を開くとき（`canonical_audio_plan`・`require_canonical_audio_available`）に行う。
+pub(in crate::storage) fn stored_durations(
+    db: &Connection,
+) -> Result<std::collections::HashMap<String, i64>, String> {
+    let unreserved = super::meeting_access::unreserved_sql(db, "a.meeting_id")?;
+    let mut query = db
+        .prepare(&format!(
+            "SELECT a.meeting_id,c.end_us FROM meeting_audio_commits a
+             JOIN audio_tracks t ON t.id=a.track_id AND t.meeting_id=a.meeting_id
+             JOIN audio_chunks c ON c.track_id=t.id AND c.meeting_id=t.meeting_id
+             JOIN file_assets f ON f.id=c.file_asset_id AND f.meeting_id=c.meeting_id
+             WHERE a.phase IN ('committed','cleaned') AND t.kind='processed' AND t.format='wav'
+             AND t.sample_rate=16000 AND t.channels=1 AND t.state='ready'
+             AND c.sequence=0 AND c.start_us=0 AND c.sample_rate=16000 AND c.channels=1
+             AND c.state='ready' AND f.state='ready'
+             AND a.frames>0 AND a.frames=c.frame_count AND a.frames*1000000/16000=c.end_us
+             AND (SELECT count(*) FROM audio_chunks WHERE track_id=t.id)=1{unreserved}"
+        ))
+        .map_err(|error| error.to_string())?;
+    let rows = query
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })
+        .map_err(|error| error.to_string())?;
+    rows.collect::<Result<_, _>>()
+        .map_err(|error| error.to_string())
+}
+
 pub(in crate::storage) fn read(
     db: &Connection,
     meeting: &str,

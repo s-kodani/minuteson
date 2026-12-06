@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { meetingDiagnosticPresentation, meetingDiagnosticSummary } from "../src/meeting-diagnostics.ts";
+import { meetingAudioUnavailable, meetingDiagnosticPresentation, meetingDiagnosticSummary } from "../src/meeting-diagnostics.ts";
 import { meetingStatusLabel } from "../src/meeting-status.ts";
 import type { RecoverySnapshot } from "../src/recording-recovery-state.ts";
 
@@ -72,4 +72,11 @@ test("unrecognized diagnostic retains its reason text without invented recovery 
   const presentation = meetingDiagnosticPresentation(issue("future_reason"));
   assert.equal(presentation.description, "診断の詳細");
   assert.doesNotMatch(presentation.label, /要確認|要対応/);
+});
+
+test("only audio file diagnostics hide the audio duration in the meeting list", () => {
+  for (const reason of ["audio_missing", "audio_unreadable", "audio_unavailable"]) assert.equal(meetingAudioUnavailable([issue(reason)]), true, reason);
+  for (const reason of ["audio_recovery", "processing_job", "salvage_minutes"]) assert.equal(meetingAudioUnavailable([issue(reason)]), false, reason);
+  assert.equal(meetingAudioUnavailable([]), false);
+  assert.equal(meetingAudioUnavailable(undefined), false);
 });

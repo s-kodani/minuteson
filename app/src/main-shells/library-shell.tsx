@@ -3,6 +3,7 @@ import { IconButton } from "../action-icon";
 import { InfoPopover } from "../info-popover";
 import { isTauri } from "../ipc";
 import { JobList } from "../job-list";
+import { formatMeetingDuration } from "../meeting-duration";
 import { RowMenu } from "../row-menu";
 import { SettingsFooter } from "../settings-footer";
 import { ThemeSettingsPanel } from "../theme";
@@ -57,6 +58,8 @@ interface MeetingRow {
   id: string;
   title: string;
   createdAt: number;
+  /** 会議の音声の長さ（マイクロ秒）。音声がない・長さを読めないときは null。 */
+  durationUs: number | null;
   status: string;
   restored: boolean;
   recoveryWarning: boolean;
@@ -119,10 +122,11 @@ function LibraryMeetingList({ hidden, locked, meetingError, restoredOnly, search
     <IssueNotice scope="main" type="meeting-list" label="会議一覧" message={list.error} />
     {list.status === "ready" && list.diagnosticError && <p className="meeting-list-notice" role="status">会議の利用状態を取得できませんでした。会議一覧の「再読込」を選んでください。</p>}
     {list.diagnostics.map(item => <p key={`${item.reason}:${item.message}`} className="meeting-list-notice" role="status">{item.message}</p>)}
-    {list.rows.length === 0 ? list.status === "ready" && <p className="empty-meetings">{search.query ? "条件に合う会議はありません。" : restoredOnly ? "対象の復元会議は現在の一覧にありません。" : "保存済み会議はありません。"}</p> : <div className="meeting-table-frame">
-      <table className="meeting-table"><thead><tr><th scope="col">会議名</th><th scope="col">作成日時</th><th scope="col">状態</th><th scope="col"><span className="sr-only">操作</span></th></tr></thead>
+    {list.rows.length === 0 ? list.status === "ready" && <p className="empty-meetings">{search.query ? "条件に合う会議はありません。" : restoredOnly ? "対象の復元会議は現在の一覧にありません。" : "保存済み会議はありません。"}</p> : <div className="meeting-table-frame" role="region" aria-label="会議一覧の表（横にスクロールできます）" tabIndex={0}>
+      <table className="meeting-table"><thead><tr><th scope="col">会議名</th><th scope="col">時間</th><th scope="col">作成日時</th><th scope="col">状態</th><th scope="col"><span className="sr-only">操作</span></th></tr></thead>
         <tbody>{list.rows.map(row => <tr key={row.id}>
             <td><button type="button" className="meeting-name" data-screen-navigation onClick={() => actions.select(row.id)} disabled={locked}>{row.title}</button>{row.restored && <small className="restore-badge">バックアップから復元</small>}</td>
+            <td className="meeting-duration"><MeetingDuration durationUs={row.durationUs} /></td>
             <td className="meeting-date">{new Date(row.createdAt).toLocaleString("ja-JP")}</td>
             <td><span className="state-pill">{row.status}</span>{row.recoveryWarning && <small role="status">保存状態を確認できません。表示は前回取得した状態です。</small>}</td>
             <td><RowMenu label={`${row.title}の操作`} disabled={locked} onOpenChange={open => actions.trackMenu(row.id, open)}>
@@ -133,4 +137,9 @@ function LibraryMeetingList({ hidden, locked, meetingError, restoredOnly, search
       </table>
     </div>}
   </section>;
+}
+
+function MeetingDuration({ durationUs }: { durationUs: number | null }) {
+  const text = formatMeetingDuration(durationUs);
+  return <><span aria-hidden="true">{text.visible}</span><span className="sr-only">{text.spoken}</span></>;
 }

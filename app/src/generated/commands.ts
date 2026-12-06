@@ -1962,8 +1962,8 @@ export const commandContracts = {
     "async": true,
     "arguments": [],
     "response": {
-      "type": "Result<Vec<Meeting>,mon_contracts::AppError>",
-      "ok": "Vec<Meeting>",
+      "type": "Result<Vec<MeetingListItem>,mon_contracts::AppError>",
+      "ok": "Vec<MeetingListItem>",
       "error": "mon_contracts::AppError"
     }
   },
