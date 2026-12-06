@@ -2,15 +2,19 @@
 // Included inside namespace product. CLI owns parsing only; this session owns
 // native stream lifetimes and delegates policy/commits to the Rust core.
 
-// A live acquisition owns this input: not preparing, disconnected or retiring.
-bool acquisition_live(const Lane& lane){
-  return lane.started&&lane.reader&&!lane.retiring_reader&&!lane.retirement&&lane.binding.state=="connected";
+// Since when (100 ns) this input's live acquisition has had an open source.
+// nullopt while preparing, disconnected, retiring or without any open source.
+std::optional<std::uint64_t> lane_capturing_since(const Lane& lane){
+  if(!lane.started||!lane.reader||lane.retiring_reader||lane.retirement||lane.binding.state!="connected")return std::nullopt;
+  return lane.reader->capturing_since();
 }
+bool acquisition_live(const Lane& lane){return lane_capturing_since(lane).has_value();}
 // One control turn of one input. A frontier follows the complete admitted
 // FIFO. Never let a control timer seal across unread packets or the
 // converter's retained halo. PC audio is quiet only when this turn verified
 // that nothing is waiting on a live source which the previous turn also saw,
-// and the advanced range starts after any PCM refused for lack of storage.
+// and the advanced range starts after that source began capturing and after
+// any PCM refused for lack of storage.
 void advance_frontier(LiveWav& recording,Lane& lane,unsigned index,std::uint64_t now,std::uint64_t idle_through,QuietFrontier& system_quiet){
   if(lane.queued())return;
   auto through=lane.wav->normalized_through();
@@ -20,8 +24,14 @@ void advance_frontier(LiveWav& recording,Lane& lane,unsigned index,std::uint64_t
       lane.wav->drain_converter();through=std::max(through,static_cast<std::int64_t>(*frontier*100));idle=true;
     }
   }
-  bool quiet=index==1&&system_quiet.advance(acquisition_live(lane),lane.binding.lifecycle.epoch,idle);
-  quiet=quiet&&recording.frontier(index)>=static_cast<std::int64_t>(recording.pending()->refused_through(index)*100);
+  bool quiet=false;
+  if(index==1){
+    // Read after the idle observation above: a reader publishes a lost source
+    // before it observes past it.
+    const auto since=lane_capturing_since(lane);
+    quiet=system_quiet.advance(since.has_value(),lane.binding.lifecycle.epoch,idle)
+      &&recording.frontier(index)>=static_cast<std::int64_t>(std::max(*since,recording.pending()->refused_through(index))*100);
+  }
   recording.advance(index,through,quiet);
 }
 struct CaptureSession {
