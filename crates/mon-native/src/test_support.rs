@@ -158,6 +158,30 @@ fn junction(target: &Path, link: &Path) -> bool {
         .is_ok_and(|status| status.success())
 }
 
+/// Whether the process `pid` still exists (and has not been reaped).
+pub fn process_exists(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        let alive = unsafe { libc::kill(pid as i32, 0) } == 0;
+        alive || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+        use windows_sys::Win32::System::Threading::{
+            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if handle.is_null() {
+            return false;
+        }
+        let mut code = 0;
+        let ok = unsafe { GetExitCodeProcess(handle, &mut code) } != 0;
+        unsafe { CloseHandle(handle) };
+        ok && code == STILL_ACTIVE as u32
+    }
+}
+
 /// End this process at once without running destructors, like `kill -9`.
 pub fn kill_self() -> ! {
     #[cfg(unix)]

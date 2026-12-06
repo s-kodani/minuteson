@@ -98,9 +98,118 @@ fn hanging_worker_is_ended_only_by_the_test_and_is_not_a_clean_exit() {
 #[test]
 fn worker_without_steps_fails_with_a_message() {
     let dir = directory();
-    let worker = install(dir.path(), "orphan", &[]);
-    std::fs::remove_file(steps_path(&worker)).unwrap();
+    let worker = dir
+        .path()
+        .join(format!("orphan{}", std::env::consts::EXE_SUFFIX));
+    std::fs::copy(built_worker(), &worker).unwrap();
     let output = Command::new(&worker).output().unwrap();
     assert_eq!(output.status.code(), Some(99));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("no steps next to"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("no steps in"));
+}
+
+#[test]
+fn copied_and_renamed_worker_keeps_its_steps_and_rewritten_steps_replace_them() {
+    let dir = directory();
+    let worker = install(dir.path(), "engine-cli", &[Step::Exit { code: 5 }]);
+    let copy = dir
+        .path()
+        .join(format!("copied-engine{}", std::env::consts::EXE_SUFFIX));
+    std::fs::copy(&worker, &copy).unwrap();
+    assert_eq!(Command::new(&copy).status().unwrap().code(), Some(5));
+    set_steps(&worker, &[Step::Exit { code: 6 }]);
+    assert_eq!(Command::new(&worker).status().unwrap().code(), Some(6));
+}
+
+#[test]
+fn worker_file_places_outputs_next_to_the_absolute_input_and_rejects_relative_inputs() {
+    let dir = directory();
+    let unit = dir.path().join("unit");
+    std::fs::create_dir(&unit).unwrap();
+    let input = unit.join("input.wav");
+    let worker = install(
+        dir.path(),
+        "whisper-cli",
+        &[
+            Step::WorkerFile {
+                option: "--output-file".into(),
+            },
+            Step::RequireArgs {
+                args: vec!["--output-file".into(), input.to_string_lossy().into_owned()],
+                code: 3,
+            },
+            Step::WriteFile {
+                path: "{worker_file}.json".into(),
+                text: "{\"text\":\"ok\"}".into(),
+            },
+            Step::AppendFile {
+                path: "{unit_dir}/executed.marker".into(),
+                text: "ran\n".into(),
+            },
+            Step::WriteEnvironment {
+                path: "{unit_dir}/env.log".into(),
+            },
+            Step::Zeros {
+                count: 5,
+                stderr: true,
+            },
+        ],
+    );
+    let output = Command::new(&worker)
+        .arg("--output-file")
+        .arg(&input)
+        .env("MARK", "visible")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stderr, vec![0; 5]);
+    let mut json = input.as_os_str().to_os_string();
+    json.push(".json");
+    assert_eq!(std::fs::read_to_string(json).unwrap(), "{\"text\":\"ok\"}");
+    assert_eq!(
+        std::fs::read_to_string(unit.join("executed.marker")).unwrap(),
+        "ran\n"
+    );
+    assert!(std::fs::read_to_string(unit.join("env.log"))
+        .unwrap()
+        .contains("MARK=visible"));
+    let relative = Command::new(&worker)
+        .args(["--output-file", "input.wav"])
+        .output()
+        .unwrap();
+    assert_eq!(relative.status.code(), Some(2));
+    let extra = Command::new(&worker)
+        .arg("--output-file")
+        .arg(&input)
+        .arg("--extra")
+        .output()
+        .unwrap();
+    assert_eq!(extra.status.code(), Some(3));
+}
+
+#[test]
+fn waiting_worker_continues_only_after_the_release_file_appears() {
+    let dir = directory();
+    let release = dir.path().join("release");
+    let worker = install(
+        dir.path(),
+        "waiting",
+        &[
+            Step::WaitForFile {
+                path: release.clone(),
+            },
+            Step::Stdout {
+                text: "released".into(),
+            },
+        ],
+    );
+    let mut child = Command::new(&worker)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert!(child.try_wait().unwrap().is_none());
+    std::fs::write(&release, b"").unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"released");
 }

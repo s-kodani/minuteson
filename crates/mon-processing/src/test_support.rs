@@ -18,6 +18,30 @@ pub fn speaker_completion_fixture() -> (
     })
 }
 
+/// Install the fake worker as `name`. Like `worker_script`, it refuses to run outside the
+/// product's working directory and finds its unit directory from the absolute path after
+/// `path_option` (`"wave"` selects the `.wav` argument), then runs `body`.
+#[cfg(test)]
+pub fn fake_worker(
+    directory: &std::path::Path,
+    name: &str,
+    path_option: &str,
+    body: &[mon_test_worker::Step],
+) -> std::path::PathBuf {
+    use mon_test_worker::Step;
+    let mut steps = vec![
+        Step::RequireCwd {
+            path: mon_native::process::worker_directory(),
+            code: 1,
+        },
+        Step::WorkerFile {
+            option: path_option.into(),
+        },
+    ];
+    steps.extend_from_slice(body);
+    mon_test_worker::install(directory, name, &steps)
+}
+
 /// One second of canonical audio for protocol-only CLI tests.
 pub fn write_wave(path: &std::path::Path) {
     let mut bytes = mon_media::audio::wave::header(16_000).unwrap();

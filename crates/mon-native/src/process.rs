@@ -129,6 +129,12 @@ impl Purpose {
         }
     }
 }
+/// The working directory every worker starts in, for tests that check it.
+#[cfg(any(test, feature = "test-support"))]
+pub fn worker_directory() -> PathBuf {
+    default_directory()
+}
+
 fn default_directory() -> PathBuf {
     // ワーカーの起動は、会議やモデルを保存するパスの長さに依存させない。
     #[cfg(windows)]

@@ -112,7 +112,7 @@ nextestは一覧と実行の前にもCargoのビルドを呼びますが、ビ�
 
 ### 両OSで同じに動く偽のワーカーと補助関数
 
-製品が起動するワーカー（`llama-completion`・話者分離・文字起こしなど）の偽物は、シェルやPythonのスクリプトではなく、専用クレート`mon-test-worker`の実行ファイルで作ります。テストは`mon_test_worker::install`で実行ファイルを製品が起動する名前（Windowsは`.exe`付き）にコピーし、横に置く`<名前>.steps.json`の手順（引数の記録・標準出力・標準エラー・終了コード・待機・目印ファイルの有無による分岐・PIDの書き出し・常駐など）を実行させます。WindowsにシェルやPythonがなくても、両OSで同じRustのコードが動きます。
+製品が起動するワーカー（`llama-completion`・話者分離・文字起こしなど）の偽物は、シェルやPythonのスクリプトではなく、専用クレート`mon-test-worker`の実行ファイルで作ります。テストは`mon_test_worker::install`で実行ファイルを製品が起動する名前（Windowsは`.exe`付き）にコピーし、コピーの末尾に埋め込んだ手順（引数の記録・標準出力・標準エラー・終了コード・待機・目印ファイルの有無による分岐・PIDの書き出し・常駐など）を実行させます。WindowsにシェルやPythonがなくても、両OSで同じRustのコードが動きます。
 
 - 実行ファイルは`cargo build -p mon-test-worker --locked`で作ります。ライブラリのテストのビルド（`--lib`）はバイナリを作らないため、`tools/mon_ci_native_tests.py`と`make build-rust-tests`・`make test-rust-focused`が先に実行します。`cargo test`や`cargo nextest`を直接使う場合は、先にこのコマンドを実行します。作っていないと、実行すべきコマンドを示してパニックします。
 - `mon-test-worker`を`dev-dependencies`に持つクレートは、このクレートが変わるとPRのクレート別の選別（[選別の仕組み](development-workflow.md#rustテストのクレート単位の選別)）に含まれます。

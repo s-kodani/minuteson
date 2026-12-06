@@ -200,37 +200,33 @@ mod tests {
         assert!(parse(&serde_json::to_vec(&v).unwrap()).is_err());
     }
 
-    #[cfg(unix)]
-    fn fake_helper(directory: &Path, body: &str) -> std::path::PathBuf {
-        use std::os::unix::fs::PermissionsExt;
-        let path = directory.join("metadata-helper");
-        std::fs::write(
-            &path,
-            format!(
-                "#!/bin/sh\nset -eu\n[ \"$#\" -eq 1 ]\n[ \"$1\" = --list-input-devices ]\n{body}\n"
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
-        path
+    fn fake_helper(directory: &Path, body: &[mon_test_worker::Step]) -> std::path::PathBuf {
+        let mut steps = vec![mon_test_worker::Step::RequireArgs {
+            args: vec!["--list-input-devices".into()],
+            code: 1,
+        }];
+        steps.extend_from_slice(body);
+        mon_test_worker::install(directory, "metadata-helper", &steps)
     }
 
-    #[cfg(unix)]
     #[test]
     fn metadata_helper_only_receives_read_only_flag_and_nonzero_is_not_success() {
+        use mon_test_worker::Step;
         let temp = tempfile::tempdir().unwrap();
         let json = report().to_string();
-        let helper = fake_helper(temp.path(), &format!("printf '%s' '{json}'"));
+        let helper = fake_helper(temp.path(), &[Step::Stdout { text: json.clone() }]);
         assert_eq!(read(&helper).unwrap().devices[0].uid, "usb-123");
-        let helper = fake_helper(temp.path(), &format!("printf '%s' '{json}'\nexit 7"));
+        let helper = fake_helper(
+            temp.path(),
+            &[Step::Stdout { text: json }, Step::Exit { code: 7 }],
+        );
         assert!(read(&helper).is_err());
     }
 
-    #[cfg(unix)]
     #[test]
     fn metadata_helper_timeout_is_bounded_even_before_helper_startup() {
         let temp = tempfile::tempdir().unwrap();
-        let helper = fake_helper(temp.path(), "while :; do :; done");
+        let helper = fake_helper(temp.path(), &[mon_test_worker::Step::Hang]);
         let start = Instant::now();
         assert!(read_with_timeout(&helper, Duration::from_millis(100))
             .unwrap_err()
@@ -238,11 +234,10 @@ mod tests {
         assert!(start.elapsed() < Duration::from_secs(3));
     }
 
-    #[cfg(unix)]
     #[test]
     fn metadata_helper_guard_kills_and_reaps_the_owned_pid_without_startup_assumptions() {
         let temp = tempfile::tempdir().unwrap();
-        let helper = fake_helper(temp.path(), "while :; do :; done");
+        let helper = fake_helper(temp.path(), &[mon_test_worker::Step::Hang]);
         let child = Command::new(helper)
             .arg("--list-input-devices")
             .stdin(Stdio::null())
@@ -250,32 +245,31 @@ mod tests {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        let pid = i32::try_from(child.id()).unwrap();
+        let pid = child.id();
         drop(Probe(child));
-        assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
-        assert_eq!(
-            std::io::Error::last_os_error().raw_os_error(),
-            Some(libc::ESRCH)
-        );
+        assert!(!mon_native::test_support::process_exists(pid));
     }
 
-    #[cfg(unix)]
     #[test]
     fn metadata_helper_oversized_output_is_rejected_and_reaped() {
+        use mon_test_worker::Step;
         let temp = tempfile::tempdir().unwrap();
         let helper = fake_helper(
             temp.path(),
-            "printf '%s' \"$$\" > \"$0.pid\"\nwhile :; do printf '%01024d' 0; done",
+            &[
+                Step::WritePid {
+                    path: temp.path().join("metadata-helper.pid"),
+                },
+                Step::Flood {
+                    text: "0".repeat(1024),
+                },
+            ],
         );
         assert!(read(&helper).unwrap_err().contains("大きすぎ"));
-        let pid: i32 = std::fs::read_to_string(temp.path().join("metadata-helper.pid"))
+        let pid: u32 = std::fs::read_to_string(temp.path().join("metadata-helper.pid"))
             .unwrap()
             .parse()
             .unwrap();
-        assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
-        assert_eq!(
-            std::io::Error::last_os_error().raw_os_error(),
-            Some(libc::ESRCH)
-        );
+        assert!(!mon_native::test_support::process_exists(pid));
     }
 }

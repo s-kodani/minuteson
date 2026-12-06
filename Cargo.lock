@@ -2740,6 +2740,7 @@ dependencies = [
  "mon-models",
  "mon-native",
  "mon-storage",
+ "mon-test-worker",
  "pulldown-cmark",
  "rusqlite",
  "serde",
