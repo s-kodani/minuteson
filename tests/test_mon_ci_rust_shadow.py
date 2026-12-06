@@ -1,4 +1,4 @@
-"""The shadow recorder observes real Cargo and libtest runs without changing their outcome."""
+"""The shadow recorder observes real Cargo and nextest runs without changing their outcome."""
 from contextlib import chdir, redirect_stderr, redirect_stdout
 import io
 import json
@@ -18,6 +18,9 @@ import mon_ci_native_tests as native
 import mon_ci_rust_shadow as shadow
 
 HEAVY = "bootstrap::placement::history::tests::"
+# The committed exact-name rule for a library outside the classified packages.
+SHARED_HEAVY = ("recording_segments::tests::"
+                "four_hour_raw_prefix_exceeds_legacy_chunk_count_without_unbounded_descriptors")
 PLAN = {"schemaVersion": 1, "mode": "shadow", "sourceSha": "2" * 40, "selection": "candidates",
         "reason": "fixture", "candidatePackages": ["mon-desktop"]}
 
@@ -33,32 +36,20 @@ def planned(*packages, **values):
 
 
 class ResultTests(unittest.TestCase):
-    def test_libtest_lines_become_one_status_per_test(self):
-        tests = {}
-        for line in ("test a::passes ... ok", "test a::fails ... FAILED",
-                     "test a::panics - should panic ... ok", "test a::child ... ignored, spawned by parent",
-                     # A parent may let its ignored child write to the same stream.
-                     "test a::child ... ok", "test a::flaky ... FAILED", "test a::flaky ... ok",
-                     "test result: FAILED. 2 passed; 1 failed", "    test quoted output"):
-            shadow.record_test_line(line + "\n", tests)
-        self.assertEqual(tests, {"a::passes": "passed", "a::fails": "failed", "a::panics": "passed",
-                                 "a::child": "ignored", "a::flaky": "failed"})
-
     def test_complete_results_separate_failures_outside_the_candidates(self):
-        phases = {
-            "shared": {"exitCode": 101, "targets": [target("mon-core", {"core::fails": "failed"})]},
-            "quick": {"exitCode": 0, "targets": [target("mon-desktop", {"desktop::passes": "passed"})]},
-        }
+        phases = {"quick": {"exitCode": 100, "targets": [
+            target("mon-core", {"core::fails": "failed"}),
+            target("mon-desktop", {"desktop::passes": "passed"})]}}
         report = shadow.combined_report(planned("mon-core", "mon-desktop"), phases, "2" * 40, "Windows")
         self.assertTrue(report["comparable"])
         self.assertEqual(report["outsideCandidateFailures"],
                          [{"package": "mon-core", "target": "mon_core", "test": "core::fails"}])
-        self.assertEqual([item["candidate"] for item in phases["shared"]["targets"]], [False])
-        self.assertEqual(phases["shared"]["targets"][0]["counts"], {"failed": 1})
+        self.assertEqual([item["candidate"] for item in phases["quick"]["targets"]], [False, True])
+        self.assertEqual(phases["quick"]["targets"][0]["counts"], {"failed": 1})
 
     def test_a_crash_outside_the_candidates_is_not_lost_without_a_test_name(self):
-        phases = {"shared": {"exitCode": 139, "targets": [
-            target("mon-core", {}, completed=False, exitCode=139)]}, "quick": None}
+        phases = {"quick": {"exitCode": 139, "targets": [
+            target("mon-core", {}, completed=False, exitCode=139)]}}
         report = shadow.combined_report(planned("mon-core"), phases, "2" * 40, "macOS")
         self.assertFalse(report["comparable"])
         self.assertEqual(report["outsideCandidateFailures"],
@@ -67,28 +58,26 @@ class ResultTests(unittest.TestCase):
     def test_missing_unexpected_duplicated_or_mismatched_runs_are_not_comparable(self):
         core, desktop = target("mon-core", {}), target("mon-desktop", {})
 
-        def compare(shared, quick, sha="2" * 40, plan=None):
+        def compare(targets, sha="2" * 40, plan=None):
+            phase = None if targets is None else {"exitCode": 0, "targets": [dict(item) for item in targets]}
             return shadow.combined_report(
-                plan or planned("mon-core", "mon-desktop"),
-                {"shared": shared and {"exitCode": 0, "targets": [dict(item) for item in shared]},
-                 "quick": quick and {"exitCode": 0, "targets": [dict(item) for item in quick]}}, sha, "Windows")
-        self.assertTrue(compare([core], [desktop])["comparable"])
-        self.assertEqual(compare([core], [])["comparable"], False)
-        self.assertEqual(compare([core], None)["comparable"], False)
-        self.assertEqual(compare([core, core], [desktop])["comparable"], False)
-        self.assertEqual(compare([core], [desktop, target("mon-new", {})])["unexpectedTargets"],
+                plan or planned("mon-core", "mon-desktop"), {"quick": phase}, sha, "Windows")
+        self.assertTrue(compare([core, desktop])["comparable"])
+        self.assertEqual(compare([core])["comparable"], False)
+        self.assertEqual(compare(None)["comparable"], False)
+        self.assertEqual(compare([core, core, desktop])["comparable"], False)
+        self.assertEqual(compare([core, desktop, target("mon-new", {})])["unexpectedTargets"],
                          [("mon-new", "mon_new", ("lib",))])
-        self.assertEqual(compare([], [desktop])["missingTargets"], [("mon-core", "mon_core", ("lib",))])
-        self.assertFalse(compare([core], [{**desktop, "completed": False}])["comparable"])
-        self.assertFalse(compare([core], [desktop], sha="3" * 40)["comparable"])
-        uncertain = compare([core], [desktop], plan={**PLAN, "selection": "all", "candidatePackages": []})
+        self.assertEqual(compare([desktop])["missingTargets"], [("mon-core", "mon_core", ("lib",))])
+        self.assertFalse(compare([core, {**desktop, "completed": False}])["comparable"])
+        self.assertFalse(compare([core, desktop], sha="3" * 40)["comparable"])
+        uncertain = compare([core, desktop], plan={**PLAN, "selection": "all", "candidatePackages": []})
         self.assertFalse(uncertain["comparable"])
         self.assertEqual(uncertain["outsideCandidateFailures"], [])
 
     def test_finish_writes_the_report_and_summary_and_never_raises(self):
         with tempfile.TemporaryDirectory() as temporary, chdir(temporary):
             root = Path(temporary)
-            shadow.write_report(shadow.WORK / "shared.json", {"exitCode": 0, "targets": []})
             shadow.write_report(shadow.WORK / "quick.json", {"exitCode": 0, "targets": [
                 target("mon-desktop", {"a": "passed", "b": "heavy"})]})
             summary = root / "summary"
@@ -107,18 +96,9 @@ class ResultTests(unittest.TestCase):
                         patch.dict(os.environ, {"MON_RUST_SHADOW_PLAN": broken}):
                     self.assertEqual(shadow.main(["finish"]), 0)
 
-    def test_shared_command_is_untouched_without_a_plan(self):
-        with tempfile.TemporaryDirectory() as temporary, chdir(temporary), \
-                patch.dict(os.environ, {"MON_RUST_SHADOW_PLAN": ""}), \
-                patch.object(shadow.subprocess, "call", return_value=7) as call:
-            command = ["cargo", "test", "--lib", "--", "--skip", "name"]
-            self.assertEqual(shadow.main(["shared", *command]), 7)
-            call.assert_called_once_with(command)
-            self.assertFalse(shadow.WORK.exists())
-
 
 class ObservationTests(unittest.TestCase):
-    """nextest's inventory and JUnit report become the same records as the shared step's."""
+    """nextest's inventory and JUnit report become one record per Cargo test target."""
 
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -222,10 +202,16 @@ class RealCargoTests(unittest.TestCase):
         write("crates/mon-core/src/lib.rs", """
 #[cfg(test)]
 mod tests {
-    #[test] fn passes() { println!("{{\\"printed\\": true}}"); }
+    #[test] fn passes() {}
     #[test] fn intentional() { assert!(std::env::var_os("MON_FIXTURE_FAIL").is_none()); }
     #[test] #[should_panic] fn panics() { panic!(); }
 }
+#[cfg(test)]
+mod recording_segments { mod tests {
+    #[test] fn four_hour_raw_prefix_exceeds_legacy_chunk_count_without_unbounded_descriptors() {
+        assert!(std::env::var_os("MON_FIXTURE_HEAVY").is_some(), "heavy tests stay out of quick");
+    }
+} }
 """)
         fixtures = "\n".join(f"    #[test] #[ignore] fn {name.rsplit('::', 1)[1]}() {{}}"
                              for name in native.SWIFT_FIXTURES)
@@ -300,37 +286,6 @@ mod tests {
                     os.close(descriptor)
         return code, log.read_text(encoding="utf-8", errors="replace")
 
-    def shared(self):
-        with chdir(self.root):
-            return self.run_quietly(lambda: shadow.main(
-                ["shared", "cargo", "test", "--workspace", "--exclude", "mon-desktop", "--locked",
-                 "--offline", "--lib", "--", "--skip", "nothing::matches"]))
-
-    def test_shared_run_records_every_library_with_its_features_and_results(self):
-        self.environment()
-        code, output = self.shared()
-        self.assertEqual(code, 0, output)
-        exit_code, targets = self.phase("shared")
-        self.assertEqual((exit_code, set(targets)), (0, {"mon-core", "mon-storage"}))
-        self.assertEqual(targets["mon-core"]["tests"],
-                         {"tests::passes": "passed", "tests::intentional": "passed", "tests::panics": "passed"})
-        self.assertEqual(targets["mon-storage"]["tests"]["tests::parent"], "passed")
-        self.assertEqual(targets["mon-storage"]["tests"]["tests::child"], "ignored")
-        self.assertEqual(targets["mon-core"]["target"], "mon_core")
-        self.assertEqual(targets["mon-core"]["features"], [])
-        self.assertTrue(all(item["completed"] for item in targets.values()))
-        self.assertIn("test result:", output)
-        self.assertNotIn('"reason":"compiler-artifact"', output)
-
-    def test_shared_intentional_failure_keeps_the_cargo_exit_code_and_name(self):
-        self.environment(fail=True)
-        code, output = self.shared()
-        self.assertEqual(code, 101, output)
-        exit_code, targets = self.phase("shared")
-        self.assertEqual(exit_code, 101)
-        self.assertEqual(targets["mon-core"]["tests"]["tests::intentional"], "failed")
-        self.assertIn("intentional", output)
-
     def native_run(self, **options):
         return self.run_quietly(lambda: native.run_native_tests(self.root, threads=2, **options))
 
@@ -342,7 +297,13 @@ mod tests {
             code, output = self.native_run(suite="quick")
         self.assertEqual(code, 0, output)
         exit_code, targets = self.phase("quick")
-        self.assertEqual((exit_code, set(targets)), (0, {"mon-desktop", "mon-storage"}))
+        # One build covers every workspace library, not only the classified ones.
+        self.assertEqual((exit_code, set(targets)), (0, {"mon-core", "mon-desktop", "mon-storage"}))
+        self.assertEqual(targets["mon-core"]["tests"],
+                         {"tests::passes": "passed", "tests::intentional": "passed", "tests::panics": "passed",
+                          SHARED_HEAVY: "heavy"})
+        self.assertEqual(targets["mon-core"]["heavy"], {SHARED_HEAVY: SHARED_HEAVY})
+        self.assertEqual((targets["mon-core"]["target"], targets["mon-core"]["features"]), ("mon_core", []))
         self.assertEqual(targets["mon-desktop"]["tests"],
                          {"tests::passes": "passed", "tests::intentional": "passed", HEAVY + "heavy": "heavy",
                           "outer::" + HEAVY + "kept": "passed"})
@@ -363,6 +324,7 @@ mod tests {
         self.assertEqual(exit_code, 100)
         self.assertEqual(targets["mon-desktop"]["tests"]["tests::intentional"], "failed")
         self.assertEqual(targets["mon-desktop"]["exitCode"], 100)
+        self.assertEqual(targets["mon-core"]["tests"]["tests::intentional"], "failed")
         # No fail-fast: the other library still finishes.
         self.assertTrue(targets["mon-storage"]["completed"])
 
@@ -375,7 +337,7 @@ mod tests {
         with patch.dict(os.environ, {"MON_FIXTURE_HEAVY": "1"}):
             code, output = self.native_run(suite="heavy", timings_json=report)
         self.assertEqual(code, 0, output)
-        self.assertEqual(self.junit_names(report.parent / "junit/tests.xml"), {HEAVY + "heavy"})
+        self.assertEqual(self.junit_names(report.parent / "junit/tests.xml"), {HEAVY + "heavy", SHARED_HEAVY})
 
     def test_full_runs_both_suites_and_then_the_ignored_swift_fixtures(self):
         self.environment()

@@ -1061,21 +1061,16 @@ class RustShadowScopeTests(unittest.TestCase):
         self.assertLess(changes["steps"].index(toolchain), changes["steps"].index(classifier))
         self.assertLess(changes["steps"].index(classifier), changes["steps"].index(upload))
         steps = {step.get("name"): step for step in native["steps"]}
-        shared = steps["Shared Rust core tests"]
-        self.assertTrue(shared["run"].startswith(
-            "python tools/mon_ci_rust_shadow.py shared cargo test --workspace --exclude mon-desktop "
-            "--exclude mon-storage --exclude mon-startup --exclude mon-processing "
-            "--exclude mon-integration-tests --locked --lib "))
-        # The shared step leaves out exactly the libraries that run with suite selection.
-        from mon_ci_native_tests import DEDICATED_PACKAGES
-        self.assertEqual(set(re.findall(r"--exclude (\S+)", shared["run"])),
-                         {"mon-desktop", *DEDICATED_PACKAGES})
+        # Every workspace library is built and run by the native entry, once per job.
+        self.assertFalse([step for step in native["steps"] if "cargo test" in step.get("run", "")])
+        from mon_ci_native_tests import selection_arguments
+        self.assertIn("--workspace", selection_arguments(release.ROOT, False))
 
         finish = steps["Record Rust quick shadow comparison"]
         self.assertEqual(finish["run"], "python tools/mon_ci_rust_shadow.py finish")
         self.assertEqual(finish["if"], "always() && matrix.scope == 'desktop'")
         self.assertTrue(finish["continue-on-error"])
-        for step in (shared, steps["Quick native Rust tests without packaged resources"], finish):
+        for step in (steps["Quick native Rust tests without packaged resources"], finish):
             self.assertEqual(step["env"]["MON_RUST_SHADOW_PLAN"], "${{ needs.changes.outputs.rust_shadow }}")
         names = [step.get("name") for step in native["steps"]]
         self.assertLess(names.index("Record Rust quick shadow comparison"),

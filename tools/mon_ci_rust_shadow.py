@@ -1,26 +1,17 @@
-"""Observe Cargo test artifacts and libtest or nextest results without using them to select tests."""
+"""Record nextest's test inventory and JUnit results without using them to select tests."""
 from collections import Counter
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
-import threading
 import tomllib
 from xml.etree import ElementTree
 
 
 WORK = Path("output/rust-shadow")
 RESULTS = Path("output/rust-tests/shadow.json")
-SHARED_SKIP = "recording_segments::tests::four_hour_raw_prefix_exceeds_legacy_chunk_count_without_unbounded_descriptors"
-TEST_RESULT = re.compile(r"test (.+?)(?: - should panic)? \.\.\. (ok|FAILED|ignored)(?:, .*)?")
-RUNNING = re.compile(r"\s*Running unittests .* \((.+)\)\s*")
-# A parent test may let an ignored child share its stream, so a later line never
-# clears an exclusion or a failure.
-PRECEDENCE = {"not-run": 0, "passed": 1, "failed": 2, "ignored": 3, "heavy": 3}
 STATUSES = ("passed", "failed", "ignored", "heavy", "not-run")
-EMIT = threading.Lock()
 
 
 def warn(message):
@@ -54,49 +45,6 @@ def observe_artifact(message, records):
             records[Path(message["executable"]).resolve()] = record
     except (OSError, AttributeError, KeyError, TypeError, ValueError) as error:
         warn(f"Cannot identify Cargo test artifact: {error}")
-
-
-def record_test_line(line, tests):
-    if match := TEST_RESULT.fullmatch(line.strip()):
-        name, status = match.groups()
-        status = {"ok": "passed", "FAILED": "failed", "ignored": "ignored"}[status]
-        if PRECEDENCE[status] > PRECEDENCE.get(tests.get(name), -1):
-            tests[name] = status
-
-
-def emit(raw):
-    """Forward a child's bytes unchanged, one whole line at a time."""
-    with EMIT:
-        buffer = getattr(sys.stdout, "buffer", None)
-        if buffer is None:
-            sys.stdout.write(raw.decode("utf-8", errors="replace"))
-        else:
-            sys.stdout.flush()
-            buffer.write(raw)
-        sys.stdout.flush()
-
-
-def relay(command, handle, *, grace=30, **options):
-    """Run a command, passing each output line to `handle`, and return its exit code."""
-    child = subprocess.Popen(command, stdout=subprocess.PIPE, **options)
-
-    def forward():
-        for raw in child.stdout:
-            try:
-                handle(raw)
-            except Exception as error:  # Observation must never stall or fail the tests.
-                warn(f"Cannot record test output: {error}")
-
-    reader = threading.Thread(target=forward, daemon=True)
-    reader.start()
-    code = child.wait()
-    # Do not wait forever for a leftover descendant that still holds the stream.
-    reader.join(grace)
-    if reader.is_alive():
-        warn("Test output stream stayed open after the process exited")
-    else:
-        child.stdout.close()
-    return code
 
 
 def suites_module():
@@ -169,54 +117,6 @@ def write_report(path, report):
         warn(f"Cannot write diagnostics: {error}")
 
 
-def cargo_message(text):
-    try:
-        message = json.loads(text)
-    except ValueError:
-        return None
-    # Tests may print JSON of their own; only Cargo's messages are consumed.
-    return message if isinstance(message, dict) and isinstance(message.get("reason"), str) else None
-
-
-def run_shared(command):
-    if not enabled():
-        return subprocess.call(command)
-    separator = command.index("--") if "--" in command else len(command)
-    command = [*command[:separator], "--message-format=json", "--color=never", *command[separator:]]
-    records = {}
-    current = None
-
-    def handle(raw):
-        nonlocal current
-        text = raw.decode("utf-8", errors="replace").rstrip("\r\n")
-        message = cargo_message(text)
-        if message is not None:
-            observe_artifact(message, records)
-            if message["reason"] == "compiler-message":
-                diagnostic = message["message"]
-                emit(((diagnostic.get("rendered") or diagnostic.get("message") or "").rstrip() + "\n").encode())
-            return
-        emit(raw)
-        if match := RUNNING.fullmatch(text):
-            current = records.get(Path(match[1]).resolve())
-            if current is not None:
-                current["started"] = True
-        elif current is not None:
-            record_test_line(text, current["tests"])
-            if text.startswith("test result:"):
-                current["completed"] = True
-
-    # Cargo announces each executable on stderr; one stream keeps the order.
-    code = relay(command, handle, stderr=subprocess.STDOUT)
-    for record in records.values():
-        if record["package"] == "mon-media" and SHARED_SKIP in command:
-            record["tests"][SHARED_SKIP] = "heavy"
-        if code and record.get("started") and not record.get("completed"):
-            record["exitCode"] = code
-    write_report(WORK / "shared.json", {"exitCode": code, "targets": list(records.values())})
-    return code
-
-
 def combined_report(plan, phases, source_sha, runner_os):
     report = {**plan, "executedSha": source_sha, "os": runner_os, "phases": phases}
     targets = [target for phase in phases.values() if phase for target in phase["targets"]]
@@ -278,10 +178,8 @@ def finish():
         return
     try:
         plan = json.loads(os.environ["MON_RUST_SHADOW_PLAN"])
-        phases = {}
-        for phase in ("shared", "quick"):
-            source = WORK / f"{phase}.json"
-            phases[phase] = json.loads(source.read_text(encoding="utf-8")) if source.is_file() else None
+        source = WORK / "quick.json"
+        phases = {"quick": json.loads(source.read_text(encoding="utf-8")) if source.is_file() else None}
         source_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True, timeout=10).strip()
         report = combined_report(plan, phases, source_sha, os.environ.get("RUNNER_OS"))
         write_report(RESULTS, report)
@@ -294,13 +192,10 @@ def finish():
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
-    if argv[:1] == ["shared"] and len(argv) > 1:
-        # Everything after the phase is the command, including its own "--".
-        return run_shared(argv[1:])
     if argv == ["finish"]:
         finish()
         return 0
-    print("usage: mon_ci_rust_shadow.py shared COMMAND... | finish", file=sys.stderr)
+    print("usage: mon_ci_rust_shadow.py finish", file=sys.stderr)
     return 2
 
 
