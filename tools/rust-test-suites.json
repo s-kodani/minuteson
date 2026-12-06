@@ -296,6 +296,74 @@
     {
       "name": "recording_segments::tests::four_hour_raw_prefix_exceeds_legacy_chunk_count_without_unbounded_descriptors",
       "reason": "Synthetic four-hour raw prefix in mon-media; CI quick has always left it to full validation."
+    },
+    {
+      "name": "storage::deletion::models::startup::tests::model_startup_completed_scan_retains_invalid_ids_and_walks_large_history",
+      "reason": "Brought to Windows by #296; 16.6 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_model_renewal_tests::model_deletion_renewal_generation_bound_is_enforced_without_replacing_evidence",
+      "reason": "Brought to Windows by #296; 9.9 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "data_controller::audio_deletion_tests::long_audio_controller_ancestral_remaining_path_is_paged_and_cold_resumed",
+      "reason": "Brought to Windows by #296; 9.8 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "data_controller::audio_deletion_tests::audio_controller_ancestral_remaining_path_is_paged_and_requires_new_explicit_choice",
+      "reason": "Brought to Windows by #296; 8.6 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_model_renewal_tests::model_deletion_renewal_sigkill_at_audit_boundaries_is_atomic_and_preserves_original",
+      "reason": "Brought to Windows by #296; 8.1 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_model_removal_tests::model_deletion_body_cancellation_and_cold_resume_at_every_journal_boundary",
+      "reason": "Brought to Windows by #296; 6.9 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::voice_backup::retained::current_speaker_person_and_voice_links_keep_shared_identity_and_match_states",
+      "reason": "Brought to Windows by #296; 6.6 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage::deletion::removal::tests::file_removal_sigkill_at_eight_boundaries_reopens_and_finishes_without_touching_other_data",
+      "reason": "Brought to Windows by #296; 6.4 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_model_renewal_tests::model_deletion_renewal_sigkill_resumes_reserved_files_from_saved_new_scope",
+      "reason": "Brought to Windows by #296; 6.2 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_model_removal_tests::model_deletion_body_process_sigkill_resumes_every_persisted_boundary_without_history_loss",
+      "reason": "Brought to Windows by #296; 5.6 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "data_controller::audio_deletion_tests::audio_controller_completed_reappearance_uses_source_admission_then_new_saved_operation",
+      "reason": "Brought to Windows by #296; 5.3 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::hosted_admission::storage_integration_tests_retained_backup_deleted_audio_tests::deleted_audio_current_documents_roundtrip_three_times_with_available_neighbor_and_replay",
+      "reason": "Brought to Windows by #296; 5.1 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_audio_removal_tests::audio_removal_preserves_all_text_rows_manifests_directories_external_and_neighbor_files",
+      "reason": "Brought to Windows by #296; 5.1 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_model_renewal_tests::model_deletion_renewal_completed_cancel_and_cancelled_lease_do_not_leave_a_phantom_fence",
+      "reason": "Brought to Windows by #296; 4.9 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "storage_integration_tests::hosted_admission::storage_integration_tests_retained_backup_deleted_audio_tests::deleted_audio_reappeared_body_link_or_parent_is_never_silently_omitted",
+      "reason": "Brought to Windows by #296; 4.7 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "bootstrap::move_recovery::tests::pending_review_changed_copied_bytes_and_control_file_are_never_overwritten",
+      "reason": "Brought to Windows by #296; 4.3 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
+    },
+    {
+      "name": "data_controller::audio_deletion_tests::audio_controller_remaining_availability_reappearance_and_unsafe_links",
+      "reason": "Brought to Windows by #296; 4.1 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
     }
   ]
 }
