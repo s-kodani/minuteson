@@ -25,7 +25,7 @@ on:
         type: boolean
         default: false
       seed_windows_runtime_cache:
-        description: 'Stage a newly built Windows runtime for Release candidate to attest'
+        description: 'Stage a newly built Windows runtime for a main Release candidate or nightly run to attest'
         type: boolean
         default: false
   pull_request:
@@ -150,9 +150,6 @@ jobs:
         with:
           ref: ${{ inputs.source_ref || github.sha }}
           persist-credentials: false
-      - name: Configure scoped Windows CI exclusions
-        if: runner.os == 'Windows'
-        run: tools/configure-windows-ci.ps1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -332,9 +329,6 @@ jobs:
         with:
           ref: ${{ inputs.source_ref || github.sha }}
           persist-credentials: false
-      - name: Configure scoped Windows CI exclusions
-        if: runner.os == 'Windows'
-        run: tools/configure-windows-ci.ps1 -ReportDevDrive
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: matrix.scope == 'desktop' || (matrix.scope == 'updater' && runner.os == 'macOS')
         with:
@@ -687,12 +681,12 @@ jobs:
             .cache/windows-runtime/downloads
           key: ${{ steps.native_downloads.outputs.cache-primary-key }}
       - name: Stage the newly built Windows runtime for attestation
-        if: success() && inputs.seed_windows_runtime_cache && env.MON_BUILD_RELEASE == 'true' && inputs.source_ref == github.sha && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.workflow == 'Release candidate' && runner.os == 'Windows' && steps.windows_preparation.outputs.runtime-cache == 'built'
+        if: success() && inputs.seed_windows_runtime_cache && inputs.source_ref == github.sha && github.ref == 'refs/heads/main' && ((github.workflow == 'Release candidate' && github.event_name == 'workflow_dispatch') || (github.workflow == 'Desktop full validation' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))) && runner.os == 'Windows' && steps.windows_preparation.outputs.runtime-cache == 'built'
         env:
           MON_WINDOWS_RUNTIME_CACHE_KEY: ${{ steps.windows_runtime_key.outputs.package-key }}
         run: python tools/mon_windows_runtime_cache.py stage $env:MON_WINDOWS_RUNTIME_CACHE_KEY
       - name: Upload the unsigned Windows runtime for same-run attestation
-        if: success() && inputs.seed_windows_runtime_cache && env.MON_BUILD_RELEASE == 'true' && inputs.source_ref == github.sha && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.workflow == 'Release candidate' && runner.os == 'Windows' && steps.windows_preparation.outputs.runtime-cache == 'built'
+        if: success() && inputs.seed_windows_runtime_cache && inputs.source_ref == github.sha && github.ref == 'refs/heads/main' && ((github.workflow == 'Release candidate' && github.event_name == 'workflow_dispatch') || (github.workflow == 'Desktop full validation' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))) && runner.os == 'Windows' && steps.windows_preparation.outputs.runtime-cache == 'built'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-runtime-cache-input-${{ github.run_attempt }}

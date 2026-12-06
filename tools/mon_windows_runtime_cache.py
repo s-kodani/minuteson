@@ -12,10 +12,17 @@ import time
 
 import mon_windows_preparation as preparation
 import mon_windows_runtime as runtime
-from mon_store_provenance import certificate_identity, OIDC_ISSUER, WORKFLOW
+from mon_store_provenance import certificate_identity, OIDC_ISSUER
 
 CACHE = runtime.ROOT / 'output/ci-windows-runtime'
 MARKER = 'recipe-key'
+# The reusable workflow that signs, and the main workflows allowed to run it
+# with the events each of them publishes from.
+PUBLISHER = '.github/workflows/windows-runtime-cache.yml'
+PRODUCERS = {
+    '.github/workflows/release-build.yml': ('workflow_dispatch',),
+    '.github/workflows/desktop-daily.yml': ('schedule', 'workflow_dispatch'),
+}
 REQUIRED = tuple(name.removeprefix('.cache/windows-runtime/package/') for name in preparation.REQUIRED
                  if name.startswith('.cache/windows-runtime/package/'))
 
@@ -46,7 +53,7 @@ def verify_attestation(archive, bundle, repository, repository_id):
         raise ValueError('Runtime cache archive or attestation bundle is missing')
     # Use the embedded bundle and GitHub CLI trust roots. Pull requests use
     # the same checks as main without an attestation write permission.
-    identity = f'https://github.com/{repository}/{WORKFLOW}@refs/heads/main'
+    identity = f'https://github.com/{repository}/{PUBLISHER}@refs/heads/main'
     result = subprocess.run([
         'gh', 'attestation', 'verify', str(archive), '--bundle', str(bundle),
         '--repo', repository, '--hostname', 'github.com', '--cert-identity', identity,
@@ -57,10 +64,14 @@ def verify_attestation(archive, bundle, repository, repository_id):
     if not isinstance(verified, list) or len(verified) != 1:
         raise ValueError('Expected one verified Windows runtime attestation')
     attestation = verified[0]
-    event = attestation['verificationResult']['signature']['certificate']['buildTrigger']
-    if event not in ('push', 'workflow_dispatch'):
-        raise ValueError('Unexpected Windows runtime producer event')
-    certificate_identity(attestation, repository, repository_id, runtime.digest(archive), event)
+    certificate = attestation['verificationResult']['signature']['certificate']
+    event = certificate['buildTrigger']
+    caller = next((path for path, events in PRODUCERS.items() if event in events
+                   and certificate['buildConfigURI'] == f'https://github.com/{repository}/{path}@refs/heads/main'), None)
+    if caller is None:
+        raise ValueError('Unexpected Windows runtime producer')
+    certificate_identity(attestation, repository, repository_id, runtime.digest(archive), event,
+                         signer=PUBLISHER, config=caller)
 
 
 def extract_package(archive, pending, key):
