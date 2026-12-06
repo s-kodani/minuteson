@@ -1,25 +1,62 @@
 use super::*;
 use crate::local_engine::resident::tests::{fixture as worker_fixture, Admission};
+use mon_test_worker::{Condition, Rule, Step};
 use serde_json::json;
 
-const WORKER: &str = r#"import json,pathlib,sys
-root=pathlib.Path(__file__).parents[2]
-for line in sys.stdin:
- r=json.loads(line)
- if r['op']=='shutdown': break
- if r['op']=='init':
-  print(json.dumps({'protocol':1,'id':r['id'],'op':'ready','message':'canonical_pcm_range_v1'}),flush=True)
-  continue
- args=r['args']
- first=args[args.index('--mon-first-frame')+1]
- with (root/'window-starts').open('a') as history: history.write(first+'\n')
- if first!='0' and (root/'fail-second-window').exists():
-  print(json.dumps({'protocol':1,'id':r['id'],'op':'error','message':'fixture failure'}),flush=True)
-  break
- result={'model':{'multilingual':True},'params':{'model':args[args.index('--model')+1],'language':'ja','translate':False},'transcription':[{'offsets':{'from':2500,'to':3000},'text':'点検日です'}]}
- pathlib.Path(r['directory'],'result.json').write_text(json.dumps(result))
- print(json.dumps({'protocol':1,'id':r['id'],'op':'done'}),flush=True)
-"#;
+/// A resident whisper runtime. It records each window's first frame in the data root (two
+/// levels above the runtime's folder) and fails the second window when
+/// `fail-second-window` exists there.
+fn worker() -> Vec<Step> {
+    let reply = |op: &str| Step::Reply {
+        json: json!({"protocol": 1, "id": "{request:id}", "op": op}),
+    };
+    vec![Step::JsonLines {
+        rules: vec![
+            Rule {
+                op: "shutdown".into(),
+                steps: vec![Step::Exit { code: 0 }],
+            },
+            Rule {
+                op: "init".into(),
+                steps: vec![Step::Reply {
+                    json: json!({"protocol": 1, "id": "{request:id}", "op": "ready", "message": "canonical_pcm_range_v1"}),
+                }],
+            },
+            Rule {
+                op: "*".into(),
+                steps: vec![
+                    Step::AppendFile {
+                        path: "{exe_dir}/../../window-starts".into(),
+                        text: "{request_arg:--mon-first-frame}\n".into(),
+                    },
+                    Step::If {
+                        condition: Condition::All(vec![
+                            Condition::Not(Box::new(Condition::RequestArgEquals {
+                                option: "--mon-first-frame".into(),
+                                value: "0".into(),
+                            })),
+                            Condition::Exists {
+                                path: "{exe_dir}/../../fail-second-window".into(),
+                            },
+                        ]),
+                        then: vec![
+                            Step::Reply {
+                                json: json!({"protocol": 1, "id": "{request:id}", "op": "error", "message": "fixture failure"}),
+                            },
+                            Step::Exit { code: 0 },
+                        ],
+                        otherwise: vec![],
+                    },
+                    Step::WriteFile {
+                        path: "{request:directory}/result.json".into(),
+                        text: r#"{"model": {"multilingual": true}, "params": {"model": "{json_request_arg:--model}", "language": "ja", "translate": false}, "transcription": [{"offsets": {"from": 2500, "to": 3000}, "text": "点検日です"}]}"#.into(),
+                    },
+                    reply("done"),
+                ],
+            },
+        ],
+    }]
+}
 
 pub fn new_jobs_still_freeze_v4_for_whisper_and_reazon_speech() {
     use mon_models::{engine::asr::BackendBinding, manifest::TRANSDUCER};
@@ -82,13 +119,13 @@ fn fingerprint_bytes(fingerprint: &Fingerprint) -> serde_json::Value {
 // 音声のIDやパスは、このテストで払い出された値を使う。
 fn assert_original_spec(storage: &Storage, meeting: &str, config: &AsrConfig, job: &JobSnapshot) {
     let (source, known) = storage.recorded_analysis_input(meeting).unwrap();
-    let worker_file = format!("#!/usr/bin/python3\n{WORKER}");
+    let worker_file = mon_test_worker::executable_bytes(&worker());
     let worker = json!({
         "protocol": 1,
         "engine": "whisper",
-        "name": "mon-whisper-worker",
+        "name": format!("mon-whisper-worker{}", std::env::consts::EXE_SUFFIX),
         "bytes": worker_file.len(),
-        "sha256": mon_core::hash::sha256_hex(worker_file.as_bytes()),
+        "sha256": mon_core::hash::sha256_hex(&worker_file),
     });
     let mut parameters = json!({
         "optimizationVersion": 1,
@@ -147,7 +184,7 @@ fn assert_original_spec(storage: &Storage, meeting: &str, config: &AsrConfig, jo
 }
 
 pub fn v4_fixed_bytes_cold_resume_and_retry_preserve_edited_results() {
-    let (_tmp, root, runtime) = worker_fixture(WORKER);
+    let (_tmp, root, runtime) = worker_fixture(&worker());
     let (storage, meeting, config) = fixture(&root, 124);
     let admission = Admission::enter(runtime.clone());
     let job = enqueue(&storage, &meeting, "v4-resume", config.clone(), "standard").unwrap();

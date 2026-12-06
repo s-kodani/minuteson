@@ -20,8 +20,8 @@ pub use crate::storage::test_support::{
     delete_meeting_audio_with_admission, never_cancelled, saved_meeting, saved_probe_fixture,
 };
 
-#[cfg(all(any(test, feature = "test-support"), unix))]
-pub use crate::storage::test_support::worker_script;
+#[cfg(any(test, feature = "test-support"))]
+pub use crate::storage::test_support::fake_worker;
 
 #[cfg(feature = "test-support")]
 pub use crate::storage::imports::tests::pending_wav;
@@ -76,7 +76,7 @@ pub mod wav_receipts {
     pub use crate::storage::recordings::wav::receipts::test_support::*;
 }
 
-#[cfg(all(any(test, feature = "test-support"), unix))]
+#[cfg(any(test, feature = "test-support"))]
 pub use crate::storage::test_support::diarization;
 
 #[cfg(all(any(unix, windows), feature = "test-support"))]
@@ -89,7 +89,7 @@ pub mod wav_relocation {
     pub use crate::storage::backup::wav_relocation_support::*;
 }
 
-#[cfg(all(unix, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 pub use crate::storage::test_support::analysis_flow;
 
 #[cfg(all(any(unix, windows), feature = "test-support"))]

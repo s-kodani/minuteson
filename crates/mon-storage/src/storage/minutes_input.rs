@@ -53,7 +53,7 @@ impl Storage {
         })
     }
     // Historical database fixtures only; the product admits Markdown jobs.
-    #[cfg(any(test, all(unix, feature = "test-support")))]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn enqueue_minutes_job(
         &self,
         request: MinutesJobRequest,
@@ -69,7 +69,7 @@ impl Storage {
         })
     }
 
-    #[cfg(any(test, all(unix, feature = "test-support")))]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn enqueue_minutes_job_configured(
         &self,
         request: MinutesJobRequest,

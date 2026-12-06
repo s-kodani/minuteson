@@ -2,13 +2,29 @@
 //!
 //! A test calls [`install`] to copy the built `mon-test-worker` executable under
 //! the name the product launches (`llama-completion`, `fake-worker`, ...). The
-//! copy reads the steps stored next to it and runs them, so a test needs no shell
+//! copy reads the steps appended to it and runs them, so a test needs no shell
 //! or Python script. The executable is a separate target of this package, built by
 //! `cargo build -p mon-test-worker --locked` (see docs/guides/testing.md).
 //!
-//! Paths and texts in the steps may contain `{worker_file}` and `{unit_dir}`, which
-//! [`Step::WorkerFile`] sets from the arguments the product passed, as a real worker
-//! finds where to write from its absolute input path.
+//! Paths and texts in the steps may contain placeholders:
+//! - `{worker_file}` and `{unit_dir}`, which [`Step::WorkerFile`] sets from the arguments
+//!   the product passed, as a real worker finds where to write from its absolute input path;
+//! - `{arg:OPTION}` (`{json_arg:OPTION}` escaped for a JSON string), the argument after
+//!   `OPTION`, or with `OPTION` ending in `=` the rest of the argument `OPTION...`;
+//! - `{span_us:FIRST,END}`, the microseconds between the 16 kHz frames after the options
+//!   `FIRST` and `END`;
+//! - `{request:FIELD}` and `{request_arg:OPTION}`, a field of the JSON request that
+//!   [`Step::ReadRequest`] or [`Step::JsonLines`] read, and the value after `OPTION` in its
+//!   `args` (`{json_request_arg:OPTION}` escaped for a JSON string);
+//! - `{exe_dir}`, the folder of the running fake (a resident runtime finds its data root
+//!   above it);
+//! - `{pid}`, `{json_cwd}` (the working directory escaped for a JSON string) and
+//!   `{written_bytes}` (the size of the last [`Step::WriteFile`]).
+//!
+//! [`Step::Reply`] writes one JSON line; a string in it that is exactly `{request:FIELD}`,
+//! `{request:FIELD+1}`, `{written_bytes}` or `{written_bytes+1}` becomes that JSON value.
+
+mod minutes;
 
 use std::path::{Path, PathBuf};
 
@@ -72,6 +88,39 @@ pub enum Step {
         value: String,
         code: i32,
     },
+    /// Run `then` when the condition holds, else `otherwise`.
+    If {
+        condition: Condition,
+        then: Vec<Step>,
+        #[serde(default)]
+        otherwise: Vec<Step>,
+    },
+    /// Read one JSON request line from standard input. Exit with the code when input ends.
+    ReadRequest { code: i32 },
+    /// Answer JSON request lines from standard input until it ends. Each request runs the
+    /// steps of the first rule for its `op` (`"*"` matches any).
+    JsonLines { rules: Vec<Rule> },
+    /// Write one JSON line to standard output (see the placeholders above).
+    Reply { json: serde_json::Value },
+    /// Exit with the code unless the request's field equals `value`.
+    RequireRequest {
+        field: String,
+        value: serde_json::Value,
+        code: i32,
+    },
+    /// Exit with the code when the request has the field.
+    RequireNoRequestField { field: String, code: i32 },
+    /// Exit with the code unless the request's field is an absolute path.
+    RequireAbsoluteRequestPath { field: String, code: i32 },
+    /// Rename the file `from` to `to`, replacing `to`.
+    Rename { from: PathBuf, to: PathBuf },
+    /// Create a hard link `to` for the file `from`.
+    HardLink { from: PathBuf, to: PathBuf },
+    /// Read standard input until it ends.
+    DrainStdin,
+    /// The minutes generation model: read the llama.cpp arguments, check the prompt,
+    /// schema and system prompt of the `kind` of test, and print its JSON result.
+    MinutesModel { kind: String },
     /// Run the steps `times` times, or forever without `times`.
     Repeat {
         times: Option<u32>,
@@ -81,6 +130,33 @@ pub enum Step {
     Exit { code: i32 },
     /// Never return. A test ends the process with `Child::kill`.
     Hang,
+}
+
+/// A test of [`Step::If`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Condition {
+    /// The file exists.
+    Exists { path: PathBuf },
+    /// The argument is present.
+    ArgPresent { arg: String },
+    /// The argument after `option` is `value`.
+    ArgEquals { option: String, value: String },
+    /// An argument contains the text.
+    ArgContains { text: String },
+    /// The value after `option` in the request's `args` is `value`.
+    RequestArgEquals { option: String, value: String },
+    /// The condition does not hold.
+    Not(Box<Condition>),
+    /// Every condition holds.
+    All(Vec<Condition>),
+}
+
+/// The steps for the JSON requests whose `op` is `op` (`"*"` matches any).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rule {
+    pub op: String,
+    pub steps: Vec<Step>,
 }
 
 /// The marker after the steps that `install` appends to the copied executable. The
@@ -138,18 +214,49 @@ fn warm_up(executable: &Path) {
     assert!(status.success(), "the fake worker did not start: {status}");
 }
 
+/// The bytes of a fake worker with the steps. A test that records an executable's size
+/// and SHA-256 before placing it (a resident runtime, for example) uses these bytes.
+pub fn executable_bytes(steps: &[Step]) -> Vec<u8> {
+    let mut bytes = std::fs::read(built_worker()).expect("read the fake worker");
+    append_steps(&mut bytes, steps);
+    bytes
+}
+
+/// Write the fake worker to exactly `path`, without adding the executable suffix: the
+/// product chose the name. Returns the path.
+pub fn install_at(path: &Path, steps: &[Step]) -> PathBuf {
+    std::fs::write(path, executable_bytes(steps)).expect("write the fake worker");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
+            .expect("make the fake worker executable");
+    }
+    warm_up(path);
+    path.to_path_buf()
+}
+
+fn append_steps(bytes: &mut Vec<u8>, steps: &[Step]) {
+    let json = serde_json::to_vec(steps).expect("serialize the steps");
+    bytes.extend_from_slice(&json);
+    bytes.extend_from_slice(&(json.len() as u64).to_le_bytes());
+    bytes.extend_from_slice(MAGIC);
+}
+
 /// Replace the steps of an installed worker, as a test rewrites a fake script in place.
 pub fn set_steps(executable: &Path, steps: &[Step]) {
     set_steps_from(&built_worker(), executable, steps);
     warm_up(executable);
 }
 
+/// The steps of an installed worker, as a test reads a fake script to wrap it.
+pub fn steps(executable: &Path) -> Vec<Step> {
+    read_steps(executable).expect("read the fake worker's steps")
+}
+
 fn set_steps_from(source: &Path, destination: &Path, steps: &[Step]) {
     let mut bytes = std::fs::read(source).expect("read the fake worker");
-    let json = serde_json::to_vec(steps).expect("serialize the steps");
-    bytes.extend_from_slice(&json);
-    bytes.extend_from_slice(&(json.len() as u64).to_le_bytes());
-    bytes.extend_from_slice(MAGIC);
+    append_steps(&mut bytes, steps);
     std::fs::write(destination, bytes).expect("write the fake worker");
 }
 
@@ -172,6 +279,8 @@ struct Context {
     worker_file: Option<String>,
     unit_dir: Option<String>,
     arguments: Vec<String>,
+    request: Option<serde_json::Value>,
+    written: Option<usize>,
 }
 
 impl Context {
@@ -206,8 +315,71 @@ impl Context {
         out.push_str(rest);
         out
     }
+    fn request_text(&self, field: &str) -> String {
+        match self.request.as_ref().and_then(|request| request.get(field)) {
+            Some(serde_json::Value::String(text)) => text.clone(),
+            Some(other) => other.to_string(),
+            None => String::new(),
+        }
+    }
+    fn request_arg(&self, option: &str) -> String {
+        let args: Vec<String> = self
+            .request
+            .as_ref()
+            .and_then(|request| request.get("args"))
+            .and_then(|args| serde_json::from_value(args.clone()).ok())
+            .unwrap_or_default();
+        argument_after(option, &args).unwrap_or_default().to_owned()
+    }
+    /// Replace each `{name:VALUE}` placeholder of the given name through `resolve`.
+    fn named(value: &str, name: &str, resolve: impl Fn(&str) -> String) -> String {
+        let marker = format!("{{{name}:");
+        let mut out = String::new();
+        let mut rest = value;
+        while let Some(start) = rest.find(&marker) {
+            let after = &rest[start + marker.len()..];
+            let Some(end) = after.find('}') else {
+                break;
+            };
+            out.push_str(&rest[..start]);
+            out.push_str(&resolve(&after[..end]));
+            rest = &after[end + 1..];
+        }
+        out.push_str(rest);
+        out
+    }
     fn text(&self, value: &str) -> String {
         let mut value = self.arguments(value);
+        value = Self::named(&value, "request", |field| self.request_text(field));
+        value = Self::named(&value, "json_request_arg", |option| {
+            let quoted =
+                serde_json::to_string(&self.request_arg(option)).expect("quote an argument");
+            quoted[1..quoted.len() - 1].to_owned()
+        });
+        value = Self::named(&value, "request_arg", |option| self.request_arg(option));
+        value = Self::named(&value, "span_us", |options| {
+            let frame = |option: &str| -> i64 {
+                argument_after(option, &self.arguments)
+                    .and_then(|frame| frame.parse().ok())
+                    .unwrap_or_default()
+            };
+            let (first, end) = options.split_once(',').unwrap_or((options, ""));
+            ((frame(end) - frame(first)) * 1_000_000 / 16_000).to_string()
+        });
+        value = value.replace("{pid}", &std::process::id().to_string());
+        if value.contains("{exe_dir}") {
+            let exe = std::env::current_exe().unwrap_or_default();
+            let dir = exe.parent().map(Path::to_path_buf).unwrap_or_default();
+            value = value.replace("{exe_dir}", &dir.to_string_lossy());
+        }
+        if value.contains("{json_cwd}") {
+            let cwd = std::env::current_dir().unwrap_or_default();
+            let quoted = serde_json::to_string(&cwd.to_string_lossy()).expect("quote a path");
+            value = value.replace("{json_cwd}", &quoted[1..quoted.len() - 1]);
+        }
+        if let Some(written) = self.written {
+            value = value.replace("{written_bytes}", &written.to_string());
+        }
         if let Some(file) = &self.worker_file {
             value = value.replace("{worker_file}", file);
         }
@@ -237,7 +409,81 @@ impl Context {
     }
 }
 
+impl Context {
+    /// Substitute the placeholders in a JSON reply.
+    fn reply(&self, value: &serde_json::Value) -> serde_json::Value {
+        use serde_json::Value;
+        match value {
+            Value::String(text) => {
+                if let Some(field) = text
+                    .strip_prefix("{request:")
+                    .and_then(|rest| rest.strip_suffix('}'))
+                {
+                    let (field, plus_one) = match field.strip_suffix("+1") {
+                        Some(field) => (field, true),
+                        None => (field, false),
+                    };
+                    let found = self
+                        .request
+                        .as_ref()
+                        .and_then(|request| request.get(field))
+                        .cloned()
+                        .unwrap_or(Value::Null);
+                    return match (plus_one, found.as_i64()) {
+                        (true, Some(number)) => Value::from(number + 1),
+                        _ => found,
+                    };
+                }
+                match text.as_str() {
+                    "{written_bytes}" => Value::from(self.written.unwrap_or(0)),
+                    "{written_bytes+1}" => Value::from(self.written.unwrap_or(0) + 1),
+                    _ => Value::String(self.text(text)),
+                }
+            }
+            Value::Array(items) => {
+                Value::Array(items.iter().map(|item| self.reply(item)).collect())
+            }
+            Value::Object(fields) => Value::Object(
+                fields
+                    .iter()
+                    .map(|(key, item)| (key.clone(), self.reply(item)))
+                    .collect(),
+            ),
+            other => other.clone(),
+        }
+    }
+    fn holds(&self, condition: &Condition, arguments: &[String]) -> bool {
+        match condition {
+            Condition::Exists { path } => self.path(path).exists(),
+            Condition::ArgPresent { arg } => arguments.iter().any(|argument| argument == arg),
+            Condition::ArgContains { text } => arguments
+                .iter()
+                .any(|argument| argument.contains(text.as_str())),
+            Condition::ArgEquals { option, value } => {
+                argument_after(option, arguments) == Some(value.as_str())
+            }
+            Condition::RequestArgEquals { option, value } => self.request_arg(option) == *value,
+            Condition::Not(inner) => !self.holds(inner, arguments),
+            Condition::All(all) => all.iter().all(|inner| self.holds(inner, arguments)),
+        }
+    }
+}
+
+/// One line of standard input, without its line break; `None` when input ends.
+fn read_line() -> Option<String> {
+    let mut line = String::new();
+    match std::io::stdin().read_line(&mut line) {
+        Ok(0) | Err(_) => None,
+        Ok(_) => Some(line.trim_end_matches(['\r', '\n']).to_owned()),
+    }
+}
+
 fn argument_after<'a>(option: &str, arguments: &'a [String]) -> Option<&'a str> {
+    if option.ends_with('=') {
+        return arguments
+            .iter()
+            .find_map(|argument| argument.strip_prefix(option));
+    }
     arguments
         .iter()
         .position(|argument| argument == option)
@@ -344,7 +590,9 @@ fn run_steps(steps: &[Step], arguments: &[String], context: &mut Context) -> Opt
                 err.flush().expect("flush standard error");
             }
             Step::WriteFile { path, text } => {
-                std::fs::write(context.path(&path), context.text(&text)).expect("write a file")
+                let text = context.text(&text);
+                std::fs::write(context.path(&path), &text).expect("write a file");
+                context.written = Some(text.len());
             }
             Step::AppendFile { path, text } => {
                 std::fs::OpenOptions::new()
@@ -438,6 +686,90 @@ fn run_steps(steps: &[Step], arguments: &[String], context: &mut Context) -> Opt
                     return Some(code);
                 }
             }
+            Step::If {
+                condition,
+                then,
+                otherwise,
+            } => {
+                let steps = if context.holds(&condition, arguments) {
+                    then
+                } else {
+                    otherwise
+                };
+                if let Some(code) = run_steps(&steps, arguments, context) {
+                    return Some(code);
+                }
+            }
+            Step::ReadRequest { code } => {
+                let Some(line) = read_line() else {
+                    return Some(code);
+                };
+                context.request = Some(serde_json::from_str(&line).expect("parse a request"));
+            }
+            Step::JsonLines { rules } => {
+                while let Some(line) = read_line() {
+                    if line.trim().is_empty() {
+                        continue;
+                    }
+                    let request: serde_json::Value =
+                        serde_json::from_str(&line).expect("parse a request");
+                    let op = request
+                        .get("op")
+                        .and_then(|op| op.as_str())
+                        .unwrap_or_default()
+                        .to_owned();
+                    context.request = Some(request);
+                    if let Some(rule) = rules.iter().find(|rule| rule.op == op || rule.op == "*") {
+                        if let Some(code) = run_steps(&rule.steps, arguments, context) {
+                            return Some(code);
+                        }
+                    }
+                }
+            }
+            Step::Reply { json } => {
+                let mut out = std::io::stdout();
+                let line = serde_json::to_string(&context.reply(&json)).expect("serialize a reply");
+                // The reader may have stopped; a real worker would end on the broken pipe.
+                if writeln!(out, "{line}").and_then(|_| out.flush()).is_err() {
+                    return Some(1);
+                }
+            }
+            Step::RequireRequest { field, value, code } => {
+                let found = context
+                    .request
+                    .as_ref()
+                    .and_then(|request| request.get(&field));
+                if found != Some(&value) {
+                    eprintln!("mon-test-worker: request {field} is {found:?}, not {value}");
+                    return Some(code);
+                }
+            }
+            Step::RequireNoRequestField { field, code } => {
+                if context
+                    .request
+                    .as_ref()
+                    .is_some_and(|request| request.get(&field).is_some())
+                {
+                    eprintln!("mon-test-worker: request has {field}");
+                    return Some(code);
+                }
+            }
+            Step::RequireAbsoluteRequestPath { field, code } => {
+                if !Path::new(&context.request_text(&field)).is_absolute() {
+                    eprintln!("mon-test-worker: request {field} is not absolute");
+                    return Some(code);
+                }
+            }
+            Step::Rename { from, to } => {
+                std::fs::rename(context.path(&from), context.path(&to)).expect("rename a file")
+            }
+            Step::HardLink { from, to } => {
+                std::fs::hard_link(context.path(&from), context.path(&to)).expect("hard link")
+            }
+            Step::DrainStdin => {
+                let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+            }
+            Step::MinutesModel { kind } => return Some(minutes::run(&kind, arguments)),
             Step::Repeat { times, steps } => {
                 let mut done = 0;
                 while times.is_none_or(|times| done < times) {

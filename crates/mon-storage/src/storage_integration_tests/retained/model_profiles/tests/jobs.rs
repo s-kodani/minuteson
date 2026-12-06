@@ -304,7 +304,7 @@ pub fn managed_jobs_current_model_vad_executable_library_manifest_and_trial_arti
     for target in [
         "model.bin",
         "vad.bin",
-        "engine-cli",
+        super::ENGINE_CLI,
         "lib/whisper-runtime.dylib",
         "mon-model.json",
         "trial",

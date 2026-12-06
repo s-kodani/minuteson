@@ -39,11 +39,11 @@ pub mod analysis_worker {
 /// Stand-ins that forward retained storage tests to the implementations above this
 /// crate. The product build does not enable `test-support`, so these modules stay
 /// out of the app binary.
-#[cfg(all(feature = "test-support", unix))]
+#[cfg(feature = "test-support")]
 pub mod desktop_suite;
 #[cfg(all(feature = "test-support", target_os = "macos"))]
 pub(crate) use desktop_suite::bootstrap;
-#[cfg(all(feature = "test-support", unix))]
+#[cfg(feature = "test-support")]
 pub(crate) use desktop_suite::{
     analysis_flow, diarization, generation, local_engine, model_application, model_compatibility,
     transcription,

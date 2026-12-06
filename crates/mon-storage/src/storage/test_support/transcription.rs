@@ -2,7 +2,7 @@ use crate::storage::*;
 use mon_media::test_support::caf_fixture;
 use mon_models::engine::asr::AsrConfig;
 use mon_native::file_verification::Fingerprint;
-use std::os::unix::fs::PermissionsExt;
+use mon_test_worker::Step;
 
 pub fn pending_fixture(root: &Path, seconds: i64) -> (Storage, String, AsrConfig) {
     let storage = Storage::open(root.to_owned()).unwrap();
@@ -49,20 +49,19 @@ pub fn pending_fixture(root: &Path, seconds: i64) -> (Storage, String, AsrConfig
     db.execute("INSERT INTO audio_chunks (id, meeting_id, track_id, file_asset_id, sequence, start_us, end_us, frame_count, sample_rate, channels, state, created_at) VALUES ('chunk', ?1, 'track', ?2, 0, 0, ?3, ?4, 16000, 1, 'ready', 0)", params![meeting.id, audio.id, seconds * 1_000_000, seconds * 16_000]).unwrap();
     drop(db);
     let model_path = root.join("model.bin");
-    let cli_path = root.join("fake-cli");
     std::fs::write(&model_path, b"model").unwrap();
     let model_path = model_path.canonicalize().unwrap();
     let json = serde_json::json!({"model":{"multilingual":true},"params":{"model":model_path,"language":"ja","translate":false},"transcription":[{"offsets":{"from":2500,"to":3000},"text":"点検日です"}]}).to_string();
     // A protocol fixture, not a speech recognizer or a quality claim.
-    std::fs::write(
-        &cli_path,
-        crate::storage::test_support::worker_script(
-            "--output-file",
-            &format!("printf '%s' '{json}' > \"$worker_file.json\""),
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&cli_path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let cli_path = crate::storage::test_support::fake_worker(
+        root,
+        "fake-cli",
+        "--output-file",
+        &[Step::WriteFile {
+            path: "{worker_file}.json".into(),
+            text: json,
+        }],
+    );
     let config = AsrConfig {
         backend: None,
         executable: Fingerprint::capture(&cli_path, &crate::storage::test_support::never_cancelled)

@@ -10,14 +10,10 @@ use mon_storage::test_support::{
     speaker_completion::{ManualSpeaker, SpeakerMerge, SplitPart, UtteranceEdit, UtteranceSplit},
     voice::SpeakerNameEdit,
 };
+use mon_test_worker::{Condition, Step};
 use serde_json::{json, Value};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
-
-fn quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
-}
 
 #[test]
 fn manual_split_ranges_text_original_scope_and_explicit_unknown_survive_reinference_candidate() {
@@ -282,7 +278,7 @@ pub(super) fn fixture(
     };
     let segmentation = root.join("segmentation.onnx");
     let embedding = root.join("embedding.onnx");
-    let cli = root.join("diarization-cli");
+    let cli = root.join(format!("diarization-cli{}", std::env::consts::EXE_SUFFIX));
     std::fs::write(&segmentation, b"segmentation").unwrap();
     std::fs::write(&embedding, b"embedding").unwrap();
     std::fs::write(&cli, b"fixture").unwrap();
@@ -313,8 +309,22 @@ pub(super) fn fixture(
     let rows="0.000 -- 4.000 speaker_00\n2.000 -- 3.000 speaker_01\n5.000 -- 6.000 speaker_01\n7.000 -- 8.000 speaker_00\n";
     let auto = format!("{}\nStarted\n{rows}", config.expected_header(None));
     let fixed = format!("{}\nStarted\n{rows}", config.expected_header(Some(3)));
-    std::fs::write(&cli,format!("#!/bin/sh\nprintf x >> {}\nfor arg in \"$@\"; do if test \"$arg\" = '--clustering.num-clusters=3'; then printf '%s' {};exit 0;fi;done\nprintf '%s' {}\n",quote(root.join("cli-calls").to_str().unwrap()),quote(&fixed),quote(&auto))).unwrap();
-    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+    mon_test_worker::install_at(
+        &cli,
+        &[
+            Step::AppendFile {
+                path: root.join("cli-calls"),
+                text: "x".into(),
+            },
+            Step::If {
+                condition: Condition::ArgPresent {
+                    arg: "--clustering.num-clusters=3".into(),
+                },
+                then: vec![Step::Stdout { text: fixed }],
+                otherwise: vec![Step::Stdout { text: auto }],
+            },
+        ],
+    );
     config.executable =
         Fingerprint::capture(&cli, &mon_storage::storage::test_support::never_cancelled).unwrap();
     (storage, meeting, config, request)
@@ -889,14 +899,16 @@ fn recording_and_exit_pause_kill_and_reap_unfinished_whole_track_without_a_check
     for recording in [false, true] {
         let root = tempfile::tempdir().unwrap();
         let (s, _, mut c, r) = fixture(root.path(), false);
-        std::fs::write(
+        mon_test_worker::install_at(
             &c.executable.path,
-            format!(
-                "#!/bin/sh\nprintf '%s\\n' $$ > {}\nexec /bin/sleep 30\n",
-                quote(root.path().join("child.pid").to_str().unwrap())
-            ),
-        )
-        .unwrap();
+            &[
+                Step::WriteFile {
+                    path: root.path().join("child.pid"),
+                    text: "{pid}\n".into(),
+                },
+                Step::SleepMs { millis: 30_000 },
+            ],
+        );
         c.executable = Fingerprint::capture(
             &c.executable.path,
             &mon_storage::storage::test_support::never_cancelled,
@@ -945,13 +957,9 @@ fn recording_and_exit_pause_kill_and_reap_unfinished_whole_track_without_a_check
         assert!(requested_at.get().unwrap().elapsed() < std::time::Duration::from_secs(3));
         let pid = std::fs::read_to_string(root.path().join("child.pid"))
             .expect("native test CLI must start before testing its cancellation");
-        assert!(!std::process::Command::new("/bin/kill")
-            .args(["-0", pid.trim()])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .unwrap()
-            .success());
+        assert!(!mon_native::test_support::process_exists(
+            pid.trim().parse().unwrap()
+        ));
     }
 }
 

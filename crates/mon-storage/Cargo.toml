@@ -9,7 +9,7 @@ publish = false
 workspace = true
 
 [features]
-test-support = ["mon-media/test-support", "mon-native/test-support"]
+test-support = ["mon-media/test-support", "mon-native/test-support", "dep:mon-test-worker"]
 
 [dependencies]
 mon-contracts = { path = "../mon-contracts" }
@@ -17,6 +17,8 @@ mon-core = { path = "../mon-core" }
 mon-media = { path = "../mon-media" }
 mon-models = { path = "../mon-models" }
 mon-native = { path = "../mon-native" }
+# Only the test-support feature, which dev-dependencies enable, uses the fake workers.
+mon-test-worker = { path = "../mon-test-worker", optional = true }
 base64 = "0.22"
 chrono = "0.4"
 rusqlite = { version = "0.43", features = ["bundled", "backup", "hooks"] }
@@ -38,3 +40,4 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage
 [dev-dependencies]
 mon-media = { path = "../mon-media", features = ["test-support"] }
 mon-native = { path = "../mon-native", features = ["test-support"] }
+mon-test-worker = { path = "../mon-test-worker" }

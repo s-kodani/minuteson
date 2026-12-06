@@ -213,3 +213,167 @@ fn waiting_worker_continues_only_after_the_release_file_appears() {
     assert!(output.status.success());
     assert_eq!(output.stdout, b"released");
 }
+
+#[test]
+fn json_lines_answer_each_request_by_its_op_and_substitute_request_fields() {
+    use std::io::Write;
+    let dir = directory();
+    let unit = dir.path().join("unit");
+    std::fs::create_dir(&unit).unwrap();
+    let worker = install(
+        dir.path(),
+        "resident",
+        &[Step::JsonLines {
+            rules: vec![
+                Rule {
+                    op: "shutdown".into(),
+                    steps: vec![Step::Exit { code: 0 }],
+                },
+                Rule {
+                    op: "infer".into(),
+                    steps: vec![
+                        Step::WriteFile {
+                            path: "{request:directory}/first-frame".into(),
+                            text: "{request_arg:--first-frame}".into(),
+                        },
+                        Step::WriteFile {
+                            path: "{request:directory}/model.json".into(),
+                            text: r#"{"model": "{json_request_arg:--model}"}"#.into(),
+                        },
+                        Step::Reply {
+                            json: serde_json::json!({"id": "{request:id}", "op": "done", "pid": "{pid}"}),
+                        },
+                    ],
+                },
+                Rule {
+                    op: "*".into(),
+                    steps: vec![Step::Reply {
+                        json: serde_json::json!({"id": "{request:id+1}", "op": "ready"}),
+                    }],
+                },
+            ],
+        }],
+    );
+    let mut child = Command::new(&worker)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let requests = [
+        serde_json::json!({"id": 1, "op": "init"}),
+        serde_json::json!({"id": 2, "op": "infer", "directory": unit, "args": ["--first-frame", "160", "--model", "a\\b \"c\""]}),
+        serde_json::json!({"id": 3, "op": "shutdown"}),
+    ];
+    for request in &requests {
+        writeln!(input, "{request}").unwrap();
+    }
+    drop(input);
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let replies: Vec<serde_json::Value> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(replies[0], serde_json::json!({"id": 2, "op": "ready"}));
+    assert_eq!(replies[1]["id"], 2);
+    assert_eq!(replies[1]["op"], "done");
+    assert!(replies[1]["pid"].as_str().unwrap().parse::<u32>().is_ok());
+    let model: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(unit.join("model.json")).unwrap()).unwrap();
+    assert_eq!(model["model"], "a\\b \"c\"");
+    assert_eq!(replies.len(), 2);
+    assert_eq!(
+        std::fs::read_to_string(unit.join("first-frame")).unwrap(),
+        "160"
+    );
+}
+
+#[test]
+fn conditions_choose_between_steps_and_written_size_reaches_the_reply() {
+    let dir = directory();
+    let marker = dir.path().join("marker");
+    let worker = install(
+        dir.path(),
+        "conditional",
+        &[Step::If {
+            condition: Condition::All(vec![
+                Condition::ArgPresent {
+                    arg: "--resident".into(),
+                },
+                Condition::Not(Box::new(Condition::Exists {
+                    path: marker.clone(),
+                })),
+            ]),
+            then: vec![
+                Step::WriteFile {
+                    path: dir.path().join("out.json"),
+                    text: "12345".into(),
+                },
+                Step::Reply {
+                    json: serde_json::json!({"bytes": "{written_bytes}", "more": "{written_bytes+1}"}),
+                },
+            ],
+            otherwise: vec![Step::Exit { code: 4 }],
+        }],
+    );
+    let output = Command::new(&worker).arg("--resident").output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap().trim(),
+        r#"{"bytes":5,"more":6}"#
+    );
+    assert_eq!(Command::new(&worker).status().unwrap().code(), Some(4));
+    std::fs::write(&marker, b"").unwrap();
+    assert_eq!(
+        Command::new(&worker)
+            .arg("--resident")
+            .status()
+            .unwrap()
+            .code(),
+        Some(4)
+    );
+}
+
+#[test]
+fn equals_options_frame_spans_and_argument_conditions_read_the_arguments() {
+    let dir = directory();
+    let worker = install(
+        dir.path(),
+        "arguments",
+        &[Step::If {
+            condition: Condition::ArgEquals {
+                option: "--predict".into(),
+                value: "64".into(),
+            },
+            then: vec![Step::Stdout {
+                text: "{arg:--model=} {span_us:--first,--end}".into(),
+            }],
+            otherwise: vec![Step::Exit { code: 3 }],
+        }],
+    );
+    let output = Command::new(&worker)
+        .args(["--model=a b", "--first", "16000", "--end", "48000"])
+        .args(["--predict", "64"])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "a b 2000000");
+    let other = Command::new(&worker).args(["--predict", "8"]).status();
+    assert_eq!(other.unwrap().code(), Some(3));
+    let mut wrapped = vec![Step::If {
+        condition: Condition::ArgContains {
+            text: "unit-1-".into(),
+        },
+        then: vec![Step::Exit { code: 42 }],
+        otherwise: vec![],
+    }];
+    wrapped.extend(steps(&worker));
+    set_steps(&worker, &wrapped);
+    let failed = Command::new(&worker)
+        .args(["/jobs/unit-1-a", "--predict", "64"])
+        .status();
+    assert_eq!(failed.unwrap().code(), Some(42));
+    let kept = Command::new(&worker).args(["--predict", "64"]).status();
+    assert!(kept.unwrap().success());
+}
