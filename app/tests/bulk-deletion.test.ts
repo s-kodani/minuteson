@@ -85,7 +85,7 @@ for (const kind of ["deletion", "audio_deletion"] as const) {
     assert.deepEqual(h.order, targets.flatMap(t => [`review:${t.id}`, `done:${t.id}`]));
   });
 
-  test(`${kind}: a meeting with unregistered files is cancelled and reported, and the rest continues`, async () => {
+  if (kind === "deletion") test("deletion: a meeting with unregistered files is cancelled and reported, and the rest continues", async () => {
     const h = harness(kind, { [targets[1].id]: "unregistered" });
     const result = await run(h);
     assert.deepEqual(h.calls, [`review:${targets[0].id}`, "start:publish", `review:${targets[1].id}`, "cancel_data_operation", `review:${targets[2].id}`, "start:publish"]);
@@ -93,6 +93,15 @@ for (const kind of ["deletion", "audio_deletion"] as const) {
     assert.equal(result.failures.length, 1);
     assert.match(result.failures[0].reason, /1件ずつの削除で確かめてください/);
     assert.equal(result.stoppedReason, null);
+  });
+
+  // 1件ずつの音声のみ削除（audioDeletionSimplePublishRequest）と同じく、未登録の音声も自動で対象に含める。
+  if (kind === "audio_deletion") test("audio_deletion: unregistered audio is included automatically like the single-item confirmation", async () => {
+    const h = harness(kind, { [targets[1].id]: "unregistered" });
+    const result = await run(h);
+    assert.deepEqual(h.calls, [`review:${targets[0].id}`, "start:publish", `review:${targets[1].id}`, "start:delete_including_unregistered", `review:${targets[2].id}`, "start:publish"]);
+    assert.deepEqual(ids(result.succeeded), ids(targets));
+    assert.deepEqual([result.failures, result.notStarted, result.stoppedReason], [[], [], null]);
   });
 
   test(`${kind}: a review refused before anything started fails only that meeting`, async () => {

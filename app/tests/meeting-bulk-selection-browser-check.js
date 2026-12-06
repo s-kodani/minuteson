@@ -99,8 +99,10 @@ async (page, capturePath) => {
   await shot("after-done-toast-wide");
   results.push("one confirmation; each meeting reviewed then started in order; toast; no per-meeting dialog");
 
-  // 5. Audio-only for several meetings: no per-meeting dialog, audio marked deleted.
+  // 5. Audio-only for several meetings: no per-meeting dialog, audio marked deleted. A meeting with unregistered
+  //    audio is included automatically, exactly like the single-item confirmation (delete_including_unregistered).
   await open();
+  await behave({ [T.b]: "unregistered" });
   await select();
   await pick("a", "b", "c");
   await page.getByRole("button", { name: "音声のみ削除", exact: true }).click();
@@ -111,10 +113,13 @@ async (page, capturePath) => {
   await page.getByText("3件の会議の音声だけを削除しました。").first().waitFor();
   const audioLog = (await fixture()).log.map(item => item.command);
   check(audioLog.filter(c => c === "review_meeting_audio_deletion").length === 3 && !audioLog.includes("review_meeting_deletion"), `audio native calls ${audioLog}`);
+  const audioActions = (await fixture()).log.filter(item => item.command === "start_data_operation").map(item => item.action);
+  check(JSON.stringify(audioActions) === JSON.stringify(["publish", "delete_including_unregistered", "publish"]), `audio start actions ${audioActions}`);
+  check(!audioLog.includes("cancel_data_operation"), "audio-only cancelled a meeting with unregistered audio");
   check(await page.evaluate(() => window.singleDialogs) === 0, "single audio confirmation appeared during the batch");
   await select();
   check(await page.getByText("音声は削除済みです。音声のみ削除の対象外です。").count() >= 1, "deleted audio not reflected");
-  results.push("audio-only batch uses the audio review path");
+  results.push("audio-only batch uses the audio review path and includes unregistered audio like the single-item flow");
 
   // 6. Failures: the rest continues; failed meetings are listed with reasons and stay selected; nothing unsafe starts.
   await open();

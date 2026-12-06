@@ -65,7 +65,9 @@ mockIPC(async (command, args) => {
     const r = args.request, kind = f.snapshot.kind, audio = kind === "audio_deletion";
     const p = audio ? f.snapshot.audioDeletionPreview : f.snapshot.deletionPreview;
     if (!p || r.token !== f.snapshot.token || r.confirmationId !== p.confirmationId || f.snapshot.busy) throw Error("確認が変更されています");
-    if (r.action !== "publish") throw Error("まとめての削除は publish だけを送ります");
+    // 会議の削除は publish だけ。音声のみ削除は、未登録の音声があれば1件ずつの確認と同じ delete_including_unregistered。
+    const unregistered = b.behavior[p.meetingId] === "unregistered";
+    if (r.action !== (audio && unregistered ? "delete_including_unregistered" : "publish")) throw Error(`まとめての処理が予期しない要求を送りました: ${r.action}`);
     b.log.push({ command, meetingId: p.meetingId, action: r.action });
     const mode = b.behavior[p.meetingId];
     if (mode === "unknown") throw Error("模擬受付応答喪失");
