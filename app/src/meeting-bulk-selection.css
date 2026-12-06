@@ -15,9 +15,10 @@
 .bulk-all { display:flex; align-items:center; gap:10px; color:var(--text); font-weight:500; cursor:pointer; white-space:nowrap; }
 .meeting-table th.bulk-head { padding-left:12px; }
 .meeting-table td.bulk-cell { width:44px; padding-right:0; }
+/* 選択モードでも列の並びは変えない。チェックの列の分だけ、表の最小の幅（720px）を広げる。 */
+[data-selecting] .meeting-table { min-width:764px; }
 .meeting-table tbody tr[data-selected="true"] { background:var(--selection); }
 .meeting-table tbody tr[data-selected="true"]:hover { background:var(--selection); }
-.bulk-inline-state { display:none; }
 .bulk-reason { display:block; margin-top:4px; color:var(--secondary-text); font-size:12px; font-weight:400; line-height:1.6; }
 .bulk-reason[data-blocked="true"] { color:var(--warning-text); }
 .meeting-table tbody tr[data-blocked="true"] .meeting-name { color:var(--secondary-text); }
@@ -33,11 +34,6 @@
 .bulk-failure-list span { color:var(--danger-text); font-size:12px; line-height:1.6; }
 @media (max-width:760px) {
   .meetings-card > .card-head { flex-wrap:wrap; }
-  [data-selecting] .meeting-table th.col-date, [data-selecting] .meeting-table td.col-date { display:none; }
-  [data-selecting] .meeting-table th.col-duration, [data-selecting] .meeting-table td.col-duration { display:none; }
-  [data-selecting] .meeting-table { min-width:0; }
-  [data-selecting] .meeting-table th.col-state, [data-selecting] .meeting-table td.col-state { display:none; }
-  .bulk-inline-state { display:inline-block; margin-top:6px; }
   .meeting-table td.bulk-cell { padding-right:0; }
   .bulk-bar-actions { flex:1 0 100%; }
   .bulk-bar-actions button { flex:1 1 0; }

@@ -226,6 +226,22 @@ async (page, capturePath) => {
   await shot("after-availability-error-wide");
   results.push("availability failure blocks selection");
 
+  // 狭い幅の選択モードでも列の並びは通常と同じで、収まらない分は表の枠の中で横にスクロールする。
+  await open("", { width: 400, height: 844 }); await select(); await pick("a");
+  const geometry = async () => page.evaluate(() => {
+    const frame = document.querySelector(".meeting-table-frame"), table = frame.querySelector("table");
+    const head = [...table.querySelectorAll("thead th")].map(th => ({ text: th.textContent.trim(), shown: getComputedStyle(th).display !== "none" }));
+    return { head, frameWidth: frame.clientWidth, scrollWidth: frame.scrollWidth, tableWidth: table.getBoundingClientRect().width, pageOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1 };
+  });
+  const narrowSelecting = await geometry();
+  check(narrowSelecting.head.every(item => item.shown) && narrowSelecting.head.map(item => item.text).join("|").startsWith("すべて選択") && narrowSelecting.head.slice(1).map(item => item.text).join("|") === "時間|作成日時|状態", `narrow selection hides or reorders columns: ${JSON.stringify(narrowSelecting)}`);
+  check(narrowSelecting.tableWidth >= 764 && narrowSelecting.scrollWidth > narrowSelecting.frameWidth && !narrowSelecting.pageOverflow, `narrow selection must scroll inside the table frame: ${JSON.stringify(narrowSelecting)}`);
+  check(await page.locator(".bulk-inline-state").count() === 0, "narrow selection stacked the state under the name");
+  await page.locator(".meeting-table-frame").evaluate(frame => { frame.scrollLeft = frame.scrollWidth; });
+  const lastState = page.locator(".meeting-table tbody tr").first().locator(".state-pill");
+  check(await lastState.evaluate(el => { const r = el.getBoundingClientRect(), f = el.closest(".meeting-table-frame").getBoundingClientRect(); return r.left >= f.left && r.right <= f.right + 1; }), "state is not reachable by scrolling the frame");
+  results.push("narrow selection keeps the normal columns and scrolls inside the table frame");
+
   // Screenshots at a narrow width for the same screens.
   if (shots) {
     await open("", narrow); await shot("after-list-narrow");
