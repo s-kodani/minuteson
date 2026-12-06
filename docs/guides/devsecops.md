@@ -128,6 +128,8 @@ cargo tree --frozen --target x86_64-unknown-linux-gnu --edges normal,build --inv
 
 設定や検査が未完了の状態を導入済みの保護と扱いません。
 
+日次の全件検証とRelease candidateは、Windowsの未署名の推論ランタイムを来歴付きで保存します。`attestations: write`と`id-token: write`を付けるのは、[保存ワークフロー](../../.github/workflows/windows-runtime-cache.yml)の専用ジョブと、それを呼び出すジョブだけです。この専用ジョブはリポジトリのコードを実行せず、公開リポジトリ本体のmainの定期実行・手動実行でだけ動きます。利用側の照合条件は[テストガイド](testing.md)を参照してください。
+
 Dependabotは[定義](../../.github/dependabot.yml)に従い、npm・Cargo・GitHub Actions・検査用Python依存の4対象を毎週月曜10:00（日本時間）に確認します。バージョン更新PRの上限は対象ごとに5件です。npm/Cargoのminor・patch更新はグループ化し、major更新は別PRで確認します。自動マージは行わず、通常のPRと同じ必須検査と互換性の確認を通して取り込みます。
 
 バージョン更新はActionsの有効・無効と別に動作します。[GitHubの設定仕様](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#open-pull-requests-limit)に従い、セキュリティ更新はバージョン更新PRの上限とは別に、リポジトリ設定で管理します。スキャナーのバイナリ定義と手動固定する資材は保守担当者が確認・更新します。
