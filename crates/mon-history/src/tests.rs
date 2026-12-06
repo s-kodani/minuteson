@@ -324,7 +324,7 @@ fn recording_retry_updates_one_result_preserves_the_first_start_and_rejects_a_di
 }
 #[test]
 fn new_defaults_are_used_only_when_not_saved_and_threshold_boundaries_are_inclusive() {
-    use crate::storage::{
+    use mon_storage::storage::{
         completion_preferences::CompletionPreferences, voice_preferences::VoiceMatchingPreferences,
     };
     let voice = VoiceMatchingPreferences::default();
@@ -338,7 +338,7 @@ fn new_defaults_are_used_only_when_not_saved_and_threshold_boundaries_are_inclus
 }
 #[test]
 fn stored_old_preferences_survive_reopen_instead_of_being_migrated_to_new_defaults() {
-    use crate::storage::{
+    use mon_storage::storage::{
         completion_preferences::CompletionPreferences, voice_preferences::VoiceMatchingPreferences,
         Storage,
     };

@@ -21,8 +21,8 @@ ROOT = Path(__file__).resolve().parents[1]
 DESKTOP_PACKAGE = "mon-desktop"
 # The whole workspace is built and run here. A run without these libraries'
 # test targets stops.
-DEDICATED_PACKAGES = ("mon-storage", "mon-startup", "mon-processing", "mon-model-download",
-                      "mon-integration-tests")
+DEDICATED_PACKAGES = ("mon-storage", "mon-startup", "mon-processing", "mon-history",
+                      "mon-model-download", "mon-integration-tests")
 NEXTEST_CONFIG = Path(".config/nextest.toml")
 # The changes job writes the plan as data; the runner never runs anything from it.
 SELECTION_ENVIRONMENT = "MON_RUST_SELECTION"
