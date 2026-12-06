@@ -48,7 +48,7 @@ jobs:
       browser_grep: ${{ steps.scope.outputs.browser_grep }}
       python: ${{ steps.scope.outputs.python }}
       frontend: ${{ steps.scope.outputs.frontend }}
-      rust_shadow: ${{ steps.scope.outputs.rust_shadow }}
+      rust_selection: ${{ steps.scope.outputs.rust_selection }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -65,8 +65,8 @@ jobs:
           if os.environ['MON_BUILD_RELEASE'] == 'true' and (os.environ['MON_CI_FULL'] != 'true' or os.environ['GITHUB_REF'] != 'refs/heads/main'):
               raise SystemExit('Final packaging requires full validation on main')
           PY
-      - name: Install pinned Cargo for the Rust shadow plan
-        # Advisory: without Cargo metadata the plan records that nothing could be narrowed.
+      - name: Install pinned Cargo for the Rust test selection
+        # Without Cargo metadata the plan names no narrower selection, so every package runs.
         if: github.event_name == 'pull_request' && inputs.source_ref == ''
         continue-on-error: true
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master（toolchain 入力を使用）
@@ -79,18 +79,9 @@ jobs:
           MON_MAIN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           MON_DESKTOP: 'true'
           MON_DESKTOP_PR: ${{ github.event_name == 'pull_request' && inputs.source_ref == '' }}
-          # Record the crate-level candidates on PRs; every planned test still runs.
-          MON_RUST_SHADOW: 'true'
+          # PRs plan which crates' quick tests run; main, nightly and manual runs run every crate.
+          MON_RUST_SELECTION: 'true'
         run: python3 tools/mon_ci_scope.py
-      - name: Upload the Rust shadow plan
-        if: always() && github.event_name == 'pull_request' && inputs.source_ref == ''
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: rust-shadow-plan-attempt-${{ github.run_attempt }}
-          path: output/rust-shadow/plan.json
-          if-no-files-found: ignore
-          retention-days: 7
   python:
     needs: changes
     if: needs.changes.outputs.python == 'true'
@@ -139,10 +130,16 @@ jobs:
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.cache/playwright
       MON_SAVE_CI_CACHE: ${{ github.ref == 'refs/heads/main' && github.workflow != 'Release build' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (inputs.source_ref == '' || inputs.source_ref == github.sha) }}
     if: needs.changes.outputs.browser == 'true'
+    name: browser (${{ matrix.label }})
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-2022]
+        # Windows splits the Playwright tests in two (--shard). The first shard of each OS
+        # also runs the checks that do not depend on the shard.
+        include:
+          - {os: macos-15, label: macos-15, shard: '1/1', primary: true, suffix: ''}
+          - {os: windows-2022, label: 'windows-2022, shard 1/2', shard: '1/2', primary: true, suffix: '-shard-1'}
+          - {os: windows-2022, label: 'windows-2022, shard 2/2', shard: '2/2', primary: false, suffix: '-shard-2'}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -162,10 +159,12 @@ jobs:
         with:
           python-version: '3.12'
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master（toolchain 入力を使用）
+        if: matrix.primary
         with:
           toolchain: '1.100.1'
           components: rustfmt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: matrix.primary
         with:
           workspaces: . -> app/src-tauri/target
           key: browser
@@ -173,21 +172,26 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci --prefix app
       - name: Check generated command contracts
+        if: matrix.primary
         shell: bash
         run: |
           set -euo pipefail
           python tools/mon_contracts.py --check
           python tools/mon_model_catalog.py --check
       - name: Check generated IPC types and validators
+        if: matrix.primary
         working-directory: app
         run: npm run check:contracts
       - name: Check application permissions and platform configuration
+        if: matrix.primary
         run: python -m unittest discover -s tests -p test_mon_tauri_platform.py -v
       - name: Dependency notice generation tests
+        if: matrix.primary
         env:
           PYTHONUTF8: '1'
         run: python -m unittest discover -s tests -p test_mon_third_party_notices.py -v
       - name: Installer identity and safe publication tests
+        if: matrix.primary
         shell: bash
         run: |
           set -euo pipefail
@@ -195,6 +199,7 @@ jobs:
           python -m unittest discover -s tests -p test_mon_windows_installer_publication.py -v
           python -m unittest discover -s tests -p test_mon_windows_unsigned.py -v
       - name: Frontend tests and build
+        if: matrix.primary
         working-directory: app
         shell: bash
         run: |
@@ -220,11 +225,15 @@ jobs:
           defaults read org.webkit.Playwright AppleKeyboardUIMode
       - name: Browser regression tests
         if: runner.os == 'Windows'
+        env:
+          MON_BROWSER_SHARD: ${{ matrix.shard }}
         working-directory: app
         shell: bash
-        run: npm run test:browser -- --grep "$MON_BROWSER_GREP"
+        run: npm run test:browser -- --grep "$MON_BROWSER_GREP" --shard "$MON_BROWSER_SHARD"
       - name: Browser regression tests with resource sampling
         if: runner.os == 'macOS'
+        env:
+          MON_BROWSER_SHARD: ${{ matrix.shard }}
         working-directory: app
         shell: bash
         run: |
@@ -289,9 +298,9 @@ jobs:
             sample_resources > ../output/playwright/resources.log 2>&1 &
             sampler_pid=$!
           fi
-          npm run test:browser -- --grep "$MON_BROWSER_GREP"
+          npm run test:browser -- --grep "$MON_BROWSER_GREP" --shard "$MON_BROWSER_SHARD"
       - name: Save verified browser engine
-        if: success() && env.MON_SAVE_CI_CACHE == 'true' && steps.browser_cache.outputs.cache-hit != 'true'
+        if: success() && matrix.primary && env.MON_SAVE_CI_CACHE == 'true' && steps.browser_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .cache/playwright
@@ -300,14 +309,14 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: browser-diagnostics-${{ runner.os }}${{ runner.os == 'macOS' && format('-attempt-{0}', github.run_attempt) || '' }}
+          name: browser-diagnostics-${{ runner.os }}${{ matrix.suffix }}${{ runner.os == 'macOS' && format('-attempt-{0}', github.run_attempt) || '' }}
           path: output/playwright/
           retention-days: 7
       - name: Upload browser metrics
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: browser-metrics-${{ runner.os }}-attempt-${{ github.run_attempt }}
+          name: browser-metrics-${{ runner.os }}${{ matrix.suffix }}-attempt-${{ github.run_attempt }}
           path: |
             output/playwright/results.json
             output/playwright/resources.log
@@ -508,7 +517,7 @@ jobs:
         if: env.MON_CI_FULL != 'true' && matrix.scope == 'desktop'
         env:
           TAURI_CONFIG: '{"bundle":{"resources":null,"externalBin":null,"active":false}}'
-          MON_RUST_SHADOW_PLAN: ${{ needs.changes.outputs.rust_shadow }}
+          MON_RUST_SELECTION: ${{ needs.changes.outputs.rust_selection }}
         run: python tools/mon_ci_native_tests.py --suite quick --threads 8 --timings-json output/rust-tests/${{ runner.os }}.json
       - name: Windows capture regression tests without packaged resources
         # Rust-only quick checks do not execute WASAPI ownership, Bluetooth
@@ -694,12 +703,6 @@ jobs:
           path: output/ci-windows-runtime/${{ steps.windows_runtime_key.outputs.package-key }}.tar
           if-no-files-found: error
           retention-days: 1
-      - name: Record Rust quick shadow comparison
-        if: always() && matrix.scope == 'desktop'
-        continue-on-error: true
-        env:
-          MON_RUST_SHADOW_PLAN: ${{ needs.changes.outputs.rust_shadow }}
-        run: python tools/mon_ci_rust_shadow.py finish
       - name: Upload Rust timing diagnostics
         if: always() && matrix.scope == 'desktop'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

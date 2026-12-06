@@ -25,7 +25,8 @@ class SuiteDefinitionTests(unittest.TestCase):
             "storage::audio_publication::cleanup_tests::completed_workspace_retires_unknown_audio_and_parts_but_preserves_documents_and_caches",
         ]
         self.assertEqual(suites.select_tests(essential, "quick"), essential)
-        native = ["recording_segments::tests::four_hour_raw_prefix_exceeds_legacy_chunk_count_without_unbounded_descriptors",
+        native = ["storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_model_removal_tests::model_deletion_body_full_256_object_limit_does_not_double_count_staged_missing_originals",
+                  "recording_segments::tests::four_hour_raw_prefix_exceeds_legacy_chunk_count_without_unbounded_descriptors",
                   "windows_integration_tests::windows_clock_drift_uses_the_same_committed_raw_maps_and_finalizes",
                   "capture_test::files::windows_five_second_synthetic_capture_validates_and_releases_audio"]
         self.assertEqual(suites.select_tests(native, "heavy"), native)

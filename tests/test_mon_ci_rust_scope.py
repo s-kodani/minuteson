@@ -1,4 +1,4 @@
-"""Behavioral tests for the advisory crate-level Rust test plan."""
+"""Behavioral tests for the crate-level Rust test plan."""
 import json
 from pathlib import Path
 import re
@@ -268,7 +268,7 @@ class RustScopeTests(unittest.TestCase):
                 report = rust_scope.plan(changes, BASE, matrix, self.root)
                 self.assertEqual((report["selection"], report["candidatePackages"]), (selection, []))
                 self.assertIn(reason, report["reason"])
-                self.assertEqual(report["mode"], "shadow")
+                self.assertNotIn("mode", report)
                 if selection == "all":
                     self.assertRegex(report["sourceSha"], r"^[0-9a-f]{40}$")
                 json.dumps(report)
