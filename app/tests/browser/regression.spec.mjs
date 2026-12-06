@@ -5,14 +5,10 @@ import { browserSuites, fixtureReadiness } from "../browser-suites.mjs";
 import { applyMinutesFixtureTheme } from "../minutes-browser-helpers.js";
 import { applyPlaybackFixtureTheme } from "../playback-browser-helpers.js";
 
-const selected = process.env.MON_BROWSER_SUITES ? new Set(process.env.MON_BROWSER_SUITES.split(",").flatMap(name => name === "internal-logs" ? browserSuites.filter(([suite]) => suite.startsWith("internal-logs-")).map(([suite]) => suite) : [name])) : null;
-const suites = browserSuites.filter(([name]) => !selected || selected.has(name));
-if (!suites.length || selected && suites.length !== selected.size) throw Error("Unknown or empty browser suite selection");
-const failed = process.env.MON_BROWSER_FAILED_TESTS ? new Set(JSON.parse(process.env.MON_BROWSER_FAILED_TESTS)) : null;
 const touchTest = test.extend({ hasTouch: true });
 
-for (const [name, fixture, source] of suites) {
-  if (failed && !failed.has(name)) continue;
+// Test titles are the suite names, so Playwright's --grep selects suites.
+for (const [name, fixture, source] of browserSuites) {
   const run = name === "info" || name === "recognition-review" ? touchTest : test;
   run(name, async ({ page, baseURL, request }, info) => {
     // One virtual clock covers reloads and popup pages in this isolated context.

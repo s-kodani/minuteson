@@ -276,6 +276,8 @@ def desktop_plan(checks, changes):
     return {
         "native_matrix": {"include": [{"os": label, "scope": scope} for label, scope in native.items()]},
         "browser_suites": browser,
+        # Playwright --grep: test titles are suite names and end the matched string.
+        "browser_grep": f" ({'|'.join(browser)})$" if browser else ".*",
     }, reason
 
 

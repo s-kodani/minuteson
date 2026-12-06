@@ -131,6 +131,7 @@ build-macos-probe: prepare-capture-core
 
 check-docs:
 	python3 tools/mon_docs.py
+	lychee 'docs/**/*.md' README.md SECURITY.md
 
 check-security:
 	python3 tools/mon_ci_tools.py
