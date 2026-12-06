@@ -296,8 +296,11 @@ class RepositoryGraphTests(unittest.TestCase):
                          {"mon-storage", "mon-processing", "mon-startup", "mon-recording", "mon-admission",
                           "mon-model-download", "mon-history", "mon-data-operations", "mon-integration-tests",
                           "mon-desktop"})
-        self.assertEqual(self.selected("crates/mon-model-download"), {"mon-model-download", "mon-desktop"})
-        self.assertEqual(self.selected("crates/mon-history"), {"mon-history", "mon-desktop"})
+        # The synthetic download test joins both in the integration harness.
+        self.assertEqual(self.selected("crates/mon-model-download"),
+                         {"mon-model-download", "mon-integration-tests", "mon-desktop"})
+        self.assertEqual(self.selected("crates/mon-history"),
+                         {"mon-history", "mon-integration-tests", "mon-desktop"})
         self.assertEqual(self.selected("crates/mon-admission"),
                          {"mon-admission", "mon-startup", "mon-model-download", "mon-data-operations",
                           "mon-recording", "mon-integration-tests", "mon-desktop"})
