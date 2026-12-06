@@ -9,6 +9,14 @@ std::optional<std::uint64_t> lane_capturing_since(const Lane& lane){
   return lane.reader->capturing_since();
 }
 bool acquisition_live(const Lane& lane){return lane_capturing_since(lane).has_value();}
+// The connection generation claiming PC audio quiet now. The lane owns the
+// converter that hands its PCM to the recording, so it outlives every check.
+LiveWav::QuietSource quiet_source(const Lane& lane){
+  return [&lane,epoch=lane.binding.lifecycle.epoch](std::int64_t frontier){
+    const auto since=lane_capturing_since(lane);
+    return since&&lane.binding.lifecycle.epoch==epoch&&static_cast<std::int64_t>(*since*100)<=frontier;
+  };
+}
 // One control turn of one input. A frontier follows the complete admitted
 // FIFO. Never let a control timer seal across unread packets or the
 // converter's retained halo. PC audio is quiet only when this turn verified
@@ -32,7 +40,7 @@ void advance_frontier(LiveWav& recording,Lane& lane,unsigned index,std::uint64_t
     quiet=system_quiet.advance(since.has_value(),lane.binding.lifecycle.epoch,idle)
       &&recording.frontier(index)>=static_cast<std::int64_t>(std::max(*since,recording.pending()->refused_through(index))*100);
   }
-  recording.advance(index,through,quiet);
+  recording.advance(index,through,quiet,quiet?quiet_source(lane):LiveWav::QuietSource{});
 }
 struct CaptureSession {
   Settings s;

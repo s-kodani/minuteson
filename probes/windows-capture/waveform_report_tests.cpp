@@ -64,15 +64,18 @@ static Json measured(std::uint64_t age){return Json{{"state","measured"},{"windo
 static void pc_audio_is_quiet_only_without_packets_and_with_a_recent_quiet_frontier(){
   auto recent=snapshot();recent.has_quiet=true;recent.quiet_through_ns=static_cast<std::int64_t>(now-1000000000ULL);
   auto old=recent;old.quiet_through_ns-=1;
-  // No packet within the last second, and a quiet frontier within it.
+  // No packet within the last 500 ms, and a quiet frontier within the last second.
   require(product::system_level_with_quiet(waiting,&recent,now,true)==quiet,"waiting PC audio without playback is not quiet");
-  require(product::system_level_with_quiet(measured(1001),&recent,now,true)==quiet,"stale PC measurement without playback is not quiet");
+  for(const auto age:{501ULL,750ULL,1000ULL,1001ULL})
+    require(product::system_level_with_quiet(measured(age),&recent,now,true)==quiet,"stale PC measurement without playback is not quiet");
+  require(product::system_level_with_quiet(measured(501),&old,now,true)==measured(501),"stale PC measurement was reported quiet without a recent frontier");
   const Json unavailable={{"state","unavailable"},{"windowFrames",nullptr},{"ageMs",nullptr},{"rms",nullptr},{"peak",nullptr}};
   require(product::system_level_with_quiet(unavailable,&recent,now,true)==quiet,"unavailable PC measurement without playback is not quiet");
   require(product::system_level_with_quiet(unavailable,&old,now,true)==unavailable
     &&product::system_level_with_quiet(unavailable,nullptr,now,true)==unavailable,"unavailable PC measurement was reported quiet without a recent frontier");
-  // Packets within the last second.
-  require(product::system_level_with_quiet(measured(1000),&recent,now,true)==measured(1000),"recent PC packet was hidden as quiet");
+  // Packets within the last 500 ms.
+  for(const auto age:{0ULL,499ULL,500ULL})
+    require(product::system_level_with_quiet(measured(age),&recent,now,true)==measured(age),"recent PC packet was hidden as quiet");
   require(product::system_level_with_quiet(measured(0),&old,now,true)==measured(0),"live PC packet changed without a quiet frontier");
   // No recent quiet frontier: stalled, disconnected or not yet claimed.
   require(product::system_level_with_quiet(waiting,&old,now,true)==waiting,"old quiet frontier still reports quiet");
