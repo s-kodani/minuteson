@@ -72,7 +72,7 @@ fn owned_voice_audio_roundtrips_without_its_deleted_source_meeting() {
     });
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod retained {
     use super::Storage;
     use mon_storage::storage::{AnalysisInput, SpeakerInput, SpeakerSegmentInput, UtteranceInput};

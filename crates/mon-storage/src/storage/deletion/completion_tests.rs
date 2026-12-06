@@ -60,7 +60,8 @@ fn compound_current_census_keeps_original_scope_and_never_resurrects_deleted_ass
             .strip_prefix(f.f.storage.root())
             .unwrap()
             .to_str()
-            .unwrap();
+            .unwrap()
+            .replace(std::path::MAIN_SEPARATOR, "/");
         let entry = census
             .manifest()
             .entries
@@ -173,7 +174,7 @@ fn compound_current_census_retains_reserved_root_and_external_symlink_without_fo
             path
         } else {
             let path = f.f.storage.root().join(format!("meetings/{}", f.f.meeting));
-            std::os::unix::fs::symlink(f.outside.path(), &path).unwrap();
+            mon_native::symlink_or_return!(f.outside.path(), &path);
             path
         };
         let db = f.f.storage.connection.lock().unwrap();
@@ -432,7 +433,7 @@ impl Fixture {
         f.storage
             .register_ready_meeting_asset(
                 &f.meeting,
-                file.strip_prefix(f.storage.root()).unwrap(),
+                &mon_native::test_support::slash(file.strip_prefix(f.storage.root()).unwrap()),
                 "audio/flac",
             )
             .unwrap();
@@ -1010,6 +1011,8 @@ fn compound_deletion_reappearing_unknown_after_row_commit_is_kept_and_never_ackn
         f.unaffected();
     }
 }
+// Windows refuses to rename the held database that the test substitutes mid-operation.
+#[cfg(unix)]
 #[test]
 fn compound_deletion_database_replacement_stops_before_commit_or_next_purge_operation() {
     for phase in ["beforeRowsCommit", "checkpointed", "vacuumed", "completed"] {
@@ -1079,7 +1082,6 @@ fn compound_deletion_checkpoint_child_fixture() {
 }
 #[test]
 fn compound_deletion_sigkill_at_eight_database_boundaries_reopens_and_finishes_all_phases() {
-    use std::os::unix::process::ExitStatusExt;
     for phase in [
         "rowsErased",
         "beforeRowsCommit",
@@ -1117,7 +1119,7 @@ fn compound_deletion_sigkill_at_eight_database_boundaries_reopens_and_finishes_a
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         child.kill().unwrap();
-        assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+        assert!(mon_native::test_support::was_killed(child.wait().unwrap()));
         let (root, operation, meeting, other, other_file, external, marker): (
             PathBuf,
             String,

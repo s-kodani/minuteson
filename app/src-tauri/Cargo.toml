@@ -47,6 +47,7 @@ mon-admission = { path = "../../crates/mon-admission", features = ["test-support
 mon-media = { path = "../../crates/mon-media", features = ["test-support"] }
 mon-model-download = { path = "../../crates/mon-model-download", features = ["test-support"] }
 mon-native = { path = "../../crates/mon-native", features = ["test-support"] }
+mon-test-worker = { path = "../../crates/mon-test-worker" }
 mon-recording = { path = "../../crates/mon-recording", features = ["test-support"] }
 mon-storage = { path = "../../crates/mon-storage", features = ["test-support"] }
 mon-startup = { path = "../../crates/mon-startup", features = ["test-support"] }

@@ -1,7 +1,6 @@
 use super::*;
 use crate::input_status::StatusReader;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 const OWNER: &str = "735027d4-a03e-43d3-830a-21e767dfaf88";
 const RECIPIENT: &str = "ed134978-12fc-4c5e-8e3f-372acbd44ad0";
 const OP: &str = "da93a8dc-c860-478d-ae51-9b982f126a4f";
@@ -305,7 +304,7 @@ fn reopen_and_uncertain_sync_never_replay_rendered_event_or_return_optimistic_re
     let original = temp.path().join("input-notices.json");
     fs::rename(&original, temp.path().join("kept")).unwrap();
     fs::write(&original, b"foreign").unwrap();
-    fs::set_permissions(&original, fs::Permissions::from_mode(0o600)).unwrap();
+    mon_native::test_support::set_private(&original, 0o600);
     assert!(q.poll(None, Some("missing"), true).is_err());
     assert_eq!(fs::read(original).unwrap(), b"foreign");
 }

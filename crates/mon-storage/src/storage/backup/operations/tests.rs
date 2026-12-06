@@ -543,14 +543,14 @@ fn backup_operation_retains_selected_overwrite_proof_denies_changed_target_wrong
     assert_eq!(std::fs::read_dir(f.output.path()).unwrap().count(), 2);
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn restore_operation_rejects_links_wrong_extension_and_cross_destination_capability_without_writes()
 {
     let f = fixture();
     let before = rows(&f.target);
     let link = f.output.path().join("link.monbackup");
-    std::os::unix::fs::symlink(&f.path, &link).unwrap();
+    mon_native::symlink_or_return!(&f.path, &link);
     assert!(f
         .target
         .prepare_additive_restore(

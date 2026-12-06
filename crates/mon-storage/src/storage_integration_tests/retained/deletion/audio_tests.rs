@@ -157,7 +157,9 @@ impl Fixture {
             self.storage
                 .register_ready_meeting_asset(
                     &self.meeting,
-                    full.strip_prefix(self.storage.root()).unwrap(),
+                    &mon_native::test_support::slash(
+                        full.strip_prefix(self.storage.root()).unwrap(),
+                    ),
                     media,
                 )
                 .unwrap();
@@ -552,10 +554,12 @@ fn audio_only_census_accounts_for_current_import_files_and_retains_unknown_lefto
         .storage
         .register_ready_meeting_asset(
             &meeting,
-            directory
-                .join("original.flac")
-                .strip_prefix(f.storage.root())
-                .unwrap(),
+            &mon_native::test_support::slash(
+                directory
+                    .join("original.flac")
+                    .strip_prefix(f.storage.root())
+                    .unwrap(),
+            ),
             "audio/flac",
         )
         .unwrap();
@@ -950,7 +954,6 @@ fn audio_only_census_requires_new_review_after_edits_to_retained_text() {
 #[test]
 fn audio_only_census_rejects_links_aliases_special_objects_and_registered_path_escape() {
     #[cfg(unix)]
-    use std::os::unix::fs::symlink;
     for mode in (0..4).filter(|mode| *mode != 0 || cfg!(unix)) {
         let f = Fixture::new();
         let external = f.base.path().join("external.caf");
@@ -959,7 +962,7 @@ fn audio_only_census_rejects_links_aliases_special_objects_and_registered_path_e
             0 => {
                 std::fs::remove_file(&f.path).unwrap();
                 #[cfg(unix)]
-                symlink(&external, &f.path).unwrap();
+                mon_native::symlink_or_return!(&external, &f.path);
             }
             1 => {
                 std::fs::hard_link(&external, f.directory().join("alias.caf")).unwrap();

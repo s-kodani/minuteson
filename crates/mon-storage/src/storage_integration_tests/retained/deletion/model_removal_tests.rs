@@ -7,7 +7,6 @@ use super::*;
 use intent::removal;
 use std::{
     cell::Cell,
-    os::unix::process::ExitStatusExt,
     panic::{catch_unwind, AssertUnwindSafe},
 };
 
@@ -356,7 +355,7 @@ pub(in crate::storage) fn model_deletion_body_reserved_name_collision_and_links_
         }
         if kind == "link" {
             std::fs::rename(f.path("cli"), &held).unwrap();
-            std::os::unix::fs::symlink(&held, f.path("cli")).unwrap();
+            mon_native::symlink_or_return!(&held, f.path("cli"));
         }
         if kind == "hardlink" {
             std::fs::hard_link(f.path("cli"), &held).unwrap();
@@ -589,9 +588,8 @@ pub(in crate::storage) fn model_deletion_body_process_sigkill_resumes_every_pers
         let output=std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact","storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_model_removal_tests::model_deletion_body_crash_child","--ignored","--nocapture"])
             .env("MON_MODEL_REMOVAL_TEST_ROOT",&root).env("MON_MODEL_REMOVAL_TEST_MODELS",&f.root).env("MON_MODEL_REMOVAL_TEST_OPERATION",&op).env("MON_MODEL_REMOVAL_TEST_BOUNDARY",boundary).output().unwrap();
-        assert_eq!(
-            output.status.signal(),
-            Some(libc::SIGKILL),
+        assert!(
+            mon_native::test_support::was_killed(output.status),
             "{boundary}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
@@ -652,9 +650,7 @@ pub(in crate::storage) fn model_deletion_body_crash_child() {
         &crate::storage::test_support::never_cancelled,
         &|name| {
             if name == boundary {
-                unsafe {
-                    libc::kill(std::process::id() as i32, libc::SIGKILL);
-                }
+                mon_native::test_support::kill_self();
             }
         },
     )

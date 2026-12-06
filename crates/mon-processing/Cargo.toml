@@ -32,6 +32,7 @@ libc = "0.2"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Pipes", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 
 [dev-dependencies]
+mon-native = { path = "../mon-native", features = ["test-support"] }
 mon-media = { path = "../mon-media", features = ["test-support"] }
 mon-storage = { path = "../mon-storage", features = ["test-support"] }
 

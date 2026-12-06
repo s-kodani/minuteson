@@ -97,7 +97,7 @@ fn asset(storage: &Storage, meeting: &str, leaf: &str, bytes: &[u8]) -> PathBuf 
     storage
         .register_ready_meeting_asset(
             meeting,
-            path.strip_prefix(storage.root()).unwrap(),
+            &mon_native::test_support::slash(path.strip_prefix(storage.root()).unwrap()),
             "audio/flac",
         )
         .unwrap();
@@ -576,7 +576,10 @@ fn deletion_intent_root_replacement_or_active_work_never_persists_a_new_confirma
         let census = f.census();
         if changed_root {
             let root = f.storage.root().to_owned();
-            std::fs::rename(&root, f.base.path().join("original")).unwrap();
+            if !mon_native::test_support::rename_substitution(&root, f.base.path().join("original"))
+            {
+                continue;
+            }
             std::fs::create_dir(&root).unwrap();
         } else {
             f.storage.connection.lock().unwrap().execute("INSERT INTO processing_jobs(id,meeting_id,kind,state,operation_id,input_hash,profile_snapshot_json,parameters_json,spec_hash,created_at,updated_at) VALUES('active-other',?1,'transcription','running','active-other',?2,'{}','{\"schemaVersion\":4}',?2,1,1)",params![f.other,"a".repeat(64)]).unwrap();
@@ -772,7 +775,6 @@ fn deletion_intent_checkpoint_child_fixture() {
 
 #[test]
 fn deletion_intent_sigkill_during_paths_before_commit_and_after_commit_is_atomic_and_readable() {
-    use std::os::unix::process::ExitStatusExt;
     for phase in ["pathStored", "beforeCommit", "committed"] {
         let base = tempfile::tempdir().unwrap();
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
@@ -801,7 +803,7 @@ fn deletion_intent_sigkill_during_paths_before_commit_and_after_commit_is_atomic
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         child.kill().unwrap();
-        assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+        assert!(mon_native::test_support::was_killed(child.wait().unwrap()));
         let (root, operation, meeting, other, manifest): (
             PathBuf,
             String,

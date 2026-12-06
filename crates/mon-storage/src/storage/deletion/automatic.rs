@@ -105,6 +105,6 @@ pub fn model(
     Ok(true)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 #[path = "../../storage_integration_tests/retained/deletion/automatic_tests.rs"]
 mod tests;

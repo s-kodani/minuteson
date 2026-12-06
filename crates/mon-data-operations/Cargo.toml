@@ -24,6 +24,7 @@ serde_json = "1"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+mon-native = { path = "../mon-native", features = ["test-support"] }
 mon-admission = { path = "../mon-admission", features = ["test-support"] }
 mon-storage = { path = "../mon-storage", features = ["test-support"] }
 tempfile = "3"

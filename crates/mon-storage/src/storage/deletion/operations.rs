@@ -640,7 +640,7 @@ impl Prepared {
     }
 }
 
-#[cfg(all(any(test, feature = "test-support"), unix))]
+#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 #[path = "../../storage_integration_tests/retained/deletion/operations_tests.rs"]
 pub(in crate::storage) mod tests;
 
@@ -654,6 +654,6 @@ pub(crate) fn reconfirmation_count(storage: &Storage) -> Result<i64, String> {
     db.query_row("SELECT count(*) FROM maintenance_operations WHERE meeting_id IS NULL AND kind='delete_meeting' AND progress_json='{\"confirmationRecorded\":true}'", [], |r| r.get(0)).map_err(|e| e.to_string())
 }
 
-#[cfg(all(unix, any(test, feature = "test-support")))]
+#[cfg(all(any(unix, windows), any(test, feature = "test-support")))]
 #[path = "meeting_test_support.rs"]
 pub(crate) mod test_support;

@@ -1,6 +1,5 @@
 use super::*;
 use crate::storage::backup::recovery::{Outcome, Source};
-use std::os::unix::fs::symlink;
 
 fn abandoned(storage: &Storage) -> (String, PathBuf) {
     let stage = storage.backup_stage().unwrap();
@@ -260,7 +259,7 @@ fn control_handoff_refuses_changed_seal_and_links_without_following_or_overwriti
             0 => std::fs::write(&h.path, b"changed").unwrap(),
             1 => {
                 std::fs::remove_file(&h.path).unwrap();
-                symlink(&foreign, &h.path).unwrap();
+                mon_native::symlink_or_return!(&foreign, &h.path);
             }
             _ => {
                 std::fs::remove_file(&h.path).unwrap();
@@ -340,7 +339,7 @@ fn control_handoff_lists_left_behind_models_unknown_names_and_links_without_payl
     std::fs::create_dir(s.root.join("models")).unwrap();
     std::fs::write(s.root.join("models/model.gguf"), b"large model body").unwrap();
     std::fs::write(s.root.join("unknown-root-file"), b"unknown root body").unwrap();
-    symlink(foreign.path().join("outside"), s.root.join("outside-link")).unwrap();
+    mon_native::symlink_or_return!(foreign.path().join("outside"), s.root.join("outside-link"));
     let saved = s
         .prepare_relocation_snapshot(&crate::storage::test_support::never_cancelled)
         .unwrap();

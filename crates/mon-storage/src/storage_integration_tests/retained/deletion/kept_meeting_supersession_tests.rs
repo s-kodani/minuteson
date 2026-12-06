@@ -66,7 +66,7 @@ impl KeptMeeting {
         storage
             .register_ready_meeting_asset(
                 &meeting,
-                file.strip_prefix(storage.root()).unwrap(),
+                &mon_native::test_support::slash(file.strip_prefix(storage.root()).unwrap()),
                 "audio/flac",
             )
             .unwrap();

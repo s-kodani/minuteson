@@ -572,5 +572,5 @@ fn keep_checkpoint() {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod tests;

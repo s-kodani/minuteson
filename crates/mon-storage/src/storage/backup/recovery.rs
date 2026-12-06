@@ -407,10 +407,10 @@ pub mod test_support {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod tests;
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 pub(crate) fn unresolved_for_controller_test(storage: &Storage) -> Item {
     let stage = storage.backup_stage().unwrap();
     std::fs::write(stage.path().join("unknown"), b"keep fixture").unwrap();

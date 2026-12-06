@@ -131,7 +131,6 @@ fn scratch_normal_drop_only_removes_registered_objects_and_unrecorded_creation_g
 }
 #[test]
 fn scratch_replaced_leaf_and_parent_are_not_adopted_or_followed() {
-    use std::os::unix::fs::symlink;
     let (_root, storage) = fixture();
     let outside = tempfile::tempdir().unwrap();
     std::fs::write(outside.path().join("foreign"), b"foreign").unwrap();
@@ -141,7 +140,7 @@ fn scratch_replaced_leaf_and_parent_are_not_adopted_or_followed() {
     private_file(&path.join("assets/foreign")).unwrap();
     let saved = path.join("assets-original");
     std::fs::rename(path.join("assets"), &saved).unwrap();
-    symlink(outside.path(), path.join("assets")).unwrap();
+    mon_native::symlink_or_return!(outside.path(), path.join("assets"));
     drop(stage);
     assert_eq!(
         std::fs::read(outside.path().join("foreign")).unwrap(),
@@ -269,14 +268,13 @@ fn scratch_removed_entry_replay_never_adopts_a_same_name_foreign_file() {
 
 #[test]
 fn scratch_parent_replacement_stops_file_and_directory_creation_before_touching_the_outside() {
-    use std::os::unix::fs::symlink;
     let (_root, storage) = fixture();
     let outside = tempfile::tempdir().unwrap();
     let stage = storage.backup_stage().unwrap();
     let path = stage.path().to_owned();
     directories(&path.join("assets")).unwrap();
     std::fs::rename(path.join("assets"), path.join("old-assets")).unwrap();
-    symlink(outside.path(), path.join("assets")).unwrap();
+    mon_native::symlink_or_return!(outside.path(), path.join("assets"));
     assert!(private_file(&path.join("assets/new-file")).is_err());
     assert!(directories(&path.join("assets/new-directory")).is_err());
     assert!(Stage::create(&path.join("assets")).is_err());
@@ -292,7 +290,9 @@ fn scratch_new_storage_root_at_same_path_is_never_used_for_cleanup() {
     let stage = storage.backup_stage().unwrap();
     let name = stage.path().file_name().unwrap().to_owned();
     private_file(&stage.path().join("owned")).unwrap();
-    std::fs::rename(&root, &saved).unwrap();
+    if !mon_native::test_support::rename_substitution(&root, &saved) {
+        return;
+    }
     std::fs::create_dir(&root).unwrap();
     std::fs::create_dir(root.join(&name)).unwrap();
     std::fs::write(root.join(&name).join("owned"), b"foreign root").unwrap();
@@ -514,6 +514,7 @@ fn scratch_empty_unproven_journal_is_not_initialized_or_used_to_adopt_named_tree
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn scratch_changed_private_directory_permissions_hold_the_tree_for_attention() {
     use std::os::unix::fs::PermissionsExt;

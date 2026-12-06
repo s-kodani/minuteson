@@ -7,7 +7,7 @@ use std::fs::File;
 
 pub(super) mod archive;
 mod file;
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod tests;
 
 const LIMIT: u64 = 128 * 1024;

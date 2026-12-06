@@ -13,7 +13,6 @@ use rusqlite::{params, Connection, OpenFlags};
 use std::{
     cell::Cell,
     io::Write,
-    os::unix::fs::{symlink, DirBuilderExt},
     path::{Path, PathBuf},
 };
 use uuid::Uuid;
@@ -493,7 +492,7 @@ fn deletion_relocation_receiver_rejects_replaced_owned_parent_after_installation
         let original = directory.with_extension("retained");
         std::fs::rename(&directory, &original).unwrap();
         if link {
-            symlink(&original, &directory).unwrap();
+            mon_native::symlink_or_return!(&original, &directory);
         } else {
             std::fs::create_dir(&directory).unwrap();
         }
@@ -526,7 +525,7 @@ fn deletion_relocation_history_install_rejects_replaced_destination_parent_and_k
     let directory = f.target.join("meetings");
     let original = f.target.join("retained-meetings");
     std::fs::rename(&directory, &original).unwrap();
-    symlink(&original, &directory).unwrap();
+    mon_native::symlink_or_return!(&original, &directory);
     assert!(p
         .install_history(&h, &crate::test_support::never_cancelled)
         .is_err());
@@ -758,10 +757,7 @@ fn history_install_keeps_old_scratch_scope_on_target_startup_and_next_move_witho
     )
     .unwrap();
     let next = f._base.path().canonicalize().unwrap().join("third-root");
-    std::fs::DirBuilder::new()
-        .mode(0o700)
-        .create(&next)
-        .unwrap();
+    mon_native::fs::private_directories(&next, false).unwrap();
     let op = Uuid::new_v4().to_string();
     let native = target
         .prepare_relocation_snapshot(&never_cancelled)
@@ -882,7 +878,7 @@ fn history_install_refuses_copied_registry_changes_or_owned_file_replacement_and
             }
             2 => {
                 std::fs::remove_file(&file).unwrap();
-                symlink(&foreign, &file).unwrap();
+                mon_native::symlink_or_return!(&foreign, &file);
             }
             3 => {
                 std::fs::remove_file(&file).unwrap();
@@ -1027,10 +1023,7 @@ fn history_install_current_shared_app_parent_keeps_models_and_control_at_source(
     std::fs::create_dir(shared.join("models")).unwrap();
     std::fs::write(shared.join("models/model.gguf"), b"old model").unwrap();
     let target = parent.join("target");
-    std::fs::DirBuilder::new()
-        .mode(0o700)
-        .create(&target)
-        .unwrap();
+    mon_native::fs::private_directories(&target, false).unwrap();
     let s = source
         .prepare_relocation_snapshot(&never_cancelled)
         .unwrap();

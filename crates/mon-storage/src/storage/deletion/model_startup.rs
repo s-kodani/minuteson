@@ -223,6 +223,6 @@ pub(in crate::storage::deletion::models) fn resolve(
     Ok(())
 }
 
-#[cfg(all(any(test, feature = "test-support"), unix))]
+#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 #[path = "../../storage_integration_tests/retained/deletion/model_startup_tests.rs"]
 pub(in crate::storage) mod tests;

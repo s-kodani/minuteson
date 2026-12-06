@@ -41,6 +41,7 @@ libc = "0.2"
 mon-admission = { path = "../mon-admission", optional = true }
 
 [dev-dependencies]
+mon-native = { path = "../mon-native", features = ["test-support"] }
 mon-admission = { path = "../mon-admission", features = ["test-support"] }
 mon-models = { path = "../mon-models" }
 tempfile = "3"

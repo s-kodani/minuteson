@@ -306,7 +306,7 @@ pub(in crate::storage) fn renewal_changed_registered_remaining_file_rechecks_new
     f.storage
         .register_ready_meeting_asset(
             &f.meeting,
-            remaining.strip_prefix(f.storage.root()).unwrap(),
+            &mon_native::test_support::slash(remaining.strip_prefix(f.storage.root()).unwrap()),
             "audio/flac",
         )
         .unwrap();
@@ -805,7 +805,7 @@ fn renewal_rejects_symlinks_and_hardlinks_instead_of_adopting_external_files() {
         if hardlink {
             std::fs::hard_link(&f.external, &linked).unwrap();
         } else {
-            std::os::unix::fs::symlink(&f.external, &linked).unwrap();
+            mon_native::symlink_or_return!(&f.external, &linked);
         }
         assert!(renewal::Review::capture(
             &f.storage,
@@ -850,7 +850,8 @@ fn renewal_preserves_reserved_meeting_root_outside_logical_tree_without_silently
             .strip_prefix(f.storage.root())
             .unwrap()
             .to_str()
-            .unwrap()));
+            .unwrap()
+            .replace(std::path::MAIN_SEPARATOR, "/")));
     assert!(reserved.exists());
     assert_eq!(audit_count(&f), 0);
     // The unchanged original plan can still resolve its exact reservation.
@@ -1214,7 +1215,6 @@ pub(in crate::storage) fn renewal_root_sigkill_at_five_atomic_boundaries_retains
 
 #[cfg(feature = "test-support")]
 fn sigkill_reconfirmation(reserved_root: bool) {
-    use std::os::unix::process::ExitStatusExt;
     for phase in [
         "reviewIntentStored",
         "reviewPathStored",
@@ -1249,7 +1249,7 @@ fn sigkill_reconfirmation(reserved_root: bool) {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         child.kill().unwrap();
-        assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+        assert!(mon_native::test_support::was_killed(child.wait().unwrap()));
         type Evidence = (
             PathBuf,
             String,

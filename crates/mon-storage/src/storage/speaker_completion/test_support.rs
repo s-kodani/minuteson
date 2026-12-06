@@ -290,7 +290,7 @@ pub fn reread_copied_analysis(
     analysis::read_analysis_content(&tx, meeting, &copied, "hash").unwrap()
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub fn shorten_audio_chunk(storage: &Storage, meeting: &str) {
     storage
         .connection

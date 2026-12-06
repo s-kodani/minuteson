@@ -6,7 +6,6 @@ use crate::{
     storage::deletion::audio::{intent, tests::Fixture},
 };
 use std::cell::Cell;
-use std::os::unix::process::ExitStatusExt;
 
 #[cfg(feature = "test-support")]
 fn owner() -> DataMaintenanceLease {
@@ -627,21 +626,25 @@ pub(in crate::storage) fn audio_reconfirmation_changed_original_seal_and_unowned
     let copy = tempfile::tempdir().unwrap();
     let real = copy.path().join("unowned");
     std::fs::create_dir(&real).unwrap();
-    let aliased = copy.path().join("aliased");
-    std::os::unix::fs::symlink(&real, &aliased).unwrap();
-    let root = aliased.canonicalize().unwrap();
+    let root = mon_native::test_support::physical_path(&real);
     let db = f.storage.connection.lock().unwrap();
-    let aliased_db = aliased.join("meetings.sqlite3");
-    let error = db
-        .execute("VACUUM INTO ?1", params![aliased_db.to_str().unwrap()])
-        .unwrap_err();
-    assert!(
-        matches!(
-            error.sqlite_error_code(),
-            Some(rusqlite::ErrorCode::CannotOpen)
-        ),
-        "{error}"
-    );
+    // SQLite refuses a symlinked component through NOFOLLOW on Unix only.
+    #[cfg(unix)]
+    {
+        let aliased = copy.path().join("aliased");
+        mon_native::symlink_or_return!(&real, &aliased);
+        let aliased_db = aliased.join("meetings.sqlite3");
+        let error = db
+            .execute("VACUUM INTO ?1", params![aliased_db.to_str().unwrap()])
+            .unwrap_err();
+        assert!(
+            matches!(
+                error.sqlite_error_code(),
+                Some(rusqlite::ErrorCode::CannotOpen)
+            ),
+            "{error}"
+        );
+    }
     db.execute(
         "VACUUM INTO ?1",
         params![root.join("meetings.sqlite3").to_str().unwrap()],
@@ -792,7 +795,7 @@ pub(in crate::storage) fn audio_reconfirmation_real_sigkill_after_consent_commit
         .args(["--exact", "storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_audio_reconfirmation_tests::audio_reconfirmation_crash_child", "--ignored", "--nocapture"])
         .env("MON_AUDIO_RECONFIRMATION_ROOT", &root).env("MON_AUDIO_RECONFIRMATION_SOURCE", &original).env("MON_AUDIO_RECONFIRMATION_OPERATION", &operation)
         .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().unwrap();
-    assert_eq!(status.signal(), Some(libc::SIGKILL));
+    assert!(mon_native::test_support::was_killed(status));
     f.storage = Storage::open(root).unwrap();
     assert!(f.path.exists() && f.storage.data_write_blocked());
     assert_eq!(fixed(&f, &original), before);
@@ -863,10 +866,7 @@ pub(in crate::storage) fn audio_reconfirmation_crash_child() {
         &crate::storage::test_support::never_cancelled,
         &|event| {
             if event == "audioReconfirmationCommitted" {
-                unsafe {
-                    libc::kill(libc::getpid(), libc::SIGKILL);
-                }
-                panic!("SIGKILL failed");
+                mon_native::test_support::kill_self();
             }
         },
     )

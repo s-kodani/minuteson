@@ -2,7 +2,7 @@ use super::*;
 use crate::analysis_worker::{data_maintenance::NoticeStorageLease, AnalysisController};
 use crate::storage::{RecordingConfig, Storage};
 use serde_json::{json, Value};
-use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
+use std::{fs, path::PathBuf};
 use uuid::Uuid;
 
 fn fixture(storage: &Storage, closed: bool) -> (String, String, PathBuf) {
@@ -43,11 +43,7 @@ fn history(output: &std::path::Path, owner: &str) -> Vec<u8> {
         ]},"systemHistory":null}});
     let bytes = serde_json::to_vec(&value).unwrap();
     fs::write(output.join("input-events.json"), &bytes).unwrap();
-    fs::set_permissions(
-        output.join("input-events.json"),
-        fs::Permissions::from_mode(0o600),
-    )
-    .unwrap();
+    mon_native::test_support::set_private(&output.join("input-events.json"), 0o600);
     bytes
 }
 fn page(
@@ -281,7 +277,9 @@ fn directory_replacement_symlink_and_lost_database_ownership_never_redirect_cach
     page(&controller, &storage, &lease, true);
     let before = fs::read(output.join("input-notices.json")).unwrap();
     let moved = output.with_extension("kept");
-    fs::rename(&output, &moved).unwrap();
+    if !mon_native::test_support::rename_substitution(&output, &moved) {
+        return;
+    }
     fs::create_dir(&output).unwrap();
     history(&output, &owner);
     assert_eq!(
@@ -292,7 +290,7 @@ fn directory_replacement_symlink_and_lost_database_ownership_never_redirect_cach
     assert_eq!(fs::read(moved.join("input-notices.json")).unwrap(), before);
     fs::remove_file(output.join("input-events.json")).unwrap();
     fs::remove_dir(&output).unwrap();
-    std::os::unix::fs::symlink(&moved, &output).unwrap();
+    mon_native::symlink_or_return!(&moved, &output);
     assert!(storage.closed_input_directory(&meeting, &owner).is_err());
     fs::remove_file(&output).unwrap();
     fs::rename(&moved, &output).unwrap();
@@ -473,7 +471,9 @@ fn replaced_root_with_no_rows_cannot_return_a_false_empty_success() {
         .unwrap()
         .is_empty());
     let moved = temp.path().join("kept-data");
-    fs::rename(&root, &moved).unwrap();
+    if !mon_native::test_support::rename_substitution(&root, &moved) {
+        return;
+    }
     fs::create_dir(&root).unwrap();
     assert!(controller.page(&storage, &lease, None, &|| true).is_err());
     assert!(fs::read_dir(&root).unwrap().next().is_none());

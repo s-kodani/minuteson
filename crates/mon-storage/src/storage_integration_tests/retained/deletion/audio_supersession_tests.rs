@@ -39,7 +39,7 @@ impl Fixture {
         storage
             .register_ready_meeting_asset(
                 &meeting,
-                path.strip_prefix(storage.root()).unwrap(),
+                &mon_native::test_support::slash(path.strip_prefix(storage.root()).unwrap()),
                 "audio/flac",
             )
             .unwrap();
@@ -530,7 +530,7 @@ pub(in crate::storage) fn audio_supersession_recreated_db_or_logical_or_reserved
         if case == 0 {
             f.storage.connection.lock().unwrap().execute("INSERT INTO meetings(id,title,lifecycle,source_type,created_at,updated_at,lock_version) VALUES(?1,'RECREATED','draft','recording',0,0,0)", [&f.meeting]).unwrap();
         } else if case == 1 {
-            std::os::unix::fs::symlink(&outside, &f.directory).unwrap();
+            mon_native::symlink_or_return!(&outside, &f.directory);
         } else {
             let db = f.storage.connection.lock().unwrap();
             let (original, files) = startup::supersession_source(

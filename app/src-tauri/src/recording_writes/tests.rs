@@ -199,7 +199,6 @@ fn owner_revision_and_serialized_nulls_remain_compatible() {
     reader.revision = SAFE;
     assert!(reader.read(&path, OWNER).is_err());
 }
-#[cfg(unix)]
 #[test]
 fn linked_segment_and_replaced_pinned_directory_are_rejected() {
     let (_root, path, mut reader) = fixture();
@@ -213,7 +212,9 @@ fn linked_segment_and_replaced_pinned_directory_are_rejected() {
         reader.read(&path, OWNER).unwrap().microphone.state,
         "unavailable"
     );
-    fs::rename(&path, path.with_extension("kept")).unwrap();
+    if !mon_native::test_support::rename_substitution(&path, path.with_extension("kept")) {
+        return;
+    }
     fs::create_dir(&path).unwrap();
     assert!(reader.read(&path, OWNER).is_err());
     fs::remove_dir_all(path.with_extension("kept")).unwrap();

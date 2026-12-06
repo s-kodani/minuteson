@@ -13,7 +13,7 @@ pub(crate) use mon_recording::input_status::{
     archived, notice_window_visible, persistence, queue, Receipt, Snapshot, StatusReader,
 };
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 #[path = "input_status/archived/tests.rs"]
 mod archived_unix_tests;
 

@@ -42,7 +42,7 @@ pub mod model_deletion {
 #[cfg(feature = "test-support")]
 pub mod voice {
     pub use crate::storage::voice::audio::test_support::*;
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub use crate::storage::voice::enrollment::tests::assign_manual;
     pub use crate::storage::voice::test_support::*;
 }
@@ -79,7 +79,7 @@ pub mod wav_receipts {
 #[cfg(all(any(test, feature = "test-support"), unix))]
 pub use crate::storage::test_support::diarization;
 
-#[cfg(all(unix, feature = "test-support"))]
+#[cfg(all(any(unix, windows), feature = "test-support"))]
 pub mod meeting_deletion {
     pub use crate::storage::deletion::operations::test_support::Fixture;
 }
@@ -92,7 +92,7 @@ pub mod wav_relocation {
 #[cfg(all(unix, feature = "test-support"))]
 pub use crate::storage::test_support::analysis_flow;
 
-#[cfg(all(unix, feature = "test-support"))]
+#[cfg(all(any(unix, windows), feature = "test-support"))]
 pub mod post_analysis {
     pub use crate::storage::post_analysis::test_support_flow::*;
 }

@@ -773,7 +773,7 @@ impl Prefix {
 
 #[cfg(any(test, feature = "test-support"))]
 mod completed_group_tests;
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod tests;
 #[cfg(any(test, feature = "test-support"))]
 pub use completed_group_tests::maximum_prefix;

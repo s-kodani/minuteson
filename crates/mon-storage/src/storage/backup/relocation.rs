@@ -830,5 +830,5 @@ pub fn verify_placed_image_with_controls(
     Ok(())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod tests;

@@ -405,15 +405,16 @@ fn test_owned_directory_cleanup_never_deletes_unknown_or_linked_files() {
     assert!(!path.exists());
     directory.cleanup().unwrap();
 }
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn test_watch_deadline_and_cancel_reap_only_the_owned_fake_process() {
     let r = request();
+    let workers = tempfile::tempdir().unwrap();
+    let sleeper =
+        mon_test_worker::install(workers.path(), "sleeper", &[mon_test_worker::Step::Hang]);
     for cancel in [false, true] {
         let directory = files::TestDirectory::new().unwrap();
-        let child = Probe(Mutex::new(
-            Command::new("/bin/sleep").arg("30").spawn().unwrap(),
-        ));
+        let child = Probe(Mutex::new(Command::new(&sleeper).spawn().unwrap()));
         let flag = AtomicBool::new(cancel);
         assert!(watch(
             &directory,
@@ -431,15 +432,16 @@ fn test_watch_deadline_and_cancel_reap_only_the_owned_fake_process() {
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn test_failed_exit_confirmation_keeps_owner_busy_and_retries_same_process() {
     let (_fixture, controller) = controller();
     let request = request();
     controller.reserve(request.clone()).unwrap();
-    let child = Arc::new(Probe(Mutex::new(
-        Command::new("/bin/sleep").arg("30").spawn().unwrap(),
-    )));
+    let workers = tempfile::tempdir().unwrap();
+    let sleeper =
+        mon_test_worker::install(workers.path(), "sleeper", &[mon_test_worker::Step::Hang]);
+    let child = Arc::new(Probe(Mutex::new(Command::new(&sleeper).spawn().unwrap())));
     controller.lock().unwrap().current.as_mut().unwrap().child = Some(child.clone());
     let mut attempts = 0;
     let unresolved = std::cell::Cell::new(0);
@@ -668,21 +670,23 @@ fn failed_initialization_reports_primary_error_without_accepting_unconfirmed_aud
 }
 
 #[test]
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn initialization_failure_is_preserved_before_and_after_helper_exit() {
+    let workers = tempfile::tempdir().unwrap();
+    let sleeper =
+        mon_test_worker::install(workers.path(), "sleeper", &[mon_test_worker::Step::Hang]);
+    let failing = mon_test_worker::install(
+        workers.path(),
+        "failing",
+        &[mon_test_worker::Step::Exit { code: 1 }],
+    );
     for already_exited in [false, true] {
         let (directory, request, mut manifest) = saved_fixture();
         manifest["state"] = serde_json::json!("failed");
         manifest["microphoneDeviceUID"] = serde_json::Value::Null;
         manifest["errors"] = serde_json::json!(["audio engine initialization failed -123"]);
         write_manifest(&directory, &manifest);
-        let mut command = if already_exited {
-            Command::new("/usr/bin/false")
-        } else {
-            let mut c = Command::new("/bin/sleep");
-            c.arg("30");
-            c
-        };
+        let mut command = Command::new(if already_exited { &failing } else { &sleeper });
         let child = Probe(Mutex::new(command.spawn().unwrap()));
         if already_exited {
             child.0.lock().unwrap().wait().unwrap();
@@ -1035,7 +1039,7 @@ fn test_private_verification_and_preview_cancel_and_refuse_modified_same_format_
     .is_ok());
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn test_private_directory_refuses_replaced_root_hardlinks_and_nonempty_stop() {
     let (directory, request, _) = saved_fixture();

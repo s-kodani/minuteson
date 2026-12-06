@@ -270,7 +270,7 @@ impl Intent {
 #[cfg(feature = "test-support")]
 pub(crate) mod test_support;
 
-#[cfg(all(unix, feature = "test-support"))]
+#[cfg(all(any(unix, windows), feature = "test-support"))]
 pub(crate) mod test_support_flow;
 
 impl Storage {

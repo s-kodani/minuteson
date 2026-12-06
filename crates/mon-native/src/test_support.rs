@@ -8,6 +8,25 @@ use std::process::ExitStatus;
 #[cfg(windows)]
 pub const KILLED_EXIT_CODE: u32 = 0x4B49_4C4C;
 
+/// The physical path of a temporary directory. Windows paths stay ordinary absolute paths: the
+/// product never receives the `\?\` form that `canonicalize` produces there, and a test that
+/// compares paths would otherwise differ only by that prefix.
+pub fn physical_path(path: impl AsRef<Path>) -> std::path::PathBuf {
+    #[cfg(unix)]
+    {
+        path.as_ref().canonicalize().unwrap()
+    }
+    #[cfg(windows)]
+    {
+        path.as_ref().to_path_buf()
+    }
+}
+
+/// A relative path spelled with `/`, the form the storage records keep on every platform.
+pub fn slash(path: &Path) -> std::path::PathBuf {
+    std::path::PathBuf::from(path.to_str().unwrap().replace('\\', "/"))
+}
+
 /// Create a symbolic link at `link` to `target`; returns false when the test must stop.
 ///
 /// Windows needs a privilege (Developer Mode or an elevated process) to create a
@@ -50,6 +69,81 @@ pub fn symlink(target: impl AsRef<Path>, link: impl AsRef<Path>) -> bool {
     }
 }
 
+/// Create a symbolic link or end the test: `symlink_or_return!(target, link);`.
+#[macro_export]
+macro_rules! symlink_or_return {
+    ($target:expr, $link:expr) => {
+        if !$crate::test_support::symlink($target, $link) {
+            return;
+        }
+    };
+}
+
+/// Make `path` private to its owner: the Unix mode `unix_mode`, or an owner-only ACL on Windows.
+pub fn set_private(path: &Path, unix_mode: u32) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(unix_mode)).unwrap();
+    }
+    #[cfg(windows)]
+    {
+        let _ = unix_mode;
+        crate::windows_files::set_private(path).unwrap();
+    }
+}
+
+/// Assert that `path` is private to its owner: exactly the Unix mode `unix_mode`, or an
+/// owner-only ACL on Windows.
+pub fn assert_private(path: &Path, unix_mode: u32) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            unix_mode,
+            "{}",
+            path.display()
+        );
+    }
+    #[cfg(windows)]
+    {
+        let _ = unix_mode;
+        let file = crate::windows_files::open_metadata(path).unwrap();
+        let (_, private) = crate::windows_files::security_metadata(&file).unwrap();
+        assert!(private, "{} is not private to its owner", path.display());
+    }
+}
+
+/// Rename `from` to `to` to substitute it during a test. Windows keeps a handle to an open
+/// database or storage root and refuses to rename it; that refusal is the protection the
+/// substitution tests probe, so the test ends. Returns whether the rename happened.
+pub fn rename_substitution(from: impl AsRef<Path>, to: impl AsRef<Path>) -> bool {
+    match std::fs::rename(from.as_ref(), to.as_ref()) {
+        Ok(()) => true,
+        #[cfg(windows)]
+        Err(error) if matches!(error.raw_os_error(), Some(5 | 32)) => false,
+        Err(error) => panic!("could not rename {}: {error}", from.as_ref().display()),
+    }
+}
+
+/// Assert that no other user can access `path`: no group or other permission bits on Unix,
+/// an owner-only ACL on Windows.
+pub fn assert_owner_only(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(path).unwrap().permissions().mode() & 0o077,
+            0,
+            "{}",
+            path.display()
+        );
+    }
+    #[cfg(windows)]
+    assert_private(path, 0);
+}
+
 /// A directory junction needs no privilege; `mklink /J` creates it.
 #[cfg(windows)]
 fn junction(target: &Path, link: &Path) -> bool {
@@ -83,24 +177,7 @@ pub fn kill_self() -> ! {
     }
 }
 
-/// End a child at once, like `kill -9`; on Windows it reports [`KILLED_EXIT_CODE`].
-pub fn kill_child(child: &mut std::process::Child) {
-    #[cfg(unix)]
-    child.kill().unwrap();
-    #[cfg(windows)]
-    {
-        use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::System::Threading::TerminateProcess;
-        assert_ne!(
-            unsafe { TerminateProcess(child.as_raw_handle(), KILLED_EXIT_CODE) },
-            0,
-            "{}",
-            std::io::Error::last_os_error()
-        );
-    }
-}
-
-/// Whether `status` is that of a process ended by [`kill_self`] or [`kill_child`].
+/// Whether `status` is that of a process ended by [`kill_self`] or `Child::kill`.
 pub fn was_killed(status: ExitStatus) -> bool {
     #[cfg(unix)]
     {
@@ -109,6 +186,7 @@ pub fn was_killed(status: ExitStatus) -> bool {
     }
     #[cfg(windows)]
     {
-        status.code() == Some(KILLED_EXIT_CODE as i32)
+        // `Child::kill` terminates the process with exit code 1 on Windows.
+        matches!(status.code(), Some(1)) || status.code() == Some(KILLED_EXIT_CODE as i32)
     }
 }

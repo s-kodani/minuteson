@@ -410,7 +410,7 @@ pub(in crate::storage) fn model_startup_regular_file_and_link_are_retained_witho
         let outside = tempfile::tempdir().unwrap();
         std::fs::write(outside.path().join("KEEP"), b"OUTSIDE").unwrap();
         if link {
-            std::os::unix::fs::symlink(outside.path(), f.path("")).unwrap();
+            mon_native::symlink_or_return!(outside.path(), f.path(""));
         } else {
             std::fs::write(f.path(""), b"NOT A DIRECTORY").unwrap();
         }

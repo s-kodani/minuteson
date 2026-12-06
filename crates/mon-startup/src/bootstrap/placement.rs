@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 pub(super) mod activation;
 use crate::storage::placement::PlacementEvidence;
 pub use crate::storage::placement::Progress;
-#[cfg(all(unix, any(test, feature = "test-support")))]
+#[cfg(all(any(unix, windows), any(test, feature = "test-support")))]
 pub use activation::fixture as activation_fixture;
 mod history;
 
@@ -1023,13 +1023,13 @@ impl Placement<'_> {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod tests;
 
-#[cfg(all(unix, any(test, feature = "test-support")))]
+#[cfg(all(any(unix, windows), any(test, feature = "test-support")))]
 pub mod fixture;
 
-#[cfg(all(unix, any(test, feature = "test-support")))]
+#[cfg(all(any(unix, windows), any(test, feature = "test-support")))]
 impl Placement<'_> {
     pub fn confirmation_id_for_test(&self) -> &str {
         &self.pending.confirmation_id

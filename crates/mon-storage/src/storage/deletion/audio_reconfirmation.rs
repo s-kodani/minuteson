@@ -677,6 +677,6 @@ pub fn synthetic_saved(storage: &Storage, operation: &str) -> (String, String) {
     )
 }
 
-#[cfg(all(any(test, feature = "test-support"), unix))]
+#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 #[path = "../../storage_integration_tests/retained/deletion/audio_reconfirmation_tests.rs"]
 pub(in crate::storage) mod tests;

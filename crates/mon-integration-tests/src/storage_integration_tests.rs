@@ -4,7 +4,7 @@ mod analysis_flow;
 #[cfg(any(target_os = "macos", windows))]
 mod audio_cleanup;
 mod audio_deletion;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod automatic_deletion;
 #[cfg(unix)]
 mod desktop_hooks;

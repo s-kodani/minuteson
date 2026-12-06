@@ -178,5 +178,5 @@ fn place_reviewed_with_manifest(
     result
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod tests;
