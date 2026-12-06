@@ -100,7 +100,8 @@ pub use jobs::{
     ExecutionProgress, JobKind, JobSnapshot, JobSpec, NotificationJob, NotificationOutput,
 };
 pub use meeting_playback::{
-    MeetingAudioSummary, MeetingIntervalRequest, MeetingPlaybackMode, MeetingPlaybackRequest,
+    MeetingAudioSummary, MeetingIntervalRequest, MeetingListItem, MeetingPlaybackMode,
+    MeetingPlaybackRequest,
 };
 pub use minutes_input::{MinutesInput, MinutesJobRequest};
 pub use minutes_preferences::{MinutesPreferences, MinutesPreferencesSnapshot};

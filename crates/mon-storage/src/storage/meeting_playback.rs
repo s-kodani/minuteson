@@ -57,7 +57,45 @@ pub struct MeetingAudioSummary {
     pub(crate) modes: Vec<MeetingPlaybackMode>,
 }
 
+/// 会議一覧の1行。会議の保存形式（`Meeting`、バックアップの指紋の元）は変えず、
+/// 一覧の読み取り専用の値だけを横に足す。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MeetingListItem {
+    #[serde(flatten)]
+    pub meeting: Meeting,
+    /// 会議音声の長さ（マイクロ秒）。音声がない・削除済み・読み取れないときは `None`。
+    pub audio_duration_us: Option<i64>,
+}
+
 impl Storage {
+    /// 一覧用に、各会議の音声の長さを `meeting_audio_summary` と同じ出どころ
+    /// （保存済みの正式な音声の記録 `audio_chunks.end_us`）から求める。
+    /// 一覧は会議の数だけ繰り返すため、記録は1回のクエリでまとめて読む。WAV の中身も
+    /// 音声ファイルも開かない（ファイルの有無は `get_meeting_list_diagnostics` が示す）。
+    /// 削除済み・削除処理中・復元で使えない音声の会議は `None` にする。
+    pub fn list_meeting_items(&self) -> Result<Vec<MeetingListItem>, String> {
+        let meetings = self.list_meetings()?;
+        let db = self
+            .connection
+            .lock()
+            .map_err(|_| "DBロックを取得できません")?;
+        let durations = super::meeting_audio::stored_durations(&db)?;
+        Ok(meetings
+            .into_iter()
+            .map(|meeting| {
+                let audio_duration_us = durations
+                    .get(&meeting.id)
+                    .copied()
+                    .filter(|_| super::deletion::audio::require_source(&db, &meeting.id).is_ok());
+                MeetingListItem {
+                    meeting,
+                    audio_duration_us,
+                }
+            })
+            .collect())
+    }
+
     fn resolve_meeting_playback_start(
         &self,
         request: &MeetingPlaybackRequest,
