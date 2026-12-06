@@ -17,7 +17,8 @@ ROOT = Path(__file__).resolve().parents[1]
 DESKTOP_PACKAGE = "mon-desktop"
 # Libraries run with suite selection beside the desktop package, here and in the
 # local runner. The workflow's shared step excludes exactly these.
-DEDICATED_PACKAGES = ("mon-storage", "mon-startup", "mon-processing", "mon-integration-tests")
+DEDICATED_PACKAGES = ("mon-storage", "mon-startup", "mon-processing", "mon-integration-tests",
+                      "mon-recording")
 NEXTEST_CONFIG = Path(".config/nextest.toml")
 PROFILE = "ci"
 SWIFT_PACKAGE = "mon-storage"

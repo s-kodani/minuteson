@@ -2,8 +2,7 @@
 pub(crate) use mon_media::audio::reuse;
 pub use mon_media::audio::VerifiedAudio;
 pub(crate) use mon_media::audio::{
-    flac, inspect_recorded_caf, inspect_recorded_wav, inspect_recorded_wav_bound, wave, PcmFormat,
-    PlaybackWavCache, PREVIEW_FRAMES,
+    flac, inspect_recorded_wav_bound, wave, PlaybackWavCache, PREVIEW_FRAMES,
 };
 
 #[cfg(test)]

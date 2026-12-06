@@ -302,7 +302,7 @@ fn validate_request(request: &Request) -> Result<(), String> {
             .expected_import
             .token
             .as_ref()
-            .is_some_and(|id| !crate::input_levels::valid_owner(id))
+            .is_some_and(|id| !mon_media::input_levels::valid_owner(id))
     {
         return Err("テスト所有記録の取り込み条件が不正です".into());
     }

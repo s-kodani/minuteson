@@ -2,10 +2,9 @@
 //! inherited as the helper's stdin; collection cannot open it until every
 //! writer handle closes, including after the parent process exits.
 use super::Request;
-use crate::{native_fs as fs, windows_files as win};
+use mon_native::{fs, windows_files as win};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
     fs::{File, OpenOptions},
     os::windows::fs::OpenOptionsExt,

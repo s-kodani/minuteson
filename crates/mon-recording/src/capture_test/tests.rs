@@ -80,7 +80,7 @@ fn shared_startup_damage_allows_uninitialized_capture_to_exit_for_salvage_and_re
     let root = fixture.path().canonicalize().unwrap();
     let config = root.join("config");
     let app_data = root.join("application");
-    let bootstrap = crate::bootstrap::Bootstrap::open(&config, &app_data).unwrap();
+    let bootstrap = mon_startup::bootstrap::Bootstrap::open(&config, &app_data).unwrap();
     let storage = bootstrap.open_storage().unwrap();
     let a = storage.create_meeting("meeting A").unwrap();
     let b = storage.create_meeting("meeting B").unwrap();
@@ -102,7 +102,7 @@ fn shared_startup_damage_allows_uninitialized_capture_to_exit_for_salvage_and_re
     drop(area);
     drop(registry);
 
-    let bootstrap = crate::bootstrap::Bootstrap::open(&config, &app_data).unwrap();
+    let bootstrap = mon_startup::bootstrap::Bootstrap::open(&config, &app_data).unwrap();
     let storage = bootstrap.open_storage().unwrap();
     assert!(storage.data_write_blocked());
     assert!(storage.ready_salvage_available());
@@ -359,7 +359,7 @@ fn test_start_command_fixes_uid_owner_stop_parent_and_application_instance() {
 }
 #[test]
 fn test_import_confirmation_rejects_new_targets_and_unconfirmed_work() {
-    let idle = crate::import_controller::Snapshot::default();
+    let idle = crate::import_state::Snapshot::default();
     let expected = request().expected_import;
     assert!(expected.require(&idle).is_ok());
     let mut changed = idle.clone();
@@ -507,7 +507,7 @@ fn saved_fixture() -> (files::TestDirectory, Request, serde_json::Value) {
             .repeat(frames);
         std::fs::write(
             directory.path.join(name),
-            crate::audio::tests::caf_fixture(8000, 2, 3, 32, 4, &samples),
+            mon_media::test_support::caf_fixture(8000, 2, 3, 32, 4, &samples),
         )
         .unwrap();
     }
@@ -523,7 +523,7 @@ fn pc_only_test_verifies_real_pcm_and_rejects_unreceived_contradictions() {
         .repeat(8000);
     std::fs::write(
         directory.path.join("system.caf"),
-        crate::audio::tests::caf_fixture(8000, 2, 3, 32, 4, &samples),
+        mon_media::test_support::caf_fixture(8000, 2, 3, 32, 4, &samples),
     )
     .unwrap();
     std::fs::remove_file(directory.path.join("microphone.caf")).unwrap();
@@ -592,7 +592,7 @@ fn silent_microphone_remains_received_and_rounding_does_not_shift_origin() {
     let samples = vec![0_u8; 40000 * 2 * 4];
     std::fs::write(
         directory.path.join("microphone.caf"),
-        crate::audio::tests::caf_fixture(8000, 2, 3, 32, 4, &samples),
+        mon_media::test_support::caf_fixture(8000, 2, 3, 32, 4, &samples),
     )
     .unwrap();
     for offset in [0, 1, 99, 999] {
@@ -636,7 +636,12 @@ fn failed_initialization_reports_primary_error_without_accepting_unconfirmed_aud
         .starts_with("マイクの権限確認"));
     // The acceptance path still rejects a missing UID and failed state.
     assert!(failed.require_owner(&request).is_err());
-    assert!(files::verify(&directory, &request, &crate::test_support::never_cancelled).is_err());
+    assert!(files::verify(
+        &directory,
+        &request,
+        &mon_storage::test_support::never_cancelled
+    )
+    .is_err());
     for (key, value) in [
         ("microphoneDeviceUID", serde_json::json!("another-mic")),
         ("targetPIDs", serde_json::json!([123])),
@@ -699,7 +704,7 @@ fn initialization_failure_is_preserved_before_and_after_helper_exit() {
     }
 }
 
-fn read_all(mut audio: crate::playback::PreparedAudio, frames: u64, value: f32) {
+fn read_all(mut audio: mon_media::playback::PreparedAudio, frames: u64, value: f32) {
     assert_eq!(audio.total_frames(), frames);
     assert_eq!((audio.sample_rate, audio.channels), (8000, 2));
     assert!(audio.clock.is_none());
@@ -720,7 +725,12 @@ fn read_all(mut audio: crate::playback::PreparedAudio, frames: u64, value: f32) 
 fn test_private_verification_and_individual_preview_preserve_pcm_and_gaps() {
     let (directory, request, _) = saved_fixture();
     let before = std::fs::read(directory.path.join("manifest.json")).unwrap();
-    let ready = files::verify(&directory, &request, &crate::test_support::never_cancelled).unwrap();
+    let ready = files::verify(
+        &directory,
+        &request,
+        &mon_storage::test_support::never_cancelled,
+    )
+    .unwrap();
     assert_eq!(ready.microphone.as_ref().unwrap().info.duration_ms, 5000);
     assert!(!ready.microphone.as_ref().unwrap().info.has_gaps);
     assert_eq!(ready.system.as_ref().unwrap().info.duration_ms, 1000);
@@ -730,7 +740,11 @@ fn test_private_verification_and_individual_preview_preserve_pcm_and_gaps() {
             .microphone
             .as_ref()
             .unwrap()
-            .playback(&directory, "mic", &crate::test_support::never_cancelled)
+            .playback(
+                &directory,
+                "mic",
+                &mon_storage::test_support::never_cancelled,
+            )
             .unwrap(),
         40000,
         0.125,
@@ -740,7 +754,11 @@ fn test_private_verification_and_individual_preview_preserve_pcm_and_gaps() {
             .system
             .as_ref()
             .unwrap()
-            .playback(&directory, "system", &crate::test_support::never_cancelled)
+            .playback(
+                &directory,
+                "system",
+                &mon_storage::test_support::never_cancelled,
+            )
             .unwrap(),
         8000,
         0.0,
@@ -761,7 +779,12 @@ fn completed_microphone_test_accepts_explicitly_unreceived_pc_without_inventing_
         "sampleRate":null,"channels":null,"clockFailure":null,"clockSegments":[]});
     write_manifest(&directory, &manifest);
     assert!(files::verify(&directory, &request, &|| true).is_err());
-    let ready = files::verify(&directory, &request, &crate::test_support::never_cancelled).unwrap();
+    let ready = files::verify(
+        &directory,
+        &request,
+        &mon_storage::test_support::never_cancelled,
+    )
+    .unwrap();
     assert!(ready.system.is_none());
     assert_eq!(ready.microphone.as_ref().unwrap().info.duration_ms, 5000);
     read_all(
@@ -769,7 +792,11 @@ fn completed_microphone_test_accepts_explicitly_unreceived_pc_without_inventing_
             .microphone
             .as_ref()
             .unwrap()
-            .playback(&directory, "mic", &crate::test_support::never_cancelled)
+            .playback(
+                &directory,
+                "mic",
+                &mon_storage::test_support::never_cancelled,
+            )
             .unwrap(),
         40000,
         0.125,
@@ -806,21 +833,34 @@ fn completed_microphone_test_accepts_explicitly_unreceived_pc_without_inventing_
             .unwrap_or_else(|| panic!("missing {pointer}")) = value;
         write_manifest(&directory, &changed);
         assert!(
-            files::verify(&directory, &request, &crate::test_support::never_cancelled).is_err(),
+            files::verify(
+                &directory,
+                &request,
+                &mon_storage::test_support::never_cancelled
+            )
+            .is_err(),
             "{pointer}"
         );
     }
     write_manifest(&directory, &manifest);
     std::fs::write(directory.path.join("system.caf"), b"corrupt or empty CAF").unwrap();
-    assert!(files::verify(&directory, &request, &crate::test_support::never_cancelled).is_err());
+    assert!(files::verify(
+        &directory,
+        &request,
+        &mon_storage::test_support::never_cancelled
+    )
+    .is_err());
     #[cfg(unix)]
     {
         std::fs::remove_file(directory.path.join("system.caf")).unwrap();
         std::os::unix::fs::symlink("missing-system.caf", directory.path.join("system.caf"))
             .unwrap();
-        assert!(
-            files::verify(&directory, &request, &crate::test_support::never_cancelled).is_err()
-        );
+        assert!(files::verify(
+            &directory,
+            &request,
+            &mon_storage::test_support::never_cancelled
+        )
+        .is_err());
     }
 }
 
@@ -895,14 +935,24 @@ fn test_private_verification_rejects_changed_owner_scope_clock_and_saved_conditi
         *changed.pointer_mut(pointer).unwrap() = value;
         write_manifest(&directory, &changed);
         assert!(
-            files::verify(&directory, &request, &crate::test_support::never_cancelled).is_err(),
+            files::verify(
+                &directory,
+                &request,
+                &mon_storage::test_support::never_cancelled
+            )
+            .is_err(),
             "accepted {pointer}"
         );
         assert!(directory.path.join("microphone.caf").exists());
         assert!(directory.path.join("system.caf").exists());
     }
     write_manifest(&directory, &original);
-    assert!(files::verify(&directory, &request, &crate::test_support::never_cancelled).is_ok());
+    assert!(files::verify(
+        &directory,
+        &request,
+        &mon_storage::test_support::never_cancelled
+    )
+    .is_ok());
 }
 
 #[test]
@@ -917,9 +967,12 @@ fn test_private_manifest_rejects_duplicate_owner_and_oversize_or_invalid_records
         b"{}".to_vec(),
     ] {
         std::fs::write(directory.path.join("manifest.json"), &bytes).unwrap();
-        assert!(
-            files::verify(&directory, &request, &crate::test_support::never_cancelled).is_err()
-        );
+        assert!(files::verify(
+            &directory,
+            &request,
+            &mon_storage::test_support::never_cancelled
+        )
+        .is_err());
         assert_eq!(
             std::fs::read(directory.path.join("manifest.json")).unwrap(),
             bytes
@@ -932,7 +985,12 @@ fn test_private_manifest_rejects_duplicate_owner_and_oversize_or_invalid_records
 fn test_private_verification_and_preview_cancel_and_refuse_modified_same_format_audio() {
     let (directory, request, _) = saved_fixture();
     assert!(files::verify(&directory, &request, &|| true).is_err());
-    let ready = files::verify(&directory, &request, &crate::test_support::never_cancelled).unwrap();
+    let ready = files::verify(
+        &directory,
+        &request,
+        &mon_storage::test_support::never_cancelled,
+    )
+    .unwrap();
     assert!(ready
         .microphone
         .as_ref()
@@ -944,24 +1002,37 @@ fn test_private_verification_and_preview_cancel_and_refuse_modified_same_format_
         .repeat(40000);
     std::fs::write(
         directory.path.join("microphone.caf"),
-        crate::audio::tests::caf_fixture(8000, 2, 3, 32, 4, &samples),
+        mon_media::test_support::caf_fixture(8000, 2, 3, 32, 4, &samples),
     )
     .unwrap();
     assert!(ready
         .microphone
         .as_ref()
         .unwrap()
-        .playback(&directory, "mic", &crate::test_support::never_cancelled)
+        .playback(
+            &directory,
+            "mic",
+            &mon_storage::test_support::never_cancelled
+        )
         .is_err());
     assert!(ready
         .system
         .as_ref()
         .unwrap()
-        .playback(&directory, "system", &crate::test_support::never_cancelled)
+        .playback(
+            &directory,
+            "system",
+            &mon_storage::test_support::never_cancelled
+        )
         .is_ok());
     // A fresh proof may inspect a different file, but an existing result never
     // silently rebinds itself to it.
-    assert!(files::verify(&directory, &request, &crate::test_support::never_cancelled).is_ok());
+    assert!(files::verify(
+        &directory,
+        &request,
+        &mon_storage::test_support::never_cancelled
+    )
+    .is_ok());
 }
 
 #[cfg(unix)]
@@ -974,7 +1045,12 @@ fn test_private_directory_refuses_replaced_root_hardlinks_and_nonempty_stop() {
     std::fs::create_dir(&directory.path).unwrap();
     std::fs::write(directory.path.join("keep"), b"unrelated directory").unwrap();
     assert!(directory.cleanup().is_err());
-    assert!(files::verify(&directory, &request, &crate::test_support::never_cancelled).is_err());
+    assert!(files::verify(
+        &directory,
+        &request,
+        &mon_storage::test_support::never_cancelled
+    )
+    .is_err());
     assert_eq!(
         std::fs::read(directory.path.join("keep")).unwrap(),
         b"unrelated directory"
@@ -984,7 +1060,12 @@ fn test_private_directory_refuses_replaced_root_hardlinks_and_nonempty_stop() {
     std::fs::rename(moved, &directory.path).unwrap();
     let external = parent.path().join("external-audio");
     std::fs::hard_link(directory.path.join("microphone.caf"), &external).unwrap();
-    assert!(files::verify(&directory, &request, &crate::test_support::never_cancelled).is_err());
+    assert!(files::verify(
+        &directory,
+        &request,
+        &mon_storage::test_support::never_cancelled
+    )
+    .is_err());
     assert!(directory.cleanup().is_err());
     assert!(external.exists());
     std::fs::remove_file(external).unwrap();
@@ -1011,7 +1092,7 @@ fn test_private_levels_use_the_pinned_file_and_do_not_fabricate_measured_silence
         serde_json::to_vec(&publication).unwrap(),
     )
     .unwrap();
-    let mut reader = crate::input_levels::LevelReader::default();
+    let mut reader = mon_media::input_levels::LevelReader::default();
     let info = reader
         .read_file(
             directory.open("input-levels.json", 16 * 1024).unwrap(),
@@ -1043,7 +1124,12 @@ fn swift_generated_five_second_test_is_verified_for_private_individual_preview()
     let mut request = request();
     request.run_id = manifest["captureTest"]["ownerId"].as_str().unwrap().into();
     request.microphone_uid = "fixture-microphone".into();
-    let ready = files::verify(&directory, &request, &crate::test_support::never_cancelled).unwrap();
+    let ready = files::verify(
+        &directory,
+        &request,
+        &mon_storage::test_support::never_cancelled,
+    )
+    .unwrap();
     assert!(!ready.microphone.as_ref().unwrap().info.has_gaps);
     assert!(ready.system.as_ref().unwrap().info.has_gaps);
     assert_eq!(ready.microphone.as_ref().unwrap().info.duration_ms, 5000);
@@ -1053,7 +1139,11 @@ fn swift_generated_five_second_test_is_verified_for_private_individual_preview()
             .microphone
             .as_ref()
             .unwrap()
-            .playback(&directory, "mic", &crate::test_support::never_cancelled)
+            .playback(
+                &directory,
+                "mic",
+                &mon_storage::test_support::never_cancelled,
+            )
             .unwrap(),
         40000,
         0.125,
@@ -1063,7 +1153,11 @@ fn swift_generated_five_second_test_is_verified_for_private_individual_preview()
             .system
             .as_ref()
             .unwrap()
-            .playback(&directory, "system", &crate::test_support::never_cancelled)
+            .playback(
+                &directory,
+                "system",
+                &mon_storage::test_support::never_cancelled,
+            )
             .unwrap(),
         31200,
         0.0,
