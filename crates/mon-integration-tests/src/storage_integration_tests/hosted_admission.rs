@@ -1389,8 +1389,10 @@ mod storage_integration_tests_retained_deletion_operations_tests {
         mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_operations_tests::directory_request_removes_changed_unknown_files_without_content_reads_or_vacuum();
     }
 }
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod storage_integration_tests_retained_deletion_relocation_tests {
+    // 合成コピーの検査（native_fixture）を登録できるのは macOS だけ
+    #[cfg(unix)]
     #[test]
     fn deletion_relocation_approved_model_root_is_required_for_kept_and_completed_history() {
         super::super::real_admission::install();
@@ -1422,6 +1424,8 @@ mod storage_integration_tests_retained_deletion_relocation_tests {
         super::super::real_admission::install();
         mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_relocation_tests::deletion_relocation_immutable_stamp_retains_consent_and_target_but_not_typed_progress_or_fk();
     }
+    // 合成コピーの検査（native_fixture）を登録できるのは macOS だけ
+    #[cfg(unix)]
     #[test]
     fn deletion_relocation_kept_audio_and_meeting_are_preserved_and_not_resumable_consent() {
         super::super::real_admission::install();

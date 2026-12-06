@@ -830,7 +830,8 @@ fn history_install_cancel_after_owned_record_reopens_and_resumes_same_inode() {
     assert!(p.install_history(&h, &cancel).is_err());
     assert!(hit.get());
     let identity =
-        Identity::read(&std::fs::symlink_metadata(f.target.join(REGISTRY)).unwrap()).unwrap();
+        Identity::read(&crate::native_fs::symlink_metadata(f.target.join(REGISTRY)).unwrap())
+            .unwrap();
     drop(p);
     let p = f
         .bootstrap
@@ -841,7 +842,8 @@ fn history_install_cancel_after_owned_record_reopens_and_resumes_same_inode() {
         "installed"
     );
     assert_eq!(
-        Identity::read(&std::fs::symlink_metadata(f.target.join(REGISTRY)).unwrap()).unwrap(),
+        Identity::read(&crate::native_fs::symlink_metadata(f.target.join(REGISTRY)).unwrap())
+            .unwrap(),
         identity
     );
     p.verify(&s, &never_cancelled).unwrap();
@@ -1012,6 +1014,8 @@ fn history_install_refuses_unproven_journal_registry_creation_gap_and_control_me
     }
 }
 
+// Windows の既定の保存先は app-data 自体で、macOS は app-data/data（起動時の選択の前提が macOS 固有）
+#[cfg(unix)]
 #[test]
 fn history_install_current_shared_app_parent_keeps_models_and_control_at_source() {
     let base = tempfile::tempdir().unwrap();

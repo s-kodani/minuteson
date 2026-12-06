@@ -58,7 +58,7 @@ pub mod restore_history {
     pub use crate::storage::backup::restore_history_support::*;
 }
 
-#[cfg(all(any(test, feature = "test-support"), target_os = "macos"))]
+#[cfg(all(any(test, feature = "test-support"), any(target_os = "macos", windows)))]
 pub use crate::storage::backup::recovery::test_support as backup_recovery;
 
 #[cfg(feature = "test-support")]

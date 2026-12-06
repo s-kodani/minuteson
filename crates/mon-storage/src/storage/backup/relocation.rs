@@ -698,7 +698,7 @@ impl NativeSnapshot<'_> {
     pub(crate) fn image(&self) -> &Path {
         &self.image
     }
-    #[cfg(all(any(test, feature = "test-support"), target_os = "macos"))]
+    #[cfg(all(any(test, feature = "test-support"), any(target_os = "macos", windows)))]
     pub fn image_for_test(&self) -> &Path {
         self.image()
     }

@@ -388,7 +388,7 @@ impl Prepared {
     }
 }
 
-#[cfg(all(any(test, feature = "test-support"), target_os = "macos"))]
+#[cfg(all(any(test, feature = "test-support"), any(target_os = "macos", windows)))]
 pub mod test_support {
     use super::{Listing, Prepared, Storage};
     pub use super::{Outcome, Source};
