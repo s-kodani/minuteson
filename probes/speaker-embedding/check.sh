@@ -22,11 +22,11 @@ env MON_EMBEDDING_HELPER="$mon_embedding_check/mon-speaker-embedding" \
   MON_EMBEDDING_MISSING_SYMBOL_LIBRARY="$mon_embedding_check/missing-symbol.dylib" \
   "$mon_embedding_check/embedding-tests" --include-ignored --skip real_native_model
 # Exercise the actual parent runner too, including owned child kill/wait.
+# Cargo and cargo-nextest read their settings from the repository root.
+cd "$mon_embedding_source/../.."
 env MON_EMBEDDING_HELPER="$mon_embedding_check/mon-speaker-embedding" \
   MON_EMBEDDING_FAKE_LIBRARY="$mon_embedding_check/fake-sherpa.dylib" \
-  python3 "$mon_embedding_source/../../tools/mon_rust_tests.py" \
-  diarization::embedding::tests::feature_child_verifies_fixed_inputs_and_reaps_on_cancellation_timeout_overflow_and_failure -- --ignored
-env MON_EMBEDDING_HELPER="$mon_embedding_check/mon-speaker-embedding" \
-  MON_EMBEDDING_FAKE_LIBRARY="$mon_embedding_check/fake-sherpa.dylib" \
-  python3 "$mon_embedding_source/../../tools/mon_rust_tests.py" \
-  storage::speaker_completion::tests::feature_session_reuses_worker_vectors_and_checks_source_on_cache_hits
+  cargo nextest run --locked --lib --run-ignored only --no-tests=fail -p mon-processing \
+  feature_child_verifies_fixed_inputs_and_reaps_on_cancellation_timeout_overflow_and_failure
+cargo nextest run --locked --lib --no-tests=fail -p mon-integration-tests \
+  feature_session_reuses_worker_vectors_and_checks_source_on_cache_hits

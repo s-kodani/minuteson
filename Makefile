@@ -1,24 +1,36 @@
 .DEFAULT_GOAL := check
 
-.PHONY: check test lint build-macos-probe check-app check-browser prepare-capture-core check-caf-playback check-capture-clock check-input-levels check-input-status check-input-history check-input-journal check-capture-test check-microphone-recovery check-system-recovery check-capture-ending check-pc-only-capture check-recording-raw-prefix check-speaker-embedding build-rust-tests test-rust test-rust-quick test-rust-heavy test-rust-focused rust-test-cache
+.PHONY: check test lint build-macos-probe check-app check-browser prepare-capture-core check-caf-playback check-capture-clock check-input-levels check-input-status check-input-history check-input-journal check-capture-test check-microphone-recovery check-system-recovery check-capture-ending check-pc-only-capture check-recording-raw-prefix check-speaker-embedding build-rust-tests test-rust test-rust-quick test-rust-heavy test-rust-focused
+
+# Rust のテストは CI と同じ分け方と選び方で実行する。分類のあるパッケージは
+# tools/mon_ci_native_tests.py（cargo-nextest と tools/rust-test-suites.json の filterset）、
+# そのほかの共有クレートは cargo test を使う。手順は docs/guides/testing.md を参照する。
+CLASSIFIED_RUST_PACKAGES := -p mon-desktop -p mon-storage -p mon-startup -p mon-processing -p mon-integration-tests
+SHARED_RUST_TESTS := cargo test --workspace --exclude mon-desktop --exclude mon-storage --exclude mon-startup --exclude mon-processing --exclude mon-integration-tests --locked --lib
+# 名前を指定した ignored のテストを実行する。一致するテストが0件なら失敗する。
+RUST_IGNORED_TEST := cargo nextest run --locked --lib --run-ignored only --no-tests=fail
+# quick は配布用の資材がなくてもビルドできるようにする。環境変数の TAURI_CONFIG があればそれを使う。
+NO_RESOURCES_TAURI_CONFIG := {"bundle":{"resources":null,"externalBin":null,"active":false}}
 
 build-rust-tests:
-	python3 tools/mon_rust_tests.py --build-only
+	cargo test $(CLASSIFIED_RUST_PACKAGES) --locked --no-run
 
 test-rust:
-	python3 tools/mon_rust_tests.py
+	$(SHARED_RUST_TESTS)
+	python3 tools/mon_ci_native_tests.py --suite full --all-targets
 
+# CI の quick と同じく、共有クレートの4時間分の合成テストは full（make test-rust）で実行する。
+test-rust-quick: export TAURI_CONFIG ?= $(NO_RESOURCES_TAURI_CONFIG)
 test-rust-quick:
-	python3 tools/mon_rust_tests.py --workspace --suite quick --processes 4 --threads 4 --timings-json output/rust-tests/quick.json
+	$(SHARED_RUST_TESTS) -- --skip recording_segments::tests::four_hour_raw_prefix_exceeds_legacy_chunk_count_without_unbounded_descriptors
+	python3 tools/mon_ci_native_tests.py --suite quick --all-targets --timings-json output/rust-tests/quick/timings.json
 
 test-rust-heavy:
-	python3 tools/mon_rust_tests.py --suite heavy --timings-json output/rust-tests/heavy.json
+	python3 tools/mon_ci_native_tests.py --suite heavy --timings-json output/rust-tests/heavy/timings.json
 
 test-rust-focused:
-	python3 tools/mon_rust_tests.py "$(RUST_TEST_FILTER)"
-
-rust-test-cache:
-	python3 tools/mon_rust_tests.py --status
+	$(if $(strip $(RUST_TEST_FILTER)),,$(error RUST_TEST_FILTER にテスト名の一部を指定してください))
+	cargo nextest run $(CLASSIFIED_RUST_PACKAGES) --locked --lib --no-tests=fail "$(RUST_TEST_FILTER)"
 
 check: lint test build-macos-probe check-app check-browser check-caf-playback check-capture-clock check-input-levels check-input-status check-input-history check-input-journal check-capture-test check-microphone-recovery check-system-recovery check-capture-ending check-pc-only-capture check-recording-raw-prefix check-single-wav check-speaker-embedding
 
@@ -33,23 +45,23 @@ check-pc-only-capture: prepare-capture-core
 	cargo test --locked -p mon-storage --lib swift_generated_pc_only_capture -- --ignored
 
 check-recording-raw-prefix: prepare-capture-core
-	python3 tools/mon_rust_tests.py swift_dense_capture_clock_roundtrip_finalizes_replays_and_restores_over_legacy_capacity -- --ignored
-	python3 tools/mon_rust_tests.py swift_generated_recording_segments_bind_actual_storage_and_encode_flac_without_rewriting_raw -- --ignored
-	python3 tools/mon_rust_tests.py partial_recovery_owned_sigkill_checkpoints_automatically_save_only_sealed_prefix -- --ignored
-	python3 tools/mon_rust_tests.py flac_relocation_owned_sigkill_cold_resume_keeps_receipts_and_unknown_files -- --ignored
-	python3 tools/mon_rust_tests.py flac_relocation_partial_owned_sigkill_resumes_with_fresh_consent_and_current_document -- --ignored
+	$(RUST_IGNORED_TEST) -p mon-storage swift_dense_capture_clock_roundtrip_finalizes_replays_and_restores_over_legacy_capacity
+	$(RUST_IGNORED_TEST) -p mon-desktop swift_generated_recording_segments_bind_actual_storage_and_encode_flac_without_rewriting_raw
+	$(RUST_IGNORED_TEST) -p mon-integration-tests partial_recovery_owned_sigkill_checkpoints_automatically_save_only_sealed_prefix
+	$(RUST_IGNORED_TEST) -p mon-integration-tests flac_relocation_owned_sigkill_cold_resume_keeps_receipts_and_unknown_files
+	$(RUST_IGNORED_TEST) -p mon-integration-tests flac_relocation_partial_owned_sigkill_resumes_with_fresh_consent_and_current_document
 
 check-input-journal: prepare-capture-core
 	@mon_journal_dir=$$(mktemp -d /tmp/mon-input-journal.XXXXXX) || exit 1; \
 	trap 'rm -f "$$mon_journal_dir/input-events.json" "$$mon_journal_dir/input-journal-status.json"; rmdir "$$mon_journal_dir"' EXIT; \
 	env MON_INPUT_JOURNAL_FIXTURE_DIR="$$mon_journal_dir" SWIFTPM_MODULECACHE_OVERRIDE=/tmp/mon-swift-module-cache CLANG_MODULE_CACHE_PATH=/tmp/mon-clang-module-cache swift test --package-path probes/macos-capture --disable-sandbox --filter InputEventJournalTests/testPolicyTransitionsAreRetainedWithoutHeartbeatAndSealedWithoutRendering && \
-	env MON_INPUT_JOURNAL_FIXTURE_DIR="$$mon_journal_dir" python3 tools/mon_rust_tests.py swift_generated_input_journal -- --ignored
+	env MON_INPUT_JOURNAL_FIXTURE_DIR="$$mon_journal_dir" $(RUST_IGNORED_TEST) -p mon-recording swift_generated_input_journal
 
 check-input-history: prepare-capture-core
 	@mon_history_dir=$$(mktemp -d /tmp/mon-input-history.XXXXXX) || exit 1; \
 	trap 'rm -f "$$mon_history_dir/input-status.json" "$$mon_history_dir/input-notices.json" "$$mon_history_dir/input-notices.lock"; rmdir "$$mon_history_dir"' EXIT; \
 	env MON_INPUT_HISTORY_FIXTURE_DIR="$$mon_history_dir" SWIFTPM_MODULECACHE_OVERRIDE=/tmp/mon-swift-module-cache CLANG_MODULE_CACHE_PATH=/tmp/mon-clang-module-cache swift test --package-path probes/macos-capture --disable-sandbox --filter InputEventHistoryTests/testBothRapidTransitionsSurviveOneHeartbeatAndExportForRust && \
-	env MON_INPUT_HISTORY_FIXTURE_DIR="$$mon_history_dir" python3 tools/mon_rust_tests.py swift_generated_input_history -- --ignored
+	env MON_INPUT_HISTORY_FIXTURE_DIR="$$mon_history_dir" $(RUST_IGNORED_TEST) -p mon-recording swift_generated_input_history
 
 check-speaker-embedding:
 	sh probes/speaker-embedding/check.sh
@@ -61,13 +73,13 @@ check-system-recovery: prepare-capture-core
 	@mon_system_dir=$$(mktemp -d /tmp/mon-system-recovery.XXXXXX) || exit 1; \
 	trap 'rm -f "$$mon_system_dir/manifest.json" "$$mon_system_dir/microphone.caf" "$$mon_system_dir/system.caf"; rmdir "$$mon_system_dir"' EXIT; \
 	env MON_SYSTEM_RECOVERY_FIXTURE_DIR="$$mon_system_dir" SWIFTPM_MODULECACHE_OVERRIDE=/tmp/mon-swift-module-cache CLANG_MODULE_CACHE_PATH=/tmp/mon-clang-module-cache swift test --package-path probes/macos-capture --disable-sandbox --filter SystemAudioRecoveryTests/testNormalRecorderRebindsWithoutAdoptingOldErrorsOrPCMAndExportsRealCAF && \
-	env MON_SYSTEM_RECOVERY_FIXTURE_DIR="$$mon_system_dir" python3 tools/mon_rust_tests.py swift_system_rebinding_retains_pcm_gap_and_continuous_microphone -- --ignored
+	env MON_SYSTEM_RECOVERY_FIXTURE_DIR="$$mon_system_dir" $(RUST_IGNORED_TEST) -p mon-storage swift_system_rebinding_retains_pcm_gap_and_continuous_microphone
 
 check-input-status: prepare-capture-core
 	@mon_status_dir=$$(mktemp -d /tmp/mon-input-status.XXXXXX) || exit 1; \
 	trap 'rm -f "$$mon_status_dir/input-status.json" "$$mon_status_dir/input-notices.json" "$$mon_status_dir/input-notices.lock"; rmdir "$$mon_status_dir"' EXIT; \
 	env MON_INPUT_STATUS_FIXTURE_DIR="$$mon_status_dir" SWIFTPM_MODULECACHE_OVERRIDE=/tmp/mon-swift-module-cache CLANG_MODULE_CACHE_PATH=/tmp/mon-clang-module-cache swift test --package-path probes/macos-capture --disable-sandbox --filter InputStatusTests/testSwiftBindingHeartbeatPublishesActualPolicyAndExportsForNativeReader && \
-	env MON_INPUT_STATUS_FIXTURE_DIR="$$mon_status_dir" python3 tools/mon_rust_tests.py swift_generated_input_status -- --ignored
+	env MON_INPUT_STATUS_FIXTURE_DIR="$$mon_status_dir" $(RUST_IGNORED_TEST) -p mon-recording swift_generated_input_status
 
 check-app:
 	python3 tools/mon_contracts.py --check
@@ -75,9 +87,8 @@ check-app:
 	npm --prefix app run check:contracts
 	npm --prefix app run build
 	npm --prefix app test
-	cargo test --workspace --exclude mon-desktop --locked --lib
 	cd app/src-tauri && cargo fmt --check
-	python3 tools/mon_rust_tests.py
+	$(MAKE) test-rust
 
 check-browser:
 	npm --prefix app run test:browser
@@ -104,13 +115,13 @@ check-capture-test: prepare-capture-core
 	@mon_test_dir=$$(mktemp -d /tmp/mon-capture-test.XXXXXX) || exit 1; \
 	trap 'rm -f "$$mon_test_dir/manifest.json" "$$mon_test_dir/microphone.caf" "$$mon_test_dir/system.caf"; rmdir "$$mon_test_dir"' EXIT; \
 	env MON_CAPTURE_TEST_FIXTURE_DIR="$$mon_test_dir" SWIFTPM_MODULECACHE_OVERRIDE=/tmp/mon-swift-module-cache CLANG_MODULE_CACHE_PATH=/tmp/mon-clang-module-cache swift test --package-path probes/macos-capture --disable-sandbox --filter CaptureTestWindowTests/testSwiftFiveSecondWindowWritesOnlySelectedFramesAndExportsPrivateManifest && \
-	env MON_CAPTURE_TEST_FIXTURE_DIR="$$mon_test_dir" python3 tools/mon_rust_tests.py swift_generated_five_second_test -- --ignored
+	env MON_CAPTURE_TEST_FIXTURE_DIR="$$mon_test_dir" $(RUST_IGNORED_TEST) -p mon-desktop -p mon-storage swift_generated_five_second_test
 
 check-microphone-recovery: prepare-capture-core
 	@mon_recovery_dir=$$(mktemp -d /tmp/mon-microphone-recovery.XXXXXX) || exit 1; \
 	trap 'rm -f "$$mon_recovery_dir/manifest.json" "$$mon_recovery_dir/microphone.caf" "$$mon_recovery_dir/system.caf"; rmdir "$$mon_recovery_dir"' EXIT; \
 	env MON_MICROPHONE_RECOVERY_FIXTURE_DIR="$$mon_recovery_dir" SWIFTPM_MODULECACHE_OVERRIDE=/tmp/mon-swift-module-cache CLANG_MODULE_CACHE_PATH=/tmp/mon-clang-module-cache swift test --package-path probes/macos-capture --disable-sandbox --filter MicrophoneRecoveryTests/testSyntheticCAFAppendsAcrossVerifiedBindingsWithoutOverwritingOrPadding && \
-	env MON_MICROPHONE_RECOVERY_FIXTURE_DIR="$$mon_recovery_dir" python3 tools/mon_rust_tests.py swift_microphone_rebinding_retains_pcm_gap_and_other_track_through_database_finalization -- --ignored
+	env MON_MICROPHONE_RECOVERY_FIXTURE_DIR="$$mon_recovery_dir" $(RUST_IGNORED_TEST) -p mon-storage swift_microphone_rebinding_retains_pcm_gap_and_other_track_through_database_finalization
 
 test:
 	python3 -m unittest discover -s tests -v

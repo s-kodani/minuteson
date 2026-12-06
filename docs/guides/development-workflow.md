@@ -54,7 +54,7 @@ flowchart TD
 
 現在の固定版は1.100.1です。指定のない`stable`を使うと、手元だけが新しい版になり、CIと違う結果になります。
 
-Rust 1.100系では、Windowsの録音ヘルパーがRustの静的ライブラリをリンクするために`synchronization.lib`が必要です。[CMake定義](../../probes/windows-capture/CMakeLists.txt)でリンク先を指定しています。[macOSの所有エンジン検査](../../crates/mon-processing/src/local_engine/guard_test_executable.rs)と[Rustテストのキャッシュ整理](../../tools/mon_rust_tests.py)は、旧配置の`debug/deps`と、1.100系の`debug/build/<パッケージ>/<ハッシュ>/out`の両方を扱います。
+Rust 1.100系では、Windowsの録音ヘルパーがRustの静的ライブラリをリンクするために`synchronization.lib`が必要です。[CMake定義](../../probes/windows-capture/CMakeLists.txt)でリンク先を指定しています。[macOSの所有エンジン検査](../../crates/mon-processing/src/local_engine/guard_test_executable.rs)は、旧配置の`debug/deps`と、1.100系の`debug/build/<パッケージ>/<ハッシュ>/out`の両方を扱います。
 
 版を上げる場合は、互換性への対応と次の更新を同じPRで行い、Desktop platform validationの`full`で確認します。
 
