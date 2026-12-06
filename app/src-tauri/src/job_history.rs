@@ -4,8 +4,6 @@ use crate::storage::Storage;
 use mon_history::{BackfillSource, Callbacks, Page, Query};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
-#[cfg(test)]
-pub(crate) use mon_history::ModelHistoryFixture;
 pub(crate) use mon_history::{
     analysis, clear, clear_for_new_workspace, flush, model_stage, record, remove_meeting, Entry,
 };

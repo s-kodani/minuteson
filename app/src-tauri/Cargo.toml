@@ -41,7 +41,6 @@ tokio = { version = "1", features = ["time", "sync"] }
 
 [dev-dependencies]
 mon-admission = { path = "../../crates/mon-admission", features = ["test-support"] }
-mon-history = { path = "../../crates/mon-history", features = ["test-support"] }
 mon-media = { path = "../../crates/mon-media", features = ["test-support"] }
 mon-model-download = { path = "../../crates/mon-model-download", features = ["test-support"] }
 mon-native = { path = "../../crates/mon-native", features = ["test-support"] }

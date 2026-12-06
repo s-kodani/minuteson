@@ -1,10 +1,12 @@
-use super::*;
-use crate::job_history::ModelHistoryFixture;
-use crate::model_download::{stage_http_fixture, DownloadControl};
-use crate::model_download_recipe::{ArchiveMember, DownloadSource, Recipe};
-use crate::model_inspection::{Engine, PackageFile, PackageManifest, Role, Target};
-use crate::session::{RecordingPhase, SessionStore};
+//! A synthetic model download against the real admission gate, the real staging and
+//! the real history service: pausing for a recording and resuming afterwards.
+use mon_admission::Admission;
 use mon_core::hash::sha256_hex;
+use mon_history::ModelHistoryFixture;
+use mon_model_download::model_download::{stage_http_fixture, DownloadControl};
+use mon_models::package::{Engine, PackageFile, PackageManifest, Role, Target};
+use mon_models::recipe::{ArchiveMember, DownloadSource, Recipe};
+use mon_recording::session::{RecordingPhase, SessionStore};
 use std::cell::Cell;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -13,7 +15,7 @@ use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
     mpsc,
 };
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const PREFIX: usize = 512;
 const WAIT: Duration = Duration::from_secs(6);
@@ -217,7 +219,7 @@ fn synthetic_model_download(mode: Response) {
     listener.set_nonblocking(true).unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
     let requests = AtomicUsize::new(0);
-    let controller = AnalysisController::default();
+    let controller = Admission::default();
     let session = SessionStore::default();
     let user_cancelled = AtomicBool::new(false);
     let (progress_tx, initial) = mpsc::channel();
@@ -293,7 +295,7 @@ fn synthetic_model_download(mode: Response) {
             (result, restarted.get())
         });
 
-        struct ReleaseOnUnwind<'a>(&'a AnalysisController);
+        struct ReleaseOnUnwind<'a>(&'a Admission);
         impl Drop for ReleaseOnUnwind<'_> {
             fn drop(&mut self) {
                 self.0.request_shutdown_for_test();
