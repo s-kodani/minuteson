@@ -1,7 +1,7 @@
-use crate::audio::{PcmFormat, VerifiedAudio};
-use crate::audio_clock::{ClockChunk, ClockLayout, ClockSegment};
 use crate::capture_scope::ApplicationIdentity;
-use crate::playback::{AudioSpan, PreparedAudio};
+use mon_media::audio::{PcmFormat, VerifiedAudio};
+use mon_media::clock::{ClockChunk, ClockLayout, ClockSegment};
+use mon_media::playback::{AudioSpan, PreparedAudio};
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::Read;
@@ -91,7 +91,7 @@ fn windows_synthetic_capture_case(scenario: &str) {
         serde_json::from_slice(&std::fs::read(directory.path.join("manifest.json")).unwrap())
             .unwrap();
     assert_eq!(raw["consoleWindowPresent"], false);
-    assert_eq!(raw["schemaVersion"], crate::current_formats::CAPTURE);
+    assert_eq!(raw["schemaVersion"], mon_storage::current_formats::CAPTURE);
     assert_eq!(raw["audioFormat"], "wav");
     for lane in ["microphone", "system"] {
         assert_eq!(raw[lane]["sampleRate"], 16_000);
@@ -242,7 +242,7 @@ pub(super) struct TestDirectory {
     _scratch: Option<tempfile::TempDir>,
 }
 impl TestDirectory {
-    #[cfg(any(test, not(target_os = "macos")))]
+    #[cfg(any(test, not(any(target_os = "macos", windows))))]
     pub(super) fn new() -> Result<Self, String> {
         let mut builder = tempfile::Builder::new();
         builder.prefix("mon-owned-capture-test-");
@@ -256,11 +256,11 @@ impl TestDirectory {
             .map_err(|e| e.to_string())?;
         let path = directory.path().canonicalize().map_err(|e| e.to_string())?;
         #[cfg(windows)]
-        crate::windows_files::set_private(&path)?;
+        mon_native::windows_files::set_private(&path)?;
         #[cfg(windows)]
-        let pin = crate::windows_files::open_metadata(&path)?;
+        let pin = mon_native::windows_files::open_metadata(&path)?;
         #[cfg(not(windows))]
-        let pin = crate::input_levels::open_capture_directory(&path)?;
+        let pin = mon_media::input_levels::open_capture_directory(&path)?;
         let _ = directory.keep();
         Ok(Self {
             path,
@@ -336,9 +336,9 @@ impl TestDirectory {
         }
         #[cfg(not(unix))]
         {
-            let current = crate::windows_files::directory(&self.path)?;
-            if crate::windows_files::identity(&current)?
-                != crate::windows_files::identity(&self.pin)?
+            let current = mon_native::windows_files::directory(&self.path)?;
+            if mon_native::windows_files::identity(&current)?
+                != mon_native::windows_files::identity(&self.pin)?
             {
                 return Err("テストの一時保存先が変更されています".into());
             }
@@ -375,8 +375,8 @@ impl TestDirectory {
         }
         #[cfg(not(unix))]
         {
-            let file = crate::windows_files::read(
-                &crate::windows_files::path(&self.pin)?.join(name),
+            let file = mon_native::windows_files::read(
+                &mon_native::windows_files::path(&self.pin)?.join(name),
                 true,
             )?;
             if file.metadata().map_err(|e| e.to_string())?.len() > maximum {
@@ -418,7 +418,7 @@ impl TestDirectory {
         }
         #[cfg(not(unix))]
         {
-            let path = crate::windows_files::path(&self.pin)?.join("stop.request");
+            let path = mon_native::windows_files::path(&self.pin)?.join("stop.request");
             match std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
@@ -481,7 +481,7 @@ impl TestDirectory {
             #[cfg(windows)]
             identities.insert(
                 entry.file_name(),
-                crate::windows_files::Identity::file(&validated)?,
+                mon_native::windows_files::Identity::file(&validated)?,
             );
             #[cfg(unix)]
             identities.insert(
@@ -524,14 +524,14 @@ impl TestDirectory {
         {
             for entry in entries {
                 self.check_owner()?;
-                let path = crate::windows_files::path(&self.pin)?.join(entry.file_name());
+                let path = mon_native::windows_files::path(&self.pin)?.join(entry.file_name());
                 let expected = identities
                     .get(&entry.file_name())
                     .ok_or("テストファイルの検証証拠がありません")?;
-                crate::windows_files::remove_owned(&path, expected, false)?;
+                mon_native::windows_files::remove_owned(&path, expected, false)?;
             }
-            let expected = crate::windows_files::Identity::file(&self.pin)?;
-            crate::windows_files::remove_owned(&self.path, &expected, true)
+            let expected = mon_native::windows_files::Identity::file(&self.pin)?;
+            mon_native::windows_files::remove_owned(&self.path, &expected, true)
         }
     }
     pub(super) fn manifest(&self) -> Result<Option<Manifest>, String> {
@@ -628,14 +628,14 @@ impl Manifest {
             return Ok(None);
         }
         if ![
-            crate::current_formats::CAPTURE,
-            crate::current_formats::LEGACY_CAPTURE,
+            mon_storage::current_formats::CAPTURE,
+            mon_storage::current_formats::LEGACY_CAPTURE,
         ]
         .contains(&u32::from(self.schema_version))
             || self.capture_test.owner_id != request.run_id
             || self.capture_test.duration_seconds != 5
             || self.capture_mode != request.capture_scope.mode
-            || self.backend != crate::recorder::capture_backend()
+            || self.backend != crate::capture_process::capture_backend()
             || self.target_pids
                 != request
                     .capture_scope
@@ -677,14 +677,14 @@ impl Manifest {
 
     pub(super) fn require_owner(&self, request: &super::Request) -> Result<(), String> {
         if ![
-            crate::current_formats::CAPTURE,
-            crate::current_formats::LEGACY_CAPTURE,
+            mon_storage::current_formats::CAPTURE,
+            mon_storage::current_formats::LEGACY_CAPTURE,
         ]
         .contains(&u32::from(self.schema_version))
             || self.capture_test.owner_id != request.run_id
             || self.capture_test.duration_seconds != 5
             || self.capture_mode != request.capture_scope.mode
-            || self.backend != crate::recorder::capture_backend()
+            || self.backend != crate::capture_process::capture_backend()
             || self.state != "starting"
                 && self.target_application_identity != request.capture_scope.application
             || self.target_pids
@@ -734,7 +734,7 @@ pub(super) struct TrackProof {
     format: PcmFormat,
     pub(super) info: TrackInfo,
 }
-pub(super) struct Ready {
+pub struct Ready {
     pub(super) microphone: Option<TrackProof>,
     pub(super) system: Option<TrackProof>,
 }
@@ -849,9 +849,9 @@ pub(super) fn verify(
             return Err("テスト音声の取得時刻が共通5秒枠を超えています".into());
         }
         let (format, size, hash) = if name.ends_with(".wav") {
-            crate::audio::inspect_recorded_wav(directory.open(name, AUDIO_LIMIT)?, cancelled)?
+            mon_media::audio::inspect_recorded_wav(directory.open(name, AUDIO_LIMIT)?, cancelled)?
         } else {
-            crate::audio::inspect_recorded_caf(directory.open(name, AUDIO_LIMIT)?, cancelled)?
+            mon_media::audio::inspect_recorded_caf(directory.open(name, AUDIO_LIMIT)?, cancelled)?
         };
         if format.frames != t.frames
             || format.sample_rate != rate as u32
@@ -876,7 +876,7 @@ pub(super) fn verify(
         })
     };
     let (microphone_name, system_name) =
-        if u32::from(manifest.schema_version) == crate::current_formats::CAPTURE {
+        if u32::from(manifest.schema_version) == mon_storage::current_formats::CAPTURE {
             ("microphone.wav", "system.wav")
         } else {
             ("microphone.caf", "system.caf")

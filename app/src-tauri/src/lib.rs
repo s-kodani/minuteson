@@ -388,7 +388,7 @@ pub fn run() {
                 internal_logs::report_error("application", &message);
             }
             if !storage.data_write_blocked() {
-                if let Err(error) = capture_test::CaptureTests::initialize(app.handle(), &root) {
+                if let Err(error) = capture_test::initialize(app.handle(), &root) {
                     storage.startup_diagnostic(None, "capture_test", &error);
                     internal_logs::report_error("capture_test", &error);
                 }

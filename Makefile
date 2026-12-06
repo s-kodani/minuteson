@@ -111,7 +111,7 @@ check-capture-test: prepare-capture-core
 	@mon_test_dir=$$(mktemp -d /tmp/mon-capture-test.XXXXXX) || exit 1; \
 	trap 'rm -f "$$mon_test_dir/manifest.json" "$$mon_test_dir/microphone.caf" "$$mon_test_dir/system.caf"; rmdir "$$mon_test_dir"' EXIT; \
 	env MON_CAPTURE_TEST_FIXTURE_DIR="$$mon_test_dir" SWIFTPM_MODULECACHE_OVERRIDE=/tmp/mon-swift-module-cache CLANG_MODULE_CACHE_PATH=/tmp/mon-clang-module-cache swift test --package-path probes/macos-capture --disable-sandbox --filter CaptureTestWindowTests/testSwiftFiveSecondWindowWritesOnlySelectedFramesAndExportsPrivateManifest && \
-	env MON_CAPTURE_TEST_FIXTURE_DIR="$$mon_test_dir" $(RUST_IGNORED_TEST) -p mon-desktop -p mon-storage swift_generated_five_second_test
+	env MON_CAPTURE_TEST_FIXTURE_DIR="$$mon_test_dir" $(RUST_IGNORED_TEST) -p mon-recording swift_generated_five_second_test
 
 check-microphone-recovery: prepare-capture-core
 	@mon_recovery_dir=$$(mktemp -d /tmp/mon-microphone-recovery.XXXXXX) || exit 1; \

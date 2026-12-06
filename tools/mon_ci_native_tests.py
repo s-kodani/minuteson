@@ -22,7 +22,8 @@ DESKTOP_PACKAGE = "mon-desktop"
 # The whole workspace is built and run here. A run without these libraries'
 # test targets stops.
 DEDICATED_PACKAGES = ("mon-storage", "mon-startup", "mon-processing", "mon-history",
-                      "mon-model-download", "mon-data-operations", "mon-integration-tests")
+                      "mon-model-download", "mon-data-operations", "mon-recording",
+                      "mon-integration-tests")
 NEXTEST_CONFIG = Path(".config/nextest.toml")
 # The changes job writes the plan as data; the runner never runs anything from it.
 SELECTION_ENVIRONMENT = "MON_RUST_SELECTION"

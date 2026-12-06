@@ -53,6 +53,9 @@ opt-level = 1
 [profile.test.package.mon-data-operations]
 opt-level = 1
 
+[profile.test.package.mon-recording]
+opt-level = 1
+
 [profile.test.package.mon-integration-tests]
 opt-level = 1
 

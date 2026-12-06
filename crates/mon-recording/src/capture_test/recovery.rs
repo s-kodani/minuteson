@@ -7,12 +7,12 @@ use std::{path::PathBuf, sync::Arc};
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Snapshot {
-    pub(crate) schema_version: u8,
-    pub(crate) revision: u64,
-    pub(crate) phase: String,
-    pub(crate) run_id: Option<String>,
-    pub(crate) error_message: Option<String>,
+pub struct Snapshot {
+    pub schema_version: u8,
+    pub revision: u64,
+    pub phase: String,
+    pub run_id: Option<String>,
+    pub error_message: Option<String>,
 }
 pub(super) struct Ownership {
     snapshot: Snapshot,
