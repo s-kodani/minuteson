@@ -1,6 +1,9 @@
 //! Append-only reviews of an unfinished audio plan. A serialized reference is
 //! not consent: the complete canonical chain and a live, server-held Review
 //! must be checked before granting the fenced transaction writer.
+// 公開範囲が pub(crate)・pub(in …) の関数が、同じモジュール階層の内側だけで使う、より狭い可視性の型を受け渡す。
+// 型は呼び出し側の階層でしか構築できないため、可視性は広げずにこの警告だけ対象外にする。
+#![allow(private_interfaces)]
 use super::super as intent;
 use super::super::super as audio;
 use super::{active, Phase, Prepared, Progress, Receipt};
@@ -340,7 +343,7 @@ impl Review {
     ) -> Result<Self, String> {
         active(lease, check)?;
         let cancelled = || check() || lease.cancelled();
-        let mut db = storage
+        let db = storage
             .connection
             .lock()
             .map_err(|_| "DBロックを取得できません")?;
@@ -372,7 +375,7 @@ impl Review {
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
         active(lease, check)?;
-        let mut db = storage
+        let db = storage
             .connection
             .lock()
             .map_err(|_| "DBロックを取得できません")?;

@@ -7,6 +7,8 @@ thread_local! {
 }
 
 /// Stand-in for desktop `AnalysisController` admission in storage-only test builds.
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DataMaintenanceLease;
 
@@ -32,6 +34,8 @@ impl MaintenanceAdmission for DataMaintenanceLease {
     }
 }
 
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 #[cfg(feature = "test-support")]
 pub fn global_lease() -> DataMaintenanceLease {
     EXITED.set(false);

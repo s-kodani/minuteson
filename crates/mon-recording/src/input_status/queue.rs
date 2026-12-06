@@ -167,10 +167,7 @@ impl Queue {
                     lane.lost = lane.lost.max(evicted.event.sequence);
                 }
             }
-            loop {
-                let Some(head) = lane.pending.front_mut() else {
-                    break;
-                };
+            while let Some(head) = lane.pending.front_mut() {
                 if head
                     .claimed
                     .is_some_and(|at| now.duration_since(at) >= Duration::from_millis(LEASE_MS))
@@ -323,7 +320,7 @@ mod tests {
     pub(super) fn publication(sequence: u64) -> Publication {
         let status = |seq: u64, lane: &str| {
             let count = seq / 2 + seq % 2;
-            json!({"state":if seq%2==0{"connected"}else{"disconnected"},"sourceEpoch":seq/2+1,"interruptions":count,"reason":if seq%2==0{None}else{Some(if lane=="microphone"{"device_disconnected"}else{"stream_stopped"})}})
+            json!({"state":if seq.is_multiple_of(2){"connected"}else{"disconnected"},"sourceEpoch":seq/2+1,"interruptions":count,"reason":if seq.is_multiple_of(2){None}else{Some(if lane=="microphone"{"device_disconnected"}else{"stream_stopped"})}})
         };
         let history = |lane: &str| json!({"lastSequence":sequence,"droppedThrough":sequence.saturating_sub(64),"events":(sequence.saturating_sub(64)+1..=sequence).map(|seq|json!({"sequence":seq,"kind":if seq%2==0{"recovered"}else{"interrupted"},"status":status(seq,lane)})).collect::<Vec<_>>()});
         parse(&serde_json::to_vec(&json!({"schemaVersion":3,"ownerId":OWNER,"revision":sequence+1,"microphone":status(sequence,"microphone"),"system":status(sequence,"system"),"microphoneHistory":history("microphone"),"systemHistory":history("system")})).unwrap(),OWNER).unwrap()

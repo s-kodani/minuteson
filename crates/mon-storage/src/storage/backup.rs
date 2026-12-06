@@ -247,18 +247,9 @@ impl Storage {
             | AuthAction::Savepoint { .. }
             | AuthAction::Recursive => Authorization::Allow,
             AuthAction::Pragma {
-                pragma_name,
+                pragma_name: "foreign_keys" | "data_version" | "user_version" | "schema_version" | "page_count" | "page_size" | "query_only",
                 pragma_value: None,
-            } if matches!(
-                pragma_name,
-                "foreign_keys"
-                    | "data_version"
-                    | "user_version"
-                    | "schema_version"
-                    | "page_count"
-                    | "page_size"
-                    | "query_only"
-            ) =>
+            } =>
             {
                 Authorization::Allow
             }

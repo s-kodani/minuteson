@@ -74,26 +74,30 @@ fn record_valid(record: &Record, version: u32) -> bool {
         && record.historical_roots.len() <= MAX_ROOTS_PER_RECORD
         && version == 4
         && sha(&record.immutable_hash)
-        && match (
-            record.kind.as_str(),
-            record.state.as_str(),
-            record.validation.as_str(),
-        ) {
+        && matches!(
+            (
+                record.kind.as_str(),
+                record.state.as_str(),
+                record.validation.as_str(),
+            ),
             ("delete_meeting", "recovered", "keptMeeting")
-            | ("delete_assets", "recovered", "keptAudio" | "keptModel")
-            | ("delete_meeting", "completed", "completedMeeting" | "meetingReconfirmation")
-            | (
-                "delete_assets",
-                "completed",
-                "completedAudio"
-                | "restoredAudioUnavailable"
-                | "audioHistorySupersession"
-                | "completedModel"
-                | "modelReconfirmation"
-                | "audioRemainingReconfirmation",
-            ) => true,
-            _ => false,
-        }
+                | ("delete_assets", "recovered", "keptAudio" | "keptModel")
+                | (
+                    "delete_meeting",
+                    "completed",
+                    "completedMeeting" | "meetingReconfirmation"
+                )
+                | (
+                    "delete_assets",
+                    "completed",
+                    "completedAudio"
+                        | "restoredAudioUnavailable"
+                        | "audioHistorySupersession"
+                        | "completedModel"
+                        | "modelReconfirmation"
+                        | "audioRemainingReconfirmation",
+                )
+        )
 }
 fn records(db: &Connection, source: &SourceFacts) -> Result<(), String> {
     if source.version != 4

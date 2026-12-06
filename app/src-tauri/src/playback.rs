@@ -3,11 +3,18 @@ mod clock;
 pub(crate) mod commands;
 #[cfg(test)]
 mod meeting;
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 pub(crate) use mon_media::audio::PREVIEW_FRAMES;
-pub(crate) use mon_media::playback::SpanCache;
-pub use mon_media::playback::{AudioSpan, PlaybackMissingRange, PreparedAudio, SpanAudio};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
+pub use mon_media::playback::{AudioSpan, PlaybackMissingRange, PreparedAudio};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 pub(crate) use mon_media::playback::{ClockAudio, MeetingAudio, MeetingIntervalAudio};
 pub(crate) use mon_storage::playback::PlaybackPreparations;
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 pub use mon_storage::playback::{encode_playback_packet, PlaybackInfo, PlaybackStore};
 
 #[cfg(test)]

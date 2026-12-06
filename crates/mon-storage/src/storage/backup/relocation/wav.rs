@@ -6,7 +6,9 @@ use crate::storage::publication_files::{Directory, Identity, Stamp};
 use crate::storage::Storage;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
+use sha2::Digest;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

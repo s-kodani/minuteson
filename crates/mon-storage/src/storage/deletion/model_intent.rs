@@ -6,7 +6,9 @@ use crate::storage::Storage;
 use mon_core::operation::MaintenanceAdmission;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
+use sha2::Digest;
 use std::{path::Path, sync::atomic::Ordering};
 
 const MAX_BYTES: usize = 1_048_576;
@@ -70,7 +72,7 @@ fn chunk_json(bytes: &[u8]) -> Result<String, String> {
 }
 fn decode_chunk(json: &str) -> Result<Vec<u8>, String> {
     let value: Chunk = serde_json::from_str(json).map_err(|e| e.to_string())?;
-    if value.version != 1 || value.data.len() > CHUNK * 2 || value.data.len() % 2 != 0 {
+    if value.version != 1 || value.data.len() > CHUNK * 2 || !value.data.len().is_multiple_of(2) {
         return Err("モデル削除の分割証拠が不正です".into());
     }
     let digit = |b: u8| match b {
@@ -209,7 +211,7 @@ impl Prepared {
             &|| check() || lease.cancelled(),
             self.snapshot.directory_scope,
         )?;
-        let mut db = storage.connection.observed_lock()?;
+        let db = storage.connection.observed_lock()?;
         self.verify_saved(&db)?;
         super::super::database::stopped_for_model_consent(&db)?;
         if self.kept
@@ -358,7 +360,7 @@ pub(in crate::storage) fn mismatched_schema_header_fixture(db: &Connection, oper
 }
 
 pub fn authorize_review(storage: &Storage, operation: &str) -> Result<(), String> {
-    let mut db = storage.connection.observed_lock()?;
+    let db = storage.connection.observed_lock()?;
     let state: String = db
         .query_row(
             "SELECT state FROM maintenance_operations WHERE id=?1",

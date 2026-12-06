@@ -197,7 +197,9 @@ fn windows_finalization_requires_exact_single_wav_ownership_and_verified_receipt
 
 #[test]
 fn windows_finalization_preserves_verified_pcm_when_descriptive_metadata_is_damaged() {
-    use sha2::{Digest, Sha256};
+    // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+    #[allow(unused_imports)]
+    use sha2::Digest;
     for problem in [
         "missing_marker",
         "unknown_marker",

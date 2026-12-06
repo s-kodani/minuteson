@@ -85,7 +85,7 @@ pub(crate) async fn prepare_meeting_playback(
                         "playback",
                         None,
                     )?;
-                    let mut audio = app
+                    let audio = app
                         .state::<Storage>()
                         .prepare_meeting_audio_cancellable(&request, &|| guard.cancelled())?;
 
@@ -149,7 +149,7 @@ pub(crate) async fn prepare_markdown_interval_playback(
                         "playback",
                         None,
                     )?;
-                    let mut audio = app
+                    let audio = app
                         .state::<Storage>()
                         .prepare_meeting_interval_cancellable(&request, &|| guard.cancelled())?;
 

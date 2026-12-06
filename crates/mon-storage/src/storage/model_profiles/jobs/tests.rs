@@ -1,5 +1,7 @@
 use super::*;
 use mon_models::compatibility::{artifact_names, settings, Artifact};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 use mon_models::package::{
     review_hash, FileReport, PackageFile, PackageManifest, Target, MANIFEST,
 };

@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := check
 
-.PHONY: check test lint build-macos-probe check-app check-browser prepare-capture-core check-caf-playback check-capture-clock check-input-levels check-input-status check-input-history check-input-journal check-capture-test check-microphone-recovery check-system-recovery check-capture-ending check-pc-only-capture check-recording-raw-prefix check-speaker-embedding build-rust-tests test-rust test-rust-quick test-rust-heavy test-rust-focused
+.PHONY: check test lint lint-rust build-macos-probe check-app check-browser prepare-capture-core check-caf-playback check-capture-clock check-input-levels check-input-status check-input-history check-input-journal check-capture-test check-microphone-recovery check-system-recovery check-capture-ending check-pc-only-capture check-recording-raw-prefix check-speaker-embedding build-rust-tests test-rust test-rust-quick test-rust-heavy test-rust-focused
 
 # Rust のテストは CI と同じ分け方と選び方で実行する。ワークスペースの全ライブラリを
 # tools/mon_ci_native_tests.py（cargo-nextest と tools/rust-test-suites.json の filterset）が
@@ -122,7 +122,11 @@ check-microphone-recovery: prepare-capture-core
 test:
 	python3 -m unittest discover -s tests -v
 
-lint:
+# clippy の警告は失敗にする。CI の native ジョブ（Windows・macOS）と同じ実行。
+lint-rust:
+	cargo clippy --workspace --all-targets --locked -- -D warnings
+
+lint: lint-rust
 	python3 -m compileall -q tools tests
 	python3 tools/mon_eval.py validate
 	plutil -lint probes/macos-capture/Info.plist

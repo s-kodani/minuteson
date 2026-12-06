@@ -1,5 +1,7 @@
 //! Durable meeting storage and the native admission around it.
 
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 pub(crate) use mon_core::observation as operation_observation;
 pub(crate) use mon_media::audio;
 pub(crate) use mon_media::capture_manifest;

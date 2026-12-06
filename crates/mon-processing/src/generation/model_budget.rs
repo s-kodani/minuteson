@@ -157,7 +157,7 @@ impl Capacity {
     pub(super) fn input_limit(
         &self,
         engine: &LlamaConfig,
-        requested: usize,
+        _requested: usize,
     ) -> Result<usize, String> {
         self.validate(engine)?;
         let runtime = self.model_configuration(engine)?;

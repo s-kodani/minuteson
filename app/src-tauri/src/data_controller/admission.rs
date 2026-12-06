@@ -219,10 +219,6 @@ impl Admission {
 
 impl Drop for Admission {
     fn drop(&mut self) {
-        let model_deletion = self
-            .lease
-            .as_ref()
-            .is_some_and(|lease| lease.is_model_deletion());
         let meeting = self
             .lease
             .as_ref()

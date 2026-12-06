@@ -1,4 +1,7 @@
 //! Device-local presentation only; no document, audio or engine mutations.
+// 公開範囲が pub(crate)・pub(in …) の関数が、同じモジュール階層の内側だけで使う、より狭い可視性の型を受け渡す。
+// 型は呼び出し側の階層でしか構築できないため、可視性は広げずにこの警告だけ対象外にする。
+#![allow(private_interfaces)]
 use super::*;
 use std::sync::atomic::Ordering;
 
@@ -16,14 +19,11 @@ pub(crate) enum Theme {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[derive(Default)]
 pub(crate) enum ColorTheme {
+    #[default]
     Monochrome,
     Purple,
-}
-impl Default for ColorTheme {
-    fn default() -> Self {
-        Self::Monochrome
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

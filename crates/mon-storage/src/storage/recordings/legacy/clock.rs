@@ -162,7 +162,7 @@ impl CaptureTrack {
         &self,
         corrected: bool,
     ) -> Result<CaptureTimeline<'_>, String> {
-        let (rate, _, nominal_end) = self.validated_format()?;
+        let (rate, _, _nominal_end) = self.validated_format()?;
         if !corrected {
             return Err("非対応の旧録音時計です".into());
         }

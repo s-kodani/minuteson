@@ -1,5 +1,8 @@
 //! Reviewed, atomic application to the existing engine preferences. These are
 //! immutable configuration records, not quality or current filesystem health.
+// 公開範囲が pub(crate)・pub(in …) の関数が、同じモジュール階層の内側だけで使う、より狭い可視性の型を受け渡す。
+// 型は呼び出し側の階層でしか構築できないため、可視性は広げずにこの警告だけ対象外にする。
+#![allow(private_interfaces)]
 use super::*;
 use mon_contracts::{Engine, Role};
 use mon_models::placement::PlacementRecord;

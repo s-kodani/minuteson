@@ -414,6 +414,8 @@ fn restore_journal_partial_copy_and_repeated_cleanup_remove_only_registered_owne
             path.parent().unwrap().parent().unwrap(),
             path.parent().unwrap(),
         ] {
+            // unix では DirBuilderExt::mode が &mut self を要する。Windows では変更しないため警告を抑える。
+            #[cfg_attr(windows, allow(unused_mut))]
             let mut builder = std::fs::DirBuilder::new();
             #[cfg(unix)]
             {
@@ -604,7 +606,7 @@ fn restore_journal_drop_after_successful_publication_never_unlinks_committed_ass
     let guard = AppendOnly::new(&mut db).unwrap();
     let db = guard.connection();
     let install = recorded(&f, db, &sealed, &ids);
-    let mut tx = rusqlite::Transaction::new_unchecked(db, TransactionBehavior::Immediate).unwrap();
+    let tx = rusqlite::Transaction::new_unchecked(db, TransactionBehavior::Immediate).unwrap();
     tx.execute_batch("PRAGMA defer_foreign_keys=ON;").unwrap();
     guard
         .append(
@@ -622,7 +624,7 @@ fn restore_journal_drop_after_successful_publication_never_unlinks_committed_ass
     // Deliberately omit keep(): unwinding after COMMIT must use the ledger.
     drop(install);
     assert!(paths(&sealed, &f.target.root).iter().all(|p| p.exists()));
-    assert_eq!(state(&db, &batch), "completed");
+    assert_eq!(state(db, &batch), "completed");
     assert_eq!(
         db.query_row("SELECT count(*) FROM meetings", [], |r| r.get::<_, i64>(0))
             .unwrap(),

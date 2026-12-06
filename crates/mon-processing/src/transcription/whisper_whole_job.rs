@@ -2,8 +2,8 @@
 
 use super::asr::AsrConfig;
 use super::continuous::{Attempt, Mode};
-#[cfg(test)]
-use super::vad::VadOptions;
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 use super::whisper_whole::Device;
 use super::whisper_whole::{self, Backend, DeviceCheck, Progress, Request, ResultFile};
 use crate::current_formats::{CONTINUOUS_TRANSCRIPTION, WHISPER_WHOLE_MODE};

@@ -1,7 +1,9 @@
 //! Read-only attribution information from this build's existing resources.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
+use sha2::Digest;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::File,

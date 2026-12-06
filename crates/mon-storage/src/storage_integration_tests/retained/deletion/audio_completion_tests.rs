@@ -29,7 +29,7 @@ fn audio_job(meeting: &str, operation: &str) -> JobSpec {
 #[cfg(feature = "test-support")]
 fn owner() -> DataMaintenanceLease {
     AnalysisController::default()
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap()
 }
 fn prepared(f: &Fixture, lease: &DataMaintenanceLease) -> String {
@@ -88,7 +88,7 @@ fn resume(f: &Fixture, op: &str) -> DataMaintenanceLease {
             op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap()
 }

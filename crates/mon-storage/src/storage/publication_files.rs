@@ -13,8 +13,6 @@ use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
-#[cfg(windows)]
-use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +72,8 @@ impl Identity {
         })
     }
     #[cfg(any(target_os = "macos", windows))]
+    // macOS の libc::S_IF* は u16 のため、mode（u32）との比較にキャストが必要。Windows の代替定義では不要になる。
+    #[allow(clippy::unnecessary_cast)]
     pub(in crate::storage) fn registered(&self) -> Result<(u64, u64, u64), String> {
         self.validate(self.mode & libc::S_IFMT as u32 == libc::S_IFDIR as u32)?;
         Ok((
@@ -87,6 +87,8 @@ impl Identity {
         ))
     }
     #[cfg(any(target_os = "macos", windows))]
+    // macOS の libc::S_IF* は u16 のため、mode（u32）との比較にキャストが必要。Windows の代替定義では不要になる。
+    #[allow(clippy::unnecessary_cast)]
     pub(in crate::storage) fn validate(&self, directory: bool) -> Result<(), String> {
         let kind = if directory {
             libc::S_IFDIR

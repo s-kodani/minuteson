@@ -1,3 +1,6 @@
+// 公開範囲が pub(crate)・pub(in …) の関数が、同じモジュール階層の内側だけで使う、より狭い可視性の型を受け渡す。
+// 型は呼び出し側の階層でしか構築できないため、可視性は広げずにこの警告だけ対象外にする。
+#![allow(private_interfaces)]
 use super::*;
 use rusqlite::TransactionBehavior;
 use serde_json::Value;
@@ -16,8 +19,10 @@ use store::{job_from_row, require_audio_source, validate_job_input, RetryEnqueue
 const MAX_CHECKPOINT_BYTES: usize = 1024 * 1024;
 
 pub(super) use mon_core::hash::is_sha256_hex as valid_hash;
+#[cfg(test)]
+pub use mon_core::job::JobState;
 pub(super) use mon_core::job::{checkpoint_hash, hash_bytes};
-pub use mon_core::job::{ExecutionProgress, JobKind, JobSnapshot, JobSpec, JobState, PauseReason};
+pub use mon_core::job::{ExecutionProgress, JobKind, JobSnapshot, JobSpec};
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]

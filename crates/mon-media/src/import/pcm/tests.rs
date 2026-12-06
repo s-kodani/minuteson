@@ -22,7 +22,7 @@ fn fixture(bits: u16, valid_bits: Option<u16>, codec: u16, samples: &[u8]) -> Ve
     wav.extend_from_slice(b"data");
     wav.extend_from_slice(&(samples.len() as u32).to_le_bytes());
     wav.extend_from_slice(samples);
-    if samples.len() % 2 != 0 {
+    if !samples.len().is_multiple_of(2) {
         wav.push(0);
     }
     let length = (wav.len() - 8) as u32;

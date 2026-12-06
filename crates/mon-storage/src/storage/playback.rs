@@ -1,7 +1,7 @@
 use super::transcription::{ChunkPlan, TrackPlan};
 use super::*;
 use crate::audio::VerifiedAudio;
-use crate::audio_clock::{ClockChunk, ClockLayout};
+use crate::audio_clock::ClockChunk;
 use crate::playback::ClockAudio;
 use crate::playback::{AudioSpan, PreparedAudio, SpanAudio, SpanCache};
 use std::fs::File;

@@ -350,7 +350,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master（toolchain 入力を使用）
         with:
           toolchain: '1.100.1'
-          components: rustfmt
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         id: rust_cache
         with:
@@ -461,6 +461,12 @@ jobs:
         run: npm ci --prefix app
       - name: Rust formatting
         run: cargo fmt --all --check
+      - name: Rust lint (clippy)
+        # Windows と macOS で cfg が異なるため、両方の OS で実行する。警告は失敗にする。
+        if: matrix.scope == 'desktop'
+        env:
+          TAURI_CONFIG: '{"bundle":{"resources":null,"externalBin":null,"active":false}}'
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Install pinned cargo-nextest
         if: matrix.scope == 'desktop'
         uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8

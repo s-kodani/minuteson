@@ -353,7 +353,7 @@ fn flac_subrange_short_final_frame_and_24_bit_quantization_are_explicit() {
         3,
         32,
         4,
-        &[0.123456789_f32, 1.0, -1.0]
+        &[0.123_456_79_f32, 1.0, -1.0]
             .iter()
             .flat_map(|s| s.to_le_bytes())
             .collect::<Vec<_>>(),
@@ -377,7 +377,7 @@ fn flac_subrange_short_final_frame_and_24_bit_quantization_are_explicit() {
         .chunks_exact(4)
         .map(|s| f32::from_le_bytes(s.try_into().unwrap()))
         .collect();
-    assert!((values[0] - 0.123456789).abs() <= 1.0 / 16_777_216.0);
+    assert!((values[0] - 0.123_456_79).abs() <= 1.0 / 16_777_216.0);
     assert_eq!(values[1], 8_388_607.0 / 8_388_608.0);
     assert_eq!(values[2], -1.0);
 }

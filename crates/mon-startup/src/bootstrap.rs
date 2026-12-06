@@ -1007,7 +1007,7 @@ mod windows_tests {
             bootstrap.view().unwrap().pending_operation_id.as_deref(),
             Some(operation.as_str())
         );
-        let mut pending = bootstrap
+        let pending = bootstrap
             .prepare_pending_move(&storage, &|| false, &|_| {})
             .unwrap();
         let review = pending.preview();

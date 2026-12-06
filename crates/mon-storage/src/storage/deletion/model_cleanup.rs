@@ -7,7 +7,9 @@ use mon_core::operation::MaintenanceAdmission;
 use mon_models::{compatibility::CheckState, placement::CatalogEntry};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
+use sha2::Digest;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,

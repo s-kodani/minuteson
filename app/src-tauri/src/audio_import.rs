@@ -4,6 +4,8 @@ mod mp3;
 
 #[cfg(test)]
 pub(crate) use mon_media::import::ImportManifest;
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 pub(crate) use mon_media::import::{available_bytes, AudioInfo, ImportOptions};
 #[cfg(test)]
 pub(crate) use mon_recording::audio_import::import;

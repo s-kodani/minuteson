@@ -1,5 +1,4 @@
 use mon_core::job::ExecutionProgress;
-use mon_native::file_verification::Fingerprint;
 use mon_storage::current_formats;
 use mon_storage::storage::completion_preferences::CompletionPreferences;
 use mon_storage::storage::speaker_completion::{Decision, Plan};
@@ -314,7 +313,7 @@ fn display_progress_survives_reads_without_changing_durable_receipts() {
         Some(value.clone())
     );
     assert_eq!(
-        s.notification_jobs(&[job.id.clone()]).unwrap()[0]
+        s.notification_jobs(std::slice::from_ref(&job.id)).unwrap()[0]
             .job
             .execution_progress,
         Some(value.clone())

@@ -259,7 +259,7 @@ pub(super) fn start(
         database_phase: files.progress.database_phase.unwrap_or(Phase::RowsPending),
     };
     let p = files.confirmed();
-    let mut tx = rusqlite::Transaction::new_unchecked(conn, TransactionBehavior::Immediate)
+    let tx = rusqlite::Transaction::new_unchecked(conn, TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
     files.verify_saved(&tx, check)?;
     storage.managed_anchor.verify()?;
@@ -324,7 +324,7 @@ fn run_phases(
     let conn = writer.connection();
     receipt.verify_live(storage, conn, check)?;
     if receipt.progress.database_phase == Phase::RowsPending {
-        let mut tx = rusqlite::Transaction::new_unchecked(conn, TransactionBehavior::Immediate)
+        let tx = rusqlite::Transaction::new_unchecked(conn, TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
         receipt.verify_live(storage, &tx, check)?;
         storage.managed_anchor.verify_current_history()?;
@@ -374,7 +374,7 @@ fn run_phases(
         database::checkpoint(conn)?;
         event("purged");
         receipt.verify_live(storage, conn, check)?;
-        let mut tx = rusqlite::Transaction::new_unchecked(conn, TransactionBehavior::Immediate)
+        let tx = rusqlite::Transaction::new_unchecked(conn, TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
         receipt.verify_saved(&tx, check)?;
         let next = save_phase(&tx, receipt, Phase::Finished)?;

@@ -1,5 +1,4 @@
 use super::*;
-use crate::audio::{flac::encode_segment_file, VerifiedAudio};
 use serde_json::{json, Value};
 use std::io::Write;
 #[path = "../../../../storage/recordings/flac/automatic_tests.rs"]
@@ -197,7 +196,11 @@ fn unreceived_microphone_recording_rejects_conflicting_payload_unclosed_owner_an
         assert!(f.base.join("system.caf").exists());
     }
 }
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 impl Fixture {
+    // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+    #[allow(dead_code)]
     pub(crate) fn registered_tracks(&self) -> i64 {
         self.storage
             .connection
@@ -372,7 +375,7 @@ pub fn remove_reviewed_audio(storage: &Storage, meeting: &str) -> usize {
     };
     let controller = crate::analysis_worker::AnalysisController::default();
     let lease = controller
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
     let census = Census::capture(
         storage,
@@ -487,12 +490,16 @@ pub fn interrupt_fixture(fixture: Fixture) -> Fixture {
     fixture
 }
 
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 pub fn published_document(storage: &Storage, meeting: &str) -> Value {
     let relative:String=storage.connection.lock().unwrap().query_row(
         "SELECT f.relative_path FROM meeting_audio_commits a JOIN file_assets f ON f.id=a.manifest_asset_id WHERE a.meeting_id=?1",
         [meeting],|row|row.get(0)).unwrap();
     serde_json::from_slice(&std::fs::read(storage.root.join(relative)).unwrap()).unwrap()
 }
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 fn prepared_wave(storage: &Storage, meeting: &str) -> PathBuf {
     let parent = storage
         .root
@@ -512,6 +519,8 @@ fn prepared_wave(storage: &Storage, meeting: &str) -> PathBuf {
     waves.pop().unwrap()
 }
 
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 fn partial_registered_rows(fixture: &Fixture) -> i64 {
     fixture
         .storage
@@ -1031,6 +1040,8 @@ fn partial_recovery_no_owned_or_empty_prefix_cannot_adopt_tail_and_new_lane_need
     assert!(!fixture.base.join(PARTIAL_PLAN).exists());
 }
 
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 fn dense_raw_maps(fixture: &Fixture) {
     let manifest_path = fixture.base.join("manifest.json");
     let mut manifest: Value =
@@ -1314,6 +1325,8 @@ impl Storage {
         let known = crate::storage::transcription::known::read(&db, meeting, &source)?;
         Ok((source, Some(known)))
     }
+    // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+    #[allow(dead_code)]
     #[cfg(any(test, all(feature = "test-support", target_os = "macos")))]
     pub(crate) fn pending_capture_audio_for_test(
         &self,

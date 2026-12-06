@@ -1,12 +1,17 @@
 //! Read-only model deletion census. No consent, deletion permit or DB mutation.
+// 公開範囲が pub(crate)・pub(in …) の関数が、同じモジュール階層の内側だけで使う、より狭い可視性の型を受け渡す。
+// 型は呼び出し側の階層でしか構築できないため、可視性は広げずにこの警告だけ対象外にする。
+#![allow(private_interfaces)]
 use super::fs::{Directory, Identity, Proof};
 use crate::storage::deletion::fs::NativeProof as _;
 use crate::storage::Storage;
 use mon_models::{manifest::MANIFEST, placement::PlacementRecord};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 #[cfg(test)]
-use sha2::{Digest, Sha256};
+use sha2::Digest;
 use std::{collections::BTreeMap, path::Path};
 
 const MAX_ENTRIES: usize = 256;

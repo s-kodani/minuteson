@@ -5,4 +5,4 @@ pub(crate) use mon_models::package::Inspector;
 #[cfg(all(test, windows))]
 pub(crate) use mon_models::package::Source;
 #[cfg(test)]
-pub(crate) use mon_models::package::{Engine, PackageFile, PackageManifest, Role, Target};
+pub(crate) use mon_models::package::{Engine, Target};

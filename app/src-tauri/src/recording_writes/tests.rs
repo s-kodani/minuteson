@@ -1,6 +1,8 @@
 use super::*;
 use mon_core::capture::commit::RawPrefix;
-use sha2::{Digest, Sha256};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
+use sha2::Digest;
 use std::fs;
 const OWNER: &str = "735027d4-a03e-43d3-830a-21e767dfaf88";
 fn write(path: &Path, bytes: &[u8]) {

@@ -4,8 +4,6 @@
 use super::backup::scratch::{self, Registry, Stage};
 #[cfg(windows)]
 use mon_native::windows_io as libc;
-#[cfg(windows)]
-use mon_native::windows_io::{AsRawFd, FromRawFd};
 use std::fs::File;
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -35,19 +33,19 @@ fn open(config: &Path, create: bool) -> Result<Option<Arc<Registry>>, String> {
 }
 
 fn open_in_root(config: &Path, path: &Path, create: bool) -> Result<Option<Arc<Registry>>, String> {
-    let new = match crate::native_fs::symlink_metadata(&path) {
+    let new = match crate::native_fs::symlink_metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             if !create {
                 return Ok(None);
             }
-            crate::native_fs::private_directories(&path, false)?;
-            crate::native_fs::sync_path(&config)?;
+            crate::native_fs::private_directories(path, false)?;
+            crate::native_fs::sync_path(config)?;
             true
         }
         Ok(_) => false,
         Err(e) => return Err(e.to_string()),
     };
-    let metadata = crate::native_fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+    let metadata = crate::native_fs::symlink_metadata(path).map_err(|e| e.to_string())?;
     if !metadata.is_dir()
         || metadata.mode() & 0o077 != 0
         || path.canonicalize().map_err(|e| e.to_string())? != path
@@ -59,7 +57,7 @@ fn open_in_root(config: &Path, path: &Path, create: bool) -> Result<Option<Arc<R
     if !new && crate::native_fs::symlink_metadata(path.join(".mon-scratch.sqlite3")).is_err() {
         return Err("読取用一時領域の所有台帳がありません。既存対象を保持します".into());
     }
-    let registry = Registry::open(&path)?;
+    let registry = Registry::open(path)?;
     registry.require_no_attention()?;
     Ok(Some(registry))
 }
@@ -107,7 +105,7 @@ impl Snapshot {
         #[cfg(windows)]
         crate::windows_files::set_private(&path)?;
         scratch::record_file(&path, &file)?;
-        crate::native_fs::sync_path(&self.path())?;
+        crate::native_fs::sync_path(self.path())?;
         Ok(file)
     }
 }

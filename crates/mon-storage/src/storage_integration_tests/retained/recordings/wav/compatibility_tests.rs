@@ -120,7 +120,7 @@ pub(in crate::storage) fn recovered_audio_deletion_distinguishes_registered_outp
             Disposition::ProducerAudioLeftover
         );
         let lease = crate::analysis_worker::AnalysisController::default()
-            .begin_data_maintenance(false, false, &|| false)
+            .begin_data_maintenance(false, false, || false)
             .unwrap();
         let mut deletion =
             Prepared::fresh(&storage, &session.meeting_id, &lease, &|| false).unwrap();

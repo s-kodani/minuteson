@@ -244,7 +244,7 @@ impl Bootstrap {
             &workspace.join("recovery.json"),
             &serde_json::to_vec(&record).map_err(|e| e.to_string())?,
         )?;
-        crate::native_fs::sync_path(&&workspace)?;
+        crate::native_fs::sync_path(&workspace)?;
         recovery_checkpoint("before_publication");
         actual.verify()?;
         verify_observation(&actual.path, &source_observation)?;

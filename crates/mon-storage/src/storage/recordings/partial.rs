@@ -83,6 +83,8 @@ pub struct Review {
 impl Review {
     /// Compatibility fixtures outside recordings need the historical files,
     /// not a producer handle or a current recovery operation.
+    // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+    #[allow(dead_code)]
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn prepare_legacy_flac_for_test(&self, storage: &Storage) -> Result<(), String> {
         drop(self.legacy_publication_for_test(storage)?);

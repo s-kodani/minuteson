@@ -1,9 +1,11 @@
 #[cfg(all(test, windows))]
 pub(crate) use mon_media::audio::reuse;
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 pub use mon_media::audio::VerifiedAudio;
-pub(crate) use mon_media::audio::{
-    flac, inspect_recorded_wav_bound, wave, PlaybackWavCache, PREVIEW_FRAMES,
-};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
+pub(crate) use mon_media::audio::{flac, wave, PREVIEW_FRAMES};
 
 #[cfg(test)]
 pub(crate) mod tests {

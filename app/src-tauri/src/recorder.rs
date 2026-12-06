@@ -800,278 +800,8 @@ impl RecorderController {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    const SESSION: &str = "735027d4-a03e-43d3-830a-21e767dfaf88";
-    #[test]
-    fn blocked_start_notification_does_not_block_concurrent_poll_or_stop() {
-        let capture = Arc::new(Mutex::new(()));
-        let store = Arc::new(SessionStore::default());
-        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
-        let (resume_tx, resume_rx) = std::sync::mpsc::channel();
-        let worker_capture = capture.clone();
-        let worker_store = store.clone();
-        let worker = std::thread::spawn(move || {
-            publish_after_unlock(
-                worker_capture.lock().unwrap(),
-                || {
-                    worker_store.update(|s| {
-                        s.session_id = Some(SESSION.into());
-                        s.phase = RecordingPhase::Preparing;
-                    })
-                },
-                |_| {
-                    ready_tx.send(()).unwrap();
-                    resume_rx.recv_timeout(Duration::from_secs(3)).unwrap();
-                    assert_eq!(worker_store.snapshot().phase, RecordingPhase::Stopping);
-                    assert!(!worker_store.mark_started(SESSION));
-                },
-            );
-        });
-        ready_rx.recv_timeout(Duration::from_secs(3)).unwrap();
-        let guard = capture
-            .try_lock()
-            .expect("UI dispatch retained capture lock");
-        require_level_session(SESSION, &store.snapshot(), SESSION).unwrap();
-        publish_after_unlock(
-            guard,
-            || store.update(|s| s.phase = RecordingPhase::Stopping),
-            |_| {},
-        );
-        resume_tx.send(()).unwrap();
-        worker.join().unwrap();
-        assert_eq!(store.snapshot().phase, RecordingPhase::Stopping);
-    }
-    #[test]
-    fn start_notification_allows_immediate_capture_poll_and_stop() {
-        let capture = Mutex::new(());
-        let store = SessionStore::default();
-        let guard = capture.lock().unwrap();
-        let started = publish_after_unlock(
-            guard,
-            || {
-                assert!(capture.try_lock().is_err());
-                store.update(|s| {
-                    s.session_id = Some(SESSION.into());
-                    s.phase = RecordingPhase::Preparing;
-                })
-            },
-            |snapshot| {
-                // This callback stands at the native-dispatch boundary. Both poll
-                // and stop must acquire the capture lock without waiting on UI.
-                let _poll = capture
-                    .try_lock()
-                    .expect("capture held during notification");
-                require_level_session(SESSION, &store.snapshot(), SESSION).unwrap();
-                assert_eq!(snapshot.session_id.as_deref(), Some(SESSION));
-                store.update(|s| s.phase = RecordingPhase::Stopping);
-            },
-        );
-        assert_eq!(started.phase, RecordingPhase::Preparing);
-        assert_eq!(store.snapshot().phase, RecordingPhase::Stopping);
-        assert!(!store.mark_started(SESSION));
-    }
-
-    #[test]
-    fn delayed_start_observation_cannot_overwrite_stop_or_another_owner() {
-        let store = SessionStore::default();
-        store.update(|s| {
-            s.session_id = Some(SESSION.into());
-            s.phase = RecordingPhase::Preparing;
-        });
-        assert!(store.mark_started(SESSION));
-        assert!(!store.mark_started(SESSION));
-        store.update(|s| s.phase = RecordingPhase::Stopping);
-        let stopped = store.snapshot();
-        assert!(!store.mark_started(SESSION));
-        assert_eq!(store.snapshot(), stopped);
-        store.update(|s| {
-            s.session_id = Some("new-owner".into());
-            s.phase = RecordingPhase::Preparing;
-        });
-        assert!(!store.mark_started(SESSION));
-        for phase in [
-            RecordingPhase::Idle,
-            RecordingPhase::Error,
-            RecordingPhase::Saving,
-        ] {
-            store.update(|s| {
-                s.session_id = Some(SESSION.into());
-                s.phase = phase;
-            });
-        }
-    }
-
-    #[test]
-    #[cfg(unix)]
-    fn notification_owner_does_not_hold_capture_or_child_lock_while_reader_is_busy() {
-        let temp = tempfile::tempdir().unwrap();
-        let output = temp.path().canonicalize().unwrap();
-        // A reaped no-op process, not a recording helper or product app.
-        let mut child = Command::new("/usr/bin/true").spawn().unwrap();
-        child.wait().unwrap();
-        let child = Arc::new(Mutex::new(child));
-        let reader = Arc::new(Mutex::new(
-            crate::input_status::StatusReader::pin(&output).unwrap(),
-        ));
-        let controller = RecorderController(
-            Mutex::new(Some(ActiveCapture {
-                session_id: SESSION.into(),
-                output: output.clone(),
-                child: child.clone(),
-                stop_operation_id: None,
-                level_directory: output.clone(),
-                levels: Default::default(),
-                writes: Arc::new(Mutex::new(
-                    crate::recording_writes::WriteReader::pin(&output).unwrap(),
-                )),
-                input_status: reader.clone(),
-                selection_revision: 0,
-                microphone_uid: None,
-            })),
-            Mutex::new(()),
-        );
-        let mut snapshot = RecordingSnapshot {
-            session_id: Some(SESSION.into()),
-            phase: RecordingPhase::Recording,
-            ..Default::default()
-        };
-        let (owned_reader, owned_child) = controller.clone_input_owner(&snapshot, SESSION).unwrap();
-        assert!(Arc::ptr_eq(&reader, &owned_reader));
-        assert!(Arc::ptr_eq(&child, &owned_child));
-        let _busy_notification_storage = owned_reader.lock().unwrap();
-        // These are the exact locks used by stop_target and child termination.
-        assert!(controller.0.try_lock().is_ok());
-        assert!(owned_child.try_lock().is_ok());
-        let (write_reader, write_child, write_path) =
-            controller.clone_write_owner(&snapshot, SESSION).unwrap();
-        assert_eq!(write_path, output);
-        let _busy_write_verification = write_reader.lock().unwrap();
-        assert!(controller.0.try_lock().is_ok());
-        assert!(write_child.try_lock().is_ok());
-        snapshot.phase = RecordingPhase::Stopping;
-        assert!(controller.clone_input_owner(&snapshot, SESSION).is_err());
-        assert!(controller.clone_write_owner(&snapshot, SESSION).is_err());
-        assert_eq!(std::fs::read_dir(&output).unwrap().count(), 0);
-    }
-
-    #[test]
-    fn levels_require_current_canonical_active_session_not_connection() {
-        let mut snapshot = RecordingSnapshot {
-            session_id: Some(SESSION.into()),
-            phase: RecordingPhase::Preparing,
-            ..Default::default()
-        };
-        assert!(require_level_session(SESSION, &snapshot, SESSION).is_ok());
-        snapshot.phase = RecordingPhase::Recording;
-        assert!(require_level_session(SESSION, &snapshot, SESSION).is_ok());
-        assert!(
-            require_level_session(SESSION, &snapshot, "735027d4-a03e-43d3-830a-21e767dfaf89")
-                .is_err()
-        );
-        assert!(require_level_session("other-capture", &snapshot, SESSION).is_err());
-        snapshot.session_id = None;
-        assert!(require_level_session(SESSION, &snapshot, SESSION).is_err());
-        snapshot.session_id = Some(SESSION.into());
-        snapshot.microphone_connected = true;
-        snapshot.system_audio_connected = true;
-        for phase in [
-            RecordingPhase::Idle,
-            RecordingPhase::Stopping,
-            RecordingPhase::Saving,
-            RecordingPhase::Error,
-        ] {
-            snapshot.phase = phase;
-            assert!(require_level_session(SESSION, &snapshot, SESSION).is_err());
-        }
-    }
-
-    #[test]
-    fn microphone_selection_request_replaces_only_owned_bounded_policy() {
-        let directory = tempfile::tempdir().unwrap();
-        publish_microphone_selection(directory.path(), SESSION, 1, Some("usb-123")).unwrap();
-        let file = directory.path().join("microphone-selection.request");
-        let first: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-        assert_eq!(first["ownerId"], SESSION);
-        assert_eq!(first["mode"], "fixed");
-        assert_eq!(first["uid"], "usb-123");
-        publish_microphone_selection(directory.path(), SESSION, 2, None).unwrap();
-        let second: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-        assert_eq!(second["revision"], 2);
-        assert_eq!(second["mode"], "automatic");
-        assert!(second["uid"].is_null());
-        assert!(publish_microphone_selection(directory.path(), "../wrong", 3, None).is_err());
-        assert!(publish_microphone_selection(directory.path(), SESSION, 0, None).is_err());
-        assert!(
-            publish_microphone_selection(directory.path(), SESSION, 3, Some("bad\nuid")).is_err()
-        );
-        assert_eq!(
-            serde_json::from_slice::<serde_json::Value>(&std::fs::read(file).unwrap()).unwrap(),
-            second
-        );
-    }
-
-    #[test]
-    fn microphone_selection_status_rejects_wrong_owner_or_unbounded_source() {
-        let valid = serde_json::json!({
-            "schemaVersion":1,"ownerId":SESSION,"revision":1,"requestRevision":0,
-            "mode":"automatic","deviceUID":"built-in","source":"systemDefault",
-            "fallbackReason":"application_input_unavailable"
-        });
-        assert_eq!(
-            parse_microphone_selection_status(&serde_json::to_vec(&valid).unwrap(), SESSION)
-                .unwrap()
-                .fallback_reason
-                .as_deref(),
-            Some("application_input_unavailable")
-        );
-        let mut pending = valid.clone();
-        pending["mode"] = serde_json::json!("fixed");
-        pending["source"] = serde_json::json!("pending");
-        pending["fallbackReason"] = serde_json::Value::Null;
-        assert!(
-            parse_microphone_selection_status(&serde_json::to_vec(&pending).unwrap(), SESSION)
-                .is_ok()
-        );
-        for (field, invalid) in [
-            ("ownerId", serde_json::json!("../other")),
-            ("revision", serde_json::json!(0)),
-            ("source", serde_json::json!("anyDevice")),
-            ("fallbackReason", serde_json::json!("arbitrary user text")),
-            ("deviceUID", serde_json::json!("bad\nuid")),
-        ] {
-            let mut value = valid.clone();
-            value[field] = invalid;
-            assert!(parse_microphone_selection_status(
-                &serde_json::to_vec(&value).unwrap(),
-                SESSION
-            )
-            .is_err());
-        }
-    }
-
-    #[test]
-    #[ignore = "Swift-generated fixture; run with MON_MIC_SELECTION_FIXTURE_DIR"]
-    fn swift_generated_microphone_selection_status_matches_native_reader() {
-        let directory = std::path::PathBuf::from(
-            std::env::var("MON_MIC_SELECTION_FIXTURE_DIR").expect("Swift fixture directory"),
-        );
-        let bytes = std::fs::read(directory.join("microphone-selection.status.json")).unwrap();
-        let result = parse_microphone_selection_status(&bytes, SESSION).unwrap();
-        assert_eq!(result.revision, 1);
-        assert_eq!(result.mode, "automatic");
-        assert_eq!(result.source, "systemDefault");
-        assert_eq!(result.device_uid, "built-in");
-        assert_eq!(
-            result.fallback_reason.as_deref(),
-            Some("application_input_unavailable")
-        );
-    }
-}
-
+// app は macOS の分岐でだけ使う。Windows では先頭の分岐で return するため、以降は他の OS 用のコードになる。
+#[cfg_attr(windows, allow(unused_variables, unreachable_code))]
 pub(crate) fn probe_path(app: &AppHandle) -> Result<PathBuf, String> {
     #[cfg(windows)]
     {
@@ -1458,4 +1188,276 @@ fn watch_probe(
         }
     }
     crate::analysis_worker::AnalysisController::recording_finished(&app);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const SESSION: &str = "735027d4-a03e-43d3-830a-21e767dfaf88";
+    #[test]
+    fn blocked_start_notification_does_not_block_concurrent_poll_or_stop() {
+        let capture = Arc::new(Mutex::new(()));
+        let store = Arc::new(SessionStore::default());
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+        let worker_capture = capture.clone();
+        let worker_store = store.clone();
+        let worker = std::thread::spawn(move || {
+            publish_after_unlock(
+                worker_capture.lock().unwrap(),
+                || {
+                    worker_store.update(|s| {
+                        s.session_id = Some(SESSION.into());
+                        s.phase = RecordingPhase::Preparing;
+                    })
+                },
+                |_| {
+                    ready_tx.send(()).unwrap();
+                    resume_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+                    assert_eq!(worker_store.snapshot().phase, RecordingPhase::Stopping);
+                    assert!(!worker_store.mark_started(SESSION));
+                },
+            );
+        });
+        ready_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        let guard = capture
+            .try_lock()
+            .expect("UI dispatch retained capture lock");
+        require_level_session(SESSION, &store.snapshot(), SESSION).unwrap();
+        publish_after_unlock(
+            guard,
+            || store.update(|s| s.phase = RecordingPhase::Stopping),
+            |_| {},
+        );
+        resume_tx.send(()).unwrap();
+        worker.join().unwrap();
+        assert_eq!(store.snapshot().phase, RecordingPhase::Stopping);
+    }
+    #[test]
+    fn start_notification_allows_immediate_capture_poll_and_stop() {
+        let capture = Mutex::new(());
+        let store = SessionStore::default();
+        let guard = capture.lock().unwrap();
+        let started = publish_after_unlock(
+            guard,
+            || {
+                assert!(capture.try_lock().is_err());
+                store.update(|s| {
+                    s.session_id = Some(SESSION.into());
+                    s.phase = RecordingPhase::Preparing;
+                })
+            },
+            |snapshot| {
+                // This callback stands at the native-dispatch boundary. Both poll
+                // and stop must acquire the capture lock without waiting on UI.
+                let _poll = capture
+                    .try_lock()
+                    .expect("capture held during notification");
+                require_level_session(SESSION, &store.snapshot(), SESSION).unwrap();
+                assert_eq!(snapshot.session_id.as_deref(), Some(SESSION));
+                store.update(|s| s.phase = RecordingPhase::Stopping);
+            },
+        );
+        assert_eq!(started.phase, RecordingPhase::Preparing);
+        assert_eq!(store.snapshot().phase, RecordingPhase::Stopping);
+        assert!(!store.mark_started(SESSION));
+    }
+
+    #[test]
+    fn delayed_start_observation_cannot_overwrite_stop_or_another_owner() {
+        let store = SessionStore::default();
+        store.update(|s| {
+            s.session_id = Some(SESSION.into());
+            s.phase = RecordingPhase::Preparing;
+        });
+        assert!(store.mark_started(SESSION));
+        assert!(!store.mark_started(SESSION));
+        store.update(|s| s.phase = RecordingPhase::Stopping);
+        let stopped = store.snapshot();
+        assert!(!store.mark_started(SESSION));
+        assert_eq!(store.snapshot(), stopped);
+        store.update(|s| {
+            s.session_id = Some("new-owner".into());
+            s.phase = RecordingPhase::Preparing;
+        });
+        assert!(!store.mark_started(SESSION));
+        for phase in [
+            RecordingPhase::Idle,
+            RecordingPhase::Error,
+            RecordingPhase::Saving,
+        ] {
+            store.update(|s| {
+                s.session_id = Some(SESSION.into());
+                s.phase = phase;
+            });
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn notification_owner_does_not_hold_capture_or_child_lock_while_reader_is_busy() {
+        let temp = tempfile::tempdir().unwrap();
+        let output = temp.path().canonicalize().unwrap();
+        // A reaped no-op process, not a recording helper or product app.
+        let mut child = Command::new("/usr/bin/true").spawn().unwrap();
+        child.wait().unwrap();
+        let child = Arc::new(Mutex::new(child));
+        let reader = Arc::new(Mutex::new(
+            crate::input_status::StatusReader::pin(&output).unwrap(),
+        ));
+        let controller = RecorderController(
+            Mutex::new(Some(ActiveCapture {
+                session_id: SESSION.into(),
+                output: output.clone(),
+                child: child.clone(),
+                stop_operation_id: None,
+                level_directory: output.clone(),
+                levels: Default::default(),
+                writes: Arc::new(Mutex::new(
+                    crate::recording_writes::WriteReader::pin(&output).unwrap(),
+                )),
+                input_status: reader.clone(),
+                selection_revision: 0,
+                microphone_uid: None,
+            })),
+            Mutex::new(()),
+        );
+        let mut snapshot = RecordingSnapshot {
+            session_id: Some(SESSION.into()),
+            phase: RecordingPhase::Recording,
+            ..Default::default()
+        };
+        let (owned_reader, owned_child) = controller.clone_input_owner(&snapshot, SESSION).unwrap();
+        assert!(Arc::ptr_eq(&reader, &owned_reader));
+        assert!(Arc::ptr_eq(&child, &owned_child));
+        let _busy_notification_storage = owned_reader.lock().unwrap();
+        // These are the exact locks used by stop_target and child termination.
+        assert!(controller.0.try_lock().is_ok());
+        assert!(owned_child.try_lock().is_ok());
+        let (write_reader, write_child, write_path) =
+            controller.clone_write_owner(&snapshot, SESSION).unwrap();
+        assert_eq!(write_path, output);
+        let _busy_write_verification = write_reader.lock().unwrap();
+        assert!(controller.0.try_lock().is_ok());
+        assert!(write_child.try_lock().is_ok());
+        snapshot.phase = RecordingPhase::Stopping;
+        assert!(controller.clone_input_owner(&snapshot, SESSION).is_err());
+        assert!(controller.clone_write_owner(&snapshot, SESSION).is_err());
+        assert_eq!(std::fs::read_dir(&output).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn levels_require_current_canonical_active_session_not_connection() {
+        let mut snapshot = RecordingSnapshot {
+            session_id: Some(SESSION.into()),
+            phase: RecordingPhase::Preparing,
+            ..Default::default()
+        };
+        assert!(require_level_session(SESSION, &snapshot, SESSION).is_ok());
+        snapshot.phase = RecordingPhase::Recording;
+        assert!(require_level_session(SESSION, &snapshot, SESSION).is_ok());
+        assert!(
+            require_level_session(SESSION, &snapshot, "735027d4-a03e-43d3-830a-21e767dfaf89")
+                .is_err()
+        );
+        assert!(require_level_session("other-capture", &snapshot, SESSION).is_err());
+        snapshot.session_id = None;
+        assert!(require_level_session(SESSION, &snapshot, SESSION).is_err());
+        snapshot.session_id = Some(SESSION.into());
+        snapshot.microphone_connected = true;
+        snapshot.system_audio_connected = true;
+        for phase in [
+            RecordingPhase::Idle,
+            RecordingPhase::Stopping,
+            RecordingPhase::Saving,
+            RecordingPhase::Error,
+        ] {
+            snapshot.phase = phase;
+            assert!(require_level_session(SESSION, &snapshot, SESSION).is_err());
+        }
+    }
+
+    #[test]
+    fn microphone_selection_request_replaces_only_owned_bounded_policy() {
+        let directory = tempfile::tempdir().unwrap();
+        publish_microphone_selection(directory.path(), SESSION, 1, Some("usb-123")).unwrap();
+        let file = directory.path().join("microphone-selection.request");
+        let first: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(first["ownerId"], SESSION);
+        assert_eq!(first["mode"], "fixed");
+        assert_eq!(first["uid"], "usb-123");
+        publish_microphone_selection(directory.path(), SESSION, 2, None).unwrap();
+        let second: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(second["revision"], 2);
+        assert_eq!(second["mode"], "automatic");
+        assert!(second["uid"].is_null());
+        assert!(publish_microphone_selection(directory.path(), "../wrong", 3, None).is_err());
+        assert!(publish_microphone_selection(directory.path(), SESSION, 0, None).is_err());
+        assert!(
+            publish_microphone_selection(directory.path(), SESSION, 3, Some("bad\nuid")).is_err()
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&std::fs::read(file).unwrap()).unwrap(),
+            second
+        );
+    }
+
+    #[test]
+    fn microphone_selection_status_rejects_wrong_owner_or_unbounded_source() {
+        let valid = serde_json::json!({
+            "schemaVersion":1,"ownerId":SESSION,"revision":1,"requestRevision":0,
+            "mode":"automatic","deviceUID":"built-in","source":"systemDefault",
+            "fallbackReason":"application_input_unavailable"
+        });
+        assert_eq!(
+            parse_microphone_selection_status(&serde_json::to_vec(&valid).unwrap(), SESSION)
+                .unwrap()
+                .fallback_reason
+                .as_deref(),
+            Some("application_input_unavailable")
+        );
+        let mut pending = valid.clone();
+        pending["mode"] = serde_json::json!("fixed");
+        pending["source"] = serde_json::json!("pending");
+        pending["fallbackReason"] = serde_json::Value::Null;
+        assert!(
+            parse_microphone_selection_status(&serde_json::to_vec(&pending).unwrap(), SESSION)
+                .is_ok()
+        );
+        for (field, invalid) in [
+            ("ownerId", serde_json::json!("../other")),
+            ("revision", serde_json::json!(0)),
+            ("source", serde_json::json!("anyDevice")),
+            ("fallbackReason", serde_json::json!("arbitrary user text")),
+            ("deviceUID", serde_json::json!("bad\nuid")),
+        ] {
+            let mut value = valid.clone();
+            value[field] = invalid;
+            assert!(parse_microphone_selection_status(
+                &serde_json::to_vec(&value).unwrap(),
+                SESSION
+            )
+            .is_err());
+        }
+    }
+
+    #[test]
+    #[ignore = "Swift-generated fixture; run with MON_MIC_SELECTION_FIXTURE_DIR"]
+    fn swift_generated_microphone_selection_status_matches_native_reader() {
+        let directory = std::path::PathBuf::from(
+            std::env::var("MON_MIC_SELECTION_FIXTURE_DIR").expect("Swift fixture directory"),
+        );
+        let bytes = std::fs::read(directory.join("microphone-selection.status.json")).unwrap();
+        let result = parse_microphone_selection_status(&bytes, SESSION).unwrap();
+        assert_eq!(result.revision, 1);
+        assert_eq!(result.mode, "automatic");
+        assert_eq!(result.source, "systemDefault");
+        assert_eq!(result.device_uid, "built-in");
+        assert_eq!(
+            result.fallback_reason.as_deref(),
+            Some("application_input_unavailable")
+        );
+    }
 }

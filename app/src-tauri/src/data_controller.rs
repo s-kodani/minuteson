@@ -375,8 +375,10 @@ impl DataController {
             // shutdown waiting but does not need the inference/write lane.
             tauri::async_runtime::spawn_blocking(move || {
                 drop(selection);
-                let mut completion = Completion::default();
-                completion.cancelled = true;
+                let completion = Completion {
+                    cancelled: true,
+                    ..Default::default()
+                };
                 if let Some(snapshot) = worker.state::<Self>().finish(&token, completion) {
                     Self::emit(&worker, snapshot);
                 }

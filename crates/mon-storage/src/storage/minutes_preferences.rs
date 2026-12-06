@@ -95,6 +95,8 @@ impl Storage {
             .map_err(|_| "DBロックを取得できません")?;
         load(&db)
     }
+    // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+    #[allow(dead_code)]
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn save_minutes_preferences(
         &self,

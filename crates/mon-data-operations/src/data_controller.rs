@@ -28,6 +28,8 @@ pub use work::{AudioTarget, ModelTarget};
 pub use work::{Completion, Work};
 
 /// What the application must do before it accepts a request.
+// 短命で数の少ない値のため、Box による間接参照は不要。変形の構築・照合の箇所を広く変えずに済ませる。
+#[allow(clippy::large_enum_variant)]
 pub enum StartPlan {
     /// The request was already accepted: answer with the current state.
     Replayed(Snapshot),
@@ -146,6 +148,8 @@ impl Default for Snapshot {
     }
 }
 
+// 短命で数の少ない値のため、Box による間接参照は不要。変形の構築・照合の箇所を広く変えずに済ませる。
+#[allow(clippy::large_enum_variant)]
 pub enum Selection {
     Backup(PreparedBackup),
     Restore(PreparedRestore),

@@ -11,7 +11,7 @@ const OWNER: &str = "735027d4-a03e-43d3-830a-21e767dfaf88";
 pub fn record(owner: &str, sequence: u64, sealed: bool) -> Value {
     let lane = |name: &str| {
         let status = |seq: u64| {
-            let recovered = seq % 2 == 0;
+            let recovered = seq.is_multiple_of(2);
             json!({"state":if recovered {"connected"} else {"disconnected"},
                 "sourceEpoch":seq/2+1,"interruptions":seq/2+seq%2,
                 "reason":if recovered {Value::Null} else {json!(if name == "microphone" {"device_disconnected"} else {"stream_stopped"})}})

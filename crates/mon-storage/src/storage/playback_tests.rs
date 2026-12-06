@@ -1,4 +1,6 @@
 use super::*;
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 use crate::playback::{PlaybackPreparations, PlaybackStore};
 use crate::storage::{AnalysisInput, UtteranceInput};
 

@@ -1,6 +1,4 @@
 pub(crate) mod commands;
-#[cfg(test)]
-pub(crate) use mon_core::media::voice_identity::encode;
 #[cfg(all(test, windows))]
 pub(crate) use mon_processing::voice::normalize;
 pub(crate) use mon_processing::voice::{retry, start};

@@ -172,6 +172,8 @@ fn model_rebinding_log_normalization_keeps_overlaps_labels_and_timing_but_cannot
     assert!(parse_output(&duplicates_after_clamping, &runtime, Some(3), 1_000_000).is_err());
 }
 
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 fn wav(directory: &Path) {
     let pcm: Vec<u8> = (0..16_000).flat_map(|_| 0.25_f32.to_le_bytes()).collect();
     let bytes = caf_fixture(16_000, 1, 3, 32, 4, &pcm);

@@ -4,6 +4,17 @@ members = ["app/src-tauri", "crates/mon-admission", "crates/mon-contracts", "cra
 default-members = ["app/src-tauri"]
 exclude = ["third-party/vendor/flacenc-0.5.1"]
 
+# clippy の設定は全クレートで共通にする（各クレートは `[lints] workspace = true` で継承する）。
+# 実行は `cargo clippy --workspace --all-targets --locked -- -D warnings`。手順は docs/guides/development-workflow.md。
+[workspace.lints.clippy]
+# 引数の数と型の複雑さは設計の好みに属し、既存の呼び出しが多いため対象外にする。
+too_many_arguments = "allow"
+type_complexity = "allow"
+# 固定長のチャンクへの書き換え（as_chunks）を求める新しい様式の規則。対象は録音・再生・変換の音声処理に
+# 41か所あり、clippy の自動修正はコンパイルできない書き換えを出す。ふるまいを変えずに直す手間が
+# 見合わないため対象外にする。
+chunks_exact_to_as_chunks = "allow"
+
 [patch.crates-io]
 # Upstream 0.5.1 still requires affected heapless 0.8. This local compatibility
 # patch keeps its encoder unchanged while using fixed heapless 0.9.4.

@@ -387,7 +387,7 @@ mod tests {
                     .repeat(20000),
             ),
             (1, 1, 64, 8, f64::MAX.to_be_bytes().repeat(20000)),
-            (1, 2, 24, 3, vec![0, 0, 0x80].repeat(30000)),
+            (1, 2, 24, 3, [0, 0, 0x80].repeat(30000)),
         ] {
             let bytes = caf_fixture(48000, channels, flags, bits, width, &samples);
             let mut file = tempfile::tempfile().unwrap();

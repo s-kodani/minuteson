@@ -7,6 +7,8 @@ use std::path::Path;
 pub(super) use crate::storage::diarization::plan::Policy;
 use crate::storage::diarization::plan::{envelope, run_frames, validate};
 
+// Windows では先頭の分岐で return するため、以降は他の OS 用のコードになる。
+#[cfg_attr(windows, allow(unreachable_code))]
 pub fn helper_path() -> Result<PathBuf, String> {
     #[cfg(windows)]
     return windows_embedding();
@@ -474,7 +476,7 @@ fn build_candidate(
     parameters: &Parameters,
     input: &DiarizationInput,
     results: &[ResultFile],
-    cancelled: &impl Fn() -> bool,
+    _cancelled: &impl Fn() -> bool,
 ) -> Result<AnalysisInput, String> {
     let known = validate(parameters)?;
     if results.len() != known.runs.len() {

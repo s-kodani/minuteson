@@ -27,8 +27,8 @@ fn publication(sequence: u64) -> Value {
     let count = sequence / 2 + sequence % 2;
     let epoch = sequence / 2 + 1;
     json!({"schemaVersion":3,"ownerId":OWNER,"revision":sequence+1,
-        "microphone":input(epoch,count,sequence%2 == 0,"microphone"),
-        "system":input(epoch,count,sequence%2 == 0,"system"),
+        "microphone":input(epoch,count,sequence.is_multiple_of(2),"microphone"),
+        "system":input(epoch,count,sequence.is_multiple_of(2),"system"),
         "microphoneHistory":history(sequence,"microphone"),
         "systemHistory":history(sequence,"system")})
 }

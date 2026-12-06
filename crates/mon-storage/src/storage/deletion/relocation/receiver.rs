@@ -13,7 +13,9 @@ use crate::storage::{backup::relocation::control::ControlHandoff, placement::Pla
 use mon_core::operation::MaintenanceAdmission;
 use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
-use sha2::{Digest, Sha256};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
+use sha2::Digest;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},

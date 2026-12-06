@@ -1,9 +1,11 @@
 pub use crate::local_engine::Fingerprint;
 use crate::local_engine::{OwnedCommand, StableFile};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::fs::{File, OpenOptions};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 #[cfg(test)]
 use std::process::Command;
 use std::process::Stdio;

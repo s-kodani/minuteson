@@ -635,6 +635,8 @@ fn load_session(connection: &Connection, id: &str) -> Result<Option<RecordingSes
 #[cfg(any(test, feature = "test-support"))]
 pub mod tests {
     use super::*;
+    // test-support だけで組み込む単位や OS では使わない。
+    #[allow(unused_imports)]
     use std::io::Write;
 
     #[test]
@@ -939,6 +941,8 @@ pub mod tests {
 
     // The original float CAF decoder remains supported for recordings without
     // raw-prefix proofs. Keep its format/finite-PCM tests on that actual path.
+    // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+    #[allow(dead_code)]
     fn legacy_rawless_probe_fixture(
         storage: &Storage,
     ) -> (String, String, PathBuf, serde_json::Value) {
@@ -1049,6 +1053,8 @@ pub mod tests {
     // Make native ownership proofs once, before tests mutate any fields.
     pub(in crate::storage) fn seal_probe_fixture(output: &Path, manifest: &mut serde_json::Value) {
         use serde_json::{json, Value};
+        // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+        #[allow(unused_imports)]
         use sha2::{Digest, Sha256};
         let owner = manifest["recordingOwnerId"].clone();
         for lane in ["microphone", "system"] {
@@ -1733,7 +1739,7 @@ pub mod tests {
     fn restart_commits_only_complete_saved_probe_outputs() {
         let temp = tempfile::tempdir().unwrap();
         let storage = Storage::open(temp.path().to_owned()).unwrap();
-        let (meeting_id, session_id, output, mut manifest) = saved_probe_fixture(&storage);
+        let (meeting_id, session_id, _output, manifest) = saved_probe_fixture(&storage);
         let meeting = storage.get_meeting(&meeting_id).unwrap().unwrap();
         let session = load_session(&storage.connection.lock().unwrap(), &session_id)
             .unwrap()
@@ -1779,7 +1785,7 @@ pub mod tests {
             serde_json::to_vec(&manifest).unwrap(),
         )
         .unwrap();
-        std::fs::write(pending_output.join("microphone.caf"), &caf(1)).unwrap();
+        std::fs::write(pending_output.join("microphone.caf"), caf(1)).unwrap();
         std::fs::write(pending_output.join("system.caf"), b"bad!000000000000").unwrap();
         drop(reopened);
 
@@ -1810,8 +1816,8 @@ pub mod tests {
     fn failed_registration_keeps_files_retryable() {
         let temp = tempfile::tempdir().unwrap();
         let storage = Storage::open(temp.path().to_owned()).unwrap();
-        let (meeting_id, session_id, output, mut manifest) = saved_probe_fixture(&storage);
-        let meeting = storage.get_meeting(&meeting_id).unwrap().unwrap();
+        let (meeting_id, session_id, output, _manifest) = saved_probe_fixture(&storage);
+        let _meeting = storage.get_meeting(&meeting_id).unwrap().unwrap();
         let session = load_session(&storage.connection.lock().unwrap(), &session_id)
             .unwrap()
             .unwrap();

@@ -713,7 +713,7 @@ fn read_all(mut audio: mon_media::playback::PreparedAudio, frames: u64, value: f
         let count = (frames - first).min(4096);
         let bytes = audio.read_pcm(first, count).unwrap();
         assert_eq!(bytes.len() as u64, count * 8);
-        for frame in bytes.chunks_exact(8) {
+        for frame in bytes.as_chunks::<8>().0 {
             assert_eq!(f32::from_le_bytes(frame[..4].try_into().unwrap()), value);
             assert_eq!(f32::from_le_bytes(frame[4..].try_into().unwrap()), -value);
         }

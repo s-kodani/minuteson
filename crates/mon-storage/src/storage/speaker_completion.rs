@@ -4,7 +4,7 @@ use super::*;
 use mon_core::media::voice_identity::Window;
 use mon_models::engine::{embedding::ExtractorConfig, resident::Snapshot, sherpa::SherpaConfig};
 use rusqlite::{Transaction, TransactionBehavior};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 fn working(
     tx: &Transaction<'_>,
@@ -98,9 +98,10 @@ fn evidence(
         }
         for segment in &mut segments {
             if let Some(id) = segment.speaker.as_ref() {
-                segment.speaker = super::drafts::merged_assignments(&draft.payload, &[id.clone()])
-                    .into_iter()
-                    .next();
+                segment.speaker =
+                    super::drafts::merged_assignments(&draft.payload, std::slice::from_ref(id))
+                        .into_iter()
+                        .next();
             }
         }
     }
@@ -238,7 +239,7 @@ fn evidence(
     }
     Ok((references, targets, excluded))
 }
-fn valid_decision(d: &Decision, t: &Target, plan: &Plan) -> bool {
+fn valid_decision(d: &Decision, _t: &Target, plan: &Plan) -> bool {
     let Some(score) = d
         .similarity
         .filter(|v| v.is_finite() && (-1.0..=1.0).contains(v))
@@ -295,6 +296,8 @@ fn check(tx: &Transaction<'_>, spec: &JobSpec, plan: &Plan) -> Result<(), String
     Ok(())
 }
 impl Storage {
+    // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+    #[allow(dead_code)]
     pub(crate) fn completion_opt_in(&self, meeting: &str) -> Result<bool, String> {
         let db = self
             .connection
@@ -370,6 +373,8 @@ impl Storage {
             completion_job_id: Some(id),
         }))
     }
+    // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+    #[allow(dead_code)]
     pub(crate) fn enqueue_completion(
         &self,
         meeting: &str,
@@ -377,6 +382,8 @@ impl Storage {
     ) -> Result<Option<JobSnapshot>, String> {
         self.enqueue_completion_for(meeting, None, None, prepare)
     }
+    // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+    #[allow(dead_code)]
     #[cfg(test)]
     pub(crate) fn enqueue_completion_for_assignment(
         &self,

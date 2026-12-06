@@ -237,7 +237,7 @@ fn damaged_audio_and_draft_keep_committed_documents_through_rescue_and_backup() 
     });
     assert!(reason.audio_unavailable.is_some());
     assert!(!reason.notes.contains_key("draft"));
-    let _ = storage.finish_pending_import_audio().unwrap();
+    storage.finish_pending_import_audio().unwrap();
 
     let outgoing = tempfile::tempdir().unwrap();
     let archive = outgoing.path().join("rescued.monbackup");

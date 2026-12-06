@@ -236,6 +236,22 @@ class DesktopWorkflowTests(unittest.TestCase):
                     self.assertIn("Rust formatting", steps)
                     self.assertNotIn("Quick native Rust tests without packaged resources", steps)
 
+    def test_desktop_scope_runs_clippy_with_warnings_denied_on_both_systems(self):
+        command = "cargo clippy --workspace --all-targets --locked -- -D warnings"
+        for operating_system in ("Windows", "macOS"):
+            with self.subTest(os=operating_system):
+                for scope, expected in (("desktop", True), ("capture", False), ("updater", False)):
+                    commands = [step.get("run", "") for step in self.native_steps(
+                        operating_system=operating_system, native_scope=scope)]
+                    self.assertEqual(command in commands, expected, scope)
+        for job in ("browser", "native"):
+            toolchains = [step for step in self.workflow["jobs"][job]["steps"]
+                          if step.get("uses", "").startswith("dtolnay/rust-toolchain@")]
+            self.assertTrue(toolchains)
+            if job == "native":
+                for step in toolchains:
+                    self.assertEqual(step["with"]["components"], "rustfmt, clippy")
+
     def test_native_cache_is_exact_and_only_successful_trusted_main_jobs_save(self):
         context = {"github.ref": "refs/heads/main", "github.workflow": "Desktop platform validation",
                    "github.event_name": "push", "inputs.source_ref": "", "github.sha": SHA}
@@ -389,7 +405,7 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.assertEqual(commands.count('tauri:windows:store:build'), 1)
         self.assertLess(commands.index('collect --flavor windows'), commands.index('tauri:windows:store:build'))
         self.assertIn('--suite full', commands)
-        self.assertNotIn('--all-targets', commands)
+        self.assertNotRegex(commands, r'mon_ci_native_tests\.py[^\n]*--all-targets')
         uploads = [step['with'] for step in steps if step.get('uses', '').startswith('actions/upload-artifact@')]
         for name in ('release-windows', 'release-store'):
             upload = next(item for item in uploads if item['name'] == name)

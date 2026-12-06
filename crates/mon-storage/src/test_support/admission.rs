@@ -73,12 +73,14 @@ pub struct Controller {
     inner: Box<dyn LiveController + Send>,
 }
 
-impl Controller {
-    #[cfg(feature = "test-support")]
-    pub fn default() -> Self {
+#[cfg(feature = "test-support")]
+impl Default for Controller {
+    fn default() -> Self {
         Self { inner: open() }
     }
+}
 
+impl Controller {
     pub fn begin_data_maintenance(
         &self,
         recording_active: bool,

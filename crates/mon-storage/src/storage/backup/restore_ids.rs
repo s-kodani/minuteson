@@ -8,6 +8,8 @@ use std::collections::BTreeMap;
 
 mod replay;
 
+// 短命で数の少ない値のため、Box による間接参照は不要。変形の構築・照合の箇所を広く変えずに済ませる。
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum BatchPreparation<'a> {
     Pending(RestoreIds<'a>),
     AlreadyPublished {

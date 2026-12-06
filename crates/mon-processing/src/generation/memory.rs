@@ -283,7 +283,7 @@ fn largest_fitting(
     let mut low = lower / ALIGNMENT;
     let mut high = upper / ALIGNMENT - 1;
     while low < high {
-        let mid = low + (high - low + 1) / 2;
+        let mid = low + (high - low).div_ceil(2);
         if fits(mid * ALIGNMENT)? {
             low = mid;
         } else {

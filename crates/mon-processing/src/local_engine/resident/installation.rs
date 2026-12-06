@@ -85,7 +85,7 @@ pub fn prepare_installed(root: &Path, engine: &str) -> Result<Option<Snapshot>, 
             .find(|s| s.engine == engine)
             .ok_or("Windows推論エンジンがありません")?;
         resolve(&snapshot, root)?;
-        return Ok(Some(snapshot));
+        Ok(Some(snapshot))
     }
     #[cfg(not(windows))]
     {
