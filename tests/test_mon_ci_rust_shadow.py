@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -116,12 +117,90 @@ class ResultTests(unittest.TestCase):
             self.assertFalse(shadow.WORK.exists())
 
 
+class ObservationTests(unittest.TestCase):
+    """nextest's inventory and JUnit report become the same records as the shared step's."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.records = {(self.root / name).resolve(): {"package": name, "tests": {}}
+                        for name in ("mon-desktop", "mon-storage")}
+
+    def listing(self):
+        def suite(package, kind, **tests):
+            return {"binary-id": package, "package-name": package, "kind": kind,
+                    "binary-path": str(self.root / package),
+                    "testcases": {name.replace("__", "::"): {"ignored": ignored}
+                                  for name, ignored in tests.items()}}
+        desktop = suite("mon-desktop", "lib", tests__passes=False, tests__child=True)
+        desktop["testcases"][HEAVY + "heavy"] = {"ignored": False}
+        return {"rust-suites": {"mon-desktop": desktop,
+                                "mon-storage": suite("mon-storage", "lib", tests__fails=False),
+                                "unbuilt": suite("unbuilt", "lib")}}
+
+    def record(self, package):
+        return self.records[(self.root / package).resolve()]
+
+    def junit(self, text):
+        path = self.root / "junit.xml"
+        path.write_text(f'<?xml version="1.0" encoding="UTF-8"?><testsuites>{text}</testsuites>',
+                        encoding="utf-8")
+        return path
+
+    def observe(self):
+        with redirect_stderr(io.StringIO()) as errors:
+            shadow.observe_inventory(self.records, self.listing())
+        return errors.getvalue()
+
+    def test_inventory_marks_heavy_and_ignored_tests_before_anything_runs(self):
+        self.assertIn("unbuilt", self.observe())
+        desktop = self.record("mon-desktop")
+        self.assertEqual(desktop["tests"], {"tests::passes": "not-run", "tests::child": "ignored",
+                                            HEAVY + "heavy": "heavy"})
+        self.assertEqual(desktop["heavy"], {HEAVY + "heavy": HEAVY})
+
+    def test_results_come_from_junit_and_failures_stay_with_their_target(self):
+        self.observe()
+        shadow.observe_results(self.records, self.junit(
+            '<testsuite name="mon-desktop"><testcase name="tests::passes"/></testsuite>'
+            '<testsuite name="mon-storage"><testcase name="tests::fails"><failure/></testcase></testsuite>'), 100)
+        desktop, storage = self.record("mon-desktop"), self.record("mon-storage")
+        self.assertEqual((desktop["tests"]["tests::passes"], desktop["completed"], desktop["exitCode"]),
+                         ("passed", True, 0))
+        self.assertEqual((storage["tests"]["tests::fails"], storage["completed"], storage["exitCode"]),
+                         ("failed", True, 100))
+
+    def test_a_missing_or_broken_report_leaves_tests_unrun_without_raising(self):
+        for report in (self.root / "absent.xml", self.junit("<broken")):
+            with self.subTest(report=report.name):
+                self.observe()
+                with redirect_stderr(io.StringIO()):
+                    shadow.observe_results(self.records, report, 101)
+                storage = self.record("mon-storage")
+                self.assertEqual((storage["tests"]["tests::fails"], storage["completed"], storage["exitCode"]),
+                                 ("not-run", False, 101))
+
+
+def nextest_available():
+    try:
+        native.require_nextest(ROOT)
+    except (OSError, ValueError):
+        return False
+    return True
+
+
 @unittest.skipUnless(shutil.which("cargo") and shutil.which("rustc"), "real Cargo fixture requires Rust")
 class RealCargoTests(unittest.TestCase):
-    """A synthetic workspace with an intentional failure, built and run by the installed Cargo."""
+    """A synthetic workspace with an intentional failure, built and run by the installed Cargo and nextest."""
 
     @classmethod
     def setUpClass(cls):
+        if not nextest_available():
+            # CI installs the pinned nextest; a missing install must not skip silently there.
+            if os.environ.get("CI"):
+                raise AssertionError("cargo-nextest is required in CI")
+            raise unittest.SkipTest("real nextest fixture requires cargo-nextest (docs/guides/testing.md)")
         temporary = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temporary.cleanup)
         cls.root = Path(temporary.name).resolve()
@@ -133,6 +212,8 @@ class RealCargoTests(unittest.TestCase):
 
         write("Cargo.toml", '[workspace]\nresolver = "2"\n'
                             'members = ["app/src-tauri", "crates/mon-core", "crates/mon-storage"]\n')
+        # The committed configuration, so priority overrides and the report path are exercised.
+        write(".config/nextest.toml", (ROOT / ".config/nextest.toml").read_text(encoding="utf-8"))
         for folder, name, library in (("app/src-tauri", "mon-desktop", "mon_desktop_lib"),
                                       ("crates/mon-core", "mon-core", "mon_core"),
                                       ("crates/mon-storage", "mon-storage", "mon_storage")):
@@ -146,22 +227,35 @@ mod tests {
     #[test] #[should_panic] fn panics() { panic!(); }
 }
 """)
+        fixtures = "\n".join(f"    #[test] #[ignore] fn {name.rsplit('::', 1)[1]}() {{}}"
+                             for name in native.SWIFT_FIXTURES)
         write("crates/mon-storage/src/lib.rs", """
 #[cfg(test)]
 mod tests {
     #[test] fn passes() {}
-    #[test] #[ignore] fn child() {}
+    #[test] #[ignore] fn child() { println!("child ran"); }
     #[test] fn parent() {
-        assert!(std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--ignored", "--exact", "tests::child"]).status().unwrap().success());
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "tests::child", "--nocapture"]).output().unwrap();
+        assert!(output.status.success());
+        assert!(String::from_utf8_lossy(&output.stdout).contains("child ran"));
     }
 }
+#[cfg(test)]
+mod storage { mod swift_capture {
+""" + fixtures + """
+} }
 """)
         write("app/src-tauri/src/lib.rs", """
 #[cfg(test)]
 mod bootstrap { mod placement { mod history { mod tests {
-    #[test] fn heavy() { panic!("heavy tests stay out of quick"); }
+    #[test] fn heavy() { assert!(std::env::var_os("MON_FIXTURE_HEAVY").is_some(), "heavy tests stay out of quick"); }
 } } } }
+// A rule prefix is anchored: the same path below another module stays in quick.
+#[cfg(test)]
+mod outer { mod bootstrap { mod placement { mod history { mod tests {
+    #[test] fn kept() {}
+} } } } }
 #[cfg(test)]
 mod tests {
     #[test] fn passes() {}
@@ -173,7 +267,7 @@ mod tests {
 
     def environment(self, fail=False):
         shutil.rmtree(self.root / shadow.WORK, ignore_errors=True)
-        values = {"MON_RUST_SHADOW_PLAN": json.dumps(PLAN),
+        values = {"MON_RUST_SHADOW_PLAN": json.dumps(PLAN), "CARGO_TERM_COLOR": "never",
                   "CARGO_TARGET_DIR": str(self.root / "target")}
         if fail:
             values["MON_FIXTURE_FAIL"] = "1"
@@ -188,10 +282,22 @@ mod tests {
         return value["exitCode"], {item["package"]: item for item in value["targets"]}
 
     def run_quietly(self, action):
-        # Forwarded test output goes to a file so it stays inspectable.
+        # Child processes write to the inherited descriptors, so redirect those too.
         log = self.root / "forwarded.log"
-        with open(log, "w", encoding="utf-8") as stream, redirect_stdout(stream), redirect_stderr(stream):
-            code = action()
+        with open(log, "w", encoding="utf-8") as stream:
+            sys.stdout.flush()
+            sys.stderr.flush()
+            saved = os.dup(1), os.dup(2)
+            try:
+                os.dup2(stream.fileno(), 1)
+                os.dup2(stream.fileno(), 2)
+                with redirect_stdout(stream), redirect_stderr(stream):
+                    code = action()
+            finally:
+                os.dup2(saved[0], 1)
+                os.dup2(saved[1], 2)
+                for descriptor in saved:
+                    os.close(descriptor)
         return code, log.read_text(encoding="utf-8", errors="replace")
 
     def shared(self):
@@ -208,8 +314,8 @@ mod tests {
         self.assertEqual((exit_code, set(targets)), (0, {"mon-core", "mon-storage"}))
         self.assertEqual(targets["mon-core"]["tests"],
                          {"tests::passes": "passed", "tests::intentional": "passed", "tests::panics": "passed"})
-        self.assertEqual(targets["mon-storage"]["tests"],
-                         {"tests::passes": "passed", "tests::parent": "passed", "tests::child": "ignored"})
+        self.assertEqual(targets["mon-storage"]["tests"]["tests::parent"], "passed")
+        self.assertEqual(targets["mon-storage"]["tests"]["tests::child"], "ignored")
         self.assertEqual(targets["mon-core"]["target"], "mon_core")
         self.assertEqual(targets["mon-core"]["features"], [])
         self.assertTrue(all(item["completed"] for item in targets.values()))
@@ -225,37 +331,68 @@ mod tests {
         self.assertEqual(targets["mon-core"]["tests"]["tests::intentional"], "failed")
         self.assertIn("intentional", output)
 
-    def quick(self):
-        return self.run_quietly(lambda: native.run_native_tests(self.root, suite="quick", processes=2,
-                                                                threads=2))
+    def native_run(self, **options):
+        return self.run_quietly(lambda: native.run_native_tests(self.root, threads=2, **options))
 
     def test_quick_run_records_heavy_exclusions_and_every_library_result(self):
         self.environment()
-        code, output = self.quick()
+        fresh = tempfile.TemporaryDirectory()
+        self.addCleanup(fresh.cleanup)
+        with patch.dict(os.environ, {"CARGO_TARGET_DIR": fresh.name}):
+            code, output = self.native_run(suite="quick")
         self.assertEqual(code, 0, output)
         exit_code, targets = self.phase("quick")
         self.assertEqual((exit_code, set(targets)), (0, {"mon-desktop", "mon-storage"}))
         self.assertEqual(targets["mon-desktop"]["tests"],
-                         {"tests::passes": "passed", "tests::intentional": "passed", HEAVY + "heavy": "heavy"})
+                         {"tests::passes": "passed", "tests::intentional": "passed", HEAVY + "heavy": "heavy",
+                          "outer::" + HEAVY + "kept": "passed"})
         self.assertEqual(targets["mon-desktop"]["heavy"], {HEAVY + "heavy": HEAVY})
+        self.assertEqual(targets["mon-storage"]["tests"]["tests::parent"], "passed")
         self.assertEqual(targets["mon-storage"]["tests"]["tests::child"], "ignored")
+        self.assertEqual(targets["mon-storage"]["tests"][native.SWIFT_FIXTURES[0]], "ignored")
+        self.assertEqual(targets["mon-desktop"]["target"], "mon_desktop_lib")
         self.assertTrue(all(item["completed"] and item["exitCode"] == 0 for item in targets.values()))
-        self.assertIn("test tests::passes ... ok", output)
+        # The run reuses the one Cargo build: nextest must not compile anything again.
+        self.assertEqual(output.count("Compiling mon-desktop"), 1, output)
 
     def test_quick_intentional_failure_still_fails_the_run_and_is_recorded(self):
         self.environment(fail=True)
-        code, output = self.quick()
-        self.assertEqual(code, 101, output)
+        code, output = self.native_run(suite="quick")
+        self.assertEqual(code, 100, output)
         exit_code, targets = self.phase("quick")
-        self.assertEqual(exit_code, 101)
+        self.assertEqual(exit_code, 100)
         self.assertEqual(targets["mon-desktop"]["tests"]["tests::intentional"], "failed")
-        self.assertEqual(targets["mon-desktop"]["exitCode"], 101)
+        self.assertEqual(targets["mon-desktop"]["exitCode"], 100)
+        # No fail-fast: the other library still finishes.
         self.assertTrue(targets["mon-storage"]["completed"])
+
+    def junit_names(self, path):
+        return {case.get("name") for case in ElementTree.parse(path).iter("testcase")}
+
+    def test_heavy_runs_only_the_declared_tests(self):
+        self.environment()
+        report = self.root / "reports/heavy.json"
+        with patch.dict(os.environ, {"MON_FIXTURE_HEAVY": "1"}):
+            code, output = self.native_run(suite="heavy", timings_json=report)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.junit_names(report.parent / "junit/tests.xml"), {HEAVY + "heavy"})
+
+    def test_full_runs_both_suites_and_then_the_ignored_swift_fixtures(self):
+        self.environment()
+        report = self.root / "reports/full.json"
+        with patch.dict(os.environ, {"MON_FIXTURE_HEAVY": "1"}):
+            code, output = self.native_run(suite="full", swift_fixture=True, timings_json=report)
+        self.assertEqual(code, 0, output)
+        value = json.loads(report.read_text())
+        self.assertEqual(value["junitReports"], ["junit/tests.xml", "junit/swift.xml"])
+        self.assertIn(HEAVY + "heavy", self.junit_names(report.parent / "junit/tests.xml"))
+        self.assertNotIn("tests::child", self.junit_names(report.parent / "junit/tests.xml"))
+        self.assertEqual(self.junit_names(report.parent / "junit/swift.xml"), set(native.SWIFT_FIXTURES))
 
     def test_quick_run_without_a_plan_writes_no_shadow_record(self):
         self.environment()
         os.environ["MON_RUST_SHADOW_PLAN"] = ""
-        code, output = self.quick()
+        code, output = self.native_run(suite="quick")
         self.assertEqual(code, 0, output)
         self.assertFalse((self.root / shadow.WORK).exists())
 

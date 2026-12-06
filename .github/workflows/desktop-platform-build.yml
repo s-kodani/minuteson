@@ -107,6 +107,12 @@ jobs:
           cache: pip
           cache-dependency-path: tools/requirements-security.txt
       - run: python -m pip install -r tools/requirements-security.txt
+      # The tooling tests run the native runner against a synthetic Cargo workspace.
+      - name: Install pinned cargo-nextest
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        with:
+          tool: cargo-nextest@0.9.152
+          fallback: none
       - name: Common tooling tests
         run: python -m unittest discover -s tests -v
   frontend:
@@ -452,6 +458,12 @@ jobs:
         run: npm ci --prefix app
       - name: Rust formatting
         run: cargo fmt --all --check
+      - name: Install pinned cargo-nextest
+        if: matrix.scope == 'desktop'
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        with:
+          tool: cargo-nextest@0.9.152
+          fallback: none
       - name: Enable and report NTFS last-access updates on Windows
         if: runner.os == 'Windows' && matrix.scope == 'desktop'
         run: |
@@ -502,7 +514,7 @@ jobs:
         env:
           TAURI_CONFIG: '{"bundle":{"resources":null,"externalBin":null,"active":false}}'
           MON_RUST_SHADOW_PLAN: ${{ needs.changes.outputs.rust_shadow }}
-        run: python tools/mon_ci_native_tests.py --suite quick --processes 2 --threads 4 --timings-json output/rust-tests/${{ runner.os }}.json
+        run: python tools/mon_ci_native_tests.py --suite quick --threads 8 --timings-json output/rust-tests/${{ runner.os }}.json
       - name: Windows capture regression tests without packaged resources
         # Rust-only quick checks do not execute WASAPI ownership, Bluetooth
         # reconnection or the production Lane/LiveWav append boundary.

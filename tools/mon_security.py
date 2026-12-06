@@ -9,6 +9,16 @@ import subprocess
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
+WORKFLOW = Path(".github/workflows/security.yml")
+# The security workflow pins each scanner; local checks require the same versions.
+SCANNERS = {
+    "actionlint": (r"docker://rhysd/actionlint:(\d+\.\d+\.\d+)@sha256:", "-version",
+                   "https://github.com/rhysd/actionlint/releases/tag/v{}"),
+    "gitleaks": (r"docker://ghcr\.io/gitleaks/gitleaks:v(\d+\.\d+\.\d+)@sha256:", "version",
+                 "https://github.com/gitleaks/gitleaks/releases/tag/v{}"),
+    "osv-scanner": (r"tool: osv-scanner@(\d+\.\d+\.\d+)", "--version",
+                    "https://github.com/google/osv-scanner/releases/tag/v{}"),
+}
 
 
 def request_json(url, data=None):
@@ -19,6 +29,38 @@ def request_json(url, data=None):
     if len(raw) > 16 * 1024 * 1024:
         raise ValueError("security service response exceeded limit")
     return json.loads(raw)
+
+
+def pinned_versions(root=ROOT):
+    text = (root / WORKFLOW).read_text(encoding="utf-8")
+    result = {}
+    for name, (pattern, _, _) in SCANNERS.items():
+        versions = set(re.findall(pattern, text))
+        if len(versions) != 1:
+            raise ValueError(f"expected one pinned {name} version in {WORKFLOW.as_posix()}")
+        result[name] = versions.pop()
+    return result
+
+
+def check_tools(root=ROOT):
+    """Refuse a local check with scanners other than the ones CI runs."""
+    pinned, problems = pinned_versions(root), []
+    for name, version in pinned.items():
+        _, argument, release = SCANNERS[name]
+        try:
+            output = subprocess.run([name, argument], capture_output=True, text=True,
+                                    timeout=30, check=False).stdout
+            match = re.search(r"\d+\.\d+\.\d+", output)
+            found = match[0] if match else None
+            state = f"found {found or 'an unknown version'}"
+        except FileNotFoundError:
+            found, state = None, "not found on PATH"
+        if found != version:
+            problems.append(f"{name} {version} is required ({state}). "
+                            f"Install the official release: {release.format(version)}")
+    if problems:
+        raise ValueError("\n".join(problems))
+    return pinned
 
 
 def exceptions(root=ROOT, today=None):
@@ -163,7 +205,7 @@ def blocked(findings, allowed):
 def scan(output, root=ROOT):
     output.mkdir(parents=True, exist_ok=True)
     report = output / "osv.json"
-    process = subprocess.run([str(root / ".cache/security-tools/osv-scanner"), "scan", "source", "--no-call-analysis=all", "--format=json", f"--output-file={report}", "--lockfile=Cargo.lock", "--lockfile=app/package-lock.json"], cwd=root)
+    process = subprocess.run(["osv-scanner", "scan", "source", "--no-call-analysis=all", "--format=json", f"--output-file={report}", "--lockfile=Cargo.lock", "--lockfile=app/package-lock.json"], cwd=root)
     if process.returncode not in (0, 1) or not report.is_file():
         raise ValueError("OSV scanner failed; no valid report")
     data = json.loads(report.read_text())
@@ -185,11 +227,14 @@ def scan(output, root=ROOT):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("scan", "sarif", "exceptions"))
+    parser.add_argument("mode", choices=("scan", "sarif", "exceptions", "tools"))
     parser.add_argument("--output", type=Path, default=ROOT / "output/security")
     parser.add_argument("--sarif", type=Path)
     args = parser.parse_args()
     try:
+        if args.mode == "tools":
+            print("; ".join(f"{name} {version}" for name, version in check_tools().items()))
+            return 0
         allowed = exceptions()
         findings = scan(args.output) if args.mode == "scan" else []
         if args.mode == "sarif":

@@ -47,6 +47,17 @@ class SuiteDefinitionTests(unittest.TestCase):
                  {"name": "other::special", "reason": "large"}]
         self.assertEqual(suites.select_tests(names, "heavy", rules), ["slow::test"])
 
+    def test_nextest_filterset_anchors_prefixes_and_applies_only_to_libraries(self):
+        rules = [{"prefix": "slow::", "reason": "integration"},
+                 {"name": "other::special", "reason": "large"}]
+        heavy = "(kind(lib) & (test(/^slow::/) | test(=other::special)))"
+        self.assertEqual(suites.filterset("heavy", rules), heavy)
+        # Binary targets are never classified: quick keeps them whole.
+        self.assertEqual(suites.filterset("quick", rules), f"not {heavy}")
+        self.assertIsNone(suites.filterset("full", rules))
+        with self.assertRaises(ValueError):
+            suites.filterset("unknown", rules)
+
     def test_unknown_suite_and_duplicate_inventory_are_rejected(self):
         with self.assertRaises(ValueError):
             suites.select_tests([], "unknown", [])
