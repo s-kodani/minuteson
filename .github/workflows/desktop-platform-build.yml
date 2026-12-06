@@ -45,7 +45,7 @@ jobs:
       native: ${{ steps.scope.outputs.native }}
       native_matrix: ${{ steps.scope.outputs.native_matrix }}
       browser: ${{ steps.scope.outputs.browser }}
-      browser_suites: ${{ steps.scope.outputs.browser_suites }}
+      browser_grep: ${{ steps.scope.outputs.browser_grep }}
       python: ${{ steps.scope.outputs.python }}
       frontend: ${{ steps.scope.outputs.frontend }}
       rust_shadow: ${{ steps.scope.outputs.rust_shadow }}
@@ -129,7 +129,7 @@ jobs:
   browser:
     needs: changes
     env:
-      MON_BROWSER_SUITES: ${{ join(fromJSON(needs.changes.outputs.browser_suites), ',') }}
+      MON_BROWSER_GREP: ${{ fromJSON(needs.changes.outputs.browser_grep) }}
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.cache/playwright
       MON_SAVE_CI_CACHE: ${{ github.ref == 'refs/heads/main' && github.workflow != 'Release build' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (inputs.source_ref == '' || inputs.source_ref == github.sha) }}
     if: needs.changes.outputs.browser == 'true'
@@ -215,7 +215,8 @@ jobs:
       - name: Browser regression tests
         if: runner.os == 'Windows'
         working-directory: app
-        run: npm run test:browser
+        shell: bash
+        run: npm run test:browser -- --grep "$MON_BROWSER_GREP"
       - name: Browser regression tests with resource sampling
         if: runner.os == 'macOS'
         working-directory: app
@@ -282,7 +283,7 @@ jobs:
             sample_resources > ../output/playwright/resources.log 2>&1 &
             sampler_pid=$!
           fi
-          npm run test:browser
+          npm run test:browser -- --grep "$MON_BROWSER_GREP"
       - name: Save verified browser engine
         if: success() && env.MON_SAVE_CI_CACHE == 'true' && steps.browser_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
