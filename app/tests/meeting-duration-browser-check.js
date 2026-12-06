@@ -57,9 +57,11 @@ async (page) => {
     await page.getByRole("button", { name: "再読込", exact: true }).focus();
     await page.keyboard.press("Tab");
     check(await frame.evaluate(el => document.activeElement === el), `${width}px: Tab does not reach the scrollable frame`);
-    for (let i = 0; i < 40 && await frame.evaluate(el => el.scrollLeft < el.scrollWidth - el.clientWidth - 1); i++) {
+    // The loop ends as soon as the frame reaches its right edge. The bound only stops a frame that
+    // never scrolls; WebKit animates keyboard scrolling in real time, which is slow under parallel load.
+    for (let i = 0; i < 400 && await frame.evaluate(el => el.scrollLeft < el.scrollWidth - el.clientWidth - 1); i++) {
       await page.keyboard.press("ArrowRight");
-      // WebKit animates keyboard scrolling in real time; the fake clock does not advance it.
+      // The fake clock does not advance WebKit's scrolling animation.
       await page.waitForTimeout(100);
     }
     const end = await frame.evaluate(el => {
