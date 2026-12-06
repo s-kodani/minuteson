@@ -133,8 +133,9 @@ function LibraryMeetingList({ hidden, locked, meetingError, restoredOnly, tagFil
             <td><span className="state-pill">{row.status}</span>{row.recoveryWarning && <small role="status">保存状態を確認できません。表示は前回取得した状態です。</small>}</td>
             <td><RowMenu label={`${row.title}の操作`} disabled={locked} onOpenChange={open => actions.trackMenu(row.id, open)}>
               <button type="button" role="menuitem" data-screen-navigation onClick={() => actions.select(row.id)} disabled={locked}>開く</button>
+              {row.retry}
               <button type="button" role="menuitem" onClick={() => actions.editTags(row.id)} disabled={locked}>タグを編集</button>
-              {row.retry}{row.menu}{row.deletionPending && <span role="status">会議の削除が完了していません。</span>}
+              {row.menu}{row.deletionPending && <span role="status">会議の削除が完了していません。</span>}
             </RowMenu></td>
           </tr>)}</tbody>
       </table>
