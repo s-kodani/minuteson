@@ -15,8 +15,8 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 DESKTOP_PACKAGE = "mon-desktop"
-# Libraries run with suite selection beside the desktop package, here and in the
-# local runner. The workflow's shared step excludes exactly these.
+# The whole workspace is built and run here. The local runner classifies these
+# libraries beside the desktop one, and a run without their test targets stops.
 DEDICATED_PACKAGES = ("mon-storage", "mon-startup", "mon-processing", "mon-integration-tests")
 NEXTEST_CONFIG = Path(".config/nextest.toml")
 PROFILE = "ci"
@@ -53,15 +53,14 @@ def require_nextest(repository):
         raise ValueError("cargo-nextest is not installed; see docs/guides/testing.md")
 
 
-def workspace_packages(repository):
+def required_packages(repository):
     return [DESKTOP_PACKAGE, *(name for name in DEDICATED_PACKAGES
                                if (repository / "crates" / name / "Cargo.toml").is_file())]
 
 
 def selection_arguments(repository, all_targets):
     """One package and target selection for both Cargo and nextest, so nothing rebuilds."""
-    return ["--manifest-path", str(repository / "Cargo.toml"), "--locked",
-            *(value for package in workspace_packages(repository) for value in ("-p", package)),
+    return ["--manifest-path", str(repository / "Cargo.toml"), "--locked", "--workspace",
             *([] if all_targets else ["--lib"])]
 
 
@@ -282,7 +281,7 @@ def _run_native_tests(repository, swift_fixture, suite, all_targets, threads, me
         selected = [] if filterset is None else ["--filterset", filterset]
         with measured_phase(metrics, "inventory"):
             listing = list_tests(repository, selection, *selected)
-            metrics["inventory"] = check_selection(listing, workspace_packages(repository), suite)
+            metrics["inventory"] = check_selection(listing, required_packages(repository), suite)
         if records is not None:
             shadow_module().observe_inventory(records, listing)
         concurrency = [] if threads is None else ["--test-threads", str(threads)]
@@ -378,7 +377,7 @@ def main(argv=None):
                         help="also run the ignored Swift capture fixtures from the same build")
     parser.add_argument("--suite", choices=("quick", "heavy", "full"), default="full")
     parser.add_argument("--all-targets", action="store_true",
-                        help="also build and run package binary/integration targets and desktop doc tests")
+                        help="also build and run workspace binary/integration targets and desktop doc tests")
     parser.add_argument("--threads", type=int, choices=range(1, 65),
                         help="tests run at once across all targets; defaults to the CPU count")
     parser.add_argument("--timings-json", type=Path)

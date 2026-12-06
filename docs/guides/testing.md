@@ -95,7 +95,7 @@ JSONには既存の`directSeconds`・`residentThreeRequestsSeconds`に加え、`
 
 Rustランナーの`--suite quick|heavy|full`で実行範囲を選びます。省略時は従来どおり全件です。日常の変更後確認には`quick`を使い、配布物の作成や大容量・多数の中断地点・履歴世代上限を調べる検証は`heavy`で実行します。`full`は両方を実行します。通常側の成功を全件成功とは扱いません。
 
-分類の正本は[スイート定義](../../tools/rust-test-suites.json)です。通常の保存・削除・同意と一覧の検査、音声削除の基本完了、現行バックアップ形式の往復、登録音声の保持、完了音声クリーンアップの基本検証は通常側に残します。旧版で移動済みの保存先やWALの互換性、FLAC作業領域の再開、複数世代の再確認、各SQL段階での破損・取消・SIGKILLの組合せは重い側で確認します。文字列だけを扱う履歴上限の検査は通常側です。定義に一致しない新しい通常テストは`quick`に入ります。重いモジュールへの追加はそのモジュールと同じ分類になります。分類はMacとWindowsで共通ですが、OS条件により存在するテストは異なります。
+分類の正本は[スイート定義](../../tools/rust-test-suites.json)です。通常の保存・削除・同意と一覧の検査、音声削除の基本完了、現行バックアップ形式の往復、登録音声の保持、完了音声クリーンアップの基本検証は通常側に残します。旧版で移動済みの保存先やWALの互換性、FLAC作業領域の再開、複数世代の再確認、各SQL段階での破損・取消・SIGKILLの組合せと、`mon-media`の4時間分の合成raw-prefixは重い側で確認します。文字列だけを扱う履歴上限の検査は通常側です。定義に一致しない新しい通常テストは`quick`に入ります。重いモジュールへの追加はそのモジュールと同じ分類になります。分類はMacとWindowsで共通ですが、OS条件により存在するテストは異なります。
 
 PRは変更範囲に応じて通常スイートを実行します。mainのコード変更では両OSのquick全体、全ブラウザーと別実行の全セキュリティ検査を行います。夜間は同じSHAでネイティブとセキュリティを全件検査します。文書だけのPR・main更新では文書と秘密情報などを検査します。PRでは、Rustのクレート単位の選別の候補とテストごとの結果も記録しますが、記録を使った省略はまだ行いません。[開発フロー](development-workflow.md)が実行条件と[記録の見方](development-workflow.md#rustテストのクレート単位の選別記録と照合)の正本です。
 
@@ -103,7 +103,7 @@ Windows全件CIは同じrunner内で「資材準備→native全件・実モデ�
 
 CIのRustテストは`--lib`相当だけをコンパイル・実行します。0件のバイナリテストとdoctestの追加コンパイルを省略し、実アプリのリンクは最終パッケージで確認します。手動CLIの`--all-targets`は必要な診断用に残します。パッケージ生成や全件CIの成功を実機確認・配布条件の承認とは扱いません。
 
-CIとWindowsのネイティブ検査（`tools/mon_ci_native_tests.py`）は、デスクトップと`mon-storage`・`mon-startup`・`mon-processing`・`mon-integration-tests`のライブラリを1回の`cargo test -p … --no-run`でまとめてビルドし、同じ対象を[cargo-nextest](https://nexte.st/)で実行します。まとめてビルドすると依存のfeatureが統合され、専用クレート自身のテストでもdev-dependenciesが指定する`test-support`が有効になります。製品のビルドはdev-dependenciesを含めないため変わりません。nextestはテストごとに別のプロセスを使い、実行ファイルをまたいで同時に実行します。そのため、プロセス内で一度だけ作る共有物はテストごとに作り直します。
+CIとWindowsのネイティブ検査（`tools/mon_ci_native_tests.py`）は、ワークスペースの全ライブラリを1回の`cargo test --workspace --lib --no-run`でまとめてビルドし、同じ対象を[cargo-nextest](https://nexte.st/)で実行します。まとめてビルドすると依存のfeatureが統合され、各クレート自身のテストでもdev-dependenciesが指定する`test-support`が有効になります。製品のビルドはdev-dependenciesを含めないため変わりません。nextestはテストごとに別のプロセスを使い、実行ファイルをまたいで同時に実行します。そのため、プロセス内で一度だけ作る共有物はテストごとに作り直します。
 
 quick・heavyはスイート定義から作ったfiltersetで選び、実行前にnextestの一覧が定義どおりの選択になることを確かめます。1件の失敗では打ち切らず、失敗の自動再試行は行いません。長時間のテストは[nextestの設定](../../.config/nextest.toml)で最初に開始します。Swiftのfixtureは、同じビルドからignoredの2件だけを実行します。
 
@@ -160,7 +160,7 @@ make build-rust-tests
 make rust-test-cache
 ```
 
-このランナーはmacOS／Unix専用です。CIのネイティブ検査と同じ、デスクトップと`mon-storage`・`mon-startup`・`mon-processing`・`mon-integration-tests`のライブラリにquick・heavy・fullの分類を適用します。このランナーはそれらを個別にビルドし、libtestで実行します。`make test-rust-quick`はそのほかの共有クレートも含めて確認します。直接ランナーを呼ぶ場合は`--workspace`でそのほかの共有クレートも対象にします。テスト名を指定した重点検査は、デスクトップのライブラリが対象です。通常・全件は一度ビルドして対象テストとdoc testを実行し、重いスイートではdoc testを繰り返しません。重点検査は指定フィルターのライブラリ検査に限定します。通常側と重い側の間でCargoのビルドプロファイルは変えず、同じキャッシュを使います。
+このランナーはmacOS／Unix専用です。デスクトップと`mon-storage`・`mon-startup`・`mon-processing`・`mon-integration-tests`のライブラリにquick・heavy・fullの分類を適用し、それらを個別にビルドしてlibtestで実行します。`make test-rust-quick`はそのほかの共有クレートも含めて確認します。直接ランナーを呼ぶ場合は`--workspace`でそのほかの共有クレートも対象にします。このランナーはそのほかの共有クレートを分類せず、`mon-media`の4時間分のテストもquickで実行し、heavyでは実行しません（CIのネイティブ検査とは異なります）。テスト名を指定した重点検査は、デスクトップのライブラリが対象です。通常・全件は一度ビルドして対象テストとdoc testを実行し、重いスイートではdoc testを繰り返しません。重点検査は指定フィルターのライブラリ検査に限定します。通常側と重い側の間でCargoのビルドプロファイルは変えず、同じキャッシュを使います。
 
 日常用のMakeターゲットは4プロセス×4スレッドで実行します。対象名を列挙して重複なく分け、モジュールを交互に割り当てます。直接呼び出すCLIの既定は従来の1プロセスです。このランナーの並列数の変更は`--processes`と`--threads`で指定し、失敗の自動再試行は行いません。
 
@@ -170,20 +170,18 @@ make rust-test-cache
 
 ## Windowsのネイティブ検査
 
-通常側はQAビルドなしで実行できます。`TAURI_CONFIG`で配布用リソースの準備を無効化し、デスクトップパッケージのbin・統合検査・doc testも含める場合は`--all-targets`を指定します。共有クレートは別のCargoコマンドで確認します。
+通常側はQAビルドなしで実行できます。`TAURI_CONFIG`で配布用リソースの準備を無効化し、bin・統合検査とデスクトップのdoc testも含める場合は`--all-targets`を指定します。共有クレートを含むワークスペース全体を、1回のコマンドで確認します。
 
 cargo-nextestが必要です（[入れ方](#通常重い検証全件の使い分け)）。同時に実行するテスト数は`--threads`で指定します。省略時はCPU数で、CIの通常側は`--threads 8`です。
 
 ```powershell
 $env:TAURI_CONFIG = '{"bundle":{"resources":null,"externalBin":null,"active":false}}'
-cargo test --workspace --exclude mon-desktop --locked --lib
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 python tools/mon_ci_native_tests.py --suite quick --all-targets
 ```
 
 この例で設定した`TAURI_CONFIG`は通常検証用です。QAビルドへ進む前に`Remove-Item Env:TAURI_CONFIG`で解除します。もともと設定があった場合はその値へ戻してください。
 
-重い側・全件では録音ヘルパーと推論ランタイムを先に準備します。QAインストーラーは必須ではなく、リポジトリルートから次の準備コマンドだけでも実行できます。[QAビルド](build-windows.md)も同じ準備を利用します。引数なしの既存コマンドはライブラリ全件、`--all-targets`付きはデスクトップパッケージのその他のテスト対象も含みます。
+重い側・全件では録音ヘルパーと推論ランタイムを先に準備します。QAインストーラーは必須ではなく、リポジトリルートから次の準備コマンドだけでも実行できます。[QAビルド](build-windows.md)も同じ準備を利用します。引数なしの既存コマンドはワークスペースのライブラリ全件、`--all-targets`付きはその他のテスト対象も含みます。
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File app/prepare-windows.ps1
@@ -209,7 +207,7 @@ Windowsの通常PR検証でも、固定ヘッダーと録音ヘルパーだけ�
 python3 tools/mon_rust_tests.py --workspace --suite quick --processes 4 --threads 4 --timings-json /private/tmp/mon-rust-quick.json
 ```
 
-Windowsは`python tools/mon_ci_native_tests.py --suite quick --all-targets --timings-json "$env:TEMP/mon-rust-quick.json"`でデスクトップ側を計測し、上記の共有クレート検査の時間も合算します。端末のOS・CPU・メモリ・Rust版と、テスト件数、ビルド・実行・合計時間を併せて確認してください。他のビルドを重ねず、代表的な実装変更とテスト変更の後で連続3回300秒以内となった環境だけを達成済みとします。Macの計測をWindowsの達成結果へ転用しません。分類定義に過去の遅い実行の根拠があっても、最新ソースの5分達成を示すものではありません。
+Windowsは`python tools/mon_ci_native_tests.py --suite quick --all-targets --timings-json "$env:TEMP/mon-rust-quick.json"`でワークスペース全体を計測します。端末のOS・CPU・メモリ・Rust版と、テスト件数、ビルド・実行・合計時間を併せて確認してください。他のビルドを重ねず、代表的な実装変更とテスト変更の後で連続3回300秒以内となった環境だけを達成済みとします。Macの計測をWindowsの達成結果へ転用しません。分類定義に過去の遅い実行の根拠があっても、最新ソースの5分達成を示すものではありません。
 
 CIの計測JSONは既存の`buildSeconds`・`executionSeconds`・`totalSeconds`を維持し、`phaseSeconds`で通常テスト・追加ターゲット・Swift fixture・doc testなどを分けます。`executionSeconds`にはdoc test用Cargoのコンパイルも含むため、テスト本体だけの時間とは扱いません。Windowsは資材準備・QA・Storeの時間も別JSONに記録します。
 

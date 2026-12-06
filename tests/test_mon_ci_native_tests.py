@@ -115,15 +115,13 @@ class NativeCiTests(unittest.TestCase):
         return [command for command, _ in self.calls
                 if action is None or command[1:3] == ["nextest", action]]
 
-    def selection(self, *packages, lib=True):
-        return ["--manifest-path", str(self.manifest), "--locked",
-                *(value for package in packages for value in ("-p", package)), *(["--lib"] if lib else [])]
+    def selection(self, lib=True):
+        return ["--manifest-path", str(self.manifest), "--locked", "--workspace", *(["--lib"] if lib else [])]
 
-    def test_builds_every_classified_package_once_and_runs_nextest_on_the_same_targets(self):
+    def test_builds_the_whole_workspace_once_and_runs_nextest_on_the_same_targets(self):
         with self.cargo() as cargo:
             self.assertEqual(self.run_native(suite="quick", threads=8), 0)
-        # Startup and processing manifests are absent from this fixture.
-        selected = self.selection("mon-desktop", "mon-storage", "mon-integration-tests")
+        selected = self.selection()
         cargo.assert_called_once_with(
             ["cargo", "test", *selected, "--timings", "--no-run", "--message-format=json"],
             cwd=self.root, stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
@@ -209,7 +207,7 @@ class NativeCiTests(unittest.TestCase):
         with self.cargo() as cargo:
             self.assertEqual(self.run_native(swift_fixture=True, threads=4), 0)
         cargo.assert_called_once()
-        selected = self.selection("mon-desktop", "mon-storage", "mon-integration-tests")
+        selected = self.selection()
         names = " | ".join(f"test(={name})" for name in native.SWIFT_FIXTURES)
         arguments = ["--run-ignored", "only", "--filterset", f"package(mon-storage) & ({names})"]
         self.assertEqual(self.commands()[2:], [
@@ -284,7 +282,7 @@ class NativeCiTests(unittest.TestCase):
         output, errors = io.StringIO(), io.StringIO()
         with patch.object(native.subprocess, "Popen", return_value=child), \
                 redirect_stdout(output), redirect_stderr(errors):
-            self.assertEqual(native.build_tests(self.root, self.selection("mon-desktop")), (101, []))
+            self.assertEqual(native.build_tests(self.root, self.selection()), (101, []))
         self.assertIn("plain Cargo output", output.getvalue())
         self.assertIn("error: fixture diagnostic", errors.getvalue())
         self.assertIn("unrendered diagnostic", errors.getvalue())
