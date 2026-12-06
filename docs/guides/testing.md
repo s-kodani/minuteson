@@ -103,7 +103,7 @@ Windows全件CIは同じrunner内で「資材準備→native全件・実モデ�
 
 CIのRustテストは`--lib`相当だけをコンパイル・実行します。0件のバイナリテストとdoctestの追加コンパイルを省略し、実アプリのリンクは最終パッケージで確認します。手動CLIの`--all-targets`は必要な診断用に残します。パッケージ生成や全件CIの成功を実機確認・配布条件の承認とは扱いません。
 
-CIとWindowsのネイティブ検査（`tools/mon_ci_native_tests.py`）は、デスクトップと`mon-storage`・`mon-startup`・`mon-processing`・`mon-integration-tests`のライブラリを1回の`cargo test -p … --no-run`でまとめてビルドし、同じ対象を[cargo-nextest](https://nexte.st/)で実行します。まとめてビルドすると依存のfeatureが統合され、専用クレート自身のテストでもdev-dependenciesが指定する`test-support`が有効になります。製品のビルドはdev-dependenciesを含めないため変わりません。nextestはテストごとに別のプロセスを使い、実行ファイルをまたいで同時に実行します。そのため、プロセス内で一度だけ作る共有物はテストごとに作り直します。
+CIとWindowsのネイティブ検査（`tools/mon_ci_native_tests.py`）は、デスクトップと`mon-storage`・`mon-startup`・`mon-processing`・`mon-history`・`mon-integration-tests`のライブラリを1回の`cargo test -p … --no-run`でまとめてビルドし、同じ対象を[cargo-nextest](https://nexte.st/)で実行します。まとめてビルドすると依存のfeatureが統合され、専用クレート自身のテストでもdev-dependenciesが指定する`test-support`が有効になります。製品のビルドはdev-dependenciesを含めないため変わりません。nextestはテストごとに別のプロセスを使い、実行ファイルをまたいで同時に実行します。そのため、プロセス内で一度だけ作る共有物はテストごとに作り直します。
 
 quick・heavyはスイート定義から作ったfiltersetで選び、実行前にnextestの一覧が定義どおりの選択になることを確かめます。1件の失敗では打ち切らず、失敗の自動再試行は行いません。長時間のテストは[nextestの設定](../../.config/nextest.toml)で最初に開始します。Swiftのfixtureは、同じビルドからignoredの2件だけを実行します。
 
@@ -160,7 +160,7 @@ make build-rust-tests
 make rust-test-cache
 ```
 
-このランナーはmacOS／Unix専用です。CIのネイティブ検査と同じ、デスクトップと`mon-storage`・`mon-startup`・`mon-processing`・`mon-integration-tests`のライブラリにquick・heavy・fullの分類を適用します。このランナーはそれらを個別にビルドし、libtestで実行します。`make test-rust-quick`はそのほかの共有クレートも含めて確認します。直接ランナーを呼ぶ場合は`--workspace`でそのほかの共有クレートも対象にします。テスト名を指定した重点検査は、デスクトップのライブラリが対象です。通常・全件は一度ビルドして対象テストとdoc testを実行し、重いスイートではdoc testを繰り返しません。重点検査は指定フィルターのライブラリ検査に限定します。通常側と重い側の間でCargoのビルドプロファイルは変えず、同じキャッシュを使います。
+このランナーはmacOS／Unix専用です。CIのネイティブ検査と同じ、デスクトップと`mon-storage`・`mon-startup`・`mon-processing`・`mon-history`・`mon-integration-tests`のライブラリにquick・heavy・fullの分類を適用します。このランナーはそれらを個別にビルドし、libtestで実行します。`make test-rust-quick`はそのほかの共有クレートも含めて確認します。直接ランナーを呼ぶ場合は`--workspace`でそのほかの共有クレートも対象にします。テスト名を指定した重点検査は、デスクトップのライブラリが対象です。通常・全件は一度ビルドして対象テストとdoc testを実行し、重いスイートではdoc testを繰り返しません。重点検査は指定フィルターのライブラリ検査に限定します。通常側と重い側の間でCargoのビルドプロファイルは変えず、同じキャッシュを使います。
 
 日常用のMakeターゲットは4プロセス×4スレッドで実行します。対象名を列挙して重複なく分け、モジュールを交互に割り当てます。直接呼び出すCLIの既定は従来の1プロセスです。このランナーの並列数の変更は`--processes`と`--threads`で指定し、失敗の自動再試行は行いません。
 

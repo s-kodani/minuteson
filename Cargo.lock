@@ -2567,6 +2567,7 @@ dependencies = [
  "mon-admission",
  "mon-contracts",
  "mon-core",
+ "mon-history",
  "mon-media",
  "mon-models",
  "mon-native",
@@ -2595,6 +2596,21 @@ dependencies = [
  "uuid",
  "windows",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "mon-history"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "mon-core",
+ "mon-native",
+ "mon-storage",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "uuid",
 ]
 
 [[package]]

@@ -16,6 +16,7 @@ tauri-build = { version = "2", features = [] }
 mon-admission = { path = "../../crates/mon-admission" }
 mon-contracts = { path = "../../crates/mon-contracts" }
 mon-core = { path = "../../crates/mon-core" }
+mon-history = { path = "../../crates/mon-history" }
 mon-media = { path = "../../crates/mon-media" }
 mon-models = { path = "../../crates/mon-models" }
 mon-native = { path = "../../crates/mon-native" }
@@ -38,6 +39,7 @@ tokio = { version = "1", features = ["time", "sync"] }
 
 [dev-dependencies]
 mon-admission = { path = "../../crates/mon-admission", features = ["test-support"] }
+mon-history = { path = "../../crates/mon-history", features = ["test-support"] }
 mon-media = { path = "../../crates/mon-media", features = ["test-support"] }
 mon-native = { path = "../../crates/mon-native", features = ["test-support"] }
 mon-recording = { path = "../../crates/mon-recording", features = ["test-support"] }
