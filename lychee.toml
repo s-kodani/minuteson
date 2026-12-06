@@ -1,0 +1,7 @@
+# ドキュメントのローカルのリンクとアンカーの検査（lychee）。外部の URL は検査しない。
+# 対象のファイルは Makefile の check-docs と .github/workflows/security.yml で指定する。
+offline = true
+include_fragments = "anchor-only"
+# ディレクトリーへのリンクにアンカーがある場合は、index.md の見出しで確かめる。
+index_files = ["index.md", "."]
+no_progress = true

@@ -21,7 +21,7 @@ sources:
 
 ## セキュリティと文書の検査
 
-`make check-docs`と`make check-security`を実行します。準備、検査範囲、例外とCI判定は[DevSecOps運用](devsecops.md)、PRからの流れは[開発フロー](development-workflow.md)を参照してください。
+`make check-docs`と`make check-security`を実行します。`make check-docs`には固定版の[lychee](devsecops.md#文書のリンク検査)が必要です。準備、検査範囲、例外とCI判定は[DevSecOps運用](devsecops.md)、PRからの流れは[開発フロー](development-workflow.md)を参照してください。
 
 ## 通常の検査
 
@@ -212,6 +212,19 @@ Rustの`incremental=false`や`rlib`のみの生成は、既定設定へ自動適
 ## ブラウザーとASR
 
 `make check-browser`または`npm --prefix app run test:browser`は合成IPCを使う画面検査です。実機WebView、OS権限、実音声推論とは区別します。
+
+画面検査はPlaywrightを直接実行します。テスト名が検査の名前なので、対象は`--grep`で絞ります。一覧は`test:browser:list`で確認できます。
+
+```sh
+npm --prefix app run test:browser -- --grep internal-logs-
+npm --prefix app run test:browser:list -- --grep workspace
+```
+
+`--grep`は正規表現で、いずれかの名前に一致すれば実行します。複数の名前を並べて一部を書き誤っても失敗しないため、一覧で件数を確かめてください。CIが変更に応じて選ぶ名前は[CIの判定の単体テスト](../../tests/test_mon_devsecops.py)で確かめます。
+
+失敗したテストは、全テストの後に1件ずつ、トレース付きで1回だけ再実行します。再実行で成功しても実行全体は失敗です。結果は`output/playwright/`に保存し、HTMLレポートは`report/`、トレースは`results/`の下の名前が`-retry1`で終わるフォルダーにあります。別のポートで実行する場合は環境変数`MON_BROWSER_PORT`を指定します。結果は`output/playwright/port-<番号>/`に分かれます。
+
+CIでは実行全体を30分で打ち切ります。打ち切った時点で再実行を終えていないテストは、失敗の詳細の注釈が出ないため、実行の要約の注釈とレポートで確認します。
 
 ASR変更時は `python3 tools/mon_rust_tests.py -- asr model_ transcription analysis_flow ipc_acl` で Desktop の接続を、`cargo test --locked -p mon-processing --lib` で解析入力やワーカー実行を確認します。実モデル資材と許可された合成音声がある場合のみ、`MON_ASR_ASSETS=/absolute/assets cargo test --locked -p mon-processing --lib native_asr_models -- --ignored` で追加確認します。必要な資材と条件は[テストの定義](../../crates/mon-processing/src/transcription/asr.rs)を確認してください。
 
