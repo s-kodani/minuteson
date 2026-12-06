@@ -303,7 +303,7 @@ final class InputLevelTests: XCTestCase {
     let full = waveform(
       microphone: bins, system: bins, firstBin: 9_007_199_254_740, origin: 0)
     var level = PCMInputLevel()
-    level.receive(try buffer([[1.0 / 3, -2.0 / 3]]), at: 0)
+    level.receive(try buffer([[Float(1.0 / 3), Float(-2.0 / 3)]]), at: 0)
     try InputLevelReport(
       ownerId: owner, revision: 9_007_199_254_740_991, microphone: level.snapshot(at: 1),
       system: level.snapshot(at: 1),
