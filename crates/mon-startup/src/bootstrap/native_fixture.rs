@@ -1,5 +1,4 @@
-//! The owned and really moved startup fixture, shared by the startup tests here
-//! and the application's restored-audio reconfirmation tests. All data is
+//! The owned and really moved startup fixture of the startup tests. All data is
 //! synthetic; admission, storage, placement and cold bootstrap are real.
 use crate::storage::deletion::{audio, operations};
 use crate::{bootstrap::fixture::CONFIG_NAME as NAME, bootstrap::Bootstrap, storage::Storage};

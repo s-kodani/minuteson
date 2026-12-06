@@ -1,11 +1,11 @@
 //! Real additive restore, owned copies and cold bootstrap, not fabricated receipts.
 //! Production cutover and owned admission never turn a baseline into consent.
 use super::*;
-use crate::data_controller::{restored_audio_synthetic::Synthetic, Action};
 use crate::storage::deletion::relocation::receiver::{
     synthetic_audio_operation_record as record, synthetic_restored_audio_operation,
     synthetic_restored_audio_paths,
 };
+use mon_data_operations::data_controller::{restored_audio_synthetic::Synthetic, Action};
 
 struct Restored {
     fixture: NativeFixture,
@@ -17,7 +17,7 @@ impl Restored {
     fn new() -> Self {
         let mut fixture = NativeFixture::new(false, false);
         let storage = fixture.storage.as_ref().unwrap();
-        let current = crate::storage_integration_tests::fixtures::deleted_current_meeting_for_test(
+        let current = crate::bootstrap::native_fixture::deleted_current_meeting_for_test(
             storage,
             "restored-current-audio",
         );

@@ -2,6 +2,7 @@
 use super::*;
 use crate::storage::test_support::never_cancelled;
 use crate::wav_receipt_maintenance::run;
+use mon_admission::Admission as AnalysisController;
 use mon_storage::test_support::wav_receipts::*;
 use std::cell::{Cell, RefCell};
 use std::thread::JoinHandle;
@@ -40,7 +41,7 @@ impl App {
     }
 
     fn housekeeping(&self, stopped: &impl Fn() -> bool) -> u64 {
-        run(&self.storage, &self.analysis, &self.data, stopped).unwrap()
+        run(&self.storage, &self.analysis, &self.data, stopped, &|_| {}).unwrap()
     }
 
     fn reopen(self) -> Self {

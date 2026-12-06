@@ -72,8 +72,6 @@ mod startup_window;
 use mon_processing::analysis_preparation;
 pub(crate) use mon_storage::storage;
 mod storage_commands;
-#[cfg(test)]
-mod storage_integration_tests;
 mod transcription;
 mod voice;
 #[cfg(any(unix, windows))]

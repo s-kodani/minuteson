@@ -1,7 +1,8 @@
 //! Startup-only, off-UI-thread cleanup using the same exclusive admission as
 //! foreground deletion. Required ownership/consent journals remain internal.
 use super::*;
-use work::Admission;
+use admission::Admission;
+use mon_data_operations::data_controller::automatic::reserve;
 
 pub(super) fn run(app: &AppHandle) -> Result<(), String> {
     // A foreground operation may have begun while the startup worker waited.
@@ -31,30 +32,6 @@ pub(super) fn run(app: &AppHandle) -> Result<(), String> {
     }
     let _ = app.emit("background-cleanup-finished", ());
     result
-}
-
-fn reserve(state: &DataController) -> Result<Option<(Snapshot, Arc<AtomicBool>)>, String> {
-    let mut guard = state
-        .state
-        .lock()
-        .map_err(|_| "データ操作の状態を確認できません")?;
-    if guard.closing
-        || guard.selection.is_some()
-        || guard.snapshot.phase != "idle"
-        || guard.snapshot.token.is_some()
-    {
-        return Ok(None);
-    }
-    guard.snapshot = Snapshot {
-        revision: guard.snapshot.revision + 1,
-        token: Some(Uuid::new_v4().to_string()),
-        kind: Some(Kind::Deletion),
-        phase: "verifying".into(),
-        busy: true,
-        ..Snapshot::default()
-    };
-    guard.cancel = Arc::new(AtomicBool::new(false));
-    Ok(Some((guard.snapshot.clone(), guard.cancel.clone())))
 }
 
 fn run_items(app: &AppHandle, check: &impl Fn() -> bool) -> Result<(), String> {
@@ -158,32 +135,5 @@ fn run_items(app: &AppHandle, check: &impl Fn() -> bool) -> Result<(), String> {
             "中断した処理の一部を自動整理できませんでした。対象データは保持しています: {}",
             errors.join(" / ")
         ))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn startup_reservation_is_nonblocking_and_does_not_replace_foreground_work() {
-        let controller = DataController::default();
-        let (snapshot, cancel) = reserve(&controller).unwrap().unwrap();
-        assert!(controller.state.try_lock().is_ok());
-        assert!(controller.snapshot().unwrap().busy);
-        assert!(controller.begin(Kind::Backup).is_err());
-        assert!(reserve(&controller).unwrap().is_none());
-        cancel.store(true, Ordering::Release);
-        controller
-            .finish(snapshot.token.as_deref().unwrap(), Completion::default())
-            .unwrap();
-        assert!(!controller.snapshot().unwrap().busy);
-        assert_eq!(controller.snapshot().unwrap().phase, "cancelled");
-        let foreground = DataController::default();
-        let (old, _, _) = foreground.begin(Kind::Backup).unwrap();
-        assert!(reserve(&foreground).unwrap().is_none());
-        assert_eq!(foreground.snapshot().unwrap().token, old.token);
-        let closing = DataController::default();
-        closing.state.lock().unwrap().closing = true;
-        assert!(reserve(&closing).unwrap().is_none());
     }
 }

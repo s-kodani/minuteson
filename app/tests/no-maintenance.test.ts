@@ -34,8 +34,9 @@ test("manual recovery IPC remains removed and scoped model deletion uses shared 
   const ready = native.indexOf("startup.ready()", hold);
   const kick = native.indexOf("AnalysisController::kick(&handle)", ready);
   assert.ok(cleanup > 0 && audio > cleanup && imports > audio && hold > imports && ready > hold && kick > ready);
+  const reservation = read("../../crates/mon-data-operations/src/data_controller/automatic.rs");
+  assert.match(reservation, /guard.selection.is_some\(\)/);
   const automatic = read("../src-tauri/src/data_controller/automatic.rs");
-  assert.match(automatic, /guard.selection.is_some\(\)/);
   assert.match(automatic, /Admission::acquire_deletion/);
   assert.match(automatic, /Admission::acquire_audio_deletion/);
   assert.match(automatic, /Admission::acquire_model_deletion/);
