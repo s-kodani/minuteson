@@ -32,16 +32,18 @@ def gh_json(arguments):
     return json.loads(result.stdout)
 
 
-def certificate_identity(result, repository, repository_id, manifest_hash, event="workflow_dispatch"):
+def certificate_identity(result, repository, repository_id, manifest_hash, event="workflow_dispatch",
+                         *, signer=WORKFLOW, config=WORKFLOW):
+    """signer holds the signing job; config is the top-level workflow of the run."""
     verified = result["verificationResult"]
     certificate = verified["signature"]["certificate"]
     repository_url = "https://github.com/" + repository
-    workflow_url = repository_url + "/" + WORKFLOW + "@refs/heads/main"
+    signer_url = repository_url + "/" + signer + "@refs/heads/main"
     for key, expected in {
         "issuer": OIDC_ISSUER,
-        "subjectAlternativeName": workflow_url,
-        "buildSignerURI": workflow_url,
-        "buildConfigURI": workflow_url,
+        "subjectAlternativeName": signer_url,
+        "buildSignerURI": signer_url,
+        "buildConfigURI": repository_url + "/" + config + "@refs/heads/main",
         "sourceRepositoryURI": repository_url,
         "sourceRepositoryIdentifier": str(repository_id),
         "sourceRepositoryRef": "refs/heads/main",

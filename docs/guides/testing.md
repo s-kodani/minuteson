@@ -143,9 +143,13 @@ SwiftのCodeQL検査ではRust FFIの依存だけを再利用し、解析対象�
 
 共有するビルド・ブラウザーキャッシュは、任意のソース指定がないmainのpush・日次・手動実行が成功した場合だけ保存します。PRとリリース検証は復元のみです。初回とキャッシュ復元時の所要時間を区別し、Actionsのキャッシュ命中表示とRust時間診断で確認します。キャッシュ未作成時や入力変更後の短縮は保証しません。
 
-Windowsの全件実行では、上記の中間資材とは別に未署名の推論ランタイムを再利用します。Release candidateの専用ジョブが、検証済みのWindowsジョブから受け取ったアーカイブに来歴証明を作ります。利用側はmainのワークフロー、リポジトリID、アーカイブのSHA-256と内部のレシピキーを照合し、一時ディレクトリでランタイムの検査を通してから配置します。夜間は既存の署名付き来歴を利用し、未命中または照合失敗時は通常どおりビルドします。同一ジョブの準備レシート、配布用の署名・SBOM・来歴の検査も各工程で実行します。
+Windowsの全件実行では、上記の中間資材とは別に未署名の推論ランタイムを再利用します。保存するのは、mainのRelease candidateと夜間の全件検証（定期実行・手動実行）です。Windowsジョブがランタイムを新しくビルドし、全件検証が成功した場合に、共通の[保存ワークフロー](../../.github/workflows/windows-runtime-cache.yml)の専用ジョブが、同じ実行で受け取ったアーカイブに来歴証明を作ってキャッシュへ保存します。PR、フォーク、main以外のブランチでは発行しません。
 
-PRブランチで全件実行を測る場合は、`gh workflow run desktop-platform-build.yml --ref <PRブランチ> -f suite=full`を使います。同じブランチとランナーイメージで、対応するレシピをRelease candidateが保存する前後を比較します。Windowsの`Prepare Windows resources before native validation`と`Restore the attested Windows runtime archive`の秒数を比較し、ログの`Windows runtime preparation: built`または`verified`で実際に通った経路を確認します。Dev Driveの利用可否はWindows nativeの`Dev Drive query exit code`とフォーマット機能で確認します。
+利用側は、署名元がmainの保存ワークフローであること、呼び出し元と実行イベントがRelease candidateの手動実行か夜間の定期実行・手動実行であること、リポジトリID、アーカイブのSHA-256と内部のレシピキーを照合し、一時ディレクトリでランタイムの検査を通してから配置します。未命中または照合失敗時は通常どおりビルドします。同一ジョブの準備レシート、配布用の署名・SBOM・来歴の検査も各工程で実行します。
+
+レシピのキーにはランナーイメージの版も含むため、ランタイムの入力やイメージが変わった後は一度ビルドします。同じ実行のどれかの検証ジョブが失敗した場合は保存しません。失敗ジョブだけの再実行でWindowsジョブを再実行しなかった場合も保存せず、次に成功した実行で保存します。
+
+PRブランチで全件実行を測る場合は、`gh workflow run desktop-platform-build.yml --ref <PRブランチ> -f suite=full`を使います。同じブランチとランナーイメージで、対応するレシピをmainの夜間の全件検証かRelease candidateが保存する前後を比較します。Windowsの`Prepare Windows resources before native validation`と`Restore the attested Windows runtime archive`の秒数を比較し、ログの`Windows runtime preparation: built`または`verified`で実際に通った経路を確認します。Defenderの走査の除外とDev Driveは採用していません。GitHubのホスト型の`windows-2022`ランナーはDefenderのリアルタイム保護が無効で、Dev Driveの機能もないため、効果がありません（[2026-12-06の夜間の実行](https://github.com/s-kodani/minuteson/actions/runs/47585927027)で確認）。
 
 Windowsの全件ジョブは、初回のビルドと全件検査・QAインストーラー・MSIX作成に最大180分を確保します。通常ジョブとmacOSの上限は120分です。
 

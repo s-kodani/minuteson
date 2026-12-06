@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreMedia
 import Foundation
+import MONCaptureCore
 import XCTest
 
 @testable import MONMacOSCapture
@@ -221,11 +222,15 @@ final class InputLevelTests: XCTestCase {
     system.receive(try buffer([[0, 0]]), at: 100_000_000)
     let report = InputLevelReport(
       ownerId: owner, revision: 1,
-      microphone: microphone.snapshot(at: 110_000_000), system: system.snapshot(at: 110_000_000))
+      microphone: microphone.snapshot(at: 110_000_000), system: system.snapshot(at: 110_000_000),
+      waveform: nil)
     try report.publish(to: directory)
     let data = try Data(contentsOf: directory.appendingPathComponent("input-levels.json"))
     let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-    XCTAssertEqual(fields.count, 5)
+    XCTAssertEqual(fields.count, 6)
+    XCTAssertEqual(fields["schemaVersion"] as? Int, 2)
+    // 波形がないときも、鍵は null として必ず出す。
+    XCTAssertTrue(fields["waveform"] is NSNull)
     XCTAssertEqual(fields["ownerId"] as? String, owner)
     var stats = TrackStats()
     stats.inputLevel = microphone
@@ -235,5 +240,151 @@ final class InputLevelTests: XCTestCase {
     if let path = ProcessInfo.processInfo.environment["MON_INPUT_LEVEL_FIXTURE_DIR"] {
       try report.publish(to: URL(fileURLWithPath: path, isDirectory: true))
     }
+  }
+
+  private func waveform(
+    microphone: [Int16], system: [Int16], firstBin: UInt64 = 120, origin: Int64 = 5_000_000_000,
+    quietThrough: Int64? = nil
+  ) -> MonWaveformSnapshot {
+    var snapshot = MonWaveformSnapshot()
+    snapshot.available = true
+    snapshot.origin_ns = origin
+    snapshot.first_bin = firstBin
+    snapshot.count = UInt32(microphone.count)
+    withUnsafeMutableBytes(of: &snapshot.microphone) { bytes in
+      microphone.withUnsafeBytes { bytes.copyMemory(from: $0) }
+    }
+    withUnsafeMutableBytes(of: &snapshot.system) { bytes in
+      system.withUnsafeBytes { bytes.copyMemory(from: $0) }
+    }
+    snapshot.has_quiet = quietThrough != nil
+    snapshot.quiet_through_ns = quietThrough ?? 0
+    return snapshot
+  }
+
+  private func json<T: Encodable>(_ value: T) throws -> NSDictionary {
+    try XCTUnwrap(
+      JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) as? NSDictionary)
+  }
+
+  func testWaveformReportWritesGapsAsNullAndQuietAsMinusOne() throws {
+    let snapshot = waveform(microphone: [312, 0, -2, 1000], system: [-1, -2, 840, 0])
+    let report = try XCTUnwrap(
+      WaveformReport.make(snapshot, nowNanoseconds: 5_000_000_000 + 61_234_999_999))
+    XCTAssertEqual(
+      try json(report),
+      [
+        "binMs": 250, "elapsedMs": 61_234,
+        "microphone": ["firstBin": 120, "bins": [312, 0, NSNull(), 1000]] as [String: Any],
+        "system": ["firstBin": 120, "bins": [-1, NSNull(), 840, 0]] as [String: Any],
+      ] as NSDictionary)
+    // 合成処理は少し先の時刻の音声を受け付けるため、経過時間は負にしない。
+    XCTAssertEqual(
+      try XCTUnwrap(WaveformReport.make(snapshot, nowNanoseconds: 4_000_000_000)).elapsedMs, 0)
+  }
+
+  func testWaveformReportBeforeOriginAndBeforeTheFirstBin() throws {
+    XCTAssertNil(WaveformReport.make(MonWaveformSnapshot(), nowNanoseconds: 1))
+    let empty = try XCTUnwrap(
+      WaveformReport.make(
+        waveform(microphone: [], system: [], firstBin: 0), nowNanoseconds: 5_100_000_000))
+    let lane: [String: Any] = ["firstBin": 0, "bins": [Any]()]
+    XCTAssertEqual(
+      try json(empty),
+      ["binMs": 250, "elapsedMs": 100, "microphone": lane, "system": lane] as NSDictionary)
+  }
+
+  func testLargestWaveformReportStaysWithinTheFileLimit() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
+      "mon-input-level-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let bins = [Int16](repeating: 1000, count: 120)
+    let full = waveform(
+      microphone: bins, system: bins, firstBin: 9_007_199_254_740, origin: 0)
+    var level = PCMInputLevel()
+    level.receive(try buffer([[Float(1.0 / 3), Float(-2.0 / 3)]]), at: 0)
+    try InputLevelReport(
+      ownerId: owner, revision: 9_007_199_254_740_991, microphone: level.snapshot(at: 1),
+      system: level.snapshot(at: 1),
+      waveform: WaveformReport.make(full, nowNanoseconds: Int64.max)
+    ).publish(to: directory)
+  }
+
+  func testQuietReplacesOnlyAStaleSystemLevelWithARecentQuietRange() throws {
+    let now: Int64 = 100_000_000_000
+    let recent = waveform(microphone: [], system: [], quietThrough: now - 1_000_000_000)
+    let old = waveform(microphone: [], system: [], quietThrough: now - 1_000_000_001)
+    func measured(_ age: Int64) -> InputLevelTrack {
+      InputLevelTrack(state: "measured", windowFrames: 480, ageMs: age, rms: 0.1, peak: 0.3)
+    }
+    func state(
+      _ track: InputLevelTrack, _ snapshot: MonWaveformSnapshot?, connected: Bool = true
+    ) -> String {
+      InputLevelTrack.system(track, snapshot: snapshot, nowNanoseconds: now, connected: connected)
+        .state
+    }
+    XCTAssertEqual(state(.unknown("waiting"), recent), "quiet")
+    XCTAssertEqual(state(.unknown("waiting"), old), "waiting")
+    // 画面が1秒で古いと判断する前に届くよう、500ms を超えた測定値は新しくないとする。
+    XCTAssertEqual(state(measured(1001), recent), "quiet")
+    XCTAssertEqual(state(measured(1000), recent), "quiet")
+    XCTAssertEqual(state(measured(501), recent), "quiet")
+    XCTAssertEqual(state(measured(500), recent), "measured")
+    XCTAssertEqual(state(measured(0), recent), "measured")
+    XCTAssertEqual(state(measured(501), old), "measured")
+    XCTAssertEqual(state(measured(1001), old), "measured")
+    // 取得し直しで無効になった音量値も、無音範囲が新しければ quiet にする。
+    XCTAssertEqual(state(.unknown("unavailable"), recent), "quiet")
+    XCTAssertEqual(state(.unknown("unavailable"), old), "unavailable")
+    // 切断した直後は、直前の無音範囲が1秒以内でも quiet にしない。
+    XCTAssertEqual(state(.unknown("unavailable"), recent, connected: false), "unavailable")
+    XCTAssertEqual(state(.unknown("waiting"), recent, connected: false), "waiting")
+    XCTAssertEqual(state(measured(501), recent, connected: false), "measured")
+    XCTAssertEqual(state(measured(1001), recent, connected: false), "measured")
+    // 無音の記録がない場合と、5秒テスト（波形なし）と原点の確定前。
+    XCTAssertEqual(state(.unknown("waiting"), waveform(microphone: [], system: [])), "waiting")
+    XCTAssertEqual(state(.unknown("waiting"), nil), "waiting")
+    var unavailable = recent
+    unavailable.available = false
+    XCTAssertEqual(state(.unknown("waiting"), unavailable), "waiting")
+    XCTAssertEqual(
+      try json(
+        InputLevelTrack.system(
+          measured(1001), snapshot: recent, nowNanoseconds: now, connected: true)),
+      [
+        "state": "quiet", "windowFrames": NSNull(), "ageMs": NSNull(), "rms": NSNull(),
+        "peak": NSNull(),
+      ] as NSDictionary)
+  }
+
+  func testPublisherWritesTheCachedWaveformAndQuietSystemLevel() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
+      "mon-input-level-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let now = try XCTUnwrap(PCMInputLevel.nowNanoseconds())
+    let snapshot = waveform(
+      microphone: [5], system: [-1], firstBin: 3, origin: now - 2_000_000_000,
+      quietThrough: now + 5_000_000_000)
+    var connected = TrackStats()
+    connected.systemRecovery = .init(
+      state: "connected", sourceEpoch: 1, interruptions: 0, reason: nil)
+    let system = connected
+    let publisher = CaptureTelemetryPublisher(
+      output: directory, owner: owner, publishesStatus: false,
+      snapshots: { (TrackStats(), system) }, waveform: { snapshot })
+    publisher.start()
+    publisher.stop()
+    let fields = try XCTUnwrap(
+      JSONSerialization.jsonObject(
+        with: Data(contentsOf: directory.appendingPathComponent("input-levels.json")))
+        as? [String: Any])
+    XCTAssertEqual((fields["microphone"] as? [String: Any])?["state"] as? String, "waiting")
+    XCTAssertEqual((fields["system"] as? [String: Any])?["state"] as? String, "quiet")
+    let report = try XCTUnwrap(fields["waveform"] as? [String: Any])
+    XCTAssertGreaterThanOrEqual(try XCTUnwrap(report["elapsedMs"] as? Int), 2000)
+    XCTAssertEqual(
+      report["system"] as? NSDictionary, ["firstBin": 3, "bins": [-1]] as NSDictionary)
   }
 }

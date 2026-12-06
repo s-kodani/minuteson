@@ -40,6 +40,10 @@ import mon_security as security
 import mon_store_submission as store
 
 SHA = "1" * 40
+RUNTIME_PUBLISHER = "./.github/workflows/windows-runtime-cache.yml"
+RUNTIME_PUBLISHER_PERMISSIONS = {
+    "actions": "read", "contents": "read", "attestations": "write", "id-token": "write",
+}
 
 
 def versions(name):
@@ -130,9 +134,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual(set(workflow['jobs']['candidate']['needs']), {'guard', 'ci', 'security', 'macos-sign'})
         cache = workflow['jobs']['windows-runtime-cache']
         self.assertEqual(set(cache['needs']), {'guard', 'ci'})
-        self.assertEqual(cache['permissions'], {
-            'actions': 'read', 'contents': 'read', 'attestations': 'write', 'id-token': 'write',
-        })
+        self.assertEqual(cache['permissions'], RUNTIME_PUBLISHER_PERMISSIONS)
+        self.assertEqual(cache['uses'], RUNTIME_PUBLISHER)
         self.assertNotIn('publish', workflow['jobs'])
         for name in ('macos-sign', 'candidate'):
             self.assertEqual(workflow['jobs'][name]['steps'][0]['with']['ref'], '${{ github.sha }}')
@@ -185,7 +188,8 @@ class DesktopWorkflowTests(unittest.TestCase):
         value = re.sub(r"\b(?:inputs|github|runner|env|steps|matrix)(?:\.[A-Za-z_][A-Za-z_0-9-]*)+",
                        lambda match: repr(context[match[0]]), value)
         value = value.replace("&&", " and ").replace("||", " or ")
-        return eval(value, {"__builtins__": {}}, {"always": lambda: True, "success": lambda: True})
+        return eval(value, {"__builtins__": {}},
+                    {"always": lambda: True, "success": lambda: True, "false": False, "true": True})
 
     def native_steps(self, event="pull_request", full=False, suite="", operating_system="Windows", rust_cache_hit=False,
                      build_release=False, workflow="Desktop platform validation", seed_runtime_cache=False,
@@ -291,16 +295,69 @@ class DesktopWorkflowTests(unittest.TestCase):
             full=True, ref='refs/pull/42/merge', seed_runtime_cache=True)]
         self.assertIn(restore, pr)
         self.assertNotIn(upload, pr)
-        for status in ('built', 'verified'):
-            main = [step.get('name') for step in self.native_steps(
-                event='workflow_dispatch', full=True, workflow='Release candidate', seed_runtime_cache=True, build_release=True,
-                runtime_cache_status=status, source_ref=SHA)]
-            self.assertIn(restore, main)
-            self.assertEqual(upload in main, status == 'built')
-        nightly = [step.get('name') for step in self.native_steps(
-            event='schedule', full=True, workflow='Desktop full validation', seed_runtime_cache=True, source_ref=SHA)]
-        self.assertIn(restore, nightly)
-        self.assertNotIn(upload, nightly)
+        stage = 'Stage the newly built Windows runtime for attestation'
+        producers = (('workflow_dispatch', 'Release candidate'), ('schedule', 'Desktop full validation'),
+                     ('workflow_dispatch', 'Desktop full validation'))
+        for event, workflow in producers:
+            seed = dict(event=event, full=True, workflow=workflow, seed_runtime_cache=True, source_ref=SHA)
+            for status in ('built', 'verified'):
+                main = [step.get('name') for step in self.native_steps(**seed, runtime_cache_status=status)]
+                self.assertIn(restore, main)
+                for name in (stage, upload):
+                    self.assertEqual(name in main, status == 'built', (event, workflow, status, name))
+            for change in ({'ref': 'refs/heads/feature'}, {'source_ref': '2' * 40}, {'seed_runtime_cache': False},
+                           {'operating_system': 'macOS'}):
+                names = [step.get('name') for step in self.native_steps(**{**seed, **change})]
+                self.assertNotIn(stage, names, (event, workflow, change))
+                self.assertNotIn(upload, names, (event, workflow, change))
+        for event, workflow in (('schedule', 'Release candidate'), ('push', 'Desktop full validation'),
+                                ('pull_request', 'Desktop full validation'), ('push', 'Main build'),
+                                ('workflow_dispatch', 'Desktop platform validation')):
+            names = [step.get('name') for step in self.native_steps(
+                event=event, full=True, workflow=workflow, seed_runtime_cache=True, source_ref=SHA)]
+            self.assertNotIn(upload, names, (event, workflow))
+
+    def test_only_trusted_main_runs_publish_the_windows_runtime_cache(self):
+        workflows = {path.name: yaml.safe_load(path.read_text(encoding='utf8'))
+                     for path in (release.ROOT / '.github/workflows').glob('*.yml')}
+        publisher = workflows['windows-runtime-cache.yml']
+        # Only a caller can start the signing workflow.
+        self.assertEqual(set(publisher.get('on', publisher.get(True))), {'workflow_call'})
+        self.assertEqual(publisher['permissions'], {'contents': 'read'})
+        self.assertEqual(set(publisher['jobs']), {'publish'})
+        job = publisher['jobs']['publish']
+        self.assertEqual(job['permissions'], RUNTIME_PUBLISHER_PERMISSIONS)
+        # The signing job never runs repository code.
+        self.assertFalse(any(step.get('uses', '').startswith('actions/checkout@') for step in job['steps']))
+        trusted = {'github.ref': 'refs/heads/main', 'github.event_name': 'schedule',
+                   'github.event.repository.private': False, 'github.event.repository.fork': False}
+        for event in ('schedule', 'workflow_dispatch'):
+            self.assertTrue(self.expression(job['if'], {**trusted, 'github.event_name': event}), event)
+        for change in ({'github.ref': 'refs/heads/feature'}, {'github.ref': 'refs/pull/1/merge'},
+                       {'github.event_name': 'pull_request'}, {'github.event_name': 'pull_request_target'},
+                       {'github.event_name': 'push'}, {'github.event.repository.private': True},
+                       {'github.event.repository.fork': True}):
+            self.assertFalse(self.expression(job['if'], {**trusted, **change}), change)
+
+        callers = {(name, identifier) for name, workflow in workflows.items()
+                   for identifier, caller in workflow['jobs'].items() if caller.get('uses') == RUNTIME_PUBLISHER}
+        self.assertEqual(callers, {('release-build.yml', 'windows-runtime-cache'),
+                                   ('desktop-daily.yml', 'windows-runtime-cache')})
+        writers = {(name, identifier) for name, workflow in workflows.items()
+                   for identifier, writer in workflow['jobs'].items()
+                   if (writer.get('permissions') or {}).get('attestations') == 'write'}
+        self.assertEqual(writers, callers | {('release-build.yml', 'candidate'), ('windows-runtime-cache.yml', 'publish')})
+        for name, workflow in workflows.items():
+            self.assertNotIn('write', str((workflow.get('permissions') or {}).get('attestations')), name)
+
+        nightly = workflows['desktop-daily.yml']
+        self.assertEqual(set(nightly.get('on', nightly.get(True))), {'schedule', 'workflow_dispatch'})
+        self.assertTrue(nightly['jobs']['validate']['with']['seed_windows_runtime_cache'])
+        self.assertNotIn('permissions', nightly['jobs']['validate'])
+        cache = nightly['jobs']['windows-runtime-cache']
+        self.assertEqual(cache['needs'], 'validate')
+        self.assertEqual(cache['permissions'], RUNTIME_PUBLISHER_PERMISSIONS)
+        self.assertNotIn('if', cache)
 
     def test_windows_resources_and_all_native_checks_precede_both_package_flavors(self):
         steps = self.native_steps(event='workflow_call', full=True, package_qa=True)

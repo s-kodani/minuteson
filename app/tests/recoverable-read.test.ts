@@ -7,7 +7,7 @@ import {InputJournalFailures} from "../src/input-journal-state.ts";
 const id="735027d4-a03e-43d3-830a-21e767dfaf88";
 const measured:LevelTrack={state:"measured",windowFrames:1024,ageMs:20,rms:.5,peak:1};
 const waiting:LevelTrack={state:"waiting",windowFrames:null,ageMs:null,rms:null,peak:null};
-const level=(revision:number)=>({schemaVersion:1 as const,ownerId:id,revision,reportAgeMs:0,microphone:measured,system:waiting});
+const level=(revision:number)=>({schemaVersion:2 as const,ownerId:id,revision,reportAgeMs:0,microphone:measured,system:waiting,waveform:null});
 const binding=():MicrophoneStatus=>({state:"connected",sourceEpoch:1,interruptions:0,reason:null});
 const status=(revision:number)=>({schemaVersion:4 as const,ownerId:id,revision,reportAgeMs:0,microphone:binding(),system:binding(),notices:[],noticeLoss:{microphone:0,system:0}});
 const journalPersistence=(r:number):JournalPersistence=>({requestedRevision:r,committedRevision:r,state:"confirmed",closed:false});
