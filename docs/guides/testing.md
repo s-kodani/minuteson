@@ -104,7 +104,7 @@ CIのRustテストは`--lib`相当だけをコンパイル・実行します。0
 
 CIと手元のネイティブ検査（`tools/mon_ci_native_tests.py`）は、ワークスペースの全ライブラリを1回の`cargo test --workspace --lib --no-run`でまとめてビルドし、同じ対象を[cargo-nextest](https://nexte.st/)で実行します。まとめてビルドすると依存のfeatureが統合され、各クレート自身のテストでもdev-dependenciesが指定する`test-support`が有効になります。製品のビルドはdev-dependenciesを含めないため変わりません。nextestはテストごとに別のプロセスを使い、実行ファイルをまたいで同時に実行します。そのため、プロセス内で一度だけ作る共有物はテストごとに作り直します。
 
-quick・heavyはスイート定義から作ったfiltersetで選び、実行前にnextestの一覧が定義どおりの選択になることを確かめます。1件の失敗では打ち切らず、失敗の自動再試行は行いません。長時間のテストは[nextestの設定](../../.config/nextest.toml)で最初に開始します。Swiftのfixtureは、同じビルドからignoredの2件だけを実行します。
+quick・heavyはスイート定義から作ったfiltersetで選び、実行前にnextestの一覧が定義どおりの選択になることを確かめます。ライブラリのテスト対象が必ず1つあるパッケージは、デスクトップと`mon-storage`・`mon-startup`・`mon-processing`・`mon-history`・`mon-model-download`・`mon-data-operations`・`mon-recording`・`mon-integration-tests`で、欠けている場合は実行しません（`tools/mon_ci_native_tests.py`の`DEDICATED_PACKAGES`）。1件の失敗では打ち切らず、失敗の自動再試行は行いません。長時間のテストは[nextestの設定](../../.config/nextest.toml)で最初に開始します。Swiftのfixtureは、同じビルドからignoredの2件だけを実行します。
 
 nextestは一覧と実行の前にもCargoのビルドを呼びますが、ビルドの手順の後は作り直さないのが正常です。テストの実行ファイルが書き換わった場合は、失敗にせず警告を表示し、時間のJSONの`rebuiltAfterBuild`に名前を残します。原因は`CARGO_LOG=cargo::compiler::fingerprint=info`を付けて同じCargoのコマンドを2回実行し、2回目の`stale:`の行で確かめます。ビルドスクリプトが監視するパスへ自分で書き込むと起きるため、`app/src-tauri/build.rs`は`permissions/`全体ではなく、手で管理する`permissions/application.toml`だけを読んで監視します。コンパイル中のマクロが`OUT_DIR`へ書いたファイルでも同じことが起きます。macOSでは`generate_context!`と`include_image!`がアイコンと`Info.plist`を書くため、この書き込みを作り直しの対象にしない`tauri-codegen` 2.7.4以上（[tauri#16318](https://github.com/tauri-apps/tauri/issues/16318)の修正）を使います。
 
