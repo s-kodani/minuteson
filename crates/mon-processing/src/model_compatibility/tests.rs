@@ -5,12 +5,13 @@ use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
 
 struct Fixture {
-    source: tempfile::TempDir,
-    app_data: tempfile::TempDir,
-    meetings: tempfile::TempDir,
     storage: Storage,
     record: PlacementRecord,
     models: std::path::PathBuf,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    source: tempfile::TempDir,
+    app_data: tempfile::TempDir,
+    meetings: tempfile::TempDir,
 }
 fn fixture(engine: Engine, script: Option<&str>) -> Fixture {
     let source = tempfile::tempdir().unwrap();

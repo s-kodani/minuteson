@@ -722,14 +722,19 @@ fn model_stage_with_history<T: Serialize>(
     result
 }
 
+/// テスト用の作業スレッド。破棄時に終了を待って DB を閉じる。一時フォルダーより後に
+/// 宣言すると、テストが失敗した場合もフォルダーを削除できる。
 #[cfg(test)]
-pub(crate) struct ModelHistoryFixture(Service, std::thread::JoinHandle<()>);
+pub(crate) struct ModelHistoryFixture(Option<(Service, std::thread::JoinHandle<()>)>);
 
 #[cfg(test)]
 impl ModelHistoryFixture {
     pub(crate) fn new(root: PathBuf) -> Self {
-        let (service, worker) = Service::spawn(root, None);
-        Self(service, worker)
+        Self(Some(Service::spawn(root, None)))
+    }
+
+    fn service(&self) -> &Service {
+        &self.0.as_ref().unwrap().0
     }
 
     pub(crate) fn run<T: Serialize>(
@@ -738,12 +743,12 @@ impl ModelHistoryFixture {
         work: impl FnOnce() -> Result<T, String>,
     ) -> Result<T, String> {
         model_stage_with_history(Some(id), "合成モデル", false, work, |entry| {
-            self.0.record(entry)
+            self.service().record(entry)
         })
     }
 
     pub(crate) fn persisted_state(&self, root: &Path, id: &str) -> String {
-        self.0.wait_written().unwrap();
+        self.service().wait_written().unwrap();
         open(root)
             .unwrap()
             .query_row(
@@ -754,9 +759,20 @@ impl ModelHistoryFixture {
             .unwrap()
     }
 
-    pub(crate) fn close(self) {
-        drop(self.0);
-        self.1.join().unwrap();
+    pub(crate) fn close(mut self) {
+        let (service, worker) = self.0.take().unwrap();
+        drop(service);
+        worker.join().unwrap();
+    }
+}
+
+#[cfg(test)]
+impl Drop for ModelHistoryFixture {
+    fn drop(&mut self) {
+        if let Some((service, worker)) = self.0.take() {
+            drop(service);
+            let _ = worker.join();
+        }
     }
 }
 

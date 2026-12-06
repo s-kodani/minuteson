@@ -8,7 +8,6 @@ use rusqlite::config::DbConfig;
 use std::{cell::Cell, path::PathBuf};
 
 struct Fixture {
-    base: tempfile::TempDir,
     storage: Option<Storage>,
     meeting: String,
     other: String,
@@ -16,6 +15,8 @@ struct Fixture {
     keep: PathBuf,
     operation: String,
     reserved: PathBuf,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    base: tempfile::TempDir,
 }
 #[cfg(feature = "test-support")]
 fn delete(storage: &Storage, meeting: &str) -> String {

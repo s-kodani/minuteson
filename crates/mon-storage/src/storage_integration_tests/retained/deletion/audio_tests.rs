@@ -5,13 +5,14 @@ use crate::storage::{
 use std::{cell::Cell, path::PathBuf};
 
 pub struct Fixture {
-    pub(super) base: tempfile::TempDir,
     pub storage: Storage,
     pub meeting: String,
     pub(super) session: String,
     pub(super) track: String,
     pub(super) asset: String,
     pub path: PathBuf,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    pub(super) base: tempfile::TempDir,
 }
 impl Fixture {
     pub fn use_long_audio_path(&mut self) {
