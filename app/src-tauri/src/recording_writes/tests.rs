@@ -207,6 +207,8 @@ fn owner_revision_and_serialized_nulls_remain_compatible() {
 }
 #[test]
 fn linked_segment_and_replaced_pinned_directory_are_rejected() {
+    // 退避先の親。固定した読み取りより先に宣言し、閉じた後に削除する。
+    let held = tempfile::tempdir().unwrap();
     let (_root, path, mut reader) = fixture();
     append(&path, RawPrefix::default(), 64000);
     fs::hard_link(
@@ -218,10 +220,9 @@ fn linked_segment_and_replaced_pinned_directory_are_rejected() {
         reader.read(&path, OWNER).unwrap().microphone.state,
         "unavailable"
     );
-    if !mon_native::test_support::rename_substitution(&path, path.with_extension("kept")) {
+    if !mon_native::test_support::rename_substitution(&path, held.path().join("kept")) {
         return;
     }
     fs::create_dir(&path).unwrap();
     assert!(reader.read(&path, OWNER).is_err());
-    fs::remove_dir_all(path.with_extension("kept")).unwrap();
 }

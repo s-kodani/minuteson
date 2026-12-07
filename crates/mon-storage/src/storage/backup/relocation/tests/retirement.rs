@@ -4,6 +4,8 @@ use std::sync::atomic::Ordering;
 #[test]
 fn snapshot_drop_rechecks_source_binding_even_when_cancelled_before_source_verification() {
     for failure in ["db", "rewrite", "root"] {
+        // 退避した保存先の親。`f`より先に宣言し、保存先を閉じた後に削除する。
+        let held = tempfile::tempdir().unwrap();
         let f = Fixture::new();
         let saved = snapshot(&f);
         let path = f.storage.root.join("meetings.sqlite3");
@@ -24,7 +26,7 @@ fn snapshot_drop_rechecks_source_binding_even_when_cancelled_before_source_verif
             "root" => {
                 if !mon_native::test_support::rename_substitution(
                     &f.storage.root,
-                    f.storage.root.with_extension("retained"),
+                    held.path().join("retained"),
                 ) {
                     continue;
                 }
