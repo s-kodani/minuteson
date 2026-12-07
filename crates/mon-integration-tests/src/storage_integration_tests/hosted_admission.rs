@@ -1372,6 +1372,24 @@ mod storage_integration_tests_retained_deletion_operations_tests {
     }
     #[cfg(any(unix, windows))]
     #[test]
+    fn directory_request_resumes_after_only_the_folder_permission_changed() {
+        super::super::real_admission::install();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_operations_tests::directory_request_resumes_after_only_the_folder_permission_changed();
+    }
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn directory_request_never_resumes_on_a_substituted_folder() {
+        super::super::real_admission::install();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_operations_tests::directory_request_never_resumes_on_a_substituted_folder();
+    }
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn directory_request_accepts_a_permission_change_during_review() {
+        super::super::real_admission::install();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_operations_tests::directory_request_accepts_a_permission_change_during_review();
+    }
+    #[cfg(any(unix, windows))]
+    #[test]
     fn directory_request_automatically_finishes_an_accepted_unstarted_request() {
         super::super::real_admission::install();
         mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_operations_tests::directory_request_automatically_finishes_an_accepted_unstarted_request();

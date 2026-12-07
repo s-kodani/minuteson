@@ -414,7 +414,7 @@ fn verify_tree(
     check: &impl Fn() -> bool,
 ) -> Result<Directory, String> {
     let models = Directory::root(Path::new(&r.saved.header.models_root))?;
-    models.verify_identity(&r.saved.snapshot.models_root)?;
+    super::super::verify_model_folder(&models, &r.saved.snapshot.models_root)?;
     if r.saved.snapshot.directory_scope {
         let expected = r.plan.observations.first().and_then(|o| o.proof.as_ref());
         crate::storage::deletion::directory_scope::verify(
@@ -428,6 +428,11 @@ fn verify_tree(
                 .map(|p| (&p.before, p.staged.as_ref())),
             r.progress.next == r.plan.observations.len(),
         )?;
+        for name in [r.saved.header.package_id.clone(), r.reserved(0)] {
+            if let Some(package) = models.child(&name)? {
+                super::super::require_closed_folder(&package)?;
+            }
+        }
         return Ok(models);
     }
     let roots = renewal::review_roots(&r.plan, &r.progress, &r.saved.header.operation_id)?;
@@ -578,7 +583,7 @@ pub fn start(
     crate::storage::deletion::database::stopped_for_model_consent(&db)?;
     if saved.kept
         || crate::storage::deletion::fence::other_pending(&db, Some(operation))?
-        || current != saved.snapshot
+        || !saved.snapshot.matches_current(&current)
     {
         return Err("モデル削除の開始対象が保存した削除要求と一致しません".into());
     }

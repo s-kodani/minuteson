@@ -949,6 +949,18 @@ pub mod storage_integration_tests_retained_deletion_operations_tests {
         crate::storage::deletion::operations::tests::deletion_unstarted_keep_preserves_changed_contents_and_replays_without_claiming_restore();
     }
     #[cfg(any(unix, windows))]
+    pub fn directory_request_resumes_after_only_the_folder_permission_changed() {
+        crate::storage::deletion::operations::tests::directory_request_resumes_after_only_the_folder_permission_changed();
+    }
+    #[cfg(any(unix, windows))]
+    pub fn directory_request_never_resumes_on_a_substituted_folder() {
+        crate::storage::deletion::operations::tests::directory_request_never_resumes_on_a_substituted_folder();
+    }
+    #[cfg(any(unix, windows))]
+    pub fn directory_request_accepts_a_permission_change_during_review() {
+        crate::storage::deletion::operations::tests::directory_request_accepts_a_permission_change_during_review();
+    }
+    #[cfg(any(unix, windows))]
     pub fn directory_request_automatically_finishes_an_accepted_unstarted_request() {
         crate::storage::deletion::operations::tests::directory_request_automatically_finishes_an_accepted_unstarted_request();
     }

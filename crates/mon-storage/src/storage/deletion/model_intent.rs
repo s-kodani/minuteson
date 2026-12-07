@@ -216,7 +216,7 @@ impl Prepared {
         super::super::database::stopped_for_model_consent(&db)?;
         if self.kept
             || super::super::fence::other_pending(&db, Some(&self.header.operation_id))?
-            || current != self.snapshot
+            || !self.snapshot.matches_current(&current)
         {
             return Err("モデル削除の確認後に対象が変更されました。再確認が必要です".into());
         }
@@ -403,6 +403,7 @@ pub fn prepare(
         lease,
         check,
         false,
+        None,
     )
 }
 #[allow(clippy::too_many_arguments)]
@@ -417,12 +418,13 @@ pub fn prepare_mode(
     lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
     directory_scope: bool,
+    confirmed: Option<&super::Snapshot>,
 ) -> Result<Prepared, String> {
     active(lease, check)?;
     if !uuid_valid(operation) || !hash_valid(census) {
         return Err("モデル削除の操作ID・確認ハッシュが不正です".into());
     }
-    let snapshot = super::capture_mode(
+    let mut snapshot = super::capture_mode(
         storage,
         root,
         package,
@@ -430,6 +432,10 @@ pub fn prepare_mode(
         &|| check() || lease.cancelled(),
         directory_scope,
     )?;
+    // The record keeps what the user confirmed while it shows the same targets.
+    if let Some(confirmed) = confirmed.filter(|confirmed| confirmed.matches_current(&snapshot)) {
+        snapshot = confirmed.clone();
+    }
     let mut db = storage.connection.observed_lock()?;
     if db
         .query_row(
@@ -451,7 +457,7 @@ pub fn prepare_mode(
             || saved.header.include_unregistered != include_unregistered
             || Path::new(&saved.header.models_root) != root
             || super::super::fence::other_pending(&db, Some(operation))?
-            || snapshot != saved.snapshot
+            || !saved.snapshot.matches_current(&snapshot)
         {
             return Err("モデル削除の再送が保存した確認と一致しません".into());
         }

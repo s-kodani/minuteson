@@ -138,7 +138,7 @@ impl Target {
                 )?;
                 let db = storage.connection.observed_lock()?;
                 super::super::database::stopped_for_model_consent(&db)?;
-                if current != *s {
+                if !s.matches_current(&current) {
                     return Err("モデル削除の確認後に対象が変わりました。再確認してください".into());
                 }
                 s.verify_metadata(storage, &db, root, check)?;
@@ -642,6 +642,7 @@ impl Prepared {
                 lease,
                 check,
                 s.directory_scope,
+                Some(s),
             )?;
             self.target = Target::Unstarted(saved);
             self.preview.pending = true;

@@ -40,6 +40,7 @@ pub fn prepare_removal(
         admission,
         check,
         false,
+        None,
     )
     .map(|_| ())
 }

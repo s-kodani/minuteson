@@ -57,6 +57,21 @@ impl Manifest {
     pub(super) fn directory_scope(&self) -> bool {
         self.version == 3
     }
+    /// Whether `current` shows the confirmed targets. A whole-folder request is
+    /// bound to the folder itself, so a change of its permission alone is not a
+    /// change. The managed root and database are compared as they are.
+    pub(super) fn matches_current(&self, current: &Self) -> bool {
+        if !self.directory_scope() {
+            return self == current;
+        }
+        let mut current = current.clone();
+        for (now, confirmed) in current.entries.iter_mut().zip(&self.entries) {
+            if let (Some(now), Some(confirmed)) = (&mut now.proof, &confirmed.proof) {
+                now.identity.mode = confirmed.identity.mode;
+            }
+        }
+        *self == current
+    }
     pub(super) fn validate_roots(&self) -> Result<(), String> {
         if !matches!(
             (self.version, self.reservation_roots.is_empty()),
@@ -1163,7 +1178,7 @@ impl Census {
             Self::capture
         };
         let current = capture(storage, &self.scope.meeting_id, check)?;
-        if current.scope != self.scope || current.manifest != self.manifest {
+        if current.scope != self.scope || !self.manifest.matches_current(&current.manifest) {
             return Err("確認後にDB・ファイル・実体が変更されています。再確認してください".into());
         }
         Ok(())

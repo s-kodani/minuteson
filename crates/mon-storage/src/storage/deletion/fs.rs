@@ -216,6 +216,9 @@ pub(in crate::storage) struct Directory {
     pub(super) identity: Identity,
 }
 impl Directory {
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
     pub(super) fn verify_identity(&self, expected: &Identity) -> Result<(), String> {
         self.verify()?;
         if &self.identity != expected {

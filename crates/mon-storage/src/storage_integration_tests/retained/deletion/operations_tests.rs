@@ -664,6 +664,169 @@ pub(in crate::storage) fn directory_request_recovers_at_folder_boundaries_after_
     }
 }
 
+/// Stops a whole-folder request at `phase`. Returns the storage root, the
+/// operation and the folder as it is named on disk now.
+#[cfg(feature = "test-support")]
+fn interrupted_directory_request(
+    f: &Fixture,
+    phase: &str,
+) -> (std::path::PathBuf, String, std::path::PathBuf) {
+    let mut p = Prepared::fresh_directory(&f.storage, &f.meeting, &|| false).unwrap();
+    let operation = p.preview().operation_id;
+    let original = p.preview().target_directory;
+    // `armed` stops before the folder is renamed, `staged` after it.
+    let boundary = matches!(phase, "armed" | "staged");
+    let stop_at = if boundary { "deleting_files" } else { phase };
+    let stop = Cell::new(false);
+    assert!(p
+        .execute(
+            &f.storage,
+            &lease(),
+            &p.preview().confirmation_id,
+            false,
+            &|| stop.get(),
+            &|at| if at == stop_at {
+                stop.set(true)
+            }
+        )
+        .is_err());
+    if boundary {
+        let mut files = super::removal::read(&f.storage, &operation, &|| false).unwrap();
+        let stop = Cell::new(false);
+        assert!(
+            super::removal::run_observed(&f.storage, &mut files, &|| stop.get(), &|at| if at
+                == phase
+            {
+                stop.set(true)
+            })
+            .is_err()
+        );
+    }
+    let folder = if phase == "staged" {
+        assert!(!original.exists());
+        std::fs::read_dir(original.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with(".mon-delete-"))
+            })
+            .unwrap()
+    } else {
+        original
+    };
+    (f.storage.root().to_path_buf(), operation, folder)
+}
+
+#[cfg(feature = "test-support")]
+fn folder_identity(path: &std::path::Path) -> crate::storage::deletion::fs::Identity {
+    crate::storage::deletion::fs::Directory::root(&path.canonicalize().unwrap())
+        .unwrap()
+        .identity
+        .clone()
+}
+
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn directory_request_resumes_after_only_the_folder_permission_changed() {
+    for phase in ["delete_scope_fixed", "armed", "staged"] {
+        let f = Fixture::new();
+        let meeting = f.meeting.clone();
+        let (root, operation, folder) = interrupted_directory_request(&f, phase);
+        drop(f.storage);
+        let before = folder_identity(&folder);
+        // Windows: the folder inherits what is added to its parent.
+        #[cfg(windows)]
+        mon_native::test_support::grant_everyone(folder.parent().unwrap(), "(OI)(CI)(R)");
+        #[cfg(unix)]
+        mon_native::test_support::set_private(&folder, 0o750);
+        let after = folder_identity(&folder);
+        assert_ne!(before.mode, after.mode, "{phase}");
+        assert_eq!(before.registered(), after.registered(), "{phase}");
+        let storage = Storage::open(root).unwrap();
+        let mut p = Prepared::pending(&storage, &operation, &|| false).unwrap();
+        assert_eq!(p.preview().resume_reason, None, "{phase}");
+        assert!(
+            p.execute(
+                &storage,
+                &lease(),
+                &p.preview().confirmation_id,
+                false,
+                &|| false,
+                &|_| {}
+            )
+            .unwrap()
+            .deleted,
+            "{phase}"
+        );
+        assert!(!folder.exists(), "{phase}");
+        assert!(storage.get_meeting(&meeting).unwrap().is_none(), "{phase}");
+    }
+}
+
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn directory_request_never_resumes_on_a_substituted_folder() {
+    for phase in ["delete_scope_fixed", "armed", "staged"] {
+        let f = Fixture::new();
+        let meeting = f.meeting.clone();
+        let (root, operation, folder) = interrupted_directory_request(&f, phase);
+        drop(f.storage);
+        let retained = root.join("retained-original");
+        std::fs::rename(&folder, &retained).unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("replacement"), b"KEEP REPLACEMENT").unwrap();
+        let storage = Storage::open(root).unwrap();
+        let mut p = Prepared::pending(&storage, &operation, &|| false).unwrap();
+        assert!(!p.preview().execute_allowed, "{phase}");
+        assert!(
+            p.execute(
+                &storage,
+                &lease(),
+                &p.preview().confirmation_id,
+                false,
+                &|| false,
+                &|_| {}
+            )
+            .is_err(),
+            "{phase}"
+        );
+        assert_eq!(
+            std::fs::read(folder.join("replacement")).unwrap(),
+            b"KEEP REPLACEMENT",
+            "{phase}"
+        );
+        assert!(retained.is_dir(), "{phase}");
+        assert!(storage.get_meeting(&meeting).unwrap().is_some(), "{phase}");
+    }
+}
+
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn directory_request_accepts_a_permission_change_during_review() {
+    let f = Fixture::new();
+    let mut p = Prepared::fresh_directory(&f.storage, &f.meeting, &|| false).unwrap();
+    let folder = p.preview().target_directory;
+    let before = folder_identity(&folder);
+    #[cfg(windows)]
+    mon_native::test_support::grant_everyone(folder.parent().unwrap(), "(OI)(CI)(R)");
+    #[cfg(unix)]
+    mon_native::test_support::set_private(&folder, 0o750);
+    assert_ne!(before.mode, folder_identity(&folder).mode);
+    assert!(
+        p.execute(
+            &f.storage,
+            &lease(),
+            &p.preview().confirmation_id,
+            false,
+            &|| false,
+            &|_| {}
+        )
+        .unwrap()
+        .deleted
+    );
+    assert!(!folder.exists());
+    f.unaffected();
+}
+
 #[cfg(feature = "test-support")]
 pub(in crate::storage) fn directory_request_automatically_finishes_an_accepted_unstarted_request() {
     let f = Fixture::new();
