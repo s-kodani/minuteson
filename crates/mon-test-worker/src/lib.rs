@@ -230,6 +230,16 @@ pub fn executable_bytes() -> Vec<u8> {
 pub fn install_at(path: &Path, steps: &[Step]) -> PathBuf {
     // The steps first, so the executable never starts without them.
     write_steps(path, steps);
+    // Never write into a file that exists: a test that installs again over a worker it has
+    // already launched (the fixture's, for example) would overwrite the executable in place.
+    // macOS keeps the code signature it loaded for that file and kills the next launch with
+    // SIGKILL (`load_code_signature: embedded signature doesn't match attached signature`).
+    // A new file is a new vnode with a signature of its own.
+    match std::fs::remove_file(path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("remove the previous file at the fake worker's path: {error}"),
+    }
     std::fs::copy(built_worker(), path).expect("copy the fake worker");
     #[cfg(unix)]
     {
