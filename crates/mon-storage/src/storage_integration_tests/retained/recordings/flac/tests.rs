@@ -1238,7 +1238,11 @@ fn partial_recovery_symlinked_input_and_replaced_directory_are_retained_not_adop
         .unwrap();
     assert_eq!(review.summary.lanes[0].state, "unreadable");
     let previous = fixture.base.with_file_name(Uuid::new_v4().to_string());
-    std::fs::rename(&fixture.base, &previous).unwrap();
+    // Windows keeps the open storage's handles and refuses to rename the directory; that
+    // refusal is the protection this substitution probes, so the test ends.
+    if !mon_native::test_support::rename_substitution(&fixture.base, &previous) {
+        return;
+    }
     mon_native::symlink_or_return!(&previous, &fixture.base);
     assert!(fixture
         .storage

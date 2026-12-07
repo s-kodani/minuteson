@@ -565,11 +565,20 @@ fn bootstrap_linked_control_files_parent_replacement_and_ambiguous_legacy_are_re
         "parent_replacement",
         "ambiguous",
     ] {
+        // Windows plans its default root at the legacy folder itself, so a second database
+        // there is the same database, not a second candidate (macOS plans app-data/data).
+        if case == "ambiguous" && cfg!(windows) {
+            continue;
+        }
         let f = Fixture::new();
         let (b, s) = f.start();
         drop(s);
         if case == "parent_replacement" {
-            std::fs::rename(&f.config, &f.target).unwrap();
+            // Windows keeps the running bootstrap's handles open and refuses this rename;
+            // that refusal is the protection the substitution probes, so the case ends.
+            if !mon_native::test_support::rename_substitution(&f.config, &f.target) {
+                continue;
+            }
             tree_file(&f.config, "foreign", b"protected");
             assert!(b.view().is_err());
             assert_eq!(
