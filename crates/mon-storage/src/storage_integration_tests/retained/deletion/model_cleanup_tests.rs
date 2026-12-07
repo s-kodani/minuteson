@@ -785,3 +785,167 @@ fn folder_cleanup_compares_folder_identity_but_still_rejects_writable_folders() 
         }
     }
 }
+
+/// Saves a cleanup record of `version` and carries it out up to `stage`. Returns
+/// the removed side's weight file as it is named on disk now.
+#[cfg(all(test, any(unix, windows)))]
+fn interrupted_cleanup(version: u32, stage: &str) -> (Fixture, Job, String, std::path::PathBuf) {
+    let lease = crate::test_support::maintenance::DataMaintenanceLease;
+    let (f, mut journal) = setup();
+    let keeper = journal.keeper.record.package_id.clone();
+    let job = folder_job(&keeper);
+    let package = f.root.join(&f.package);
+    let target = if version == 2 {
+        journal.version = 2;
+        journal.job = Some(job.clone());
+        let before = journal.source.observations[0]
+            .proof
+            .as_ref()
+            .unwrap()
+            .directory_scope();
+        journal.pending = Some(Pending {
+            before: before.clone(),
+            staged: None,
+        });
+        save(&f.storage, &journal, None, &lease, &|| false).unwrap();
+        let reserved = format!(".mon-delete-cleanup-{}-folder", f.package);
+        let source = if stage == "confirmed" {
+            package
+        } else {
+            Directory::root(&f.root)
+                .unwrap()
+                .rename_exclusive(&f.package, &reserved)
+                .unwrap();
+            f.root.join(&reserved)
+        };
+        if stage == "staged" {
+            let prior = journal.clone();
+            journal.pending.as_mut().unwrap().staged = Some(before);
+            save(&f.storage, &journal, Some(&prior), &lease, &|| false).unwrap();
+        }
+        source.join("weights/model.bin")
+    } else {
+        save(&f.storage, &journal, None, &lease, &|| false).unwrap();
+        let object = journal.source.observations.last().unwrap().clone();
+        assert_eq!(object.entry.relative_path, "weights/model.bin");
+        if stage == "confirmed" {
+            package.join("weights/model.bin")
+        } else {
+            let models = Directory::root(&f.root).unwrap();
+            let held = parent(&models, &journal, &object.entry.relative_path)
+                .unwrap()
+                .unwrap();
+            let prior = journal.clone();
+            journal.pending = Some(Pending {
+                before: observed(&held, "model.bin", &object.entry, &|| false).unwrap(),
+                staged: None,
+            });
+            save(&f.storage, &journal, Some(&prior), &lease, &|| false).unwrap();
+            let reserved = journal.reserved(0);
+            held.rename_exclusive("model.bin", &reserved).unwrap();
+            if stage == "staged" {
+                let prior = journal.clone();
+                journal.pending.as_mut().unwrap().staged =
+                    Some(observed(&held, &reserved, &object.entry, &|| false).unwrap());
+                save(&f.storage, &journal, Some(&prior), &lease, &|| false).unwrap();
+            }
+            package.join("weights").join(reserved)
+        }
+    };
+    assert!(target.is_file(), "{version} {stage}");
+    (f, job, keeper, target)
+}
+
+#[cfg(all(test, any(unix, windows)))]
+fn permission_of(path: &Path) -> u32 {
+    use crate::storage::deletion::fs::{Identity, NativeProof as _};
+    Identity::read(&crate::native_fs::symlink_metadata(path).unwrap())
+        .unwrap()
+        .mode
+}
+
+/// Let others read every model folder and file, and nothing more.
+#[cfg(all(test, any(unix, windows)))]
+fn add_reading(models: &Path) {
+    #[cfg(windows)]
+    mon_native::test_support::grant_everyone(models, "(OI)(CI)(RX)");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let metadata = std::fs::symlink_metadata(models).unwrap();
+        let read = if metadata.is_dir() { 0o055 } else { 0o044 };
+        std::fs::set_permissions(
+            models,
+            std::fs::Permissions::from_mode(metadata.permissions().mode() | read),
+        )
+        .unwrap();
+        if metadata.is_dir() {
+            for entry in std::fs::read_dir(models).unwrap() {
+                add_reading(&entry.unwrap().path());
+            }
+        }
+    }
+}
+
+#[cfg(all(test, any(unix, windows)))]
+#[test]
+fn model_cleanup_resumes_after_only_file_permissions_changed() {
+    let lease = crate::test_support::maintenance::DataMaintenanceLease;
+    for version in [1, 2] {
+        for stage in ["confirmed", "renamed", "staged"] {
+            let (f, job, keeper, target) = interrupted_cleanup(version, stage);
+            let weights = f.root.join(&keeper).join("weights/model.bin");
+            let before = [permission_of(&target), permission_of(&weights)];
+            add_reading(&f.root);
+            assert_ne!(before[0], permission_of(&target), "{version} {stage}");
+            assert_ne!(before[1], permission_of(&weights), "{version} {stage}");
+            let f = f.cold();
+            let work = plan(&f.storage, None).unwrap().remove(0);
+            execute(&f.storage, &f.root, vec![work], &job, &lease)
+                .unwrap_or_else(|error| panic!("{version} {stage}: {error}"));
+            assert!(!target.exists(), "{version} {stage}");
+            assert!(!f.root.join(&f.package).exists(), "{version} {stage}");
+            assert!(weights.is_file(), "{version} {stage}");
+        }
+    }
+}
+
+#[cfg(all(test, any(unix, windows)))]
+#[test]
+fn model_cleanup_keeps_writable_or_replaced_files() {
+    let lease = crate::test_support::maintenance::DataMaintenanceLease;
+    for version in [1, 2] {
+        for stage in ["confirmed", "renamed", "staged"] {
+            for change in ["writable", "writable keeper", "replaced"] {
+                let (f, job, keeper, target) = interrupted_cleanup(version, stage);
+                let weights = f.root.join(&keeper).join("weights/model.bin");
+                let changed = if change == "writable keeper" {
+                    &weights
+                } else {
+                    &target
+                };
+                if change == "replaced" {
+                    // The same bytes in another file are not the confirmed file.
+                    let bytes = std::fs::read(changed).unwrap();
+                    std::fs::rename(changed, f.root.with_file_name("retained-original")).unwrap();
+                    std::fs::write(changed, bytes).unwrap();
+                } else {
+                    let before = permission_of(changed);
+                    #[cfg(windows)]
+                    mon_native::test_support::grant_everyone(changed, "(W)");
+                    #[cfg(unix)]
+                    mon_native::test_support::set_private(changed, 0o620);
+                    assert_ne!(before, permission_of(changed));
+                }
+                let f = f.cold();
+                let work = plan(&f.storage, None).unwrap().remove(0);
+                assert!(
+                    execute(&f.storage, &f.root, vec![work], &job, &lease).is_err(),
+                    "{version} {stage} {change}"
+                );
+                assert!(target.is_file(), "{version} {stage} {change}");
+                assert!(weights.is_file(), "{version} {stage} {change}");
+            }
+        }
+    }
+}

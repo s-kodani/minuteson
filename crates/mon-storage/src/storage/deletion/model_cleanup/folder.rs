@@ -43,14 +43,15 @@ fn tree(
             }
         } else {
             let file = directory.regular(&name)?;
-            if Proof::read(&crate::native_fs::metadata(&file).map_err(|error| error.to_string())?)?
-                != *proof
-            {
+            let current = Proof::read(
+                &crate::native_fs::metadata(&file).map_err(|error| error.to_string())?,
+            )?;
+            if !super::super::matches_model_object(directory, &name, proof, &current)? {
                 return Err("整理対象のファイルが変更されています".into());
             }
             if remove {
                 super::super::cancel(check)?;
-                directory.unlink_checked_child(&name, false, proof)?;
+                directory.unlink_checked_child(&name, false, &current)?;
             }
             seen += 1;
         }

@@ -392,23 +392,33 @@ fn verify_model_folder(directory: &Directory, recorded: &Identity) -> Result<(),
     super::directory_scope::verify_folder(directory, recorded)?;
     require_closed_folder(directory)
 }
-/// Whether two folder proofs differ at most in the permission.
-fn same_folder_proof(confirmed: &Proof, current: &Proof) -> bool {
+/// Whether two proofs differ at most in the permission.
+fn same_but_permission(confirmed: &Proof, current: &Proof) -> bool {
     let mut current = current.clone();
     current.identity.mode = confirmed.identity.mode;
     *confirmed == current
 }
-/// Compares observations, leaving out the permission of folders only. Files are
-/// compared as they are.
+/// Whether a model file or folder is still the recorded one: everything but its
+/// permission is equal, and no one else may write to it.
+fn matches_model_object(
+    directory: &Directory,
+    leaf: &str,
+    recorded: &Proof,
+    current: &Proof,
+) -> Result<bool, String> {
+    mon_models::placement::files::require_closed_to_writers(&directory.path().join(leaf))?;
+    Ok(same_but_permission(recorded, current))
+}
+/// Compares observations, leaving out the permission. Whoever relies on this
+/// also checks that no one else may write to the objects.
 fn same_observations(confirmed: &[Observation], current: &[Observation]) -> bool {
     confirmed.len() == current.len()
         && confirmed.iter().zip(current).all(|(confirmed, current)| {
-            match (&confirmed.proof, &current.proof) {
-                (Some(recorded), Some(now)) if confirmed.entry.directory => {
-                    confirmed.entry == current.entry && same_folder_proof(recorded, now)
+            confirmed.entry == current.entry
+                && match (&confirmed.proof, &current.proof) {
+                    (Some(recorded), Some(now)) => same_but_permission(recorded, now),
+                    (recorded, now) => recorded == now,
                 }
-                _ => confirmed == current,
-            }
         })
 }
 fn capture_directory(
@@ -588,7 +598,7 @@ fn verify_metadata_tree(
     if !expected
         .get(path)
         .and_then(|o| o.proof.as_ref())
-        .is_some_and(|recorded| same_folder_proof(recorded, &before))
+        .is_some_and(|recorded| same_but_permission(recorded, &before))
     {
         return Err("モデルフォルダーの実体が変更されています".into());
     }
@@ -626,11 +636,10 @@ fn verify_metadata_tree(
             verify_metadata_tree(&child, &relative, expected, check)?;
         } else {
             let file = dir.regular(&leaf)?;
-            if o.proof.as_ref()
-                != Some(&Proof::read(
-                    &crate::native_fs::metadata(&file).map_err(|e| e.to_string())?,
-                )?)
-            {
+            let current =
+                Proof::read(&crate::native_fs::metadata(&file).map_err(|e| e.to_string())?)?;
+            let recorded = o.proof.as_ref().ok_or("モデルの内容条件がありません")?;
+            if !matches_model_object(dir, &leaf, recorded, &current)? {
                 return Err("モデルの内容条件が変更されています".into());
             }
             dir.verify_file(&leaf, &file)?;
