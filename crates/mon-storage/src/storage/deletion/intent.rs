@@ -519,7 +519,7 @@ impl Prepared {
             check,
         )?;
         if !self.intent.scope.matches_current(current.scope())
-            || current.manifest() != &self.manifest
+            || !self.manifest.matches_current(current.manifest())
         {
             return Err("確認後にDB・ファイル・実体が変更されています。再確認してください".into());
         }

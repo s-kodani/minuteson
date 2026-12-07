@@ -427,6 +427,7 @@ fn verify_tree(
                 .as_ref()
                 .map(|p| (&p.before, p.staged.as_ref())),
             r.progress.next == r.plan.observations.len(),
+            crate::storage::deletion::directory_scope::Permission::Compared,
         )?;
         return Ok(models);
     }
@@ -656,6 +657,7 @@ fn run_directory(
                 &reserved,
                 expected,
                 pending,
+                crate::storage::deletion::directory_scope::Permission::Compared,
                 &cancelled,
                 |boundary| {
                     let mut next = r.progress.clone();

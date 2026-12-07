@@ -103,6 +103,7 @@ pub(super) fn run(
         Some(&expected_root),
         pending,
         journal.complete(),
+        directory_scope::Permission::Compared,
     )?;
     if journal.complete() {
         return Ok(());
@@ -165,7 +166,15 @@ pub(super) fn run(
         return Err("予約済みのモデルフォルダーが消失しました".into());
     }
     models.sync()?;
-    directory_scope::verify(&models, &original, &reserved, None, None, true)?;
+    directory_scope::verify(
+        &models,
+        &original,
+        &reserved,
+        None,
+        None,
+        true,
+        directory_scope::Permission::Compared,
+    )?;
     transition(storage, journal, lease, check, |next| {
         next.next = 1;
         next.pending = None;

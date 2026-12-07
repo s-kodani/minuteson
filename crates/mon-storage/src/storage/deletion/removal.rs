@@ -80,7 +80,12 @@ impl Reviewed {
             prepared.operation(),
             check,
         )?;
-        Self::confirm(&census, include_unregistered)
+        let mut reviewed = Self::confirm(&census, include_unregistered)?;
+        // The plan keeps the confirmed record of the same targets.
+        if prepared.manifest().matches_current(&reviewed.manifest) {
+            reviewed.manifest = prepared.manifest().clone();
+        }
+        Ok(reviewed)
     }
 }
 fn check_policy(manifest: &Manifest, policy: &Policy) -> Result<(), String> {
@@ -915,6 +920,7 @@ fn verify_directory(
                 .as_ref()
                 .map(|p| (&p.before, p.staged.as_ref())),
             receipt.progress.next == receipt.manifest.entries.len(),
+            super::directory_scope::Permission::Ignored,
         )?;
     } else if target.is_some() && !receipt.removed() {
         return Err("確認した親フォルダーがありません".into());
@@ -954,6 +960,7 @@ fn run_directory(
             &reserved,
             expected,
             pending,
+            super::directory_scope::Permission::Ignored,
             check,
             |boundary| {
                 let mut next = receipt.progress.clone();
