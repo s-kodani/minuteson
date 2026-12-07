@@ -917,3 +917,31 @@ fn sigkill_during_native_copy_or_after_sealing_recovers_only_owned_copy_and_keep
         reopened.create_meeting("強制終了後も旧保存先").unwrap();
     }
 }
+
+#[test]
+fn change_time_only_update_is_not_a_change_and_old_proofs_still_load() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("source");
+    std::fs::write(&path, b"data").unwrap();
+    let read = || Proof::read(&crate::native_fs::symlink_metadata(&path).unwrap()).unwrap();
+    let before = read();
+
+    mon_native::change_time::advance(&path);
+    assert_eq!(read(), before);
+
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    std::fs::write(&path, b"other").unwrap();
+    assert_ne!(read(), before);
+
+    // A proof saved by an earlier version still has the retired `change`
+    // field; it is read, and a proof written now does not have it.
+    let mut old = serde_json::to_value(&before).unwrap();
+    assert!(old.get("change").is_none());
+    old["change"] = serde_json::json!([8, 9]);
+    let loaded: Proof = serde_json::from_value(old).unwrap();
+    assert_eq!(loaded, before);
+    assert!(serde_json::to_value(&loaded)
+        .unwrap()
+        .get("change")
+        .is_none());
+}

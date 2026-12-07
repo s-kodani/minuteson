@@ -33,8 +33,6 @@ fn same(before: &Metadata, after: &Metadata) -> Result<bool, String> {
         && before.len() == after.len()
         && before.mtime() == after.mtime()
         && before.mtime_nsec() == after.mtime_nsec()
-        && before.ctime() == after.ctime()
-        && before.ctime_nsec() == after.ctime_nsec()
         && after.nlink() == 1)
 }
 
@@ -481,4 +479,25 @@ pub(super) fn finish(
     )
     .map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod change_time_tests {
+    use super::*;
+
+    #[test]
+    fn change_time_only_update_does_not_stop_the_cleanup_of_an_original_audio() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("original.caf");
+        std::fs::write(&path, b"audio").unwrap();
+        let metadata = || crate::native_fs::symlink_metadata(&path).unwrap();
+        let before = metadata();
+
+        mon_native::change_time::advance(&path);
+        assert!(same(&before, &metadata()).unwrap());
+
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::fs::write(&path, b"other audio").unwrap();
+        assert!(!same(&before, &metadata()).unwrap());
+    }
 }

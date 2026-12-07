@@ -685,11 +685,7 @@ fn same_file(before: &Metadata, after: &Metadata) -> bool {
     {
         #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;
-        if before.dev() != after.dev()
-            || before.ino() != after.ino()
-            || before.ctime() != after.ctime()
-            || before.ctime_nsec() != after.ctime_nsec()
-        {
+        if before.dev() != after.dev() || before.ino() != after.ino() {
             return false;
         }
     }

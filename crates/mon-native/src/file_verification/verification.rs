@@ -30,13 +30,11 @@ struct Entry {
     watched: StableFile,
     audit: File,
     stamp: String,
-    content: String,
 }
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Item {
     path: PathBuf,
     stamp: String,
-    content: String,
     file: bool,
 }
 pub struct Scope {
@@ -112,10 +110,10 @@ fn final_check(cache: &mut Cache, cancelled: &impl Fn() -> bool) -> Result<(), S
     } = cache;
     for (path, inventory) in inventories.iter_mut() {
         let current = inventory_of(path)?;
-        same_inventory(inventory, &current, entries)?;
+        same_inventory(inventory, &current)?;
         *inventory = current;
     }
-    for e in entries.values_mut() {
+    for e in entries.values() {
         e.watched.verify()?;
         verify_audit(e)?;
         e.proof.verify(cancelled)?;
@@ -124,47 +122,17 @@ fn final_check(cache: &mut Cache, cancelled: &impl Fn() -> bool) -> Result<(), S
     }
     Ok(())
 }
-fn verify_audit(e: &mut Entry) -> Result<(), String> {
-    const CHANGED: &str = "処理中に検証済みファイルが変更されました";
+fn verify_audit(e: &Entry) -> Result<(), String> {
     let current = crate::fs::metadata(&e.audit).map_err(|e| e.to_string())?;
-    if super::stamp(&current) == e.stamp {
-        return Ok(());
+    if super::stamp(&current) != e.stamp {
+        return Err("処理中に検証済みファイルが変更されました".into());
     }
-    // Only the change time moved (e.g. Windows Code Integrity cached the
-    // signature of a just-launched worker): accept it only after re-hashing.
-    if !current.is_file() || super::content_stamp(&current) != e.content {
-        return Err(CHANGED.into());
-    }
-    let proof = &e.proof;
-    let settled = super::reverify_change_time(&proof.path, &e.content, proof.size, &proof.sha256)
-        .map_err(|_| CHANGED.to_string())?;
-    e.stamp = super::stamp(&settled);
     Ok(())
 }
 /// Package inventories stay strict about added, removed or rewritten entries.
-/// A change-time-only difference is absorbed only by a retained, hash-pinned
-/// file, which is physically re-hashed before the package is accepted.
-fn same_inventory(
-    old: &[Item],
-    current: &[Item],
-    entries: &mut BTreeMap<PathBuf, Entry>,
-) -> Result<(), String> {
-    const CHANGED: &str = "処理中にモデルパッケージの構成が変更されました";
-    if old.len() != current.len() {
-        return Err(CHANGED.into());
-    }
-    for (old, current) in old.iter().zip(current) {
-        if old.path != current.path || old.file != current.file || old.content != current.content {
-            return Err(CHANGED.into());
-        }
-        if old.stamp != current.stamp {
-            let e = entries
-                .get_mut(&current.path)
-                .filter(|_| current.file)
-                .ok_or(CHANGED)?;
-            e.watched.verify()?;
-            verify_audit(e)?;
-        }
+fn same_inventory(old: &[Item], current: &[Item]) -> Result<(), String> {
+    if old != current {
+        return Err("処理中にモデルパッケージの構成が変更されました".into());
     }
     Ok(())
 }
@@ -234,7 +202,6 @@ pub fn hash(
                         watched,
                         audit: file.try_clone().map_err(|e| e.to_string())?,
                         stamp: identity,
-                        content: super::content_stamp(&before),
                     },
                 );
             }
@@ -255,7 +222,6 @@ fn inventory_of(root: &Path) -> Result<Vec<Item>, String> {
         result.push(Item {
             path: path.clone(),
             stamp: super::stamp(&m),
-            content: super::content_stamp(&m),
             file: m.is_file(),
         });
         if result.len() > 16384 {
@@ -277,13 +243,9 @@ pub fn inventory(root: &Path) -> Result<(), String> {
     let value = inventory_of(root)?;
     CACHE.with(|c| {
         let mut c = c.borrow_mut();
-        let Cache {
-            inventories,
-            entries,
-            ..
-        } = c.as_mut().ok_or("検証セッションがありません")?;
+        let Cache { inventories, .. } = c.as_mut().ok_or("検証セッションがありません")?;
         if let Some(old) = inventories.get_mut(root) {
-            same_inventory(old, &value, entries)?;
+            same_inventory(old, &value)?;
             *old = value;
         } else {
             inventories.insert(root.into(), value);
@@ -323,10 +285,6 @@ mod tests {
         assert_eq!(CACHE.with(|c| c.borrow().as_ref().unwrap().hits), 1);
         scope.finish(&|| false).unwrap();
         let old = crate::fs::metadata(&p).unwrap().modified().unwrap();
-        // Keep the mutation outside the original NTFS clock tick so this
-        // fixture has a distinct change time even after restoring its mtime.
-        #[cfg(windows)]
-        std::thread::sleep(std::time::Duration::from_millis(50));
         std::fs::write(&p, b"tampered").unwrap();
         File::options()
             .write(true)
@@ -334,7 +292,8 @@ mod tests {
             .unwrap()
             .set_times(std::fs::FileTimes::new().set_modified(old))
             .unwrap();
-        assert!(proof.verify(&|| false).is_err());
+        // Same identity, length and modification time: only the physical
+        // re-hash at the end of the job can see this rewrite.
         assert!(scope.finish(&|| false).is_err());
         drop(scope);
         let scope = Scope::enter(true).unwrap();
@@ -344,7 +303,7 @@ mod tests {
         assert!(scope.finish(&|| false).is_err());
     }
     #[test]
-    fn change_time_only_update_of_retained_file_is_rehashed_across_reuse_inventory_and_finish() {
+    fn change_time_only_update_of_retained_file_is_accepted_across_reuse_inventory_and_finish() {
         let t = tempfile::tempdir().unwrap();
         let root = t.path().canonicalize().unwrap();
         let p = root.join("worker");
@@ -352,38 +311,32 @@ mod tests {
         let scope = Scope::enter(true).unwrap();
         inventory(&root).unwrap();
         let proof = Fingerprint::capture_retained(&p, &|| false).unwrap();
-        // Same bytes, same mtime: only the change time moved, as after the
-        // first launch of a freshly copied Windows worker.
-        super::super::touch_change_time(&p);
+        // Same bytes, length and mtime: only the change time moved, as after
+        // the first launch of a freshly copied Windows worker.
+        crate::change_time::advance(&p);
         proof.verify(&|| false).unwrap();
         inventory(&root).unwrap();
         scope.finish(&|| false).unwrap();
         assert_eq!(CACHE.with(|c| c.borrow().as_ref().unwrap().hits), 1);
 
-        let old = crate::fs::metadata(&p).unwrap().modified().unwrap();
+        // A rewrite that moves the modification time is still rejected.
         std::thread::sleep(std::time::Duration::from_millis(50));
         std::fs::write(&p, b"tampered").unwrap();
-        File::options()
-            .write(true)
-            .open(&p)
-            .unwrap()
-            .set_times(std::fs::FileTimes::new().set_modified(old))
-            .unwrap();
         assert!(proof.verify(&|| false).is_err());
         assert!(inventory(&root).is_err());
         assert!(scope.finish(&|| false).is_err());
     }
     #[test]
-    fn change_time_only_update_of_unpinned_package_file_still_fails_inventory() {
+    fn change_time_only_update_of_unpinned_package_file_is_accepted_by_inventory() {
         let t = tempfile::tempdir().unwrap();
         let root = t.path().canonicalize().unwrap();
         let p = root.join("unpinned");
         std::fs::write(&p, b"data").unwrap();
         let scope = Scope::enter(true).unwrap();
         inventory(&root).unwrap();
-        super::super::touch_change_time(&p);
-        assert!(inventory(&root).is_err());
-        assert!(scope.finish(&|| false).is_err());
+        crate::change_time::advance(&p);
+        inventory(&root).unwrap();
+        scope.finish(&|| false).unwrap();
     }
     #[test]
     fn temporary_capture_is_not_retained_and_legacy_scopes_remain_disabled() {

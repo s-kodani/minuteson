@@ -103,7 +103,7 @@ impl Transfer<'_> {
 }
 
 // 保持中のファイルハンドルが指す実体と、停止をまたぐ変更の有無を確認する。
-fn partial_stamp(file: &File, count: u64) -> Result<[u64; 6], String> {
+fn partial_stamp(file: &File, count: u64) -> Result<[u64; 4], String> {
     let meta = crate::native_fs::metadata(file).map_err(|e| e.to_string())?;
     if !meta.is_file()
         || meta.len() != count
@@ -117,8 +117,6 @@ fn partial_stamp(file: &File, count: u64) -> Result<[u64; 6], String> {
         meta.ino(),
         meta.mtime() as u64,
         meta.mtime_nsec() as u64,
-        meta.ctime() as u64,
-        meta.ctime_nsec() as u64,
     ])
 }
 
@@ -217,5 +215,33 @@ pub(super) fn fetch(
             return Err("ダウンロード本文の容量・SHA-256が一致しません".into());
         }
         return Ok(());
+    }
+}
+
+#[cfg(test)]
+mod change_time_tests {
+    use super::*;
+
+    #[test]
+    fn change_time_only_update_does_not_change_the_paused_partial_file_stamp() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("partial");
+        let mut file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .unwrap();
+        file.write_all(b"partial").unwrap();
+        file.sync_all().unwrap();
+        let before = partial_stamp(&file, 7).unwrap();
+
+        mon_native::change_time::advance(&path);
+        assert_eq!(partial_stamp(&file, 7).unwrap(), before);
+
+        std::thread::sleep(Duration::from_millis(50));
+        file.write_all(b"!").unwrap();
+        file.sync_all().unwrap();
+        assert!(partial_stamp(&file, 8).unwrap() != before);
     }
 }

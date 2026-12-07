@@ -91,7 +91,6 @@ pub struct Metadata {
     links: u64,
     owner: u32,
     private: bool,
-    changed: (i64, i64),
 }
 #[cfg(windows)]
 impl std::ops::Deref for Metadata {
@@ -137,12 +136,6 @@ impl Metadata {
     }
     pub fn mtime_nsec(&self) -> i64 {
         self.time(self.modified()).1
-    }
-    pub fn ctime(&self) -> i64 {
-        self.changed.0
-    }
-    pub fn ctime_nsec(&self) -> i64 {
-        self.changed.1
     }
     fn time(&self, t: io::Result<std::time::SystemTime>) -> (i64, i64) {
         t.ok()
@@ -199,26 +192,6 @@ fn file_metadata(file: &File) -> io::Result<Metadata> {
             .map_err(io::Error::other)?
             .2
             .into();
-        use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::Storage::FileSystem::{
-            FileBasicInfo, GetFileInformationByHandleEx, FILE_BASIC_INFO,
-        };
-        let mut basic = FILE_BASIC_INFO::default();
-        if unsafe {
-            GetFileInformationByHandleEx(
-                file.as_raw_handle(),
-                FileBasicInfo,
-                &mut basic as *mut _ as *mut _,
-                std::mem::size_of_val(&basic) as u32,
-            )
-        } == 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-        let ticks = basic
-            .ChangeTime
-            .checked_sub(116444736000000000)
-            .ok_or_else(|| io::Error::other("invalid NTFS change time"))?;
         let (owner, private) =
             crate::windows_files::security_metadata(file).map_err(io::Error::other)?;
         Ok(Metadata {
@@ -227,7 +200,6 @@ fn file_metadata(file: &File) -> io::Result<Metadata> {
             links,
             owner,
             private,
-            changed: (ticks / 10000000, (ticks % 10000000) * 100),
         })
     }
 }

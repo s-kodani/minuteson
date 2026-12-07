@@ -212,7 +212,7 @@ class NativeArchiveTests(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, 'changed during extraction'):
             native.prepare(self.choice(), self.destination, self.fetch(), None)
 
-    def test_windows_creation_and_descriptor_change_times_can_differ(self):
+    def test_change_time_differences_are_not_a_change_but_a_moved_mtime_is(self):
         opened = SimpleNamespace(st_dev=1, st_ino=2, st_size=self.archive.stat().st_size,
                                  st_mtime_ns=20, st_ctime_ns=30, st_birthtime_ns=10,
                                  st_mode=stat.S_IFREG | 0o600)
@@ -223,7 +223,13 @@ class NativeArchiveTests(unittest.TestCase):
             self.assertEqual(native.verify(self.archive, opened.st_size, digest), self.archive)
             with native.checked_archive(self.archive, opened.st_size, digest, None) as archive:
                 self.assertEqual(set(archive.getnames()), set(self.payloads))
-        changed = SimpleNamespace(**{**vars(opened), 'st_ctime_ns': 31})
+        # The change time also moves when only permissions or extended attributes
+        # change, so a difference in it alone is accepted.
+        later = SimpleNamespace(**{**vars(opened), 'st_ctime_ns': 31})
+        fake_os.fstat.side_effect = [opened, later]
+        with patch.object(native, 'os', fake_os), patch.object(Path, 'lstat', return_value=later):
+            self.assertEqual(native.verify(self.archive, opened.st_size, digest), self.archive)
+        changed = SimpleNamespace(**{**vars(opened), 'st_mtime_ns': 21})
         fake_os.fstat.side_effect = [opened, changed]
         with patch.object(native, 'os', fake_os), patch.object(Path, 'lstat', return_value=current), \
                 self.assertRaisesRegex(ValueError, 'changed during verification'):

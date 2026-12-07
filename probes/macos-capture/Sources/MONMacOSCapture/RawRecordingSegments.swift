@@ -857,9 +857,7 @@ final class RawRecordingSegments: @unchecked Sendable {
     guard fstat(descriptor, &actual) == 0, actual.st_size == frozen.st_size,
       actual.st_dev == frozen.st_dev, actual.st_ino == frozen.st_ino,
       actual.st_mtimespec.tv_sec == frozen.st_mtimespec.tv_sec,
-      actual.st_mtimespec.tv_nsec == frozen.st_mtimespec.tv_nsec,
-      actual.st_ctimespec.tv_sec == frozen.st_ctimespec.tv_sec,
-      actual.st_ctimespec.tv_nsec == frozen.st_ctimespec.tv_nsec
+      actual.st_mtimespec.tv_nsec == frozen.st_mtimespec.tv_nsec
     else { throw ProbeError.capture("raw segment content changed during publication") }
   }
   private func require(_ descriptor: Int32, name: String, identity: stat, size: Int64) throws {

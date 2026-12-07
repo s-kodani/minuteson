@@ -179,9 +179,6 @@ pub struct Stamp {
     identity: Identity,
     size: u64,
     modified: (i64, i64),
-    // NTFS can update ChangeTime when only extended attributes change.
-    #[cfg(unix)]
-    changed: (i64, i64),
 }
 impl Stamp {
     pub(in crate::storage) fn read(file: &File) -> Result<Self, String> {
@@ -190,8 +187,6 @@ impl Stamp {
             identity: Identity::file(file)?,
             size: m.len(),
             modified: (m.mtime(), m.mtime_nsec()),
-            #[cfg(unix)]
-            changed: (m.ctime(), m.ctime_nsec()),
         })
     }
     pub(in crate::storage) fn require(&self, file: &File) -> Result<(), String> {
@@ -222,8 +217,6 @@ impl LegacyNativeManifestStamp {
             identity: Identity::read(&m)?,
             size: m.len(),
             modified: (m.mtime(), m.mtime_nsec()),
-            #[cfg(unix)]
-            changed: (m.ctime(), m.ctime_nsec()),
         }))
     }
     fn require_file(&self, file: &File) -> Result<(), String> {
@@ -692,5 +685,33 @@ mod legacy_manifest_tests {
             }
             assert!(stamp.require(&directory).is_err(), "{change}");
         }
+    }
+}
+
+#[cfg(test)]
+mod change_time_tests {
+    use super::*;
+
+    #[test]
+    fn change_time_only_update_keeps_the_publication_stamp_valid() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("recording.wav");
+        std::fs::write(&path, b"audio").unwrap();
+        #[cfg(windows)]
+        crate::windows_files::set_private(&path).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let file = File::open(&path).unwrap();
+        let stamp = Stamp::read(&file).unwrap();
+
+        mon_native::change_time::advance(&path);
+        stamp.require(&file).unwrap();
+
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::fs::write(&path, b"other audio").unwrap();
+        assert!(stamp.require(&File::open(&path).unwrap()).is_err());
     }
 }

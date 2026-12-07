@@ -29,7 +29,6 @@ struct ControlProof {
     identity: Identity,
     size: u64,
     mode: u32,
-    change: (i64, i64),
     modified: std::time::SystemTime,
 }
 impl ControlProof {
@@ -41,7 +40,6 @@ impl ControlProof {
             identity: Identity::read(m)?,
             size: m.len(),
             mode: m.mode(),
-            change: (m.ctime(), m.ctime_nsec()),
             modified: m.modified().map_err(|e| e.to_string())?,
         })
     }

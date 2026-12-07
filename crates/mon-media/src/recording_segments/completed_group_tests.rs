@@ -14,7 +14,6 @@ pub fn maximum_prefix() -> Prefix {
         links: 1,
         size: 0,
         modified: (0, 0),
-        changed: (0, 0),
         created: None,
     };
     let mut entries = Vec::new();

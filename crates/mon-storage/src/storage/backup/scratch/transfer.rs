@@ -77,7 +77,6 @@ pub(in crate::storage::backup) struct RootObject {
     size: u64,
     mode: u32,
     links: u64,
-    change: (i64, i64),
     modified: std::time::SystemTime,
 }
 fn remaining(
@@ -132,11 +131,6 @@ fn remaining(
             size: if registry { 0 } else { m.len() },
             mode: m.mode(),
             links: m.nlink(),
-            change: if registry {
-                (0, 0)
-            } else {
-                (m.ctime(), m.ctime_nsec())
-            },
             modified: if registry {
                 UNIX_EPOCH
             } else {

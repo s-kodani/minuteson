@@ -181,9 +181,7 @@ final class InputEventJournalFile {
       Self.regular(actual, leaf: leaf), Self.same(expected, actual),
       actual.st_size == expected.st_size,
       actual.st_mtimespec.tv_sec == expected.st_mtimespec.tv_sec,
-      actual.st_mtimespec.tv_nsec == expected.st_mtimespec.tv_nsec,
-      actual.st_ctimespec.tv_sec == expected.st_ctimespec.tv_sec,
-      actual.st_ctimespec.tv_nsec == expected.st_ctimespec.tv_nsec
+      actual.st_mtimespec.tv_nsec == expected.st_mtimespec.tv_nsec
     else { throw ProbeError.capture("input event journal was replaced or modified") }
   }
 

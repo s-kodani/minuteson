@@ -1013,3 +1013,33 @@ fn a_meeting_under_deletion_refuses_tag_changes() {
     // ほかの会議には、引き続き付けられる。
     f.storage.add_meeting_tag(&f.other, "別の会議").unwrap();
 }
+
+#[test]
+fn change_time_only_update_is_not_a_change_and_old_proofs_still_load() {
+    use crate::storage::deletion::fs::{NativeProof as _, Proof};
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("audio.flac");
+    std::fs::write(&path, b"audio").unwrap();
+    let read = || Proof::read(&crate::native_fs::symlink_metadata(&path).unwrap()).unwrap();
+    let before = read();
+
+    mon_native::change_time::advance(&path);
+    assert_eq!(read(), before);
+
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    std::fs::write(&path, b"other audio").unwrap();
+    assert_ne!(read(), before);
+
+    // Deletion proofs saved by an earlier version carry the change time. They
+    // are read, rewritten without it, and other unknown fields stay rejected.
+    let mut old = serde_json::to_value(&before).unwrap();
+    assert!(old.get("changeSeconds").is_none() && old.get("changeNanos").is_none());
+    old["changeSeconds"] = serde_json::json!(8);
+    old["changeNanos"] = serde_json::json!(9);
+    let loaded: Proof = serde_json::from_value(old.clone()).unwrap();
+    assert_eq!(loaded, before);
+    let rewritten = serde_json::to_value(&loaded).unwrap();
+    assert!(rewritten.get("changeSeconds").is_none() && rewritten.get("changeNanos").is_none());
+    old["changedAt"] = serde_json::json!(1);
+    assert!(serde_json::from_value::<Proof>(old).is_err());
+}
