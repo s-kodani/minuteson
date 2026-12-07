@@ -99,7 +99,6 @@ impl Directory {
     }
     fn from_fd(fd: i32, path: PathBuf) -> Result<Self, String> {
         use std::os::fd::FromRawFd;
-        use std::os::unix::fs::PermissionsExt;
         if fd < 0 {
             return Err(std::io::Error::last_os_error().to_string());
         }
@@ -108,14 +107,14 @@ impl Directory {
         if !identity.is_dir() {
             return Err("配置先がフォルダーではありません".into());
         }
-        // Private model directories; the trusted app-data parent may be public.
+        // Model directories only reject writers; the trusted app-data parent may be public.
         let result = Self {
             file,
             path,
             identity,
         };
         result.verify()?;
-        if result.identity.permissions().mode() & 0o077 != 0 {
+        if mon_native::fs::others_can_write(&result.identity) {
             return Err("モデル配置先の権限が非公開ではありません".into());
         }
         Ok(result)

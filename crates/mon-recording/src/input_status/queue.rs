@@ -483,7 +483,7 @@ mod tests {
     }
     #[test]
     fn native_action_rechecks_owner_freshness_visibility_generation_and_current_source() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = mon_native::test_support::private_tempdir();
         let p = publication(2);
         let v = json!({"schemaVersion":p.schema_version,"ownerId":p.owner_id,"revision":p.revision,"microphone":p.microphone,"system":p.system,"microphoneHistory":p.microphone_history,"systemHistory":p.system_history});
         std::fs::write(
@@ -560,7 +560,7 @@ mod tests {
     }
     #[test]
     fn native_delivery_accepts_the_exact_freshness_limit_and_rejects_the_next_millisecond() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = mon_native::test_support::private_tempdir();
         let path = temp.path().join("input-status.json");
         std::fs::write(&path, serde_json::to_vec(&publication(2)).unwrap()).unwrap();
         let mut reader = StatusReader::pin(&temp.path().canonicalize().unwrap()).unwrap();

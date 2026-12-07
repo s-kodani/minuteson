@@ -41,7 +41,6 @@ pub fn record(owner: &str, sequence: u64, sealed: bool) -> Value {
 fn write(path: &Path, value: &Value) {
     let leaf = path.join("input-events.json");
     fs::write(&leaf, serde_json::to_vec(value).unwrap()).unwrap();
-    #[cfg(unix)]
     mon_native::test_support::set_private(&leaf, 0o600);
 }
 
@@ -190,13 +189,7 @@ fn reader_rejects_revision_rewrite_rollback_historical_changes_and_unsealing() {
 #[cfg(any(unix, windows))]
 #[test]
 fn retained_reader_refuses_links_public_files_oversize_and_ancestor_replacement() {
-    // A permission bit that makes a file public exists on Unix only.
-    let kinds: &[&str] = if cfg!(unix) {
-        &["symlink", "hardlink", "mode", "oversize"]
-    } else {
-        &["symlink", "hardlink", "oversize"]
-    };
-    for &kind in kinds {
+    for kind in ["symlink", "hardlink", "mode", "oversize"] {
         let directory = tempfile::tempdir().unwrap();
         let mut reader = Reader::pin(&directory.path().canonicalize().unwrap()).unwrap();
         write(directory.path(), &record(OWNER, 2, true));
@@ -210,11 +203,7 @@ fn retained_reader_refuses_links_public_files_oversize_and_ancestor_replacement(
                 }
             }
             "hardlink" => fs::hard_link(&leaf, &foreign).unwrap(),
-            #[cfg(unix)]
-            "mode" => {
-                use std::os::unix::fs::PermissionsExt;
-                fs::set_permissions(&leaf, fs::Permissions::from_mode(0o644)).unwrap()
-            }
+            "mode" => mon_native::test_support::share_with_others(&leaf),
             "oversize" => fs::write(&leaf, vec![b' '; LIMIT as usize + 1]).unwrap(),
             _ => unreachable!(),
         }

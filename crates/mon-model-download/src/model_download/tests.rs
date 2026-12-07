@@ -122,7 +122,7 @@ fn catalog_partial_and_malformed_records_never_disappear_as_success() {
     assert!(root.join(&operation).join("preserved").exists());
 }
 #[test]
-fn catalog_rejects_links_public_roots_cancellation_and_mutating_directory_snapshot() {
+fn catalog_rejects_links_writable_roots_cancellation_and_mutating_directory_snapshot() {
     use std::os::unix::fs::{symlink, PermissionsExt};
     let temp = tempfile::tempdir().unwrap();
     let root = private_root(&temp);
@@ -135,7 +135,10 @@ fn catalog_rejects_links_public_roots_cancellation_and_mutating_directory_snapsh
     let linked = temp.path().canonicalize().unwrap().join("linked");
     symlink(&root, &linked).unwrap();
     assert!(catalog::catalog(&linked, &crate::test_support::never_cancelled).is_err());
+    // Downloads are public: others may read them but not change them.
     std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
+    catalog::catalog(&root, &crate::test_support::never_cancelled).unwrap();
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o775)).unwrap();
     assert!(catalog::catalog(&root, &crate::test_support::never_cancelled).is_err());
 }
 #[test]

@@ -486,3 +486,44 @@ pub(in crate::storage) fn automatic_cleanup_sweep_retires_old_profile_body_after
     );
     assert!(!f.storage.data_write_blocked());
 }
+
+// A tool or policy can grant access to application data after a model was placed.
+#[cfg(all(test, windows))]
+#[test]
+fn model_deletion_accepts_inherited_reading_and_rejects_inherited_writing() {
+    use mon_native::test_support::grant_everyone;
+    let lease = crate::test_support::maintenance::DataMaintenanceLease;
+    for (rights, accepted) in [("(OI)(CI)(RX)", true), ("(OI)(CI)(M)", false)] {
+        let (f, journal) = setup();
+        let keeper = journal.keeper.record.package_id.clone();
+        grant_everyone(&f.root, rights);
+        let reviewed = super::super::operations::Prepared::fresh_directory(
+            &f.storage,
+            &f.root,
+            &f.package,
+            &f.review,
+            &lease,
+            &|| false,
+        );
+        assert_eq!(reviewed.is_ok(), accepted, "{rights}");
+        let entries = f.storage.list_model_placements().unwrap();
+        let entry =
+            |id: &str| Box::new(entries.iter().find(|e| e.package_id == id).unwrap().clone());
+        let target = Target {
+            work: Work::Duplicate {
+                source: entry(&f.package),
+                keeper: entry(&keeper),
+            },
+        };
+        let result = execute(
+            &f.storage,
+            &f.root,
+            vec![target],
+            &folder_job(&keeper),
+            &lease,
+        );
+        assert_eq!(result.is_ok(), accepted, "{rights}: {result:?}");
+        assert_eq!(f.root.join(&f.package).exists(), !accepted);
+        assert!(f.root.join(&keeper).exists());
+    }
+}

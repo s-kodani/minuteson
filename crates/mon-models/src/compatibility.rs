@@ -1,4 +1,5 @@
 //! Model smoke-test evidence and physical revalidation.
+use crate::placement::files::require_closed_to_writers;
 use crate::placement::{canonical_id, PlacementRecord};
 use mon_contracts::Engine;
 use serde::{Deserialize, Serialize};
@@ -166,16 +167,30 @@ fn package_path(models_root: &Path, package: &str) -> Result<PathBuf, String> {
     let root = models_root.canonicalize().map_err(|e| e.to_string())?;
     let path = root.join(package);
     let meta = path.symlink_metadata().map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    use std::os::unix::fs::PermissionsExt;
-    #[cfg(unix)]
-    let private = meta.permissions().mode() & 0o077 == 0;
-    #[cfg(windows)]
-    let private = mon_native::windows_files::ordinary(&meta);
-    if !meta.is_dir() || !private || path.canonicalize().map_err(|e| e.to_string())? != path {
+    if !meta.is_dir() || path.canonicalize().map_err(|e| e.to_string())? != path {
         return Err("モデル配置先の実体・権限が不正です".into());
     }
+    require_closed_to_writers(&root)?;
+    require_closed_tree(&path)?;
     Ok(path)
+}
+/// The package folder and everything in it. Links are rejected by the metadata read.
+fn require_closed_tree(root: &Path) -> Result<(), String> {
+    let mut pending = vec![root.to_path_buf()];
+    let mut count = 0_usize;
+    while let Some(path) = pending.pop() {
+        count += 1;
+        if count > 16384 {
+            return Err("モデルパッケージの構成上限です".into());
+        }
+        require_closed_to_writers(&path)?;
+        if path.symlink_metadata().map_err(|e| e.to_string())?.is_dir() {
+            for entry in std::fs::read_dir(&path).map_err(|e| e.to_string())? {
+                pending.push(entry.map_err(|e| e.to_string())?.path());
+            }
+        }
+    }
+    Ok(())
 }
 pub fn verify_package(
     models_root: &Path,
@@ -290,4 +305,91 @@ pub fn verify_saved_artifacts(
     }
     check_cancelled(cancelled)?;
     Ok(package_path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::package_path;
+    use crate::placement::files::fs::Directory;
+    use mon_native::test_support::{private_tempdir, share_with_others, share_writing_with_others};
+
+    /// A placed package: application data, the managed root, the package and one weight file.
+    fn placed() -> (tempfile::TempDir, std::path::PathBuf, String) {
+        let app_data = private_tempdir();
+        let models = app_data.path().canonicalize().unwrap().join("models");
+        let id = uuid::Uuid::new_v4().to_string();
+        let package = Directory::root(&models).unwrap().child(&id, true).unwrap();
+        let (file, _) = package.create("weights/model.bin").unwrap();
+        drop(file);
+        (app_data, models, id)
+    }
+
+    fn entries(models: &std::path::Path, id: &str) -> [std::path::PathBuf; 4] {
+        let package = models.join(id);
+        let weights = package.join("weights");
+        let file = weights.join("model.bin");
+        [models.to_path_buf(), package, weights, file]
+    }
+
+    #[test]
+    fn models_readable_by_other_users_stay_usable() {
+        let (_app_data, models, id) = placed();
+        for path in entries(&models, &id) {
+            share_with_others(&path);
+        }
+        package_path(&models, &id).unwrap();
+    }
+
+    #[test]
+    fn model_folders_and_files_writable_by_other_users_are_rejected() {
+        for index in 0..4 {
+            let (_app_data, models, id) = placed();
+            package_path(&models, &id).unwrap();
+            let path = &entries(&models, &id)[index];
+            share_writing_with_others(path);
+            let error = package_path(&models, &id).unwrap_err();
+            assert!(
+                error.contains("実体・権限が不正"),
+                "{}: {error}",
+                path.display()
+            );
+        }
+    }
+
+    // A tool or policy can grant access higher up after the model was placed.
+    #[cfg(windows)]
+    #[test]
+    fn only_an_inherited_write_grant_makes_a_placed_model_unusable() {
+        use mon_native::test_support::grant_everyone;
+        let (app_data, models, id) = placed();
+        grant_everyone(app_data.path(), "(OI)(CI)(RX)");
+        let inherited = mon_native::fs::symlink_metadata(models.join(&id)).unwrap();
+        assert_ne!(inherited.mode() & 0o077, 0);
+        package_path(&models, &id).unwrap();
+        // Placement, download and removal open the managed folders through this type.
+        Directory::root(&models).unwrap().child(&id, false).unwrap();
+
+        grant_everyone(app_data.path(), "(OI)(CI)(M)");
+        assert!(package_path(&models, &id).is_err());
+        assert!(Directory::root(&models).is_err());
+    }
+
+    // Changing the owner needs elevation, so this runs where the tests are elevated (CI).
+    #[cfg(windows)]
+    #[test]
+    fn model_folder_owned_by_another_account_is_rejected() {
+        let (_app_data, models, id) = placed();
+        let package = models.join(&id);
+        let shown = package.to_string_lossy();
+        let output = std::process::Command::new("icacls.exe")
+            .arg(shown.strip_prefix(r"\\?\").unwrap_or(&shown))
+            .args(["/setowner", "*S-1-5-32-545"])
+            .output()
+            .unwrap();
+        if !output.status.success() {
+            eprintln!("Skipped: changing the owner of a folder needs elevation");
+            return;
+        }
+        assert!(package_path(&models, &id).is_err());
+    }
 }

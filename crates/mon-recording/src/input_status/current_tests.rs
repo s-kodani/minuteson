@@ -76,7 +76,7 @@ fn current_producer_format_is_required_without_legacy_notification_fallback() {
 
 #[test]
 fn current_reader_keeps_publication_age_and_rejects_revision_rewrite() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = mon_native::test_support::private_tempdir();
     let wall = std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
     let write = |directory: &Path, value: &Value| {
         write(directory, value);
@@ -116,7 +116,7 @@ fn current_reader_keeps_publication_age_and_rejects_revision_rewrite() {
 #[cfg(any(unix, windows))]
 #[test]
 fn current_reader_rejects_linked_leaves_and_replaced_directory() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = mon_native::test_support::private_tempdir();
     let output = temp.path().join("output");
     fs::create_dir(&output).unwrap();
     write(&output, &publication(0));
@@ -154,7 +154,7 @@ fn visible_window_selection_remains_explicit() {
 
 #[test]
 fn current_telemetry_recovers_without_opening_or_writing_a_notice_ledger() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = mon_native::test_support::private_tempdir();
     write(temp.path(), &publication(1));
     // A broken notification path must have no effect on current connectivity.
     fs::create_dir(temp.path().join("input-notices.json")).unwrap();

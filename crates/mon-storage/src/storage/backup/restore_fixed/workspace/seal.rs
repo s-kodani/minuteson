@@ -31,11 +31,9 @@ fn root(stage: &scratch::Stage) -> Result<PathBuf, String> {
         return Err("復元専用領域が変更されています".into());
     }
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if metadata.permissions().mode() & 0o077 != 0 {
-            return Err("復元専用領域の非公開権限が変更されています".into());
-        }
+    use std::os::unix::fs::MetadataExt;
+    if metadata.mode() & 0o077 != 0 {
+        return Err("復元専用領域の非公開権限が変更されています".into());
     }
     stage.path().canonicalize().map_err(|e| e.to_string())
 }
@@ -47,14 +45,12 @@ fn regular(path: &Path) -> Result<(), String> {
         return Err("復元管理対象は通常ファイルに限ります".into());
     }
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        if metadata.nlink() != 1 {
-            return Err("復元管理対象に外部とのハードリンクがあります".into());
-        }
-        if metadata.permissions().mode() & 0o077 != 0 {
-            return Err("復元管理対象の非公開権限が変更されています".into());
-        }
+    use std::os::unix::fs::MetadataExt;
+    if metadata.nlink() != 1 {
+        return Err("復元管理対象に外部とのハードリンクがあります".into());
+    }
+    if metadata.mode() & 0o077 != 0 {
+        return Err("復元管理対象の非公開権限が変更されています".into());
     }
     Ok(())
 }

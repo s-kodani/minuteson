@@ -12,7 +12,7 @@ fn publication(sequence: u64) -> Publication {
     super::super::tests::publication(sequence)
 }
 fn fixture(sequence: u64) -> (tempfile::TempDir, StatusReader) {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = mon_native::test_support::private_tempdir();
     let reader = StatusReader::pin(&temp.path().canonicalize().unwrap()).unwrap();
     assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 0);
     fs::write(
@@ -219,13 +219,7 @@ fn strict_ledger_rejects_duplicate_missing_unknown_owner_event_and_claim_fields(
 
 #[test]
 fn private_regular_bounded_ledger_and_lock_are_required_symlinks_and_hardlinks_are_retained() {
-    // A permission bit that makes a file public exists on Unix only.
-    let kinds: &[&str] = if cfg!(unix) {
-        &["symlink", "hardlink", "public", "oversize", "malformed"]
-    } else {
-        &["symlink", "hardlink", "oversize", "malformed"]
-    };
-    for &kind in kinds {
+    for kind in ["symlink", "hardlink", "public", "oversize", "malformed"] {
         let (temp, mut reader) = fixture(2);
         reader.read(OWNER, Some("main")).unwrap();
         drop(reader);
@@ -239,11 +233,9 @@ fn private_regular_bounded_ledger_and_lock_are_required_symlinks_and_hardlinks_a
                 }
             }
             "hardlink" => fs::hard_link(&kept, &leaf).unwrap(),
-            #[cfg(unix)]
             "public" => {
-                use std::os::unix::fs::PermissionsExt;
                 fs::copy(&kept, &leaf).unwrap();
-                fs::set_permissions(&leaf, fs::Permissions::from_mode(0o644)).unwrap();
+                mon_native::test_support::share_with_others(&leaf);
             }
             "oversize" => {
                 fs::write(&leaf, vec![b' '; LIMIT as usize + 1]).unwrap();
@@ -375,7 +367,7 @@ fn pinned_directory_survives_path_rename_without_writing_replacement_directory()
 
 #[test]
 fn lock_links_and_nonempty_lock_are_rejected_without_adopting_a_writer() {
-    for kind in ["symlink", "hardlink", "nonempty"] {
+    for kind in ["symlink", "hardlink", "nonempty", "public"] {
         let (temp, mut reader) = fixture(2);
         reader.read(OWNER, Some("main")).unwrap();
         drop(reader);
@@ -389,6 +381,10 @@ fn lock_links_and_nonempty_lock_are_rejected_without_adopting_a_writer() {
                 }
             }
             "hardlink" => fs::hard_link(&kept, &lock).unwrap(),
+            "public" => {
+                fs::write(&lock, b"").unwrap();
+                mon_native::test_support::share_with_others(&lock);
+            }
             _ => {
                 fs::write(&lock, b"FOREIGN").unwrap();
                 mon_native::test_support::set_private(&lock, 0o600);

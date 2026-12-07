@@ -17,6 +17,10 @@ pub use security::set_private;
 pub fn security_metadata(file: &File) -> Result<(u32, bool), String> {
     security::metadata(file)
 }
+/// Owner identifier, whether no other user has any access, and whether another user can write.
+pub(crate) fn access_metadata(file: &File) -> Result<(u32, bool, bool), String> {
+    security::access(file)
+}
 pub fn current_owner() -> Result<u32, String> {
     security::current_owner()
 }

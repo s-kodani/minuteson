@@ -298,7 +298,7 @@ impl LevelReader {
     // A private capture test already owns a pinned directory descriptor. Use
     // its descriptor-relative open instead of resolving that path a second time.
     pub fn read_file(&mut self, file: File, owner: &str) -> Result<InputLevels, String> {
-        let metadata = file.metadata().map_err(|e| e.to_string())?;
+        let metadata = crate::native_fs::metadata(&file).map_err(|e| e.to_string())?;
         if !metadata.is_file() || metadata.len() > LIMIT {
             return Err("入力レベルのファイル形式または容量が不正です".into());
         }
@@ -312,21 +312,16 @@ impl LevelReader {
             .take(LIMIT + 1)
             .read_to_end(&mut bytes)
             .map_err(|e| e.to_string())?;
-        let after = file.metadata().map_err(|e| e.to_string())?;
+        let after = crate::native_fs::metadata(&file).map_err(|e| e.to_string())?;
         if metadata.len() != after.len()
             || modified != after.modified().map_err(|e| e.to_string())?
         {
             return Err("入力レベルが読込み中に変更されました".into());
         }
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            if metadata.nlink() != 1
-                || metadata.dev() != after.dev()
-                || metadata.ino() != after.ino()
-            {
-                return Err("入力レベルの実体が不正です".into());
-            }
+        use std::os::unix::fs::MetadataExt;
+        if metadata.nlink() != 1 || metadata.dev() != after.dev() || metadata.ino() != after.ino() {
+            return Err("入力レベルの実体が不正です".into());
         }
         let publication = parse(&bytes, owner)?;
         let millis = |duration: std::time::Duration| -> Result<u64, String> {
@@ -757,6 +752,14 @@ mod tests {
         .unwrap();
         assert!(reader.read(&path, OWNER).is_err());
         drop(temp);
+    }
+    #[test]
+    fn hard_link_added_after_opening_never_supplies_telemetry() {
+        let (_temp, path) = directory();
+        write(&path, &report());
+        let file = open_capture_file(&path, "input-levels.json").unwrap();
+        fs::hard_link(path.join("input-levels.json"), path.join("alias")).unwrap();
+        assert!(LevelReader::default().read_file(file, OWNER).is_err());
     }
     #[cfg(unix)]
     #[test]

@@ -63,7 +63,7 @@ fn clock_change_keeps_both_inputs_disconnected_until_new_confirmed_epochs() {
         bad[lane]["state"] = json!("connected");
         assert!(decode(&bad).is_err());
     }
-    let temp = tempfile::tempdir().unwrap();
+    let temp = mon_native::test_support::private_tempdir();
     let mut reader = StatusReader::pin(&temp.path().canonicalize().unwrap()).unwrap();
     write(temp.path(), &publication(0));
     reader.read(OWNER, None).unwrap();
@@ -75,7 +75,7 @@ fn clock_change_keeps_both_inputs_disconnected_until_new_confirmed_epochs() {
 
 #[test]
 fn clock_change_history_delivers_original_reason_even_when_resume_precedes_heartbeat() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = mon_native::test_support::private_tempdir();
     let mut reader = StatusReader::pin(&temp.path().canonicalize().unwrap()).unwrap();
     write(temp.path(), &publication(0));
     reader.read(OWNER, None).unwrap();
@@ -97,7 +97,7 @@ fn clock_change_history_delivers_original_reason_even_when_resume_precedes_heart
 
 #[test]
 fn event_history_keeps_unobserved_interruption_and_recovery_with_no_legacy_format_changes() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = mon_native::test_support::private_tempdir();
     let mut reader = StatusReader::pin(&temp.path().canonicalize().unwrap()).unwrap();
     write(temp.path(), &publication(0));
     assert!(reader.read(OWNER, None).unwrap().notices.is_empty());
@@ -224,7 +224,7 @@ fn history_has_fixed_eviction_floor_bounds_and_never_synthesizes_an_omitted_even
 
 #[test]
 fn newer_heartbeat_cannot_rewrite_recorded_events_reset_history_or_change_protocol() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = mon_native::test_support::private_tempdir();
     let mut reader = StatusReader::pin(&temp.path().canonicalize().unwrap()).unwrap();
     write(temp.path(), &publication(2));
     reader.read(OWNER, None).unwrap();
@@ -253,7 +253,7 @@ fn newer_heartbeat_cannot_rewrite_recorded_events_reset_history_or_change_protoc
 
 #[test]
 fn overlapping_suffix_remains_immutable_and_stale_history_cannot_freshen_current_status() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = mon_native::test_support::private_tempdir();
     let mut reader = StatusReader::pin(&temp.path().canonicalize().unwrap()).unwrap();
     write(temp.path(), &publication(64));
     reader.read(OWNER, None).unwrap();

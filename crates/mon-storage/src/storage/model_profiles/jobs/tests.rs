@@ -215,7 +215,8 @@ fn managed_asr_catalog_snapshots_accept_implicit_libraries_and_notices() {
 #[test]
 fn managed_asr_verification_still_checks_implicit_libraries_and_notices() {
     let (mut snapshot, mut config) = fixture(1, Target::current().unwrap());
-    let temp = tempfile::tempdir().unwrap();
+    // The product's application data grants no one else the right to write.
+    let temp = mon_native::test_support::private_tempdir();
     let directory = temp
         .path()
         .canonicalize()
@@ -298,5 +299,15 @@ fn managed_asr_verification_still_checks_implicit_libraries_and_notices() {
             .verify("standard", &Execution::Asr(&config), &|| false)
             .is_err());
         std::fs::write(path, original).unwrap();
+    }
+    // Processing keeps working when others may only read the models.
+    #[cfg(windows)]
+    {
+        use mon_native::test_support::grant_everyone;
+        let verify = || snapshot.verify("standard", &Execution::Asr(&config), &|| false);
+        grant_everyone(temp.path(), "(OI)(CI)(RX)");
+        verify().unwrap();
+        grant_everyone(temp.path(), "(OI)(CI)(M)");
+        assert!(verify().is_err());
     }
 }

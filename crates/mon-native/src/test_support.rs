@@ -93,6 +93,59 @@ pub fn set_private(path: &Path, unix_mode: u32) {
     }
 }
 
+/// A temporary directory closed to other users, like a recording folder in the product.
+/// On Windows, files created inside it inherit that ACL.
+pub fn private_tempdir() -> tempfile::TempDir {
+    let temp = tempfile::tempdir().unwrap();
+    set_private(temp.path(), 0o700);
+    temp
+}
+
+/// Open `path` to other users: group and other read bits on Unix, an `Everyone` read grant on
+/// Windows. `set_private` closes it again.
+pub fn share_with_others(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut permissions = std::fs::metadata(path).unwrap().permissions();
+        permissions.set_mode(permissions.mode() | 0o044);
+        std::fs::set_permissions(path, permissions).unwrap();
+    }
+    #[cfg(windows)]
+    grant_everyone(path, "(R)");
+}
+
+/// Let other users change `path`: group and other write bits on Unix, an `Everyone` write grant
+/// on Windows.
+pub fn share_writing_with_others(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut permissions = std::fs::metadata(path).unwrap().permissions();
+        permissions.set_mode(permissions.mode() | 0o022);
+        std::fs::set_permissions(path, permissions).unwrap();
+    }
+    #[cfg(windows)]
+    grant_everyone(path, "(W)");
+}
+
+/// Add an `Everyone` entry in `icacls` notation; `(OI)(CI)` makes the folder's content inherit it.
+#[cfg(windows)]
+pub fn grant_everyone(path: &Path, rights: &str) {
+    // icacls does not accept the extended-length form that canonicalize returns.
+    let shown = path.to_string_lossy();
+    let output = std::process::Command::new("icacls.exe")
+        .arg(shown.strip_prefix(r"\\?\").unwrap_or(&shown))
+        .args(["/grant", &format!("*S-1-1-0:{rights}")])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 /// Assert that `path` is private to its owner: exactly the Unix mode `unix_mode`, or an
 /// owner-only ACL on Windows.
 pub fn assert_private(path: &Path, unix_mode: u32) {

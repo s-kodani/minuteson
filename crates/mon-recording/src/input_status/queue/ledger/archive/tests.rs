@@ -66,7 +66,7 @@ fn retained(seq: u64, sealed: bool) -> journal::Record {
     }
 }
 fn directory() -> (tempfile::TempDir, File) {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = mon_native::test_support::private_tempdir();
     let file =
         mon_media::input_levels::open_capture_directory(&temp.path().canonicalize().unwrap())
             .unwrap();

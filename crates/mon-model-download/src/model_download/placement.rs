@@ -145,9 +145,11 @@ fn validate_tree(
                 let source = Source::open(directory.path(), &name)?;
                 let metadata =
                     crate::native_fs::metadata(&source.file).map_err(|e| e.to_string())?;
+                // Windows folds a foreign owner into the write check: Administrators may
+                // own files that an elevated process created.
                 if metadata.nlink() != 1
-                    || metadata.uid() != crate::native_fs::current_owner()?
-                    || metadata.mode() & 0o077 != 0
+                    || (cfg!(unix) && metadata.uid() != crate::native_fs::current_owner()?)
+                    || mon_native::fs::others_can_write(&metadata)
                 {
                     return Err("移動するモデルファイルの所有・共有・権限が不正です".into());
                 }
