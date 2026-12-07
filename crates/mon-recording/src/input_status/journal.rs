@@ -95,30 +95,27 @@ impl Reader {
     pub(super) fn read_record(&mut self, owner: &str) -> Result<Record, String> {
         let file =
             mon_media::input_levels::open_capture_file_at(&self.directory, "input-events.json")?;
-        let before = file.metadata().map_err(|e| e.to_string())?;
+        let before = mon_native::fs::metadata(&file).map_err(|e| e.to_string())?;
         if !before.is_file() || before.len() > LIMIT {
             return Err("録音入力の保存履歴のファイルが不正です".into());
         }
         #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        if before.nlink() != 1
+            || before.uid() != mon_native::fs::current_owner()?
+            || before.mode() & 0o077 != 0
         {
-            use std::os::unix::fs::MetadataExt;
-            if before.nlink() != 1
-                || before.uid() != unsafe { libc::geteuid() }
-                || before.mode() & 0o077 != 0
-            {
-                return Err("録音入力の保存履歴の所有・リンク・権限が不正です".into());
-            }
+            return Err("録音入力の保存履歴の所有・リンク・権限が不正です".into());
         }
         let mut bytes = Vec::new();
         (&file)
             .take(LIMIT + 1)
             .read_to_end(&mut bytes)
             .map_err(|e| e.to_string())?;
-        let read_end = file.metadata().map_err(|e| e.to_string())?;
-        let after =
-            mon_media::input_levels::open_capture_file_at(&self.directory, "input-events.json")?
-                .metadata()
-                .map_err(|e| e.to_string())?;
+        let read_end = mon_native::fs::metadata(&file).map_err(|e| e.to_string())?;
+        let reopened =
+            mon_media::input_levels::open_capture_file_at(&self.directory, "input-events.json")?;
+        let after = mon_native::fs::metadata(&reopened).map_err(|e| e.to_string())?;
         if bytes.len() as u64 != before.len()
             || before.len() != read_end.len()
             || before.modified().map_err(|e| e.to_string())?
@@ -129,16 +126,12 @@ impl Reader {
         {
             return Err("録音入力の保存履歴が読込み中に変更されました".into());
         }
-        #[cfg(unix)]
+        if before.dev() != after.dev()
+            || before.ino() != after.ino()
+            || before.nlink() != after.nlink()
+            || before.nlink() != read_end.nlink()
         {
-            use std::os::unix::fs::MetadataExt;
-            if before.dev() != after.dev()
-                || before.ino() != after.ino()
-                || before.nlink() != after.nlink()
-                || before.nlink() != read_end.nlink()
-            {
-                return Err("録音入力の保存履歴の実体が変更されました".into());
-            }
+            return Err("録音入力の保存履歴の実体が変更されました".into());
         }
         let record = parse(&bytes, owner)?;
         if let Some(old) = &self.previous {

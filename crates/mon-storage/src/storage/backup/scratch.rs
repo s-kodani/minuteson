@@ -925,6 +925,8 @@ impl Stage {
         }
         let temporary = builder.tempdir_in(parent).map_err(|e| e.to_string())?;
         let path = temporary.path().canonicalize().map_err(|e| e.to_string())?;
+        #[cfg(windows)]
+        crate::windows_files::set_private(&path)?;
         let owner =
             match resolved.map(|registry| (registry, context.as_ref().unwrap().1.area.clone())) {
                 Some((registry, id)) => {

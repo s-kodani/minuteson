@@ -302,7 +302,7 @@ impl StatusReader {
         let started = self.clock.instant();
         let file =
             mon_media::input_levels::open_capture_file_at(&self.directory, "input-status.json")?;
-        let before = file.metadata().map_err(|e| e.to_string())?;
+        let before = mon_native::fs::metadata(&file).map_err(|e| e.to_string())?;
         if !before.is_file() || before.len() > LIMIT {
             return Err("入力状態のファイルが不正です".into());
         }
@@ -316,20 +316,18 @@ impl StatusReader {
             .take(LIMIT + 1)
             .read_to_end(&mut bytes)
             .map_err(|e| e.to_string())?;
-        let after = file.metadata().map_err(|e| e.to_string())?;
+        let after = mon_native::fs::metadata(&file).map_err(|e| e.to_string())?;
         if before.len() != after.len() || modified != after.modified().map_err(|e| e.to_string())? {
             return Err("入力状態が読込み中に変更されました".into());
         }
         #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        if before.nlink() != 1
+            || after.nlink() != 1
+            || before.dev() != after.dev()
+            || before.ino() != after.ino()
         {
-            use std::os::unix::fs::MetadataExt;
-            if before.nlink() != 1
-                || after.nlink() != 1
-                || before.dev() != after.dev()
-                || before.ino() != after.ino()
-            {
-                return Err("入力状態の実体が不正です".into());
-            }
+            return Err("入力状態の実体が不正です".into());
         }
         let p = parse(&bytes, owner)?;
         let mut age_ms = millis(age)?.saturating_add(millis(self.clock.elapsed(started))?);

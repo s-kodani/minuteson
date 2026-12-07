@@ -544,6 +544,40 @@ fn restore_publication_rechecks_new_provenance_ids_across_domains_without_retain
 }
 
 #[test]
+fn sealed_workspace_rejects_late_links_and_access_for_other_users() {
+    let f = fixture();
+    let ids = ids(&f, &Uuid::new_v4().to_string());
+    let sealed = sealed(&f, &ids);
+    let check = &crate::storage::test_support::never_cancelled;
+    sealed.verify(check).unwrap();
+    let root = sealed.root_path().unwrap();
+    let relative: String = sealed
+        .connection()
+        .query_row(
+            "SELECT relative_path FROM file_assets WHERE state='ready' LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let asset = crate::native_fs::join(&root, relative);
+    let image = root.join("fixed.sqlite3");
+    let outside = tempfile::tempdir().unwrap();
+    for target in [&image, &asset] {
+        let alias = outside.path().join("external");
+        std::fs::hard_link(target, &alias).unwrap();
+        assert!(sealed.verify(check).unwrap_err().contains("ハードリンク"));
+        std::fs::remove_file(alias).unwrap();
+        sealed.verify(check).unwrap();
+    }
+    for (target, mode) in [(&root, 0o700), (&image, 0o600), (&asset, 0o600)] {
+        mon_native::test_support::share_with_others(target);
+        assert!(sealed.verify(check).unwrap_err().contains("非公開権限"));
+        mon_native::test_support::set_private(target, mode);
+        sealed.verify(check).unwrap();
+    }
+}
+
+#[test]
 fn restore_install_detects_late_links_and_cleanup_preserves_outside_and_unknown_files() {
     let f = fixture();
     let ids = ids(&f, &Uuid::new_v4().to_string());

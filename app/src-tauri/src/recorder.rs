@@ -703,12 +703,13 @@ impl RecorderController {
         let parent = crate::input_levels::open_capture_directory(&directory)?;
         let file =
             crate::input_levels::open_capture_file_at(&parent, "microphone-selection.status.json")?;
-        let metadata = file.metadata().map_err(|error| error.to_string())?;
+        let metadata = mon_native::fs::metadata(&file).map_err(|error| error.to_string())?;
         if !metadata.is_file() || metadata.len() > 4096 {
             return Err("マイク選択状態のファイルが不正です".into());
         }
         #[cfg(unix)]
-        if std::os::unix::fs::MetadataExt::nlink(&metadata) != 1 {
+        use std::os::unix::fs::MetadataExt;
+        if metadata.nlink() != 1 {
             return Err("マイク選択状態のファイルの所有が不正です".into());
         }
         let mut bytes = Vec::new();
