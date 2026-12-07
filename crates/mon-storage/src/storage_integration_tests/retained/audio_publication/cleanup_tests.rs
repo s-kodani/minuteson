@@ -51,7 +51,7 @@ fn completed_workspace_retires_unknown_audio_and_parts_but_preserves_documents_a
     storage
         .register_ready_meeting_asset(
             &meeting,
-            registered_doc.strip_prefix(&storage.root).unwrap(),
+            &mon_native::test_support::slash(registered_doc.strip_prefix(&storage.root).unwrap()),
             "application/octet-stream",
         )
         .unwrap();
@@ -60,7 +60,7 @@ fn completed_workspace_retires_unknown_audio_and_parts_but_preserves_documents_a
     storage
         .register_ready_meeting_asset(
             &meeting,
-            cache.strip_prefix(&storage.root).unwrap(),
+            &mon_native::test_support::slash(cache.strip_prefix(&storage.root).unwrap()),
             "audio/wav",
         )
         .unwrap();
@@ -278,14 +278,14 @@ fn interrupted_recording_does_not_authorize_unknown_workspace_cleanup() {
     assert!(tail.exists());
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn workspace_links_are_not_followed_or_removed() {
     let (_temp, storage, meeting, _) = tests::fixture();
     let area = workspace(&storage, &meeting);
     let external = tempfile::tempdir().unwrap();
     std::fs::write(external.path().join("keep.caf"), b"external").unwrap();
-    std::os::unix::fs::symlink(external.path(), area.join("linked")).unwrap();
+    mon_native::symlink_or_return!(external.path(), area.join("linked"));
     storage
         .publish_single_wav(&meeting, &|| false, &|_, _| {})
         .unwrap();

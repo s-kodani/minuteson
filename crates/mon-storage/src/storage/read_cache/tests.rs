@@ -53,14 +53,23 @@ fn read_cache_initialization_gap_unknown_root_and_linked_registry_are_never_adop
             drop(Snapshot::create(&parent).unwrap());
             let ledger = path.join(".mon-scratch.sqlite3");
             std::fs::rename(&ledger, path.join("retained-ledger")).unwrap();
-            std::os::unix::fs::symlink(&foreign, ledger).unwrap();
+            mon_native::symlink_or_return!(&foreign, ledger);
         } else if kind == "linked_root" {
-            std::os::unix::fs::symlink(outside.path(), &path).unwrap();
+            mon_native::symlink_or_return!(outside.path(), &path);
         } else {
+            #[cfg(unix)]
             std::fs::DirBuilder::new()
                 .mode(if kind == "public" { 0o755 } else { 0o700 })
                 .create(&path)
                 .unwrap();
+            #[cfg(windows)]
+            {
+                // The permission bits of a public directory have no Windows counterpart.
+                if kind == "public" {
+                    continue;
+                }
+                crate::native_fs::private_directories(&path, false).unwrap();
+            }
             if kind == "unknown" {
                 std::fs::write(path.join("unknown"), b"KEEP UNKNOWN").unwrap();
             }

@@ -142,11 +142,11 @@ async (page) => {
   const reselect = page.getByRole("dialog", { name: "音声の選び直しを確認", exact: true }); await reselect.waitFor();
   check(await page.locator("dialog[open]").count() === 1 && await count("select_audio_import") === 1, "reselect stacked or ran before decision");
   await page.keyboard.press("Escape"); await modal().waitFor(); check(await modal().getByRole("textbox", { name: "会議名", exact: true }).inputValue() === "保持する会議名", "cancel reselect discarded title");
-  const speaker = () => modal().getByRole("combobox", { name: "会議全体の話者数", exact: true });
-  await speaker().selectOption("2");
+  const speaker = () => modal().getByRole("group", { name: "会議全体の話者数", exact: true }).getByRole("radio", { name: "最大2人", exact: true });
+  await speaker().check();
   const retainedToken = await page.evaluate(() => { window.monImportFixture.cancelPanel = true; return window.monImportFixture.import.token; });
   await modal().getByRole("button", { name: "音声を選び直す", exact: true }).click(); await reselect.getByRole("button", { name: "ファイル選択へ進む", exact: true }).click(); await reselect.waitFor({ state: "hidden" });
-  check(await title().inputValue() === "保持する会議名" && await speaker().inputValue() === "2" && await page.evaluate(token => window.monImportFixture.import.token === token, retainedToken), "native picker cancellation dropped the input or replaced the selection");
+  check(await title().inputValue() === "保持する会議名" && await speaker().isChecked() && await page.evaluate(token => window.monImportFixture.import.token === token, retainedToken), "native picker cancellation dropped the input or replaced the selection");
   await page.evaluate(() => { window.monImportFixture.cancelPanel = false; });
   await modal().getByRole("button", { name: "音声を選び直す", exact: true }).click(); await reselect.getByRole("button", { name: "ファイル選択へ進む", exact: true }).click(); await reselect.waitFor({ state: "hidden" });
   await page.waitForFunction(token => window.monImportFixture.import.phase === "ready" && window.monImportFixture.import.token !== token, retainedToken);

@@ -50,6 +50,11 @@ export function meetingDiagnosticPresentation(item: MeetingDiagnostic, { documen
     : presentation;
 }
 
+/** 音声ファイルが見つからない・読めない・復元できない会議か。一覧の音声の長さは「—」にする。 */
+export function meetingAudioUnavailable(items: readonly MeetingDiagnostic[] | undefined): boolean {
+  return (items ?? []).some(item => audioDocumentReasons.has(item.reason));
+}
+
 export function meetingDiagnosticSummary(items: readonly MeetingDiagnostic[] | undefined): (DiagnosticPresentation & { reason: string }) | null {
   let summary: (DiagnosticPresentation & { reason: string }) | null = null;
   for (const item of items ?? []) {

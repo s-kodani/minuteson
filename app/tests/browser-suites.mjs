@@ -96,6 +96,7 @@ export const browserSuites = [
   ["capture-test", null, "capture-test-browser-check.js"],
   ["capture-test-recovery", null, "capture-test-recovery-browser-check.js"],
   ["workspace", "browser-fixture.js", "workspace-browser-check.js"],
+  ["meeting-tags", "browser-fixture.js", "meeting-tags-browser-check.js"],
   ["detail-tabs", "browser-fixture.js", "detail-tabs-browser-check.js"],
   ["speaker-panel", "browser-fixture.js", "speaker-panel-browser-check.js"],
   ["transcript-resize", "browser-fixture.js", "transcript-resize-browser-check.js"],
@@ -118,6 +119,7 @@ export const browserSuites = [
   ["plain-minutes", null, "minutes-markdown-editor-browser-check.js"],
   ["plain-minutes-production", "plain-minutes-production-browser-fixture.js", "plain-minutes-production-browser-check.js"],
   ["meeting-diagnostic-status", "plain-minutes-production-browser-fixture.js", "meeting-diagnostic-status-browser-check.js"],
+  ["meeting-duration", "plain-minutes-production-browser-fixture.js", "meeting-duration-browser-check.js"],
   ["plain-minutes-close", "plain-minutes-production-browser-fixture.js", "plain-minutes-close-browser-check.js"],
   ["global-minutes-model", "plain-minutes-production-browser-fixture.js", "global-minutes-model-browser-check.js"],
   ["minutes-progress-toast", "plain-minutes-production-browser-fixture.js", "minutes-progress-toast-browser-check.js"],
@@ -132,6 +134,7 @@ export const browserSuites = [
   ["row-menu-confirmation", "audio-deletion-browser-fixture.js", "row-menu-confirmation-browser-check.js"],
   ["row-menu-disabled", "audio-deletion-browser-fixture.js", "row-menu-disabled-browser-check.js"],
   ["row-menu-activation", "deletion-browser-fixture.js", "row-menu-activation-browser-check.js"],
+  ["meeting-bulk-selection", "bulk-deletion-browser-fixture.js", "meeting-bulk-selection-browser-check.js"],
 ];
 
 export const fixtureReadiness = {
@@ -148,4 +151,5 @@ export const fixtureReadiness = {
   "audio-deletion-browser-fixture.js": "audioDeletionFixture", "theme-browser-fixture.js": "themeFixture",
   "toast-browser-fixture.tsx": "toastFixture",
   "capture-scope-browser-fixture.tsx": "scopeFixture",
+  "bulk-deletion-browser-fixture.js": "bulkFixtureReady",
 };

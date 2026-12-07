@@ -388,7 +388,7 @@ mod bundled_runtime_tests {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod installation_tests {
     use super::*;
 
@@ -402,7 +402,7 @@ mod installation_tests {
         let snapshot = Snapshot {
             protocol: 1,
             engine: "sherpa".into(),
-            name: "mon-sherpa-worker".into(),
+            name: format!("mon-sherpa-worker{}", std::env::consts::EXE_SUFFIX),
             bytes: bytes.len() as u64,
             sha256: mon_core::hash::sha256_hex(bytes),
             gpu: None,

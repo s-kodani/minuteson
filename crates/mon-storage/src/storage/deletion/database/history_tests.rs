@@ -112,7 +112,7 @@ fn history_scope_absence_checks_new_rows_without_authorizing_their_deletion() {
 
 #[test]
 fn legacy_meeting_vocabulary_scope_is_verified_before_migration() {
-    use crate::storage::{schema_40::Layout, schema_42, schema_43};
+    use crate::storage::{schema_40::Layout, schema_42, schema_44};
     let mut db = Connection::open_in_memory().unwrap();
     let meeting = uuid::Uuid::new_v4().to_string();
     db.execute_batch(&schema_42::current_sql(Layout::Lf))
@@ -138,7 +138,7 @@ fn legacy_meeting_vocabulary_scope_is_verified_before_migration() {
         .iter()
         .any(|table| table.name == "vocabulary_entries" && table.rows == 1));
     db.execute_batch("PRAGMA query_only=OFF").unwrap();
-    schema_43::migrate(&mut db).unwrap();
+    schema_44::migrate(&mut db).unwrap();
     let current = Scope::capture(&db, &meeting, "", &check).unwrap();
     assert!(saved.matches_current(&current));
     assert!(!current.matches_current(&saved));
@@ -156,7 +156,7 @@ fn history_schema_refuses_fk_corruption_and_any_unknown_temp_object() {
 }
 
 #[test]
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn audio_use_refuses_a_missing_journal_in_old_and_current_databases() {
     let meeting = uuid::Uuid::new_v4().to_string();
     let db = database();

@@ -113,10 +113,9 @@ fn current_reader_keeps_publication_age_and_rejects_revision_rewrite() {
     assert!(reader.read(OWNER, None).is_err());
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn current_reader_rejects_linked_leaves_and_replaced_directory() {
-    use std::os::unix::fs::symlink;
     let temp = tempfile::tempdir().unwrap();
     let output = temp.path().join("output");
     fs::create_dir(&output).unwrap();
@@ -124,20 +123,22 @@ fn current_reader_rejects_linked_leaves_and_replaced_directory() {
     let mut reader = StatusReader::pin(&output.canonicalize().unwrap()).unwrap();
     reader.read(OWNER, None).unwrap();
     let old = temp.path().join("old");
-    fs::rename(&output, &old).unwrap();
+    if !mon_native::test_support::rename_substitution(&output, &old) {
+        return;
+    }
     fs::create_dir(&output).unwrap();
     write(&output, &publication(2));
     assert_eq!(reader.read(OWNER, None).unwrap().revision, 1);
     let leaf = old.join("input-status.json");
     let held = old.join("held.json");
     fs::rename(&leaf, &held).unwrap();
-    symlink(&held, &leaf).unwrap();
+    mon_native::symlink_or_return!(&held, &leaf);
     assert!(reader.read(OWNER, None).is_err());
     fs::remove_file(&leaf).unwrap();
     fs::hard_link(&held, &leaf).unwrap();
     assert!(reader.read(OWNER, None).is_err());
     let linked_directory = temp.path().join("linked");
-    symlink(&old, &linked_directory).unwrap();
+    mon_native::symlink_or_return!(&old, &linked_directory);
     assert!(StatusReader::pin(&linked_directory).is_err());
 }
 

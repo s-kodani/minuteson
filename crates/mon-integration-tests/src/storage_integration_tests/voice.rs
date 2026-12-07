@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use uuid::Uuid;
 
 mod audio;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod enrollment;
 
 pub(super) fn fixture() -> (tempfile::TempDir, Storage, String, String) {

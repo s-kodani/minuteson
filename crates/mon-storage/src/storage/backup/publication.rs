@@ -51,7 +51,8 @@ impl<'a> AppendOnly<'a> {
             match context.action {
                 AuthAction::Insert { table_name }
                     if context.database_name == Some("main")
-                        && portable::TABLES.contains(&table_name) =>
+                        && (portable::TABLES.contains(&table_name)
+                            || matches!(table_name, "tags" | "meeting_tags")) =>
                 {
                     Authorization::Allow
                 }
@@ -101,7 +102,10 @@ impl<'a> AppendOnly<'a> {
     }
 
     fn append(&self, source: &Connection, check: &impl Fn() -> bool) -> Result<(), String> {
-        self.with_portable_inserts(|db| append_portable(db, source, check))?;
+        self.with_portable_inserts(|db| {
+            append_portable(db, source, check)?;
+            append_tags(db, source, check)
+        })?;
         super::super::salvage_schema::append_meetings(self.db, source)
     }
 }
@@ -162,6 +166,61 @@ fn append_portable(
                 .execute(rusqlite::params_from_iter(cells))
                 .map_err(|e| e.to_string())?;
         }
+    }
+    Ok(())
+}
+
+/// 復元した会議のタグを足す。同じタグが既にあれば既存の綴りに寄せ、無ければ作る。
+/// タグの種類が上限を超えるときは、公開の全体を戻す。
+fn append_tags(
+    target: &Connection,
+    source: &Connection,
+    check: &impl Fn() -> bool,
+) -> Result<(), String> {
+    let mut tags = source
+        .prepare("SELECT tag_key,name,created_at FROM tags ORDER BY tag_key")
+        .map_err(|e| e.to_string())?;
+    let mut rows = tags.query([]).map_err(|e| e.to_string())?;
+    while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+        check_cancelled(check)?;
+        target
+            .execute(
+                "INSERT OR IGNORE INTO tags(tag_key,name,created_at) VALUES(?1,?2,?3)",
+                params![
+                    row.get::<_, String>(0).map_err(|e| e.to_string())?,
+                    row.get::<_, String>(1).map_err(|e| e.to_string())?,
+                    row.get::<_, i64>(2).map_err(|e| e.to_string())?
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+    }
+    let mut links = source
+        .prepare(
+            "SELECT meeting_id,tag_key,created_at FROM meeting_tags ORDER BY meeting_id,tag_key",
+        )
+        .map_err(|e| e.to_string())?;
+    let mut rows = links.query([]).map_err(|e| e.to_string())?;
+    while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+        check_cancelled(check)?;
+        target
+            .execute(
+                "INSERT INTO meeting_tags(meeting_id,tag_key,created_at) VALUES(?1,?2,?3)",
+                params![
+                    row.get::<_, String>(0).map_err(|e| e.to_string())?,
+                    row.get::<_, String>(1).map_err(|e| e.to_string())?,
+                    row.get::<_, i64>(2).map_err(|e| e.to_string())?
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+    }
+    let total: i64 = target
+        .query_row("SELECT COUNT(*) FROM tags", [], |row| row.get(0))
+        .map_err(|e| e.to_string())?;
+    if total > super::super::meeting_tags::MAX_TAGS_TOTAL as i64 {
+        return Err(format!(
+            "タグの種類が上限（{}種類）を超えるため復元できません。使っていないタグを外してからやり直してください",
+            super::super::meeting_tags::MAX_TAGS_TOTAL
+        ));
     }
     Ok(())
 }

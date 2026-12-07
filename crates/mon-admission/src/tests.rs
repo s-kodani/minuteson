@@ -865,7 +865,6 @@ fn cancelled_wait_does_not_release_or_clear_model_preparation() {
 }
 
 #[test]
-#[cfg(unix)]
 fn recording_cancellation_keeps_lease_through_real_partial_copy_and_db_finalization() {
     use mon_models::package::{Engine, PackageFile, PackageManifest, Role, Target};
     let source = tempfile::tempdir().unwrap();

@@ -10,7 +10,7 @@ use mon_models::package::{
 use std::{cell::Cell, path::PathBuf};
 
 #[path = "model_intent_tests.rs"]
-#[cfg(all(any(test, feature = "test-support"), unix))]
+#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 pub(in crate::storage) mod durable;
 #[cfg(test)]
 #[path = "model_performance_tests.rs"]
@@ -226,12 +226,12 @@ fn model_deletion_census_classifies_missing_changed_and_unknown_without_adopting
     assert_eq!(f.evidence(), before);
 }
 #[test]
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn model_deletion_census_does_not_enumerate_or_read_other_packages_or_external_sources() {
     let f = Fixture::new();
     let neighbor = f.root.join(uuid::Uuid::new_v4().to_string());
     std::fs::create_dir(&neighbor).unwrap();
-    std::os::unix::fs::symlink("/not-readable", neighbor.join("keep")).unwrap();
+    mon_native::symlink_or_return!("/not-readable", neighbor.join("keep"));
     std::fs::write(f.source.join("cli"), b"SOURCE CHANGED").unwrap();
     let p = f.preview().unwrap();
     assert_eq!(p.changed_files, 0);
@@ -243,7 +243,7 @@ fn model_deletion_census_does_not_enumerate_or_read_other_packages_or_external_s
         .is_symlink());
 }
 #[test]
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn model_deletion_census_rejects_leaf_parent_package_links_and_hardlinks() {
     for kind in ["leaf", "parent", "package", "hardlink"] {
         let f = Fixture::new();
@@ -251,13 +251,13 @@ fn model_deletion_census_rejects_leaf_parent_package_links_and_hardlinks() {
         let held = f.root.parent().unwrap().join("held");
         if kind == "package" {
             std::fs::rename(f.path(""), &held).unwrap();
-            std::os::unix::fs::symlink(&held, f.path("")).unwrap();
+            mon_native::symlink_or_return!(&held, f.path(""));
         } else if kind == "parent" {
             std::fs::rename(f.path("weights"), &held).unwrap();
-            std::os::unix::fs::symlink(&held, f.path("weights")).unwrap();
+            mon_native::symlink_or_return!(&held, f.path("weights"));
         } else if kind == "leaf" {
             std::fs::rename(f.path("cli"), &held).unwrap();
-            std::os::unix::fs::symlink(&held, f.path("cli")).unwrap();
+            mon_native::symlink_or_return!(&held, f.path("cli"));
         } else {
             std::fs::hard_link(f.path("cli"), &held).unwrap();
         }
@@ -404,6 +404,7 @@ fn model_deletion_census_counts_historical_profile_components_without_changing_s
     assert_eq!(before, after);
 }
 
+// Windows refuses to rename the held root that the test substitutes mid-scan.
 #[test]
 #[cfg(unix)]
 fn model_deletion_census_rejects_mid_scan_change_and_root_replacement() {

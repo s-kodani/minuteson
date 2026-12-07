@@ -16,6 +16,8 @@ import type { useMeetingDeletionAvailability } from "./meeting-deletion-availabi
 import { bytesLabel } from "./import-state";
 import { stopAllPlayback } from "./playback-barrier";
 import { deletionAvailability, deletionReviewReason, permitsDeletionRecovery } from "./deletion-review-reason";
+import { runBulk, type BulkRunResult, type BulkTarget } from "./bulk-deletion";
+import { audioBulkSpec } from "./bulk-deletion-specs";
 
 export function useAudioDeletion({ operation, locked, withSavedEdits, onDeleted, onProtectionChange, availability }: {
   operation: DataOperation; locked: boolean;
@@ -34,6 +36,8 @@ export function useAudioDeletion({ operation, locked, withSavedEdits, onDeleted,
   const pageEpoch = useRef(0), [understoodId, setUnderstoodId] = useState<string | null>(null), [includeUnknownId, setIncludeUnknownId] = useState<string | null>(null);
   const completed = useRef<string | null>(null), opened = useRef<string | null>(null);
   const dialog = useRef<HTMLDialogElement>(null), heading = useRef<HTMLHeadingElement>(null), opener = useRef<HTMLElement | null>(null);
+  // まとめての削除の間は、1件ずつの確認の画面と完了の通知を出さない。
+  const bulkActive = useRef(false);
   const s = operation.snapshot, preview = s?.kind === "audio_deletion" ? s.audioDeletionPreview : null, receipt = s?.kind === "audio_deletion" ? s.audioDeletionReceipt : null;
   const listing = operation.audioDeletionListing, protectedNow = rpcBusy || unknown;
   const admission = deletionAvailability(operation.availability);
@@ -93,6 +97,33 @@ export function useAudioDeletion({ operation, locked, withSavedEdits, onDeleted,
       await send(request, now.revision);
     });
   };
+  /** 選んだ会議の音声を、1件ずつの音声削除と同じ確認・受付・記録で順に削除する。確認の画面は出さない。 */
+  const runBulkAudioDeletion = async (targets: readonly BulkTarget[], progress: (done: number) => void, signal: AbortSignal): Promise<BulkRunResult> => {
+    const unstarted = (reason: string): BulkRunResult => ({ succeeded: [], failures: [], notStarted: [...targets], stoppedReason: reason });
+    if (!canReviewNew) return unstarted(reviewUnavailableReason ?? "いまは音声の削除を始められません。");
+    let result: BulkRunResult | null = null;
+    bulkActive.current = true;
+    try {
+      await protect(async () => {
+        result = await runBulk({
+          operation: latest.current.operation, exchange, spec: audioBulkSpec,
+          // 1件ずつの音声削除の完了処理と同じ内容を、完了の受領が置き換わる前に実行する。
+          afterCompleted: async snapshot => {
+            const done = snapshot.audioDeletionReceipt;
+            if (!done || completed.current === snapshot.token) return;
+            completed.current = snapshot.token;
+            if (done.audioDeleted) {
+              latest.current.availability.markAudioDeleted(done.meetingId);
+              void latest.current.onDeleted(done).catch(cause => setError(`音声削除は完了しています。会議一覧を再読込してください: ${String(cause)}`));
+              void latest.current.availability.refresh();
+            }
+            void latest.current.operation.refresh().catch(cause => setError(String(cause)));
+          },
+        }, targets, progress, signal);
+      });
+    } finally { bulkActive.current = false; }
+    return result ?? unstarted("ほかの操作を処理中のため、音声の削除を始められませんでした。");
+  };
   const matchesChoice = (now: DataSnapshot, c: NonNullable<typeof choice.current>) => now.kind === "audio_deletion" && now.revision > c.revision && (c.pending ? now.audioDeletionPreview?.operationId === c.id : now.audioDeletionPreview?.meetingId === c.id);
   const retryUnknown = async () => {
     if (running.current || locked || s?.busy) return;
@@ -122,10 +153,10 @@ export function useAudioDeletion({ operation, locked, withSavedEdits, onDeleted,
     if (!s || s.kind !== "audio_deletion") { setOpen(false); return; }
     if (s.busy || receipt) setOpen(false);
     if (unknown && exchange.reconcile(s, preview?.confirmationId, matchesChoice)) { setError(""); }
-    if (s.phase === "ready" && preview && !rpcBusy && !locked && !unknown && opened.current !== preview.confirmationId) { opened.current = preview.confirmationId; setOpen(true); }
+    if (s.phase === "ready" && preview && !rpcBusy && !locked && !unknown && opened.current !== preview.confirmationId) { opened.current = preview.confirmationId; if (!bulkActive.current) setOpen(true); }
     if (receipt && completed.current !== s.token) {
       completed.current = s.token; setToastEvent(s.token ?? ""); setError("");
-      setToast(receipt.audioDeleted ? "音声だけを削除しました。文字起こし・議事録・下書きは保持しています。音声の再生・解析・再解析はできません。" : "音声削除を開始せず保持して中止しました。部分削除の復元ではありません。");
+      if (!bulkActive.current) setToast(receipt.audioDeleted ? "音声だけを削除しました。文字起こし・議事録・下書きは保持しています。音声の再生・解析・再解析はできません。" : "音声削除を開始せず保持して中止しました。部分削除の復元ではありません。");
       if (receipt.audioDeleted) {
         latest.current.availability.markAudioDeleted(receipt.meetingId);
         void latest.current.onDeleted(receipt).catch(cause => setError(`音声削除は完了しています。会議一覧を再読込してください: ${String(cause)}`));
@@ -147,7 +178,7 @@ export function useAudioDeletion({ operation, locked, withSavedEdits, onDeleted,
     } catch { /* Fail closed on stale confirmation/page/phase. */ }
   }
   return { reviewNew: (id: string) => review(id, false), reviewPending: (id: string) => review(id, true), canReviewNew, canReviewPending, canResolve,
-    canReviewNewId, meetingReviewReason,
+    canReviewNewId, meetingReviewReason, bulkReason: canReviewNew ? null : reviewUnavailableReason, runBulkAudioDeletion,
     noticeWaiting, reviewUnavailableReason, protectedNow, rpcBusy, unknown, open, setOpen, error, toast, toastEvent, setToast, preview, receipt, listing, page, pageBusy, pageError, loadPage,
     understood, setUnderstood: (v: boolean) => setUnderstoodId(v ? preview?.confirmationId ?? null : null), includeUnknown, setIncludeUnknown: (v: boolean) => setIncludeUnknownId(v ? preview?.confirmationId ?? null : null),
     canDelete, targetUnavailableReason, submit, cancel, dismiss, retryUnknown, quit, dialog, heading, opener };

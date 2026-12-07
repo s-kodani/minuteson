@@ -201,7 +201,10 @@ pub trait Suite: Send + Sync {
     #[cfg(target_os = "macos")]
     fn open_bootstrap(&self, config: &Path, legacy: &Path)
         -> Result<Box<dyn BootstrapOps>, String>;
-    fn resident_fixture(&self, script: &str) -> (tempfile::TempDir, PathBuf, ResidentSnapshot);
+    fn resident_fixture(
+        &self,
+        steps: &[mon_test_worker::Step],
+    ) -> (tempfile::TempDir, PathBuf, ResidentSnapshot);
     fn enter_resident(&self, snapshot: ResidentSnapshot) -> Box<dyn std::any::Any>;
 }
 
@@ -560,8 +563,10 @@ pub mod local_engine {
             use super::super::super::{suite, ResidentSnapshot};
             use std::path::PathBuf;
 
-            pub fn fixture(script: &str) -> (tempfile::TempDir, PathBuf, ResidentSnapshot) {
-                suite().resident_fixture(script)
+            pub fn fixture(
+                steps: &[mon_test_worker::Step],
+            ) -> (tempfile::TempDir, PathBuf, ResidentSnapshot) {
+                suite().resident_fixture(steps)
             }
 
             pub struct Admission {

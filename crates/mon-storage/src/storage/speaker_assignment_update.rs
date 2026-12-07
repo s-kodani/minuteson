@@ -354,7 +354,7 @@ impl Storage {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod tests {
     use super::*;
     fn fixture_with_span(sequential: bool) -> (tempfile::TempDir, Storage, Request) {

@@ -1,6 +1,5 @@
 use super::super::fixture::Fixture;
 use super::*;
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 
 #[cfg(target_os = "macos")]
 mod native_history;
@@ -186,7 +185,7 @@ fn activation_database_copy_rebinds_but_changed_ownership_ledgers_are_rejected()
             let retained = path.with_extension("retained");
             std::fs::rename(&path, &retained).unwrap();
             std::fs::copy(&retained, &path).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            mon_native::test_support::set_private(&path, 0o600);
         } else {
             let db = Connection::open(&owner).unwrap();
             db.execute_batch("DROP TRIGGER admission_fixed; DROP TRIGGER admission_retained;")
@@ -281,20 +280,14 @@ fn activation_current_shared_app_parent_preserves_models_and_lost_response_repla
     drop(f.storage);
     drop(f.bootstrap);
     let root = parent.join("current-shared");
-    std::fs::DirBuilder::new()
-        .mode(0o700)
-        .create(&root)
-        .unwrap();
+    mon_native::fs::private_directories(&root, false).unwrap();
     let b = Bootstrap::open(&root, &root).unwrap();
     let storage = b.open_storage().unwrap();
     let meeting = storage.create_meeting("shared source").unwrap();
     std::fs::create_dir_all(root.join("models")).unwrap();
     std::fs::write(root.join("models/model.bin"), b"kept model").unwrap();
     let target = parent.join("shared-target");
-    std::fs::DirBuilder::new()
-        .mode(0o700)
-        .create(&target)
-        .unwrap();
+    mon_native::fs::private_directories(&target, false).unwrap();
     let s = storage
         .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
         .unwrap();
@@ -345,10 +338,7 @@ fn activation_second_move_uses_current_admitted_root_without_restoring_stale_sou
     let storage = b.open_storage().unwrap();
     let added = storage.create_meeting("first target edit").unwrap();
     let target = f._base.path().canonicalize().unwrap().join("second-target");
-    std::fs::DirBuilder::new()
-        .mode(0o700)
-        .create(&target)
-        .unwrap();
+    mon_native::fs::private_directories(&target, false).unwrap();
     let s = storage
         .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
         .unwrap();
@@ -499,7 +489,6 @@ use super::fixture::ChildGuard;
 fn activation_actual_sigkill_before_selection_after_selection_and_after_admission_restarts_safely()
 {
     use std::io::BufRead;
-    use std::os::unix::process::ExitStatusExt;
     for phase in [
         "before_selection",
         "after_selection",
@@ -569,7 +558,9 @@ fn activation_actual_sigkill_before_selection_after_selection_and_after_admissio
             format!("MON_ACTIVATION_READY={checkpoint}")
         );
         child.child.kill().unwrap();
-        assert_eq!(child.child.wait().unwrap().signal(), Some(9));
+        assert!(mon_native::test_support::was_killed(
+            child.child.wait().unwrap()
+        ));
         if let Some(reader) = child.reader.take() {
             reader.join().unwrap();
         }
@@ -651,6 +642,8 @@ fn activation_actual_sigkill_before_selection_after_selection_and_after_admissio
     }
 }
 
+// デバイス番号の変更を許容するのは macOS だけ（mon_native::identity の matches_persistent_identity）
+#[cfg(unix)]
 #[test]
 fn activation_selection_freezes_old_storage_then_cold_start_admits_same_owned_meetings() {
     let f = Fixture::new();

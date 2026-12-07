@@ -3,7 +3,6 @@ use crate::model_inspection::{self, Engine, PackageFile, PackageManifest, Report
 use crate::storage::Storage;
 use std::cell::Cell;
 use std::io::Write;
-use std::os::unix::fs::{symlink, PermissionsExt};
 
 #[test]
 fn guided_model_placement_copies_canonical_manifest_without_touching_sources_and_retries_same_receipt(
@@ -232,19 +231,16 @@ fn verified_copy_is_separate_private_persistent_idempotent_and_not_ai_ready() {
             std::fs::read(&source).unwrap(),
             std::fs::read(&target).unwrap()
         );
-        assert_eq!(
-            target.metadata().unwrap().permissions().mode() & 0o777,
+        mon_native::test_support::assert_private(
+            &target,
             if file.role == Role::Executable {
                 0o700
             } else {
                 0o600
-            }
+            },
         );
     }
-    assert_eq!(
-        package.metadata().unwrap().permissions().mode() & 0o777,
-        0o700
-    );
+    mon_native::test_support::assert_private(&package, 0o700);
     assert!(!f.meetings.path().join("models").exists());
     placement(&f, &token, &crate::test_support::never_cancelled).unwrap();
     assert_eq!(std::fs::read_dir(&models).unwrap().count(), 1);
@@ -391,7 +387,7 @@ fn colliding_package_and_symlink_root_never_overwrite_foreign_data() {
     let token = uuid::Uuid::new_v4().to_string();
     let root = f.app_data.path().join("models");
     std::fs::create_dir(&root).unwrap();
-    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+    mon_native::test_support::set_private(&root, 0o700);
     std::fs::create_dir(root.join(&token)).unwrap();
     let foreign = root.join(&token).join("existing.txt");
     std::fs::write(&foreign, b"preserve me").unwrap();
@@ -400,7 +396,7 @@ fn colliding_package_and_symlink_root_never_overwrite_foreign_data() {
     assert!(!f.storage.list_model_placements().unwrap()[0].placement_recorded);
     let other = fixture();
     let outside = tempfile::tempdir().unwrap();
-    symlink(outside.path(), other.app_data.path().join("models")).unwrap();
+    mon_native::symlink_or_return!(outside.path(), other.app_data.path().join("models"));
     assert!(placement(
         &other,
         &uuid::Uuid::new_v4().to_string(),
@@ -435,6 +431,8 @@ fn successful_retry_revalidates_target_and_metadata_corruption_is_rejected() {
     let reopened = Storage::open(f.meetings.path().into()).unwrap();
     assert!(reopened.list_model_placements().is_err());
 }
+// Windows refuses to rename a source file that the copy holds open.
+#[cfg(unix)]
 #[test]
 fn source_substitution_during_copy_preserves_source_and_never_commits_placement() {
     let f = fixture();

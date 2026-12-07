@@ -567,6 +567,6 @@ pub(in crate::storage::deletion) fn audit_source(json: &str) -> Result<String, S
     }
     Ok(record.source_operation)
 }
-#[cfg(all(any(test, feature = "test-support"), unix))]
+#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 #[path = "../../storage_integration_tests/retained/deletion/audio_renewal_tests.rs"]
 pub(in crate::storage) mod tests;

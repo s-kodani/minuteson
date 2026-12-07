@@ -26,6 +26,8 @@ export interface CaptureMeeting {
   createdAt: number;
   updatedAt: number;
   lockVersion: number;
+  /** `list_meetings` だけが返す音声の長さ（マイクロ秒）。音声がない・読み取れないときは null。 */
+  audioDurationUs?: number | null;
 }
 
 /** State is shared with the view's protection rules before action dependencies

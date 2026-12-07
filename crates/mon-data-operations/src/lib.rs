@@ -6,7 +6,7 @@
 
 pub(crate) use mon_core::observation as operation_observation;
 pub(crate) use mon_storage::storage;
-#[cfg(any(test, all(unix, feature = "test-support")))]
+#[cfg(any(test, all(any(unix, windows), feature = "test-support")))]
 pub(crate) use mon_storage::test_support;
 
 pub mod data_controller;

@@ -1,8 +1,6 @@
-#[cfg(unix)]
 pub mod markdown;
+pub use mon_storage::test_support::fake_worker;
 pub use mon_storage::test_support::never_cancelled;
-#[cfg(unix)]
-pub use mon_storage::test_support::worker_script;
 
 /// The storage speaker completion fixture, with the resident runtime that this
 /// crate prepares for it.

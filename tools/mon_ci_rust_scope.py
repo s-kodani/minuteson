@@ -12,6 +12,8 @@ KNOWN_NON_LIBRARY = {
     "mon-contracts": {("export-schema", "bin")},
     "mon-capture-ffi": {("build-script-build", "custom-build")},
     "mon-update-verify": {("mon-update-verify", "bin")},
+    # The fake worker that tests install; its library holds the installer and the steps.
+    "mon-test-worker": {("mon-test-worker", "bin")},
 }
 LIBRARY_KINDS = {"lib", "rlib", "staticlib", "cdylib"}
 VENDORED = "third-party/vendor/flacenc-0.5.1/Cargo.toml"

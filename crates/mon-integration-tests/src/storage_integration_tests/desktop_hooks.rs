@@ -368,8 +368,11 @@ impl Suite for Real {
         )?)))
     }
 
-    fn resident_fixture(&self, script: &str) -> (tempfile::TempDir, PathBuf, ResidentSnapshot) {
-        mon_processing::local_engine::resident::test_support::fixture(script)
+    fn resident_fixture(
+        &self,
+        steps: &[mon_test_worker::Step],
+    ) -> (tempfile::TempDir, PathBuf, ResidentSnapshot) {
+        mon_processing::local_engine::resident::test_support::fixture(steps)
     }
 
     fn enter_resident(&self, snapshot: ResidentSnapshot) -> Box<dyn std::any::Any> {

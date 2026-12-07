@@ -445,22 +445,19 @@ mod tests {
         assert!(page.status.storage_error.is_some());
         assert_eq!(page.entries[1].id, 2);
     }
-    #[cfg(unix)]
     #[test]
     fn internal_logs_never_reads_symlinks_or_removes_unknown_files() {
-        use std::os::unix::fs::symlink;
         let root = tempfile::tempdir().unwrap();
         let other = tempfile::tempdir().unwrap();
         let external = other.path().join("private");
         std::fs::write(&external, b"secret").unwrap();
-        symlink(
+        mon_native::symlink_or_return!(
             &external,
             root.path().join(format!(
                 "mon-log-1000000000000-{}.jsonl",
                 uuid::Uuid::new_v4()
-            )),
-        )
-        .unwrap();
+            ))
+        );
         std::fs::write(root.path().join("unowned.txt"), b"keep").unwrap();
         let mut store = Store::open(root.path().into()).unwrap();
         store.append(entry("safe")).unwrap();

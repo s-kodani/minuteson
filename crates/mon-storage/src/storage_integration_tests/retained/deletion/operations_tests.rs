@@ -579,7 +579,7 @@ pub(in crate::storage) fn directory_request_removes_changed_unknown_files_withou
     .unwrap();
     let outside = f.storage.root().join("outside.txt");
     std::fs::write(&outside, b"KEEP OUTSIDE").unwrap();
-    std::os::unix::fs::symlink(&outside, f.audio.parent().unwrap().join("external-link")).unwrap();
+    mon_native::symlink_or_return!(&outside, f.audio.parent().unwrap().join("external-link"));
     let before_pages: i64 = f
         .storage
         .connection

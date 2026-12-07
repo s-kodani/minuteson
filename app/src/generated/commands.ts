@@ -109,6 +109,9 @@ export interface CommandArguments {
   "list_meetings": Record<string, never>;
   "get_meeting": { "id": string };
   "rename_meeting": { "id": string; "title": string; "expectedLockVersion": number };
+  "list_meeting_tags": Record<string, never>;
+  "add_meeting_tag": { "meetingId": string; "name": string };
+  "remove_meeting_tag": { "meetingId": string; "name": string };
   "get_current_analysis": { "meetingId": string };
   "consolidate_transcript": { "request": unknown };
   "get_voice_matching_preferences": Record<string, never>;
@@ -1962,8 +1965,8 @@ export const commandContracts = {
     "async": true,
     "arguments": [],
     "response": {
-      "type": "Result<Vec<Meeting>,mon_contracts::AppError>",
-      "ok": "Vec<Meeting>",
+      "type": "Result<Vec<MeetingListItem>,mon_contracts::AppError>",
+      "ok": "Vec<MeetingListItem>",
       "error": "mon_contracts::AppError"
     }
   },
@@ -2008,6 +2011,59 @@ export const commandContracts = {
     "response": {
       "type": "Result<Meeting,mon_contracts::AppError>",
       "ok": "Meeting",
+      "error": "mon_contracts::AppError"
+    }
+  },
+  "list_meeting_tags": {
+    "async": true,
+    "arguments": [],
+    "response": {
+      "type": "Result<storage::meeting_tags::MeetingTags,mon_contracts::AppError>",
+      "ok": "storage::meeting_tags::MeetingTags",
+      "error": "mon_contracts::AppError"
+    }
+  },
+  "add_meeting_tag": {
+    "async": false,
+    "arguments": [
+      {
+        "name": "meeting_id",
+        "wireName": "meetingId",
+        "type": "String",
+        "optional": false
+      },
+      {
+        "name": "name",
+        "wireName": "name",
+        "type": "String",
+        "optional": false
+      }
+    ],
+    "response": {
+      "type": "Result<storage::meeting_tags::MeetingTags,mon_contracts::AppError>",
+      "ok": "storage::meeting_tags::MeetingTags",
+      "error": "mon_contracts::AppError"
+    }
+  },
+  "remove_meeting_tag": {
+    "async": false,
+    "arguments": [
+      {
+        "name": "meeting_id",
+        "wireName": "meetingId",
+        "type": "String",
+        "optional": false
+      },
+      {
+        "name": "name",
+        "wireName": "name",
+        "type": "String",
+        "optional": false
+      }
+    ],
+    "response": {
+      "type": "Result<storage::meeting_tags::MeetingTags,mon_contracts::AppError>",
+      "ok": "storage::meeting_tags::MeetingTags",
       "error": "mon_contracts::AppError"
     }
   },

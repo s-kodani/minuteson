@@ -129,6 +129,12 @@ impl Purpose {
         }
     }
 }
+/// The working directory every worker starts in, for tests that check it.
+#[cfg(any(test, feature = "test-support"))]
+pub fn worker_directory() -> PathBuf {
+    default_directory()
+}
+
 fn default_directory() -> PathBuf {
     // ワーカーの起動は、会議やモデルを保存するパスの長さに依存させない。
     #[cfg(windows)]
@@ -213,10 +219,12 @@ mod tests {
             );
         }
     }
-    #[cfg(unix)]
     #[test]
     fn spawned_child_cannot_read_parent_secrets_and_defaults_do_not_inherit_io() {
-        let mut command = Command::new("/usr/bin/env");
+        use mon_test_worker::{install, Step};
+        let dir = tempfile::tempdir().unwrap();
+        let environment = install(dir.path(), "print-environment", &[Step::PrintEnvironment]);
+        let mut command = Command::new(&environment);
         command.env("TOKEN", "secret");
         configure(&mut command, Purpose::SystemTool);
         command.stdout(Stdio::piped());
@@ -225,18 +233,34 @@ mod tests {
         let text = String::from_utf8(output.stdout).unwrap();
         assert!(!text.contains("secret"));
         assert!(text.contains("LC_ALL=C"));
-        let mut quiet = Command::new("/bin/sh");
+        let quiet_worker = install(
+            dir.path(),
+            "quiet-worker",
+            &[
+                Step::RequireCwd {
+                    path: default_directory(),
+                    code: 3,
+                },
+                Step::RequireEmptyStdin { code: 4 },
+                Step::Stdout {
+                    text: "hidden
+"
+                    .into(),
+                },
+                Step::Stderr {
+                    text: "hidden
+"
+                    .into(),
+                },
+            ],
+        );
+        let mut quiet = Command::new(&quiet_worker);
         configure(&mut quiet, Purpose::Capture);
-        let output = quiet
-            .args([
-                "-c",
-                "test \"$PWD\" = / && ! read value; echo hidden; echo hidden >&2",
-            ])
-            .output()
-            .unwrap();
+        let output = quiet.output().unwrap();
         assert!(output.status.success());
         assert!(output.stdout.is_empty() && output.stderr.is_empty());
-        let mut protocol = Command::new("/bin/cat");
+        let echo = install(dir.path(), "echo-stdin", &[Step::CopyStdin]);
+        let mut protocol = Command::new(&echo);
         configure(&mut protocol, Purpose::Resident);
         let mut child = protocol.spawn().unwrap();
         assert!(child.stdin.take().is_some() && child.stdout.take().is_some());

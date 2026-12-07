@@ -1,10 +1,10 @@
 use crate::storage::{with_test_database, Storage};
 use rusqlite::params;
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub use crate::storage::minutes_prompt_preferences::MinutesPromptPreferences;
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub fn table_count(storage: &Storage, table: &str) -> i64 {
     with_test_database(storage, |db| {
         db.query_row(
@@ -16,7 +16,7 @@ pub fn table_count(storage: &Storage, table: &str) -> i64 {
     })
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub fn minutes_markdown_count(storage: &Storage, meeting: &str) -> i64 {
     with_test_database(storage, |db| {
         db.query_row(
@@ -28,7 +28,7 @@ pub fn minutes_markdown_count(storage: &Storage, meeting: &str) -> i64 {
     })
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub fn minutes_draft_count(storage: &Storage) -> i64 {
     with_test_database(storage, |db| {
         db.query_row(
@@ -40,7 +40,7 @@ pub fn minutes_draft_count(storage: &Storage) -> i64 {
     })
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub fn asset_relative_path(storage: &Storage, asset: &str) -> String {
     with_test_database(storage, |db| {
         db.query_row(
@@ -52,7 +52,7 @@ pub fn asset_relative_path(storage: &Storage, asset: &str) -> String {
     })
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub fn corrupt_minutes_prompt_preferences(storage: &Storage) {
     with_test_database(storage, |db| {
         db.execute(

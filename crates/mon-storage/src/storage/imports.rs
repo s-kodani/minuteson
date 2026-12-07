@@ -89,7 +89,7 @@ impl Storage {
         options: &ImportOptions,
     ) -> Result<(ImportSnapshot, bool), String> {
         info.validate()?;
-        options.validate()?;
+        options.validate_requested()?;
         let title = title.trim();
         if title.is_empty()
             || title.chars().count() > 200

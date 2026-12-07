@@ -1,6 +1,8 @@
 import { lazy, useState, type ComponentProps, type FormEvent, type ReactNode, type RefObject } from "react";
 import { IconButton } from "../action-icon";
 import { CommonModal } from "../common-modal";
+import { MeetingTagsInline } from "../meeting-tags";
+import type { TagCount } from "../meeting-tags-state";
 import { RowMenu } from "../row-menu";
 import type { useSavedNavigation } from "../saved-navigation";
 import { IssueNotice } from "../toast";
@@ -79,15 +81,17 @@ export interface MeetingEditorHeaderProps {
   onSwitchTab: (tab: DetailTab) => void;
   rename: { opener: RefObject<HTMLButtonElement | null>; locked: boolean; open: () => void };
   menu: { content: ReactNode; onOpenChange: (open: boolean) => void };
+  tags: { attached: readonly string[]; registry: readonly TagCount[]; locked: boolean };
 }
 
-export function MeetingEditorHeader({ meeting, meetingError, activeTab, navigationLocked, onSwitchTab, rename, menu }: MeetingEditorHeaderProps) {
+export function MeetingEditorHeader({ meeting, meetingError, activeTab, navigationLocked, onSwitchTab, rename, menu, tags }: MeetingEditorHeaderProps) {
   return <>
     <div className="meeting-detail-status">
       <div><div className="meeting-title-row">
         <h1 title={meeting.title}>{meeting.title}</h1>
         <IconButton ref={rename.opener} label="会議名を変更" icon="edit" disabled={rename.locked} onClick={rename.open} />
-      </div><p className="lead">作成 {new Date(meeting.createdAt).toLocaleString("ja-JP")}</p></div>
+      </div><div className="lead meeting-detail-meta"><p>作成 {new Date(meeting.createdAt).toLocaleString("ja-JP")}</p>
+        <MeetingTagsInline meetingId={meeting.id} attached={tags.attached} registry={tags.registry} locked={tags.locked} /></div></div>
       <IssueNotice scope="main" type="meeting-operation" label="会議の操作" message={meetingError} />
     </div>
     <div className="meeting-detail-navigation">

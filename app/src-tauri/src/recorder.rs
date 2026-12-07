@@ -1294,12 +1294,13 @@ mod tests {
     }
 
     #[test]
-    #[cfg(unix)]
     fn notification_owner_does_not_hold_capture_or_child_lock_while_reader_is_busy() {
         let temp = tempfile::tempdir().unwrap();
-        let output = temp.path().canonicalize().unwrap();
+        let output = mon_native::test_support::physical_path(temp.path());
         // A reaped no-op process, not a recording helper or product app.
-        let mut child = Command::new("/usr/bin/true").spawn().unwrap();
+        let workers = tempfile::tempdir().unwrap();
+        let noop = mon_test_worker::install(workers.path(), "noop", &[]);
+        let mut child = Command::new(&noop).spawn().unwrap();
         child.wait().unwrap();
         let child = Arc::new(Mutex::new(child));
         let reader = Arc::new(Mutex::new(
@@ -1319,6 +1320,8 @@ mod tests {
                 input_status: reader.clone(),
                 selection_revision: 0,
                 microphone_uid: None,
+                #[cfg(windows)]
+                _job: mon_native::windows_job::Job::new().unwrap(),
             })),
             Mutex::new(()),
         );

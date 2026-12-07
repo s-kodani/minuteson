@@ -262,6 +262,66 @@ fn audio_scope_cache_reads_under_the_readonly_fence_without_allowing_writes() {
     });
 }
 
+#[test]
+fn meeting_list_items_carry_the_audio_duration_without_changing_meetings() {
+    let temp = tempfile::tempdir().unwrap();
+    let storage = Storage::open(temp.path().join("data")).unwrap();
+    let recorded = backup::archive::tests::meeting(&storage, "list-duration-recorded");
+    let empty = storage.create_meeting("音声のない会議").unwrap().id;
+    let removed = backup::archive::tests::meeting(&storage, "list-duration-file-removed");
+    std::fs::remove_file(audio_path(&storage, &removed)).unwrap();
+
+    let items = storage.list_meeting_items().unwrap();
+    // 並びと会議の内容は list_meetings と同じで、長さだけが横に付く。
+    assert_eq!(
+        items.iter().map(|item| &item.meeting).collect::<Vec<_>>(),
+        storage.list_meetings().unwrap().iter().collect::<Vec<_>>()
+    );
+    let duration = |id: &str| {
+        items
+            .iter()
+            .find(|item| item.meeting.id == id)
+            .unwrap()
+            .audio_duration_us
+    };
+    assert_eq!(
+        duration(&recorded),
+        Some(
+            storage
+                .meeting_audio_summary(&recorded)
+                .unwrap()
+                .duration_us
+        )
+    );
+    assert!(duration(&recorded).unwrap() > 0);
+    assert_eq!(duration(&empty), None);
+    // 音声ファイルの欠損は診断が示す。一覧はファイルを開かず、記録の長さを返す。
+    assert_eq!(
+        duration(&removed),
+        Some(storage.canonical_audio_plan(&removed).unwrap().tracks[0].end_us)
+    );
+    assert!(diagnostics(&storage)
+        .iter()
+        .any(|item| item["meetingId"] == removed && item["reason"] == "audio_missing"));
+
+    let wire = serde_json::to_value(&items).unwrap();
+    let row = wire
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == recorded)
+        .unwrap();
+    assert_eq!(row["audioDurationUs"], duration(&recorded).unwrap());
+    assert!(row.get("lockVersion").is_some() && row.get("sourceType").is_some());
+    let none = wire
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == empty)
+        .unwrap();
+    assert!(none["audioDurationUs"].is_null());
+}
+
 #[cfg(feature = "test-support")]
 pub(in crate::storage) fn missing_completed_audio_is_scoped_and_documents_stay_writable() {
     let temp = tempfile::tempdir().unwrap();
@@ -286,6 +346,26 @@ pub(in crate::storage) fn missing_completed_audio_is_scoped_and_documents_stay_w
     assert!(!items
         .iter()
         .any(|item| item["meetingId"] == good || item["meetingId"] == deleted));
+    // 会議一覧の音声の長さ: 使える音声は値を持ち、削除した音声は None。
+    // ファイルが欠けた会議は一覧では長さを持つ（欠損は診断が示し、画面は「—」にする）。
+    let durations = |storage: &Storage| {
+        storage
+            .list_meeting_items()
+            .unwrap()
+            .into_iter()
+            .map(|item| (item.meeting.id, item.audio_duration_us))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let listed = durations(&storage);
+    assert_eq!(
+        listed[&good],
+        Some(storage.meeting_audio_summary(&good).unwrap().duration_us)
+    );
+    assert_eq!(
+        listed[&missing],
+        Some(storage.canonical_audio_plan(&missing).unwrap().tracks[0].end_us)
+    );
+    assert_eq!(listed[&deleted], None);
     assert!(storage.meeting_audio_summary(&good).is_ok());
     assert!(storage
         .meeting_audio_summary(&missing)

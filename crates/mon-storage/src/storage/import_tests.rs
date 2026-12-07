@@ -854,7 +854,6 @@ fn ready_import_metadata_and_track_roles_are_immutable_and_scoped() {
     assert!(!row.contains("path"));
 }
 
-#[cfg(unix)]
 #[test]
 fn import_symlink_paths_and_cleanup_links_never_touch_external_audio() {
     let root = tempfile::tempdir().unwrap();
@@ -863,7 +862,7 @@ fn import_symlink_paths_and_cleanup_links_never_touch_external_audio() {
     let (snapshot, base, _) = pending(&s, "link");
     let external = outside.path().join("original.wav");
     std::fs::rename(base.join("original.wav"), &external).unwrap();
-    std::os::unix::fs::symlink(&external, base.join("original.wav")).unwrap();
+    mon_native::symlink_or_return!(&external, base.join("original.wav"));
     assert!(s.finalize_audio_import(&snapshot.id).is_err());
     s.fail_audio_import(&snapshot.id, "failed", "symlink")
         .unwrap();
@@ -1232,12 +1231,34 @@ fn native_import_all_formats_are_content_detected_and_survive_external_source_mo
 fn initial_import_rejects_out_of_range_speaker_counts_before_saving() {
     let root = tempfile::tempdir().unwrap();
     let s = Storage::open(root.path().into()).unwrap();
-    for count in [0, 101, u32::MAX] {
+    for count in [0, 51, u32::MAX] {
         let configured = audio_import::ImportOptions {
             num_speakers: Some(count),
         };
-        assert!(configured.validate().is_err());
+        assert!(configured.validate_requested().is_err());
+        let bytes = wav();
+        let source = Fingerprint {
+            path: s.root.join("not-permanent.wav"),
+            size: bytes.len() as u64,
+            sha256: mon_core::hash::sha256_hex(&bytes),
+        };
+        assert!(s
+            .begin_audio_import_configured(
+                "上限超過",
+                "count-limit",
+                "meeting.wav",
+                &source,
+                &info(),
+                &configured,
+            )
+            .is_err());
     }
+    // 以前の上限（100人）で保存された指定は、読み取りでは受け入れる。
+    let stored = audio_import::ImportOptions {
+        num_speakers: Some(70),
+    };
+    assert!(stored.validate().is_ok());
+    assert!(stored.validate_requested().is_err());
     let configured = audio_import::ImportOptions {
         num_speakers: Some(5),
     };

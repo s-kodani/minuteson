@@ -37,6 +37,7 @@ export function AudioImportPanel({locked,recordingActive,visible,overlayHost,mod
   const [readFailure]=useState(()=>backgroundReadFailure("audio_import_status"));
   const [title,setTitle]=useState("");
   const [numSpeakers,setNumSpeakers]=useState<number|null>(null);
+  const [speakerInvalid,setSpeakerInvalid]=useState(false);
   const [hover,setHover]=useState(false);
   const scope=useSettingsModalScope();
   const ownDialog=useRef<HTMLDialogElement>(null),dialog=scope?.dialog??ownDialog,opener=useRef<HTMLElement|null>(null);
@@ -198,9 +199,9 @@ export function AudioImportPanel({locked,recordingActive,visible,overlayHost,mod
 
       {openFailed&&snapshot?.saved&&<button type="button" onClick={()=>void openSaved(snapshot.saved!.meetingId)}>保存した会議を開く</button>}
       <fieldset disabled={disabled||!!snapshot?.saved}><label><span className="import-field-label">会議名</span><input value={title} maxLength={200} onChange={e=>setTitle(e.target.value)}/></label>
-        <div className="speaker-count-fields"><SpeakerCountSelect label="会議全体の話者数" help="人数が分かる場合は指定すると、自動推定による話者の増えすぎを抑えられます。この音声の初回の話者分離に適用します。" value={numSpeakers} onChange={setNumSpeakers}/></div>
+        <div className="speaker-count-fields"><SpeakerCountSelect key={snapshot?.token} label="会議全体の話者数" help="人数が分かる場合は指定すると、自動推定による話者の増えすぎを抑えられます。この音声の初回の話者分離に適用します。" value={numSpeakers} onChange={setNumSpeakers} onInvalidChange={setSpeakerInvalid}/></div>
       </fieldset>
-      <div className="analysis-actions"><button type="button" disabled={disabled||modelCleanupActive||!canStartImport(snapshot,title,recordingActive)} onClick={()=>void start()}>取り込む</button><button type="button" className="small-secondary" disabled={disabled||modelCleanupActive} onClick={()=>void select(null)}>音声を選び直す</button>{snapshot?.busy&&<button type="button" className="stop-button" disabled={busy||snapshot.phase==="cancelling"} onClick={()=>void cancel()}>取り込みを取り消す</button>}<IconButton label="閉じる" icon="close" type="button" className="small-secondary" disabled={busy||!!snapshot?.busy} data-dialog-cancel onClick={()=>void close()} /></div>
+      <div className="analysis-actions"><button type="button" disabled={disabled||modelCleanupActive||speakerInvalid||!canStartImport(snapshot,title,recordingActive)} onClick={()=>void start()}>取り込む</button><button type="button" className="small-secondary" disabled={disabled||modelCleanupActive} onClick={()=>void select(null)}>音声を選び直す</button>{snapshot?.busy&&<button type="button" className="stop-button" disabled={busy||snapshot.phase==="cancelling"} onClick={()=>void cancel()}>取り込みを取り消す</button>}<IconButton label="閉じる" icon="close" type="button" className="small-secondary" disabled={busy||!!snapshot?.busy} data-dialog-cancel onClick={()=>void close()} /></div>
     </ScopedModal>
   </>;
 }

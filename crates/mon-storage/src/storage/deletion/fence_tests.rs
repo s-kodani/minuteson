@@ -38,7 +38,7 @@ impl Fixture {
         storage
             .register_ready_meeting_asset(
                 &meeting,
-                file.strip_prefix(storage.root()).unwrap(),
+                &mon_native::test_support::slash(file.strip_prefix(storage.root()).unwrap()),
                 "audio/flac",
             )
             .unwrap();
@@ -596,7 +596,9 @@ fn deletion_fence_writer_cannot_adopt_another_operation_or_changed_root() {
         assert!(db.execute_batch("DELETE FROM meetings WHERE 0").is_err());
     }
     let root = f.storage.root().to_owned();
-    std::fs::rename(&root, f.base.path().join("original-root")).unwrap();
+    if !mon_native::test_support::rename_substitution(&root, f.base.path().join("original-root")) {
+        return;
+    }
     std::fs::create_dir(&root).unwrap();
     {
         let mut db = f.storage.connection.lock().unwrap();
@@ -709,7 +711,6 @@ fn deletion_fence_keep_checkpoint_child_fixture() {
 #[test]
 fn deletion_fence_sigkill_before_and_after_keep_commit_preserves_all_data_and_correct_startup_gate()
 {
-    use std::os::unix::process::ExitStatusExt;
     for phase in ["beforeCommit", "committed"] {
         let base = tempfile::tempdir().unwrap();
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
@@ -738,7 +739,7 @@ fn deletion_fence_sigkill_before_and_after_keep_commit_preserves_all_data_and_co
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         child.kill().unwrap();
-        assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+        assert!(mon_native::test_support::was_killed(child.wait().unwrap()));
         let (root, operation, meeting, other): (PathBuf, String, String, String) =
             serde_json::from_slice(&std::fs::read(ready).unwrap()).unwrap();
         assert!(root

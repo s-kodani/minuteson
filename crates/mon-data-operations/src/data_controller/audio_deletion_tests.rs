@@ -533,7 +533,9 @@ fn ancestral_remaining_path(long: bool) {
         .strip_prefix(f.audio.storage.root())
         .unwrap()
         .to_str()
-        .unwrap();
+        .unwrap()
+        .replace(std::path::MAIN_SEPARATOR, "/");
+    let relative = relative.as_str();
     assert_eq!(relative.len() > 256, long);
     assert!(page.entries.iter().any(|e| e.relative_path == relative
         && matches!(
@@ -751,7 +753,7 @@ fn audio_controller_remaining_availability_reappearance_and_unsafe_links() {
         let outside = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(outside.path(), b"OUTSIDE AUDIO MUST SURVIVE").unwrap();
         if unsafe_link {
-            std::os::unix::fs::symlink(outside.path(), &f.audio.path).unwrap();
+            mon_native::symlink_or_return!(outside.path(), &f.audio.path);
         } else {
             std::fs::write(&f.audio.path, b"RETURNED BEFORE AVAILABILITY").unwrap();
         }

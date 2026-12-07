@@ -41,14 +41,16 @@ button:disabled { opacity:.5; }
 .meeting-search { width:min(340px,100%); padding:10px 14px; border:1px solid var(--border); border-radius:8px; font:inherit; }
 .draft-meeting-tools { margin-top:16px; font-size:13px; color:var(--muted); }
 .draft-meeting-tools>summary,.meeting-row-actions>summary { cursor:pointer; }
+.meeting-table-frame:focus-visible { outline:3px solid var(--focus); outline-offset:2px; }
 .meeting-table-frame { margin-top:20px; border:1px solid var(--border); border-radius:12px; overflow:auto; }
-.meeting-table { width:100%; border-collapse:collapse; font-size:13px; background:var(--surface); }
+.meeting-table { width:100%; min-width:720px; border-collapse:collapse; font-size:13px; background:var(--surface); }
 .meeting-table th { text-align:left; padding:14px 20px; font-size:12px; font-weight:500; color:var(--muted); background:var(--background); }
 .meeting-table td { padding:19px 20px; border-top:1px solid var(--border); vertical-align:middle; }
 .meeting-table tbody tr:hover { background:var(--background); }
 .meeting-name { padding:0; min-height:24px; background:transparent; border:0; color:var(--text); font-size:15px; font-weight:650; text-align:left; white-space:normal; }
 .meeting-name:hover:not(:disabled) { color:var(--primary-strong); }
 .meeting-date { color:var(--muted); white-space:nowrap; }
+.meeting-duration { color:var(--muted); white-space:nowrap; font-variant-numeric:tabular-nums; }
 .meeting-table .state-pill { border-radius:6px; padding:2px 8px; font-weight:500; white-space:nowrap; }
 .meeting-row-actions>summary { list-style:none; min-width:32px; text-align:center; font-size:20px; }
 .meeting-row-actions>summary::-webkit-details-marker { display:none; }
@@ -442,8 +444,28 @@ button:disabled { opacity:.5; }
 .heading-with-info { gap:8px; }
 .analysis-card>.heading-with-info h2 { font-size:17px; }
 .speaker-count-fields { display:flex; flex-wrap:wrap; gap:12px; margin:16px 0; }
-.speaker-count-fields>label { display:grid; gap:8px; min-width:140px; max-width:100%; font-size:13px; line-height:20px; color:var(--secondary-text); }
-.speaker-count-fields select { width:100%; }
+/* 会議全体の話者数（speaker-count-select.tsx）。「自動」と1〜10はラジオのタイル、11〜50は数字の入力欄。 */
+.speaker-count-fields > .info-field.speaker-count-picker { flex:1 1 100%; min-width:0; }
+.speaker-count-picker .heading-with-info > .speaker-count-label { margin:0; }
+.speaker-count-tiles { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:8px; min-width:0; }
+.speaker-count-picker .speaker-count-tile { position:relative; display:flex; align-items:center; justify-content:center; min-height:40px; margin:0; padding:0 4px; border:1px solid var(--input-border); border-radius:8px; background:var(--surface); color:var(--text); font-size:14px; font-weight:500; line-height:20px; cursor:pointer; user-select:none; }
+.speaker-count-picker .speaker-count-tile[data-auto] { grid-column:span 2; }
+.speaker-count-picker .speaker-count-tile > input { position:absolute; inset:0; width:100%; height:100%; min-height:0; margin:0; padding:0; border:0; opacity:0; cursor:inherit; }
+.speaker-count-picker .speaker-count-tile:hover:has(> input:not(:disabled):not(:checked)) { border-color:var(--muted); }
+.speaker-count-picker .speaker-count-tile:has(> input:checked) { background:var(--primary); border-color:var(--primary); color:var(--on-primary); font-weight:650; }
+.speaker-count-picker .speaker-count-tile:has(> input:focus-visible) { outline:2px solid var(--focus); outline-offset:2px; }
+.speaker-count-picker .speaker-count-tile:has(> input:disabled) { opacity:.5; cursor:not-allowed; }
+.speaker-count-number { grid-column:1 / -1; display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; margin-top:4px; }
+.speaker-count-picker .speaker-count-number > label { margin:0; font-size:13px; font-weight:400; line-height:20px; color:var(--secondary-text); }
+.speaker-count-number-field { display:inline-flex; align-items:center; gap:8px; min-width:0; color:var(--secondary-text); }
+.speaker-count-picker .speaker-count-number-field > input { width:96px; min-width:0; min-height:40px; padding:9px 12px; border:1px solid var(--input-border); border-radius:8px; background:var(--surface); color:var(--text); font:inherit; font-size:14px; line-height:20px; font-variant-numeric:tabular-nums; }
+.speaker-count-picker .speaker-count-number[data-active] .speaker-count-number-field > input { border-color:var(--primary); background:var(--selection); box-shadow:inset 0 0 0 1px var(--primary); color:var(--primary-strong); font-weight:650; }
+.speaker-count-picker .speaker-count-number[data-invalid] .speaker-count-number-field > input { border-color:var(--danger-text); box-shadow:inset 0 0 0 1px var(--danger-text); }
+.speaker-count-picker .speaker-count-number-field > input:disabled { opacity:.5; cursor:not-allowed; }
+.speaker-count-picker .speaker-count-number-field > input:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+.speaker-count-picker .speaker-count-error { margin:0; font-size:13px; line-height:1.6; color:var(--danger-text); overflow-wrap:anywhere; }
+.speaker-count-picker .speaker-count-hint { margin:0; font-size:12px; line-height:1.6; color:var(--muted); overflow-wrap:anywhere; }
+@media(forced-colors:active) { .speaker-count-picker .speaker-count-tile:has(> input:checked) { outline:2px solid Highlight; } }
 .info-popover-head { align-items:center; }
 .info-popover .info-popover-head h3 { margin:0; }
 .version-row { flex-wrap:wrap; gap:12px; }

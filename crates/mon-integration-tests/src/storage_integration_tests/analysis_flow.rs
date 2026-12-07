@@ -7,7 +7,7 @@ use mon_storage::test_support::{
     analysis_flow::*, diarization::extraction_fixture, speaker_completion::UtteranceEdit,
     voice::SpeakerNameEdit,
 };
-use std::os::unix::fs::PermissionsExt;
+use mon_test_worker::Step;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 mod regeneration;
@@ -24,16 +24,20 @@ fn pending_fixture(root: &Path) -> (Storage, String) {
     p.standard.model_path = w.model.path.to_str().unwrap().into();
     p.standard.threads = 1;
     s.save_analysis_preferences(0, p).unwrap();
-    let cli = root.join("sherpa-cli");
-    std::fs::write(
-        &cli,
-        format!(
-            "#!/bin/sh\nif test -f '{}'; then exit 42; fi\nprintf '0.000 -- 4.000 speaker_00\\n'\n",
-            root.join("fail-diarization").display()
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let fail = Step::ExitIfExists {
+        path: root.join("fail-diarization"),
+        code: 42,
+    };
+    let cli = mon_test_worker::install(
+        root,
+        "sherpa-cli",
+        &[
+            fail.clone(),
+            Step::Stdout {
+                text: "0.000 -- 4.000 speaker_00\n".into(),
+            },
+        ],
+    );
     let seg = root.join("seg.onnx");
     let emb = root.join("emb.onnx");
     std::fs::write(&seg, b"segmentation").unwrap();
@@ -63,15 +67,19 @@ fn pending_fixture(root: &Path) -> (Storage, String) {
         "{}\nStarted\n0.000 -- 4.000 speaker_00\n",
         engine.expected_header(None)
     );
-    let quoted = output.replace('\'', "'\\''");
-    std::fs::write(
+    // The header echoes the speaker count that the product passes.
+    mon_test_worker::set_steps(
         &cli,
-        format!(
-            "#!/bin/sh\nif test -f '{}'; then exit 42; fi\ncount=-1\nfor arg in \"$@\"; do case \"$arg\" in --clustering.num-clusters=*) count=${{arg#*=}};; esac; done\nprintf '%s' '{quoted}' | /usr/bin/sed \"s/num_clusters=-1/num_clusters=$count/\"\n",
-            root.join("fail-diarization").display()
-        ),
-    )
-    .unwrap();
+        &[
+            fail,
+            Step::Stdout {
+                text: output.replace(
+                    "num_clusters=-1",
+                    "num_clusters={arg:--clustering.num-clusters=}",
+                ),
+            },
+        ],
+    );
     let mut p = DiarizationPreferences::default();
     p.standard.executable_path = cli.to_str().unwrap().into();
     p.standard.segmentation_model_path = seg.to_str().unwrap().into();

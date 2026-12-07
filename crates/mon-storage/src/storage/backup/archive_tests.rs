@@ -368,3 +368,167 @@ fn archive_rejects_wrong_paths_and_audio_even_with_recomputed_hashes() {
     pack(&bad, &m, &data);
     assert!(read(&mut File::open(bad).unwrap(), out.path(), &|| false).is_err());
 }
+
+fn repack(
+    archive: &VerifiedArchive,
+    dir: &Path,
+    name: &str,
+    (format, schema): (u32, usize),
+    edit: impl FnOnce(&mut Value),
+) -> PathBuf {
+    let mut manifest = archive.manifest.clone();
+    manifest.format_version = format;
+    manifest.schema_version = schema;
+    let mut all = payloads(archive);
+    let mut contents: Value = serde_json::from_slice(&all[0]).unwrap();
+    edit(&mut contents);
+    all[0] = serde_json::to_vec(&contents).unwrap();
+    manifest.entries[0].size = all[0].len() as u64;
+    manifest.entries[0].sha256 = mon_core::hash::sha256_hex(&all[0]);
+    let path = dir.join(name);
+    pack(&path, &manifest, &all);
+    path
+}
+
+fn restore_into(target: &Storage, path: &Path) -> Result<Vec<String>, String> {
+    let selection = target.prepare_additive_restore(path, &|| false, &|_| {})?;
+    selection
+        .publish(
+            target,
+            &selection.preview().confirmation_id,
+            &|| false,
+            &|_| {},
+        )
+        .map(|restored| restored.meeting_ids)
+}
+
+#[test]
+fn tags_round_trip_through_backup_and_merge_into_existing_spellings_without_orphans() {
+    let root = tempfile::tempdir().unwrap();
+    let source = Storage::open(root.path().into()).unwrap();
+    let meeting_id = meeting(&source, "tagged-meeting");
+    source.add_meeting_tag(&meeting_id, "QBR").unwrap();
+    source.add_meeting_tag(&meeting_id, "定例").unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let (path, _) = write(&source, out.path());
+    let archive = verified(&path, out.path());
+    assert_eq!(archive.manifest.format_version, 10);
+    let contents: Value = serde_json::from_slice(&payloads(&archive)[0]).unwrap();
+    assert_eq!(contents["meetings"][0]["tags"], json!(["QBR", "定例"]));
+
+    let target_root = tempfile::tempdir().unwrap();
+    let target = Storage::open(target_root.path().into()).unwrap();
+    let existing = target.create_meeting("既存の会議").unwrap().id;
+    target.add_meeting_tag(&existing, "ｑｂｒ").unwrap();
+    let restored = restore_into(&target, &path).unwrap();
+    assert_eq!(restored.len(), 1);
+    let tags = target.list_meeting_tags().unwrap();
+    // 同じタグは既存の綴りに寄せ、無いタグは作る。
+    assert_eq!(tags.by_meeting[&restored[0]], ["ｑｂｒ", "定例"]);
+    assert_eq!(tags.by_meeting[&existing], ["ｑｂｒ"]);
+    assert_eq!(
+        tags.registry
+            .iter()
+            .map(|tag| (tag.name.as_str(), tag.count))
+            .collect::<Vec<_>>(),
+        [("ｑｂｒ", 2), ("定例", 1)]
+    );
+    let db = target.connection.lock().unwrap();
+    let orphans: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM tags WHERE tag_key NOT IN (SELECT tag_key FROM meeting_tags)",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(orphans, 0);
+    drop(db);
+    // 復元した会議を再びバックアップすると、タグも一緒に出る。
+    let (again, _) = write(&target, out.path());
+    let contents: Value =
+        serde_json::from_slice(&payloads(&verified(&again, out.path()))[0]).unwrap();
+    let tagged = contents["meetings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["tags"].is_array())
+        .count();
+    assert_eq!(tagged, 2);
+}
+
+#[test]
+fn older_backups_restore_without_tags_and_malformed_tags_are_rejected() {
+    let root = tempfile::tempdir().unwrap();
+    let source = Storage::open(root.path().into()).unwrap();
+    meeting(&source, "untagged-meeting");
+    let out = tempfile::tempdir().unwrap();
+    let (path, _) = write(&source, out.path());
+    let archive = verified(&path, out.path());
+    let contents: Value = serde_json::from_slice(&payloads(&archive)[0]).unwrap();
+    assert!(contents["meetings"][0].get("tags").is_none());
+
+    for (format, schema) in [(9, 43), (8, 42)] {
+        let old = repack(
+            &archive,
+            out.path(),
+            &format!("format{format}.monbackup"),
+            (format, schema),
+            |_| {},
+        );
+        let target_root = tempfile::tempdir().unwrap();
+        let target = Storage::open(target_root.path().into()).unwrap();
+        let restored = restore_into(&target, &old).unwrap();
+        assert_eq!(restored.len(), 1);
+        assert_eq!(
+            target.list_meeting_tags().unwrap(),
+            crate::storage::meeting_tags::MeetingTags::default()
+        );
+    }
+
+    let read_error = |name: &str, version: (u32, usize), tags: Value| {
+        let bad = repack(&archive, out.path(), name, version, |contents| {
+            contents["meetings"][0]["tags"] = tags;
+        });
+        read(&mut File::open(bad).unwrap(), out.path(), &|| false)
+            .err()
+            .unwrap()
+    };
+    assert!(
+        read_error("old-with-tags.monbackup", (9, 43), json!(["定例"]))
+            .contains("タグを含められません")
+    );
+    let too_long = "あ".repeat(21);
+    assert!(read_error("long.monbackup", (10, 44), json!([too_long])).contains("20文字"));
+    assert!(read_error("blank.monbackup", (10, 44), json!([" "])).contains("タグ"));
+    assert!(read_error("unpadded.monbackup", (10, 44), json!([" 定例"])).contains("未整形"));
+    assert!(read_error("duplicate.monbackup", (10, 44), json!(["QBR", "ｑｂｒ"])).contains("重複"));
+    let many: Vec<String> = (0..21).map(|index| format!("タグ{index}")).collect();
+    assert!(read_error("many.monbackup", (10, 44), json!(many)).contains("20個"));
+}
+
+#[test]
+fn restoring_past_the_tag_kind_limit_is_refused_and_leaves_the_destination_unchanged() {
+    let root = tempfile::tempdir().unwrap();
+    let source = Storage::open(root.path().into()).unwrap();
+    let meeting_id = meeting(&source, "over-limit");
+    source.add_meeting_tag(&meeting_id, "新しい種類").unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let (path, _) = write(&source, out.path());
+
+    let target_root = tempfile::tempdir().unwrap();
+    let target = Storage::open(target_root.path().into()).unwrap();
+    let meetings: Vec<_> = (0..25)
+        .map(|index| target.create_meeting(&format!("会議{index}")).unwrap().id)
+        .collect();
+    for index in 0..crate::storage::meeting_tags::MAX_TAGS_TOTAL {
+        target
+            .add_meeting_tag(&meetings[index / 20], &format!("既存{index}"))
+            .unwrap();
+    }
+    let before = target.list_meeting_tags().unwrap();
+    let meeting_count = target.list_meetings().unwrap().len();
+    let error = restore_into(&target, &path).unwrap_err();
+    assert!(error.contains("500種類"), "{error}");
+    assert_eq!(target.list_meeting_tags().unwrap(), before);
+    assert_eq!(target.list_meetings().unwrap().len(), meeting_count);
+}

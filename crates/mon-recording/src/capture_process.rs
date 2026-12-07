@@ -197,7 +197,7 @@ mod tests {
     const SESSION: &str = "735027d4-a03e-43d3-830a-21e767dfaf88";
 
     #[test]
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     fn segmented_manifest_monitor_preserves_large_state_and_bounded_error() {
         let root = tempfile::tempdir().unwrap();
         let status = |lane| {

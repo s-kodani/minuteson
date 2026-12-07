@@ -18,7 +18,7 @@ sources:
 
 # データモデルとER図
 
-DB schema 40の主要テーブルを領域別に示します。テーブル・列は物理名で、PKは主キー、FKは外部キー、UKは一意制約です。関連線は実際の外部キーに基づき、`||`は1、`o|`／`|o`は0または1、`o{`は0以上を表します。実線は親のキーを子の主キーに含む識別関連、点線は非識別関連です。
+DB schema 44の主要テーブルを領域別に示します。テーブル・列は物理名で、PKは主キー、FKは外部キー、UKは一意制約です。関連線は実際の外部キーに基づき、`||`は1、`o|`／`|o`は0または1、`o{`は0以上を表します。実線は親のキーを子の主キーに含む識別関連、点線は非識別関連です。
 
 列は代表項目に絞り、複合外部キーの会議ID・解析版IDの照合、CHECK制約、索引、トリガー、補助台帳は省略しています。完全な定義は[初期化SQL](../../crates/mon-storage/src/schema.sql)を参照してください。ファイルの所有・保存・復旧の動作は[保存仕様](storage.md)が正本です。
 
@@ -30,6 +30,8 @@ erDiagram
     meetings ||..o| audio_imports : "meeting_id"
     meetings ||..o{ audio_tracks : "meeting_id"
     meetings ||..o{ file_assets : "meeting_id"
+    meetings ||..o{ meeting_tags : "meeting_id"
+    tags ||..o{ meeting_tags : "tag_key"
     recording_sessions |o..o{ audio_tracks : "session_id"
     audio_imports |o..o{ audio_tracks : "import_id"
     audio_tracks ||..o{ audio_chunks : "track_id"
@@ -40,6 +42,14 @@ erDiagram
         TEXT title
         TEXT lifecycle
         TEXT source_type
+    }
+    tags {
+        TEXT tag_key PK
+        TEXT name
+    }
+    meeting_tags {
+        TEXT meeting_id PK,FK
+        TEXT tag_key PK,FK
     }
     recording_sessions {
         TEXT id PK

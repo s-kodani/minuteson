@@ -69,6 +69,10 @@ make check-single-wav
 
 テストが作る一時フォルダー・ファイルは、成功・失敗にかかわらず`tempfile`の破棄で削除します。Windowsでは開いたSQLite接続があるとフォルダーを削除できず、`TempDir`の破棄はエラーを報告せずに残します。構造体では`TempDir`のフィールドを`Storage`等より後に置き（フィールドは宣言順に破棄）、組を返す補助関数では`TempDir`を先頭にします（束縛した変数は宣言の逆順に破棄）。DBを開く作業スレッドを使う場合は、破棄時に終了を待ちます。
 
+Windowsでは、一時フォルダーの権限の継承が端末ごとに異なります。ファイルの所有者・権限を検査する本番コード（`mon_native::fs::Metadata::mode`）は、利用者・SYSTEM・Administrators以外の許可が1つでもあるファイルを非公開と見なしません。開発機がプロフィールのフォルダーへ独自のグループ（サンドボックス用のアカウントなど）を追加していると、一時フォルダーのファイルがこの検査で不合格になります。テストがUnixで`0o600`を設定しているのと同様に、Windowsでは`mon_native::windows_files::set_private`で非公開にします。権限の継承に任せません。
+
+Windowsでシンボリックリンクを作る権限（開発者モードまたは管理者）がない端末では、リンクを作るテストは`unittest`のskipとして理由を表示します（`WinError 1314`だけが対象です）。CIのLinux・macOSではリンクを作れるため、必ず実行します。
+
 失敗時は期待値と実際の値・エラーを記録します。再試行で初回の失敗を隠したり、検査条件を弱めたり、skipへ移したりしません。ブラウザーの診断再実行も、初回の非ゼロ終了と結果を保持します。
 
 ## 議事録ランタイムの実資材検証
@@ -94,7 +98,7 @@ JSONには既存の`directSeconds`・`residentThreeRequestsSeconds`に加え、`
 
 Rustランナーの`--suite quick|heavy|full`で実行範囲を選びます。省略時は従来どおり全件です。日常の変更後確認には`quick`を使い、配布物の作成や大容量・多数の中断地点・履歴世代上限を調べる検証は`heavy`で実行します。`full`は両方を実行します。通常側の成功を全件成功とは扱いません。
 
-分類の正本は[スイート定義](../../tools/rust-test-suites.json)です。通常の保存・削除・同意と一覧の検査、音声削除の基本完了、現行バックアップ形式の往復、登録音声の保持、完了音声クリーンアップの基本検証は通常側に残します。旧版で移動済みの保存先やWALの互換性、FLAC作業領域の再開、複数世代の再確認、各SQL段階での破損・取消・SIGKILLの組合せと、`mon-media`の4時間分の合成raw-prefix、256件の上限のモデル本体の削除テスト（macOSで約260秒）は重い側で確認します。文字列だけを扱う履歴上限の検査は通常側です。定義に一致しない新しい通常テストは`quick`に入ります。重いモジュールへの追加はそのモジュールと同じ分類になります。分類はMacとWindowsで共通ですが、OS条件により存在するテストは異なります。
+分類の正本は[スイート定義](../../tools/rust-test-suites.json)です。通常の保存・削除・同意と一覧の検査、音声削除の基本完了、現行バックアップ形式の往復、登録音声の保持、完了音声クリーンアップの基本検証は通常側に残します。旧版で移動済みの保存先やWALの互換性、FLAC作業領域の再開、複数世代の再確認、各SQL段階での破損・取消・SIGKILLの組合せと、`mon-media`の4時間分の合成raw-prefix、256件の上限のモデル本体の削除テスト（macOSで約260秒）は重い側で確認します。文字列だけを扱う履歴上限の検査は通常側です。macOSでだけ実行していた共通コードのテストをWindowsへ広げた際（#296）、Windowsで1件10秒以上かかる削除・移設の17件と、偽ワーカーを`mon-test-worker`に置き換えた推論・解析の流れの99件を重い側へ移しました（macOSでも重い側で実行します）。定義に一致しない新しい通常テストは`quick`に入ります。重いモジュールへの追加はそのモジュールと同じ分類になります。分類はMacとWindowsで共通ですが、OS条件により存在するテストは異なります。
 
 PRは変更範囲に応じて通常スイートを実行します。mainのコード変更では両OSのquick全体、全ブラウザーと別実行の全セキュリティ検査を行います。夜間は同じSHAでネイティブとセキュリティを全件検査します。文書だけのPR・main更新では文書と秘密情報などを検査します。PRのネイティブのquickは、Rustのクレート単位の選別の候補のテストだけを実行します（mainのpushは全クレートです）。[開発フロー](development-workflow.md)が実行条件と[選別の仕組み](development-workflow.md#rustテストのクレート単位の選別)の正本です。
 
@@ -104,11 +108,22 @@ CIのRustテストは`--lib`相当だけをコンパイル・実行します。0
 
 CIと手元のネイティブ検査（`tools/mon_ci_native_tests.py`）は、ワークスペースの全ライブラリを1回の`cargo test --workspace --lib --no-run`でまとめてビルドし、同じ対象を[cargo-nextest](https://nexte.st/)で実行します。まとめてビルドすると依存のfeatureが統合され、各クレート自身のテストでもdev-dependenciesが指定する`test-support`が有効になります。製品のビルドはdev-dependenciesを含めないため変わりません。nextestはテストごとに別のプロセスを使い、実行ファイルをまたいで同時に実行します。そのため、プロセス内で一度だけ作る共有物はテストごとに作り直します。
 
-quick・heavyはスイート定義から作ったfiltersetで選び、実行前にnextestの一覧が定義どおりの選択になることを確かめます。ライブラリのテスト対象が必ず1つあるパッケージは、デスクトップと`mon-storage`・`mon-startup`・`mon-processing`・`mon-history`・`mon-model-download`・`mon-data-operations`・`mon-recording`・`mon-integration-tests`で、欠けている場合は実行しません（`tools/mon_ci_native_tests.py`の`DEDICATED_PACKAGES`）。1件の失敗では打ち切らず、失敗の自動再試行は行いません。長時間のテストは[nextestの設定](../../.config/nextest.toml)で最初に開始します。Swiftのfixtureは、同じビルドからignoredの2件だけを実行します。
+quick・heavyはスイート定義から作ったfiltersetで選び、実行前にnextestの一覧が定義どおりの選択になることを確かめます。ライブラリのテスト対象が必ず1つあるパッケージは、デスクトップと`mon-storage`・`mon-startup`・`mon-processing`・`mon-history`・`mon-model-download`・`mon-data-operations`・`mon-recording`・`mon-integration-tests`・`mon-test-worker`で、欠けている場合は実行しません（`tools/mon_ci_native_tests.py`の`DEDICATED_PACKAGES`）。1件の失敗では打ち切らず、失敗の自動再試行は行いません。長時間のテストは[nextestの設定](../../.config/nextest.toml)で最初に開始します。Swiftのfixtureは、同じビルドからignoredの2件だけを実行します。
 
 nextestは一覧と実行の前にもCargoのビルドを呼びますが、ビルドの手順の後は作り直さないのが正常です。テストの実行ファイルが書き換わった場合は、失敗にせず警告を表示し、時間のJSONの`rebuiltAfterBuild`に名前を残します。原因は`CARGO_LOG=cargo::compiler::fingerprint=info`を付けて同じCargoのコマンドを2回実行し、2回目の`stale:`の行で確かめます。ビルドスクリプトが監視するパスへ自分で書き込むと起きるため、`app/src-tauri/build.rs`は`permissions/`全体ではなく、手で管理する`permissions/application.toml`だけを読んで監視します。コンパイル中のマクロが`OUT_DIR`へ書いたファイルでも同じことが起きます。macOSでは`generate_context!`と`include_image!`がアイコンと`Info.plist`を書くため、この書き込みを作り直しの対象にしない`tauri-codegen` 2.7.4以上（[tauri#16318](https://github.com/tauri-apps/tauri/issues/16318)の修正）を使います。
 
 手元で実行するには、先にcargo-nextestを入れます。[公式の配布済みバイナリ](https://nexte.st/docs/installation/pre-built-binaries/)を使うか、`cargo install --locked cargo-nextest --version 0.9.152`でビルドします。版は[nextestの設定](../../.config/nextest.toml)の`nextest-version`以上が必要で、CIの版は[DevSecOps運用](devsecops.md#検査ツールの固定と更新)のとおり固定します。
+
+### 両OSで同じに動く偽のワーカーと補助関数
+
+製品が起動するワーカー（`llama-completion`・話者分離・文字起こしなど）の偽物は、シェルやPythonのスクリプトではなく、専用クレート`mon-test-worker`の実行ファイルで作ります。テストは`mon_test_worker::install`で、ビルドした実行ファイルを中身を変えずに製品が起動する名前（Windowsは`.exe`付き）にコピーし、隣の手順のファイル（実行ファイルの名前に`.steps`を足したもの。`mon_test_worker::steps_path`）に書いた手順（引数の記録・標準出力・標準エラー・終了コード・待機・目印ファイルの有無による分岐・PIDの書き出し・常駐など）を実行させます。本物のワーカーとのやり取りも手順で真似ます。常駐ランタイムのJSON行の要求には`op`ごとの手順で応答し（`Step::JsonLines`・`Step::Reply`）、Whisperの全体入力のプロトコルは要求の検査・応答・結果ファイルの手順を並べて組み立てます。議事録の生成モデルは、製品が書いたプロンプトとスキーマをテストの種類ごとに検査する`Step::MinutesModel`です。WindowsにシェルやPythonがなくても、両OSで同じRustのコードが動きます。
+
+- 実行ファイルは書き換えません。書き換えたarm64の実行ファイルを並列の負荷の中ですぐ起動すると、macOSがSIGKILLで終了させることがあるためです。手順だけを`.steps`のファイルに書くので、実行ファイルを別の場所へコピー・改名する検査は、手順のファイルも一緒にコピーします（`mon_test_worker::copy_worker`）。実行ファイルのバイト列（大きさとSHA-256）は手順によらず同じで、常駐ランタイムの検査は`mon_test_worker::executable_bytes()`を使います。
+- 実行ファイルは`cargo build -p mon-test-worker --locked`で作ります。ライブラリのテストのビルド（`--lib`）はバイナリを作らないため、`tools/mon_ci_native_tests.py`と`make build-rust-tests`・`make test-rust-focused`が先に実行します。`cargo test`や`cargo nextest`を直接使う場合は、先にこのコマンドを実行します。作っていないと、実行すべきコマンドを示してパニックします。
+- `mon-test-worker`に依存するクレート（`dev-dependencies`、または`test-support`だけが有効にするoptionalの依存）は、このクレートが変わるとPRのクレート別の選別（[選別の仕組み](development-workflow.md#rustテストのクレート単位の選別)）に含まれます。
+- 強制終了の検査には`mon_native::test_support`の`kill_self`（自分を`kill -9`相当で終了）、`kill_child`、`was_killed`（Unixはシグナル、Windowsは専用の終了コード）を使います。
+- シンボリックリンクは`mon_native::test_support::symlink`で作ります。Windowsは作成に権限（開発者モードか管理者）が要ります。GitHubのrunnerでは作れ、CI（環境変数`CI`あり）では権限がないと失敗します。権限のない手元の端末では、ディレクトリはジャンクションで代用し、ファイルのリンクが要るテストは理由を表示して中断します。
+- `test-support`の機能は`dev-dependencies`からだけ有効にします。製品のビルドには入りません。
 
 `--timings-json`を指定すると、ビルドと実行の時間のJSON、Cargo timings、テストごとの時間を含むJUnit（`junit/tests.xml`、Swiftのfixtureは`junit/swift.xml`）を同じフォルダーに残します。CIでは各OSの`rust-tests-<OS>`成果物で確認できます。
 
@@ -205,6 +220,8 @@ python tools/mon_ci_native_tests.py --suite heavy
 python tools/mon_ci_native_tests.py --suite full --all-targets
 ```
 
+準備をせずに重い側（`windows_integration_tests`の12件と`capture_test`の7件）を実行すると、`probes/windows-capture/build/Release/mon-windows-capture.exe`または`Windows推論ランタイムをビルドしてください`というエラーで19件が失敗します。CIの全件実行は必ず準備してから実行するため、この失敗を省略（skip）には変えません。手元で実行できない場合は、上の準備コマンドを実行するか、通常側（`--suite quick`）だけを実行し、重い側を未実施として記録します。準備は初回に推論ランタイムをビルドするため時間がかかります。成果物は`.cache/`・`probes/windows-capture/build/`・`app/src-tauri/binaries/`・`app/dist/`にあり、いずれもGitの管理対象外です。
+
 Windows専用のリンク・実行結果はWindows上で取得します。Macでのクロスターゲット型検査をWASAPI・実画面・インストーラーの合格にしません。
 
 PC音声の取得待ち上限では、合成COM入力で合成後の出力キューと取得側の共有キューを実際の20秒上限まで満たし、受理済み全フレームの波形が重複・欠落なく排出されることを確認します。出力キュー満杯時の停止と末尾保持、未採用入力の取消による待機解除、待機中の保存失敗が入力復旧として隠されないことも検査します。
@@ -244,6 +261,8 @@ Rustの`incremental=false`や`rlib`のみの生成は、既定設定へ自動適
 npm --prefix app run test:browser -- --grep internal-logs-
 npm --prefix app run test:browser:list -- --grep workspace
 ```
+
+ブラウザーのエンジンは、macOSがWebKit、WindowsがChromiumです（アプリの画面もmacOSはWKWebView、WindowsはWebView2）。環境変数`MON_BROWSER_BROWSERS`（`webkit`・`chromium`をカンマ区切り）で手元だけ追加できますが、WebKitはmacOSでだけ実行します。PlaywrightのWindows版WebKitにはWeb Audio（`AudioContext`）がなく、再生・声サンプルなどの検査が失敗するためです。Windowsで`webkit`を指定すると警告を出して省き、`webkit`だけを指定した場合は理由を示して停止します。CIの構成（macOSはWebKit、WindowsはChromium）は変わりません。
 
 CIのWindowsは、同じ画面検査をPlaywrightの`--shard`で2つのジョブ（`browser (windows-2022, shard 1/2)`・`2/2`）に分けて実行します。生成物の検査・Nodeのテスト・ビルドなど分割に依らない検査は、各OSの最初のジョブだけで実行します。診断の成果物は`browser-diagnostics-Windows-shard-<N>`のようにジョブごとに分かれます。手元では分けません。
 
