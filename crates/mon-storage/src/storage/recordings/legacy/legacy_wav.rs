@@ -37,6 +37,30 @@ struct SavedPartialReview {
     plan: Option<Stamp>,
 }
 
+/// 以前の版の確認の記録が、確認のハッシュを除いて現在の確認と同じかを調べる。
+#[cfg(target_os = "macos")]
+fn matches_earlier_review(
+    original: &serde_json::Value,
+    current: &serde_json::Value,
+    saved_hash: &str,
+    cut_tail: bool,
+) -> bool {
+    let mut expected = current.clone();
+    expected["partialRecovery"]["reviewHash"] = saved_hash.into();
+    // 1.0.7までの記録には末尾を除いたかの欄がなく、読めない末尾のある録音は
+    // 確認できなかった。今回の確認で末尾を除く場合は、同じ確認とみなさない。
+    if original["partialRecovery"].get("truncated").is_none() {
+        let Some(recovery) = expected["partialRecovery"].as_object_mut() else {
+            return false;
+        };
+        if cut_tail {
+            return false;
+        }
+        recovery.remove("truncated");
+    }
+    *original == expected
+}
+
 #[cfg(target_os = "macos")]
 impl SavedPartialReview {
     fn admit(
@@ -85,17 +109,17 @@ impl SavedPartialReview {
                 .recording_directory
                 .matches_relocation_history(&directory.identity)
             {
-                // 保存済みの録音先証拠にある番号で元のハッシュを再現する。
-                // tip と各セグメントの inode・時刻・権限等は現在値で照合する。
-                let (saved_device, _, _) = plan.recording_directory.registered()?;
-                if reviewed.review_hash_at_saved_device(saved_device)? != saved_hash
-                    || reviewed.input_hash_for_review(saved_hash)? != plan.input_hash
+                // 以前の版の確認のハッシュはChangeTimeを含み、再現できない。
+                // 同じ録音フォルダーで、変換計画がその確認に対応し、確認の内容が
+                // 現在と同じ場合に限って受け入れる。
+                if reviewed.input_hash_for_review(saved_hash)? != plan.input_hash
+                    || !matches_earlier_review(
+                        &original,
+                        current,
+                        saved_hash,
+                        reviewed.has_cut_tail(),
+                    )
                 {
-                    return Err(changed());
-                }
-                let mut expected = current.clone();
-                expected["partialRecovery"]["reviewHash"] = saved_hash.into();
-                if original != expected {
                     return Err(changed());
                 }
             } else {
@@ -901,6 +925,163 @@ mod tests {
         historical_partial_migration_case("live_device", false);
     }
 
+    /// 1.0.7までの版が残した状態（中間FLAC、変換計画、確認の記録）を作る。
+    /// 当時の確認のハッシュはChangeTimeを含むため、現在の値からは再現できない。
+    #[cfg(target_os = "macos")]
+    fn write_earlier_partial_record(
+        fixture: &crate::storage::recordings::PartialTestFixture,
+        with_truncated_field: bool,
+    ) {
+        let mut earlier = fixture
+            .storage
+            .review_partial_recording(&fixture.session.id)
+            .unwrap();
+        earlier.summary.review_hash = "e".repeat(64);
+        earlier
+            .prepare_legacy_flac_for_test(&fixture.storage)
+            .unwrap();
+        // 1.0.7までの記録には、末尾を除いたかの欄がない。
+        if !with_truncated_field {
+            edit_json(&fixture.base.join(PARTIAL_DOCUMENT), |document| {
+                document["partialRecovery"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("truncated")
+                    .unwrap();
+            });
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn edit_json(path: &Path, edit: impl FnOnce(&mut serde_json::Value)) {
+        let mut value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        edit(&mut value);
+        std::fs::write(path, serde_json::to_vec(&value).unwrap()).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    fn files_below(path: &Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+        let mut files = std::collections::BTreeMap::new();
+        for entry in std::fs::read_dir(path).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                files.extend(files_below(&path));
+            } else {
+                let bytes = std::fs::read(&path).unwrap();
+                files.insert(path, bytes);
+            }
+        }
+        files
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn earlier_partial_record_is_saved_without_changing_audio_or_receipts() {
+        for case in ["with_truncated", "until_1_0_7", "until_1_0_7_one_lane"] {
+            let fixture = crate::storage::recordings::partial_test_fixture();
+            if case == "until_1_0_7_one_lane" {
+                std::fs::remove_file(fixture.base.join("raw-system.json")).unwrap();
+            }
+            write_earlier_partial_record(&fixture, case == "with_truncated");
+            let before = files_below(fixture.base.parent().unwrap());
+            let is_flac = |path: &Path| path.extension().is_some_and(|value| value == "flac");
+            assert!(before.keys().any(|path| is_flac(path)), "{case}");
+
+            let saved = fixture
+                .storage
+                .finalize_available_recording(&fixture.session.id, &|| false)
+                .unwrap_or_else(|error| panic!("{case}: {error}"));
+
+            assert_eq!(saved.state, "interrupted", "{case}");
+            fixture
+                .storage
+                .verify_canonical_audio(&saved.meeting_id, &|| false)
+                .unwrap();
+            // 確認の記録、原音声のCAF、受領の記録は変えない。中間FLACは整理する。
+            for (path, bytes) in before {
+                if is_flac(&path) {
+                    assert!(!path.exists(), "{case}: {}", path.display());
+                } else {
+                    assert_eq!(std::fs::read(&path).unwrap(), bytes, "{case}");
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn earlier_partial_record_that_differs_from_current_state_is_held() {
+        use std::os::unix::fs::MetadataExt;
+        for case in ["review_content", "lane_range", "plan", "folder", "cut_tail"] {
+            let fixture = crate::storage::recordings::partial_test_fixture();
+            write_earlier_partial_record(&fixture, case != "cut_tail");
+            let document = fixture.base.join(PARTIAL_DOCUMENT);
+            match case {
+                "review_content" => edit_json(&document, |value| {
+                    value["partialRecovery"]["originalDurationUs"] = 1.into();
+                }),
+                "lane_range" => edit_json(&document, |value| {
+                    value["partialRecovery"]["lanes"][0]["frames"] = 1.into();
+                }),
+                "plan" => edit_json(&fixture.base.join(flac::PARTIAL_PLAN), |value| {
+                    value["input_hash"] = "f".repeat(64).into();
+                }),
+                "folder" => {
+                    // 同じ内容のファイルを持つ、別の録音フォルダーへ差し替える。
+                    let retained = fixture.base.with_extension("retained");
+                    std::fs::rename(&fixture.base, &retained).unwrap();
+                    std::fs::create_dir(&fixture.base).unwrap();
+                    let permissions = std::fs::metadata(&retained).unwrap().permissions();
+                    std::fs::set_permissions(&fixture.base, permissions).unwrap();
+                    for entry in std::fs::read_dir(&retained).unwrap() {
+                        let entry = entry.unwrap();
+                        std::fs::copy(entry.path(), fixture.base.join(entry.file_name())).unwrap();
+                    }
+                    assert_ne!(
+                        std::fs::metadata(&fixture.base).unwrap().ino(),
+                        std::fs::metadata(&retained).unwrap().ino()
+                    );
+                }
+                // 範囲は同じまま、読めない末尾を除いて救出する状態にする。
+                "cut_tail" => edit_json(&fixture.base.join("raw-microphone.json"), |tip| {
+                    tip["sealedSegments"] = (tip["sealedSegments"].as_u64().unwrap() + 1).into();
+                }),
+                _ => unreachable!(),
+            }
+            if case == "cut_tail" {
+                let current = fixture
+                    .storage
+                    .review_partial_recording(&fixture.session.id)
+                    .unwrap()
+                    .document();
+                let saved: serde_json::Value =
+                    serde_json::from_slice(&std::fs::read(&document).unwrap()).unwrap();
+                assert_eq!(current["partialRecovery"]["truncated"], true);
+                assert_eq!(
+                    current["partialRecovery"]["lanes"],
+                    saved["partialRecovery"]["lanes"]
+                );
+            }
+            let before = files_below(fixture.base.parent().unwrap());
+
+            let error = fixture
+                .storage
+                .finalize_available_recording(&fixture.session.id, &|| false)
+                .unwrap_err();
+
+            assert!(
+                error.contains("部分救出確認と現在の証拠が一致しません"),
+                "{case}: {error}"
+            );
+            assert_eq!(
+                files_below(fixture.base.parent().unwrap()),
+                before,
+                "{case}"
+            );
+            assert_eq!(fixture.registered_tracks(), 0, "{case}");
+        }
+    }
+
     #[cfg(target_os = "macos")]
     fn historical_partial_migration_case(case: &str, expected: bool) {
         use crate::storage::test_support::relocation_identity::with_change;
@@ -912,8 +1093,8 @@ mod tests {
         let directory = Directory::open(&fixture.base).unwrap();
         let (device, inode, _) = directory.identity.registered().unwrap();
         let old_device = device ^ 1;
-        let historical_hash = reviewed.review_hash_at_saved_device(old_device).unwrap();
-        assert_ne!(historical_hash, reviewed.summary.review_hash);
+        // 以前の版の確認のハッシュは、現在の値からは再現できない。
+        let historical_hash = "c".repeat(64);
         let mut historical = reviewed.document();
         historical["partialRecovery"]["reviewHash"] = if case == "review_hash" {
             "a".repeat(64).into()
