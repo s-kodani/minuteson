@@ -33,7 +33,7 @@ fn tree(
             let child = directory
                 .child(&name)?
                 .ok_or("整理対象のフォルダーが消失しました")?;
-            child.verify_identity(&proof.identity)?;
+            super::super::verify_model_folder(&child, &proof.identity)?;
             seen += tree(&child, &relative, expected, remove, check)?;
             if remove {
                 let empty = child.proof()?;
@@ -89,7 +89,7 @@ pub(super) fn run(
     let root = Path::new(&journal.models_root);
     let expected_root = directory_proof(journal).clone();
     let models = Directory::root(root)?;
-    models.verify_identity(&journal.source.models_root)?;
+    super::super::verify_model_folder(&models, &journal.source.models_root)?;
     let original = journal.source.record.package_id.clone();
     let reserved = format!(".mon-delete-cleanup-{original}-folder");
     let pending = journal
@@ -103,7 +103,6 @@ pub(super) fn run(
         Some(&expected_root),
         pending,
         journal.complete(),
-        directory_scope::Permission::Compared,
     )?;
     if journal.complete() {
         return Ok(());
@@ -130,7 +129,7 @@ pub(super) fn run(
         models.rename_exclusive(&original, &reserved)?;
     }
     if let Some(directory) = models.child(&reserved)? {
-        directory.verify_identity(&before.identity)?;
+        super::super::verify_model_folder(&directory, &before.identity)?;
         {
             let expected = journal
                 .source
@@ -166,15 +165,7 @@ pub(super) fn run(
         return Err("予約済みのモデルフォルダーが消失しました".into());
     }
     models.sync()?;
-    directory_scope::verify(
-        &models,
-        &original,
-        &reserved,
-        None,
-        None,
-        true,
-        directory_scope::Permission::Compared,
-    )?;
+    directory_scope::verify(&models, &original, &reserved, None, None, true)?;
     transition(storage, journal, lease, check, |next| {
         next.next = 1;
         next.pending = None;

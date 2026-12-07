@@ -122,6 +122,9 @@ impl Directory {
         }
         Ok(())
     }
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
     pub(super) fn verify_identity(&self, id: &Identity) -> Result<(), String> {
         self.verify()?;
         if &self.identity != id {

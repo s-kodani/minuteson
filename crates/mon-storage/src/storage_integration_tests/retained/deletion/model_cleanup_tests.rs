@@ -3,6 +3,8 @@ use super::*;
 use crate::analysis_worker::AnalysisController;
 use crate::model_placement;
 use mon_models::package as model_inspection;
+#[cfg(all(test, any(unix, windows)))]
+use std::path::Path;
 
 fn setup() -> (Fixture, Journal) {
     setup_with_fixture(Fixture::new())
@@ -525,5 +527,261 @@ fn model_deletion_accepts_inherited_reading_and_rejects_inherited_writing() {
         assert_eq!(result.is_ok(), accepted, "{rights}: {result:?}");
         assert_eq!(f.root.join(&f.package).exists(), !accepted);
         assert!(f.root.join(&keeper).exists());
+    }
+}
+
+#[cfg(all(test, any(unix, windows)))]
+fn folder_identity(path: &Path) -> crate::storage::deletion::fs::Identity {
+    Directory::root(&path.canonicalize().unwrap())
+        .unwrap()
+        .identity
+        .clone()
+}
+
+/// Change only the permission of these folders. On Windows the entry is not
+/// inherited, so the files keep theirs.
+#[cfg(all(test, any(unix, windows)))]
+fn open_folders(folders: &[&Path], writable: bool) {
+    for folder in folders {
+        let before = folder_identity(folder).mode;
+        #[cfg(windows)]
+        mon_native::test_support::grant_everyone(folder, if writable { "(W)" } else { "(RX)" });
+        #[cfg(unix)]
+        mon_native::test_support::set_private(folder, if writable { 0o770 } else { 0o750 });
+        assert_ne!(before, folder_identity(folder).mode, "{folder:?}");
+    }
+}
+
+/// Stops a whole-folder model deletion before it starts, or just before
+/// (`armed`) or after (`staged`) the rename. Returns the operation and the
+/// model folder as it is named on disk now.
+#[cfg(all(test, any(unix, windows)))]
+fn interrupted_model_deletion(f: &Fixture, phase: &str) -> (String, std::path::PathBuf) {
+    use super::super::{intent::removal, operations::Prepared};
+    let lease = crate::test_support::maintenance::DataMaintenanceLease;
+    let mut p =
+        Prepared::fresh_directory(&f.storage, &f.root, &f.package, &f.review, &lease, &|| {
+            false
+        })
+        .unwrap();
+    let operation = p.preview().operation_id;
+    let boundary = matches!(phase, "armed" | "staged");
+    let stop_at = if boundary {
+        "deleting_model_files"
+    } else {
+        phase
+    };
+    let stop = std::cell::Cell::new(false);
+    assert!(p
+        .execute(
+            &f.storage,
+            &lease,
+            &p.preview().confirmation_id,
+            false,
+            &|| stop.get(),
+            &|at| if at == stop_at {
+                stop.set(true)
+            }
+        )
+        .is_err());
+    if boundary {
+        let stop = std::cell::Cell::new(false);
+        assert!(
+            removal::run_observed(&f.storage, &operation, &lease, &|| stop.get(), &|at| {
+                if at == phase {
+                    stop.set(true)
+                }
+            })
+            .is_err()
+        );
+    }
+    let folder = if phase == "staged" {
+        std::fs::read_dir(&f.root)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with(".mon-delete-"))
+            })
+            .unwrap()
+    } else {
+        f.root.join(&f.package)
+    };
+    assert!(folder.is_dir(), "{phase}");
+    (operation, folder)
+}
+
+#[cfg(all(test, any(unix, windows)))]
+#[test]
+fn model_deletion_resumes_after_only_the_folder_permission_changed() {
+    use super::super::operations::Prepared;
+    let lease = crate::test_support::maintenance::DataMaintenanceLease;
+    for phase in ["model_delete_scope_fixed", "armed", "staged"] {
+        let f = Fixture::new();
+        let (operation, folder) = interrupted_model_deletion(&f, phase);
+        let before = [folder_identity(&f.root), folder_identity(&folder)];
+        // Windows: the folder inherits what is added to its parent.
+        #[cfg(windows)]
+        mon_native::test_support::grant_everyone(&f.root, "(OI)(CI)(RX)");
+        #[cfg(unix)]
+        for path in [&f.root, &folder] {
+            mon_native::test_support::set_private(path, 0o750);
+        }
+        for (before, path) in before.iter().zip([&f.root, &folder]) {
+            assert_ne!(before.mode, folder_identity(path).mode, "{phase}");
+        }
+        let f = f.cold();
+        let mut p = Prepared::pending(&f.storage, &f.root, &operation, &lease, &|| false).unwrap();
+        assert_eq!(p.preview().resume_reason, None, "{phase}");
+        p.execute(
+            &f.storage,
+            &lease,
+            &p.preview().confirmation_id,
+            false,
+            &|| false,
+            &|_| {},
+        )
+        .unwrap();
+        assert!(!folder.exists(), "{phase}");
+        assert!(!f.root.join(&f.package).exists(), "{phase}");
+    }
+}
+
+#[cfg(all(test, any(unix, windows)))]
+#[test]
+fn model_deletion_accepts_a_permission_change_during_review() {
+    use super::super::operations::Prepared;
+    let lease = crate::test_support::maintenance::DataMaintenanceLease;
+    let f = Fixture::new();
+    let mut p =
+        Prepared::fresh_directory(&f.storage, &f.root, &f.package, &f.review, &lease, &|| {
+            false
+        })
+        .unwrap();
+    let folder = f.root.join(&f.package);
+    open_folders(&[&f.root, &folder], false);
+    p.execute(
+        &f.storage,
+        &lease,
+        &p.preview().confirmation_id,
+        false,
+        &|| false,
+        &|_| {},
+    )
+    .unwrap();
+    assert!(!folder.exists());
+}
+
+#[cfg(all(test, any(unix, windows)))]
+#[test]
+fn model_deletion_never_resumes_on_a_substituted_or_writable_folder() {
+    use super::super::{intent::removal, operations::Prepared};
+    let lease = crate::test_support::maintenance::DataMaintenanceLease;
+    for change in ["substituted", "writable"] {
+        for phase in ["model_delete_scope_fixed", "armed", "staged"] {
+            let f = Fixture::new();
+            let (operation, folder) = interrupted_model_deletion(&f, phase);
+            if change == "substituted" {
+                std::fs::rename(&folder, f.root.with_file_name("retained-original")).unwrap();
+                std::fs::create_dir(&folder).unwrap();
+                std::fs::write(folder.join("replacement"), b"keep").unwrap();
+            } else {
+                open_folders(&[&folder], true);
+            }
+            let f = f.cold();
+            let mut p =
+                Prepared::pending(&f.storage, &f.root, &operation, &lease, &|| false).unwrap();
+            assert!(!p.preview().execute_allowed, "{change} {phase}");
+            assert!(
+                p.execute(
+                    &f.storage,
+                    &lease,
+                    &p.preview().confirmation_id,
+                    false,
+                    &|| false,
+                    &|_| {},
+                )
+                .is_err(),
+                "{change} {phase}"
+            );
+            // The unattended resume reaches removal without the review.
+            if phase != "model_delete_scope_fixed" {
+                assert!(
+                    removal::run(&f.storage, &operation, &lease, &|| false).is_err(),
+                    "{change} {phase}"
+                );
+            }
+            assert!(folder.is_dir(), "{change} {phase}");
+            if change == "substituted" {
+                assert_eq!(std::fs::read(folder.join("replacement")).unwrap(), b"keep");
+            }
+        }
+    }
+}
+
+#[cfg(all(test, any(unix, windows)))]
+#[test]
+fn folder_cleanup_compares_folder_identity_but_still_rejects_writable_folders() {
+    let lease = crate::test_support::maintenance::DataMaintenanceLease;
+    for stage in ["armed", "renamed", "staged"] {
+        for writable in [None, Some(""), Some("weights")] {
+            let (f, mut journal) = setup();
+            let job = folder_job(&journal.keeper.record.package_id);
+            journal.version = 2;
+            journal.job = Some(job.clone());
+            let before = journal.source.observations[0]
+                .proof
+                .as_ref()
+                .unwrap()
+                .directory_scope();
+            journal.pending = Some(Pending {
+                before: before.clone(),
+                staged: None,
+            });
+            save(&f.storage, &journal, None, &lease, &|| false).unwrap();
+            let reserved = format!(".mon-delete-cleanup-{}-folder", f.package);
+            let source = if stage == "armed" {
+                f.root.join(&f.package)
+            } else {
+                Directory::root(&f.root)
+                    .unwrap()
+                    .rename_exclusive(&f.package, &reserved)
+                    .unwrap();
+                f.root.join(&reserved)
+            };
+            if stage == "staged" {
+                let prior = journal.clone();
+                journal.pending.as_mut().unwrap().staged = Some(before);
+                save(&f.storage, &journal, Some(&prior), &lease, &|| false).unwrap();
+            }
+            match writable {
+                None => {
+                    let keeper = f.root.join(&journal.keeper.record.package_id);
+                    open_folders(
+                        &[
+                            &f.root,
+                            &source,
+                            &source.join("weights"),
+                            &keeper,
+                            &keeper.join("weights"),
+                        ],
+                        false,
+                    );
+                }
+                Some("") => open_folders(&[&source], true),
+                Some(name) => open_folders(&[&source.join(name)], true),
+            }
+            let f = f.cold();
+            let target = plan(&f.storage, None).unwrap().remove(0);
+            let result = execute(&f.storage, &f.root, vec![target], &job, &lease);
+            if writable.is_none() {
+                result.unwrap();
+                assert!(!source.exists(), "{stage}");
+            } else {
+                assert!(result.is_err(), "{stage} {writable:?}");
+                assert!(source.join("weights/model.bin").exists(), "{stage}");
+            }
+        }
     }
 }

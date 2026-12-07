@@ -266,7 +266,7 @@ fn scope(
     // Keep all verified keeper bytes pinned on Windows; elsewhere check its
     // unchanged object metadata here, with full hashes on every new attempt.
     let models = Directory::root(Path::new(&j.models_root))?;
-    models.verify_identity(&j.keeper.models_root)?;
+    super::verify_model_folder(&models, &j.keeper.models_root)?;
     let keeper = models
         .child(&j.keeper.record.package_id)?
         .ok_or("保持するモデルがありません")?;
@@ -726,7 +726,7 @@ pub fn execute(
                     &check,
                 )?;
                 if keeper.record != stored_keeper.record
-                    || keeper.observations != stored_keeper.observations
+                    || !super::same_observations(&stored_keeper.observations, &keeper.observations)
                 {
                     return Err("保持するモデルの内容・実体が変わっています".into());
                 }

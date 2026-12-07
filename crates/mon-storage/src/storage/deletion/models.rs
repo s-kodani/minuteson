@@ -381,6 +381,36 @@ fn require_closed_models(root: &Path, package: Option<&str>) -> Result<(), Strin
     }
     Ok(())
 }
+/// The same rule for a folder that is already open: a folder's permission is not
+/// part of its identity, so check on its own that no one else may change it.
+fn require_closed_folder(directory: &Directory) -> Result<(), String> {
+    mon_models::placement::files::require_closed_to_writers(directory.path())
+}
+/// A model folder is recognized by its directory ID and birth time. Its
+/// permission may change as long as no one else may write to it.
+fn verify_model_folder(directory: &Directory, recorded: &Identity) -> Result<(), String> {
+    super::directory_scope::verify_folder(directory, recorded)?;
+    require_closed_folder(directory)
+}
+/// Whether two folder proofs differ at most in the permission.
+fn same_folder_proof(confirmed: &Proof, current: &Proof) -> bool {
+    let mut current = current.clone();
+    current.identity.mode = confirmed.identity.mode;
+    *confirmed == current
+}
+/// Compares observations, leaving out the permission of folders only. Files are
+/// compared as they are.
+fn same_observations(confirmed: &[Observation], current: &[Observation]) -> bool {
+    confirmed.len() == current.len()
+        && confirmed.iter().zip(current).all(|(confirmed, current)| {
+            match (&confirmed.proof, &current.proof) {
+                (Some(recorded), Some(now)) if confirmed.entry.directory => {
+                    confirmed.entry == current.entry && same_folder_proof(recorded, now)
+                }
+                _ => confirmed == current,
+            }
+        })
+}
 fn capture_directory(
     storage: &Storage,
     root: &Path,
@@ -486,6 +516,20 @@ fn capture_snapshot(
     Ok(snapshot)
 }
 impl Snapshot {
+    /// Whether `current` shows the confirmed targets. A whole-folder request is
+    /// bound to the folders themselves, so a change of their permission alone is
+    /// not a change. The managed root and database are compared as they are.
+    fn matches_current(&self, current: &Self) -> bool {
+        if !self.directory_scope {
+            return self == current;
+        }
+        let mut current = current.clone();
+        current.models_root.mode = self.models_root.mode;
+        if same_observations(&self.observations, &current.observations) {
+            current.observations.clone_from(&self.observations);
+        }
+        *self == current
+    }
     // This is a freshness check for already hashed consent, never permission
     // to remove a file. Execution still rehashes at irreversible boundaries.
     fn verify_metadata(
@@ -510,7 +554,7 @@ impl Snapshot {
             return Err("モデル削除の参照・配置・保存領域が変更されています".into());
         }
         let models = Directory::root(root)?;
-        models.verify_identity(&self.models_root)?;
+        verify_model_folder(&models, &self.models_root)?;
         let package = models.child(&self.record.package_id)?;
         let expected: BTreeMap<_, _> = self
             .observations
@@ -524,7 +568,7 @@ impl Snapshot {
                     .first()
                     .and_then(|o| o.proof.as_ref())
                     .ok_or("確認時にモデルフォルダーがありません")?;
-                directory.verify_identity(&expected.identity)?;
+                verify_model_folder(&directory, &expected.identity)?;
             }
             Some(directory) => verify_metadata_tree(&directory, "", &expected, check)?,
             None if self.observations.iter().all(|o| o.proof.is_none()) => {}
@@ -541,9 +585,14 @@ fn verify_metadata_tree(
 ) -> Result<(), String> {
     cancel(check)?;
     let before = dir.proof()?;
-    if expected.get(path).and_then(|o| o.proof.as_ref()) != Some(&before) {
+    if !expected
+        .get(path)
+        .and_then(|o| o.proof.as_ref())
+        .is_some_and(|recorded| same_folder_proof(recorded, &before))
+    {
         return Err("モデルフォルダーの実体が変更されています".into());
     }
+    require_closed_folder(dir)?;
     let names = dir.names(MAX_ENTRIES)?;
     let mut wanted = std::collections::BTreeSet::new();
     for (name, o) in expected {

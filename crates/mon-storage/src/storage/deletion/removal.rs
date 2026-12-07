@@ -920,7 +920,6 @@ fn verify_directory(
                 .as_ref()
                 .map(|p| (&p.before, p.staged.as_ref())),
             receipt.progress.next == receipt.manifest.entries.len(),
-            super::directory_scope::Permission::Ignored,
         )?;
     } else if target.is_some() && !receipt.removed() {
         return Err("確認した親フォルダーがありません".into());
@@ -960,7 +959,6 @@ fn run_directory(
             &reserved,
             expected,
             pending,
-            super::directory_scope::Permission::Ignored,
             check,
             |boundary| {
                 let mut next = receipt.progress.clone();
