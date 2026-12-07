@@ -487,6 +487,7 @@ impl Prepared {
     ) -> Result<Self, String> {
         active(lease, check)?;
         authorize_review(storage, Some(operation))?;
+        super::require_closed_models(root, None)?;
         Self::build(
             storage,
             root.into(),

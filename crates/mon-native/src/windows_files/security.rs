@@ -71,15 +71,45 @@ pub(super) fn current_owner() -> Result<u32, String> {
     }))
 }
 pub(super) fn metadata(file: &File) -> Result<(u32, bool), String> {
-    let (owner, private) = inspect(file)?;
+    let access = inspect(file)?;
+    Ok((owner_id(&access.owner), access.private))
+}
+pub(crate) fn access(file: &File) -> Result<(u32, bool, bool), String> {
+    let access = inspect(file)?;
     Ok((
-        owner.bytes().fold(2166136261u32, |h, b| {
-            (h ^ u32::from(b)).wrapping_mul(16777619)
-        }),
-        private,
+        owner_id(&access.owner),
+        access.private,
+        access.others_can_write,
     ))
 }
-fn inspect(file: &File) -> Result<(String, bool), String> {
+fn owner_id(owner: &str) -> u32 {
+    owner.bytes().fold(2166136261u32, |h, b| {
+        (h ^ u32::from(b)).wrapping_mul(16777619)
+    })
+}
+struct Access {
+    owner: String,
+    /// No other user is allowed anything at all.
+    private: bool,
+    /// Another user may change the object, its permission or its owner.
+    others_can_write: bool,
+}
+/// Rights that let a holder change contents, entries, attributes, permission or owner:
+/// FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA | FILE_DELETE_CHILD |
+/// FILE_WRITE_ATTRIBUTES | DELETE | WRITE_DAC | WRITE_OWNER | MAXIMUM_ALLOWED |
+/// GENERIC_ALL | GENERIC_WRITE.
+const WRITE_RIGHTS: u32 = 0x2
+    | 0x4
+    | 0x10
+    | 0x40
+    | 0x100
+    | 0x1_0000
+    | 0x4_0000
+    | 0x8_0000
+    | 0x0200_0000
+    | 0x1000_0000
+    | 0x4000_0000;
+fn inspect(file: &File) -> Result<Access, String> {
     let mut owner = std::ptr::null_mut();
     let mut dacl = std::ptr::null_mut();
     let mut sd = std::ptr::null_mut();
@@ -102,7 +132,12 @@ fn inspect(file: &File) -> Result<(String, bool), String> {
     let owner = NonNull::new(owner).ok_or("ファイルの所有者情報がありません")?;
     let owner_text = sid_text(owner.as_ptr())?;
     let Some(dacl) = NonNull::new(dacl) else {
-        return Ok((owner_text, false));
+        // A missing DACL grants everyone everything.
+        return Ok(Access {
+            owner: owner_text,
+            private: false,
+            others_can_write: true,
+        });
     };
     // uid() is a compatibility identifier. Authorize against the complete SID.
     // Elevated tokens may give inherited children an Administrators owner.
@@ -112,6 +147,9 @@ fn inspect(file: &File) -> Result<(String, bool), String> {
     let administrator_owner = owner_text == "S-1-5-32-544";
     let mut private = owner_text == user || administrator_owner;
     let mut user_controls = false;
+    // An owner can always rewrite the permission, so a foreign owner can write.
+    let mut others_can_write =
+        owner_text != user && owner_text != "S-1-5-18" && !administrator_owner;
     // GetSecurityInfo outputs borrow from sd, retained by _owned until return.
     for index in 0..unsafe { dacl.as_ref().AceCount } {
         let mut ace = std::ptr::null_mut();
@@ -124,33 +162,50 @@ fn inspect(file: &File) -> Result<(String, bool), String> {
         if header.AceFlags & 0x08 != 0 {
             continue;
         }
-        // WinNT.h: ACCESS_ALLOWED_ACE_TYPE=0, ACCESS_DENIED_ACE_TYPE=1.
-        if header.AceType == 1 {
+        // WinNT.h: ACCESS_ALLOWED_ACE_TYPE=0, ACCESS_DENIED_ACE_TYPE=1,
+        // ACCESS_ALLOWED_CALLBACK_ACE_TYPE=9, ACCESS_DENIED_CALLBACK_ACE_TYPE=10.
+        if matches!(header.AceType, 1 | 10) {
             continue;
         }
-        if header.AceType != 0 || header.AceSize < 12 {
+        if !matches!(header.AceType, 0 | 9) || header.AceSize < 12 {
             private = false;
+            others_can_write = true;
             continue;
         }
+        // A conditional (callback) entry starts with the same mask and SID.
         let allowed = unsafe { ace.cast::<ACCESS_ALLOWED_ACE>().as_ref() };
         if allowed.Mask == 0 {
             continue;
         }
         let sid = sid_text((&allowed.SidStart as *const u32).cast_mut().cast())?;
-        if sid == user && allowed.Mask & FILE_ALL_ACCESS == FILE_ALL_ACCESS {
+        // A conditional entry never proves that this user has full control, and it keeps
+        // the object from counting as private, as before.
+        if header.AceType == 9 {
+            private = false;
+        } else if sid == user && allowed.Mask & FILE_ALL_ACCESS == FILE_ALL_ACCESS {
             user_controls = true;
         }
+        // OWNER RIGHTS (S-1-3-4) speaks about the owner, which is checked above.
         if sid != user && sid != "S-1-5-18" && sid != "S-1-5-32-544" {
             private = false;
+            others_can_write |= sid != "S-1-3-4" && allowed.Mask & WRITE_RIGHTS != 0;
         }
     }
     if administrator_owner {
         private &= user_controls;
         if private {
-            return Ok((user, true));
+            return Ok(Access {
+                owner: user,
+                private: true,
+                others_can_write,
+            });
         }
     }
-    Ok((owner_text, private))
+    Ok(Access {
+        owner: owner_text,
+        private,
+        others_can_write,
+    })
 }
 pub fn set_private(path: &Path) -> Result<(), String> {
     let _parents = super::parents(path.parent().ok_or("非公開領域の親がありません")?)?;
@@ -197,7 +252,11 @@ pub fn set_private(path: &Path) -> Result<(), String> {
     super::identity(&file)?;
     // Reapplying an identical inheritable DACL changes NTFS change times on
     // descendants. Cold recovery must retain their saved identity proofs.
-    let (existing_owner, private) = inspect(&file)?;
+    let Access {
+        owner: existing_owner,
+        private,
+        ..
+    } = inspect(&file)?;
     if existing_owner == sid && private {
         return Ok(());
     }

@@ -26,6 +26,31 @@ fn inherited_private_acl_binds_children_to_the_user_and_rejects_public_grants() 
     assert!(!security_metadata(&open_metadata(&path).unwrap()).unwrap().1);
 }
 #[test]
+fn only_rights_that_change_an_object_count_as_others_writing() {
+    let temp = crate::test_support::private_tempdir();
+    let inspect = |rights: &str| {
+        let path = temp
+            .path()
+            .join(format!("file-{}", rights.trim_matches(['(', ')'])));
+        std::fs::write(&path, b"public download").unwrap();
+        crate::test_support::grant_everyone(&path, rights);
+        let metadata = crate::fs::symlink_metadata(&path).unwrap();
+        assert_ne!(metadata.mode() & 0o077, 0, "{rights} is not private");
+        crate::fs::others_can_write(&metadata)
+    };
+    for rights in [
+        "(R)", "(RX)", "(RD)", "(RA)", "(REA)", "(RC)", "(GR)", "(GE)",
+    ] {
+        assert!(!inspect(rights), "{rights}");
+    }
+    for rights in [
+        "(W)", "(M)", "(F)", "(WD)", "(AD)", "(WEA)", "(WA)", "(DC)", "(DE)", "(WDAC)", "(WO)",
+        "(GW)", "(GA)",
+    ] {
+        assert!(inspect(rights), "{rights}");
+    }
+}
+#[test]
 fn windows_parity_exact_identity_removal_preserves_replacements_and_hardlinks() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();

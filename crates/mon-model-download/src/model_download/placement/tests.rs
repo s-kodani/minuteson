@@ -16,7 +16,8 @@ impl Fixture {
         Self::with_model(b"fake model bytes".to_vec())
     }
     fn with_model(model: Vec<u8>) -> Self {
-        let temp = tempfile::tempdir().unwrap();
+        // Like application data, which the managed folders inherit from.
+        let temp = mon_native::test_support::private_tempdir();
         let root = temp.path().canonicalize().unwrap();
         let files: [&[u8]; 2] = [b"fake engine never executed", &model];
         let hash = |bytes: &[u8]| mon_core::hash::sha256_hex(bytes);
@@ -268,4 +269,38 @@ fn placement_rejects_rebinding_a_pending_transfer_to_a_new_package() {
     )
     .is_err());
     assert!(f.models.join(&f.package).is_dir());
+}
+
+// A tool or policy can grant access to application data after the folders were created.
+#[cfg(windows)]
+#[test]
+fn download_and_placement_accept_inherited_reading_and_reject_inherited_writing() {
+    use mon_native::test_support::grant_everyone;
+    for (rights, accepted) in [("(OI)(CI)(RX)", true), ("(OI)(CI)(M)", false)] {
+        let fixture = Fixture::new();
+        mon_models::placement::files::fs::Directory::root(&fixture.models).unwrap();
+        grant_everyone(fixture._temp.path(), rights);
+        let downloaded = super::super::stage(
+            &fixture.staging,
+            &uuid::Uuid::new_v4().to_string(),
+            &fixture.recipe,
+            &fixture.recipe.hash().unwrap(),
+            &|| false,
+            &mut |_, _| {},
+            &mut |url, _, _, output, _, progress| {
+                let bytes: &[u8] = if url.ends_with("engine") {
+                    b"fake engine never executed"
+                } else {
+                    b"fake model bytes"
+                };
+                output.write_all(bytes).map_err(|e| e.to_string())?;
+                progress(bytes.len() as u64);
+                Ok(())
+            },
+        );
+        assert_eq!(downloaded.is_ok(), accepted, "{rights}");
+        let placed = fixture.place(&|| false, &|| {});
+        assert_eq!(placed.is_ok(), accepted, "{rights}");
+        assert_eq!(fixture.models.join(&fixture.package).exists(), accepted);
+    }
 }

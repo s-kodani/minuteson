@@ -91,6 +91,22 @@ pub struct Metadata {
     links: u64,
     owner: u32,
     private: bool,
+    others_can_write: bool,
+}
+/// Whether someone else may change the object: group or other write bits on Unix; on Windows,
+/// an owner other than this user, SYSTEM or Administrators, or any right to change it granted
+/// to another account. Reading is not considered: private contents require `mode() & 0o077`.
+/// Use this only for public data such as downloaded models, where substitution is the risk.
+pub fn others_can_write(metadata: &Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        metadata.mode() & 0o022 != 0
+    }
+    #[cfg(windows)]
+    {
+        metadata.others_can_write
+    }
 }
 #[cfg(windows)]
 impl std::ops::Deref for Metadata {
@@ -192,14 +208,15 @@ fn file_metadata(file: &File) -> io::Result<Metadata> {
             .map_err(io::Error::other)?
             .2
             .into();
-        let (owner, private) =
-            crate::windows_files::security_metadata(file).map_err(io::Error::other)?;
+        let (owner, private, others_can_write) =
+            crate::windows_files::access_metadata(file).map_err(io::Error::other)?;
         Ok(Metadata {
             inner: file.metadata()?,
             identity,
             links,
             owner,
             private,
+            others_can_write,
         })
     }
 }

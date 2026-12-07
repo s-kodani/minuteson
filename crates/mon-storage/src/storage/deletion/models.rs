@@ -370,6 +370,17 @@ fn capture(
     storage.require_data_writable()?;
     Ok(result)
 }
+/// The same rule as placement and use: others may read models but not change them.
+fn require_closed_models(root: &Path, package: Option<&str>) -> Result<(), String> {
+    use mon_models::placement::files::require_closed_to_writers;
+    require_closed_to_writers(root)?;
+    if let Some(package) = package.map(|id| root.join(id)) {
+        if package.try_exists().map_err(|e| e.to_string())? {
+            require_closed_to_writers(&package)?;
+        }
+    }
+    Ok(())
+}
 fn capture_directory(
     storage: &Storage,
     root: &Path,
@@ -426,6 +437,7 @@ fn capture_snapshot(
         return Err("モデル削除の確認対象が配置記録と一致しません".into());
     }
     let models = Directory::root(root)?;
+    require_closed_models(root, Some(package))?;
     let models_root = models.proof()?.identity;
     let (storage_root, database) = storage.managed_anchor.identity()?;
     let inventory = || {

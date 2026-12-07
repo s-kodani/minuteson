@@ -3,6 +3,13 @@ use std::fs::{File, OpenOptions};
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
+/// Model folders hold public downloads: reading by others is accepted, changing is not.
+fn others_can_write(file: &File) -> Result<bool, String> {
+    mon_native::fs::metadata(file)
+        .map(|metadata| mon_native::fs::others_can_write(&metadata))
+        .map_err(|e| e.to_string())
+}
+
 pub struct Directory {
     file: File,
     path: PathBuf,
@@ -80,7 +87,7 @@ impl Directory {
     pub fn open_existing(path: &Path) -> Result<Self, String> {
         let parents = win::parents(path)?;
         let file = win::directory(path)?;
-        if !win::security_metadata(&file)?.1 {
+        if others_can_write(&file)? {
             return Err("モデル配置先の権限が非公開ではありません".into());
         }
         let path = win::path(&file)?;
@@ -173,7 +180,7 @@ impl Directory {
         if win::identity(&current)? != win::identity(&self.file)? {
             return Err("管理領域が変更されました".into());
         }
-        if !win::security_metadata(&current)?.1 {
+        if others_can_write(&current)? {
             return Err("モデル配置先の非公開権限が変更されました".into());
         }
         Ok(())
