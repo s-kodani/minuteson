@@ -139,6 +139,15 @@ pub(super) struct Progress {
     pub(super) database_phase: Option<super::completion::Phase>,
 }
 impl Progress {
+    /// Before this progress is rewritten or copied into a new record.
+    pub(super) fn drop_retired(&mut self) {
+        if let Some(pending) = &mut self.pending {
+            pending.before.drop_retired();
+            if let Some(staged) = &mut pending.staged {
+                staged.drop_retired();
+            }
+        }
+    }
     pub(super) fn encode(&self) -> Result<String, String> {
         let s = serde_json::to_string(self).map_err(|e| e.to_string())?;
         if s.len() > 4096 {
@@ -477,10 +486,11 @@ impl Receipt {
         &mut self,
         storage: &Storage,
         db: &Connection,
-        next: Progress,
+        mut next: Progress,
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
         cancel(check)?;
+        next.drop_retired();
         storage.managed_anchor.verify()?;
         // Immutable path observations were fully validated before acquiring
         // the writer. This entire run owns Storage's mutex and SQL guards.

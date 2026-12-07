@@ -1031,13 +1031,16 @@ fn change_time_only_update_is_not_a_change_and_old_proofs_still_load() {
     assert_ne!(read(), before);
 
     // Deletion proofs saved by an earlier version carry the change time. They
-    // are read, rewritten without it, and other unknown fields stay rejected.
+    // are read, reproduced for checks against the saved record, rewritten
+    // without it, and other unknown fields stay rejected.
     let mut old = serde_json::to_value(&before).unwrap();
     assert!(old.get("changeSeconds").is_none() && old.get("changeNanos").is_none());
     old["changeSeconds"] = serde_json::json!(8);
     old["changeNanos"] = serde_json::json!(9);
-    let loaded: Proof = serde_json::from_value(old.clone()).unwrap();
+    let mut loaded: Proof = serde_json::from_value(old.clone()).unwrap();
     assert_eq!(loaded, before);
+    assert_eq!(serde_json::to_value(&loaded).unwrap(), old);
+    loaded.drop_retired();
     let rewritten = serde_json::to_value(&loaded).unwrap();
     assert!(rewritten.get("changeSeconds").is_none() && rewritten.get("changeNanos").is_none());
     old["changedAt"] = serde_json::json!(1);

@@ -198,7 +198,10 @@ pub(super) fn prepare(
             && Target::capture(&source.path, &target.relative)
                 .is_ok_and(|now| now.as_ref() == Some(target))
         {
-            targets.push(target.clone());
+            let mut target = target.clone();
+            // The saved plan may come from an earlier version.
+            target.proof.drop_retired();
+            targets.push(target);
         }
     }
     let manifest = Manifest {
@@ -618,6 +621,94 @@ mod tests {
             );
             assert_eq!(storage.list_meetings().unwrap().len(), 1);
         }
+    }
+
+    /// A rescue and an interrupted cleanup left by the version that still wrote
+    /// the change time.
+    #[test]
+    fn source_cleanup_continues_records_of_an_earlier_version() {
+        for checkpoint in ["armed", "reserved", "staged", "removed"] {
+            let temp = tempfile::tempdir().unwrap();
+            let writing = mon_native::identity::earlier_format::writing();
+            let (config, app_data, source, id) = committed(&temp.path().canonicalize().unwrap());
+            let b = Bootstrap::open(&config, &app_data).unwrap();
+            INTERRUPT_AT.set(Some(checkpoint));
+            let interrupted = b.delete_salvage_source(&id, &|| false);
+            INTERRUPT_AT.set(None);
+            assert!(interrupted
+                .err()
+                .is_some_and(|error| error.contains("simulated")));
+            drop(b);
+            drop(writing);
+            let manifest = std::fs::read_to_string(
+                temp.path()
+                    .canonicalize()
+                    .unwrap()
+                    .join("destination")
+                    .join(format!("MinutesOn-salvage-{id}"))
+                    .join("output")
+                    .join(MANIFEST),
+            )
+            .unwrap();
+            assert!(manifest.contains("\"changeSeconds\""), "{manifest}");
+
+            let b = Bootstrap::open(&config, &app_data).unwrap();
+            assert_eq!(
+                b.delete_salvage_source(&id, &|| false).unwrap().state,
+                CleanupState::Completed,
+                "{checkpoint}"
+            );
+            assert!(CONTROL.iter().all(|name| !source.join(name).exists()));
+        }
+    }
+
+    /// The plan was checked before the update and committed after it.
+    #[test]
+    fn source_cleanup_prepared_from_an_earlier_plan_does_not_carry_the_change_time() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let config = base.join("config");
+        let app_data = base.join("application");
+        let b = Bootstrap::open(&config, &app_data).unwrap();
+        let storage = b.open_storage().unwrap();
+        let source = storage.root().to_owned();
+        let relative = salvage::seed_cleanup_audio_fixture(&storage, "earlier-plan-audio");
+        let original = source.join(relative);
+        storage.keep_sqlite_controls_on_close(true).unwrap();
+        b.request_salvage().unwrap();
+        drop(storage);
+        drop(b);
+        let destination = base.join("destination");
+        reset::create_directory(&destination).unwrap();
+        let mut session = Session::open(&config, &app_data).unwrap();
+        session.select(destination.clone(), false).unwrap();
+        let writing = mon_native::identity::earlier_format::writing();
+        let id = session
+            .inspect(&|| false)
+            .unwrap()
+            .preview
+            .unwrap()
+            .operation_id;
+        drop(writing);
+        session.commit(&id, &|| false).unwrap();
+        session.leave().unwrap();
+        drop(session);
+        let manifest = std::fs::read_to_string(
+            destination
+                .join(format!("MinutesOn-salvage-{id}"))
+                .join("output")
+                .join(MANIFEST),
+        )
+        .unwrap();
+        assert!(!manifest.contains("\"changeSeconds\""), "{manifest}");
+        let b = Bootstrap::open(&config, &app_data).unwrap();
+        let status = b.salvage_source_cleanup(&id).unwrap().unwrap();
+        assert_eq!(status.audio_files, 1);
+        assert_eq!(
+            b.delete_salvage_source(&id, &|| false).unwrap().state,
+            CleanupState::Completed,
+        );
+        assert!(!original.exists());
     }
 
     #[test]

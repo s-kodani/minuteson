@@ -56,6 +56,15 @@ struct Progress {
     confirmation: Option<renewal::Reference>,
 }
 impl Progress {
+    /// Before this progress is rewritten or copied into a new record.
+    fn drop_retired(&mut self) {
+        if let Some(pending) = &mut self.pending {
+            pending.before.drop_retired();
+            if let Some(staged) = &mut pending.staged {
+                staged.drop_retired();
+            }
+        }
+    }
     fn state(&self) -> &'static str {
         if self.phase == Phase::AudioDeletionCompleted {
             "completed"
@@ -396,11 +405,12 @@ impl Receipt {
         &mut self,
         storage: &Storage,
         db: &Connection,
-        next: Progress,
+        mut next: Progress,
         lease: &dyn MaintenanceAdmission,
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
         active(lease, check)?;
+        next.drop_retired();
         self.verify_saved(db, check)?;
         self.metadata(storage, db, check)?;
         next.validate(&self.saved, &self.targets)?;

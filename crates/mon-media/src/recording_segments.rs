@@ -273,23 +273,9 @@ impl Prefix {
     /// content hash. Replacing identical bytes or closing the producer still
     /// invalidates a previously reviewed generation.
     pub fn review_hash(&self) -> Result<String, String> {
-        self.hash_review_generation(None)
-    }
-
-    #[cfg(target_os = "macos")]
-    pub fn review_hash_at_saved_device(&self, current: u64, saved: u64) -> Result<String, String> {
-        self.hash_review_generation(Some((current, saved)))
-    }
-
-    fn hash_review_generation(&self, devices: Option<(u64, u64)>) -> Result<String, String> {
-        let device_for_hash = |observed| match devices {
-            Some((current, saved)) if observed == current => Ok(saved),
-            Some(_) => Err("原音声の証拠と録音先が同じデバイスにありません"),
-            None => Ok(observed),
-        };
-        let proof = |stamp: &Stamp| -> Result<serde_json::Value, String> {
-            Ok(serde_json::json!([
-                device_for_hash(stamp.dev)?,
+        fn proof(stamp: &Stamp) -> serde_json::Value {
+            serde_json::json!([
+                stamp.dev,
                 stamp.ino,
                 stamp.uid,
                 stamp.mode,
@@ -300,18 +286,18 @@ impl Prefix {
                     .created
                     .and_then(|v| v.duration_since(std::time::UNIX_EPOCH).ok())
                     .map(|v| (v.as_secs(), v.subsec_nanos()))
-            ]))
-        };
+            ])
+        }
         let directory = crate::native_fs::metadata(&self.directory).map_err(|e| e.to_string())?;
-        let entries = self
+        let entries: Vec<_> = self
             .entries
             .iter()
-            .map(|entry| Ok([proof(&entry.json_stamp)?, proof(&entry.audio_stamp)?]))
-            .collect::<Result<Vec<_>, String>>()?;
+            .map(|entry| serde_json::json!([proof(&entry.json_stamp), proof(&entry.audio_stamp)]))
+            .collect();
         Ok(hash(
             &serde_json::to_vec(&serde_json::json!({
-                "version":1, "directory":[device_for_hash(directory.dev())?,directory.ino(),directory.uid()],
-                "tip":self.tip, "tipGeneration":proof(&self.tip_stamp)?, "entries":entries
+                "version":1, "directory":[directory.dev(),directory.ino(),directory.uid()],
+                "tip":self.tip, "tipGeneration":proof(&self.tip_stamp), "entries":entries
             }))
             .map_err(|e| e.to_string())?,
         ))

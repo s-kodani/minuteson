@@ -378,6 +378,50 @@ fn control_handoff_lists_left_behind_models_unknown_names_and_links_without_payl
     );
 }
 
+/// The version before the change time was retired saved `change` for every
+/// object left at the source. A move it prepared has to continue.
+#[test]
+fn control_handoff_continues_a_move_that_an_earlier_version_prepared() {
+    let root = tempfile::tempdir().unwrap();
+    let s = Storage::open(root.path().into()).unwrap();
+    std::fs::write(s.root.join("unknown-root-file"), b"unknown root body").unwrap();
+    let saved = s
+        .prepare_relocation_snapshot(&crate::storage::test_support::never_cancelled)
+        .unwrap();
+    let h = saved
+        .prepare_control_handoff(&crate::storage::test_support::never_cancelled)
+        .unwrap();
+    let earlier = |edit: &dyn Fn(&mut serde_json::Map<String, serde_json::Value>)| {
+        let mut control: serde_json::Value = serde_json::from_slice(&h.bytes).unwrap();
+        let objects = control["history"]["remaining_root_objects"]
+            .as_array_mut()
+            .unwrap();
+        assert!(!objects.is_empty());
+        for object in objects {
+            let object = object.as_object_mut().unwrap();
+            assert!(object
+                .insert("change".into(), serde_json::json!([8, 9]))
+                .is_none());
+            edit(object);
+        }
+        serde_json::to_vec(&control).unwrap()
+    };
+    h.check_compatible(&earlier(&|_| {})).unwrap();
+    for (key, value) in [
+        ("changedAt", serde_json::json!([8, 9])),
+        ("change", serde_json::json!("8")),
+        ("change", serde_json::json!([8])),
+        ("change", serde_json::json!([8, 9, 10])),
+        ("change", serde_json::json!([8, "9"])),
+        ("size", serde_json::json!(1)),
+    ] {
+        let altered = earlier(&|object| {
+            object.insert(key.into(), value.clone());
+        });
+        assert!(h.check_compatible(&altered).is_err(), "{key} {value}");
+    }
+}
+
 #[test]
 fn control_handoff_fresh_restart_keeps_original_consent_and_does_not_change_payload_manifest() {
     let root = tempfile::tempdir().unwrap();

@@ -41,13 +41,13 @@ impl Job {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Pending {
     before: Proof,
     staged: Option<Proof>,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Journal {
     version: u32,
@@ -60,6 +60,17 @@ struct Journal {
     job: Option<Job>,
 }
 impl Journal {
+    /// Before this record is rewritten.
+    fn drop_retired(&mut self) {
+        self.source.drop_retired();
+        self.keeper.drop_retired();
+        if let Some(pending) = &mut self.pending {
+            pending.before.drop_retired();
+            if let Some(staged) = &mut pending.staged {
+                staged.drop_retired();
+            }
+        }
+    }
     fn complete(&self) -> bool {
         self.next == self.steps()
     }
@@ -204,22 +215,15 @@ fn save(
 ) -> Result<(), String> {
     active(storage, lease, check)?;
     journal.validate()?;
-    let json = serde_json::to_string(journal).map_err(|e| e.to_string())?;
+    let mut written = journal.clone();
+    written.drop_retired();
+    let json = serde_json::to_string(&written).map_err(|e| e.to_string())?;
     if json.len() > MAX_JOURNAL {
         return Err("モデル整理記録が上限を超えています".into());
     }
     let db = storage.connection.observed_lock()?;
     let old = read(&db, &journal.source.record.package_id)?;
-    if old
-        .as_ref()
-        .map(serde_json::to_string)
-        .transpose()
-        .map_err(|e| e.to_string())?
-        != previous
-            .map(serde_json::to_string)
-            .transpose()
-            .map_err(|e| e.to_string())?
-    {
+    if old.as_ref() != previous {
         return Err("モデル整理の保存状態が変更されています".into());
     }
     scope(storage, &db, journal, check)?;
