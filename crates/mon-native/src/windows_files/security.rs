@@ -172,17 +172,15 @@ fn inspect(file: &File) -> Result<Access, String> {
             others_can_write = true;
             continue;
         }
-        // A conditional (callback) entry starts with the same mask and SID.
+        // A conditional (callback) entry keeps the object from counting as private, as
+        // before. It starts with the same mask and SID, so writing is judged from those.
+        private &= header.AceType == 0;
         let allowed = unsafe { ace.cast::<ACCESS_ALLOWED_ACE>().as_ref() };
         if allowed.Mask == 0 {
             continue;
         }
         let sid = sid_text((&allowed.SidStart as *const u32).cast_mut().cast())?;
-        // A conditional entry never proves that this user has full control, and it keeps
-        // the object from counting as private, as before.
-        if header.AceType == 9 {
-            private = false;
-        } else if sid == user && allowed.Mask & FILE_ALL_ACCESS == FILE_ALL_ACCESS {
+        if header.AceType == 0 && sid == user && allowed.Mask & FILE_ALL_ACCESS == FILE_ALL_ACCESS {
             user_controls = true;
         }
         // OWNER RIGHTS (S-1-3-4) speaks about the owner, which is checked above.
