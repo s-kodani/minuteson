@@ -87,6 +87,8 @@ pub fn record_generations(storage: &Storage, offsets: &[i64]) -> Capture {
     for offset in offsets {
         let path = generation_files::allocate(&capture.base, &capture.session_id).unwrap();
         generation_files::finish(&capture.base, &capture.session_id, false, true).unwrap();
+        // The offsets are relative to a fixed instant, not to how long this runner took.
+        generation_files::pin_times(&capture.base, &capture.session_id, ORIGIN_NS as u64).unwrap();
         let ledger = generation_files::Ledger::read(
             &Directory::open(&capture.base).unwrap(),
             &capture.session_id,
