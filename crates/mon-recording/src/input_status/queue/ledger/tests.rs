@@ -339,9 +339,11 @@ fn repeated_restarts_strictly_advance_offered_generation_and_exhaustion_never_wr
 
 #[test]
 fn pinned_directory_survives_path_rename_without_writing_replacement_directory() {
+    // 退避先の親。固定した読み取りより先に宣言し、閉じた後に削除する。
+    let held = tempfile::tempdir().unwrap();
     let (temp, mut reader) = fixture(2);
     let snapshot = reader.read(OWNER, Some("main")).unwrap();
-    let renamed = temp.path().with_extension("retained-notice-ledger");
+    let renamed = held.path().join("retained-notice-ledger");
     if !mon_native::test_support::rename_substitution(temp.path(), &renamed) {
         return;
     }
@@ -358,11 +360,6 @@ fn pinned_directory_survives_path_rename_without_writing_replacement_directory()
         kept["queue"]["lanes"][0]["pending"][0]["recipient"],
         RECIPIENT
     );
-    drop(reader);
-    // The fixture owns the renamed directory too; no product data is involved.
-    fs::remove_file(temp.path().join("input-notices.json")).unwrap();
-    fs::remove_dir(temp.path()).unwrap();
-    fs::rename(&renamed, temp.path()).unwrap();
 }
 
 #[test]
