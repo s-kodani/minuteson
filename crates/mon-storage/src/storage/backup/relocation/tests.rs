@@ -20,7 +20,7 @@ impl Fixture {
         if layout == crate::storage::schema_40::Layout::Crlf {
             let path = root.path().join("meetings.sqlite3");
             drop(private_file(&path).unwrap());
-            let sql = crate::storage::schema_44::current_sql(layout);
+            let sql = crate::storage::schema_45::current_sql(layout);
             let db = Connection::open(&path).unwrap();
             db.execute_batch(&sql).unwrap();
             db.execute(
@@ -131,6 +131,9 @@ fn first_placement_schema39_and_41_validation_keeps_original_census_and_bytes() 
             "PRAGMA journal_mode=DELETE; PRAGMA foreign_keys=ON; DROP TRIGGER current_job_format; DROP TABLE meeting_tags; DROP TABLE tags;",
         )
         .unwrap();
+        db.execute_batch("PRAGMA legacy_alter_table=ON").unwrap();
+        crate::storage::schema_45::replace_flow_table(&db, &sql, layout).unwrap();
+        db.execute_batch("PRAGMA legacy_alter_table=OFF").unwrap();
         db.execute_batch(crate::storage::schema_42::job_format_trigger(&sql))
             .unwrap();
         db.execute_batch(&layout.with_line_endings(crate::storage::schema_43::DICTIONARY_SQL))

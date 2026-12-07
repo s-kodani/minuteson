@@ -44,7 +44,7 @@ fn owned_voice_audio_roundtrips_without_its_deleted_source_meeting() {
     let path = output.path().join("independent-voice.monbackup");
     storage.create_backup_archive(&path, &|| false).unwrap();
     with_prepared_restore(&path, output.path(), |restore| {
-        assert_eq!(restore.format_version(), 10);
+        assert_eq!(restore.format_version(), 11);
         let target = tempfile::tempdir().unwrap();
         let restored = Storage::open(target.path().into()).unwrap();
         restore.publish(&restored).unwrap();

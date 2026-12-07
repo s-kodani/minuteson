@@ -4,7 +4,7 @@ async page => {
   await page.route('**/index.html',r=>r.fulfill({contentType:'text/html',body:'<div id="root"></div><script type="module" src="/tests/browser-fixture.js"></script>'}));
   const boot=async(initial=false)=>{
     await page.goto('http://127.0.0.1:1420/index.html');await page.waitForFunction(()=>!!window.monBrowserFixture);
-    await page.evaluate(initial=>{const f=window.monBrowserFixture;f.seedRegeneration();f.setMeetingSource('meeting-0','audio_import');f.trackPlan={tracks:[{id:'imported-track',kind:'imported',startUs:0,endUs:30000000}]};if(initial){f.currentId=null;f.draft=null;f.candidateVisible=false;f.analysisFlow.stage='configuration';}f.speakerTestPreferences=JSON.stringify([f.preferences,f.diarizationPreferences]);},initial);
+    await page.evaluate(initial=>{const f=window.monBrowserFixture;f.seedRegeneration();f.selectDiarizationModel();f.setMeetingSource('meeting-0','audio_import');f.trackPlan={tracks:[{id:'imported-track',kind:'imported',startUs:0,endUs:30000000}]};if(initial){f.currentId=null;f.draft=null;f.candidateVisible=false;f.analysisFlow.stage='configuration';}f.speakerTestPreferences=JSON.stringify([f.preferences,f.diarizationPreferences]);},initial);
     await page.getByRole('button',{name:'会議A',exact:true}).click();
   };
   const dialog=label=>page.getByRole('dialog',{name:label,exact:true});
@@ -12,46 +12,48 @@ async page => {
   const tile=name=>count().getByRole('radio',{name,exact:true});
   const number=()=>count().getByRole('textbox',{name:'11人以上の場合は入力',exact:true});
   const isAuto=()=>tile('自動').isChecked();
-  const generate=async(label='文字起こしを再生成')=>{
-    await page.getByRole('tabpanel',{name:'文字起こし',exact:true}).getByRole('button',{name:label,exact:true}).click();
-    await dialog(label).waitFor();await count().waitFor();
+  const panel=()=>page.getByRole('tabpanel',{name:'文字起こし',exact:true});
+  const generate=async()=>{
+    await panel().getByRole('button',{name:'話者分離を実行',exact:true}).click();
+    await dialog('話者分離をやり直す').waitFor();await count().waitFor();
   };
-  const accept=async(label='文字起こしを再生成')=>{
-    await dialog(label).getByRole('button',{name:label,exact:true}).click();
-    await dialog(label).waitFor({state:'hidden'});
-    await page.waitForFunction(()=>!!window.monBrowserFixture.regenerationRequest);
+  const accept=async()=>{
+    await dialog('話者分離をやり直す').getByRole('button',{name:'置き換えて実行',exact:true}).click();
+    await dialog('話者分離をやり直す').waitFor({state:'hidden'});
+    await page.waitForFunction(()=>!!window.monBrowserFixture.separationRequest);
   };
   await boot();
   check(await count().count()===0,'speaker selection appears outside its confirmation');
-  await generate();check(await isAuto()&&await number().inputValue()==='','new view was not automatic');
+  await generate();check(await isAuto()&&await number().inputValue()==='','new confirmation was not automatic');
   await tile('最大5人').check();await page.getByRole('button',{name:'確認をキャンセル',exact:true}).click();
-  check(await page.evaluate(()=>!window.monBrowserFixture.calls.some(c=>c.command==='regenerate_transcription')),'cancel started work');
-  await generate();check(await tile('最大5人').isChecked(),'cancel discarded the selected count');
-  await accept();
-  check(await page.evaluate(()=>{const f=window.monBrowserFixture,r=f.regenerationRequest;return r.numSpeakers===5&&!('speakerCounts' in r)&&JSON.stringify([f.preferences,f.diarizationPreferences])===f.speakerTestPreferences;}),'count did not bind to this generation or changed global settings');
+  check(await page.evaluate(()=>!window.monBrowserFixture.calls.some(c=>c.command==='separate_speakers')),'cancel started work');
+  await generate();check(await isAuto(),'a cancelled count was kept for the next confirmation');
+  await tile('最大5人').check();await accept();
+  check(await page.evaluate(()=>{const f=window.monBrowserFixture,r=f.separationRequest;return r.numSpeakers===5&&!('speakerCounts' in r)&&JSON.stringify([f.preferences,f.diarizationPreferences])===f.speakerTestPreferences;}),'count did not bind to this separation or changed global settings');
   check(await count().count()===0,'processing retained the count selector');
-  results.push('confirmation alone owns speaker selection; cancellation preserves five speakers and confirms without changing global settings');
+  results.push('separation confirmation alone owns speaker selection, starts automatic and leaves global settings unchanged');
 
-  await boot(true);await generate('文字起こしを生成');await tile('最大5人').check();
-  await page.evaluate(()=>{window.monBrowserFixture.regenerationLostResponse=true;});
-  await accept('文字起こしを生成');
-  check(await page.evaluate(()=>{const c=window.monBrowserFixture.calls.filter(c=>c.command==='regenerate_transcription');return c.length===1&&c[0].args.request.expected.target===null&&c[0].args.request.numSpeakers===5;}),'initial generation or lost acknowledgement lost the count or duplicated admission');
-  results.push('first generation confirms its selected count and freezes one request even when acknowledgement is lost');
+  await boot();await generate();await tile('最大4人').check();
+  await page.evaluate(()=>{window.monBrowserFixture.separationLostResponse=true;});
+  await accept();
+  check(await page.evaluate(()=>{const c=window.monBrowserFixture.calls.filter(c=>c.command==='separate_speakers');return c.length===1&&c[0].args.request.numSpeakers===4;}),'lost acknowledgement lost the count or duplicated admission');
+  results.push('a lost acknowledgement keeps one frozen request with its count');
 
-  await boot();await generate();check(await isAuto(),'count leaked to a new meeting view');
-  await tile('最大4人').check();await accept();
-  check(await page.evaluate(()=>window.monBrowserFixture.regenerationRequest.numSpeakers===4),'whole meeting count was not sent');
-  await page.evaluate(async()=>{const f=window.monBrowserFixture;f.analysisFlow.stage='diarization';f.analysisFlow.diarizationJob={id:'diarizing',kind:'diarization',state:'paused'};await f.emitNotification();});
-  await page.locator('.transcript-generation-host button').filter({hasText:'生成を再開'}).waitFor();
-  check(await count().count()===0,'paused processing showed settings outside confirmation');
-  results.push('new views default to automatic and paused processing retains resume controls without the old tools modal');
+  for(const [initial,label] of [[false,'文字起こしを再生成'],[true,'文字起こしを生成']]){
+    await boot(initial);await panel().getByRole('button',{name:label,exact:true}).click();await dialog(label).waitFor();
+    check(await count().count()===0,'transcription confirmation still asks for a speaker count');
+    await dialog(label).getByRole('button',{name:label,exact:true}).click();
+    await page.waitForFunction(()=>!!window.monBrowserFixture.regenerationRequest);
+    check(await page.evaluate(()=>!('numSpeakers' in window.monBrowserFixture.regenerationRequest)),'transcription request carries a speaker count');
+  }
+  results.push('generation and regeneration neither ask for nor send a speaker count');
 
-  await boot(true);await generate('文字起こしを生成');await accept('文字起こしを生成');
-  check(await page.evaluate(()=>window.monBrowserFixture.regenerationRequest.numSpeakers===null),'automatic selection did not send null');
-  results.push('automatic first generation explicitly sends numSpeakers null');
+  await boot();await generate();await accept();
+  check(await page.evaluate(()=>window.monBrowserFixture.separationRequest.numSpeakers===null),'automatic selection did not send null');
+  results.push('automatic separation explicitly sends numSpeakers null');
   // 1〜10人はタイル、11〜50人は入力欄。送る値は null か数のまま。
-  const sent=()=>page.evaluate(()=>window.monBrowserFixture.regenerationRequest.numSpeakers);
-  const go=()=>dialog('文字起こしを再生成').getByRole('button',{name:'文字起こしを再生成',exact:true});
+  const sent=()=>page.evaluate(()=>window.monBrowserFixture.separationRequest.numSpeakers);
+  const go=()=>dialog('話者分離をやり直す').getByRole('button',{name:'置き換えて実行',exact:true});
   const reason=()=>count().getByRole('alert');
   await boot();await generate();
   check(await count().getByRole('radio').count()===11,'tiles are not automatic plus one to ten');
@@ -82,14 +84,14 @@ async page => {
   await tile('最大6人').focus();await page.keyboard.press('ArrowRight');
   check(await tile('最大7人').isChecked(),'arrow keys do not move the tile selection');
   await number().fill('50');check(await go().isEnabled(),'fifty was rejected');
-  await go().click();await page.waitForFunction(()=>!!window.monBrowserFixture.regenerationRequest);
+  await go().click();await page.waitForFunction(()=>!!window.monBrowserFixture.separationRequest);
   check(await sent()===50,'whole meeting count 50 was not sent as a number');
   await boot();await generate();await number().fill('２４');await accept();
   check(await sent()===24,'full-width 24 was not sent as the number 24');
   await boot();await generate();await tile('最大10人').check();await accept();
   check(await sent()===10,'tile ten was not sent as the number 10');
   await boot();await generate();await number().fill('60');await page.getByRole('button',{name:'確認をキャンセル',exact:true}).click();
-  check(await page.evaluate(()=>!window.monBrowserFixture.regenerationRequest&&!window.monBrowserFixture.calls.some(c=>c.command==='regenerate_transcription')),'invalid number started work');
+  check(await page.evaluate(()=>!window.monBrowserFixture.separationRequest&&!window.monBrowserFixture.calls.some(c=>c.command==='separate_speakers')),'invalid number started work');
   await generate();check(await isAuto()&&!await reason().count()&&await go().isEnabled(),'a discarded invalid number blocked the next confirmation');
   results.push('tiles are automatic and one to ten; eleven or more is a number field; reasons block confirmation; null and numbers are sent as before');
   return {passed:results.length,results};

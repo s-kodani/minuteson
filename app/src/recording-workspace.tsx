@@ -50,7 +50,7 @@ export function RecordingWorkspace({preparation,title,snapshot,owner,locked,canS
         <table className="recording-input-table"><thead><tr><th scope="col">入力</th><th scope="col">接続</th><th scope="col">入力レベル</th><th scope="col">書込み</th></tr></thead><tbody>{(["microphone","system"] as const).map(input=><tr key={input}><th scope="row"><span className="recording-source"><ActionIcon name={input==="microphone"?"microphone":"monitor"}/>{input==="microphone"?"マイク":"PCの音声"}</span></th><td data-label="接続"><RecordingInputStatus input={input} owner={telemetryOwner} showPrefix={false}/></td><td data-label="入力レベル"><InputLevelMeter label={input==="microphone"?"マイク":"PCの音声"} level={levels[input]}/></td><td data-label="書込み"><RecordingWriteValue value={writes[input]}/></td></tr>)}</tbody></table>
         <RecordingWriteStatus view={writes}/>
       </section>
-      <div className="recording-analysis-summary"><div className="heading-with-info"><h3>録音後の解析</h3><InfoPopover label="録音後の解析" details={<p>音声の保存が完了してから文字起こしと話者分離を進めます。準備済みモデルがない場合も音声を保持し、モデル準備後に解析できます。</p>}>解析は録音の保存完了後に行います。</InfoPopover></div><span>録音終了後に実行</span></div>
+      <div className="recording-analysis-summary"><div className="heading-with-info"><h3>録音後の解析</h3><InfoPopover label="録音後の解析" details={<p>音声の保存が完了してから文字起こしを進めます。話者分離は、会議詳細の「話者分離を実行」で行います。準備済みモデルがない場合も音声を保持し、モデル準備後に解析できます。</p>}>解析は録音の保存完了後に行います。</InfoPopover></div><span>録音終了後に実行</span></div>
     </>:<>
       {inputs}
       <div className="recording-preparation-options">

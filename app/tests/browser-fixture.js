@@ -98,6 +98,10 @@ fixture.seedSelectedWhisper = () => {
   fixture.preferences.payload.standard.vadModelPath = "/synthetic/vad.bin";
 };
 fixture.setSpeakers = speakers => { analysis.speakers = structuredClone(speakers); };
+// 話者分離をしていない会議と、話者分離のモデルを選んだ状態。
+fixture.setSpeakersSeparated = value => { analysis.speakersSeparated = value; };
+fixture.selectDiarizationModel = () => Object.assign(fixture.diarizationPreferences.payload.standard,
+  { executablePath: "/synthetic/sherpa", segmentationModelPath: "/synthetic/segmentation.onnx", embeddingModelPath: "/synthetic/embedding.onnx" });
 fixture.seedRegeneration = () => {
   fixture.jobs = []; fixture.regenerationMissingModels=false; fixture.regenerationReadFail=false;
   fixture.analysisFlow={id:crypto.randomUUID(),meetingId:meetings[0].id,stage:"review",lockVersion:1,transcriptionJob:null,diarizationJob:null,errorMessage:null,replacementRequested:false,readyToPublish:false};
@@ -228,6 +232,17 @@ mockIPC(async (command, args) => {
       fixture.regenerationRequest=structuredClone(request);fixture.regenerationGlobalThreads=fixture.preferences.payload.standard.threads;
       fixture.analysisFlow={id:request.operationId,meetingId:request.meetingId,stage:"transcription",lockVersion:0,transcriptionJob:null,diarizationJob:null,errorMessage:null,replacementRequested:request.expected.target!==null,readyToPublish:false};
       if(fixture.regenerationLostResponse){fixture.regenerationLostResponse=false;fixture.regenerationReadFail=!!fixture.regenerationUnreadable;throw Error("模擬再生成受付応答喪失");}
+      return structuredClone(fixture.analysisFlow);
+    }
+    case "separate_speakers": {
+      const request=args.request;
+      if(JSON.stringify(request.expected)!==JSON.stringify(await fixture.regenerationTarget()))throw Error("確認後に文字起こしが変わりました");
+      if(fixture.separationFail)throw Error("模擬話者分離の受付失敗");
+      fixture.separationRequest=structuredClone(request);
+      const job={...fixture.makeNotificationJob({id:"separation-job",kind:"diarization",state:"running",operationId:`flow:${request.operationId}:diarization`})};
+      fixture.jobs=[job];
+      fixture.analysisFlow={id:request.operationId,meetingId:request.meetingId,stage:"diarization",lockVersion:1,transcriptionJob:null,diarizationJob:job,errorMessage:null,replacementRequested:false,readyToPublish:false,speakerSeparation:true};
+      if(fixture.separationLostResponse){fixture.separationLostResponse=false;throw Error("模擬話者分離受付応答喪失");}
       return structuredClone(fixture.analysisFlow);
     }
     case "publish_regenerated_transcription": {

@@ -7,27 +7,13 @@ fn saved(root: &Path) -> (Storage, String) {
     (storage, meeting)
 }
 
+/// 文字起こしと話者分離を終え、後続処理の意図を保存した状態にする。
 fn save_analysis(storage: &Storage, meeting: &str) {
-    storage.ensure_analysis_flow(meeting).unwrap();
-    for _ in 0..2 {
-        mon_processing::analysis_flow::advance(storage, &|| false, &|_| {}).unwrap();
-        let job = storage.acquire_local_inference_job().unwrap().unwrap();
-        match job.kind {
-            JobKind::Transcription => {
-                mon_processing::transcription::process(storage, &job.id, &|| false, &|_| {})
-                    .unwrap();
-            }
-            JobKind::Diarization => {
-                mon_processing::diarization::process(storage, &job.id, &|| false, &|_| {}).unwrap();
-            }
-            _ => panic!("unexpected fixture job"),
-        }
-    }
-    mon_processing::analysis_flow::advance(storage, &|| false, &|_| {}).unwrap();
+    super::analysis_flow::regeneration::complete_initial(storage, meeting);
 }
 
 #[test]
-fn automatic_analysis_saves_followup_for_an_existing_voice_registry() {
+fn speaker_separation_saves_followup_for_an_existing_voice_registry() {
     let root = tempfile::tempdir().unwrap();
     let (storage, meeting) = super::analysis_flow::fixture(root.path());
     mon_storage::test_support::voice::seed_person(&storage, &meeting);

@@ -47,7 +47,7 @@ export function useAnalysisPublication(locked: boolean, saveThenAct: (action: ()
       } catch (cause) {
         if (disposed || cause instanceof SavedEditsCancelled) return;
         handled.add(`${flow.id}:${flow.lockVersion}`);
-        const message = `文字起こし: ${String(cause)}`;
+        const message = `${flow.transcriptionJob ? "文字起こし" : "話者分離"}: ${String(cause)}`;
         failures.set(flow.meetingId, { flowId: flow.id, message });
         toasts.show({ key, meetingId: flow.meetingId, level: "error", message });
       }

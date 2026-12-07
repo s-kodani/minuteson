@@ -500,7 +500,7 @@ fn validate_placed_database(
 ) -> Result<(), String> {
     check_cancelled(cancelled)?;
     if verify_database_schema(db).is_err() {
-        super::schema_44::verify_readonly_previous(db).map_err(|error| error.to_string())?;
+        super::schema_45::verify_readonly_previous(db).map_err(|error| error.to_string())?;
     }
     validate_database_contents(db, cancelled)
 }

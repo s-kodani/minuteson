@@ -430,7 +430,7 @@
       "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 13.1 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
     },
     {
-      "name": "storage_integration_tests::retained::model_profiles::jobs::managed_jobs_flow_freezes_both_engines_and_handoffs_use_old_proof_after_new_application",
+      "name": "storage_integration_tests::retained::model_profiles::jobs::managed_jobs_separation_flow_uses_old_proof_after_new_application",
       "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 13.0 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
     },
     {

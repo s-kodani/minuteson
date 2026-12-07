@@ -116,12 +116,13 @@ pub(crate) use revisions::CommittedAnalysis;
 pub use transcription::{RecordedAudioPlan, TrackPlan};
 pub use ui_preferences::{UiPreferences, UiPreferencesSnapshot};
 
-pub(crate) const SCHEMA_VERSION: usize = 44;
+pub(crate) const SCHEMA_VERSION: usize = 45;
 mod schema_40;
 mod schema_41;
 mod schema_42;
 pub mod schema_43;
 mod schema_44;
+mod schema_45;
 const SCHEMA_SQL: &str = include_str!("schema.sql");
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1243,7 +1244,7 @@ fn empty_or_current_database(connection: &Connection) -> Result<bool, Box<dyn Er
         |row| row.get(0),
     )?;
     if !empty {
-        schema_44::verify_startup(connection)?;
+        schema_45::verify_startup(connection)?;
     }
     Ok(empty)
 }
@@ -1257,7 +1258,7 @@ fn initialize_database_with_guidance(
     guidance: bool,
 ) -> Result<(), Box<dyn Error>> {
     if !empty_or_current_database(connection)? {
-        schema_44::migrate(connection)?;
+        schema_45::migrate(connection)?;
         return salvage_schema::migrate(connection);
     }
     let transaction =
@@ -1289,7 +1290,7 @@ fn schema_checksum() -> &'static str {
 }
 
 pub(crate) fn verify_database_schema(connection: &Connection) -> Result<(), Box<dyn Error>> {
-    schema_44::current_layout(connection).map(|_| ())
+    schema_45::current_layout(connection).map(|_| ())
 }
 
 fn hash_file(path: &Path) -> Result<(i64, String), String> {

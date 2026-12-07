@@ -1,0 +1,197 @@
+//! 「話者分離を実行」の反映。手の割り当てと処理中の編集を保護する。
+use super::*;
+use mon_storage::storage::analysis_flows::regeneration::Request;
+use mon_storage::test_support::speaker_completion::ManualSpeaker;
+
+/// 手で設定した話者を保存する。
+fn assign(
+    s: &Storage,
+    meeting: &str,
+    speaker: Option<&str>,
+    text: Option<&str>,
+) -> TranscriptDraft {
+    let base = s.load_current_analysis(meeting).unwrap().unwrap();
+    let draft = s.create_transcript_draft(meeting, &base.id).unwrap();
+    let mut payload = draft.payload.clone();
+    payload.schema_version = mon_storage::current_formats::TRANSCRIPT_DRAFT;
+    let ids: Vec<String> = match speaker {
+        Some(name) => {
+            let id = format!("manual:{}", Uuid::new_v4());
+            payload.manual_speakers.push(ManualSpeaker {
+                id: id.clone(),
+                label: name.into(),
+            });
+            payload.speaker_names.push(SpeakerNameEdit {
+                speaker_id: id.clone(),
+                display_name: Some(name.into()),
+            });
+            vec![id]
+        }
+        None => vec![],
+    };
+    payload.utterances = vec![UtteranceEdit {
+        utterance_id: base.utterances[0].id.clone(),
+        effective_text: text
+            .unwrap_or(&base.utterances[0].effective_text)
+            .to_owned(),
+        speaker_ids: ids,
+    }];
+    s.save_transcript_draft(&draft.id, draft.lock_version, payload)
+        .unwrap()
+}
+fn names(s: &Storage, meeting: &str) -> Vec<String> {
+    let view = s.load_current_analysis(meeting).unwrap().unwrap();
+    view.utterances[0]
+        .speaker_ids
+        .iter()
+        .map(|id| {
+            let speaker = view.speakers.iter().find(|s| &s.id == id).unwrap();
+            speaker
+                .display_name
+                .clone()
+                .unwrap_or_else(|| speaker.label.clone())
+        })
+        .collect()
+}
+
+#[test]
+fn manual_speaker_on_an_unseparated_meeting_survives_separation_and_rerun() {
+    let root = tempfile::tempdir().unwrap();
+    let (s, m) = fixture(root.path());
+    transcribe_meeting(&s, &m);
+    assign(&s, &m, Some("佐藤"), None);
+    // 手で設定しただけの会議は、話者分離を反映していない。
+    assert!(!separated(&s, &m));
+    separate_meeting(&s, &m);
+    assert_eq!(names(&s, &m), ["佐藤"]);
+    assert!(separated(&s, &m));
+    separate_meeting(&s, &m);
+    assert_eq!(names(&s, &m), ["佐藤"]);
+}
+
+#[test]
+fn explicit_unknown_stays_unknown_when_separation_runs_again() {
+    let root = tempfile::tempdir().unwrap();
+    let (s, m) = fixture(root.path());
+    transcribe_meeting(&s, &m);
+    separate_meeting(&s, &m);
+    assert_eq!(names(&s, &m), ["話者1"]);
+    assign(&s, &m, None, None);
+    separate_meeting(&s, &m);
+    assert!(names(&s, &m).is_empty());
+}
+
+#[test]
+fn edits_saved_while_separating_are_kept_with_their_speakers() {
+    let root = tempfile::tempdir().unwrap();
+    let (s, m) = fixture(root.path());
+    transcribe_meeting(&s, &m);
+    let flow = run_separation(&s, &m, None);
+    assign(&s, &m, Some("田中"), Some("処理中の修正"));
+    publish(&s, &flow).unwrap().published_for_test().unwrap();
+    let view = s.load_current_analysis(&m).unwrap().unwrap();
+    assert_eq!(view.utterances[0].effective_text, "処理中の修正");
+    assert_eq!(names(&s, &m), ["田中"]);
+    assert!(s.load_transcript_draft(&m).unwrap().is_none());
+    assert!(separated(&s, &m));
+}
+
+#[test]
+fn text_edits_saved_while_separating_receive_the_detected_speakers() {
+    let root = tempfile::tempdir().unwrap();
+    let (s, m) = fixture(root.path());
+    transcribe_meeting(&s, &m);
+    let flow = run_separation(&s, &m, None);
+    let base = s.load_current_analysis(&m).unwrap().unwrap();
+    let draft = s.create_transcript_draft(&m, &base.id).unwrap();
+    let mut payload = draft.payload.clone();
+    payload.utterances = vec![UtteranceEdit {
+        utterance_id: base.utterances[0].id.clone(),
+        effective_text: "本文だけを直した".into(),
+        speaker_ids: vec![],
+    }];
+    s.save_transcript_draft(&draft.id, draft.lock_version, payload)
+        .unwrap();
+    publish(&s, &flow).unwrap().published_for_test().unwrap();
+    let view = s.load_current_analysis(&m).unwrap().unwrap();
+    assert_eq!(view.utterances[0].effective_text, "本文だけを直した");
+    assert_eq!(names(&s, &m), ["話者1"]);
+}
+
+#[test]
+fn regeneration_reassigns_saved_speakers_without_running_diarization() {
+    let root = tempfile::tempdir().unwrap();
+    let (s, m) = fixture(root.path());
+    transcribe_meeting(&s, &m);
+    separate_meeting(&s, &m);
+    let before = s.load_current_analysis(&m).unwrap().unwrap();
+    let draft = s.create_transcript_draft(&m, &before.id).unwrap();
+    let mut payload = draft.payload.clone();
+    payload.speaker_names.push(SpeakerNameEdit {
+        speaker_id: before.speakers[0].id.clone(),
+        display_name: Some("鈴木".into()),
+    });
+    s.save_transcript_draft(&draft.id, draft.lock_version, payload)
+        .unwrap();
+    let request = Request {
+        meeting_id: m.clone(),
+        operation_id: Uuid::new_v4().to_string(),
+        expected: s.regeneration_admission(&m).unwrap(),
+    };
+    analysis_flow::regenerate(&s, &request, &never()).unwrap();
+    advance(&s);
+    transcribe(&s);
+    advance(&s);
+    publish(&s, &s.ready_analysis_flows().unwrap()[0])
+        .unwrap()
+        .published_for_test()
+        .unwrap();
+    let view = s.load_current_analysis(&m).unwrap().unwrap();
+    assert_ne!(view.id, before.id);
+    assert_eq!(names(&s, &m), ["鈴木"]);
+    assert!(separated(&s, &m));
+    assert_eq!(
+        s.list_jobs(&m)
+            .unwrap()
+            .iter()
+            .filter(|j| j.kind == "diarization")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn separation_requires_an_unchanged_confirmed_transcript() {
+    let root = tempfile::tempdir().unwrap();
+    let (s, m) = fixture(root.path());
+    let before_transcript = SeparationRequest {
+        meeting_id: m.clone(),
+        operation_id: Uuid::new_v4().to_string(),
+        expected: s.regeneration_admission(&m).unwrap(),
+        num_speakers: None,
+    };
+    assert!(analysis_flow::separate(&s, &before_transcript, &never()).is_err());
+    transcribe_meeting(&s, &m);
+    let request = separation_request(&s, &m, None);
+    assign(&s, &m, None, Some("確認後の修正"));
+    assert!(analysis_flow::separate(&s, &request, &never()).is_err());
+    assert_eq!(s.list_jobs(&m).unwrap().len(), 1);
+}
+
+#[test]
+fn flow_errors_say_whether_speaker_separation_failed() {
+    let root = tempfile::tempdir().unwrap();
+    let (s, m) = fixture(root.path());
+    let flow = || s.analysis_flow(&m).unwrap().unwrap();
+    transcribe_meeting(&s, &m);
+    assert!(!flow().speaker_separation);
+    // ジョブの登録の前でも、話者分離の工程と分かる。
+    analysis_flow::separate(&s, &separation_request(&s, &m, None), &never()).unwrap();
+    assert!(flow().speaker_separation);
+    advance(&s);
+    let job = flow().diarization_job.unwrap();
+    s.finish_job(&job.id, 0, "cancelled", None).unwrap();
+    advance(&s);
+    assert_eq!(flow().stage, "attention");
+    assert!(flow().speaker_separation);
+}

@@ -10,31 +10,36 @@ import { IssueNotice } from "./toast";
 import type { AnalysisFlow } from "./analysis-flow-state";
 import { useActionConfirmation } from "./confirmation-service";
 import { SavedEditsCancelled, withConfirmedEdits } from "./confirmed-action";
-import type { RegenerationRequest, RegenerationTarget } from "./transcription-regeneration";
+import type { RegenerationRequest, RegenerationTarget, SeparationRequest } from "./transcription-regeneration";
+import { diarizationInstalled, type DiarizationPreferences } from "./diarization-state";
+import type { Analysis } from "./transcript-state";
 import { transcriptionAdmissions } from "./transcription-admission";
 import { LoadingOverlay } from "./loading-overlay";
 import { errorMessage } from "./app-error";
 
+type Step = "文字起こし" | "話者分離";
 type MeetingRead = <T>(step: "get_meeting" | "list_meetings", work: () => Promise<T>) => Promise<T>;
 
 /** Meeting actions contain no model settings, candidate review or adoption.
- * Native recording/import completion starts the global-settings flow.
+ * Native recording/import completion starts the global-settings transcription.
+ * Speaker separation runs only when the user asks for it.
  */
-export function AnalysisPanel({ meetingId, meetingTitle, hasTranscript = false, recorded, audioDeleted, recordingActive, locked, visible, onHeadChanged, withSavedEdits, onReplaceGenerated, publicationReadStatus, onGenerationStarted, actionsHost }: {
+export function AnalysisPanel({ meetingId, meetingTitle, hasTranscript = false, recorded, audioDeleted, recordingActive, locked, visible, onHeadChanged, withSavedEdits, onReplaceGenerated, publicationReadStatus, onGenerationStarted, onOpenModels, actionsHost }: {
   meetingId: string; meetingTitle: string; hasTranscript?: boolean; recorded: boolean; audioDeleted: boolean | null; recordingActive: boolean; locked: boolean; visible: boolean;
   onHeadChanged: (read: MeetingRead) => Promise<void>; withSavedEdits: (action: () => void | Promise<void>) => Promise<void | "cancelled">;
   onReplaceGenerated: (flow: AnalysisFlow) => Promise<void>;
   publicationReadStatus?: string;
   onGenerationStarted?: () => void;
+  onOpenModels?: () => void | Promise<void>;
   actionsHost?: HTMLElement | null;
 }) {
   const [flow, setFlow] = useState<AnalysisFlow | null>(null);
-  const [error, setError] = useState(""), [busy, setBusy] = useState(false);
+  const [error, setError] = useState<{ label: Step; message: string } | null>(null), [busy, setBusy] = useState(false);
   const [refreshError, setRefreshError] = useState("");
   const [flowHistoryOnly, setFlowHistoryOnly] = useState(true);
-  const [numSpeakers, setNumSpeakers] = useState<number|null>(null);
   const completed = useRef<string | null>(null), running = useRef(false);
   const regeneration = useRef<RegenerationRequest | null>(null);
+  const separation = useRef<SeparationRequest | null>(null);
   const sourceAvailable = useRef(audioDeleted === false); sourceAvailable.current = audioDeleted === false;
   const sourceReason = audioDeleted === true ? "音声は削除済みです。" : audioDeleted === null ? "音声の状態を確認しています。" : undefined;
   const confirm = useActionConfirmation(false);
@@ -42,7 +47,6 @@ export function AnalysisPanel({ meetingId, meetingTitle, hasTranscript = false, 
   const refreshRef = useRef(async () => {});
   useEffect(() => {
     alive.current = true;
-    setNumSpeakers(null);
     if (!isTauri()) return;
     let disposed = false;
     let previousFlow: string | undefined;
@@ -75,7 +79,7 @@ export function AnalysisPanel({ meetingId, meetingTitle, hasTranscript = false, 
           else if (previousFlow !== receipt) setFlowHistoryOnly(false);
           previousFlow = receipt;
           setFlow(next);
-          const output = next?.stage === "review" ? next.diarizationJob?.outputAnalysisId : null;
+          const output = next?.stage === "review" ? next.diarizationJob?.outputAnalysisId ?? next.transcriptionJob?.outputAnalysisId : null;
           if (output && completed.current !== output) {
             const ready = await diagnose("flush_pending_transcript_edits", async () => {
               try { await flushPendingEdits("transcription"); return true; }
@@ -106,71 +110,103 @@ export function AnalysisPanel({ meetingId, meetingTitle, hasTranscript = false, 
     refreshRef.current = async () => { await resource.refresh(); };
     return () => { alive.current = false; disposed = true; resource.stop(); };
   }, [meetingId]);
-  const run = async (action: () => Promise<void>, allowDuringRecording = false) => {
+  const run = async (label: Step, action: () => Promise<void>, allowDuringRecording = false) => {
     if (running.current || locked || recordingActive && !allowDuringRecording) return;
-    running.current = true; setBusy(true); setError("");
+    running.current = true; setBusy(true); setError(null);
     try { await withConfirmedEdits(withSavedEdits, action); await refreshRef.current(); }
-    catch (cause) { if (!(cause instanceof SavedEditsCancelled)) setError(String(cause)); }
+    catch (cause) { if (!(cause instanceof SavedEditsCancelled)) setError({ label, message: String(cause) }); }
     finally { running.current = false; setBusy(false); }
   };
   const active = flow?.stage === "diarization" ? flow.diarizationJob : flow?.transcriptionJob;
   const pending = !!flow && !flow.replacementReady && ["pending", "transcription", "diarization"].includes(flow.stage);
-  const resumeSpeakerHandoff = flow?.stage === "attention" && flow.transcriptionJob?.state === "succeeded" && !flow.diarizationJob;
-  const submitRegeneration = async (request: RegenerationRequest) => {
+  // A lost acknowledgement is resolved by reading the accepted flow. The same
+  // intent and operation ID are retained while acceptance stays unknown.
+  const submit = async <T extends RegenerationRequest>(pendingRequest: { current: T | null }, request: T, kind: "transcription" | "diarization", send: (request: T) => Promise<unknown>) => {
     if (!sourceAvailable.current) return;
-    transcriptionAdmissions.begin(meetingId,meetingTitle,request.operationId);
-    onGenerationStarted?.();
-    try { await invoke("regenerate_transcription", { request }); regeneration.current = null; }
+    transcriptionAdmissions.begin(meetingId, meetingTitle, request.operationId, kind);
+    if (kind === "transcription") onGenerationStarted?.();
+    try { await send(request); pendingRequest.current = null; }
     catch (cause) {
       transcriptionAdmissions.clear(meetingId,request.operationId);
       try {
         const saved = await invoke<AnalysisFlow | null>("get_analysis_flow", { meetingId });
         if (saved?.id === request.operationId && saved.meetingId === meetingId) {
-          regeneration.current = null; return;
+          pendingRequest.current = null; return;
         }
         // The pre-confirmation flow still owns this meeting: admission never
         // committed. A later explicit attempt may read a fresh target/model.
-        if (saved?.id === request.expected.flow?.id || !saved && !request.expected.flow) regeneration.current = null;
+        if (saved?.id === request.expected.flow?.id || !saved && !request.expected.flow) pendingRequest.current = null;
       } catch { /* Unknown acceptance: retain the same intent, never mint another ID. */ }
       throw cause;
     }
     finally {transcriptionAdmissions.end(meetingId,request.operationId);}
   };
-  const regenerate = (initial = false) => run(async () => {
+  // True when the retained intent was already accepted or has been sent again.
+  const resumeIntent = async <T extends RegenerationRequest>(pendingRequest: { current: T | null }, kind: "transcription" | "diarization", send: (request: T) => Promise<unknown>) => {
+    const request = pendingRequest.current;
+    if (!request) return false;
+    const accepted = await invoke<AnalysisFlow | null>("get_analysis_flow", { meetingId });
+    if (accepted?.id === request.operationId) pendingRequest.current = null;
+    else await submit(pendingRequest, request, kind, send);
+    return true;
+  };
+  const sendRegeneration = (request: RegenerationRequest) => invoke("regenerate_transcription", { request });
+  const sendSeparation = (request: SeparationRequest) => invoke("separate_speakers", { request });
+  const speakersSeparated = async () => (await invoke<Analysis | null>("get_current_analysis", { meetingId }))?.speakersSeparated !== false;
+  const regenerate = (initial = false) => run("文字起こし", async () => {
     if (!sourceAvailable.current) return;
-    // A lost acknowledgement retains the original intent and operation ID.
-    // Read back the accepted flow before considering any new generation.
-    if (regeneration.current) {
-      const accepted = await invoke<AnalysisFlow | null>("get_analysis_flow", { meetingId });
-      if (accepted?.id === regeneration.current.operationId) {
-        regeneration.current = null; return;
-      }
-      await submitRegeneration(regeneration.current); return;
-    }
+    if (await resumeIntent(regeneration, "transcription", sendRegeneration)) return;
     const expected = await invoke<RegenerationTarget>("get_transcription_regeneration_target", { meetingId });
+    const separated = !initial && await speakersSeparated();
     const outcome = await confirm({ title: initial ? "文字起こしを生成" : "文字起こしを再生成", target: `会議「${meetingTitle}」`,
-      message: initial ? "全体設定のモデルで文字起こしと話者分離を生成します。" : "全体設定のモデルで文字起こしと話者分離をやり直します。成功すると現在の本文・話者の修正を置き換えます。処理中に編集した場合は、置き換える前に確認します。失敗した場合は現在の内容を保持します。議事録は変更しません。",
-      speakerCount: numSpeakers, onSpeakerCountChange: setNumSpeakers,
+      message: initial ? "全体設定のモデルで文字起こしを生成します。" : `全体設定のモデルで文字起こしをやり直します。成功すると現在の本文・話者の修正を置き換えます。${separated ? "新しい発言の話者は、保存済みの話者の区間と名前で割り当て直します。" : ""}処理中に編集した場合は、置き換える前に確認します。失敗した場合は現在の内容を保持します。議事録は変更しません。`,
       confirmLabel: initial ? "文字起こしを生成" : "文字起こしを再生成", validate: () => alive.current && sourceAvailable.current,
-      action: async (chosenSpeakers = null) => {
-        const request = { meetingId, operationId: crypto.randomUUID(), expected, numSpeakers: chosenSpeakers };
-        regeneration.current = request;
-      },
+      action: async () => { regeneration.current = { meetingId, operationId: crypto.randomUUID(), expected }; },
     });
     // Finish the confirmation before admission so a slow IPC response cannot
     // keep its native modal open. run() still owns errors and duplicate guards.
-    if (outcome === "completed" && regeneration.current) await submitRegeneration(regeneration.current);
+    if (outcome === "completed" && regeneration.current) await submit(regeneration, regeneration.current, "transcription", sendRegeneration);
   });
+  const separate = async () => {
+    let openModels = false;
+    await run("話者分離", async () => {
+      if (!sourceAvailable.current) return;
+      if (await resumeIntent(separation, "diarization", sendSeparation)) return;
+      const engine = (await invoke<{ payload: DiarizationPreferences }>("get_diarization_preferences")).payload.standard;
+      if (!diarizationInstalled(engine)) {
+        openModels = await confirm({ title: "話者分離のモデルが必要です", target: `会議「${meetingTitle}」`,
+          message: "話者分離のモデルが未導入のため、実行できません。設定のローカルAIでモデルをダウンロードして使用してから、もう一度「話者分離を実行」を押してください。",
+          confirmLabel: "モデルの設定を開く", action: async () => {} }) === "completed";
+        return;
+      }
+      const expected = await invoke<RegenerationTarget>("get_transcription_regeneration_target", { meetingId });
+      const separated = await speakersSeparated();
+      const outcome = await confirm({ title: separated ? "話者分離をやり直す" : "話者分離を実行", target: `会議「${meetingTitle}」`,
+        message: separated
+          ? "自動で割り当てた話者を、新しい話者分離の結果に置き換えます。手で設定した話者と「話者不明」にした発言は残します。話者名は新しい話者に引き継ぎません。本文と議事録は変更しません。"
+          : "全体設定のモデルで話者を分け、発言に割り当てます。手で設定した話者は残します。本文と議事録は変更しません。",
+        speakerCount: null, confirmLabel: separated ? "置き換えて実行" : "話者分離を実行", validate: () => alive.current && sourceAvailable.current,
+        action: async (numSpeakers = null) => { separation.current = { meetingId, operationId: crypto.randomUUID(), expected, numSpeakers }; },
+      });
+      if (outcome === "completed" && separation.current) await submit(separation, separation.current, "diarization", sendSeparation);
+    });
+    // Opening settings is a navigation, so it waits until the edit barrier is released.
+    if (openModels) await onOpenModels?.();
+  };
+  // 以前の版の工程は、話者分離の段階を持つ。
+  const separating = flow?.stage === "diarization";
+  const jobName = separating ? "話者分離" : "生成";
+  const jobStep: Step = separating ? "話者分離" : "文字起こし";
   const jobAction = (command: string) => {
     if (!active || command === "resume_analysis_job" && !sourceAvailable.current) return;
-    void run(async () => { await invoke(command, { jobId: active.id }); }, command !== "resume_analysis_job");
+    void run(jobStep, async () => { await invoke(command, { jobId: active.id }); }, command !== "resume_analysis_job");
   };
   const cancelJob = () => {
     if (!active) return;
     const jobId = active.id;
-    void run(async () => {
-      await confirm({ title: "文字起こし生成を取り消す", target: `会議「${meetingTitle}」`,
-        message: "文字起こしと話者分離の生成を取り消します。保存済みの文字起こしと編集内容、議事録は保持します。", confirmLabel: "生成を取り消す",
+    void run(jobStep, async () => {
+      await confirm({ title: separating ? "話者分離を取り消す" : "文字起こし生成を取り消す", target: `会議「${meetingTitle}」`,
+        message: separating ? "話者分離を取り消します。保存済みの文字起こしと話者の割り当て、議事録は保持します。" : "文字起こしの生成を取り消します。保存済みの文字起こしと編集内容、議事録は保持します。", confirmLabel: separating ? "話者分離を取り消す" : "生成を取り消す",
         action: async () => {
           const current = await invoke<AnalysisFlow | null>("get_analysis_flow", { meetingId });
           const currentJob = current?.stage === "diarization" ? current.diarizationJob : current?.transcriptionJob;
@@ -183,20 +219,20 @@ export function AnalysisPanel({ meetingId, meetingTitle, hasTranscript = false, 
     }, true);
   };
   const actions = <>
-      {!resumeSpeakerHandoff && !hasTranscript && (!flow || ["configuration", "attention"].includes(flow.stage) && !flow.replacementRequested) && <button type="button" title={sourceReason} disabled={locked || busy || recordingActive || !recorded || audioDeleted !== false} onClick={() => void regenerate(true)}>文字起こしを生成</button>}
+      {!hasTranscript && (!flow || ["configuration", "attention"].includes(flow.stage) && !flow.replacementRequested) && <button type="button" title={sourceReason} disabled={locked || busy || recordingActive || !recorded || audioDeleted !== false} onClick={() => void regenerate(true)}>文字起こしを生成</button>}
       {(hasTranscript || flow?.stage === "review" || flow?.replacementRequested || regeneration.current) && <button type="button" title={sourceReason} disabled={locked || busy || recordingActive || !recorded || pending || audioDeleted !== false} onClick={() => void regenerate()}>文字起こしを再生成</button>}
       {flow?.replacementReady && <button type="button" disabled={locked || busy || recordingActive} onClick={() => void onReplaceGenerated(flow)}>生成結果に置き換える</button>}
-      {resumeSpeakerHandoff && <button type="button" title={sourceReason} disabled={locked || busy || recordingActive || audioDeleted !== false} onClick={() => void run(async () => { if (sourceAvailable.current) await invoke("continue_analysis_flow", { meetingId, expectedLockVersion: flow!.lockVersion }); })}>話者分離を再開</button>}
+      {hasTranscript && <button type="button" title={sourceReason} disabled={locked || busy || recordingActive || !recorded || pending || audioDeleted !== false} onClick={() => void separate()}>話者分離を実行</button>}
       {pending && active && ["queued", "running", "pausing", "paused", "interrupted"].includes(active.state) && <div className="analysis-actions">
-        {["queued", "running"].includes(active.state) && <IconButton label="生成を一時停止" icon="pause" disabled={locked || busy} onClick={() => jobAction("pause_analysis_job")} />}
-        {["paused", "interrupted"].includes(active.state) && <button type="button" title={sourceReason} disabled={locked || busy || recordingActive || audioDeleted !== false} onClick={() => jobAction("resume_analysis_job")}>生成を再開</button>}
-        <IconButton label="生成を取り消す" icon="close" disabled={locked || busy} onClick={cancelJob} />
+        {["queued", "running"].includes(active.state) && <IconButton label={`${jobName}を一時停止`} icon="pause" disabled={locked || busy} onClick={() => jobAction("pause_analysis_job")} />}
+        {["paused", "interrupted"].includes(active.state) && <button type="button" title={sourceReason} disabled={locked || busy || recordingActive || audioDeleted !== false} onClick={() => jobAction("resume_analysis_job")}>{jobName}を再開</button>}
+        <IconButton label={`${jobName}を取り消す`} icon="close" disabled={locked || busy} onClick={cancelJob} />
       </div>}
   </>;
   return <>
     {visible && flow?.transcriptionJob?.errorCode === "transcription_legacy_hints_removed" &&
       <p role="status">{flow.errorMessage ?? "アプリの更新で以前の文字起こし条件が使えなくなりました。会議の音声から文字起こしを新しく実行してください。"}</p>}
-    <IssueNotice scope={meetingId} type="analysis-operation" label="文字起こし" message={error || flow?.errorMessage} historyOnly={!error && flowHistoryOnly} />
+    <IssueNotice scope={meetingId} type="analysis-operation" label={error?.label ?? (flow?.speakerSeparation ? "話者分離" : "文字起こし")} message={error?.message ?? flow?.errorMessage} historyOnly={!error && flowHistoryOnly} />
     <LoadingOverlay active={visible && !!refreshError} label="文字起こしの状態を確認中です。" />
     {visible && (flow?.readyToPublish || flow?.replacementReady) && publicationReadStatus && <p role="status">{publicationReadStatus}</p>}
     {actionsHost ? createPortal(actions, actionsHost) : <div className="analysis-actions">{actions}</div>}

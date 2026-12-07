@@ -348,6 +348,23 @@ impl Suite for Real {
         mon_processing::analysis_flow::prepare(storage, profile, &|| cancelled())
     }
 
+    fn prepare_separation(
+        &self,
+        storage: &Storage,
+        profile: &str,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Plan, String> {
+        mon_processing::analysis_flow::prepare_separation(storage, profile, &|| cancelled())
+    }
+
+    fn separate_flow(
+        &self,
+        storage: &Storage,
+        request: &mon_storage::storage::analysis_flows::regeneration::SeparationRequest,
+    ) -> Result<AnalysisFlow, String> {
+        mon_processing::analysis_flow::separate(storage, request, &|| false)
+    }
+
     fn advance_flow(
         &self,
         storage: &Storage,

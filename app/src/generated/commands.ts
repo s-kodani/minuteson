@@ -91,7 +91,7 @@ export interface CommandArguments {
   "capture_available": Record<string, never>;
   "get_capture_inputs": Record<string, never>;
   "get_capture_applications": Record<string, never>;
-  "start_recording": { "meetingId": string; "microphoneUid"?: (string) | null; "captureScope": unknown; "newTitle"?: (string) | null; "numSpeakers"?: (number) | null };
+  "start_recording": { "meetingId": string; "microphoneUid"?: (string) | null; "captureScope": unknown; "newTitle"?: (string) | null };
   "select_recording_microphone": { "sessionId": string; "microphoneUid"?: (string) | null };
   "get_recording_microphone_selection": { "sessionId": string };
   "get_recording_confirmation": Record<string, never>;
@@ -139,7 +139,7 @@ export interface CommandArguments {
   "publish_regenerated_transcription": { "meetingId": string; "flowId": string; "expectedLockVersion": number; "confirmedTarget"?: (unknown) | null };
   "get_analysis_preparations": Record<string, never>;
   "get_meeting_analysis_audio": { "meetingId": string };
-  "continue_analysis_flow": { "meetingId": string; "expectedLockVersion": number };
+  "separate_speakers": { "request": unknown };
   "start_markdown_minutes_generation": { "request": unknown; "expected"?: (unknown) | null };
   "get_minutes_markdown": { "meetingId": string };
   "get_meeting_body_for_review": { "meetingId": string; "part": unknown };
@@ -1731,12 +1731,6 @@ export const commandContracts = {
         "wireName": "newTitle",
         "type": "Option<String>",
         "optional": true
-      },
-      {
-        "name": "num_speakers",
-        "wireName": "numSpeakers",
-        "type": "Option<u32>",
-        "optional": true
       }
     ],
     "response": {
@@ -2586,19 +2580,13 @@ export const commandContracts = {
       "error": "mon_contracts::AppError"
     }
   },
-  "continue_analysis_flow": {
-    "async": false,
+  "separate_speakers": {
+    "async": true,
     "arguments": [
       {
-        "name": "meeting_id",
-        "wireName": "meetingId",
-        "type": "String",
-        "optional": false
-      },
-      {
-        "name": "expected_lock_version",
-        "wireName": "expectedLockVersion",
-        "type": "i64",
+        "name": "request",
+        "wireName": "request",
+        "type": "storage::analysis_flows::regeneration::SeparationRequest",
         "optional": false
       }
     ],

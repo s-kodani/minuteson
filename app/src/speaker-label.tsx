@@ -9,7 +9,8 @@ export function SpeakerLabel({meetingId,speakerId,colorKey=speakerId,name,unconf
 
 // The caller supplies the already validated source snapshot. Never consult
 // current analysis or alias a frozen/estimated ID to a merged person here.
-export function SpeakerLabels({meetingId,speakerIds,speakers,colorKeys}: {meetingId:string;speakerIds:readonly string[];speakers:readonly {id:string;label:string;displayName:string|null}[];colorKeys?:Readonly<Record<string,string>>}) {
+export function SpeakerLabels({meetingId,speakerIds,speakers,colorKeys,hideUnknown=false}: {hideUnknown?:boolean;meetingId:string;speakerIds:readonly string[];speakers:readonly {id:string;label:string;displayName:string|null}[];colorKeys?:Readonly<Record<string,string>>}) {
+  if(hideUnknown&&!speakerIds.length)return null;
   return <span className="assigned-speakers" aria-label="発言の話者">{speakerIds.length?speakerIds.map(id=>{
     const speaker=speakers.find(value=>value.id===id);
     return speaker?<SpeakerLabel key={id} meetingId={meetingId} speakerId={id} colorKey={colorKeys?.[id]} name={speaker.displayName||speaker.label} unconfirmed={!speaker.displayName}/>:<span key={id}>話者不明</span>;

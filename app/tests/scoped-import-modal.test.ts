@@ -61,7 +61,7 @@ test("import admission, input preservation and cancellation remain owned by the 
   assert.match(panel, /restoreReady=\{!busy && !snapshot\?\.busy\}/);
   assert.match(panel, /if\(snapshotRef.current\?\.busy\|\|busy\)/);
   assert.match(panel, /canStartImport\(snapshot,title,recordingActive\)/);
-  assert.match(panel, /invoke<ImportSnapshot>\("start_audio_import",\{request:\{token:snapshot.token,title:title.trim\(\),options:\{numSpeakers\}\}\}\)/);
+  assert.match(panel, /invoke<ImportSnapshot>\("start_audio_import",\{request:\{token:snapshot.token,title:title.trim\(\)\}\}\)/);
   assert.match(panel, /JSON.stringify\(inputRef.current\) === expected && snapshotRef.current\?\.token === s.token/);
 });
 

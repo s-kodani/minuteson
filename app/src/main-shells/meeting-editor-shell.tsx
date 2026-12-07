@@ -29,6 +29,7 @@ export interface MeetingEditorShellProps {
     headChanged: (id: string, read: Parameters<ComponentProps<typeof AnalysisPanel>["onHeadChanged"]>[0]) => Promise<void>;
     loaded: (id: string, present: boolean, readOnly: boolean) => void;
     consolidated: (id: string) => Promise<void>;
+    openModels: () => void | Promise<void>;
   };
   playbackHost: HTMLDivElement | null;
   withSavedEdits: ReturnType<typeof useSavedNavigation>["withSavedEdits"];
@@ -48,7 +49,7 @@ export function MeetingEditorShell({
         visible={detail && showingTranscript} hasTranscript={analysis.hasTranscript} recorded={meeting.recorded}
         audioDeleted={meeting.audioDeleted} recordingActive={recordingActive} locked={locks.analysis}
         withSavedEdits={action => withSavedEdits(action, "transcription")} onReplaceGenerated={analysis.replace}
-        publicationReadStatus={analysis.publicationStatus} onHeadChanged={read => analysis.headChanged(meeting.id, read)} />
+        publicationReadStatus={analysis.publicationStatus} onOpenModels={analysis.openModels} onHeadChanged={read => analysis.headChanged(meeting.id, read)} />
     </DeferredPanel> : null}
     {library}
     {meeting && <div className="workspace-tab-panel" id="meeting-panel-transcript" role="tabpanel" aria-labelledby="meeting-tab-transcript" hidden={!showingTranscript}>

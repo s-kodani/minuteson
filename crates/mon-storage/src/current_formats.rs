@@ -10,7 +10,7 @@ pub const VOICE: u32 = mon_contracts::JobKind::VoiceMatching.format();
 pub const COMPLETION: u32 = mon_contracts::JobKind::SpeakerCompletion.format();
 pub use mon_media::capture_manifest::{CAPTURE, LEGACY_CAPTURE};
 pub const TRANSCRIPT_DRAFT: u32 = 4;
-pub const BACKUP: u32 = 10;
+pub const BACKUP: u32 = 11;
 pub const OPTIMIZATION: u32 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

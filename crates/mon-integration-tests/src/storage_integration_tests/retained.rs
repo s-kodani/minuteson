@@ -58,7 +58,7 @@ mod model_profiles {
             managed_jobs_transaction_gate_rejects_removed_or_forged_proof_and_head_changes_for_all_three_engines,
             managed_jobs_fixed_execution_and_same_operation_survive_head_settings_and_trial_changes,
             managed_jobs_runtime_refuses_mutated_package_before_any_child_process_and_preserves_fixed_spec,
-            managed_jobs_flow_freezes_both_engines_and_handoffs_use_old_proof_after_new_application,
+            managed_jobs_separation_flow_uses_old_proof_after_new_application,
             cpu_thread_tuning_keeps_started_flow_conditions_and_new_jobs_use_new_threads,
             managed_jobs_portable_decoder_accepts_other_supported_target_but_rejects_tampered_hash_roles_and_mixed_paths,
             managed_jobs_retry_all_three_engines_keeps_old_conditions_after_profile_changes,

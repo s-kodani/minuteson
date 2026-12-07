@@ -248,7 +248,7 @@ mod tests {
     fn layout_claims_do_not_admit_other_sql() {
         let mut fresh = Connection::open_in_memory().unwrap();
         initialize_database(&mut fresh).unwrap();
-        assert_eq!(schema_44::current_layout(&fresh).unwrap(), Layout::Lf);
+        assert_eq!(schema_45::current_layout(&fresh).unwrap(), Layout::Lf);
         assert!(!canonical_schema_sql().contains('\r'));
         for layout in [Layout::Lf, Layout::Crlf] {
             let mut db = previous_for(layout);
@@ -260,7 +260,7 @@ mod tests {
                 .execute_batch(&current_sql(layout).unwrap())
                 .unwrap();
             assert_eq!(objects(&db).unwrap(), objects(&expected).unwrap());
-            schema_44::migrate(&mut db).unwrap();
+            schema_45::migrate(&mut db).unwrap();
             deletion::database::trusted_schema(&db).unwrap();
             let other = if layout == Layout::Lf {
                 Layout::Crlf
@@ -270,7 +270,7 @@ mod tests {
             db.execute(
                 "UPDATE schema_migrations SET checksum=?1",
                 [mon_core::hash::sha256_hex(
-                    schema_44::current_sql(other).as_bytes(),
+                    schema_45::current_sql(other).as_bytes(),
                 )],
             )
             .unwrap();
@@ -281,7 +281,7 @@ mod tests {
             db.execute(
                 "UPDATE schema_migrations SET checksum=?1",
                 [mon_core::hash::sha256_hex(
-                    schema_44::current_sql(layout).as_bytes(),
+                    schema_45::current_sql(layout).as_bytes(),
                 )],
             )
             .unwrap();
@@ -463,7 +463,7 @@ mod tests {
                 .map(|(kind, name, table, sql)| (kind, name, table, sql.unwrap()))
                 .collect();
             let fingerprint = mon_core::hash::sha256_hex(serde_json::to_vec(&old).unwrap());
-            schema_44::migrate(&mut db).unwrap();
+            schema_45::migrate(&mut db).unwrap();
             db.execute_batch("PRAGMA foreign_keys=ON").unwrap();
             assert_eq!(
                 deletion::database::trusted_schema(&db).unwrap(),
@@ -486,7 +486,7 @@ mod tests {
             let historical = deletion::database::trusted_schema(&db).unwrap();
             db.execute_batch("PRAGMA query_only=OFF").unwrap();
             assert!(deletion::database::trusted_schema(&db).is_err());
-            schema_44::migrate(&mut db).unwrap();
+            schema_45::migrate(&mut db).unwrap();
             assert_eq!(deletion::database::trusted_schema(&db).unwrap(), historical);
             let old = previous_for(layout);
             old.execute_batch("DROP TRIGGER audio_import_ready_assets; PRAGMA query_only=ON;")
@@ -510,7 +510,7 @@ mod tests {
                 .unwrap());
             db.execute("UPDATE meetings SET title='復旧後も書込み可能'", [])
                 .unwrap();
-            schema_44::migrate(&mut db).unwrap();
+            schema_45::migrate(&mut db).unwrap();
             verify_database_schema(&db).unwrap();
 
             let old = previous_for(layout);

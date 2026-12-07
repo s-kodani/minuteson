@@ -26,7 +26,6 @@ struct Selection {
 pub(crate) struct StartRequest {
     pub token: String,
     pub title: String,
-    pub options: ImportOptions,
 }
 #[derive(Default)]
 struct State {
@@ -245,7 +244,6 @@ impl ImportController {
     }
     pub(crate) fn start(app: &AppHandle, request: StartRequest) -> Result<Snapshot, String> {
         app.state::<Storage>().require_data_writable()?;
-        request.options.validate_requested()?;
         if app.state::<SessionStore>().snapshot().is_active() {
             return Err("録音中は取り込みを開始できません".into());
         }
@@ -308,7 +306,7 @@ impl ImportController {
                         &selection.helper,
                         &request.title,
                         &format!("import:{}", request.token),
-                        &request.options,
+                        &ImportOptions::default(),
                         &cancelled,
                         &|phase, n| {
                             Self::progress(&app, &request.token, phase, n);

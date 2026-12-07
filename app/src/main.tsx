@@ -556,6 +556,7 @@ function MainWindow() {
             analysis={{
               epoch: analysisEpoch, hasTranscript: transcriptMeeting === selectedMeeting?.id,
               publicationStatus: publication.readStatus, replace: publication.replace,
+              openModels: async () => { await openSettings(); },
               headChanged: async (id, read) => {
                 setAnalysisEpoch(value => value + 1);
                 const [meeting] = await Promise.all([

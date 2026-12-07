@@ -112,30 +112,20 @@ impl AnalysisController {
             }
             if let Err(error) =
                 crate::analysis_flow::advance(&app.state::<Storage>(), &stopping, &|flow| {
-                    if flow.stage == "review"
-                        && app
-                            .state::<Storage>()
-                            .load_current_analysis(&flow.meeting_id)
-                            .ok()
-                            .flatten()
-                            .is_some_and(|v| {
-                                Some(v.id)
-                                    == flow
-                                        .diarization_job
-                                        .as_ref()
-                                        .and_then(|j| j.output_analysis_id.clone())
-                            })
-                    {
+                    if flow.stage == "review" {
                         let _ = app.emit("analysis-version-changed", &flow.meeting_id);
-                        if let Err(error) = crate::speaker_completion::after_analysis(
-                            &app.state::<Storage>(),
-                            &flow.meeting_id,
-                        ) {
-                            crate::internal_logs::report_error("speaker_completion", &error);
-                            let _ = app.emit(
-                                "analysis-worker-error",
-                                format!("話者補完の開始を確認できません：{}", error),
-                            );
+                        // 登録した声の自動適用と話者の補完は、話者分離を反映した工程だけに続く。
+                        if flow.diarization_job.is_some() {
+                            if let Err(error) = crate::speaker_completion::after_analysis(
+                                &app.state::<Storage>(),
+                                &flow.meeting_id,
+                            ) {
+                                crate::internal_logs::report_error("speaker_completion", &error);
+                                let _ = app.emit(
+                                    "analysis-worker-error",
+                                    format!("話者補完の開始を確認できません：{}", error),
+                                );
+                            }
                         }
                     }
                     let _ = app.emit("analysis-flow-changed", flow);

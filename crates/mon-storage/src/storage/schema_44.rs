@@ -1,17 +1,35 @@
-//! 会議のタグを追加する会議DBの移行。現行の会議DB形式（schema 44）を判定する。
+//! 会議のタグを追加する会議DBの移行。旧DBと旧バックアップの受け入れに使う。
 use super::{schema_40::Layout, schema_43, *};
 
 pub(super) const PREVIOUS_VERSION: usize = schema_43::SCHEMA_VERSION;
+/// この版の会議DB形式。現行は schema_45 が受け持つ。
+pub(super) const SCHEMA_VERSION: usize = 44;
+const LF_CHECKSUM: &str = "600edd6e59315c6ba175f6b058816b0efccb50c2665042341fd5afe673b0b855";
+const CRLF_CHECKSUM: &str = "09bcbd37a1d26db20b6534f9fc84d4555e490802ee8463020e2ff002f7ffac88";
+/// schema 45 で緩めた、解析工程の段階ごとの必須ジョブの制約。
+const CURRENT_FLOW_CHECKS: &str = "    CHECK(stage != 'review' OR transcription_job_id IS NOT NULL OR diarization_job_id IS NOT NULL)
+";
+const PREVIOUS_FLOW_CHECKS: &str =
+    "    CHECK(stage NOT IN ('diarization','review') OR transcription_job_id IS NOT NULL),
+    CHECK(stage != 'review' OR diarization_job_id IS NOT NULL)
+";
 
-fn checksum_for(layout: Layout) -> String {
+/// 現行の定義の解析工程の制約を、schema 44 のものへ戻したもの。
+pub(super) fn schema_44_sql() -> String {
+    let sql = canonical_schema_sql();
+    assert!(sql.contains(CURRENT_FLOW_CHECKS), "解析工程の制約の位置");
+    sql.replacen(CURRENT_FLOW_CHECKS, PREVIOUS_FLOW_CHECKS, 1)
+}
+
+pub(super) fn checksum_for(layout: Layout) -> String {
     match layout {
-        Layout::Lf => schema_checksum().to_owned(),
-        Layout::Crlf => mon_core::hash::sha256_hex(current_sql(layout).as_bytes()),
+        Layout::Lf => LF_CHECKSUM.to_owned(),
+        Layout::Crlf => CRLF_CHECKSUM.to_owned(),
     }
 }
 
 pub(super) fn current_sql(layout: Layout) -> String {
-    layout.with_line_endings(canonical_schema_sql())
+    layout.with_line_endings(&schema_44_sql())
 }
 
 /// schema 44 で足したタグの表と索引だけ。
@@ -36,6 +54,17 @@ pub(super) fn current_layout(db: &Connection) -> Result<Layout, Box<dyn Error>> 
         }
     }
     Err(schema_40::UnsupportedSchema(format!("非対応の会議DB形式です。元のデータを保持しています（記録された形式版: {version}、対応形式版: {SCHEMA_VERSION}）")).into())
+}
+
+/// 検証済みの schema 44 の会議DB。schema 45 への移行元と、旧DBの読み取りに使う。
+pub(super) fn verify_44(db: &Connection) -> Result<Layout, Box<dyn Error>> {
+    let layout = current_layout(db)?;
+    let sql = current_sql(layout);
+    if mon_core::hash::sha256_hex(sql.as_bytes()) != checksum_for(layout) {
+        return Err("schema 44 のSQL定義が固定チェックサムと一致しません".into());
+    }
+    schema_41::verify_objects(db, &sql)?;
+    Ok(layout)
 }
 
 pub(super) fn verify_startup(db: &Connection) -> Result<(), Box<dyn Error>> {
@@ -178,19 +207,5 @@ mod tests {
                 "既存の会議"
             );
         }
-    }
-
-    #[test]
-    fn fresh_databases_are_schema_44_and_older_or_newer_ones_are_refused() {
-        let mut fresh = Connection::open_in_memory().unwrap();
-        initialize_database(&mut fresh).unwrap();
-        assert_eq!(current_layout(&fresh).unwrap(), Layout::Lf);
-        assert_eq!(tag_objects(&fresh), 3);
-        fresh
-            .execute("UPDATE schema_migrations SET version=45", [])
-            .unwrap();
-        let error = migrate(&mut fresh).unwrap_err().to_string();
-        assert!(!error.is_empty());
-        assert!(verify_startup(&fresh).is_err());
     }
 }

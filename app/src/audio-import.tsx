@@ -17,13 +17,12 @@ import { acceptImport,bytesLabel,canStartImport,droppedAudio,importLabel,type Im
 import { formatElapsed } from "./session";
 import { OperationProgressBar, usePublishProgress } from "./operation-progress";
 import { importProgress } from "./operation-progress-state";
-import { SpeakerCountSelect } from "./speaker-count-select";
 import { backgroundReadFailure } from "./background-read-failure";
 import { assertCloseImport } from "./application-close";
 
 const defaultTitle = (source: ImportSnapshot) => source.fileName?.replace(/\.[^.]+$/u, "") ?? "";
-function editedInput(source: ImportSnapshot | null, input: { title: string; numSpeakers: number | null }) {
-  return source?.phase === "ready" && (input.title !== defaultTitle(source) || input.numSpeakers !== null);
+function editedInput(source: ImportSnapshot | null, input: { title: string }) {
+  return source?.phase === "ready" && input.title !== defaultTitle(source);
 }
 export function AudioImportPanel({locked,recordingActive,visible,overlayHost,modelCleanupActive=false,showNewRecording=true,withSavedEdits,onSaved,onNewRecording}: {
   locked:boolean;recordingActive:boolean;visible:boolean;showNewRecording?:boolean;modelCleanupActive?:boolean;
@@ -36,8 +35,6 @@ export function AudioImportPanel({locked,recordingActive,visible,overlayHost,mod
   const [readStatus,setReadStatus]=useState("");
   const [readFailure]=useState(()=>backgroundReadFailure("audio_import_status"));
   const [title,setTitle]=useState("");
-  const [numSpeakers,setNumSpeakers]=useState<number|null>(null);
-  const [speakerInvalid,setSpeakerInvalid]=useState(false);
   const [hover,setHover]=useState(false);
   const scope=useSettingsModalScope();
   const ownDialog=useRef<HTMLDialogElement>(null),dialog=scope?.dialog??ownDialog,opener=useRef<HTMLElement|null>(null);
@@ -60,14 +57,13 @@ export function AudioImportPanel({locked,recordingActive,visible,overlayHost,mod
     if (newInspection || newSelection) {
       inputSource.current = { token: value.token, ready: newSelection };
       setTitle(newSelection ? defaultTitle(value) : "");
-      setNumSpeakers(null);
     }
     readFailure.recovered(); setReadStatus("");
   };
   const reportFailure=(cause:unknown)=>{ setError(String(cause)); return true; };
   snapshotRef.current=snapshot;
-  const inputRef = useRef({ title, numSpeakers });
-  inputRef.current = { title, numSpeakers };
+  const inputRef = useRef({ title });
+  inputRef.current = { title };
   useEffect(()=>{
     mounted.current=true;
     if(!isTauri())return;
@@ -159,13 +155,13 @@ export function AudioImportPanel({locked,recordingActive,visible,overlayHost,mod
     if(snapshotRef.current?.busy||busy){setError("取り込みの取消・保存が完了してから閉じてください。");return;}
     const s = snapshotRef.current, expected = JSON.stringify(inputRef.current);
     const dismiss = async () => { if (s?.token && s.phase === "ready") await cancelNative(s); setOpen(false); };
-    if (s && editedInput(s, inputRef.current)) await confirm({ title: "取り込み確認内容の破棄を確認", target: s.fileName ?? title, confirmLabel: "確認内容を破棄して閉じる", message: "会議名・話者数の確認内容を破棄して閉じます。この入力は復元できません。元ファイルは変更しません。", validate: () => JSON.stringify(inputRef.current) === expected && snapshotRef.current?.token === s.token && !snapshotRef.current?.busy && snapshotRef.current?.phase === "ready", action: dismiss, onError: reportFailure });
+    if (s && editedInput(s, inputRef.current)) await confirm({ title: "取り込み確認内容の破棄を確認", target: s.fileName ?? title, confirmLabel: "確認内容を破棄して閉じる", message: "会議名の確認内容を破棄して閉じます。この入力は復元できません。元ファイルは変更しません。", validate: () => JSON.stringify(inputRef.current) === expected && snapshotRef.current?.token === s.token && !snapshotRef.current?.busy && snapshotRef.current?.phase === "ready", action: dismiss, onError: reportFailure });
     else try { await dismiss(); } catch (cause) { reportFailure(cause); }
   };
   const start=async()=>{
     if(modelCleanupActive||!canStartImport(snapshot,title,recordingActive)||!snapshot?.token)return;
     await withSavedEdits(async()=>{setBusy(true);setError("");try{
-      accept(await invoke<ImportSnapshot>("start_audio_import",{request:{token:snapshot.token,title:title.trim(),options:{numSpeakers}}}));
+      accept(await invoke<ImportSnapshot>("start_audio_import",{request:{token:snapshot.token,title:title.trim()}}));
     }catch(cause){setError(String(cause));}finally{setBusy(false);}});
   };
   const disabled=busy||locked||confirm.pending||!!snapshot?.busy||recordingActive||!!snapshot?.recordingBlocked;
@@ -193,15 +189,14 @@ export function AudioImportPanel({locked,recordingActive,visible,overlayHost,mod
     {!open&&snapshot?.busy&&<button type="button" disabled={busy||snapshot.phase==="cancelling"} onClick={()=>void cancel()}>取り込みを取り消す</button>}
     {!open&&openFailed&&snapshot?.saved&&<button type="button" onClick={()=>void openSaved(snapshot.saved!.meetingId)}>保存した会議を開く</button>}
     <ScopedModal title="音声を取り込む" id="audio-import-dialog" ref={dialog} open={open} blocked={busy || !!snapshot?.busy} onDismiss={close} restoreReady={!busy && !snapshot?.busy} restoreTarget={() => opener.current} className="import-dialog" aria-labelledby="import-title">
-      <div className="heading-with-info import-dialog-heading"><h2 id="import-title">音声を取り込む</h2><InfoPopover label="音声の取り込み"><p>動画の音声抽出は対応しません。</p><p>音声の保存後、全体設定で選んだモデルで文字起こしと話者分離を進めます。モデルが未導入でも音声は保持します。</p></InfoPopover></div><p>原本を変更せず管理領域へコピーし、解析用音声を作成します。参加者の同意を得た音声を使ってください。</p>
+      <div className="heading-with-info import-dialog-heading"><h2 id="import-title">音声を取り込む</h2><InfoPopover label="音声の取り込み"><p>動画の音声抽出は対応しません。</p><p>音声の保存後、全体設定で選んだモデルで文字起こしを進めます。話者分離は、会議詳細の「話者分離を実行」で行います。モデルが未導入でも音声は保持します。</p></InfoPopover></div><p>原本を変更せず管理領域へコピーし、解析用音声を作成します。参加者の同意を得た音声を使ってください。</p>
       {progress ? <OperationProgressBar progress={progress} /> : <p role="status">{(busy && readStatus) || (snapshot ? importLabel(snapshot.phase) : "音声を選択しています")}</p>}
       {snapshot?.info&&<dl className="import-info"><dt>ファイル名</dt><dd>{snapshot.fileName}</dd><dt>長さ</dt><dd>{formatElapsed(snapshot.info.durationUs/1000)}</dd><dt>形式</dt><dd>{snapshot.info.detectedFormat.toUpperCase()} · {snapshot.info.codec.toUpperCase()} · {snapshot.info.sampleRate.toLocaleString()} Hz · {snapshot.info.channels} ch</dd><dt>原本</dt><dd>{bytesLabel(snapshot.sourceBytes)}</dd><dt>保存に必要な容量</dt><dd>{bytesLabel(snapshot.requiredBytes)}（中間音声と余裕を含む）</dd><dt>保存先の空き容量</dt><dd>{bytesLabel(snapshot.availableBytes)}</dd></dl>}
 
       {openFailed&&snapshot?.saved&&<button type="button" onClick={()=>void openSaved(snapshot.saved!.meetingId)}>保存した会議を開く</button>}
       <fieldset disabled={disabled||!!snapshot?.saved}><label><span className="import-field-label">会議名</span><input value={title} maxLength={200} onChange={e=>setTitle(e.target.value)}/></label>
-        <div className="speaker-count-fields"><SpeakerCountSelect key={snapshot?.token} label="会議全体の話者数" help="人数が分かる場合は指定すると、自動推定による話者の増えすぎを抑えられます。この音声の初回の話者分離に適用します。" value={numSpeakers} onChange={setNumSpeakers} onInvalidChange={setSpeakerInvalid}/></div>
       </fieldset>
-      <div className="analysis-actions"><button type="button" disabled={disabled||modelCleanupActive||speakerInvalid||!canStartImport(snapshot,title,recordingActive)} onClick={()=>void start()}>取り込む</button><button type="button" className="small-secondary" disabled={disabled||modelCleanupActive} onClick={()=>void select(null)}>音声を選び直す</button>{snapshot?.busy&&<button type="button" className="stop-button" disabled={busy||snapshot.phase==="cancelling"} onClick={()=>void cancel()}>取り込みを取り消す</button>}<IconButton label="閉じる" icon="close" type="button" className="small-secondary" disabled={busy||!!snapshot?.busy} data-dialog-cancel onClick={()=>void close()} /></div>
+      <div className="analysis-actions"><button type="button" disabled={disabled||modelCleanupActive||!canStartImport(snapshot,title,recordingActive)} onClick={()=>void start()}>取り込む</button><button type="button" className="small-secondary" disabled={disabled||modelCleanupActive} onClick={()=>void select(null)}>音声を選び直す</button>{snapshot?.busy&&<button type="button" className="stop-button" disabled={busy||snapshot.phase==="cancelling"} onClick={()=>void cancel()}>取り込みを取り消す</button>}<IconButton label="閉じる" icon="close" type="button" className="small-secondary" disabled={busy||!!snapshot?.busy} data-dialog-cancel onClick={()=>void close()} /></div>
     </ScopedModal>
   </>;
 }

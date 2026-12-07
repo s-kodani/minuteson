@@ -81,8 +81,6 @@ export function useCaptureActions(dependencies: CaptureDependencies) {
   const { starting, captureBusy, setCaptureBusy, setCaptureError, setCaptureTestError, microphoneRequest, setMicrophoneRequest } = controller;
   const root = useRef(context);
   root.current = context;
-  const speakerCount = useRef<{ owner: string | null; value: number | null }>({ owner: captureOwner, value: null });
-  if (speakerCount.current.owner !== captureOwner) speakerCount.current = { owner: captureOwner, value: null };
   useEffect(()=>{
     if(microphoneRequest&&(microphoneRequest.owner!==microphoneSession||microphoneSelection?.requestRevision!==undefined&&microphoneSelection.requestRevision>=microphoneRequest.revision))setMicrophoneRequest(null);
   },[microphoneSession,microphoneRequest,microphoneSelection?.requestRevision]);
@@ -115,9 +113,8 @@ export function useCaptureActions(dependencies: CaptureDependencies) {
       const applications=scope.mode==="application"?checkedCaptureApplications(await invoke("get_capture_applications")):null;
       checkedCaptureScope(scope,applications);
       if (!expected || expected.lifecycle !== "draft" || expected.sourceType != null || !ownerUnchanged()) throw Error("録音対象の会議を再確認してください。");
-      await startConfirm({ title: "選択した会議の録音を開始しますか？", target: expected.title, confirmLabel: "録音を開始する", message: "", speakerCount: speakerCount.current.value,
-        onSpeakerCountChange: value => { if (speakerCount.current.owner === owner) speakerCount.current.value = value; },
-        validate: () => ownerUnchanged() && root.current.captureAvailable && root.current.captureInputs.mode===microphoneMode&&(microphoneUID===null||root.current.captureInputs.uid===microphoneUID)&&!!root.current.captureInputs.selected && scopeUnchanged() && !root.current.baseWriteLocked && root.current.state.kind === "ready" && ["idle", "error"].includes(root.current.state.snapshot.phase), action: (numSpeakers = null) => withConfirmedEdits(withSavedEdits, async () => {
+      await startConfirm({ title: "選択した会議の録音を開始しますか？", target: expected.title, confirmLabel: "録音を開始する", message: "",
+        validate: () => ownerUnchanged() && root.current.captureAvailable && root.current.captureInputs.mode===microphoneMode&&(microphoneUID===null||root.current.captureInputs.uid===microphoneUID)&&!!root.current.captureInputs.selected && scopeUnchanged() && !root.current.baseWriteLocked && root.current.state.kind === "ready" && ["idle", "error"].includes(root.current.state.snapshot.phase), action: () => withConfirmedEdits(withSavedEdits, async () => {
         if (root.current.modelCleanupActive) throw {
           code: "recording_model_cleanup_not_started", operationId: null, retryDisposition: "not_started",
           message: "重複モデルを整理中です。録音は開始していません。整理が完了してから再試行してください。",
@@ -134,8 +131,8 @@ export function useCaptureActions(dependencies: CaptureDependencies) {
         const currentTest=await captureTest.client.refresh();
         if((currentTest?.runId??null)!==(expectedTest?.runId??null)||currentTest?.busy)throw Error("録音前テストの対象・状態が変更されました。録音は開始していません。");
         await captureTest.finish();
-        if(local)setPreparation(current=>current?.id===local.id?{...current,submitted:true,numSpeakers}:current);
-        await invoke("start_recording", { meetingId: expected.id, microphoneUid:microphoneUID, captureScope:scope, newTitle:local?expected.title:null, numSpeakers });
+        if(local)setPreparation(current=>current?.id===local.id?{...current,submitted:true}:current);
+        await invoke("start_recording", { meetingId: expected.id, microphoneUid:microphoneUID, captureScope:scope, newTitle:local?expected.title:null });
         const accepted=await invoke<CaptureMeeting | null>("get_meeting", { id: expected.id });
         if(!accepted||accepted.id!==expected.id)throw Error("録音の会議保存結果を確認できません。開始は再送していません。");
         setSelectedMeeting(accepted);setRenameTitle(accepted.title);setPreparation(null);setScreen("recording");

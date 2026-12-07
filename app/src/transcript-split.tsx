@@ -15,6 +15,8 @@ function savedWidth(): number {
 }
 
 export function TranscriptSplit({ speakers, children, active }: { speakers: ReactNode; children: ReactNode; active: boolean }) {
+  // 話者一覧がない会議は、発言一覧だけを全幅で表示する。
+  const single = speakers === null;
   const root = useRef<HTMLDivElement>(null);
   const divider = useRef<HTMLDivElement>(null);
   const drag = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
@@ -61,10 +63,10 @@ export function TranscriptSplit({ speakers, children, active }: { speakers: Reac
     };
   }, [active]);
 
-  return <div ref={root} className="transcript-split" data-resizing={dragging || undefined}
+  return <div ref={root} className="transcript-split" data-single={single || undefined} data-resizing={dragging || undefined}
     style={{ "--speaker-panel-width": `${width}px` } as CSSProperties}>
     {speakers}
-    <div ref={divider} className="transcript-divider" role="separator" tabIndex={0} aria-label="話者一覧の幅" aria-orientation="vertical"
+    <div hidden={single} ref={divider} className="transcript-divider" role="separator" tabIndex={0} aria-label="話者一覧の幅" aria-orientation="vertical"
       aria-controls={mainId} aria-valuemin={minimumWidth} aria-valuemax={Math.round(max)} aria-valuenow={Math.round(width)}
       aria-valuetext={`${Math.round(width)}ピクセル`} title="ドラッグで幅を調整（左右キーでも調整・ダブルクリックで元に戻す）"
       onPointerDown={event => {

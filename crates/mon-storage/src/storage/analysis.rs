@@ -97,6 +97,8 @@ pub struct AnalysisPresentation {
     #[serde(flatten)]
     pub analysis: AnalysisView,
     pub speaker_color_keys: HashMap<String, String>,
+    /// 会議に話者分離を反映したことがあるか。false の会議は話者の欄を出さない。
+    pub speakers_separated: bool,
 }
 
 pub(super) fn read_analysis_content(
@@ -294,6 +296,10 @@ impl Storage {
             let speaker_color_keys =
                 super::minutes_input::lineage_map(db, "speakers", &analysis.id)?;
             Ok(AnalysisPresentation {
+                speakers_separated: super::analysis_flows::speakers_separated(
+                    db,
+                    &analysis.meeting_id,
+                )?,
                 analysis,
                 speaker_color_keys,
             })

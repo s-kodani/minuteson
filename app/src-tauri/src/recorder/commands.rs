@@ -10,7 +10,7 @@ use crate::recording_confirmation::StopDecisionStore;
 use crate::recording_windows;
 use crate::recording_writes;
 use crate::session::{RecordingSnapshot, SessionStore};
-use crate::storage::{self, Storage};
+use crate::storage::Storage;
 use crate::window_environment::require_main_window;
 use tauri::{Manager, WebviewWindow};
 
@@ -120,13 +120,10 @@ pub(crate) async fn start_recording(
     microphone_uid: Option<String>,
     capture_scope: capture_scope::CaptureScope,
     new_title: Option<String>,
-    num_speakers: Option<u32>,
 ) -> Result<RecordingSnapshot, mon_contracts::AppError> {
     async move {
         require_main_window(&window, "Only the main window can start recording")?;
         let app = window.app_handle().clone();
-        let speaker_counts = storage::recordings::SpeakerCounts { num_speakers };
-        speaker_counts.validate()?;
         tauri::async_runtime::spawn_blocking(move || {
             RecorderController::with_transition(&app, || {
                 Ok(
@@ -159,7 +156,6 @@ pub(crate) async fn start_recording(
                                 &meeting_id,
                                 microphone_uid.as_deref(),
                                 &capture_scope,
-                                &speaker_counts,
                             )
                         })();
                         if result.is_err() {

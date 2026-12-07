@@ -70,7 +70,8 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
   const textRef = useRef(texts); textRef.current = texts;
   const [nameEditor, setNameEditor] = useState<{ id: string; value: string } | null>(null);
   const nameRef = useRef(nameEditor); nameRef.current = nameEditor;
-  const [assignmentEditor, setAssignmentEditor] = useState<{ utteranceId:string; analysisId:string; startUs:number; speakerIds:string[] } | null>(null);
+  // added は、保存するまで下書きに書かない新しい話者。newName は入力中の名前。
+  const [assignmentEditor, setAssignmentEditor] = useState<{ utteranceId:string; analysisId:string; startUs:number; speakerIds:string[]; added:{ id:string; name:string }[]; newName:string } | null>(null);
   const assignmentRef = useRef(assignmentEditor); assignmentRef.current = assignmentEditor;
   const assignmentOpener = useRef<HTMLElement | null>(null);
   const [structureEditor,setStructureEditor]=useState<SpeakerStructureEdit|null>(null);
@@ -89,6 +90,7 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
   const matching = !!analysis && snapshot.draft?.baseAnalysisId === analysis.id;
   const view = useMemo(() => analysis ? projectTranscript(analysis, matching ? snapshot.payload : null) : null, [analysis, matching, snapshot.payload]);
   const speakers = useMemo(() => view ? activeSpeakers(view, snapshot.payload) : [], [view, snapshot.payload]);
+  const separated = analysis?.speakersSeparated !== false;
   const speakerCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const row of view?.utterances ?? []) {
@@ -231,7 +233,7 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
           if(speakers.some(speaker=>!result.analysis.speakers.some(next=>next.id===result.speakerIdMap?.[speaker.id])))throw Error("発言統合後の話者の対応を確認できません。再試行してください。");
           if(result.analysis.speakers.some(speaker=>!result.speakerColorKeys?.[speaker.id]))throw Error("発言統合後の話者の表示を確認できません。再試行してください。");
           setSpeakerFilter(current=>current===""||current==="unknown"?current:result.speakerIdMap[current]??current);
-          setAnalysis({...result.analysis,speakerColorKeys:result.speakerColorKeys});queue.load(result.draft);await onConsolidated?.();
+          setAnalysis({...result.analysis,speakerColorKeys:result.speakerColorKeys,speakersSeparated:analysis.speakersSeparated});queue.load(result.draft);await onConsolidated?.();
         }
       } catch(cause) {if(mounted.current)setConsolidationError(String(cause));}
     });
@@ -321,7 +323,12 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
     if (retry) await queue.retry();
     else {
       await ensureDraft();
-      queue.edit(payload => assignSpeakers(analysis, payload, [editing.utteranceId], editing.speakerIds));
+      // 入力したままの名前も、追加して割り当てる。
+      const typed = editing.newName.trim();
+      const added = typed ? [...editing.added, { id: "manual:" + crypto.randomUUID(), name: typed }] : editing.added;
+      const ids = typed ? [...editing.speakerIds, added[added.length - 1].id] : editing.speakerIds;
+      queue.edit(payload => assignSpeakers(analysis, added.filter(speaker => ids.includes(speaker.id))
+        .reduce((next, speaker) => addSpeaker(analysis, next, speaker.id, speaker.name), payload), [editing.utteranceId], ids));
       await queue.flush();
     }
     if (mounted.current) setAssignmentEditor(null);
@@ -348,6 +355,9 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
     } else if(speakerFilter===edit.sourceId)setSpeakerFilter(edit.targetId);
     setStructureEditor(null);
   };
+  const assignable = [...speakers, ...(assignmentEditor?.added ?? []).map(speaker => ({ id: speaker.id, label: speaker.name, displayName: speaker.name }))];
+  const assignmentTitle = separated || assignable.length ? "の話者を変更" : "の話者を設定";
+  const assignNameInput = useRef<HTMLInputElement>(null);
   const retry = () => run(() => structureRef.current ? saveStructure(true) : assignmentRef.current ? saveAssignment(true) : saveInputs({ ...textRef.current }, nameRef.current && { ...nameRef.current }, true));
   const play = (utterance: Utterance) => {
     if (!analysis || !audio) return;
@@ -439,7 +449,7 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
     assign: (utterance, opener) => {
       if (!editable || running.current || !visible || snapshot.error || !analysis) return;
       assignmentOpener.current = opener; setError("");
-      setAssignmentEditor({ utteranceId:utterance.id, analysisId:analysis.id, startUs:utterance.startUs, speakerIds:[...utterance.speakerIds] });
+      setAssignmentEditor({ utteranceId:utterance.id, analysisId:analysis.id, startUs:utterance.startUs, speakerIds:[...utterance.speakerIds], added:[], newName:"" });
     },
   };
   return <section className="transcript-card" aria-label="文字起こし編集" onCompositionStartCapture={() => { composingInput.current = true; }} onCompositionEndCapture={() => { composingInput.current = false; }}>
@@ -453,8 +463,8 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
     <ToastNotice scope={meetingId} type="transcript-integrity" level="warning" meetingId={meetingId} historyOnly
       message={analysisError ? "文字起こしの保存状態に確認が必要です。" : draftError ? "文字起こしの下書きに確認が必要です。" : ""} />
     {review && <pre className="transcript-state transcript-review-text" aria-label="確認用の文字起こし本文" tabIndex={0}>{review.text}</pre>}
-    {analysis && <TranscriptSplit active={visible} speakers={<WorkspacePanel content={speakerMount} label="話者一覧" active={visible} query="(max-width: 760px)" />}>
-      {createPortal(<>
+    {analysis && <TranscriptSplit active={visible} speakers={separated ? <WorkspacePanel content={speakerMount} label="話者一覧" active={visible} query="(max-width: 760px)" /> : null}>
+      {separated && createPortal(<>
         <div className="speaker-heading"><h3>話者</h3><IconButton label="話者を追加" icon="plus" disabled={!editable || speakers.length >= 100} onClick={event => { addOpener.current = event.currentTarget; setNewName(""); setAdding(true); }} /></div>
         <button type="button" className="small-secondary speaker-merge-trigger" disabled={!editable||!!snapshot.error||speakers.length<2} onClick={event=>{
           structureOpener.current=event.currentTarget;setError("");setStructureEditor({kind:"merge",analysisId:analysis.id,sourceId:speakers[0]?.id??"",targetId:speakers[1]?.id??"",choices:speakers.map(s=>({...s})),affected:view?.utterances.filter(u=>u.speakerIds.includes(speakers[0]?.id)).length??0});
@@ -482,7 +492,7 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
           disabled={viewDisabled} visible={visible} retainedIds={retainedIds} jumpRequest={jumpRequest}
           onJumpHandled={() => setJumpRequest(null)} renderRows={placements =>
           <TranscriptRows rows={shown} placements={placements} texts={texts} playingIds={playingIds} meetingId={meetingId} speakers={speakers}
-            colorKeys={view?.speakerColorKeys}
+            colorKeys={view?.speakerColorKeys} separated={separated}
             canPlay={!!audio?.canPlay} editable={rowsEditable} saveFailed={!!snapshot.error} dirty={snapshot.dirty} actions={rowActions} />} />
           : <p className="transcript-empty-results">条件に一致する発言はありません。</p>}
     </TranscriptSplit>}
@@ -493,18 +503,27 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
       {snapshot.error && <button type="button" className="small-secondary" disabled={disabled} onClick={() => void retry()}>保存を再試行</button>}
     </div>}
     <SpeakerStructureDialog edit={visible?structureEditor:null} speakers={speakers} disabled={disabled} issue={snapshot.error||error} saveFailed={!!snapshot.error} onChange={edit=>setStructureEditor(edit.kind==="merge"?{...edit,affected:view?.utterances.filter(u=>u.speakerIds.includes(edit.sourceId)).length??0}:edit)} onSave={retry=>void run(()=>saveStructure(retry))} onDismiss={()=>setStructureEditor(null)} restoreTarget={()=>structureOpener.current} onPlay={()=>{if(structureRef.current?.kind==="split")play(structureRef.current.utterance);}} playing={!!audio?.playing} onPause={()=>audio?.toggle()} canPlay={!!audio?.canPlay&&!audio.locked&&!audio.preparing}/>
-    <CommonModal portal open={visible && !!assignmentEditor} blocked={disabled || !!snapshot.error} onDismiss={() => setAssignmentEditor(null)} restoreTarget={() => assignmentOpener.current} dismissLabel="閉じる" className="speaker-assignment-dialog" aria-label={timeLabel(assignmentEditor?.startUs ?? 0) + "の話者を変更"}>
-      <h2>{timeLabel(assignmentEditor?.startUs ?? 0)}の話者を変更</h2>
+    <CommonModal portal open={visible && !!assignmentEditor} blocked={disabled || !!snapshot.error} onDismiss={() => setAssignmentEditor(null)} restoreTarget={() => assignmentOpener.current} dismissLabel="閉じる" className="speaker-assignment-dialog" aria-label={timeLabel(assignmentEditor?.startUs ?? 0) + assignmentTitle}>
+      <h2>{timeLabel(assignmentEditor?.startUs ?? 0)}{assignmentTitle}</h2>
       <fieldset><legend>この発言の話者</legend>
-        {speakers.map(speaker => <label key={speaker.id}><input type="checkbox" disabled={!editable || !!snapshot.error} checked={assignmentEditor?.speakerIds.includes(speaker.id) ?? false} onChange={event => {
+        {assignable.map(speaker => <label key={speaker.id}><input type="checkbox" disabled={!editable || !!snapshot.error} checked={assignmentEditor?.speakerIds.includes(speaker.id) ?? false} onChange={event => {
           const checked = event.target.checked;
           setAssignmentEditor(current => current && ({ ...current, speakerIds:checked ? [...current.speakerIds, speaker.id] : current.speakerIds.filter(id => id !== speaker.id) }));
         }} />{speaker.displayName || speaker.label}</label>)}
+        {!assignable.length && <p>この会議には、まだ話者がありません。名前を入力して追加してください。</p>}
       </fieldset>
+      {!separated && <div className="speaker-assignment-new">
+        <label>新しい話者の名前<input ref={assignNameInput} value={assignmentEditor?.newName ?? ""} maxLength={200} disabled={!editable || !!snapshot.error} onChange={event => setAssignmentEditor(current => current && ({ ...current, newName: event.target.value }))} /></label>
+        <button type="button" className="small-secondary" disabled={!editable || !!snapshot.error || !assignmentEditor?.newName.trim() || assignable.length >= 100} onClick={() => {
+          const id = "manual:" + crypto.randomUUID();
+          setAssignmentEditor(current => current && ({ ...current, newName: "", added: [...current.added, { id, name: current.newName.trim() }], speakerIds: [...current.speakerIds, id] }));
+          assignNameInput.current?.focus();
+        }}>追加</button>
+      </div>}
 
       <div className="transcript-actions"><button type="button" className="small-secondary" disabled={disabled||!!snapshot.error||!assignmentEditor||!view?.utterances.some(u=>u.id===assignmentEditor.utteranceId&&textPieces(textRef.current[u.id]??u.effectiveText).length>=2&&u.endUs-u.startUs>=2)} onClick={event=>{
         const selected=view?.utterances.find(u=>u.id===assignmentEditor?.utteranceId);if(!selected||!assignmentEditor||!analysis)return;
-        structureOpener.current=event.currentTarget;setError("");setStructureEditor({kind:"split",analysisId:analysis.id,utterance:{...selected,effectiveText:textRef.current[selected.id]??selected.effectiveText,speakerIds:[...assignmentEditor.speakerIds]},seconds:((selected.endUs-selected.startUs)/2_000_000).toFixed(6),offset:Math.floor(textPieces(textRef.current[selected.id]??selected.effectiveText).length/2),first:"keep",second:"keep"});
+        structureOpener.current=event.currentTarget;setError("");setStructureEditor({kind:"split",analysisId:analysis.id,utterance:{...selected,effectiveText:textRef.current[selected.id]??selected.effectiveText,speakerIds:assignmentEditor.speakerIds.filter(id=>speakers.some(s=>s.id===id))},seconds:((selected.endUs-selected.startUs)/2_000_000).toFixed(6),offset:Math.floor(textPieces(textRef.current[selected.id]??selected.effectiveText).length/2),first:"keep",second:"keep"});
       }}>発言を手動分割</button><button type="button" disabled={disabled || !!snapshot.error} onClick={() => void run(() => saveAssignment())}>保存</button>{snapshot.error && <button type="button" disabled={disabled} onClick={() => void run(() => saveAssignment(true))}>保存を再試行</button>}</div>
     </CommonModal>
     <CommonModal open={visible && !!nameEditor} blocked={disabled || !!snapshot.error} onDismiss={() => setNameEditor(null)} restoreTarget={() => nameOpener.current} className="speaker-name-editor speaker-name-dialog" aria-label="話者名を変更">

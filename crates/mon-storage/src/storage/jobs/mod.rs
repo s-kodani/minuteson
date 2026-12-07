@@ -429,6 +429,7 @@ impl Storage {
                  SELECT f.id,f.created_at FROM analysis_flows f WHERE f.meeting_id=?2 AND (
                    f.transcription_job_id IN (SELECT id FROM parents) OR f.diarization_job_id IN (SELECT id FROM parents)
                    OR EXISTS(SELECT 1 FROM processing_jobs j JOIN processing_jobs d ON d.id=f.diarization_job_id WHERE j.id=?1 AND json_extract(j.parameters_json,'$.automaticAnalysisProgress')=1 AND (j.input_analysis_id=d.output_analysis_id OR EXISTS(
+                     SELECT 1 FROM analysis_revisions m WHERE m.id=j.input_analysis_id AND m.meeting_id=j.meeting_id AND json_extract(m.config_json,'$.jobId')=d.id) OR EXISTS(
                      SELECT 1 FROM analysis_revisions r JOIN processing_jobs c ON c.id=json_extract(r.config_json,'$.speakerCompletion.jobId')
                      WHERE r.id=j.input_analysis_id AND r.meeting_id=j.meeting_id AND c.meeting_id=j.meeting_id AND c.kind='speaker_completion' AND c.state='succeeded'
                      AND json_extract(c.parameters_json,'$.automaticAnalysisProgress')=1 AND c.input_analysis_id=d.output_analysis_id)))) LIMIT 1",
