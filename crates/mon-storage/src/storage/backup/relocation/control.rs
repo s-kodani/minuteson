@@ -197,19 +197,23 @@ impl ControlHandoff<'_, '_> {
         }
         let current = serde_json::to_value(&self.history).map_err(|e| e.to_string())?;
         let original = &old["history"];
+        let changed = || "配置完了後に元の保持判断・由来・残存対象が変更されています";
         for key in [
             "version",
             "source_root",
             "source_identity",
             "decisions",
             "restores",
-            "remaining_root_objects",
             "origins",
             "bindings",
         ] {
             if original.get(key) != current.get(key) {
-                return Err("配置完了後に元の保持判断・由来・残存対象が変更されています".into());
+                return Err(changed().into());
             }
+        }
+        let left = "remaining_root_objects";
+        if without_retired_change(original.get(left)).as_ref() != current.get(left) {
+            return Err(changed().into());
         }
         let before = original["areas"]
             .as_array()
@@ -358,6 +362,25 @@ impl ControlHandoff<'_, '_> {
         }
         Ok(())
     }
+}
+
+/// An earlier version saved `change` (the file change time as seconds and
+/// nanoseconds) for each object left at the source. Leave it out only for the
+/// comparison; any other shape of it stays and so does not match.
+fn without_retired_change(objects: Option<&serde_json::Value>) -> Option<serde_json::Value> {
+    let mut objects = objects?.clone();
+    for object in objects.as_array_mut().into_iter().flatten() {
+        if let Some(object) = object.as_object_mut() {
+            let retired = object
+                .get("change")
+                .and_then(|change| change.as_array())
+                .is_some_and(|change| change.len() == 2 && change.iter().all(|v| v.is_i64()));
+            if retired {
+                object.remove("change");
+            }
+        }
+    }
+    Some(objects)
 }
 
 pub fn verify_registry_image(

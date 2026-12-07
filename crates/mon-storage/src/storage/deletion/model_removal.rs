@@ -38,6 +38,15 @@ struct Progress {
     previously_completed: bool,
 }
 impl Progress {
+    /// Before this progress is rewritten or copied into a new record.
+    fn drop_retired(&mut self) {
+        if let Some(pending) = &mut self.pending {
+            pending.before.drop_retired();
+            if let Some(staged) = &mut pending.staged {
+                staged.drop_retired();
+            }
+        }
+    }
     fn encode(&self) -> Result<String, String> {
         let json = serde_json::to_string(self).map_err(|e| e.to_string())?;
         if json.len() > 4096 {
@@ -279,11 +288,12 @@ impl Receipt {
         &mut self,
         storage: &Storage,
         db: &Connection,
-        next: Progress,
+        mut next: Progress,
         lease: &dyn MaintenanceAdmission,
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
         active(lease, check)?;
+        next.drop_retired();
         self.verify_saved(db)?;
         self.metadata(storage, db)?;
         next.validate(&self.saved, &self.plan)?;

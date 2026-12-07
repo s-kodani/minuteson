@@ -483,11 +483,13 @@ fn accept_inner(
     removal::Reviewed::confirm(&review.census, include_unregistered)?;
     let original = source.confirmed();
     let observations = Observations::capture(&review.census)?;
+    let mut previous_progress = source.files().clone();
+    previous_progress.drop_retired();
     let record = Record {
         version: 5,
         source_operation: original.operation().into(),
         source_intent_hash: original.intent_hash()?,
-        previous_progress: source.files().clone(),
+        previous_progress,
         previous_database_phase: source.database_phase(),
         observations: observations.header.clone(),
     };

@@ -450,12 +450,14 @@ fn accept_inner(
         .confirmation
         .as_ref()
         .map_or(1, |r| r.generation + 1);
+    let mut previous_progress = old.progress.clone();
+    previous_progress.drop_retired();
     let record = Record {
         version: 3,
         subtype: "audioRemainingConfirmation".into(),
         source_operation: old.saved.operation().into(),
         source_hash: source_hash(&old.saved)?,
-        previous_progress: old.progress.clone(),
+        previous_progress,
         snapshot_hash: intent::hash(&bytes),
         snapshot_bytes: bytes.len(),
         chunk_count: bytes.len().div_ceil(intent::CHUNK),

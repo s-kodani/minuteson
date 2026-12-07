@@ -60,6 +60,16 @@ struct Snapshot {
     active_jobs: u64,
 }
 impl Snapshot {
+    /// Before this snapshot is copied into a rewritten record.
+    fn drop_retired(&mut self) {
+        for proof in self
+            .observations
+            .iter_mut()
+            .filter_map(|o| o.proof.as_mut())
+        {
+            proof.drop_retired();
+        }
+    }
     fn validate(&self) -> Result<(), String> {
         self.record.validate()?;
         self.storage_root.validate(true)?;

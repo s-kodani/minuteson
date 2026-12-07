@@ -612,12 +612,14 @@ fn accept_inner(
     if bytes.len() > intent::MAX_BYTES {
         return Err("モデル再確認の対象証拠が容量上限を超えています".into());
     }
+    let mut previous_progress = old.progress.clone();
+    previous_progress.drop_retired();
     let record = Record {
         version: 3,
         subtype: "modelDeletionReconfirmation".into(),
         source_operation: old.saved.header.operation_id.clone(),
         source_hash: source_hash(&old.saved)?,
-        previous_progress: old.progress.clone(),
+        previous_progress,
         snapshot_hash: intent::digest(&bytes),
         snapshot_bytes: bytes.len(),
         chunk_count: bytes.len().div_ceil(intent::CHUNK),

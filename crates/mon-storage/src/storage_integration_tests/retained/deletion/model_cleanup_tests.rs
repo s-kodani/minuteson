@@ -912,6 +912,47 @@ fn model_cleanup_resumes_after_only_file_permissions_changed() {
 
 #[cfg(all(test, any(unix, windows)))]
 #[test]
+fn model_cleanup_continues_a_record_of_an_earlier_version() {
+    let lease = crate::test_support::maintenance::DataMaintenanceLease;
+    let record = |f: &Fixture| -> String {
+        f.storage
+            .connection
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT value_json FROM app_settings WHERE key=?1",
+                [format!("{PREFIX}{}", f.package)],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    for version in [1, 2] {
+        for stage in ["confirmed", "renamed", "staged"] {
+            let writing = mon_native::identity::earlier_format::writing();
+            let (f, job, keeper, target) = interrupted_cleanup(version, stage);
+            drop(writing);
+            assert!(
+                record(&f).contains("\"changeSeconds\""),
+                "{version} {stage}"
+            );
+            let f = f.cold();
+            let work = plan(&f.storage, None).unwrap().remove(0);
+            execute(&f.storage, &f.root, vec![work], &job, &lease)
+                .unwrap_or_else(|error| panic!("{version} {stage}: {error}"));
+            assert!(!target.exists(), "{version} {stage}");
+            assert!(!f.root.join(&f.package).exists(), "{version} {stage}");
+            assert!(f.root.join(&keeper).join("weights/model.bin").is_file());
+            // The rewritten record does not carry the change time over.
+            assert!(
+                !record(&f).contains("\"changeSeconds\""),
+                "{version} {stage}"
+            );
+        }
+    }
+}
+
+#[cfg(all(test, any(unix, windows)))]
+#[test]
 fn model_cleanup_keeps_writable_or_replaced_files() {
     let lease = crate::test_support::maintenance::DataMaintenanceLease;
     for version in [1, 2] {
