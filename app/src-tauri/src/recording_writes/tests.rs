@@ -12,6 +12,12 @@ fn write(path: &Path, bytes: &[u8]) {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
     }
+    // The reader accepts only a file whose DACL names no other user. A temporary
+    // folder usually inherits such a DACL, but a development PC may add its own
+    // group (for example a sandbox account) to the profile folder. Make the file
+    // private as the Unix branch does, so the result no longer depends on the PC.
+    #[cfg(windows)]
+    mon_native::windows_files::set_private(path).unwrap();
 }
 fn fixture() -> (tempfile::TempDir, std::path::PathBuf, WriteReader) {
     let root = tempfile::tempdir().unwrap();

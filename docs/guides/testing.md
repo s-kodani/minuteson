@@ -69,6 +69,10 @@ make check-single-wav
 
 テストが作る一時フォルダー・ファイルは、成功・失敗にかかわらず`tempfile`の破棄で削除します。Windowsでは開いたSQLite接続があるとフォルダーを削除できず、`TempDir`の破棄はエラーを報告せずに残します。構造体では`TempDir`のフィールドを`Storage`等より後に置き（フィールドは宣言順に破棄）、組を返す補助関数では`TempDir`を先頭にします（束縛した変数は宣言の逆順に破棄）。DBを開く作業スレッドを使う場合は、破棄時に終了を待ちます。
 
+Windowsでは、一時フォルダーの権限の継承が端末ごとに異なります。ファイルの所有者・権限を検査する本番コード（`mon_native::fs::Metadata::mode`）は、利用者・SYSTEM・Administrators以外の許可が1つでもあるファイルを非公開と見なしません。開発機がプロフィールのフォルダーへ独自のグループ（サンドボックス用のアカウントなど）を追加していると、一時フォルダーのファイルがこの検査で不合格になります。テストがUnixで`0o600`を設定しているのと同様に、Windowsでは`mon_native::windows_files::set_private`で非公開にします。権限の継承に任せません。
+
+Windowsでシンボリックリンクを作る権限（開発者モードまたは管理者）がない端末では、リンクを作るテストは`unittest`のskipとして理由を表示します（`WinError 1314`だけが対象です）。CIのLinux・macOSではリンクを作れるため、必ず実行します。
+
 失敗時は期待値と実際の値・エラーを記録します。再試行で初回の失敗を隠したり、検査条件を弱めたり、skipへ移したりしません。ブラウザーの診断再実行も、初回の非ゼロ終了と結果を保持します。
 
 ## 議事録ランタイムの実資材検証
@@ -216,6 +220,8 @@ python tools/mon_ci_native_tests.py --suite heavy
 python tools/mon_ci_native_tests.py --suite full --all-targets
 ```
 
+準備をせずに重い側（`windows_integration_tests`の12件と`capture_test`の7件）を実行すると、`probes/windows-capture/build/Release/mon-windows-capture.exe`または`Windows推論ランタイムをビルドしてください`というエラーで19件が失敗します。CIの全件実行は必ず準備してから実行するため、この失敗を省略（skip）には変えません。手元で実行できない場合は、上の準備コマンドを実行するか、通常側（`--suite quick`）だけを実行し、重い側を未実施として記録します。準備は初回に推論ランタイムをビルドするため時間がかかります。成果物は`.cache/`・`probes/windows-capture/build/`・`app/src-tauri/binaries/`・`app/dist/`にあり、いずれもGitの管理対象外です。
+
 Windows専用のリンク・実行結果はWindows上で取得します。Macでのクロスターゲット型検査をWASAPI・実画面・インストーラーの合格にしません。
 
 PC音声の取得待ち上限では、合成COM入力で合成後の出力キューと取得側の共有キューを実際の20秒上限まで満たし、受理済み全フレームの波形が重複・欠落なく排出されることを確認します。出力キュー満杯時の停止と末尾保持、未採用入力の取消による待機解除、待機中の保存失敗が入力復旧として隠されないことも検査します。
@@ -255,6 +261,8 @@ Rustの`incremental=false`や`rlib`のみの生成は、既定設定へ自動適
 npm --prefix app run test:browser -- --grep internal-logs-
 npm --prefix app run test:browser:list -- --grep workspace
 ```
+
+ブラウザーのエンジンは、macOSがWebKit、WindowsがChromiumです（アプリの画面もmacOSはWKWebView、WindowsはWebView2）。環境変数`MON_BROWSER_BROWSERS`（`webkit`・`chromium`をカンマ区切り）で手元だけ追加できますが、WebKitはmacOSでだけ実行します。PlaywrightのWindows版WebKitにはWeb Audio（`AudioContext`）がなく、再生・声サンプルなどの検査が失敗するためです。Windowsで`webkit`を指定すると警告を出して省き、`webkit`だけを指定した場合は理由を示して停止します。CIの構成（macOSはWebKit、WindowsはChromium）は変わりません。
 
 CIのWindowsは、同じ画面検査をPlaywrightの`--shard`で2つのジョブ（`browser (windows-2022, shard 1/2)`・`2/2`）に分けて実行します。生成物の検査・Nodeのテスト・ビルドなど分割に依らない検査は、各OSの最初のジョブだけで実行します。診断の成果物は`browser-diagnostics-Windows-shard-<N>`のようにジョブごとに分かれます。手元では分けません。
 

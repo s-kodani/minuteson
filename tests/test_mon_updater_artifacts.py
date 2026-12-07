@@ -31,7 +31,14 @@ class UpdaterArtifacts(unittest.TestCase):
             binary.parent.mkdir(parents=True)
             binary.write_bytes(b"test executable")
             binary.chmod(0o755)
-            (binary.parent / "helper").symlink_to("mon-desktop")
+            try:
+                (binary.parent / "helper").symlink_to("mon-desktop")
+            except OSError as error:
+                # Only a Windows account without the symlink privilege is skipped. Any other failure, and every
+                # POSIX failure, still fails the test.
+                if getattr(error, "winerror", None) != 1314:
+                    raise
+                self.skipTest("Creating symbolic links needs Developer Mode or an elevated account on Windows (WinError 1314)")
             def sign(argv, **kwargs):
                 self.assertIn("--app-version", argv)
                 Path(str(argv[-1]) + ".sig").write_text("signature")
