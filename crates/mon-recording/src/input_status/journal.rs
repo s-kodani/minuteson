@@ -136,10 +136,6 @@ impl Reader {
                 || before.ino() != after.ino()
                 || before.nlink() != after.nlink()
                 || before.nlink() != read_end.nlink()
-                || before.ctime() != read_end.ctime()
-                || before.ctime_nsec() != read_end.ctime_nsec()
-                || before.ctime() != after.ctime()
-                || before.ctime_nsec() != after.ctime_nsec()
             {
                 return Err("録音入力の保存履歴の実体が変更されました".into());
             }

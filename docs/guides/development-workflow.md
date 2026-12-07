@@ -74,6 +74,8 @@ Rust・TypeScript・Pythonに、各言語の標準の静的解析を入れてい
 
 `make lint`は3つをまとめて実行します。
 
+Rustの[`clippy.toml`](../../clippy.toml)は、ファイルのChangeTime（`ctime`）を読む関数を`disallowed-methods`で禁止します。ChangeTimeは内容を変えない操作でも進むため、変更の判定に使いません（[判定の方針](../spec/storage.md)）。ChangeTimeだけを進めたファイルを作るテスト用の道具（`mon-native`の`change_time`）のように、どうしても必要な箇所だけ、理由を添えた局所の`allow`にします。
+
 ### 手元での実行
 
 ```sh

@@ -24,7 +24,7 @@ export function readVerifiedExecutable(source, expected, entry) {
     }
     const after = fstatSync(fd, { bigint: true });
     assert.ok(after.isFile());
-    for (const field of ["dev", "ino", "size", "mtimeNs", "ctimeNs"]) assert.equal(after[field], before[field], "executable changed while reading");
+    for (const field of ["dev", "ino", "size", "mtimeNs"]) assert.equal(after[field], before[field], "executable changed while reading");
     assert.equal(BigInt(total), before.size);
     const binary = Buffer.concat(chunks, total);
     assert.equal(createHash("sha256").update(binary).digest("hex"), expected);

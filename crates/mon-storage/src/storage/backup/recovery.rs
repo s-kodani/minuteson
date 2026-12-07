@@ -132,16 +132,14 @@ fn observe(
             #[cfg(unix)]
             use std::os::unix::fs::MetadataExt;
             digest.update(format!(
-                "{}:{}:{}:{}:{}:{}:{}:{}:{}",
+                "{}:{}:{}:{}:{}:{}:{}",
                 m.dev(),
                 m.ino(),
                 m.mode(),
                 m.nlink(),
                 m.len(),
                 m.mtime(),
-                m.mtime_nsec(),
-                m.ctime(),
-                m.ctime_nsec()
+                m.mtime_nsec()
             ));
         }
         digest.update(format!("birth:{:?}:kind:{:?}", m.created(), m.file_type()));

@@ -377,3 +377,18 @@ fn cancelled_read_has_no_success_report_and_single_operation_lifetime_is_guarded
     assert!(inspector.begin(&token).is_err());
     assert!(inspector.begin(&uuid::Uuid::new_v4().to_string()).is_ok());
 }
+
+#[test]
+fn change_time_only_update_is_not_a_change_to_the_package_under_inspection() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("model.bin");
+    std::fs::write(&path, b"weights").unwrap();
+    let before = mon_native::fs::symlink_metadata(&path).unwrap();
+
+    mon_native::change_time::advance(&path);
+    unchanged(&before, &mon_native::fs::symlink_metadata(&path).unwrap()).unwrap();
+
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    std::fs::write(&path, b"other weights").unwrap();
+    assert!(unchanged(&before, &mon_native::fs::symlink_metadata(&path).unwrap()).is_err());
+}

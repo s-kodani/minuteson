@@ -105,7 +105,6 @@ struct Proof {
     links: u64,
     size: u64,
     modified: std::time::SystemTime,
-    change: (i64, i64),
 }
 impl Proof {
     fn read(m: &Metadata) -> Result<Self, String> {
@@ -115,7 +114,6 @@ impl Proof {
             links: m.nlink(),
             size: m.len(),
             modified: m.modified().map_err(|e| e.to_string())?,
-            change: (m.ctime(), m.ctime_nsec()),
         })
     }
 }

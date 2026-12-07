@@ -24,7 +24,7 @@ pub struct VerifiedAudio {
 }
 
 // Keep only the last WAV's proof. No descriptor, samples or durable state are
-// retained. A new file identity or change timestamp requires a new full hash.
+// retained. A new file identity, length or modification time requires a new full hash.
 #[derive(Default)]
 pub struct PlaybackWavCache(Mutex<Option<(String, String)>>);
 
@@ -211,31 +211,6 @@ impl VerifiedAudio {
             return Err("再生準備後に音声ファイルが変更されました".into());
         }
         Ok(())
-    }
-
-    pub fn cache_stamp(&self) -> Result<String, String> {
-        self.check_unchanged()?;
-        let metadata = crate::native_fs::metadata(&self.file).map_err(|e| e.to_string())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            Ok(format!(
-                "{}:{}:{}:{:?}:{}:{}",
-                metadata.dev(),
-                metadata.ino(),
-                self.size,
-                self.modified,
-                metadata.ctime(),
-                metadata.ctime_nsec()
-            ))
-        }
-        #[cfg(not(unix))]
-        Ok(format!(
-            "{}:{:?}:{:?}",
-            self.size,
-            self.modified,
-            metadata.created()
-        ))
     }
 
     pub fn identity_stamp(&self) -> Result<String, String> {
@@ -585,5 +560,28 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn change_time_only_update_keeps_the_audio_proof_valid() {
+        let bytes = caf_fixture(48000, 1, 2, 24, 3, &[0, 0, 0x80].repeat(30000));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("audio.caf");
+        std::fs::write(&path, &bytes).unwrap();
+        let audio = VerifiedAudio::open(
+            File::open(&path).unwrap(),
+            bytes.len() as u64,
+            &mon_core::hash::sha256_hex(&bytes),
+        )
+        .unwrap();
+
+        mon_native::change_time::advance(&path);
+        audio.check_unchanged().unwrap();
+
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let mut other = bytes.clone();
+        other.push(0);
+        std::fs::write(&path, other).unwrap();
+        assert!(audio.check_unchanged().is_err());
     }
 }

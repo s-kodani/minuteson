@@ -113,8 +113,6 @@ fn bytes(
                 || m.nlink() != 1
                 || before.dev() != m.dev()
                 || before.ino() != m.ino()
-                || before.ctime() != m.ctime()
-                || before.ctime_nsec() != m.ctime_nsec()
             {
                 return Err("入力履歴診断の実体または所有が不正です".into());
             }

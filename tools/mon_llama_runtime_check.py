@@ -38,16 +38,14 @@ def measured(metrics, phase):
 
 
 def identity(info):
-    # Windows path stat may expose creation time as ctime, while fstat exposes
-    # metadata-change time. Compare birth time across APIs and ctime on the fd.
-    stamp = info.st_birthtime_ns if os.name == 'nt' else info.st_ctime_ns
-    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, stamp)
+    # The metadata-change time (st_ctime) is not part of the identity: it also
+    # moves when only permissions or extended attributes change.
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
 
 
 def unchanged(source, path, before, message):
     after = os.fstat(source.fileno())
-    if (identity(before) != identity(after) or before.st_ctime_ns != after.st_ctime_ns
-            or identity(after) != identity(path.lstat())):
+    if identity(before) != identity(after) or identity(after) != identity(path.lstat()):
         raise ValueError(message)
 
 

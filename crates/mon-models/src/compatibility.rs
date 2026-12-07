@@ -227,11 +227,7 @@ fn artifact(
     use std::os::unix::fs::MetadataExt;
     let same = |current: &std::fs::Metadata| {
         #[cfg(unix)]
-        if current.dev() != before.dev()
-            || current.ino() != before.ino()
-            || current.ctime() != before.ctime()
-            || current.ctime_nsec() != before.ctime_nsec()
-        {
+        if current.dev() != before.dev() || current.ino() != before.ino() {
             return false;
         }
         #[cfg(windows)]

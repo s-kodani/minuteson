@@ -78,9 +78,7 @@ fn observe(
                     m.nlink(),
                     m.len(),
                     m.mtime(),
-                    m.mtime_nsec(),
-                    m.ctime(),
-                    m.ctime_nsec()
+                    m.mtime_nsec()
                 ]));
                 if m.is_dir() && path.starts_with(&pending.target) {
                     match std::fs::read_dir(&path) {
@@ -198,8 +196,6 @@ impl Bootstrap {
                 .map_err(|e| e.to_string())?,
         ) || !Identity::read(&before)?.matches(&after)
             || before.len() != after.len()
-            || before.ctime() != after.ctime()
-            || before.ctime_nsec() != after.ctime_nsec()
         {
             return Err("保持記録が読込中に変更されています".into());
         }

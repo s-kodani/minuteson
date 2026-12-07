@@ -1,6 +1,8 @@
 //! Shared native contracts. Callers retain OS-owned handles and process leases;
 //! these policies never grant access from an untrusted path or saved receipt.
 pub mod archive;
+#[cfg(any(test, feature = "test-support"))]
+pub mod change_time;
 pub mod durability;
 pub mod file_verification;
 pub mod fs;

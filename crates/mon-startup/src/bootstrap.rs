@@ -612,8 +612,6 @@ impl Bootstrap {
             || current.len() != metadata.len()
             || current.mtime() != metadata.mtime()
             || current.mtime_nsec() != metadata.mtime_nsec()
-            || current.ctime() != metadata.ctime()
-            || current.ctime_nsec() != metadata.ctime_nsec()
         {
             return Err("起動設定が読込中に差し替えられています".into());
         }

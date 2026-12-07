@@ -1,6 +1,6 @@
 //! Job-local verified audio headers and FLAC packet indexes; never PCM or persisted data.
 use super::*;
-pub use mon_native::file_verification::{content_stamp, stamp};
+pub use mon_native::file_verification::stamp;
 use std::cell::RefCell;
 use std::collections::HashMap;
 thread_local! {static CACHE: RefCell<Option<Cache>>=const {RefCell::new(None)};}
@@ -224,25 +224,15 @@ mod tests {
         }
     }
     #[test]
-    fn changes_with_restored_mtime_and_file_replacement_cannot_reuse_verification() {
+    fn changes_with_a_moved_mtime_and_file_replacement_cannot_reuse_verification() {
         let (_root, path, bytes, hash) = fixture();
         let scope = Scope::enter().unwrap();
         let original = read(&path, &hash).unwrap();
-        // Windows may report the same clock tick for two completed mutations.
-        // Keep this fixture's change proof distinct even on fast CI storage.
-        #[cfg(windows)]
+        // Keep the rewrite outside the clock tick of the original write.
         std::thread::sleep(std::time::Duration::from_millis(50));
-        let modified = crate::native_fs::metadata(&path)
-            .unwrap()
-            .modified()
-            .unwrap();
         let mut file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
         file.seek(SeekFrom::End(-4)).unwrap();
         file.write_all(&1.0_f32.to_le_bytes()).unwrap();
-        file.set_times(std::fs::FileTimes::new().set_modified(modified))
-            .unwrap();
-        // NTFS can defer change-time publication until the writing handle
-        // closes. Observe the completed mutation, including restored mtime.
         drop(file);
         assert!(original.check_unchanged().is_err());
         assert!(scope.verify().is_err());
@@ -256,6 +246,17 @@ mod tests {
         std::fs::rename(replacement, &path).unwrap();
         read(&path, &hash).unwrap();
         assert_eq!(scope.counts(), (0, 2));
+    }
+    #[test]
+    fn change_time_only_update_still_reuses_the_verification() {
+        let (_root, path, _bytes, hash) = fixture();
+        let scope = Scope::enter().unwrap();
+        let original = read(&path, &hash).unwrap();
+        mon_native::change_time::advance(&path);
+        original.check_unchanged().unwrap();
+        scope.verify().unwrap();
+        read(&path, &hash).unwrap();
+        assert_eq!(scope.counts(), (1, 1));
     }
     #[test]
     #[ignore = "read-only benchmark of a local FLAC; set MON_AUDIO_BENCH"]

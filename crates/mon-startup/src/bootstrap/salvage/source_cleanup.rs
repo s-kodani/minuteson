@@ -161,7 +161,6 @@ fn same_observation(proof: &Proof, observed: &Observed) -> bool {
             )
     }) && proof.size == observed.len
         && (proof.modified_seconds, proof.modified_nanos) == observed.modified
-        && (proof.change_seconds, proof.change_nanos) == observed.changed
 }
 
 pub(super) fn prepare(

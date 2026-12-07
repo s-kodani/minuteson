@@ -96,9 +96,7 @@ fn content_proof(path: &Path) -> Result<Option<(String, u64)>, String> {
         m.len(),
         m.mode(),
         m.mtime(),
-        m.mtime_nsec(),
-        m.ctime(),
-        m.ctime_nsec()
+        m.mtime_nsec()
     ]))
     .map_err(|e| e.to_string())?;
     Ok(Some((sha256_hex(&bytes), m.len())))
@@ -126,9 +124,7 @@ pub fn observation(root: &Path) -> Result<String, String> {
                 m.len(),
                 m.mode(),
                 m.mtime(),
-                m.mtime_nsec(),
-                m.ctime(),
-                m.ctime_nsec()
+                m.mtime_nsec()
             ]));
         } else {
             files.push(serde_json::json!([name, null]));
@@ -143,4 +139,28 @@ pub fn verify_observation(root: &Path, expected: &str) -> Result<(), String> {
         return Err("復旧の検査中にDBまたはWALが変更されています。保存先を更新しません".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn change_time_only_update_of_the_database_files_is_not_a_change() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().canonicalize().unwrap();
+        let database = root.join("meetings.sqlite3");
+        std::fs::write(&database, b"database").unwrap();
+        let guard = ContentGuard::capture(&root).unwrap();
+        let observed = observation(&root).unwrap();
+
+        crate::change_time::advance(&database);
+        guard.verify().unwrap();
+        verify_observation(&root, &observed).unwrap();
+
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::fs::write(&database, b"rewritten database").unwrap();
+        assert!(guard.verify().is_err());
+        assert!(verify_observation(&root, &observed).is_err());
+    }
 }

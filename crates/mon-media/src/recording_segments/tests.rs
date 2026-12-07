@@ -735,3 +735,19 @@ fn actual_nonfinite_or_wrong_pcm_encoding_is_rejected_and_overrange_pcm_is_retai
         assert!(!prefix.tip.producer_closed);
     }
 }
+
+#[test]
+fn change_time_only_update_keeps_the_raw_segment_stamp_valid() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("segment.caf");
+    write(&path, &caf(10));
+    let file = std::fs::File::open(&path).unwrap();
+    let stamp = Stamp::of(&file).unwrap();
+
+    mon_native::change_time::advance(&path);
+    stamp.require(&file).unwrap();
+
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    write(&path, &caf(11));
+    assert!(stamp.require(&std::fs::File::open(&path).unwrap()).is_err());
+}

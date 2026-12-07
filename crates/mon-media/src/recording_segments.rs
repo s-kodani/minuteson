@@ -28,7 +28,6 @@ struct Stamp {
     links: u64,
     size: u64,
     modified: (i64, i64),
-    changed: (i64, i64),
     created: Option<std::time::SystemTime>,
 }
 impl Stamp {
@@ -52,7 +51,6 @@ impl Stamp {
             links: m.nlink(),
             size: m.len(),
             modified: (m.mtime(), m.mtime_nsec()),
-            changed: (m.ctime(), m.ctime_nsec()),
             created: m.created().ok(),
         }
     }
@@ -61,8 +59,7 @@ impl Stamp {
         if *self != actual {
             crate::operation_observation::detail(crate::operation_observation::DetailContext::Current("recording"), "source_changed", "error", std::time::Duration::ZERO,
                 &serde_json::json!({"identityChanged":self.dev!=actual.dev||self.ino!=actual.ino||self.created!=actual.created,
-                    "sizeBefore":self.size,"sizeAfter":actual.size,"modifiedBefore":self.modified,"modifiedAfter":actual.modified,
-                    "changedBefore":self.changed,"changedAfter":actual.changed}).to_string());
+                    "sizeBefore":self.size,"sizeAfter":actual.size,"modifiedBefore":self.modified,"modifiedAfter":actual.modified}).to_string());
             return Err("原音声セグメントが検証後に変更されました".into());
         }
         Ok(())
@@ -299,7 +296,6 @@ impl Prefix {
                 stamp.links,
                 stamp.size,
                 stamp.modified,
-                stamp.changed,
                 stamp
                     .created
                     .and_then(|v| v.duration_since(std::time::UNIX_EPOCH).ok())
