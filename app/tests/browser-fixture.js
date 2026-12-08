@@ -178,6 +178,7 @@ mockIPC(async (command, args) => {
   }
   if (command === "get_ui_preferences" && fixture.uiReadFail) throw Error("模擬表示設定読込失敗");
   if (command === "get_ui_preferences" && fixture.uiPreferences) return structuredClone(fixture.uiPreferences);
+  if (command === "get_storage_write_state" && fixture.writeState) return structuredClone(fixture.writeState);
   const baseline = dataIdleRead(command);
   if (command === "get_ready_analysis_flows" && fixture.analysisFlow?.readyToPublish) return [structuredClone(fixture.analysisFlow)];
   if (baseline !== undefined) return baseline;

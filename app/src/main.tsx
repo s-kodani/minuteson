@@ -576,7 +576,7 @@ function MainWindow() {
               },
             }}
             playbackHost={playbackHost} withSavedEdits={withSavedEdits}
-            library={<LibraryShell screen="meetings" hidden={detail} locked={navigationLocked} meetingError={meetingError} restoredOnly={!!restoredFilter}
+            library={<LibraryShell screen="meetings" hidden={detail} locked={navigationLocked} meetingError={meetingError} restoredOnly={!!restoredFilter} tagsLocked={writeLocked}
             tagFilter={{ tags: tagState.registry, selected: selectedTags,
               toggle: name => setTagFilterNames(selectedTags.includes(name) ? selectedTags.filter(item => item !== name) : [...selectedTags, name]),
               clear: () => setTagFilterNames([]) }}

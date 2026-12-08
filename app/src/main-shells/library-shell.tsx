@@ -1,11 +1,11 @@
-import { lazy, useLayoutEffect, useState, type ComponentProps, type ReactNode } from "react";
+import { lazy, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { IconButton } from "../action-icon";
 import { InfoPopover } from "../info-popover";
 import { isTauri } from "../ipc";
 import { JobList } from "../job-list";
 import { formatMeetingDuration } from "../meeting-duration";
 import { BulkBar, BulkCheckbox, BulkDialog, BulkSelectAll, BulkToggle, useMeetingBulkSelection, type MeetingBulkActions } from "../meeting-bulk-selection";
-import { TagFilterBar, TagList } from "../meeting-tags";
+import { MeetingTagsInline, TagFilterBar, TagList } from "../meeting-tags";
 import type { TagCount } from "../meeting-tags-state";
 import { RowMenu } from "../row-menu";
 import { SettingsFooter } from "../settings-footer";
@@ -77,6 +77,8 @@ interface LibraryMeetingListProps {
   locked: boolean;
   meetingError: string;
   restoredOnly: boolean;
+  /** 行でタグを付け外しできないとき。「タグを編集」の画面と同じ、書き込みの制限中。 */
+  tagsLocked: boolean;
   tagFilter: { tags: readonly TagCount[]; selected: readonly string[]; toggle: (name: string) => void; clear: () => void };
   search: { query: string; update: (value: string) => void };
   list: {
@@ -119,10 +121,13 @@ export function LibraryShell(props: LibraryShellProps) {
   }
 }
 
-function LibraryMeetingList({ hidden, locked, meetingError, restoredOnly, tagFilter, search, list, actions, bulk: bulkActions }: LibraryMeetingListProps) {
+function LibraryMeetingList({ hidden, locked, meetingError, restoredOnly, tagsLocked, tagFilter, search, list, actions, bulk: bulkActions }: LibraryMeetingListProps) {
   const bulk = useMeetingBulkSelection({ actions: bulkActions, visibleIds: list.rows.map(row => row.id) });
   const selecting = bulk.selecting;
-  return <section className="meetings-card" aria-label="保存済み会議" hidden={hidden}>
+  const section = useRef<HTMLElement>(null);
+  const tagRemoval = useRowTagRemoval(section, hidden, list.rows);
+  return <section ref={section} className="meetings-card" aria-label="保存済み会議" hidden={hidden}>
+    <p className="sr-only" role="status">{tagRemoval.notice}</p>
     <div className="card-head"><input type="search" className="meeting-search" aria-label="会議名を検索" placeholder="会議名を検索" value={search.query} onChange={event => search.update(event.target.value)} />{(list.rows.length > 0 || selecting) && <BulkToggle bulk={bulk} disabled={!isTauri() || (locked && !selecting)} />}<IconButton label="再読込" icon="refresh" onClick={actions.reload} disabled={!isTauri() || locked} /></div>
     <TagFilterBar tags={tagFilter.tags} selected={tagFilter.selected} shown={list.rows.length} locked={locked} onToggle={tagFilter.toggle} onClear={tagFilter.clear} />
     {selecting && <BulkBar bulk={bulk} disabled={locked} />}
@@ -140,9 +145,9 @@ function LibraryMeetingList({ hidden, locked, meetingError, restoredOnly, tagFil
         <tbody>{list.rows.map(row => {
           const reason = selecting ? bulk.reasonOf(row.id) : null, audioNote = selecting && !reason ? bulk.audioNote(row.id) : null;
           const noteId = `bulk-note-${row.id}`;
-          return <tr key={row.id} data-selected={selecting && bulk.selected.has(row.id) && !reason ? "true" : undefined} data-blocked={reason ? "true" : undefined}>
+          return <tr key={row.id} data-meeting-id={row.id} data-selected={selecting && bulk.selected.has(row.id) && !reason ? "true" : undefined} data-blocked={reason ? "true" : undefined}>
             {selecting && <td className="bulk-cell"><BulkCheckbox bulk={bulk} id={row.id} title={row.title} describedBy={reason || audioNote ? noteId : undefined} /></td>}
-            <td><button type="button" className="meeting-name" data-screen-navigation onClick={() => actions.select(row.id)} disabled={locked}>{row.title}</button>{row.restored && <small className="restore-badge">バックアップから復元</small>}<TagList names={row.tags} />
+            <td><button type="button" className="meeting-name" data-screen-navigation onClick={() => actions.select(row.id)} disabled={locked}>{row.title}</button>{row.restored && <small className="restore-badge">バックアップから復元</small>}{selecting ? <TagList names={row.tags} /> : <MeetingTagsInline meetingId={row.id} attached={row.tags} registry={tagFilter.tags} locked={tagsLocked} row={tagRemoval.row(row)} />}
               {(reason || audioNote) && <small id={noteId} className="bulk-reason" data-blocked={reason ? "true" : undefined}>{reason ? `選べません：${reason}` : audioNote}</small>}</td>
             <td className="meeting-duration"><MeetingDuration durationUs={row.durationUs} /></td>
             <td className="meeting-date">{new Date(row.createdAt).toLocaleString("ja-JP")}</td>
@@ -159,6 +164,32 @@ function LibraryMeetingList({ hidden, locked, meetingError, restoredOnly, tagFil
     </div>}
     <BulkDialog bulk={bulk} />
   </section>;
+}
+
+/** 行の「×」で外した結果の読み上げとフォーカス。絞り込みで行が消えると行の部品もなくなるので、一覧で扱う。 */
+function useRowTagRemoval(section: RefObject<HTMLElement | null>, hidden: boolean, rows: readonly MeetingRow[]) {
+  const [removal, setRemoval] = useState<{ id: string; notice: string; nearby: readonly string[] } | null>(null);
+  useLayoutEffect(() => {
+    const root = section.current;
+    if (!removal || !root || hidden || rows.some(row => row.id === removal.id)) return;
+    // 保存を待つ間に利用者が別の操作へ移っていたら、フォーカスは移さない。
+    const active = document.activeElement;
+    if (active && active !== document.body && !active.contains(root) && !active.matches(".meeting-table-frame")) return;
+    // 次の会議名、なければ前の会議名。会議が残らなければ検索欄。
+    const next = removal.nearby.find(id => rows.some(row => row.id === id));
+    root.querySelector<HTMLElement>(next ? `tr[data-meeting-id="${CSS.escape(next)}"] .meeting-name` : ".meeting-search")?.focus();
+  }, [removal]);
+  return {
+    notice: removal?.notice ?? "",
+    row: ({ id, title }: MeetingRow) => ({
+      title,
+      removing: () => setRemoval(null),
+      removed: (name: string) => {
+        const ids = rows.map(row => row.id), at = ids.indexOf(id);
+        setRemoval({ id, notice: `「${title}」のタグ「${name}」を外しました。`, nearby: [...ids.slice(at + 1), ...ids.slice(0, at).reverse()] });
+      },
+    }),
+  };
 }
 
 function MeetingDuration({ durationUs }: { durationUs: number | null }) {
