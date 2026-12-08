@@ -911,7 +911,9 @@ pub(in crate::storage) fn audio_removal_cancelled_shared_owner_cannot_run_even_i
 #[cfg(feature = "test-support")]
 pub(in crate::storage) fn audio_removal_leaf_links_parent_substitution_and_root_substitution_keep_external_data(
 ) {
-    for mode in ["leaf", "parent", "root"] {
+    // "leaf" is last: it needs a file link, which ends the test on a Windows machine
+    // without that privilege.
+    for mode in ["parent", "root", "leaf"] {
         let f = Fixture::new();
         let lease = owner();
         let op = prepare_fixture(&f, &lease);
@@ -937,7 +939,13 @@ pub(in crate::storage) fn audio_removal_leaf_links_parent_substitution_and_root_
                 mon_native::symlink_or_return!(&external, parent);
             }
             _ => {
-                std::fs::rename(f.storage.root(), f.base.path().join("held-root")).unwrap();
+                // Windows refuses to rename the root while the storage holds it.
+                if !mon_native::test_support::rename_substitution(
+                    f.storage.root(),
+                    f.base.path().join("held-root"),
+                ) {
+                    continue;
+                }
                 std::fs::create_dir(f.storage.root()).unwrap();
             }
         }
