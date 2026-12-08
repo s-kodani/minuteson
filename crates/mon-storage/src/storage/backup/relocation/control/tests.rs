@@ -339,10 +339,28 @@ fn control_handoff_lists_left_behind_models_unknown_names_and_links_without_payl
     std::fs::create_dir(s.root.join("models")).unwrap();
     std::fs::write(s.root.join("models/model.gguf"), b"large model body").unwrap();
     std::fs::write(s.root.join("unknown-root-file"), b"unknown root body").unwrap();
-    mon_native::symlink_or_return!(foreign.path().join("outside"), s.root.join("outside-link"));
+    // Unix lists the link. Windows reads no reparse point and refuses the handoff; it
+    // links the folder here, which every Windows machine can do (with a junction).
+    #[cfg(unix)]
+    let target = foreign.path().join("outside");
+    #[cfg(windows)]
+    let target = foreign.path();
+    mon_native::symlink_or_return!(target, s.root.join("outside-link"));
     let saved = s
         .prepare_relocation_snapshot(&crate::storage::test_support::never_cancelled)
         .unwrap();
+    #[cfg(windows)]
+    {
+        assert_eq!(
+            saved
+                .prepare_control_handoff(&crate::storage::test_support::never_cancelled)
+                .err()
+                .as_deref(),
+            Some("リンク・再解析ポイントは利用できません")
+        );
+        assert!(!saved.stage.path().join("relocation-control.json").exists());
+        std::fs::remove_dir(s.root.join("outside-link")).unwrap();
+    }
     let h = saved
         .prepare_control_handoff(&crate::storage::test_support::never_cancelled)
         .unwrap();
@@ -351,6 +369,7 @@ fn control_handoff_lists_left_behind_models_unknown_names_and_links_without_payl
     assert!(left
         .iter()
         .any(|o| o["path"] == "models" && o["kind"] == "directory"));
+    #[cfg(unix)]
     assert!(left
         .iter()
         .any(|o| o["path"] == "outside-link" && o["kind"] == "link"));
