@@ -489,6 +489,232 @@ fn registered_rejected_schema_resets_settings_and_keeps_the_selected_root() {
     drop(fresh);
     drop(b);
 }
+/// A registered root with one meeting and the SQLite companion files that a crash
+/// can leave behind, as a reset finds them.
+struct Registered {
+    _temp: tempfile::TempDir,
+    config: PathBuf,
+    data: PathBuf,
+    root: PathBuf,
+}
+impl Registered {
+    fn new() -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let data = base.join("data");
+        let config = base.join("config");
+        crate::native_fs::private_directories(&data, false).unwrap();
+        let b = Bootstrap::open(&config, &data).unwrap();
+        let storage = b.open_storage().unwrap();
+        let root = storage.root().to_owned();
+        storage.create_meeting("残る会議").unwrap();
+        drop(storage);
+        drop(b);
+        for name in ["meetings.sqlite3-wal", "meetings.sqlite3-shm"] {
+            if !exists(&root.join(name)).unwrap() {
+                write_new(&root.join(name), b"").unwrap();
+            }
+        }
+        Self {
+            _temp: temp,
+            config,
+            data,
+            root,
+        }
+    }
+    fn database(&self) -> Identity {
+        Identity::read(&meta(&self.root.join(DB)).unwrap()).unwrap()
+    }
+    fn reset(&self, failure: &str) {
+        let b = open(&self.config, &self.data).unwrap();
+        let s = inspect(&b, &self.data).unwrap();
+        FAIL.with(|p| *p.borrow_mut() = Some(failure.into()));
+        let result = execute(b, &s, &Uuid::new_v4().to_string(), None, &|_| {});
+        FAIL.with(|p| *p.borrow_mut() = None);
+        assert!(result.is_err());
+    }
+    /// The next launch accepts the same database with its meeting.
+    fn launches(&self, original: &Identity) {
+        let (storage, b) = crate::bootstrap::admit_storage(&self.config, &self.data)
+            .map_err(|e| format!("{e:?}"))
+            .unwrap();
+        assert_eq!(storage.root(), self.root);
+        assert_eq!(storage.list_meetings().unwrap().len(), 1);
+        assert_eq!(self.database(), *original);
+        assert!(!self.config.join(JOURNAL).exists());
+        drop(storage);
+        drop(b);
+    }
+}
+/// NTFS carries a file's creation time over to the next file of its name only for about
+/// 15 seconds. Leaves every new file with its own time, as after a longer pause.
+fn keep_new_files_creation_time(config: &Path) {
+    #[cfg(windows)]
+    {
+        let config = config.to_owned();
+        OBSERVE.with(|observe| {
+            *observe.borrow_mut() = Some(Box::new(move |stage| {
+                if stage == "fresh_installed" {
+                    set_reserved_creation_time(&config);
+                }
+            }))
+        });
+    }
+    #[cfg(not(windows))]
+    let _ = config;
+}
+#[cfg(windows)]
+fn set_reserved_creation_time(config: &Path) {
+    let (_, j): (String, Journal) =
+        serde_json::from_slice(&read_private(&config.join(JOURNAL), MAX_RECORD).unwrap()).unwrap();
+    for fresh in &j.fresh {
+        let path = j.fresh_path(fresh);
+        if exists(&path).unwrap() {
+            set_creation_time(&path, fresh.identity.birth_ns);
+        }
+    }
+}
+#[cfg(windows)]
+fn set_creation_time(path: &Path, birth_ns: u64) {
+    use std::os::windows::fs::{FileTimesExt, OpenOptionsExt};
+    let created = std::time::UNIX_EPOCH + std::time::Duration::from_nanos(birth_ns);
+    std::fs::OpenOptions::new()
+        .access_mode(0x100)
+        .share_mode(7)
+        .open(path)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_created(created))
+        .unwrap();
+}
+
+#[test]
+fn rolled_back_reset_keeps_the_database_for_the_next_launch() {
+    // "publication_failure" rolls back in the running app, "database" at the next launch.
+    for failure in ["publication_failure", "database"] {
+        let f = Registered::new();
+        let original = f.database();
+        keep_new_files_creation_time(&f.config);
+        f.reset(failure);
+        f.launches(&original);
+        OBSERVE.with(|observe| *observe.borrow_mut() = None);
+    }
+}
+
+#[test]
+fn rolled_back_reset_of_a_damaged_database_still_offers_salvage() {
+    use std::io::Write;
+    let f = Registered::new();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(f.root.join(DB))
+        .unwrap()
+        .write_all(&[b'x'; 200])
+        .unwrap();
+    let launch = || match crate::bootstrap::admit_storage(&f.config, &f.data) {
+        Ok(_) => panic!("a damaged database was admitted"),
+        Err(failure) => format!("{failure:?}"),
+    };
+    let before = launch();
+    assert!(before.contains("salvage_available: true"), "{before}");
+    keep_new_files_creation_time(&f.config);
+    f.reset("database");
+    OBSERVE.with(|observe| *observe.borrow_mut() = None);
+    assert_eq!(launch(), before);
+}
+
+#[test]
+fn reset_right_after_sqlite_removed_its_files_can_still_roll_back() {
+    for failure in ["publication_failure", "database"] {
+        let f = Registered::new();
+        let original = f.database();
+        // NTFS hands the creation time of a file just removed to the new one of its name.
+        for name in ["meetings.sqlite3-wal", "meetings.sqlite3-shm"] {
+            std::fs::remove_file(f.root.join(name)).unwrap();
+        }
+        f.reset(failure);
+        f.launches(&original);
+    }
+}
+
+/// What 1.1.x left when its rollback stopped: the new files removed and the last
+/// `restored` originals moved back, with whatever creation time NTFS gave them.
+fn stopped_rollback_of_1_1(f: &Registered, restored: usize) -> Journal {
+    keep_new_files_creation_time(&f.config);
+    f.reset("database");
+    OBSERVE.with(|observe| *observe.borrow_mut() = None);
+    let (_, j): (String, Journal) =
+        serde_json::from_slice(&read_private(&f.config.join(JOURNAL), MAX_RECORD).unwrap())
+            .unwrap();
+    for fresh in &j.fresh {
+        let path = j.fresh_path(fresh);
+        if exists(&path).unwrap() {
+            let metadata = meta(&path).unwrap();
+            assert!(j.matches_installed(fresh, &metadata, false));
+            remove_owned(&path, &Identity::read(&metadata).unwrap()).unwrap();
+        }
+    }
+    for (i, entry) in j.entries.iter().enumerate().rev().take(restored) {
+        rename(&j.target(i, entry), &j.source(entry), false).unwrap();
+    }
+    j
+}
+
+#[test]
+fn rollback_that_an_earlier_version_stopped_resumes_and_restores_the_creation_time() {
+    let mut restored = 1;
+    loop {
+        let f = Registered::new();
+        let original = f.database();
+        let j = stopped_rollback_of_1_1(&f, restored);
+        recover(&f.config, &f.data).unwrap();
+        for entry in &j.entries {
+            let now = Identity::read(&meta(&j.source(entry)).unwrap()).unwrap();
+            assert_eq!(now, entry.identity, "{restored}: {}", entry.name);
+        }
+        f.launches(&original);
+        if restored >= j.entries.len() {
+            break;
+        }
+        restored += 1;
+    }
+}
+
+#[test]
+fn stopped_rollback_does_not_adopt_another_file_or_an_unrecorded_creation_time() {
+    let changes: &[&str] = if cfg!(windows) {
+        &["another_file", "unrecorded_time"]
+    } else {
+        &["another_file"]
+    };
+    for change in changes {
+        let f = Registered::new();
+        let j = stopped_rollback_of_1_1(&f, usize::MAX);
+        let database = f.root.join(DB);
+        let reserved = j.fresh.iter().find(|fresh| fresh.name == DB).unwrap();
+        let reserved = reserved.identity.birth_ns;
+        let set_time = |birth_ns: u64| {
+            #[cfg(windows)]
+            set_creation_time(&database, birth_ns);
+            #[cfg(not(windows))]
+            let _ = birth_ns;
+        };
+        if *change == "another_file" {
+            let content = std::fs::read(&database).unwrap();
+            std::fs::rename(&database, f.root.join("kept-database")).unwrap();
+            write_new(&database, &content).unwrap();
+            set_time(reserved);
+        } else {
+            set_time(reserved - 100);
+        }
+        assert_eq!(
+            recover(&f.config, &f.data).unwrap_err(),
+            "元データの所在を確認できません",
+            "{change}"
+        );
+        assert!(f.config.join(JOURNAL).is_file(), "{change}");
+    }
+}
+
 #[test]
 fn archive_parent_and_workspace_replacements_are_never_adopted() {
     let f = Fixture::new(false);
@@ -517,36 +743,35 @@ fn archive_parent_and_workspace_replacements_are_never_adopted() {
 }
 #[test]
 fn rollback_itself_can_be_interrupted_without_deleting_restored_data() {
-    let f = Fixture::new(false);
-    let (b, s, id) = f.prepare();
-    FAIL.with(|p| *p.borrow_mut() = Some("database".into()));
-    assert!(execute(b, &s, &id, None, &|_| {}).is_err());
-    FAIL.with(|p| *p.borrow_mut() = None);
-    let (_, j): (String, Journal) =
-        serde_json::from_slice(&read_private(&f.config.join(JOURNAL), MAX_RECORD).unwrap())
-            .unwrap();
-    // Simulate a crash after new file cleanup and the old DB's restore rename.
-    for fresh in &j.fresh {
-        let path = f.root.join(&fresh.name);
-        if exists(&path).unwrap() {
-            let metadata = meta(&path).unwrap();
-            assert!(
-                j.matches_installed(fresh, &metadata, false),
-                "{}",
-                fresh.name
-            );
-            remove_owned(&path, &Identity::read(&metadata).unwrap()).unwrap();
+    for stage in ["removed", "renamed", "restored"] {
+        let f = Fixture::new(false);
+        let original = Identity::read(&meta(&f.root.join(DB)).unwrap()).unwrap();
+        let (b, s, id) = f.prepare();
+        keep_new_files_creation_time(&f.config);
+        FAIL.with(|p| *p.borrow_mut() = Some("database".into()));
+        assert!(execute(b, &s, &id, None, &|_| {}).is_err());
+        // Interrupt the rollback at the stage; each restart resumes it. Every restart
+        // passes "removed", so only one of them is interrupted there.
+        FAIL.with(|p| *p.borrow_mut() = Some(stage.into()));
+        let mut interruptions = 0;
+        while let Err(error) = recover(&f.config, &f.data) {
+            assert_eq!(error, "reset test interruption", "{stage}");
+            interruptions += 1;
+            assert!(interruptions < 20, "{stage}");
+            if stage == "removed" {
+                FAIL.with(|p| *p.borrow_mut() = None);
+            }
         }
+        FAIL.with(|p| *p.borrow_mut() = None);
+        OBSERVE.with(|observe| *observe.borrow_mut() = None);
+        assert!(interruptions > 0, "{stage}");
+        f.old();
+        assert_eq!(
+            Identity::read(&meta(&f.root.join(DB)).unwrap()).unwrap(),
+            original,
+            "{stage}"
+        );
     }
-    let (i, entry) = j
-        .entries
-        .iter()
-        .enumerate()
-        .find(|(_, e)| j.source(e) == f.root.join(DB))
-        .unwrap();
-    rename(&j.target(i, entry), &j.source(entry), false).unwrap();
-    recover(&f.config, &f.data).unwrap();
-    f.old();
 }
 
 #[test]
