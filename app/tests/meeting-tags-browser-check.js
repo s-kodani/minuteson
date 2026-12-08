@@ -269,17 +269,17 @@ async (page,capturePath,detailUI)=>{
   await page.waitForFunction(()=>[...document.querySelectorAll(".meeting-table .tag-add-button, .meeting-table .tag-remove")].every(element=>element.disabled));
   await page.evaluate(()=>{window.monBrowserFixture.writeState=null;});
   await page.waitForFunction(()=>[...document.querySelectorAll(".meeting-table .tag-add-button, .meeting-table .tag-remove")].every(element=>!element.disabled));
-  // 画面の下端の行では、入力欄を「＋」の上に開く。
+  // 画面の下端の行では、入力欄を行の上に開き、編集中の行（会議名とタグ）を隠さない。
   await page.setViewportSize({width:1280,height:700});
   await plus("障害対応").focus();await page.keyboard.press("Enter");
   await rowPopover.waitFor();
-  const anchor=await plus("障害対応").boundingBox(),bounds=await rowPopover.boundingBox();
-  check(bounds.y+bounds.height<=anchor.y,"popover of a bottom row must open above its plus button");
+  const editing=await row("障害対応").boundingBox(),bounds=await rowPopover.boundingBox();
+  check(bounds.y>=0&&bounds.y+bounds.height<=editing.y,`popover of a bottom row must open above the row without covering it: ${bounds.y+bounds.height} > ${editing.y}`);
   await rowPopover.getByLabel("名前を入力して付ける").fill("定");
   const narrowed=await rowPopover.boundingBox();
-  check(narrowed.y+narrowed.height<=anchor.y,"popover must stay above while its choices are filtered");
+  check(narrowed.y+narrowed.height<=editing.y,"popover must stay above the row while its choices are filtered");
   await page.keyboard.press("Escape");
-  results.push("selection mode is read-only, a write lock disables the row controls and a bottom row opens its popover upwards");
+  results.push("selection mode is read-only, a write lock disables the row controls and a bottom row opens its popover above the row");
 
   // ホバーのない操作（タッチ）では行に出さず、「…」の「タグを編集」を使う。
   const touch=await page.context().browser().newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true});

@@ -116,7 +116,9 @@ export function MeetingTagsInline({ meetingId, attached, registry, locked, row }
     const menu = popup.current, button = trigger.current;
     if (!open || !menu || !button) return;
     const close = (restore: boolean) => { setOpen(false); if (restore) button.focus({ preventScroll: true }); };
-    // 一覧の行では、下に収まらなければ上に開き、編集中の行を隠さない。向きは開いたときに決め、入力中に反対側へ飛ばさない。
+    // 一覧の行では、下に収まらなければ上に開く。向きは開いたときに決め、入力中に反対側へ飛ばさない。
+    // 上に開くときは行の上端を基準にして、編集中の行（会議名とタグ）を隠さない。行の上に収まらなければ「＋」の上に置く。
+    const meetingRow = row ? button.closest("tr") : null;
     let above: boolean | undefined;
     const place = () => {
       const rect = button.getBoundingClientRect(), width = Math.min(340, innerWidth - 16);
@@ -125,7 +127,9 @@ export function MeetingTagsInline({ meetingId, attached, registry, locked, row }
       const bounds = menu.getBoundingClientRect();
       menu.style.left = `${Math.max(8, Math.min(rect.left, innerWidth - width - 8))}px`;
       above ??= !!row && rect.bottom + 6 + bounds.height > innerHeight - 8;
-      menu.style.top = `${Math.max(8, above ? rect.top - bounds.height - 6 : Math.min(rect.bottom + 6, innerHeight - bounds.height - 8))}px`;
+      const rowTop = meetingRow?.getBoundingClientRect().top ?? rect.top;
+      const over = (rowTop - bounds.height - 6 >= 8 ? rowTop : rect.top) - bounds.height - 6;
+      menu.style.top = `${Math.max(8, above ? over : Math.min(rect.bottom + 6, innerHeight - bounds.height - 8))}px`;
     };
     menu.showPopover(); place(); input.current?.focus({ preventScroll: true });
     const key = (event: KeyboardEvent) => { if (event.key === "Escape" && !event.isComposing) { event.preventDefault(); event.stopImmediatePropagation(); close(true); } };
