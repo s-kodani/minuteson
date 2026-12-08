@@ -98,6 +98,7 @@ export const browserSuites = [
   ["capture-test-recovery", null, "capture-test-recovery-browser-check.js"],
   ["workspace", "browser-fixture.js", "workspace-browser-check.js"],
   ["meeting-tags", "browser-fixture.js", "meeting-tags-browser-check.js"],
+  ["compact-header", "voice-browser-fixture.js", "compact-header-browser-check.js"],
   ["detail-tabs", "browser-fixture.js", "detail-tabs-browser-check.js"],
   ["speaker-panel", "browser-fixture.js", "speaker-panel-browser-check.js"],
   ["transcript-resize", "browser-fixture.js", "transcript-resize-browser-check.js"],

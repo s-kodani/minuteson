@@ -282,6 +282,7 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
     }
   }, [visible, meetingId, analysisId, rangeCount, unavailableCount, unknownCount]);
   const editorActions = <>
+    {analysis && <div className="transcript-search"><label><span className="sr-only">発言を検索</span><input type="search" placeholder="発言を検索" disabled={viewDisabled} value={query} onChange={event => setQuery(event.target.value)} maxLength={1000} /></label><span>{filtered.length} / {view?.utterances.length ?? 0} 発言</span></div>}
     {analysis && (draftError || reviewRanges.length > 0) && <InfoPopover label="文字起こしの注意事項"
       triggerLabel="文字起こしの注意事項を開く" triggerIcon="warning" popupClassName="transcript-warning-popup" lazy>
       {draftError && <div className="transcript-draft-warning">
@@ -487,7 +488,6 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
           await audio.start(analysis.id,`voice-preview:${window.trackId}:${window.startUs}`,{meetingId,mode,startUs:window.startUs,endUs:window.endUs,expectedDurationUs:audio.durationUs});
         }} />
       </>, speakerMount)}
-        <div className="transcript-actions transcript-search"><label><span className="sr-only">発言を検索</span><input type="search" placeholder="発言を検索" disabled={viewDisabled} value={query} onChange={event => setQuery(event.target.value)} maxLength={1000} /></label><span>{filtered.length} / {view?.utterances.length ?? 0} 発言</span></div>
         {view && shown.length > 0 ? <TranscriptScrollRegion view={view} rows={shown} filterKey={JSON.stringify([speakerFilter, query])}
           disabled={viewDisabled} visible={visible} retainedIds={retainedIds} jumpRequest={jumpRequest}
           onJumpHandled={() => setJumpRequest(null)} renderRows={placements =>

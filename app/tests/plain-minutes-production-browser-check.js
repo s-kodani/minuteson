@@ -104,7 +104,7 @@ async (page,capturePath) => {
   await page.setViewportSize({ width: 1360, height: 900 });
   await page.evaluate(()=>{window.__mon.health.listError=false;window.__mon.minutesPrefReadFailure=true;window.__mon.health.diagnosticsReadFailure=true;});
   await page.getByRole("button",{name:"再読込",exact:true}).click();
-  const unreadStatuses = page.getByText("会議の利用状態を取得できませんでした。会議一覧の「再読込」を選んでください。", { exact: true });
+  const unreadStatuses = page.locator(".meeting-list-notice").filter({ hasText: "会議の利用状態を取得できませんでした。再読込してください。" });
   await unreadStatuses.waitFor();
   await page.screenshot({ path: capturePath("meeting-status-read-failed.png") });
   await page.evaluate(()=>{window.__mon.health.diagnosticsReadFailure=false;});

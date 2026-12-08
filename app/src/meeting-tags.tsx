@@ -4,9 +4,9 @@ import { CommonModal } from "./common-modal";
 import { MAX_TAG_LENGTH, addMeetingTag, checkTagName, removeMeetingTag, tagKey, type TagCount } from "./meeting-tags-state";
 import "./meeting-tags.css";
 
-/** 一覧の会議名の下に並べる、読み取り専用のタグ。 */
+/** 一覧の会議名の下に並べる、読み取り専用のタグ。タグがなくても行の高さをそろえる。 */
 export function TagList({ names }: { names: readonly string[] }) {
-  if (!names.length) return null;
+  if (!names.length) return <div className="tag-list-space" aria-hidden="true" />;
   return <ul className="tag-list" aria-label="タグ">{names.map(name => <li key={name} className="tag-chip">{name}</li>)}</ul>;
 }
 
@@ -163,7 +163,7 @@ export function MeetingTagsInline({ meetingId, attached, registry, locked, row }
     if (byKeyboard) setTimeout(() => { if (document.activeElement === document.body) trigger.current?.focus({ preventScroll: true }); });
   };
   const popupId = useId();
-  return <div className={row ? "meeting-tags-inline meeting-tags-row" : "meeting-tags-inline"} data-empty={row && !attached.length && !failure ? "" : undefined}>
+  return <div className={row ? "meeting-tags-inline meeting-tags-row" : "meeting-tags-inline"}>
     {attached.length
       ? <RemovableTags names={attached} locked={locked} label={row && "タグ"} owner={row && `「${row.title}」の`} onRemove={(name, byKeyboard) => void remove(name, byKeyboard)} />
       : !row && <span className="tag-none">タグなし</span>}

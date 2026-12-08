@@ -1,5 +1,5 @@
 import { lazy, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
-import { IconButton } from "../action-icon";
+import { createPortal } from "react-dom";
 import { InfoPopover } from "../info-popover";
 import { isTauri } from "../ipc";
 import { JobList } from "../job-list";
@@ -20,6 +20,7 @@ const ModelInspectionPanel = lazy(() => import("../model-inspection").then(modul
 
 export interface LibraryPanelsProps {
   showMeetingList: boolean;
+  headingHosts: { import: (node: HTMLDivElement | null) => void; select: (node: HTMLDivElement | null) => void };
   settingsVisible: boolean;
   promptsVisible: boolean;
   settingsReady: boolean;
@@ -31,7 +32,7 @@ export interface LibraryPanelsProps {
 
 // 共通の削除ダイアログより前の位置に固定し、モデル設定とプロンプトは初回表示後もマウントを維持する。
 export function LibraryPanels({
-  showMeetingList, settingsVisible, promptsVisible, settingsReady, locked, audioImport, model, dataSave,
+  showMeetingList, headingHosts, settingsVisible, promptsVisible, settingsReady, locked, audioImport, model, dataSave,
 }: LibraryPanelsProps) {
   const [openedSettings, setOpenedSettings] = useState(false);
   const [openedPrompts, setOpenedPrompts] = useState(false);
@@ -41,7 +42,7 @@ export function LibraryPanels({
   }, [settingsVisible, promptsVisible]);
 
   return <>
-    {showMeetingList && <div className="page-heading"><h1>会議一覧</h1></div>}
+    {showMeetingList && <div className="page-heading meeting-list-heading"><h1>会議一覧</h1><div className="meeting-list-heading-actions"><div ref={headingHosts.import} /><div ref={headingHosts.select} /></div></div>}
     {audioImport}
     {settingsVisible && <div className="page-heading heading-with-info"><h1>設定</h1><InfoPopover label="設定">録音環境、ローカルAI、表示を管理します。</InfoPopover></div>}
     {settingsVisible && <ThemeSettingsPanel locked={locked} />}
@@ -97,6 +98,7 @@ interface LibraryMeetingListProps {
     editTags: (id: string) => void;
   };
   bulk: MeetingBulkActions;
+  selectHost: HTMLDivElement | null;
 }
 
 export type LibraryShellProps =
@@ -121,22 +123,23 @@ export function LibraryShell(props: LibraryShellProps) {
   }
 }
 
-function LibraryMeetingList({ hidden, locked, meetingError, restoredOnly, tagsLocked, tagFilter, search, list, actions, bulk: bulkActions }: LibraryMeetingListProps) {
+function LibraryMeetingList({ hidden, locked, meetingError, restoredOnly, tagsLocked, tagFilter, search, list, actions, bulk: bulkActions, selectHost }: LibraryMeetingListProps) {
   const bulk = useMeetingBulkSelection({ actions: bulkActions, visibleIds: list.rows.map(row => row.id) });
   const selecting = bulk.selecting;
   const section = useRef<HTMLElement>(null);
   const tagRemoval = useRowTagRemoval(section, hidden, list.rows);
   return <section ref={section} className="meetings-card" aria-label="保存済み会議" hidden={hidden}>
     <p className="sr-only" role="status">{tagRemoval.notice}</p>
-    <div className="card-head"><input type="search" className="meeting-search" aria-label="会議名を検索" placeholder="会議名を検索" value={search.query} onChange={event => search.update(event.target.value)} />{(list.rows.length > 0 || selecting) && <BulkToggle bulk={bulk} disabled={!isTauri() || (locked && !selecting)} />}<IconButton label="再読込" icon="refresh" onClick={actions.reload} disabled={!isTauri() || locked} /></div>
+    <div className="card-head"><input type="search" className="meeting-search" aria-label="会議名を検索" placeholder="会議名を検索" value={search.query} onChange={event => search.update(event.target.value)} /></div>
+    {!hidden && selectHost && (list.rows.length > 0 || selecting) && createPortal(<BulkToggle bulk={bulk} disabled={!isTauri() || (locked && !selecting)} />, selectHost)}
     <TagFilterBar tags={tagFilter.tags} selected={tagFilter.selected} shown={list.rows.length} locked={locked} onToggle={tagFilter.toggle} onClear={tagFilter.clear} />
     {selecting && <BulkBar bulk={bulk} disabled={locked} />}
     {!hidden && <IssueNotice scope="main" type="meeting-operation" label="会議の操作" message={meetingError} />}
     {restoredOnly && <p className="meeting-list-notice">今回復元した会議を表示しています。<button type="button" className="small-secondary" data-screen-navigation disabled={locked} onClick={actions.clearRestoredFilter}>すべての会議を表示</button></p>}
     {list.status === "loading" && <p className="empty-meetings" role="status">保存済み会議を読み込んでいます。</p>}
-    {list.status === "failed" && <p className="meeting-list-notice" role="status">会議一覧を取得できませんでした。{list.hasMeetings && "前回取得した一覧を表示しています。"}再読込してください。</p>}
+    {list.status === "failed" && <p className="meeting-list-notice" role="status">会議一覧を取得できませんでした。{list.hasMeetings && "前回取得した一覧を表示しています。"}再読込してください。<button type="button" className="small-secondary" disabled={!isTauri() || locked} onClick={actions.reload}>再読込</button></p>}
     <IssueNotice scope="main" type="meeting-list" label="会議一覧" message={list.error} />
-    {list.status === "ready" && list.diagnosticError && <p className="meeting-list-notice" role="status">会議の利用状態を取得できませんでした。会議一覧の「再読込」を選んでください。</p>}
+    {list.status === "ready" && list.diagnosticError && <p className="meeting-list-notice" role="status">会議の利用状態を取得できませんでした。再読込してください。<button type="button" className="small-secondary" disabled={!isTauri() || locked} onClick={actions.reload}>再読込</button></p>}
     {list.diagnostics.map(item => <p key={`${item.reason}:${item.message}`} className="meeting-list-notice" role="status">{item.message}</p>)}
     {list.rows.length === 0 ? list.status === "ready" && <p className="empty-meetings">{search.query || tagFilter.selected.length ? "条件に合う会議はありません。" : restoredOnly ? "対象の復元会議は現在の一覧にありません。" : "保存済み会議はありません。"}</p> : <div className="meeting-table-frame" role="region" aria-label="会議一覧の表（横にスクロールできます）" tabIndex={0} data-selecting={selecting || undefined}>
       <table className="meeting-table"><thead><tr>

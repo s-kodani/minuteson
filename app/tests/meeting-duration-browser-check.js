@@ -1,5 +1,5 @@
 // 会議一覧の「時間」の列。合成の list_meetings の戻り値だけを使い、音声ファイルや会議データには触れない。
-async (page) => {
+async (page, _capturePath, detailUI) => {
   const check = (condition, message) => { if (!condition) throw Error(message); };
   const results = [];
   const min = 60_000_000;
@@ -21,7 +21,7 @@ async (page) => {
       const bridge = window.__TAURI_INTERNALS__, previous = bridge.invoke.bind(bridge);
       bridge.invoke = async (cmd, args) => cmd === "list_meetings" ? structuredClone(rows) : previous(cmd, args);
     }, meetings);
-    await page.getByRole("button", { name: "再読込", exact: true }).click();
+    await detailUI.returnToWindow();
     await page.getByRole("button", { name: "朝会", exact: true }).waitFor();
   };
   const cells = async () => page.locator(".meeting-table tbody tr").evaluateAll(rows => rows.map(row => Object.fromEntries([...row.children].map((cell, index) => [index, { visible: cell.querySelector('[aria-hidden="true"]')?.textContent ?? cell.textContent, spoken: cell.querySelector(".sr-only")?.textContent ?? null }]))));
@@ -54,7 +54,7 @@ async (page) => {
     results.push(`${width}px: minimum table width and readable name column`);
     // 枠はキーボードで焦点を当て、矢印キーでスクロールできる。
     check(await frame.getAttribute("tabindex") === "0" && await frame.getAttribute("role") === "region" && !!await frame.getAttribute("aria-label"), `${width}px: frame is not a labelled focusable region`);
-    await page.getByRole("button", { name: "再読込", exact: true }).focus();
+    await page.getByRole("searchbox", { name: "会議名を検索", exact: true }).focus();
     await page.keyboard.press("Tab");
     check(await frame.evaluate(el => document.activeElement === el), `${width}px: Tab does not reach the scrollable frame`);
     // The loop ends as soon as the frame reaches its right edge. The bound only stops a frame that
@@ -81,7 +81,7 @@ async (page) => {
     const bridge = window.__TAURI_INTERNALS__, previous = bridge.invoke.bind(bridge);
     bridge.invoke = async (cmd, args) => cmd === "list_meetings" ? structuredClone(rows) : previous(cmd, args);
   }, meetings);
-  await page.getByRole("button", { name: "再読込", exact: true }).click();
+  await detailUI.returnToWindow();
   const first = page.getByRole("row").filter({ hasText: "週次定例（開発チーム）" });
   await first.getByText("音声なし", { exact: true }).waitFor();
   check(await first.locator("td").nth(1).locator('[aria-hidden="true"]').textContent() === "—", "a meeting with a missing audio file still shows its recorded duration");

@@ -1,6 +1,7 @@
 import { useCaptureActions, useCaptureActionState, type CaptureMeeting as Meeting } from "./capture-actions";
 import { useWorkspaceClose } from "./workspace-close";
 import { closeInfoPopovers } from "./info-popover";
+import { browserRecoveryFocus } from "./snapshot-browser";
 import { Callout } from "./callout";
 import { ModelDeletionDialog, useModelDeletion } from "./model-deletion";
 import { AppUpdateBanner, AppUpdateProvider } from "./app-updates";
@@ -132,6 +133,9 @@ function MainWindow() {
   useLayoutEffect(() => { setDetailTab("transcript"); setMinutesOwner(null); }, [selectedMeeting?.id]);
   const [playbackHost,setPlaybackHost] = useState<HTMLDivElement | null>(null);
   const [audioDropHost, setAudioDropHost] = useState<HTMLDivElement | null>(null);
+  // 「会議一覧」の見出しの行に置く操作の差し込み先。
+  const [listImportHost, setListImportHost] = useState<HTMLDivElement | null>(null);
+  const [listSelectHost, setListSelectHost] = useState<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     const column = playbackHost?.parentElement,header = column?.querySelector<HTMLElement>(".topbar");
     if(!playbackHost || !column || !header) return;
@@ -425,6 +429,19 @@ function MainWindow() {
     && (!selectedTags.length || (tagState.byMeeting[meeting.id] ?? []).some(name => selectedTags.includes(name))));
   const meetingScreen = screen === "overview" || screen === "meetings";
   const detail = screen === "overview" && !!selectedMeeting;
+  // 会議一覧へ戻ったときと、一覧を表示中にウィンドウへ戻ったときは読み直す。
+  const meetingListShown = meetingScreen && !detail;
+  const rereadList = useRef(() => {});
+  rereadList.current = () => { if (meetingList.revalidate()) void loadOrigins(); };
+  const rereadSelection = useRef(selectedMeeting?.id);
+  useEffect(() => {
+    // 会議の選択が変わるときは録音の回復の監視が読み直すので、重ねて読まない。
+    const sameSelection = rereadSelection.current === selectedMeeting?.id;
+    rereadSelection.current = selectedMeeting?.id;
+    if (!isTauri() || !meetingListShown) return;
+    if (sameSelection) rereadList.current();
+    return browserRecoveryFocus(() => rereadList.current());
+  }, [meetingListShown, selectedMeeting?.id]);
   // Keep the data operation mounted and reveal its controls after the model panel above it.
   const settingsReady = screen === "settings" && modelProgressOwnerReady;
   const dataWorkActive = ["backup", "restore"].includes(dataOperation.snapshot?.kind ?? "") && !!dataOperation.snapshot?.busy;
@@ -485,9 +502,9 @@ function MainWindow() {
           {meetings.map(meeting => <ToastNotice key={meeting.id} scope={meeting.id} type="meeting-integrity" level="warning" historyOnly meetingId={meeting.id}
             message={meetingList.byMeeting.has(meeting.id) ? `会議「${meeting.title}」：${meetingDiagnosticSummary(meetingList.byMeeting.get(meeting.id))!.label}。` : ""} />)}
           <LibraryPanels
-            showMeetingList={meetingScreen && !detail}
+            showMeetingList={meetingScreen && !detail} headingHosts={{ import: setListImportHost, select: setListSelectHost }}
             settingsVisible={screen === "settings"} promptsVisible={screen === "prompts"} settingsReady={settingsReady} locked={writeLocked}
-            audioImport={<AudioImportPanel modelCleanupActive={modelCleanupActive} overlayHost={audioDropHost} visible={meetingScreen && !detail}
+            audioImport={<AudioImportPanel actionsHost={listImportHost} modelCleanupActive={modelCleanupActive} overlayHost={audioDropHost} visible={meetingScreen && !detail}
               showNewRecording={false} locked={writeLocked} recordingActive={recordingBlocksPanelActions} withSavedEdits={withSavedEdits} onNewRecording={prepareNewRecording} onSaved={async id => {
                 await flushPendingEdits();
                 const [meeting] = await Promise.all([invoke<Meeting | null>("get_meeting", { id }), refreshMeetings()]);
@@ -576,7 +593,7 @@ function MainWindow() {
               },
             }}
             playbackHost={playbackHost} withSavedEdits={withSavedEdits}
-            library={<LibraryShell screen="meetings" hidden={detail} locked={navigationLocked} meetingError={meetingError} restoredOnly={!!restoredFilter} tagsLocked={writeLocked}
+            library={<LibraryShell screen="meetings" selectHost={listSelectHost} hidden={detail} locked={navigationLocked} meetingError={meetingError} restoredOnly={!!restoredFilter} tagsLocked={writeLocked}
             tagFilter={{ tags: tagState.registry, selected: selectedTags,
               toggle: name => setTagFilterNames(selectedTags.includes(name) ? selectedTags.filter(item => item !== name) : [...selectedTags, name]),
               clear: () => setTagFilterNames([]) }}
