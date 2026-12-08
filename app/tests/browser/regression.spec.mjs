@@ -77,6 +77,11 @@ for (const [name, fixture, source] of browserSuites) {
         const trigger = row.locator(".meeting-row-actions").locator(":scope > button");
         if (await trigger.getAttribute("aria-expanded") !== "true") await trigger.click();
       },
+      // 利用者がウィンドウへ戻る操作。会議一覧を表示中なら読み直す（直前の読み込みから1秒は重ねない）。
+      returnToWindow: async () => {
+        await page.clock.runFor(1100);
+        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      },
       applyMinutesTheme: theme => applyMinutesFixtureTheme(page, theme),
       applyPlaybackTheme: theme => applyPlaybackFixtureTheme(page, theme),
       primaryModifier: process.platform === "darwin" ? "Meta" : "Control",

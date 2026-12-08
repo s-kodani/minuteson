@@ -5,6 +5,8 @@ import { refreshMeetingTags } from "./meeting-tags-state.ts";
 
 interface MeetingDiagnostic { meetingId: string | null; reason: string; message: string }
 type ListStatus = "loading" | "ready" | "failed";
+/** 画面やウィンドウに戻る操作が続いても、この間は読み直しを重ねない。 */
+const REVALIDATE_INTERVAL_MS = 1000;
 
 export function useMeetingList() {
   const [meetings, setMeetings] = useState<CaptureMeeting[]>([]);
@@ -13,9 +15,13 @@ export function useMeetingList() {
   const [diagnostics, setDiagnostics] = useState<MeetingDiagnostic[]>([]);
   const [diagnosticError, setDiagnosticError] = useState("");
   const read = useRef(0);
+  const reading = useRef(0);
+  const readAt = useRef(Number.NEGATIVE_INFINITY);
   const refresh = useCallback(async (readRows = () => invoke<CaptureMeeting[]>("list_meetings")) => {
     if (!isTauri()) return;
     const epoch = ++read.current;
+    reading.current++;
+    readAt.current = performance.now();
     void refreshMeetingTags();
     void invoke<{ items: MeetingDiagnostic[] }>("get_meeting_list_diagnostics").then(value => {
       if (!value || !Array.isArray(value.items) || value.items.some(item => !item || (item.meetingId !== null && typeof item.meetingId !== "string") || typeof item.reason !== "string" || !item.reason || typeof item.message !== "string" || !item.message)) throw Error("会議の診断を確認できません。");
@@ -27,8 +33,17 @@ export function useMeetingList() {
       if (epoch === read.current) { setMeetings(rows); setStatus("ready"); setError(""); }
     } catch (cause) {
       if (epoch === read.current) { setStatus("failed"); setError(String(cause)); }
+    } finally {
+      reading.current--;
     }
   }, []);
+  /** 画面やウィンドウに戻ったときの読み直し。読み込み中や直後は重ねず、読み始めたら true。
+   * 保存の直後の読み直しは、必ず読む `refresh` を使う。 */
+  const revalidate = useCallback(() => {
+    if (!isTauri() || reading.current > 0 || performance.now() - readAt.current < REVALIDATE_INTERVAL_MS) return false;
+    void refresh();
+    return true;
+  }, [refresh]);
   useEffect(() => () => { ++read.current; }, []);
   const byMeeting = useMemo(() => {
     const grouped = new Map<string | null, MeetingDiagnostic[]>();
@@ -39,5 +54,5 @@ export function useMeetingList() {
     }
     return grouped;
   }, [diagnostics]);
-  return { meetings, status, error, byMeeting, diagnosticError, refresh };
+  return { meetings, status, error, byMeeting, diagnosticError, refresh, revalidate };
 }

@@ -75,7 +75,7 @@ async (page,capturePath) => {
   check(await page.evaluate(id=>window.monBrowserFixture.draft.payload.utterances.find(u=>u.utterance_id===id).speaker_ids.length===2,firstId),'assignment did not apply to the combined utterance');
   results.push('speaker assignment applies to the entire merged utterance only on Save');
 
-  const search=editor.getByRole('searchbox',{name:'発言を検索',exact:true});
+  const search=page.getByRole('searchbox',{name:'発言を検索',exact:true});
   await search.fill('点検日です。よろしく');
   check(await body.getByRole('article').count()===1,'search cannot match across former source boundaries');
   await search.fill('はい。');

@@ -44,13 +44,13 @@ async page => {
   check(await jump.isDisabled(),'jump enabled without a timeline');
   await editor.getByRole('button',{name:'00:00:00の発言を編集',exact:true}).click();
   const pending=editor.getByRole('textbox',{name:'00:00:00の発言',exact:true});await pending.fill('ジャンプ中も保持する本文');
-  await editor.getByRole('searchbox',{name:'発言を検索',exact:true}).fill('発言0');
+  await page.getByRole('searchbox',{name:'発言を検索',exact:true}).fill('発言0');
   const saved=await page.evaluate(()=>window.monBrowserFixture.calls.filter(c=>c.command==='save_transcript_draft').length);
   await page.evaluate(async()=>{(await import('/src/playback-follow.ts')).playbackTimeline.publish({owner:'synthetic-check',session:'jump',meetingId:'meeting-0',analysisId:null,utteranceId:null,scope:'meeting',timeUs:102_500_000,playing:true,trackKind:'mixed'});});
   await jump.and(header.locator('button:enabled')).waitFor();
   check(await editor.locator('[data-utterance-id="synthetic-102"]').count()===0,'timeline automatically cleared the filter');
   await jump.click();await editor.locator('[data-utterance-id="synthetic-102"]').waitFor();
-  check(await editor.getByRole('searchbox',{name:'発言を検索',exact:true}).inputValue()===''&&await utteranceCount()===103,'explicit jump did not reveal all matching rows');
+  check(await page.getByRole('searchbox',{name:'発言を検索',exact:true}).inputValue()===''&&await utteranceCount()===103,'explicit jump did not reveal all matching rows');
   const target=editor.locator('[data-utterance-id="synthetic-102"]');
   await target.and(editor.locator('.utterance-playing')).waitFor();
   check(await target.evaluate(el=>{const r=el.getBoundingClientRect();return !el.classList.contains('utterance-group-fragment')&&r.height>0&&r.top>=0&&r.bottom<=innerHeight;}),'jump did not scroll to the target');

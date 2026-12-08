@@ -9,13 +9,14 @@ async (page, capturePath = path => path) => {
   for (const width of [1360, 400]) {
     await page.setViewportSize({ width, height: 900 });
     check(await page.locator(".transcript-main").evaluate(main => {
-      const search = main.querySelector("input").getBoundingClientRect();
+      // 検索欄は見出しの行にあるので、発言の一覧は本文の領域の先頭から始まる。
+      const contentTop = main.getBoundingClientRect().top + parseFloat(getComputedStyle(main).paddingTop);
       const list = main.querySelector(".utterance-list").getBoundingClientRect();
       const row = main.querySelector(".utterance-row");
       const { top, bottom } = row.getBoundingClientRect();
       const meta = row.querySelector(".utterance-meta").getBoundingClientRect();
       const body = row.querySelector(".utterance-text").getBoundingClientRect();
-      return Math.abs(list.top - search.bottom - 12) <= 1 &&
+      return Math.abs(list.top - contentTop) <= 1 &&
         Math.abs(body.top - meta.bottom - 8) <= 1 &&
         Math.abs(meta.top - top - (bottom - body.bottom)) <= 1;
     }), `search and utterance spacing is inconsistent at ${width}px`);
@@ -24,15 +25,15 @@ async (page, capturePath = path => path) => {
     const empty = page.getByText("条件に一致する発言はありません。", { exact: true });
     await empty.waitFor();
     check(await empty.evaluate(message => {
-      const search = message.parentElement.querySelector("input").getBoundingClientRect();
+      const main = message.parentElement, style = getComputedStyle(main), bounds = main.getBoundingClientRect();
       const notice = message.getBoundingClientRect();
-      return Math.abs(notice.top - search.bottom - 12) <= 1 && Math.abs(notice.left - search.left) <= 1;
-    }), `empty search message is not directly below the search box at ${width}px`);
+      return Math.abs(notice.top - bounds.top - parseFloat(style.paddingTop)) <= 1 && Math.abs(notice.left - bounds.left - parseFloat(style.paddingLeft)) <= 1;
+    }), `empty search message is not at the top of the transcript at ${width}px`);
     await page.screenshot({ path: capturePath(`utterance-no-search-results-${width}.png`) });
     await search.fill("");
   }
   await page.setViewportSize({ width: 1360, height: 900 });
-  results.push("search spacing and the empty state match at desktop and compact widths");
+  results.push("utterance spacing and the empty search state match at desktop and compact widths");
   const body=()=>page.getByRole("button",{name:"00:00:00の発言を編集",exact:true});
   const editor=()=>page.getByRole("textbox",{name:"00:00:00の発言",exact:true});
   const save=()=>page.locator(".utterance-text-edit").getByRole("button",{name:"保存",exact:true});

@@ -7,10 +7,12 @@ import { useSettingsModalScope } from "./settings-modal-scope";
 import { useActionConfirmation } from "./confirmation-service";
 import { SavedEditsCancelled, withConfirmedEdits } from "./confirmed-action";
 import { InfoPopover } from "./info-popover";
+import { infoPosition } from "./info-position";
+import { appShortcut } from "./keyboard";
 import { IssueNotice, ToastNotice } from "./toast";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { useEffect,useRef,useState } from "react";
+import { useEffect,useId,useLayoutEffect,useRef,useState,type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import "./audio-import.css";
 import { acceptImport,bytesLabel,canStartImport,droppedAudio,importLabel,type ImportSnapshot } from "./import-state";
@@ -20,11 +22,56 @@ import { importProgress } from "./operation-progress-state";
 import { backgroundReadFailure } from "./background-read-failure";
 import { assertCloseImport } from "./application-close";
 
+const IMPORT_FORMATS = "WAV・MP3・AAC/ALAC M4A・FLACを選択、または1件ドロップ";
+/** 「音声を取り込む」。取り込める形式は、マウスを乗せたときとキーボードで移ったときの吹き出しで見せる。 */
+function ImportButton({disabled,dragging,onSelect}:{disabled:boolean;dragging:boolean;onSelect:()=>void}) {
+  const id=useId(), button=useRef<HTMLButtonElement>(null), tip=useRef<HTMLSpanElement>(null);
+  const [open,setOpen]=useState(false);
+  const timer=useRef<number|undefined>(undefined);
+  const later=(next:boolean,delay:number)=>{window.clearTimeout(timer.current);timer.current=window.setTimeout(()=>setOpen(next),delay);};
+  const set=(next:boolean)=>{window.clearTimeout(timer.current);setOpen(next);};
+  useEffect(()=>()=>window.clearTimeout(timer.current),[]);
+  useEffect(()=>{if(dragging)set(false);},[dragging]);
+  useLayoutEffect(()=>{
+    const element=tip.current, anchor=button.current;
+    if(!open||!element||!anchor)return;
+    element.showPopover();
+    const place=()=>{
+      const view={left:0,top:0,width:document.documentElement.clientWidth,height:document.documentElement.clientHeight};
+      element.style.width="max-content";
+      const placement=infoPosition(anchor.getBoundingClientRect(),view,element.offsetHeight,element.offsetWidth);
+      Object.assign(element.style,{width:`${placement.width}px`,left:`${placement.left}px`,top:`${placement.top}px`});
+    };
+    place();
+    // 開いたポップオーバーはアプリのショートカットを止めるため、キー操作より先に閉じる。
+    const key=(event:KeyboardEvent)=>{
+      if(appShortcut(event)==="cancel"){event.preventDefault();event.stopImmediatePropagation();}
+      element.hidePopover();set(false);
+    };
+    document.addEventListener("keydown",key,true);
+    document.addEventListener("scroll",place,true);
+    window.addEventListener("resize",place);
+    return()=>{
+      document.removeEventListener("keydown",key,true);
+      document.removeEventListener("scroll",place,true);
+      window.removeEventListener("resize",place);
+      if(element.matches(":popover-open"))element.hidePopover();
+    };
+  },[open]);
+  const enter=(event:ReactPointerEvent)=>{if(event.pointerType==="mouse"&&!dragging)later(true,200);};
+  const leave=()=>{if(!button.current?.matches(":focus-visible"))later(false,150);};
+  return <span className="import-tip-anchor" data-disabled={disabled||undefined} onPointerEnter={enter} onPointerLeave={leave}>
+    <button ref={button} type="button" className="secondary" disabled={disabled} aria-describedby={id} onFocus={event=>{if(event.currentTarget.matches(":focus-visible"))set(true);}} onBlur={()=>set(false)} onClick={event=>{event.currentTarget.focus({preventScroll:true});onSelect();set(false);}}>音声を取り込む</button>
+    <span ref={tip} id={id} popover="manual" role="tooltip" className="import-tip">{IMPORT_FORMATS}</span>
+  </span>;
+}
+
 const defaultTitle = (source: ImportSnapshot) => source.fileName?.replace(/\.[^.]+$/u, "") ?? "";
 function editedInput(source: ImportSnapshot | null, input: { title: string }) {
   return source?.phase === "ready" && input.title !== defaultTitle(source);
 }
-export function AudioImportPanel({locked,recordingActive,visible,overlayHost,modelCleanupActive=false,showNewRecording=true,withSavedEdits,onSaved,onNewRecording}: {
+export function AudioImportPanel({locked,recordingActive,visible,overlayHost,modelCleanupActive=false,showNewRecording=true,withSavedEdits,onSaved,onNewRecording,actionsHost}: {
+  actionsHost:HTMLElement|null;
   locked:boolean;recordingActive:boolean;visible:boolean;showNewRecording?:boolean;modelCleanupActive?:boolean;
   overlayHost:HTMLElement|null;
   withSavedEdits:(action:()=>void|Promise<void>)=>Promise<void | "cancelled">;onSaved:(id:string)=>Promise<void>;onNewRecording:()=>void|Promise<void>;
@@ -168,7 +215,7 @@ export function AudioImportPanel({locked,recordingActive,visible,overlayHost,mod
   return <>
     <ToastNotice scope="audio-import" type="result" eventId={`${snapshot?.token}:${snapshot?.phase}`} level="info" message={snapshot?.phase === "cancelled" && !snapshot.busy && !snapshot.errorMessage ? "音声の取り込みを取り消しました。元ファイルと保存済み会議は保持しています。" : ""} />
     <ToastNotice scope="audio-import" type="saved" eventId={snapshot?.saved?.id} message={snapshot?.phase === "saved" && snapshot.saved ? "音声を保存しました。文字起こしを進めます。" : ""} action={snapshot?.saved ? { kind: "open", label: "保存した会議を開く", disabled, run: async () => { const saved = snapshotRef.current?.saved; if (!disabled && saved) await openSaved(saved.meetingId); } } : undefined} />
-    {visible&&<div className="import-entry">{showNewRecording&&<button type="button" disabled={!isTauri()||disabled} onClick={()=>void withSavedEdits(onNewRecording)}>新しい録音</button>}<button type="button" className="secondary" disabled={!isTauri()||disabled||modelCleanupActive} onClick={event=>{event.currentTarget.focus({preventScroll:true});void select(null);}}>音声を取り込む</button><span>WAV・MP3・AAC/ALAC M4A・FLACを選択、または1件ドロップ</span></div>}
+    {visible&&actionsHost&&createPortal(<div className="import-entry">{showNewRecording&&<button type="button" disabled={!isTauri()||disabled} onClick={()=>void withSavedEdits(onNewRecording)}>新しい録音</button>}<ImportButton disabled={!isTauri()||disabled||modelCleanupActive} dragging={hover} onSelect={()=>void select(null)} /></div>,actionsHost)}
     {hover&&!disabled&&!modelCleanupActive&&!open&&overlayHost&&createPortal(<div className="audio-drop-overlay" role="status">
       <div className="audio-drop-card">
         <div className="audio-drop-icon" aria-hidden="true">

@@ -5,7 +5,7 @@ import {listen} from "@tauri-apps/api/event";
 import {IconButton} from "./action-icon";
 import {useTranscriptAudio} from "./transcript-audio";
 import {stopAllPlayback} from "./playback-barrier";
-import {useEffect,useRef,useState} from "react";
+import {useEffect,useId,useRef,useState} from "react";
 import {CommonModal} from "./common-modal";
 import {flushPendingEdits} from "./draft-save";
 import {voiceMatchLabel,voiceStartRequest,voiceWindowKey,initialVoiceSelection,voiceModelName,voicePersonModels,type VoiceContext,type VoicePerson,type VoiceWindow} from "./voice-state";
@@ -27,6 +27,7 @@ export function VoicePanel({meetingId,speakers,revision,locked,beforeOperation,o
   const pending=useRef<ReturnType<typeof voiceStartRequest>|null>(null),active=useRef(true),inFlight=useRef(false);
   const latest=useRef(onChanged);latest.current=onChanged;
   const opener=useRef<HTMLElement|null>(null);
+  const summaryId=useId(), bodyId=useId();
   const refresh=async()=>{
     const sequence=++refreshSequence.current;setRefreshing(true);
     try {
@@ -79,10 +80,14 @@ export function VoicePanel({meetingId,speakers,revision,locked,beforeOperation,o
   const currentPage=Math.min(page,pageCount-1);
   const time=(us:number)=>{const ms=Math.floor(us/1000);return `${Math.floor(ms/60000)}:${(ms%60000/1000).toFixed(3).padStart(6,"0")}`;};
   const running=jobs.some(j=>["queued","running","pausing"].includes(j.state));
-  return <details className="voice-panel" onToggle={event=>setOpen(event.currentTarget.open)}>
-    <summary>声の登録・照合</summary>
-    {open&&<>
-      <div className="heading-with-info"><h3>声の登録・照合</h3><InfoPopover label="声の登録・照合"><p>会議の声を人物として登録すると、以降の解析で照合します。名前の変更だけでは声を登録しません。</p><p>実音声で評価済みの判定条件がないモデルでは、名前を候補として表示します。</p></InfoPopover></div>
+  return <div className="voice-panel">
+    {/* i は summary の外に置き、押しても開閉しない。見えない同じ文字で、見出しのすぐ右へ送る。 */}
+    <div className="voice-panel-head">
+      <details onToggle={event=>setOpen(event.currentTarget.open)}><summary id={summaryId} aria-controls={bodyId}>声の登録・照合</summary></details>
+      <div className="voice-panel-info"><span className="voice-panel-info-spacer" data-text="声の登録・照合" aria-hidden="true" /><InfoPopover lazy label="声の登録・照合"><p>会議の声を人物として登録すると、以降の解析で照合します。名前の変更だけでは声を登録しません。</p><p>実音声で評価済みの判定条件がないモデルでは、名前を候補として表示します。</p></InfoPopover></div>
+    </div>
+    {/* 中身は details の外に置くため、見出しとの関係を属性で示す。 */}
+    <div id={bodyId} className="voice-panel-body" role="group" aria-labelledby={summaryId} hidden={!open}>{open&&<>
       {context&&!context.supported?<p>声の登録・照合は現在macOSのみ対応しています。</p>:<>
         <button className="small-secondary" disabled={disabled||running||!context?.people.some(p=>p.samples.length)} onClick={()=>void run(()=>start(null))}>登録した声と照合</button>
         {speakers.map(s=>{
@@ -129,8 +134,8 @@ export function VoicePanel({meetingId,speakers,revision,locked,beforeOperation,o
         <button disabled={disabled||(!pending.current&&(running||!selected.length||needsReview||(!person&&!name.trim())))} onClick={()=>void run(()=>start(enrolling))}>{pending.current?"同じ登録を再送して確認":"声を登録"}</button>
         <ErrorNotice scope="voice" type="VoicePanel-operation" active={!!(error)}>{error}</ErrorNotice>
       </CommonModal>
-    </>}
-  </details>;
+    </>}</div>
+  </div>;
 }
 
 export function VoicePeopleSettings({locked=false,standalone=false}:{locked?:boolean;standalone?:boolean}){

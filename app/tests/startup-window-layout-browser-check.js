@@ -1,6 +1,6 @@
 // Production workspace with synthetic IPC. Native monitor/DPI behavior is
 // checked separately; this covers usability below the former minimum size.
-async (page, capturePath) => {
+async (page, capturePath, detailUI) => {
   const results = [], check = (ok, message) => { if (!ok) throw Error(message); };
   const base = new URL(page.url()).origin;
   const nav = page.getByRole("navigation", { name: "メインナビゲーション", exact: true });
@@ -17,7 +17,7 @@ async (page, capturePath) => {
       await mode.focus();
       check(await mode.evaluate(el => el === document.activeElement), "settings lost keyboard focus");
       await nav.getByRole("button", { name: "会議一覧", exact: true }).click();
-      await page.getByRole("button", { name: "再読込", exact: true }).click();
+      await detailUI.returnToWindow();
       await page.getByRole("button", { name: "会議A", exact: true }).waitFor();
       const start = page.getByRole("button", { name: "新しい録音", exact: true });
       await start.scrollIntoViewIfNeeded();
@@ -55,16 +55,15 @@ async (page, capturePath) => {
       return invoke(command, args);
     };
   });
-  const reload = page.getByRole("button", { name: "再読込", exact: true });
   const restoredLabel = page.getByText("バックアップから復元", { exact: true });
-  await reload.click();
+  await detailUI.returnToWindow();
   await restoredLabel.waitFor();
   await page.evaluate(() => { window.monBrowserFixture.failRestoreLabels = true; });
-  await reload.click();
+  await detailUI.returnToWindow();
   await page.waitForFunction(() => window.monBrowserFixture.calls.some(call => call.args?.source === "restore_labels"));
   check(await restoredLabel.isVisible(), "a failed refresh removed the last confirmed restore label");
   await page.evaluate(() => Object.assign(window.monBrowserFixture, { failRestoreLabels: false, restoredLabelIds: [] }));
-  await reload.click();
+  await detailUI.returnToWindow();
   await restoredLabel.waitFor({ state: "hidden" });
 
   const windowControls = page.getByRole("group", { name: "ウィンドウ操作", exact: true });

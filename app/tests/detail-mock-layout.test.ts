@@ -146,8 +146,8 @@ test("secondary settings retain space between neighboring groups", () => {
 test("workspace search fields override inherited input fonts and retain consistent insets", () => {
   const css=source("prototype-alignment.css");
   assert.match(css,/:root \.meeting-search \{[^}]*font-size:13px; line-height:20px;/);
-  assert.match(css,/\.meeting-detail-content \.transcript-search input\[type=search\] \{[^}]*min-height:40px; padding:9px 12px; font-size:13px; line-height:20px;/);
-  assert.match(css,/\.meetings-card>\.card-head>button \{[^}]*min-height:40px;[^}]*font-size:13px; line-height:20px;/);
+  // 発言の検索欄は操作の行に並ぶので、ボタンと同じ高さにする。
+  assert.match(source("transcript-groups.css"),/\.transcript-search input \{[^}]*height:32px;[^}]*font:inherit; font-size:12px;/);
 });
 
 
@@ -173,7 +173,7 @@ test("pagination and metadata actions use the same metrics and can wrap", () => 
 test("reading surfaces reserve scrollbar clearance and short controls have no nested scrollport", () => {
   const css=source("prototype-alignment.css");
   assert.match(css,/\.meeting-detail-content \.utterance-list \{ padding-right:8px; scrollbar-gutter:stable;/);
-  assert.match(css,/\.meeting-detail-content \.transcript-search \{ align-items:center; gap:8px 12px; max-height:none; overflow:visible;/);
+  assert.doesNotMatch(source("transcript-groups.css")+source("style.css")+css,/\.transcript-search[^{}]*\{[^}]*(max-height|overflow)/);
   assert.doesNotMatch(css,/playback-follow-status/);
   assert.match(css,/\.info-popover-head \{ align-items:center;/);
   assert.match(css,/\.info-popover \.info-popover-head h3 \{ margin:0;/);
@@ -242,7 +242,8 @@ test("import title uses the available width without a meeting model selector", (
 
 test("pointer opening an import captures its actual entry point before the native file panel", () => {
   const panel=source("audio-import.tsx");
-  assert.match(panel,/onClick=\{event=>\{event.currentTarget.focus\(\{preventScroll:true\}\);void select\(null\);\}\}>音声を取り込む/);
+  assert.match(panel,/onClick=\{event=>\{event.currentTarget.focus\(\{preventScroll:true\}\);onSelect\(\);set\(false\);\}\}>音声を取り込む/);
+  assert.match(panel,/onSelect=\{\(\)=>void select\(null\)\}/);
   assert.match(panel,/const sourceOpener = document.activeElement instanceof HTMLElement \? document.activeElement : null;/);
   assert.match(panel,/if \(!open\) opener.current=sourceOpener;/);
   assert.match(panel,/restoreTarget=\{\(\) => opener.current\}/);
