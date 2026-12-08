@@ -367,6 +367,176 @@ fn altered_records_of_an_earlier_version_are_still_rejected() {
     }
 }
 
+// ---- meeting deletion across the schema 45 migration (#363) ----
+
+/// The analysis flow that an earlier version stopped after speaker separation
+/// failed. The deletion record verifies this row as it was at consent.
+fn stopped_flow(f: &MeetingFixture) {
+    let db = f.storage.connection.lock().unwrap();
+    let jobs = [("transcription", "succeeded", 5), ("diarization", "failed", 3)].map(
+        |(kind, state, version)| {
+            let id = uuid::Uuid::new_v4().to_string();
+            let parameters = format!(r#"{{"schemaVersion":{version},"mode":"whisperWholeInput"}}"#);
+            db.execute(
+                "INSERT INTO processing_jobs(id,meeting_id,kind,state,operation_id,input_hash,profile_snapshot_json,parameters_json,spec_hash,attempt,completed_units,created_at,updated_at) VALUES(?1,?2,?3,?4,?1,?5,'{}',?6,?5,1,0,0,0)",
+                rusqlite::params![id, f.meeting, kind, state, "a".repeat(64), parameters],
+            )
+            .unwrap();
+            id
+        },
+    );
+    let plan = r#"{"whisper":{},"sherpa":{}}"#;
+    db.execute(
+        "INSERT INTO analysis_flows(id,meeting_id,stage,plan_json,plan_hash,transcription_job_id,diarization_job_id,error_message,created_at,updated_at) VALUES(?1,?2,'attention',?3,?4,?5,?6,'earlier guidance',0,0)",
+        rusqlite::params![
+            uuid::Uuid::new_v4().to_string(),
+            f.meeting,
+            plan,
+            mon_core::hash::sha256_hex(plan.as_bytes()),
+            jobs[0],
+            jobs[1]
+        ],
+    )
+    .unwrap();
+}
+fn flow_row(storage: &Storage, meeting: &str) -> Option<String> {
+    use rusqlite::OptionalExtension;
+    storage
+        .connection
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT json_array(id,meeting_id,stage,plan_json,plan_hash,transcription_job_id,diarization_job_id,error_message,lock_version,created_at,updated_at) FROM analysis_flows WHERE meeting_id=?1",
+            [meeting],
+            |row| row.get(0),
+        )
+        .optional()
+        .unwrap()
+}
+/// Closes the database, gives it the earlier version's schema 44 definition
+/// without touching any row, and starts the current version on it.
+fn update_from_schema_44(storage: &mut Storage) {
+    use crate::storage::{schema_44, schema_45};
+    let root = storage.root().to_path_buf();
+    let spare = tempfile::tempdir().unwrap();
+    drop(std::mem::replace(
+        storage,
+        Storage::open(spare.path().to_owned()).unwrap(),
+    ));
+    {
+        let db = rusqlite::Connection::open(root.join("meetings.sqlite3")).unwrap();
+        let layout = schema_45::current_layout(&db).unwrap();
+        db.execute_batch("PRAGMA legacy_alter_table=ON").unwrap();
+        schema_45::replace_flow_table(&db, &schema_44::current_sql(layout), layout).unwrap();
+        db.execute(
+            "UPDATE schema_migrations SET version=?1,checksum=?2",
+            rusqlite::params![
+                schema_44::SCHEMA_VERSION as i64,
+                schema_44::checksum_for(layout)
+            ],
+        )
+        .unwrap();
+        schema_44::verify_44(&db).unwrap();
+    }
+    *storage = Storage::open(root).unwrap();
+    schema_45::current_layout(&storage.connection.lock().unwrap()).unwrap();
+}
+
+/// Interrupted while the database still had the schema 44 definition, with the
+/// change time (the version before #362) or without it (the one after).
+fn schema_44_meeting_deletions_are_finished(directory: bool, change_time: bool) {
+    for at in [
+        "delete_scope_fixed",
+        "armed",
+        "staged",
+        "deleting_database",
+        "rowsDeleted",
+        "completed",
+    ] {
+        for resume in RESUMES {
+            let case = format!("{directory} {change_time} {at} {resume:?}");
+            let mut f = MeetingFixture::new();
+            stopped_flow(&f);
+            let writing = change_time.then(earlier_format::writing);
+            let operation = interrupted_meeting(&f, directory, at);
+            drop(writing);
+            let recorded = text(
+                &f.storage,
+                "SELECT identity_json FROM maintenance_paths WHERE operation_id=?1 LIMIT 1",
+                [&operation],
+            );
+            assert_eq!(recorded.contains(CHANGE_TIME), change_time, "{case}");
+            let consented = flow_row(&f.storage, &f.meeting);
+            update_from_schema_44(&mut f.storage);
+            // The migration keeps the row, and the analysis worker cannot
+            // take the meeting while its deletion is unfinished.
+            assert_eq!(flow_row(&f.storage, &f.meeting), consented, "{case}");
+            if !matches!(at, "rowsDeleted" | "completed") {
+                assert!(consented.is_some(), "{case}");
+                assert!(
+                    f.storage
+                        .begin_meeting_work(&f.meeting, "job", None)
+                        .is_err(),
+                    "{case}"
+                );
+            }
+            let kept =
+                !directory && at == "delete_scope_fixed" && matches!(resume, Resume::Startup);
+            match resume {
+                Resume::Startup => {
+                    assert_eq!(startup(&f.storage, None), Vec::<String>::new(), "{case}")
+                }
+                Resume::Manual => finish_meeting(&f.storage, &operation)
+                    .unwrap_or_else(|error| panic!("{case}: {error}")),
+            }
+            assert_eq!(f.audio.exists(), kept, "{case}");
+            assert_eq!(
+                f.storage.get_meeting(&f.meeting).unwrap().is_some(),
+                kept,
+                "{case}"
+            );
+            f.unaffected();
+            reopen(&mut f.storage);
+            assert!(!f.storage.data_write_blocked(), "{case}");
+            assert_eq!(startup(&f.storage, None), Vec::<String>::new(), "{case}");
+            // An unstarted request that was kept leaves the meeting usable;
+            // a finished deletion removes its flow with it.
+            assert_eq!(
+                flow_row(&f.storage, &f.meeting),
+                kept.then(|| consented.clone()).flatten(),
+                "{case}"
+            );
+            assert_eq!(
+                f.storage
+                    .begin_meeting_work(&f.meeting, "job", None)
+                    .is_ok(),
+                kept,
+                "{case}"
+            );
+        }
+    }
+}
+
+#[test]
+fn schema_44_meeting_folder_deletions_are_finished_after_the_update() {
+    schema_44_meeting_deletions_are_finished(true, false);
+}
+
+#[test]
+fn schema_44_meeting_file_deletions_are_finished_after_the_update() {
+    schema_44_meeting_deletions_are_finished(false, false);
+}
+
+#[test]
+fn schema_44_meeting_folder_deletions_with_change_time_are_finished_after_the_update() {
+    schema_44_meeting_deletions_are_finished(true, true);
+}
+
+#[test]
+fn schema_44_meeting_file_deletions_with_change_time_are_finished_after_the_update() {
+    schema_44_meeting_deletions_are_finished(false, true);
+}
+
 // ---- audio-only deletion ----
 
 fn interrupted_audio(f: &AudioFixture, at: &str) -> String {

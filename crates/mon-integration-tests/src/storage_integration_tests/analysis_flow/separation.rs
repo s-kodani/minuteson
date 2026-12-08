@@ -1,6 +1,7 @@
 //! 「話者分離を実行」の反映。手の割り当てと処理中の編集を保護する。
 use super::*;
 use mon_storage::storage::analysis_flows::regeneration::Request;
+use mon_storage::test_support::diarization::copy_system_track;
 use mon_storage::test_support::speaker_completion::ManualSpeaker;
 
 /// 手で設定した話者を保存する。
@@ -194,4 +195,42 @@ fn flow_errors_say_whether_speaker_separation_failed() {
     advance(&s);
     assert_eq!(flow().stage, "attention");
     assert!(flow().speaker_separation);
+}
+
+#[test]
+fn requested_speaker_count_reaches_diarization_of_a_two_track_recording() {
+    let root = tempfile::tempdir().unwrap();
+    let (s, m) = pending_fixture(root.path());
+    let audio = std::path::PathBuf::from("meetings").join(&m).join("audio");
+    std::fs::copy(
+        s.managed_path(&audio.join("mic.caf")).unwrap(),
+        s.managed_path(&audio.join("system.caf")).unwrap(),
+    )
+    .unwrap();
+    let system = s
+        .register_ready_meeting_asset(&m, &audio.join("system.caf"), "audio/x-caf")
+        .unwrap();
+    copy_system_track(&s, &system.id);
+    publish_single_wav(&s, &m).unwrap();
+    // 2つの入力は会議音声1本にまとまり、指定した人数はその音声に適用する。
+    let source = s.recorded_analysis_input(&m).unwrap().0;
+    assert_eq!(source.tracks.len(), 1);
+    assert_eq!(source.tracks[0].kind, "processed");
+    transcribe_meeting(&s, &m);
+    analysis_flow::separate(&s, &separation_request(&s, &m, Some(3)), &never()).unwrap();
+    advance(&s);
+    let job = s
+        .analysis_flow(&m)
+        .unwrap()
+        .unwrap()
+        .diarization_job
+        .unwrap();
+    assert_eq!(
+        s.fixed_job_input(&job.id).unwrap().0.parameters["diarization"]["tracks"],
+        serde_json::json!([{"trackId": source.tracks[0].id, "numSpeakers": 3}])
+    );
+    // 偽のワーカーは渡された人数を応答の先頭行に返し、違えば処理が失敗する。
+    diarize(&s);
+    advance(&s);
+    assert!(s.analysis_flow(&m).unwrap().unwrap().ready_to_publish);
 }
