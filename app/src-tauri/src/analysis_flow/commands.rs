@@ -1,6 +1,7 @@
 use crate::analysis_flow;
 use crate::analysis_preparation;
 use crate::analysis_worker::AnalysisController;
+use crate::capture_test;
 use crate::storage::{self, AnalysisPresentation, Storage};
 use crate::window_environment::require_main_window;
 use tauri::{Emitter, Manager, WebviewWindow};
@@ -100,28 +101,36 @@ pub(crate) async fn get_ready_analysis_flows(
     })
 }
 
+/// 「話者分離を実行」。確認した本文と工程のままの場合だけ受け付ける。
 #[tauri::command]
-pub(crate) fn continue_analysis_flow(
+pub(crate) async fn separate_speakers(
     window: WebviewWindow,
-    meeting_id: String,
-    expected_lock_version: i64,
+    request: storage::analysis_flows::regeneration::SeparationRequest,
 ) -> Result<storage::analysis_flows::AnalysisFlow, mon_contracts::AppError> {
-    let result: Result<storage::analysis_flows::AnalysisFlow, String> = (|| {
-        require_main_window(&window, "Only the main window can continue analysis flow")?;
-        let flow = analysis_flow::continue_flow(
-            &window.state::<Storage>(),
-            &meeting_id,
-            expected_lock_version,
-        )?;
-        window
-            .app_handle()
-            .emit("analysis-flow-changed", flow.clone())
-            .map_err(|e| e.to_string())?;
-        AnalysisController::kick(window.app_handle())?;
-        Ok(flow)
-    })();
-    result
-        .map_err(|message| mon_contracts::AppError::from_command("continue_analysis_flow", message))
+    let result: Result<storage::analysis_flows::AnalysisFlow, String> = async move {
+        require_main_window(&window, "話者分離はメイン画面から操作してください")?;
+        let app = window.app_handle().clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            // 受付中の進捗は画面側が「話者分離」として示すため、種別のない準備は登録しない。
+            if let Some(flow) = app.state::<Storage>().separation_replay(&request)? {
+                return Ok(flow);
+            }
+            let flow =
+                AnalysisController::with_model_preparation(&app, None, &|| false, |lease| {
+                    app.state::<capture_test::CaptureTests>().require_empty()?;
+                    analysis_flow::separate(&app.state::<Storage>(), &request, &|| {
+                        lease.cancelled()
+                    })
+                })?;
+            let _ = app.emit("analysis-flow-changed", flow.clone());
+            AnalysisController::kick(&app)?;
+            Ok(flow)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+    .await;
+    result.map_err(|message| mon_contracts::AppError::from_command("separate_speakers", message))
 }
 
 #[tauri::command]

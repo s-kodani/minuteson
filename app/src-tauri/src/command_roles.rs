@@ -141,7 +141,7 @@ pub fn permits(command: &str, role: &str) -> bool {
         "publish_regenerated_transcription" => matches!(role, "main"),
         "get_analysis_preparations" => matches!(role, "main"),
         "get_meeting_analysis_audio" => matches!(role, "main"),
-        "continue_analysis_flow" => matches!(role, "main"),
+        "separate_speakers" => matches!(role, "main"),
         "start_markdown_minutes_generation" => matches!(role, "main"),
         "get_minutes_markdown" => matches!(role, "main"),
         "get_meeting_body_for_review" => matches!(role, "main"),

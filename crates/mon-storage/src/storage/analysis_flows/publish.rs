@@ -1,0 +1,433 @@
+//! 工程の結果を現在の本文へ公開する版の作成。文字起こしと話者分離は別々の工程で、
+//! 話者分離を反映した会議の文字起こしは、保存済みの話者の区間と名前を引き継ぐ。
+use super::super::minutes_input::{
+    apply_edits, copy_snapshot_with_update, current_working, lineage_map, working_hash,
+};
+use super::*;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+/// 会議の文字起こしに話者分離を反映したことがあるか。以前の版で作った会議は反映済みになる。
+/// 手で設定した話者（manual）だけでは反映済みにしない。
+pub(in crate::storage) fn speakers_separated(
+    db: &Connection,
+    meeting: &str,
+) -> Result<bool, String> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM analysis_revisions a
+         WHERE a.meeting_id=?1 AND a.publication_state='committed' AND (
+           COALESCE(json_extract(a.config_json,'$.diarization'),'pending')!='pending'
+           OR EXISTS(SELECT 1 FROM speaker_segments s WHERE s.analysis_revision_id=a.id)
+           OR EXISTS(SELECT 1 FROM utterance_speakers u
+                     WHERE u.analysis_revision_id=a.id AND u.assignment_source='inferred')))",
+        params![meeting],
+        |row| row.get(0),
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[derive(Clone)]
+struct Turn {
+    track: String,
+    speaker: Option<String>,
+    start: i64,
+    end: i64,
+    overlap: Option<String>,
+    confidence: Option<f64>,
+}
+
+fn turns(db: &Connection, analysis: &str) -> Result<Vec<Turn>, String> {
+    let mut query = db
+        .prepare("SELECT track_id,speaker_id,start_us,end_us,overlap_group_id,confidence FROM speaker_segments WHERE analysis_revision_id=?1 ORDER BY start_us,end_us,id LIMIT 500001")
+        .map_err(|e| e.to_string())?;
+    let result = query
+        .query_map([analysis], |r| {
+            Ok(Turn {
+                track: r.get(0)?,
+                speaker: r.get(1)?,
+                start: r.get(2)?,
+                end: r.get(3)?,
+                overlap: r.get(4)?,
+                confidence: r.get(5)?,
+            })
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    if result.len() > 500_000 {
+        return Err("話者区間の件数が大きすぎます".into());
+    }
+    Ok(result)
+}
+
+/// 話者分離と同じく、発言と同じ音声で正の長さだけ重なる話者を割り当てる。
+/// 回復していない欠損にかかる発言は割り当てない。
+fn overlapping(
+    db: &Connection,
+    turns: &[Turn],
+    track: &str,
+    start: i64,
+    end: i64,
+) -> Result<Vec<String>, String> {
+    let gap: bool = db
+        .query_row("SELECT EXISTS(SELECT 1 FROM audio_gaps WHERE track_id=?1 AND recovered=0 AND start_us<?3 AND end_us>?2)", params![track, start, end], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    if gap {
+        return Ok(Vec::new());
+    }
+    Ok(turns
+        .iter()
+        .filter(|turn| turn.track == track && turn.start < end && turn.end > start)
+        .filter_map(|turn| turn.speaker.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect())
+}
+
+fn assign(
+    db: &Connection,
+    analysis: &str,
+    utterance: &str,
+    speakers: &[String],
+    source: &str,
+) -> Result<(), String> {
+    for (index, speaker) in speakers.iter().enumerate() {
+        db.execute("INSERT INTO utterance_speakers(utterance_id,speaker_id,analysis_revision_id,role,assignment_source) VALUES(?1,?2,?3,?4,?5)", params![utterance, speaker, analysis, if index == 0 { "primary" } else { "overlap" }, source]).map_err(|e| e.to_string())?;
+    }
+    let state = match speakers.len() {
+        0 => "unknown",
+        1 => "assigned",
+        _ => "overlap",
+    };
+    db.execute(
+        "UPDATE utterances SET attribution_state=?1 WHERE id=?2 AND analysis_revision_id=?3",
+        params![state, utterance, analysis],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn insert_turn(
+    db: &Connection,
+    meeting: &str,
+    analysis: &str,
+    turn: &Turn,
+    track: &str,
+    speaker: Option<&String>,
+) -> Result<(), String> {
+    db.execute("INSERT INTO speaker_segments(id,meeting_id,analysis_revision_id,track_id,speaker_id,start_us,end_us,overlap_group_id,confidence) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)", params![Uuid::new_v4().to_string(), meeting, analysis, track, speaker, turn.start, turn.end, turn.overlap, turn.confidence]).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// 作成中の版の行（発言ID・由来・音声・開始・終了）。
+type Row = (String, String, String, i64, i64);
+fn rows(db: &Connection, analysis: &str) -> Result<Vec<Row>, String> {
+    let mut query = db
+        .prepare("SELECT id,lineage_id,track_id,start_us,end_us FROM utterances WHERE analysis_revision_id=?1 ORDER BY sequence,id")
+        .map_err(|e| e.to_string())?;
+    let result = query
+        .query_map([analysis], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(result)
+}
+
+fn config(db: &Connection, analysis: &str) -> Result<serde_json::Value, String> {
+    let text: String = db
+        .query_row(
+            "SELECT config_json FROM analysis_revisions WHERE id=?1",
+            [analysis],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    serde_json::from_str(&text).map_err(|e| e.to_string())
+}
+
+fn save_config(
+    db: &Connection,
+    analysis: &str,
+    mut value: serde_json::Value,
+) -> Result<(), String> {
+    // 公開する版はジョブの固定入力ではないため、固定入力の由来は持たせない。
+    value
+        .as_object_mut()
+        .ok_or("解析設定が不正です")?
+        .remove("inputSnapshot");
+    if value.to_string().len() > 2 * 1024 * 1024 {
+        return Err("話者の由来情報が大きすぎます".into());
+    }
+    db.execute(
+        "UPDATE analysis_revisions SET config_json=?1 WHERE id=?2 AND publication_state='building'",
+        params![value.to_string(), analysis],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn content(
+    tx: &Transaction<'_>,
+    meeting: &str,
+    analysis: &str,
+) -> Result<super::super::AnalysisView, String> {
+    let hash: String = tx
+        .query_row(
+            "SELECT content_hash FROM analysis_revisions WHERE id=?1 AND meeting_id=?2",
+            params![analysis, meeting],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    super::super::analysis::read_stored_analysis_content(tx, meeting, analysis, &hash)
+}
+
+/// 再生成した文字起こしの候補に、現在の本文の話者の区間と名前で話者を割り当てた版を作る。
+/// 本文と発言ごとの話者の修正は、再生成で置き換える。
+pub(super) fn reassign_saved_speakers(
+    tx: &Transaction<'_>,
+    meeting: &str,
+    candidate: &str,
+) -> Result<String, String> {
+    let (previous, draft, title, created, started) = current_working(tx, meeting)?;
+    let payload = draft.map(|d| d.payload).unwrap_or_default();
+    let mut named = previous.clone();
+    apply_edits(&mut named, &payload);
+    let mut saved = turns(tx, &previous.id)?;
+    for turn in &mut saved {
+        if let Some(id) = &turn.speaker {
+            turn.speaker =
+                super::super::drafts::merged_assignments(&payload, std::slice::from_ref(id))
+                    .into_iter()
+                    .next();
+        }
+    }
+    let mut lineages = lineage_map(tx, "speakers", &previous.id)?;
+    for speaker in &payload.manual_speakers {
+        lineages.insert(speaker.id.clone(), speaker.id.clone());
+    }
+    let used: BTreeSet<_> = saved.iter().filter_map(|t| t.speaker.clone()).collect();
+    let source = content(tx, meeting, candidate)?;
+    let tracks: BTreeSet<_> = source
+        .utterances
+        .iter()
+        .map(|u| u.track_id.clone())
+        .collect();
+    let working = working_hash(tx, &source, &title, created, started, None)?;
+    let update = |tx: &Transaction<'_>, id: &str| -> Result<(), String> {
+        let mut speakers = HashMap::new();
+        for speaker in named.speakers.iter().filter(|s| used.contains(&s.id)) {
+            let new_id = Uuid::new_v4().to_string();
+            let (scope, identification): (String, String) = tx
+                .query_row(
+                    "SELECT input_scope,identification_state FROM speakers WHERE id=?1 AND analysis_revision_id=?2",
+                    params![speaker.id, previous.id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?
+                .unwrap_or_else(|| ("all".into(), "manual".into()));
+            let lineage = lineages.get(&speaker.id).ok_or("話者の由来がありません")?;
+            tx.execute("INSERT INTO speakers(id,analysis_revision_id,lineage_id,label,display_name,input_scope,identification_state,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)", params![new_id, id, lineage, speaker.label, speaker.display_name, scope, identification, now_ms()?]).map_err(|e| e.to_string())?;
+            speakers.insert(speaker.id.clone(), new_id);
+        }
+        // 以前の版の話者の区間は、会議音声ではなく元の音声を指す場合がある。
+        let mapped: Vec<_> = saved
+            .iter()
+            .map(|turn| {
+                let mut turn = turn.clone();
+                if !tracks.contains(&turn.track) && tracks.len() == 1 {
+                    turn.track = tracks.first().expect("1件の音声").clone();
+                }
+                turn.speaker = turn.speaker.and_then(|id| speakers.get(&id).cloned());
+                turn
+            })
+            .collect();
+        for turn in &mapped {
+            insert_turn(tx, meeting, id, turn, &turn.track, turn.speaker.as_ref())?;
+        }
+        for (utterance, _, track, start, end) in rows(tx, id)? {
+            let assigned = overlapping(tx, &mapped, &track, start, end)?;
+            assign(tx, id, &utterance, &assigned, "inferred")?;
+        }
+        save_config(tx, id, config(tx, id)?)
+    };
+    let id = copy_snapshot_with_update(
+        tx,
+        &source,
+        &Default::default(),
+        &title,
+        created,
+        started,
+        &working,
+        None,
+        None,
+        Some(&update),
+    )?;
+    super::super::transcript_consolidation::copy_voice_matches(tx, &previous, &id)?;
+    Ok(id)
+}
+
+/// 話者分離の開始後に本文が編集されていた場合に、最新の本文へ話者分離の結果を反映した版を作る。
+/// 手で設定した割り当てと「話者不明」にした発言は残し、それ以外の発言の話者を置き換える。
+pub(super) fn merge_separated_speakers(
+    tx: &Transaction<'_>,
+    meeting: &str,
+    candidate: &str,
+) -> Result<String, String> {
+    let (base, draft, title, created, started) = current_working(tx, meeting)?;
+    let payload = draft.map(|d| d.payload).unwrap_or_default();
+    let mut manual = super::super::speaker_assignment_update::manual_lineages(tx, &base.id)?;
+    for split in &payload.utterance_splits {
+        manual.extend(split.parts.iter().map(|part| part.id.clone()));
+    }
+    let mut source = base.clone();
+    apply_edits(&mut source, &payload);
+    let result = content(tx, meeting, candidate)?;
+    let result_lineages = lineage_map(tx, "utterances", &result.id)?;
+    let result_rows: BTreeMap<_, _> = result
+        .utterances
+        .iter()
+        .map(|u| {
+            (
+                result_lineages.get(&u.id).unwrap_or(&u.id).clone(),
+                u.clone(),
+            )
+        })
+        .collect();
+    let result_speakers = lineage_map(tx, "speakers", &result.id)?;
+    let base_speakers = lineage_map(tx, "speakers", &base.id)?;
+    let detected = turns(tx, &result.id)?;
+    let working = working_hash(tx, &source, &title, created, started, Some(&payload))?;
+    let update = |tx: &Transaction<'_>, id: &str| -> Result<(), String> {
+        let present: HashMap<String, String> = lineage_map(tx, "speakers", id)?
+            .into_iter()
+            .map(|(speaker, lineage)| (lineage, speaker))
+            .collect();
+        let mut speakers = HashMap::new();
+        let mut separated = BTreeSet::new();
+        for speaker in &result.speakers {
+            let lineage = result_speakers
+                .get(&speaker.id)
+                .ok_or("話者の由来がありません")?;
+            let new_id = match present.get(lineage) {
+                // 手で割り当てた話者は、現在の本文の名前を残す。
+                Some(existing) => existing.clone(),
+                None => {
+                    let new_id = Uuid::new_v4().to_string();
+                    tx.execute("INSERT INTO speakers(id,analysis_revision_id,lineage_id,label,display_name,input_scope,identification_state,created_at) SELECT ?1,?2,lineage_id,label,display_name,input_scope,identification_state,?3 FROM speakers WHERE id=?4 AND analysis_revision_id=?5", params![new_id, id, now_ms()?, speaker.id, result.id]).map_err(|e| e.to_string())?;
+                    new_id
+                }
+            };
+            separated.insert(new_id.clone());
+            speakers.insert(speaker.id.clone(), new_id);
+        }
+        tx.execute(
+            "DELETE FROM speaker_segments WHERE analysis_revision_id=?1",
+            [id],
+        )
+        .map_err(|e| e.to_string())?;
+        let mapped: Vec<_> = detected
+            .iter()
+            .map(|turn| {
+                let mut turn = turn.clone();
+                turn.speaker = turn.speaker.and_then(|id| speakers.get(&id).cloned());
+                turn
+            })
+            .collect();
+        for turn in &mapped {
+            insert_turn(tx, meeting, id, turn, &turn.track, turn.speaker.as_ref())?;
+        }
+        let mut replaced = BTreeSet::new();
+        for (utterance, lineage, track, start, end) in rows(tx, id)? {
+            if manual.contains(&lineage) {
+                continue;
+            }
+            // 自動の発言統合などで区切りが変わった発言は、話者の区間から割り当てる。
+            let assigned = match result_rows
+                .get(&lineage)
+                .filter(|u| u.start_us == start && u.end_us == end)
+            {
+                Some(row) => row
+                    .speaker_ids
+                    .iter()
+                    .filter_map(|id| speakers.get(id).cloned())
+                    .collect(),
+                None => overlapping(tx, &mapped, &track, start, end)?,
+            };
+            tx.execute(
+                "DELETE FROM utterance_speakers WHERE utterance_id=?1 AND analysis_revision_id=?2",
+                params![utterance, id],
+            )
+            .map_err(|e| e.to_string())?;
+            assign(tx, id, &utterance, &assigned, "inferred")?;
+            replaced.insert(lineage);
+        }
+        // 使われなくなった以前の自動の話者と、統合した元の話者を外す。人が追加した話者は残す。
+        let merged: BTreeSet<_> = payload
+            .speaker_merges
+            .iter()
+            .map(|merge| {
+                base_speakers
+                    .get(&merge.source_id)
+                    .unwrap_or(&merge.source_id)
+                    .clone()
+            })
+            .collect();
+        let mut query = tx.prepare("SELECT id,lineage_id,identification_state FROM speakers s WHERE analysis_revision_id=?1 AND NOT EXISTS(SELECT 1 FROM utterance_speakers u WHERE u.analysis_revision_id=s.analysis_revision_id AND u.speaker_id=s.id)").map_err(|e| e.to_string())?;
+        let unused = query
+            .query_map([id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        for (speaker, _, _) in unused.iter().filter(|(speaker, lineage, identification)| {
+            !separated.contains(speaker) && (identification != "manual" || merged.contains(lineage))
+        }) {
+            tx.execute(
+                "DELETE FROM speakers WHERE id=?1 AND analysis_revision_id=?2",
+                params![speaker, id],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        let current = config(tx, id)?;
+        let mut value = config(tx, &result.id)?;
+        for key in [
+            "sourceRecognitionLineages",
+            "reviewRanges",
+            "completionStatus",
+            "transcriptionMode",
+        ] {
+            if let Some(saved) = current.get(key) {
+                value[key] = saved.clone();
+            }
+        }
+        let mut identification = current["speakerIdentification"].clone();
+        if let Some(entries) = identification.as_object_mut() {
+            entries.retain(|lineage, _| !replaced.contains(lineage));
+            value["speakerIdentification"] = identification;
+        }
+        let existing: BTreeSet<_> = rows(tx, id)?.into_iter().map(|row| row.1).collect();
+        value["manualAssignmentLineages"] =
+            serde_json::json!(manual.intersection(&existing).collect::<Vec<_>>());
+        save_config(tx, id, value)
+    };
+    let id = copy_snapshot_with_update(
+        tx,
+        &source,
+        &payload,
+        &title,
+        created,
+        started,
+        &working,
+        None,
+        None,
+        Some(&update),
+    )?;
+    super::super::transcript_consolidation::copy_voice_matches(tx, &base, &id)?;
+    Ok(id)
+}

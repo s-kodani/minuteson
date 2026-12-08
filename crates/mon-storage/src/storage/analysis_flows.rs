@@ -2,7 +2,9 @@ use super::*;
 use rusqlite::Transaction;
 use serde_json::Value;
 pub mod plan;
+mod publish;
 pub mod regeneration;
+pub(in crate::storage) use publish::speakers_separated;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -20,7 +22,21 @@ pub struct AnalysisFlow {
     pub ready_to_publish: bool,
     pub replacement_requested: bool,
     pub replacement_ready: bool,
+    /// この工程の失敗が話者分離のものか。エラーのお知らせの見出しに使う。
+    pub speaker_separation: bool,
 }
+
+/// 以前の版の工程（`f`）のうち、文字起こしを終えたまま本文を公開せず、話者分離を待って止まったもの。
+/// 話者分離へ引き渡す前に止まった工程と、初回の話者分離が失敗・取消で終わった工程が該当する。
+/// 再生成の話者分離が失敗・取消で終わった工程は、現在の本文を置き換えないため含めない。
+const STOPPED_EARLIER_FLOW: &str = "f.stage IN ('attention','diarization')
+ AND json_type(f.plan_json,'$.whisper')='object' AND json_type(f.plan_json,'$.sherpa')='object'
+ AND EXISTS(SELECT 1 FROM processing_jobs t WHERE t.id=f.transcription_job_id AND t.state='succeeded')
+ AND (f.diarization_job_id IS NULL
+   OR json_extract(f.plan_json,'$.replacement') IS NULL
+      AND EXISTS(SELECT 1 FROM processing_jobs d WHERE d.id=f.diarization_job_id AND d.state IN ('failed','cancelled')))
+ AND (json_extract(f.plan_json,'$.replacement') IS NOT NULL
+   OR NOT EXISTS(SELECT 1 FROM meetings m WHERE m.id=f.meeting_id AND m.current_analysis_id IS NOT NULL))";
 
 pub(super) fn ensure_flow(db: &Connection, meeting: &str) -> Result<(), String> {
     let recorded: bool = db
@@ -56,24 +72,30 @@ pub(super) fn read_flow(db: &Connection, meeting: &str) -> Result<Option<Analysi
         id.map(|id| super::jobs::load_job(db, &id)?.ok_or("工程ジョブがありません".into()))
             .transpose()
     };
+    let (trans, diar) = (load(trans)?, load(diar)?);
     let replacement_requested = plan
         .as_ref()
         .is_some_and(|p| p.get("replacement").is_some_and(|v| !v.is_null()));
-    let replacement_ready = matches!(stage.as_str(), "diarization" | "attention")
-        && replacement_requested
-        && trans
-            .as_deref()
-            .map(|id| super::jobs::load_job(db, id))
-            .transpose()?
-            .flatten()
-            .is_some_and(|j| j.state == "succeeded")
-        && diar
-            .as_deref()
-            .map(|id| super::jobs::load_job(db, id))
-            .transpose()?
-            .flatten()
-            .is_some_and(|j| j.state == "succeeded");
-    let ready_to_publish = stage == "diarization" && replacement_ready;
+    // 話者分離だけの工程は、固定条件に文字起こしを持たない。
+    let separation = plan
+        .as_ref()
+        .is_some_and(|p| p.get("whisper").is_none_or(Value::is_null));
+    let succeeded =
+        |job: &Option<JobSnapshot>| job.as_ref().is_some_and(|j| j.state == "succeeded");
+    // 再生成の置き換えは、文字起こしの完了で反映できる。以前の版の話者分離が
+    // 実行中の工程は、その完了を待つ。
+    let replacement_ready = matches!(
+        stage.as_str(),
+        "transcription" | "diarization" | "attention"
+    ) && replacement_requested
+        && succeeded(&trans)
+        && (diar.is_none() || succeeded(&diar));
+    let ready_to_publish = if separation {
+        stage == "diarization" && succeeded(&diar)
+    } else {
+        replacement_ready && stage != "attention"
+    };
+    let speaker_separation = separation || diar.is_some();
     Ok(Some(AnalysisFlow {
         id,
         meeting_id: meeting.into(),
@@ -87,63 +109,21 @@ pub(super) fn read_flow(db: &Connection, meeting: &str) -> Result<Option<Analysi
             .into(),
         stage,
         lock_version,
-        transcription_job: load(trans)?,
-        diarization_job: load(diar)?,
+        transcription_job: trans,
+        diarization_job: diar,
         error_message,
         plan,
         ready_to_publish,
         replacement_requested,
         replacement_ready,
+        speaker_separation,
     }))
 }
 
 impl Storage {
-    /// Resolve the choices made before saving audio to its actual track IDs.
-    /// Only the initial pending flow uses these; regeneration has its own input.
-    pub fn initial_speaker_counts(
-        &self,
-        meeting: &str,
-        tracks: &[super::transcription::TrackPlan],
-    ) -> Result<Vec<mon_core::job::TrackSettings>, String> {
-        let db = self
-            .connection
-            .lock()
-            .map_err(|_| "DBロックを取得できません")?;
-        let mut counts = Vec::new();
-        for track in tracks {
-            let (session, import): (Option<String>, Option<String>) = db.query_row(
-                "SELECT session_id,import_id FROM audio_tracks WHERE id=?1 AND meeting_id=?2 AND kind=?3",
-                params![track.id, meeting, track.kind],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            ).map_err(|e| e.to_string())?;
-            let count = if let Some(import) = import {
-                super::imports::read_options(&db, &import)?.num_speakers
-            } else if let Some(session) = session {
-                let text: String = db.query_row(
-                    "SELECT capture_config_json FROM recording_sessions WHERE id=?1 AND meeting_id=?2",
-                    params![session, meeting], |r| r.get(0),
-                ).map_err(|e| e.to_string())?;
-                let config: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-                serde_json::from_value::<Option<u32>>(
-                    config.get("numSpeakers").cloned().unwrap_or(Value::Null),
-                )
-                .map_err(|_| "保存した会議全体の話者数が不正です")?
-            } else {
-                return Err("人数指定の保存音声がありません".into());
-            };
-            if count.is_some() {
-                counts.push(mon_core::job::TrackSettings {
-                    track_id: track.id.clone(),
-                    num_speakers: count,
-                });
-            }
-        }
-        mon_core::job::checked_speaker_counts(&counts)
-    }
-
-    /// Finish the initial flow and publish its utterances atomically. The
-    /// staging ASR output is private to the handoff: no user adoption step.
-    /// Existing public text/edit drafts are never replaced by background work.
+    /// 工程の結果を公開する。文字起こしだけの工程は候補を本文にし、話者分離を反映した会議では
+    /// 保存済みの話者で割り当て直す。話者分離だけの工程と以前の版の工程は、話者分離の結果を反映する。
+    /// 既存の本文と編集は、再生成の確認がない限り置き換えない。
     pub fn complete_analysis_flow(
         &self,
         old: &AnalysisFlow,
@@ -158,33 +138,58 @@ impl Storage {
         confirmed_target: Option<&regeneration::Target>,
         prepare: impl FnOnce() -> super::post_analysis::Prepared,
     ) -> Result<regeneration::Publication, String> {
-        let followup = prepare();
+        // 文字起こしだけの工程では、話者分離のモデルを読まない。
+        let diarized = old.diarization_job.is_some();
+        let followup = diarized.then(prepare);
         let mut db = self
             .connection
             .lock()
             .map_err(|_| "DBロックを取得できません")?;
         let tx = db.transaction().map_err(|e| e.to_string())?;
         let current = read_flow(&tx, &old.meeting_id)?.ok_or("解析工程がありません")?;
+        let stale = || Err("文字起こしの完了対象が変更されています".into());
         if current.id != old.id
             || current.lock_version != old.lock_version
-            || !(current.stage == "diarization" || current.replacement_ready)
+            || current.diarization_job.is_some() != diarized
         {
-            return Err("文字起こしの完了対象が変更されています".into());
+            return stale();
         }
-        let trans = current
-            .transcription_job
-            .as_ref()
-            .ok_or("文字起こしがありません")?;
-        let diar = current
-            .diarization_job
-            .as_ref()
-            .ok_or("話者分離がありません")?;
-        for (job, kind) in [(trans, "transcription"), (diar, "diarization")] {
-            if job.meeting_id != old.meeting_id || job.kind != kind || job.state != "succeeded" {
+        let plan = crate::storage::analysis_flows::plan::saved_plan(
+            current.plan.clone().ok_or("固定条件がありません")?,
+            &current.profile,
+        )?;
+        let separation = plan.whisper.is_none();
+        let ready = if separation {
+            current.stage == "diarization"
+        } else if diarized {
+            current.stage == "diarization" || current.replacement_ready
+        } else {
+            current.stage == "transcription" || current.replacement_ready
+        };
+        if !ready {
+            return stale();
+        }
+        let mut jobs = Vec::new();
+        if !separation {
+            jobs.push((
+                current
+                    .transcription_job
+                    .as_ref()
+                    .ok_or("文字起こしがありません")?,
+                "transcription",
+            ));
+        }
+        if let Some(job) = &current.diarization_job {
+            jobs.push((job, "diarization"));
+        } else if separation {
+            return Err("話者分離がありません".into());
+        }
+        for (job, kind) in &jobs {
+            if job.meeting_id != old.meeting_id || job.kind != *kind || job.state != "succeeded" {
                 return Err("解析の完了を確認できません".into());
             }
             let (spec, _) = super::jobs::read_fixed_input(&tx, &job.id)?;
-            let initial = super::jobs::initial_operation(job.clone(), &spec, |parent_id| {
+            let initial = super::jobs::initial_operation((*job).clone(), &spec, |parent_id| {
                 let parent =
                     super::jobs::load_job(&tx, parent_id)?.ok_or("再試行元がありません")?;
                 let (spec, _) = super::jobs::read_fixed_input(&tx, parent_id)?;
@@ -194,9 +199,9 @@ impl Storage {
                 return Err("文字起こしの実行対象が一致しません".into());
             }
         }
-        let output = diar
-            .output_analysis_id
-            .as_deref()
+        let output = jobs
+            .last()
+            .and_then(|(job, _)| job.output_analysis_id.as_deref())
             .ok_or("発言一覧がありません")?;
         let head: Option<String> = tx
             .query_row(
@@ -205,10 +210,6 @@ impl Storage {
                 |r| r.get(0),
             )
             .map_err(|e| e.to_string())?;
-        let plan = crate::storage::analysis_flows::plan::saved_plan(
-            current.plan.clone().ok_or("固定条件がありません")?,
-            &current.profile,
-        )?;
         if let Some(target) = &plan.replacement {
             if let Some(confirmed) = confirmed_target {
                 // Consent covers edits to this transcript, never a different
@@ -238,7 +239,9 @@ impl Storage {
                     });
                 }
             }
-        } else if head.is_some() || super::drafts::load_draft(&tx, &old.meeting_id)?.is_some() {
+        } else if !separation
+            && (head.is_some() || super::drafts::load_draft(&tx, &old.meeting_id)?.is_some())
+        {
             return Err(
                 "既存の文字起こしと編集を保持しています。自動処理で上書きしません。".into(),
             );
@@ -246,33 +249,71 @@ impl Storage {
         // The reviewed stage is an internal terminal state. It and the public
         // head commit together; there is no observable candidate/adoption UI.
         tx.execute("UPDATE analysis_flows SET stage='review',error_message=NULL,lock_version=lock_version+1,updated_at=?1 WHERE id=?2 AND lock_version=?3", params![now_ms()?,old.id,old.lock_version]).map_err(|e| e.to_string())?;
-        if !adoption_parent_matches(&tx, &old.meeting_id, output, head.as_deref())? {
-            return Err("文字起こしの入力と保存先が一致しません".into());
-        }
-        let hash: String = tx.query_row("SELECT content_hash FROM analysis_revisions WHERE id=?1 AND meeting_id=?2 AND publication_state='candidate'", params![output,old.meeting_id], |r|r.get(0)).map_err(|e|e.to_string())?;
+        let (parent, hash): (Option<String>, String) = tx.query_row("SELECT parent_revision_id,content_hash FROM analysis_revisions WHERE id=?1 AND meeting_id=?2 AND publication_state='candidate'", params![output,old.meeting_id], |r|Ok((r.get(0)?, r.get(1)?))).map_err(|e|e.to_string())?;
         if super::revisions::analysis_content_hash(&tx, output)? != hash {
             return Err("文字起こし結果の内容が変更されています".into());
         }
-        tx.execute(
-            "UPDATE analysis_revisions SET publication_state='committed' WHERE id=?1",
-            params![output],
-        )
-        .map_err(|e| e.to_string())?;
-        if plan.replacement.is_some() {
+        // 話者分離だけの工程は、開始時の本文と下書きのままなら候補をそのまま公開する。
+        let unchanged = if separation {
+            let (spec, _) = super::jobs::read_fixed_input(&tx, &jobs[0].0.id)?;
+            let request: super::MinutesJobRequest =
+                serde_json::from_value(spec.parameters["request"].clone())
+                    .map_err(|e| e.to_string())?;
+            let draft =
+                super::drafts::load_draft(&tx, &old.meeting_id)?.map(|d| super::DraftStamp {
+                    id: d.id,
+                    lock_version: d.lock_version,
+                });
+            head.as_deref() == Some(request.expected_analysis_id.as_str())
+                && draft == request.expected_draft
+        } else if diarized {
+            if !adoption_parent_matches(&tx, &old.meeting_id, output, head.as_deref())? {
+                return Err("文字起こしの入力と保存先が一致しません".into());
+            }
+            true
+        } else {
+            if parent != head {
+                return Err("文字起こしの入力と保存先が一致しません".into());
+            }
+            // 話者分離を反映した会議の再生成は、保存済みの話者で割り当て直した版を公開する。
+            !(plan.replacement.is_some() && speakers_separated(&tx, &old.meeting_id)?)
+        };
+        let published = if unchanged {
+            tx.execute(
+                "UPDATE analysis_revisions SET publication_state='committed' WHERE id=?1",
+                params![output],
+            )
+            .map_err(|e| e.to_string())?;
+            output.to_owned()
+        } else if separation {
+            publish::merge_separated_speakers(&tx, &old.meeting_id, output)?
+        } else {
+            publish::reassign_saved_speakers(&tx, &old.meeting_id, output)?
+        };
+        if plan.replacement.is_some() || separation {
             tx.execute(
                 "DELETE FROM working_drafts WHERE meeting_id=?1 AND target_kind='transcript'",
                 params![old.meeting_id],
             )
             .map_err(|e| e.to_string())?;
         }
-        let changed = tx.execute("UPDATE meetings SET current_analysis_id=?1,lock_version=lock_version+1,updated_at=?2 WHERE id=?3 AND current_analysis_id IS ?4", params![output,now_ms()?,old.meeting_id,head]).map_err(|e|e.to_string())?;
+        let changed = tx.execute("UPDATE meetings SET current_analysis_id=?1,lock_version=lock_version+1,updated_at=?2 WHERE id=?3 AND current_analysis_id IS ?4", params![published,now_ms()?,old.meeting_id,head]).map_err(|e|e.to_string())?;
         if changed != 1 {
             return Err("文字起こしの保存先が変更されています".into());
         }
-        let completion_enabled = super::jobs::read_fixed_input(&tx, &diar.id)?.0.parameters
-            ["diarization"]["completionAfter"]
-            == true;
-        super::post_analysis::record(&tx, &old.meeting_id, output, completion_enabled, &followup)?;
+        // 登録した声の自動適用と話者の補完は、話者分離の反映に続けて行う。
+        if let (Some(followup), Some(job)) = (&followup, &current.diarization_job) {
+            let completion_enabled = super::jobs::read_fixed_input(&tx, &job.id)?.0.parameters
+                ["diarization"]["completionAfter"]
+                == true;
+            super::post_analysis::record(
+                &tx,
+                &old.meeting_id,
+                &published,
+                completion_enabled,
+                followup,
+            )?;
+        }
         let flow = read_flow(&tx, &old.meeting_id)?.ok_or("解析工程がありません")?;
         tx.commit().map_err(|e| e.to_string())?;
         Ok(regeneration::Publication::Published { flow })
@@ -329,7 +370,17 @@ impl Storage {
             .connection
             .lock()
             .map_err(|_| "DBロックを取得できません")?;
-        let mut query=db.prepare("SELECT f.meeting_id FROM analysis_flows f WHERE f.stage IN ('pending','transcription','diarization') AND EXISTS(SELECT 1 FROM meeting_audio_commits a WHERE a.meeting_id=f.meeting_id AND a.phase='cleaned') ORDER BY f.created_at,f.rowid").map_err(|e|e.to_string())?;
+        // 終わった文字起こしの公開は音声を読まないため、音声を後で削除した会議も対象にする。
+        // 音声の削除が終わっていない会議の工程は、削除の記録と照合できるよう書き換えない。
+        let idle = super::deletion::fence::audio_unreserved(&db, "f.meeting_id")?;
+        let mut query = db
+            .prepare(&format!(
+                "SELECT f.meeting_id FROM analysis_flows f WHERE (
+                   f.stage IN ('pending','transcription','diarization') AND (EXISTS(SELECT 1 FROM meeting_audio_commits a WHERE a.meeting_id=f.meeting_id AND a.phase='cleaned') OR f.stage='transcription' AND EXISTS(SELECT 1 FROM processing_jobs t WHERE t.id=f.transcription_job_id AND t.state='succeeded'))
+                   OR {STOPPED_EARLIER_FLOW}
+                 ) AND {idle} ORDER BY f.created_at,f.rowid"
+            ))
+            .map_err(|e| e.to_string())?;
         let ids = query
             .query_map([], |r| r.get::<_, String>(0))
             .map_err(|e| e.to_string())?
@@ -338,6 +389,19 @@ impl Storage {
         ids.iter()
             .map(|id| read_flow(&db, id)?.ok_or("解析工程がありません".into()))
             .collect()
+    }
+    /// 会議の工程が、起動後に文字起こしの公開へ戻す以前の版の停止した工程か。
+    pub fn stopped_earlier_flow(&self, meeting: &str) -> Result<bool, String> {
+        let db = self
+            .connection
+            .lock()
+            .map_err(|_| "DBロックを取得できません")?;
+        db.query_row(
+            &format!("SELECT EXISTS(SELECT 1 FROM analysis_flows f WHERE f.meeting_id=?1 AND {STOPPED_EARLIER_FLOW})"),
+            params![meeting],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())
     }
     pub fn update_analysis_flow(
         &self,

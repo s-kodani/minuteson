@@ -1,8 +1,7 @@
 pub(crate) mod commands;
-#[cfg(test)]
-pub(crate) use mon_processing::diarization::process;
+// Windows の結合テストだけが使う。
 #[cfg(all(test, windows))]
-pub(crate) use mon_processing::diarization::{embedding, sherpa};
+pub(crate) use mon_processing::diarization::{embedding, process, sherpa};
 
 use crate::analysis_worker::{
     job_context::JobContext,

@@ -15,7 +15,10 @@ export interface RegenerationRequest {
   meetingId: string;
   operationId: string;
   expected: RegenerationTarget;
-  numSpeakers?: number | null;
+}
+/** 「話者分離を実行」の受付。人数は会議全体の上限で、null は自動。 */
+export interface SeparationRequest extends RegenerationRequest {
+  numSpeakers: number | null;
 }
 // Release the edit barrier before showing the modal, then save and compare the
 // confirmed draft again on acceptance. No model execution is needed here.

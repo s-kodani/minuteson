@@ -16,6 +16,7 @@ use mon_models::engine::sherpa::SherpaConfig;
 use mon_models::engine::vad::VadOptions;
 
 use crate::storage::analysis_flows::plan::Plan;
+use crate::storage::analysis_flows::regeneration::SeparationRequest;
 use crate::storage::analysis_flows::AnalysisFlow;
 use crate::storage::model_profiles::jobs::Snapshot as ManagedSnapshot;
 use crate::storage::model_profiles::{ApplyPreview, ProfileName, ProfileView};
@@ -198,6 +199,17 @@ pub trait Suite: Send + Sync {
         cancelled: &dyn Fn() -> bool,
         changed: &dyn Fn(AnalysisFlow),
     ) -> Result<(), String>;
+    fn prepare_separation(
+        &self,
+        storage: &Storage,
+        profile: &str,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Plan, String>;
+    fn separate_flow(
+        &self,
+        storage: &Storage,
+        request: &SeparationRequest,
+    ) -> Result<AnalysisFlow, String>;
     #[cfg(target_os = "macos")]
     fn open_bootstrap(&self, config: &Path, legacy: &Path)
         -> Result<Box<dyn BootstrapOps>, String>;
@@ -523,6 +535,21 @@ pub mod analysis_flow {
         cancelled: &impl Fn() -> bool,
     ) -> Result<Plan, String> {
         suite().prepare_flow(storage, profile, cancelled)
+    }
+
+    pub fn prepare_separation(
+        storage: &Storage,
+        profile: &str,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<Plan, String> {
+        suite().prepare_separation(storage, profile, cancelled)
+    }
+
+    pub fn separate(
+        storage: &Storage,
+        request: &SeparationRequest,
+    ) -> Result<AnalysisFlow, String> {
+        suite().separate_flow(storage, request)
     }
 
     pub fn advance(

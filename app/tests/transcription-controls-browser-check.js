@@ -45,18 +45,19 @@ async page => {
       await f.emitNotification();
     }, kind);
     const panel = page.getByRole("tabpanel", { name: "文字起こし", exact: true });
-    await panel.getByRole("button", { name: "生成を一時停止", exact: true }).click();
-    await panel.getByRole("button", { name: "生成を再開", exact: true }).click();
-    await panel.getByRole("button", { name: "生成を一時停止", exact: true }).waitFor();
-    await panel.getByRole("button", { name: "生成を取り消す", exact: true }).click();
-    const dialog = page.getByRole("dialog", { name: "文字起こし生成を取り消す", exact: true });
+    const stage = kind === "diarization" ? "話者分離" : "生成";
+    await panel.getByRole("button", { name: `${stage}を一時停止`, exact: true }).click();
+    await panel.getByRole("button", { name: `${stage}を再開`, exact: true }).click();
+    await panel.getByRole("button", { name: `${stage}を一時停止`, exact: true }).waitFor();
+    await panel.getByRole("button", { name: `${stage}を取り消す`, exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: kind === "diarization" ? "話者分離を取り消す" : "文字起こし生成を取り消す", exact: true });
     await dialog.getByRole("button", { name: "確認をキャンセル", exact: true }).click();
     check(await page.evaluate(() => window.monBrowserFixture.jobs[0].state) === "running", "dismiss cancelled job");
-    await panel.getByRole("button", { name: "生成を取り消す", exact: true }).click();
-    await dialog.getByRole("button", { name: "生成を取り消す", exact: true }).click();
+    await panel.getByRole("button", { name: `${stage}を取り消す`, exact: true }).click();
+    await dialog.getByRole("button", { name: `${stage}を取り消す`, exact: true }).click();
     await page.waitForFunction(() => window.monBrowserFixture.jobs[0].state === "cancelled");
     check(await page.evaluate(() => window.monBrowserFixture.currentId) === "analysis", "cancel replaced saved transcript");
-    check(await panel.getByRole("button", { name: "生成を一時停止", exact: true }).count() === 0, "terminal job retained controls");
+    check(await panel.getByRole("button", { name: `${stage}を一時停止`, exact: true }).count() === 0, "terminal job retained controls");
   }
   for (const state of ["queued", "pausing", "interrupted"]) {
     await page.evaluate(async state => {

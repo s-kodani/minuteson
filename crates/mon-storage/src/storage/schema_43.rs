@@ -14,7 +14,7 @@ pub(super) const TAGS_END: &str = "-- schema 44 meeting_tags: end
 
 /// 現行の定義から、schema 44 で足した会議のタグの表を除いたもの。
 pub(super) fn schema_43_sql() -> String {
-    let sql = canonical_schema_sql();
+    let sql = super::schema_44::schema_44_sql();
     let start = sql.find(TAGS_BEGIN).expect("タグの表の開始位置");
     let end = sql[start..].find(TAGS_END).expect("タグの表の終了位置") + start + TAGS_END.len();
     format!("{}{}", &sql[..start], &sql[end..])

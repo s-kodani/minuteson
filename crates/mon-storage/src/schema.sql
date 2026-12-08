@@ -16,8 +16,7 @@ CREATE TABLE analysis_flows (
     updated_at INTEGER NOT NULL,
     CHECK((plan_json IS NULL) = (plan_hash IS NULL)),
     CHECK(stage NOT IN ('transcription','diarization','review') OR plan_json IS NOT NULL),
-    CHECK(stage NOT IN ('diarization','review') OR transcription_job_id IS NOT NULL),
-    CHECK(stage != 'review' OR diarization_job_id IS NOT NULL)
+    CHECK(stage != 'review' OR transcription_job_id IS NOT NULL OR diarization_job_id IS NOT NULL)
 );
 
 CREATE TABLE analysis_input_snapshots (

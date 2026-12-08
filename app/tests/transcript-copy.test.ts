@@ -58,3 +58,12 @@ test("clipboard starts within the gesture and receives text only after a delayed
     }
   }
 });
+
+test("an unseparated meeting copies speakers only where they were set by hand", () => {
+  const unseparated: Analysis = { ...analysis, speakersSeparated: false, speakers: [{ id: "manual:a", label: "手動話者 1", displayName: "佐藤" }],
+    utterances: [
+      { ...analysis.utterances[0], speakerIds: [], attributionState: "unknown" },
+      { ...analysis.utterances[2], speakerIds: ["manual:a"], attributionState: "assigned" },
+    ] };
+  assert.equal(transcriptCopyText(unseparated), ["[00:00:05] 原文", "[01:01:03] 佐藤：不明"].join("\n"));
+});

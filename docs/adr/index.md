@@ -20,5 +20,6 @@
 - [ADR 0015 リリースの確認状況を文書へ記載しない](0015-release-status-outside-docs.md) — 版ごとの準備・配布・評価の確認状況を製品概要から外し、公開状況はGitHub Releasesで確認する。
 - [ADR 0016 Storage分割で維持するトランザクションと削除フェンス](0016-storage-transaction-boundaries.md) — ジョブの確定、削除、バックアップ、復元、保存先切替の境界を定める。
 - [ADR 0017 会議のタグの保存とバックアップ形式 10](0017-meeting-tags.md) — タグを2つのテーブルへ保存し、使われないタグを同じトランザクションで消し、バックアップを format 10 へ上げる。
+- [ADR 0018 話者分離を操作したときだけ行う](0018-on-demand-speaker-separation.md) — 保存後の自動処理は文字起こしだけにし、話者分離は別の工程にする。DB を schema 45、バックアップを format 11 へ上げる。
 
 [ドキュメント目次へ戻る](../index.md)

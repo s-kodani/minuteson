@@ -1058,7 +1058,7 @@ pub fn asr_models_switch_in_the_same_profile_and_execute_the_common_pipeline() {
     assert!(profile.components.iter().any(|c| c.engine == Engine::Asr));
     let plan = crate::analysis_flow::prepare(&f.storage, "standard", &|| false).unwrap();
     assert_eq!(
-        crate::transcription::asr_descriptor(&plan.whisper)
+        crate::transcription::asr_descriptor(plan.whisper.as_ref().unwrap())
             .unwrap()
             .id,
         mon_models::manifest::TRANSDUCER
@@ -1067,7 +1067,7 @@ pub fn asr_models_switch_in_the_same_profile_and_execute_the_common_pipeline() {
         &f.storage,
         &f.meeting,
         "asr-adapter-integration",
-        plan.whisper,
+        plan.whisper.unwrap(),
         "standard",
     )
     .unwrap();

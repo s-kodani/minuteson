@@ -35,48 +35,33 @@ fn private_authorized_meeting_regeneration_commits_the_completed_transcript() {
         meeting_id: meeting.clone(),
         operation_id: uuid::Uuid::new_v4().to_string(),
         expected: store.regeneration_admission(&meeting).unwrap(),
-        num_speakers: None,
     };
     crate::analysis_flow::regenerate(&store, &request, &|| false).unwrap();
-    for kind in ["transcription", "diarization"] {
-        let flow = crate::analysis_flow::advance_selected_for_test(&store, &meeting).unwrap();
-        let expected = if kind == "transcription" {
-            flow.transcription_job.unwrap()
-        } else {
-            flow.diarization_job.unwrap()
-        };
-        let job = store.acquire_local_inference_job().unwrap().unwrap();
-        assert_eq!(job.id, expected.id);
-        assert_eq!(job.meeting_id, meeting);
-        assert_eq!(job.kind, kind);
-        let result = if kind == "transcription" {
-            super::super::process(&store, &job.id, &|| false, &|j| {
-                eprintln!(
-                    "authorized meeting ASR: {} {}/{:?}",
-                    j.state, j.completed_units, j.total_units
-                )
-            })
-            .map_err(|e| e.to_string())
-        } else {
-            crate::diarization::process(&store, &job.id, &|| false, &|j| {
-                eprintln!("authorized meeting speaker processing: {}", j.state)
-            })
-        };
-        if let Err(error) = result {
-            let current = store.get_job(&job.id).unwrap();
-            store
-                .finish_job(
-                    &job.id,
-                    current.completed_units,
-                    "failed",
-                    Some("private_verification_failed"),
-                )
-                .unwrap();
-            let _ = crate::analysis_flow::advance_selected_for_test(&store, &meeting);
-            panic!("{kind}: {error}");
-        }
-        assert_eq!(store.get_job(&job.id).unwrap().state, "succeeded");
+    let flow = crate::analysis_flow::advance_selected_for_test(&store, &meeting).unwrap();
+    let expected = flow.transcription_job.unwrap();
+    let job = store.acquire_local_inference_job().unwrap().unwrap();
+    assert_eq!(job.id, expected.id);
+    assert_eq!(job.meeting_id, meeting);
+    assert_eq!(job.kind, "transcription");
+    if let Err(error) = super::super::process(&store, &job.id, &|| false, &|j| {
+        eprintln!(
+            "authorized meeting ASR: {} {}/{:?}",
+            j.state, j.completed_units, j.total_units
+        )
+    }) {
+        let current = store.get_job(&job.id).unwrap();
+        store
+            .finish_job(
+                &job.id,
+                current.completed_units,
+                "failed",
+                Some("private_verification_failed"),
+            )
+            .unwrap();
+        let _ = crate::analysis_flow::advance_selected_for_test(&store, &meeting);
+        panic!("transcription: {error}");
     }
+    assert_eq!(store.get_job(&job.id).unwrap().state, "succeeded");
     let flow = crate::analysis_flow::advance_selected_for_test(&store, &meeting).unwrap();
     assert_eq!(flow.stage, "review");
     let analysis = store.load_current_analysis(&meeting).unwrap().unwrap();

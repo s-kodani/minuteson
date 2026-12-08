@@ -34,3 +34,4 @@ sources:
 
 - [解析と編集](../spec/analysis.md)
 - [保存と復旧](../spec/storage.md)
+- [ADR 0018 話者分離を操作したときだけ行う](0018-on-demand-speaker-separation.md) — 保存後の自動処理を文字起こしだけにし、話者分離を別の工程にした。

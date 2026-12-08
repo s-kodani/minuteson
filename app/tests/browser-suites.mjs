@@ -26,6 +26,7 @@ export const browserSuites = [
   ["recognition-review", "browser-fixture.js", "recognition-review-browser-check.js"],
   ["transcript-consolidation", "browser-fixture.js", "transcript-groups-browser-check.js"],
   ["speaker-assignment", "browser-fixture.js", "speaker-assignment-browser-check.js"],
+  ["speaker-separation", "browser-fixture.js", "speaker-separation-browser-check.js"],
   ["speaker-assignment-scroll", "browser-fixture.js", "speaker-assignment-scroll-browser-check.js"],
   ["speaker-color-stability", "browser-fixture.js", "speaker-color-stability-browser-check.js"],
   ["speaker-structure", "browser-fixture.js", "speaker-structure-browser-check.js"],

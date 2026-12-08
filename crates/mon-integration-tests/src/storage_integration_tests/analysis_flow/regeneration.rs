@@ -1,86 +1,16 @@
 use super::*;
 use mon_storage::storage::analysis_flows::regeneration::Request;
 
+/// 文字起こしと話者分離を終えた会議。
 pub(crate) fn complete_initial(s: &Storage, meeting: &str) {
-    s.ensure_analysis_flow(meeting).unwrap();
-    advance(s);
-    transcribe(s);
-    advance(s);
-    diarize(s);
-    advance(s);
-    assert_eq!(s.analysis_flow(meeting).unwrap().unwrap().stage, "review");
+    transcribe_meeting(s, meeting);
+    separate_meeting(s, meeting);
 }
 fn request(s: &Storage, meeting: &str) -> Request {
     Request {
         meeting_id: meeting.into(),
         operation_id: Uuid::new_v4().to_string(),
         expected: s.regeneration_admission(meeting).unwrap(),
-        num_speakers: None,
-    }
-}
-
-#[test]
-fn regeneration_explicit_speaker_count_is_frozen_and_replay_cannot_change_it() {
-    let root = tempfile::tempdir().unwrap();
-    let (s, m) = fixture(root.path());
-    let before = s.diarization_preferences().unwrap();
-    let _track = s.recorded_analysis_input(&m).unwrap().0.tracks[0]
-        .id
-        .clone();
-    let mut r = request(&s, &m);
-    r.num_speakers = Some(5);
-    let flow = mon_processing::analysis_flow::regenerate(
-        &s,
-        &r,
-        &mon_storage::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    assert_eq!(
-        flow.plan.as_ref().unwrap()["speakerCounts"][0]["numSpeakers"],
-        5
-    );
-    assert_eq!(s.regeneration_replay(&r).unwrap().unwrap().id, flow.id);
-    r.num_speakers = Some(4);
-    assert!(s.regeneration_replay(&r).is_err());
-    advance(&s);
-    transcribe(&s);
-    advance(&s);
-    let job = s
-        .analysis_flow(&m)
-        .unwrap()
-        .unwrap()
-        .diarization_job
-        .unwrap();
-    assert_eq!(
-        s.fixed_job_input(&job.id).unwrap().0.parameters["diarization"]["tracks"][0]["numSpeakers"],
-        5
-    );
-    diarize(&s);
-    advance(&s);
-    assert_eq!(s.analysis_flow(&m).unwrap().unwrap().stage, "review");
-    assert_eq!(s.diarization_preferences().unwrap().payload, before.payload);
-    assert_eq!(
-        s.diarization_preferences().unwrap().lock_version,
-        before.lock_version
-    );
-    let next = mon_processing::analysis_flow::regenerate(
-        &s,
-        &request(&s, &m),
-        &mon_storage::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    assert!(next.plan.as_ref().unwrap().get("speakerCounts").is_none());
-}
-
-#[test]
-fn regeneration_invalid_meeting_counts_never_start_a_flow() {
-    let root = tempfile::tempdir().unwrap();
-    let (s, m) = fixture(root.path());
-    for count in [0, 51, u32::MAX] {
-        let mut r = request(&s, &m);
-        r.num_speakers = Some(count);
-        assert!(mon_processing::analysis_flow::regenerate(&s, &r, &|| false).is_err());
-        assert!(s.analysis_flow(&m).unwrap().is_none());
     }
 }
 
@@ -133,8 +63,6 @@ fn failed_first_transcription_starts_a_new_global_settings_flow_without_retrying
     assert!(job.retry_of_job_id.is_none());
     transcribe(&s);
     advance(&s);
-    diarize(&s);
-    advance(&s);
     assert_eq!(s.analysis_flow(&m).unwrap().unwrap().stage, "review");
     assert!(s.load_current_analysis(&m).unwrap().is_some());
     assert_eq!(s.fixed_job_input(&failed.id).unwrap(), fixed);
@@ -143,8 +71,6 @@ fn failed_first_transcription_starts_a_new_global_settings_flow_without_retrying
 fn finish(s: &Storage, meeting: &str) -> AnalysisFlow {
     advance(s);
     transcribe(s);
-    advance(s);
-    diarize(s);
     advance(s);
     let flow = s.analysis_flow(meeting).unwrap().unwrap();
     assert!(flow.ready_to_publish);
@@ -202,7 +128,7 @@ fn regeneration_uses_start_time_global_models_and_waits_for_edit_barrier() {
     let new = s.load_current_analysis(&m).unwrap().unwrap();
     assert_ne!(new.id, prior.id);
     assert!(s.load_transcript_draft(&m).unwrap().is_none());
-    assert_eq!(s.list_jobs(&m).unwrap().len(), 4);
+    assert_eq!(s.list_jobs(&m).unwrap().len(), 3);
     assert_eq!(
         mon_processing::analysis_flow::regenerate(
             &s,
@@ -267,7 +193,7 @@ fn regeneration_later_edits_require_confirmation_and_publish_existing_output() {
     assert!(!meeting_title.is_empty());
     assert_eq!(s.load_current_analysis(&m).unwrap().unwrap(), prior);
     assert_eq!(s.load_transcript_draft(&m).unwrap().unwrap(), later);
-    assert_eq!(s.analysis_flow(&m).unwrap().unwrap().stage, "diarization");
+    assert_eq!(s.analysis_flow(&m).unwrap().unwrap().stage, "transcription");
     assert_eq!(s.ready_analysis_flows().unwrap().len(), 1);
     let jobs = s.list_jobs(&m).unwrap();
     let plan = flow.plan.clone();
@@ -283,10 +209,18 @@ fn regeneration_later_edits_require_confirmation_and_publish_existing_output() {
     .unwrap();
     assert_eq!(s.list_jobs(&m).unwrap(), jobs);
     assert_eq!(s.analysis_flow(&m).unwrap().unwrap().plan, plan);
+    // 置き換えた本文の話者は、編集で消した割り当てではなく保存済みの区間と名前で割り当て直す。
+    let published = s.load_current_analysis(&m).unwrap().unwrap();
+    assert_eq!(published.speakers.len(), 1);
     assert_eq!(
-        s.load_current_analysis(&m).unwrap().unwrap().id,
-        flow.diarization_job.unwrap().output_analysis_id.unwrap()
+        published.speakers[0].display_name.as_deref(),
+        Some("人間が変更した話者名")
     );
+    assert_eq!(
+        published.utterances[0].speaker_ids,
+        vec![published.speakers[0].id.clone()]
+    );
+    assert_eq!(published.utterances[0].effective_text, "点検日です");
     assert!(s.load_transcript_draft(&m).unwrap().is_none());
 }
 
@@ -422,7 +356,7 @@ fn regeneration_publication_failure_rolls_back_head_and_draft_then_stops_automat
     assert_eq!(s.analysis_flow(&m).unwrap().unwrap().stage, "attention");
     let state = publication_state(
         &s,
-        &flow.diarization_job.unwrap().output_analysis_id.unwrap(),
+        &flow.transcription_job.unwrap().output_analysis_id.unwrap(),
     );
     assert_eq!(state, "candidate");
 }
@@ -452,25 +386,20 @@ fn regeneration_failed_worker_and_success_never_change_human_minutes() {
     )
     .unwrap();
     advance(&s);
-    transcribe(&s);
-    advance(&s);
-    std::fs::write(root.path().join("fail-diarization"), b"fail").unwrap();
     let job = s.acquire_local_inference_job().unwrap().unwrap();
-    assert!(diarization::process(
-        &s,
+    assert_eq!(job.kind, "transcription");
+    s.finish_job(
         &job.id,
-        &mon_storage::storage::test_support::never_cancelled,
-        &|_| {}
+        0,
+        "failed",
+        Some("synthetic transcription failure"),
     )
-    .is_err());
-    s.finish_job(&job.id, 0, "failed", Some("synthetic diarization failure"))
-        .unwrap();
+    .unwrap();
     advance(&s);
     assert!(!s.analysis_flow(&m).unwrap().unwrap().ready_to_publish);
     assert_eq!(s.load_current_analysis(&m).unwrap().unwrap(), prior);
     assert_eq!(s.load_transcript_draft(&m).unwrap().unwrap(), draft);
     assert_eq!(s.get_minutes_markdown(&m).unwrap(), Some(minutes.clone()));
-    std::fs::remove_file(root.path().join("fail-diarization")).unwrap();
     let next = request(&s, &m);
     mon_processing::analysis_flow::regenerate(
         &s,
@@ -559,7 +488,7 @@ fn regeneration_stale_replacement_consent_preserves_newer_edits_and_can_be_confi
     .published_for_test()
     .unwrap();
     assert_ne!(s.load_current_analysis(&m).unwrap().unwrap().id, prior.id);
-    assert_eq!(s.list_jobs(&m).unwrap().len(), 4);
+    assert_eq!(s.list_jobs(&m).unwrap().len(), 3);
 }
 
 #[test]
@@ -605,7 +534,7 @@ fn regeneration_previously_stopped_replacement_can_publish_without_new_jobs() {
     .unwrap()
     .published_for_test()
     .unwrap();
-    assert_eq!(s.list_jobs(&m).unwrap().len(), 4);
+    assert_eq!(s.list_jobs(&m).unwrap().len(), 3);
     assert!(s
         .analysis_flow(&m)
         .unwrap()

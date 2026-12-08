@@ -2205,12 +2205,6 @@
             "wireName": "newTitle",
             "type": "Option<String>",
             "optional": true
-          },
-          {
-            "name": "num_speakers",
-            "wireName": "numSpeakers",
-            "type": "Option<u32>",
-            "optional": true
           }
         ],
         "response": {
@@ -3397,24 +3391,18 @@
       }
     },
     {
-      "name": "continue_analysis_flow",
-      "handler": "continue_analysis_flow",
+      "name": "separate_speakers",
+      "handler": "separate_speakers",
       "roles": [
         "main"
       ],
       "signature": {
-        "async": false,
+        "async": true,
         "arguments": [
           {
-            "name": "meeting_id",
-            "wireName": "meetingId",
-            "type": "String",
-            "optional": false
-          },
-          {
-            "name": "expected_lock_version",
-            "wireName": "expectedLockVersion",
-            "type": "i64",
+            "name": "request",
+            "wireName": "request",
+            "type": "storage::analysis_flows::regeneration::SeparationRequest",
             "optional": false
           }
         ],

@@ -143,24 +143,15 @@ async (page, _capturePath, { applyPlaybackTheme }) => {
   check(await page.evaluate(()=>window.monBrowserFixture.calls.filter(c=>c.command==="regenerate_transcription").length)===1,"error refresh sent a second generation");
   results.push("a real action failure survives successful polling; recovery does not resend generation");
   await page.evaluate(async()=>{
-    const f=window.monBrowserFixture,invoke=window.__TAURI_INTERNALS__.invoke;
-    f.analysisFlow={...f.analysisFlow,stage:'attention',errorMessage:'模擬話者分離への引き渡し失敗',transcriptionJob:{id:'saved-transcription',state:'succeeded',outputAnalysisId:f.currentId},diarizationJob:null};
-    window.__TAURI_INTERNALS__.invoke=async(command,args)=>{
-      if(command==='continue_analysis_flow'){
-        if(args.expectedLockVersion!==f.analysisFlow.lockVersion)throw Error('模擬再開対象不一致');
-        f.calls.push({command,args});
-        f.analysisFlow={...f.analysisFlow,stage:'diarization',errorMessage:null,lockVersion:f.analysisFlow.lockVersion+1};
-        await f.emitNotification();return structuredClone(f.analysisFlow);
-      }
-      return invoke(command,args);
-    };
+    const f=window.monBrowserFixture;
+    f.analysisFlow={...f.analysisFlow,stage:'attention',errorMessage:'模擬話者分離の失敗',transcriptionJob:null,diarizationJob:{id:'failed-separation',kind:'diarization',state:'failed'}};
     await f.emitNotification();
   });
-  await page.locator('.transcript-generation-host').getByRole('button',{name:'話者分離を再開',exact:true}).click();
-  await page.waitForFunction(()=>window.monBrowserFixture.analysisFlow.stage==='diarization');
-  check(await page.evaluate(()=>window.monBrowserFixture.calls.filter(c=>c.command==='regenerate_transcription').length)===1,'handoff recovery reran transcription');
-  check(await page.evaluate(()=>window.monBrowserFixture.analysisFlow.transcriptionJob.id)==='saved-transcription','handoff recovery discarded saved transcription');
-  results.push('speaker handoff failures resume from the successful transcription without regenerating it');
+  const rerun=page.locator('.transcript-generation-host').getByRole('button',{name:'話者分離を実行',exact:true});
+  await page.waitForFunction(()=>[...document.querySelectorAll('.transcript-generation-host button')].some(b=>b.textContent==='話者分離を実行'&&!b.disabled));
+  check(await rerun.isEnabled()&&await page.getByRole('button',{name:'話者分離を再開',exact:true}).count()===0,'failed separation cannot be run again');
+  check(await page.evaluate(()=>window.monBrowserFixture.calls.filter(c=>c.command==='regenerate_transcription').length)===1,'failed separation reran transcription');
+  results.push('failed speaker separation keeps the transcript and offers to run separation again');
   await page.evaluate(async()=>{
     const f=window.monBrowserFixture, invoke=window.__TAURI_INTERNALS__.invoke;
     f.failPublicationRead=true;

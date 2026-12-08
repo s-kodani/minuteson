@@ -140,7 +140,7 @@ pub const COMMANDS: &[&str] = &[
     "publish_regenerated_transcription",
     "get_analysis_preparations",
     "get_meeting_analysis_audio",
-    "continue_analysis_flow",
+    "separate_speakers",
     "start_markdown_minutes_generation",
     "get_minutes_markdown",
     "get_meeting_body_for_review",

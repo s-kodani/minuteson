@@ -77,6 +77,21 @@ pub fn seed_conflicting_deletion(
     });
 }
 
+pub fn seed_unfinished_audio_deletion(storage: &Storage, operation: &str, meeting: &str) {
+    with_test_database(storage, |db| {
+        db.execute("INSERT INTO maintenance_operations(id,meeting_id,kind,state,target_manifest_json,target_hash,progress_json,created_at,updated_at)
+                VALUES(?1,?2,'delete_assets','attention','{}',?3,'{}',1,1)",
+        params![operation, meeting, "a".repeat(64)]).unwrap();
+    });
+}
+
+pub fn recover_maintenance(storage: &Storage) {
+    with_test_database(storage, |db| {
+        db.execute("UPDATE maintenance_operations SET state='recovered'", [])
+            .unwrap();
+    });
+}
+
 pub fn seed_unavailable_old_model(storage: &Storage) {
     with_test_database(storage, |db| {
         db.execute("INSERT INTO model_packages(id,engine,model_name,model_version,source_type,manifest_json,manifest_hash,state) VALUES('old-model','whisper_cpp','old','1','download','{}',?1,'unavailable')", ["a".repeat(64)]).unwrap();
