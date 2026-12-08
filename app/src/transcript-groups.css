@@ -9,9 +9,11 @@
 .speaker-identification p {margin:6px 0;line-height:1.6}
 
 /* Shared action sizing with the minutes header. */
-.transcript-primary-actions { min-width:0; margin-inline-start:auto; justify-content:flex-end; }
+.transcript-primary-actions { flex:1 1 0; min-width:0; margin-inline-start:auto; justify-content:flex-end; }
 .transcript-primary-actions > .options-modal { display:flex; align-items:center; }
-.transcript-editor-actions,.transcript-generation-host { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+/* 検索欄・コピーなどと生成の操作を、1つの行として折り返す。 */
+.transcript-editor-actions { display:contents; }
+.transcript-generation-host { display:flex; align-items:center; flex-wrap:wrap; justify-content:flex-end; gap:8px; }
 .transcript-editor-actions .info-trigger[data-icon=warning] { color:var(--warning-text); }
 .transcript-warning-ranges { display:grid; gap:8px; padding:0; margin:0; list-style:none; }
 .transcript-warning-ranges li + li { border-block-start:1px solid var(--border); padding-block-start:8px; }
@@ -19,11 +21,22 @@
 .transcript-warning-ranges .utterance-stamp { margin-inline-start:-5px; text-decoration:underline; text-underline-offset:3px; }
 .transcript-warning-popup .transcript-draft-warning { margin-block-end:12px; }
 .transcript-warning-popup .transcript-draft-warning:last-child { margin-block-end:0; }
-.transcript-generation-host { justify-content:flex-end; }
 .transcript-generation-host > .analysis-actions { margin:0; }
 .transcript-copy-status { font-size:12px; overflow-wrap:anywhere; }
 .transcript-review-text {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   font-family: inherit;
+}
+
+/* 発言の検索欄と発言数は、操作のボタンと同じ行のコピーの左に置く。高さはボタン（32px）にそろえる。 */
+.transcript-search { display:flex; flex:1 1 240px; align-items:center; gap:8px; min-width:0; max-width:380px; }
+.transcript-search > label { flex:1; min-width:0; }
+.transcript-search input { -webkit-appearance:textfield; appearance:textfield; display:block; width:100%; min-width:0; height:32px; padding:0 10px; border:1px solid var(--input-border); border-radius:8px; background:var(--surface); color:var(--text); font:inherit; font-size:12px; font-weight:400; }
+.transcript-search > span { flex:none; color:var(--muted); font-size:12px; font-weight:400; font-variant-numeric:tabular-nums; white-space:nowrap; }
+/* 狭い幅では検索欄が1行を使い、ボタンは次の行に右寄せで並べる。 */
+@media(max-width:760px) {
+  .transcript-primary-heading:has(.transcript-search) { flex-wrap:wrap; gap:8px; }
+  .transcript-primary-heading:has(.transcript-search) .transcript-primary-actions { flex:1 0 100%; }
+  .transcript-search { flex:1 0 100%; max-width:none; }
 }

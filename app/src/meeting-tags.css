@@ -55,7 +55,7 @@ button.tag-choice:hover:not(:disabled) { background:var(--raised); filter:none; 
 
 /* 一覧の上：タグで絞り込み */
 .tag-filter { display:grid; gap:8px; margin-top:14px; }
-.tag-filter-head { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:28px; }
+.tag-filter-head { display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-height:28px; }
 .tag-filter-label { color:var(--muted); font-size:12px; }
 button.tag-filter-clear { min-height:28px; padding:2px 10px; font-size:12px; }
 .tag-filter-list { display:flex; flex-wrap:wrap; gap:8px; margin:0; padding:0; list-style:none; }
@@ -71,7 +71,9 @@ button.tag-filter-more { justify-self:start; min-height:28px; padding:2px 10px; 
 .tag-filter-summary:empty { display:none; }
 
 /* 会議一覧の行：会議名の下で付け外しする。 */
-.meeting-tags-row { margin-top:6px; font-size:13px; font-weight:400; }
+/* タグのない行も同じ高さを取り、会議名との間隔をそろえる（「＋」が出ても高さは変わらない）。 */
+.meeting-tags-row { margin-top:6px; min-height:24px; font-size:13px; font-weight:400; }
+.meeting-table .tag-list-space { margin-top:6px; height:24px; }
 .meeting-tags-row .tag-list { display:contents; }
 /* 当たり判定は、上の会議名と隣の行のタグに重ならない大きさにする。 */
 .meeting-tags-row button.tag-remove::after { inset:-3px -2px; }
@@ -82,16 +84,11 @@ button.tag-filter-more { justify-self:start; min-height:28px; padding:2px 10px; 
   .meeting-table tbody tr:where(:not(:hover, :has(:focus-visible), :has(.tag-add-button[aria-expanded="true"]))) .meeting-tags-row :is(.tag-remove, .tag-add-button) { opacity:0; pointer-events:none; }
   /* 「×」が隠れている間は文字を中央に寄せる。タグの幅は変えない。 */
   .meeting-table tbody tr:where(:not(:hover, :has(:focus-visible), :has(.tag-add-button[aria-expanded="true"]))) .meeting-tags-row .tag-chip-removable > span { transform:translateX(8px); }
-  /* タグのない行は、会議名の下の余白に「＋」を重ね、行の高さを変えない。 */
-  .meeting-tags-row[data-empty] { position:relative; height:0; margin:0; }
-  .meeting-tags-row[data-empty] button.tag-add-button { position:absolute; top:-2px; left:0; width:20px; height:20px; min-width:20px; min-height:20px; }
-  .meeting-tags-row[data-empty] button.tag-add-button::after { inset:0 -6px -4px; }
 }
 /* ホバーのない操作（タッチ）では行に出さず、「…」の「タグを編集」に任せる。 */
 @media (hover:none) {
   .meeting-tags-row :is(.tag-remove, .tag-add-button) { display:none; }
   .meeting-tags-row .tag-chip-removable { padding-right:8px; }
-  .meeting-tags-row[data-empty] { display:none; }
 }
 
 @media (forced-colors:active) {

@@ -1,5 +1,4 @@
 /* 会議一覧の複数選択（#341）。既存の色の変数だけを使い、どのテーマでも同じ。 */
-.meetings-card > .card-head { gap:12px; }
 .meetings-card > .card-head .meeting-search { flex:1 1 auto; min-width:0; }
 .bulk-toggle { flex:none; min-height:40px; padding:8px 14px; font-size:13px; }
 .bulk-bar { position:sticky; top:0; z-index:2; display:flex; flex-wrap:wrap; align-items:center; gap:10px 16px; min-height:68px; margin-top:16px; padding:12px 16px; border:1px solid var(--primary-border); border-radius:12px; background:var(--selection); box-shadow:0 4px 12px var(--backdrop); }
@@ -33,7 +32,6 @@
 .bulk-failure-list li + li { border-top:1px solid var(--border); }
 .bulk-failure-list span { color:var(--danger-text); font-size:12px; line-height:1.6; }
 @media (max-width:760px) {
-  .meetings-card > .card-head { flex-wrap:wrap; }
   .meeting-table td.bulk-cell { padding-right:0; }
   .bulk-bar-actions { flex:1 0 100%; }
   .bulk-bar-actions button { flex:1 1 0; }

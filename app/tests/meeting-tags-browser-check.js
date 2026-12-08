@@ -5,7 +5,7 @@ async (page,capturePath,detailUI)=>{
   const seed={"meeting-0":["定例","プロジェクトA"],"meeting-1":["プロジェクトA"],"meeting-2":["採用"],"meeting-3":["顧客A","ヒアリング"],"meeting-4":["定例","経営","QBR"]};
   await page.getByRole("button",{name:"会議A",exact:true}).waitFor();
   await page.evaluate(([titles,seed])=>{window.monBrowserFixture.seedMeetings(titles);window.monBrowserFixture.tags.seed(seed);},[titles,seed]);
-  const reload=async()=>{await page.getByRole("button",{name:"再読込",exact:true}).click();await page.locator(".meeting-table tbody tr").nth(titles.length-1).waitFor();};
+  const reload=async()=>{await detailUI.returnToWindow();await page.locator(".meeting-table tbody tr").nth(titles.length-1).waitFor();};
   await reload();
   const rows=()=>page.locator(".meeting-table tbody tr");
   const row=title=>rows().filter({has:page.locator(".meeting-name").filter({hasText:title})});
@@ -195,14 +195,22 @@ async (page,capturePath,detailUI)=>{
   check(await focused(plus("定例会議")),"Tab must reach the plus button after the crosses");
   await rest();
 
-  const untagged=row("障害対応");
-  const height=()=>untagged.evaluate(element=>element.getBoundingClientRect().height);
-  const withControl=await height();
-  await untagged.locator(".meeting-tags-row").evaluate(element=>{element.style.display="none";});
-  const without=await height();
-  await untagged.locator(".meeting-tags-row").evaluate(element=>{element.style.display="";});
-  check(withControl===without,`the plus button must not change an untagged row's height: ${without} -> ${withControl}`);
-  results.push("row controls appear on hover or keyboard focus only, in name-order Tab order, without changing an untagged row's height");
+  // タグのない行は、タグのある行と同じ高さを取り、会議名と「＋」の間隔はタグと同じ。
+  const layout=title=>row(title).evaluate(element=>{const name=element.querySelector(".meeting-name").getBoundingClientRect(),first=element.querySelector(".tag-chip, .tag-add-button")?.getBoundingClientRect();return{height:element.getBoundingClientRect().height,gap:first?first.top-name.bottom:null};});
+  const tagged=await layout("定例会議"),empty=await layout("障害対応");
+  // 表の先頭の行は、罫線の分だけ0.5px高い。
+  const level=(a,b)=>Math.abs(a-b)<=0.5;
+  check(Math.abs(tagged.gap-6)<=0.5&&empty.gap===tagged.gap&&level(empty.height,tagged.height),`untagged row differs from a tagged row: ${JSON.stringify({tagged,empty})}`);
+  await hover("障害対応");
+  const hovered=await layout("障害対応");
+  check(await visible(plus("障害対応"))&&hovered.height===empty.height&&hovered.gap===empty.gap,`hover changed an untagged row: ${JSON.stringify({empty,hovered})}`);
+  await rest();
+  await page.getByRole("button",{name:"選択",exact:true}).click();
+  const stop=page.getByRole("button",{name:"選択をやめる",exact:true});await stop.waitFor();
+  const selecting=[await layout("定例会議"),await layout("障害対応")];
+  check(level(selecting[0].height,selecting[1].height),`selection mode rows differ: ${JSON.stringify(selecting)}`);
+  await stop.click();await rest();
+  results.push("row controls appear on hover or keyboard focus only, in name-order Tab order, and untagged rows match tagged rows");
 
   await hover("障害対応");await plus("障害対応").click();
   const rowPopover=page.getByRole("dialog",{name:"「障害対応の振り返り」にタグを追加",exact:true});
@@ -290,10 +298,14 @@ async (page,capturePath,detailUI)=>{
     await phone.waitForFunction(()=>!!window.monBrowserFixture);
     await phone.getByRole("button",{name:"会議A",exact:true}).waitFor();
     await phone.evaluate(()=>window.monBrowserFixture.tags.seed({"meeting-0":["定例"]}));
-    await phone.getByRole("button",{name:"再読込",exact:true}).click();
+    // この画面は実時間。直前の読み込みから1秒たってから、ウィンドウに戻る。
+    await phone.waitForTimeout(1100);
+    await phone.evaluate(()=>window.dispatchEvent(new Event("focus")));
     await phone.locator(".meeting-table .tag-chip").filter({hasText:"定例"}).waitFor();
     check(await phone.evaluate(()=>matchMedia("(hover: none)").matches),"touch emulation must report hover:none");
     check(await phone.locator(".meeting-table .tag-add-button:visible, .meeting-table .tag-remove:visible").count()===0,"touch must not offer row tag controls");
+    const heights=await phone.locator(".meeting-table tbody tr").evaluateAll(list=>list.map(item=>item.getBoundingClientRect().height));
+    check(heights.length===2&&Math.abs(heights[0]-heights[1])<=0.5,`touch rows with and without tags differ: ${heights}`);
     await phone.locator(".meeting-table tbody tr").first().getByRole("button",{name:/の操作$/}).tap();
     await phone.getByRole("menuitem",{name:"タグを編集",exact:true}).tap();
     await phone.getByRole("dialog",{name:"タグを編集",exact:true}).waitFor();
