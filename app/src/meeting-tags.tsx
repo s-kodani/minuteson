@@ -11,10 +11,12 @@ export function TagList({ names }: { names: readonly string[] }) {
 }
 
 /** 外せるタグ。「×」の名前にタグ名を含め、読み上げだけで外すタグが分かるようにする。 */
-function RemovableTags({ names, locked, onRemove }: { names: readonly string[]; locked: boolean; onRemove: (name: string) => void }) {
-  return <ul className="tag-list" aria-label="付いているタグ">{names.map(name => <li key={name} className="tag-chip tag-chip-removable">
+function RemovableTags({ names, locked, label = "付いているタグ", owner = "", onRemove }: {
+  names: readonly string[]; locked: boolean; label?: string; owner?: string; onRemove: (name: string, byKeyboard: boolean) => void;
+}) {
+  return <ul className="tag-list" aria-label={label}>{names.map(name => <li key={name} className="tag-chip tag-chip-removable">
     <span>{name}</span>
-    <button type="button" className="tag-remove" aria-label={`タグ「${name}」を外す`} title={`「${name}」を外す`} disabled={locked} onClick={() => onRemove(name)}><ActionIcon name="close" /></button>
+    <button type="button" className="tag-remove" aria-label={`${owner}タグ「${name}」を外す`} title={`「${name}」を外す`} disabled={locked} onClick={event => onRemove(name, event.detail === 0)}><ActionIcon name="close" /></button>
   </li>)}</ul>;
 }
 
@@ -94,52 +96,77 @@ function TagPicker({ meetingId, attached, registry, locked, showAttached = false
   </div>;
 }
 
-/** 会議詳細：作成日時の右に、付いているタグ・「×」・「＋」を並べる。 */
-export function MeetingTagsInline({ meetingId, attached, registry, locked }: { meetingId: string; attached: readonly string[]; registry: readonly TagCount[]; locked: boolean }) {
+interface InlineProps {
+  meetingId: string;
+  attached: readonly string[];
+  registry: readonly TagCount[];
+  locked: boolean;
+  /** 会議一覧の行で使うとき。読み上げの名前に会議名を含め、外した結果は一覧へ知らせる。 */
+  row?: { title: string; removing: () => void; removed: (name: string) => void };
+}
+
+/** 会議詳細（作成日時の右）と会議一覧の行（会議名の下）で、付いているタグ・「×」・「＋」を並べる。 */
+export function MeetingTagsInline({ meetingId, attached, registry, locked, row }: InlineProps) {
   const [open, setOpen] = useState(false);
   const [failure, setFailure] = useState("");
+  const addLabel = row ? `「${row.title}」にタグを追加` : "タグを追加";
   const trigger = useRef<HTMLButtonElement>(null), popup = useRef<HTMLDivElement>(null), input = useRef<HTMLInputElement>(null);
 
   useLayoutEffect(() => {
     const menu = popup.current, button = trigger.current;
     if (!open || !menu || !button) return;
     const close = (restore: boolean) => { setOpen(false); if (restore) button.focus({ preventScroll: true }); };
+    // 一覧の行では、下に収まらなければ上に開き、編集中の行を隠さない。向きは開いたときに決め、入力中に反対側へ飛ばさない。
+    let above: boolean | undefined;
     const place = () => {
       const rect = button.getBoundingClientRect(), width = Math.min(340, innerWidth - 16);
       menu.style.width = `${width}px`;
       menu.style.maxHeight = `${Math.max(120, innerHeight - 16)}px`;
       const bounds = menu.getBoundingClientRect();
       menu.style.left = `${Math.max(8, Math.min(rect.left, innerWidth - width - 8))}px`;
-      menu.style.top = `${Math.max(8, Math.min(rect.bottom + 6, innerHeight - bounds.height - 8))}px`;
+      above ??= !!row && rect.bottom + 6 + bounds.height > innerHeight - 8;
+      menu.style.top = `${Math.max(8, above ? rect.top - bounds.height - 6 : Math.min(rect.bottom + 6, innerHeight - bounds.height - 8))}px`;
     };
     menu.showPopover(); place(); input.current?.focus({ preventScroll: true });
     const key = (event: KeyboardEvent) => { if (event.key === "Escape" && !event.isComposing) { event.preventDefault(); event.stopImmediatePropagation(); close(true); } };
-    const outside = (event: Event) => { if (!event.composedPath().includes(menu) && !event.composedPath().includes(button)) close(false); };
+    const outside = (event: Event) => {
+      // WebKit は中のボタンを押すと、周りのフォーカスできる領域（会議一覧の表など）へフォーカスを移す。
+      // 入力欄を含む領域への移動では閉じず、クリックを届かせる。外を押したときは pointerdown で閉じる。
+      if (event.type === "focusin" && event.target instanceof Node && event.target.contains(menu)) return;
+      if (!event.composedPath().includes(menu) && !event.composedPath().includes(button)) close(false);
+    };
     const resize = new ResizeObserver(place); resize.observe(menu);
+    if (row && button.parentElement) resize.observe(button.parentElement);
+    if (row) document.addEventListener("scroll", place, true);
     document.addEventListener("keydown", key, true); document.addEventListener("pointerdown", outside, true); document.addEventListener("focusin", outside);
     window.addEventListener("resize", place);
     return () => {
       resize.disconnect();
+      document.removeEventListener("scroll", place, true);
       document.removeEventListener("keydown", key, true); document.removeEventListener("pointerdown", outside, true); document.removeEventListener("focusin", outside);
       window.removeEventListener("resize", place);
       if (menu.matches(":popover-open")) menu.hidePopover();
     };
   }, [open]);
 
-  const remove = async (name: string) => {
-    setFailure("");
+  const remove = async (name: string, byKeyboard: boolean) => {
+    setFailure(""); row?.removing();
     const result = await removeMeetingTag(meetingId, name);
-    if (!result.ok) setFailure(result.message);
+    if (!result.ok) { setFailure(result.message); return; }
+    if (!row) return;
+    row.removed(name);
+    // 押した「×」は消えるので、キーボードの操作では同じ行の「＋」へ移す。行ごと消えるときは一覧が移す。
+    if (byKeyboard) setTimeout(() => { if (document.activeElement === document.body) trigger.current?.focus({ preventScroll: true }); });
   };
   const popupId = useId();
-  return <div className="meeting-tags-inline">
+  return <div className={row ? "meeting-tags-inline meeting-tags-row" : "meeting-tags-inline"} data-empty={row && !attached.length && !failure ? "" : undefined}>
     {attached.length
-      ? <RemovableTags names={attached} locked={locked} onRemove={name => void remove(name)} />
-      : <span className="tag-none">タグなし</span>}
-    <button ref={trigger} type="button" className="tag-add-button" aria-label="タグを追加" title="タグを追加" aria-haspopup="dialog" aria-expanded={open} aria-controls={popupId}
-      disabled={locked} onClick={() => setOpen(value => !value)}><ActionIcon name="plus" /></button>
+      ? <RemovableTags names={attached} locked={locked} label={row && "タグ"} owner={row && `「${row.title}」の`} onRemove={(name, byKeyboard) => void remove(name, byKeyboard)} />
+      : !row && <span className="tag-none">タグなし</span>}
+    <button ref={trigger} type="button" className="tag-add-button" aria-label={addLabel} title="タグを追加" aria-haspopup="dialog" aria-expanded={open} aria-controls={popupId}
+      disabled={locked} onClick={() => { if (row) setFailure(""); setOpen(value => !value); }}><ActionIcon name="plus" /></button>
     {failure && <span className="tag-inline-error" role="alert">{failure}</span>}
-    <div ref={popup} id={popupId} popover="manual" role="dialog" aria-label="タグを追加" className="tag-popover" tabIndex={-1}>
+    <div ref={popup} id={popupId} popover="manual" role="dialog" aria-label={addLabel} className="tag-popover" tabIndex={-1}>
       {open && <>
         <TagPicker meetingId={meetingId} attached={attached} registry={registry} locked={locked} inputRef={input} />
         <div className="tag-popover-actions"><button type="button" className="secondary" onClick={() => { setOpen(false); trigger.current?.focus({ preventScroll: true }); }}>閉じる</button></div>

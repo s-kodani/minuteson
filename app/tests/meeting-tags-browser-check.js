@@ -1,5 +1,5 @@
 // Only synthetic IPC (the fixture's tag backend follows the Rust rules); no real meetings.
-async (page,capturePath)=>{
+async (page,capturePath,detailUI)=>{
   const results=[],check=(ok,message)=>{if(!ok)throw Error(message);};
   const titles=["定例会議（週次）","新製品の企画レビュー","採用面接の振り返り","顧客A 要件ヒアリング","月次の経営報告","社内勉強会","障害対応の振り返り"];
   const seed={"meeting-0":["定例","プロジェクトA"],"meeting-1":["プロジェクトA"],"meeting-2":["採用"],"meeting-3":["顧客A","ヒアリング"],"meeting-4":["定例","経営","QBR"]};
@@ -162,5 +162,142 @@ async (page,capturePath)=>{
   await page.setViewportSize({width:390,height:800});
   check(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1),"list overflows horizontally at 390px");
   results.push("band collapses past two rows with an expandable toggle and the list keeps no horizontal overflow at 390px");
+
+  // 会議一覧の行で付け外し。
+  await page.setViewportSize({width:1280,height:900});
+  const reseed=async()=>{await page.evaluate(seed=>{window.monBrowserFixture.tags.failure="";window.monBrowserFixture.tags.seed(seed);},seed);await reload();};
+  await reseed();
+  const plus=title=>row(title).getByRole("button",{name:/にタグを追加$/});
+  const cross=(title,tag)=>row(title).locator(".tag-chip").filter({hasText:tag}).getByRole("button");
+  const visible=locator=>locator.evaluate(element=>{const style=getComputedStyle(element);return style.display!=="none"&&style.opacity!=="0"&&style.pointerEvents!=="none";});
+  const focused=locator=>locator.evaluate(element=>element===document.activeElement);
+  const hover=title=>row(title).locator("td").nth(2).hover();
+  const rest=async()=>{await page.mouse.move(1200,10);await page.evaluate(()=>document.activeElement?.blur());};
+  const announced=page.locator(".meetings-card > p.sr-only[role=status]");
+  const openedDetail=()=>page.locator(".meeting-title-row").count();
+  const waitFocus=locator=>locator.evaluate(element=>new Promise((resolve,reject)=>{let left=100;const poll=()=>element===document.activeElement?resolve():--left?setTimeout(poll,20):reject(Error("focus did not arrive: "+document.activeElement?.outerHTML.slice(0,120)));poll();}));
+
+  // macOS の WebKit は、素の Tab ではボタンに移らない。
+  const tabKey=page.context().browser().browserType().name()==="webkit"?"Alt+Tab":"Tab";
+
+  await rest();
+  check(!await visible(plus("定例会議"))&&!await visible(cross("定例会議","定例")),"row tag controls must be hidden at rest");
+  await hover("定例会議");
+  check(await visible(plus("定例会議"))&&await visible(cross("定例会議","定例"))&&!await visible(plus("月次")),"hover must reveal only that row's controls");
+  await rest();
+  await search.focus();
+  const first=row("定例会議").locator(".meeting-name");
+  for(let count=0;count<60&&!await focused(first);count++)await page.keyboard.press(tabKey);
+  check(await focused(first)&&await visible(plus("定例会議"))&&await visible(cross("定例会議","定例")),"keyboard focus in a row must reveal its controls");
+  await page.keyboard.press(tabKey);
+  check(await focused(page.getByRole("button",{name:"「定例会議（週次）」のタグ「プロジェクトA」を外す",exact:true})),"Tab must reach the first cross, named with the meeting");
+  await page.keyboard.press(tabKey);await page.keyboard.press(tabKey);
+  check(await focused(plus("定例会議")),"Tab must reach the plus button after the crosses");
+  await rest();
+
+  const untagged=row("障害対応");
+  const height=()=>untagged.evaluate(element=>element.getBoundingClientRect().height);
+  const withControl=await height();
+  await untagged.locator(".meeting-tags-row").evaluate(element=>{element.style.display="none";});
+  const without=await height();
+  await untagged.locator(".meeting-tags-row").evaluate(element=>{element.style.display="";});
+  check(withControl===without,`the plus button must not change an untagged row's height: ${without} -> ${withControl}`);
+  results.push("row controls appear on hover or keyboard focus only, in name-order Tab order, without changing an untagged row's height");
+
+  await hover("障害対応");await plus("障害対応").click();
+  const rowPopover=page.getByRole("dialog",{name:"「障害対応の振り返り」にタグを追加",exact:true});
+  await rowPopover.waitFor();
+  check(await focused(rowPopover.getByLabel("名前を入力して付ける")),"row popover must focus the name field");
+  await rowPopover.getByRole("button",{name:"経営",exact:true}).click();
+  await row("障害対応").locator(".tag-chip").filter({hasText:"経営"}).waitFor();
+  check(await rowPopover.isVisible()&&await chip("経営").innerText().then(text=>/2$/.test(text.trim())),"choosing a tag must keep the popover and update the band");
+  await rowPopover.getByLabel("名前を入力して付ける").fill("行で作る");
+  await rowPopover.getByRole("button",{name:"付ける",exact:true}).click();
+  await row("障害対応").locator(".tag-chip").filter({hasText:"行で作る"}).waitFor();
+  await page.keyboard.press("Escape");
+  await rowPopover.waitFor({state:"hidden"});
+  check(await focused(plus("障害対応")),"Escape must return focus to the row's plus button");
+  await plus("障害対応").click();await rowPopover.waitFor();
+  await plus("障害対応").click();await rowPopover.waitFor({state:"hidden"});
+  check(await openedDetail()===0,"the plus button must not open the meeting");
+  await rest();
+  await hover("障害対応");await cross("障害対応","行で作る").click();
+  await row("障害対応").locator(".tag-chip").filter({hasText:"行で作る"}).waitFor({state:"detached"});
+  check(await announced.innerText()==="「障害対応の振り返り」のタグ「行で作る」を外しました。"&&await openedDetail()===0,"removal must be announced without opening the meeting");
+  await page.mouse.move(1200,10);
+  check(!await visible(plus("障害対応")),"a mouse removal must not leave the row's controls showing");
+  await cross("定例会議","プロジェクトA").focus();await page.keyboard.press("Enter");
+  await row("定例会議").locator(".tag-chip").filter({hasText:"プロジェクトA"}).waitFor({state:"detached"});
+  await waitFocus(plus("定例会議"));
+  await page.evaluate(()=>{window.monBrowserFixture.tags.failure="模擬の保存失敗";});
+  await rest();await hover("定例会議");await cross("定例会議","定例").click();
+  await row("定例会議").locator(".tag-inline-error").filter({hasText:"模擬の保存失敗"}).waitFor();
+  check(await row("定例会議").locator(".tag-chip").count()===1,"failed removal must keep the tag");
+  await page.evaluate(()=>{window.monBrowserFixture.tags.failure="";});
+  await plus("定例会議").click();
+  check(await row("定例会議").locator(".tag-inline-error").count()===0,"reopening the picker must clear the old failure");
+  await page.keyboard.press("Escape");
+  results.push("row plus attaches existing and new names and toggles, the cross removes with an announcement, failures show in the row, and neither opens the meeting");
+
+  // 絞り込み中に外して行が消えるとき：次の会議名、末尾なら前の会議名、なければ検索欄。
+  await reseed();await rest();
+  await chip("定例").click();
+  await cross("定例会議","定例").focus();await page.keyboard.press("Enter");
+  await row("定例会議").waitFor({state:"detached"});
+  await waitFocus(row("月次").locator(".meeting-name"));
+  check(await announced.innerText()==="「定例会議（週次）」のタグ「定例」を外しました。","a row that leaves must still be announced");
+  await chip("定例").click();await reseed();await rest();
+  await chip("定例").click();await hover("月次");await cross("月次","定例").click();
+  await row("月次").waitFor({state:"detached"});
+  await waitFocus(row("定例会議").locator(".meeting-name"));
+  await chip("定例").click();await reseed();await rest();
+  await chip("定例").click();await search.fill("月次");await hover("月次");await cross("月次","定例").click();
+  await page.locator(".empty-meetings").waitFor();
+  await waitFocus(search);
+  await search.fill("");await chip("定例").click();await rest();
+  await chip("採用").click();await cross("採用面接","採用").focus();await page.keyboard.press("Enter");
+  await rows().nth(titles.length-1).waitFor();
+  await waitFocus(plus("採用面接"));
+  results.push("removing a filtered tag moves focus to the next, previous or search field and announces it; a vanished tag keeps the row and focuses its plus button");
+
+  // 複数選択中は出さない。書き込みの制限中は押せない。
+  await reseed();await rest();
+  await page.getByRole("button",{name:"選択",exact:true}).click();
+  check(await page.locator(".meeting-table .tag-add-button, .meeting-table .tag-remove").count()===0&&(await names(row("定例会議"))).length===2,"selection mode must show read-only tags");
+  await page.getByRole("button",{name:"選択をやめる",exact:true}).click();
+  await page.evaluate(()=>{window.monBrowserFixture.writeState={readOnly:true,reasons:[],salvageAvailable:false};});
+  await page.waitForFunction(()=>[...document.querySelectorAll(".meeting-table .tag-add-button, .meeting-table .tag-remove")].every(element=>element.disabled));
+  await page.evaluate(()=>{window.monBrowserFixture.writeState=null;});
+  await page.waitForFunction(()=>[...document.querySelectorAll(".meeting-table .tag-add-button, .meeting-table .tag-remove")].every(element=>!element.disabled));
+  // 画面の下端の行では、入力欄を「＋」の上に開く。
+  await page.setViewportSize({width:1280,height:700});
+  await plus("障害対応").focus();await page.keyboard.press("Enter");
+  await rowPopover.waitFor();
+  const anchor=await plus("障害対応").boundingBox(),bounds=await rowPopover.boundingBox();
+  check(bounds.y+bounds.height<=anchor.y,"popover of a bottom row must open above its plus button");
+  await rowPopover.getByLabel("名前を入力して付ける").fill("定");
+  const narrowed=await rowPopover.boundingBox();
+  check(narrowed.y+narrowed.height<=anchor.y,"popover must stay above while its choices are filtered");
+  await page.keyboard.press("Escape");
+  results.push("selection mode is read-only, a write lock disables the row controls and a bottom row opens its popover upwards");
+
+  // ホバーのない操作（タッチ）では行に出さず、「…」の「タグを編集」を使う。
+  const touch=await page.context().browser().newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true});
+  try{
+    await detailUI.routeFixture(touch,"browser-fixture.js");
+    const phone=await touch.newPage();
+    await phone.goto(new URL("/",page.url()).href);
+    await phone.waitForFunction(()=>!!window.monBrowserFixture);
+    await phone.getByRole("button",{name:"会議A",exact:true}).waitFor();
+    await phone.evaluate(()=>window.monBrowserFixture.tags.seed({"meeting-0":["定例"]}));
+    await phone.getByRole("button",{name:"再読込",exact:true}).click();
+    await phone.locator(".meeting-table .tag-chip").filter({hasText:"定例"}).waitFor();
+    check(await phone.evaluate(()=>matchMedia("(hover: none)").matches),"touch emulation must report hover:none");
+    check(await phone.locator(".meeting-table .tag-add-button:visible, .meeting-table .tag-remove:visible").count()===0,"touch must not offer row tag controls");
+    await phone.locator(".meeting-table tbody tr").first().getByRole("button",{name:/の操作$/}).tap();
+    await phone.getByRole("menuitem",{name:"タグを編集",exact:true}).tap();
+    await phone.getByRole("dialog",{name:"タグを編集",exact:true}).waitFor();
+  }finally{await touch.close();}
+  results.push("touch shows read-only row tags and edits them from the row menu");
   return {passed:results.length,results};
 }
