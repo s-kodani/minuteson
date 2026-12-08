@@ -71,6 +71,7 @@ async (page, capturePath, detailUI) => {
   check(await tip.textContent() === formats, "tooltip text is wrong");
   const shown = await box(tip), anchor = await box(importButton);
   check(shown.x >= 8 && shown.right <= 960 - 8 && shown.y >= anchor.bottom, `tooltip leaves the window: ${JSON.stringify(shown)}`);
+  check(shown.height < 40, `tooltip wraps although the window has room: ${JSON.stringify(shown)}`);
   await tip.hover();
   await page.clock.runFor(400);
   check(await tip.isVisible(), "tooltip closes while the pointer is on it");
@@ -98,6 +99,22 @@ async (page, capturePath, detailUI) => {
   await page.clock.runFor(400);
   check(!await tip.isVisible(), "the tooltip remains after choosing the button");
   await page.mouse.move(1, 300);
+  // 取り消しでフォーカスが戻った後は、マウスを離せば閉じる。ほかのアプリから戻っても出さない
+  // （WebKit は、戻されたフォーカスをキーボードのフォーカス表示として扱う）。
+  await importButton.hover();
+  await page.clock.runFor(400);
+  await tip.waitFor();
+  await page.mouse.move(1, 300);
+  await page.clock.runFor(400);
+  check(!await tip.isVisible(), "the tooltip remains after the pointer leaves a clicked button");
+  await importButton.evaluate(element => { element.blur(); element.focus(); });
+  await page.clock.runFor(400);
+  check(!await tip.isVisible(), "returning to the window shows the tooltip of a clicked button");
+  await select.focus();
+  await page.keyboard.press(backKey);
+  await tip.waitFor();
+  await page.keyboard.press(tabKey);
+  await tip.waitFor({ state: "hidden" });
   await page.setViewportSize({ width: 390, height: 844 });
   await importButton.hover();
   await page.clock.runFor(400);

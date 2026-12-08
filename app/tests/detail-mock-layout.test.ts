@@ -242,7 +242,7 @@ test("import title uses the available width without a meeting model selector", (
 
 test("pointer opening an import captures its actual entry point before the native file panel", () => {
   const panel=source("audio-import.tsx");
-  assert.match(panel,/onClick=\{event=>\{event.currentTarget.focus\(\{preventScroll:true\}\);onSelect\(\);set\(false\);\}\}>音声を取り込む/);
+  assert.match(panel,/onClick=\{event=>\{pressed.current=true;event.currentTarget.focus\(\{preventScroll:true\}\);onSelect\(\);set\(false\);\}\}>音声を取り込む/);
   assert.match(panel,/onSelect=\{\(\)=>void select\(null\)\}/);
   assert.match(panel,/const sourceOpener = document.activeElement instanceof HTMLElement \? document.activeElement : null;/);
   assert.match(panel,/if \(!open\) opener.current=sourceOpener;/);

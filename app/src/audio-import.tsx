@@ -32,6 +32,15 @@ function ImportButton({disabled,dragging,onSelect}:{disabled:boolean;dragging:bo
   const set=(next:boolean)=>{window.clearTimeout(timer.current);setOpen(next);};
   useEffect(()=>()=>window.clearTimeout(timer.current),[]);
   useEffect(()=>{if(dragging)set(false);},[dragging]);
+  // WebKit は、取り込みの確認を閉じて戻したフォーカスも :focus-visible にする。
+  // 押した後は、Tab で移り直すまでキーボードのフォーカスとして扱わない。
+  const pressed=useRef(false);
+  useEffect(()=>{
+    const tab=(event:KeyboardEvent)=>{if(event.key==="Tab")pressed.current=false;};
+    document.addEventListener("keydown",tab,true);
+    return()=>document.removeEventListener("keydown",tab,true);
+  },[]);
+  const byKeyboard=()=>!pressed.current&&!!button.current?.matches(":focus-visible");
   useLayoutEffect(()=>{
     const element=tip.current, anchor=button.current;
     if(!open||!element||!anchor)return;
@@ -39,7 +48,8 @@ function ImportButton({disabled,dragging,onSelect}:{disabled:boolean;dragging:bo
     const place=()=>{
       const view={left:0,top:0,width:document.documentElement.clientWidth,height:document.documentElement.clientHeight};
       element.style.width="max-content";
-      const placement=infoPosition(anchor.getBoundingClientRect(),view,element.offsetHeight,element.offsetWidth);
+      // offsetWidth は小数を丸めるため、切り上げないと最後の1文字だけが折り返す。
+      const placement=infoPosition(anchor.getBoundingClientRect(),view,element.offsetHeight,Math.ceil(element.getBoundingClientRect().width));
       Object.assign(element.style,{width:`${placement.width}px`,left:`${placement.left}px`,top:`${placement.top}px`});
     };
     place();
@@ -59,9 +69,9 @@ function ImportButton({disabled,dragging,onSelect}:{disabled:boolean;dragging:bo
     };
   },[open]);
   const enter=(event:ReactPointerEvent)=>{if(event.pointerType==="mouse"&&!dragging)later(true,200);};
-  const leave=()=>{if(!button.current?.matches(":focus-visible"))later(false,150);};
+  const leave=()=>{if(!byKeyboard())later(false,150);};
   return <span className="import-tip-anchor" data-disabled={disabled||undefined} onPointerEnter={enter} onPointerLeave={leave}>
-    <button ref={button} type="button" className="secondary" disabled={disabled} aria-describedby={id} onFocus={event=>{if(event.currentTarget.matches(":focus-visible"))set(true);}} onBlur={()=>set(false)} onClick={event=>{event.currentTarget.focus({preventScroll:true});onSelect();set(false);}}>音声を取り込む</button>
+    <button ref={button} type="button" className="secondary" disabled={disabled} aria-describedby={id} onFocus={()=>{if(byKeyboard())set(true);}} onBlur={()=>set(false)} onClick={event=>{pressed.current=true;event.currentTarget.focus({preventScroll:true});onSelect();set(false);}}>音声を取り込む</button>
     <span ref={tip} id={id} popover="manual" role="tooltip" className="import-tip">{IMPORT_FORMATS}</span>
   </span>;
 }
