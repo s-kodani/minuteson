@@ -92,6 +92,14 @@ fn live(temp: &tempfile::TempDir, sequence: u64, render: bool) {
     )
     .unwrap();
     let mut r = StatusReader::pin(&temp.path().canonicalize().unwrap()).unwrap();
+    // 実時計では、公開ファイルを書いてから台帳へ 3 回 fsync する間に 1 秒（FRESH_MS）
+    // を超えると通知が返らない。時計は公開ファイルの更新時刻に固定する。
+    r.clock = crate::input_status::clock::Clock::fixed(
+        fs::metadata(temp.path().join("input-status.json"))
+            .unwrap()
+            .modified()
+            .unwrap(),
+    );
     let b = r.read(OWNER, Some("main")).unwrap();
     let n = &b.notices[0];
     r.queued_action(

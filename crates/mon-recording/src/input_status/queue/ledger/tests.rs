@@ -11,15 +11,34 @@ const OP: &str = "da93a8dc-c860-478d-ae51-9b982f126a4f";
 fn publication(sequence: u64) -> Publication {
     super::super::tests::publication(sequence)
 }
+// 実時計の鮮度判定は、公開ファイルの更新時刻からの経過に、台帳を開いて
+// fsync するまでの時間を足して 1 秒（FRESH_MS）を超えると通知を返さない。
+// ディスクが遅い環境ではこのテストの意図と関係なく通知が消えるので、
+// 台帳のテストは時計を公開ファイルの更新時刻に固定する。経過時間を
+// 使って鮮度を確かめるテストは、時計を明示して進める。
+fn freeze(reader: &mut StatusReader, temp: &tempfile::TempDir) {
+    let modified = fs::metadata(temp.path().join("input-status.json"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    reader.clock = crate::input_status::clock::Clock::fixed(modified);
+}
+/// 再起動した読み手。時計は現在の公開ファイルの更新時刻に固定する。
+fn restart(temp: &tempfile::TempDir) -> StatusReader {
+    let mut reader = StatusReader::pin(&temp.path().canonicalize().unwrap()).unwrap();
+    freeze(&mut reader, temp);
+    reader
+}
 fn fixture(sequence: u64) -> (tempfile::TempDir, StatusReader) {
     let temp = mon_native::test_support::private_tempdir();
-    let reader = StatusReader::pin(&temp.path().canonicalize().unwrap()).unwrap();
+    let mut reader = StatusReader::pin(&temp.path().canonicalize().unwrap()).unwrap();
     assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 0);
     fs::write(
         temp.path().join("input-status.json"),
         serde_json::to_vec(&publication(sequence)).unwrap(),
     )
     .unwrap();
+    freeze(&mut reader, &temp);
     (temp, reader)
 }
 fn action(
@@ -59,7 +78,7 @@ fn pin_is_read_only_and_durable_receive_is_not_rendering_restart_fences_old_gene
         .get("claimed")
         .is_none());
     drop(reader);
-    let mut restarted = StatusReader::pin(&temp.path().canonicalize().unwrap()).unwrap();
+    let mut restarted = restart(&temp);
     let next = restarted.read(OWNER, Some("main")).unwrap();
     assert_eq!(next.notices[0].delivery.as_ref().unwrap().generation, 2);
     assert!(next.notices[0].recipient_id.is_none());
@@ -84,7 +103,7 @@ fn rendered_and_closed_events_are_suppressed_after_restart_old_ack_is_not_reused
             action(&mut reader, &first, 0, Action::Close).unwrap();
         }
         drop(reader);
-        let mut restarted = StatusReader::pin(&temp.path().canonicalize().unwrap()).unwrap();
+        let mut restarted = restart(&temp);
         let next = restarted.read(OWNER, Some("main")).unwrap();
         assert_eq!(next.notices[0].delivery.as_ref().unwrap().sequence, 2);
         assert!(action(&mut restarted, &first, 0, Action::Close).is_err());
@@ -96,7 +115,7 @@ fn rendered_and_closed_events_are_suppressed_after_restart_old_ack_is_not_reused
 fn offered_but_unreceived_generation_is_also_fenced_and_second_writer_is_rejected() {
     let (temp, mut reader) = fixture(2);
     let first = reader.read(OWNER, Some("main")).unwrap();
-    let mut other = StatusReader::pin(&temp.path().canonicalize().unwrap()).unwrap();
+    let mut other = restart(&temp);
     assert!(other.read(OWNER, Some("recorder")).is_err());
     drop(reader);
     let next = other.read(OWNER, Some("recorder")).unwrap();
@@ -122,7 +141,7 @@ fn uncertain_post_rename_failure_never_returns_receipt_or_readback_from_poisoned
         true
     );
     drop(reader);
-    let mut restarted = StatusReader::pin(&temp.path().canonicalize().unwrap()).unwrap();
+    let mut restarted = restart(&temp);
     assert_eq!(
         restarted.read(OWNER, Some("main")).unwrap().notices[0]
             .delivery
@@ -247,7 +266,7 @@ fn private_regular_bounded_ledger_and_lock_are_required_symlinks_and_hardlinks_a
             }
         }
         let before = fs::read(&leaf).unwrap();
-        let mut restarted = StatusReader::pin(&temp.path().canonicalize().unwrap()).unwrap();
+        let mut restarted = restart(&temp);
         assert!(restarted.read(OWNER, Some("main")).is_err());
         assert_eq!(fs::read(&leaf).unwrap(), before);
         assert!(kept.is_file());
@@ -266,6 +285,7 @@ fn heartbeat_does_not_rewrite_delivery_and_loss_floor_survives_restart() {
         serde_json::to_vec(&p).unwrap(),
     )
     .unwrap();
+    freeze(&mut reader, &temp);
     reader.read(OWNER, Some("main")).unwrap();
     assert_eq!(
         mon_native::fs::metadata(&temp.path().join("input-notices.json"))
@@ -275,7 +295,7 @@ fn heartbeat_does_not_rewrite_delivery_and_loss_floor_survives_restart() {
     );
     assert_eq!(disk(&temp)["queue"]["lanes"][0]["lost"], 36);
     drop(reader);
-    let mut restarted = StatusReader::pin(&temp.path().canonicalize().unwrap()).unwrap();
+    let mut restarted = restart(&temp);
     let next = restarted.read(OWNER, Some("main")).unwrap();
     assert_eq!(
         next.notices[0].delivery.as_ref().unwrap().sequence,
@@ -298,7 +318,7 @@ fn producer_rollback_is_rejected_against_disk_and_history_alone_is_not_live_tele
         serde_json::to_vec(&publication(2)).unwrap(),
     )
     .unwrap();
-    let mut restarted = StatusReader::pin(&temp.path().canonicalize().unwrap()).unwrap();
+    let mut restarted = restart(&temp);
     assert!(restarted.read(OWNER, Some("main")).is_err());
     fs::remove_file(temp.path().join("input-status.json")).unwrap();
     assert!(restarted.read(OWNER, Some("main")).is_err());
@@ -314,7 +334,7 @@ fn repeated_restarts_strictly_advance_offered_generation_and_exhaustion_never_wr
     reader.read(OWNER, Some("main")).unwrap();
     drop(reader);
     for generation in 2..=4 {
-        let mut reader = StatusReader::pin(&temp.path().canonicalize().unwrap()).unwrap();
+        let mut reader = restart(&temp);
         let snapshot = reader.read(OWNER, Some("main")).unwrap();
         assert_eq!(
             snapshot.notices[0].delivery.as_ref().unwrap().generation,
@@ -329,7 +349,7 @@ fn repeated_restarts_strictly_advance_offered_generation_and_exhaustion_never_wr
     )
     .unwrap();
     let before = fs::read(temp.path().join("input-notices.json")).unwrap();
-    let mut reader = StatusReader::pin(&temp.path().canonicalize().unwrap()).unwrap();
+    let mut reader = restart(&temp);
     assert!(reader.read(OWNER, Some("main")).is_err());
     assert_eq!(
         fs::read(temp.path().join("input-notices.json")).unwrap(),
@@ -388,7 +408,7 @@ fn lock_links_and_nonempty_lock_are_rejected_without_adopting_a_writer() {
             }
         }
         let before = fs::read(&lock).unwrap();
-        let mut reader = StatusReader::pin(&temp.path().canonicalize().unwrap()).unwrap();
+        let mut reader = restart(&temp);
         assert!(reader.read(OWNER, Some("main")).is_err());
         assert_eq!(fs::read(&lock).unwrap(), before);
         assert_eq!(fs::read(&kept).unwrap(), b"");
@@ -400,6 +420,8 @@ fn persistence_latency_cannot_freshen_connection_or_delivery_offer() {
     use std::time::{Duration, SystemTime};
     let (temp, mut reader) = fixture(2);
     reader.read(OWNER, Some("main")).unwrap();
+    // このテストだけは、永続化の遅延が実時間で鮮度に加算されることを確かめる。
+    reader.clock = crate::input_status::clock::Clock::default();
     reader.ledger.as_mut().unwrap().store.before_commit_delay = Duration::from_millis(300);
     let path = temp.path().join("input-status.json");
     fs::write(&path, serde_json::to_vec(&publication(4)).unwrap()).unwrap();
