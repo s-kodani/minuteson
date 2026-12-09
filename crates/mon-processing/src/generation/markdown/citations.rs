@@ -379,7 +379,7 @@ mod tests {
         })
         .unwrap();
         assert!(!markdown.contains("{{A"));
-        assert!(warnings.needs_review());
+        assert!(warnings.invalid_references);
         assert_eq!(warnings.missing_blocks, 0);
     }
 

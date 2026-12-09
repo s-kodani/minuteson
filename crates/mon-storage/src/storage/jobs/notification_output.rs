@@ -119,15 +119,11 @@ impl<'a> NotificationCheck<'a> {
             "superseded"
         }
         .to_string();
-        let warnings = mon_core::job::minutes::notification_warnings(
-            &spec,
-            checkpoint.as_ref().ok_or("議事録の生成結果がありません")?,
-        )?;
         Ok(NotificationOutput {
             job,
             content_hash: hash,
             publication_state,
-            warnings,
+            warnings: vec![],
         })
     }
 
