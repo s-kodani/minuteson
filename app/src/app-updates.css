@@ -7,7 +7,7 @@
 .app-update-progress { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; min-width:0; margin:0 0 6px; }
 .app-update-details .app-update-progress { margin:8px 0; }
 .app-update-progress progress { flex:0 1 auto; min-width:0; max-width:100%; }
-.app-update-progress-size { flex:none; white-space:nowrap; }
+.app-update-progress-size { flex:none; white-space:nowrap; font-size:13px; color:var(--secondary-text); }
 .app-update-banner-copy>button { margin-top:4px; }
 .app-update-banner>.icon-button { flex:none; }
 .app-update-details { border-top:1px solid var(--border); padding-top:16px; margin-top:20px; }
