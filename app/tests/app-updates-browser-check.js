@@ -32,6 +32,17 @@ async(page)=>{
       await page.evaluate(()=>window.appUpdateFixture.publish({state:"downloading",downloadedBytes:1048576,totalBytes:2097152}));
       await banner.getByText("1.0 MB / 2.0 MB",{exact:true}).waitFor();
       sameRect(before,await workspace.boundingBox(),"download progress resizes workspace");
+      const bannerStyle=await banner.evaluate(b=>{const c=e=>{const s=getComputedStyle(e);return [s.fontSize,s.color];};return {size:c(b.querySelector(".app-update-progress-size")),copy:c(b.querySelector(".app-update-banner-copy p:not(.app-update-title)"))};});
+      check(bannerStyle.size[0]===bannerStyle.copy[0]&&bannerStyle.size[1]===bannerStyle.copy[1],`banner download size text ${bannerStyle.size} differs from description ${bannerStyle.copy}`);
+      for(const width of [1200,320]){
+        await page.setViewportSize({width,height:640});
+        const bar=await banner.locator("progress").boundingBox(),size=await banner.getByText("1.0 MB / 2.0 MB",{exact:true}).boundingBox(),wrap=await banner.locator(".app-update-progress").boundingBox(),outer=await banner.boundingBox();
+        check(size.y>=bar.y+bar.height-1||size.x-(bar.x+bar.width)>=8,`download progress bar touches the size text at ${width}px`);
+        check(Math.abs((bar.y+bar.height/2)-(size.y+size.height/2))<=bar.height||size.y>=bar.y+bar.height-1,`download progress bar and size text are misaligned at ${width}px`);
+        check(bar.x+bar.width<=wrap.x+wrap.width+0.5&&size.x+size.width<=outer.x+outer.width,`download progress overflows the banner at ${width}px`);
+        await page.screenshot({path:`output/playwright/app-update-progress-${width}.png`});
+      }
+      await page.setViewportSize({width:1200,height:900});
       await page.evaluate(()=>window.appUpdateFixture.publish({state:"failed",errorMessage:"取得に失敗しました。接続を確認して再試行してください。".repeat(30)}));
       await banner.getByRole("button",{name:"再試行",exact:true}).waitFor();
       const close=banner.getByRole("button",{name:"あとで",exact:true});
@@ -128,6 +139,9 @@ async(page)=>{
   await about.getByText("更新をダウンロードしています",{exact:true}).waitFor();
   check(await about.getByRole("button",{name:"再起動して更新",exact:true}).isDisabled(),"download offered install before signature verification");
   await about.getByText("1.0 MB / 2.0 MB",{exact:true}).waitFor();
+  const detailsStyle=await about.evaluate(d=>{const c=e=>{const s=getComputedStyle(e);return [s.fontSize,s.color];},probe=document.createElement("i");probe.style.color="var(--secondary-text)";d.append(probe);const token=getComputedStyle(probe).color;probe.remove();return {size:c(d.querySelector(".app-update-progress-size")),title:c(d.querySelector(".app-update-title")),token};});
+  check(detailsStyle.size[0]===detailsStyle.title[0]&&detailsStyle.size[1]===detailsStyle.token,`settings download size text ${detailsStyle.size} differs from surrounding text ${detailsStyle.title[0]} / ${detailsStyle.token}`);
+  await page.screenshot({path:"output/playwright/app-update-details-downloading.png"});
   await page.evaluate(()=>window.appUpdateFixture.publish({state:"failed",errorMessage:"合成取得失敗"}));
   await about.getByRole("button",{name:"再試行",exact:true}).click();
   await about.getByText("更新を確認しています",{exact:true}).waitFor();
