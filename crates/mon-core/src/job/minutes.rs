@@ -1,5 +1,4 @@
-//! Persisted minutes prompt revisions and citation-warning evidence.
-use super::JobSpec;
+//! Persisted minutes prompt revisions and citation-removal evidence.
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::LazyLock;
@@ -131,29 +130,10 @@ pub const CONCISE_MERGE_SYSTEM: &str = r#"あなたは会議の記録を整理�
 【出力前の確認】
 JSONのキーはmarkdownだけか、見出しの順序・回数は正しいか、要約は500文字以内か、下書きの単純連結や重複がないか、各文の根拠リンクを保持したか、事実や決定を創作していないかを内部で確認してから出力します。確認過程は出力せず、統合を終えたら本文とJSONを終了してください。"#;
 
+/// 引用の欠落・除外の記録。保存済みチェックポイントの形式として残し、利用者への通知には使わない。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Warnings {
     pub missing_blocks: usize,
     pub invalid_references: bool,
-}
-
-impl Warnings {
-    pub fn needs_review(self) -> bool {
-        self.missing_blocks != 0 || self.invalid_references
-    }
-}
-
-pub fn notification_warnings(spec: &JobSpec, checkpoint: &Value) -> Result<Vec<String>, String> {
-    let version = PromptVersion::deserialize(&spec.parameters["generation"]["promptVersion"]);
-    if !version.is_ok_and(PromptVersion::uses_citations) {
-        return Ok(vec![]);
-    }
-    let warnings: Warnings = serde_json::from_value(checkpoint["citationWarnings"].clone())
-        .map_err(|_| "議事録の引用確認結果を読み取れません")?;
-    Ok(if warnings.needs_review() {
-        vec!["一部の音声リンクは要確認です".into()]
-    } else {
-        vec![]
-    })
 }
