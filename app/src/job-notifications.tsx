@@ -154,7 +154,7 @@ export function JobNotifications({ locked, onOpen }: { locked: boolean; onOpen: 
                 if (disposed) return;
                 const publication = verifiedJobOutput(job, proof);
                 const warnings = (proof as { warnings?: string[] }).warnings ?? [];
-                const event = tracker.confirmOutput(job, publication, warnings);
+                const event = tracker.confirmOutput(job, publication);
                 if(event && job.kind==="speaker_completion") event.message += `。${(proof as {warnings:string[]}).warnings.join("。")}`;
                 if(event && ["transcription","diarization"].includes(job.kind)) {
                   if(warnings.length){event.message=`「${job.meetingTitle}」の${jobName(job.kind)}：完了・要確認あり。${warnings.join("。")} `;event.level="warning";event.important=true;}

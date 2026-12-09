@@ -850,9 +850,6 @@ fn publication(
 }
 
 #[cfg(test)]
-use mon_core::job::minutes::notification_warnings;
-
-#[cfg(test)]
 mod citation_replay_tests {
     use super::*;
     use crate::local_engine::Fingerprint;
@@ -860,7 +857,7 @@ mod citation_replay_tests {
     use serde_json::json;
 
     #[test]
-    fn v7_publishes_square_citations_and_reports_review_warnings() {
+    fn v7_publishes_square_citations_and_keeps_removal_evidence() {
         let version = markdown::PromptVersion::default();
         let input = crate::storage::current_minutes_fixture::input();
         let task = Task {
@@ -878,19 +875,12 @@ mod citation_replay_tests {
             "本文。[00:02:00–00:02:06](audio:00:02:00-00:02:06)"
         );
 
-        let spec = JobSpec {
-            meeting_id: input.analysis.meeting_id,
-            kind: JobKind::MinutesGeneration,
-            operation_id: "synthetic".into(),
-            input_analysis_id: Some(input.analysis.id),
-            input_hash: input.working_content_hash,
-            profile_snapshot: json!({}),
-            parameters: json!({"generation": {"promptVersion": "citationIdsV7"}}),
-            total_units: Some(1),
-        };
         assert_eq!(
-            notification_warnings(&spec, &json!({"citationWarnings": warnings})).unwrap(),
-            ["一部の音声リンクは要確認です"]
+            warnings,
+            Some(mon_core::job::minutes::Warnings {
+                missing_blocks: 0,
+                invalid_references: true
+            })
         );
     }
 
