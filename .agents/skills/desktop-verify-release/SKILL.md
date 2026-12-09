@@ -26,6 +26,10 @@ description: "Verify desktop changes and prepare requested QA or release artifac
 - CMakeが「source ... does not match the source ... used to generate cache」でビルドキャッシュを拒否した場合は、エラーに出たビルドディレクトリだけを作り直す。展開先が変わる前の古いキャッシュが原因であり、`.cache`全体や別のビルドディレクトリは消さない。Whisperのビルド先は準備スクリプトが自動で作り直す。
 - 日本語のWindows（既定のコードページ932）では、`/utf-8`のないMSVCターゲットが日本語のコメントを読み誤り、C4819の警告のあとに無関係な行でコンパイルエラーになる。GitHub ActionsのWindowsは英語環境のため検出できない。C4819が出たら、ソースを直す前にコンパイルオプションを確認する。
 
+## macOSでのQAビルド
+
+Mac で QA 版を作るとき、同じ出力先のアプリが起動中なら上書きせず、`CARGO_TARGET_DIR` で別の出力先に作る。起動中のアプリは終了させない。
+
 ## 検証を選ぶ
 
 既存のコマンドとCI定義を読み、変更した境界に必要な検証を実行する。
@@ -33,6 +37,7 @@ description: "Verify desktop changes and prepare requested QA or release artifac
 低影響の見た目変更に、実装をなぞるだけのテストや無関係な全件検証を増やさない。
 必須検証が失敗・取消・意図せず省略された状態を成功にしない。
 フレークの再実行は原因と範囲を確認し、偶然の成功まで無制限に繰り返さない。
+macOS（arm64）の GitHub のランナー不足で、ジョブが「not acquired by Runner」で取り消された場合は、コードの問題ではないので、失敗・取り消しのジョブだけを再実行する（Re-run failed jobs）。成功したジョブは再実行しない。
 OSごとの未実施を明示し、クロスコンパイル・モック・実機の証拠を区別する。
 
 ## 配布物を確認する
@@ -61,6 +66,10 @@ MSIXの署名準備処理が生成する`検証手順.md`を使い、今回の�
 必要なデータ退避は、製品要件とユーザー指定に応じて扱う。
 
 正式配布物を作るときは、許可された対象コミットの40桁の完全SHAを控え、Actionsの**Release candidate → Run workflow**でブランチに`main`を選んで`source_sha`に入力する。開始時のmainと入力が一致した実行の成功を確認し、サマリーから同じ成果物を取得して検証する。既存のMain build由来の候補や進行中の下書きは、記録済みのSHAと実行・成果物の識別子を維持して扱う。
+
+Main build は配布物を作らない。下書きへの添付には Release candidate（`source_sha` に完全SHA）を使う。対象のコミットを変えるときは、新しいコミットで Release candidate をやり直し、下書きの `target_commitish` を `tag_name` と一緒に更新する（API の PATCH では `tag_name` も送る）。
+
+リリースの下書きの前に、対象に近いコミットの夜間の full（Desktop full validation）が通っているかを確かめる。失敗していれば、原因を直してから候補を作る（#371）。
 
 リリースの下書きを作る前に、前回の公開版の対象コミットから候補SHAまでの差分で、利用者に見える画面の追加・変更（`app/src/` の `*.tsx`・`*.css` など）を一覧にする。一覧と変更前後のスクリーンショットをユーザーに見せ、許可を確認してから公開に進む。画面の変更の許可の規則は[デスクトップUIの品質確認](../desktop-ui-quality/SKILL.md)に従う。
 
