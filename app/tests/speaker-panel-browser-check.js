@@ -12,9 +12,9 @@ async(page,capturePath)=>{
   const count=()=>page.evaluate(()=>window.monBrowserFixture.calls.filter(c=>c.command==='save_transcript_draft').length);
   await editor.getByRole('button',{name:'田中の発言で絞り込み',exact:true}).click();
   check(await utteranceCount()===24,'speaker filter includes wrong rows');
-  await editor.getByRole('searchbox',{name:'発言を検索',exact:true}).fill('本文0');check(await utteranceCount()===1,'speaker/text filters do not intersect');
+  await page.getByRole('searchbox',{name:'発言を検索',exact:true}).fill('本文0');check(await utteranceCount()===1,'speaker/text filters do not intersect');
   const unknown=editor.getByRole('button',{name:'話者不明の発言 23',exact:true});check(await unknown.isVisible(),'unknown speaker count is missing or affected by search');
-  await editor.getByRole('searchbox',{name:'発言を検索',exact:true}).fill('');await unknown.click();check(await utteranceCount()===23,'unknown filter invents an assigned speaker');
+  await page.getByRole('searchbox',{name:'発言を検索',exact:true}).fill('');await unknown.click();check(await utteranceCount()===23,'unknown filter invents an assigned speaker');
   await editor.getByRole('button',{name:/^すべての発言/}).click();check(await utteranceCount()===70,'clearing filters loses utterances');check(await editor.locator('.transcript-pages').count()===0,'utterance pagination remains');
   if(virtual){
     await body.evaluate(list=>{list.scrollTop=list.scrollHeight;});

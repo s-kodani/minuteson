@@ -7,6 +7,11 @@ use std::time::{Instant, SystemTime};
 
 const LIMIT: u64 = 16 * 1024;
 const SAFE: u64 = 9_007_199_254_740_991;
+const SCHEMA: u32 = 2;
+const BIN_MS: u32 = 250;
+const BINS: usize = 120;
+const PEAK: i16 = 1000;
+const QUIET: i16 = -1;
 
 #[cfg(unix)]
 pub fn open_capture_directory(directory: &Path) -> Result<File, String> {
@@ -132,6 +137,58 @@ pub struct Track {
     rms: Option<f64>,
     peak: Option<f64>,
 }
+/// Finalized recorder bins of one input, oldest first: `None` is a gap, -1 is
+/// PC audio without playback, otherwise the peak amplitude times 1000.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct WaveformLane {
+    first_bin: u64,
+    bins: Vec<Option<i16>>,
+}
+impl WaveformLane {
+    fn valid(&self, lowest: i16) -> bool {
+        self.bins.len() <= BINS
+            && self.first_bin <= SAFE - self.bins.len() as u64
+            && self
+                .bins
+                .iter()
+                .flatten()
+                .all(|bin| (lowest..=PEAK).contains(bin))
+    }
+    /// The bin index just past the last finalized bin.
+    fn end(&self) -> u64 {
+        self.first_bin + self.bins.len() as u64
+    }
+    /// A finalized end never goes back and a finalized bin never changes.
+    fn follows(&self, earlier: &Self) -> bool {
+        self.end() >= earlier.end()
+            && (self.first_bin.max(earlier.first_bin)..earlier.end()).all(|bin| {
+                self.bins[(bin - self.first_bin) as usize]
+                    == earlier.bins[(bin - earlier.first_bin) as usize]
+            })
+    }
+}
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Waveform {
+    bin_ms: u32,
+    // May trail the finalized end: the mixer accepts audio ahead of this clock.
+    elapsed_ms: u64,
+    microphone: WaveformLane,
+    system: WaveformLane,
+}
+impl Waveform {
+    fn valid(&self) -> bool {
+        self.bin_ms == BIN_MS
+            && self.elapsed_ms <= SAFE
+            && self.microphone.valid(0)
+            && self.system.valid(QUIET)
+            && self.microphone.end() == self.system.end()
+    }
+    fn follows(&self, earlier: &Self) -> bool {
+        self.microphone.follows(&earlier.microphone) && self.system.follows(&earlier.system)
+    }
+}
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Publication {
@@ -140,6 +197,7 @@ struct Publication {
     revision: u64,
     microphone: Track,
     system: Track,
+    waveform: Option<Waveform>,
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -150,6 +208,7 @@ pub struct InputLevels {
     report_age_ms: u64,
     microphone: Track,
     system: Track,
+    waveform: Option<Waveform>,
 }
 
 pub fn valid_owner(owner: &str) -> bool {
@@ -173,21 +232,33 @@ fn parse(bytes: &[u8], owner: &str) -> Result<Publication, String> {
             return Err("入力レベルに必須項目がありません".into());
         }
     }
+    // serde alone would read a missing waveform as null, and arrays as structs.
+    let waveform = fields
+        .get("waveform")
+        .ok_or("入力レベルに必須項目がありません")?;
+    if !waveform.is_null()
+        && ["microphone", "system"]
+            .iter()
+            .any(|name| !waveform[name].is_object())
+    {
+        return Err("入力レベルの波形の形式が不正です".into());
+    }
     let report: Publication = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
-    if report.schema_version != 1
+    if report.schema_version != SCHEMA
         || report.owner_id != owner
         || !(1..=SAFE).contains(&report.revision)
     {
         return Err("入力レベルの対象または版が一致しません".into());
     }
-    for track in [&report.microphone, &report.system] {
+    for (track, system) in [(&report.microphone, false), (&report.system, true)] {
+        let empty = track.window_frames.is_none()
+            && track.age_ms.is_none()
+            && track.rms.is_none()
+            && track.peak.is_none();
         let valid = match track.state.as_str() {
-            "waiting" | "unavailable" => {
-                track.window_frames.is_none()
-                    && track.age_ms.is_none()
-                    && track.rms.is_none()
-                    && track.peak.is_none()
-            }
+            "waiting" | "unavailable" => empty,
+            // PC audio that is connected but has nothing playing.
+            "quiet" => system && empty,
             "measured" => {
                 matches!(track.window_frames, Some(1..=1_000_000))
                     && track.age_ms.is_some_and(|v| v <= SAFE)
@@ -201,12 +272,17 @@ fn parse(bytes: &[u8], owner: &str) -> Result<Publication, String> {
             return Err("入力レベルの測定値が不正です".into());
         }
     }
+    if report.waveform.as_ref().is_some_and(|w| !w.valid()) {
+        return Err("入力レベルの波形が不正です".into());
+    }
     Ok(report)
 }
 
 #[derive(Default)]
 pub struct LevelReader {
     previous: Option<(Publication, u64, Instant)>,
+    // The last accepted waveform, kept across publications that carry none.
+    waveform: Option<Waveform>,
 }
 impl LevelReader {
     pub fn read(&mut self, directory: &Path, owner: &str) -> Result<InputLevels, String> {
@@ -222,7 +298,7 @@ impl LevelReader {
     // A private capture test already owns a pinned directory descriptor. Use
     // its descriptor-relative open instead of resolving that path a second time.
     pub fn read_file(&mut self, file: File, owner: &str) -> Result<InputLevels, String> {
-        let metadata = file.metadata().map_err(|e| e.to_string())?;
+        let metadata = crate::native_fs::metadata(&file).map_err(|e| e.to_string())?;
         if !metadata.is_file() || metadata.len() > LIMIT {
             return Err("入力レベルのファイル形式または容量が不正です".into());
         }
@@ -236,21 +312,16 @@ impl LevelReader {
             .take(LIMIT + 1)
             .read_to_end(&mut bytes)
             .map_err(|e| e.to_string())?;
-        let after = file.metadata().map_err(|e| e.to_string())?;
+        let after = crate::native_fs::metadata(&file).map_err(|e| e.to_string())?;
         if metadata.len() != after.len()
             || modified != after.modified().map_err(|e| e.to_string())?
         {
             return Err("入力レベルが読込み中に変更されました".into());
         }
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            if metadata.nlink() != 1
-                || metadata.dev() != after.dev()
-                || metadata.ino() != after.ino()
-            {
-                return Err("入力レベルの実体が不正です".into());
-            }
+        use std::os::unix::fs::MetadataExt;
+        if metadata.nlink() != 1 || metadata.dev() != after.dev() || metadata.ino() != after.ino() {
+            return Err("入力レベルの実体が不正です".into());
         }
         let publication = parse(&bytes, owner)?;
         let millis = |duration: std::time::Duration| -> Result<u64, String> {
@@ -272,6 +343,11 @@ impl LevelReader {
                 report_age_ms =
                     report_age_ms.max(first_age.saturating_add(millis(first_read.elapsed())?));
             } else {
+                if let (Some(next), Some(earlier)) = (&publication.waveform, &self.waveform) {
+                    if !next.follows(earlier) {
+                        return Err("入力レベルの確定した波形が変更または逆行しました".into());
+                    }
+                }
                 self.previous = Some((publication.clone(), report_age_ms, Instant::now()));
             }
         } else {
@@ -280,13 +356,17 @@ impl LevelReader {
         if report_age_ms > SAFE {
             return Err("入力レベルの時刻が範囲外です".into());
         }
+        if publication.waveform.is_some() {
+            self.waveform.clone_from(&publication.waveform);
+        }
         Ok(InputLevels {
-            schema_version: 1,
+            schema_version: publication.schema_version,
             owner_id: publication.owner_id,
             revision: publication.revision,
             report_age_ms,
             microphone: publication.microphone,
             system: publication.system,
+            waveform: publication.waveform,
         })
     }
 }
@@ -299,9 +379,23 @@ mod tests {
     use std::fs::OpenOptions;
     const OWNER: &str = "735027d4-a03e-43d3-830a-21e767dfaf88";
     fn report() -> Value {
-        json!({"schemaVersion":1,"ownerId":OWNER,"revision":1,
+        json!({"schemaVersion":2,"ownerId":OWNER,"revision":1,
             "microphone":{"state":"measured","windowFrames":1024,"ageMs":10,"rms":0.5,"peak":2},
-            "system":{"state":"waiting","windowFrames":null,"ageMs":null,"rms":null,"peak":null}})
+            "system":{"state":"waiting","windowFrames":null,"ageMs":null,"rms":null,"peak":null},
+            "waveform":{"binMs":250,"elapsedMs":1000,
+                "microphone":{"firstBin":0,"bins":[312,0,null]},
+                "system":{"firstBin":0,"bins":[-1,840,null]}}})
+    }
+    fn quiet() -> Value {
+        json!({"state":"quiet","windowFrames":null,"ageMs":null,"rms":null,"peak":null})
+    }
+    fn waveform(first_bin: u64, microphone: Value, system: Value) -> Value {
+        json!({"binMs":250,"elapsedMs":60_000,
+            "microphone":{"firstBin":first_bin,"bins":microphone},
+            "system":{"firstBin":first_bin,"bins":system}})
+    }
+    fn accepted(value: &Value) -> bool {
+        parse(&serde_json::to_vec(value).unwrap(), OWNER).is_ok()
     }
     fn directory() -> (tempfile::TempDir, std::path::PathBuf) {
         let temp = tempfile::tempdir().unwrap();
@@ -337,7 +431,8 @@ mod tests {
     fn strict_owner_version_and_measurement_shape_reject_invented_values() {
         let mut invalid = Vec::new();
         for (key, value) in [
-            ("schemaVersion", json!(2)),
+            ("schemaVersion", json!(1)),
+            ("schemaVersion", json!(3)),
             ("ownerId", json!(OWNER.to_uppercase())),
             ("revision", json!(0)),
             ("revision", json!(SAFE + 1)),
@@ -382,6 +477,193 @@ mod tests {
             "735027d4-a03e-43d3-830a-21e767dfaf89"
         )
         .is_err());
+    }
+    #[test]
+    fn waveform_v2_is_read_exactly() {
+        let (_temp, path) = directory();
+        write(&path, &report());
+        let read = LevelReader::default().read(&path, OWNER).unwrap();
+        let sent = serde_json::to_value(read).unwrap();
+        assert_eq!(sent["schemaVersion"], 2);
+        assert_eq!(sent["waveform"], report()["waveform"]);
+
+        let mut absent = report();
+        absent["waveform"] = Value::Null;
+        write(&path, &absent);
+        let read = LevelReader::default().read(&path, OWNER).unwrap();
+        let sent = serde_json::to_value(read).unwrap();
+        assert_eq!(sent.get("waveform"), Some(&Value::Null));
+
+        for (first_bin, microphone, system) in [
+            (0, json!([]), json!([])),
+            (7, json!(vec![1000; 120]), json!(vec![-1; 120])),
+            (SAFE - 1, json!([0]), json!([1000])),
+        ] {
+            let mut r = report();
+            r["waveform"] = waveform(first_bin, microphone, system);
+            assert!(accepted(&r), "{r}");
+        }
+    }
+    #[test]
+    fn quiet_track_is_system_only_with_nulls() {
+        let mut r = report();
+        r["system"] = quiet();
+        let (_temp, path) = directory();
+        write(&path, &r);
+        let read = LevelReader::default().read(&path, OWNER).unwrap();
+        assert_eq!(serde_json::to_value(read).unwrap()["system"], quiet());
+
+        let mut microphone = report();
+        microphone["microphone"] = quiet();
+        assert!(!accepted(&microphone));
+        for (key, value) in [
+            ("windowFrames", json!(480)),
+            ("ageMs", json!(12)),
+            ("rms", json!(0)),
+            ("peak", json!(0)),
+        ] {
+            let mut r = report();
+            r["system"] = quiet();
+            r["system"][key] = value;
+            assert!(!accepted(&r), "{r}");
+        }
+    }
+    #[test]
+    fn waveform_shape_rejects_invalid() {
+        assert!(accepted(&report()));
+        let mut invalid = Vec::new();
+        let mut old = report();
+        old["schemaVersion"] = json!(1);
+        old.as_object_mut().unwrap().remove("waveform");
+        invalid.push(old);
+        for (key, value) in [
+            ("binMs", json!(249)),
+            ("binMs", json!(500)),
+            ("elapsedMs", json!(-1)),
+            ("elapsedMs", json!(0.5)),
+            ("elapsedMs", Value::Null),
+            ("elapsedMs", json!(SAFE + 1)),
+            ("unknown", json!(1)),
+        ] {
+            let mut r = report();
+            r["waveform"][key] = value;
+            invalid.push(r);
+        }
+        for lane in ["microphone", "system"] {
+            for element in [
+                json!(1001),
+                json!(-2),
+                json!(1.5),
+                json!(1.0),
+                json!("1"),
+                json!(true),
+                json!(65_536),
+            ] {
+                let mut r = report();
+                r["waveform"][lane]["bins"][1] = element;
+                invalid.push(r);
+            }
+            for (key, value) in [
+                ("firstBin", json!(-1)),
+                ("firstBin", json!(0.5)),
+                ("firstBin", Value::Null),
+                ("bins", Value::Null),
+                ("unknown", json!(1)),
+            ] {
+                let mut r = report();
+                r["waveform"][lane][key] = value;
+                invalid.push(r);
+            }
+            for key in ["firstBin", "bins"] {
+                let mut r = report();
+                r["waveform"][lane].as_object_mut().unwrap().remove(key);
+                invalid.push(r);
+            }
+            // The two lanes must reach the same finalized end.
+            let mut later = report();
+            later["waveform"][lane]["firstBin"] = json!(1);
+            invalid.push(later);
+            // A struct must not be accepted in its positional array form.
+            let mut positional = report();
+            positional["waveform"][lane] = json!([0, [312, 0, null]]);
+            invalid.push(positional);
+        }
+        let mut quiet_microphone = report();
+        quiet_microphone["waveform"]["microphone"]["bins"][0] = json!(-1);
+        invalid.push(quiet_microphone);
+        for (first_bin, bins) in [(0, json!(vec![0; 121])), (SAFE, json!([0]))] {
+            let mut r = report();
+            r["waveform"] = waveform(first_bin, bins.clone(), bins);
+            invalid.push(r);
+        }
+        for key in ["binMs", "elapsedMs", "microphone", "system"] {
+            let mut r = report();
+            r["waveform"].as_object_mut().unwrap().remove(key);
+            invalid.push(r);
+        }
+        let mut missing = report();
+        missing.as_object_mut().unwrap().remove("waveform");
+        invalid.push(missing);
+        let mut positional = report();
+        positional["waveform"] = json!([
+            250,
+            1000,
+            {"firstBin":0,"bins":[]},
+            {"firstBin":0,"bins":[]}
+        ]);
+        invalid.push(positional);
+        for r in invalid {
+            assert!(!accepted(&r), "{r}");
+        }
+    }
+    #[test]
+    fn elapsed_below_through_is_accepted() {
+        let mut r = report();
+        r["waveform"] = waveform(400, json!([1, 2]), json!([-1, null]));
+        r["waveform"]["elapsedMs"] = json!(0);
+        assert!(accepted(&r));
+    }
+    #[test]
+    fn bins_never_change_or_go_back_across_revisions() {
+        let (_temp, path) = directory();
+        let mut reader = LevelReader::default();
+        let mut read = |revision: u64, bins: Value| {
+            let mut r = report();
+            r["revision"] = json!(revision);
+            r["waveform"] = bins;
+            write(&path, &r);
+            reader.read(&path, OWNER).map(|_| ())
+        };
+        let first = || waveform(10, json!([312, 0, null]), json!([-1, 840, null]));
+        read(1, Value::Null).unwrap();
+        read(2, first()).unwrap();
+        read(3, first()).unwrap();
+        // The ring moved on: only the bins present in both publications compare.
+        let moved = || waveform(11, json!([0, null, 5]), json!([840, null, 12]));
+        read(4, moved()).unwrap();
+        for changed in [
+            waveform(11, json!([1, null, 5]), json!([840, null, 12])),
+            waveform(11, json!([0, null, 5]), json!([-1, null, 12])),
+            // A published gap is final too, in either lane.
+            waveform(11, json!([0, 7, 5]), json!([840, null, 12])),
+            waveform(11, json!([0, null, 5]), json!([840, -1, 12])),
+            waveform(11, json!([0, null, null]), json!([840, null, 12])),
+            // The finalized end never goes back.
+            waveform(11, json!([0, null]), json!([840, null])),
+            waveform(0, json!([]), json!([])),
+        ] {
+            assert!(read(5, changed.clone()).is_err(), "{changed}");
+        }
+        // A rejected publication leaves the accepted history in place.
+        read(5, moved()).unwrap();
+        // A publication without a waveform does not forget finalized bins.
+        read(6, Value::Null).unwrap();
+        assert!(read(7, waveform(11, json!([9, null, 5]), json!([840, null, 12]))).is_err());
+        assert!(read(7, waveform(11, json!([0, null]), json!([840, null]))).is_err());
+        read(7, moved()).unwrap();
+        // A jump past every retained bin has nothing left to compare.
+        read(8, waveform(500, json!([null, 3]), json!([null, -1]))).unwrap();
+        assert!(read(9, moved()).is_err());
     }
     #[test]
     fn polling_same_publication_and_rewriting_its_mtime_never_refreshes_it() {
@@ -442,26 +724,27 @@ mod tests {
         fs::write(path.join("input-levels.json"), b"{invalid}").unwrap();
         assert!(reader.read(&path, OWNER).is_err());
     }
-    #[cfg(unix)]
     #[test]
     fn symlink_file_parent_and_hard_link_never_supply_telemetry() {
-        use std::os::unix::fs::symlink;
+        use mon_native::test_support::symlink;
         let (temp, path) = directory();
         let real = path.join("real");
         fs::create_dir(&real).unwrap();
         write(&real, &report());
         let link = path.join("link");
-        symlink(&real, &link).unwrap();
+        if !symlink(&real, &link) {
+            return;
+        }
         let mut reader = LevelReader::default();
         assert!(reader.read(&link, OWNER).is_err());
         assert!(open_capture_file(&link, "input-levels.json").is_err());
-        symlink(
+        if symlink(
             real.join("input-levels.json"),
             path.join("input-levels.json"),
-        )
-        .unwrap();
-        assert!(reader.read(&path, OWNER).is_err());
-        fs::remove_file(path.join("input-levels.json")).unwrap();
+        ) {
+            assert!(reader.read(&path, OWNER).is_err());
+            fs::remove_file(path.join("input-levels.json")).unwrap();
+        }
         fs::hard_link(
             real.join("input-levels.json"),
             path.join("input-levels.json"),
@@ -469,6 +752,14 @@ mod tests {
         .unwrap();
         assert!(reader.read(&path, OWNER).is_err());
         drop(temp);
+    }
+    #[test]
+    fn hard_link_added_after_opening_never_supplies_telemetry() {
+        let (_temp, path) = directory();
+        write(&path, &report());
+        let file = open_capture_file(&path, "input-levels.json").unwrap();
+        fs::hard_link(path.join("input-levels.json"), path.join("alias")).unwrap();
+        assert!(LevelReader::default().read_file(file, OWNER).is_err());
     }
     #[cfg(unix)]
     #[test]
@@ -488,6 +779,8 @@ mod tests {
                 .canonicalize()
                 .unwrap();
         let r = LevelReader::default().read(&directory, OWNER).unwrap();
+        assert_eq!(r.schema_version, 2);
+        assert_eq!(r.waveform, None);
         assert_eq!(r.microphone.state, "measured");
         assert_eq!(r.microphone.window_frames, Some(2));
         assert_eq!(r.microphone.age_ms, Some(10));

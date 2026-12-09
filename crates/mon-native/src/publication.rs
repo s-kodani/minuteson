@@ -303,7 +303,6 @@ mod tests {
         assert!(selected.publish(contents).is_err());
         assert_eq!(std::fs::read(raced).unwrap(), b"outside file");
     }
-    #[cfg(unix)]
     #[test]
     fn links_and_newly_created_targets_are_not_overwritten() {
         let root = tempfile::tempdir().unwrap();
@@ -313,9 +312,10 @@ mod tests {
         std::fs::write(&path, b"new file").unwrap();
         assert!(selected.publish(b"x").is_err());
         let link = outside.path().join("link.md");
-        std::os::unix::fs::symlink(&path, &link).unwrap();
-        assert!(Destination::selected(root.path(), &link).is_err());
-        std::fs::remove_file(link).unwrap();
+        if crate::test_support::symlink(&path, &link) {
+            assert!(Destination::selected(root.path(), &link).is_err());
+            std::fs::remove_file(link).unwrap();
+        }
         std::fs::hard_link(&path, outside.path().join("hard.md")).unwrap();
         assert!(Destination::selected(root.path(), &path).is_err());
     }

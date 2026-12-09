@@ -1,5 +1,8 @@
 //! Append-only model scope reviews. No client JSON constructs a plan.
 //! A review may include only the model and exact historically derived roots.
+// 公開範囲が pub(crate)・pub(in …) の関数が、同じモジュール階層の内側だけで使う、より狭い可視性の型を受け渡す。
+// 型は呼び出し側の階層でしか構築できないため、可視性は広げずにこの警告だけ対象外にする。
+#![allow(private_interfaces)]
 use super::super as intent;
 use super::super::super as models;
 use super::{active, Phase, Prepared, Progress, Receipt};
@@ -436,8 +439,8 @@ pub fn active_plan(db: &Connection, saved: &Prepared, progress: &Progress) -> Re
             return Err("モデル再確認の進捗・受付履歴の接続が不正です".into());
         }
         record.previous_progress.validate(saved, &plan)?;
-        if (next.current_root != plan.current_root
-            && (next.current_root.is_none() || record.previous_progress.phase != Phase::Completed))
+        if next.current_root != plan.current_root
+            && (next.current_root.is_none() || record.previous_progress.phase != Phase::Completed)
         {
             return Err(
                 "モデル再確認の保存先変更は完了済み範囲からの新しい削除要求に限定します".into(),
@@ -477,7 +480,7 @@ impl Review {
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
         active(lease, check)?;
-        let mut db = storage
+        let db = storage
             .connection
             .lock()
             .map_err(|_| "DBロックを取得できません")?;
@@ -524,7 +527,7 @@ pub fn review(
 ) -> Result<Review, String> {
     active(lease, check)?;
     let cancelled = || check() || lease.cancelled();
-    let mut db = storage
+    let db = storage
         .connection
         .lock()
         .map_err(|_| "DBロックを取得できません")?;
@@ -609,12 +612,14 @@ fn accept_inner(
     if bytes.len() > intent::MAX_BYTES {
         return Err("モデル再確認の対象証拠が容量上限を超えています".into());
     }
+    let mut previous_progress = old.progress.clone();
+    previous_progress.drop_retired();
     let record = Record {
         version: 3,
         subtype: "modelDeletionReconfirmation".into(),
         source_operation: old.saved.header.operation_id.clone(),
         source_hash: source_hash(&old.saved)?,
-        previous_progress: old.progress.clone(),
+        previous_progress,
         snapshot_hash: intent::digest(&bytes),
         snapshot_bytes: bytes.len(),
         chunk_count: bytes.len().div_ceil(intent::CHUNK),

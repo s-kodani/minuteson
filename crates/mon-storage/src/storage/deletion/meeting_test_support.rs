@@ -2,11 +2,17 @@ use super::*;
 use std::path::PathBuf;
 
 pub struct Fixture {
-    _root: tempfile::TempDir,
     pub storage: Storage,
     pub(crate) meeting: String,
     pub(crate) other: String,
     pub audio: PathBuf,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    _root: tempfile::TempDir,
+}
+impl Default for Fixture {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 impl Fixture {
     pub fn new() -> Self {
@@ -22,7 +28,7 @@ impl Fixture {
         storage
             .register_ready_meeting_asset(
                 &meeting,
-                audio.strip_prefix(storage.root()).unwrap(),
+                &mon_native::test_support::slash(audio.strip_prefix(storage.root()).unwrap()),
                 "audio/flac",
             )
             .unwrap();

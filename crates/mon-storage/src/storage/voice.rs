@@ -55,6 +55,8 @@ macro_rules! voice_views {
             pub end_us: i64,
             pub created_at: i64,
         }
+        // 製品の構成では、この型が参照する型は crate 内だけの可視性になる。外へは直列化した値だけを渡す。
+        #[cfg_attr(not(feature = "test-support"), allow(private_interfaces))]
         #[derive(Clone, Debug, Serialize)]
         #[serde(rename_all = "camelCase")]
         pub struct Person {
@@ -81,6 +83,8 @@ macro_rules! voice_views {
 voice_views!(pub);
 #[cfg(not(feature = "test-support"))]
 voice_views!(pub(crate));
+// 製品の構成では、この型が参照する型は crate 内だけの可視性になる。外へは直列化した値だけを渡す。
+#[cfg_attr(not(feature = "test-support"), allow(private_interfaces))]
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Context {
@@ -442,6 +446,8 @@ fn windows(tx: &Transaction<'_>, view: &AnalysisView) -> Result<Vec<Window>, Str
 }
 
 impl Storage {
+    // 試験用（test・test-support）でだけ使う。製品の構成では使われない。
+    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     pub(crate) fn has_voice_matching(
         &self,
         analysis: &str,

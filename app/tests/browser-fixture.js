@@ -1,3 +1,4 @@
+/* global versions */
 import { playbackTimeline } from "../src/playback-follow";
 import { transcriptionAdmissions } from "/src/transcription-admission.ts";
 import {projectTranscript} from "../src/transcript-state";
@@ -9,6 +10,7 @@ import { toasts } from "../src/toast";
 import { emit } from "@tauri-apps/api/event";
 import { dataIdleRead } from "./data-idle-browser-fixture.js";
 import { stampFixtureDraft } from "./transcript-draft-fixture.js";
+import { createTagBackend } from "./meeting-tags-fixture.js";
 
 const meetings = ["会議A", "会議B"].map((title, index) => ({ id: `meeting-${index}`, title, lifecycle: "recorded", sourceType:"recording", createdAt: 1791028800000, updatedAt: 1791028800000, lockVersion: 1 }));
 const analysisColorKeys = value => Object.fromEntries(value.speakers.map(s => [s.id,
@@ -38,6 +40,7 @@ const fixture = window.monBrowserFixture = { calls: [], failSave: false, failPla
     { id: "job-failed", kind: "transcription", state: "failed", completedUnits: 2, totalUnits: 3, errorCode: "engine_failed", outputAnalysisId: null, pauseReason: null, specHash: "b".repeat(64), retryOfJobId: null, attempt: 1 }],
   currentId: analysis.id, previousId: null, candidateVisible: true, candidate, archivedDrafts: {},
 };
+fixture.tags = createTagBackend(id => meetings.some(meeting => meeting.id === id));
 fixture.publishPlaybackTimeline=value=>playbackTimeline.publish(value);
 fixture.releasePlaybackTimeline=owner=>playbackTimeline.release(owner);
 fixture.beginTranscriptionAdmission=(meeting,title,operation)=>transcriptionAdmissions.begin(meeting,title,operation);
@@ -75,6 +78,15 @@ fixture.setUtterances = utterances => { analysis.utterances = structuredClone(ut
 fixture.seedLongMeetingList = () => {
   meetings.push(...Array.from({length:30},(_,index)=>({...structuredClone(meetings[0]),id:`list-fixture-${index}`,title:`一覧スクロール確認 ${index+1}`})));
 };
+// Rename the two stock meetings and append synthetic ones with distinct dates (list-heavy checks).
+fixture.seedMeetings = titles => {
+  const base = structuredClone(meetings[0]);
+  titles.forEach((title, index) => {
+    const row = meetings[index] ?? Object.assign(structuredClone(base), { id: `meeting-${index}`, lockVersion: 1 });
+    row.title = title; row.createdAt = 1791028800000 - index * 86400000 * 2 - index * 1234567;
+    if (!meetings[index]) meetings.push(row);
+  });
+};
 // Selected metadata exposes the real VAD fields without files or model execution.
 fixture.seedSelectedWhisper = () => {
   const entry = { packageId: "44444444-4444-4444-8444-444444444444", modelName: "スクロール検証用Whisper", modelVersion: "1", engine: "whisper.cpp", engineVersion: "test", totalBytes: 33, placementRecorded: true, ready: false, reviewHash: "a".repeat(64), compatibility: null };
@@ -86,6 +98,10 @@ fixture.seedSelectedWhisper = () => {
   fixture.preferences.payload.standard.vadModelPath = "/synthetic/vad.bin";
 };
 fixture.setSpeakers = speakers => { analysis.speakers = structuredClone(speakers); };
+// 話者分離をしていない会議と、話者分離のモデルを選んだ状態。
+fixture.setSpeakersSeparated = value => { analysis.speakersSeparated = value; };
+fixture.selectDiarizationModel = () => Object.assign(fixture.diarizationPreferences.payload.standard,
+  { executablePath: "/synthetic/sherpa", segmentationModelPath: "/synthetic/segmentation.onnx", embeddingModelPath: "/synthetic/embedding.onnx" });
 fixture.seedRegeneration = () => {
   fixture.jobs = []; fixture.regenerationMissingModels=false; fixture.regenerationReadFail=false;
   fixture.analysisFlow={id:crypto.randomUUID(),meetingId:meetings[0].id,stage:"review",lockVersion:1,transcriptionJob:null,diarizationJob:null,errorMessage:null,replacementRequested:false,readyToPublish:false};
@@ -162,6 +178,7 @@ mockIPC(async (command, args) => {
   }
   if (command === "get_ui_preferences" && fixture.uiReadFail) throw Error("模擬表示設定読込失敗");
   if (command === "get_ui_preferences" && fixture.uiPreferences) return structuredClone(fixture.uiPreferences);
+  if (command === "get_storage_write_state" && fixture.writeState) return structuredClone(fixture.writeState);
   const baseline = dataIdleRead(command);
   if (command === "get_ready_analysis_flows" && fixture.analysisFlow?.readyToPublish) return [structuredClone(fixture.analysisFlow)];
   if (baseline !== undefined) return baseline;
@@ -171,7 +188,7 @@ mockIPC(async (command, args) => {
       meetingId, available:true, audioDeleted:fixture.unknownAudioMeetingIds.includes(meetingId) ? null : fixture.deletedAudioMeetingIds.includes(meetingId), blockers:[],
     }));
     case "record_meeting_open_failure": return null;
-    case "get_storage_bootstrap": return {meetingRoot:"/synthetic/meetings",activeMeetingRoot:"/synthetic/meetings",restartRequired:false,modelsRoot:"/synthetic/models",bootstrapPath:"/synthetic/config/bootstrap.json",revision:0,origin:"default",pendingOperationId:null,pendingTarget:null,keptMoves:[]};
+    case "get_storage_bootstrap": return {meetingRoot:"/synthetic/meetings",activeMeetingRoot:"/synthetic/meetings",restartRequired:false,modelsRoot:"/synthetic/models",bootstrapPath:"/synthetic/config/bootstrap.json",revision:0,origin:"default"};
     case "get_minutes_markdown": return null;
     case "get_model_download_guidance": return {pending:false};
     case "dismiss_model_download_guidance": return {pending:false};
@@ -218,6 +235,17 @@ mockIPC(async (command, args) => {
       if(fixture.regenerationLostResponse){fixture.regenerationLostResponse=false;fixture.regenerationReadFail=!!fixture.regenerationUnreadable;throw Error("模擬再生成受付応答喪失");}
       return structuredClone(fixture.analysisFlow);
     }
+    case "separate_speakers": {
+      const request=args.request;
+      if(JSON.stringify(request.expected)!==JSON.stringify(await fixture.regenerationTarget()))throw Error("確認後に文字起こしが変わりました");
+      if(fixture.separationFail)throw Error("模擬話者分離の受付失敗");
+      fixture.separationRequest=structuredClone(request);
+      const job={...fixture.makeNotificationJob({id:"separation-job",kind:"diarization",state:"running",operationId:`flow:${request.operationId}:diarization`})};
+      fixture.jobs=[job];
+      fixture.analysisFlow={id:request.operationId,meetingId:request.meetingId,stage:"diarization",lockVersion:1,transcriptionJob:null,diarizationJob:job,errorMessage:null,replacementRequested:false,readyToPublish:false,speakerSeparation:true};
+      if(fixture.separationLostResponse){fixture.separationLostResponse=false;throw Error("模擬話者分離受付応答喪失");}
+      return structuredClone(fixture.analysisFlow);
+    }
     case "publish_regenerated_transcription": {
       if(fixture.analysisFlow?.id!==args.flowId||fixture.analysisFlow.lockVersion!==args.expectedLockVersion||!fixture.analysisFlow.replacementReady)throw Error("模擬再生成完了対象不一致");
       const target=(await fixture.regenerationTarget()).target;
@@ -239,6 +267,8 @@ mockIPC(async (command, args) => {
       meeting.title=args.title.trim();meeting.lockVersion++;return structuredClone(meeting);
     }
     case "list_meetings": return structuredClone(meetings);
+    case "list_meeting_tags": return fixture.tags.snapshot();
+    case "add_meeting_tag": case "remove_meeting_tag": return fixture.tags.change(command, args.meetingId, args.name);
     case "get_meeting":
       if (fixture.failMeetingRead) throw Error("模擬会議読込失敗");
       return fixture.missingMeetingId === args.id ? null : meetings.find((meeting) => meeting.id === args.id) ?? null;

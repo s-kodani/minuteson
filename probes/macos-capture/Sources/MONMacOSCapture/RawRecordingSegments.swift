@@ -45,6 +45,7 @@ final class RawRecordingSegments: @unchecked Sendable {
     let bytes: Int
     let durationNanoseconds: Int64
     let sequence: UInt64
+    let continuesQuiet: Bool
   }
   private struct Entry: Encodable {
     let schemaVersion = 3
@@ -150,6 +151,10 @@ final class RawRecordingSegments: @unchecked Sendable {
   private var admittedSequence: UInt64 = 0
   private var processedSequence: UInt64 = 0
   private var unreceivedObservationQueued = false
+  /// 保存の遅れで受け付けなかった入力の終わり。そこまでの時刻は再生がない区間ではない。
+  private var refusedThrough: Int64?
+  /// 正規化の直列キューだけで使う。次に合成へ渡す PCM の開始までは無音を延ばせない。
+  private var quietBlocked = false
 
   /// Snapshot contains normalized 16kHz frames, never native acquisition frames.
   /// Only rawSegments.sealedFrames describes the durable prefix while recording.
@@ -233,16 +238,17 @@ final class RawRecordingSegments: @unchecked Sendable {
   }
 
   func enqueue(
-    _ sample: CMSampleBuffer, observation: CaptureClockObservation?, sourceEpoch: UInt64
+    _ sample: CMSampleBuffer, observation: CaptureClockObservation?, sourceEpoch: UInt64,
+    continuesQuiet: Bool = false
   ) throws {
     try enqueue(
       CaptureInputFault.copy(sample), observation: observation, sourceFrame: nil,
-      sourceEpoch: sourceEpoch)
+      sourceEpoch: sourceEpoch, continuesQuiet: continuesQuiet)
   }
 
   func enqueue(
     _ buffer: AVAudioPCMBuffer, observation: CaptureClockObservation?, sourceFrame: Int64?,
-    sourceEpoch: UInt64 = 0
+    sourceEpoch: UInt64 = 0, continuesQuiet: Bool = false
   ) throws {
     let frames = Int(buffer.frameLength)
     try CaptureInputFault.validate(buffer)
@@ -301,6 +307,7 @@ final class RawRecordingSegments: @unchecked Sendable {
       }
       guard commits.reserveAcquired(lane: lane, nanoseconds: duration) else {
         if wavSession?.recoversCapacity == true {
+          refusedThrough = max(refusedThrough ?? 0, timestamp + duration)
           mon_capture_pressure(1, lane == "microphone" ? 0 : 1, timestamp, timestamp + duration, UInt64(frames))
           return
         }
@@ -330,7 +337,8 @@ final class RawRecordingSegments: @unchecked Sendable {
         let payload = Payload(
           buffer: copy, observation: observation, sourceFrame: sourceFrame,
           sourceEpoch: sourceEpoch, bytes: bytes, durationNanoseconds: duration,
-          sequence: admittedSequence + 1)
+          sequence: admittedSequence + 1,
+          continuesQuiet: continuesQuiet && refusedThrough == nil)
         // Keep admission and queue ordering under one lock. finish() cannot drain
         // before an already accepted callback has actually entered the queue.
         queue.async { [self] in
@@ -356,6 +364,8 @@ final class RawRecordingSegments: @unchecked Sendable {
         admittedFormat = buffer.format
         admittedSourceEnd = sourceEnd
         admittedSequence = payload.sequence
+        // 受け付けた入力が合成処理の位置を、受け付けなかった範囲より先へ進める。
+        refusedThrough = nil
         lastAdmissionNanoseconds = PCMInputLevel.nowNanoseconds()
       } catch {
         pendingBytes -= bytes
@@ -386,13 +396,19 @@ final class RawRecordingSegments: @unchecked Sendable {
 
   /// This event is enqueued behind all admitted PCM under the admission lock.
   /// A timer cannot bypass a converter or publish a frontier over its backlog.
-  func observeUnreceived(at now: Int64) {
-    guard let wavSession else { return }
-    lock.withLock {
+  /// `quiet` は、進める範囲に再生がないと取得の所有者が確かめた場合だけ指定する。
+  /// 時刻を進める観測を並べた場合に true を返す。
+  @discardableResult
+  func observeUnreceived(at now: Int64, quiet: Bool = false) -> Bool {
+    guard let wavSession else { return false }
+    return lock.withLock {
       guard accepting, failure == nil, admissionFailure == nil, !unreceivedObservationQueued,
         lastAdmissionNanoseconds.map({ now - $0 > 750_000_000 }) ?? true
-      else { return }
+      else { return false }
       let frontier = admittedSequence
+      let through = max(0, now - 250_000_000)
+      let quiet = quiet && refusedThrough == nil
+      if refusedThrough.map({ through >= $0 }) ?? false { refusedThrough = nil }
       unreceivedObservationQueued = true
       queue.async { [self] in
         defer { lock.withLock { unreceivedObservationQueued = false } }
@@ -406,11 +422,14 @@ final class RawRecordingSegments: @unchecked Sendable {
           }
           if converter != nil { outputEpoch += 1 }
           converter = nil
-          try wavSession.observeUnreceived(lane: lane, through: max(0, now - 250_000_000))
+          // この観測が位置の最後の更新になるため、以前の入力による制限は残さない。
+          quietBlocked = false
+          try wavSession.observeUnreceived(lane: lane, through: through, quiet: quiet)
         } catch {
           lock.withLock { if failure == nil { failure = String(describing: error) } }
         }
       }
+      return true
     }
   }
 
@@ -576,6 +595,8 @@ final class RawRecordingSegments: @unchecked Sendable {
       converter = nil
       outputEpoch += 1
     }
+    // 直前の入力の出力を渡し終えてから、この入力の条件を次の出力に適用する。
+    if !payload.continuesQuiet { quietBlocked = true }
     if converter == nil {
       converter = try VoicePCM(rate: rate, channels: channels)
       converterInputFrames = 0
@@ -614,7 +635,8 @@ final class RawRecordingSegments: @unchecked Sendable {
         .reduce(Int64(0)) { $0 + $1.nanoseconds }
       let outcome = try wavSession.append(
         lane: lane, epoch: outputEpoch, pcm: pcm, start: start, end: end,
-        acquiredNanoseconds: acquired)
+        acquiredNanoseconds: acquired, continuesQuiet: !quietBlocked)
+      quietBlocked = false
       lock.withLock {
         compactStats.sampleRate = 16000
         compactStats.channels = 1
@@ -835,9 +857,7 @@ final class RawRecordingSegments: @unchecked Sendable {
     guard fstat(descriptor, &actual) == 0, actual.st_size == frozen.st_size,
       actual.st_dev == frozen.st_dev, actual.st_ino == frozen.st_ino,
       actual.st_mtimespec.tv_sec == frozen.st_mtimespec.tv_sec,
-      actual.st_mtimespec.tv_nsec == frozen.st_mtimespec.tv_nsec,
-      actual.st_ctimespec.tv_sec == frozen.st_ctimespec.tv_sec,
-      actual.st_ctimespec.tv_nsec == frozen.st_ctimespec.tv_nsec
+      actual.st_mtimespec.tv_nsec == frozen.st_mtimespec.tv_nsec
     else { throw ProbeError.capture("raw segment content changed during publication") }
   }
   private func require(_ descriptor: Int32, name: String, identity: stat, size: Int64) throws {

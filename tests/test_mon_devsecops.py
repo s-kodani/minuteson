@@ -18,6 +18,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -33,12 +34,15 @@ import mon_macos_release as mac
 import mon_release as release
 import mon_main_build as main_build
 import mon_store_provenance as provenance
-import mon_updater_artifacts as updater
 import mon_release_artifacts as artifacts
 import mon_security as security
 import mon_store_submission as store
 
 SHA = "1" * 40
+RUNTIME_PUBLISHER = "./.github/workflows/windows-runtime-cache.yml"
+RUNTIME_PUBLISHER_PERMISSIONS = {
+    "actions": "read", "contents": "read", "attestations": "write", "id-token": "write",
+}
 
 
 def versions(name):
@@ -129,9 +133,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual(set(workflow['jobs']['candidate']['needs']), {'guard', 'ci', 'security', 'macos-sign'})
         cache = workflow['jobs']['windows-runtime-cache']
         self.assertEqual(set(cache['needs']), {'guard', 'ci'})
-        self.assertEqual(cache['permissions'], {
-            'actions': 'read', 'contents': 'read', 'attestations': 'write', 'id-token': 'write',
-        })
+        self.assertEqual(cache['permissions'], RUNTIME_PUBLISHER_PERMISSIONS)
+        self.assertEqual(cache['uses'], RUNTIME_PUBLISHER)
         self.assertNotIn('publish', workflow['jobs'])
         for name in ('macos-sign', 'candidate'):
             self.assertEqual(workflow['jobs'][name]['steps'][0]['with']['ref'], '${{ github.sha }}')
@@ -151,7 +154,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
                 run.assert_not_called()
         for dirty, contained in ((True, True), (False, False), (False, True)):
             calls = []
-            def run(args, **kwargs):
+            def run(args, *, calls=calls, contained=contained, dirty=dirty, **kwargs):
                 calls.append(args)
                 return subprocess.CompletedProcess(args, 0 if args[1] != 'merge-base' or contained else 1,
                                                    ' M unreviewed.py' if args[1] == 'status' and dirty else '')
@@ -184,7 +187,8 @@ class DesktopWorkflowTests(unittest.TestCase):
         value = re.sub(r"\b(?:inputs|github|runner|env|steps|matrix)(?:\.[A-Za-z_][A-Za-z_0-9-]*)+",
                        lambda match: repr(context[match[0]]), value)
         value = value.replace("&&", " and ").replace("||", " or ")
-        return eval(value, {"__builtins__": {}}, {"always": lambda: True, "success": lambda: True})
+        return eval(value, {"__builtins__": {}},
+                    {"always": lambda: True, "success": lambda: True, "false": False, "true": True})
 
     def native_steps(self, event="pull_request", full=False, suite="", operating_system="Windows", rust_cache_hit=False,
                      build_release=False, workflow="Desktop platform validation", seed_runtime_cache=False,
@@ -230,6 +234,39 @@ class DesktopWorkflowTests(unittest.TestCase):
                 for steps in (capture, updater):
                     self.assertIn("Rust formatting", steps)
                     self.assertNotIn("Quick native Rust tests without packaged resources", steps)
+
+    def test_desktop_scope_runs_clippy_with_warnings_denied_on_both_systems(self):
+        command = "cargo clippy --workspace --all-targets --locked -- -D warnings"
+        for operating_system in ("Windows", "macOS"):
+            with self.subTest(os=operating_system):
+                for scope, expected in (("desktop", True), ("capture", False), ("updater", False)):
+                    commands = [step.get("run", "") for step in self.native_steps(
+                        operating_system=operating_system, native_scope=scope)]
+                    self.assertEqual(command in commands, expected, scope)
+        for job in ("browser", "native"):
+            toolchains = [step for step in self.workflow["jobs"][job]["steps"]
+                          if step.get("uses", "").startswith("dtolnay/rust-toolchain@")]
+            self.assertTrue(toolchains)
+            if job == "native":
+                for step in toolchains:
+                    self.assertEqual(step["with"]["components"], "rustfmt, clippy")
+
+    def test_python_and_typescript_lint_run_in_ci_with_pinned_tools(self):
+        repository = Path(__file__).resolve().parents[1]
+        python_steps = self.workflow["jobs"]["python"]["steps"]
+        install = next(step for step in python_steps if "requirements-lint.txt" in step.get("run", ""))
+        lint = next(step for step in python_steps if step.get("name") == "Python lint (ruff)")
+        self.assertLess(python_steps.index(install), python_steps.index(lint))
+        self.assertEqual(lint["run"], "ruff check tools tests")
+        requirements = (repository / "tools/requirements-lint.txt").read_text(encoding="utf8")
+        self.assertRegex(requirements, r"(?m)^ruff==\d+\.\d+\.\d+ \\$")
+        self.assertIn("--hash=sha256:", requirements)
+        browser = {step.get("name"): step for step in self.workflow["jobs"]["browser"]["steps"]}
+        self.assertIn("npm run lint", browser["Frontend lint, tests and build"]["run"])
+        manifest = json.loads((repository / "app/package.json").read_text(encoding="utf8"))
+        for name in ("eslint", "@eslint/js", "typescript-eslint", "globals"):
+            self.assertRegex(manifest["devDependencies"][name], r"^\d+\.\d+\.\d+$", name)
+        self.assertEqual(manifest["scripts"]["lint"], "eslint .")
 
     def test_native_cache_is_exact_and_only_successful_trusted_main_jobs_save(self):
         context = {"github.ref": "refs/heads/main", "github.workflow": "Desktop platform validation",
@@ -290,16 +327,69 @@ class DesktopWorkflowTests(unittest.TestCase):
             full=True, ref='refs/pull/42/merge', seed_runtime_cache=True)]
         self.assertIn(restore, pr)
         self.assertNotIn(upload, pr)
-        for status in ('built', 'verified'):
-            main = [step.get('name') for step in self.native_steps(
-                event='workflow_dispatch', full=True, workflow='Release candidate', seed_runtime_cache=True, build_release=True,
-                runtime_cache_status=status, source_ref=SHA)]
-            self.assertIn(restore, main)
-            self.assertEqual(upload in main, status == 'built')
-        nightly = [step.get('name') for step in self.native_steps(
-            event='schedule', full=True, workflow='Desktop full validation', seed_runtime_cache=True, source_ref=SHA)]
-        self.assertIn(restore, nightly)
-        self.assertNotIn(upload, nightly)
+        stage = 'Stage the newly built Windows runtime for attestation'
+        producers = (('workflow_dispatch', 'Release candidate'), ('schedule', 'Desktop full validation'),
+                     ('workflow_dispatch', 'Desktop full validation'))
+        for event, workflow in producers:
+            seed = dict(event=event, full=True, workflow=workflow, seed_runtime_cache=True, source_ref=SHA)
+            for status in ('built', 'verified'):
+                main = [step.get('name') for step in self.native_steps(**seed, runtime_cache_status=status)]
+                self.assertIn(restore, main)
+                for name in (stage, upload):
+                    self.assertEqual(name in main, status == 'built', (event, workflow, status, name))
+            for change in ({'ref': 'refs/heads/feature'}, {'source_ref': '2' * 40}, {'seed_runtime_cache': False},
+                           {'operating_system': 'macOS'}):
+                names = [step.get('name') for step in self.native_steps(**{**seed, **change})]
+                self.assertNotIn(stage, names, (event, workflow, change))
+                self.assertNotIn(upload, names, (event, workflow, change))
+        for event, workflow in (('schedule', 'Release candidate'), ('push', 'Desktop full validation'),
+                                ('pull_request', 'Desktop full validation'), ('push', 'Main build'),
+                                ('workflow_dispatch', 'Desktop platform validation')):
+            names = [step.get('name') for step in self.native_steps(
+                event=event, full=True, workflow=workflow, seed_runtime_cache=True, source_ref=SHA)]
+            self.assertNotIn(upload, names, (event, workflow))
+
+    def test_only_trusted_main_runs_publish_the_windows_runtime_cache(self):
+        workflows = {path.name: yaml.safe_load(path.read_text(encoding='utf8'))
+                     for path in (release.ROOT / '.github/workflows').glob('*.yml')}
+        publisher = workflows['windows-runtime-cache.yml']
+        # Only a caller can start the signing workflow.
+        self.assertEqual(set(publisher.get('on', publisher.get(True))), {'workflow_call'})
+        self.assertEqual(publisher['permissions'], {'contents': 'read'})
+        self.assertEqual(set(publisher['jobs']), {'publish'})
+        job = publisher['jobs']['publish']
+        self.assertEqual(job['permissions'], RUNTIME_PUBLISHER_PERMISSIONS)
+        # The signing job never runs repository code.
+        self.assertFalse(any(step.get('uses', '').startswith('actions/checkout@') for step in job['steps']))
+        trusted = {'github.ref': 'refs/heads/main', 'github.event_name': 'schedule',
+                   'github.event.repository.private': False, 'github.event.repository.fork': False}
+        for event in ('schedule', 'workflow_dispatch'):
+            self.assertTrue(self.expression(job['if'], {**trusted, 'github.event_name': event}), event)
+        for change in ({'github.ref': 'refs/heads/feature'}, {'github.ref': 'refs/pull/1/merge'},
+                       {'github.event_name': 'pull_request'}, {'github.event_name': 'pull_request_target'},
+                       {'github.event_name': 'push'}, {'github.event.repository.private': True},
+                       {'github.event.repository.fork': True}):
+            self.assertFalse(self.expression(job['if'], {**trusted, **change}), change)
+
+        callers = {(name, identifier) for name, workflow in workflows.items()
+                   for identifier, caller in workflow['jobs'].items() if caller.get('uses') == RUNTIME_PUBLISHER}
+        self.assertEqual(callers, {('release-build.yml', 'windows-runtime-cache'),
+                                   ('desktop-daily.yml', 'windows-runtime-cache')})
+        writers = {(name, identifier) for name, workflow in workflows.items()
+                   for identifier, writer in workflow['jobs'].items()
+                   if (writer.get('permissions') or {}).get('attestations') == 'write'}
+        self.assertEqual(writers, callers | {('release-build.yml', 'candidate'), ('windows-runtime-cache.yml', 'publish')})
+        for name, workflow in workflows.items():
+            self.assertNotIn('write', str((workflow.get('permissions') or {}).get('attestations')), name)
+
+        nightly = workflows['desktop-daily.yml']
+        self.assertEqual(set(nightly.get('on', nightly.get(True))), {'schedule', 'workflow_dispatch'})
+        self.assertTrue(nightly['jobs']['validate']['with']['seed_windows_runtime_cache'])
+        self.assertNotIn('permissions', nightly['jobs']['validate'])
+        cache = nightly['jobs']['windows-runtime-cache']
+        self.assertEqual(cache['needs'], 'validate')
+        self.assertEqual(cache['permissions'], RUNTIME_PUBLISHER_PERMISSIONS)
+        self.assertNotIn('if', cache)
 
     def test_windows_resources_and_all_native_checks_precede_both_package_flavors(self):
         steps = self.native_steps(event='workflow_call', full=True, package_qa=True)
@@ -331,7 +421,7 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.assertEqual(commands.count('tauri:windows:store:build'), 1)
         self.assertLess(commands.index('collect --flavor windows'), commands.index('tauri:windows:store:build'))
         self.assertIn('--suite full', commands)
-        self.assertNotIn('--all-targets', commands)
+        self.assertNotRegex(commands, r'mon_ci_native_tests\.py[^\n]*--all-targets')
         uploads = [step['with'] for step in steps if step.get('uses', '').startswith('actions/upload-artifact@')]
         for name in ('release-windows', 'release-store'):
             upload = next(item for item in uploads if item['name'] == name)
@@ -390,7 +480,8 @@ class DesktopWorkflowTests(unittest.TestCase):
     def test_required_browser_check_failure_cannot_be_masked_by_a_later_success(self):
         cases = (
             ('Check generated command contracts', 'python tools/mon_contracts.py --check', 'python tools/mon_model_catalog.py --check'),
-            ('Frontend tests and build', 'npm test', 'npm run build'),
+            ('Frontend lint, tests and build', 'npm run lint', 'npm test'),
+            ('Frontend lint, tests and build', 'npm test', 'npm run build'),
         )
         for name, check, later in cases:
             with self.subTest(step=name):
@@ -401,12 +492,69 @@ class DesktopWorkflowTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertNotIn('incorrectly continued', result.stdout)
 
+    def test_windows_browser_tests_run_in_two_shards_and_the_one_time_checks_run_once_per_os(self):
+        job = self.workflow['jobs']['browser']
+        self.assertEqual(job['name'], 'browser (${{ matrix.label }})')
+        include = job['strategy']['matrix']['include']
+        shards = {}
+        for entry in include:
+            shards.setdefault(entry['os'], []).append(entry)
+        self.assertEqual({name: sorted(entry['shard'] for entry in entries) for name, entries in shards.items()},
+                         {'macos-15': ['1/1'], 'windows-2022': ['1/2', '2/2']})
+        self.assertEqual(len({entry['label'] for entry in include}), len(include))
+        self.assertEqual(len({entry['suffix'] for entry in include}), len(include))
+        for entries in shards.values():
+            # Each OS runs its shared checks exactly once, in the first shard.
+            primary = [entry['shard'] for entry in entries if entry['primary']]
+            self.assertEqual(primary, [next(entry['shard'] for entry in entries if entry['shard'].startswith('1/'))])
+        steps = {step.get('name'): step for step in job['steps']}
+        for name in ('Check generated command contracts', 'Check generated IPC types and validators',
+                     'Check application permissions and platform configuration',
+                     'Dependency notice generation tests', 'Installer identity and safe publication tests',
+                     'Frontend lint, tests and build'):
+            self.assertEqual(steps[name]['if'], 'matrix.primary', name)
+        for name in ('Install frontend dependencies', 'Install browser engine'):
+            self.assertNotIn('primary', str(steps[name].get('if', '')), name)
+        runs = [step for step in job['steps'] if 'test:browser' in step.get('run', '')]
+        self.assertEqual(len(runs), 2)
+        for step in runs:
+            self.assertEqual(step['env']['MON_BROWSER_SHARD'], '${{ matrix.shard }}')
+            self.assertIn('--shard "$MON_BROWSER_SHARD"', step['run'])
+        for step in job['steps']:
+            if step.get('uses', '').startswith('actions/cache/save@'):
+                self.assertIn('matrix.primary', step['if'])
+            if step.get('uses', '').startswith('actions/upload-artifact@'):
+                self.assertIn('matrix.suffix', step['with']['name'])
+
+    def assert_nextest_installed_before_native_tests(self, steps):
+        install, = [index for index, step in enumerate(steps)
+                    if step.get("uses", "").startswith("taiki-e/install-action@")]
+        first = next(index for index, step in enumerate(steps) if "mon_ci_native_tests.py" in step.get("run", ""))
+        self.assertLess(install, first)
+
+    def test_nextest_comes_from_the_commit_pinned_action_at_the_configured_version(self):
+        config = tomllib.loads((release.ROOT / ".config/nextest.toml").read_text(encoding="utf-8"))
+        version = config["nextest-version"]
+        jobs = self.workflow["jobs"]
+        for name in ("python", "native"):
+            with self.subTest(job=name):
+                step, = [item for item in jobs[name]["steps"]
+                         if item.get("uses", "").startswith("taiki-e/install-action@")]
+                self.assertRegex(step["uses"], r"\Ataiki-e/install-action@[0-9a-f]{40}\Z")
+                # No fallback: only the checksummed release listed by the pinned action.
+                self.assertEqual(step["with"], {"tool": f"cargo-nextest@{version}", "fallback": "none"})
+        python = [step.get("uses", "") + step.get("run", "") for step in jobs["python"]["steps"]]
+        self.assertLess(next(index for index, text in enumerate(python) if "install-action" in text),
+                        next(index for index, text in enumerate(python) if "unittest discover -s tests -v" in text))
+
     def test_pr_and_main_keep_quick_rust_and_validate_native_capture_on_both_platforms(self):
         for event in ("pull_request", "push"):
             for operating_system in ("Windows", "macOS"):
                 with self.subTest(event=event, os=operating_system):
                     commands = self.native_commands(event=event, operating_system=operating_system)
-                    self.assertIn("--suite quick --processes 2 --threads 4", commands)
+                    self.assertIn("--suite quick --threads 8", commands)
+                    self.assert_nextest_installed_before_native_tests(
+                        self.native_steps(event=event, operating_system=operating_system))
                     self.assertIn("--timings-json", commands)
                     for excluded in ("tauri:windows:qa:build", "tauri:windows:store:build", "--swift-fixture",
                                      "--suite full"):
@@ -444,6 +592,9 @@ class DesktopWorkflowTests(unittest.TestCase):
             self.assertIn("build-core.sh", macos)
             self.assertIn("swift test", macos)
             self.assertIn("--suite full --swift-fixture", macos)
+            for operating_system in ("Windows", "macOS"):
+                self.assert_nextest_installed_before_native_tests(
+                    self.native_steps(event, full, suite, operating_system))
             self.assertNotIn("--suite quick", windows + macos)
             self.assertNotIn("--processes", windows + macos)
             self.assertNotIn("--threads", windows + macos)
@@ -638,6 +789,10 @@ class SecurityPolicyTests(unittest.TestCase):
         paths = (
             'app/src-tauri/src/storage/backup/scratch.rs',
             'app/src-tauri/src/generation.rs',
+            'crates/mon-admission/src/data_maintenance.rs',
+            'crates/mon-model-download/src/model_download.rs',
+            'crates/mon-history/src/migration.rs',
+            'crates/mon-integration-tests/src/storage_integration_tests/real_admission.rs',
             'app/src-tauri/release-entitlements/Info.plist',
             'app/src-tauri/release-entitlements/main.plist',
             'probes/macos-capture/Package.swift',
@@ -730,20 +885,21 @@ class SecurityPolicyTests(unittest.TestCase):
             scope.security_pr_plan(values, [(status, css)])
             self.assertTrue(values['has_codeql'])
 
-    def test_pr_codeql_runs_languages_on_both_sides_of_boundaries(self):
+    def test_pr_codeql_runs_boundary_languages_except_rust_and_swift(self):
+        every_pr_language = {"actions", "javascript-typescript", "python", "c-cpp"}
         cases = {
-            "app/src/ipc.ts": {"javascript-typescript", "rust"},
-            "app/src-tauri/permissions/application.toml": {"javascript-typescript", "rust"},
-            "app/src-tauri/src/voice/commands.rs": {"javascript-typescript", "rust"},
-            "app/src-tauri/src/storage/analysis.rs": {"rust"},
-            "crates/mon-update-verify/src/main.rs": {"rust"},
-            "probes/windows-capture/wav_mixer_tests.cpp": {"rust", "c-cpp"},
-            "probes/macos-capture/Sources/MONMacOSCapture/App.swift": {"rust", "swift"},
-            "crates/mon-capture-ffi/src/lib.rs": {"javascript-typescript", "rust", "c-cpp", "swift"},
-            "Cargo.lock": {"rust", "c-cpp", "swift", "javascript-typescript"},
-            "app/package-lock.json": set(scope.LANGUAGES),
-            ".github/workflows/security.yml": set(scope.LANGUAGES),
-            "unclassified/path": set(scope.LANGUAGES),
+            "app/src/ipc.ts": {"javascript-typescript"},
+            "app/src-tauri/permissions/application.toml": {"javascript-typescript"},
+            "app/src-tauri/src/voice/commands.rs": {"javascript-typescript"},
+            "app/src-tauri/src/storage/analysis.rs": set(),
+            "crates/mon-update-verify/src/main.rs": set(),
+            "probes/windows-capture/wav_mixer_tests.cpp": {"c-cpp"},
+            "probes/macos-capture/Sources/MONMacOSCapture/App.swift": set(),
+            "crates/mon-capture-ffi/src/lib.rs": {"javascript-typescript", "c-cpp"},
+            "Cargo.lock": {"javascript-typescript", "c-cpp"},
+            "app/package-lock.json": every_pr_language,
+            ".github/workflows/security.yml": every_pr_language,
+            "unclassified/path": every_pr_language,
         }
         for path, expected in cases.items():
             with self.subTest(path=path):
@@ -751,7 +907,89 @@ class SecurityPolicyTests(unittest.TestCase):
                 dependencies_before = values['dependencies']
                 scope.security_pr_plan(values, [('M', path)])
                 self.assertEqual({job['language'] for job in values['codeql']['include']}, expected)
+                self.assertEqual(values['has_codeql'], bool(expected))
                 self.assertEqual(values['dependencies'], dependencies_before)
+
+    def run_security_scope(self, changes, *, event='pull_request', full=False, source_ref=''):
+        """Run the scope program with the environment that security.yml gives this event."""
+        workflow = yaml.safe_load((release.ROOT / '.github/workflows/security.yml').read_text(encoding='utf-8'))
+        classifier = next(step for step in workflow['jobs']['changes']['steps'] if step.get('id') == 'scope')
+        context = {'inputs.full': full, 'inputs.source_ref': source_ref, 'github.event_name': event,
+                   'github.ref': 'refs/pull/1/merge' if event == 'pull_request' else 'refs/heads/main'}
+        environment = {
+            key: str(DesktopWorkflowTests.expression(classifier['env'][key], context)).lower()
+            for key in ('MON_FULL', 'MON_MAIN', 'MON_SECURITY_PR')
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            output, summary = Path(temporary) / 'output', Path(temporary) / 'summary'
+            environment.update(MON_BASE=SHA, MON_DESKTOP='false', MON_DESKTOP_PR='false',
+                               GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=str(summary))
+            names = None if changes is None else [path for _, path in changes]
+            with patch.dict(os.environ, environment), \
+                    patch.object(scope, 'pr_changes', return_value=changes), \
+                    patch.object(scope, 'changed_paths', return_value=names):
+                scope.main()
+            values = {key: json.loads(value) for key, value in
+                      (line.split('=', 1) for line in output.read_text().splitlines())}
+            text = summary.read_text(encoding='utf-8') if summary.is_file() else ''
+        return values, {job['language'] for job in values['codeql']['include']}, text
+
+    def test_pr_summary_names_omitted_languages_and_the_gate_accepts_the_plan(self):
+        workflow = yaml.safe_load((release.ROOT / '.github/workflows/security.yml').read_text(encoding='utf-8'))
+        script = '\n'.join(workflow['jobs']['gate']['steps'][0]['run'].splitlines()[1:-1])
+        cases = (
+            ('crates/mon-processing/src/generation.rs', set(), 'rust'),
+            ('probes/macos-capture/Sources/MONMacOSCapture/App.swift', set(), 'rust, swift'),
+            ('app/src/ipc.ts', {'javascript-typescript'}, 'rust'),
+            ('.github/workflows/security.yml',
+             {'actions', 'javascript-typescript', 'python', 'c-cpp'}, 'rust, swift'),
+            ('app/src/style.css', {'javascript-typescript'}, None),
+            ('tools/mon_release.py', {'python'}, None),
+        )
+        for path, expected, omitted in cases:
+            with self.subTest(path=path):
+                values, languages, summary = self.run_security_scope([('M', path)])
+                self.assertEqual(languages, expected)
+                self.assertEqual(values['has_codeql'], bool(expected))
+                if omitted:
+                    self.assertIn(f'{omitted} omitted on PRs (analyzed by main pushes, nightly and manual runs)',
+                                  summary)
+                    self.assertNotIn('No code changes', summary)
+                else:
+                    self.assertNotIn('omitted on PRs', summary)
+                results = {'MON_CHANGES': 'success', 'MON_POLICY': 'success', 'MON_DOCS': 'success',
+                           'MON_CODEQL': 'success' if expected else 'skipped',
+                           'MON_HAS_CODEQL': str(values['has_codeql']).lower(), 'MON_PRIVATE': 'false'}
+                with patch.dict(os.environ, results):
+                    exec(compile(script, 'security-gate', 'exec'), {})
+
+    def test_pr_without_a_diff_selects_every_pr_language(self):
+        values, languages, summary = self.run_security_scope(None)
+        self.assertEqual(languages, {'actions', 'javascript-typescript', 'python', 'c-cpp'})
+        self.assertTrue(values['dependencies'])
+        self.assertIn('Diff unavailable: all PR CodeQL languages selected', summary)
+        self.assertIn('rust, swift omitted on PRs', summary)
+
+    def test_main_nightly_and_manual_security_runs_keep_all_six_languages(self):
+        every_language = {'actions', 'javascript-typescript', 'python', 'rust', 'c-cpp', 'swift'}
+        runs = (
+            ('main push', {'event': 'push', 'source_ref': SHA}),
+            ('nightly', {'event': 'schedule', 'full': True, 'source_ref': SHA}),
+            ('manual', {'event': 'workflow_dispatch'}),
+            ('release candidate', {'event': 'workflow_dispatch', 'full': True, 'source_ref': SHA}),
+        )
+        paths = (
+            'crates/mon-processing/src/generation.rs',
+            'probes/macos-capture/Sources/MONMacOSCapture/App.swift',
+            'app/src/ipc.ts', 'app/src/style.css', '.github/workflows/security.yml',
+        )
+        for run, arguments in runs:
+            for path in paths:
+                with self.subTest(run=run, path=path):
+                    values, languages, summary = self.run_security_scope([('M', path)], **arguments)
+                    self.assertEqual(languages, every_language)
+                    self.assertTrue(values['has_codeql'])
+                    self.assertNotIn('omitted on PRs', summary)
 
     def test_security_workflow_uses_pr_selection_and_exact_sha_for_sarif_upload(self):
         workflow = yaml.safe_load((release.ROOT / '.github/workflows/security.yml').read_text(encoding='utf-8'))
@@ -762,10 +1000,27 @@ class SecurityPolicyTests(unittest.TestCase):
                        if step.get('uses', '').startswith('github/codeql-action/analyze@'))
         self.assertEqual(analyze['with']['upload'], "${{ inputs.source_ref == '' || inputs.source_ref == github.sha }}")
 
+    def test_desktop_browser_selection_names_real_suites_and_greps_exactly_them(self):
+        # Playwright's --grep silently ignores an alternative that matches no test.
+        names = json.loads(subprocess.run(
+            ["node", "--input-type=module", "-e",
+             "import { browserSuites } from './app/tests/browser-suites.mjs';"
+             "console.log(JSON.stringify(browserSuites.map(([name]) => name)))"],
+            cwd=release.ROOT, capture_output=True, check=True, encoding="utf-8").stdout)
+        listed = {*scope.BROWSER_SMOKE, *(suite for suites in scope.FOCUSED_BROWSER.values() for suite in suites)}
+        self.assertEqual(listed - set(names), set())
+        for path in scope.FOCUSED_BROWSER:
+            with self.subTest(path=path):
+                plan, _ = scope.desktop_plan(scope.select([path]), [("M", path)])
+                # Playwright matches --grep against "<project> <file> <title>".
+                selected = {name for name in names
+                            if re.search(plan["browser_grep"], f"chromium regression.spec.mjs {name}")}
+                self.assertEqual(selected, set(plan["browser_suites"]))
+
     def test_desktop_full_does_not_use_pr_subset(self):
         checks = scope.select([], full=True)
         plan, _ = scope.desktop_plan(checks, None)
-        self.assertEqual(plan['browser_suites'], ())
+        self.assertEqual((plan['browser_suites'], plan['browser_grep']), ((), '.*'))
         self.assertEqual(plan['native_matrix']['include'],
                          [{'os': os, 'scope': 'desktop'} for os in scope.NATIVE_OS])
 
@@ -786,12 +1041,12 @@ class SecurityPolicyTests(unittest.TestCase):
             self.assertIn("Diff unavailable", summary.read_text())
 
 
-class RustShadowScopeTests(unittest.TestCase):
+class RustSelectionScopeTests(unittest.TestCase):
     def run_scope(self, changes, **environment):
         with tempfile.TemporaryDirectory() as temporary, chdir(temporary):
             root = Path(temporary)
             values = {"MON_BASE": SHA, "MON_FULL": "false", "MON_MAIN": "false", "MON_DESKTOP": "true",
-                      "MON_DESKTOP_PR": "true", "MON_RUST_SHADOW": "true", "MON_SECURITY_PR": "false",
+                      "MON_DESKTOP_PR": "true", "MON_RUST_SELECTION": "true", "MON_SECURITY_PR": "false",
                       "GITHUB_OUTPUT": str(root / "output.txt"), "GITHUB_STEP_SUMMARY": str(root / "summary"),
                       **environment}
             with patch.dict(os.environ, values), patch.object(scope, "pr_changes", return_value=changes), \
@@ -799,100 +1054,212 @@ class RustShadowScopeTests(unittest.TestCase):
                 scope.main()
             outputs = dict(line.split("=", 1) for line in (root / "output.txt").read_text().splitlines())
             outputs = {key: json.loads(value) for key, value in outputs.items()}
-            plan = root / "output/rust-shadow/plan.json"
             summary = root / "summary"
-            return (outputs, json.loads(plan.read_text()) if plan.is_file() else None,
-                    summary.read_text(encoding="utf-8") if summary.is_file() else "")
+            return outputs, summary.read_text(encoding="utf-8") if summary.is_file() else ""
 
-    def test_pr_records_a_plan_without_narrowing_the_planned_checks(self):
+    def test_pr_plans_the_rust_packages_without_narrowing_the_planned_jobs(self):
         change = [("M", "crates/mon-processing/src/generation.rs"), ("M", "docs/guides/testing.md")]
-        outputs, plan, summary = self.run_scope(change)
-        # This directory is not a checkout, so the advisory plan keeps everything.
-        self.assertEqual((outputs["rust_shadow"]["mode"], outputs["rust_shadow"]["selection"]), ("shadow", "all"))
-        self.assertEqual(plan["changes"], [["M", "crates/mon-processing/src/generation.rs"]])
-        self.assertEqual(plan["baseSha"], SHA)
+        outputs, summary = self.run_scope(change)
+        # This directory is not a checkout, so the plan falls back to every package.
+        self.assertEqual(outputs["rust_selection"]["selection"], "all")
+        self.assertEqual(outputs["rust_selection"]["baseSha"], SHA)
+        self.assertEqual(outputs["rust_selection"]["candidatePackages"], [])
+        self.assertNotIn("mode", outputs["rust_selection"])
         self.assertEqual(outputs["native_matrix"]["include"],
                          [{"os": label, "scope": "desktop"} for label in scope.NATIVE_OS])
-        self.assertIn("### Rust quick shadow plan", summary)
+        self.assertIn("### Rust quick test selection", summary)
         # Tests outside Cargo's graph read Rust sources.
         self.assertEqual((outputs["python"], outputs["frontend"], outputs["browser"]), (True, True, False))
 
-    def test_shadow_prs_keep_checks_for_inputs_outside_the_cargo_graph(self):
+    def test_prs_keep_checks_for_inputs_outside_the_cargo_graph(self):
         for name in ("app/tests/fixtures/model-license-llama-b11960-macos.json",
                      "tests/contracts/model-recipes.json", "tests/fixtures/audio-import/manifest.json"):
             with self.subTest(name=name):
                 self.assertTrue((release.ROOT / name).parent.is_dir())
-                outputs, _, _ = self.run_scope([("M", name)])
+                outputs, _ = self.run_scope([("M", name)])
                 self.assertTrue(outputs["native"])
                 self.assertEqual(len(outputs["native_matrix"]["include"]), 2)
         # Their reviewed guidance file stays a documentation change.
-        outputs, _, _ = self.run_scope([("M", "tests/fixtures/audio-import/README.md")])
+        outputs, _ = self.run_scope([("M", "tests/fixtures/audio-import/README.md")])
         self.assertFalse(outputs["native"])
         for name in ("Cargo.lock", ".cargo/config.toml", "rust-toolchain.toml"):
             with self.subTest(name=name):
-                outputs, _, _ = self.run_scope([("M", name)])
+                outputs, _ = self.run_scope([("M", name)])
                 self.assertEqual((outputs["native"], outputs["python"], outputs["browser"]), (True, True, True))
                 self.assertEqual(outputs["browser_suites"], [])
-        outputs, plan, _ = self.run_scope([("M", "app/src/main.ts")])
-        self.assertEqual((outputs["native"], plan["selection"]), (False, "not-applicable"))
+        outputs, _ = self.run_scope([("M", "app/src/main.ts")])
+        self.assertEqual((outputs["native"], outputs["rust_selection"]["selection"]), (False, "not-applicable"))
 
     def test_unavailable_diff_and_planner_errors_leave_the_planned_jobs_alone(self):
-        outputs, plan, _ = self.run_scope(None)
+        outputs, _ = self.run_scope(None)
         self.assertTrue(all(outputs[key] for key in scope.CHECKS))
-        self.assertEqual((plan["selection"], plan["changes"]), ("all", None))
+        self.assertEqual(outputs["rust_selection"]["selection"], "all")
         change = [("M", "crates/mon-processing/src/lib.rs")]
         with patch.object(rust_scope, "plan", side_effect=RecursionError("unexpected")):
-            outputs, plan, _ = self.run_scope(change)
-        self.assertNotIn("rust_shadow", outputs)
-        self.assertIsNone(plan)
+            outputs, _ = self.run_scope(change)
+        self.assertNotIn("rust_selection", outputs)
         self.assertEqual(len(outputs["native_matrix"]["include"]), 2)
 
     def test_security_main_and_manual_runs_never_start_the_rust_selection(self):
         change = [("M", "crates/mon-processing/src/lib.rs")]
         for environment in ({"MON_DESKTOP": "false", "MON_SECURITY_PR": "true"},
                             {"MON_DESKTOP_PR": "false", "MON_MAIN": "true"},
-                            {"MON_FULL": "true"}, {"MON_RUST_SHADOW": ""}):
+                            {"MON_FULL": "true"}, {"MON_RUST_SELECTION": ""}):
             with self.subTest(environment=environment), \
                     patch.object(rust_scope, "plan", side_effect=AssertionError("must not run")) as plan:
-                outputs, _, _ = self.run_scope(change, **environment)
+                outputs, _ = self.run_scope(change, **environment)
                 plan.assert_not_called()
-                self.assertNotIn("rust_shadow", outputs)
+                self.assertNotIn("rust_selection", outputs)
 
-    def test_workflow_records_around_the_unchanged_tests_and_keeps_the_gate(self):
+    def test_workflow_hands_the_plan_only_to_the_quick_run_and_keeps_the_gate(self):
         jobs = yaml.safe_load((release.ROOT / ".github/workflows/desktop-platform-build.yml")
                               .read_text(encoding="utf-8"))["jobs"]
         changes, native = jobs["changes"], jobs["native"]
-        self.assertEqual(changes["outputs"]["rust_shadow"], "${{ steps.scope.outputs.rust_shadow }}")
+        self.assertEqual(changes["outputs"]["rust_selection"], "${{ steps.scope.outputs.rust_selection }}")
         classifier = next(step for step in changes["steps"] if step.get("id") == "scope")
-        self.assertEqual(classifier["env"]["MON_RUST_SHADOW"], "true")
+        self.assertEqual(classifier["env"]["MON_RUST_SELECTION"], "true")
         toolchain = next(step for step in changes["steps"] if "rust-toolchain@" in step.get("uses", ""))
-        upload = next(step for step in changes["steps"] if "upload-artifact@" in step.get("uses", ""))
-        for step in (toolchain, upload):
-            self.assertIn("github.event_name == 'pull_request'", step["if"])
-            self.assertTrue(step["continue-on-error"])
+        # Without Cargo the plan names no narrower selection, so every package runs.
+        self.assertIn("github.event_name == 'pull_request'", toolchain["if"])
+        self.assertTrue(toolchain["continue-on-error"])
         self.assertEqual(toolchain["with"]["toolchain"], "1.100.1")
-        self.assertEqual(upload["with"]["path"], "output/rust-shadow/plan.json")
         self.assertLess(changes["steps"].index(toolchain), changes["steps"].index(classifier))
-        self.assertLess(changes["steps"].index(classifier), changes["steps"].index(upload))
+        self.assertFalse([step for step in changes["steps"] if "upload-artifact@" in step.get("uses", "")])
         steps = {step.get("name"): step for step in native["steps"]}
-        shared = steps["Shared Rust core tests"]
-        self.assertTrue(shared["run"].startswith(
-            "python tools/mon_ci_rust_shadow.py shared cargo test --workspace --exclude mon-desktop "
-            "--exclude mon-storage --exclude mon-startup --exclude mon-processing --locked --lib "))
-        finish = steps["Record Rust quick shadow comparison"]
-        self.assertEqual(finish["run"], "python tools/mon_ci_rust_shadow.py finish")
-        self.assertEqual(finish["if"], "always() && matrix.scope == 'desktop'")
-        self.assertTrue(finish["continue-on-error"])
-        for step in (shared, steps["Quick native Rust tests without packaged resources"], finish):
-            self.assertEqual(step["env"]["MON_RUST_SHADOW_PLAN"], "${{ needs.changes.outputs.rust_shadow }}")
-        names = [step.get("name") for step in native["steps"]]
-        self.assertLess(names.index("Record Rust quick shadow comparison"),
-                        names.index("Upload Rust timing diagnostics"))
-        # Selection is advisory: no job or step condition may depend on it.
+        # Every workspace library is built and run by the native entry, once per job.
+        self.assertFalse([step for step in native["steps"] if "cargo test" in step.get("run", "")])
+        from mon_ci_native_tests import selection_arguments
+        self.assertIn("--workspace", selection_arguments(release.ROOT, False))
+        self.assertEqual([step["name"] for step in native["steps"] if "MON_RUST_SELECTION" in step.get("env", {})],
+                         ["Quick native Rust tests without packaged resources"])
+        quick = steps["Quick native Rust tests without packaged resources"]
+        self.assertEqual(quick["env"]["MON_RUST_SELECTION"], "${{ needs.changes.outputs.rust_selection }}")
+        self.assertFalse([name for name in steps if name and "shadow" in name.lower()])
+        # Only the planned PR quick run narrows; no job or step condition may depend on the plan.
         for definition in jobs.values():
             for item in (definition, *definition.get("steps", [])):
-                self.assertNotIn("rust_shadow", str(item.get("if", "")))
+                self.assertNotIn("rust_selection", str(item.get("if", "")))
         self.assertEqual(jobs["gate"]["needs"], ["changes", "python", "frontend", "browser", "native"])
+
+
+class SecurityToolPinTests(unittest.TestCase):
+    """Scanners come from standard, pinned sources; the checks and stop conditions stay."""
+
+    def setUp(self):
+        self.workflows = {path.name: yaml.safe_load(path.read_text(encoding="utf-8"))
+                          for path in (release.ROOT / ".github/workflows").glob("*.yml")}
+        self.policy = self.workflows["security.yml"]["jobs"]["policy"]
+        self.steps = {step.get("name"): step for step in self.policy["steps"]}
+
+    def scans(self, base):
+        selected = []
+        for name in ("Redacted secret scan of the PR commits", "Redacted secret scan of the full history"):
+            condition = self.steps[name]["if"].removeprefix("${{ ").removesuffix(" }}")
+            self.assertIn(condition, ("github.event.pull_request.base.sha",
+                                      "!github.event.pull_request.base.sha"))
+            if bool(base) != condition.startswith("!"):
+                selected.append(self.steps[name])
+        return selected
+
+    def test_container_actions_are_digest_pinned_and_only_run_on_linux_runners(self):
+        images = []
+        for workflow, definition in self.workflows.items():
+            for job in definition["jobs"].values():
+                for step in job.get("steps", []):
+                    uses = step.get("uses", "")
+                    if uses.startswith("docker://"):
+                        with self.subTest(workflow=workflow, image=uses):
+                            self.assertEqual(job["runs-on"], "ubuntu-24.04")
+                            self.assertRegex(uses, r"\Adocker://[a-z0-9./-]+:v?\d+\.\d+\.\d+@sha256:[0-9a-f]{64}\Z")
+                        images.append(uses.removeprefix("docker://").split(":")[0])
+        self.assertEqual(sorted(images), ["ghcr.io/gitleaks/gitleaks", "ghcr.io/gitleaks/gitleaks",
+                                          "rhysd/actionlint"])
+
+    def test_actionlint_keeps_the_checks_of_the_previous_runner_install(self):
+        step = self.steps["Workflow validation"]
+        self.assertTrue(step["uses"].startswith("docker://rhysd/actionlint:"))
+        # shellcheck stays off; the image's pyflakes was not available to the previous binary.
+        self.assertEqual(step["with"], {"args": "-shellcheck= -pyflakes="})
+        self.assertNotIn("if", step)
+        self.assertEqual(self.steps["Exception policy validation"]["run"], "python tools/mon_security.py exceptions")
+
+    def test_gitleaks_scans_pr_commits_or_the_full_history_with_the_same_arguments(self):
+        checkout = self.policy["steps"][0]
+        self.assertEqual(checkout["with"]["fetch-depth"], 0)
+        base = "github.event.pull_request.base.sha"
+        pull, = self.scans(base=SHA)
+        full, = self.scans(base=None)
+        arguments = "git --redact=100 --config .gitleaks.toml"
+        self.assertEqual(full["with"], {"args": arguments})
+        self.assertEqual(pull["with"], {"args": arguments + f" --log-opts=${{{{ {base} }}}}..${{{{ github.event.pull_request.head.sha }}}}"})
+        for step in (pull, full):
+            # The container runs as root over the runner's checkout; Git must trust it.
+            self.assertEqual(step["env"], {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "safe.directory",
+                                           "GIT_CONFIG_VALUE_0": "/github/workspace"})
+        self.assertEqual(pull["uses"], full["uses"])
+
+    def test_osv_scanner_comes_from_the_pinned_action_before_the_unchanged_gate(self):
+        names = [step.get("name") for step in self.policy["steps"]]
+        install = self.steps["Install pinned OSV-Scanner"]
+        scan = self.steps["Dependency and native-engine vulnerabilities"]
+        self.assertRegex(install["uses"], r"\Ataiki-e/install-action@[0-9a-f]{40}\Z")
+        self.assertEqual(install["with"]["fallback"], "none")
+        self.assertRegex(install["with"]["tool"], r"\Aosv-scanner@\d+\.\d+\.\d+\Z")
+        self.assertEqual(install["if"], scan["if"])
+        self.assertEqual(scan["run"], "python tools/mon_security.py scan")
+        self.assertLess(names.index("Install pinned OSV-Scanner"),
+                        names.index("Dependency and native-engine vulnerabilities"))
+
+    def test_the_custom_downloader_is_gone(self):
+        self.assertFalse((release.ROOT / "tools/mon_ci_tools.py").exists())
+        self.assertFalse((release.ROOT / "tools/security-tools.json").exists())
+        for path in [release.ROOT / "Makefile", *(release.ROOT / ".github/workflows").glob("*.yml")]:
+            with self.subTest(path=path.name):
+                text = path.read_text(encoding="utf-8")
+                self.assertNotIn("mon_ci_tools", text)
+                self.assertNotIn(".cache/security-tools", text)
+
+    def test_local_check_requires_the_pinned_versions_before_scanning(self):
+        makefile = (release.ROOT / "Makefile").read_text(encoding="utf-8")
+        recipe = makefile.split("\ncheck-security:\n", 1)[1].split("\n\n", 1)[0]
+        self.assertEqual([line.strip() for line in recipe.splitlines()], [
+            "python3 tools/mon_security.py tools",
+            "actionlint -shellcheck=''",
+            "gitleaks git --redact=100 --config .gitleaks.toml",
+            "python3 tools/mon_security.py scan",
+        ])
+        pinned = security.pinned_versions()
+        self.assertEqual(set(pinned), {"actionlint", "gitleaks", "osv-scanner"})
+        outputs = {"actionlint": f"{pinned['actionlint']}\ninstalled by downloading from release page\n",
+                   "gitleaks": f"{pinned['gitleaks']}\n",
+                   "osv-scanner": f"osv-scanner version: {pinned['osv-scanner']}\nosv-scalibr version: 0.0.1\n"}
+
+        def answer(command, **_):
+            return subprocess.CompletedProcess(command, 0, outputs[command[0]])
+        with patch.object(security.subprocess, "run", side_effect=answer):
+            self.assertEqual(security.check_tools(), pinned)
+        outputs["gitleaks"] = "8.0.0\n"
+        del outputs["actionlint"]
+
+        def missing(command, **options):
+            if command[0] not in outputs:
+                raise FileNotFoundError(command[0])
+            return answer(command, **options)
+        with patch.object(security.subprocess, "run", side_effect=missing):
+            with self.assertRaises(ValueError) as raised:
+                security.check_tools()
+        message = str(raised.exception)
+        self.assertIn(f"gitleaks {pinned['gitleaks']} is required (found 8.0.0)", message)
+        self.assertIn(f"https://github.com/gitleaks/gitleaks/releases/tag/v{pinned['gitleaks']}", message)
+        self.assertIn(f"actionlint {pinned['actionlint']} is required (not found on PATH)", message)
+        self.assertNotIn("osv-scanner", message)
+
+    def test_dependency_scan_uses_the_scanner_on_the_search_path(self):
+        with tempfile.TemporaryDirectory() as temporary, patch.object(
+                security.subprocess, "run", return_value=subprocess.CompletedProcess([], 127)) as run:
+            with self.assertRaisesRegex(ValueError, "OSV scanner failed"):
+                security.scan(Path(temporary) / "output", root=Path(temporary))
+        self.assertEqual(run.call_args.args[0][:2], ["osv-scanner", "scan"])
 
 
 class DocumentationTests(unittest.TestCase):
@@ -906,18 +1273,26 @@ class DocumentationTests(unittest.TestCase):
         self.guide = self.root / "docs/guide.md"
         self.guide.write_text('---\ntype: Guide\ntitle: Test\ndescription: Test\ntags: [test]\nstatus: stable\nsources:\n  - resource: https://example.com/spec\n---\n# 日本語の見出し\n\n[Self](#日本語の見出し)\n')
 
-    def test_valid_bundle_and_broken_anchor_missing_link_or_orphan(self):
+    def test_valid_bundle_or_orphan(self):
         self.assertEqual(docs.validate(self.root), [])
-        self.guide.write_text(self.guide.read_text() + "\n[Bad](#does-not-exist)\n[Missing](missing.rs)\n")
-        self.assertEqual(len(docs.validate(self.root)), 2)
         (self.root / "docs/orphan.md").write_text(self.guide.read_text())
+        self.assertEqual(len(docs.validate(self.root)), 1)
         self.assertTrue(any("unreachable" in error for error in docs.validate(self.root)))
 
-    def test_invalid_yaml_type_and_escaping_symlink_are_rejected(self):
+    def test_pages_are_reachable_through_directory_and_anchor_links(self):
+        (self.root / "docs/area").mkdir()
+        (self.root / "docs/area/index.md").write_text("# Area\n\n[Page](page.md#日本語の見出し)\n")
+        (self.root / "docs/area/page.md").write_text(self.guide.read_text())
+        self.guide.write_text(self.guide.read_text() + "\n[Area](area/)\n")
+        self.assertEqual(docs.validate(self.root), [])
+
+    def test_link_targets_and_anchors_are_left_to_lychee(self):
+        self.guide.write_text(self.guide.read_text() + "\n[Bad](#does-not-exist)\n[Missing](missing.rs)\n")
+        self.assertEqual(docs.validate(self.root), [])
+
+    def test_invalid_yaml_type_is_rejected(self):
         self.guide.write_text(self.guide.read_text().replace("type: Guide", "type: ''"))
         self.assertTrue(any("type" in error for error in docs.validate(self.root)))
-        self.guide.write_text(self.guide.read_text() + "\n[Escape](../../outside.md)\n")
-        self.assertTrue(any("escaping" in error for error in docs.validate(self.root)))
 
     def test_historical_sources_checked_at_commit_not_current_path(self):
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
@@ -931,6 +1306,44 @@ class DocumentationTests(unittest.TestCase):
         self.assertEqual(docs.validate(self.root), [])
         self.guide.write_text(self.guide.read_text().replace("historical.rs", "missing.rs"))
         self.assertTrue(any("source does not exist" in error for error in docs.validate(self.root)))
+
+    def test_html_diagram_code_facts_must_match_the_implementation(self):
+        (self.root / "src").mkdir()
+        source = self.root / "src/limits.rs"
+        source.write_text("pub const LIMIT: u64 = 120;\n")
+        (self.root / "docs/diagrams").mkdir()
+        page = self.root / "docs/diagrams/flow.html"
+        fact = {"label": "上限", "file": "src/limits.rs", "pattern": r"LIMIT: u64 = ([0-9]+);", "expect": "120"}
+        page.write_text('<script type="application/json" id="code-facts">' + json.dumps({"facts": [fact]}) + "</script>")
+        self.assertEqual(docs.validate(self.root), [])
+        source.write_text("pub const LIMIT: u64 = 60;\n")
+        self.assertTrue(any("code fact changed (上限)" in error for error in docs.validate(self.root)))
+        source.unlink()
+        self.assertTrue(any("code fact file is missing" in error for error in docs.validate(self.root)))
+        page.write_text("<p>no facts</p>")
+        self.assertTrue(any("missing code-facts" in error for error in docs.validate(self.root)))
+
+
+class DocumentationLinkCheckTests(unittest.TestCase):
+    """CI and make check-docs run the same offline lychee check of local links and anchors."""
+    def test_ci_uses_the_commit_pinned_action_and_version_on_the_same_files_as_make(self):
+        workflow = yaml.safe_load((release.ROOT / ".github/workflows/security.yml").read_text(encoding="utf-8"))
+        steps = workflow["jobs"]["docs"]["steps"]
+        step = next(item for item in steps if item.get("uses", "").startswith("lycheeverse/lychee-action@"))
+        self.assertRegex(step["uses"], r"\Alycheeverse/lychee-action@[0-9a-f]{40}\Z")
+        self.assertRegex(step["with"]["lycheeVersion"], r"\Av\d+\.\d+\.\d+\Z")
+        self.assertNotIn("if", step)
+        self.assertNotIn("fail", step["with"])
+        makefile = (release.ROOT / "Makefile").read_text(encoding="utf-8")
+        recipe = re.search(r"^check-docs:\n((?:\t.*\n)+)", makefile, re.M)[1].splitlines()
+        self.assertEqual(recipe, ["\tpython3 tools/mon_docs.py", "\tlychee " + step["with"]["args"]])
+        guide = (release.ROOT / "docs/guides/devsecops.md").read_text(encoding="utf-8")
+        self.assertIn(step["with"]["lycheeVersion"].removeprefix("v"), guide)
+
+    def test_standard_configuration_checks_only_local_links_with_anchors(self):
+        config = tomllib.loads((release.ROOT / "lychee.toml").read_text(encoding="utf-8"))
+        self.assertEqual(config, {"offline": True, "include_fragments": "anchor-only",
+                                  "index_files": ["index.md", "."], "no_progress": True})
 
 
 class ReleaseTests(unittest.TestCase):

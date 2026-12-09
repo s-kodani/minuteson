@@ -186,15 +186,13 @@ impl NativeProof for Identity {
 }
 impl NativeProof for Proof {
     fn read(m: &Metadata) -> Result<Self, String> {
-        Ok(Self {
-            identity: Identity::read(m)?,
-            size: m.len(),
-            links: m.nlink(),
-            modified_seconds: m.mtime(),
-            modified_nanos: m.mtime_nsec(),
-            change_seconds: m.ctime(),
-            change_nanos: m.ctime_nsec(),
-        })
+        Ok(Self::new(
+            Identity::read(m)?,
+            m.len(),
+            m.nlink(),
+            m.mtime(),
+            m.mtime_nsec(),
+        ))
     }
 }
 
@@ -218,6 +216,9 @@ pub(in crate::storage) struct Directory {
     pub(super) identity: Identity,
 }
 impl Directory {
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
     pub(super) fn verify_identity(&self, expected: &Identity) -> Result<(), String> {
         self.verify()?;
         if &self.identity != expected {

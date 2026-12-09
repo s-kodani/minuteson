@@ -52,7 +52,6 @@ test("plain-window fixture refuses obsolete operations instead of implementing r
   }finally{globalThis.window=previous;}
 });
 test("legacy draft edits, adoption and version restoration are deleted from native storage",()=>{
-  const root=new URL("../src-tauri/src/",import.meta.url);
   assert.equal(existsSync(new URL("storage/minutes_ui.rs",storageRoot)),false);
   assert.equal(existsSync(new URL("storage/minutes_ui_tests.rs",storageRoot)),false);
   assert.equal(existsSync(new URL("storage/minutes_drafts.rs",storageRoot)),false);
@@ -66,7 +65,6 @@ test("legacy draft edits, adoption and version restoration are deleted from nati
   assert.equal(existsSync(new URL("storage/stored_minutes_fixture.rs",storageRoot)),false);
 });
 test("structured minutes export is removed and only exact Markdown publishing remains",()=>{
-  const root=new URL("../src-tauri/src/",import.meta.url);
   const shared=readFileSync(new URL("storage/exports.rs",storageRoot),"utf8");
   assert.doesNotMatch(shared,/\b(?:ExportRequest|PreparedExport|MinutesContent|MinutesInput)\b|fn (?:prepare_export|write_export|write_export_using|existing_export|checked_source)\b/);
   assert.match(shared,/pub\(super\) fn (?:record|safe_filename)\(/);
@@ -94,7 +92,7 @@ test("structured worker execution and candidate publication are removed from the
   assert.equal(existsSync(new URL("minutes_document.rs",root)),false);
   const admission=readFileSync(new URL("storage/minutes_input.rs",storageRoot),"utf8");
   for(const name of ["enqueue_minutes_job","enqueue_minutes_job_configured"])
-    assert.match(admission,new RegExp('#\\[cfg\\(any\\(test, all\\(unix, feature = "test-support"\\)\\)\\)\\]\\r?\\n    pub\\(crate\\) fn '+name+"\\("));
+    assert.match(admission,new RegExp('#\\[cfg\\(any\\(test, feature = "test-support"\\)\\)\\]\\r?\\n    pub\\(crate\\) fn '+name+"\\("));
 });
 test("opening plain minutes never migrates or publishes a removed structured document",()=>{
   const root=new URL("../src-tauri/src/",import.meta.url);

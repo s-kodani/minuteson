@@ -38,5 +38,5 @@ async (page, _capturePath, detailUI) => {
     check(await page.evaluate(()=>window.closeFixture.calls.every(c=>!["receive_recording_input_notice","render_recording_input_notice","close_recording_input_notice"].includes(c.command))),"mini consumed unseen notifications");
     results.push("mini reports both inputs without overflow or notification acknowledgement");
     return {passed:results.length,results};
-  }catch(cause){throw Error(`after ${results.length} cases: ${cause}; body=${await page.locator("body").innerText()}`);}finally{await page.context().unrouteAll();}
+  }catch(cause){throw Error(`after ${results.length} cases: ${cause}; body=${await page.locator("body").innerText()}`, { cause });}finally{await page.context().unrouteAll();}
 }

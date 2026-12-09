@@ -1,6 +1,5 @@
 use super::*;
 use crate::storage::backup::recovery::{Outcome, Source};
-use std::os::unix::fs::symlink;
 
 fn abandoned(storage: &Storage) -> (String, PathBuf) {
     let stage = storage.backup_stage().unwrap();
@@ -260,7 +259,7 @@ fn control_handoff_refuses_changed_seal_and_links_without_following_or_overwriti
             0 => std::fs::write(&h.path, b"changed").unwrap(),
             1 => {
                 std::fs::remove_file(&h.path).unwrap();
-                symlink(&foreign, &h.path).unwrap();
+                mon_native::symlink_or_return!(&foreign, &h.path);
             }
             _ => {
                 std::fs::remove_file(&h.path).unwrap();
@@ -340,10 +339,28 @@ fn control_handoff_lists_left_behind_models_unknown_names_and_links_without_payl
     std::fs::create_dir(s.root.join("models")).unwrap();
     std::fs::write(s.root.join("models/model.gguf"), b"large model body").unwrap();
     std::fs::write(s.root.join("unknown-root-file"), b"unknown root body").unwrap();
-    symlink(foreign.path().join("outside"), s.root.join("outside-link")).unwrap();
+    // Unix lists the link. Windows reads no reparse point and refuses the handoff; it
+    // links the folder here, which every Windows machine can do (with a junction).
+    #[cfg(unix)]
+    let target = foreign.path().join("outside");
+    #[cfg(windows)]
+    let target = foreign.path();
+    mon_native::symlink_or_return!(target, s.root.join("outside-link"));
     let saved = s
         .prepare_relocation_snapshot(&crate::storage::test_support::never_cancelled)
         .unwrap();
+    #[cfg(windows)]
+    {
+        assert_eq!(
+            saved
+                .prepare_control_handoff(&crate::storage::test_support::never_cancelled)
+                .err()
+                .as_deref(),
+            Some("リンク・再解析ポイントは利用できません")
+        );
+        assert!(!saved.stage.path().join("relocation-control.json").exists());
+        std::fs::remove_dir(s.root.join("outside-link")).unwrap();
+    }
     let h = saved
         .prepare_control_handoff(&crate::storage::test_support::never_cancelled)
         .unwrap();
@@ -352,6 +369,7 @@ fn control_handoff_lists_left_behind_models_unknown_names_and_links_without_payl
     assert!(left
         .iter()
         .any(|o| o["path"] == "models" && o["kind"] == "directory"));
+    #[cfg(unix)]
     assert!(left
         .iter()
         .any(|o| o["path"] == "outside-link" && o["kind"] == "link"));
@@ -377,6 +395,50 @@ fn control_handoff_lists_left_behind_models_unknown_names_and_links_without_payl
         std::fs::read(s.root.join("models/model.gguf")).unwrap(),
         b"large model body"
     );
+}
+
+/// The version before the change time was retired saved `change` for every
+/// object left at the source. A move it prepared has to continue.
+#[test]
+fn control_handoff_continues_a_move_that_an_earlier_version_prepared() {
+    let root = tempfile::tempdir().unwrap();
+    let s = Storage::open(root.path().into()).unwrap();
+    std::fs::write(s.root.join("unknown-root-file"), b"unknown root body").unwrap();
+    let saved = s
+        .prepare_relocation_snapshot(&crate::storage::test_support::never_cancelled)
+        .unwrap();
+    let h = saved
+        .prepare_control_handoff(&crate::storage::test_support::never_cancelled)
+        .unwrap();
+    let earlier = |edit: &dyn Fn(&mut serde_json::Map<String, serde_json::Value>)| {
+        let mut control: serde_json::Value = serde_json::from_slice(&h.bytes).unwrap();
+        let objects = control["history"]["remaining_root_objects"]
+            .as_array_mut()
+            .unwrap();
+        assert!(!objects.is_empty());
+        for object in objects {
+            let object = object.as_object_mut().unwrap();
+            assert!(object
+                .insert("change".into(), serde_json::json!([8, 9]))
+                .is_none());
+            edit(object);
+        }
+        serde_json::to_vec(&control).unwrap()
+    };
+    h.check_compatible(&earlier(&|_| {})).unwrap();
+    for (key, value) in [
+        ("changedAt", serde_json::json!([8, 9])),
+        ("change", serde_json::json!("8")),
+        ("change", serde_json::json!([8])),
+        ("change", serde_json::json!([8, 9, 10])),
+        ("change", serde_json::json!([8, "9"])),
+        ("size", serde_json::json!(1)),
+    ] {
+        let altered = earlier(&|object| {
+            object.insert(key.into(), value.clone());
+        });
+        assert!(h.check_compatible(&altered).is_err(), "{key} {value}");
+    }
 }
 
 #[test]

@@ -4,7 +4,6 @@ use rusqlite::{config::DbConfig, params, types::ValueRef, Connection};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::ops::{Deref, DerefMut};
 
 const MAX_ROWS: u64 = 200_000;
 const MAX_CELL: usize = 32 * 1024 * 1024;
@@ -63,6 +62,13 @@ pub(in crate::storage) const TARGETS: &[(&str, &str)] = &[
     ("restore_provenance", "meeting_id=?1"),
     ("meetings", "id=?1"),
 ];
+
+/// 用語辞書の表を持つ schema 42 以前の画像か。schema 43 と現行は持たない。
+fn old_vocabulary_image(db: &Connection) -> bool {
+    crate::storage::schema_45::current_layout(db).is_err()
+        && crate::storage::schema_44::current_layout(db).is_err()
+        && crate::storage::schema_43::current_layout(db).is_err()
+}
 
 fn deletion_targets(legacy: bool) -> impl Iterator<Item = (&'static str, &'static str)> {
     TARGETS.iter().flat_map(move |(table, predicate)| {
@@ -154,10 +160,10 @@ fn current_schema_for(
     };
     cache
         .get_or_init(|| {
-            use crate::storage::{schema_41, schema_43};
+            use crate::storage::{schema_41, schema_45};
             let expected = Connection::open_in_memory().map_err(|e| e.to_string())?;
             expected
-                .execute_batch(&schema_43::current_sql(layout))
+                .execute_batch(&schema_45::current_sql(layout))
                 .map_err(|e| e.to_string())?;
             let objects = schema(&expected)?;
             let hash = readonly_schema(schema_41::PREVIOUS_VERSION, layout)?
@@ -172,16 +178,26 @@ fn readonly_schema(
     version: usize,
     layout: crate::storage::schema_40::Layout,
 ) -> Result<&'static KnownSchema, String> {
-    use crate::storage::{schema_40, schema_40::Layout, schema_41, schema_42, schema_43};
+    use crate::storage::{
+        schema_40, schema_40::Layout, schema_41, schema_42, schema_43, schema_44, schema_45,
+    };
     static LF39: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
     static CRLF39: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
     static LF40: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
     static CRLF40: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
     static LF41: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
     static CRLF41: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
+    static LF43: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
+    static CRLF43: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
     static LF42: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
     static CRLF42: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
+    static LF44: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
+    static CRLF44: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
     let cache = match (version, layout) {
+        (schema_45::PREVIOUS_VERSION, Layout::Lf) => &LF44,
+        (schema_45::PREVIOUS_VERSION, Layout::Crlf) => &CRLF44,
+        (schema_44::PREVIOUS_VERSION, Layout::Lf) => &LF43,
+        (schema_44::PREVIOUS_VERSION, Layout::Crlf) => &CRLF43,
         (schema_43::PREVIOUS_VERSION, Layout::Lf) => &LF42,
         (schema_43::PREVIOUS_VERSION, Layout::Crlf) => &CRLF42,
         (schema_40::PREVIOUS_VERSION, Layout::Lf) => &LF39,
@@ -196,6 +212,8 @@ fn readonly_schema(
         .get_or_init(|| {
             let expected = Connection::open_in_memory().map_err(|e| e.to_string())?;
             let sql = match version {
+                schema_45::PREVIOUS_VERSION => Ok(schema_44::current_sql(layout)),
+                schema_44::PREVIOUS_VERSION => Ok(schema_43::current_sql(layout)),
                 schema_43::PREVIOUS_VERSION => Ok(schema_42::current_sql(layout)),
                 schema_42::PREVIOUS_VERSION => Ok(schema_41::current_sql(layout)),
                 schema_41::PREVIOUS_VERSION => schema_40::current_sql(layout),
@@ -206,7 +224,10 @@ fn readonly_schema(
                 .map_err(|e| e.to_string())?;
             let objects = schema(&expected)?;
             let hash = match version {
-                schema_43::PREVIOUS_VERSION | schema_42::PREVIOUS_VERSION => {
+                schema_45::PREVIOUS_VERSION
+                | schema_44::PREVIOUS_VERSION
+                | schema_43::PREVIOUS_VERSION
+                | schema_42::PREVIOUS_VERSION => {
                     readonly_schema(schema_41::PREVIOUS_VERSION, layout)?
                         .hash
                         .clone()
@@ -240,12 +261,12 @@ fn inspect_schema(db: &Connection) -> Result<&'static KnownSchema, String> {
     {
         return Err("削除対象DBに未対応の一時オブジェクトがあります".into());
     }
-    let expected = match crate::storage::schema_43::current_layout(db) {
+    let expected = match crate::storage::schema_45::current_layout(db) {
         Ok(layout) => current_schema_for(layout)?,
         Err(original) => {
             // A selected native history/rebinding image is inspected before
             // 読み取り専用の旧イメージを移行前に照合する。
-            let (version, layout) = crate::storage::schema_43::verify_readonly_previous(db)
+            let (version, layout) = crate::storage::schema_45::verify_readonly_previous(db)
                 .map_err(|_| original.to_string())?;
             readonly_schema(version, layout)?
         }
@@ -504,6 +525,11 @@ fn closed_scope(
             if child == "maintenance_operations" && parent == "meetings" && action == "SET NULL" {
                 continue;
             }
+            // タグの関連は会議に従属する。会議の行と同時に消え、使われなくなったタグは
+            // 同じトランザクションで purge する。削除範囲の表の一覧は変えない。
+            if child == "meeting_tags" && parent == "meetings" && action == "CASCADE" {
+                continue;
+            }
             // Derived diagnosis is bound to the exact meeting by the verified
             // extension schema. It has no native deletion authority.
             if child == "salvage_meetings" && parent == "meetings" && action == "CASCADE" {
@@ -596,7 +622,7 @@ impl Scope {
         if require_stopped {
             stopped_for_meeting(db, meeting)?;
         }
-        let legacy = super::super::schema_43::current_layout(db).is_err();
+        let legacy = old_vocabulary_image(db);
         closed_scope(db, meeting, legacy, check)?;
         let tables = deletion_targets(legacy)
             .map(|(name, predicate)| table(db, name, predicate, meeting, "", check))
@@ -781,6 +807,10 @@ pub(super) fn erase_rows(
         }
         erased += count;
     }
+    // 会議の行と一緒にタグの関連は消えている。付いている会議が0件になったタグも同じトランザクションで消す。
+    if super::super::meeting_tags::exists(tx)? {
+        super::super::meeting_tags::purge_unused(tx)?;
+    }
     if tx
         .prepare("PRAGMA foreign_key_check")
         .map_err(|e| e.to_string())?
@@ -819,7 +849,7 @@ pub(super) fn verify_rows_absent(
     check: &impl Fn() -> bool,
 ) -> Result<(), String> {
     expected.validate_schema(db)?;
-    let legacy = super::super::schema_43::current_layout(db).is_err();
+    let legacy = old_vocabulary_image(db);
     for (name, predicate) in deletion_targets(legacy) {
         cancel(check)?;
         let exists: bool = db

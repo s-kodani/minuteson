@@ -35,10 +35,10 @@ fn at_database_phase(f: &Fixture, phase: Phase) -> Receipt {
 fn compound_current_census_keeps_original_scope_and_never_resurrects_deleted_asset_ownership() {
     for phase in [Phase::RowsPending, Phase::RowsDeleted, Phase::Finished] {
         let f = Fixture::new();
-        let receipt = at_database_phase(&f, phase.clone());
+        let receipt = at_database_phase(&f, phase);
         std::fs::create_dir_all(f.file.parent().unwrap()).unwrap();
         std::fs::write(&f.file, b"REAPPEARED CURRENT AUDIO").unwrap();
-        let mut db = f.f.storage.connection.lock().unwrap();
+        let db = f.f.storage.connection.lock().unwrap();
         let saved = || {
             db.query_row("SELECT target_manifest_json,target_hash,consent_at,progress_json,updated_at FROM maintenance_operations WHERE id=?1", params![f.operation], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?,r.get::<_,String>(3)?,r.get::<_,i64>(4)?))).unwrap()
         };
@@ -60,7 +60,8 @@ fn compound_current_census_keeps_original_scope_and_never_resurrects_deleted_ass
             .strip_prefix(f.f.storage.root())
             .unwrap()
             .to_str()
-            .unwrap();
+            .unwrap()
+            .replace(std::path::MAIN_SEPARATOR, "/");
         let entry = census
             .manifest()
             .entries
@@ -173,10 +174,10 @@ fn compound_current_census_retains_reserved_root_and_external_symlink_without_fo
             path
         } else {
             let path = f.f.storage.root().join(format!("meetings/{}", f.f.meeting));
-            std::os::unix::fs::symlink(f.outside.path(), &path).unwrap();
+            mon_native::symlink_or_return!(f.outside.path(), &path);
             path
         };
-        let mut db = f.f.storage.connection.lock().unwrap();
+        let db = f.f.storage.connection.lock().unwrap();
         let census = receipt.review_census(
             &f.f.storage,
             &db,
@@ -219,7 +220,7 @@ fn compound_current_census_rejects_root_reservation_created_during_final_saved_v
         f.f.storage
             .root()
             .join(format!("meetings/.mon-delete-{}-{index}", f.operation));
-    let mut db = f.f.storage.connection.lock().unwrap();
+    let db = f.f.storage.connection.lock().unwrap();
     let calls = Cell::new(0usize);
     receipt
         .review_census(&f.f.storage, &db, &|| {
@@ -256,7 +257,7 @@ fn compound_current_census_cancellation_is_read_only_and_changed_second_inventor
     let receipt = at_database_phase(&f, Phase::RowsDeleted);
     std::fs::create_dir_all(f.file.parent().unwrap()).unwrap();
     std::fs::write(&f.file, b"FIRST CURRENT CONTENT").unwrap();
-    let mut db = f.f.storage.connection.lock().unwrap();
+    let db = f.f.storage.connection.lock().unwrap();
     assert!(receipt.review_census(&f.f.storage, &db, &|| true).is_err());
     let first = receipt
         .review_census(
@@ -370,7 +371,7 @@ fn assert_free_pages_zero(bytes: &[u8]) {
 }
 
 fn assert_matching_copy_is_not_a_writer(f: &Fixture, receipt: &Receipt) {
-    let mut db = f.f.storage.connection.lock().unwrap();
+    let db = f.f.storage.connection.lock().unwrap();
     let mut copied = Connection::open_in_memory().unwrap();
     rusqlite::backup::Backup::new(&db, &mut copied)
         .unwrap()
@@ -432,7 +433,7 @@ impl Fixture {
         f.storage
             .register_ready_meeting_asset(
                 &f.meeting,
-                file.strip_prefix(f.storage.root()).unwrap(),
+                &mon_native::test_support::slash(file.strip_prefix(f.storage.root()).unwrap()),
                 "audio/flac",
             )
             .unwrap();
@@ -447,7 +448,7 @@ impl Fixture {
         std::fs::create_dir_all(model.parent().unwrap()).unwrap();
         std::fs::write(model, b"KEEP MODEL").unwrap();
         let marker = format!("DELETE-PRIVATE-{}-BODY", uuid::Uuid::new_v4());
-        let mut db = f.storage.connection.lock().unwrap();
+        let db = f.storage.connection.lock().unwrap();
         // The legacy minutes-only fixture used a non-UUID synthetic path.
         // Keep its asset ID/FKs, but make this end-to-end fixture a valid
         // meeting-scoped missing asset, not a production validation exception.
@@ -529,7 +530,7 @@ impl Fixture {
             b"KEEP MODEL"
         );
         assert!(self.f.storage.get_meeting(&self.f.other).unwrap().is_some());
-        let mut db = self.f.storage.connection.lock().unwrap();
+        let db = self.f.storage.connection.lock().unwrap();
         assert_eq!(saved_settings(&db), self.settings);
         assert_eq!(
             db.query_row("SELECT count(*) FROM model_packages", [], |r| r
@@ -570,7 +571,7 @@ fn compound_deletion_requires_files_then_purges_fixed_rows_replays_and_refuses_r
     )
     .unwrap();
     assert_eq!(r.progress, replay.progress);
-    let mut db = f.f.storage.connection.lock().unwrap();
+    let db = f.f.storage.connection.lock().unwrap();
     let original:(String,String,i64,i64)=db.query_row("SELECT target_manifest_json,target_hash,consent_at,(SELECT count(*) FROM maintenance_paths WHERE operation_id=?1) FROM maintenance_operations WHERE id=?1",params![f.operation],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap();
     let other = database::Scope::capture(
         &db,
@@ -589,7 +590,7 @@ fn compound_deletion_requires_files_then_purges_fixed_rows_replays_and_refuses_r
     assert!(r.completed());
     assert!(!f.file.exists());
     assert!(f.f.storage.get_meeting(&f.f.meeting).unwrap().is_none());
-    let mut db = f.f.storage.connection.lock().unwrap();
+    let db = f.f.storage.connection.lock().unwrap();
     let after:(String,String,i64,i64)=db.query_row("SELECT target_manifest_json,target_hash,consent_at,(SELECT count(*) FROM maintenance_paths WHERE operation_id=?1) FROM maintenance_operations WHERE id=?1",params![f.operation],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap();
     assert_eq!(original, after);
     assert!(!original.0.contains(&f.marker));
@@ -1010,6 +1011,8 @@ fn compound_deletion_reappearing_unknown_after_row_commit_is_kept_and_never_ackn
         f.unaffected();
     }
 }
+// Windows refuses to rename the held database that the test substitutes mid-operation.
+#[cfg(unix)]
 #[test]
 fn compound_deletion_database_replacement_stops_before_commit_or_next_purge_operation() {
     for phase in ["beforeRowsCommit", "checkpointed", "vacuumed", "completed"] {
@@ -1079,7 +1082,6 @@ fn compound_deletion_checkpoint_child_fixture() {
 }
 #[test]
 fn compound_deletion_sigkill_at_eight_database_boundaries_reopens_and_finishes_all_phases() {
-    use std::os::unix::process::ExitStatusExt;
     for phase in [
         "rowsErased",
         "beforeRowsCommit",
@@ -1117,7 +1119,7 @@ fn compound_deletion_sigkill_at_eight_database_boundaries_reopens_and_finishes_a
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         child.kill().unwrap();
-        assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+        assert!(mon_native::test_support::was_killed(child.wait().unwrap()));
         let (root, operation, meeting, other, other_file, external, marker): (
             PathBuf,
             String,

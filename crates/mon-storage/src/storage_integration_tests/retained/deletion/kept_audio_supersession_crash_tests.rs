@@ -1,7 +1,6 @@
 //! Actual SIGKILL before/after the kept-history and FK-detachment transaction.
 use super::*;
 use crate::analysis_worker::AnalysisController;
-use std::os::unix::process::ExitStatusExt;
 
 #[cfg(feature = "test-support")]
 #[ignore = "child only; private kept-history fixture supplied by parent"]
@@ -10,7 +9,7 @@ pub(in crate::storage) fn kept_audio_supersession_checkpoint_child() {
     let phase = std::env::var("MON_KEPT_AUDIO_CRASH_PHASE").unwrap();
     let f = Kept::at(tempfile::tempdir_in(&base).unwrap(), true);
     let lease = AnalysisController::default()
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
     let mut receipt = f.begin();
     let full = receipt.confirmed().operation().to_owned();
@@ -66,7 +65,7 @@ pub(in crate::storage) fn kept_audio_supersession_sigkill_on_both_sides_of_rows_
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         child.kill().unwrap();
-        assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+        assert!(mon_native::test_support::was_killed(child.wait().unwrap()));
         let (root, full, meeting, other, kept, originals): (
             PathBuf,
             String,
@@ -118,7 +117,7 @@ pub(in crate::storage) fn kept_audio_supersession_sigkill_on_both_sides_of_rows_
                 &full,
                 false,
                 false,
-                &crate::storage::test_support::never_cancelled,
+                crate::storage::test_support::never_cancelled,
             )
             .unwrap();
         let mut pending = operations::Prepared::pending(

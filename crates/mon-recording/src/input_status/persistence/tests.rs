@@ -1,6 +1,6 @@
 use super::*;
 use serde_json::{json, Value};
-use std::{fs, os::unix::fs::PermissionsExt};
+use std::fs;
 const OWNER: &str = "735027d4-a03e-43d3-830a-21e767dfaf88";
 fn report(revision: u64, requested: u64, committed: u64, state: &str) -> Value {
     json!({"schemaVersion":1,"ownerId":OWNER,"revision":revision,"persistence":{
@@ -8,7 +8,7 @@ fn report(revision: u64, requested: u64, committed: u64, state: &str) -> Value {
 }
 fn write(dir: &std::path::Path, name: &str, value: &Value) {
     fs::write(dir.join(name), serde_json::to_vec(value).unwrap()).unwrap();
-    fs::set_permissions(dir.join(name), fs::Permissions::from_mode(0o600)).unwrap();
+    mon_native::test_support::set_private(&dir.join(name), 0o600);
 }
 #[test]
 fn journal_diagnostics_closed_wire_and_independent_revision_domains() {
@@ -110,9 +110,10 @@ fn journal_diagnostics_reject_links_and_oversize_without_modifying_foreign_evide
     let foreign = temp.path().join("foreign");
     fs::write(&foreign, b"preserve").unwrap();
     let leaf = temp.path().join("input-journal-status.json");
-    std::os::unix::fs::symlink(&foreign, &leaf).unwrap();
-    assert!(Reader::default().read(&directory, OWNER).is_err());
-    fs::remove_file(&leaf).unwrap();
+    if mon_native::test_support::symlink(&foreign, &leaf) {
+        assert!(Reader::default().read(&directory, OWNER).is_err());
+        fs::remove_file(&leaf).unwrap();
+    }
     fs::hard_link(&foreign, &leaf).unwrap();
     assert!(Reader::default().read(&directory, OWNER).is_err());
     assert_eq!(fs::read(&foreign).unwrap(), b"preserve");

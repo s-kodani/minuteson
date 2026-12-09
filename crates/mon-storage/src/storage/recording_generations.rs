@@ -130,6 +130,21 @@ pub fn allocate(base: &Path, owner: &str) -> Result<PathBuf, String> {
     Ok(sources.create_child(&generation.leaf())?.path)
 }
 
+/// Pin the start and the end of every generation to `ns`. A synthetic recording writes
+/// its audio at fixed times, but the ledger stamps each generation with the real clock; a
+/// slow runner that takes over a second between two generations would put the audio
+/// outside the one-second window of `validate_origin` and change what the test probes.
+#[cfg(any(test, feature = "test-support"))]
+pub fn pin_times(base: &Path, owner: &str, ns: u64) -> Result<(), String> {
+    Ledger::change(base, owner, |ledger, _| {
+        for generation in &mut ledger.generations {
+            generation.started_ns = Some(ns);
+            generation.ended_ns = generation.ended_ns.map(|_| ns);
+        }
+        Ok(())
+    })
+}
+
 pub fn finish(base: &Path, owner: &str, stopped: bool, launched: bool) -> Result<(), String> {
     Ledger::change(base, owner, |ledger, _| {
         let generation = ledger
@@ -169,6 +184,8 @@ fn monotonic_ns() -> Option<u64> {
 }
 
 #[cfg(target_os = "macos")]
+// libc の mach_timebase_info は mach2 クレートへの移行を促す非推奨。依存を足さず、この呼び出しの範囲だけ許す。
+#[allow(deprecated)]
 fn monotonic_ns() -> Option<u64> {
     unsafe extern "C" {
         fn mach_continuous_time() -> u64;

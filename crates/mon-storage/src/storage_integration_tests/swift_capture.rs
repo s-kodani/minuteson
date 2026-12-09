@@ -108,7 +108,7 @@ fn swift_generated_single_wav_fixture_can_be_published_and_reopened() {
     assert_eq!(
         s.save_closed_recording_observed(&session.id, &|_| {}, &|_| {})
             .unwrap(),
-        [session.id.clone()]
+        std::slice::from_ref(&session.id)
     );
     assert_eq!(std::fs::read(base.join("recording.wav")).unwrap(), original);
     s.verify_canonical_audio(&session.meeting_id, &|| false)

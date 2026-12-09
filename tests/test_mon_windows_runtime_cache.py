@@ -13,6 +13,11 @@ finally:
     sys.path.pop(0)
 
 
+PUBLISHER = '.github/workflows/windows-runtime-cache.yml'
+RELEASE = '.github/workflows/release-build.yml'
+NIGHTLY = '.github/workflows/desktop-daily.yml'
+
+
 class WindowsRuntimeCacheTests(unittest.TestCase):
     def setUp(self):
         workspace = tempfile.TemporaryDirectory()
@@ -32,17 +37,18 @@ class WindowsRuntimeCacheTests(unittest.TestCase):
             path.write_bytes(name.encode('utf8'))
         cache.stage(original, self.archive, self.key)
 
-    def attestation(self):
+    def attestation(self, caller=RELEASE, event='workflow_dispatch', **changes):
         url = f'https://github.com/{self.repository}'
-        workflow = f'{url}/{cache.WORKFLOW}@refs/heads/main'
+        signer = f'{url}/{PUBLISHER}@refs/heads/main'
         sha = 'a' * 40
         certificate = {
-            'issuer': cache.OIDC_ISSUER, 'subjectAlternativeName': workflow,
-            'buildSignerURI': workflow, 'buildConfigURI': workflow, 'sourceRepositoryURI': url,
+            'issuer': cache.OIDC_ISSUER, 'subjectAlternativeName': signer,
+            'buildSignerURI': signer, 'buildConfigURI': f'{url}/{caller}@refs/heads/main', 'sourceRepositoryURI': url,
             'sourceRepositoryIdentifier': self.repository_id, 'sourceRepositoryRef': 'refs/heads/main',
-            'buildTrigger': 'push', 'sourceRepositoryDigest': sha, 'buildSignerDigest': sha,
+            'buildTrigger': event, 'sourceRepositoryDigest': sha, 'buildSignerDigest': sha,
             'buildConfigDigest': sha, 'runInvocationURI': f'{url}/actions/runs/12/attempts/1',
         }
+        certificate.update(changes)
         statement = {'predicateType': 'https://slsa.dev/provenance/v1',
                      'subject': [{'digest': {'sha256': cache.runtime.digest(self.archive)}}]}
         return subprocess.CompletedProcess([], 0, json.dumps([{'verificationResult': {
@@ -65,6 +71,8 @@ class WindowsRuntimeCacheTests(unittest.TestCase):
             cache.prepare(self.key, self.archive, self.bundle)
         command = verify.call_args.args[0]
         self.assertEqual(command[:3], ['gh', 'attestation', 'verify'])
+        self.assertEqual(command[command.index('--cert-identity') + 1],
+                         f'https://github.com/{self.repository}/{PUBLISHER}@refs/heads/main')
         self.assertIn('refs/heads/main', command)
         self.assertIn('--deny-self-hosted-runners', command)
         self.assertIn('--bundle', command)
@@ -72,6 +80,37 @@ class WindowsRuntimeCacheTests(unittest.TestCase):
         self.assertEqual((self.package / 'catalog.json').read_bytes(), b'catalog.json')
         smoke.assert_called_once()
         build.assert_not_called()
+
+    def test_only_release_candidate_and_nightly_on_main_may_have_published(self):
+        def verify():
+            return cache.verify_attestation(self.archive, self.bundle, self.repository, self.repository_id)
+        for caller, event in ((RELEASE, 'workflow_dispatch'), (NIGHTLY, 'schedule'), (NIGHTLY, 'workflow_dispatch')):
+            with self.subTest(caller=caller, event=event), patch.object(
+                    cache.subprocess, 'run', return_value=self.attestation(caller, event)):
+                verify()
+        url = f'https://github.com/{self.repository}'
+        other = '.github/workflows/main-validation.yml'
+        rejected = {
+            'release candidate on a schedule': self.attestation(RELEASE, 'schedule'),
+            'retired push producer': self.attestation(RELEASE, 'push'),
+            'nightly push': self.attestation(NIGHTLY, 'push'),
+            'pull request': self.attestation(NIGHTLY, 'pull_request'),
+            'another caller': self.attestation(other, 'workflow_dispatch'),
+            'caller outside main': self.attestation(buildConfigURI=f'{url}/{NIGHTLY}@refs/heads/feature'),
+            'caller in another repository': self.attestation(
+                buildConfigURI=f'https://github.com/attacker/project/{NIGHTLY}@refs/heads/main'),
+            'signed by the caller itself': self.attestation(
+                subjectAlternativeName=f'{url}/{RELEASE}@refs/heads/main', buildSignerURI=f'{url}/{RELEASE}@refs/heads/main'),
+            'another signing workflow': self.attestation(buildSignerURI=f'{url}/{other}@refs/heads/main'),
+            'signing workflow outside main': self.attestation(
+                subjectAlternativeName=f'{url}/{PUBLISHER}@refs/heads/feature'),
+            'caller from another commit': self.attestation(buildConfigDigest='b' * 40),
+            'source outside main': self.attestation(sourceRepositoryRef='refs/pull/1/merge'),
+        }
+        for name, attestation in rejected.items():
+            with self.subTest(name), patch.object(cache.subprocess, 'run', return_value=attestation):
+                with self.assertRaises(ValueError):
+                    verify()
 
     def test_wrong_recipe_hash_or_repository_does_not_publish_or_execute_package(self):
         attestation = self.attestation()

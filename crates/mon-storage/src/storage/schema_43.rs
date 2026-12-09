@@ -2,6 +2,23 @@
 use super::{schema_40::Layout, *};
 
 pub(super) const PREVIOUS_VERSION: usize = 42;
+/// この版の会議DB形式。現行は schema_44 が受け持つ。
+pub(super) const SCHEMA_VERSION: usize = 43;
+const LF_CHECKSUM: &str = "09e91d52c89b17b48c03a03df261eaa38ecb9b088aa983b6877c119ad04598c7";
+const CRLF_CHECKSUM: &str = "b8c9962af249b5a0ae2ac15dc3e8f10c568a9b75ecf6404ad05a1208af26e3cb";
+pub(super) const TAGS_BEGIN: &str = "
+-- schema 44 meeting_tags: begin
+";
+pub(super) const TAGS_END: &str = "-- schema 44 meeting_tags: end
+";
+
+/// 現行の定義から、schema 44 で足した会議のタグの表を除いたもの。
+pub(super) fn schema_43_sql() -> String {
+    let sql = super::schema_44::schema_44_sql();
+    let start = sql.find(TAGS_BEGIN).expect("タグの表の開始位置");
+    let end = sql[start..].find(TAGS_END).expect("タグの表の終了位置") + start + TAGS_END.len();
+    format!("{}{}", &sql[..start], &sql[end..])
+}
 pub(super) const DIAGNOSTICS_SQL: &str = concat!(include_str!("schema_43/diagnostics.sql"), "\n");
 pub(super) const DICTIONARY_SQL: &str = concat!(include_str!("schema_43/dictionary.sql"), "\n");
 pub(super) const SNAPSHOT_TRIGGER_SQL: &str = include_str!("schema_43/snapshot_trigger.sql");
@@ -19,7 +36,7 @@ pub(super) const OLD_DELETION_TABLES: &[(&str, &str, &str)] = &[
 ];
 
 pub(super) fn schema_42_sql() -> String {
-    let mut sql = canonical_schema_sql().to_owned();
+    let mut sql = schema_43_sql();
     for (marker, addition) in [
         ("CREATE TABLE analysis_flows", DIAGNOSTICS_SQL),
         ("CREATE TABLE voice_audio_operations", DICTIONARY_SQL),
@@ -33,13 +50,13 @@ pub(super) fn schema_42_sql() -> String {
 }
 
 pub(super) fn current_sql(layout: Layout) -> String {
-    layout.with_line_endings(canonical_schema_sql())
+    layout.with_line_endings(&schema_43_sql())
 }
 
-fn checksum_for(layout: Layout) -> String {
+pub(super) fn checksum_for(layout: Layout) -> String {
     match layout {
-        Layout::Lf => schema_checksum().to_owned(),
-        Layout::Crlf => mon_core::hash::sha256_hex(current_sql(layout).as_bytes()),
+        Layout::Lf => LF_CHECKSUM.to_owned(),
+        Layout::Crlf => CRLF_CHECKSUM.to_owned(),
     }
 }
 
@@ -53,6 +70,17 @@ pub(super) fn current_layout(db: &Connection) -> Result<Layout, Box<dyn Error>> 
         }
     }
     Err(schema_40::UnsupportedSchema(format!("非対応の会議DB形式です。元のデータを保持しています（記録された形式版: {version}、対応形式版: {SCHEMA_VERSION}）")).into())
+}
+
+/// 検証済みの schema 43 の会議DB。schema 44 への移行元と、旧DBの読み取りに使う。
+pub(super) fn verify_43(db: &Connection) -> Result<Layout, Box<dyn Error>> {
+    let layout = current_layout(db)?;
+    let sql = current_sql(layout);
+    if mon_core::hash::sha256_hex(sql.as_bytes()) != checksum_for(layout) {
+        return Err("schema 43 のSQL定義が固定チェックサムと一致しません".into());
+    }
+    schema_41::verify_objects(db, &sql)?;
+    Ok(layout)
 }
 
 fn verify_42(db: &Connection) -> Result<Layout, Box<dyn Error>> {

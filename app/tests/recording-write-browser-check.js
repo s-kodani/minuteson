@@ -38,5 +38,5 @@ async (page, _capturePath, detailUI) => {
     const help=page.getByRole("dialog",{name:"録音の書込み",exact:true});
     check((await help.innerText()).includes("停止後に確認")&&(await help.innerText()).includes("電源断"),"write evidence claimed finalization or power-loss durability");results.push("current file writing is distinct from recording finalization and power-loss durability");
     return {passed:results.length,results};
-  }catch(cause){throw Error(`after ${results.length} cases: ${cause}; body=${await page.locator("body").innerText()}`);}finally{await page.context().unrouteAll();}
+  }catch(cause){throw Error(`after ${results.length} cases: ${cause}; body=${await page.locator("body").innerText()}`, { cause });}finally{await page.context().unrouteAll();}
 }

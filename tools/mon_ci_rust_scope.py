@@ -1,4 +1,4 @@
-"""Compute an advisory workspace Rust test plan for a desktop PR."""
+"""Compute the workspace Rust test plan of a desktop PR: which packages' quick tests it must run."""
 from collections import defaultdict
 import json
 import os
@@ -12,6 +12,8 @@ KNOWN_NON_LIBRARY = {
     "mon-contracts": {("export-schema", "bin")},
     "mon-capture-ffi": {("build-script-build", "custom-build")},
     "mon-update-verify": {("mon-update-verify", "bin")},
+    # The fake worker that tests install; its library holds the installer and the steps.
+    "mon-test-worker": {("mon-test-worker", "bin")},
 }
 LIBRARY_KINDS = {"lib", "rlib", "staticlib", "cdylib"}
 VENDORED = "third-party/vendor/flacenc-0.5.1/Cargo.toml"
@@ -198,7 +200,7 @@ def calculate(changes, base, root, *, metadata=cargo_metadata, read_references=r
 
 
 def plan(changes, base, native_matrix, root):
-    report = {"schemaVersion": 1, "mode": "shadow", "baseSha": base,
+    report = {"schemaVersion": 1, "baseSha": base,
               "sourceSha": os.environ.get("GITHUB_SHA"), "changes": changes,
               "nativeMatrix": native_matrix, "selection": "all", "candidatePackages": []}
     if not any(job["scope"] == "desktop" for job in native_matrix):

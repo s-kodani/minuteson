@@ -220,6 +220,23 @@ impl Snapshot {
         Ok(proof)
     }
 }
+pub fn ensure_directory(path: &Path) -> Result<(), String> {
+    match std::fs::create_dir(path) {
+        Ok(()) => {
+            #[cfg(unix)]
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
+                .map_err(|e| e.to_string())?;
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e.to_string()),
+    }
+    if !path.symlink_metadata().map_err(|e| e.to_string())?.is_dir()
+        || path.canonicalize().map_err(|e| e.to_string())? != path
+    {
+        return Err("推論ランタイムの管理領域が不正です".into());
+    }
+    Ok(())
+}
 
 #[cfg(test)]
 mod portable_metadata_tests {
@@ -350,21 +367,4 @@ mod portable_metadata_tests {
             assert!(saved.validate().is_err());
         }
     }
-}
-pub fn ensure_directory(path: &Path) -> Result<(), String> {
-    match std::fs::create_dir(path) {
-        Ok(()) => {
-            #[cfg(unix)]
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
-                .map_err(|e| e.to_string())?;
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(e) => return Err(e.to_string()),
-    }
-    if !path.symlink_metadata().map_err(|e| e.to_string())?.is_dir()
-        || path.canonicalize().map_err(|e| e.to_string())? != path
-    {
-        return Err("推論ランタイムの管理領域が不正です".into());
-    }
-    Ok(())
 }

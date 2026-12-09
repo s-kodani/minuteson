@@ -83,6 +83,8 @@ pub struct Review {
 impl Review {
     /// Compatibility fixtures outside recordings need the historical files,
     /// not a producer handle or a current recovery operation.
+    // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+    #[allow(dead_code)]
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn prepare_legacy_flac_for_test(&self, storage: &Storage) -> Result<(), String> {
         drop(self.legacy_publication_for_test(storage)?);
@@ -130,14 +132,10 @@ impl Review {
     pub(super) fn input_hash(&self) -> Result<String, String> {
         input_hash(&self.summary.review_hash, self.origin, &self.prefixes)
     }
-    fn calculate_review_hash(
-        &self,
-        device: u64,
-        generations: Vec<String>,
-    ) -> Result<String, String> {
+    fn calculate_review_hash(&self, generations: Vec<String>) -> Result<String, String> {
         let proof = serde_json::to_vec(&serde_json::json!({"version":1,
             "session":self.session,"config":self.config_text,"meetingVersion":self.meeting_version,
-            "meetingState":self.meeting_state,"directory":[device,self.directory.ino(),self.directory.uid()],
+            "meetingState":self.meeting_state,"directory":[self.directory.dev(),self.directory.ino(),self.directory.uid()],
             "origin":self.origin,"lanes":self.summary.lanes,"generations":generations}))
         .map_err(|e| e.to_string())?;
         Ok(mon_core::hash::sha256_hex(&proof))
@@ -150,14 +148,10 @@ impl Review {
         crate::storage::publication_files::Identity::read(&self.directory)
     }
 
+    /// 確認した範囲より後ろに、読めずに除いた末尾があるか。
     #[cfg(target_os = "macos")]
-    pub(super) fn review_hash_at_saved_device(&self, saved: u64) -> Result<String, String> {
-        let generations = self
-            .prefixes
-            .iter()
-            .map(|prefix| prefix.review_hash_at_saved_device(self.directory.dev(), saved))
-            .collect::<Result<Vec<_>, _>>()?;
-        self.calculate_review_hash(saved, generations)
+    pub(super) fn has_cut_tail(&self) -> bool {
+        self.prefixes.iter().any(Prefix::is_truncated)
     }
 
     #[cfg(target_os = "macos")]
@@ -443,8 +437,7 @@ impl Storage {
             prefixes,
             directory: identity,
         };
-        review.summary.review_hash =
-            review.calculate_review_hash(review.directory.dev(), generations)?;
+        review.summary.review_hash = review.calculate_review_hash(generations)?;
         Ok(review)
     }
 

@@ -30,7 +30,7 @@ impl DiarizationEnginePreferences {
             &self
                 .runtime_library_paths
                 .iter()
-                .map(|p| Path::new(p))
+                .map(Path::new)
                 .collect::<Vec<_>>(),
             SherpaSettings {
                 threads: self.threads,

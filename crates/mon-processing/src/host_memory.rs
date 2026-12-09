@@ -40,6 +40,8 @@ pub(crate) fn page_availability(
 }
 
 #[cfg(target_os = "macos")]
+// libc の mach_* は mach2 クレートへの移行を促す非推奨。依存を足さず、この Mach 呼び出しの範囲だけ許す。
+#[allow(deprecated)]
 pub(crate) fn available() -> Result<u64, String> {
     // Speculative pages are already part of free_count. Purgeable/compressed
     // pages must not be added separately to these reclaimable page counts.

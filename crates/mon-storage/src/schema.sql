@@ -16,8 +16,7 @@ CREATE TABLE analysis_flows (
     updated_at INTEGER NOT NULL,
     CHECK((plan_json IS NULL) = (plan_hash IS NULL)),
     CHECK(stage NOT IN ('transcription','diarization','review') OR plan_json IS NOT NULL),
-    CHECK(stage NOT IN ('diarization','review') OR transcription_job_id IS NOT NULL),
-    CHECK(stage != 'review' OR diarization_job_id IS NOT NULL)
+    CHECK(stage != 'review' OR transcription_job_id IS NOT NULL OR diarization_job_id IS NOT NULL)
 );
 
 CREATE TABLE analysis_input_snapshots (
@@ -1069,3 +1068,20 @@ CREATE TRIGGER utterances_internal_update BEFORE UPDATE ON utterances
 WHEN (SELECT publication_state FROM analysis_revisions WHERE id = OLD.analysis_revision_id) = 'internal_snapshot'
   OR (SELECT publication_state FROM analysis_revisions WHERE id = NEW.analysis_revision_id) = 'internal_snapshot'
 BEGIN SELECT RAISE(ABORT, 'internal analysis content is immutable'); END;
+
+-- schema 44 meeting_tags: begin
+CREATE TABLE tags (
+    tag_key TEXT PRIMARY KEY NOT NULL CHECK (length(tag_key) BETWEEN 1 AND 400 AND instr(tag_key, char(0)) = 0),
+    name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 20 AND instr(name, char(0)) = 0),
+    created_at INTEGER NOT NULL
+);
+
+CREATE TABLE meeting_tags (
+    meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    tag_key TEXT NOT NULL REFERENCES tags(tag_key),
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (meeting_id, tag_key)
+);
+
+CREATE INDEX meeting_tags_by_tag ON meeting_tags (tag_key);
+-- schema 44 meeting_tags: end

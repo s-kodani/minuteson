@@ -8,12 +8,10 @@ use crate::recording_segments::{FlacGroup, Prefix};
 #[cfg(windows)]
 use mon_native::windows_io as libc;
 #[cfg(windows)]
-use mon_native::windows_io::{AsRawFd, FromRawFd};
+use mon_native::windows_io::AsRawFd;
 use std::io::Seek;
 #[cfg(unix)]
 use std::os::fd::AsRawFd;
-#[cfg(windows)]
-use std::os::windows::fs::OpenOptionsExt;
 
 use super::super::publication_files as files;
 mod inventory;
@@ -89,20 +87,30 @@ pub struct Checkpoint {
     pub audio: Option<AudioProof>,
 }
 
+// 試験用（test・test-support）でだけ使う。製品の構成では使われない。
+#[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
 struct Chunk {
     id: String,
+    // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+    #[allow(dead_code)]
     file: CapturedFile,
     audio: AudioProof,
     maps: Vec<ClockSegment>,
     stamp: Stamp,
     receipt: Stamp,
 }
+// 試験用（test・test-support）でだけ使う。製品の構成では使われない。
+#[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
 struct Track {
+    // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+    #[allow(dead_code)]
     id: String,
     kind: &'static str,
     directory: Directory,
     chunks: Vec<Chunk>,
 }
+// 試験用（test・test-support）でだけ使う。製品の構成では使われない。
+#[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
 pub(super) struct Publication {
     root: Directory,
     plan_name: &'static str,
@@ -125,6 +133,8 @@ fn uuid(value: &str) -> bool {
     crate::input_levels::valid_owner(value)
 }
 impl Publication {
+    // 試験用（test・test-support）でだけ使う。製品の構成では使われない。
+    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     pub(super) fn prepare_completed(
         storage: &Storage,
         base: &Path,
@@ -167,6 +177,8 @@ impl Publication {
         )
     }
 
+    // 試験用（test・test-support）でだけ使う。製品の構成では使われない。
+    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     pub(super) fn prepare_recovery(
         storage: &Storage,
         base: &Path,
@@ -234,6 +246,8 @@ impl Publication {
         )
     }
 
+    // 試験用（test・test-support）でだけ使う。製品の構成では使われない。
+    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     fn prepare_groups(
         storage: &Storage,
         base: &Path,
@@ -383,6 +397,8 @@ impl Publication {
         Ok(result)
     }
 
+    // 試験用（test・test-support）でだけ使う。製品の構成では使われない。
+    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     pub(super) fn recovery_document(
         &mut self,
         storage: &Storage,
@@ -432,6 +448,8 @@ impl Publication {
             hash: hash(&bytes),
         })
     }
+    // 試験用（test・test-support）でだけ使う。製品の構成では使われない。
+    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     pub(super) fn verify(&self, storage: &Storage) -> Result<(), String> {
         storage.require_data_writable()?;
         storage.managed_anchor.verify()?;
@@ -460,6 +478,8 @@ impl Publication {
         }
         Ok(())
     }
+    // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+    #[allow(dead_code)]
     pub(super) fn insert(
         &self,
         tx: &rusqlite::Transaction<'_>,
@@ -480,6 +500,8 @@ impl Publication {
             now,
         )
     }
+    // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+    #[allow(dead_code)]
     pub(super) fn insert_completed(
         &self,
         tx: &rusqlite::Transaction<'_>,
@@ -552,6 +574,8 @@ impl Publication {
     }
 }
 
+// 試験用（test・test-support）でだけ使う。製品の構成では使われない。
+#[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
 fn convert(
     storage: &Storage,
     directory: &Directory,
@@ -573,6 +597,8 @@ fn convert(
     )
 }
 
+// 試験用（test・test-support）でだけ使う。製品の構成では使われない。
+#[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
 fn convert_inner(
     storage: &Storage,
     directory: &Directory,
@@ -690,7 +716,7 @@ fn convert_inner(
         if directory.optional(&final_name, false)?.is_some() {
             return Err("未確定のFLACが最終名へ移されています".into());
         }
-        let mut file = directory.required(&partial, true)?;
+        let mut file = directory.required(partial, true)?;
         staging_identity.require(&file)?;
         receipt_stamp.require(&directory.required(&receipt_name, false)?)?;
         storage.require_data_writable()?;
@@ -732,11 +758,11 @@ fn convert_inner(
         return Err("FLAC保存形式と原音声の区間が一致しません".into());
     }
     if directory.optional(&final_name, false)?.is_none() {
-        let file = directory.required(&partial, false)?;
+        let file = directory.required(partial, false)?;
         staging_identity.require(&file)?;
         receipt_stamp.require(&directory.required(&receipt_name, false)?)?;
-        directory.rename(&partial, &final_name, true)?;
-    } else if directory.optional(&partial, false)?.is_some() {
+        directory.rename(partial, &final_name, true)?;
+    } else if directory.optional(partial, false)?.is_some() {
         return Err("FLACの一時名と最終名が重複しています".into());
     }
     let file = directory.required(&final_name, false)?;
@@ -807,6 +833,8 @@ fn convert_inner(
 /// JSON is not authentication that arbitrary valid FLAC came from this input.
 /// Reconcile all decoded samples with pinned raw PCM and its defined 24-bit
 /// quantization, including when resuming a previously published checkpoint.
+// 試験用（test・test-support）でだけ使う。製品の構成では使われない。
+#[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
 fn verify_derived_audio(
     storage: &Storage,
     file: &File,
@@ -832,6 +860,8 @@ fn verify_derived_audio(
     )
 }
 
+// Windows では abort の後の panic に到達しない。
+#[cfg_attr(windows, allow(unreachable_code))]
 #[cfg(any(test, all(feature = "test-support", target_os = "macos")))]
 pub(super) fn crash_point(phase: &str) {
     if std::env::var("MON_FINAL_FLAC_CRASH_PHASE").as_deref() == Ok(phase)

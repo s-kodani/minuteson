@@ -3,8 +3,6 @@
 use super::*;
 use crate::storage::placement::RecoveryAdmission;
 use mon_native::root_lease::placement::{observation, verify_observation, ContentGuard};
-#[cfg(unix)]
-use std::os::unix::fs::DirBuilderExt;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -117,7 +115,7 @@ impl RecoveryAdmission for Admission {
     }
 }
 
-fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(super) fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let mut options = std::fs::OpenOptions::new();
     options
         .write(true)
@@ -244,7 +242,7 @@ impl Bootstrap {
             &workspace.join("recovery.json"),
             &serde_json::to_vec(&record).map_err(|e| e.to_string())?,
         )?;
-        crate::native_fs::sync_path(&&workspace)?;
+        crate::native_fs::sync_path(&workspace)?;
         recovery_checkpoint("before_publication");
         actual.verify()?;
         verify_observation(&actual.path, &source_observation)?;
@@ -437,8 +435,8 @@ fn recovery_checkpoint(_name: &str) {
     }
 }
 
-#[cfg(all(any(test, feature = "test-support"), unix))]
+#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 pub mod fixture;
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod tests;

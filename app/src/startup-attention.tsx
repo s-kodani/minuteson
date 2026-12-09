@@ -101,7 +101,7 @@ export function StartupGate({ children }: { children: ReactNode }) {
       <button type="button" onClick={() => setRecoveryDismissed(true)}>閉じる</button>
     </CommonModal>}
   </> : !state.error && (!state.report || state.report.phase === "starting")
-    ? <><ToastHost /><ResidencyNotifications scope="startup"/><StartupLoading recordingRecovery={state.report?.recordingRecovery} moveCleanup={state.report?.moveCleanup} /></>
+    ? <><ToastHost /><ResidencyNotifications scope="startup"/><StartupLoading recordingRecovery={state.report?.recordingRecovery} /></>
     : <StartupAttention state={state} />;
 }
 function StartupAttention({ state }: { state: ReturnType<typeof useStartupReport> }) {

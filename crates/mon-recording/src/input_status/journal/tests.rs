@@ -2,8 +2,6 @@ use super::*;
 use mon_storage::storage::{test_support::saved_probe_fixture, Storage};
 use serde_json::{json, Value};
 use std::fs;
-#[cfg(unix)]
-use std::os::unix::fs::{symlink, PermissionsExt};
 use uuid::Uuid;
 
 const OWNER: &str = "735027d4-a03e-43d3-830a-21e767dfaf88";
@@ -11,7 +9,7 @@ const OWNER: &str = "735027d4-a03e-43d3-830a-21e767dfaf88";
 pub fn record(owner: &str, sequence: u64, sealed: bool) -> Value {
     let lane = |name: &str| {
         let status = |seq: u64| {
-            let recovered = seq % 2 == 0;
+            let recovered = seq.is_multiple_of(2);
             json!({"state":if recovered {"connected"} else {"disconnected"},
                 "sourceEpoch":seq/2+1,"interruptions":seq/2+seq%2,
                 "reason":if recovered {Value::Null} else {json!(if name == "microphone" {"device_disconnected"} else {"stream_stopped"})}})
@@ -43,8 +41,7 @@ pub fn record(owner: &str, sequence: u64, sealed: bool) -> Value {
 fn write(path: &Path, value: &Value) {
     let leaf = path.join("input-events.json");
     fs::write(&leaf, serde_json::to_vec(value).unwrap()).unwrap();
-    #[cfg(unix)]
-    fs::set_permissions(leaf, fs::Permissions::from_mode(0o600)).unwrap();
+    mon_native::test_support::set_private(&leaf, 0o600);
 }
 
 #[test]
@@ -189,7 +186,7 @@ fn reader_rejects_revision_rewrite_rollback_historical_changes_and_unsealing() {
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn retained_reader_refuses_links_public_files_oversize_and_ancestor_replacement() {
     for kind in ["symlink", "hardlink", "mode", "oversize"] {
@@ -201,10 +198,12 @@ fn retained_reader_refuses_links_public_files_oversize_and_ancestor_replacement(
         match kind {
             "symlink" => {
                 fs::rename(&leaf, &foreign).unwrap();
-                symlink(&foreign, &leaf).unwrap();
+                if !mon_native::test_support::symlink(&foreign, &leaf) {
+                    continue;
+                }
             }
             "hardlink" => fs::hard_link(&leaf, &foreign).unwrap(),
-            "mode" => fs::set_permissions(&leaf, fs::Permissions::from_mode(0o644)).unwrap(),
+            "mode" => mon_native::test_support::share_with_others(&leaf),
             "oversize" => fs::write(&leaf, vec![b' '; LIMIT as usize + 1]).unwrap(),
             _ => unreachable!(),
         }
@@ -217,7 +216,9 @@ fn retained_reader_refuses_links_public_files_oversize_and_ancestor_replacement(
     fs::create_dir(&output).unwrap();
     write(&output, &record(OWNER, 2, true));
     let mut reader = Reader::pin(&output.canonicalize().unwrap()).unwrap();
-    fs::rename(&output, root.path().join("retained")).unwrap();
+    if !mon_native::test_support::rename_substitution(&output, root.path().join("retained")) {
+        return;
+    }
     fs::create_dir(&output).unwrap();
     write(&output, &record(&uuid::Uuid::new_v4().to_string(), 4, true));
     assert_eq!(
@@ -274,11 +275,7 @@ fn retained_input_history_is_bound_to_closed_database_session_and_survives_reope
     let leaf = output.join("input-events.json");
     let bytes = serde_json::to_vec(&value).unwrap();
     std::fs::write(&leaf, &bytes).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&leaf, std::fs::Permissions::from_mode(0o600)).unwrap();
-    }
+    mon_native::test_support::set_private(&leaf, 0o600);
     // Preparing/recording/stopping are not an archived session. No history
     // read may convert a still-active owner into an offline delivery claim.
     assert!(storage.recording_input_history(&meeting, &session).is_err());

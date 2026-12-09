@@ -1,7 +1,7 @@
 use super::*;
-use crate::storage::transcription::known::KnownInput;
-use sha2::{Digest, Sha256};
 
+// unix 専用の保持された試験の補助。現時点では呼び出し元がないため、削除せず警告だけ抑える。
+#[allow(dead_code)]
 pub(crate) fn split_fixture(root: &Path) -> (Storage, String, AsrConfig) {
     let (storage, meeting, config) = pending_fixture(root, 10);
     let path = storage

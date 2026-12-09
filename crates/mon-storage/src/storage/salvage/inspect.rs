@@ -129,9 +129,8 @@ struct Inspection<'a, F> {
 
 impl<F: Fn() -> bool> Inspection<'_, F> {
     fn require_stage_capacity(&mut self, size: u64) -> Result<(), String> {
-        capacity(&self.stage.path, add_bytes(size, RESERVE)?).map_err(|error| {
+        capacity(&self.stage.path, add_bytes(size, RESERVE)?).inspect_err(|error| {
             self.capacity_error = Some(error.clone());
-            error
         })
     }
 
@@ -534,6 +533,7 @@ impl<F: Fn() -> bool> Inspection<'_, F> {
             segments: Vec::new(),
             matches: Vec::new(),
             salvage: Some(record),
+            tags: Vec::new(),
         });
         Ok(())
     }
@@ -896,6 +896,8 @@ fn independent_wav(db: &Connection, meeting: &str) -> Result<Option<(String, Ass
     }))
 }
 
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 fn present_vec<T>(items: Vec<T>) -> Option<Vec<T>> {
     (!items.is_empty()).then_some(items)
 }

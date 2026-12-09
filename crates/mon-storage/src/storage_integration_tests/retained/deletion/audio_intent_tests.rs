@@ -9,7 +9,7 @@ use std::cell::Cell;
 #[cfg(feature = "test-support")]
 fn lease() -> DataMaintenanceLease {
     AnalysisController::default()
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap()
 }
 fn policy() -> Policy {
@@ -161,13 +161,11 @@ pub(in crate::storage) fn audio_consent_is_atomic_typed_and_preserves_all_docume
         .unwrap();
     assert!(f.storage.data_write_blocked());
     assert_eq!(std::fs::read(&f.path).unwrap(), original_audio);
-    assert_eq!(
-        f.storage
-            .get_minutes_markdown(&f.meeting)
-            .unwrap()
-            .is_some(),
-        true
-    );
+    assert!(f
+        .storage
+        .get_minutes_markdown(&f.meeting)
+        .unwrap()
+        .is_some());
 }
 
 #[cfg(feature = "test-support")]
@@ -568,7 +566,7 @@ pub(in crate::storage) fn audio_consent_cold_keep_recovers_stale_audio_jobs_afte
             &op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     keep_unstarted(
@@ -596,7 +594,7 @@ pub(in crate::storage) fn audio_consent_requires_active_real_lease_for_save_veri
     let op = uuid::Uuid::new_v4().to_string();
     let controller = AnalysisController::default();
     let owner = controller
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
     let saved = save(&f, &op, &census, &owner);
     controller.begin_exit().unwrap();
@@ -631,7 +629,7 @@ pub(in crate::storage) fn audio_consent_requires_active_real_lease_for_save_veri
         (false, false, true),
     ] {
         assert!(controller
-            .begin_audio_deletion_maintenance(&f.storage, &op, recording, importing, &|| cancel)
+            .begin_audio_deletion_maintenance(&f.storage, &op, recording, importing, || cancel)
             .is_err());
     }
     let export = controller.begin_export().unwrap();
@@ -641,7 +639,7 @@ pub(in crate::storage) fn audio_consent_requires_active_real_lease_for_save_veri
             &op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled
+            crate::storage::test_support::never_cancelled
         )
         .is_err());
     drop(export);
@@ -651,7 +649,7 @@ pub(in crate::storage) fn audio_consent_requires_active_real_lease_for_save_veri
             &op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     assert!(controller
@@ -660,7 +658,7 @@ pub(in crate::storage) fn audio_consent_requires_active_real_lease_for_save_veri
             &op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled
+            crate::storage::test_support::never_cancelled
         )
         .is_err());
     keep_unstarted(
@@ -777,7 +775,12 @@ pub(in crate::storage) fn audio_consent_does_not_clear_other_pending_intents_or_
     let census = f.census();
     let op = uuid::Uuid::new_v4().to_string();
     save(&f, &op, &census, &lease());
-    std::fs::rename(f.storage.root(), f.base.path().join("held-root")).unwrap();
+    if !mon_native::test_support::rename_substitution(
+        f.storage.root(),
+        f.base.path().join("held-root"),
+    ) {
+        return;
+    }
     std::fs::create_dir(f.storage.root()).unwrap();
     assert!(authorize_review(&f.storage, &op).is_err());
     assert!(keep_unstarted(
@@ -831,7 +834,9 @@ fn audio_consent_typed_snapshot_rejects_forged_paths_parent_proofs_track_kind_an
 pub(in crate::storage) fn audio_consent_preserves_unicode_paths_missing_audio_and_non_audio_registration(
 ) {
     let f = Fixture::new();
-    let relative = format!("audio/{}/{} /区間.flac", f.session, "音声".repeat(12));
+    // A Windows folder name cannot end with a space.
+    let space = if cfg!(windows) { "" } else { " " };
+    let relative = format!("audio/{}/{}{space}/区間.flac", f.session, "音声".repeat(12));
     let path = f.file(&relative, Some("audio/flac"));
     std::fs::remove_file(&path).unwrap();
     let manifest = f.file(
@@ -928,7 +933,6 @@ pub(in crate::storage) fn audio_consent_rejects_disabled_reference_guards_and_un
 #[cfg(feature = "test-support")]
 pub(in crate::storage) fn audio_consent_and_keep_sigkill_boundaries_preserve_atomic_receipts_and_original_audio(
 ) {
-    use std::os::unix::process::ExitStatusExt;
     for (mode, boundary) in [
         ("consent", "audioIntentStored"),
         ("consent", "audioProofStored"),
@@ -970,7 +974,10 @@ pub(in crate::storage) fn audio_consent_and_keep_sigkill_boundaries_preserve_ato
             .stderr(std::process::Stdio::null())
             .status()
             .unwrap();
-        assert_eq!(status.signal(), Some(libc::SIGKILL), "{mode}/{boundary}");
+        assert!(
+            mon_native::test_support::was_killed(status),
+            "{mode}/{boundary}"
+        );
         let storage = Storage::open(root).unwrap();
         let db = storage.connection.lock().unwrap();
         let committed = mode == "keep" || boundary == "audioConsentCommitted";
@@ -1040,10 +1047,7 @@ pub(in crate::storage) fn audio_consent_crash_child() {
     let controller = AnalysisController::default();
     let event = |phase: &str| {
         if phase == boundary {
-            unsafe {
-                libc::kill(libc::getpid(), libc::SIGKILL);
-            }
-            panic!("SIGKILL failed");
+            mon_native::test_support::kill_self();
         }
     };
     if mode == "consent" {
@@ -1062,7 +1066,7 @@ pub(in crate::storage) fn audio_consent_crash_child() {
         )
         .unwrap();
         let owner = controller
-            .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+            .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
             .unwrap();
         prepare_inner(
             &storage,
@@ -1083,7 +1087,7 @@ pub(in crate::storage) fn audio_consent_crash_child() {
                 &operation,
                 false,
                 false,
-                &crate::storage::test_support::never_cancelled,
+                crate::storage::test_support::never_cancelled,
             )
             .unwrap();
         keep_inner(

@@ -32,3 +32,9 @@ impl Fixture {
             .unwrap()
     }
 }
+
+impl Default for Fixture {
+    fn default() -> Self {
+        Self::new()
+    }
+}

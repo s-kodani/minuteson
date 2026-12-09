@@ -1,12 +1,12 @@
 // Production main layout and navigation with synthetic session state only.
-async page => {
+async (page, _capturePath, detailUI) => {
   const results = [], check = (ok, message) => { if (!ok) throw Error(message); };
-  const refresh = page.getByRole("button", { name: "再読込", exact: true });
+  const loaded = page.getByRole("button", { name: "会議A", exact: true });
   // The initial fixture is exposed before the application modules finish loading.
-  await refresh.waitFor();
+  await loaded.waitFor();
   await page.reload(); await page.waitForFunction(() => !!window.monBrowserFixture);
   await page.evaluate(()=>window.monBrowserFixture.seedLongMeetingList());
-  await refresh.click();
+  await detailUI.returnToWindow();
   await page.waitForFunction(()=>document.querySelectorAll('.meeting-table tbody tr').length===32);
   const header = page.getByRole("banner"), workspace = page.getByRole("main", { name: "会議ワークスペース", exact: true });
   const recording = header.getByLabel("共通録音状態", { exact: true });

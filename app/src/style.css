@@ -116,11 +116,9 @@
 .document-table caption { text-align: left; color: var(--muted); padding: 6px 0; font-size: 12px; }
 .data-updated { padding: 10px 12px; border-left: 3px solid var(--warning-border); background: var(--warning-surface); color: var(--warning-text); }
 @media (max-width: 600px) { .engine-numbers { grid-template-columns: minmax(0, 1fr); } }
-.split-dialog{width:min(760px,92vw)}.split-dialog>label{display:grid;gap:7px;margin:12px 0;font-size:12px}.split-dialog input,.split-dialog select,.transcript-actions input[type=search]{font:inherit;padding:9px;border:1px solid var(--input-border);border-radius:8px;max-width:100%}.split-preview{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.split-preview section{border:1px solid var(--input-border);border-radius:8px;padding:12px}.split-preview p{white-space:pre-wrap;overflow-wrap:anywhere}.split-preview h4{margin:0;font-size:13px}@media(max-width:600px){.split-preview{grid-template-columns:1fr}}
+.split-dialog{width:min(760px,92vw)}.split-dialog>label{display:grid;gap:7px;margin:12px 0;font-size:12px}.split-dialog input,.split-dialog select{font:inherit;padding:9px;border:1px solid var(--input-border);border-radius:8px;max-width:100%}.split-preview{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.split-preview section{border:1px solid var(--input-border);border-radius:8px;padding:12px}.split-preview p{white-space:pre-wrap;overflow-wrap:anywhere}.split-preview h4{margin:0;font-size:13px}@media(max-width:600px){.split-preview{grid-template-columns:1fr}}
 .transcript-actions{flex-wrap:wrap}.transcript-actions label{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--secondary-text)}.transcript-actions select,.speaker-add-dialog input{font:inherit;padding:8px;border:1px solid var(--input-border);border-radius:8px;background:var(--surface);max-width:100%}.transcript-actions select{max-width:240px}.speaker-add-dialog{width:min(500px,92vw)}.speaker-add-dialog>label{display:grid;gap:8px}.utterance-row>label{display:flex;gap:6px;font-size:12px;margin:8px 0;color:var(--secondary-text)}.utterance-meta{flex-wrap:wrap}.speaker-grid label{overflow-wrap:anywhere}
 /* File import uses the same native state for selection, progress and cancel. */
-.import-entry { display:flex; align-items:center; gap:14px; flex-wrap:wrap; margin-bottom:22px; padding:14px; border:1px dashed var(--border); border-radius:12px; }
-.import-entry span { color:var(--muted); font-size:13px; }
 .import-dialog { width:min(780px,calc(100vw - 48px)); max-height:calc(100vh - 64px); overflow:auto; padding:28px; border:1px solid var(--border); border-radius:14px; }
 .import-dialog::backdrop { background:var(--backdrop); }
 .heading-with-info { display:flex; align-items:center; gap:6px; min-width:0; }
@@ -250,7 +248,6 @@ select:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
 .meeting-detail-content .transcript-actions { flex:none; flex-wrap:wrap; margin:0; gap:8px; }
 .meeting-detail-content .transcript-actions button { padding:6px 10px; font-size:12px; }
 .meeting-detail-content .transcript-actions label { min-width:0; font-size:12px; }
-.meeting-detail-content .transcript-actions input { max-width:100%; }
 .meeting-detail-content .utterance-list { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; scroll-padding-block:16px; padding:2px; align-content:start; }
 .minutes-generation-status { flex:none; margin:0; font-size:12px; }
 .meeting-detail-content .minutes-card>.card-head { flex-wrap:wrap; gap:6px; }
@@ -286,7 +283,7 @@ select:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
 .workspace-drawer-right { inset:112px 16px 16px auto; border-radius:12px 0 0 12px; }
 @media(max-width:1119px) { .transcript-split { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); gap:6px; } .workspace-panel-shell { flex:none; } .workspace-drawer-trigger { align-self:flex-start; padding:6px 10px; font-size:12px; } }
 @media (max-width:760px) { .content.meeting-detail-content { padding:8px; } .meeting-detail-tabs { padding:0 8px; } }
-@media (max-width:760px) { .meeting-detail-content .transcript-actions { gap:4px; } .meeting-detail-content .transcript-search { max-height:12dvh; overflow:auto; } }
+@media (max-width:760px) { .meeting-detail-content .transcript-actions { gap:4px; } }
 .topbar { flex:none; min-height:64px; height:auto; gap:12px; flex-wrap:wrap; padding:12px 24px; }
 .content { flex:1; min-height:0; width:100%; overflow:auto; overscroll-behavior:contain; scroll-padding-block:24px; }
 .header-recording { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
@@ -400,8 +397,6 @@ select:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
 .operation-progress progress:indeterminate { background:linear-gradient(90deg,var(--input-border) 0%,var(--primary) 50%,var(--input-border) 100%); background-size:200% 100%; animation:operation-progress-pulse 1.8s ease-in-out infinite; }
 .operation-progress progress:indeterminate::-webkit-progress-bar { background:transparent; }
 .operation-progress small { display:block; margin-top:6px; font-size:11px; line-height:1.5; color:var(--secondary-text); overflow-wrap:anywhere; }
-.data-save .relocation-progress { margin-block-end:0; }
-.data-save .relocation-progress + .analysis-actions { margin-block-start:18px; }
 .operation-progress-paused progress { opacity:.55; animation:none; }
 .operation-progress-queued progress:indeterminate { animation:none; background:var(--input-border); }
 .main-column:has(> .common-operation-progress) { position:relative; }

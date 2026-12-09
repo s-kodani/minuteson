@@ -1,15 +1,15 @@
 use super::*;
 use crate::storage::current_minutes_fixture as minutes_fixture;
 use std::cell::Cell;
-use std::os::unix::fs::{symlink, PermissionsExt};
 
 mod retirement;
 
 struct Fixture {
-    _root: tempfile::TempDir,
     storage: Storage,
     meeting: String,
     relative: String,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    _root: tempfile::TempDir,
 }
 impl Fixture {
     fn new() -> Self {
@@ -20,7 +20,7 @@ impl Fixture {
         if layout == crate::storage::schema_40::Layout::Crlf {
             let path = root.path().join("meetings.sqlite3");
             drop(private_file(&path).unwrap());
-            let sql = crate::storage::schema_43::current_sql(layout);
+            let sql = crate::storage::schema_45::current_sql(layout);
             let db = Connection::open(&path).unwrap();
             db.execute_batch(&sql).unwrap();
             db.execute(
@@ -128,9 +128,12 @@ fn first_placement_schema39_and_41_validation_keeps_original_census_and_bytes() 
         };
         let mut db = Connection::open(&database).unwrap();
         db.execute_batch(
-            "PRAGMA journal_mode=DELETE; PRAGMA foreign_keys=ON; DROP TRIGGER current_job_format;",
+            "PRAGMA journal_mode=DELETE; PRAGMA foreign_keys=ON; DROP TRIGGER current_job_format; DROP TABLE meeting_tags; DROP TABLE tags;",
         )
         .unwrap();
+        db.execute_batch("PRAGMA legacy_alter_table=ON").unwrap();
+        crate::storage::schema_45::replace_flow_table(&db, &sql, layout).unwrap();
+        db.execute_batch("PRAGMA legacy_alter_table=OFF").unwrap();
         db.execute_batch(crate::storage::schema_42::job_format_trigger(&sql))
             .unwrap();
         db.execute_batch(&layout.with_line_endings(crate::storage::schema_43::DICTIONARY_SQL))
@@ -259,11 +262,7 @@ fn native_image_preserves_wal_ids_all_tables_settings_and_unregistered_audio() {
     assert!(!saved.image.join("meetings.sqlite3-wal").exists());
     assert!(!saved.image.join("meetings.sqlite3-shm").exists());
     for node in &saved.copied {
-        let mode = std::fs::metadata(saved.image.join(&node.entry.relative_path))
-            .unwrap()
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o077, 0);
+        mon_native::test_support::assert_owner_only(&saved.image.join(&node.entry.relative_path));
     }
     assert_eq!(
         saved.manifest_hash(),
@@ -388,7 +387,7 @@ fn root_models_bootstrap_and_owned_control_journals_are_not_copied_or_deleted() 
         std::fs::write(&path, name.as_bytes()).unwrap();
     }
     let registry = f.storage.root.join(".mon-scratch.sqlite3");
-    let identity = Identity::read(&registry.metadata().unwrap()).unwrap();
+    let identity = Identity::read(&crate::native_fs::metadata(&registry).unwrap()).unwrap();
     let saved = snapshot(&f);
     for name in names {
         assert!(!saved.image.join(name).exists());
@@ -400,7 +399,7 @@ fn root_models_bootstrap_and_owned_control_journals_are_not_copied_or_deleted() 
     assert!(!saved.image.join(".mon-scratch.sqlite3").exists());
     drop(saved);
     assert_eq!(
-        Identity::read(&registry.metadata().unwrap()).unwrap(),
+        Identity::read(&crate::native_fs::metadata(&registry).unwrap()).unwrap(),
         identity
     );
 }
@@ -459,7 +458,12 @@ fn missing_and_corrupt_states_keep_native_metadata_without_portable_cache_except
 
 #[test]
 fn links_and_special_files_refuse_without_following_them() {
-    for kind in ["symlink", "hardlink", "directory-link", "fifo"] {
+    let kinds: &[&str] = if cfg!(unix) {
+        &["symlink", "hardlink", "directory-link", "fifo"]
+    } else {
+        &["symlink", "hardlink", "directory-link"]
+    };
+    for &kind in kinds {
         let f = Fixture::new();
         let outside = f.storage.root.join("foreign-secret");
         std::fs::write(&outside, b"not meeting data").unwrap();
@@ -468,9 +472,18 @@ fn links_and_special_files_refuse_without_following_them() {
             .root
             .join(format!("meetings/{}/unknown", f.meeting));
         match kind {
-            "symlink" => symlink(&outside, &name).unwrap(),
+            "symlink" => {
+                if !mon_native::test_support::symlink(&outside, &name) {
+                    continue;
+                }
+            }
             "hardlink" => std::fs::hard_link(&outside, &name).unwrap(),
-            "directory-link" => symlink(&f.storage.root, &name).unwrap(),
+            "directory-link" => {
+                if !mon_native::test_support::symlink(&f.storage.root, &name) {
+                    continue;
+                }
+            }
+            #[cfg(unix)]
             "fifo" => {
                 use std::os::unix::ffi::OsStrExt;
                 let path = std::ffi::CString::new(name.as_os_str().as_bytes()).unwrap();
@@ -689,7 +702,9 @@ fn source_database_path_substitution_cannot_hide_behind_the_old_open_connection(
     let saved = snapshot(&f);
     let db = f.storage.root.join("meetings.sqlite3");
     let hidden = f.storage.root.join("retained-original-db");
-    std::fs::rename(&db, &hidden).unwrap();
+    if !mon_native::test_support::rename_substitution(&db, &hidden) {
+        return;
+    }
     std::fs::copy(saved.image.join("meetings.sqlite3"), &db).unwrap();
     assert!(saved
         .verify_source(&crate::storage::test_support::never_cancelled)
@@ -702,11 +717,16 @@ fn source_database_path_substitution_cannot_hide_behind_the_old_open_connection(
 
 #[test]
 fn source_database_same_inode_rewrite_link_and_permissions_are_rejected() {
-    for kind in ["rewrite", "hardlink", "permissions"] {
+    let kinds: &[&str] = if cfg!(unix) {
+        &["rewrite", "hardlink", "permissions"]
+    } else {
+        &["rewrite", "hardlink"]
+    };
+    for &kind in kinds {
         let f = Fixture::new();
         let saved = snapshot(&f);
         let path = f.storage.root.join("meetings.sqlite3");
-        let identity = Identity::read(&path.metadata().unwrap()).unwrap();
+        let identity = Identity::read(&crate::native_fs::metadata(&path).unwrap()).unwrap();
         match kind {
             "rewrite" => {
                 let bytes = std::fs::read(&path).unwrap();
@@ -717,14 +737,19 @@ fn source_database_same_inode_rewrite_link_and_permissions_are_rejected() {
             "hardlink" => {
                 std::fs::hard_link(&path, f.storage.root.join("foreign-db-link")).unwrap()
             }
+            #[cfg(unix)]
             "permissions" => {
+                use std::os::unix::fs::PermissionsExt;
                 let mode = path.metadata().unwrap().permissions().mode();
                 std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode ^ 0o020))
                     .unwrap();
             }
             _ => unreachable!(),
         }
-        assert_eq!(Identity::read(&path.metadata().unwrap()).unwrap(), identity);
+        assert_eq!(
+            Identity::read(&crate::native_fs::metadata(&path).unwrap()).unwrap(),
+            identity
+        );
         assert!(
             saved
                 .verify_source(&crate::storage::test_support::never_cancelled)
@@ -744,16 +769,26 @@ fn source_database_same_inode_rewrite_link_and_permissions_are_rejected() {
 
 #[test]
 fn staged_root_identity_and_private_permissions_are_part_of_the_seal() {
-    for kind in ["identity", "permissions"] {
+    let kinds: &[&str] = if cfg!(unix) {
+        &["identity", "permissions"]
+    } else {
+        &["identity"]
+    };
+    for &kind in kinds {
         let f = Fixture::new();
         let saved = snapshot(&f);
         if kind == "permissions" {
-            std::fs::set_permissions(&saved.image, std::fs::Permissions::from_mode(0o755)).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&saved.image, std::fs::Permissions::from_mode(0o755))
+                    .unwrap();
+            }
         } else {
             let old = saved.stage.path().join("retained-native");
             std::fs::rename(&saved.image, &old).unwrap();
             std::fs::create_dir(&saved.image).unwrap();
-            std::fs::set_permissions(&saved.image, std::fs::Permissions::from_mode(0o700)).unwrap();
+            mon_native::test_support::set_private(&saved.image, 0o700);
             for child in std::fs::read_dir(&old).unwrap() {
                 let child = child.unwrap();
                 std::fs::rename(child.path(), saved.image.join(child.file_name())).unwrap();
@@ -789,7 +824,12 @@ fn native_relocation_crash_child() {
     let ready = |stage: &Path| -> ! {
         let temporary = marker.with_extension("tmp");
         std::fs::write(&temporary, stage.to_string_lossy().as_bytes()).unwrap();
-        File::open(&temporary).unwrap().sync_all().unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&temporary)
+            .unwrap()
+            .sync_all()
+            .unwrap();
         std::fs::rename(temporary, &marker).unwrap();
         loop {
             std::thread::park();
@@ -879,4 +919,32 @@ fn sigkill_during_native_copy_or_after_sealing_recovers_only_owned_copy_and_keep
         assert!(!stage.exists(), "owned {mode} image should be recovered");
         reopened.create_meeting("強制終了後も旧保存先").unwrap();
     }
+}
+
+#[test]
+fn change_time_only_update_is_not_a_change_and_old_proofs_still_load() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("source");
+    std::fs::write(&path, b"data").unwrap();
+    let read = || Proof::read(&crate::native_fs::symlink_metadata(&path).unwrap()).unwrap();
+    let before = read();
+
+    mon_native::change_time::advance(&path);
+    assert_eq!(read(), before);
+
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    std::fs::write(&path, b"other").unwrap();
+    assert_ne!(read(), before);
+
+    // A proof saved by an earlier version still has the retired `change`
+    // field; it is read, and a proof written now does not have it.
+    let mut old = serde_json::to_value(&before).unwrap();
+    assert!(old.get("change").is_none());
+    old["change"] = serde_json::json!([8, 9]);
+    let loaded: Proof = serde_json::from_value(old).unwrap();
+    assert_eq!(loaded, before);
+    assert!(serde_json::to_value(&loaded)
+        .unwrap()
+        .get("change")
+        .is_none());
 }

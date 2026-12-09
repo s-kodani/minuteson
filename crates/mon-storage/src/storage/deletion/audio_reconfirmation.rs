@@ -1,5 +1,8 @@
 //! A new audio-only operation, never an upgrade of the old removal permit.
 //! Sources and reviews are live server-held values, not deserializable grants.
+// 公開範囲が pub(crate)・pub(in …) の関数が、同じモジュール階層の内側だけで使う、より狭い可視性の型を受け渡す。
+// 型は呼び出し側の階層でしか構築できないため、可視性は広げずにこの警告だけ対象外にする。
+#![allow(private_interfaces)]
 use super::super::{audio, records, Disposition, MeetingCensus, Preview, Snapshot};
 use super::removal::{completion, Receipt};
 use super::{active, hash, read, Header, Policy, Prepared, CHUNK, INITIAL, MAX_BYTES};
@@ -438,7 +441,7 @@ impl Review {
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
         active(lease, check)?;
-        let mut db = storage
+        let db = storage
             .connection
             .lock()
             .map_err(|_| "DBロックを取得できません")?;
@@ -454,7 +457,7 @@ impl Review {
         active(lease, check)?;
         let cancelled = || check() || lease.cancelled();
         let check = &cancelled;
-        let mut db = storage
+        let db = storage
             .connection
             .lock()
             .map_err(|_| "DBロックを取得できません")?;
@@ -654,7 +657,7 @@ pub fn clear_resolved_attention(
 // second SQLite connection would conflict with its exclusive locking mode.
 #[cfg(any(test, feature = "test-support"))]
 pub fn synthetic_saved(storage: &Storage, operation: &str) -> (String, String) {
-    let mut db = storage.connection.lock().unwrap();
+    let db = storage.connection.lock().unwrap();
     let receipt = Receipt::load(
         &db,
         operation,
@@ -674,6 +677,6 @@ pub fn synthetic_saved(storage: &Storage, operation: &str) -> (String, String) {
     )
 }
 
-#[cfg(all(any(test, feature = "test-support"), unix))]
+#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 #[path = "../../storage_integration_tests/retained/deletion/audio_reconfirmation_tests.rs"]
 pub(in crate::storage) mod tests;

@@ -56,23 +56,39 @@ jobs:
           cache: pip
           cache-dependency-path: tools/requirements-security.txt
       - run: python -m pip install -r tools/requirements-security.txt
-      - run: python tools/mon_ci_tools.py --tools actionlint gitleaks
-      - if: needs.changes.outputs.dependencies == 'true'
-        run: python tools/mon_ci_tools.py --tools osv-scanner
-      - name: Workflow and policy validation
-        run: |
-          actionlint -shellcheck=''
-          python tools/mon_security.py exceptions
-      - name: Redacted secret scan
+      - name: Install pinned OSV-Scanner
+        if: needs.changes.outputs.dependencies == 'true'
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        with:
+          tool: osv-scanner@2.7.0
+          fallback: none
+      # Dependabot does not update docker:// images; see docs/guides/devsecops.md.
+      - name: Workflow validation
+        uses: docker://rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 # actionlint 1.7.12
+        with:
+          args: -shellcheck= -pyflakes=
+      - name: Exception policy validation
+        run: python tools/mon_security.py exceptions
+      - name: Redacted secret scan of the PR commits
+        if: github.event.pull_request.base.sha
+        uses: docker://ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
         env:
-          MON_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          MON_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          if [ -n "$MON_BASE_SHA" ]; then
-            gitleaks git --redact=100 --config .gitleaks.toml --log-opts="$MON_BASE_SHA..$MON_HEAD_SHA"
-          else
-            gitleaks git --redact=100 --config .gitleaks.toml
-          fi
+          # The container runs as root over the runner's checkout.
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: safe.directory
+          GIT_CONFIG_VALUE_0: /github/workspace
+        with:
+          args: git --redact=100 --config .gitleaks.toml --log-opts=${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}
+      - name: Redacted secret scan of the full history
+        if: ${{ !github.event.pull_request.base.sha }}
+        uses: docker://ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+        env:
+          # The container runs as root over the runner's checkout.
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: safe.directory
+          GIT_CONFIG_VALUE_0: /github/workspace
+        with:
+          args: git --redact=100 --config .gitleaks.toml
       - name: Dependency and native-engine vulnerabilities
         if: needs.changes.outputs.dependencies == 'true'
         run: python tools/mon_security.py scan
@@ -99,6 +115,12 @@ jobs:
           cache-dependency-path: tools/requirements-security.txt
       - run: python -m pip install -r tools/requirements-security.txt
       - run: python tools/mon_docs.py
+      # Dependabot updates the action; lycheeVersion is updated by hand (docs/guides/devsecops.md).
+      - name: Local link and anchor check
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
+        with:
+          lycheeVersion: v0.24.2
+          args: "'docs/**/*.md' README.md SECURITY.md"
   codeql:
     needs: changes
     if: github.event.repository.private == false && needs.changes.outputs.has_codeql == 'true'

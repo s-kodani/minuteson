@@ -28,7 +28,6 @@ struct Stamp {
     links: u64,
     size: u64,
     modified: (i64, i64),
-    changed: (i64, i64),
     created: Option<std::time::SystemTime>,
 }
 impl Stamp {
@@ -52,7 +51,6 @@ impl Stamp {
             links: m.nlink(),
             size: m.len(),
             modified: (m.mtime(), m.mtime_nsec()),
-            changed: (m.ctime(), m.ctime_nsec()),
             created: m.created().ok(),
         }
     }
@@ -61,8 +59,7 @@ impl Stamp {
         if *self != actual {
             crate::operation_observation::detail(crate::operation_observation::DetailContext::Current("recording"), "source_changed", "error", std::time::Duration::ZERO,
                 &serde_json::json!({"identityChanged":self.dev!=actual.dev||self.ino!=actual.ino||self.created!=actual.created,
-                    "sizeBefore":self.size,"sizeAfter":actual.size,"modifiedBefore":self.modified,"modifiedAfter":actual.modified,
-                    "changedBefore":self.changed,"changedAfter":actual.changed}).to_string());
+                    "sizeBefore":self.size,"sizeAfter":actual.size,"modifiedBefore":self.modified,"modifiedAfter":actual.modified}).to_string());
             return Err("原音声セグメントが検証後に変更されました".into());
         }
         Ok(())
@@ -191,7 +188,7 @@ fn open_at(directory: &File, name: &str) -> Result<Option<File>, String> {
         {
             return Err("原PCMの実体・リンク数が不正です".into());
         }
-        return Ok(Some(file));
+        Ok(Some(file))
     }
     #[cfg(unix)]
     {
@@ -276,46 +273,31 @@ impl Prefix {
     /// content hash. Replacing identical bytes or closing the producer still
     /// invalidates a previously reviewed generation.
     pub fn review_hash(&self) -> Result<String, String> {
-        self.hash_review_generation(None)
-    }
-
-    #[cfg(target_os = "macos")]
-    pub fn review_hash_at_saved_device(&self, current: u64, saved: u64) -> Result<String, String> {
-        self.hash_review_generation(Some((current, saved)))
-    }
-
-    fn hash_review_generation(&self, devices: Option<(u64, u64)>) -> Result<String, String> {
-        let device_for_hash = |observed| match devices {
-            Some((current, saved)) if observed == current => Ok(saved),
-            Some(_) => Err("原音声の証拠と録音先が同じデバイスにありません"),
-            None => Ok(observed),
-        };
-        let proof = |stamp: &Stamp| -> Result<serde_json::Value, String> {
-            Ok(serde_json::json!([
-                device_for_hash(stamp.dev)?,
+        fn proof(stamp: &Stamp) -> serde_json::Value {
+            serde_json::json!([
+                stamp.dev,
                 stamp.ino,
                 stamp.uid,
                 stamp.mode,
                 stamp.links,
                 stamp.size,
                 stamp.modified,
-                stamp.changed,
                 stamp
                     .created
                     .and_then(|v| v.duration_since(std::time::UNIX_EPOCH).ok())
                     .map(|v| (v.as_secs(), v.subsec_nanos()))
-            ]))
-        };
+            ])
+        }
         let directory = crate::native_fs::metadata(&self.directory).map_err(|e| e.to_string())?;
-        let entries = self
+        let entries: Vec<_> = self
             .entries
             .iter()
-            .map(|entry| Ok([proof(&entry.json_stamp)?, proof(&entry.audio_stamp)?]))
-            .collect::<Result<Vec<_>, String>>()?;
+            .map(|entry| serde_json::json!([proof(&entry.json_stamp), proof(&entry.audio_stamp)]))
+            .collect();
         Ok(hash(
             &serde_json::to_vec(&serde_json::json!({
-                "version":1, "directory":[device_for_hash(directory.dev())?,directory.ino(),directory.uid()],
-                "tip":self.tip, "tipGeneration":proof(&self.tip_stamp)?, "entries":entries
+                "version":1, "directory":[directory.dev(),directory.ino(),directory.uid()],
+                "tip":self.tip, "tipGeneration":proof(&self.tip_stamp), "entries":entries
             }))
             .map_err(|e| e.to_string())?,
         ))
@@ -773,7 +755,7 @@ impl Prefix {
 
 #[cfg(any(test, feature = "test-support"))]
 mod completed_group_tests;
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod tests;
 #[cfg(any(test, feature = "test-support"))]
 pub use completed_group_tests::maximum_prefix;

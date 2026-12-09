@@ -42,6 +42,16 @@ fn sherpa(f: &Fixture) -> SherpaConfig {
         min_duration_off_ms: p.min_duration_off_ms,
     }
 }
+/// 現在の本文の「話者分離を実行」を受け付ける。
+fn separate(f: &Fixture) -> crate::storage::analysis_flows::AnalysisFlow {
+    let request = crate::storage::analysis_flows::regeneration::SeparationRequest {
+        meeting_id: f.meeting.clone(),
+        operation_id: Uuid::new_v4().to_string(),
+        expected: f.storage.regeneration_admission(&f.meeting).unwrap(),
+        num_speakers: None,
+    };
+    crate::analysis_flow::separate(&f.storage, &request).unwrap()
+}
 fn llama(f: &Fixture) -> (LlamaConfig, usize) {
     let p = f.storage.minutes_preferences().unwrap().payload.standard;
     let capture = |s: &str| {
@@ -227,6 +237,8 @@ fn enqueue_all(f: &Fixture) -> Vec<JobSnapshot> {
     vec![w, d, m]
 }
 
+// unix 専用の保持された試験の補助。現時点では呼び出し元がないため、削除せず警告だけ抑える。
+#[allow(dead_code)]
 pub(super) fn publication_fixture() -> (
     tempfile::TempDir,
     tempfile::TempDir,
@@ -302,7 +314,7 @@ pub fn managed_jobs_current_model_vad_executable_library_manifest_and_trial_arti
     for target in [
         "model.bin",
         "vad.bin",
-        "engine-cli",
+        super::ENGINE_CLI,
         "lib/whisper-runtime.dylib",
         "mon-model.json",
         "trial",
@@ -580,33 +592,17 @@ pub fn managed_jobs_runtime_refuses_mutated_package_before_any_child_process_and
     assert_eq!(f.storage.fixed_job_input(&job.id).unwrap(), original);
 }
 
-pub fn managed_jobs_flow_freezes_both_engines_and_handoffs_use_old_proof_after_new_application() {
+pub fn managed_jobs_separation_flow_uses_old_proof_after_new_application() {
     let mut f = Fixture::new();
     ready(&mut f);
-    f.storage.ensure_analysis_flow(&f.meeting).unwrap();
-    crate::analysis_flow::advance(
-        &f.storage,
-        &crate::storage::test_support::never_cancelled,
-        &|_| {},
-    )
-    .unwrap();
-    let flow = f.storage.analysis_flow(&f.meeting).unwrap().unwrap();
+    let flow = separate(&f);
     let original = flow.plan.clone().unwrap();
-    assert!(original["whisperManaged"].is_object());
     assert!(original["sherpaManaged"].is_object());
+    assert!(original.get("whisper").is_none());
     let old =
         crate::storage::analysis_flows::plan::saved_plan(original.clone(), "standard").unwrap();
-    let i = f.add(Engine::Whisper, true, false);
+    let i = f.add(Engine::Sherpa, true, false);
     f.apply(i, ProfileName::Standard);
-    f.storage.acquire_local_inference_job().unwrap().unwrap();
-    crate::transcription::process(
-        &f.storage,
-        &flow.transcription_job.unwrap().id,
-        &crate::storage::test_support::never_cancelled,
-        &|_| {},
-    )
-    .unwrap()
-    .unwrap();
     crate::analysis_flow::advance(
         &f.storage,
         &crate::storage::test_support::never_cancelled,
@@ -623,7 +619,7 @@ pub fn managed_jobs_flow_freezes_both_engines_and_handoffs_use_old_proof_after_n
     );
     let actual: SherpaConfig =
         serde_json::from_value(spec.parameters["diarization"]["engine"].clone()).unwrap();
-    assert_eq!(actual, old.sherpa);
+    assert_eq!(Some(actual), old.sherpa);
     // Durable plans are immutable even when a valid replacement is supplied.
     let mut changed = next.plan.clone().unwrap();
     changed["sherpa"]["threads"] = json!(1);
@@ -636,14 +632,7 @@ pub fn managed_jobs_flow_freezes_both_engines_and_handoffs_use_old_proof_after_n
 pub fn cpu_thread_tuning_keeps_started_flow_conditions_and_new_jobs_use_new_threads() {
     let mut f = Fixture::new();
     ready(&mut f);
-    f.storage.ensure_analysis_flow(&f.meeting).unwrap();
-    crate::analysis_flow::advance(
-        &f.storage,
-        &crate::storage::test_support::never_cancelled,
-        &|_| {},
-    )
-    .unwrap();
-    let flow = f.storage.analysis_flow(&f.meeting).unwrap().unwrap();
+    let flow = separate(&f);
     let original = flow.plan.clone().unwrap();
     let old =
         crate::storage::analysis_flows::plan::saved_plan(original.clone(), "standard").unwrap();
@@ -671,26 +660,17 @@ pub fn cpu_thread_tuning_keeps_started_flow_conditions_and_new_jobs_use_new_thre
         &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
-    let new = crate::analysis_flow::prepare(
+    let new = crate::analysis_flow::prepare_separation(
         &f.storage,
         "standard",
         &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
-    assert_eq!(new.sherpa.threads, 8);
-    let mut expected = old.sherpa.clone();
+    assert_eq!(new.sherpa.as_ref().unwrap().threads, 8);
+    let mut expected = old.sherpa.clone().unwrap();
     expected.threads = 8;
-    assert_eq!(new.sherpa, expected);
+    assert_eq!(new.sherpa, Some(expected));
     assert_ne!(new.sherpa_managed, old.sherpa_managed);
-    f.storage.acquire_local_inference_job().unwrap().unwrap();
-    crate::transcription::process(
-        &f.storage,
-        &flow.transcription_job.unwrap().id,
-        &crate::storage::test_support::never_cancelled,
-        &|_| {},
-    )
-    .unwrap()
-    .unwrap();
     crate::analysis_flow::advance(
         &f.storage,
         &crate::storage::test_support::never_cancelled,
@@ -705,11 +685,11 @@ pub fn cpu_thread_tuning_keeps_started_flow_conditions_and_new_jobs_use_new_thre
         .unwrap();
     let frozen: SherpaConfig =
         serde_json::from_value(spec.parameters["diarization"]["engine"].clone()).unwrap();
-    assert_eq!(frozen, old.sherpa);
+    assert_eq!(Some(frozen), old.sherpa);
     let job = crate::diarization::enqueue(
         &f.storage,
         request(&f, &Uuid::new_v4().to_string()),
-        new.sherpa,
+        new.sherpa.unwrap(),
         "standard",
         tracks(&f),
     )
@@ -945,14 +925,7 @@ pub fn managed_jobs_diarization_and_minutes_runtime_reject_untracked_library_mut
 pub fn automatic_merge_tuning_keeps_started_flow_conditions_and_new_jobs_use_new_threshold() {
     let mut f = Fixture::new();
     ready(&mut f);
-    f.storage.ensure_analysis_flow(&f.meeting).unwrap();
-    crate::analysis_flow::advance(
-        &f.storage,
-        &crate::storage::test_support::never_cancelled,
-        &|_| {},
-    )
-    .unwrap();
-    let flow = f.storage.analysis_flow(&f.meeting).unwrap().unwrap();
+    let flow = separate(&f);
     let original = flow.plan.clone().unwrap();
     let old =
         crate::storage::analysis_flows::plan::saved_plan(original.clone(), "standard").unwrap();
@@ -981,26 +954,17 @@ pub fn automatic_merge_tuning_keeps_started_flow_conditions_and_new_jobs_use_new
         &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
-    let new = crate::analysis_flow::prepare(
+    let new = crate::analysis_flow::prepare_separation(
         &f.storage,
         "standard",
         &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
-    assert_eq!(new.sherpa.cluster_threshold_milli, 1300);
-    let mut expected = old.sherpa.clone();
+    assert_eq!(new.sherpa.as_ref().unwrap().cluster_threshold_milli, 1300);
+    let mut expected = old.sherpa.clone().unwrap();
     expected.cluster_threshold_milli = 1300;
-    assert_eq!(new.sherpa, expected);
+    assert_eq!(new.sherpa, Some(expected));
     assert_ne!(new.sherpa_managed, old.sherpa_managed);
-    f.storage.acquire_local_inference_job().unwrap().unwrap();
-    crate::transcription::process(
-        &f.storage,
-        &flow.transcription_job.unwrap().id,
-        &crate::storage::test_support::never_cancelled,
-        &|_| {},
-    )
-    .unwrap()
-    .unwrap();
     crate::analysis_flow::advance(
         &f.storage,
         &crate::storage::test_support::never_cancelled,
@@ -1015,11 +979,11 @@ pub fn automatic_merge_tuning_keeps_started_flow_conditions_and_new_jobs_use_new
         .unwrap();
     let frozen: SherpaConfig =
         serde_json::from_value(spec.parameters["diarization"]["engine"].clone()).unwrap();
-    assert_eq!(frozen, old.sherpa);
+    assert_eq!(Some(frozen), old.sherpa);
     let job = crate::diarization::enqueue(
         &f.storage,
         request(&f, &Uuid::new_v4().to_string()),
-        new.sherpa,
+        new.sherpa.unwrap(),
         "standard",
         tracks(&f),
     )

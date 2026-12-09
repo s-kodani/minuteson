@@ -1,11 +1,24 @@
 //! A whole-folder request binds one directory identity, including all contents.
 //! Only a journaled reserved root can be recursively removed. Legacy byte-fixed
 //! requests never enter this lane.
-use super::fs::{Directory, Proof};
+use super::fs::{Directory, Identity, Proof};
 
 pub(super) enum Boundary {
     Armed(Proof),
     Staged(Proof),
+}
+
+/// The identity this folder has to show to be the recorded one. A folder is
+/// recognized by its directory ID and birth time: it stays the same folder when
+/// only its permission (Unix mode, Windows ACL) changes.
+fn required(directory: &Directory, recorded: &Identity) -> Identity {
+    let mut required = recorded.clone();
+    required.mode = directory.identity.mode;
+    required
+}
+
+pub(super) fn verify_folder(directory: &Directory, recorded: &Identity) -> Result<(), String> {
+    directory.verify_identity(&required(directory, recorded))
 }
 
 fn cancelled(check: &impl Fn() -> bool) -> Result<(), String> {
@@ -36,8 +49,8 @@ pub(super) fn verify(
     }
     let expected = expected.unwrap();
     match (source, staged, pending) {
-        (Some(source), None, None | Some((_, None))) => source.verify_identity(&expected.identity),
-        (None, Some(staged), Some((before, _))) => staged.verify_identity(&before.identity),
+        (Some(source), None, None | Some((_, None))) => verify_folder(&source, &expected.identity),
+        (None, Some(staged), Some((before, _))) => verify_folder(&staged, &before.identity),
         (None, None, Some((_, Some(_)))) => Ok(()), // crash after removal
         _ => Err("削除対象のフォルダーまたは予約先が変更されています".into()),
     }
@@ -65,33 +78,31 @@ pub(super) fn remove(
     let (before, staged) = match pending {
         Some(pending) => pending,
         None => {
-            let proof = parent
-                .child(original)?
-                .ok_or("削除対象がありません")?
-                .proof()?
-                .directory_scope();
+            // The journal keeps the confirmed identity, which `verify` has just
+            // matched, so that the saved records stay consistent.
+            let proof = expected.directory_scope();
             journal(Boundary::Armed(proof.clone()))?;
             (proof, None)
         }
     };
     cancelled(check)?;
     if parent.child(original)?.is_some() {
-        parent
-            .child(original)?
-            .ok_or("削除対象がありません")?
-            .verify_identity(&before.identity)?;
+        let source = parent.child(original)?.ok_or("削除対象がありません")?;
+        verify_folder(&source, &before.identity)?;
+        drop(source);
         parent.rename_exclusive(original, reserved)?;
     }
     if let Some(directory) = parent.child(reserved)? {
-        directory.verify_identity(&before.identity)?;
+        verify_folder(&directory, &before.identity)?;
         if staged.is_none() {
-            journal(Boundary::Staged(directory.proof()?.directory_scope()))?;
+            journal(Boundary::Staged(before.clone()))?;
         }
+        let current = required(&directory, &before.identity);
         drop(directory);
         cancelled(check)?;
         // Checkpoint only folder boundaries; recursive unlink never reads file
         // contents or checkpoints every individual entry.
-        parent.remove_reserved_tree(reserved, &before.identity, check)?;
+        parent.remove_reserved_tree(reserved, &current, check)?;
     } else if staged.is_none() {
         return Err("移動対象が消失しています。削除結果を確認できません".into());
     }

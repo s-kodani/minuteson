@@ -110,5 +110,5 @@ async (page,capturePath,detailUI)=>{
   check(await page.locator('.nav-item[aria-current="page"]').getAttribute("aria-label")==="会議一覧"&&await count("start_recording")===0,"back did not return to list or began capture");
   results.push("back returns to meeting list without creating an unused draft or capture");
   return {passed:results.length,results};
-  }catch(cause){throw Error(`after ${results.length} completed cases (${results.at(-1)??"setup"}): ${cause}; body=${await page.locator("body").innerText()}`);}
+  }catch(cause){throw Error(`after ${results.length} completed cases (${results.at(-1)??"setup"}): ${cause}; body=${await page.locator("body").innerText()}`, { cause });}
 }

@@ -32,6 +32,8 @@ impl<'a> JobContext<'a> {
         }
     }
 
+    // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+    #[allow(dead_code)]
     #[cfg(test)]
     pub(crate) fn for_test(
         storage: &'a Storage,

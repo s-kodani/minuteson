@@ -19,6 +19,16 @@ jobs:
       source_ref: ${{ github.sha }}
       full: true
       package_qa: ${{ github.event_name == 'workflow_dispatch' }}
+      seed_windows_runtime_cache: true
+  # Publishes only on main; the called workflow checks the ref, event and repository.
+  windows-runtime-cache:
+    needs: validate
+    permissions:
+      actions: read
+      contents: read
+      attestations: write
+      id-token: write
+    uses: ./.github/workflows/windows-runtime-cache.yml
   security:
     if: github.event_name == 'schedule'
     permissions:

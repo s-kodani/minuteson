@@ -3,6 +3,7 @@
 use crate::native_fs::Metadata;
 use crate::startup_attention::{Failure, Stage};
 use crate::storage::Storage;
+#[cfg(any(test, feature = "test-support"))]
 use crate::{MovePreview, MoveReceipt};
 use mon_native::root_lease::{
     files::{absolute, directory, regular},
@@ -19,9 +20,12 @@ use std::os::fd::{AsRawFd, FromRawFd};
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
 #[cfg(unix)]
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::MetadataExt;
 #[cfg(unix)]
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::OpenOptionsExt;
+// 子モジュールの試験が `use super::*` 経由で使う。
+#[cfg(all(test, unix))]
+use std::os::unix::fs::PermissionsExt;
 #[cfg(windows)]
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -42,11 +46,15 @@ const STAMP: &[u8] = b"MON bootstrap 1\n";
 const LIMIT: u64 = 32 * 1024;
 
 mod direct_move;
+#[cfg(any(test, feature = "test-support"))]
 pub mod move_recovery;
+#[cfg(any(test, feature = "test-support"))]
 pub mod movement;
+#[cfg(all(target_os = "macos", any(test, feature = "test-support")))]
+pub mod native_fixture;
 #[allow(dead_code)] // Native coordinator/UI and cutover integration follow.
 mod placement;
-#[cfg(all(unix, any(test, feature = "test-support")))]
+#[cfg(all(any(unix, windows), any(test, feature = "test-support")))]
 pub use placement::{activation_fixture, fixture as placement_fixture};
 pub mod recovery;
 pub mod reset;
@@ -239,8 +247,14 @@ pub struct View {
     pub origin: String,
     pub recovery: Option<recovery::RecoveryView>,
     pub salvage_available: bool,
+    #[cfg(any(test, feature = "test-support"))]
+    #[serde(skip)]
     pub pending_operation_id: Option<String>,
+    #[cfg(any(test, feature = "test-support"))]
+    #[serde(skip)]
     pub pending_target: Option<PathBuf>,
+    #[cfg(any(test, feature = "test-support"))]
+    #[serde(skip)]
     pub kept_moves: Vec<move_recovery::KeptMove>,
 }
 pub struct Bootstrap {
@@ -312,6 +326,9 @@ impl Bootstrap {
             .map_err(|_| "起動設定ロックを取得できません")?
             .loaded = loaded.take();
         if !resetting {
+            if resume_salvage {
+                result.retire_legacy_move()?;
+            }
             result
                 .recover_selection()
                 .map_err(|error| result.with_salvage_issue(error))?;
@@ -595,8 +612,6 @@ impl Bootstrap {
             || current.len() != metadata.len()
             || current.mtime() != metadata.mtime()
             || current.mtime_nsec() != metadata.mtime_nsec()
-            || current.ctime() != metadata.ctime()
-            || current.ctime_nsec() != metadata.ctime_nsec()
         {
             return Err("起動設定が読込中に差し替えられています".into());
         }
@@ -775,14 +790,16 @@ impl Bootstrap {
             .into(),
             recovery: r.recovery.as_ref().map(|r| r.view(&self.config)),
             salvage_available: r.salvage.is_some(),
+            #[cfg(any(test, feature = "test-support"))]
             pending_operation_id: r.pending_move.as_ref().map(|p| p.operation_id.clone()),
+            #[cfg(any(test, feature = "test-support"))]
             pending_target: r.pending_move.as_ref().map(|p| p.target.clone()),
+            #[cfg(any(test, feature = "test-support"))]
             kept_moves: self.kept_moves(r)?,
         })
     }
     // Internal intent lifecycle for relocation. No command accepts these paths;
     // only a later verified-copy capability may activate a new current root.
-    #[allow(dead_code)]
     #[cfg(any(test, feature = "test-support"))]
     pub fn begin_move(
         &self,
@@ -859,6 +876,7 @@ impl Bootstrap {
         self.view()
     }
     #[allow(dead_code)]
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg(any(test, feature = "test-support"))]
     pub fn cancel_move(&self, operation: &str) -> Result<View, String> {
         let mut state = self
@@ -946,7 +964,7 @@ pub fn set_test_root(config: &Path, data: &Path, root: &Path) {
     b.write(&mut state, record).unwrap();
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod tests;
 #[cfg(all(test, windows))]
 mod windows_tests {
@@ -990,7 +1008,7 @@ mod windows_tests {
             bootstrap.view().unwrap().pending_operation_id.as_deref(),
             Some(operation.as_str())
         );
-        let mut pending = bootstrap
+        let pending = bootstrap
             .prepare_pending_move(&storage, &|| false, &|_| {})
             .unwrap();
         let review = pending.preview();
@@ -1190,8 +1208,10 @@ impl From<StartupStorageError> for String {
 
 #[cfg(any(target_os = "macos", windows))]
 mod roots;
+#[cfg(any(test, feature = "test-support"))]
+use roots::capacity;
 #[cfg(any(target_os = "macos", windows))]
 use roots::{local, Root};
 
-#[cfg(all(unix, any(test, feature = "test-support")))]
+#[cfg(all(any(unix, windows), any(test, feature = "test-support")))]
 pub mod fixture;

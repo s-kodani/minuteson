@@ -536,6 +536,6 @@ pub(super) fn retain(
     Ok(Some(operation))
 }
 
-#[cfg(all(any(test, feature = "test-support"), unix))]
+#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 #[path = "../../storage_integration_tests/retained/deletion/audio_supersession_tests.rs"]
 pub(in crate::storage) mod tests;

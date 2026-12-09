@@ -5,6 +5,7 @@ const source = (name: string) => readFileSync(new URL(`../src/${name}`, import.m
 const native = (name: string) => readFileSync(new URL(`../src-tauri/src/${name}`, import.meta.url), "utf8");
 
 const storageSource = (name: string) => readFileSync(new URL(`../../crates/mon-storage/src/${name}`, import.meta.url), "utf8");
+const processingSource = (name: string) => readFileSync(new URL(`../../crates/mon-processing/src/${name}`, import.meta.url), "utf8");
 const mediaSource = (name: string) => readFileSync(new URL(`../../crates/mon-media/src/${name}`, import.meta.url), "utf8");
 test("meeting UI has no candidates, model preferences or global editing options", () => {
   const view = source("analysis.tsx") + source("transcript.tsx");
@@ -38,7 +39,9 @@ test("individual speaker controls save only explicit input", () => {
   assert.match(view, /className="speaker-name-button"[^\n]*openName\(speaker.id, event.currentTarget\)/);
   assert.match(view, /restoreTarget=\{\(\) => nameOpener.current\}/);
   assert.match(source("transcript-rows.tsx"), /className="utterance-edit-tools options-modal"/);
-  assert.match(view, /assignSpeakers\(analysis, payload, \[editing.utteranceId\]/);
+  assert.match(view, /\[editing.utteranceId\], ids\)\)/);
+  // 手で話者を設定するダイアログの新しい話者は、保存するまで下書きに書かない。
+  assert.match(view, /added: \[\.\.\.current\.added, \{ id, name: current\.newName\.trim\(\) \}\]/);
   assert.match(view, /await ensureDraft\(\); queue.edit\(payload => addSpeaker/);
   assert.match(view, /await queue.retry\(\); if \(mounted.current\) setAdding\(false\)/);
 });
@@ -46,7 +49,7 @@ test("imports no longer persist a meeting model profile", () => {
   const view = source("audio-import.tsx"), dto = mediaSource("import.rs");
   assert.doesNotMatch(view, /import-analysis-profile|options:.*profile/);
   assert.doesNotMatch(view, /get_analysis_preferences|get_diarization_preferences|engineConfigured|diarizationConfigured|共通用語とAI設定を再確認/);
-  assert.match(view, /全体設定で選んだモデルで文字起こしと話者分離を進めます/);
+  assert.match(view, /全体設定で選んだモデルで文字起こしを進めます。話者分離は、会議詳細の「話者分離を実行」で行います/);
   assert.match(view, /モデルが未導入でも音声は保持します/);
   assert.doesNotMatch(dto.slice(dto.indexOf("pub struct ImportOptions"), dto.indexOf("impl ImportOptions")), /pub profile/);
   assert.doesNotMatch(storageSource("storage/imports.rs"), /fn flow_profile/);
@@ -61,5 +64,5 @@ test("automatic utterance publication checks ownership and commits head and stag
   assert.match(storage, /publication_state='committed'/);
   assert.match(storage, /UPDATE meetings SET current_analysis_id=\?1/);
   assert.match(storage, /tx.commit\(\)/);
-  assert.match(native("analysis_flow.rs"), /storage\s*\.complete_analysis_flow\(flow, \|\| prepare_followup\(storage\)\)/);
+  assert.match(processingSource("analysis_flow.rs"), /storage\s*\.complete_analysis_flow\(flow, \|\| prepare_followup\(storage\)\)/);
 });

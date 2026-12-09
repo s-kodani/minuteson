@@ -5,8 +5,11 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+[lints]
+workspace = true
+
 [features]
-test-support = ["mon-storage/test-support"]
+test-support = ["mon-storage/test-support", "dep:mon-test-worker"]
 
 [dependencies]
 chrono = "0.4"
@@ -16,6 +19,8 @@ mon-media = { path = "../mon-media" }
 mon-models = { path = "../mon-models" }
 mon-native = { path = "../mon-native" }
 mon-storage = { path = "../mon-storage" }
+# Only the test-support feature, which dev-dependencies enable, uses the fake workers.
+mon-test-worker = { path = "../mon-test-worker", optional = true }
 pulldown-cmark = { version = "0.13.6", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -29,5 +34,8 @@ libc = "0.2"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Pipes", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 
 [dev-dependencies]
+mon-native = { path = "../mon-native", features = ["test-support"] }
+mon-test-worker = { path = "../mon-test-worker" }
 mon-media = { path = "../mon-media", features = ["test-support"] }
 mon-storage = { path = "../mon-storage", features = ["test-support"] }
+rusqlite = { version = "0.43", features = ["bundled", "backup", "hooks"] }

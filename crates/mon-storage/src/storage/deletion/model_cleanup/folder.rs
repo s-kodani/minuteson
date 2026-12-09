@@ -33,7 +33,7 @@ fn tree(
             let child = directory
                 .child(&name)?
                 .ok_or("整理対象のフォルダーが消失しました")?;
-            child.verify_identity(&proof.identity)?;
+            super::super::verify_model_folder(&child, &proof.identity)?;
             seen += tree(&child, &relative, expected, remove, check)?;
             if remove {
                 let empty = child.proof()?;
@@ -43,14 +43,15 @@ fn tree(
             }
         } else {
             let file = directory.regular(&name)?;
-            if Proof::read(&crate::native_fs::metadata(&file).map_err(|error| error.to_string())?)?
-                != *proof
-            {
+            let current = Proof::read(
+                &crate::native_fs::metadata(&file).map_err(|error| error.to_string())?,
+            )?;
+            if !super::super::matches_model_object(directory, &name, proof, &current)? {
                 return Err("整理対象のファイルが変更されています".into());
             }
             if remove {
                 super::super::cancel(check)?;
-                directory.unlink_checked_child(&name, false, proof)?;
+                directory.unlink_checked_child(&name, false, &current)?;
             }
             seen += 1;
         }
@@ -89,7 +90,7 @@ pub(super) fn run(
     let root = Path::new(&journal.models_root);
     let expected_root = directory_proof(journal).clone();
     let models = Directory::root(root)?;
-    models.verify_identity(&journal.source.models_root)?;
+    super::super::verify_model_folder(&models, &journal.source.models_root)?;
     let original = journal.source.record.package_id.clone();
     let reserved = format!(".mon-delete-cleanup-{original}-folder");
     let pending = journal
@@ -129,7 +130,7 @@ pub(super) fn run(
         models.rename_exclusive(&original, &reserved)?;
     }
     if let Some(directory) = models.child(&reserved)? {
-        directory.verify_identity(&before.identity)?;
+        super::super::verify_model_folder(&directory, &before.identity)?;
         {
             let expected = journal
                 .source

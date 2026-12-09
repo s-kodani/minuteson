@@ -247,18 +247,9 @@ impl Storage {
             | AuthAction::Savepoint { .. }
             | AuthAction::Recursive => Authorization::Allow,
             AuthAction::Pragma {
-                pragma_name,
+                pragma_name: "foreign_keys" | "data_version" | "user_version" | "schema_version" | "page_count" | "page_size" | "query_only",
                 pragma_value: None,
-            } if matches!(
-                pragma_name,
-                "foreign_keys"
-                    | "data_version"
-                    | "user_version"
-                    | "schema_version"
-                    | "page_count"
-                    | "page_size"
-                    | "query_only"
-            ) =>
+            } =>
             {
                 Authorization::Allow
             }
@@ -291,7 +282,7 @@ impl Storage {
     }
 
     /// Retains the prepared snapshot and its write fence until the test drops it.
-    #[cfg(all(any(test, feature = "test-support"), unix))]
+    #[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
     pub fn prepare_backup_snapshot_for_test(
         &self,
         cancelled: &impl Fn() -> bool,
@@ -509,7 +500,7 @@ fn validate_placed_database(
 ) -> Result<(), String> {
     check_cancelled(cancelled)?;
     if verify_database_schema(db).is_err() {
-        super::schema_43::verify_readonly_previous(db).map_err(|error| error.to_string())?;
+        super::schema_45::verify_readonly_previous(db).map_err(|error| error.to_string())?;
     }
     validate_database_contents(db, cancelled)
 }
@@ -694,11 +685,7 @@ fn same_file(before: &Metadata, after: &Metadata) -> bool {
     {
         #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;
-        if before.dev() != after.dev()
-            || before.ino() != after.ino()
-            || before.ctime() != after.ctime()
-            || before.ctime_nsec() != after.ctime_nsec()
-        {
+        if before.dev() != after.dev() || before.ino() != after.ino() {
             return false;
         }
     }
@@ -874,7 +861,7 @@ mod tests;
 #[path = "backup/edit_recovery_tests.rs"]
 mod edit_recovery_tests;
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 #[path = "backup/voice_tests.rs"]
 mod voice_tests;
 

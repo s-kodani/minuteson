@@ -3,6 +3,9 @@
 use super::*;
 use crate::storage::backup::relocation::control::{verify_registry_image, ControlHandoff};
 
+#[cfg(all(test, any(target_os = "macos", windows)))]
+mod tests;
+
 pub(super) const JOURNAL: &str = ".mon-handoff.sqlite3";
 pub(super) const REGISTRY: &str = ".mon-scratch.sqlite3";
 const SCHEMA:&str="
@@ -466,7 +469,7 @@ pub(super) fn admitted_control(p: &Placement<'_>, expected: &str) -> Result<Stri
     Ok(saved.control.ok_or("制御記録がありません")?.0)
 }
 
-#[cfg(all(unix, any(test, feature = "test-support")))]
+#[cfg(all(any(unix, windows), any(test, feature = "test-support")))]
 impl Placement<'_> {
     pub fn initialize_history_journal_for_test(&self) -> Result<(), String> {
         Local::open(self, true).map(drop)

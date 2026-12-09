@@ -1,11 +1,17 @@
 use super::test_support::fixture;
 use super::*;
+use mon_native::test_support::process_exists;
+use mon_test_worker::{Rule, Step};
+use serde_json::json;
 use std::time::{Duration, Instant};
 fn start(root: &Path, index: usize) -> Run {
     let dir = root.join(format!("unit-{index}"));
     std::fs::create_dir(&dir).unwrap();
     let mut command = OwnedCommand::new(Path::new("/unused-frozen-cli")).unwrap();
     command.command.arg("--model").arg("/same-model");
+    // Windows selects the Vulkan worker for whisper unless the job asks for the CPU.
+    #[cfg(windows)]
+    command.command.arg("--no-gpu");
     Run::spawn(&mut command, "whisper", &dir, "stdout.log", "stderr.log").unwrap()
 }
 fn wait(run: &mut Run) -> Result<(), String> {
@@ -18,17 +24,39 @@ fn wait(run: &mut Run) -> Result<(), String> {
         std::thread::sleep(Duration::from_millis(10));
     }
 }
-const WORKER: &str = r#"import sys,json,os
-for line in sys.stdin:
- r=json.loads(line)
- if r['op']=='shutdown': break
- if r['op']=='infer':
-  with open(r['directory']+'/pid','w') as f: f.write(str(os.getpid()))
- print(json.dumps({'protocol':1,'id':r['id'],'op':'ready' if r['op']=='init' else 'done','message':'canonical_pcm_range_v1'}),flush=True)
-"#;
+fn rule(op: &str, steps: Vec<Step>) -> Rule {
+    Rule {
+        op: op.into(),
+        steps,
+    }
+}
+fn answer(op: &str) -> Step {
+    Step::Reply {
+        json: json!({"protocol": 1, "id": "{request:id}", "op": op, "message": "canonical_pcm_range_v1"}),
+    }
+}
+/// Answers every request and records its process ID in the unit folder.
+fn worker() -> Vec<Step> {
+    vec![Step::JsonLines {
+        rules: vec![
+            rule("shutdown", vec![Step::Exit { code: 0 }]),
+            rule(
+                "infer",
+                vec![
+                    Step::WriteFile {
+                        path: "{request:directory}/pid".into(),
+                        text: "{pid}".into(),
+                    },
+                    answer("done"),
+                ],
+            ),
+            rule("*", vec![answer("ready")]),
+        ],
+    }]
+}
 #[test]
 fn resident_reuses_one_process_and_releases_it_at_job_end() {
-    let (_tmp, root, snapshot) = fixture(WORKER);
+    let (_tmp, root, snapshot) = fixture(&worker());
     let pid;
     {
         let _scope = Scope::enter(&root, Some(&snapshot)).unwrap();
@@ -40,12 +68,19 @@ fn resident_reuses_one_process_and_releases_it_at_job_end() {
             std::fs::read_to_string(root.join("unit-1/pid")).unwrap()
         );
     }
-    assert_ne!(unsafe { libc::kill(pid.parse().unwrap(), 0) }, 0);
+    assert!(!process_exists(pid.parse().unwrap()));
     assert!(!enabled());
 }
 #[test]
 fn resident_does_not_launch_for_completed_jobs_or_reuse_failed_responses() {
-    let (_tmp,root,snapshot) = fixture("import sys,json\nfor line in sys.stdin:\n r=json.loads(line)\n if r['op']=='infer':\n  print(json.dumps({'protocol':1,'id':r['id']+1,'op':'done'}),flush=True)\n");
+    let (_tmp, root, snapshot) = fixture(&[Step::JsonLines {
+        rules: vec![rule(
+            "infer",
+            vec![Step::Reply {
+                json: json!({"protocol": 1, "id": "{request:id+1}", "op": "done"}),
+            }],
+        )],
+    }]);
     {
         let _scope = Scope::enter(&root, Some(&snapshot)).unwrap();
         assert!(!root.join("unit-0").exists());
@@ -65,7 +100,7 @@ fn resident_does_not_launch_for_completed_jobs_or_reuse_failed_responses() {
 }
 #[test]
 fn resident_snapshot_is_path_free_and_worker_tampering_is_rejected() {
-    let (_tmp, root, snapshot) = fixture(WORKER);
+    let (_tmp, root, snapshot) = fixture(&worker());
     let saved = serde_json::to_string(&snapshot).unwrap();
     assert!(!saved.contains(root.to_str().unwrap()));
     let path = resolve(&snapshot, &root).unwrap().path;
@@ -77,7 +112,22 @@ fn resident_snapshot_is_path_free_and_worker_tampering_is_rejected() {
 }
 #[test]
 fn resident_pause_terminates_an_inflight_request_within_the_stop_budget() {
-    let (_tmp,root,snapshot) = fixture("import sys,json,os,time\nfor line in sys.stdin:\n r=json.loads(line)\n if r['op']=='infer':\n  with open(r['directory']+'/pid.next','w') as f: f.write(str(os.getpid()))\n  os.replace(r['directory']+'/pid.next',r['directory']+'/pid')\n  time.sleep(120)\n");
+    let (_tmp, root, snapshot) = fixture(&[Step::JsonLines {
+        rules: vec![rule(
+            "infer",
+            vec![
+                Step::WriteFile {
+                    path: "{request:directory}/pid.next".into(),
+                    text: "{pid}".into(),
+                },
+                Step::Rename {
+                    from: "{request:directory}/pid.next".into(),
+                    to: "{request:directory}/pid".into(),
+                },
+                Step::Hang,
+            ],
+        )],
+    }]);
     let start_time;
     let pid;
     {
@@ -95,5 +145,5 @@ fn resident_pause_terminates_an_inflight_request_within_the_stop_budget() {
         // A scheduler cancellation returns without advancing the checkpoint.
     }
     assert!(start_time.elapsed() < Duration::from_secs(15));
-    assert_ne!(unsafe { libc::kill(pid.parse().unwrap(), 0) }, 0);
+    assert!(!process_exists(pid.parse().unwrap()));
 }

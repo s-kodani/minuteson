@@ -105,7 +105,6 @@ struct Proof {
     links: u64,
     size: u64,
     modified: std::time::SystemTime,
-    change: (i64, i64),
 }
 impl Proof {
     fn read(m: &Metadata) -> Result<Self, String> {
@@ -115,7 +114,6 @@ impl Proof {
             links: m.nlink(),
             size: m.len(),
             modified: m.modified().map_err(|e| e.to_string())?,
-            change: (m.ctime(), m.ctime_nsec()),
         })
     }
 }
@@ -346,7 +344,7 @@ fn inventory(
         if found.len() >= MAX_ENTRIES || name.split('/').count() > 128 {
             return Err("移動対象のファイル数・深さが安全上限を超えています".into());
         }
-        let path = crate::native_fs::join(&root, &name);
+        let path = crate::native_fs::join(root, &name);
         directory(path.parent().ok_or("移動対象の親がありません")?)?;
         let m = crate::native_fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
         let proof = Proof::read(&m)?;
@@ -503,7 +501,7 @@ fn copy_file_to(
 }
 
 impl Storage {
-    #[allow(dead_code)] // Controller/cutover integration follows this primitive.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn prepare_relocation_snapshot(
         &self,
         cancelled: &impl Fn() -> bool,
@@ -543,12 +541,9 @@ impl Storage {
         // Synchronize child names before the image root. No source checkpoint,
         // removal, ID remapping, model redaction, or old-root mutation occurs.
         for node in source.iter().rev().filter(|n| n.entry.directory) {
-            crate::native_fs::sync_path(&crate::native_fs::join(
-                &image,
-                &node.entry.relative_path,
-            ))?;
+            crate::native_fs::sync_path(crate::native_fs::join(&image, &node.entry.relative_path))?;
         }
-        crate::native_fs::sync_path(&&image)?;
+        crate::native_fs::sync_path(&image)?;
         let mut copied = inventory(&image, false, cancelled)?;
         if source.len() != copied.len() {
             return Err("移動用コピーの件数が一致しません".into());
@@ -578,7 +573,7 @@ impl Storage {
         let mut saved = private_file(&path)?;
         saved.write_all(&bytes).map_err(|e| e.to_string())?;
         let manifest_proof = seal_written_file(&path, saved)?;
-        crate::native_fs::sync_path(&stage.path())?;
+        crate::native_fs::sync_path(stage.path())?;
         let database_proof = Proof::read(
             &crate::native_fs::symlink_metadata(&database).map_err(|e| e.to_string())?,
         )?;
@@ -690,7 +685,7 @@ impl NativeSnapshot<'_> {
         {
             return Err("検証済みコピーの配置中に内容・実体が変更されています".into());
         }
-        crate::native_fs::sync_handle(&output).map_err(|e| e.to_string())
+        crate::native_fs::sync_handle(output).map_err(|e| e.to_string())
     }
     pub fn manifest(&self) -> &Manifest {
         &self.manifest
@@ -701,7 +696,7 @@ impl NativeSnapshot<'_> {
     pub(crate) fn image(&self) -> &Path {
         &self.image
     }
-    #[cfg(all(any(test, feature = "test-support"), target_os = "macos"))]
+    #[cfg(all(any(test, feature = "test-support"), any(target_os = "macos", windows)))]
     pub fn image_for_test(&self) -> &Path {
         self.image()
     }
@@ -833,5 +828,5 @@ pub fn verify_placed_image_with_controls(
     Ok(())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod tests;

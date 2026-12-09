@@ -14,6 +14,8 @@ const forms = ["", "_altform-unplated", "_altform-lightunplated"];
 const scratchRoot = resolve(app, "..", "output");
 mkdirSync(scratchRoot, { recursive: true });
 const scratch = mkdtempSync(join(scratchRoot, "windows-icon-render-"));
+// output 直下に作った一時フォルダーだけを後で削除する。
+if (dirname(resolve(scratch)) !== scratchRoot) throw Error("Unexpected icon scratch directory");
 try {
   const args = [join(app, "node_modules", "@tauri-apps", "cli", "tauri.js"),
     "icon", source, "--output", scratch, ...sizes.flatMap(size => ["--png", String(size)])];
@@ -34,6 +36,5 @@ try {
   console.log(`SVG SHA-256: ${createHash("sha256").update(readFileSync(source)).digest("hex")}`);
 } finally {
   // Only remove the new scratch directory created directly under output.
-  if (dirname(resolve(scratch)) !== scratchRoot) throw Error("Unexpected icon scratch directory");
   rmSync(scratch, { recursive: true, force: true });
 }

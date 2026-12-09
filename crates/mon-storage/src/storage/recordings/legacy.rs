@@ -376,9 +376,7 @@ impl Storage {
         }
         let segmented = false;
         let mic_file =
-            if mic_unreceived {
-                None
-            } else if segmented {
+            if mic_unreceived || segmented {
                 None
             } else {
                 Some(self.checked_capture_file(
@@ -386,9 +384,7 @@ impl Storage {
                     Some(&manifest.microphone),
                 )?)
             };
-        let system_file = if unreceived {
-            None
-        } else if segmented {
+        let system_file = if unreceived || segmented {
             None
         } else {
             Some(self.checked_capture_file(&base.join("system.caf"), Some(&manifest.system))?)

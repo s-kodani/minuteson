@@ -82,10 +82,8 @@ fn wave(file: &mut File) -> Result<Wave, String> {
                 }
                 format = Some((rate, channels, bits, valid_bits, float));
             }
-            b"data" => {
-                if data.replace((first, length)).is_some() {
-                    return Err("WAVに複数の音声領域があります".into());
-                }
+            b"data" if data.replace((first, length)).is_some() => {
+                return Err("WAVに複数の音声領域があります".into());
             }
             _ => {}
         }

@@ -74,6 +74,10 @@ final class LiveWavSession: @unchecked Sendable {
   private var credits: [Credit] = []
   private var finished = false
   private var callbackError: Error?
+  /// DSP の所有キューが写し取り、`lock` で保護する。発行側は DSP を待たない。
+  private var waveform: MonWaveformSnapshot?
+  /// DSP の所有キューだけで使う。PC 音声の位置を最後に更新したのが、無音の観測である。
+  private var quietFrontier = false
 
   init(
     output: URL, owner: String, commits: RawSegmentCommitWorker,
@@ -129,6 +133,8 @@ final class LiveWavSession: @unchecked Sendable {
   var failureDetail: String? { lock.withLock { failure?.detail } }
   var recoversCapacity: Bool { persistent }
   func snapshot() -> SingleWavStatus { lock.withLock { status } }
+  /// 直近の合成後に写し取った波形区間。5秒テストの短い WAV では持たない。
+  func waveformSnapshot() -> MonWaveformSnapshot? { lock.withLock { waveform } }
   func requireHealthy() throws {
     if let failure = lock.withLock({ failure }) { throw failure }
   }
@@ -138,10 +144,12 @@ final class LiveWavSession: @unchecked Sendable {
   private func index(_ lane: String) -> UInt32 { lane == "microphone" ? 0 : 1 }
 
   /// Called only after the lane's admitted PCM has passed its serial converter.
+  /// `continuesQuiet` は、直前の位置の更新から同じ取得が接続中で、その後に受け付けなかった
+  /// PC 音声がないと録音側が確かめた場合だけ指定する。
   @discardableResult
   func append(
     lane: String, epoch: UInt64, pcm: [Int16], start: Int64, end: Int64,
-    acquiredNanoseconds: Int64
+    acquiredNanoseconds: Int64, continuesQuiet: Bool = false
   ) throws -> (keptFrom: Int64?, discarded: Int) {
     try dsp.sync {
       try requireHealthy()
@@ -155,6 +163,19 @@ final class LiveWavSession: @unchecked Sendable {
         try drain(
           through: observed,
           incoming: MonWavIncoming(lane: lane, samples: pcm.count, start_ns: start, end_ns: end))
+      }
+      if lane == 1 {
+        // 無音の観測は現在より手前で止まる。そこから再開した PCM の開始までも再生がない。
+        // 時刻の検査で除かれる PCM の開始まで進めると、WAV の確定位置が変わるため進めない。
+        if quietFrontier, continuesQuiet, start > ends[1],
+          Self.passesClockCheck(frames: pcm.count, start: start, end: end, observed: observed)
+        {
+          guard mon_wav_mixer_advance_quiet(mixer, lane, sequence[1], start, true) else {
+            throw WavInputError(code: MonWavOrder)
+          }
+          ends[1] = start
+        }
+        quietFrontier = false
       }
       let outcome: (keptFrom: Int64?, discarded: Int, through: Int64) = try pcm.withUnsafeBufferPointer {
         if !persistent {
@@ -205,18 +226,34 @@ final class LiveWavSession: @unchecked Sendable {
 
   private func laneName(_ index: UInt32) -> String { index == 0 ? "microphone" : "system" }
 
+  /// 共通ミキサーの `push_recording` が時刻を理由に除かない入力かを、同じ上限で判定する。
+  private static func passesClockCheck(frames: Int, start: Int64, end: Int64, observed: Int64)
+    -> Bool
+  {
+    let nominal = Int64(frames) * 62_500
+    let width = end - start
+    return observed >= 0 && width > 0 && end <= observed + 60_000_000_000
+      && width <= nominal * 64 && nominal <= width * 64
+  }
+
   /// A FIFO observation follows every PCM callback already admitted by this
   /// lane. It must never be issued by a timer directly against the mixer.
-  func observeUnreceived(lane: String, through: Int64) throws {
+  /// `quiet` は、PC 音声の取得が接続し続けていて進める範囲に再生がないと、録音側が
+  /// 確かめた場合だけ指定する。波形にだけ使い、マイクでは無視する。
+  func observeUnreceived(lane: String, through: Int64, quiet: Bool = false) throws {
     try dsp.sync {
       try requireHealthy()
       guard !finished, onlyLane == nil else { return }
       let lane = index(lane)
-      let through = max(through, ends[Int(lane)])
-      guard mon_wav_mixer_advance(mixer, lane, sequence[Int(lane)], through) else {
+      let previous = ends[Int(lane)]
+      let through = max(through, previous)
+      let quiet = quiet && lane == 1
+      guard mon_wav_mixer_advance_quiet(mixer, lane, sequence[Int(lane)], through, quiet) else {
         throw WavInputError(code: MonWavOrder)
       }
       ends[Int(lane)] = through
+      // 位置が動かない無音の観測は、直前の更新の種類を変えない。
+      if lane == 1, !quiet || through > previous { quietFrontier = quiet }
       try drain(through: min(ends[0], ends[1]))
     }
   }
@@ -309,6 +346,14 @@ final class LiveWavSession: @unchecked Sendable {
       }
     if let callbackError { throw callbackError }
     guard success else { throw ProbeError.capture("WAV timestamp ordering failed") }
+    if persistent { cacheWaveform() }
+  }
+
+  /// 合成処理を変更する呼び出しと同じ DSP の所有キューでだけ呼ぶ。
+  private func cacheWaveform() {
+    var value = MonWaveformSnapshot()
+    guard mon_wav_mixer_waveform(mixer, &value) else { return }
+    lock.withLock { waveform = value }
   }
 
   private func elapsedNanoseconds() throws -> UInt64? {

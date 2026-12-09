@@ -8,7 +8,7 @@ async (page, _capturePath, detailUI) => {
   const report=async(a,b)=>page.evaluate(([a,b])=>{
     const f=window.closeFixture,unknown=s=>({state:s,windowFrames:null,ageMs:null,rms:null,peak:null});
     const track=value=>typeof value==="string"?unknown(value):{state:"measured",windowFrames:1024,ageMs:0,...value};
-    f.inputLevels={schemaVersion:1,ownerId:f.recording.sessionId,revision:(f.inputLevels?.revision??0)+1,reportAgeMs:0,microphone:track(a),system:track(b)};
+    f.inputLevels={schemaVersion:2,ownerId:f.recording.sessionId,revision:(f.inputLevels?.revision??0)+1,reportAgeMs:0,microphone:track(a),system:track(b),waveform:null};
   },[a,b]);
   const start=async()=>{
     await page.goto("http://127.0.0.1:1420/");await page.waitForFunction(()=>!!window.closeFixture);
@@ -44,6 +44,12 @@ async (page, _capturePath, detailUI) => {
     await page.waitForFunction(()=>document.querySelectorAll('.input-level')[0]?.textContent.includes("平均 無音"));
     check((await tracks().nth(0).innerText()).includes("ピーク 無音")&&(await tracks().nth(1).innerText()).includes("-6.0 dBFS"),"silence was unknown or fabricated finite dB");
     results.push("received silence is explicit silence with no fabricated finite dB, independently of audible system PCM");
+    await report({rms:0.25,peak:0.5},"quiet");await waitStates("measured","quiet");
+    check((await tracks().nth(1).innerText())==="入力: 無音"&&await panel().getByRole("meter").count()===1,"PC audio without playback was not shown as silence");
+    await waitStates("stale","stale");
+    check((await tracks().nth(1).innerText())==="入力: 測定値の更新が止まっています","an old quiet report still claimed current silence");
+    await report("quiet","waiting");await waitStates("unavailable","unavailable");
+    results.push("quiet PC audio reads as silence only while its publication is current; a quiet microphone is rejected");
     await report({rms:0.5,peak:2},"unavailable");await waitStates("measured","unavailable");
     check((await tracks().nth(0).innerText()).includes("6.0 dBFS")&&(await tracks().nth(0).innerText()).includes("音が大きすぎる")&&await panel().getByRole("meter").getAttribute("value")==="1","clipping evidence was hidden or meter exceeded full-scale");
     results.push("over-full-scale evidence remains in peak text with a warning; only the visual bar is clamped");
@@ -109,6 +115,14 @@ async (page, _capturePath, detailUI) => {
       await page.screenshot({path:`input-levels-${theme}-${width}.png`});
     }
     results.push("two independent meters and silence/writing disclaimer fit both themes at 1280/960/360px");
+    await report({rms:0.25,peak:0.5},"quiet");
+    for(const width of [1280,360])for(const theme of ["light","dark"]){
+      await page.setViewportSize({width,height:640});await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+      await waitStates("measured","quiet");await panel().locator('.recording-input-table').scrollIntoViewIfNeeded();
+      check(await panel().evaluate(e=>e.scrollWidth<=e.clientWidth+1&&document.documentElement.scrollWidth<=innerWidth),"quiet level display horizontally overflows");
+      await page.screenshot({path:`input-levels-quiet-${theme}-${width}.png`});
+    }
+    results.push("quiet PC audio fits both themes at wide and narrow widths");
     // These explanations live in the production help popovers.
     await page.setViewportSize({width:1280,height:900});
     for(const [label,text] of [["録音の入力状態","保存の成功を示すものではありません"],["録音の書込み","入力レベルや接続状態だけでは保存中と表示しません"]]){
@@ -119,5 +133,5 @@ async (page, _capturePath, detailUI) => {
     }
     results.push("input evidence is explicitly separate from durable CAF writing and saving success");
     return {passed:results.length,results};
-  }catch(cause){throw Error(`after ${results.length} cases: ${cause}; body=${await page.locator('body').innerText()}`);}
+  }catch(cause){throw Error(`after ${results.length} cases: ${cause}; body=${await page.locator('body').innerText()}`, { cause });}
 }

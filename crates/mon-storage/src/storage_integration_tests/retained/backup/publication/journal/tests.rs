@@ -414,6 +414,8 @@ fn restore_journal_partial_copy_and_repeated_cleanup_remove_only_registered_owne
             path.parent().unwrap().parent().unwrap(),
             path.parent().unwrap(),
         ] {
+            // unix では DirBuilderExt::mode が &mut self を要する。Windows では変更しないため警告を抑える。
+            #[cfg_attr(windows, allow(unused_mut))]
             let mut builder = std::fs::DirBuilder::new();
             #[cfg(unix)]
             {
@@ -516,7 +518,7 @@ fn restore_journal_published_batch_never_reclaims_or_rewrites_its_files_after_re
     assert_eq!(all_rows(&target.connection.lock().unwrap()), before);
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn restore_journal_substituted_parent_and_unknown_files_are_preserved_without_recursive_deletion() {
     let f = fixture();
@@ -532,7 +534,7 @@ fn restore_journal_substituted_parent_and_unknown_files_are_preserved_without_re
     let new = paths(&sealed, &root);
     let moved = outside.path().join("moved");
     std::fs::rename(&new[0], &moved).unwrap();
-    std::os::unix::fs::symlink(&moved, &new[0]).unwrap();
+    mon_native::symlink_or_return!(&moved, &new[0]);
     let outside_file = moved.join("outside.txt");
     std::fs::write(&outside_file, b"outside").unwrap();
     let unknown = new[1].join("restored").join("unknown.txt");
@@ -604,7 +606,7 @@ fn restore_journal_drop_after_successful_publication_never_unlinks_committed_ass
     let guard = AppendOnly::new(&mut db).unwrap();
     let db = guard.connection();
     let install = recorded(&f, db, &sealed, &ids);
-    let mut tx = rusqlite::Transaction::new_unchecked(db, TransactionBehavior::Immediate).unwrap();
+    let tx = rusqlite::Transaction::new_unchecked(db, TransactionBehavior::Immediate).unwrap();
     tx.execute_batch("PRAGMA defer_foreign_keys=ON;").unwrap();
     guard
         .append(
@@ -622,7 +624,7 @@ fn restore_journal_drop_after_successful_publication_never_unlinks_committed_ass
     // Deliberately omit keep(): unwinding after COMMIT must use the ledger.
     drop(install);
     assert!(paths(&sealed, &f.target.root).iter().all(|p| p.exists()));
-    assert_eq!(state(&db, &batch), "completed");
+    assert_eq!(state(db, &batch), "completed");
     assert_eq!(
         db.query_row("SELECT count(*) FROM meetings", [], |r| r.get::<_, i64>(0))
             .unwrap(),

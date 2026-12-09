@@ -1,9 +1,7 @@
 pub(crate) mod commands;
-pub(crate) use mon_processing::diarization::{
-    embedding, enqueue, enqueue_source, known, sherpa, TrackSettings,
-};
-#[cfg(test)]
-pub(crate) use mon_processing::diarization::{process, RetryRequest, StartRequest};
+// Windows の結合テストだけが使う。
+#[cfg(all(test, windows))]
+pub(crate) use mon_processing::diarization::{embedding, process, sherpa};
 
 use crate::analysis_worker::{
     job_context::JobContext,

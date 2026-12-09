@@ -436,6 +436,8 @@ impl Registry {
         self.check_schema(&db)?;
         let id = Uuid::new_v4().to_string();
         let path = self.root.join(format!(".mon-stage-{id}"));
+        // unix では DirBuilderExt::mode が &mut self を要する。Windows では変更しないため警告を抑える。
+        #[cfg_attr(windows, allow(unused_mut))]
         let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
         {
@@ -923,6 +925,8 @@ impl Stage {
         }
         let temporary = builder.tempdir_in(parent).map_err(|e| e.to_string())?;
         let path = temporary.path().canonicalize().map_err(|e| e.to_string())?;
+        #[cfg(windows)]
+        crate::windows_files::set_private(&path)?;
         let owner =
             match resolved.map(|registry| (registry, context.as_ref().unwrap().1.area.clone())) {
                 Some((registry, id)) => {
@@ -1026,6 +1030,8 @@ pub(super) fn directories(path: &Path) -> Result<(), String> {
         if let Some(r) = &owner {
             r.check_creation(&context.area, &current)?;
         }
+        // unix では DirBuilderExt::mode が &mut self を要する。Windows では変更しないため警告を抑える。
+        #[cfg_attr(windows, allow(unused_mut))]
         let mut b = std::fs::DirBuilder::new();
         #[cfg(unix)]
         {
@@ -1050,5 +1056,5 @@ pub(super) fn directories(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod tests;

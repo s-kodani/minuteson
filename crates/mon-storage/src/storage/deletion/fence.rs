@@ -244,33 +244,17 @@ pub(in crate::storage) fn readonly(context: AuthContext<'_>) -> Authorization {
             Authorization::Allow
         }
         AuthAction::Pragma {
-            pragma_name,
+            pragma_name:
+                "foreign_keys" | "foreign_key_check" | "user_version" | "schema_version" | "page_count"
+                | "page_size" | "query_only" | "journal_mode" | "secure_delete" | "freelist_count"
+                | "data_version",
             pragma_value: None,
-        } if matches!(
-            pragma_name,
-            "foreign_keys"
-                | "foreign_key_check"
-                | "user_version"
-                | "schema_version"
-                | "page_count"
-                | "page_size"
-                | "query_only"
-                | "journal_mode"
-                | "secure_delete"
-                | "freelist_count"
-                | "data_version"
-        ) =>
-        {
-            Authorization::Allow
-        }
-        AuthAction::Pragma { pragma_name, .. }
-            if matches!(
-                pragma_name,
-                "table_info" | "table_xinfo" | "foreign_key_list" | "index_list" | "index_info"
-            ) =>
-        {
-            Authorization::Allow
-        }
+        } => Authorization::Allow,
+        AuthAction::Pragma {
+            pragma_name:
+                "table_info" | "table_xinfo" | "foreign_key_list" | "index_list" | "index_info",
+            ..
+        } => Authorization::Allow,
         _ => Authorization::Deny,
     }
 }
@@ -586,7 +570,9 @@ impl Drop for Writer<'_> {
         } else if !normalized {
             fence.fail_closed(db);
         } else {
-            fence.pending.store(pending.unwrap(), Ordering::Release);
+            fence
+                .pending
+                .store(pending.unwrap_or(true), Ordering::Release);
             if !fence.startup_deferred {
                 let scoped = fence.scopes_allow_writes(db).unwrap_or(false);
                 fence.scoped.store(scoped, Ordering::Release);

@@ -28,7 +28,7 @@ mod draft_splits;
 mod drafts;
 mod exports;
 mod feature_vectors;
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod generation_tests;
 pub mod imports;
 #[cfg(test)]
@@ -40,10 +40,12 @@ pub mod meeting_access;
 pub(crate) mod meeting_audio;
 pub(crate) mod meeting_mix;
 mod meeting_playback;
+pub mod meeting_tags;
 pub mod minutes_input;
 pub mod minutes_markdown;
 mod minutes_preferences;
 pub mod minutes_prompt_preferences;
+pub mod model_application;
 mod model_checks;
 mod model_metadata;
 mod model_placements;
@@ -84,6 +86,8 @@ pub mod voice;
 pub use analysis::AnalysisPresentation;
 pub use analysis::AnalysisView;
 pub use analysis::{AnalysisInput, UtteranceInput};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 #[cfg(test)]
 pub(crate) use analysis::{AnalysisSpeaker, AnalysisUtterance};
 pub use analysis::{SpeakerInput, SpeakerSegmentInput};
@@ -97,23 +101,28 @@ pub use jobs::{
     ExecutionProgress, JobKind, JobSnapshot, JobSpec, NotificationJob, NotificationOutput,
 };
 pub use meeting_playback::{
-    MeetingAudioSummary, MeetingIntervalRequest, MeetingPlaybackMode, MeetingPlaybackRequest,
+    MeetingAudioSummary, MeetingIntervalRequest, MeetingListItem, MeetingPlaybackMode,
+    MeetingPlaybackRequest,
 };
 pub use minutes_input::{MinutesInput, MinutesJobRequest};
 pub use minutes_preferences::{MinutesPreferences, MinutesPreferencesSnapshot};
 pub use preferences::{AnalysisPreferences, PreferencesSnapshot};
 pub use recordings::valid_microphone_uid;
 pub use recordings::RecordingConfig;
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 #[cfg(test)]
 pub(crate) use revisions::CommittedAnalysis;
 pub use transcription::{RecordedAudioPlan, TrackPlan};
 pub use ui_preferences::{UiPreferences, UiPreferencesSnapshot};
 
-pub(crate) const SCHEMA_VERSION: usize = 43;
+pub(crate) const SCHEMA_VERSION: usize = 45;
 mod schema_40;
 mod schema_41;
 mod schema_42;
 pub mod schema_43;
+mod schema_44;
+mod schema_45;
 const SCHEMA_SQL: &str = include_str!("schema.sql");
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -160,7 +169,7 @@ impl MeetingDb {
         self.connection.try_lock()
     }
 
-    #[cfg(all(any(test, feature = "test-support"), unix))]
+    #[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
     fn clear_poison(&self) {
         self.connection.clear_poison();
     }
@@ -1235,7 +1244,7 @@ fn empty_or_current_database(connection: &Connection) -> Result<bool, Box<dyn Er
         |row| row.get(0),
     )?;
     if !empty {
-        schema_43::verify_startup(connection)?;
+        schema_45::verify_startup(connection)?;
     }
     Ok(empty)
 }
@@ -1249,7 +1258,7 @@ fn initialize_database_with_guidance(
     guidance: bool,
 ) -> Result<(), Box<dyn Error>> {
     if !empty_or_current_database(connection)? {
-        schema_43::migrate(connection)?;
+        schema_45::migrate(connection)?;
         return salvage_schema::migrate(connection);
     }
     let transaction =
@@ -1281,7 +1290,7 @@ fn schema_checksum() -> &'static str {
 }
 
 pub(crate) fn verify_database_schema(connection: &Connection) -> Result<(), Box<dyn Error>> {
-    schema_43::current_layout(connection).map(|_| ())
+    schema_45::current_layout(connection).map(|_| ())
 }
 
 fn hash_file(path: &Path) -> Result<(i64, String), String> {
@@ -1381,7 +1390,7 @@ mod tests {
             .is_ok());
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn exclusive_wal_reopen_uses_no_shared_index_and_preserves_large_rows() {
         let temp = tempfile::tempdir().unwrap();
@@ -1466,7 +1475,7 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     #[ignore = "subprocess-only read-only check of parent-owned synthetic WAL database"]
     fn exclusive_wal_external_reader_fixture() {
@@ -1571,10 +1580,9 @@ mod tests {
             .is_err());
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn symlink_to_outside_is_not_registered() {
-        use std::os::unix::fs::symlink;
         let temp = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
         let storage = Storage::open(temp.path().to_owned()).unwrap();
@@ -1584,7 +1592,7 @@ mod tests {
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         let outside_file = outside.path().join("other.flac");
         std::fs::write(&outside_file, b"private").unwrap();
-        symlink(&outside_file, &file).unwrap();
+        mon_native::symlink_or_return!(&outside_file, &file);
         assert!(storage
             .register_ready_meeting_asset(&meeting.id, &relative, "audio/flac")
             .is_err());

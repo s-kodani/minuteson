@@ -7,25 +7,81 @@ import { useSettingsModalScope } from "./settings-modal-scope";
 import { useActionConfirmation } from "./confirmation-service";
 import { SavedEditsCancelled, withConfirmedEdits } from "./confirmed-action";
 import { InfoPopover } from "./info-popover";
+import { infoPosition } from "./info-position";
+import { appShortcut } from "./keyboard";
 import { IssueNotice, ToastNotice } from "./toast";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { useEffect,useRef,useState } from "react";
+import { useEffect,useId,useLayoutEffect,useRef,useState,type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import "./audio-import.css";
 import { acceptImport,bytesLabel,canStartImport,droppedAudio,importLabel,type ImportSnapshot } from "./import-state";
 import { formatElapsed } from "./session";
 import { OperationProgressBar, usePublishProgress } from "./operation-progress";
 import { importProgress } from "./operation-progress-state";
-import { SpeakerCountSelect } from "./speaker-count-select";
 import { backgroundReadFailure } from "./background-read-failure";
 import { assertCloseImport } from "./application-close";
 
-const defaultTitle = (source: ImportSnapshot) => source.fileName?.replace(/\.[^.]+$/u, "") ?? "";
-function editedInput(source: ImportSnapshot | null, input: { title: string; numSpeakers: number | null }) {
-  return source?.phase === "ready" && (input.title !== defaultTitle(source) || input.numSpeakers !== null);
+const IMPORT_FORMATS = "WAV・MP3・AAC/ALAC M4A・FLACを選択、または1件ドロップ";
+/** 「音声を取り込む」。取り込める形式は、マウスを乗せたときとキーボードで移ったときの吹き出しで見せる。 */
+function ImportButton({disabled,dragging,onSelect}:{disabled:boolean;dragging:boolean;onSelect:()=>void}) {
+  const id=useId(), button=useRef<HTMLButtonElement>(null), tip=useRef<HTMLSpanElement>(null);
+  const [open,setOpen]=useState(false);
+  const timer=useRef<number|undefined>(undefined);
+  const later=(next:boolean,delay:number)=>{window.clearTimeout(timer.current);timer.current=window.setTimeout(()=>setOpen(next),delay);};
+  const set=(next:boolean)=>{window.clearTimeout(timer.current);setOpen(next);};
+  useEffect(()=>()=>window.clearTimeout(timer.current),[]);
+  useEffect(()=>{if(dragging)set(false);},[dragging]);
+  // WebKit は、取り込みの確認を閉じて戻したフォーカスも :focus-visible にする。
+  // 押した後は、Tab で移り直すまでキーボードのフォーカスとして扱わない。
+  const pressed=useRef(false);
+  useEffect(()=>{
+    const tab=(event:KeyboardEvent)=>{if(event.key==="Tab")pressed.current=false;};
+    document.addEventListener("keydown",tab,true);
+    return()=>document.removeEventListener("keydown",tab,true);
+  },[]);
+  const byKeyboard=()=>!pressed.current&&!!button.current?.matches(":focus-visible");
+  useLayoutEffect(()=>{
+    const element=tip.current, anchor=button.current;
+    if(!open||!element||!anchor)return;
+    element.showPopover();
+    const place=()=>{
+      const view={left:0,top:0,width:document.documentElement.clientWidth,height:document.documentElement.clientHeight};
+      element.style.width="max-content";
+      // offsetWidth は小数を丸めるため、切り上げないと最後の1文字だけが折り返す。
+      const placement=infoPosition(anchor.getBoundingClientRect(),view,element.offsetHeight,Math.ceil(element.getBoundingClientRect().width));
+      Object.assign(element.style,{width:`${placement.width}px`,left:`${placement.left}px`,top:`${placement.top}px`});
+    };
+    place();
+    // 開いたポップオーバーはアプリのショートカットを止めるため、キー操作より先に閉じる。
+    const key=(event:KeyboardEvent)=>{
+      if(appShortcut(event)==="cancel"){event.preventDefault();event.stopImmediatePropagation();}
+      element.hidePopover();set(false);
+    };
+    document.addEventListener("keydown",key,true);
+    document.addEventListener("scroll",place,true);
+    window.addEventListener("resize",place);
+    return()=>{
+      document.removeEventListener("keydown",key,true);
+      document.removeEventListener("scroll",place,true);
+      window.removeEventListener("resize",place);
+      if(element.matches(":popover-open"))element.hidePopover();
+    };
+  },[open]);
+  const enter=(event:ReactPointerEvent)=>{if(event.pointerType==="mouse"&&!dragging)later(true,200);};
+  const leave=()=>{if(!byKeyboard())later(false,150);};
+  return <span className="import-tip-anchor" data-disabled={disabled||undefined} onPointerEnter={enter} onPointerLeave={leave}>
+    <button ref={button} type="button" className="secondary" disabled={disabled} aria-describedby={id} onFocus={()=>{if(byKeyboard())set(true);}} onBlur={()=>set(false)} onClick={event=>{pressed.current=true;event.currentTarget.focus({preventScroll:true});onSelect();set(false);}}>音声を取り込む</button>
+    <span ref={tip} id={id} popover="manual" role="tooltip" className="import-tip">{IMPORT_FORMATS}</span>
+  </span>;
 }
-export function AudioImportPanel({locked,recordingActive,visible,overlayHost,modelCleanupActive=false,showNewRecording=true,withSavedEdits,onSaved,onNewRecording}: {
+
+const defaultTitle = (source: ImportSnapshot) => source.fileName?.replace(/\.[^.]+$/u, "") ?? "";
+function editedInput(source: ImportSnapshot | null, input: { title: string }) {
+  return source?.phase === "ready" && input.title !== defaultTitle(source);
+}
+export function AudioImportPanel({locked,recordingActive,visible,overlayHost,modelCleanupActive=false,showNewRecording=true,withSavedEdits,onSaved,onNewRecording,actionsHost}: {
+  actionsHost:HTMLElement|null;
   locked:boolean;recordingActive:boolean;visible:boolean;showNewRecording?:boolean;modelCleanupActive?:boolean;
   overlayHost:HTMLElement|null;
   withSavedEdits:(action:()=>void|Promise<void>)=>Promise<void | "cancelled">;onSaved:(id:string)=>Promise<void>;onNewRecording:()=>void|Promise<void>;
@@ -36,7 +92,6 @@ export function AudioImportPanel({locked,recordingActive,visible,overlayHost,mod
   const [readStatus,setReadStatus]=useState("");
   const [readFailure]=useState(()=>backgroundReadFailure("audio_import_status"));
   const [title,setTitle]=useState("");
-  const [numSpeakers,setNumSpeakers]=useState<number|null>(null);
   const [hover,setHover]=useState(false);
   const scope=useSettingsModalScope();
   const ownDialog=useRef<HTMLDialogElement>(null),dialog=scope?.dialog??ownDialog,opener=useRef<HTMLElement|null>(null);
@@ -59,14 +114,13 @@ export function AudioImportPanel({locked,recordingActive,visible,overlayHost,mod
     if (newInspection || newSelection) {
       inputSource.current = { token: value.token, ready: newSelection };
       setTitle(newSelection ? defaultTitle(value) : "");
-      setNumSpeakers(null);
     }
     readFailure.recovered(); setReadStatus("");
   };
   const reportFailure=(cause:unknown)=>{ setError(String(cause)); return true; };
   snapshotRef.current=snapshot;
-  const inputRef = useRef({ title, numSpeakers });
-  inputRef.current = { title, numSpeakers };
+  const inputRef = useRef({ title });
+  inputRef.current = { title };
   useEffect(()=>{
     mounted.current=true;
     if(!isTauri())return;
@@ -158,20 +212,20 @@ export function AudioImportPanel({locked,recordingActive,visible,overlayHost,mod
     if(snapshotRef.current?.busy||busy){setError("取り込みの取消・保存が完了してから閉じてください。");return;}
     const s = snapshotRef.current, expected = JSON.stringify(inputRef.current);
     const dismiss = async () => { if (s?.token && s.phase === "ready") await cancelNative(s); setOpen(false); };
-    if (s && editedInput(s, inputRef.current)) await confirm({ title: "取り込み確認内容の破棄を確認", target: s.fileName ?? title, confirmLabel: "確認内容を破棄して閉じる", message: "会議名・話者数の確認内容を破棄して閉じます。この入力は復元できません。元ファイルは変更しません。", validate: () => JSON.stringify(inputRef.current) === expected && snapshotRef.current?.token === s.token && !snapshotRef.current?.busy && snapshotRef.current?.phase === "ready", action: dismiss, onError: reportFailure });
+    if (s && editedInput(s, inputRef.current)) await confirm({ title: "取り込み確認内容の破棄を確認", target: s.fileName ?? title, confirmLabel: "確認内容を破棄して閉じる", message: "会議名の確認内容を破棄して閉じます。この入力は復元できません。元ファイルは変更しません。", validate: () => JSON.stringify(inputRef.current) === expected && snapshotRef.current?.token === s.token && !snapshotRef.current?.busy && snapshotRef.current?.phase === "ready", action: dismiss, onError: reportFailure });
     else try { await dismiss(); } catch (cause) { reportFailure(cause); }
   };
   const start=async()=>{
     if(modelCleanupActive||!canStartImport(snapshot,title,recordingActive)||!snapshot?.token)return;
     await withSavedEdits(async()=>{setBusy(true);setError("");try{
-      accept(await invoke<ImportSnapshot>("start_audio_import",{request:{token:snapshot.token,title:title.trim(),options:{numSpeakers}}}));
+      accept(await invoke<ImportSnapshot>("start_audio_import",{request:{token:snapshot.token,title:title.trim()}}));
     }catch(cause){setError(String(cause));}finally{setBusy(false);}});
   };
   const disabled=busy||locked||confirm.pending||!!snapshot?.busy||recordingActive||!!snapshot?.recordingBlocked;
   return <>
     <ToastNotice scope="audio-import" type="result" eventId={`${snapshot?.token}:${snapshot?.phase}`} level="info" message={snapshot?.phase === "cancelled" && !snapshot.busy && !snapshot.errorMessage ? "音声の取り込みを取り消しました。元ファイルと保存済み会議は保持しています。" : ""} />
     <ToastNotice scope="audio-import" type="saved" eventId={snapshot?.saved?.id} message={snapshot?.phase === "saved" && snapshot.saved ? "音声を保存しました。文字起こしを進めます。" : ""} action={snapshot?.saved ? { kind: "open", label: "保存した会議を開く", disabled, run: async () => { const saved = snapshotRef.current?.saved; if (!disabled && saved) await openSaved(saved.meetingId); } } : undefined} />
-    {visible&&<div className="import-entry">{showNewRecording&&<button type="button" disabled={!isTauri()||disabled} onClick={()=>void withSavedEdits(onNewRecording)}>新しい録音</button>}<button type="button" className="secondary" disabled={!isTauri()||disabled||modelCleanupActive} onClick={event=>{event.currentTarget.focus({preventScroll:true});void select(null);}}>音声を取り込む</button><span>WAV・MP3・AAC/ALAC M4A・FLACを選択、または1件ドロップ</span></div>}
+    {visible&&actionsHost&&createPortal(<div className="import-entry">{showNewRecording&&<button type="button" disabled={!isTauri()||disabled} onClick={()=>void withSavedEdits(onNewRecording)}>新しい録音</button>}<ImportButton disabled={!isTauri()||disabled||modelCleanupActive} dragging={hover} onSelect={()=>void select(null)} /></div>,actionsHost)}
     {hover&&!disabled&&!modelCleanupActive&&!open&&overlayHost&&createPortal(<div className="audio-drop-overlay" role="status">
       <div className="audio-drop-card">
         <div className="audio-drop-icon" aria-hidden="true">
@@ -192,13 +246,12 @@ export function AudioImportPanel({locked,recordingActive,visible,overlayHost,mod
     {!open&&snapshot?.busy&&<button type="button" disabled={busy||snapshot.phase==="cancelling"} onClick={()=>void cancel()}>取り込みを取り消す</button>}
     {!open&&openFailed&&snapshot?.saved&&<button type="button" onClick={()=>void openSaved(snapshot.saved!.meetingId)}>保存した会議を開く</button>}
     <ScopedModal title="音声を取り込む" id="audio-import-dialog" ref={dialog} open={open} blocked={busy || !!snapshot?.busy} onDismiss={close} restoreReady={!busy && !snapshot?.busy} restoreTarget={() => opener.current} className="import-dialog" aria-labelledby="import-title">
-      <div className="heading-with-info import-dialog-heading"><h2 id="import-title">音声を取り込む</h2><InfoPopover label="音声の取り込み"><p>動画の音声抽出は対応しません。</p><p>音声の保存後、全体設定で選んだモデルで文字起こしと話者分離を進めます。モデルが未導入でも音声は保持します。</p></InfoPopover></div><p>原本を変更せず管理領域へコピーし、解析用音声を作成します。参加者の同意を得た音声を使ってください。</p>
+      <div className="heading-with-info import-dialog-heading"><h2 id="import-title">音声を取り込む</h2><InfoPopover label="音声の取り込み"><p>動画の音声抽出は対応しません。</p><p>音声の保存後、全体設定で選んだモデルで文字起こしを進めます。話者分離は、会議詳細の「話者分離を実行」で行います。モデルが未導入でも音声は保持します。</p></InfoPopover></div><p>原本を変更せず管理領域へコピーし、解析用音声を作成します。参加者の同意を得た音声を使ってください。</p>
       {progress ? <OperationProgressBar progress={progress} /> : <p role="status">{(busy && readStatus) || (snapshot ? importLabel(snapshot.phase) : "音声を選択しています")}</p>}
       {snapshot?.info&&<dl className="import-info"><dt>ファイル名</dt><dd>{snapshot.fileName}</dd><dt>長さ</dt><dd>{formatElapsed(snapshot.info.durationUs/1000)}</dd><dt>形式</dt><dd>{snapshot.info.detectedFormat.toUpperCase()} · {snapshot.info.codec.toUpperCase()} · {snapshot.info.sampleRate.toLocaleString()} Hz · {snapshot.info.channels} ch</dd><dt>原本</dt><dd>{bytesLabel(snapshot.sourceBytes)}</dd><dt>保存に必要な容量</dt><dd>{bytesLabel(snapshot.requiredBytes)}（中間音声と余裕を含む）</dd><dt>保存先の空き容量</dt><dd>{bytesLabel(snapshot.availableBytes)}</dd></dl>}
 
       {openFailed&&snapshot?.saved&&<button type="button" onClick={()=>void openSaved(snapshot.saved!.meetingId)}>保存した会議を開く</button>}
       <fieldset disabled={disabled||!!snapshot?.saved}><label><span className="import-field-label">会議名</span><input value={title} maxLength={200} onChange={e=>setTitle(e.target.value)}/></label>
-        <div className="speaker-count-fields"><SpeakerCountSelect label="会議全体の話者数" help="人数が分かる場合は指定すると、自動推定による話者の増えすぎを抑えられます。この音声の初回の話者分離に適用します。" value={numSpeakers} onChange={setNumSpeakers}/></div>
       </fieldset>
       <div className="analysis-actions"><button type="button" disabled={disabled||modelCleanupActive||!canStartImport(snapshot,title,recordingActive)} onClick={()=>void start()}>取り込む</button><button type="button" className="small-secondary" disabled={disabled||modelCleanupActive} onClick={()=>void select(null)}>音声を選び直す</button>{snapshot?.busy&&<button type="button" className="stop-button" disabled={busy||snapshot.phase==="cancelling"} onClick={()=>void cancel()}>取り込みを取り消す</button>}<IconButton label="閉じる" icon="close" type="button" className="small-secondary" disabled={busy||!!snapshot?.busy} data-dialog-cancel onClick={()=>void close()} /></div>
     </ScopedModal>

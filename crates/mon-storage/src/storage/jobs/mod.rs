@@ -1,3 +1,6 @@
+// 公開範囲が pub(crate)・pub(in …) の関数が、同じモジュール階層の内側だけで使う、より狭い可視性の型を受け渡す。
+// 型は呼び出し側の階層でしか構築できないため、可視性は広げずにこの警告だけ対象外にする。
+#![allow(private_interfaces)]
 use super::*;
 use rusqlite::TransactionBehavior;
 use serde_json::Value;
@@ -16,8 +19,10 @@ use store::{job_from_row, require_audio_source, validate_job_input, RetryEnqueue
 const MAX_CHECKPOINT_BYTES: usize = 1024 * 1024;
 
 pub(super) use mon_core::hash::is_sha256_hex as valid_hash;
+#[cfg(test)]
+pub use mon_core::job::JobState;
 pub(super) use mon_core::job::{checkpoint_hash, hash_bytes};
-pub use mon_core::job::{ExecutionProgress, JobKind, JobSnapshot, JobSpec, JobState, PauseReason};
+pub use mon_core::job::{ExecutionProgress, JobKind, JobSnapshot, JobSpec};
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -424,6 +429,7 @@ impl Storage {
                  SELECT f.id,f.created_at FROM analysis_flows f WHERE f.meeting_id=?2 AND (
                    f.transcription_job_id IN (SELECT id FROM parents) OR f.diarization_job_id IN (SELECT id FROM parents)
                    OR EXISTS(SELECT 1 FROM processing_jobs j JOIN processing_jobs d ON d.id=f.diarization_job_id WHERE j.id=?1 AND json_extract(j.parameters_json,'$.automaticAnalysisProgress')=1 AND (j.input_analysis_id=d.output_analysis_id OR EXISTS(
+                     SELECT 1 FROM analysis_revisions m WHERE m.id=j.input_analysis_id AND m.meeting_id=j.meeting_id AND json_extract(m.config_json,'$.jobId')=d.id) OR EXISTS(
                      SELECT 1 FROM analysis_revisions r JOIN processing_jobs c ON c.id=json_extract(r.config_json,'$.speakerCompletion.jobId')
                      WHERE r.id=j.input_analysis_id AND r.meeting_id=j.meeting_id AND c.meeting_id=j.meeting_id AND c.kind='speaker_completion' AND c.state='succeeded'
                      AND json_extract(c.parameters_json,'$.automaticAnalysisProgress')=1 AND c.input_analysis_id=d.output_analysis_id)))) LIMIT 1",

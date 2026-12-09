@@ -5,7 +5,6 @@ use std::{cell::Cell, path::PathBuf};
 pub(in crate::storage) mod renewal_tests;
 
 struct Fixture {
-    base: tempfile::TempDir,
     storage: Storage,
     meeting: String,
     other: String,
@@ -13,6 +12,8 @@ struct Fixture {
     other_file: PathBuf,
     external: PathBuf,
     operation: String,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    base: tempfile::TempDir,
 }
 impl Fixture {
     fn new() -> Self {
@@ -33,7 +34,7 @@ impl Fixture {
         storage
             .register_ready_meeting_asset(
                 &meeting,
-                file.strip_prefix(storage.root()).unwrap(),
+                &mon_native::test_support::slash(file.strip_prefix(storage.root()).unwrap()),
                 "audio/flac",
             )
             .unwrap();
@@ -107,7 +108,7 @@ impl Fixture {
 fn file_removal_erases_fixed_tree_replays_and_refuses_recreated_content() {
     let f = Fixture::new();
     let mut receipt = f.begin(false);
-    let mut db = f.storage.connection.lock().unwrap();
+    let db = f.storage.connection.lock().unwrap();
     let original:(String,String,i64,i64)=db.query_row("SELECT target_manifest_json,target_hash,consent_at,(SELECT count(*) FROM maintenance_paths WHERE operation_id=?1) FROM maintenance_operations WHERE id=?1",params![f.operation],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap();
     drop(db);
     run(
@@ -122,7 +123,7 @@ fn file_removal_erases_fixed_tree_replays_and_refuses_recreated_content() {
         .root()
         .join(format!("meetings/{}", f.meeting))
         .exists());
-    let mut db = f.storage.connection.lock().unwrap();
+    let db = f.storage.connection.lock().unwrap();
     let after:(String,String,i64,i64)=db.query_row("SELECT target_manifest_json,target_hash,consent_at,(SELECT count(*) FROM maintenance_paths WHERE operation_id=?1) FROM maintenance_operations WHERE id=?1",params![f.operation],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap();
     assert_eq!(original, after);
     drop(db);
@@ -206,7 +207,7 @@ fn file_removal_empty_draft_completes_without_creating_a_meeting_folder() {
 fn file_removal_unregistered_objects_require_explicit_review_not_producer_hints() {
     let f = Fixture::new();
     let session = uuid::Uuid::new_v4().to_string();
-    let mut db = f.storage.connection.lock().unwrap();
+    let db = f.storage.connection.lock().unwrap();
     db.execute(
         "UPDATE meetings SET source_type='recording' WHERE id=?1",
         params![f.meeting],
@@ -225,7 +226,7 @@ fn file_removal_unregistered_objects_require_explicit_review_not_producer_hints(
     f.storage
         .register_ready_meeting_asset(
             &f.meeting,
-            registered.strip_prefix(f.storage.root()).unwrap(),
+            &mon_native::test_support::slash(registered.strip_prefix(f.storage.root()).unwrap()),
             "audio/caf",
         )
         .unwrap();
@@ -534,19 +535,31 @@ fn file_removal_changed_reserved_object_before_unlink_is_retained() {
 }
 #[test]
 fn file_removal_late_links_hardlinks_and_fifo_are_not_followed_or_removed() {
-    use std::os::unix::{ffi::OsStrExt, fs::symlink};
-    for kind in ["symlink", "hardlink", "fifo"] {
+    let kinds: &[&str] = if cfg!(unix) {
+        &["symlink", "hardlink", "fifo"]
+    } else {
+        &["symlink", "hardlink"]
+    };
+    for &kind in kinds {
         let f = Fixture::new();
         let mut r = f.begin(false);
         let saved = f.base.path().join("keep-source.flac");
         std::fs::rename(&f.file, &saved).unwrap();
         match kind {
-            "symlink" => symlink(&f.external, &f.file).unwrap(),
+            "symlink" => {
+                if !mon_native::test_support::symlink(&f.external, &f.file) {
+                    continue;
+                }
+            }
             "hardlink" => std::fs::hard_link(&saved, &f.file).unwrap(),
+            #[cfg(unix)]
             _ => {
+                use std::os::unix::ffi::OsStrExt;
                 let p = std::ffi::CString::new(f.file.as_os_str().as_bytes()).unwrap();
                 assert_eq!(unsafe { libc::mkfifo(p.as_ptr(), 0o600) }, 0);
             }
+            #[cfg(not(unix))]
+            _ => unreachable!(),
         }
         assert!(run(
             &f.storage,
@@ -655,6 +668,8 @@ fn file_removal_progress_corruption_and_skipped_cursor_never_grant_removal() {
     assert_eq!(std::fs::read(&f.file).unwrap(), b"PRIVATE SOURCE");
     f.unaffected();
 }
+// Windows refuses to rename the held database that the test substitutes between checkpoints.
+#[cfg(unix)]
 #[test]
 fn file_removal_database_replacement_between_checkpoints_stops_before_next_filesystem_mutation() {
     for phase in ["beforeRename", "beforeUnlink"] {
@@ -703,7 +718,7 @@ fn file_removal_long_original_path_cold_reopens_reserved_path_beyond_census_limi
     f.storage
         .register_ready_meeting_asset(
             &f.meeting,
-            file.strip_prefix(f.storage.root()).unwrap(),
+            &mon_native::test_support::slash(file.strip_prefix(f.storage.root()).unwrap()),
             "audio/flac",
         )
         .unwrap();
@@ -714,6 +729,7 @@ fn file_removal_long_original_path_cold_reopens_reserved_path_beyond_census_limi
             .unwrap()
             .to_str()
             .unwrap()
+            .replace(std::path::MAIN_SEPARATOR, "/")
     );
     let stop = Cell::new(false);
     assert!(run_observed(&f.storage, &mut r, &|| stop.get(), &|p| {
@@ -818,7 +834,6 @@ fn file_removal_checkpoint_child_fixture() {
 }
 #[test]
 fn file_removal_sigkill_at_eight_boundaries_reopens_and_finishes_without_touching_other_data() {
-    use std::os::unix::process::ExitStatusExt;
     for phase in [
         "armed",
         "renamed",
@@ -856,7 +871,7 @@ fn file_removal_sigkill_at_eight_boundaries_reopens_and_finishes_without_touchin
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         child.kill().unwrap();
-        assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+        assert!(mon_native::test_support::was_killed(child.wait().unwrap()));
         let (root, operation, meeting, other, other_file, external): (
             PathBuf,
             String,

@@ -7,8 +7,7 @@ async (page, capturePath, detailUI) => {
   const refresh=()=>page.getByRole("button",{name:"アプリ一覧を再確認",exact:true,includeHidden:true});
   const details=()=>page.getByRole("region",{name:"PC音声の取得設定",exact:true});
   const begin=async()=>{await start().click();};
-  const section=()=>page.getByRole("region",{name:"録音の入力準備",exact:true});
-  const modal=()=>page.getByRole("dialog",{name:"選択した会議の録音を開始しますか？",exact:true});
+    const modal=()=>page.getByRole("dialog",{name:"選択した会議の録音を開始しますか？",exact:true});
   const accept=()=>modal().getByRole("button",{name:"録音を開始する",exact:true});
   const count=command=>page.evaluate(c=>window.closeFixture.calls.filter(x=>x.command===c).length,command);
   const boot=async()=>{
@@ -45,10 +44,10 @@ async (page, capturePath, detailUI) => {
     results.push("application scope stays unset until explicit choice; metadata does not claim input or permission verification");
 
     stage="cancel";const key=await choose(1);await begin();await modal().waitFor();
-    check(await modal().getByRole("combobox",{name:"会議全体の話者数",exact:true}).isVisible()&&await mode().isDisabled()&&await app().isDisabled()&&await refresh().isDisabled(),"confirmation omitted app scope or left it mutable");
+    check(await modal().getByRole("group",{name:"会議全体の話者数",exact:true}).count()===0&&await mode().isDisabled()&&await app().isDisabled()&&await refresh().isDisabled(),"confirmation omitted app scope or left it mutable");
     await page.keyboard.press("Escape");await modal().waitFor({state:"hidden"});
     check(await app().inputValue()===key&&await mode().inputValue()==="application"&&await count("start_recording")===0,"cancel erased target or started");
-    results.push("speaker confirmation locks the application scope; cancellation keeps exact choice without capture");
+    results.push("start confirmation locks the application scope; cancellation keeps exact choice without capture");
 
     stage="same-name-exact-start";await begin();await accept().dblclick();await modal().waitFor({state:"hidden"});
     check(await count("start_recording")===1&&await page.evaluate(()=>{const a=window.closeFixture.calls.find(c=>c.command==="start_recording").args.captureScope;return a.mode==="application"&&a.application.pid===456&&a.application.bundleIdentifier==="com.example.other"&&a.application.launchTimeUs===1791100000000002;}),"same-named target confused or double start sent");
@@ -116,6 +115,6 @@ async (page, capturePath, detailUI) => {
     }
     results.push("production application scope is readable in light 1280px and dark 960px layouts without horizontal overflow");
     return {passed:results.length,results};
-  }catch(cause){throw Error(`${stage}: ${cause}; body=${await page.locator("body").innerText()}`);}
+  }catch(cause){throw Error(`${stage}: ${cause}; body=${await page.locator("body").innerText()}`, { cause });}
   finally{await page.goto("about:blank");await context.unrouteAll();}
 }

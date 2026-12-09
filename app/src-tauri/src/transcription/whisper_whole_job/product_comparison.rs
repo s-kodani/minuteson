@@ -87,8 +87,10 @@ fn whisper_whole_product_comparison() {
     let model = capture(&input_path("MON_WHOLE_PRODUCT_MODEL"));
     let vad = std::env::var_os("MON_WHOLE_PRODUCT_VAD")
         .map(|_| capture(&input_path("MON_WHOLE_PRODUCT_VAD")));
-    let mut options = VadOptions::default();
-    options.enabled = vad.is_some();
+    let options = VadOptions {
+        enabled: vad.is_some(),
+        ..Default::default()
+    };
     let model_hash = model.sha256.clone();
     let vad_hash = vad.as_ref().map(|p| p.sha256.clone());
     let engine = AsrConfig {

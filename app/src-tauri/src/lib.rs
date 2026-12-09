@@ -1,9 +1,10 @@
 mod analysis_flow;
-mod analysis_preparation;
 mod analysis_worker;
 mod app_updates;
 mod application_close;
 mod audio;
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 pub(crate) use mon_storage::audio_finalization;
 mod audio_import;
 #[cfg(any(target_os = "macos", windows))]
@@ -13,7 +14,6 @@ mod capture_scope;
 mod capture_test;
 mod command_roles;
 mod credits;
-pub(crate) use mon_storage::current_formats;
 mod data_controller;
 mod diarization;
 mod exports;
@@ -31,11 +31,10 @@ use mon_processing::local_engine;
 #[cfg(target_os = "macos")]
 mod macos_menu;
 mod model_application;
-mod model_asr_catalog;
 #[cfg(target_os = "macos")]
-mod model_bundled_runtime;
+use mon_model_download::model_bundled_runtime;
 mod model_compatibility;
-mod model_download;
+use mon_model_download::model_download;
 mod model_download_ipc;
 mod model_download_recipe;
 mod model_inspection;
@@ -59,13 +58,13 @@ mod recording_windows;
 mod recording_writes;
 mod resampling;
 mod residency;
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 use mon_processing::restored_processing;
 #[cfg(target_os = "macos")]
 mod rounded_windows;
 mod session;
 mod speaker_completion;
-#[cfg(test)]
-use mon_processing::speaker_features;
 mod startup_attention;
 mod startup_instance;
 #[cfg(any(target_os = "macos", windows))]
@@ -73,12 +72,13 @@ mod startup_recovery_review;
 mod startup_reset;
 mod startup_salvage;
 mod startup_window;
+use mon_processing::analysis_preparation;
 pub(crate) use mon_storage::storage;
 mod storage_commands;
-#[cfg(test)]
-mod storage_integration_tests;
 mod transcription;
 mod voice;
+#[cfg(any(unix, windows))]
+mod wav_receipt_maintenance;
 #[cfg(target_os = "windows")]
 mod window_chrome;
 mod window_environment;
@@ -88,10 +88,11 @@ mod windows_appearance;
 mod windows_files;
 #[cfg(all(test, target_os = "windows"))]
 mod windows_integration_tests;
-#[cfg(target_os = "windows")]
+#[cfg(all(test, target_os = "windows"))]
 mod windows_runtime;
 
-pub(crate) use mon_media::capture_manifest;
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 pub(crate) use mon_media::clock as audio_clock;
 
 #[cfg(test)]
@@ -100,6 +101,8 @@ mod test_support;
 #[cfg(test)]
 mod test_profile_guards {
     #[test]
+    // cfg! の値を固定で検査するのが目的の試験（プロファイルの設定が変わったら落とす）。
+    #[allow(clippy::assertions_on_constants)]
     fn efficient_test_profile_preserves_debug_assertions_and_overflow_panics() {
         assert!(cfg!(debug_assertions));
         assert!(std::panic::catch_unwind(|| debug_assert!(std::hint::black_box(false))).is_err());
@@ -107,7 +110,7 @@ mod test_profile_guards {
             std::hint::black_box(u64::MAX) + std::hint::black_box(1_u64)
         })
         .is_err());
-        use sha2::{Digest, Sha256};
+
         assert_eq!(
             mon_core::hash::sha256_hex(vec![0x5a; 1024 * 1024]),
             "bf63d8a95fcc2e64619813aae35fdcbe871fdd9264caa3f365eb3aed0f679129"
@@ -120,8 +123,8 @@ mod test_profile_guards {
 }
 
 use analysis_flow::commands::{
-    continue_analysis_flow, get_analysis_flow, get_analysis_preparations, get_current_analysis,
-    get_meeting_analysis_audio, get_ready_analysis_flows,
+    get_analysis_flow, get_analysis_preparations, get_current_analysis, get_meeting_analysis_audio,
+    get_ready_analysis_flows, separate_speakers,
 };
 use analysis_worker::commands::{
     cancel_analysis_job, get_analysis_jobs, get_analysis_notification_jobs,
@@ -135,6 +138,8 @@ use capture_test::commands::{
     prepare_capture_test_playback, reconcile_capture_test_start, start_capture_test,
 };
 use data_controller::commands::data_app;
+#[cfg(any(target_os = "macos", windows))]
+use data_controller::commands::get_storage_bootstrap;
 use data_controller::commands::{
     cancel_data_operation, dismiss_data_job, get_data_operation, get_data_operation_availability,
     get_meeting_deletion_availability, list_data_jobs, list_restored_meeting_ids,
@@ -147,8 +152,6 @@ use data_controller::commands::{
     review_model_body_deletion, review_pending_audio_deletion, review_pending_deletion,
     review_pending_model_deletion,
 };
-#[cfg(any(target_os = "macos", windows))]
-use data_controller::commands::{get_storage_bootstrap, review_storage_move};
 use data_controller::DataController;
 use diarization::commands::get_diarization_preferences;
 use exports::commands::{export_plain_minutes_markdown, get_plain_minutes_export_status};
@@ -188,6 +191,8 @@ use recorder::commands::{
 use recorder::RecorderController;
 use recorder_panel::commands::{hide_recorder_panel, open_main_window};
 use recording_confirmation::StopDecisionStore;
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 use recording_confirmation_window::{
     decide_recording_confirmation, get_recording_confirmation, request_recording_confirmation,
 };
@@ -199,9 +204,9 @@ use speaker_completion::commands::{
 use std::sync::atomic::{AtomicBool, Ordering};
 use storage::Storage;
 use storage_commands::{
-    dismiss_model_download_guidance, get_meeting, get_meeting_list_diagnostics,
-    get_model_download_guidance, get_storage_write_state, get_ui_preferences, list_meetings,
-    rename_meeting, save_ui_preferences,
+    add_meeting_tag, dismiss_model_download_guidance, get_meeting, get_meeting_list_diagnostics,
+    get_model_download_guidance, get_storage_write_state, get_ui_preferences, list_meeting_tags,
+    list_meetings, remove_meeting_tag, rename_meeting, save_ui_preferences,
 };
 use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 use transcription::commands::{
@@ -391,7 +396,7 @@ pub fn run() {
                 internal_logs::report_error("application", &message);
             }
             if !storage.data_write_blocked() {
-                if let Err(error) = capture_test::CaptureTests::initialize(app.handle(), &root) {
+                if let Err(error) = capture_test::initialize(app.handle(), &root) {
                     storage.startup_diagnostic(None, "capture_test", &error);
                     internal_logs::report_error("capture_test", &error);
                 }
@@ -408,23 +413,6 @@ pub fn run() {
                         internal_logs::report_error(category, &error);
                     }
                 };
-                #[cfg(any(target_os = "macos", windows))]
-                {
-                    let startup = handle.state::<startup_attention::Startup>();
-                    let selection = handle.state::<bootstrap::Bootstrap>();
-                    let cleaned =
-                        selection.cleanup_old_copy_after_startup(&storage, &|completed, total| {
-                            startup.move_cleanup_progress(Some((completed, total)));
-                        });
-                    startup.move_cleanup_progress(None);
-                    match cleaned {
-                        Ok(Some(notice)) => {
-                            storage.startup_diagnostic(None, "move_cleanup", &notice)
-                        }
-                        Ok(None) => {}
-                        Err(error) => recover("move_cleanup", Err(error)),
-                    }
-                }
                 #[cfg(any(unix, windows))]
                 if !storage.common_write_hold() {
                     recover(
@@ -460,6 +448,10 @@ pub fn run() {
                     }
                 }
                 internal_logs::phase("application", None, None, "ready", None);
+                #[cfg(any(unix, windows))]
+                if !storage.data_write_blocked() {
+                    wav_receipt_maintenance::run_after_startup(&handle);
+                }
             });
             Ok(())
         })

@@ -2,7 +2,9 @@
 pub mod bootstrap;
 pub mod startup_attention;
 
+#[cfg(all(any(target_os = "macos", windows), any(test, feature = "test-support")))]
 mod movement_view;
+#[cfg(all(any(target_os = "macos", windows), any(test, feature = "test-support")))]
 pub use movement_view::{MovePreview, MoveReceipt};
 
 #[cfg(any(target_os = "macos", windows))]

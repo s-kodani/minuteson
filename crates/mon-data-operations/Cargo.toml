@@ -1,0 +1,30 @@
+[package]
+license = "MIT"
+name = "mon-data-operations"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Test code only: the controller's real fixtures for other crates' tests. A
+# product build never enables it.
+
+[lints]
+workspace = true
+
+[features]
+test-support = ["mon-admission/test-support", "mon-storage/test-support"]
+
+[dependencies]
+mon-admission = { path = "../mon-admission" }
+mon-core = { path = "../mon-core" }
+mon-storage = { path = "../mon-storage" }
+chrono = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+mon-native = { path = "../mon-native", features = ["test-support"] }
+mon-admission = { path = "../mon-admission", features = ["test-support"] }
+mon-storage = { path = "../mon-storage", features = ["test-support"] }
+tempfile = "3"

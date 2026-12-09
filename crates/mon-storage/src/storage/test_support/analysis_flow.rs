@@ -4,7 +4,6 @@ use crate::storage::{imports, JobSnapshot, MinutesJobRequest, Storage};
 pub use imports::tests::pending as pending_import;
 use mon_media::import::{ImportManifest, ImportOptions};
 use mon_models::engine::asr::AsrConfig;
-use rusqlite::params;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -50,17 +49,6 @@ pub fn redirect_diarization(storage: &Storage) -> rusqlite::Result<usize> {
         "UPDATE analysis_flows SET diarization_job_id=transcription_job_id",
         [],
     )
-}
-
-pub fn seed_track_and_speaker_count(storage: &Storage, meeting: &str, asset: &str) {
-    let db = storage.connection.lock().unwrap();
-    db.execute(
-        "UPDATE recording_sessions SET capture_config_json=?1 WHERE meeting_id=?2",
-        params![serde_json::json!({"numSpeakers":5}).to_string(), meeting],
-    )
-    .unwrap();
-    db.execute("INSERT INTO audio_tracks(id,meeting_id,session_id,kind,format,sample_rate,channels,state,created_at,updated_at) SELECT 'system-track',meeting_id,session_id,'system',format,sample_rate,channels,state,created_at,updated_at FROM audio_tracks WHERE meeting_id=?1", params![meeting]).unwrap();
-    db.execute("INSERT INTO audio_chunks(id,meeting_id,track_id,file_asset_id,sequence,start_us,end_us,frame_count,sample_rate,channels,state,created_at) SELECT 'system-chunk',meeting_id,'system-track',?2,sequence,start_us,end_us,frame_count,sample_rate,channels,state,created_at FROM audio_chunks WHERE meeting_id=?1", params![meeting,asset]).unwrap();
 }
 
 pub fn reject_head(storage: &Storage) {

@@ -1,6 +1,6 @@
-//! Desktop registers the real `AnalysisController` before storage tests run.
+//! Integration tests register the real admission before storage tests run.
 //! The wrapper keeps lease acquisition in the storage crate while the live
-//! admission state stays in the desktop controller.
+//! admission state stays in `mon-admission`.
 
 use crate::storage::Storage;
 use mon_core::operation::MaintenanceAdmission;
@@ -63,21 +63,24 @@ pub fn install(open: fn() -> Box<dyn LiveController + Send>) {
 
 #[cfg(feature = "test-support")]
 fn open() -> Box<dyn LiveController + Send> {
-    OPEN.get().copied().expect(
-        "実在の AnalysisController が登録されていません。Desktop の統合テストから実行してください",
-    )()
+    OPEN.get()
+        .copied()
+        .expect("実在の AnalysisController が登録されていません。統合テストから実行してください")(
+    )
 }
 
 pub struct Controller {
     inner: Box<dyn LiveController + Send>,
 }
 
-impl Controller {
-    #[cfg(feature = "test-support")]
-    pub fn default() -> Self {
+#[cfg(feature = "test-support")]
+impl Default for Controller {
+    fn default() -> Self {
         Self { inner: open() }
     }
+}
 
+impl Controller {
     pub fn begin_data_maintenance(
         &self,
         recording_active: bool,

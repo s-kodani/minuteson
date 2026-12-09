@@ -2,22 +2,24 @@ use super::*;
 use crate::audio::flac::PcmSource;
 use serde_json::{json, Value};
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
 const OWNER: &str = "735027d4-a03e-43d3-830a-21e767dfaf88";
 const ORIGIN: i64 = 9_000_000_000_000;
 
 fn write(path: &Path, bytes: &[u8]) {
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(path)
-        .unwrap();
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path).unwrap();
     file.write_all(bytes).unwrap();
     file.sync_all().unwrap();
+    #[cfg(windows)]
+    mon_native::test_support::set_private(path, 0o600);
 }
 fn caf(frames: u64) -> Vec<u8> {
     let mut bytes = b"caff\0\x01\0\0desc".to_vec();
@@ -494,7 +496,13 @@ fn changed_leaf_link_permissions_or_fifo_cannot_be_replayed_or_block_reader() {
         "raw-microphone-00000001.json",
         "raw-microphone-00000001.caf",
     ] {
-        for kind in ["modify", "replace", "symlink", "hardlink", "mode", "fifo"] {
+        // A permission bit and a FIFO exist on Unix only.
+        let kinds: &[&str] = if cfg!(unix) {
+            &["modify", "replace", "symlink", "hardlink", "mode", "fifo"]
+        } else {
+            &["modify", "replace", "symlink", "hardlink"]
+        };
+        for &kind in kinds {
             let fixture = Fixture::new(2, 2000, true);
             let prefix = fixture.read().unwrap();
             let path = fixture.root.path().join(name);
@@ -507,14 +515,21 @@ fn changed_leaf_link_permissions_or_fifo_cannot_be_replayed_or_block_reader() {
                     if kind == "replace" {
                         write(&path, &bytes);
                     } else if kind == "symlink" {
-                        std::os::unix::fs::symlink(&saved, &path).unwrap();
+                        if !mon_native::test_support::symlink(&saved, &path) {
+                            continue;
+                        }
                     } else {
-                        let name = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
-                        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+                        #[cfg(unix)]
+                        {
+                            let name = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+                            assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+                        }
                     }
                 }
                 "hardlink" => std::fs::hard_link(&path, &saved).unwrap(),
+                #[cfg(unix)]
                 "mode" => {
+                    use std::os::unix::fs::PermissionsExt;
                     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap()
                 }
                 _ => unreachable!(),
@@ -719,4 +734,20 @@ fn actual_nonfinite_or_wrong_pcm_encoding_is_rejected_and_overrange_pcm_is_retai
         assert_eq!(std::fs::read(path).unwrap(), bytes);
         assert!(!prefix.tip.producer_closed);
     }
+}
+
+#[test]
+fn change_time_only_update_keeps_the_raw_segment_stamp_valid() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("segment.caf");
+    write(&path, &caf(10));
+    let file = std::fs::File::open(&path).unwrap();
+    let stamp = Stamp::of(&file).unwrap();
+
+    mon_native::change_time::advance(&path);
+    stamp.require(&file).unwrap();
+
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    write(&path, &caf(11));
+    assert!(stamp.require(&std::fs::File::open(&path).unwrap()).is_err());
 }

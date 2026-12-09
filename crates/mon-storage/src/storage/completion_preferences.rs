@@ -113,6 +113,8 @@ pub(super) fn load(connection: &Connection) -> Result<Snapshot, String> {
     })
 }
 
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 pub(in crate::storage) fn restore(
     tx: &rusqlite::Transaction<'_>,
     payload: CompletionPreferences,

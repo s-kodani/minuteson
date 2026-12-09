@@ -91,7 +91,22 @@ pub struct Metadata {
     links: u64,
     owner: u32,
     private: bool,
-    changed: (i64, i64),
+    others_can_write: bool,
+}
+/// Whether someone else may change the object: group or other write bits on Unix; on Windows,
+/// an owner other than this user, SYSTEM or Administrators, or any right to change it granted
+/// to another account. Reading is not considered: private contents require `mode() & 0o077`.
+/// Use this only for public data such as downloaded models, where substitution is the risk.
+pub fn others_can_write(metadata: &Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        metadata.mode() & 0o022 != 0
+    }
+    #[cfg(windows)]
+    {
+        metadata.others_can_write
+    }
 }
 #[cfg(windows)]
 impl std::ops::Deref for Metadata {
@@ -137,12 +152,6 @@ impl Metadata {
     }
     pub fn mtime_nsec(&self) -> i64 {
         self.time(self.modified()).1
-    }
-    pub fn ctime(&self) -> i64 {
-        self.changed.0
-    }
-    pub fn ctime_nsec(&self) -> i64 {
-        self.changed.1
     }
     fn time(&self, t: io::Result<std::time::SystemTime>) -> (i64, i64) {
         t.ok()
@@ -199,35 +208,15 @@ fn file_metadata(file: &File) -> io::Result<Metadata> {
             .map_err(io::Error::other)?
             .2
             .into();
-        use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::Storage::FileSystem::{
-            FileBasicInfo, GetFileInformationByHandleEx, FILE_BASIC_INFO,
-        };
-        let mut basic = FILE_BASIC_INFO::default();
-        if unsafe {
-            GetFileInformationByHandleEx(
-                file.as_raw_handle(),
-                FileBasicInfo,
-                &mut basic as *mut _ as *mut _,
-                std::mem::size_of_val(&basic) as u32,
-            )
-        } == 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-        let ticks = basic
-            .ChangeTime
-            .checked_sub(116444736000000000)
-            .ok_or_else(|| io::Error::other("invalid NTFS change time"))?;
-        let (owner, private) =
-            crate::windows_files::security_metadata(file).map_err(io::Error::other)?;
+        let (owner, private, others_can_write) =
+            crate::windows_files::access_metadata(file).map_err(io::Error::other)?;
         Ok(Metadata {
             inner: file.metadata()?,
             identity,
             links,
             owner,
             private,
-            changed: (ticks / 10000000, (ticks % 10000000) * 100),
+            others_can_write,
         })
     }
 }

@@ -1,6 +1,8 @@
 use super::*;
 use crate::audio_import;
 use mon_media::test_support::caf_fixture;
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 use std::cell::Cell;
 
 #[test]
@@ -54,6 +56,8 @@ fn info() -> AudioInfo {
         duration_us: 4_000_000,
     }
 }
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 fn wav() -> Vec<u8> {
     wav_for(&info())
 }
@@ -467,6 +471,8 @@ fn saving_observations_follow_boundaries_and_finish_short_output_frame_progress(
         160
     );
 }
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 fn count(s: &Storage, table: &str, meeting: &str) -> i64 {
     s.connection
         .lock()
@@ -479,6 +485,8 @@ fn count(s: &Storage, table: &str, meeting: &str) -> i64 {
         .unwrap()
 }
 
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 fn options() -> audio_import::ImportOptions {
     audio_import::ImportOptions { num_speakers: None }
 }
@@ -846,7 +854,6 @@ fn ready_import_metadata_and_track_roles_are_immutable_and_scoped() {
     assert!(!row.contains("path"));
 }
 
-#[cfg(unix)]
 #[test]
 fn import_symlink_paths_and_cleanup_links_never_touch_external_audio() {
     let root = tempfile::tempdir().unwrap();
@@ -855,7 +862,7 @@ fn import_symlink_paths_and_cleanup_links_never_touch_external_audio() {
     let (snapshot, base, _) = pending(&s, "link");
     let external = outside.path().join("original.wav");
     std::fs::rename(base.join("original.wav"), &external).unwrap();
-    std::os::unix::fs::symlink(&external, base.join("original.wav")).unwrap();
+    mon_native::symlink_or_return!(&external, base.join("original.wav"));
     assert!(s.finalize_audio_import(&snapshot.id).is_err());
     s.fail_audio_import(&snapshot.id, "failed", "symlink")
         .unwrap();
@@ -939,7 +946,7 @@ fn compact_import_upgrade_retains_old_pcm_until_commit_and_resumes_without_reenc
         .is_ok());
 }
 
-#[cfg(unix)]
+#[cfg(all(test, unix))]
 fn fake_helper(root: &Path) -> Fingerprint {
     use std::os::unix::fs::PermissionsExt;
     let wav = root.join("fixture.wav");
@@ -1224,16 +1231,36 @@ fn native_import_all_formats_are_content_detected_and_survive_external_source_mo
 fn initial_import_rejects_out_of_range_speaker_counts_before_saving() {
     let root = tempfile::tempdir().unwrap();
     let s = Storage::open(root.path().into()).unwrap();
-    for count in [0, 101, u32::MAX] {
+    for count in [0, 51, u32::MAX] {
         let configured = audio_import::ImportOptions {
             num_speakers: Some(count),
-            ..Default::default()
         };
-        assert!(configured.validate().is_err());
+        assert!(configured.validate_requested().is_err());
+        let bytes = wav();
+        let source = Fingerprint {
+            path: s.root.join("not-permanent.wav"),
+            size: bytes.len() as u64,
+            sha256: mon_core::hash::sha256_hex(&bytes),
+        };
+        assert!(s
+            .begin_audio_import_configured(
+                "上限超過",
+                "count-limit",
+                "meeting.wav",
+                &source,
+                &info(),
+                &configured,
+            )
+            .is_err());
     }
+    // 以前の上限（100人）で保存された指定は、読み取りでは受け入れる。
+    let stored = audio_import::ImportOptions {
+        num_speakers: Some(70),
+    };
+    assert!(stored.validate().is_ok());
+    assert!(stored.validate_requested().is_err());
     let configured = audio_import::ImportOptions {
         num_speakers: Some(5),
-        ..Default::default()
     };
     let (import, _, _) = pending_configured(&s, "count-replay", &configured);
     assert_eq!(

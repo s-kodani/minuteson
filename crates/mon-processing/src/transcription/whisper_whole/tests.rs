@@ -52,62 +52,165 @@ fn request<'a>(
     }
 }
 
-#[cfg(unix)]
 mod fixtures {
     use super::*;
-    use std::{cell::Cell, os::unix::fs::PermissionsExt};
+    use mon_test_worker::Step;
+    use serde_json::{json, Value};
+    use std::cell::Cell;
 
-    const SCRIPT: &str = r#"#!/usr/bin/python3
-import json,os,pathlib,sys,time
-init=json.loads(sys.stdin.readline())
-i=init['attemptId']
-fault=pathlib.Path(sys.argv[0]).name
-print(json.dumps([os.getpid(), os.getcwd()]), file=sys.stderr, flush=True)
-def emit(op, **fields):
- print(json.dumps(dict(protocol=1,attemptId=i,op=op)|fields),flush=True)
-emit('ready',capability='wrong' if fault=='capability' else 'whisper_whole_input_v1',resultSchemaVersion=1)
-req=json.loads(sys.stdin.readline())
-assert req['op']=='infer' and req['attemptId']==i and 'prompt' not in req and 'offset' not in req
-assert pathlib.Path(req['inputPath']).is_absolute() and pathlib.Path(req['modelPath']).is_absolute()
-emit('progress',phase='loadingModel')
-if fault in ('cooperate','unresponsive','late'):
- cancel=json.loads(sys.stdin.readline())
- assert cancel==dict(protocol=1,attemptId=i,op='cancel')
- if fault=='unresponsive': time.sleep(60)
- if fault=='late': emit('finished',consumedInputFrames=16000,outputBytes=1,backend='cpu')
- else: emit('cancelled')
- sys.stdin.read()
- sys.exit(0)
-emit('backendReady',backend='metal' if fault=='backend' else 'cpu')
-emit('progress',phase='readingAudio',readFrames=0)
-emit('progress',phase='readingAudio',readFrames=req['inputFrames'])
-emit('progress',phase='preprocessing')
-if fault=='stale':
- print(json.dumps(dict(protocol=1,attemptId='00000000-0000-0000-0000-000000000000',op='progress',phase='decoding',percent=0)),flush=True)
-if fault=='backwards':
- emit('progress',phase='decoding',percent=10)
- emit('progress',phase='decoding',percent=5)
-if fault=='truncated': sys.exit(0)
-result=dict(schemaVersion=1,attemptId=i,inputFrames=16000,backend='cpu',
- segments=[dict(startUs=-1 if fault=='timestamp' else 500000,endUs=1500000,text='確認')])
-data=json.dumps(result).encode()
-if fault=='link':
- pathlib.Path('extra.json').write_bytes(data)
- os.link('extra.json','result.json')
-else: pathlib.Path('result.json').write_bytes(data)
-emit('finished',consumedInputFrames=16000,outputBytes=len(data)+(fault=='size'),backend='cpu')
-if fault=='duplicate':
- emit('finished',consumedInputFrames=16000,outputBytes=len(data),backend='cpu')
-sys.stdin.read()
-sys.exit(2 if fault=='exit' else 0)
-"#;
+    /// A whole-input worker message for the attempt.
+    fn emit(op: &str, fields: Value) -> Step {
+        let mut json = json!({"protocol": 1, "attemptId": "{request:attemptId}", "op": op});
+        json.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        Step::Reply { json }
+    }
+
+    fn progress(fields: Value) -> Step {
+        emit("progress", fields)
+    }
+
+    /// The whole-input protocol of the native worker, with the fault named by the test.
+    /// A failed check ends the worker with code 1, as a failed assertion would.
+    fn steps(fault: &str) -> Vec<Step> {
+        let mut steps = vec![
+            Step::ReadRequest { code: 1 },
+            Step::Stderr {
+                text: "[{pid}, \"{json_cwd}\"]\n".into(),
+            },
+            emit(
+                "ready",
+                json!({
+                    "capability": if fault == "capability" { "wrong" } else { "whisper_whole_input_v1" },
+                    "resultSchemaVersion": 1,
+                }),
+            ),
+            Step::ReadRequest { code: 1 },
+            Step::RequireRequest {
+                field: "op".into(),
+                value: json!("infer"),
+                code: 1,
+            },
+            Step::RequireNoRequestField {
+                field: "prompt".into(),
+                code: 1,
+            },
+            Step::RequireNoRequestField {
+                field: "offset".into(),
+                code: 1,
+            },
+            Step::RequireAbsoluteRequestPath {
+                field: "inputPath".into(),
+                code: 1,
+            },
+            Step::RequireAbsoluteRequestPath {
+                field: "modelPath".into(),
+                code: 1,
+            },
+            progress(json!({"phase": "loadingModel"})),
+        ];
+        if matches!(fault, "cooperate" | "unresponsive" | "late") {
+            steps.extend([
+                Step::ReadRequest { code: 1 },
+                Step::RequireRequest {
+                    field: "op".into(),
+                    value: json!("cancel"),
+                    code: 1,
+                },
+                Step::RequireRequest {
+                    field: "protocol".into(),
+                    value: json!(1),
+                    code: 1,
+                },
+            ]);
+            match fault {
+                "unresponsive" => steps.push(Step::SleepMs { millis: 60_000 }),
+                "late" => steps.push(emit(
+                    "finished",
+                    json!({"consumedInputFrames": 16000, "outputBytes": 1, "backend": "cpu"}),
+                )),
+                _ => steps.push(emit("cancelled", json!({}))),
+            }
+            steps.extend([Step::DrainStdin, Step::Exit { code: 0 }]);
+            return steps;
+        }
+        steps.extend([
+            emit(
+                "backendReady",
+                json!({"backend": if fault == "backend" { "metal" } else { "cpu" }}),
+            ),
+            progress(json!({"phase": "readingAudio", "readFrames": 0})),
+            progress(json!({"phase": "readingAudio", "readFrames": "{request:inputFrames}"})),
+            progress(json!({"phase": "preprocessing"})),
+        ]);
+        if fault == "stale" {
+            steps.push(Step::Reply {
+                json: json!({
+                    "protocol": 1,
+                    "attemptId": "00000000-0000-0000-0000-000000000000",
+                    "op": "progress",
+                    "phase": "decoding",
+                    "percent": 0,
+                }),
+            });
+        }
+        if fault == "backwards" {
+            steps.push(progress(json!({"phase": "decoding", "percent": 10})));
+            steps.push(progress(json!({"phase": "decoding", "percent": 5})));
+        }
+        if fault == "truncated" {
+            steps.push(Step::Exit { code: 0 });
+            return steps;
+        }
+        let start = if fault == "timestamp" { -1 } else { 500_000 };
+        let result = format!(
+            "{{\"schemaVersion\": 1, \"attemptId\": \"{{request:attemptId}}\", \"inputFrames\": 16000, \"backend\": \"cpu\", \"segments\": [{{\"startUs\": {start}, \"endUs\": 1500000, \"text\": \"確認\"}}]}}"
+        );
+        if fault == "link" {
+            steps.extend([
+                Step::WriteFile {
+                    path: "extra.json".into(),
+                    text: result,
+                },
+                Step::HardLink {
+                    from: "extra.json".into(),
+                    to: "result.json".into(),
+                },
+            ]);
+        } else {
+            steps.push(Step::WriteFile {
+                path: "result.json".into(),
+                text: result,
+            });
+        }
+        let finished = |size: &str| {
+            emit(
+                "finished",
+                json!({"consumedInputFrames": 16000, "outputBytes": size, "backend": "cpu"}),
+            )
+        };
+        steps.push(finished(if fault == "size" {
+            "{written_bytes+1}"
+        } else {
+            "{written_bytes}"
+        }));
+        if fault == "duplicate" {
+            steps.push(finished("{written_bytes}"));
+        }
+        steps.extend([
+            Step::DrainStdin,
+            Step::Exit {
+                code: if fault == "exit" { 2 } else { 0 },
+            },
+        ]);
+        steps
+    }
 
     fn run_fixture(fault: &str) -> (Result<Option<ResultFile>, String>, Duration) {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
-        let worker = root.join(fault);
-        std::fs::write(&worker, SCRIPT).unwrap();
-        std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let worker = mon_test_worker::install(&root, fault, &steps(fault));
         let model = root.join("model");
         std::fs::write(&model, b"model").unwrap();
         let audio = root.join("audio.wav");
@@ -137,11 +240,14 @@ sys.exit(2 if fault=='exit' else 0)
         );
         let elapsed = cancel_at.get().map_or(Duration::ZERO, |at| at.elapsed());
         let log = std::fs::read_to_string(directory.join("worker.log")).unwrap();
-        let (pid, result_directory): (i32, std::path::PathBuf) =
+        let (pid, result_directory): (u32, std::path::PathBuf) =
             serde_json::from_str(log.lines().next().expect("missing worker observation")).unwrap();
         assert_ne!(result_directory, directory);
         assert!(!result_directory.exists(), "一時ディレクトリが残っています");
-        assert_ne!(unsafe { libc::kill(pid, 0) }, 0, "子プロセスが残っています");
+        assert!(
+            !mon_native::test_support::process_exists(pid),
+            "子プロセスが残っています"
+        );
         (result, elapsed)
     }
 

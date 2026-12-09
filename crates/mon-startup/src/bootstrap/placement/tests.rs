@@ -1,6 +1,5 @@
 use super::*;
 use std::cell::Cell;
-use std::os::unix::fs::{symlink, DirBuilderExt, PermissionsExt};
 
 use super::fixture::Fixture;
 
@@ -51,21 +50,9 @@ fn placement_preserves_native_rows_audio_and_current_root_without_cutover_or_del
     assert!(!f.target.join(".mon-scratch.sqlite3").exists());
     assert!(!f.target.join("models").exists());
     assert!(!f.target.join("bootstrap.json").exists());
-    assert_eq!(
-        f.control().metadata().unwrap().permissions().mode() & 0o077,
-        0
-    );
+    mon_native::test_support::assert_owner_only(&f.control());
     for node in p.nodes.values() {
-        assert_eq!(
-            f.target
-                .join(&node.entry.relative_path)
-                .metadata()
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o077,
-            0
-        );
+        mon_native::test_support::assert_owner_only(&f.target.join(&node.entry.relative_path));
     }
     p.verify(&snapshot, &crate::test_support::never_cancelled)
         .unwrap();
@@ -178,19 +165,15 @@ fn placement_target_and_control_links_or_replacements_are_not_adopted() {
         match kind {
             "target" => {
                 std::fs::rename(&f.target, f.target.with_extension("retained")).unwrap();
-                std::fs::DirBuilder::new()
-                    .mode(0o700)
-                    .create(&f.target)
-                    .unwrap();
+                mon_native::fs::private_directories(&f.target, false).unwrap();
             }
             "control-link" => {
                 std::fs::write(f.target.with_extension("foreign"), b"retain").unwrap();
-                symlink(f.target.with_extension("foreign"), f.control()).unwrap();
+                mon_native::symlink_or_return!(f.target.with_extension("foreign"), f.control());
             }
             "control-empty" => {
                 std::fs::write(f.control(), b"").unwrap();
-                std::fs::set_permissions(f.control(), std::fs::Permissions::from_mode(0o600))
-                    .unwrap();
+                mon_native::test_support::set_private(&f.control(), 0o600);
             }
             _ => unreachable!(),
         }
@@ -218,7 +201,7 @@ fn placement_creation_gap_and_added_foreign_files_are_retained_not_adopted_or_re
         .unwrap();
     let file = f.target.join("meetings.sqlite3");
     std::fs::write(&file, b"unowned creation gap").unwrap();
-    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    mon_native::test_support::set_private(&file, 0o600);
     assert!(p
         .copy(&snapshot, &crate::test_support::never_cancelled)
         .is_err());
@@ -257,7 +240,11 @@ fn placement_owned_partial_file_replacement_or_links_refuse_before_payload_write
         std::fs::write(&foreign, b"foreign payload").unwrap();
         match kind {
             "replacement" => std::fs::write(&db, b"foreign payload").unwrap(),
-            "symlink" => symlink(&foreign, &db).unwrap(),
+            "symlink" => {
+                if !mon_native::test_support::symlink(&foreign, &db) {
+                    continue;
+                }
+            }
             "hardlink" => std::fs::hard_link(&foreign, &db).unwrap(),
             _ => unreachable!(),
         }
@@ -282,6 +269,10 @@ fn placement_owned_partial_file_replacement_or_links_refuse_before_payload_write
 #[test]
 fn placement_runtime_and_reopen_refuse_changed_control_shape_or_identity() {
     for kind in ["shape", "metadata", "file", "lock", "missing-lock"] {
+        // Windows refuses to write over or rename the lock that the pending placement holds.
+        if cfg!(windows) && matches!(kind, "lock" | "missing-lock") {
+            continue;
+        }
         let f = Fixture::new();
         let snapshot = f
             .storage
@@ -300,7 +291,12 @@ fn placement_runtime_and_reopen_refuse_changed_control_shape_or_identity() {
                     .unwrap()
             }
             "file" => {
-                std::fs::rename(f.control(), f.control().with_extension("retained")).unwrap();
+                if !mon_native::test_support::rename_substitution(
+                    f.control(),
+                    f.control().with_extension("retained"),
+                ) {
+                    continue;
+                }
                 std::fs::write(f.control(), b"keep control replacement").unwrap();
             }
             "lock" => std::fs::write(&p.lock_path, b"keep lock replacement").unwrap(),
@@ -442,7 +438,7 @@ fn placement_cannot_select_models_root_or_nested_model_directory() {
             f.bootstrap.models_root.clone()
         };
         std::fs::create_dir_all(&target).unwrap();
-        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o700)).unwrap();
+        mon_native::test_support::set_private(&target, 0o700);
         let original = std::fs::read(f.bootstrap.config.join(NAME)).unwrap();
         assert!(f
             .bootstrap
@@ -475,7 +471,9 @@ fn placement_source_database_substitution_keeps_write_stop_after_failed_copy_is_
         .pending_placement(&f.operation, &snapshot)
         .unwrap();
     let db = f.storage.root().join("meetings.sqlite3");
-    std::fs::rename(&db, db.with_extension("retained")).unwrap();
+    if !mon_native::test_support::rename_substitution(&db, db.with_extension("retained")) {
+        return;
+    }
     std::fs::write(&db, b"unknown replacement").unwrap();
     assert!(p
         .copy(&snapshot, &crate::test_support::never_cancelled)
@@ -540,6 +538,8 @@ fn placement_restart_reopens_owned_partial_copy_and_preserves_current_old_root()
     );
 }
 
+// Windows の既定の保存先は app-data 自体で、macOS は app-data/data（起動時の選択の前提が macOS 固有）
+#[cfg(unix)]
 #[test]
 fn placement_current_shared_app_parent_keeps_models_control_and_meeting() {
     let temp = tempfile::tempdir().unwrap();
@@ -561,10 +561,7 @@ fn placement_current_shared_app_parent_keeps_models_control_and_meeting() {
         .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
         .unwrap();
     let target = base.join("target");
-    std::fs::DirBuilder::new()
-        .mode(0o700)
-        .create(&target)
-        .unwrap();
+    mon_native::fs::private_directories(&target, false).unwrap();
     let operation = Uuid::new_v4().to_string();
     b.begin_move(
         &operation,
@@ -609,7 +606,12 @@ fn placement_crash_child() {
     let ready = || -> ! {
         let temp = marker.with_extension("tmp");
         std::fs::write(&temp, b"copy boundary").unwrap();
-        File::open(&temp).unwrap().sync_all().unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&temp)
+            .unwrap()
+            .sync_all()
+            .unwrap();
         std::fs::rename(temp, &marker).unwrap();
         loop {
             std::thread::park();

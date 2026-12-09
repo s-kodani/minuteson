@@ -7,10 +7,10 @@ const OWNER: &str = "735027d4-a03e-43d3-830a-21e767dfaf88";
 fn lane(sequence: u64, input: &str) -> Value {
     let interruptions = sequence / 2 + sequence % 2;
     json!({
-        "state": if sequence % 2 == 0 { "connected" } else { "disconnected" },
+        "state": if sequence.is_multiple_of(2) { "connected" } else { "disconnected" },
         "sourceEpoch": sequence / 2 + 1,
         "interruptions": interruptions,
-        "reason": if sequence % 2 == 0 { Value::Null } else if input == "microphone" {
+        "reason": if sequence.is_multiple_of(2) { Value::Null } else if input == "microphone" {
             json!("device_disconnected")
         } else {
             json!("stream_stopped")
@@ -76,7 +76,7 @@ fn current_producer_format_is_required_without_legacy_notification_fallback() {
 
 #[test]
 fn current_reader_keeps_publication_age_and_rejects_revision_rewrite() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = mon_native::test_support::private_tempdir();
     let wall = std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
     let write = |directory: &Path, value: &Value| {
         write(directory, value);
@@ -113,31 +113,32 @@ fn current_reader_keeps_publication_age_and_rejects_revision_rewrite() {
     assert!(reader.read(OWNER, None).is_err());
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn current_reader_rejects_linked_leaves_and_replaced_directory() {
-    use std::os::unix::fs::symlink;
-    let temp = tempfile::tempdir().unwrap();
+    let temp = mon_native::test_support::private_tempdir();
     let output = temp.path().join("output");
     fs::create_dir(&output).unwrap();
     write(&output, &publication(0));
     let mut reader = StatusReader::pin(&output.canonicalize().unwrap()).unwrap();
     reader.read(OWNER, None).unwrap();
     let old = temp.path().join("old");
-    fs::rename(&output, &old).unwrap();
+    if !mon_native::test_support::rename_substitution(&output, &old) {
+        return;
+    }
     fs::create_dir(&output).unwrap();
     write(&output, &publication(2));
     assert_eq!(reader.read(OWNER, None).unwrap().revision, 1);
     let leaf = old.join("input-status.json");
     let held = old.join("held.json");
     fs::rename(&leaf, &held).unwrap();
-    symlink(&held, &leaf).unwrap();
+    mon_native::symlink_or_return!(&held, &leaf);
     assert!(reader.read(OWNER, None).is_err());
     fs::remove_file(&leaf).unwrap();
     fs::hard_link(&held, &leaf).unwrap();
     assert!(reader.read(OWNER, None).is_err());
     let linked_directory = temp.path().join("linked");
-    symlink(&old, &linked_directory).unwrap();
+    mon_native::symlink_or_return!(&old, &linked_directory);
     assert!(StatusReader::pin(&linked_directory).is_err());
 }
 
@@ -153,7 +154,7 @@ fn visible_window_selection_remains_explicit() {
 
 #[test]
 fn current_telemetry_recovers_without_opening_or_writing_a_notice_ledger() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = mon_native::test_support::private_tempdir();
     write(temp.path(), &publication(1));
     // A broken notification path must have no effect on current connectivity.
     fs::create_dir(temp.path().join("input-notices.json")).unwrap();

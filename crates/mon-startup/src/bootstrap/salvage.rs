@@ -210,7 +210,9 @@ pub(super) struct Observed {
     identity: Identity,
     len: u64,
     modified: (i64, i64),
-    changed: (i64, i64),
+    // 以前の形式が持っていた ChangeTime。読み捨てるだけで、比較にも保存にも使わない。
+    #[serde(default, rename = "changed", skip_serializing)]
+    retired_changed: mon_native::identity::RetiredField,
 }
 
 impl Observed {
@@ -222,7 +224,7 @@ impl Observed {
             identity: Identity::read(m)?,
             len: m.len(),
             modified: (m.mtime(), m.mtime_nsec()),
-            changed: (m.ctime(), m.ctime_nsec()),
+            retired_changed: mon_native::identity::RetiredField,
         })
     }
 
@@ -230,7 +232,6 @@ impl Observed {
         self.identity.same_persistent(&now.identity)
             && self.len == now.len
             && self.modified == now.modified
-            && self.changed == now.changed
     }
 }
 
@@ -395,7 +396,7 @@ fn copy_controls(
             n.checked_add(file.len)
                 .ok_or("元の会議データが大きすぎてコピーできません")
         })?;
-    if movement::capacity(&scratch.path)? < required {
+    if roots::capacity(&scratch.path)? < required {
         return Err("元の会議データをコピーする空き容量が不足しています。空き容量の多い復元先を選んでください".into());
     }
     crate::operation_observation::stage("copying_salvage_database", Some(required), "bytes");
@@ -845,7 +846,7 @@ impl Session {
                 .journal
                 .parent
                 .as_ref()
-                .and_then(|p| movement::capacity(&p.path).ok()),
+                .and_then(|p| roots::capacity(&p.path).ok()),
             source_selectable: self.registered_source.is_none() && self.journal.workspace.is_none(),
             preview: if result.is_none() {
                 self.plan()?.map(|p| p.preview)
@@ -1048,7 +1049,7 @@ impl Session {
         }
         let plan = self.plan()?.ok_or("復元できる内容を確認してください")?;
         let (source, parent) = self.guard_inputs()?;
-        if movement::capacity(&parent.path)? < plan.preview.required_bytes {
+        if roots::capacity(&parent.path)? < plan.preview.required_bytes {
             return Err("復元するデータを保存する空き容量が不足しています。空き容量の多い復元先を選んでください".into());
         }
         let workspace =
@@ -1867,5 +1868,45 @@ mod tests {
         assert_eq!(before.recoverable_count, after.recoverable_count);
         assert_eq!(std::fs::read(source.join(CONTROL[0])).unwrap(), original);
         session.leave().unwrap();
+    }
+}
+
+#[cfg(test)]
+mod retired_change_time_tests {
+    use super::*;
+
+    #[test]
+    fn change_time_only_update_is_not_a_change_and_old_records_still_load() {
+        let t = tempfile::tempdir().unwrap();
+        let path = t.path().join(CONTROL[0]);
+        std::fs::write(&path, b"database").unwrap();
+        let metadata = native_fs::symlink_metadata(&path).unwrap();
+        let device = metadata.dev();
+        let observed = Observed::new(&metadata, device).unwrap();
+
+        mon_native::change_time::advance(&path);
+        let now = Observed::new(&native_fs::symlink_metadata(&path).unwrap(), device).unwrap();
+        assert!(observed.admits(&now));
+
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::fs::write(&path, b"rewritten database").unwrap();
+        let rewritten =
+            Observed::new(&native_fs::symlink_metadata(&path).unwrap(), device).unwrap();
+        assert!(!observed.admits(&rewritten));
+
+        // A record written by an earlier version has the retired `changed`
+        // field. It is read, and a record written from it does not have it.
+        let mut old = serde_json::to_value(&observed).unwrap();
+        assert!(old.get("changed").is_none());
+        old["changed"] = serde_json::json!([8, 9]);
+        let read: Observed = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(read, observed);
+        assert!(serde_json::to_value(&read)
+            .unwrap()
+            .get("changed")
+            .is_none());
+        // Other unknown fields are still rejected.
+        old["changedAt"] = serde_json::json!([8, 9]);
+        assert!(serde_json::from_value::<Observed>(old).is_err());
     }
 }

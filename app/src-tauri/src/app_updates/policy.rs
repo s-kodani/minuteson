@@ -96,6 +96,8 @@ impl Model {
             }
         }
     }
+    // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+    #[allow(dead_code)]
     pub fn transfer(
         &mut self,
         phase: Phase,
@@ -146,6 +148,8 @@ fn stable(value: &str) -> Result<semver::Version, String> {
     }
     Ok(parsed)
 }
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 pub(super) fn validate_download(version: &str, url: &str, arch: &str) -> Result<(), String> {
     stable(version)?;
     let expected = format!("https://github.com/s-kodani/minuteson/releases/download/v{version}/MinutesOn_{version}_aarch64.app.tar.gz");

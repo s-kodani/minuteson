@@ -145,7 +145,7 @@ impl SherpaConfig {
 }
 
 pub fn decimal(milli: u32) -> String {
-    if milli % 1000 == 0 {
+    if milli.is_multiple_of(1000) {
         (milli / 1000).to_string()
     } else {
         format!("{}.{:03}", milli / 1000, milli % 1000)

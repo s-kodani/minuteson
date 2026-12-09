@@ -3,6 +3,8 @@ use super::*;
 use crate::analysis_worker::AnalysisController;
 use crate::model_placement;
 use mon_models::package as model_inspection;
+#[cfg(all(test, any(unix, windows)))]
+use std::path::Path;
 
 fn setup() -> (Fixture, Journal) {
     setup_with_fixture(Fixture::new())
@@ -59,7 +61,7 @@ pub(in crate::storage) fn folder_cleanup_resumes_original_job_and_preserves_unow
         let (f, mut journal) = setup();
         let controller = AnalysisController::default();
         let lease = controller
-            .begin_model_deletion(false, false, &|| false)
+            .begin_model_deletion(false, false, || false)
             .unwrap();
         let job = folder_job(&journal.keeper.record.package_id);
         journal.version = 2;
@@ -133,7 +135,7 @@ pub(in crate::storage) fn folder_cleanup_reads_each_package_once_and_records_thr
 
     let controller = AnalysisController::default();
     let lease = controller
-        .begin_model_deletion(false, false, &|| false)
+        .begin_model_deletion(false, false, || false)
         .unwrap();
     let (old, mut journal) = setup_with_fixture(Fixture::with_weight_size(32 * 1024 * 1024));
     let (new, candidate) = setup_with_fixture(Fixture::with_weight_size(32 * 1024 * 1024));
@@ -213,7 +215,7 @@ pub(in crate::storage) fn automatic_cleanup_removes_only_duplicate_body_keeps_hi
     let (f, mut j) = setup();
     let controller = AnalysisController::default();
     let lease = controller
-        .begin_model_deletion(false, false, &|| false)
+        .begin_model_deletion(false, false, || false)
         .unwrap();
     save(&f.storage, &j, None, &lease, &|| false).unwrap();
     assert!(!f.storage.data_write_blocked());
@@ -250,7 +252,7 @@ pub(in crate::storage) fn automatic_cleanup_resumes_after_journaled_rename_and_r
         let (f, mut j) = setup();
         let controller = AnalysisController::default();
         let lease = controller
-            .begin_model_deletion(false, false, &|| false)
+            .begin_model_deletion(false, false, || false)
             .unwrap();
         save(&f.storage, &j, None, &lease, &|| false).unwrap();
         let models = Directory::root(&f.root).unwrap();
@@ -275,7 +277,7 @@ pub(in crate::storage) fn automatic_cleanup_resumes_after_journaled_rename_and_r
         let f = f.cold();
         assert!(!f.storage.data_write_blocked());
         let lease = controller
-            .begin_model_deletion(false, false, &|| false)
+            .begin_model_deletion(false, false, || false)
             .unwrap();
         let mut saved = {
             let db = f.storage.connection.lock().unwrap();
@@ -293,7 +295,7 @@ pub(in crate::storage) fn automatic_cleanup_rejects_changed_keeper_unknown_files
         let (f, mut j) = setup();
         let controller = AnalysisController::default();
         let lease = controller
-            .begin_model_deletion(false, false, &|| false)
+            .begin_model_deletion(false, false, || false)
             .unwrap();
         if change == "keeper" {
             std::fs::write(
@@ -324,7 +326,7 @@ pub(in crate::storage) fn automatic_cleanup_journal_never_accepts_other_models_o
     let (f2, j) = setup();
     let controller = AnalysisController::default();
     let lease = controller
-        .begin_model_deletion(false, false, &|| false)
+        .begin_model_deletion(false, false, || false)
         .unwrap();
     save(&f2.storage, &j, None, &lease, &|| false).unwrap();
     let db = f2.storage.connection.lock().unwrap();
@@ -460,7 +462,7 @@ pub(in crate::storage) fn automatic_cleanup_sweep_retires_old_profile_body_after
     let before = serde_json::to_value(f.storage.model_profiles().unwrap()).unwrap();
     let controller = AnalysisController::default();
     let lease = controller
-        .begin_model_deletion(false, false, &|| false)
+        .begin_model_deletion(false, false, || false)
         .unwrap();
     let job = Job {
         id: uuid::Uuid::new_v4().to_string(),
@@ -485,4 +487,506 @@ pub(in crate::storage) fn automatic_cleanup_sweep_retires_old_profile_body_after
         before
     );
     assert!(!f.storage.data_write_blocked());
+}
+
+// A tool or policy can grant access to application data after a model was placed.
+#[cfg(all(test, windows))]
+#[test]
+fn model_deletion_accepts_inherited_reading_and_rejects_inherited_writing() {
+    use mon_native::test_support::grant_everyone;
+    let lease = crate::test_support::maintenance::DataMaintenanceLease;
+    for (rights, accepted) in [("(OI)(CI)(RX)", true), ("(OI)(CI)(M)", false)] {
+        let (f, journal) = setup();
+        let keeper = journal.keeper.record.package_id.clone();
+        grant_everyone(&f.root, rights);
+        let reviewed = super::super::operations::Prepared::fresh_directory(
+            &f.storage,
+            &f.root,
+            &f.package,
+            &f.review,
+            &lease,
+            &|| false,
+        );
+        assert_eq!(reviewed.is_ok(), accepted, "{rights}");
+        let entries = f.storage.list_model_placements().unwrap();
+        let entry =
+            |id: &str| Box::new(entries.iter().find(|e| e.package_id == id).unwrap().clone());
+        let target = Target {
+            work: Work::Duplicate {
+                source: entry(&f.package),
+                keeper: entry(&keeper),
+            },
+        };
+        let result = execute(
+            &f.storage,
+            &f.root,
+            vec![target],
+            &folder_job(&keeper),
+            &lease,
+        );
+        assert_eq!(result.is_ok(), accepted, "{rights}: {result:?}");
+        assert_eq!(f.root.join(&f.package).exists(), !accepted);
+        assert!(f.root.join(&keeper).exists());
+    }
+}
+
+#[cfg(all(test, any(unix, windows)))]
+fn folder_identity(path: &Path) -> crate::storage::deletion::fs::Identity {
+    Directory::root(&path.canonicalize().unwrap())
+        .unwrap()
+        .identity
+        .clone()
+}
+
+/// Change only the permission of these folders. On Windows the entry is not
+/// inherited, so the files keep theirs.
+#[cfg(all(test, any(unix, windows)))]
+fn open_folders(folders: &[&Path], writable: bool) {
+    for folder in folders {
+        let before = folder_identity(folder).mode;
+        #[cfg(windows)]
+        mon_native::test_support::grant_everyone(folder, if writable { "(W)" } else { "(RX)" });
+        #[cfg(unix)]
+        mon_native::test_support::set_private(folder, if writable { 0o770 } else { 0o750 });
+        assert_ne!(before, folder_identity(folder).mode, "{folder:?}");
+    }
+}
+
+/// Stops a whole-folder model deletion before it starts, or just before
+/// (`armed`) or after (`staged`) the rename. Returns the operation and the
+/// model folder as it is named on disk now.
+#[cfg(all(test, any(unix, windows)))]
+fn interrupted_model_deletion(f: &Fixture, phase: &str) -> (String, std::path::PathBuf) {
+    use super::super::{intent::removal, operations::Prepared};
+    let lease = crate::test_support::maintenance::DataMaintenanceLease;
+    let mut p =
+        Prepared::fresh_directory(&f.storage, &f.root, &f.package, &f.review, &lease, &|| {
+            false
+        })
+        .unwrap();
+    let operation = p.preview().operation_id;
+    let boundary = matches!(phase, "armed" | "staged");
+    let stop_at = if boundary {
+        "deleting_model_files"
+    } else {
+        phase
+    };
+    let stop = std::cell::Cell::new(false);
+    assert!(p
+        .execute(
+            &f.storage,
+            &lease,
+            &p.preview().confirmation_id,
+            false,
+            &|| stop.get(),
+            &|at| if at == stop_at {
+                stop.set(true)
+            }
+        )
+        .is_err());
+    if boundary {
+        let stop = std::cell::Cell::new(false);
+        assert!(
+            removal::run_observed(&f.storage, &operation, &lease, &|| stop.get(), &|at| {
+                if at == phase {
+                    stop.set(true)
+                }
+            })
+            .is_err()
+        );
+    }
+    let folder = if phase == "staged" {
+        std::fs::read_dir(&f.root)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with(".mon-delete-"))
+            })
+            .unwrap()
+    } else {
+        f.root.join(&f.package)
+    };
+    assert!(folder.is_dir(), "{phase}");
+    (operation, folder)
+}
+
+#[cfg(all(test, any(unix, windows)))]
+#[test]
+fn model_deletion_resumes_after_only_the_folder_permission_changed() {
+    use super::super::operations::Prepared;
+    let lease = crate::test_support::maintenance::DataMaintenanceLease;
+    for phase in ["model_delete_scope_fixed", "armed", "staged"] {
+        let f = Fixture::new();
+        let (operation, folder) = interrupted_model_deletion(&f, phase);
+        let before = [folder_identity(&f.root), folder_identity(&folder)];
+        // Windows: the folder inherits what is added to its parent.
+        #[cfg(windows)]
+        mon_native::test_support::grant_everyone(&f.root, "(OI)(CI)(RX)");
+        #[cfg(unix)]
+        for path in [&f.root, &folder] {
+            mon_native::test_support::set_private(path, 0o750);
+        }
+        for (before, path) in before.iter().zip([&f.root, &folder]) {
+            assert_ne!(before.mode, folder_identity(path).mode, "{phase}");
+        }
+        let f = f.cold();
+        let mut p = Prepared::pending(&f.storage, &f.root, &operation, &lease, &|| false).unwrap();
+        assert_eq!(p.preview().resume_reason, None, "{phase}");
+        p.execute(
+            &f.storage,
+            &lease,
+            &p.preview().confirmation_id,
+            false,
+            &|| false,
+            &|_| {},
+        )
+        .unwrap();
+        assert!(!folder.exists(), "{phase}");
+        assert!(!f.root.join(&f.package).exists(), "{phase}");
+    }
+}
+
+#[cfg(all(test, any(unix, windows)))]
+#[test]
+fn model_deletion_accepts_a_permission_change_during_review() {
+    use super::super::operations::Prepared;
+    let lease = crate::test_support::maintenance::DataMaintenanceLease;
+    let f = Fixture::new();
+    let mut p =
+        Prepared::fresh_directory(&f.storage, &f.root, &f.package, &f.review, &lease, &|| {
+            false
+        })
+        .unwrap();
+    let folder = f.root.join(&f.package);
+    open_folders(&[&f.root, &folder], false);
+    p.execute(
+        &f.storage,
+        &lease,
+        &p.preview().confirmation_id,
+        false,
+        &|| false,
+        &|_| {},
+    )
+    .unwrap();
+    assert!(!folder.exists());
+}
+
+#[cfg(all(test, any(unix, windows)))]
+#[test]
+fn model_deletion_never_resumes_on_a_substituted_or_writable_folder() {
+    use super::super::{intent::removal, operations::Prepared};
+    let lease = crate::test_support::maintenance::DataMaintenanceLease;
+    for change in ["substituted", "writable"] {
+        for phase in ["model_delete_scope_fixed", "armed", "staged"] {
+            let f = Fixture::new();
+            let (operation, folder) = interrupted_model_deletion(&f, phase);
+            if change == "substituted" {
+                std::fs::rename(&folder, f.root.with_file_name("retained-original")).unwrap();
+                std::fs::create_dir(&folder).unwrap();
+                std::fs::write(folder.join("replacement"), b"keep").unwrap();
+            } else {
+                open_folders(&[&folder], true);
+            }
+            let f = f.cold();
+            let mut p =
+                Prepared::pending(&f.storage, &f.root, &operation, &lease, &|| false).unwrap();
+            assert!(!p.preview().execute_allowed, "{change} {phase}");
+            assert!(
+                p.execute(
+                    &f.storage,
+                    &lease,
+                    &p.preview().confirmation_id,
+                    false,
+                    &|| false,
+                    &|_| {},
+                )
+                .is_err(),
+                "{change} {phase}"
+            );
+            // The unattended resume reaches removal without the review.
+            if phase != "model_delete_scope_fixed" {
+                assert!(
+                    removal::run(&f.storage, &operation, &lease, &|| false).is_err(),
+                    "{change} {phase}"
+                );
+            }
+            assert!(folder.is_dir(), "{change} {phase}");
+            if change == "substituted" {
+                assert_eq!(std::fs::read(folder.join("replacement")).unwrap(), b"keep");
+            }
+        }
+    }
+}
+
+#[cfg(all(test, any(unix, windows)))]
+#[test]
+fn folder_cleanup_compares_folder_identity_but_still_rejects_writable_folders() {
+    let lease = crate::test_support::maintenance::DataMaintenanceLease;
+    for stage in ["armed", "renamed", "staged"] {
+        for writable in [None, Some(""), Some("weights")] {
+            let (f, mut journal) = setup();
+            let job = folder_job(&journal.keeper.record.package_id);
+            journal.version = 2;
+            journal.job = Some(job.clone());
+            let before = journal.source.observations[0]
+                .proof
+                .as_ref()
+                .unwrap()
+                .directory_scope();
+            journal.pending = Some(Pending {
+                before: before.clone(),
+                staged: None,
+            });
+            save(&f.storage, &journal, None, &lease, &|| false).unwrap();
+            let reserved = format!(".mon-delete-cleanup-{}-folder", f.package);
+            let source = if stage == "armed" {
+                f.root.join(&f.package)
+            } else {
+                Directory::root(&f.root)
+                    .unwrap()
+                    .rename_exclusive(&f.package, &reserved)
+                    .unwrap();
+                f.root.join(&reserved)
+            };
+            if stage == "staged" {
+                let prior = journal.clone();
+                journal.pending.as_mut().unwrap().staged = Some(before);
+                save(&f.storage, &journal, Some(&prior), &lease, &|| false).unwrap();
+            }
+            match writable {
+                None => {
+                    let keeper = f.root.join(&journal.keeper.record.package_id);
+                    open_folders(
+                        &[
+                            &f.root,
+                            &source,
+                            &source.join("weights"),
+                            &keeper,
+                            &keeper.join("weights"),
+                        ],
+                        false,
+                    );
+                }
+                Some("") => open_folders(&[&source], true),
+                Some(name) => open_folders(&[&source.join(name)], true),
+            }
+            let f = f.cold();
+            let target = plan(&f.storage, None).unwrap().remove(0);
+            let result = execute(&f.storage, &f.root, vec![target], &job, &lease);
+            if writable.is_none() {
+                result.unwrap();
+                assert!(!source.exists(), "{stage}");
+            } else {
+                assert!(result.is_err(), "{stage} {writable:?}");
+                assert!(source.join("weights/model.bin").exists(), "{stage}");
+            }
+        }
+    }
+}
+
+/// Saves a cleanup record of `version` and carries it out up to `stage`. Returns
+/// the removed side's weight file as it is named on disk now.
+#[cfg(all(test, any(unix, windows)))]
+fn interrupted_cleanup(version: u32, stage: &str) -> (Fixture, Job, String, std::path::PathBuf) {
+    let lease = crate::test_support::maintenance::DataMaintenanceLease;
+    let (f, mut journal) = setup();
+    let keeper = journal.keeper.record.package_id.clone();
+    let job = folder_job(&keeper);
+    let package = f.root.join(&f.package);
+    let target = if version == 2 {
+        journal.version = 2;
+        journal.job = Some(job.clone());
+        let before = journal.source.observations[0]
+            .proof
+            .as_ref()
+            .unwrap()
+            .directory_scope();
+        journal.pending = Some(Pending {
+            before: before.clone(),
+            staged: None,
+        });
+        save(&f.storage, &journal, None, &lease, &|| false).unwrap();
+        let reserved = format!(".mon-delete-cleanup-{}-folder", f.package);
+        let source = if stage == "confirmed" {
+            package
+        } else {
+            Directory::root(&f.root)
+                .unwrap()
+                .rename_exclusive(&f.package, &reserved)
+                .unwrap();
+            f.root.join(&reserved)
+        };
+        if stage == "staged" {
+            let prior = journal.clone();
+            journal.pending.as_mut().unwrap().staged = Some(before);
+            save(&f.storage, &journal, Some(&prior), &lease, &|| false).unwrap();
+        }
+        source.join("weights/model.bin")
+    } else {
+        save(&f.storage, &journal, None, &lease, &|| false).unwrap();
+        let object = journal.source.observations.last().unwrap().clone();
+        assert_eq!(object.entry.relative_path, "weights/model.bin");
+        if stage == "confirmed" {
+            package.join("weights/model.bin")
+        } else {
+            let models = Directory::root(&f.root).unwrap();
+            let held = parent(&models, &journal, &object.entry.relative_path)
+                .unwrap()
+                .unwrap();
+            let prior = journal.clone();
+            journal.pending = Some(Pending {
+                before: observed(&held, "model.bin", &object.entry, &|| false).unwrap(),
+                staged: None,
+            });
+            save(&f.storage, &journal, Some(&prior), &lease, &|| false).unwrap();
+            let reserved = journal.reserved(0);
+            held.rename_exclusive("model.bin", &reserved).unwrap();
+            if stage == "staged" {
+                let prior = journal.clone();
+                journal.pending.as_mut().unwrap().staged =
+                    Some(observed(&held, &reserved, &object.entry, &|| false).unwrap());
+                save(&f.storage, &journal, Some(&prior), &lease, &|| false).unwrap();
+            }
+            package.join("weights").join(reserved)
+        }
+    };
+    assert!(target.is_file(), "{version} {stage}");
+    (f, job, keeper, target)
+}
+
+#[cfg(all(test, any(unix, windows)))]
+fn permission_of(path: &Path) -> u32 {
+    use crate::storage::deletion::fs::{Identity, NativeProof as _};
+    Identity::read(&crate::native_fs::symlink_metadata(path).unwrap())
+        .unwrap()
+        .mode
+}
+
+/// Let others read every model folder and file, and nothing more.
+#[cfg(all(test, any(unix, windows)))]
+fn add_reading(models: &Path) {
+    #[cfg(windows)]
+    mon_native::test_support::grant_everyone(models, "(OI)(CI)(RX)");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let metadata = std::fs::symlink_metadata(models).unwrap();
+        let read = if metadata.is_dir() { 0o055 } else { 0o044 };
+        std::fs::set_permissions(
+            models,
+            std::fs::Permissions::from_mode(metadata.permissions().mode() | read),
+        )
+        .unwrap();
+        if metadata.is_dir() {
+            for entry in std::fs::read_dir(models).unwrap() {
+                add_reading(&entry.unwrap().path());
+            }
+        }
+    }
+}
+
+#[cfg(all(test, any(unix, windows)))]
+#[test]
+fn model_cleanup_resumes_after_only_file_permissions_changed() {
+    let lease = crate::test_support::maintenance::DataMaintenanceLease;
+    for version in [1, 2] {
+        for stage in ["confirmed", "renamed", "staged"] {
+            let (f, job, keeper, target) = interrupted_cleanup(version, stage);
+            let weights = f.root.join(&keeper).join("weights/model.bin");
+            let before = [permission_of(&target), permission_of(&weights)];
+            add_reading(&f.root);
+            assert_ne!(before[0], permission_of(&target), "{version} {stage}");
+            assert_ne!(before[1], permission_of(&weights), "{version} {stage}");
+            let f = f.cold();
+            let work = plan(&f.storage, None).unwrap().remove(0);
+            execute(&f.storage, &f.root, vec![work], &job, &lease)
+                .unwrap_or_else(|error| panic!("{version} {stage}: {error}"));
+            assert!(!target.exists(), "{version} {stage}");
+            assert!(!f.root.join(&f.package).exists(), "{version} {stage}");
+            assert!(weights.is_file(), "{version} {stage}");
+        }
+    }
+}
+
+#[cfg(all(test, any(unix, windows)))]
+#[test]
+fn model_cleanup_continues_a_record_of_an_earlier_version() {
+    let lease = crate::test_support::maintenance::DataMaintenanceLease;
+    let record = |f: &Fixture| -> String {
+        f.storage
+            .connection
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT value_json FROM app_settings WHERE key=?1",
+                [format!("{PREFIX}{}", f.package)],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    for version in [1, 2] {
+        for stage in ["confirmed", "renamed", "staged"] {
+            let writing = mon_native::identity::earlier_format::writing();
+            let (f, job, keeper, target) = interrupted_cleanup(version, stage);
+            drop(writing);
+            assert!(
+                record(&f).contains("\"changeSeconds\""),
+                "{version} {stage}"
+            );
+            let f = f.cold();
+            let work = plan(&f.storage, None).unwrap().remove(0);
+            execute(&f.storage, &f.root, vec![work], &job, &lease)
+                .unwrap_or_else(|error| panic!("{version} {stage}: {error}"));
+            assert!(!target.exists(), "{version} {stage}");
+            assert!(!f.root.join(&f.package).exists(), "{version} {stage}");
+            assert!(f.root.join(&keeper).join("weights/model.bin").is_file());
+            // The rewritten record does not carry the change time over.
+            assert!(
+                !record(&f).contains("\"changeSeconds\""),
+                "{version} {stage}"
+            );
+        }
+    }
+}
+
+#[cfg(all(test, any(unix, windows)))]
+#[test]
+fn model_cleanup_keeps_writable_or_replaced_files() {
+    let lease = crate::test_support::maintenance::DataMaintenanceLease;
+    for version in [1, 2] {
+        for stage in ["confirmed", "renamed", "staged"] {
+            for change in ["writable", "writable keeper", "replaced"] {
+                let (f, job, keeper, target) = interrupted_cleanup(version, stage);
+                let weights = f.root.join(&keeper).join("weights/model.bin");
+                let changed = if change == "writable keeper" {
+                    &weights
+                } else {
+                    &target
+                };
+                if change == "replaced" {
+                    // The same bytes in another file are not the confirmed file.
+                    let bytes = std::fs::read(changed).unwrap();
+                    std::fs::rename(changed, f.root.with_file_name("retained-original")).unwrap();
+                    std::fs::write(changed, bytes).unwrap();
+                } else {
+                    let before = permission_of(changed);
+                    #[cfg(windows)]
+                    mon_native::test_support::grant_everyone(changed, "(W)");
+                    #[cfg(unix)]
+                    mon_native::test_support::set_private(changed, 0o620);
+                    assert_ne!(before, permission_of(changed));
+                }
+                let f = f.cold();
+                let work = plan(&f.storage, None).unwrap().remove(0);
+                assert!(
+                    execute(&f.storage, &f.root, vec![work], &job, &lease).is_err(),
+                    "{version} {stage} {change}"
+                );
+                assert!(target.is_file(), "{version} {stage} {change}");
+                assert!(weights.is_file(), "{version} {stage} {change}");
+            }
+        }
+    }
 }

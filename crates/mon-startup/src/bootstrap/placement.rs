@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 pub(super) mod activation;
 use crate::storage::placement::PlacementEvidence;
 pub use crate::storage::placement::Progress;
-#[cfg(all(unix, any(test, feature = "test-support")))]
+#[cfg(all(any(unix, windows), any(test, feature = "test-support")))]
 pub use activation::fixture as activation_fixture;
 mod history;
 
@@ -29,7 +29,6 @@ struct ControlProof {
     identity: Identity,
     size: u64,
     mode: u32,
-    change: (i64, i64),
     modified: std::time::SystemTime,
 }
 impl ControlProof {
@@ -41,7 +40,6 @@ impl ControlProof {
             identity: Identity::read(m)?,
             size: m.len(),
             mode: m.mode(),
-            change: (m.ctime(), m.ctime_nsec()),
             modified: m.modified().map_err(|e| e.to_string())?,
         })
     }
@@ -158,6 +156,7 @@ fn descriptor(fd: Descriptor) -> Result<File, String> {
 }
 
 impl Bootstrap {
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn pending_placement<'a>(
         &'a self,
         operation: &str,
@@ -1022,13 +1021,13 @@ impl Placement<'_> {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod tests;
 
-#[cfg(all(unix, any(test, feature = "test-support")))]
+#[cfg(all(any(unix, windows), any(test, feature = "test-support")))]
 pub mod fixture;
 
-#[cfg(all(unix, any(test, feature = "test-support")))]
+#[cfg(all(any(unix, windows), any(test, feature = "test-support")))]
 impl Placement<'_> {
     pub fn confirmation_id_for_test(&self) -> &str {
         &self.pending.confirmation_id

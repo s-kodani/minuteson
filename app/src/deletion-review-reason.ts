@@ -12,7 +12,7 @@ export function deletionAvailability(value: DataAvailability | null) {
 /** Only an explicit native restart code can admit the restricted recovery read.
  * The translated explanation is display text and never authorizes recovery. */
 export function permitsDeletionRecovery(value: Pick<DataAvailability, "reasonCode"> | null, restartRequired: boolean | undefined): boolean {
-  return !!restartRequired && value?.reasonCode === "relocation_restart_required";
+  return !!restartRequired && value?.reasonCode === "storage_restart_required";
 }
 
 /** Explain the same gates used by deletion admission; never authorize a write. */

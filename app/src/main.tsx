@@ -1,6 +1,7 @@
 import { useCaptureActions, useCaptureActionState, type CaptureMeeting as Meeting } from "./capture-actions";
 import { useWorkspaceClose } from "./workspace-close";
 import { closeInfoPopovers } from "./info-popover";
+import { browserRecoveryFocus } from "./snapshot-browser";
 import { Callout } from "./callout";
 import { ModelDeletionDialog, useModelDeletion } from "./model-deletion";
 import { AppUpdateBanner, AppUpdateProvider } from "./app-updates";
@@ -23,7 +24,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "re
 import { formatElapsed, useRecordingSession } from "./session";
 import { phaseLabel } from "./recording-phase";
 import { meetingStatusLabel } from "./meeting-status";
-import { meetingDiagnosticPresentation, meetingDiagnosticSummary } from "./meeting-diagnostics";
+import { meetingAudioUnavailable, meetingDiagnosticPresentation, meetingDiagnosticSummary } from "./meeting-diagnostics";
 import { backgroundReadFailure } from "./background-read-failure";
 import { flushPendingEdits } from "./draft-save";
 import { useSavedNavigation } from "./saved-navigation";
@@ -54,6 +55,9 @@ import { MeetingAudioProvider } from "./meeting-audio";
 import {ActiveMicrophoneSelection,CaptureInputSelection,useCaptureInputs} from "./capture-inputs";
 import { RecordingShell } from "./main-shells/recording-shell";
 import { LibraryPanels, LibraryShell } from "./main-shells/library-shell";
+import { rowMenuReturnTarget } from "./row-menu";
+import { MeetingTagsDialog } from "./meeting-tags";
+import { useMeetingTags } from "./meeting-tags-state";
 import { MeetingEditorHeader, MeetingEditorShell, MeetingRenameDialog, type DetailTab } from "./main-shells/meeting-editor-shell";
 import {CaptureTestPanel,useCaptureTest} from "./capture-test";
 import {RecordingInputProvider} from "./recording-input-status";
@@ -94,6 +98,13 @@ function MainWindow() {
   const savingRecording = state.kind === "ready" ? state.snapshot : null;
   usePublishProgress("recording-save", recordingSaveJobs(savingRecording, recovery.snapshot, meetings.find(meeting => meeting.id === savingRecording?.meetingId)?.title));
   const [meetingQuery, setMeetingQuery] = useState("");
+  const tagState = useMeetingTags();
+  const [tagFilterNames, setTagFilterNames] = useState<string[]>([]);
+  // 付いている会議がなくなったタグは、選択からも外れる。
+  const selectedTags = tagFilterNames.filter(name => tagState.registry.some(tag => tag.name === name));
+  useEffect(() => { if (selectedTags.length !== tagFilterNames.length) setTagFilterNames(selectedTags); }, [selectedTags.length, tagFilterNames.length]);
+  const [tagEditId, setTagEditId] = useState<string | null>(null);
+  const tagEditReturn = useRef<HTMLElement | null>(null);
   const [meetingError, setMeetingError] = useState("");
   const [meetingBusy, setMeetingBusy] = useState(false);
   const [selectedMeeting, setSelectedMeeting] = useState<Meeting | null>(null);
@@ -122,6 +133,9 @@ function MainWindow() {
   useLayoutEffect(() => { setDetailTab("transcript"); setMinutesOwner(null); }, [selectedMeeting?.id]);
   const [playbackHost,setPlaybackHost] = useState<HTMLDivElement | null>(null);
   const [audioDropHost, setAudioDropHost] = useState<HTMLDivElement | null>(null);
+  // 「会議一覧」の見出しの行に置く操作の差し込み先。
+  const [listImportHost, setListImportHost] = useState<HTMLDivElement | null>(null);
+  const [listSelectHost, setListSelectHost] = useState<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     const column = playbackHost?.parentElement,header = column?.querySelector<HTMLElement>(".topbar");
     if(!playbackHost || !column || !header) return;
@@ -411,9 +425,23 @@ function MainWindow() {
       }
     });
   };
-  const shownMeetings = meetings.filter(meeting => (!restoredFilter || restoredFilter.includes(meeting.id)) && meeting.title.toLocaleLowerCase("ja-JP").includes(meetingQuery.toLocaleLowerCase("ja-JP")));
+  const shownMeetings = meetings.filter(meeting => (!restoredFilter || restoredFilter.includes(meeting.id)) && meeting.title.toLocaleLowerCase("ja-JP").includes(meetingQuery.toLocaleLowerCase("ja-JP"))
+    && (!selectedTags.length || (tagState.byMeeting[meeting.id] ?? []).some(name => selectedTags.includes(name))));
   const meetingScreen = screen === "overview" || screen === "meetings";
   const detail = screen === "overview" && !!selectedMeeting;
+  // 会議一覧へ戻ったときと、一覧を表示中にウィンドウへ戻ったときは読み直す。
+  const meetingListShown = meetingScreen && !detail;
+  const rereadList = useRef(() => {});
+  rereadList.current = () => { if (meetingList.revalidate()) void loadOrigins(); };
+  const rereadSelection = useRef(selectedMeeting?.id);
+  useEffect(() => {
+    // 会議の選択が変わるときは録音の回復の監視が読み直すので、重ねて読まない。
+    const sameSelection = rereadSelection.current === selectedMeeting?.id;
+    rereadSelection.current = selectedMeeting?.id;
+    if (!isTauri() || !meetingListShown) return;
+    if (sameSelection) rereadList.current();
+    return browserRecoveryFocus(() => rereadList.current());
+  }, [meetingListShown, selectedMeeting?.id]);
   // Keep the data operation mounted and reveal its controls after the model panel above it.
   const settingsReady = screen === "settings" && modelProgressOwnerReady;
   const dataWorkActive = ["backup", "restore"].includes(dataOperation.snapshot?.kind ?? "") && !!dataOperation.snapshot?.busy;
@@ -459,16 +487,13 @@ function MainWindow() {
         {detail && <MeetingEditorHeader meeting={selectedMeeting} meetingError={meetingError} activeTab={detailTab}
           navigationLocked={navigationLocked} onSwitchTab={switchDetailTab}
           rename={{ opener: renameOpener, locked: selectedWriteLocked || meetingBusy, open: () => { setRenameTitle(selectedMeeting.title); setRenameOpen(true); } }}
-          menu={{ content: deletionMenu(selectedMeeting), onOpenChange: open => trackDeletionMenu(selectedMeeting.id, open) }} />}
+          menu={{ content: deletionMenu(selectedMeeting), onOpenChange: open => trackDeletionMenu(selectedMeeting.id, open) }}
+          tags={{ attached: tagState.byMeeting[selectedMeeting.id] ?? [], registry: tagState.registry, locked: selectedWriteLocked || meetingBusy }} />}
         <div className="workspace-surface">
         <AppUpdateBanner />
         <main className={`content${detail ? " meeting-detail-content" : ""}`} aria-label="会議ワークスペース" tabIndex={-1}>
           <JobNotifications locked={navigationLocked} onOpen={openNotifiedMeeting} />
           {dataOperation.writeState?.readOnly && <StorageRecoveryNotice state={dataOperation.writeState} onRecheck={dataOperation.refreshWriteState}
-            relocationGuidance={dataOperation.snapshot?.restartRequired || dataOperation.availability?.reasonCode === "relocation_restart_required"
-              ? "保存先の切替を反映するには、設定の「データと保存」から終了し、アプリを起動してください。"
-              : dataOperation.snapshot?.relocationPreview?.pending || dataOperation.snapshot?.kind === "relocation" && dataOperation.snapshot.attentionRequired
-                ? "設定の「データと保存」で未完了の移動の状態を確認してください。" : undefined}
             disabled={navigationLocked || modelCleanupActive || !!savingRecording && recordingActive(savingRecording)} />}
           {writeStateUnverified && dataOperation.writeStateError && <p className="workspace-warning meeting-list-notice" role="status">保存先の書き込み可否を再確認しています。会議を閲覧できます。</p>}
           {selectedNotices?.length ? <Callout className="workspace-warning meeting-diagnostic-notice" title={selectedDiagnosticSummary!.label}>
@@ -477,9 +502,9 @@ function MainWindow() {
           {meetings.map(meeting => <ToastNotice key={meeting.id} scope={meeting.id} type="meeting-integrity" level="warning" historyOnly meetingId={meeting.id}
             message={meetingList.byMeeting.has(meeting.id) ? `会議「${meeting.title}」：${meetingDiagnosticSummary(meetingList.byMeeting.get(meeting.id))!.label}。` : ""} />)}
           <LibraryPanels
-            showMeetingList={meetingScreen && !detail}
+            showMeetingList={meetingScreen && !detail} headingHosts={{ import: setListImportHost, select: setListSelectHost }}
             settingsVisible={screen === "settings"} promptsVisible={screen === "prompts"} settingsReady={settingsReady} locked={writeLocked}
-            audioImport={<AudioImportPanel modelCleanupActive={modelCleanupActive} overlayHost={audioDropHost} visible={meetingScreen && !detail}
+            audioImport={<AudioImportPanel actionsHost={listImportHost} modelCleanupActive={modelCleanupActive} overlayHost={audioDropHost} visible={meetingScreen && !detail}
               showNewRecording={false} locked={writeLocked} recordingActive={recordingBlocksPanelActions} withSavedEdits={withSavedEdits} onNewRecording={prepareNewRecording} onSaved={async id => {
                 await flushPendingEdits();
                 const [meeting] = await Promise.all([invoke<Meeting | null>("get_meeting", { id }), refreshMeetings()]);
@@ -548,6 +573,7 @@ function MainWindow() {
             analysis={{
               epoch: analysisEpoch, hasTranscript: transcriptMeeting === selectedMeeting?.id,
               publicationStatus: publication.readStatus, replace: publication.replace,
+              openModels: async () => { await openSettings(); },
               headChanged: async (id, read) => {
                 setAnalysisEpoch(value => value + 1);
                 const [meeting] = await Promise.all([
@@ -567,7 +593,10 @@ function MainWindow() {
               },
             }}
             playbackHost={playbackHost} withSavedEdits={withSavedEdits}
-            library={<LibraryShell screen="meetings" hidden={detail} locked={navigationLocked} meetingError={meetingError} restoredOnly={!!restoredFilter}
+            library={<LibraryShell screen="meetings" selectHost={listSelectHost} hidden={detail} locked={navigationLocked} meetingError={meetingError} restoredOnly={!!restoredFilter} tagsLocked={writeLocked}
+            tagFilter={{ tags: tagState.registry, selected: selectedTags,
+              toggle: name => setTagFilterNames(selectedTags.includes(name) ? selectedTags.filter(item => item !== name) : [...selectedTags, name]),
+              clear: () => setTagFilterNames([]) }}
             search={{ query: meetingQuery, update: setMeetingQuery }}
             list={{
               hasMeetings: meetings.length > 0, status: meetingList.status, error: meetingList.error,
@@ -575,16 +604,23 @@ function MainWindow() {
               rows: shownMeetings.map(meeting => {
                 const recoveryItem = recoveryMeetingState(recovery.snapshot, meeting.id);
                 return {
-                  id: meeting.id, title: meeting.title, createdAt: meeting.createdAt, restored: restoredIds.includes(meeting.id),
+                  id: meeting.id, title: meeting.title, createdAt: meeting.createdAt, durationUs: meetingAudioUnavailable(meetingList.byMeeting.get(meeting.id)) ? null : meeting.audioDurationUs ?? null, restored: restoredIds.includes(meeting.id),
                   status: meetingStatusLabel(meeting, state, recovery.snapshot, meetingList.byMeeting.get(meeting.id)),
                   recoveryWarning: !!recovery.error && !!recoveryItem,
                   retry: recoveryItem?.error && <RecordingSaveRetry snapshot={recovery.snapshot} meetingId={meeting.id} locked={writeLocked} />,
                   menu: deletionMenu(meeting),
                   deletionPending: !!dataOperation.deletionListing?.deletingMeetingIds.includes(meeting.id),
+                  tags: tagState.byMeeting[meeting.id] ?? [],
                 };
               }),
             }}
-            actions={{ select: selectMeeting, reload: reloadMeetings, clearRestoredFilter: () => void navigate(() => setRestoredFilter(null)), trackMenu: trackDeletionMenu }}
+            actions={{ select: selectMeeting, reload: reloadMeetings, clearRestoredFilter: () => void navigate(() => setRestoredFilter(null)), trackMenu: trackDeletionMenu,
+              editTags: id => { tagEditReturn.current = rowMenuReturnTarget(document.activeElement as HTMLElement | null); setTagEditId(id); } }}
+            bulk={{
+              rows: meetings.map(meeting => ({ id: meeting.id, title: meeting.title, hasAudio: ["recorded", "imported"].includes(meeting.lifecycle) })),
+              gate: kind => kind === "delete" ? deletion.bulkReason : audioDeletion.bulkReason,
+              run: (kind, targets, progress, signal) => kind === "delete" ? deletion.runBulkDeletion(targets, progress, signal) : audioDeletion.runBulkAudioDeletion(targets, progress, signal),
+            }}
             />}
           />}
         </main>
@@ -595,6 +631,8 @@ function MainWindow() {
     </div>
     <MeetingRenameDialog open={renameOpen && !!selectedMeeting} busy={meetingBusy} locked={selectedWriteLocked}
       title={renameTitle} opener={renameOpener} onDismiss={() => setRenameOpen(false)} onTitleChange={setRenameTitle} onSubmit={renameMeeting} />
+    <MeetingTagsDialog meeting={meetings.find(meeting => meeting.id === tagEditId) ?? null} attached={tagState.byMeeting[tagEditId ?? ""] ?? []} registry={tagState.registry}
+      locked={writeLocked} restoreTarget={() => tagEditReturn.current} onDismiss={() => setTagEditId(null)} />
     <ModelDownloadGuidance locked={writeLocked} onOpenModels={async () => { await openSettings(); }} />
     <ModelRuntimeGuidance locked={writeLocked || state.kind !== "ready" || !["idle", "error"].includes(state.snapshot.phase)} onOpenModels={async () => {
       await openSettings();

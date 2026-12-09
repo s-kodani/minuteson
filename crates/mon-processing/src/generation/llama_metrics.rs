@@ -157,16 +157,12 @@ impl<'a> Metrics<'a> {
         for line in log.lines() {
             if engine_initialization_ms.is_none() && line.contains("generate: n_ctx =") {
                 // b11533 logs elapsed minutes.seconds.milliseconds.microseconds.
-                let clock: Option<Vec<f64>> = line
-                    .split_whitespace()
-                    .next()
-                    .map(|v| {
-                        v.split('.')
-                            .map(str::parse::<f64>)
-                            .collect::<Result<Vec<_>, _>>()
-                            .ok()
-                    })
-                    .flatten();
+                let clock: Option<Vec<f64>> = line.split_whitespace().next().and_then(|v| {
+                    v.split('.')
+                        .map(str::parse::<f64>)
+                        .collect::<Result<Vec<_>, _>>()
+                        .ok()
+                });
                 if let Some(parts) =
                     clock.filter(|v| v.len() == 4 && v.iter().all(|n| n.is_finite() && *n >= 0.0))
                 {
@@ -185,7 +181,6 @@ impl<'a> Metrics<'a> {
                 }
             } else if let Some((_, value)) = line.split_once("load time =") {
                 load_ms = value
-                    .trim()
                     .split_whitespace()
                     .next()
                     .and_then(|v| v.parse::<f64>().ok())

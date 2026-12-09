@@ -27,22 +27,32 @@ sources:
 
 セキュリティ検査はPR、mainのコード変更、毎日03:20（日本時間）の全件検証、Release candidateで実行します。文書・秘密情報・ワークフロー方針は常時、PRの依存関係は対象の変更時に検査します。`Security gate`は予定した省略だけを許可し、選択した検査の失敗・取消・予期しない省略で停止します。ネイティブ・配布物検証の条件は[開発フロー](development-workflow.md#pr日次リリース前の検証)を参照してください。
 
-PRでは、確認済みの表示用CSSだけを編集し、外部資材を参照する構文を含まない場合にCodeQLを省略します。IPC・権限・生成契約はRustとJavaScript/TypeScript、録音ヘルパーのFFIはRustと対応するプラットフォームの言語を検査します。保存・ファイル・外部入力・更新署名の境界、依存やCIの変更、影響を絞れない変更には該当言語を適用します。差分を取得できない場合は全言語を検査します。PRのActionsサマリーで選択した言語を確認できます。
+PRではRustとSwiftのCodeQLを実行せず、mainのpushと夜間で検査します。このため、RustとSwiftの指摘が分かるのはマージ後です。Actions、JS/TS、Python、C/C++は、PRでも変更の境界に応じて選びます。IPC・権限・生成契約はJavaScript/TypeScript、録音ヘルパーのFFIの共有コードとWindowsの録音ヘルパーはC/C++を検査し、依存やCIの変更、影響を絞れない変更には該当言語を適用します。確認済みの表示用CSSだけを編集し、外部資材を参照する構文を含まない場合はCodeQLを省略します。差分を取得できない場合は、この4言語をすべて検査します。PRのActionsサマリーで、選択した言語と、PRで省いたRust・Swiftを確認できます。依存の監査・秘密情報・ワークフロー方針の検査は、この省略の対象ではありません。
 
-mainのコード変更と日次は全言語・全依存を検査します。明示指定したソースのCodeQL結果は、そのSHAがワークフローイベントのSHAと一致するときにGitHubのコードスキャンにも登録します。
+mainのコード変更、日次、手動実行、Release candidateは、RustとSwiftを含む全言語と全依存を検査します。明示指定したソースのCodeQL結果は、そのSHAがワークフローイベントのSHAと一致するときにGitHubのコードスキャンにも登録します。
 
 | 検査 | 対象と停止条件 |
 | --- | --- |
 | Gitleaks | 初期・通常ブランチの全履歴、PRの追加コミット。秘密情報を検出すると停止し、値はログで伏せます |
 | OSV-Scanner | Cargo・npmの固定依存と、ビルド定義・モデルカタログから抽出したネイティブ依存の版・コミット。CVSS 7.0以上と重大度不明を停止します |
 | CodeQL | Actions、JS/TS、Python、Rust、C/C++、Swift。SARIF内のHigh以上のセキュリティ指摘と重大度不明を停止します。Swiftは実ビルドで解析します |
-| 文書検査 | OKFメタデータ、内部リンク・アンカー、コード参照、目次到達性 |
+| 文書検査 | OKFメタデータ、コード参照、目次到達性、図の`code-facts`（`mon_docs.py`）と、ローカルのリンク先・アンカー（lychee） |
 
 低・中程度の指摘と保守終了の通知は診断成果物で確認します。別名IDは同一の指摘としてまとめ、既知の重大度を共有します。検査サービスへの通信失敗、壊れた出力、必要なジョブの取消・未実施は成功にしません。CodeQLが非公開設定により省略された場合は、その未実施を明示します。解析未実施の状態をSAST合格と扱いません。
 
 OSVのネイティブ依存の収録範囲は完全ではありません。SDK、CRT、OSライブラリ、モデルデータはこの脆弱性検査の対象外です。取得時の既存ハッシュ照合は維持し、毎週の保守時に固定資材と上流の更新・通知も確認します。SBOMにはCargoの通常・ビルド依存、npmの製品依存、ネイティブ取得定義を記録し、任意ダウンロード資材が含まれる範囲も明示します。
 
 CodeQLの解析ジョブが成功しても安全とは断定せず、検出結果を別途評価します。独自IPC・OS権限・保存操作の安全性は既存テストと変更レビューでも確認します。
+
+## 文書のリンク検査
+
+ローカルのリンク先とアンカーは、lycheeをオフラインで実行して確かめます。外部のURLは検査しません。設定は[lychee.toml](../../lychee.toml)、対象のファイルは[Makefile](../../Makefile)の`check-docs`と[セキュリティのワークフロー](../../.github/workflows/security.yml)で指定します。
+
+`make check-docs`は、PATHにある[lychee](https://github.com/lycheeverse/lychee) 0.24.2も使います。公式の手順で、CIと同じ版を入れます。Windowsは`winget install --id lycheeverse.lychee --exact --version 0.24.2`、各OSは[公式のRelease](https://github.com/lycheeverse/lychee/releases/tag/lychee-v0.24.2)の配布物か`cargo install lychee --version 0.24.2 --locked`で入れます。
+
+CIは、コミットSHAで固定した公式の[lycheeverse/lychee-action](https://github.com/lycheeverse/lychee-action)で、版を固定したlychee（Apache-2.0 OR MIT、配布物に含まない）を公式のReleaseから取得します。このActionは取得したファイルのハッシュを照合しません。このジョブの権限は`contents: read`だけです。
+
+DependabotはActionのコミットを更新しますが、`lycheeVersion`の版は更新しません。版を上げるときは、公式のReleaseで変更点を確認し、ワークフローの`lycheeVersion`とこの文書の版を一緒に更新して、手元でも同じ版で`make check-docs`を実行します。
 
 ## ローカル検査
 
@@ -54,7 +64,25 @@ make check-docs
 make check-security
 ```
 
-`check-security`は固定版スキャナーを取得し、コミット済みのSHA-256と照合して利用します。ネットワーク接続が必要です。CodeQLの全言語解析はGitHub CIで実行し、ローカルの依存・秘密情報検査と区別します。ツール版とハッシュの正本は[検査ツール定義](../../tools/security-tools.json)です。
+`make check-security`は、PATHにあるactionlint・gitleaks・OSV-Scannerを使います。各公式の配布物（[actionlint](https://github.com/rhysd/actionlint/releases)、[gitleaks](https://github.com/gitleaks/gitleaks/releases)、[OSV-Scanner](https://github.com/google/osv-scanner/releases)）から、[セキュリティのワークフロー](../../.github/workflows/security.yml)で固定した版を入れます。版が違う場合や見つからない場合は、必要な版と公式の配布ページを表示して、検査の前に停止します。OSV-Scannerの検査にはネットワーク接続が必要です。CodeQLの全言語解析はGitHub CIで実行し、ローカルの依存・秘密情報検査と区別します。
+
+## 検査ツールの固定と更新
+
+版の正本は各ワークフローです。独自の取得スクリプトは使いません。
+
+| ツール | CIでの入れ方と固定 | 更新 |
+| --- | --- | --- |
+| actionlint | 公式のDockerイメージ`rhysd/actionlint`を版とダイジェストで指定。`-shellcheck= -pyflakes=`でワークフローの構文と式を検査 | 手動 |
+| gitleaks | 公式のDockerイメージ`ghcr.io/gitleaks/gitleaks`を版とダイジェストで指定。checkoutの全履歴（`fetch-depth: 0`）を読めるよう、コンテナ内のGitで作業フォルダーを`safe.directory`にする | 手動 |
+| OSV-Scanner | コミットSHAで固定した[taiki-e/install-action](https://github.com/taiki-e/install-action)の`tool: osv-scanner@版`。Actionに含まれる一覧のSHA-256で照合し、`fallback: none` | ActionはDependabot、版は手動 |
+| cargo-nextest（Rustのテストの実行。Apache-2.0 OR MIT、配布物に含まない） | 同じinstall-actionの`tool: cargo-nextest@版` | ActionはDependabot、版は手動（[nextestの設定](../../.config/nextest.toml)の`nextest-version`も合わせる） |
+
+gitleaksとactionlintのDockerイメージは、コンテナのActionを使うためLinuxのランナー（`ubuntu-24.04`）だけで実行します。Dependabotは`docker://`の参照を更新しないため、毎週の保守で次の手順により確認します。
+
+1. 公式のReleaseで新しい版と変更点を確認します。
+2. `docker buildx imagetools inspect ghcr.io/gitleaks/gitleaks:v<版>`、`docker buildx imagetools inspect rhysd/actionlint:<版>`などで、イメージの索引（index）の`Digest`を確認します。
+3. ワークフローの版とダイジェスト（行末の版のコメントも）を一緒に更新します。OSV-Scannerは`tool`の版を、固定中のinstall-actionの一覧にある版へ更新します。
+4. 手元にも同じ版を入れて`make check-security`を実行し、PRの`Security validation`で検査の件数と停止条件が保たれることを確認します。
 
 ## 検出時の対応と例外
 
@@ -99,6 +127,8 @@ cargo tree --frozen --target x86_64-unknown-linux-gnu --edges normal,build --inv
 5. `v*`タグの更新・削除を禁止します。新規作成はReleases画面での手動Publishに許可します。成果物の添付処理はタグを作成しません。Actionsの既定権限はread-only、forkワークフローの実行承認を有効化します。各ジョブで必要な権限だけを宣言します。
 
 設定や検査が未完了の状態を導入済みの保護と扱いません。
+
+日次の全件検証とRelease candidateは、Windowsの未署名の推論ランタイムを来歴付きで保存します。`attestations: write`と`id-token: write`を付けるのは、[保存ワークフロー](../../.github/workflows/windows-runtime-cache.yml)の専用ジョブと、それを呼び出すジョブだけです。この専用ジョブはリポジトリのコードを実行せず、公開リポジトリ本体のmainの定期実行・手動実行でだけ動きます。利用側の照合条件は[テストガイド](testing.md)を参照してください。
 
 Dependabotは[定義](../../.github/dependabot.yml)に従い、npm・Cargo・GitHub Actions・検査用Python依存の4対象を毎週月曜10:00（日本時間）に確認します。バージョン更新PRの上限は対象ごとに5件です。npm/Cargoのminor・patch更新はグループ化し、major更新は別PRで確認します。自動マージは行わず、通常のPRと同じ必須検査と互換性の確認を通して取り込みます。
 

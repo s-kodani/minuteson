@@ -609,7 +609,7 @@ pub(in crate::storage) fn enqueue_in_transaction(
         return Err("会議が見つかりません".into());
     }
     validate_job_input(
-        &transaction,
+        transaction,
         &spec.meeting_id,
         spec.input_analysis_id.as_deref(),
         &spec.input_hash,
@@ -620,7 +620,7 @@ pub(in crate::storage) fn enqueue_in_transaction(
             "INSERT INTO processing_jobs (id, meeting_id, kind, state, operation_id, input_analysis_id, input_hash, profile_snapshot_json, parameters_json, spec_hash, total_units, created_at, updated_at) VALUES (?1, ?2, ?3, 'queued', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)",
             params![id, spec.meeting_id, spec.kind.as_str(), spec.operation_id, spec.input_analysis_id, spec.input_hash, profile_json, parameters_json, spec_hash, spec.total_units, now],
         ).map_err(|error| error.to_string())?;
-    let snapshot = load_job(&transaction, &id)?.ok_or("処理を読み込めません")?;
+    let snapshot = load_job(transaction, &id)?.ok_or("処理を読み込めません")?;
     Ok(snapshot)
 }
 

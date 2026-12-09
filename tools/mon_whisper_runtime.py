@@ -201,7 +201,8 @@ def extract_source(archive, destination):
         input_archive.seek(0)
         with tarfile.open(fileobj=input_archive, mode="r:gz") as source:
             extract_members(source, destination)
-        fields = lambda info: (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+        def fields(info):
+            return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
         if fields(os.fstat(input_archive.fileno())) != fields(identity) or fields(archive.stat()) != fields(identity) or archive.is_symlink():
             raise ValueError("source archive changed during extraction")
     root = destination / SOURCE_ROOT

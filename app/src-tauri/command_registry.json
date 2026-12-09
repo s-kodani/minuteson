@@ -1463,22 +1463,6 @@
       }
     },
     {
-      "name": "review_storage_move",
-      "handler": "review_storage_move",
-      "roles": [
-        "main"
-      ],
-      "signature": {
-        "async": true,
-        "arguments": [],
-        "response": {
-          "type": "Result<data_controller::Snapshot,mon_contracts::AppError>",
-          "ok": "data_controller::Snapshot",
-          "error": "mon_contracts::AppError"
-        }
-      }
-    },
-    {
       "name": "get_data_operation_availability",
       "handler": "get_data_operation_availability",
       "roles": [
@@ -2221,12 +2205,6 @@
             "wireName": "newTitle",
             "type": "Option<String>",
             "optional": true
-          },
-          {
-            "name": "num_speakers",
-            "wireName": "numSpeakers",
-            "type": "Option<u32>",
-            "optional": true
           }
         ],
         "response": {
@@ -2566,8 +2544,8 @@
         "async": true,
         "arguments": [],
         "response": {
-          "type": "Result<Vec<Meeting>,mon_contracts::AppError>",
-          "ok": "Vec<Meeting>",
+          "type": "Result<Vec<MeetingListItem>,mon_contracts::AppError>",
+          "ok": "Vec<MeetingListItem>",
           "error": "mon_contracts::AppError"
         }
       }
@@ -2626,6 +2604,80 @@
         "response": {
           "type": "Result<Meeting,mon_contracts::AppError>",
           "ok": "Meeting",
+          "error": "mon_contracts::AppError"
+        }
+      }
+    },
+    {
+      "name": "list_meeting_tags",
+      "handler": "list_meeting_tags",
+      "roles": [
+        "main"
+      ],
+      "signature": {
+        "async": true,
+        "arguments": [],
+        "response": {
+          "type": "Result<storage::meeting_tags::MeetingTags,mon_contracts::AppError>",
+          "ok": "storage::meeting_tags::MeetingTags",
+          "error": "mon_contracts::AppError"
+        }
+      }
+    },
+    {
+      "name": "add_meeting_tag",
+      "handler": "add_meeting_tag",
+      "roles": [
+        "main"
+      ],
+      "signature": {
+        "async": false,
+        "arguments": [
+          {
+            "name": "meeting_id",
+            "wireName": "meetingId",
+            "type": "String",
+            "optional": false
+          },
+          {
+            "name": "name",
+            "wireName": "name",
+            "type": "String",
+            "optional": false
+          }
+        ],
+        "response": {
+          "type": "Result<storage::meeting_tags::MeetingTags,mon_contracts::AppError>",
+          "ok": "storage::meeting_tags::MeetingTags",
+          "error": "mon_contracts::AppError"
+        }
+      }
+    },
+    {
+      "name": "remove_meeting_tag",
+      "handler": "remove_meeting_tag",
+      "roles": [
+        "main"
+      ],
+      "signature": {
+        "async": false,
+        "arguments": [
+          {
+            "name": "meeting_id",
+            "wireName": "meetingId",
+            "type": "String",
+            "optional": false
+          },
+          {
+            "name": "name",
+            "wireName": "name",
+            "type": "String",
+            "optional": false
+          }
+        ],
+        "response": {
+          "type": "Result<storage::meeting_tags::MeetingTags,mon_contracts::AppError>",
+          "ok": "storage::meeting_tags::MeetingTags",
           "error": "mon_contracts::AppError"
         }
       }
@@ -3339,24 +3391,18 @@
       }
     },
     {
-      "name": "continue_analysis_flow",
-      "handler": "continue_analysis_flow",
+      "name": "separate_speakers",
+      "handler": "separate_speakers",
       "roles": [
         "main"
       ],
       "signature": {
-        "async": false,
+        "async": true,
         "arguments": [
           {
-            "name": "meeting_id",
-            "wireName": "meetingId",
-            "type": "String",
-            "optional": false
-          },
-          {
-            "name": "expected_lock_version",
-            "wireName": "expectedLockVersion",
-            "type": "i64",
+            "name": "request",
+            "wireName": "request",
+            "type": "storage::analysis_flows::regeneration::SeparationRequest",
             "optional": false
           }
         ],

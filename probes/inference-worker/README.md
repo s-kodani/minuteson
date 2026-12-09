@@ -47,7 +47,7 @@ the loaded model's layers plus its output layer. The automatic trial's upper
 bound of 256 and the saved actual count therefore share the same session when
 they describe full offload. A different effective count still fails explicitly.
 
-Run `python3 tools/mon_rust_tests.py resident_` for lifecycle, cold resume,
+Run `make test-rust-focused RUST_TEST_FILTER=resident_` for lifecycle, cold resume,
 identity, protocol and cancellation checks. The opt-in
 `tests/test_mon_inference_runtime_native.py` compares three requests (speech,
 silence, speech, or distinct JSON requests) against single-shot engines. It also
@@ -104,9 +104,3 @@ checks for both CPU and Metal, and at least a 10% median speed improvement.
 new jobs use the existing partitioning and full context reset while benefiting
 from shared physical-file verification. Existing version 7 jobs remain valid.
 Stored token-count memos permit read-only merge replay without loading a model.
-
-`tools/mon_minutes_optimization_eval.py` runs synthetic short/medium/long
-screening comparisons and never modifies this allowlist or real meetings. Its
-report requires content review; keyword and link checks alone are insufficient
-approval. The default output budget is 8192 tokens. Smaller diagnostic budgets
-must be recorded and must not be presented as production qualification.

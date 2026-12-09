@@ -6,7 +6,9 @@ use crate::storage::Storage;
 use mon_core::operation::MaintenanceAdmission;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
+use sha2::Digest;
 use std::{path::Path, sync::atomic::Ordering};
 
 const MAX_BYTES: usize = 1_048_576;
@@ -70,7 +72,7 @@ fn chunk_json(bytes: &[u8]) -> Result<String, String> {
 }
 fn decode_chunk(json: &str) -> Result<Vec<u8>, String> {
     let value: Chunk = serde_json::from_str(json).map_err(|e| e.to_string())?;
-    if value.version != 1 || value.data.len() > CHUNK * 2 || value.data.len() % 2 != 0 {
+    if value.version != 1 || value.data.len() > CHUNK * 2 || !value.data.len().is_multiple_of(2) {
         return Err("モデル削除の分割証拠が不正です".into());
     }
     let digit = |b: u8| match b {
@@ -209,12 +211,12 @@ impl Prepared {
             &|| check() || lease.cancelled(),
             self.snapshot.directory_scope,
         )?;
-        let mut db = storage.connection.observed_lock()?;
+        let db = storage.connection.observed_lock()?;
         self.verify_saved(&db)?;
         super::super::database::stopped_for_model_consent(&db)?;
         if self.kept
             || super::super::fence::other_pending(&db, Some(&self.header.operation_id))?
-            || current != self.snapshot
+            || !self.snapshot.matches_current(&current)
         {
             return Err("モデル削除の確認後に対象が変更されました。再確認が必要です".into());
         }
@@ -358,7 +360,7 @@ pub(in crate::storage) fn mismatched_schema_header_fixture(db: &Connection, oper
 }
 
 pub fn authorize_review(storage: &Storage, operation: &str) -> Result<(), String> {
-    let mut db = storage.connection.observed_lock()?;
+    let db = storage.connection.observed_lock()?;
     let state: String = db
         .query_row(
             "SELECT state FROM maintenance_operations WHERE id=?1",
@@ -401,6 +403,7 @@ pub fn prepare(
         lease,
         check,
         false,
+        None,
     )
 }
 #[allow(clippy::too_many_arguments)]
@@ -415,12 +418,13 @@ pub fn prepare_mode(
     lease: &dyn MaintenanceAdmission,
     check: &impl Fn() -> bool,
     directory_scope: bool,
+    confirmed: Option<&super::Snapshot>,
 ) -> Result<Prepared, String> {
     active(lease, check)?;
     if !uuid_valid(operation) || !hash_valid(census) {
         return Err("モデル削除の操作ID・確認ハッシュが不正です".into());
     }
-    let snapshot = super::capture_mode(
+    let mut snapshot = super::capture_mode(
         storage,
         root,
         package,
@@ -428,6 +432,10 @@ pub fn prepare_mode(
         &|| check() || lease.cancelled(),
         directory_scope,
     )?;
+    // The record keeps what the user confirmed while it shows the same targets.
+    if let Some(confirmed) = confirmed.filter(|confirmed| confirmed.matches_current(&snapshot)) {
+        snapshot = confirmed.clone();
+    }
     let mut db = storage.connection.observed_lock()?;
     if db
         .query_row(
@@ -449,7 +457,7 @@ pub fn prepare_mode(
             || saved.header.include_unregistered != include_unregistered
             || Path::new(&saved.header.models_root) != root
             || super::super::fence::other_pending(&db, Some(operation))?
-            || snapshot != saved.snapshot
+            || !saved.snapshot.matches_current(&snapshot)
         {
             return Err("モデル削除の再送が保存した確認と一致しません".into());
         }

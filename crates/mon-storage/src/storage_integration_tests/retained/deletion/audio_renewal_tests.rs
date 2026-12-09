@@ -9,7 +9,7 @@ use std::cell::Cell;
 #[cfg(feature = "test-support")]
 fn owner() -> DataMaintenanceLease {
     AnalysisController::default()
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap()
 }
 fn started(f: &Fixture, lease: &DataMaintenanceLease) -> String {
@@ -115,6 +115,7 @@ pub(in crate::storage) fn ancestral_unobserved_reservation_requires_new_choice_a
         .unwrap()
         .to_str()
         .unwrap()
+        .replace(std::path::MAIN_SEPARATOR, "/")
         .to_owned();
     assert_eq!(review.snapshot.historical_audio, BTreeSet::from([relative]));
     assert!(accept(
@@ -146,7 +147,7 @@ pub(in crate::storage) fn ancestral_unobserved_reservation_requires_new_choice_a
             &op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     let current = Receipt::load(
@@ -241,11 +242,12 @@ pub(in crate::storage) fn grandparent_paths_survive_multiple_completed_sources_a
     )
     .unwrap();
     assert!(source.paths().contains(
-        returned
+        &returned
             .strip_prefix(f.storage.root())
             .unwrap()
             .to_str()
             .unwrap()
+            .replace(std::path::MAIN_SEPARATOR, "/")
     ));
     assert!(!returned.exists());
     drop(lease);
@@ -282,6 +284,7 @@ fn ancestral_full_meeting_purge(long: bool) {
             .unwrap()
             .to_str()
             .unwrap()
+            .replace(std::path::MAIN_SEPARATOR, "/")
             .len()
             > 256,
         long
@@ -327,7 +330,7 @@ fn ancestral_full_meeting_purge(long: bool) {
     );
     assert_eq!(fixed(&f, &parent), parent_record);
     assert_eq!(fixed(&f, &op), child_record);
-    let mut db = f.storage.connection.lock().unwrap();
+    let db = f.storage.connection.lock().unwrap();
     for id in [&parent, &op] {
         assert_eq!(
             db.query_row(
@@ -456,6 +459,7 @@ pub(in crate::storage) fn forged_canonical_ancestral_membership_never_becomes_a_
         .unwrap()
         .to_str()
         .unwrap()
+        .replace(std::path::MAIN_SEPARATOR, "/")
         .to_owned();
     rewrite_audit(&f, &op, |_, snapshot| {
         snapshot.historical_audio.insert(path);
@@ -560,7 +564,7 @@ pub(in crate::storage) fn changed_remaining_requires_new_consent_preserves_origi
         &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
-    assert_eq!(current.policy.include_unregistered_audio, false);
+    assert!(!current.policy.include_unregistered_audio);
     assert_eq!(current.progress.version, 4);
     assert_eq!(current.audits.len(), 1);
     assert_eq!(fixed(&f, &op), original);
@@ -713,7 +717,7 @@ pub(in crate::storage) fn real_lease_and_unchanged_database_metadata_are_require
     let f = Fixture::new();
     let controller = AnalysisController::default();
     let lease = controller
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
     let op = started(&f, &lease);
     std::fs::write(&f.path, b"NEW").unwrap();
@@ -763,7 +767,7 @@ pub(in crate::storage) fn real_lease_and_unchanged_database_metadata_are_require
     assert_eq!(f.operation_count(), 1);
 }
 #[cfg(feature = "test-support")]
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(in crate::storage) fn symlink_and_hardlink_are_not_adopted_into_a_new_plan() {
     for hardlink in [false, true] {
         let f = Fixture::new();
@@ -775,7 +779,7 @@ pub(in crate::storage) fn symlink_and_hardlink_are_not_adopted_into_a_new_plan()
         if hardlink {
             std::fs::hard_link(&external, &f.path).unwrap();
         } else {
-            std::os::unix::fs::symlink(&external, &f.path).unwrap();
+            mon_native::symlink_or_return!(&external, &f.path);
         }
         assert!(Review::capture(
             &f.storage,
@@ -897,7 +901,7 @@ pub(in crate::storage) fn long_audio_unchanged_reserved_rename_cold_resumes_with
             &op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     finish(&f, &op, &lease);
@@ -1020,7 +1024,7 @@ pub(in crate::storage) fn long_audio_changed_staged_path_requires_new_choice_and
             &op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     finish(&f, &op, &lease);
@@ -1121,7 +1125,7 @@ pub(in crate::storage) fn long_audio_lookalike_links_and_directories_never_becom
         if variant == 0 {
             std::fs::write(&path, b"UNPLANNED LONG NAME").unwrap();
         } else if variant == 1 {
-            std::os::unix::fs::symlink(external.path(), &path).unwrap();
+            mon_native::symlink_or_return!(external.path(), &path);
         } else {
             std::fs::create_dir(&path).unwrap();
         }
@@ -1177,6 +1181,7 @@ pub(in crate::storage) fn long_audio_forged_canonical_reserved_membership_is_not
         .unwrap()
         .to_str()
         .unwrap()
+        .replace(std::path::MAIN_SEPARATOR, "/")
         .to_owned();
     let mut forged = Receipt::load(
         &f.storage.connection.lock().unwrap(),
@@ -1197,8 +1202,12 @@ pub(in crate::storage) fn long_audio_forged_canonical_reserved_membership_is_not
         entry.path = path.clone();
         entry.registered = None;
         entry.stage_hint = None;
-        entry.proof =
-            Some(crate::storage::deletion::fs::Proof::read(&unknown.metadata().unwrap()).unwrap());
+        entry.proof = Some(
+            crate::storage::deletion::fs::Proof::read(
+                &crate::native_fs::metadata(&unknown).unwrap(),
+            )
+            .unwrap(),
+        );
         entry.sha256 = Some(intent::hash(b"UNOWNED LONG RESERVATION"));
         snapshot.manifest.entries.push(entry);
         snapshot
@@ -1206,7 +1215,7 @@ pub(in crate::storage) fn long_audio_forged_canonical_reserved_membership_is_not
             .entries
             .sort_by(|a, b| a.path.cmp(&b.path));
         snapshot.historical_audio.insert(path);
-        let mut db = f.storage.connection.lock().unwrap();
+        let db = f.storage.connection.lock().unwrap();
         snapshot.validate(&db).unwrap();
         assert!(crate::storage::deletion::intent::validate_observations(
             &db,
@@ -1385,7 +1394,7 @@ pub(in crate::storage) fn committed_consent_wins_late_cancellation_but_cold_resu
             &op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     assert!(
@@ -1791,10 +1800,9 @@ pub(in crate::storage) fn thirty_two_real_generations_are_valid_and_the_next_rev
     assert!(!f.reopen().storage.data_write_blocked());
 }
 #[cfg(feature = "test-support")]
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(in crate::storage) fn real_sigkill_before_and_after_commit_cold_reads_only_the_committed_generation(
 ) {
-    use std::os::unix::process::ExitStatusExt;
     for boundary in ["beforeAudioRenewalCommit", "audioRenewalCommitted"] {
         let mut f = Fixture::new();
         let lease = owner();
@@ -1823,7 +1831,7 @@ pub(in crate::storage) fn real_sigkill_before_and_after_commit_cold_reads_only_t
             .env("MON_AUDIO_RENEWAL_ROOT", &root).env("MON_AUDIO_RENEWAL_OPERATION", &op)
             .env("MON_AUDIO_RENEWAL_BOUNDARY", boundary)
             .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().unwrap();
-        assert_eq!(status.signal(), Some(libc::SIGKILL));
+        assert!(mon_native::test_support::was_killed(status));
         f.storage = Storage::open(root).unwrap();
         assert!(f.path.exists());
         assert!(!f.storage.data_write_blocked());
@@ -1858,7 +1866,7 @@ pub(in crate::storage) fn real_sigkill_before_and_after_commit_cold_reads_only_t
                 &op,
                 false,
                 false,
-                &crate::storage::test_support::never_cancelled,
+                crate::storage::test_support::never_cancelled,
             )
             .unwrap();
         if boundary == "beforeAudioRenewalCommit" {
@@ -1892,7 +1900,7 @@ pub(in crate::storage) fn real_sigkill_before_and_after_commit_cold_reads_only_t
     }
 }
 #[cfg(feature = "test-support")]
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[ignore = "subprocess-only parent-owned synthetic audio renewal fixture"]
 pub(in crate::storage) fn audio_renewal_crash_child() {
     let root = std::path::PathBuf::from(std::env::var("MON_AUDIO_RENEWAL_ROOT").unwrap());
@@ -1923,7 +1931,7 @@ pub(in crate::storage) fn audio_renewal_crash_child() {
             &operation,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     let review = Review::capture(
@@ -1941,10 +1949,7 @@ pub(in crate::storage) fn audio_renewal_crash_child() {
         &crate::storage::test_support::never_cancelled,
         &|event| {
             if event == boundary {
-                unsafe {
-                    libc::kill(libc::getpid(), libc::SIGKILL);
-                }
-                panic!("SIGKILL failed");
+                mon_native::test_support::kill_self();
             }
         },
     )

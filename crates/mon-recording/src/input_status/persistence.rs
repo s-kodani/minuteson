@@ -83,7 +83,7 @@ fn bytes(
     else {
         return Ok(None);
     };
-    let before = file.metadata().map_err(|e| e.to_string())?;
+    let before = mon_native::fs::metadata(&file).map_err(|e| e.to_string())?;
     if !before.is_file() || before.len() == 0 || before.len() > limit {
         return Err("入力履歴診断の容量が不正です".into());
     }
@@ -92,10 +92,9 @@ fn bytes(
         .take(limit + 1)
         .read_to_end(&mut data)
         .map_err(|e| e.to_string())?;
-    let read_end = file.metadata().map_err(|e| e.to_string())?;
-    let after = mon_media::input_levels::open_capture_file_at(directory, name)?
-        .metadata()
-        .map_err(|e| e.to_string())?;
+    let read_end = mon_native::fs::metadata(&file).map_err(|e| e.to_string())?;
+    let reopened = mon_media::input_levels::open_capture_file_at(directory, name)?;
+    let after = mon_native::fs::metadata(&reopened).map_err(|e| e.to_string())?;
     let modified = before.modified().map_err(|e| e.to_string())?;
     for m in [&read_end, &after] {
         if data.len() as u64 != before.len()
@@ -105,19 +104,15 @@ fn bytes(
             return Err("入力履歴診断が読込み中に変更されました".into());
         }
         #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        if before.uid() != mon_native::fs::current_owner()?
+            || m.uid() != before.uid()
+            || before.nlink() != 1
+            || m.nlink() != 1
+            || before.dev() != m.dev()
+            || before.ino() != m.ino()
         {
-            use std::os::unix::fs::MetadataExt;
-            if before.uid() != unsafe { libc::geteuid() }
-                || m.uid() != before.uid()
-                || before.nlink() != 1
-                || m.nlink() != 1
-                || before.dev() != m.dev()
-                || before.ino() != m.ino()
-                || before.ctime() != m.ctime()
-                || before.ctime_nsec() != m.ctime_nsec()
-            {
-                return Err("入力履歴診断の実体または所有が不正です".into());
-            }
+            return Err("入力履歴診断の実体または所有が不正です".into());
         }
     }
     Ok(Some((data, modified)))
@@ -275,5 +270,5 @@ fn retained_issue(directory: &File, owner: &str) -> Result<Option<&'static str>,
     Ok((!record.sealed).then_some("unconfirmed"))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod tests;

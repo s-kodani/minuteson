@@ -167,10 +167,7 @@ impl Queue {
                     lane.lost = lane.lost.max(evicted.event.sequence);
                 }
             }
-            loop {
-                let Some(head) = lane.pending.front_mut() else {
-                    break;
-                };
+            while let Some(head) = lane.pending.front_mut() {
                 if head
                     .claimed
                     .is_some_and(|at| now.duration_since(at) >= Duration::from_millis(LEASE_MS))
@@ -323,7 +320,7 @@ mod tests {
     pub(super) fn publication(sequence: u64) -> Publication {
         let status = |seq: u64, lane: &str| {
             let count = seq / 2 + seq % 2;
-            json!({"state":if seq%2==0{"connected"}else{"disconnected"},"sourceEpoch":seq/2+1,"interruptions":count,"reason":if seq%2==0{None}else{Some(if lane=="microphone"{"device_disconnected"}else{"stream_stopped"})}})
+            json!({"state":if seq.is_multiple_of(2){"connected"}else{"disconnected"},"sourceEpoch":seq/2+1,"interruptions":count,"reason":if seq.is_multiple_of(2){None}else{Some(if lane=="microphone"{"device_disconnected"}else{"stream_stopped"})}})
         };
         let history = |lane: &str| json!({"lastSequence":sequence,"droppedThrough":sequence.saturating_sub(64),"events":(sequence.saturating_sub(64)+1..=sequence).map(|seq|json!({"sequence":seq,"kind":if seq%2==0{"recovered"}else{"interrupted"},"status":status(seq,lane)})).collect::<Vec<_>>()});
         parse(&serde_json::to_vec(&json!({"schemaVersion":3,"ownerId":OWNER,"revision":sequence+1,"microphone":status(sequence,"microphone"),"system":status(sequence,"system"),"microphoneHistory":history("microphone"),"systemHistory":history("system")})).unwrap(),OWNER).unwrap()
@@ -486,7 +483,7 @@ mod tests {
     }
     #[test]
     fn native_action_rechecks_owner_freshness_visibility_generation_and_current_source() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = mon_native::test_support::private_tempdir();
         let p = publication(2);
         let v = json!({"schemaVersion":p.schema_version,"ownerId":p.owner_id,"revision":p.revision,"microphone":p.microphone,"system":p.system,"microphoneHistory":p.microphone_history,"systemHistory":p.system_history});
         std::fs::write(
@@ -563,7 +560,7 @@ mod tests {
     }
     #[test]
     fn native_delivery_accepts_the_exact_freshness_limit_and_rejects_the_next_millisecond() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = mon_native::test_support::private_tempdir();
         let path = temp.path().join("input-status.json");
         std::fs::write(&path, serde_json::to_vec(&publication(2)).unwrap()).unwrap();
         let mut reader = StatusReader::pin(&temp.path().canonicalize().unwrap()).unwrap();

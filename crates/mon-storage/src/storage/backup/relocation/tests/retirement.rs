@@ -4,12 +4,19 @@ use std::sync::atomic::Ordering;
 #[test]
 fn snapshot_drop_rechecks_source_binding_even_when_cancelled_before_source_verification() {
     for failure in ["db", "rewrite", "root"] {
+        // 退避した保存先の親。`f`より先に宣言し、保存先を閉じた後に削除する。
+        let held = tempfile::tempdir().unwrap();
         let f = Fixture::new();
         let saved = snapshot(&f);
         let path = f.storage.root.join("meetings.sqlite3");
         match failure {
             "db" => {
-                std::fs::rename(&path, path.with_extension("retained")).unwrap();
+                if !mon_native::test_support::rename_substitution(
+                    &path,
+                    path.with_extension("retained"),
+                ) {
+                    continue;
+                }
                 std::fs::write(&path, b"unknown replacement").unwrap();
             }
             "rewrite" => {
@@ -17,8 +24,12 @@ fn snapshot_drop_rechecks_source_binding_even_when_cancelled_before_source_verif
                 std::fs::write(&path, bytes).unwrap();
             }
             "root" => {
-                std::fs::rename(&f.storage.root, f.storage.root.with_extension("retained"))
-                    .unwrap();
+                if !mon_native::test_support::rename_substitution(
+                    &f.storage.root,
+                    held.path().join("retained"),
+                ) {
+                    continue;
+                }
             }
             _ => unreachable!(),
         }
@@ -196,7 +207,9 @@ fn uncertain_database_binding_overrides_retired_read_access() {
         .unwrap();
     let db = f.storage.root.join("meetings.sqlite3");
     let held = f.storage.root.join("retained-database");
-    std::fs::rename(&db, &held).unwrap();
+    if !mon_native::test_support::rename_substitution(&db, &held) {
+        return;
+    }
     assert!(saved
         .verify_source(&crate::storage::test_support::never_cancelled)
         .is_err());

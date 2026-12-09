@@ -1,0 +1,1370 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>録音データフロー</title>
+<!--
+  録音データフローのアニメーション図。外部への通信はなく、ブラウザで直接開けます。
+  保守: 録音パイプラインの実装を変えたら、docs/spec/recording.md と同じPRでこのファイルも更新します。
+  下の code-facts は図が前提にしている実装の値です。make check-docs(tools/mon_docs.py)が実装と照合します。
+-->
+<script type="application/json" id="code-facts">
+{
+ "note": "図が前提にしている実装の値。tools/mon_docs.py が照合し、一致しない場合は図(本ファイル)とこの値を実装に合わせて更新する。",
+ "facts": [
+  {
+   "label": "取得待ちの時間上限(20秒/入力)",
+   "file": "crates/mon-core/src/capture/limits.rs",
+   "pattern": "pub const MAX_PENDING_NANOSECONDS: u64 = ([0-9_]+);",
+   "expect": "20_000_000_000"
+  },
+  {
+   "label": "取得待ちのバイト上限(16MiB)",
+   "file": "crates/mon-core/src/capture/limits.rs",
+   "pattern": "pub const MAX_PENDING_BYTES: u64 = ([^;]+);",
+   "expect": "16 * 1024 * 1024"
+  },
+  {
+   "label": "取得待ちの個数上限(4096個)",
+   "file": "crates/mon-core/src/capture/limits.rs",
+   "pattern": "pub const MAX_PENDING_PACKETS: u32 = ([0-9_]+);",
+   "expect": "4096"
+  },
+  {
+   "label": "未保存の音声の上限(120秒/入力)",
+   "file": "crates/mon-core/src/capture/limits.rs",
+   "pattern": "pub const MAX_STORAGE_PENDING_NANOSECONDS: u64 = ([0-9_]+);",
+   "expect": "120_000_000_000"
+  },
+  {
+   "label": "保存予約のバイト上限(16MiB)",
+   "file": "crates/mon-core/src/capture/limits.rs",
+   "pattern": "pub const MAX_STORAGE_PENDING_BYTES: u64 = ([^;]+);",
+   "expect": "16 * 1024 * 1024"
+  },
+  {
+   "label": "保存予約の件数上限(4096件)",
+   "file": "crates/mon-core/src/capture/limits.rs",
+   "pattern": "pub const MAX_STORAGE_PENDING_JOBS: u32 = ([0-9_]+);",
+   "expect": "4096"
+  },
+  {
+   "label": "保存形式(16kHz・mono・PCM16)",
+   "file": "crates/mon-core/src/media/voice.rs",
+   "pattern": "pub const POLICY: &str = \"([^\"]+)\";",
+   "expect": "voice_pcm16_16000_mono_v1"
+  },
+  {
+   "label": "共通ミキサーの合成方式(入力数で平均)",
+   "file": "crates/mon-core/src/capture/wav.rs",
+   "pattern": "pub const MIX_POLICY: &str = \"([^\"]+)\";",
+   "expect": "meeting_live_wav_pcm16_16000_interval_gain_v1"
+  },
+  {
+   "label": "WAVのPCM開始位置(80B)",
+   "file": "crates/mon-core/src/capture/wav.rs",
+   "pattern": "pub const WAV_HEADER_BYTES: usize = ([0-9]+);",
+   "expect": "80"
+  },
+  {
+   "label": "WAVの書込み範囲(世代の実経過+5秒)",
+   "file": "crates/mon-core/src/capture/wav.rs",
+   "pattern": "const RECORDING_GRACE_FRAMES: u64 = ([^;]+);",
+   "expect": "5 * RATE as u64"
+  },
+  {
+   "label": "確定ブロックの大きさ(約4秒=64,000フレーム)",
+   "file": "probes/windows-capture/live_wav.h",
+   "pattern": "if\\(pcm_\\.size\\(\\)==([0-9]+)\\)seal\\(\\);",
+   "expect": "128000"
+  },
+  {
+   "label": "未保存の枠が満杯なら欠落として記録して続ける",
+   "file": "probes/windows-capture/live_wav.h",
+   "pattern": "pending\\(\\)->(try_acquire)\\(lane_,count\\)",
+   "expect": "try_acquire"
+  },
+  {
+   "label": "異常PCMの判定(有限値・振幅16以下)",
+   "file": "crates/mon-core/src/capture/input.rs",
+   "pattern": "v\\.is_finite\\(\\) && v\\.abs\\(\\) <= ([0-9.]+)",
+   "expect": "16.0"
+  },
+  {
+   "label": "再取得の間隔(1・2・4・8・16・30秒)",
+   "file": "crates/mon-core/src/capture/input.rs",
+   "pattern": "let seconds = (.+);",
+   "expect": "(1u64 << self.failures.saturating_sub(1).min(5)).min(30)"
+  },
+  {
+   "label": "正常受信で間隔を戻すまで(3秒)",
+   "file": "crates/mon-core/src/capture/input.rs",
+   "pattern": "saturating_sub\\(self\\.healthy_since\\) >= ([0-9_]+)",
+   "expect": "3_000_000_000"
+  },
+  {
+   "label": "マイクの受信途絶の判定(3秒)",
+   "file": "probes/windows-capture/async_capture.h",
+   "pattern": "timeout_ms=([0-9]+);",
+   "expect": "3000"
+  },
+  {
+   "label": "開く出力機器(既定または再生中)",
+   "file": "probes/windows-capture/render_endpoints.h",
+   "pattern": "return (is_default\\|\\|playing\\.value_or\\(already_open\\));",
+   "expect": "is_default||playing.value_or(already_open)"
+  },
+  {
+   "label": "出力機器の再確認(100ms)",
+   "file": "probes/windows-capture/system_capture.h",
+   "pattern": "next_check=now_ms\\+([0-9]+);",
+   "expect": "100"
+  },
+  {
+   "label": "EndpointMixerのブロック・確定待ち・上限(10ms・250ms・100個)",
+   "file": "probes/windows-capture/endpoint_mixer.h",
+   "pattern": "(block_frames=[0-9]+,latency_frames=[0-9]+,max_blocks=[0-9]+)",
+   "expect": "block_frames=480,latency_frames=12000,max_blocks=100"
+  },
+  {
+   "label": "受信が止まった出力機器を待つ時間(750ms)",
+   "file": "probes/windows-capture/endpoint_mixer.h",
+   "pattern": "now-last_arrival<=([0-9]+)",
+   "expect": "7500000"
+  },
+  {
+   "label": "EndpointMixerの上限では最古ブロックを出力して続ける",
+   "file": "probes/windows-capture/endpoint_mixer.h",
+   "pattern": "if\\(ordered_capture_\\)(pressure_through_)=sealed_;",
+   "expect": "pressure_through_"
+  },
+  {
+   "label": "デバイスのQPCを推定へ切り替える遅れ(5秒超)",
+   "file": "probes/windows-capture/packet_clock.h",
+   "pattern": "max_host_lag_ticks=([^;]+);",
+   "expect": "5*10000000ULL"
+  },
+  {
+   "label": "書込み前の空き容量確認(16MiB)",
+   "file": "probes/windows-capture/live_wav.h",
+   "pattern": "available\\.QuadPart<([0-9A-Z*]+)\\)",
+   "expect": "16ULL*1024*1024"
+  },
+  {
+   "label": "確定記録の削除は部分救出と診断の不整合を除く",
+   "file": "crates/mon-storage/src/storage/recordings/wav/receipts.rs",
+   "pattern": "partial.. != serde_json::Value::Bool.false.[^;]*(diagnosticsKnown).. != serde_json::Value::Bool.true.",
+   "expect": "diagnosticsKnown"
+  }
+ ]
+}
+</script>
+<style>
+/* Layout: 操作列 → 左から右へ流れる図(上段=マイク / 下段=PC音声は出力機器ごとに分かれて合流) → 現在の状況と記録の2列 → 根拠 */
+:root {
+  --bg: #EEF2F1;
+  --surface: #FFFFFF;
+  --sunk: #E4EBE9;
+  --ink: #13211E;
+  --muted: #566964;
+  --line: #C3CFCB;
+  --line-soft: #DCE5E2;
+  --mic: #7A4FE0;
+  --pc: #0C8DB8;
+  --ok: #1F8A56;
+  --warn: #B06F00;
+  --bad: #D2364A;
+  --sans: system-ui, -apple-system, 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI', Meiryo, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, 'BIZ UDGothic', monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0B1110; --surface: #131B19; --sunk: #1A2522; --ink: #E4EEEB; --muted: #8FA59F;
+    --line: #2F3E3A; --line-soft: #212C29; --mic: #AB92FF; --pc: #4CC3EA; --ok: #4FD08A; --warn: #F0B23C; --bad: #FF7585;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0B1110; --surface: #131B19; --sunk: #1A2522; --ink: #E4EEEB; --muted: #8FA59F;
+  --line: #2F3E3A; --line-soft: #212C29; --mic: #AB92FF; --pc: #4CC3EA; --ok: #4FD08A; --warn: #F0B23C; --bad: #FF7585;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font-family: var(--sans); font-size: 14px; line-height: 1.7;
+  padding-block: 28px 56px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.wrap { max-width: 1340px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+.wrap > * { min-width: 0; }
+h1 { font-size: 26px; line-height: 1.3; margin: 0 0 6px; font-weight: 700; letter-spacing: .01em; text-wrap: balance; }
+.lede { margin: 0; color: var(--muted); max-width: 66ch; }
+.eyebrow { font: 500 11px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin-bottom: 10px; }
+
+/* controls */
+.controls { display: grid; gap: 10px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); padding: 3px; gap: 3px; }
+.seg button, .btn, select {
+  font: 500 13px/1 var(--sans); color: var(--ink); background: transparent; border: 0; border-radius: 6px;
+  padding: 9px 14px; cursor: pointer;
+}
+.seg button[aria-selected="true"], .seg button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+.seg button:hover:not([aria-selected="true"]):not([aria-pressed="true"]) { background: var(--sunk); }
+.btn { border: 1px solid var(--line); background: var(--surface); }
+.btn:hover { background: var(--sunk); }
+select { border: 1px solid var(--line); background: var(--surface); padding: 8px 10px; }
+:focus-visible { outline: 2px solid var(--pc); outline-offset: 2px; }
+.sub { font-size: 12px; color: var(--muted); }
+.transport { display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: center; }
+.scrub { flex: 1 1 260px; min-width: 0; display: flex; align-items: center; gap: 10px; }
+.scrub input[type=range] { flex: 1; min-width: 0; accent-color: var(--ink); }
+.clock { font: 500 13px var(--mono); font-variant-numeric: tabular-nums; min-width: 9ch; }
+
+/* figure */
+figure { margin: 0; }
+.stage { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+.scroll { overflow-x: auto; padding: 6px 4px 2px; }
+#diagram { display: block; width: 100%; min-width: 1120px; height: auto; }
+figcaption { padding: 8px 16px 12px; font-size: 12.5px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; }
+.key { display: inline-flex; align-items: center; gap: 6px; }
+.dot { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
+
+/* svg parts */
+svg text { font-family: var(--sans); fill: var(--ink); }
+.box { fill: var(--surface); stroke: var(--line); stroke-width: 1; }
+.box.mic { fill: color-mix(in srgb, var(--mic) 6%, var(--surface)); }
+.box.pc { fill: color-mix(in srgb, var(--pc) 6%, var(--surface)); }
+.box.idle { fill: var(--surface); stroke-dasharray: 4 3; }
+.bar-mic { fill: var(--mic); } .bar-pc { fill: var(--pc); } .bar-ink { fill: var(--ink); }
+.bt { font-size: 13px; font-weight: 700; }
+.bt.s { font-size: 12px; }
+.bs { font-size: 11px; fill: var(--muted); }
+.bm { font-family: var(--mono); font-size: 10.5px; fill: var(--muted); font-variant-numeric: tabular-nums; }
+.bm.ink { fill: var(--ink); }
+.track { fill: var(--sunk); stroke: none; }
+.arrow { stroke: var(--muted); stroke-width: 1.4; fill: none; }
+.arrow.faint { stroke: var(--line); stroke-dasharray: 3 3; }
+.bracket { stroke: var(--line); stroke-width: 1; fill: none; }
+.chip { fill: var(--sunk); stroke: none; }
+.chip.active { fill: color-mix(in srgb, var(--warn) 28%, var(--surface)); }
+.chip.done { fill: color-mix(in srgb, var(--ok) 26%, var(--surface)); }
+.chip.fail { fill: color-mix(in srgb, var(--bad) 30%, var(--surface)); }
+.cell { fill: none; stroke: var(--line); stroke-width: .6; }
+.cell.on { fill: var(--ink); stroke: none; }
+.cell.ver { fill: var(--ok); stroke: none; }
+.cell.scan { fill: color-mix(in srgb, var(--warn) 45%, var(--surface)); stroke: var(--warn); }
+.cell.lost { fill: url(#hatch); stroke: var(--bad); stroke-width: 1; }
+.cell.gap { fill: url(#gaphatch); stroke: var(--muted); stroke-width: .6; }
+.st-run, .st-recover { fill: var(--ok); } .st-open, .st-wait { fill: var(--warn); }
+.st-fault, .st-failed { fill: var(--bad); } .st-stopped, .st-idle { fill: var(--muted); }
+.ok-t { fill: var(--ok) !important; } .warn-t { fill: var(--warn) !important; } .bad-t { fill: var(--bad) !important; }
+.errbox { fill: color-mix(in srgb, var(--bad) 16%, var(--surface)); stroke: var(--bad); stroke-width: 1; }
+.limit { stroke: var(--bad); stroke-width: 1.2; stroke-dasharray: 3 3; }
+.sect { stroke: var(--line-soft); stroke-width: 1; }
+
+/* lower panels */
+.below { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 16px; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; min-width: 0; }
+.panel h2 { margin: 0 0 8px; font-size: 15px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.tag { font: 500 11px/1 var(--mono); padding: 5px 8px; border-radius: 5px; letter-spacing: .06em; background: var(--sunk); color: var(--muted); }
+.tag.warn { background: color-mix(in srgb, var(--warn) 20%, var(--surface)); color: var(--warn); }
+.tag.bad { background: color-mix(in srgb, var(--bad) 18%, var(--surface)); color: var(--bad); }
+.tag.ok { background: color-mix(in srgb, var(--ok) 20%, var(--surface)); color: var(--ok); }
+#phaseBody { margin: 0 0 10px; max-width: 62ch; }
+#phaseRef { font: 400 11.5px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+#log { list-style: none; margin: 0; padding: 0; font: 400 12px/1.6 var(--mono); max-height: 236px; overflow-y: auto; display: grid; gap: 3px; align-content: start; }
+#log li { display: grid; grid-template-columns: 4.2ch 1fr; gap: 10px; }
+#log time { color: var(--muted); font-variant-numeric: tabular-nums; }
+#log li span { overflow-wrap: anywhere; }
+#log .warn span { color: var(--warn); } #log .bad span { color: var(--bad); } #log .ok span { color: var(--ok); }
+
+.notes { display: grid; gap: 10px; }
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 18px; }
+summary { cursor: pointer; font-weight: 700; }
+.tbl { overflow-x: auto; margin-top: 10px; }
+table { border-collapse: collapse; width: 100%; min-width: 640px; font-size: 12.5px; }
+th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
+th { font-weight: 500; color: var(--muted); font-size: 11.5px; }
+td.m, td code { font-family: var(--mono); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+details p { margin: 10px 0 0; color: var(--muted); max-width: 72ch; }
+
+@media (max-width: 820px) { .below { grid-template-columns: minmax(0, 1fr); } h1 { font-size: 22px; } }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="eyebrow">MinutesOn · 録音パイプライン</div>
+    <h1>録音データの流れ</h1>
+    <p class="lede">マイクとPC音声が別々に取得され、1本のWAVとして保存されるまでを動かして確認できます。PC音声は出力機器ごとに取得して重ねます。粒は音声のまとまり、下のバーは保存が終わっていない音声の量です。</p>
+  </header>
+
+  <section class="controls" aria-label="再生の操作">
+    <div class="row">
+      <div class="seg" role="tablist" aria-label="状況">
+        <button role="tab" id="tab-normal" data-group="normal" aria-selected="true">通常時</button>
+        <button role="tab" id="tab-load" data-group="load" aria-selected="false">高負荷時</button>
+        <button role="tab" id="tab-error" data-group="error" aria-selected="false">エラー時</button>
+      </div>
+      <div class="seg" id="variants" role="group" aria-label="エラーの種類" hidden>
+        <button id="v-input" data-sc="input" aria-pressed="false">マイクが異常になる</button>
+        <button id="v-device" data-sc="device" aria-pressed="false">出力機器が切れる</button>
+        <button id="v-storage" data-sc="storage" aria-pressed="false">保存に失敗する</button>
+      </div>
+      <span class="sub" id="scCaption"></span>
+    </div>
+    <div class="transport">
+      <button class="btn" id="play" type="button">一時停止</button>
+      <button class="btn" id="restart" type="button">最初から</button>
+      <label class="sub" for="speed">速さ</label>
+      <select id="speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+      <div class="scrub">
+        <input type="range" id="scrub" min="0" max="1000" value="0" aria-label="再生位置">
+        <span class="clock" id="clock">0:00</span>
+      </div>
+      <span class="sub" id="kLabel"></span>
+    </div>
+  </section>
+
+  <figure class="stage">
+    <div class="scroll">
+      <svg id="diagram" viewBox="0 70 1368 570" role="img" aria-label="マイクは1つの入力として、PC音声は出力機器ごとに専用スレッドで取得され、PC音声はEndpointMixerで10msブロックに加算されて1本になる。その後、取得待ち、検査と時計補正、16kHz変換を通り、共通ミキサーで合成され、保存ワーカーを経て1本のrecording.wavに保存される流れ。下段に、保存が確定するまで解放されない未保存の音声の量を示す。"></svg>
+    </div>
+    <figcaption>
+      <span class="key"><span class="dot" style="background:var(--mic)"></span>マイク</span>
+      <span class="key"><span class="dot" style="background:var(--pc)"></span>PC音声(出力A)</span>
+      <span class="key"><span class="dot" style="background:var(--pc);opacity:.5"></span>PC音声(出力B)</span>
+      <span class="key"><span class="dot" style="background:linear-gradient(90deg,var(--mic) 50%,var(--pc) 50%)"></span>合成後</span>
+      <span class="key"><span class="dot" style="background:var(--ink)"></span>確定済みブロック</span>
+      <span class="key"><span class="dot" style="background:var(--warn)"></span>遅れ・推定</span>
+      <span class="key"><span class="dot" style="background:repeating-linear-gradient(45deg,var(--muted) 0 2px,transparent 2px 4px);outline:1px solid var(--muted)"></span>欠落(WAVでは無音)</span>
+      <span class="key"><span class="dot" style="background:var(--bad)"></span>拒否・失敗</span>
+    </figcaption>
+  </figure>
+
+  <section class="below">
+    <div class="panel" aria-live="polite">
+      <h2><span class="tag" id="phaseTag">通常</span><span id="phaseTitle"></span></h2>
+      <p id="phaseBody"></p>
+      <div id="phaseRef"></div>
+    </div>
+    <div class="panel">
+      <h2>できごとの記録</h2>
+      <ol id="log"></ol>
+    </div>
+  </section>
+
+  <section class="notes">
+    <details>
+      <summary>図の数値と根拠</summary>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>項目</th><th>値</th><th>実装</th></tr></thead>
+          <tbody>
+            <tr><td>開く出力機器</td><td class="m">既定(一般・メディア)または再生中。100msごと+OS通知で再確認</td><td><code>probes/windows-capture/render_endpoints.h</code> · <code>system_capture.h</code> · <code>endpoint_changes.h</code></td></tr>
+            <tr><td>機器ごとの取得</td><td class="m">専用スレッド・専用の時計・専用の受信位置</td><td><code>system_capture.h</code>(Stream)· <code>packet_clock.h</code> · <code>async_capture.h</code></td></tr>
+            <tr><td>EndpointMixer</td><td class="m">10msブロック(480フレーム)×最大100・250ms遅れて確定・750msで待ちを打切り。上限では最古ブロックを出力し、重なる遅着分だけ除く(endpointAlignmentに記録)</td><td><code>probes/windows-capture/endpoint_mixer.h</code></td></tr>
+            <tr><td>機器間の合成</td><td class="m">加算して±1に制限。届いていない区間は無音で埋めない</td><td><code>endpoint_mixer.h</code> · <code>emit_first()</code></td></tr>
+            <tr><td>取得待ちキュー</td><td class="m">20秒・16MiB・4096個/入力(出力機器間は共有)。満杯なら対象入力だけ取得し直し、取れなかった区間は欠落として記録</td><td><code>crates/mon-core/src/capture/limits.rs</code> · <code>packet_queue.h</code></td></tr>
+            <tr><td>未保存の音声</td><td class="m">120秒/入力。満杯の間は新しいPCMを欠落として記録し、空き次第同じ録音世代で再開。保存予約は16MiB・4096件(満杯なら合成結果の排出を保留)</td><td><code>limits.rs</code> · <code>storage_pending.h</code> · <code>live_wav.h</code>。保存確定でだけ解放</td></tr>
+            <tr><td>保存形式</td><td class="m">16kHz・mono・PCM16</td><td><code>crates/mon-core/src/media/voice.rs</code></td></tr>
+            <tr><td>共通ミキサー</td><td class="m">入力数で平均・片入力は音量維持</td><td><code>crates/mon-core/src/capture/wav.rs</code> · <code>LiveMixer</code></td></tr>
+            <tr><td>確定の単位</td><td class="m">約4秒(64,000フレーム)。書込み→同期→確定記録→確定位置。Windowsはアプリ側でSHA-256照合、macOSは保存ワーカーが読戻し照合</td><td><code>wav.rs</code> · <code>live_wav.h</code></td></tr>
+            <tr><td>WAVの書込み範囲</td><td class="m">録音世代の開始からの実経過+5秒まで。超える部分は書かず omittedCapture に記録</td><td><code>wav.rs</code> · <code>live_wav.h</code></td></tr>
+            <tr><td>QPC時計</td><td class="m">WASAPIが返すQPC時刻を使う。取得時刻より5秒超古いなど使えない時刻は推定へ切り替え</td><td><code>probes/windows-capture/packet_clock.h</code></td></tr>
+            <tr><td>再取得の間隔</td><td class="m">1・2・4・8・16・30秒、正常3秒で復帰</td><td><code>crates/mon-core/src/capture/input.rs</code></td></tr>
+            <tr><td>回復用の記録</td><td class="m">wav-*.json · single-wav.json。登録と整理が完了した録音はwav-*.jsonを削除(部分救出・診断の不整合・整理せず残した中間WAVの分は保持)</td><td><code>crates/mon-storage/src/storage/recordings/wav/recovery.rs</code> · <code>receipts.rs</code> · <code>crates/mon-recording/src/recording_recovery.rs</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>取得側はWindowsヘルパー(C++)のコードを基準にしています。macOSは取得方式(AUHAL・Core Audio Taps)と時計補正だけが異なり、変換・合成・確定記録は同じRustの共通実装です。macOSには、出力機器ごとのEndpointMixerに相当する段はありません。</p>
+      <p>図が前提にしている実装の値は、このファイルの code-facts に埋め込んであり、<code>make check-docs</code> が実装と照合します。一致しない場合は、図とその値を実装に合わせて更新します。</p>
+    </details>
+    <details>
+      <summary>この図で簡略化している点</summary>
+      <p>粒は実際のパケットではなく、音声のまとまりを表します。時間は実時間より速く進めており、右上の倍率で録音時間との対応を示しています。粒の移動は説明のために遅くしてあり、実際の取得から合成までは数百ミリ秒以内です。出力機器の名前と台数(スピーカー・Bluetooth・HDMI)は例です。高負荷時の保存遅延と、保存に失敗する場面・出力機器が切れる場面の発生時刻は説明用の仮定で、実測値ではありません。</p>
+    </details>
+  </section>
+</div>
+
+<script>
+/* ===== 録音データフローのシミュレーション(DOMに触れない) =====
+   時間は2種類。S.now=画面上の実時間(秒)、S.T=録音の経過時間(秒)。T = now × k。
+   保存の遅れ・再取得の待ち時間はすべて T の単位で扱う。 */
+const H = 1 / 60;          // 固定ステップ
+const SPAWN = 0.11;        // 粒を出す間隔(実時間)
+const PV = 540;            // 粒の速さ(px/秒)
+const OV = 140;            // 共通ミキサー→保存ワーカーの粒の速さ
+const BOX = {
+  cap:   {x: 10,   y: 120, w: 130, h: 100},
+  watch: {x: 164,  y: 120, w: 314, h: 100},
+  q:     [{x: 502, y: 120, w: 100, h: 100}, {x: 502, y: 308, w: 100, h: 100}],
+  chk:   [{x: 626, y: 120, w: 116, h: 100}, {x: 626, y: 308, w: 116, h: 100}],
+  conv:  [{x: 766, y: 120, w: 110, h: 100}, {x: 766, y: 308, w: 110, h: 100}],
+  dev:   [0, 1, 2].map(i => ({x: 10,  y: 254 + 72 * i, w: 130, h: 64})),
+  pipe:  [0, 1, 2].map(i => ({x: 164, y: 254 + 72 * i, w: 150, h: 64})),
+  ep:    {x: 338,  y: 254, w: 140, h: 208},
+  mix:   {x: 900,  y: 120, w: 120, h: 320},
+  work:  {x: 1044, y: 120, w: 150, h: 320},
+  wav:   {x: 1218, y: 120, w: 140, h: 320}
+};
+const RAIL = {mic: 188, dev: [304, 376, 448], pc: 376, mixOut: 280};
+const X0 = BOX.cap.x + BOX.cap.w;            // 粒の出発点(取得の右端)
+const XEP = BOX.ep.x;                        // 機器の粒がEndpointMixerに入る位置
+const EPR = BOX.ep.x + BOX.ep.w;             // EndpointMixerの出口
+const XMIX = BOX.mix.x;                      // 共通ミキサーに入る位置
+const SHRINK_X = BOX.conv[0].x + 30;         // 変換を通ると粒が細くなる位置
+const LIMIT_PENDING = 120;                   // 未保存の上限(秒/入力)
+const LIMIT_QUEUE = 20;                      // 取得待ちの上限(秒/入力)
+const BLOCK = 4;                             // 1ブロック=約4秒
+const DEV_NAMES = ['スピーカー', 'Bluetooth', 'HDMIモニター'];
+
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const lerp = (a, b, t) => a + (b - a) * clamp(t, 0, 1);
+const mmss = t => { t = Math.max(0, Math.floor(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
+
+function addLog(S, kind, text) { S.log.push({T: S.T, kind, text}); if (S.log.length > 80) S.log.shift(); }
+// l=0 はマイク、l=1 はPC音声(開いている出力すべて)
+function setLane(S, l, patch) {
+  if (l === 0) Object.assign(S.lane[0], patch);
+  else S.dev.forEach(d => { if (d.open) Object.assign(d, patch); });
+}
+
+/* ---------- シナリオ ---------- */
+const SCEN = {};
+
+/* 通常時 */
+SCEN.normal = {
+  id: 'normal', group: 'normal', label: '通常時', k: 2.5, endT: 56, hold: 2, cells: 14, startNow: 7.6,
+  io: () => 0.6,
+  caption: 'PC音声は出力機器ごとに取得して重ね、約4秒ごとに確定しながら録音し、停止後に検証してDBへ登録するまで。',
+  events: [
+    {T: 0,   fn: S => addLog(S, 'info', '録音開始。マイクと、PC音声の出力(スピーカー・Bluetooth)を別々に取得')},
+    {T: 1.5, fn: S => addLog(S, 'info', '使っていないHDMI出力は開かない(既定でも再生中でもない)')},
+    {T: 2.5, fn: S => addLog(S, 'info', 'EndpointMixer: 2つの出力を10msブロックへ加算し、約250ms遅らせて確定')},
+    {T: 3.5, fn: S => addLog(S, 'info', '取得PCMを検査し、入力ごとに16kHz・mono・PCM16へ変換')},
+    {T: 4.5, fn: S => addLog(S, 'info', '共通ミキサーが同じ時刻の音声を入力数で平均')},
+    {T: 38,  fn: S => {
+      setLane(S, 0, {acq: false, st: 'stopped', label: '停止を確認'});
+      setLane(S, 1, {acq: false, st: 'stopped', label: '停止を確認'});
+      addLog(S, 'info', '停止操作。マイクと全出力の停止を確認');
+    }},
+    {T: 41.2, fn: S => {
+      S.mixOn = false; seal(S, S.fill); S.fill = 0;
+      addLog(S, 'info', '変換器の末尾を排出し、最後のブロックを確定へ');
+    }},
+    {T: 43, fn: S => { S.finStart[0] = S.T; S.recLabel = 'ヘッダー確定'; addLog(S, 'info', 'WAVヘッダーを確定(RIFFの予約領域を必要時RF64へ)'); }},
+    {T: 45, fn: S => { S.finStart[1] = S.T; S.recLabel = '検証中'; addLog(S, 'info', '形式・SHA-256・フレーム数を確定記録と照合'); }},
+    {T: 47, fn: S => { S.finStart[2] = S.T; S.recLabel = 'DB登録'; addLog(S, 'info', 'DBへ登録。再生・解析に使う正式な音声になる'); }},
+    {T: 48, fn: S => addLog(S, 'info', '保存完了を確認し、役目を終えた確定記録 wav-*.json を削除')},
+    {T: 49, fn: S => { S.badge = {kind: 'ok', text: '録音済み'}; S.recLabel = '完了'; addLog(S, 'ok', '完了: recording.wav (16kHz・mono・PCM16)'); }}
+  ],
+  phases: [
+    {T: 0,   kind: 'info', title: '入力を取得する。PC音声は出力機器ごと',
+     body: 'マイクは1つの入力です。PC音声は、既定の出力と再生中の出力ごとに専用スレッドでループバック取得します。使っていないBluetoothの通話出力などは開きません。',
+     ref: 'probes/windows-capture/system_capture.h · render_endpoints.h'},
+    {T: 2.5, kind: 'info', title: 'EndpointMixerが出力機器を1本に重ねる',
+     body: '機器ごとの時計で時刻をそろえ、480フレーム(10ms)のブロックに加算します。約250ms遅らせて確定し、音が届いていない区間を無音で埋めることはしません。1台の取得が止まっても他の機器は続きます。',
+     ref: 'probes/windows-capture/endpoint_mixer.h'},
+    {T: 3.5, kind: 'info', title: '検査して16kHz・monoへ縮める',
+     body: 'NaN・無限値・異常な振幅は、変換や保存待ちの集計に触れる前に拒否します。通った音声は入力ごとに16kHz・mono・PCM16へ変換し、データ量はマイクで約1/6、PC音声で約1/12になります。',
+     ref: 'crates/mon-core/src/capture/input.rs · media/voice.rs'},
+    {T: 4.5, kind: 'info', title: '共通ミキサーが同じ時刻で重ねる',
+     body: '同じ時刻に取得できた入力の数で平均します。片方しかない区間はその音量のまま残し、半分には下げません。',
+     ref: 'crates/mon-core/src/capture/wav.rs · LiveMixer'},
+    {T: 6,   kind: 'info', title: '約4秒ごとに確定する',
+     body: '合成した音声を約4秒(64,000フレーム)の1ブロックにまとめ、書込みとディスク同期のあとに、SHA-256入りの確定記録と確定位置を公開します。Windowsの保存ワーカーは直後の読戻しをせず、アプリが公開された範囲をSHA-256で照合します(macOSは保存ワーカーが読戻し照合)。確定するまで、下のバーの未保存の音声は解放されません。',
+     ref: 'probes/windows-capture/live_wav.h · storage_pending.h'},
+    {T: 38,  kind: 'info', title: '停止して末尾を確定する',
+     body: 'マイクと全出力の停止を確認してから、変換器に残った末尾を排出し、最後のブロックを確定します。',
+     ref: 'docs/spec/recording.md'},
+    {T: 43,  kind: 'info', title: 'ヘッダー確定・検証・DB登録',
+     body: 'WAVヘッダーを確定し、形式・ハッシュ・フレーム数を検証してからDBへ登録します。停止後に全体を作り直すことはしません。',
+     ref: 'docs/spec/recording.md'},
+    {T: 49,  kind: 'ok', title: '録音済み',
+     body: '16kHz・mono・PCM16のrecording.wav 1ファイルになりました。音声本体は約115.2MB/時です。登録と整理の完了を確認した後、回復に使った確定記録(wav-*.json)は削除します。',
+     ref: 'docs/spec/recording.md'}
+  ]
+};
+
+/* 高負荷時: 保存先の同期が大きく遅れ、未保存の枠(120秒)が満杯になる */
+function loadIo(T) {
+  if (T < 30) return 0.15;
+  if (T < 50) return lerp(0.15, 40, (T - 30) / 20);
+  if (T < 190) return 40;
+  if (T < 200) return lerp(40, 0.3, (T - 190) / 10);
+  return 0.3;
+}
+SCEN.load = {
+  id: 'load', group: 'load', label: '高負荷時', k: 12, endT: 290, hold: 2, cells: 74, startNow: 15,
+  io: loadIo,
+  caption: '保存先の同期が大きく遅れても録音は止まらない。未保存の枠が満杯の間は欠落を記録し、回復後に追いつくまで。',
+  events: [
+    {T: 0,   fn: S => addLog(S, 'info', '録音開始。保存は追いついている')},
+    {T: 32,  fn: S => addLog(S, 'warn', '保存先の同期が遅くなり始める(遅延の大きさは説明用の仮定)')},
+    {T: 62,  fn: S => addLog(S, 'warn', '取得待ちとEndpointMixerは保存と無関係に流れ続ける。遅れは未保存の音声として溜まる')},
+    {T: 192, fn: S => addLog(S, 'info', '保存先が回復し始める')}
+  ],
+  phases: [
+    {T: 0,   kind: 'info', title: '保存が追いついている',
+     body: '約4秒のブロックが次々に確定し、未保存の音声は数秒分で往復しています。',
+     ref: 'probes/windows-capture/storage_pending.h'},
+    {T: 32,  kind: 'warn', title: '保存先の同期が遅くなる',
+     body: 'ブロックの作成より確定が遅くなります。同期に250ms以上かかると mon_capture_io としてログに残ります。ブロックは保存待ちに並びます。',
+     ref: 'probes/windows-capture/product_capture.h · capture_flush'},
+    {T: 62,  kind: 'warn', title: '取得は止まらず、未保存が積み上がる',
+     body: '取得待ちとEndpointMixerは保存と独立して空きます。遅れは未保存の音声として溜まり、保存確定でだけ解放されます。',
+     ref: 'crates/mon-core/src/capture/limits.rs'},
+    {T: 164, kind: 'warn', title: '枠が満杯の間は欠落として記録する',
+     body: '1入力あたり120秒の枠が埋まると、新しいPCMは受け付けず、時刻付きの欠落として記録します。録音は止めません。ブロックが確定して枠が空いた分だけ、同じ録音世代で再び受け入れます。欠けた区間はWAVでは無音、確定記録では欠落範囲になります。',
+     ref: 'probes/windows-capture/storage_pending.h · try_acquire() · live_wav.h'},
+    {T: 192, kind: 'info', title: '遅れを取り戻す',
+     body: '保存先が回復すると、確定のたびに未保存の音声が解放され、新しいPCMを受け付けるようになります。止まるのは、実際の書込みや同期に失敗したときだけです。',
+     ref: 'probes/windows-capture/storage_pending.h'},
+    {T: 236, kind: 'ok', title: '平常に戻る',
+     body: '未保存の音声が数秒分に戻りました。満杯だった間の区間は欠落として記録され、それ以外の音声は欠けずにWAVへ並んでいます。',
+     ref: 'docs/spec/recording.md'}
+  ]
+};
+
+/* エラー時 A: マイクの入力が異常になる */
+SCEN.input = {
+  id: 'input', group: 'error', label: '入力が異常になる', k: 1, endT: 26, hold: 2, cells: 8, startNow: 9,
+  io: () => 0.4,
+  caption: 'マイクが異常なPCMを出し、取り直すまで。PC音声と録音そのものは続く。',
+  events: [
+    {T: 0,    fn: S => addLog(S, 'info', '録音開始')},
+    {T: 5,    fn: S => {
+      const l = S.lane[0]; l.acq = false; l.st = 'fault'; l.failures = 1; l.label = '異常PCMを拒否 · 次回 6.0秒';
+      spawn(S, 0, 'bad'); S.gap = {a: S.T, b: null};
+      addLog(S, 'bad', 'マイク: NaNを含むPCMを検出。変換器・保存待ちに入れず拒否(失敗#1)');
+    }},
+    {T: 6,    fn: S => {
+      const l = S.lane[0]; l.st = 'open'; l.label = '古い取得を解放して再取得中';
+      addLog(S, 'warn', 'マイク: 1秒待って再取得。古い取得の停止を確認してから新しく開く');
+    }},
+    {T: 6.5,  fn: S => {
+      const l = S.lane[0]; l.st = 'wait'; l.failures = 2; l.label = '初期化に失敗 #2 · 次回 8.0秒';
+      addLog(S, 'warn', 'マイク: 初期化に失敗(#2)。次の間隔は2秒');
+    }},
+    {T: 6.8,  fn: S => addLog(S, 'info', 'ミキサー: マイクが届かない区間はPC音声だけで合成。音量は下げない')},
+    {T: 8,    fn: S => { const l = S.lane[0]; l.st = 'open'; l.label = '再取得中'; }},
+    {T: 8.5,  fn: S => {
+      const l = S.lane[0]; l.st = 'wait'; l.failures = 3; l.label = '初期化に失敗 #3 · 次回 12.0秒';
+      addLog(S, 'warn', 'マイク: 初期化に失敗(#3)。次の間隔は4秒');
+    }},
+    {T: 12,   fn: S => { const l = S.lane[0]; l.st = 'open'; l.label = '再取得中'; }},
+    {T: 12.5, fn: S => {
+      const l = S.lane[0]; l.acq = true; l.st = 'recover'; l.epoch = 2; l.label = '接続世代2 · 正常PCM待ち';
+      S.micLate = true; S.gap.b = S.T;
+      addLog(S, 'ok', 'マイク: 新しい接続世代で最初のPCMを受信。取得を再開');
+    }},
+    {T: 13.6, fn: S => addLog(S, 'warn', '時計補正: 受信PCMの時刻が合成済みの位置より前。パケット全体を後ろへ補正(切り捨てない)・推定として記録')},
+    {T: 15.5, fn: S => {
+      const l = S.lane[0]; l.st = 'run'; l.failures = 0; l.label = '取得中';
+      addLog(S, 'ok', 'マイク: 正常PCMを3秒受信。再取得の間隔を1秒へ戻した');
+    }},
+    {T: 16.5, fn: S => addLog(S, 'info', 'マイクの未取得範囲は入力別の取得範囲に記録。音声は補作しない')}
+  ],
+  phases: [
+    {T: 0,    kind: 'info', title: '通常どおり録音している',
+     body: '両方の入力が流れ、約4秒ごとにブロックが確定しています。',
+     ref: 'docs/spec/recording.md'},
+    {T: 5,    kind: 'bad', title: '異常なPCMを拒否する',
+     body: 'マイクのPCMにNaNが含まれていました。検査で止め、変換器にも保存待ちにも入れません。すでに受け付けた音声はそのまま保持し、マイクだけを取り直します。',
+     ref: 'crates/mon-core/src/capture/input.rs · samples()'},
+    {T: 6,    kind: 'warn', title: '再取得を繰り返す(間隔は倍々)',
+     body: '失敗するたびに待ち時間が1→2→4→8→16→30秒と延びます。PC音声は影響を受けず、ミキサーはPC音声だけで合成を続けます。両方が止まっても、利用者が停止するまで録音セッションは維持されます。',
+     ref: 'crates/mon-core/src/capture/input.rs · InputRetry'},
+    {T: 12.5, kind: 'info', title: '新しい接続世代で再開する',
+     body: '初期化を終え、最初のPCMを受信してから取得を再開します。この時点では待ち時間をまだ戻しません。',
+     ref: 'docs/spec/recording.md'},
+    {T: 13.6, kind: 'warn', title: '遅れて届いた音声はずらして保存する',
+     body: '再開後の音声の時刻が、合成済みの位置より前になることがあります。PCMを切り捨てず、パケット全体を後ろへ補正して保存し、時刻は推定として記録します。',
+     ref: 'probes/windows-capture/endpoint_mixer.h · clock_rebased'},
+    {T: 15.5, kind: 'ok', title: '間隔が戻り、通常へ',
+     body: '正常なPCMを3秒受信すると再取得の間隔が1秒に戻ります。マイクの未取得範囲は記録に残り、欠けた音声を補うことはしません。',
+     ref: 'crates/mon-core/src/capture/input.rs'}
+  ]
+};
+
+/* エラー時 B: PC音声の出力機器(Bluetooth)が切れて戻る */
+SCEN.device = {
+  id: 'device', group: 'error', label: '出力機器が切れる', k: 1, endT: 24, hold: 2, cells: 6, startNow: 6.2,
+  io: () => 0.4,
+  caption: 'Bluetooth出力が切れて同じIDで戻るまで。他の出力は止まらず、PC音声は途切れない。',
+  events: [
+    {T: 0,    fn: S => addLog(S, 'info', '録音開始。スピーカー(既定)とBluetooth(通話の再生先)を別々に取得')},
+    {T: 5,    fn: S => {
+      const d = S.dev[1]; d.acq = false; d.st = 'fault'; d.label = '切断通知 → 取得を退役';
+      S.hold = {from: S.T}; S.epNote = {text: 'Bを最大750ms待つ', until: S.now + 0.9};
+      addLog(S, 'bad', 'Bluetooth: OSが切断を通知。この機器の取得を退役させる(通知の中ではWASAPIに触れない)');
+    }},
+    {T: 5.4,  fn: S => {
+      const d = S.dev[1]; d.st = 'wait'; d.label = '専用スレッドで停止・解放中';
+      addLog(S, 'info', 'Bluetooth: 停止と解放はこの機器の専用スレッドが行う。スピーカーの取得は続く');
+    }},
+    {T: 5.8,  fn: S => {
+      const d = S.dev[1]; d.st = 'stopped'; d.label = '解放済み(退役完了)';
+      S.epNote = {text: 'Aだけで確定を再開', until: S.now + 1.4};
+      addLog(S, 'info', 'EndpointMixer: Bの受信位置で750ms待っても届かず、Aだけで確定を再開。無音では補わない');
+    }},
+    {T: 9,    fn: S => {
+      const d = S.dev[1]; d.st = 'wait'; d.label = '同じIDが再出現';
+      addLog(S, 'warn', 'Bluetooth: 同じ機器IDで再出現。切断前のクライアントは流用せず新しく開く');
+    }},
+    {T: 9.5,  fn: S => {
+      const d = S.dev[1]; d.st = 'wait'; d.failures = 1; d.label = '初期化に失敗 #1 · 次回 +1秒';
+      addLog(S, 'warn', 'Bluetooth: 初期化に失敗(#1)。次の間隔は1秒');
+    }},
+    {T: 10.5, fn: S => { const d = S.dev[1]; d.st = 'open'; d.label = '開き直し中'; }},
+    {T: 10.9, fn: S => {
+      const d = S.dev[1]; d.acq = true; d.st = 'recover'; d.epoch = 2; d.label = '接続世代2 · 受信開始';
+      S.firstLate[1] = true;
+      addLog(S, 'ok', 'Bluetooth: 新しい接続世代で最初のPCMを受信');
+    }},
+    {T: 12.2, fn: S => addLog(S, 'warn', '時計補正: Bの受信PCMの時刻が確定済みの位置より前。パケット全体を後ろへ補正して加算(切り捨てない)')},
+    {T: 14,   fn: S => {
+      const d = S.dev[1]; d.st = 'run'; d.failures = 0; d.label = '取得中';
+      addLog(S, 'ok', 'Bluetooth: 正常PCMを3秒受信。再取得の間隔を戻した');
+    }},
+    {T: 15,   fn: S => addLog(S, 'info', 'この間、共通ミキサーへ届くPC音声は途切れていない')}
+  ],
+  phases: [
+    {T: 0,    kind: 'info', title: '2つの出力を別々に取得して重ねる',
+     body: 'スピーカーとBluetoothは、それぞれ専用スレッド・専用の時計で取得し、EndpointMixerが10msブロックに加算します。',
+     ref: 'probes/windows-capture/system_capture.h'},
+    {T: 5,    kind: 'bad', title: 'Bluetoothが切れる',
+     body: 'OSの通知でBの取得を退役させます。停止と解放はBの専用スレッドが行うため、スピーカーの取得は止まりません。通知の中でWASAPIを操作することはありません。',
+     ref: 'probes/windows-capture/endpoint_changes.h'},
+    {T: 5.4,  kind: 'warn', title: 'EndpointMixerは最大750ms待つ',
+     body: 'Bの受信位置より先は確定せず、次のパケットを待ちます。750msを過ぎるとAだけで確定を再開します。保持ブロックは約75まで増えますが、上限の100には届きません。上限に達した場合は、最古のブロックを出力して録音を続け、確定済みの位置に重なる遅着分だけを除いて記録します。届いていない区間を無音で埋めることはしません。',
+     ref: 'probes/windows-capture/endpoint_mixer.h · safe_through()'},
+    {T: 9,    kind: 'warn', title: '同じIDで戻っても新しく開く',
+     body: '切断前のWASAPIクライアントは使い回しません。古い取得の解放を確認してから開き直し、失敗すると1・2・4秒と間隔を延ばします。他の出力は影響を受けません。',
+     ref: 'docs/spec/recording.md'},
+    {T: 10.9, kind: 'info', title: '新しい接続世代で再開する',
+     body: '最初のPCMを受信できた時点で、Bは新しい時計と新しい位置で加算に加わります。',
+     ref: 'probes/windows-capture/system_capture.h'},
+    {T: 12.2, kind: 'warn', title: '遅れて届いた音声はずらして加算する',
+     body: '再開後のPCMの時刻が、確定済みの位置より前になる場合があります。パケット全体を後ろへ補正してから加算し、PCMを切り捨てません。補正量は接続ごとに保持し、時刻は推定として記録します。',
+     ref: 'probes/windows-capture/endpoint_mixer.h · clock_rebased'},
+    {T: 14,   kind: 'ok', title: '通常へ',
+     body: '正常に3秒受信すると再取得の間隔が戻ります。共通ミキサーへのPC音声は、この間も途切れていません。',
+     ref: 'crates/mon-core/src/capture/input.rs'}
+  ]
+};
+
+/* エラー時 C: 保存に失敗する */
+SCEN.storage = {
+  id: 'storage', group: 'error', label: '保存に失敗する', k: 4, endT: 46, hold: 2, cells: 8, startNow: 4.5,
+  io: () => 1.6,
+  caption: 'ブロックの同期に失敗して録音が止まり、確定済みの範囲だけを回復して登録するまで。',
+  events: [
+    {T: 0,     fn: S => addLog(S, 'info', '録音開始')},
+    {T: 16.64, fn: S => {
+      S.workerHalt = true; if (S.cur) S.cur.failed = true;
+      S.err = '録音WAVを同期できません'; S.mixOn = false; killAll(S);
+      setLane(S, 0, {acq: false, st: 'failed', label: '停止(保存失敗)'});
+      setLane(S, 1, {acq: false, st: 'failed', label: '停止(保存失敗)'});
+      S.recLabel = '書込み失敗';
+      addLog(S, 'bad', 'ディスク同期に失敗: 録音WAVを同期できません');
+    }},
+    {T: 17.6,  fn: S => addLog(S, 'bad', '取得を停止。音声を捨てて続けず、確定済みの音声を保持')},
+    {T: 19,    fn: S => addLog(S, 'warn', '書込み不能のため追加の書出しはなし。manifestはstate=failed、ヘルパーは終了')},
+    {T: 23,    fn: S => { S.recLabel = '回復: 記録を照合'; addLog(S, 'info', 'アプリが回復を開始。single-wav-owner.json・wav-*.json と recording.wav を照合'); }},
+    {T: 24,    fn: S => addLog(S, 'info', 'ブロックごとにフレーム範囲・SHA-256・直前記録とのつながりを検証')},
+    {T: 30.5,  fn: S => addLog(S, 'warn', 'ブロック#4: 確定記録なし。ここで打ち切り、未確定の末尾は採用しない')},
+    {T: 33,    fn: S => { S.finStart[0] = S.T; S.recLabel = 'ヘッダー確定'; addLog(S, 'info', '検証できた範囲でWAVヘッダーを確定'); }},
+    {T: 35,    fn: S => { S.finStart[1] = S.T; S.recLabel = '検証中'; addLog(S, 'info', '形式・ハッシュ・フレーム数を検証'); }},
+    {T: 37,    fn: S => { S.finStart[2] = S.T; S.recLabel = 'DB登録'; addLog(S, 'info', 'DBへ登録'); }},
+    {T: 39,    fn: S => {
+      S.badge = {kind: 'warn', text: '録音済み(一部)'}; S.recLabel = '一部のみ保存';
+      addLog(S, 'warn', '保存済みとして扱い、保存できなかった部分があることを履歴に1件で通知');
+    }}
+  ],
+  phases: [
+    {T: 0,     kind: 'info', title: '通常どおり録音している',
+     body: 'ブロックが確定するたびに、WAVの末尾とSHA-256つきの確定記録が増えていきます。',
+     ref: 'probes/windows-capture/live_wav.h'},
+    {T: 16.64, kind: 'bad', title: '同期に失敗する',
+     body: 'ブロック#4の書込み中にディスク同期が失敗しました。このブロックの確定記録は公開されません。書込み前の空き容量が16MiB未満のときも、同じように失敗として扱います。',
+     ref: 'probes/windows-capture/live_wav.h · capture_flush'},
+    {T: 17.6,  kind: 'bad', title: '取得を止め、確定済みを残す',
+     body: '書込みの失敗で保存ワーカーが止まり、録音ヘルパーは全入力を止めて終了します。メモリ上の未確定の音声は、書込み先が使えないため残せません。確定済みのブロックはそのまま保持します。',
+     ref: 'probes/windows-capture/live_wav.h · capture_session.h'},
+    {T: 23,    kind: 'info', title: '回復: 記録とWAVを照合する',
+     body: '録音プロセスの終了後、アプリが所有・連番・フレーム範囲・PCMのSHA-256を、recording.wav と照らして検証します。',
+     ref: 'crates/mon-storage/src/storage/recordings/wav/recovery.rs'},
+    {T: 30.5,  kind: 'warn', title: '連続して検証できた範囲だけ採用する',
+     body: '確定記録のない末尾は読み飛ばし、取得終了時刻も推測しません。検証できた連続範囲でWAVを確定します。',
+     ref: 'docs/spec/recording.md'},
+    {T: 39,    kind: 'warn', title: '一部だけ保存して登録する',
+     body: '音声の一部だけを救出した場合は保存済みとして扱い、保存できなかった部分があることを同じセッションの通知・履歴に1件で伝えます。この場合は元の音声と確定記録を削除せずに保持します。',
+     ref: 'docs/spec/recording.md'}
+  ]
+};
+
+/* ---------- 状態 ---------- */
+function newLane() { return {acq: true, st: 'run', label: '取得中', epoch: 1, failures: 0}; }
+function newDev(open) {
+  return open ? {open: true, acq: true, st: 'run', label: '取得中', epoch: 1, failures: 0}
+              : {open: false, acq: false, st: 'idle', label: '開かない', epoch: 0, failures: 0};
+}
+function newState(sc) {
+  return {
+    sc, now: 0, T: 0, parts: [], outs: [], acc: 0, dacc: [0, 0, 0], epAcc: 0, outAcc: 0,
+    lane: [newLane(), {acq: true, st: 'run', label: '', epoch: 1, failures: 0}],
+    dev: [newDev(true), newDev(true), newDev(false)],
+    devArr: [-9, -9, -9], corr: [0, 0, 0], est: [false, false, false],
+    acquired: [0, 0], committed: [0, 0], arr: [-9, -9], epMask: 0, epNote: null, hold: null,
+    mixOn: true, fill: 0, blockId: 0, queue: [], cur: null, cells: 0, committedSec: 0,
+    flashUntil: 0, ioLast: 0, err: null, gap: null, rejected: 0, finStart: [null, null, null],
+    badge: null, recLabel: '録音中', log: [], evIdx: 0, workerHalt: false, qd: [0, 0],
+    micLate: false, firstLate: [false, false, false], marks: {}, peak: 0,
+    dropping: [false, false], blockGap: false, cellGap: []
+  };
+}
+function mask(S) { return (S.now - S.arr[0] < 0.25 ? 1 : 0) | (S.now - S.arr[1] < 0.25 ? 2 : 0); }
+// EndpointMixerが保持している10msブロックの数。通常は約250ms(25個)。
+// 受信が止まった機器があると、その受信位置を最大750ms待つので増える(上限100)。
+function epHeld(S) {
+  let h = 25 + 2 * Math.sin(S.T * 3);
+  if (S.hold && S.T >= S.hold.from + 0.25 && S.T < S.hold.from + 0.75) h = 100 * (S.T - S.hold.from);
+  return clamp(h, 0, 100);
+}
+function spawn(S, l, kind) {
+  let k = kind || 'ok';
+  if (!kind && S.micLate) { k = 'late'; S.micLate = false; }
+  S.parts.push({l, d: -1, x: X0, y: RAIL.mic, k});
+}
+function spawnDev(S, d) {
+  let k = 'ok';
+  if (S.firstLate[d]) { k = 'late'; S.firstLate[d] = false; }
+  S.parts.push({l: 1, d, x: X0, y: RAIL.dev[d], k});
+}
+function killAll(S) {
+  for (const p of S.parts) if (p.k !== 'bad' && !p.dead) { p.dead = true; p.fade = 1; }
+  for (const o of S.outs) if (!o.dead) { o.dead = true; o.fade = 1; }
+}
+function seal(S, dur) {
+  if (dur <= 0.05) return;
+  S.queue.push({id: ++S.blockId, dur, ends: [S.acquired[0], S.acquired[1]], gap: S.blockGap});
+  S.blockGap = false;
+}
+function pending(S, l) { return Math.max(0, S.acquired[l] - S.committed[l]); }
+// 変換の入口で未保存の枠(120秒/入力)を確保する。取れなければ欠落として記録し、録音は続ける。
+function admit(S, l, dT) {
+  const room = pending(S, l) + dT <= LIMIT_PENDING;
+  if (room) S.acquired[l] += dT; else S.blockGap = true;
+  if (!room && !S.dropping[l] && !S.marks['drop' + l]) {
+    S.marks['drop' + l] = 1;
+    addLog(S, 'warn', (l ? 'PC音声' : 'マイク') + ': 未保存の枠(120秒)が満杯。新しいPCMは時刻付きの欠落として記録し、録音は続ける');
+  }
+  if (room && S.dropping[l] && !S.marks['resume' + l]) {
+    S.marks['resume' + l] = 1;
+    addLog(S, 'info', (l ? 'PC音声' : 'マイク') + ': 確定で空いた分から、同じ録音世代で再び受け入れる');
+  }
+  S.dropping[l] = !room;
+  return room;
+}
+function commit(S) {
+  const b = S.cur; S.cur = null;
+  if (b.gap) S.cellGap[S.cells] = true;
+  S.cells++; S.committedSec += b.dur; S.ioLast = b.io; S.flashUntil = S.now + 0.5;
+  S.committed = [Math.max(S.committed[0], b.ends[0]), Math.max(S.committed[1], b.ends[1])];
+  if (S.sc.id === 'load') {
+    if (b.io >= 2) {
+      S.slow = (S.slow || 0) + 1;
+      if ((S.slow - 1) % 4 === 0) addLog(S, 'warn', 'mon_capture_io: stage=wav_pcm_sync elapsedMs=' + Math.round(b.io * 1000));
+    }
+  } else if (S.cells <= 2) {
+    addLog(S, 'info', 'ブロック#' + b.id + ' 確定: 書込み→同期→wav-' + String(b.id).padStart(4, '0') + '.json→確定位置を公開。未保存の音声を解放');
+  }
+}
+
+function step(S) {
+  const sc = S.sc, dt = H, dT = dt * sc.k;
+  S.now += dt; S.T += dT;
+  while (S.evIdx < sc.events.length && sc.events[S.evIdx].T <= S.T) { sc.events[S.evIdx].fn(S); S.evIdx++; }
+
+  // マイク(未保存の枠が満杯なら、新しいPCMは欠落として記録する)
+  if (S.lane[0].acq) {
+    const room = admit(S, 0, dT); S.acc += dt;
+    while (S.acc >= SPAWN) { S.acc -= SPAWN; spawn(S, 0, room ? undefined : 'gap'); }
+  } else { S.acc = 0; S.dropping[0] = false; }
+  // PC音声: 出力機器ごと
+  let anyAcq = false;
+  S.dev.forEach((d, i) => {
+    if (d.acq) {
+      anyAcq = true; S.dacc[i] += dt;
+      while (S.dacc[i] >= SPAWN) { S.dacc[i] -= SPAWN; spawnDev(S, i); }
+    } else S.dacc[i] = 0;
+  });
+  S.lane[1].acq = anyAcq;
+  if (anyAcq) admit(S, 1, dT); else S.dropping[1] = false;
+
+  for (const p of S.parts) {
+    if (p.dead) { p.fade -= dt / 0.7; if (p.fade <= 0) p.gone = true; continue; }
+    if (p.k === 'bad') {
+      const stop = BOX.chk[0].x + 2;
+      if (p.x < stop) p.x += PV * dt;
+      else { p.hit = (p.hit || 0) + dt; if (!p.counted) { p.counted = 1; S.rejected++; } if (p.hit > 0.9) p.gone = true; }
+      continue;
+    }
+    if (p.k === 'gap' && p.x >= BOX.conv[p.l].x) {
+      p.drop = (p.drop || 0) + dt; if (p.drop > 0.6) p.gone = true;
+      continue;
+    }
+    p.x += PV * dt;
+    if (p.d >= 0) {
+      // 機器 → EndpointMixer
+      const pipe = BOX.pipe[p.d];
+      if (p.k === 'late' && p.x >= pipe.x + pipe.w / 2) p.k = 'est';
+      if (p.x >= XEP) {
+        S.devArr[p.d] = S.now;
+        if (p.k === 'est') {
+          S.corr[p.d] = 280; S.est[p.d] = true;
+          S.epNote = {text: '遅れは全体を補正', until: S.now + 1.3};
+        }
+        p.gone = true;
+      }
+    } else {
+      if (p.k === 'late' && p.x >= BOX.chk[0].x + BOX.chk[0].w / 2) p.k = 'est';
+      if (p.x >= XMIX) { S.arr[p.l] = S.now; p.gone = true; }
+    }
+  }
+  S.parts = S.parts.filter(p => !p.gone);
+
+  // EndpointMixer: どれかの機器から届いている間、1本にした粒を出す
+  let em = 0;
+  for (let d = 0; d < 3; d++) if (S.now - S.devArr[d] < 0.3) em |= 1 << d;
+  S.epMask = em;
+  if (em) {
+    S.epAcc += dt;
+    while (S.epAcc >= SPAWN) { S.epAcc -= SPAWN; S.parts.push({l: 1, d: -1, x: EPR, y: RAIL.pc, k: S.dropping[1] ? 'gap' : 'ok', m: em}); }
+  } else S.epAcc = 0;
+
+  // 共通ミキサー
+  if (S.mixOn) {
+    S.outAcc += dt;
+    while (S.outAcc >= SPAWN) { S.outAcc -= SPAWN; const m = mask(S); if (m) S.outs.push({x: BOX.mix.x + BOX.mix.w, m}); }
+    S.fill += dT;
+    if (S.fill >= BLOCK) { S.fill -= BLOCK; seal(S, BLOCK); }
+  }
+  for (const o of S.outs) {
+    if (o.dead) { o.fade -= dt / 0.6; if (o.fade <= 0) o.gone = true; }
+    else { o.x += OV * dt; if (o.x >= BOX.work.x + 8) o.gone = true; }
+  }
+  S.outs = S.outs.filter(o => !o.gone);
+
+  if (!S.workerHalt) {
+    if (!S.cur && S.queue.length) { S.cur = S.queue.shift(); S.cur.start = S.T; S.cur.io = sc.io(S.T); }
+    if (S.cur && S.T - S.cur.start >= S.cur.io) commit(S);
+  }
+
+  for (let l = 0; l < 2; l++) {
+    const bump = sc.id === 'load' ? 0.12 * (1 + Math.sin(S.T * 0.4)) * clamp((S.T - 40) / 20, 0, 1) * clamp((190 - S.T) / 20, 0, 1) : 0;
+    S.qd[l] = S.lane[l].acq ? 0.05 + 0.03 * Math.sin(S.T * 1.3 + l * 2) + bump : 0;
+  }
+  const worst = Math.max(pending(S, 0), pending(S, 1));
+  S.peak = Math.max(S.peak, worst);
+  if (sc.id === 'load') {
+    if (!S.marks.a && worst >= 60) { S.marks.a = 1; addLog(S, 'warn', '未保存が60秒(上限の50%)'); }
+    if (!S.marks.b && worst >= 90) { S.marks.b = 1; addLog(S, 'warn', '未保存が90秒(上限の75%)'); }
+    if (S.marks.a && !S.marks.c && S.T > 200 && worst < 10) { S.marks.c = 1; addLog(S, 'ok', '未保存が解消。満杯だった間の区間は欠落として記録済み'); }
+  }
+}
+function stepTo(S, nowTarget) { while (S.now + H / 2 < nowTarget) step(S); }
+function totalNow(sc) { return sc.endT / sc.k + sc.hold; }
+function currentPhase(S) {
+  let idx = 0; const ph = S.sc.phases;
+  for (let i = 0; i < ph.length; i++) if (ph[i].T <= S.T) idx = i;
+  return idx;
+}
+
+</script>
+<script>
+(function () {
+  'use strict';
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.getElementById('diagram');
+  const E = (tag, attrs, parent, text) => {
+    const n = document.createElementNS(NS, tag);
+    for (const k in attrs) n.setAttribute(k, attrs[k]);
+    if (text != null) n.textContent = text;
+    (parent || svg).appendChild(n);
+    return n;
+  };
+  const LC = ['var(--mic)', 'var(--pc)'];
+  const $ = id => document.getElementById(id);
+
+  /* ---------- 静的な図 ---------- */
+  const defs = E('defs', {});
+  const mk = E('marker', {id: 'ar', viewBox: '0 0 8 8', refX: 7, refY: 4, markerWidth: 7, markerHeight: 7, orient: 'auto'}, defs);
+  E('path', {d: 'M0 0L8 4L0 8z', style: 'fill:var(--muted)'}, mk);
+  const mg = E('linearGradient', {id: 'mixg', x1: 0, y1: 0, x2: 1, y2: 0}, defs);
+  E('stop', {offset: '0.5', style: 'stop-color:var(--mic)'}, mg);
+  E('stop', {offset: '0.5', style: 'stop-color:var(--pc)'}, mg);
+  const pat = E('pattern', {id: 'hatch', width: 5, height: 5, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)'}, defs);
+  E('rect', {width: 5, height: 5, style: 'fill:var(--surface)'}, pat);
+  E('rect', {width: 2, height: 5, style: 'fill:var(--bad)'}, pat);
+  const gpat = E('pattern', {id: 'gaphatch', width: 5, height: 5, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)'}, defs);
+  E('rect', {width: 5, height: 5, style: 'fill:var(--surface)'}, gpat);
+  E('rect', {width: 2, height: 5, style: 'fill:var(--muted)'}, gpat);
+
+  // 形式の区間
+  const bracket = (x1, x2, label) => {
+    E('path', {class: 'bracket', d: `M${x1} 106 V100 H${x2} V106`});
+    E('text', {x: x1, y: 92, class: 'bm'}, null, label);
+  };
+  bracket(10, 742, '取得形式(Windows): 48kHz・float32 — マイク1ch / PC音声2ch');
+  bracket(766, 1358, '共通形式: 16kHz・mono・PCM16 · 1入力32KB/秒(マイク約1/6・PC音声約1/12)');
+
+  // 矢印(箱の下に描く)
+  const arrow = (x1, x2, y, cls) => E('line', {x1, y1: y, x2, y2: y, class: 'arrow' + (cls ? ' ' + cls : ''), 'marker-end': 'url(#ar)'});
+  const mixX = BOX.mix.x;
+  [[X0, BOX.watch.x], [BOX.watch.x + BOX.watch.w, BOX.q[0].x], [BOX.q[0].x + BOX.q[0].w, BOX.chk[0].x],
+   [BOX.chk[0].x + BOX.chk[0].w, BOX.conv[0].x], [BOX.conv[0].x + BOX.conv[0].w, mixX]].forEach(([a, b]) => arrow(a, b, RAIL.mic));
+  [[EPR, BOX.q[1].x], [BOX.q[1].x + BOX.q[1].w, BOX.chk[1].x],
+   [BOX.chk[1].x + BOX.chk[1].w, BOX.conv[1].x], [BOX.conv[1].x + BOX.conv[1].w, mixX]].forEach(([a, b]) => arrow(a, b, RAIL.pc));
+  [0, 1, 2].forEach(d => {
+    const cls = d === 2 ? 'faint' : '';
+    arrow(X0, BOX.pipe[d].x, RAIL.dev[d], cls);
+    arrow(BOX.pipe[d].x + BOX.pipe[d].w, XEP, RAIL.dev[d], cls);
+  });
+  arrow(BOX.mix.x + BOX.mix.w, BOX.work.x, RAIL.mixOut);
+  arrow(BOX.work.x + BOX.work.w, BOX.wav.x, RAIL.mixOut);
+  E('line', {x1: 10, x2: 880, y1: 236, y2: 236, class: 'sect'});
+  E('text', {x: 10, y: 248, class: 'bm'}, null, 'PC音声 — 出力機器ごとに専用スレッドでループバック取得し、EndpointMixerで1本に重ねる');
+
+  function box(b, cls, bar, title, lines, tcls) {
+    E('rect', {x: b.x, y: b.y, width: b.w, height: b.h, rx: 6, class: 'box ' + cls});
+    if (bar) E('rect', {x: b.x + 6, y: b.y, width: b.w - 12, height: 3, rx: 1.5, class: bar});
+    E('text', {x: b.x + 10, y: b.y + 24, class: 'bt' + (tcls ? ' ' + tcls : '')}, null, title);
+    lines.forEach((t, i) => E('text', {x: b.x + 10, y: b.y + 42 + i * 14, class: 'bs'}, null, t));
+  }
+  const V = {capDot: null, capSt: null, qFill: [], qTxt: [], chkTxt: [], devDot: [], devSt: [], pipeTxt: []};
+
+  // マイク
+  box(BOX.cap, 'mic', 'bar-mic', 'マイク', ['WASAPI / AUHAL', '48kHz・1ch']);
+  V.capDot = E('circle', {cx: BOX.cap.x + 14, cy: BOX.cap.y + 85, r: 4});
+  V.capSt = E('text', {x: BOX.cap.x + 24, y: BOX.cap.y + 89, class: 'bs'}, null, '');
+  box(BOX.watch, 'mic', 'bar-mic', '受信を監視', ['最初のPCMを受信してから接続済みにする', '開始後・取得中に3秒途絶えたら取り直す']);
+  E('text', {x: BOX.watch.x + 10, y: BOX.watch.y + 93, class: 'bm'}, null, '入力は1つなので機器間の合成はなし');
+
+  // PC音声: 出力機器ごと
+  const devT = [['A スピーカー', '既定の出力'], ['B Bluetooth', '通話の再生先'], ['C HDMIモニター', '非既定・再生なし']];
+  [0, 1, 2].forEach(d => {
+    const b = BOX.dev[d], idle = d === 2;
+    E('rect', {x: b.x, y: b.y, width: b.w, height: b.h, rx: 6, class: 'box pc' + (idle ? ' idle' : '')});
+    if (!idle) E('rect', {x: b.x + 6, y: b.y, width: b.w - 12, height: 3, rx: 1.5, class: 'bar-pc', style: d === 1 ? 'opacity:.5' : ''});
+    E('text', {x: b.x + 10, y: b.y + 21, class: 'bt s'}, null, devT[d][0]);
+    E('text', {x: b.x + 10, y: b.y + 35, class: 'bs'}, null, devT[d][1]);
+    V.devDot[d] = E('circle', {cx: b.x + 14, cy: b.y + 52, r: 4});
+    V.devSt[d] = E('text', {x: b.x + 24, y: b.y + 56, class: 'bs'}, null, '');
+    const p = BOX.pipe[d];
+    E('rect', {x: p.x, y: p.y, width: p.w, height: p.h, rx: 6, class: 'box pc' + (idle ? ' idle' : '')});
+    if (!idle) E('rect', {x: p.x + 6, y: p.y, width: p.w - 12, height: 3, rx: 1.5, class: 'bar-pc', style: d === 1 ? 'opacity:.5' : ''});
+    E('text', {x: p.x + 10, y: p.y + 19, class: 'bt s'}, null, '取得待ち・QPC時計');
+    V.pipeTxt[d] = E('text', {x: p.x + 10, y: p.y + 34, class: 'bm'}, null, '');
+  });
+  // 開く条件
+  ['開く出力の条件', '既定の出力、または', '再生中の出力', '(100msごとに再確認)'].forEach((t, i) =>
+    E('text', {x: 10, y: 486 + i * 14, class: i ? 'bs' : 'bm'}, null, t));
+  // 機器間で共有する取得待ち
+  E('text', {x: BOX.pipe[0].x, y: 486, class: 'bm'}, null, '機器間で共有する取得待ち');
+  E('rect', {x: BOX.pipe[0].x, y: 494, width: 150, height: 7, rx: 3.5, class: 'track'});
+  V.ingFill = E('rect', {x: BOX.pipe[0].x, y: 494, width: 2, height: 7, rx: 3.5, style: 'fill:var(--pc)'});
+  V.ingTxt = E('text', {x: BOX.pipe[0].x, y: 514, class: 'bm'}, null, '');
+  E('text', {x: BOX.pipe[0].x, y: 528, class: 'bs'}, null, '上限 20秒・16MiB・4096個');
+
+  // EndpointMixer
+  const ep = BOX.ep;
+  box(ep, 'pc', 'bar-pc', 'EndpointMixer', ['10msブロックに加算', '約250ms遅らせて確定']);
+  [0, 1, 2].forEach(d => E('circle', {cx: ep.x, cy: RAIL.dev[d], r: 3.5, style: 'fill:var(--pc);opacity:' + (d === 1 ? .5 : d === 2 ? .2 : 1)}));
+  E('circle', {cx: ep.x + ep.w, cy: RAIL.pc, r: 3.5, style: 'fill:var(--pc)'});
+  E('text', {x: ep.x + ep.w / 2, y: 356, 'text-anchor': 'middle', style: 'font-size:30px;font-family:var(--mono);fill:var(--pc)'}, null, 'Σ');
+  V.epMask = E('text', {x: ep.x + ep.w / 2, y: 376, 'text-anchor': 'middle', class: 'bs', style: 'fill:var(--ink)'}, null, '');
+  E('text', {x: ep.x + ep.w / 2, y: 391, 'text-anchor': 'middle', class: 'bs'}, null, '±1に制限して出力');
+  V.epNote = E('text', {x: ep.x + 10, y: 410, class: 'bs warn-t', style: 'font-weight:700'}, null, '');
+  E('text', {x: ep.x + 10, y: 428, class: 'bm'}, null, '保持ブロック');
+  E('rect', {x: ep.x + 10, y: 434, width: 120, height: 7, rx: 3.5, class: 'track'});
+  V.heldFill = E('rect', {x: ep.x + 10, y: 434, width: 30, height: 7, rx: 3.5, style: 'fill:var(--pc)'});
+  V.heldTxt = E('text', {x: ep.x + 10, y: 456, class: 'bm ink'}, null, '');
+
+  // 取得待ち・検査・変換(マイク=上段、PC音声=下段)
+  const cls = ['mic', 'pc'], bar = ['bar-mic', 'bar-pc'];
+  for (let l = 0; l < 2; l++) {
+    box(BOX.q[l], cls[l], bar[l], '取得待ち', ['上限 20秒', '16MiB・4096個']);
+    E('rect', {x: BOX.q[l].x + 10, y: BOX.q[l].y + 80, width: BOX.q[l].w - 20, height: 7, rx: 3.5, class: 'track'});
+    V.qFill[l] = E('rect', {x: BOX.q[l].x + 10, y: BOX.q[l].y + 80, width: 2, height: 7, rx: 3.5, style: 'fill:' + LC[l]});
+    V.qTxt[l] = E('text', {x: BOX.q[l].x + 10, y: BOX.q[l].y + 97, class: 'bm'}, null, '');
+    box(BOX.chk[l], cls[l], bar[l], '検査・時計補正', ['異常PCMは拒否', '遅れは全体を補正']);
+    V.chkTxt[l] = E('text', {x: BOX.chk[l].x + 10, y: BOX.chk[l].y + 93, class: 'bm bad-t'}, null, '');
+    box(BOX.conv[l], cls[l], bar[l], '16kHzへ変換', ['monoに平均', '→ PCM16']);
+  }
+  // 共通ミキサー
+  const mx = BOX.mix;
+  box(mx, '', 'bar-ink', '共通ミキサー', ['入力数で平均', '片入力は音量維持']);
+  E('circle', {cx: mx.x, cy: RAIL.mic, r: 3.5, style: 'fill:var(--mic)'});
+  E('circle', {cx: mx.x, cy: RAIL.pc, r: 3.5, style: 'fill:var(--pc)'});
+  E('text', {x: mx.x + 10, y: 242, class: 'bm'}, null, '出力(いまの区間)');
+  V.mixSw = E('rect', {x: mx.x + 10, y: 250, width: 100, height: 26, rx: 4, fill: 'none', stroke: 'var(--line)'});
+  V.mixTxt = E('text', {x: mx.x + 10, y: 300, class: 'bt', style: 'font-size:12.5px'}, null, '');
+  V.mixSub = E('text', {x: mx.x + 10, y: 316, class: 'bs'}, null, '');
+  V.gapTxt = E('text', {x: mx.x + 10, y: 360, class: 'bm bad-t'}, null, '');
+  V.gapTxt2 = E('text', {x: mx.x + 10, y: 375, class: 'bm'}, null, '');
+  // 保存ワーカー
+  const wk = BOX.work;
+  box(wk, '', 'bar-ink', '保存ワーカー', ['約4秒を1ブロックに']);
+  E('text', {x: wk.x + 10, y: 176, class: 'bm'}, null, '組立中');
+  E('rect', {x: wk.x + 10, y: 182, width: 130, height: 8, rx: 4, class: 'track'});
+  V.asmFill = E('rect', {x: wk.x + 10, y: 182, width: 1, height: 8, rx: 4, style: 'fill:var(--ink)'});
+  V.asmTxt = E('text', {x: wk.x + 140, y: 176, class: 'bm', 'text-anchor': 'end'}, null, '');
+  const stageNames = ['書込み', 'ディスク同期', '確定記録 wav-*.json', '確定位置を公開'];
+  V.chips = stageNames.map((n, i) => {
+    const y = 204 + i * 24;
+    const r = E('rect', {x: wk.x + 10, y, width: 130, height: 19, rx: 4, class: 'chip'});
+    E('text', {x: wk.x + 18, y: y + 13.5, class: 'bs', style: 'fill:var(--ink)'}, null, n);
+    return r;
+  });
+  V.wkTxt = E('text', {x: wk.x + 10, y: 322, class: 'bm ink'}, null, '');
+  V.wkTxt2 = E('text', {x: wk.x + 10, y: 337, class: 'bm'}, null, '');
+  V.errRect = E('rect', {x: wk.x + 8, y: 352, width: 134, height: 24, rx: 4, class: 'errbox'});
+  V.errTxt = E('text', {x: wk.x + 75, y: 368, class: 'bs bad-t', 'text-anchor': 'middle', style: 'font-weight:700'}, null, '');
+  ['読戻し照合はmacOSのみ', 'Windowsはアプリ側で', 'SHA-256を照合'].forEach((s, i) =>
+    E('text', {x: wk.x + 10, y: 398 + i * 14, class: 'bs'}, null, s));
+  E('text', {x: wk.x, y: 462, class: 'bm'}, null, '保存待ちのブロック');
+  V.qCells = [];
+  for (let i = 0; i < 16; i++) {
+    V.qCells.push(E('rect', {x: wk.x + (i % 8) * 20, y: 470 + Math.floor(i / 8) * 18, width: 14, height: 14, rx: 2, style: 'fill:var(--warn)', visibility: 'hidden'}));
+  }
+  V.qMore = E('text', {x: wk.x, y: 516, class: 'bm warn-t'}, null, '');
+  // recording.wav
+  const wv = BOX.wav;
+  box(wv, '', 'bar-ink', 'recording.wav', ['PCM開始は80B固定']);
+  V.recTxt = E('text', {x: wv.x + 10, y: 174, class: 'bm ink'}, null, '');
+  V.cells = [];
+  V.cellBox = {x: wv.x + 14, y: 186, w: 34, h: 214};
+  V.wavRead = [
+    E('text', {x: wv.x + 58, y: 202, class: 'bm'}, null, '確定済み'),
+    E('text', {x: wv.x + 58, y: 222, class: 'bt', style: 'font-family:var(--mono);font-size:15px'}, null, ''),
+    E('text', {x: wv.x + 58, y: 240, class: 'bm'}, null, ''),
+    E('text', {x: wv.x + 58, y: 256, class: 'bm'}, null, '')
+  ];
+  V.badgeRect = E('rect', {x: wv.x + 8, y: 406, width: 124, height: 24, rx: 4, fill: 'none'});
+  V.badgeTxt = E('text', {x: wv.x + 70, y: 422, class: 'bs', 'text-anchor': 'middle', style: 'font-weight:700'}, null, '');
+  V.fin = ['ヘッダー確定', '形式・ハッシュ検証', 'DBへ登録'].map((n, i) => {
+    const y = 452 + i * 24;
+    E('rect', {x: wv.x, y, width: wv.w, height: 19, rx: 4, class: 'chip'});
+    const f = E('rect', {x: wv.x, y, width: 0, height: 19, rx: 4, style: 'fill:color-mix(in srgb, var(--ok) 28%, var(--surface))'});
+    E('text', {x: wv.x + 8, y: y + 13.5, class: 'bs', style: 'fill:var(--ink)'}, null, n);
+    return f;
+  });
+
+  // 未保存の音声
+  const PB = {x0: 190, x1: 1190};
+  const BY = [550, 574];
+  E('line', {x1: 10, x2: 1358, y1: 540, y2: 540, class: 'sect'});
+  E('text', {x: 10, y: 566, class: 'bt'}, null, '未保存の音声');
+  E('text', {x: 10, y: 582, class: 'bs'}, null, '取得で増え、確定で減る');
+  E('text', {x: 10, y: 610, class: 'bm'}, null, '上限 120秒 / 入力');
+  const sc120 = (PB.x1 - PB.x0) / LIMIT_PENDING;
+  V.pend = [0, 1].map(l => {
+    const y = BY[l];
+    E('text', {x: PB.x0 - 8, y: y + 12, class: 'bs', 'text-anchor': 'end'}, null, ['マイク', 'PC音声'][l]);
+    E('rect', {x: PB.x0, y, width: PB.x1 - PB.x0, height: 16, rx: 3, class: 'track'});
+    const f = E('rect', {x: PB.x0, y, width: 1, height: 16, rx: 3, style: 'fill:' + LC[l]});
+    const t = E('text', {x: PB.x1 + 12, y: y + 12, class: 'bm ink'}, null, '');
+    return {f, t, l};
+  });
+  [0, 30, 60, 90, 120].forEach(s => {
+    const x = PB.x0 + s * sc120;
+    E('line', {x1: x, x2: x, y1: 594, y2: 599, style: 'stroke:var(--muted)'});
+    E('text', {x, y: 611, class: 'bm', 'text-anchor': s === 120 ? 'end' : s === 0 ? 'start' : 'middle'}, null, s + '秒');
+  });
+  E('line', {x1: PB.x1, x2: PB.x1, y1: 544, y2: 598, class: 'limit'});
+  E('text', {x: PB.x1 + 12, y: 598, class: 'bm bad-t'}, null, '満杯の間は欠落を記録');
+  V.pendNote = E('text', {x: PB.x1 + 12, y: 620, class: 'bm'}, null, '');
+
+  // 動く粒(最前面)
+  const gParts = E('g', {});
+  const gOuts = E('g', {});
+  const partEls = [], outEls = [];
+  const burst = E('g', {});
+  const burstTxt = E('text', {x: BOX.chk[0].x + 4, y: 116, class: 'bs bad-t', style: 'font-weight:700', visibility: 'hidden'}, burst, '拒否: NaNを含むPCM');
+  const cross = E('path', {d: 'M-5 -5 L5 5 M5 -5 L-5 5', style: 'stroke:var(--bad);stroke-width:2.4;stroke-linecap:round;fill:none', visibility: 'hidden'}, burst);
+  const dropTxt = E('text', {x: BOX.conv[0].x - 4, y: 116, class: 'bs', style: 'font-weight:700', visibility: 'hidden'}, burst, '枠が満杯: 欠落として記録');
+  const lateTxt = E('text', {x: BOX.chk[0].x + 4, y: 116, class: 'bs warn-t', style: 'font-weight:700', visibility: 'hidden'}, burst, '時刻を後ろへ補正');
+
+  /* ---------- 状態と描画 ---------- */
+  const ORDER = ['normal', 'load', 'input', 'device', 'storage'];
+  const HASH = {normal: 'normal', load: 'load', input: 'input-fault', device: 'output-device', storage: 'storage-fault'};
+  let S, playing = true, speed = 1, acc = 0, lastTs = 0, curId = 'normal', lastLogLen = -1, lastLogT = 0, lastPhase = -1, holdUntil = null;
+  const reduced = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function buildCells(n) {
+    V.cells.forEach(c => c.remove()); V.cells = [];
+    const b = V.cellBox, h = b.h / n;
+    for (let i = 0; i < n; i++) {
+      const y = b.y + b.h - (i + 1) * h;
+      V.cells.push(E('rect', {x: b.x, y: y + (h > 6 ? 0.5 : 0.15), width: b.w, height: Math.max(1.4, h - (h > 6 ? 1 : 0.3)), class: 'cell'}));
+    }
+  }
+  function load(id, atStart) {
+    curId = id; const sc = SCEN[id];
+    S = newState(sc); buildCells(sc.cells);
+    if (!atStart) stepTo(S, sc.startNow);
+    lastLogLen = -1; lastPhase = -1; holdUntil = null; acc = 0;
+    $('scCaption').textContent = sc.caption;
+    $('kLabel').textContent = '時間は実時間の' + sc.k + '倍速で進みます';
+    $('scrub').max = Math.round(totalNow(sc) * 100);
+    for (const b of document.querySelectorAll('[data-group]')) b.setAttribute('aria-selected', String(b.dataset.group === sc.group));
+    $('variants').hidden = sc.group !== 'error';
+    for (const b of document.querySelectorAll('[data-sc]')) b.setAttribute('aria-pressed', String(b.dataset.sc === id));
+    try { history.replaceState(null, '', '#' + HASH[id]); } catch (e) { /* ignore */ }
+    render();
+  }
+  function seek(nowTarget) {
+    const sc = S.sc; S = newState(sc); stepTo(S, nowTarget); lastLogLen = -1; lastPhase = -1; holdUntil = null; acc = 0; render();
+  }
+
+  const fmt1 = v => v.toFixed(1);
+  const devFill = d => d === 1 ? 'var(--pc)' : 'var(--pc)';
+  function render() {
+    const sc = S.sc;
+    // 粒
+    while (partEls.length < S.parts.length) partEls.push(E('rect', {rx: 2.5, height: 14, visibility: 'hidden'}, gParts));
+    let showBurst = false, showLate = false;
+    partEls.forEach((el, i) => {
+      const p = S.parts[i];
+      if (!p) { if (el._v) { el.setAttribute('visibility', 'hidden'); el._v = 0; } return; }
+      const dev = p.d >= 0;
+      const h = dev ? 10 : 14;
+      const w = dev ? 12 : p.k === 'bad' ? 16 : (p.x > SHRINK_X ? 7 : 16);
+      let x = p.x;
+      if (p.k === 'bad' && p.hit) x += Math.sin(p.hit * 60) * 2.5;
+      el.setAttribute('x', x - w / 2); el.setAttribute('y', p.y - h / 2); el.setAttribute('width', w); el.setAttribute('height', h);
+      let fill = LC[p.l], stroke = 'none', op = dev && p.d === 1 ? 0.5 : 1;
+      if (p.k === 'bad') fill = 'var(--bad)';
+      if (p.k === 'late') { fill = 'var(--warn)'; op = 1; }
+      if (p.k === 'est') { stroke = 'var(--warn)'; op = dev && p.d === 1 ? 0.7 : 1; }
+      if (p.k === 'gap' && p.drop) { fill = 'none'; stroke = 'var(--muted)'; op = Math.max(0, 1 - p.drop / 0.6); }
+      if (p.dead) { fill = 'var(--bad)'; op = Math.max(0, p.fade); }
+      el.setAttribute('style', `fill:${fill};stroke:${stroke};stroke-width:2;opacity:${op}`);
+      el.setAttribute('visibility', 'visible'); el._v = 1;
+      if (p.k === 'bad' && p.hit) { showBurst = true; cross.setAttribute('transform', `translate(${BOX.chk[0].x - 12} ${p.y})`); }
+      if (!dev && (p.k === 'late' || (p.k === 'est' && p.x < BOX.chk[0].x + BOX.chk[0].w + 30))) showLate = true;
+    });
+    burstTxt.setAttribute('visibility', showBurst ? 'visible' : 'hidden');
+    cross.setAttribute('visibility', showBurst ? 'visible' : 'hidden');
+    lateTxt.setAttribute('visibility', showLate && !showBurst ? 'visible' : 'hidden');
+    dropTxt.setAttribute('visibility', S.dropping[0] || S.dropping[1] ? 'visible' : 'hidden');
+    // 共通ミキサーの出力粒
+    while (outEls.length < S.outs.length) outEls.push(E('rect', {rx: 2.5, width: 12, height: 14, visibility: 'hidden'}, gOuts));
+    outEls.forEach((el, i) => {
+      const o = S.outs[i];
+      if (!o) { if (el._v) { el.setAttribute('visibility', 'hidden'); el._v = 0; } return; }
+      const fill = o.m === 3 ? 'url(#mixg)' : o.m === 1 ? 'var(--mic)' : 'var(--pc)';
+      el.setAttribute('x', o.x - 6); el.setAttribute('y', RAIL.mixOut - 7);
+      el.setAttribute('style', `fill:${o.dead ? 'var(--bad)' : fill};opacity:${o.dead ? Math.max(0, o.fade) : 1}`);
+      el.setAttribute('visibility', 'visible'); el._v = 1;
+    });
+
+    // マイクの状態
+    const ln = S.lane[0];
+    V.capSt.textContent = ln.label;
+    V.capDot.setAttribute('class', 'st-' + ln.st);
+    V.capSt.setAttribute('class', 'bs' + (ln.st === 'fault' || ln.st === 'failed' ? ' bad-t' : ln.st === 'wait' || ln.st === 'open' ? ' warn-t' : ''));
+    // 出力機器の状態
+    S.dev.forEach((d, i) => {
+      V.devDot[i].setAttribute('class', 'st-' + d.st);
+      V.devSt[i].textContent = d.label;
+      V.devSt[i].setAttribute('class', 'bs' + (d.st === 'fault' || d.st === 'failed' ? ' bad-t' : d.st === 'wait' || d.st === 'open' ? ' warn-t' : ''));
+      let t = '—';
+      if (d.open) t = d.acq ? (S.corr[i] ? '補正 +' + S.corr[i] + ' ms(推定)' : 'QPC · 補正 +0 ms') : '取得なし';
+      V.pipeTxt[i].textContent = d.open ? t : '(開かない)';
+      V.pipeTxt[i].setAttribute('class', 'bm' + (S.est[i] && d.acq ? ' warn-t' : ''));
+    });
+    // 取得待ちキュー
+    for (let l = 0; l < 2; l++) {
+      V.qFill[l].setAttribute('width', Math.max(2, S.qd[l] / LIMIT_QUEUE * (BOX.q[l].w - 20)));
+      V.qTxt[l].textContent = S.qd[l].toFixed(2) + '秒 / ' + LIMIT_QUEUE + '秒';
+    }
+    const qi = S.dev.some(d => d.acq) ? 0.09 + 0.05 * Math.sin(S.T * 1.1) : 0;
+    V.ingFill.setAttribute('width', Math.max(2, qi / LIMIT_QUEUE * 150));
+    V.ingTxt.textContent = qi.toFixed(2) + '秒 / ' + LIMIT_QUEUE + '秒';
+    V.chkTxt[0].textContent = S.rejected ? '拒否 ' + S.rejected + ' 件' : '';
+    V.chkTxt[1].textContent = '';
+
+    // EndpointMixer
+    const em = S.epMask, names = ['A', 'B', 'C'];
+    const live = names.filter((n, i) => em & (1 << i));
+    V.epMask.textContent = live.length ? live.join(' + ') + (live.length > 1 ? ' を加算' : ' のみ') : '入力なし';
+    const held = epHeld(S);
+    V.heldFill.setAttribute('width', Math.max(2, held / 100 * 120));
+    V.heldFill.setAttribute('style', 'fill:' + (held > 60 ? 'var(--warn)' : 'var(--pc)'));
+    V.heldTxt.textContent = Math.round(held) + ' / 100 (' + Math.round(held * 10) + ' ms)';
+    V.epNote.textContent = S.epNote && S.now < S.epNote.until ? S.epNote.text : '';
+
+    // 共通ミキサー
+    const m = (S.mixOn || S.outs.length) ? mask(S) : 0;
+    let mtxt = '待機', msub = '', fill = 'none', dash = '3 3';
+    if (m === 3) { mtxt = '2入力の平均'; msub = '同じ時刻の2入力'; fill = 'url(#mixg)'; dash = ''; }
+    else if (m === 1) { mtxt = 'マイクのみ'; msub = '音量はそのまま'; fill = 'var(--mic)'; dash = ''; }
+    else if (m === 2) { mtxt = 'PC音声のみ'; msub = '音量はそのまま'; fill = 'var(--pc)'; dash = ''; }
+    else if (S.mixOn) { mtxt = '未取得'; msub = '無音と欠落範囲を記録'; }
+    V.mixSw.setAttribute('fill', fill); V.mixSw.setAttribute('stroke-dasharray', dash);
+    V.mixSw.setAttribute('stroke', m ? 'none' : 'var(--line)');
+    V.mixTxt.textContent = mtxt; V.mixSub.textContent = msub;
+    if (S.gap) {
+      V.gapTxt.textContent = 'マイク未取得';
+      V.gapTxt2.textContent = mmss(S.gap.a) + '〜' + (S.gap.b == null ? '…' : mmss(S.gap.b)) + ' を記録';
+    } else { V.gapTxt.textContent = ''; V.gapTxt2.textContent = ''; }
+
+    // 保存ワーカー
+    const asm = clamp(S.fill, 0, BLOCK);
+    V.asmFill.setAttribute('width', Math.max(1, asm / BLOCK * 130));
+    V.asmTxt.textContent = fmt1(asm) + ' / 4.0秒';
+    let idx = -1, failIdx = -1; const flash = S.now < S.flashUntil;
+    if (S.cur) {
+      const p = clamp((S.T - S.cur.start) / S.cur.io, 0, 1);
+      idx = Math.min(3, Math.floor(p * 4));
+      if (S.cur.failed) failIdx = 1;
+    }
+    V.chips.forEach((c, i) => {
+      let k = 'chip';
+      if (failIdx >= 0) k += i < failIdx ? ' done' : i === failIdx ? ' fail' : '';
+      else if (idx >= 0) k += i < idx ? ' done' : i === idx ? ' active' : '';
+      else if (flash) k += ' done';
+      c.setAttribute('class', k);
+    });
+    V.wkTxt.textContent = S.cells ? 'wav-' + String(S.cells).padStart(4, '0') + '.json' : '';
+    if (S.cells) {
+      V.wkTxt2.textContent = '最新の同期 ' + Math.round(S.ioLast * 1000) + ' ms';
+      V.wkTxt2.setAttribute('class', 'bm' + (S.ioLast >= 0.25 ? ' warn-t' : ''));
+    } else V.wkTxt2.textContent = '';
+    V.errRect.setAttribute('visibility', S.err ? 'visible' : 'hidden');
+    V.errTxt.setAttribute('visibility', S.err ? 'visible' : 'hidden');
+    V.errTxt.textContent = S.err || '';
+    const qn = S.queue.length;
+    V.qCells.forEach((c, i) => c.setAttribute('visibility', i < qn ? 'visible' : 'hidden'));
+    V.qMore.textContent = qn > 16 ? '他 ' + (qn - 16) + ' 件 (合計 ' + qn + ')' : qn ? qn + ' 件待ち' : '';
+
+    // recording.wav
+    const T = S.T;
+    let verified = 0, scanning = -1, tailBad = false;
+    if (sc.id === 'storage' && T >= 24) {
+      verified = clamp(Math.floor((T - 24) / 2), 0, S.cells);
+      if (T < 30.5) scanning = verified < S.cells ? verified : -1;
+      tailBad = T >= 30.5;
+    }
+    V.cells.forEach((c, i) => {
+      let k = 'cell';
+      if (i < S.cells) k += i < verified ? ' ver' : i === scanning ? ' scan' : S.cellGap[i] ? ' gap' : ' on';
+      else if (i === S.cells && ((S.cur && S.cur.failed) || (tailBad && S.err))) k += ' lost';
+      c.setAttribute('class', k);
+    });
+    V.recTxt.textContent = S.recLabel;
+    V.recTxt.setAttribute('class', 'bm ink' + (S.err && !S.badge ? ' bad-t' : ''));
+    V.wavRead[1].textContent = fmt1(S.committedSec) + '秒';
+    V.wavRead[2].textContent = S.cells + ' ブロック';
+    V.wavRead[3].textContent = S.cells ? 'SHA-256 連鎖' : '';
+    if (S.badge) {
+      V.badgeRect.setAttribute('fill', `color-mix(in srgb, var(--${S.badge.kind}) 18%, var(--surface))`);
+      V.badgeRect.setAttribute('stroke', `var(--${S.badge.kind})`);
+      V.badgeTxt.textContent = S.badge.text;
+      V.badgeTxt.setAttribute('class', 'bs ' + S.badge.kind + '-t');
+    } else { V.badgeRect.setAttribute('fill', 'none'); V.badgeRect.setAttribute('stroke', 'none'); V.badgeTxt.textContent = ''; }
+    V.fin.forEach((f, i) => {
+      const s0 = S.finStart[i];
+      f.setAttribute('width', s0 == null ? 0 : clamp((S.T - s0) / 1.8, 0, 1) * BOX.wav.w);
+    });
+
+    // 未保存
+    V.pend.forEach(p => {
+      const v = pending(S, p.l), r = v / LIMIT_PENDING;
+      p.f.setAttribute('width', Math.max(1.5, r * (PB.x1 - PB.x0)));
+      let c = LC[p.l];
+      if (S.err) c = 'var(--bad)'; else if (r >= 0.75) c = 'var(--bad)'; else if (r >= 0.5) c = 'var(--warn)';
+      p.f.setAttribute('style', 'fill:' + c);
+      p.t.textContent = fmt1(v) + ' 秒';
+    });
+    V.pendNote.textContent = S.err ? '未確定の分は書込み先がなく残せない' : '';
+
+    // 時計・スクラバー
+    $('clock').textContent = mmss(S.T);
+    const sl = $('scrub'); if (document.activeElement !== sl) sl.value = Math.round(S.now * 100);
+    // フェーズ・ログ
+    const pi = currentPhase(S);
+    if (pi !== lastPhase) {
+      lastPhase = pi; const ph = sc.phases[pi];
+      const tag = $('phaseTag'); tag.textContent = {info: '進行', warn: '注意', bad: '異常', ok: '完了'}[ph.kind];
+      tag.className = 'tag ' + ph.kind;
+      $('phaseTitle').textContent = ph.title; $('phaseBody').textContent = ph.body; $('phaseRef').textContent = ph.ref;
+    }
+    const lastT = S.log.length ? S.log[S.log.length - 1].T : 0;
+    if (S.log.length !== lastLogLen || lastT !== lastLogT) {
+      lastLogLen = S.log.length; lastLogT = lastT;
+      const ol = $('log'); ol.textContent = '';
+      for (const e of S.log.slice(-40)) {
+        const li = document.createElement('li'); li.className = e.kind;
+        const t = document.createElement('time'); t.textContent = mmss(e.T);
+        const s = document.createElement('span'); s.textContent = e.text;
+        li.append(t, s); ol.append(li);
+      }
+      ol.scrollTop = ol.scrollHeight;
+    }
+  }
+
+  function frame(ts) {
+    const dt = Math.min(0.1, (ts - (lastTs || ts)) / 1000); lastTs = ts;
+    if (playing) {
+      acc += dt * speed;
+      const end = S.sc.endT / S.sc.k;
+      while (acc >= H) {
+        acc -= H;
+        if (S.now < end) step(S);
+        else if (holdUntil == null) holdUntil = S.now + S.sc.hold;
+        else if (S.now >= holdUntil) { load(curId, true); break; }
+        else S.now += H;
+      }
+      render();
+    }
+    requestAnimationFrame(frame);
+  }
+
+  /* ---------- 操作 ---------- */
+  const setPlay = on => { playing = on; $('play').textContent = on ? '一時停止' : '再生'; };
+  $('play').addEventListener('click', () => setPlay(!playing));
+  $('restart').addEventListener('click', () => { load(curId, true); setPlay(true); });
+  $('speed').addEventListener('change', e => { speed = parseFloat(e.target.value) || 1; });
+  $('scrub').addEventListener('input', e => { seek(parseInt(e.target.value, 10) / 100); });
+  for (const b of document.querySelectorAll('[data-group]')) {
+    b.addEventListener('click', () => {
+      const g = b.dataset.group;
+      load(g === 'error' ? (SCEN[curId].group === 'error' ? curId : 'input') : g, true);
+      setPlay(true);
+    });
+  }
+  for (const b of document.querySelectorAll('[data-sc]')) b.addEventListener('click', () => { load(b.dataset.sc, true); setPlay(true); });
+  function fromHash() {
+    const h = (location.hash || '').slice(1);
+    return ORDER.find(k => HASH[k] === h) || 'normal';
+  }
+  window.addEventListener('hashchange', () => { const id = fromHash(); if (id !== curId) load(id, false); });
+
+  load(fromHash(), false);
+  if (reduced) setPlay(false);
+  requestAnimationFrame(frame);
+})();
+</script>
+
+</body>
+</html>

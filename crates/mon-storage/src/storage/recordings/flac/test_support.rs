@@ -6,10 +6,11 @@ pub const COMPLETED_PLAN: &str = super::COMPLETED_PLAN;
 pub const PARTIAL_PLAN: &str = super::PARTIAL_PLAN;
 
 pub struct RecordingFixture {
-    _temp: tempfile::TempDir,
     pub storage: Storage,
     pub session: RecordingSession,
     pub base: PathBuf,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    _temp: tempfile::TempDir,
 }
 
 impl From<tests::Fixture> for RecordingFixture {

@@ -54,13 +54,63 @@ flowchart TD
 
 現在の固定版は1.100.1です。指定のない`stable`を使うと、手元だけが新しい版になり、CIと違う結果になります。
 
-Rust 1.100系では、Windowsの録音ヘルパーがRustの静的ライブラリをリンクするために`synchronization.lib`が必要です。[CMake定義](../../probes/windows-capture/CMakeLists.txt)でリンク先を指定しています。[macOSの所有エンジン検査](../../crates/mon-processing/src/local_engine/guard_test_executable.rs)と[Rustテストのキャッシュ整理](../../tools/mon_rust_tests.py)は、旧配置の`debug/deps`と、1.100系の`debug/build/<パッケージ>/<ハッシュ>/out`の両方を扱います。
+Rust 1.100系では、Windowsの録音ヘルパーがRustの静的ライブラリをリンクするために`synchronization.lib`が必要です。[CMake定義](../../probes/windows-capture/CMakeLists.txt)でリンク先を指定しています。[macOSの所有エンジン検査](../../crates/mon-processing/src/local_engine/guard_test_executable.rs)は、旧配置の`debug/deps`と、1.100系の`debug/build/<パッケージ>/<ハッシュ>/out`の両方を扱います。
 
 版を上げる場合は、互換性への対応と次の更新を同じPRで行い、Desktop platform validationの`full`で確認します。
 
 1. `rust-toolchain.toml`の`channel`を更新します。
 2. `.github/workflows/`で`dtolnay/rust-toolchain`を使う箇所の`toolchain`を同じ版へ揃え、入力を受け取るActionの固定コミットを確認します。`rust-toolchain.toml`はワークフローの指定より優先されるため、片方だけを変えると指定と実際の版が食い違います。[設定の一致を確かめるテスト](../../tests/test_mon_rust_toolchain.py)で検出できます。
 3. この節の固定版と互換性の記述を更新します。
+
+## 静的解析（clippy・ESLint・ruff）
+
+Rust・TypeScript・Pythonに、各言語の標準の静的解析を入れています。警告はすべて失敗として扱います。警告を残したままマージしません。
+
+| 言語 | ツール | 版の固定 | 設定 | 手元での実行 | CIでの実行 |
+| --- | --- | --- | --- | --- | --- |
+| Rust | clippy | [`rust-toolchain.toml`](../../rust-toolchain.toml)の`components`（Rustの版と同じ） | [`Cargo.toml`](../../Cargo.toml)の`[workspace.lints.clippy]` | `make lint-rust` | `native`ジョブの`Rust lint (clippy)`と`Rust lint (clippy, product build)`（WindowsとmacOSの両方） |
+| TypeScript | ESLint（`@eslint/js`と`typescript-eslint`の推奨設定） | [`app/package.json`](../../app/package.json)の`devDependencies`（範囲指定なし）と`package-lock.json` | [`app/eslint.config.mjs`](../../app/eslint.config.mjs) | `make lint-app`（`npm --prefix app run lint`） | `browser`ジョブの`Frontend lint, tests and build` |
+| Python | ruff | [`tools/requirements-lint.txt`](../../tools/requirements-lint.txt)（版とハッシュ） | [`ruff.toml`](../../ruff.toml) | `make lint-python` | `python`ジョブの`Python lint (ruff)` |
+
+`make lint`は3つをまとめて実行します。
+
+Rustの[`clippy.toml`](../../clippy.toml)は、ファイルのChangeTime（`ctime`）を読む関数を`disallowed-methods`で禁止します。ChangeTimeは内容を変えない操作でも進むため、変更の判定に使いません（[判定の方針](../spec/storage.md)）。ChangeTimeだけを進めたファイルを作るテスト用の道具（`mon-native`の`change_time`）のように、どうしても必要な箇所だけ、理由を添えた局所の`allow`にします。
+
+### 手元での実行
+
+```sh
+# Rust: rust-toolchain.toml の版で、clippy も一緒に入ります。
+# 1回目はテストを含む全対象、2回目は製品の構成（test-support なし）です。
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo clippy --workspace --locked -- -D warnings
+
+# TypeScript: npm ci の後。
+npm ci --prefix app
+npm --prefix app run lint
+
+# Python: ハッシュを照合して導入します（仮想環境を推奨）。
+python3 -m pip install -r tools/requirements-lint.txt
+ruff check tools tests
+```
+
+警告が出たら、コードを直します。直せない例外は、規則ごと外さずに、理由を添えた局所の除外にします。
+
+### 規則と除外の方針
+
+- **Rust**：clippyの既定の規則と、コンパイラ自身の警告（未使用のimport・変数・コードなど）を対象にします。`[workspace.lints.clippy]`で対象外にしているのは次の3つです。理由は`Cargo.toml`のコメントにあります。`too_many_arguments`と`type_complexity`は設計の好みに属し、`chunks_exact_to_as_chunks`は録音・再生・変換の音声処理の書き換えが広く、clippyの自動修正がコンパイルできない書き換えを出すためです。
+- **Rustの除外の書き方**：`allow`は、その項目に付けます。WindowsとmacOSでは`cfg`が異なるため、片方のOSだけで出る警告があります。**警告を消すために、`cfg(test)`・`test-support`・OS別のコードを削除しません。** 別の構成で使われているimportやコードは、理由を添えた`#[allow(...)]`か、`#[cfg_attr(windows, allow(...))]`のように片方のOSだけの除外にします。試験用（`test`・`test-support`）でだけ使う項目は、製品の構成では未使用になります。`#[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]`のように、製品の構成だけの除外にします。型の幅がOSで違う値（例：`libc::S_IFMT`）のキャストは、一方で不要に見えても残して、`#[allow(clippy::unnecessary_cast)]`で除外します。`mon-capture-ffi`だけは、`missing_safety_doc`を対象外にしています。関数ごとの`# Safety`を足すと、生成するCヘッダー`include/mon_capture.h`と、それを使うSwiftの入力が変わるためです。
+- **TypeScript**：`@eslint/js`と`typescript-eslint`の`recommended`です。次の調整だけを加えています。テストは`any`を許し、`tests/**/*.js`のブラウザー用の断片は式文として評価されるため`no-unused-expressions`を外します。`src/**`は入力検証で制御文字を拒否する正規表現があるため`no-control-regex`を外します。先頭が`_`の未使用の変数・引数は、`tsc`の`noUnusedParameters`と同じく意図した無視とします。
+- **Python**：`E4`・`E7`・`E9`・`F`（従来の既定）と、flake8-bugbearの`B`です。1行に複数の文を書く`E701`・`E702`（このリポジトリの書き方）と、`zip`の`strict`を求める`B905`は対象外です。`sys.path`を調整してからimportするテストは、`ruff.toml`の`per-file-ignores`で`E402`をファイル単位で外しています。構文エラーも`E9`で検出するため、`python3 -m compileall`は使いません。
+
+### 版の更新
+
+どのツールも版を固定し、更新は依存の更新と同じように、専用のPRで行います。
+
+1. **clippy**：Rustの版と同じです。[Rustの版の固定](#rustの版の固定)の手順に従います。版を上げると新しい規則が増えるため、警告を直してから`channel`を更新します。
+2. **ESLint**：`app`で`npm install --save-dev --save-exact eslint@<版> @eslint/js@<版> typescript-eslint@<版> globals@<版>`を実行し、`package.json`と`package-lock.json`を一緒に更新します。`typescript-eslint`が対応する`typescript`と`eslint`の範囲、Nodeの版を確認します。
+3. **ruff**：`tools/requirements-lint.txt`の版と、PyPIの公開ファイル（全プラットフォームのwheelとsdist）のSHA-256を更新します。導入は`python3 -m pip install --require-hashes -r tools/requirements-lint.txt`で確かめます。
+
+どの更新でも、警告の件数が増えた箇所を直し、`make lint-rust`・`make lint-app`・`make lint-python`が通ることをPRで確かめます。
 
 ## Issue・PRの形式
 
@@ -100,10 +150,12 @@ PRは変更した経路の検査だけを実行します。最終ゲートは常
 | --- | --- |
 | 文書・エージェント向け説明と表示設定のみ | 文書・秘密情報・ワークフロー方針・最終ゲート |
 | フロントエンド | フロントエンド／両OSのブラウザー。確認済みの表示用CSSではCodeQLを省略 |
-| Rust・共通コア | 通常ネイティブ。保存・入力などの境界、または影響を絞れない変更では該当言語のCodeQL |
-| IPC契約・生成契約・プラットフォーム設定 | フロントエンドとネイティブ・該当言語CodeQL |
+| Rust・共通コア | 通常ネイティブと、影響する他言語（JS/TS・C/C++）のCodeQL。RustのCodeQLはPRでは実行せず、mainのpushと夜間で検査 |
+| IPC契約・生成契約・プラットフォーム設定 | フロントエンドとネイティブ・JS/TSのCodeQL |
 | Pythonツール・テスト | Python・Python CodeQL。native CIやruntimeの準備ツールでは対応するネイティブ検査も実行 |
-| 依存・ワークフロー・未分類ファイル | 関係する検査。未分類・ワークフローは全経路 |
+| 依存・ワークフロー・未分類ファイル | 関係する検査。未分類・ワークフローは全経路（CodeQLはRustとSwiftを除く） |
+
+PRではRustとSwiftのCodeQLを実行せず、mainのpushと夜間で検査します。言語の選び方は[DevSecOpsの検査と判定](devsecops.md#検査と判定)を参照してください。
 
 正本は[変更範囲判定](../../tools/mon_ci_scope.py)です。削除を含め、renameは削除＋追加として両方を判定します。アプリ同梱Markdown、第三者通知は文書だけの変更に分類しません。
 
@@ -113,45 +165,41 @@ PRでは、対応表に登録したフロントエンドの既存ファイルだ
 
 音声取り込みfixtureと第三者資料の3ディレクトリ（`model-licenses`・`notices`・`runtime-notices`）の案内用`README.md`、`evaluation/runs/.gitkeep`、worktreeの準備設定（ルートの`orca.yaml`・`.worktreeinclude`）も軽い検査だけを行います。ライセンス本文・通知index・モデル定義・実行スクリプトまで一括除外せず、未知のファイルは引き続き全経路を検査します。文書とコードが混在する変更はコード側の検査を維持し、手動fullは文書だけでも全件を実行します。
 
-通常Rustはライブラリのテストを最大2プロセス×4スレッドで実行します。0件のバイナリテスト・doctestのための追加コンパイルを省き、実行ファイルのリンクは正式パッケージ生成で確認します。全件検証のスレッド設定は維持します。
+通常Rustは、ワークスペースの全ライブラリを1回のCargoコマンドでビルドし、cargo-nextestで実行ファイルをまたいで最大8件を同時に実行します。PRでは、実行するのは[候補のクレート](#rustテストのクレート単位の選別)のテストだけです。0件のバイナリテスト・doctestのための追加コンパイルを省き、実行ファイルのリンクは正式パッケージ生成で確認します。全件検証の同時実行数はCPU数です。実行方法は[テストガイド](testing.md#通常重い検証全件の使い分け)を参照してください。
 
 通常ネイティブ検証でも、macOSのSwift検査とWindowsの録音ヘルパーのCMake・CTestを実行します。WindowsのBluetooth再接続・停止待ち・単一WAVの回帰検査はPR段階で必須とし、推論資材やインストーラーを準備する全件検証まで先送りしません。
 
 mainのコード変更では、[Main build](../../.github/workflows/main-validation.yml)が両OSのネイティブquick全体、Swift／Windows録音ヘルパー、全ブラウザー、Node・Pythonを検査します。[Main security validation](../../.github/workflows/main-security.yml)は同じSHAで全言語のCodeQLと全依存検査を並行して実行し、別の実行結果を記録します。文書だけの変更では文書・方針・秘密情報などを軽量に検査します。
 
-[Desktop full validation](../../.github/workflows/desktop-daily.yml)は毎日03:20（日本時間）に、同じmainのSHAでネイティブ全件、Swift合成、代表モデル、所有境界、全ブラウザーと全セキュリティ検査を実行します。夜間はインストーラー作成・署名を省き、手動実行では従来のQAパッケージ検査を使えます。夜間の失敗や未実行を調べるときは、Actionsに表示された対象SHAと直近の成功日時を確認し、同じSHAで失敗箇所を再現して、PRの検査選択と照合します。
+[Desktop full validation](../../.github/workflows/desktop-daily.yml)は毎日03:20（日本時間）に、同じmainのSHAでネイティブ全件、Swift合成、代表モデル、所有境界、全ブラウザーと全セキュリティ検査を実行します。夜間はインストーラー作成・署名を省き、手動実行では従来のQAパッケージ検査を使えます。mainの定期実行と手動実行でWindowsの推論ランタイムを新しくビルドした場合は、全件検証の成功後に[来歴付きのキャッシュ](testing.md)を保存します。夜間の失敗や未実行を調べるときは、Actionsに表示された対象SHAと直近の成功日時を確認し、同じSHAで失敗箇所を再現して、PRの検査選択と照合します。
 
 Actionsの**Desktop platform validation → Run workflow**では`quick`／`full`を選びます。既定は`full`で、QAインストーラー・MSIXの内容検証を含みます。この診断用実行はバイナリを配布せず、JSON証跡と診断を残します。ローカルのコマンド・分類は[テストガイド](testing.md)を参照してください。
 
-### Rustテストのクレート単位の選別（記録と照合）
+### Rustテストのクレート単位の選別
 
-PRの**Desktop platform validation**は、変更したクレートと、それに依存するクレートを「候補」として計算し、記録します。**この記録でテストは省略しません。** ネイティブの対象になったPRは、これまでどおり両OSで全クレートのquickを実行し、`CI gate`の判定も変わりません。候補による省略は、記録を照合して選び漏れがないことを確かめたあと、別のPRで有効にします。main、夜間、手動実行、リリース候補では記録しません。
+PRの**Desktop platform validation**は、変更したクレートと、それに依存するクレートを「候補」として計算します。ネイティブのquickは、ワークスペース全体を1回でビルドしたうえで、候補のクレートのテストだけを実行します。ビルドを絞らないのは、`-p`で絞ると依存のfeature（例：synの`fold`）が変わり、mainが保存した依存のキャッシュが使えなくなるためです。候補以外のクレートのテストは、mainのpushと夜間で確認します。main、夜間、手動実行、リリース候補は選別せず、全クレートのquick（夜間とリリース候補は全件）を実行します。
 
-候補を絞るのは、差分がワークスペースのライブラリクレートの`src/`配下の通常のRustソースだけの場合です。追加・削除・移動は、旧パスと新パスの両方の所有クレートを数えます。逆依存は`cargo metadata`の通常・dev・build・optionalの依存と、全OSの`cfg`の依存を合わせてたどり、両OSで同じ候補を使います。次の場合は候補を作らず、全クレートとして記録します。
+候補を絞るのは、差分がワークスペースのライブラリクレートの`src/`配下の通常のRustソースだけの場合です。追加・削除・移動は、旧パスと新パスの両方の所有クレートを数えます。逆依存は`cargo metadata`の通常・dev・build・optionalの依存と、全OSの`cfg`の依存を合わせてたどり、両OSで同じ候補を使います。次の場合は候補を作らず、全クレートを実行します。
 
 - ルートやメンバーの`Cargo.toml`、`Cargo.lock`、`rust-toolchain.toml`、`.cargo/`、`build.rs`、CIの定義と工具、資材やfixtureなど、通常のソース以外を含む変更
 - クレートの外、バイナリのソース、ライブラリを持たないクレートの変更
 - 変更したソースで、`include!`・`include_str!`・`#[path]`・`CARGO_MANIFEST_DIR`・クレート外を指すパスの記述が増減または変化した場合
 - 差分やCargoのメタデータを取得できない場合、依存表に未知の辺がある場合、確認していないCargoのtargetがある場合
 
-判定の正本は[候補の計算](../../tools/mon_ci_rust_scope.py)、実行結果の記録は[記録の工具](../../tools/mon_ci_rust_shadow.py)です。Cargoの依存表に現れない入力を補うため、PRではネイティブの対象になるRustソースの変更でPythonの工具テストとNodeのテストも実行し、`.cargo/`などの共通ビルド設定の変更ではブラウザーも実行します。Rustが読み込む`app/tests/fixtures/`・`tests/contracts/`・`tests/fixtures/`の変更（案内用の文書を除く）は、ネイティブも実行します。
+実行する側（[ネイティブ検査の工具](../../tools/mon_ci_native_tests.py)）は、計画を次の場合に使わず、全クレートを実行して、ログに`Running every package: <理由>`を出します。計画がテスト対象のコミットのものでない場合、JSONが壊れている場合、候補がワークスペースのライブラリにない場合です。絞った場合は、nextestの一覧が「候補のクレートのquick」と一致することを実行前に確かめ、違えば失敗します。候補のquickのテストが0件でも成功します。
+
+判定の正本は[候補の計算](../../tools/mon_ci_rust_scope.py)です。Cargoの依存表に現れない入力を補うため、PRではネイティブの対象になるRustソースの変更でPythonの工具テストとNodeのテストも実行し、`.cargo/`などの共通ビルド設定の変更ではブラウザーも実行します。Rustが読み込む`app/tests/fixtures/`・`tests/contracts/`・`tests/fixtures/`の変更（案内用の文書を除く）は、ネイティブも実行します。
 
 | 記録 | 場所 | 内容 |
 | --- | --- | --- |
-| 候補の計画 | `changes`ジョブのサマリー「Rust quick shadow plan」と、成果物`rust-shadow-plan-attempt-*`の`plan.json` | 比較元と実行したSHA、差分、`selection`（`candidates`／`all`／`not-applicable`）と理由、変更クレート、候補、依存グラフ |
-| 照合の結果 | 各OSのnativeジョブのサマリー「Rust quick shadow」と、成果物`rust-tests-<OS>`の`shadow.json` | テスト実行ファイルごとのpackage、target、features、候補かどうか、テスト名と結果（`passed`／`failed`／`ignored`／`heavy`／`not-run`）、heavyとして除いた分類規則 |
+| 候補の計画 | `changes`ジョブのサマリー「Rust quick test selection」 | 比較元と実行したSHA、`selection`（`candidates`／`all`／`not-applicable`）と理由、候補 |
+| 実行したクレート | 各OSのnativeジョブのサマリー「Rust quick tests — <OS>」と、成果物`rust-tests-<OS>`の時間のJSON（`rustSelection`） | 絞ったか、実行したクレート、理由 |
 
-照合は次の順で確認します。
-
-1. `selection`が`candidates`で、`comparable`が`true`の実行を比較の対象にします。`false`は、全クレート扱い、ビルドの失敗、失敗による打ち切り、計画と実行した対象の不一致（`missingTargets`・`unexpectedTargets`）などで、全体を比較できないことを示します。
-2. `outsideCandidateFailures`に候補外の失敗があれば、選び漏れの退行の候補です。`test`が空の項目は、テスト名を出さずにプロセスが失敗したことを示します。同じSHAで再現し、不安定なテストや環境の失敗と区別します。`comparable`が`false`でも、この一覧は確認します。
-3. 全件が成功した実行だけでは、選び漏れがないことは示せません。期待する逆依存がすべて候補になることは、[候補の自動テスト](../../tests/test_mon_ci_rust_scope.py)でも確認します。
-
-記録の作成に失敗しても、テストの内容と成否は変わりません。その場合はサマリーや成果物の欠落、ログの`[rust-shadow]`で確認します。
+選び漏れは、mainのpushのMain build（全クレートのquick）と夜間（全件）で見つけます。PRが通ったのにmainで候補外のテストが失敗した場合は、候補の計算の退行として、その変更の形を[候補の自動テスト](../../tests/test_mon_ci_rust_scope.py)に加えます。
 
 ## 文書を同じPRで更新する
 
-開発フローの正本はこの文書、資格情報とGitHub設定の正本は[DevSecOps運用](devsecops.md)です。OS固有の配布処理は各配布ガイドを参照します。PRに更新先または不要の理由を書きます。CIはOKF形式、リンク・アンカー、参照先、目次到達性を検査し、実装との意味の一致は担当者が確認します。
+開発フローの正本はこの文書、資格情報とGitHub設定の正本は[DevSecOps運用](devsecops.md)です。OS固有の配布処理は各配布ガイドを参照します。PRに更新先または不要の理由を書きます。CIはOKF形式、リンク・アンカー（[lychee](devsecops.md#文書のリンク検査)）、参照先、目次到達性を検査し、実装との意味の一致は担当者が確認します。
 
 ## Releases画面でバージョンタグを管理する
 

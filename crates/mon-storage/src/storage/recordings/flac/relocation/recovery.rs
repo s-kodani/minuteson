@@ -33,12 +33,16 @@ impl Facts {
 
 // No Deserialize and private fields: only admitted aliases plus current input
 // inspection can mint this. It cannot authorize a guessed output or old consent.
+// 試験用（test・test-support）でだけ使う。製品の構成では使われない。
+#[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
 pub(in crate::storage::recordings) struct RecoveryRebind {
     plan_hash: String,
     facts: Facts,
     document: Option<Identity>,
 }
 impl RecoveryRebind {
+    // 試験用（test・test-support）でだけ使う。製品の構成では使われない。
+    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     pub(in crate::storage::recordings) fn verify_document_before_conversion(
         &self,
         directory: &Directory,
@@ -59,12 +63,16 @@ impl RecoveryRebind {
     pub(in crate::storage::recordings) fn input_hash(&self) -> &str {
         &self.facts.input_hash
     }
+    // 試験用（test・test-support）でだけ使う。製品の構成では使われない。
+    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     pub(in crate::storage::recordings) fn verify_plan(&self, bytes: &[u8]) -> Result<(), String> {
         if hash(bytes) != self.plan_hash {
             return Err("部分救出の承認した元の変換計画が変更されています".into());
         }
         Ok(())
     }
+    // 試験用（test・test-support）でだけ使う。製品の構成では使われない。
+    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     pub(in crate::storage::recordings) fn require_document(
         &self,
         directory: &Directory,

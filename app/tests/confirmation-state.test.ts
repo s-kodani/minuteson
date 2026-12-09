@@ -9,11 +9,13 @@ test("speaker selection remains editable only until acceptance and the latest ch
   let release!: () => void;
   const result = c.request({}, null, null, { ...options(async value => { accepted.push(value); await new Promise<void>(resolve => { release = resolve; }); }), speakerCount: null, onSpeakerCountChange: value => selected.push(value) });
   const id = c.getSnapshot()!.id;
-  for (const invalid of [0, 101, 1.5, NaN]) c.setSpeakerCount(id, invalid);
+  for (const invalid of [0, 51, 1.5, NaN]) c.setSpeakerCount(id, invalid);
+  c.setSpeakerCount(id, 50); assert.equal(c.getSnapshot()!.speakerCount, 50);
+  c.setSpeakerCount("stale", 3); c.setSpeakerCount(id, null); assert.equal(c.getSnapshot()!.speakerCount, null);
   c.setSpeakerCount("stale", 3); assert.equal(c.getSnapshot()!.speakerCount, null);
   c.setSpeakerCount(id, 5); assert.equal(c.getSnapshot()!.speakerCount, 5);
   const execution = c.execute(id); c.setSpeakerCount(id, 7); await c.execute(id);
-  assert.deepEqual(selected, [5]); assert.deepEqual(accepted, [5]); assert.equal(c.getSnapshot()!.speakerCount, 5);
+  assert.deepEqual(selected, [50, null, 5]); assert.deepEqual(accepted, [5]); assert.equal(c.getSnapshot()!.speakerCount, 5);
   release(); await execution; assert.equal(await result, "completed");
 });
 test("cancelled speaker selection can be reused without starting work and automatic is explicit null", async () => {

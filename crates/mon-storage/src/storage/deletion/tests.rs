@@ -1,13 +1,18 @@
 use super::database::*;
 use crate::storage::{current_minutes_fixture as minutes_fixture, Storage};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 use rusqlite::{config::DbConfig, params, Connection};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 use std::cell::Cell;
 
 pub(super) struct Fixture {
-    pub(super) _root: tempfile::TempDir,
     pub(super) storage: Storage,
     pub(super) meeting: String,
     pub(super) other: String,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    pub(super) _root: tempfile::TempDir,
 }
 impl Fixture {
     pub(super) fn new() -> Self {
@@ -449,8 +454,9 @@ fn operation_state(db: &Connection, operation: &str) -> String {
 }
 
 #[test]
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn deletion_database_purge_removes_unique_text_from_database_and_wal_without_removing_other_rows() {
+    #[cfg(unix)]
     use std::os::unix::fs::MetadataExt;
     let f = Fixture::new();
     let path = f._root.path().join("meetings.sqlite3");
@@ -478,7 +484,7 @@ fn deletion_database_purge_removes_unique_text_from_database_and_wal_without_rem
     drop(db);
     let scope = f.scope();
     let operation = f.consent(&scope);
-    let original = std::fs::metadata(&path).unwrap();
+    let original = crate::native_fs::metadata(&path).unwrap();
     let db = f.storage.connection.lock().unwrap();
     erase_confirmed_rows(
         &db,
@@ -512,7 +518,7 @@ fn deletion_database_purge_removes_unique_text_from_database_and_wal_without_rem
         other
     );
     assert_eq!(count(&db, "model_packages"), 1);
-    let after = std::fs::metadata(&path).unwrap();
+    let after = crate::native_fs::metadata(&path).unwrap();
     assert_eq!((original.dev(), original.ino()), (after.dev(), after.ino()));
     assert_eq!(
         db.query_row("PRAGMA freelist_count", [], |r| r.get::<_, i64>(0))
@@ -845,7 +851,7 @@ fn deletion_database_purge_refuses_active_other_meeting_work_before_completion()
 }
 
 #[test]
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[ignore = "subprocess fixture; invoked by the deletion SIGKILL test"]
 fn deletion_checkpoint_child_fixture() {
     let base = std::path::PathBuf::from(std::env::var("MON_DELETE_TEST_BASE").unwrap());
@@ -876,11 +882,10 @@ fn deletion_checkpoint_child_fixture() {
 }
 
 #[test]
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn deletion_sigkill_during_rows_after_commit_after_vacuum_and_after_completion_recovers_safely() {
     use super::completion;
     use crate::storage::test_support::never_cancelled as check;
-    use std::os::unix::process::ExitStatusExt;
     for phase in ["rowsErased", "rowsCommitted", "vacuumed", "completed"] {
         let base = tempfile::tempdir().unwrap();
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
@@ -909,7 +914,7 @@ fn deletion_sigkill_during_rows_after_commit_after_vacuum_and_after_completion_r
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         child.kill().unwrap();
-        assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+        assert!(mon_native::test_support::was_killed(child.wait().unwrap()));
         let (path, operation, scope, other): (std::path::PathBuf, String, Scope, String) =
             serde_json::from_slice(&std::fs::read(ready).unwrap()).unwrap();
         assert!(path
@@ -942,4 +947,102 @@ fn deletion_sigkill_during_rows_after_commit_after_vacuum_and_after_completion_r
         assert!(storage.get_meeting(&other).unwrap().is_some());
         assert!(storage.get_meeting(&scope.meeting_id).unwrap().is_none());
     }
+}
+
+#[test]
+fn deleting_a_meeting_removes_its_tag_links_and_only_the_tags_nobody_else_uses() {
+    let f = Fixture::new();
+    f.storage.add_meeting_tag(&f.meeting, "共有").unwrap();
+    f.storage
+        .add_meeting_tag(&f.meeting, "この会議だけ")
+        .unwrap();
+    f.storage.add_meeting_tag(&f.other, "共有").unwrap();
+    let scope = f.scope();
+    // タグの関連は、削除範囲の表の一覧（確認済みの同意の内容）を変えない。
+    assert!(scope.tables.iter().all(|table| !table.name.contains("tag")));
+    let operation = f.consent(&scope);
+    let db = f.storage.connection.lock().unwrap();
+    erase_confirmed_rows(
+        &db,
+        &operation,
+        &scope,
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
+    assert_eq!(count(&db, "meeting_tags"), 1);
+    let kept: (String, String) = db
+        .query_row(
+            "SELECT m.meeting_id,t.name FROM meeting_tags m JOIN tags t ON t.tag_key=m.tag_key",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(kept, (f.other.clone(), "共有".to_owned()));
+    assert_eq!(count(&db, "tags"), 1);
+    let orphans: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM tags WHERE tag_key NOT IN (SELECT tag_key FROM meeting_tags)",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(orphans, 0);
+}
+
+#[test]
+fn a_meeting_under_deletion_refuses_tag_changes() {
+    let f = Fixture::new();
+    f.storage.add_meeting_tag(&f.meeting, "既存").unwrap();
+    {
+        let db = f.storage.connection.lock().unwrap();
+        crate::storage::meeting_access::install(&db).unwrap();
+        db.execute(
+            "INSERT INTO temp.mon_meeting_deletion_guard VALUES(?1,0)",
+            params![f.meeting],
+        )
+        .unwrap();
+    }
+    for error in [
+        f.storage.add_meeting_tag(&f.meeting, "削除中").unwrap_err(),
+        f.storage
+            .remove_meeting_tag(&f.meeting, "既存")
+            .unwrap_err(),
+    ] {
+        assert!(error.contains("削除"), "{error}");
+    }
+    // ほかの会議には、引き続き付けられる。
+    f.storage.add_meeting_tag(&f.other, "別の会議").unwrap();
+}
+
+#[test]
+fn change_time_only_update_is_not_a_change_and_old_proofs_still_load() {
+    use crate::storage::deletion::fs::{NativeProof as _, Proof};
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("audio.flac");
+    std::fs::write(&path, b"audio").unwrap();
+    let read = || Proof::read(&crate::native_fs::symlink_metadata(&path).unwrap()).unwrap();
+    let before = read();
+
+    mon_native::change_time::advance(&path);
+    assert_eq!(read(), before);
+
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    std::fs::write(&path, b"other audio").unwrap();
+    assert_ne!(read(), before);
+
+    // Deletion proofs saved by an earlier version carry the change time. They
+    // are read, reproduced for checks against the saved record, rewritten
+    // without it, and other unknown fields stay rejected.
+    let mut old = serde_json::to_value(&before).unwrap();
+    assert!(old.get("changeSeconds").is_none() && old.get("changeNanos").is_none());
+    old["changeSeconds"] = serde_json::json!(8);
+    old["changeNanos"] = serde_json::json!(9);
+    let mut loaded: Proof = serde_json::from_value(old.clone()).unwrap();
+    assert_eq!(loaded, before);
+    assert_eq!(serde_json::to_value(&loaded).unwrap(), old);
+    loaded.drop_retired();
+    let rewritten = serde_json::to_value(&loaded).unwrap();
+    assert!(rewritten.get("changeSeconds").is_none() && rewritten.get("changeNanos").is_none());
+    old["changedAt"] = serde_json::json!(1);
+    assert!(serde_json::from_value::<Proof>(old).is_err());
 }

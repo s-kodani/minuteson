@@ -17,11 +17,12 @@ fn helper() -> PathBuf {
 }
 
 struct DriftFixture {
-    _temp: tempfile::TempDir,
     storage: Storage,
     session: String,
     meeting: String,
     directory: PathBuf,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    _temp: tempfile::TempDir,
 }
 impl DriftFixture {
     fn new() -> Self {
@@ -196,7 +197,9 @@ fn windows_finalization_requires_exact_single_wav_ownership_and_verified_receipt
 
 #[test]
 fn windows_finalization_preserves_verified_pcm_when_descriptive_metadata_is_damaged() {
-    use sha2::{Digest, Sha256};
+    // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+    #[allow(unused_imports)]
+    use sha2::Digest;
     for problem in [
         "missing_marker",
         "unknown_marker",
@@ -858,12 +861,7 @@ fn synthetic_recording_result(
         target_application_identity: None,
     };
     let session = storage
-        .prepare_recording_with_speaker_counts(
-            &meeting.id,
-            &config,
-            &Uuid::new_v4().to_string(),
-            &Default::default(),
-        )
+        .prepare_recording(&meeting.id, &config, &Uuid::new_v4().to_string())
         .unwrap();
     let output = storage
         .root()
@@ -1078,12 +1076,7 @@ fn windows_capture_stop_restores_current_audio_without_capture_history() {
         target_application_identity: None,
     };
     let session = store
-        .prepare_recording_with_speaker_counts(
-            &meeting.id,
-            &config,
-            &Uuid::new_v4().to_string(),
-            &Default::default(),
-        )
+        .prepare_recording(&meeting.id, &config, &Uuid::new_v4().to_string())
         .unwrap();
     let output = store
         .root()
@@ -1502,12 +1495,7 @@ fn windows_saved_speech_runs_transcription_diarization_and_minutes() {
         target_application_identity: None,
     };
     let session = store
-        .prepare_recording_with_speaker_counts(
-            &meeting.id,
-            &config,
-            &Uuid::new_v4().to_string(),
-            &Default::default(),
-        )
+        .prepare_recording(&meeting.id, &config, &Uuid::new_v4().to_string())
         .unwrap();
     let output = store
         .root()
@@ -1555,6 +1543,19 @@ fn windows_saved_speech_runs_transcription_diarization_and_minutes() {
         eprintln!("Flow: {} {:?}", f.stage, f.error_message)
     })
     .unwrap();
+    // 文字起こしを公開した後に、「話者分離を実行」と同じ受付をする。
+    assert!(store.load_current_analysis(&meeting.id).unwrap().is_some());
+    let request = crate::storage::analysis_flows::regeneration::SeparationRequest {
+        meeting_id: meeting.id.clone(),
+        operation_id: Uuid::new_v4().to_string(),
+        expected: store.regeneration_admission(&meeting.id).unwrap(),
+        num_speakers: None,
+    };
+    crate::analysis_flow::separate(&store, &request, &|| false).unwrap();
+    crate::analysis_flow::advance(&store, &|| false, &|f| {
+        eprintln!("Flow: {} {:?}", f.stage, f.error_message)
+    })
+    .unwrap();
     let job = store.acquire_local_inference_job().unwrap().unwrap();
     assert_eq!(job.kind, "diarization");
     crate::diarization::process(&store, &job.id, &|| false, &|j| {
@@ -1562,10 +1563,13 @@ fn windows_saved_speech_runs_transcription_diarization_and_minutes() {
     })
     .unwrap()
     .unwrap();
-    crate::analysis_flow::advance(&store, &|| false, &|f| {
-        eprintln!("Flow: {} {:?}", f.stage, f.error_message)
-    })
-    .unwrap();
+    for flow in store.ready_analysis_flows().unwrap() {
+        store
+            .publish_regenerated_flow(&meeting.id, &flow.id, flow.lock_version, None, || {
+                crate::analysis_flow::prepare_followup(&store)
+            })
+            .unwrap();
+    }
     let current = store.load_current_analysis(&meeting.id).unwrap().unwrap();
     assert!(!current.utterances.is_empty());
     let preferences = store.minutes_preferences().unwrap().payload.standard;

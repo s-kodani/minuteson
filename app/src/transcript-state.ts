@@ -18,6 +18,8 @@ export interface RecognitionReviewRange { trackId: string; startUs: number; endU
 export interface Analysis {
   speakerColorKeys?: Record<string, string>;
   reviewRanges?: RecognitionReviewRange[];
+  /** false は話者分離をしていない会議。話者の欄と話者一覧を出さない。 */
+  speakersSeparated?: boolean;
   id: string; meetingId: string; contentHash: string;
   speakers: Speaker[]; utterances: Utterance[];
 }

@@ -5,7 +5,7 @@ use crate::storage::{
 };
 use crate::voice::{self, Window};
 use std::collections::BTreeMap;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 pub use crate::storage::speaker_completion::{Decision, Plan, Target, ALGORITHM};
 
@@ -310,6 +310,22 @@ pub fn after_analysis(storage: &Storage, _meeting: &str) -> Result<(), String> {
     storage.drain_post_analysis(&|| false)
 }
 
+pub fn after_success(
+    context: &JobContext<'_>,
+    notify: impl FnOnce(&str),
+) -> Result<(), crate::analysis_worker::runners::FollowUpError> {
+    use crate::analysis_worker::runners::FollowUpError;
+    notify(context.meeting_id());
+    context
+        .completion_result()
+        .drain_follow_up()
+        .map_err(|detail| FollowUpError {
+            category: "voice_matching",
+            detail,
+            message: None,
+        })
+}
+
 #[cfg(test)]
 mod nearest_tests {
     use super::*;
@@ -345,7 +361,7 @@ mod nearest_tests {
     }
     #[test]
     fn body_only_review_uses_only_similarity_and_margin() {
-        let mut t = target();
+        let t = target();
 
         let refs = BTreeMap::from([
             ("a".into(), vec![1., 0., 0.]),
@@ -380,20 +396,4 @@ mod nearest_tests {
                 .needs_review
         );
     }
-}
-
-pub fn after_success(
-    context: &JobContext<'_>,
-    notify: impl FnOnce(&str),
-) -> Result<(), crate::analysis_worker::runners::FollowUpError> {
-    use crate::analysis_worker::runners::FollowUpError;
-    notify(context.meeting_id());
-    context
-        .completion_result()
-        .drain_follow_up()
-        .map_err(|detail| FollowUpError {
-            category: "voice_matching",
-            detail,
-            message: None,
-        })
 }

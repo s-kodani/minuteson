@@ -37,15 +37,13 @@ impl NativeProof for Identity {
 }
 impl NativeProof for Proof {
     fn read(m: &Metadata) -> Result<Self, String> {
-        Ok(Self {
-            identity: Identity::read(m)?,
-            size: m.len(),
-            links: m.nlink(),
-            modified_seconds: m.mtime(),
-            modified_nanos: m.mtime_nsec(),
-            change_seconds: m.ctime(),
-            change_nanos: m.ctime_nsec(),
-        })
+        Ok(Self::new(
+            Identity::read(m)?,
+            m.len(),
+            m.nlink(),
+            m.mtime(),
+            m.mtime_nsec(),
+        ))
     }
 }
 trait WindowsIdentity {
@@ -123,6 +121,9 @@ impl Directory {
             return Err("管理領域の実体・親フォルダーが変更されています".into());
         }
         Ok(())
+    }
+    pub(super) fn path(&self) -> &Path {
+        &self.path
     }
     pub(super) fn verify_identity(&self, id: &Identity) -> Result<(), String> {
         self.verify()?;

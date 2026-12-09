@@ -7,7 +7,9 @@ use mon_core::operation::MaintenanceAdmission;
 use mon_models::{compatibility::CheckState, placement::CatalogEntry};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
+use sha2::Digest;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -39,13 +41,13 @@ impl Job {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Pending {
     before: Proof,
     staged: Option<Proof>,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Journal {
     version: u32,
@@ -58,6 +60,17 @@ struct Journal {
     job: Option<Job>,
 }
 impl Journal {
+    /// Before this record is rewritten.
+    fn drop_retired(&mut self) {
+        self.source.drop_retired();
+        self.keeper.drop_retired();
+        if let Some(pending) = &mut self.pending {
+            pending.before.drop_retired();
+            if let Some(staged) = &mut pending.staged {
+                staged.drop_retired();
+            }
+        }
+    }
     fn complete(&self) -> bool {
         self.next == self.steps()
     }
@@ -91,7 +104,7 @@ impl Journal {
             || !self.keeper.placed
             || self.source.storage_root != self.keeper.storage_root
             || self.source.database != self.keeper.database
-            || self.source.models_root != self.keeper.models_root
+            || self.source.models_root.registered()? != self.keeper.models_root.registered()?
             || self.source.active_jobs != 0
             || self
                 .source
@@ -202,22 +215,15 @@ fn save(
 ) -> Result<(), String> {
     active(storage, lease, check)?;
     journal.validate()?;
-    let json = serde_json::to_string(journal).map_err(|e| e.to_string())?;
+    let mut written = journal.clone();
+    written.drop_retired();
+    let json = serde_json::to_string(&written).map_err(|e| e.to_string())?;
     if json.len() > MAX_JOURNAL {
         return Err("モデル整理記録が上限を超えています".into());
     }
     let db = storage.connection.observed_lock()?;
     let old = read(&db, &journal.source.record.package_id)?;
-    if old
-        .as_ref()
-        .map(serde_json::to_string)
-        .transpose()
-        .map_err(|e| e.to_string())?
-        != previous
-            .map(serde_json::to_string)
-            .transpose()
-            .map_err(|e| e.to_string())?
-    {
+    if old.as_ref() != previous {
         return Err("モデル整理の保存状態が変更されています".into());
     }
     scope(storage, &db, journal, check)?;
@@ -264,7 +270,7 @@ fn scope(
     // Keep all verified keeper bytes pinned on Windows; elsewhere check its
     // unchanged object metadata here, with full hashes on every new attempt.
     let models = Directory::root(Path::new(&j.models_root))?;
-    models.verify_identity(&j.keeper.models_root)?;
+    super::verify_model_folder(&models, &j.keeper.models_root)?;
     let keeper = models
         .child(&j.keeper.record.package_id)?
         .ok_or("保持するモデルがありません")?;
@@ -359,7 +365,8 @@ fn parent(models: &Directory, j: &Journal, relative: &str) -> Result<Option<Dire
     let package = models
         .child(&j.source.record.package_id)?
         .ok_or("整理するモデルがありません")?;
-    package.verify_identity(
+    super::verify_model_folder(
+        &package,
         &j.source.observations[0]
             .proof
             .as_ref()
@@ -383,7 +390,7 @@ fn parent(models: &Directory, j: &Journal, relative: &str) -> Result<Option<Dire
                 .and_then(|o| o.proof.as_ref())
                 .ok_or("整理対象の親記録がありません")?;
             let next = held.child(component)?.ok_or("整理対象の親がありません")?;
-            next.verify_identity(&expected.identity)?;
+            super::verify_model_folder(&next, &expected.identity)?;
             held = next;
         }
     }
@@ -419,7 +426,7 @@ fn verify_remaining(
         scope(storage, &db, j, check)?;
     }
     let models = Directory::root(Path::new(&j.models_root))?;
-    models.verify_identity(&j.source.models_root)?;
+    super::verify_model_folder(&models, &j.source.models_root)?;
     let mut actual: BTreeMap<String, Observation> =
         super::present_inventory(&models, &j.source.record, check)?
             .into_iter()
@@ -469,15 +476,14 @@ fn verify_remaining(
         let a = actual.get(&path).ok_or("整理対象が消失しました")?;
         let proof = a.proof.as_ref().ok_or("整理対象の実体がありません")?;
         let same = if o.entry.directory {
-            proof.identity == expected.identity
-        } else if i == j.next
-            && j.pending.as_ref().is_some_and(|p| p.staged.is_none())
-            && path.ends_with(&j.reserved(i))
-        {
-            proof.matches_after_rename(expected)
+            proof.identity.registered()? == expected.identity.registered()?
         } else {
-            proof == expected
+            super::same_but_permission(expected, proof)
         };
+        mon_models::placement::files::require_closed_to_writers(&crate::native_fs::join(
+            models.path(),
+            &path,
+        ))?;
         if a.entry.directory != o.entry.directory
             || !same
             || !o.entry.directory && a.entry.sha256 != o.entry.sha256
@@ -508,7 +514,9 @@ fn run_legacy(
         check,
         false,
     )?;
-    if keeper.record != j.keeper.record || keeper.observations != j.keeper.observations {
+    if keeper.record != j.keeper.record
+        || !super::same_observations(&j.keeper.observations, &keeper.observations)
+    {
         return Err("保持するモデルの内容・実体が変わっています".into());
     }
     while let Some(o) = j.source.observations.iter().rev().nth(j.next).cloned() {
@@ -526,10 +534,11 @@ fn run_legacy(
         };
         let reserved = j.reserved(j.next);
         if j.pending.is_none() {
-            let before = observed(dir, &name, &o.entry, check)?;
-            if before.identity != o.proof.as_ref().unwrap().identity
-                || !o.entry.directory && Some(&before) != o.proof.as_ref()
-            {
+            let confirmed = o.proof.as_ref().unwrap();
+            // The record keeps the confirmed permission.
+            let mut before = observed(dir, &name, &o.entry, check)?;
+            before.identity.mode = confirmed.identity.mode;
+            if before.identity != confirmed.identity || !o.entry.directory && before != *confirmed {
                 return Err("整理する実体が変わっています".into());
             }
             let mut next = j.clone();
@@ -543,16 +552,18 @@ fn run_legacy(
         let p = j.pending.clone().unwrap();
         if p.staged.is_none() {
             if dir.optional_kind(&name)?.is_some() {
-                if observed(dir, &name, &o.entry, check)? != p.before {
+                let current = observed(dir, &name, &o.entry, check)?;
+                if !super::matches_model_object(dir, &name, &p.before, &current)? {
                     return Err("整理直前に対象が変わりました".into());
                 }
                 active(storage, lease, check)?;
                 dir.rename_exclusive(&name, &reserved)?;
             }
-            let staged = observed(dir, &reserved, &o.entry, check)?;
-            if !staged.matches_after_rename(&p.before) {
+            let mut staged = observed(dir, &reserved, &o.entry, check)?;
+            if !super::matches_model_object(dir, &reserved, &p.before, &staged)? {
                 return Err("整理の予約実体が一致しません".into());
             }
+            staged.identity.mode = p.before.identity.mode;
             let mut next = j.clone();
             next.pending.as_mut().unwrap().staged = Some(staged);
             save(storage, &next, Some(j), lease, check)?;
@@ -561,11 +572,12 @@ fn run_legacy(
         if dir.optional_kind(&reserved)?.is_some() {
             verify_remaining(storage, j, check)?;
             let staged = j.pending.as_ref().unwrap().staged.as_ref().unwrap();
-            if observed(dir, &reserved, &o.entry, check)? != *staged {
+            let current = observed(dir, &reserved, &o.entry, check)?;
+            if !super::matches_model_object(dir, &reserved, staged, &current)? {
                 return Err("整理直前に予約実体が変わりました".into());
             }
             active(storage, lease, check)?;
-            dir.unlink_staged(&reserved, o.entry.directory, staged)?;
+            dir.unlink_staged(&reserved, o.entry.directory, &current)?;
         } else {
             dir.sync()?;
         }
@@ -724,7 +736,7 @@ pub fn execute(
                     &check,
                 )?;
                 if keeper.record != stored_keeper.record
-                    || keeper.observations != stored_keeper.observations
+                    || !super::same_observations(&stored_keeper.observations, &keeper.observations)
                 {
                     return Err("保持するモデルの内容・実体が変わっています".into());
                 }

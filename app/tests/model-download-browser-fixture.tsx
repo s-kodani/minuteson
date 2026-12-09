@@ -218,7 +218,7 @@ export const modelDownloadIPC = async (command: string, args: any) => {
 };
 mockIPC(modelDownloadIPC, { shouldMockEvents: true });
 function Fixture() {
-  const [locked, setLocked] = useState(false), [visible, setVisible] = useState(true), [busy, setBusy] = useState(false), [parent, setParent] = useState(false);
+  const [locked, setLocked] = useState(false), [visible, setVisible] = useState(true), [busy] = useState(false), [, setParent] = useState(false);
   f.setLocked = setLocked; f.setVisible = setVisible; f.setParent = setParent; f.busy = busy;
   const compact = new URLSearchParams(location.search).get("compact") === "1";
   return <main><ToastHost/><h1>モデル取得の合成検証</h1><button onClick={() => setVisible(value => !value)}>設定の表示切替</button><p>共有準備: {busy ? "操作中" : "待機"}</p>

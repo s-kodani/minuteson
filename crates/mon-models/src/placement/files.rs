@@ -44,6 +44,16 @@ pub fn directory_identity(file: &std::fs::File) -> Result<DirectoryIdentity, Str
     Ok(DirectoryIdentity([metadata.dev(), metadata.ino(), birth]))
 }
 
+/// Reject a managed model folder or file that someone else may change. Models are public
+/// downloads, so reading them is harmless; only substitution matters. Nothing is rewritten.
+pub fn require_closed_to_writers(path: &Path) -> Result<(), String> {
+    let metadata = mon_native::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    if mon_native::fs::others_can_write(&metadata) {
+        return Err("モデル配置先の実体・権限が不正です".into());
+    }
+    Ok(())
+}
+
 pub fn check_cancelled(cancelled: &impl Fn() -> bool) -> Result<(), String> {
     if cancelled() {
         Err("モデル配置を中断しました。未完了の配置は保全します".into())
@@ -138,5 +148,5 @@ pub fn copy_package(
     destination.sync()
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests;

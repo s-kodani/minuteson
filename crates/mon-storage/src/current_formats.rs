@@ -10,7 +10,7 @@ pub const VOICE: u32 = mon_contracts::JobKind::VoiceMatching.format();
 pub const COMPLETION: u32 = mon_contracts::JobKind::SpeakerCompletion.format();
 pub use mon_media::capture_manifest::{CAPTURE, LEGACY_CAPTURE};
 pub const TRANSCRIPT_DRAFT: u32 = 4;
-pub const BACKUP: u32 = 9;
+pub const BACKUP: u32 = 11;
 pub const OPTIMIZATION: u32 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +48,14 @@ pub fn job(kind: &str, parameters: &Value) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+pub fn optional<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+{
+    serde::Deserialize::deserialize(d)
 }
 
 #[cfg(test)]
@@ -118,12 +126,4 @@ mod tests {
             ).unwrap());
         });
     }
-}
-
-pub fn optional<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: serde::Deserialize<'de>,
-{
-    serde::Deserialize::deserialize(d)
 }

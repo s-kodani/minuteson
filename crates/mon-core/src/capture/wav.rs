@@ -1,5 +1,6 @@
 //! Single-WAV recording primitives. Native workers own acquisition, ordered
 //! delivery and durable IO; none of these state machines performs file IO.
+use super::waveform::{WaveformBins, WaveformSnapshot};
 use super::{limits, request::valid_owner};
 use crate::media::resampling::Filter;
 use serde::{Deserialize, Serialize};
@@ -316,6 +317,11 @@ pub struct LiveMixer {
     buffered_spans: usize,
     failed: bool,
     finished: bool,
+    /// WAV へ書いたフレームと省略した範囲の波形集計。WAV の内容には影響しない。
+    waveform: WaveformBins,
+    /// PC 音声を無音として時刻を進めた範囲 `[開始, 終了)`（ns）。時刻順で重ならない。
+    quiet: VecDeque<(i64, i64)>,
+    quiet_through: Option<i64>,
 }
 
 impl Default for LiveMixer {
@@ -335,6 +341,9 @@ impl LiveMixer {
             buffered_spans: 0,
             failed: false,
             finished: false,
+            waveform: WaveformBins::default(),
+            quiet: VecDeque::new(),
+            quiet_through: None,
         }
     }
 
@@ -570,7 +579,19 @@ impl LiveMixer {
     /// A barrier is sequenced after all PCM it covers, including converter
     /// tails. It is an observation of admitted data, not an OS timing promise.
     pub fn advance(&mut self, lane: u32, sequence: u64, through: i64) -> Result<(), &'static str> {
-        if self.failed || self.finished || lane > 1 || through < 0 {
+        self.advance_with_quiet(lane, sequence, through, false)
+    }
+
+    /// `quiet` なら、進めた範囲を再生のない区間として波形に残す。PC 音声の取得が接続中で、
+    /// 待っている音声がないことを録音側が確かめた場合だけ指定する。マイクには指定できない。
+    pub fn advance_with_quiet(
+        &mut self,
+        lane: u32,
+        sequence: u64,
+        through: i64,
+        quiet: bool,
+    ) -> Result<(), &'static str> {
+        if self.failed || self.finished || lane > 1 || through < 0 || (quiet && lane != 1) {
             self.failed = true;
             return Err("invalid live WAV barrier");
         }
@@ -579,8 +600,24 @@ impl LiveMixer {
             self.failed = true;
             return Err("live WAV barrier overtook PCM");
         }
+        let previous = source.through;
         source.through = through;
+        if quiet && through > previous {
+            match self.quiet.back_mut() {
+                Some(last) if last.1 == previous => last.1 = through,
+                _ => self.quiet.push_back((previous, through)),
+            }
+            self.quiet_through = Some(through);
+        }
         Ok(())
+    }
+
+    /// 確定済みの波形区間の写し。時刻原点が確定するまでは区間を持たない。
+    pub fn waveform(&self) -> WaveformSnapshot {
+        self.waveform.snapshot(
+            self.origin.filter(|_| self.capture_frame > 0),
+            self.quiet_through,
+        )
     }
 
     pub fn drain(
@@ -674,7 +711,8 @@ impl LiveMixer {
                 let Some(end) = self
                     .lanes
                     .iter()
-                    .filter_map(|lane| (lane.spans.len() > 1).then(|| lane.spans[0].end))
+                    .filter(|&lane| lane.spans.len() > 1)
+                    .map(|lane| lane.spans[0].end)
                     .min()
                 else {
                     return Ok(());
@@ -780,7 +818,7 @@ impl LiveMixer {
         while self.capture_frame < limit {
             let start = self.capture_frame;
             let available = budget.saturating_sub(self.emitted);
-            let Some((value, mask)) =
+            let Some((value, mask, lanes)) =
                 self.mix_frame(origin, start, finalizing || pressure.is_some())?
             else {
                 break;
@@ -810,6 +848,9 @@ impl LiveMixer {
                 }
                 let count = (next - start).min(space as u64) as usize;
                 write(&SILENCE[..count], self.emitted, origin, 0)?;
+                for frame in start..start + count as u64 {
+                    self.record_waveform(origin, frame, 0, lanes);
+                }
                 self.emitted += count as u64;
                 self.advance_capture(start + count as u64, origin);
             } else {
@@ -822,9 +863,11 @@ impl LiveMixer {
                 }
                 let count = (limit - start).min(available).min(space as u64) as usize;
                 let mut pcm = Vec::with_capacity(count);
+                let mut inputs = Vec::with_capacity(count);
                 pcm.push(value);
+                inputs.push(lanes);
                 while pcm.len() < count {
-                    let Some((sample, coverage)) = self.mix_frame(
+                    let Some((sample, coverage, lanes)) = self.mix_frame(
                         origin,
                         start + pcm.len() as u64,
                         finalizing || pressure.is_some(),
@@ -836,8 +879,12 @@ impl LiveMixer {
                         break;
                     }
                     pcm.push(sample);
+                    inputs.push(lanes);
                 }
                 write(&pcm, self.emitted, origin, mask)?;
+                for (frame, lanes) in (start..).zip(inputs) {
+                    self.record_waveform(origin, frame, mask, lanes);
+                }
                 if let Some(report) = pressure.as_deref_mut() {
                     let from =
                         origin.saturating_add((start as i64).saturating_mul(FRAME_NANOSECONDS));
@@ -853,26 +900,40 @@ impl LiveMixer {
         Ok(())
     }
 
+    /// 合成したサンプルと coverage に加え、波形集計に使う合成前の入力ごとの値を返す。
     fn mix_frame(
         &mut self,
         origin: i64,
         frame: u64,
         finalizing: bool,
-    ) -> Result<Option<(i16, u32)>, &'static str> {
+    ) -> Result<Option<(i16, u32, [Option<f64>; 2])>, &'static str> {
         let time = origin as u128 * u128::from(RATE) + u128::from(frame) * 1_000_000_000;
         let left = self.lanes[0].sample(time, finalizing)?;
         let right = self.lanes[1].sample(time, finalizing)?;
-        let (sample, mask) = match (left, right) {
+        let (sample, mask, lanes) = match (left, right) {
             (Sample::Pending, _) | (_, Sample::Pending) => return Ok(None),
-            (Sample::Value(left), Sample::Value(right)) => ((left + right) / 2.0, 3),
-            (Sample::Value(value), Sample::Missing) => (value, 1),
-            (Sample::Missing, Sample::Value(value)) => (value, 2),
-            (Sample::Missing, Sample::Missing) => (0.0, 0),
+            (Sample::Value(left), Sample::Value(right)) => {
+                ((left + right) / 2.0, 3, [Some(left), Some(right)])
+            }
+            (Sample::Value(value), Sample::Missing) => (value, 1, [Some(value), None]),
+            (Sample::Missing, Sample::Value(value)) => (value, 2, [None, Some(value)]),
+            (Sample::Missing, Sample::Missing) => (0.0, 0, [None, None]),
         };
         let sample = sample
             .round()
             .clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16;
-        Ok(Some((sample, mask)))
+        Ok(Some((sample, mask, lanes)))
+    }
+
+    /// 保存先へ渡し終えたフレームだけを波形集計に加える。
+    fn record_waveform(&mut self, origin: i64, frame: u64, mask: u32, lanes: [Option<f64>; 2]) {
+        let time = i128::from(origin) + i128::from(frame) * i128::from(FRAME_NANOSECONDS);
+        let quiet = self
+            .quiet
+            .iter()
+            .take_while(|range| i128::from(range.0) <= time)
+            .any(|range| time < i128::from(range.1));
+        self.waveform.record_frame(frame, mask, lanes, quiet);
     }
 
     fn omit_to(
@@ -890,6 +951,7 @@ impl LiveMixer {
             start_nanoseconds: time(self.capture_frame)?,
             end_nanoseconds: time(end)?,
         })?;
+        self.waveform.skip_to(end);
         self.advance_capture(end, origin);
         Ok(())
     }
@@ -897,6 +959,15 @@ impl LiveMixer {
     fn advance_capture(&mut self, frame: u64, origin: i64) {
         self.capture_frame = frame;
         let next_time = origin as u128 * u128::from(RATE) + u128::from(frame) * 1_000_000_000;
+        // 時刻原点が確定した後は、書き終えた無音範囲を参照しない。
+        while frame > 0
+            && self
+                .quiet
+                .front()
+                .is_some_and(|range| range.1 as u128 * u128::from(RATE) <= next_time)
+        {
+            self.quiet.pop_front();
+        }
         for lane in &mut self.lanes {
             while lane.spans.len() > 1 {
                 let first = &lane.spans[0];
@@ -1007,6 +1078,7 @@ impl Lane {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::capture::waveform::{WAVEFORM_BINS, WAVEFORM_BIN_FRAMES};
     const OWNER: &str = "8fded017-0c11-4caf-aab3-ce668fd67275";
 
     #[test]
@@ -1573,5 +1645,398 @@ mod tests {
                 assert_eq!(run(false), input);
             }
         }
+    }
+
+    const START: i64 = 1_000_000_000;
+    const SECOND: i64 = 1_000_000_000;
+
+    /// 16 kHz ちょうどの 100ms パケットを並べる。変換フィルターを通らないので値が変わらない。
+    fn feed(mixer: &mut LiveMixer, lane: u32, sequence: &mut u64, from: i64, to: i64, value: i16) {
+        let mut start = from;
+        while start < to {
+            let end = start + SECOND / 10;
+            *sequence += 1;
+            let input = mixer
+                .push_recording(lane, 1, *sequence, &[value; 1600], start, end, end)
+                .unwrap();
+            assert_eq!((input.discarded, input.issue), (0, None));
+            start = end;
+        }
+    }
+
+    /// WAV へ渡った内容。連続する同じ coverage・値のフレームは1件にまとめる。
+    #[derive(Debug, Default, PartialEq, Eq)]
+    struct Written {
+        runs: Vec<(u64, u64, u32, i16)>,
+        omissions: Vec<(u64, i64, i64)>,
+    }
+
+    impl Written {
+        fn write(&mut self, pcm: &[i16], first: u64, origin: i64, mask: u32) {
+            assert_eq!(origin, START);
+            for (offset, value) in pcm.iter().enumerate() {
+                let frame = first + offset as u64;
+                match self.runs.last_mut() {
+                    Some(run) if run.0 + run.1 == frame && run.2 == mask && run.3 == *value => {
+                        run.1 += 1
+                    }
+                    _ => self.runs.push((frame, 1, mask, *value)),
+                }
+            }
+        }
+    }
+
+    /// マイクだけ、両方、PC 音声だけ、経過時間の予算による省略を含む代表的な録音。
+    fn representative_recording(
+        barrier: impl Fn(&mut LiveMixer, u64, i64),
+        observe: impl Fn(&LiveMixer),
+    ) -> Written {
+        let mut mixer = LiveMixer::new();
+        let (mut mic, mut pc) = (0, 0);
+        feed(&mut mixer, 0, &mut mic, START, START + SECOND, 1000);
+        feed(
+            &mut mixer,
+            1,
+            &mut pc,
+            START + SECOND / 2,
+            START + SECOND * 3 / 2,
+            3000,
+        );
+        feed(
+            &mut mixer,
+            0,
+            &mut mic,
+            START + 20 * SECOND,
+            START + 21 * SECOND,
+            1000,
+        );
+        barrier(&mut mixer, pc, START + 21 * SECOND);
+        let mut output = Written::default();
+        let mut omissions = Vec::new();
+        for through in [START + SECOND, START + 21 * SECOND] {
+            mixer
+                .drain_recording(
+                    through,
+                    2 * SECOND as u64,
+                    &mut |pcm, first, origin, mask| {
+                        output.write(pcm, first, origin, mask);
+                        Ok(())
+                    },
+                    &mut |gap| {
+                        omissions.push((gap.frame, gap.start_nanoseconds, gap.end_nanoseconds));
+                        Ok(())
+                    },
+                )
+                .unwrap();
+            observe(&mixer);
+        }
+        mixer
+            .finish_recording(
+                2 * SECOND as u64,
+                &mut |pcm, first, origin, mask| {
+                    output.write(pcm, first, origin, mask);
+                    Ok(())
+                },
+                &mut |gap| {
+                    omissions.push((gap.frame, gap.start_nanoseconds, gap.end_nanoseconds));
+                    Ok(())
+                },
+            )
+            .unwrap();
+        output.omissions = omissions;
+        output
+    }
+
+    fn representative_wav() -> Written {
+        Written {
+            runs: vec![
+                (0, 8000, 1, 1000),
+                (8000, 8000, 3, 2000),
+                (16000, 8000, 2, 3000),
+                (24000, 72000, 0, 0),
+                (96000, 16000, 1, 1000),
+            ],
+            omissions: vec![(24000, START + SECOND * 3 / 2, START + SECOND * 31 / 2)],
+        }
+    }
+
+    #[test]
+    fn waveform_does_not_change_wav_bytes() {
+        let plain = representative_recording(
+            |mixer, sequence, through| mixer.advance(1, sequence, through).unwrap(),
+            |_| {},
+        );
+        assert_eq!(plain, representative_wav());
+        let quiet = representative_recording(
+            |mixer, sequence, through| {
+                mixer
+                    .advance_with_quiet(1, sequence, through, true)
+                    .unwrap()
+            },
+            |mixer| assert!(mixer.waveform().origin_ns.is_some()),
+        );
+        assert_eq!(quiet, representative_wav());
+    }
+
+    fn at(seconds: i64) -> i64 {
+        START + seconds * SECOND
+    }
+
+    fn drain_discarding(mixer: &mut LiveMixer, through: i64) {
+        mixer.drain(through, &mut |_, _, _, _| Ok(())).unwrap();
+    }
+
+    fn bins(parts: &[(i16, usize)]) -> Vec<i16> {
+        parts
+            .iter()
+            .flat_map(|(value, count)| std::iter::repeat_n(*value, *count))
+            .collect()
+    }
+
+    #[test]
+    fn waveform_matches_written_coverage() {
+        let mut mixer = LiveMixer::new();
+        let (mut mic, mut pc) = (0, 0);
+        let tenth = SECOND / 10;
+        feed(&mut mixer, 0, &mut mic, START, START + 3 * tenth, 16384);
+        // 区間内の短い大きな音は、その区間の最大値に出る。
+        feed(
+            &mut mixer,
+            0,
+            &mut mic,
+            START + 3 * tenth,
+            START + 4 * tenth,
+            i16::MAX,
+        );
+        feed(&mut mixer, 0, &mut mic, START + 4 * tenth, at(1), 16384);
+        feed(
+            &mut mixer,
+            1,
+            &mut pc,
+            START + 5 * tenth,
+            START + 15 * tenth,
+            8192,
+        );
+        mixer.advance(0, mic, START + 15 * tenth).unwrap();
+        let mut masks = Vec::new();
+        mixer
+            .drain(START + 15 * tenth, &mut |pcm, first, _, mask| {
+                assert_eq!(first, masks.len() as u64);
+                masks.resize(masks.len() + pcm.len(), mask);
+                Ok(())
+            })
+            .unwrap();
+        let waveform = mixer.waveform();
+        assert_eq!(waveform.origin_ns, Some(START));
+        assert_eq!(waveform.first_bin, 0);
+        // 両方の入力がある区間でも、値は合成前の入力ごとの最大振幅になる。
+        assert_eq!(waveform.microphone, [500, 1000, 500, 500, -2, -2]);
+        assert_eq!(waveform.system, [-2, -2, 250, 250, 250, 250]);
+        assert_eq!(waveform.quiet_through_ns, None);
+        assert_eq!(masks.len(), 6 * 4000);
+        for (bin, frames) in masks.chunks(4000).enumerate() {
+            for (lane, values) in [&waveform.microphone, &waveform.system]
+                .into_iter()
+                .enumerate()
+            {
+                assert_eq!(
+                    values[bin] >= 0,
+                    frames.iter().any(|mask| mask & (1 << lane) != 0),
+                    "bin {bin} lane {lane}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn waveform_quiet_ranges_mark_system_bins() {
+        let mut mixer = LiveMixer::new();
+        let mut mic = 0;
+        feed(&mut mixer, 0, &mut mic, at(0), at(1), 16384);
+        mixer.advance_with_quiet(1, 0, at(1), true).unwrap();
+        drain_discarding(&mut mixer, at(1));
+        assert_eq!(mixer.waveform().quiet_through_ns, Some(at(1)));
+        // 無音を確かめずに進めた範囲は空白のままにする。
+        feed(&mut mixer, 0, &mut mic, at(1), at(2), 16384);
+        mixer.advance(1, 0, at(2)).unwrap();
+        drain_discarding(&mut mixer, at(2));
+        assert_eq!(mixer.waveform().quiet_through_ns, Some(at(1)));
+        // マイクが届かない区間は、PC 音声が無音でもマイクは空白。
+        mixer.advance(0, mic, at(3)).unwrap();
+        mixer.advance_with_quiet(1, 0, at(3), true).unwrap();
+        drain_discarding(&mut mixer, at(3));
+        let waveform = mixer.waveform();
+        assert_eq!(waveform.microphone, bins(&[(500, 8), (-2, 4)]));
+        assert_eq!(waveform.system, bins(&[(-1, 4), (-2, 4), (-1, 4)]));
+        assert_eq!(waveform.quiet_through_ns, Some(at(3)));
+        // 無音として進めた後に遅れて届いた音声は、WAV に入るので音声の区間になる。
+        let mut pc = 0;
+        mixer.advance_with_quiet(1, 0, at(4), true).unwrap();
+        feed(&mut mixer, 1, &mut pc, at(3), at(3) + SECOND / 10, 8192);
+        mixer.advance(0, mic, at(4)).unwrap();
+        drain_discarding(&mut mixer, at(4));
+        assert_eq!(mixer.waveform().system[12..], [250, -1, -1, -1]);
+    }
+
+    #[test]
+    fn waveform_quiet_history_stays_bounded_while_recording() {
+        let mut mixer = LiveMixer::new();
+        let mut mic = 0;
+        feed(&mut mixer, 0, &mut mic, at(0), at(1), 16384);
+        // 合成が相手の入力を待つ間の、続いた無音は1件にまとめる。
+        for step in 1..=100 {
+            mixer
+                .advance_with_quiet(1, 0, START + step * SECOND / 100, true)
+                .unwrap();
+        }
+        assert_eq!(mixer.quiet.len(), 1);
+        drain_discarding(&mut mixer, at(1));
+        // 合成を終えた無音範囲は残さない。
+        for second in 1..100 {
+            mixer.advance(0, mic, at(second + 1)).unwrap();
+            mixer.advance(1, 0, at(second) + SECOND / 2).unwrap();
+            mixer
+                .advance_with_quiet(1, 0, at(second + 1), true)
+                .unwrap();
+            drain_discarding(&mut mixer, at(second + 1));
+            assert!(mixer.quiet.len() <= 1);
+        }
+    }
+
+    #[test]
+    fn waveform_quiet_on_microphone_is_rejected() {
+        let mut mixer = LiveMixer::new();
+        mixer.advance_with_quiet(0, 0, at(0), false).unwrap();
+        assert_eq!(
+            mixer.advance_with_quiet(0, 0, at(1), true),
+            Err("invalid live WAV barrier")
+        );
+        // 他の不正なバリアと同じく、合成処理は以後使えない。
+        assert!(mixer.advance(1, 0, at(1)).is_err());
+        assert_eq!(mixer.waveform().quiet_through_ns, None);
+    }
+
+    #[test]
+    fn waveform_omitted_ranges_are_gaps() {
+        let mut mixer = LiveMixer::new();
+        let mut mic = 0;
+        feed(&mut mixer, 0, &mut mic, at(0), at(1), 16384);
+        feed(&mut mixer, 0, &mut mic, at(20), at(21), 16384);
+        mixer.advance_with_quiet(1, 0, at(21), true).unwrap();
+        let mut omissions = Vec::new();
+        mixer
+            .drain_recording(
+                at(21),
+                SECOND as u64,
+                &mut |_, _, _, _| Ok(()),
+                &mut |gap| {
+                    omissions.push((gap.start_nanoseconds, gap.end_nanoseconds));
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert_eq!(omissions, [(at(1), at(16))]);
+        let waveform = mixer.waveform();
+        assert_eq!(waveform.first_bin, 0);
+        assert_eq!(waveform.microphone, bins(&[(500, 4), (-2, 76), (500, 4)]));
+        // 省略した範囲は、無音として進めた範囲でも空白にする。
+        assert_eq!(waveform.system, bins(&[(-1, 4), (-2, 60), (-1, 20)]));
+    }
+
+    #[test]
+    fn waveform_follows_capture_time_across_the_four_day_omission() {
+        const MIC: i64 = 77_478_006_215_000;
+        const HOST: i64 = 446_413_058_500_100;
+        const ELAPSED: u64 = 10_000_000_000;
+        const PACKET_NS: i64 = 10_000_000;
+        let through = MIC + (HOST + ELAPSED as i64 - MIC) / FRAME_NANOSECONDS * FRAME_NANOSECONDS;
+        let mut mixer = LiveMixer::new();
+        mixer
+            .push(0, 1, 1, &[1000; 160], MIC, MIC + PACKET_NS)
+            .unwrap();
+        mixer
+            .push(1, 1, 1, &[2000; 160], HOST, HOST + PACKET_NS)
+            .unwrap();
+        mixer.advance(0, 1, through).unwrap();
+        mixer.advance(1, 1, through).unwrap();
+        let mut total = 0;
+        let mut omissions = Vec::new();
+        mixer
+            .drain_recording(
+                through,
+                ELAPSED,
+                &mut |pcm, _, _, _| {
+                    total += pcm.len() as u64;
+                    Ok(())
+                },
+                &mut |gap| {
+                    omissions.push(gap);
+                    Ok(())
+                },
+            )
+            .unwrap();
+        let gap = omissions[0];
+        let capture_end =
+            (gap.end_nanoseconds - MIC) as u64 / FRAME_NANOSECONDS as u64 + total - gap.frame;
+        let waveform = mixer.waveform();
+        assert_eq!(waveform.origin_ns, Some(MIC));
+        assert_eq!(waveform.microphone.len(), WAVEFORM_BINS);
+        // 区間番号は WAV のフレーム数ではなく、省略を含む捕捉時刻で進む。
+        assert_eq!(
+            waveform.first_bin + WAVEFORM_BINS as u64,
+            capture_end / WAVEFORM_BIN_FRAMES
+        );
+        assert!(waveform.first_bin > 1_000_000);
+        assert!(waveform.microphone.iter().all(|value| *value == -2));
+        assert!(waveform.system[..59].iter().all(|value| *value == -2));
+    }
+
+    #[test]
+    fn waveform_absent_until_origin() {
+        let mut mixer = LiveMixer::new();
+        let absent = |mixer: &LiveMixer| {
+            let waveform = mixer.waveform();
+            waveform.origin_ns.is_none()
+                && waveform.first_bin == 0
+                && waveform.microphone.is_empty()
+                && waveform.system.is_empty()
+        };
+        assert!(absent(&mixer));
+        let mut mic = 0;
+        feed(&mut mixer, 0, &mut mic, at(0), at(1), 16384);
+        mixer.advance(1, 0, at(1)).unwrap();
+        assert!(absent(&mixer));
+        drain_discarding(&mut mixer, START + 100 * FRAME_NANOSECONDS);
+        let waveform = mixer.waveform();
+        assert_eq!(waveform.origin_ns, Some(START));
+        assert!(waveform.microphone.is_empty() && waveform.system.is_empty());
+    }
+
+    #[test]
+    fn waveform_records_only_frames_handed_to_the_sink() {
+        let mut mixer = LiveMixer::new();
+        let mut mic = 0;
+        feed(&mut mixer, 0, &mut mic, at(0), at(1), 16384);
+        mixer.advance(1, 0, at(1)).unwrap();
+        let space = std::cell::Cell::new(4000usize);
+        mixer
+            .drain_recording_available(
+                at(1),
+                SECOND as u64,
+                None,
+                &mut || Ok(space.get()),
+                &mut |pcm, _, _, _| {
+                    space.set(space.get() - pcm.len());
+                    Ok(())
+                },
+                &mut |_| panic!("unexpected omission"),
+                &mut |_, _, _, _| {},
+            )
+            .unwrap();
+        assert_eq!(mixer.waveform().microphone, [500]);
+        assert!(mixer
+            .drain(at(1), &mut |_, _, _, _| Err("disk failed"))
+            .is_err());
+        assert_eq!(mixer.waveform().microphone, [500]);
     }
 }

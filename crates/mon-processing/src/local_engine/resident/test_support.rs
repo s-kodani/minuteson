@@ -1,13 +1,12 @@
 use super::*;
-use std::os::unix::fs::PermissionsExt;
+use mon_test_worker::Step;
 
-pub fn fixture(script: &str) -> (tempfile::TempDir, PathBuf, Snapshot) {
+/// A resident runtime made of the fake worker with the steps, placed where the product
+/// resolves its snapshot (`inference-runtimes/<sha256>/<name>`).
+pub fn fixture(steps: &[Step]) -> (tempfile::TempDir, PathBuf, Snapshot) {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().canonicalize().unwrap();
-    let worker = root.join("fake-worker");
-    std::fs::write(&worker, format!("#!/usr/bin/python3\n{script}")).unwrap();
-    std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let proof = Fingerprint::capture(&worker, &|| false).unwrap();
+    let bytes = mon_test_worker::executable_bytes();
     let snapshot = Snapshot {
         gpu: None,
         continuous_vad: false,
@@ -15,13 +14,13 @@ pub fn fixture(script: &str) -> (tempfile::TempDir, PathBuf, Snapshot) {
         windows_continuous_vad_libraries: None,
         protocol: 1,
         engine: "whisper".into(),
-        name: "mon-whisper-worker".into(),
-        bytes: proof.size,
-        sha256: proof.sha256,
+        name: format!("mon-whisper-worker{}", std::env::consts::EXE_SUFFIX),
+        bytes: bytes.len() as u64,
+        sha256: mon_core::hash::sha256_hex(&bytes),
     };
     let directory = root.join("inference-runtimes").join(&snapshot.sha256);
     std::fs::create_dir_all(&directory).unwrap();
-    std::fs::copy(worker, directory.join(&snapshot.name)).unwrap();
+    mon_test_worker::install_at(&directory.join(&snapshot.name), steps);
     (tmp, root, snapshot)
 }
 

@@ -5,7 +5,6 @@ use crate::transcription::{
     RetryRequest,
 };
 use mon_media::test_support::caf_fixture;
-use std::os::unix::fs::PermissionsExt;
 #[path = "transcription_tests/known_tests.rs"]
 pub(crate) mod known_tests;
 #[path = "transcription_tests/version_4.rs"]
@@ -115,14 +114,20 @@ pub fn guarded_transcription_finishes_with_review_ranges_instead_of_publishing_r
         "transcription": [{"offsets":{"from":500,"to":1000},
             "text":"反復の検出を確かめるための発言です。".repeat(4)}],
     });
-    std::fs::write(
-        &config.executable.path,
-        crate::storage::test_support::worker_script(
-            "--output-file",
-            &format!("printf '%s' '{repeated}' > \"$worker_file.json\""),
-        ),
-    )
-    .unwrap();
+    crate::storage::test_support::fake_worker(
+        config.executable.path.parent().unwrap(),
+        &config
+            .executable
+            .path
+            .file_stem()
+            .unwrap()
+            .to_string_lossy(),
+        "--output-file",
+        &[mon_test_worker::Step::WriteFile {
+            path: "{worker_file}.json".into(),
+            text: repeated.to_string(),
+        }],
+    );
     config.executable = Fingerprint::capture(&config.executable.path, &|| false).unwrap();
     let job = enqueue(&storage, &meeting, "guard", config, "standard").unwrap();
     storage.acquire_next_job().unwrap().unwrap();
@@ -264,9 +269,25 @@ pub fn retry_after_engine_failure_reuses_only_durable_units_and_preserves_edits(
     let (storage, meeting, mut config) = fixture(root.path(), 124);
     let gate = root.path().join("fail-second-unit");
     let calls = root.path().join("cli-calls");
-    let original_script = std::fs::read_to_string(&config.executable.path).unwrap();
-    let body = original_script.strip_prefix("#!/bin/sh\n").unwrap();
-    std::fs::write(&config.executable.path, format!("#!/bin/sh\nprintf x >> '{}'\ncase \"$*\" in */unit-1-*) if test -f '{}'; then exit 42; fi;; esac\n{body}", calls.display(), gate.display())).unwrap();
+    // Wrap the fixture worker: count calls, and fail the second unit while the gate exists.
+    let mut steps = vec![
+        mon_test_worker::Step::AppendFile {
+            path: calls.clone(),
+            text: "x".into(),
+        },
+        mon_test_worker::Step::If {
+            condition: mon_test_worker::Condition::All(vec![
+                mon_test_worker::Condition::ArgContains {
+                    text: format!("{}unit-1-", std::path::MAIN_SEPARATOR),
+                },
+                mon_test_worker::Condition::Exists { path: gate.clone() },
+            ]),
+            then: vec![mon_test_worker::Step::Exit { code: 42 }],
+            otherwise: vec![],
+        },
+    ];
+    steps.extend(mon_test_worker::steps(&config.executable.path));
+    mon_test_worker::set_steps(&config.executable.path, &steps);
     config.executable = Fingerprint::capture(
         &config.executable.path,
         &crate::storage::test_support::never_cancelled,
@@ -861,20 +882,41 @@ pub fn real_whisper_worker_persists_output_checkpoint_and_candidate() {
 
 pub fn resident_transcription_keeps_durable_units_across_cold_resume() {
     use crate::local_engine::resident::tests::{fixture as worker_fixture, Admission};
-    let script = r#"import sys,json,os,pathlib
-for line in sys.stdin:
- r=json.loads(line)
- if r['op']=='shutdown': break
- if r['op']=='init':
-  print(json.dumps({'protocol':1,'id':r['id'],'op':'ready','message':'canonical_pcm_range_v1'}),flush=True);continue
- args=r['args']; model=args[args.index('--model')+1]
- root=pathlib.Path(__file__).parent.parent.parent
- with (root/'calls').open('a') as f: f.write(str(os.getpid())+' '+r['directory']+'\n')
- result={'model':{'multilingual':True},'params':{'model':model,'language':'ja','translate':False},'transcription':[{'offsets':{'from':2500,'to':3000},'text':'点検日です'}]}
- pathlib.Path(r['directory'],'result.json').write_text(json.dumps(result))
- print(json.dumps({'protocol':1,'id':r['id'],'op':'done'}),flush=True)
-"#;
-    let (_tmp, root, snapshot) = worker_fixture(script);
+    use mon_test_worker::{Rule, Step};
+    use serde_json::json;
+    // A resident whisper runtime that records its process ID and unit folder for each
+    // window in the data root, two levels above the runtime's folder.
+    let script = [Step::JsonLines {
+        rules: vec![
+            Rule {
+                op: "shutdown".into(),
+                steps: vec![Step::Exit { code: 0 }],
+            },
+            Rule {
+                op: "init".into(),
+                steps: vec![Step::Reply {
+                    json: json!({"protocol": 1, "id": "{request:id}", "op": "ready", "message": "canonical_pcm_range_v1"}),
+                }],
+            },
+            Rule {
+                op: "*".into(),
+                steps: vec![
+                    Step::AppendFile {
+                        path: "{exe_dir}/../../calls".into(),
+                        text: "{pid} {request:directory}\n".into(),
+                    },
+                    Step::WriteFile {
+                        path: "{request:directory}/result.json".into(),
+                        text: r#"{"model": {"multilingual": true}, "params": {"model": "{json_request_arg:--model}", "language": "ja", "translate": false}, "transcription": [{"offsets": {"from": 2500, "to": 3000}, "text": "点検日です"}]}"#.into(),
+                    },
+                    Step::Reply {
+                        json: json!({"protocol": 1, "id": "{request:id}", "op": "done"}),
+                    },
+                ],
+            },
+        ],
+    }];
+    let (_tmp, root, snapshot) = worker_fixture(&script);
     let (storage, meeting, config) = fixture(&root, 244);
     let job;
     {

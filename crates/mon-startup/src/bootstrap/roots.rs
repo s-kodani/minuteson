@@ -18,6 +18,27 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[cfg(windows)]
+pub(super) fn capacity(parent: &Path) -> Result<u64, String> {
+    crate::windows_files::available(parent)
+}
+#[cfg(unix)]
+// libc の statvfs の型の幅は OS で違う（macOS の f_frsize は u64、Linux などでは別の幅）。
+// OS をまたいで同じ式にするため、同じ型への変換を許す。
+#[allow(clippy::unnecessary_cast)]
+pub(super) fn capacity(parent: &Path) -> Result<u64, String> {
+    let path = std::ffi::CString::new(parent.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    if unsafe { libc::statvfs(path.as_ptr(), stat.as_mut_ptr()) } != 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    let stat = unsafe { stat.assume_init() };
+    (stat.f_bavail as u64)
+        .checked_mul(stat.f_frsize as u64)
+        .filter(|n| *n <= 9_007_199_254_740_991)
+        .ok_or_else(|| "保存先容量が範囲外です".into())
+}
+
 /// Only local writable filesystems are candidates. This is not a throughput
 /// qualification or proof of power-loss behavior. Network roots are rejected.
 #[cfg(windows)]

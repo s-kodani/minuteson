@@ -12,6 +12,32 @@ pub trait MaintenanceAdmission {
     fn cancelled(&self) -> bool;
 }
 
+/// Closing acts only on the operation that the user was shown: a changed or
+/// missing token never adopts another operation.
+pub fn require_target(expected: &Option<String>, actual: &Option<String>) -> Result<(), String> {
+    if expected != actual {
+        return Err(
+            "終了対象の処理が変更されました。別の処理には取消・終了を送っていません".into(),
+        );
+    }
+    Ok(())
+}
+
+/// A live permission to touch notification history. The holder keeps it until
+/// the actual file I/O has ended.
+pub trait NoticeLease {
+    fn validate_active(&self) -> Result<(), String>;
+}
+
+/// Grants notification history leases. `None` means admission is paused.
+pub trait NoticeAdmission {
+    type Lease: NoticeLease;
+    fn try_begin_scoped_notice_storage(
+        &self,
+        meeting: Option<&str>,
+    ) -> Result<Option<Self::Lease>, String>;
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Worker,

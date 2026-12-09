@@ -13,31 +13,28 @@ pub fn never_cancelled() -> bool {
     false
 }
 
-#[cfg(unix)]
-pub fn worker_script(path_option: &str, body: &str) -> String {
-    // テストの観測ファイルも、実際のワーカーと同様に絶対パスから配置先を決める。
-    format!(
-        r#"#!/bin/sh
-set -e
-test "$PWD" = /
-worker_file=
-previous=
-for argument in "$@"; do
-    if [ "$previous" = '{path_option}' ]; then
-        worker_file=$argument
-        break
-    fi
-    case "$argument" in
-        /*.wav) if [ '{path_option}' = wave ]; then worker_file=$argument; break; fi ;;
-    esac
-    previous=$argument
-done
-case "$worker_file" in /*) ;; *) exit 2 ;; esac
-unit_dir=$(/usr/bin/dirname "$worker_file")
-test "$unit_dir" != /
-{body}
-"#
-    )
+/// Install the fake worker as `name`. Like the product's workers, it refuses to run
+/// outside the product's working directory and finds its unit directory from the absolute
+/// path after `path_option` (`"wave"` selects the `.wav` argument), then runs `body`.
+#[cfg(any(test, feature = "test-support"))]
+pub fn fake_worker(
+    directory: &std::path::Path,
+    name: &str,
+    path_option: &str,
+    body: &[mon_test_worker::Step],
+) -> std::path::PathBuf {
+    use mon_test_worker::Step;
+    let mut steps = vec![
+        Step::RequireCwd {
+            path: mon_native::process::worker_directory(),
+            code: 1,
+        },
+        Step::WorkerFile {
+            option: path_option.into(),
+        },
+    ];
+    steps.extend_from_slice(body);
+    mon_test_worker::install(directory, name, &steps)
 }
 
 /// Absolute fixture identity without assuming a Unix root on Windows.
@@ -91,7 +88,7 @@ pub fn backup_fixture_meeting(storage: &Storage, operation: &str) -> String {
 pub fn deleted_current_meeting_for_test(storage: &Storage, operation: &str) -> String {
     let meeting = backup_fixture_meeting(storage, operation);
     let lease = crate::analysis_worker::AnalysisController::default()
-        .begin_data_maintenance(false, false, &never_cancelled)
+        .begin_data_maintenance(false, false, never_cancelled)
         .unwrap();
     delete_meeting_audio_with_admission(storage, &meeting, &lease).unwrap();
     meeting
@@ -168,13 +165,13 @@ pub mod audio_cleanup {
 #[cfg(feature = "test-support")]
 pub mod database;
 
-#[cfg(all(any(test, feature = "test-support"), unix))]
+#[cfg(any(test, feature = "test-support"))]
 pub mod transcription;
 
-#[cfg(all(any(test, feature = "test-support"), unix))]
+#[cfg(any(test, feature = "test-support"))]
 pub mod diarization;
 
-#[cfg(all(unix, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 pub mod analysis_flow;
 
 #[cfg(feature = "test-support")]

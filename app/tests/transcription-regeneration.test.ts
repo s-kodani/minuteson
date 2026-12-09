@@ -25,7 +25,8 @@ test("regeneration is explicit, retains unknown acceptance identity and never re
   const view=source("analysis.tsx");
   assert.match(view,/title: initial \? "文字起こしを生成" : "文字起こしを再生成"/);
   assert.match(view,/get_transcription_regeneration_target/);
-  assert.match(view,/regeneration.current = request/);
+  assert.match(view,/regeneration.current = \{ meetingId, operationId: crypto.randomUUID\(\), expected \}/);
+  assert.match(view,/separation.current = \{ meetingId, operationId: crypto.randomUUID\(\), expected, numSpeakers \}/);
   assert.match(view,/saved\?\.id === request.operationId/);
   assert.match(view,/Unknown acceptance: retain the same intent/);
   assert.doesNotMatch(view,/executablePath|modelPath|save_analysis_preferences/);

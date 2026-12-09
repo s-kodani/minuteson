@@ -24,6 +24,8 @@ pub(crate) fn prior_speaker_key(id: &str) -> String {
 }
 
 impl Storage {
+    // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+    #[allow(dead_code)]
     pub(crate) fn enqueue_diarization_job(
         &self,
         request: MinutesJobRequest,

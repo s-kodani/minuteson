@@ -1,18 +1,19 @@
-use super::{
-    database::Scope,
-    files::{Census, Manifest},
-};
+#[cfg(unix)]
+use super::database::Scope;
+use super::files::{Census, Manifest};
 use crate::storage::Storage;
 use rusqlite::params;
+#[cfg(unix)]
 use std::cell::Cell;
 use std::path::PathBuf;
 
 struct Fixture {
-    _base: tempfile::TempDir,
     storage: Storage,
     meeting: String,
     other: String,
     directory: PathBuf,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    _base: tempfile::TempDir,
 }
 impl Fixture {
     fn new() -> Self {
@@ -38,7 +39,7 @@ impl Fixture {
         self.storage
             .register_ready_meeting_asset(
                 &self.meeting,
-                full.strip_prefix(self.storage.root()).unwrap(),
+                &mon_native::test_support::slash(full.strip_prefix(self.storage.root()).unwrap()),
                 "audio/flac",
             )
             .unwrap();
@@ -248,14 +249,20 @@ fn deletion_file_census_hints_unconfirmed_recording_and_import_only_for_fixed_db
 #[test]
 fn deletion_file_census_reverification_rejects_title_file_inode_contents_additions_and_disappearance(
 ) {
-    for change in [
-        "title",
-        "content",
-        "inode",
-        "addition",
-        "disappearance",
-        "permissions",
-    ] {
+    // A file that is already private has no Windows permission change to detect.
+    let changes: &[&str] = if cfg!(unix) {
+        &[
+            "title",
+            "content",
+            "inode",
+            "addition",
+            "disappearance",
+            "permissions",
+        ]
+    } else {
+        &["title", "content", "inode", "addition", "disappearance"]
+    };
+    for &change in changes {
         let f = Fixture::new();
         let path = f.asset("audio/file.flac", b"PAYLOAD");
         let census = f.census();
@@ -273,10 +280,8 @@ fn deletion_file_census_reverification_rejects_title_file_inode_contents_additio
             }
             "addition" => std::fs::write(f.directory.join("extra.txt"), b"ADDED").unwrap(),
             "disappearance" => std::fs::remove_file(path).unwrap(),
-            "permissions" => {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
-            }
+            #[cfg(unix)]
+            "permissions" => mon_native::test_support::set_private(&path, 0o600),
             _ => unreachable!(),
         }
         assert!(
@@ -291,7 +296,6 @@ fn deletion_file_census_reverification_rejects_title_file_inode_contents_additio
 
 #[test]
 fn deletion_file_census_refuses_leaf_parent_symlinks_hardlinks_and_registered_directories() {
-    use std::os::unix::fs::symlink;
     for change in ["leaf", "parent", "hardlink", "directory"] {
         let f = Fixture::new();
         let path = f.asset("audio/file.flac", b"PAYLOAD");
@@ -302,11 +306,11 @@ fn deletion_file_census_refuses_leaf_parent_symlinks_hardlinks_and_registered_di
         match change {
             "leaf" => {
                 std::fs::remove_file(&path).unwrap();
-                symlink(&keep, &path).unwrap();
+                mon_native::symlink_or_return!(&keep, &path);
             }
             "parent" => {
                 std::fs::rename(f.directory.join("audio"), f.directory.join("old-audio")).unwrap();
-                symlink(&external, f.directory.join("audio")).unwrap();
+                mon_native::symlink_or_return!(&external, f.directory.join("audio"));
             }
             "hardlink" => std::fs::hard_link(&path, external.join("shared.flac")).unwrap(),
             "directory" => {
@@ -328,6 +332,7 @@ fn deletion_file_census_refuses_leaf_parent_symlinks_hardlinks_and_registered_di
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn deletion_file_census_refuses_fifo_without_opening_a_blocking_stream() {
     use std::os::unix::ffi::OsStrExt;
@@ -354,10 +359,20 @@ fn deletion_file_census_root_and_cached_database_replacements_are_not_adopted_by
         f.asset("audio/file.flac", b"PAYLOAD");
         let root = f.storage.root().to_owned();
         if change == "root" {
-            std::fs::rename(&root, f._base.path().join("old-root")).unwrap();
+            if !mon_native::test_support::rename_substitution(
+                &root,
+                f._base.path().join("old-root"),
+            ) {
+                continue;
+            }
             std::fs::create_dir(&root).unwrap();
         } else {
-            std::fs::rename(root.join("meetings.sqlite3"), root.join("old.sqlite3")).unwrap();
+            if !mon_native::test_support::rename_substitution(
+                root.join("meetings.sqlite3"),
+                root.join("old.sqlite3"),
+            ) {
+                continue;
+            }
             std::fs::write(
                 root.join("meetings.sqlite3"),
                 b"different inode, not the cached DB",
@@ -382,6 +397,8 @@ fn deletion_file_census_root_and_cached_database_replacements_are_not_adopted_by
     }
 }
 
+// Windows refuses to open a file for writing while the census reads it.
+#[cfg(unix)]
 #[test]
 fn deletion_file_census_cancel_and_mid_read_mutation_remove_no_files_or_db_rows() {
     use std::io::{Seek, SeekFrom, Write};
@@ -476,7 +493,6 @@ fn deletion_file_census_handles_a_draft_without_directory_and_detects_active_wor
 
 #[test]
 fn storage_anchor_rejects_database_and_control_aliases_before_opening_sqlite() {
-    use std::os::unix::fs::symlink;
     for name in [
         "meetings.sqlite3",
         "meetings.sqlite3-wal",
@@ -488,7 +504,7 @@ fn storage_anchor_rejects_database_and_control_aliases_before_opening_sqlite() {
         std::fs::write(&external, b"EXTERNAL CONTENT MUST NOT CHANGE").unwrap();
         let root = base.path().join("root");
         std::fs::create_dir(&root).unwrap();
-        symlink(&external, root.join(name)).unwrap();
+        mon_native::symlink_or_return!(&external, root.join(name));
         assert!(Storage::open(root.clone()).is_err(), "{name}");
         assert_eq!(
             std::fs::read(&external).unwrap(),
@@ -504,7 +520,9 @@ fn storage_anchor_rejects_late_wal_substitution_and_keeps_maintenance_write_bloc
     f.asset("file.flac", b"PAYLOAD");
     let wal = f.storage.root().join("meetings.sqlite3-wal");
     assert!(wal.exists());
-    std::fs::rename(&wal, wal.with_extension("old-wal")).unwrap();
+    if !mon_native::test_support::rename_substitution(&wal, wal.with_extension("old-wal")) {
+        return;
+    }
     std::fs::write(&wal, b"not the cached WAL inode").unwrap();
     assert!(Census::capture(
         &f.storage,

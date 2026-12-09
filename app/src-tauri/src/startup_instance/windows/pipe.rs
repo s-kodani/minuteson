@@ -3,10 +3,7 @@ use super::process::wide;
 use std::{
     fs::File,
     io::{Read, Write},
-    os::windows::{
-        fs::OpenOptionsExt,
-        io::{AsRawHandle, FromRawHandle},
-    },
+    os::windows::io::{AsRawHandle, FromRawHandle},
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{

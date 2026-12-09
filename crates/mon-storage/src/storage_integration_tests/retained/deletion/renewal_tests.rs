@@ -11,11 +11,11 @@ pub(in crate::storage) mod root_renewal_tests;
 #[cfg(feature = "test-support")]
 fn lease() -> DataMaintenanceLease {
     AnalysisController::default()
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap()
 }
 fn snapshot(f: &Fixture) -> (String, String, i64, String) {
-    let mut db = f.storage.connection.lock().unwrap();
+    let db = f.storage.connection.lock().unwrap();
     let (json, hash, consent): (String, String, i64) = db.query_row(
         "SELECT target_manifest_json,target_hash,consent_at FROM maintenance_operations WHERE id=?1",
         params![f.operation], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
@@ -268,7 +268,7 @@ pub(in crate::storage) fn renewal_partial_deletion_requires_separate_unknown_con
     assert_eq!(original, snapshot(&f));
     assert!(!f.file.exists());
     assert!(extra.exists()); // Recording renewed consent does not delete anything.
-    let mut db = f.storage.connection.lock().unwrap();
+    let db = f.storage.connection.lock().unwrap();
     let audit_id = &r.progress.confirmation.as_ref().unwrap().operation_id;
     let audit: (Option<String>, String, String) = db
         .query_row(
@@ -306,7 +306,7 @@ pub(in crate::storage) fn renewal_changed_registered_remaining_file_rechecks_new
     f.storage
         .register_ready_meeting_asset(
             &f.meeting,
-            remaining.strip_prefix(f.storage.root()).unwrap(),
+            &mon_native::test_support::slash(remaining.strip_prefix(f.storage.root()).unwrap()),
             "audio/flac",
         )
         .unwrap();
@@ -597,7 +597,7 @@ pub(in crate::storage) fn renewal_real_lease_cancellation_overrides_caller_and_r
         let before = r.progress_json().unwrap();
         let analysis = AnalysisController::default();
         let admitted = analysis
-            .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+            .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
             .unwrap();
         if point == "before" {
             analysis.begin_exit().unwrap();
@@ -805,7 +805,7 @@ fn renewal_rejects_symlinks_and_hardlinks_instead_of_adopting_external_files() {
         if hardlink {
             std::fs::hard_link(&f.external, &linked).unwrap();
         } else {
-            std::os::unix::fs::symlink(&f.external, &linked).unwrap();
+            mon_native::symlink_or_return!(&f.external, &linked);
         }
         assert!(renewal::Review::capture(
             &f.storage,
@@ -850,7 +850,8 @@ fn renewal_preserves_reserved_meeting_root_outside_logical_tree_without_silently
             .strip_prefix(f.storage.root())
             .unwrap()
             .to_str()
-            .unwrap()));
+            .unwrap()
+            .replace(std::path::MAIN_SEPARATOR, "/")));
     assert!(reserved.exists());
     assert_eq!(audit_count(&f), 0);
     // The unchanged original plan can still resolve its exact reservation.
@@ -881,7 +882,7 @@ pub(in crate::storage) fn renewal_many_remaining_files_store_observations_separa
     )
     .unwrap();
     let id = &r.progress.confirmation.as_ref().unwrap().operation_id;
-    let mut db = f.storage.connection.lock().unwrap();
+    let db = f.storage.connection.lock().unwrap();
     let (bytes, paths): (i64,i64) = db.query_row("SELECT length(CAST(target_manifest_json AS BLOB)),(SELECT count(*) FROM maintenance_paths WHERE operation_id=?1) FROM maintenance_operations WHERE id=?1",params![id],|row|Ok((row.get(0)?,row.get(1)?))).unwrap();
     assert!(bytes < 65536);
     assert_eq!(paths, 203);
@@ -1214,7 +1215,6 @@ pub(in crate::storage) fn renewal_root_sigkill_at_five_atomic_boundaries_retains
 
 #[cfg(feature = "test-support")]
 fn sigkill_reconfirmation(reserved_root: bool) {
-    use std::os::unix::process::ExitStatusExt;
     for phase in [
         "reviewIntentStored",
         "reviewPathStored",
@@ -1249,7 +1249,7 @@ fn sigkill_reconfirmation(reserved_root: bool) {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         child.kill().unwrap();
-        assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+        assert!(mon_native::test_support::was_killed(child.wait().unwrap()));
         type Evidence = (
             PathBuf,
             String,

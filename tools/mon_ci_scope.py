@@ -13,6 +13,8 @@ LANGUAGES = {
     "c-cpp": ("windows-2022", "none"),
     "swift": ("macos-15-intel", "manual"),
 }
+# Pull requests do not wait for these; main pushes, nightly and manual runs analyze them.
+PR_OMITTED_LANGUAGES = ("rust", "swift")
 CHECKS = ("python", "frontend", "browser", "native", "dependencies")
 NATIVE_OS = ("macos-15", "windows-2022")
 BROWSER_SMOKE = (
@@ -112,7 +114,10 @@ def select(names, *, full=False, main=False):
             checks.add("native")
             languages.add("rust")
             if name.startswith(("app/src-tauri/src/", "crates/mon-storage/src/", "crates/mon-recording/src/",
-                                "crates/mon-startup/src/", "crates/mon-processing/src/")) or name in FRONTEND_TEST_INPUTS:
+                                "crates/mon-startup/src/", "crates/mon-processing/src/",
+                                "crates/mon-admission/src/", "crates/mon-history/src/", "crates/mon-model-download/src/",
+                                "crates/mon-data-operations/src/",
+                                "crates/mon-integration-tests/src/")) or name in FRONTEND_TEST_INPUTS:
                 frontend_inputs_changed = True
             if path.suffix == ".swift" or name.startswith("probes/macos-"):
                 languages.add("swift")
@@ -214,9 +219,17 @@ def security_pr_plan(values, changes):
             languages.update(("rust", "c-cpp"))
         if name.startswith("crates/mon-capture-ffi/") or path.name in ("Cargo.toml", "Cargo.lock"):
             languages.update(("rust", "c-cpp", "swift"))
+    if changes is None:
+        reason = "Diff unavailable: all PR CodeQL languages selected"
+    else:
+        reason = "Boundary or unclassified change" if languages else "No code changes"
+    # Omit only after collecting the boundaries, so the reason names what this change touches.
+    if omitted := [language for language in PR_OMITTED_LANGUAGES if language in languages]:
+        reason += f"; {', '.join(omitted)} omitted on PRs (analyzed by main pushes, nightly and manual runs)"
+    languages.difference_update(PR_OMITTED_LANGUAGES)
     values["codeql"] = codeql_matrix(languages)
     values["has_codeql"] = bool(languages)
-    return "Boundary or unclassified change" if languages else "No code changes"
+    return reason
 
 
 def updater_has_no_rust_dependents():
@@ -264,6 +277,8 @@ def desktop_plan(checks, changes):
     return {
         "native_matrix": {"include": [{"os": label, "scope": scope} for label, scope in native.items()]},
         "browser_suites": browser,
+        # Playwright --grep: test titles are suite names and end the matched string.
+        "browser_grep": f" ({'|'.join(browser)})$" if browser else ".*",
     }, reason
 
 
@@ -279,25 +294,22 @@ def widen_for_rust_readers(values, names):
         values.update(python=True, frontend=not values["browser"])
 
 
-def record_rust_shadow(values, changes, base):
+def plan_rust_selection(values, changes, base):
     from mon_ci_rust_scope import plan
 
     code = None if changes is None else [(status, name) for status, name in changes if not documentation(name)]
     report = plan(code, base, values["native_matrix"]["include"], Path.cwd().resolve())
-    output = Path("output/rust-shadow/plan.json")
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    compact_keys = ("schemaVersion", "mode", "baseSha", "sourceSha", "selection", "reason",
-                    "candidatePackages", "quickTargets")
-    values["rust_shadow"] = {key: report[key] for key in compact_keys if key in report}
+    compact_keys = ("schemaVersion", "baseSha", "sourceSha", "selection", "reason", "candidatePackages")
+    values["rust_selection"] = {key: report[key] for key in compact_keys if key in report}
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(summary, "a", encoding="utf-8") as stream:
             stream.write(
-                f"### Rust quick shadow plan\n\n"
+                "### Rust quick test selection\n\n"
                 f"- Selection: {report['selection']}. {report['reason']}\n"
-                f"- Candidates: {', '.join(report['candidatePackages']) or 'no narrower selection'}\n"
+                f"- Packages: {', '.join(report['candidatePackages']) or 'every package (no narrower selection)'}\n"
                 f"- Base: `{report['baseSha']}`, tested SHA: `{report['sourceSha']}`\n"
-                "- Record only: planned desktop jobs run their full quick suite.\n\n"
+                "- The quick run builds the whole workspace and runs the tests of these packages; "
+                "the main push runs every package.\n\n"
             )
 
 
@@ -319,26 +331,24 @@ def main():
                     main=os.environ.get("MON_MAIN") == "true")
     if security_pr:
         reason = security_pr_plan(values, changes)
-        if names is None:
-            reason = "Diff unavailable: all CodeQL languages selected"
         if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
             with open(summary, "a", encoding="utf-8") as stream:
                 languages = ", ".join(entry["language"] for entry in values["codeql"]["include"])
                 stream.write(f"### Security validation scope\n\n{reason}\n\n- CodeQL: {languages or 'none'}\n")
     if desktop:
-        shadow = pr and os.environ.get("MON_RUST_SHADOW") == "true"
-        if shadow and any(name.startswith(RUST_TEST_INPUT_ROOTS) and not documentation(name)
-                          for name in names or []):
+        selection = pr and os.environ.get("MON_RUST_SELECTION") == "true"
+        if selection and any(name.startswith(RUST_TEST_INPUT_ROOTS) and not documentation(name)
+                             for name in names or []):
             values["native"] = True
         plan, reason = desktop_plan(values, changes)
         values.update(plan)
-        if shadow:
+        if selection:
             widen_for_rust_readers(values, names or [])
             try:
-                record_rust_shadow(values, changes, base)
-            except Exception as error:  # Advisory only: planned jobs never depend on it.
-                values.pop("rust_shadow", None)
-                print(f"Cannot record the Rust shadow plan: {error}")
+                plan_rust_selection(values, changes, base)
+            except Exception as error:  # Without a plan the quick run keeps every package.
+                values.pop("rust_selection", None)
+                print(f"Cannot plan the Rust test selection: {error}")
         if names is None:
             reason = "Diff unavailable: full component coverage"
         if summary := os.environ.get("GITHUB_STEP_SUMMARY"):

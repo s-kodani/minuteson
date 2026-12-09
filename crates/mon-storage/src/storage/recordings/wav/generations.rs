@@ -498,6 +498,49 @@ impl<'a> Assembly<'a> {
     }
 }
 
+/// 合成録音用に、実際の確定記録と同じ形式で停止済みの世代を書く。
+#[cfg(any(test, feature = "test-support"))]
+pub(super) fn write_capture(
+    path: &Path,
+    owner: &str,
+    origin: i64,
+    blocks: u32,
+    frames: u64,
+) -> serde_json::Value {
+    let directory = Directory::open(path).unwrap();
+    let mut assembly =
+        Assembly::new(&directory, owner, origin, u64::from(blocks) * frames).unwrap();
+    for block in 0..blocks {
+        let sample = 1000_i16.wrapping_add(block as i16);
+        assembly
+            .pcm
+            .extend_from_slice(&sample.to_le_bytes().repeat(frames as usize));
+        assembly.flush().unwrap();
+    }
+    let metadata = crate::native_fs::metadata(&assembly.file).unwrap();
+    let birth = metadata
+        .created()
+        .unwrap()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos() as i64;
+    directory
+        .json(
+            "single-wav-owner.json",
+            &serde_json::json!({
+                "schemaVersion":1,"ownerId":owner,"fileName":"recording.wav",
+                "device":metadata.dev(),"inode":metadata.ino(),"birthNanoseconds":birth,
+            }),
+            None,
+        )
+        .unwrap();
+    let tip: serde_json::Value =
+        serde_json::from_slice(&assembly.prefix.tip(owner, true).unwrap()).unwrap();
+    directory.json("single-wav.json", &tip, None).unwrap();
+    assembly.file.sync_all().unwrap();
+    tip
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

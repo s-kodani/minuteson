@@ -2,5 +2,5 @@
 # docs/guides/development-workflow.md の「Rustの版の固定」を参照してください。
 [toolchain]
 channel = "1.100.1"
-components = ["rustfmt"]
+components = ["rustfmt", "clippy"]
 profile = "minimal"

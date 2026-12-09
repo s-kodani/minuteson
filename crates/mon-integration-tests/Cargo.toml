@@ -1,0 +1,36 @@
+[package]
+license = "MIT"
+name = "mon-integration-tests"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Test code only: real parts are joined in one test process. Nothing depends on
+# this crate, and a product build compiles an empty library.
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+mon-admission = { path = "../mon-admission", features = ["test-support"] }
+mon-contracts = { path = "../mon-contracts" }
+mon-core = { path = "../mon-core" }
+mon-history = { path = "../mon-history", features = ["test-support"] }
+mon-media = { path = "../mon-media" }
+mon-models = { path = "../mon-models" }
+mon-native = { path = "../mon-native", features = ["test-support"] }
+mon-processing = { path = "../mon-processing", features = ["test-support"] }
+mon-recording = { path = "../mon-recording", features = ["test-support"] }
+mon-storage = { path = "../mon-storage", features = ["test-support"] }
+mon-test-worker = { path = "../mon-test-worker" }
+rusqlite = { version = "0.43", features = ["bundled", "backup", "hooks"] }
+serde_json = "1"
+tempfile = "3"
+uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"
+
+[target.'cfg(any(target_os = "macos", windows))'.dev-dependencies]
+mon-model-download = { path = "../mon-model-download", features = ["test-support"] }
+mon-startup = { path = "../mon-startup", features = ["test-support"] }

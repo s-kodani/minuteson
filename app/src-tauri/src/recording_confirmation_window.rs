@@ -232,13 +232,13 @@ fn decide_recording_confirmation_blocking(
 ) -> Result<StopDecision, String> {
     let store = app.state::<StopDecisionStore>();
     if !stop {
-        let value = store.dismiss(&id)?;
+        let value = store.dismiss(id)?;
         emit(app, &value);
         restore(app, &value, true);
         return Ok(value);
     }
     let session = store.claim(
-        &id,
+        id,
         expected_preparing,
         &app.state::<SessionStore>().snapshot(),
     )?;
@@ -246,7 +246,7 @@ fn decide_recording_confirmation_blocking(
     emit(app, &accepted);
     restore(app, &accepted, false);
     if let Err(error) = RecorderController::stop_session(app, &session) {
-        let value = store.fail(&id, error);
+        let value = store.fail(id, error);
         emit(app, &value);
         restore(app, &value, false);
         return Ok(value);

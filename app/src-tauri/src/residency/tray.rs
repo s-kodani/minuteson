@@ -32,6 +32,8 @@ pub(super) fn create(app: &tauri::AppHandle) -> Result<(), String> {
         .ok_or("常駐アイコンがありません")?;
     let icon = Icon::from_rgba(image.rgba().to_vec(), image.width(), image.height())
         .map_err(|e| e.to_string())?;
+    // guid は Windows のトレイ登録だけが読む。状態への登録（probe が参照する）は両 OS で行う。
+    #[cfg_attr(not(windows), allow(unused_variables))]
     let guid = {
         let state = app.state::<Residency>();
         let mut value = state.guid.lock().unwrap_or_else(|e| e.into_inner());

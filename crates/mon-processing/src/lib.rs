@@ -1,4 +1,5 @@
 pub mod analysis_flow;
+pub mod analysis_preparation;
 pub mod analysis_worker;
 pub mod diarization;
 pub mod generation;
@@ -15,6 +16,7 @@ pub mod voice;
 pub(crate) use mon_storage::current_formats;
 pub mod job_context;
 pub mod local_engine;
+pub mod model_compatibility;
 pub mod restored_processing;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;

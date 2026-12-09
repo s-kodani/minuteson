@@ -849,140 +849,6 @@ fn publication(
     }
 }
 
-#[cfg(test)]
-mod citation_replay_tests {
-    use super::*;
-    use crate::local_engine::Fingerprint;
-    use mon_core::hash::sha256_hex;
-    use serde_json::json;
-
-    #[test]
-    fn v7_publishes_square_citations_and_keeps_removal_evidence() {
-        let version = markdown::PromptVersion::default();
-        let input = crate::storage::current_minutes_fixture::input();
-        let task = Task {
-            prompt_version: version,
-            system: task_system(version.extract_system(), version),
-            prompt: String::new(),
-            schema: version.schema(),
-            citation_ids: Some([1].into()),
-        };
-        assert!(task.system.contains(markdown::CITATION_MARKER_RULE));
-        let (text, invalid) = task_text(&task, json!({"markdown": "本文。[[A1]][[A2]]"})).unwrap();
-        let (published, warnings) = publication(version, &input, text, invalid).unwrap();
-        assert_eq!(
-            published,
-            "本文。[00:02:00–00:02:06](audio:00:02:00-00:02:06)"
-        );
-
-        assert_eq!(
-            warnings,
-            Some(mon_core::job::minutes::Warnings {
-                missing_blocks: 0,
-                invalid_references: true
-            })
-        );
-    }
-
-    #[test]
-    fn saved_v6_checkpoint_replays_the_original_tasks_hash_and_warnings() {
-        let input = crate::storage::current_minutes_fixture::input();
-        let fingerprint = Fingerprint {
-            path: "synthetic".into(),
-            size: 1,
-            sha256: "a".repeat(64),
-        };
-        let engine = super::super::llama::LlamaConfig {
-            executable: fingerprint.clone(),
-            model: fingerprint,
-            threads: 1,
-            context_tokens: 32768,
-            prediction_tokens: 8192,
-            gpu_layers: 0,
-            seed: 1,
-        };
-        let version: markdown::PromptVersion =
-            serde_json::from_value(json!("citationIdsV6")).unwrap();
-        let slice = plan::Slice {
-            utterance_index: 0,
-            first_byte: 0,
-            end_byte: input.analysis.utterances[0].effective_text.len(),
-        };
-        let p = Parameters {
-            optimization_version: None,
-            optimization: None,
-            resident_runtime: None,
-            schema_version: crate::current_formats::MINUTES,
-            prompt_version: version,
-            acceleration_policy: None,
-            prompt_snapshot: None,
-            capacity: Capacity::synthetic(&engine, 32768, 8192),
-            engine,
-            prompt_budget: 3400,
-            plan: plan::Plan {
-                nodes: vec![plan::Node::Extract {
-                    slices: vec![slice],
-                }],
-            },
-            markdown_target: GenerationTarget {
-                schema_version: 1,
-                expected: None,
-            },
-        };
-        let raw = "本文。[[A1]]{{A1}}{{A99}}\n\n根拠なし。";
-        let published = "本文。[[A1]][00:02:00–00:02:06](audio:00:02:00-00:02:06)\n\n根拠なし。";
-        let mut checkpoint: Checkpoint = serde_json::from_value(json!({
-            "outputs": [{"index": 0, "batches": [[]]}],
-            "pending": null,
-            "markdownHash": content_hash(published),
-            "citationWarnings": {"missingBlocks": 1, "invalidReferences": true},
-        }))
-        .unwrap();
-
-        // V7導入前のタスクのバイト列と照合する。
-        let prompt = r#"{"meetingTitle":"開発定例","startedAtUtcMs":1791028800000,"utterances":[{"citationId":"A1","speakers":["田中"],"text":"点検日は2026-10-09です。田中が担当します。来週金曜までに確認します。"}]}"#;
-        let schema = r#"{"additionalProperties":false,"properties":{"markdown":{"type":"string"}},"required":["markdown"],"type":"object"}"#;
-        let result = json!({"markdown": raw}).to_string();
-        checkpoint.outputs[0].batches[0] = [
-            (
-                "system.txt",
-                "04595d36f47593322217bca933c63dcf9abf862886c83c47b4d16386628f7a90".into(),
-            ),
-            ("prompt.txt", sha256_hex(prompt.as_bytes())),
-            ("schema.json", sha256_hex(schema.as_bytes())),
-            ("result.json", sha256_hex(result.as_bytes())),
-        ]
-        .into_iter()
-        .map(|(name, hash)| Artifact {
-            name: name.into(),
-            id: name.into(),
-            hash,
-        })
-        .collect();
-        let replayed = replay_with(&input, &p, &checkpoint, &|| false, |task, artifacts| {
-            super::super::verify_task_bytes(task, artifacts, |artifact| {
-                let text = match artifact.name.as_str() {
-                    "system.txt" => task.system.as_str(),
-                    "prompt.txt" => prompt,
-                    "schema.json" => schema,
-                    "result.json" => &result,
-                    _ => unreachable!(),
-                };
-                assert_eq!(sha256_hex(text.as_bytes()), artifact.hash);
-                Ok(text.as_bytes().to_vec())
-            })
-        })
-        .unwrap()
-        .unwrap();
-        assert_eq!(replayed.outputs, ["本文。[[A1]]{{A1}}\n\n根拠なし。"]);
-        assert!(replayed.invalid_citations);
-        assert_eq!(
-            sha256_hex(task_system(p.merge_system(), version).as_bytes()),
-            "24bd84863255e4742128bdecac59f44d7985b4f023fb5517aad60890985bd8ab"
-        );
-    }
-}
-
 fn cursor(
     node: &plan::Node,
     outputs: &[String],
@@ -1548,4 +1414,138 @@ pub(super) fn run(
         return Ok(None);
     }
     attempt
+}
+
+#[cfg(test)]
+mod citation_replay_tests {
+    use super::*;
+    use crate::local_engine::Fingerprint;
+    use mon_core::hash::sha256_hex;
+    use serde_json::json;
+
+    #[test]
+    fn v7_publishes_square_citations_and_keeps_removal_evidence() {
+        let version = markdown::PromptVersion::default();
+        let input = crate::storage::current_minutes_fixture::input();
+        let task = Task {
+            prompt_version: version,
+            system: task_system(version.extract_system(), version),
+            prompt: String::new(),
+            schema: version.schema(),
+            citation_ids: Some([1].into()),
+        };
+        assert!(task.system.contains(markdown::CITATION_MARKER_RULE));
+        let (text, invalid) = task_text(&task, json!({"markdown": "本文。[[A1]][[A2]]"})).unwrap();
+        let (published, warnings) = publication(version, &input, text, invalid).unwrap();
+        assert_eq!(
+            published,
+            "本文。[00:02:00–00:02:06](audio:00:02:00-00:02:06)"
+        );
+
+        assert_eq!(
+            warnings,
+            Some(mon_core::job::minutes::Warnings {
+                missing_blocks: 0,
+                invalid_references: true
+            })
+        );
+    }
+
+    #[test]
+    fn saved_v6_checkpoint_replays_the_original_tasks_hash_and_warnings() {
+        let input = crate::storage::current_minutes_fixture::input();
+        let fingerprint = Fingerprint {
+            path: "synthetic".into(),
+            size: 1,
+            sha256: "a".repeat(64),
+        };
+        let engine = super::super::llama::LlamaConfig {
+            executable: fingerprint.clone(),
+            model: fingerprint,
+            threads: 1,
+            context_tokens: 32768,
+            prediction_tokens: 8192,
+            gpu_layers: 0,
+            seed: 1,
+        };
+        let version: markdown::PromptVersion =
+            serde_json::from_value(json!("citationIdsV6")).unwrap();
+        let slice = plan::Slice {
+            utterance_index: 0,
+            first_byte: 0,
+            end_byte: input.analysis.utterances[0].effective_text.len(),
+        };
+        let p = Parameters {
+            optimization_version: None,
+            optimization: None,
+            resident_runtime: None,
+            schema_version: crate::current_formats::MINUTES,
+            prompt_version: version,
+            acceleration_policy: None,
+            prompt_snapshot: None,
+            capacity: Capacity::synthetic(&engine, 32768, 8192),
+            engine,
+            prompt_budget: 3400,
+            plan: plan::Plan {
+                nodes: vec![plan::Node::Extract {
+                    slices: vec![slice],
+                }],
+            },
+            markdown_target: GenerationTarget {
+                schema_version: 1,
+                expected: None,
+            },
+        };
+        let raw = "本文。[[A1]]{{A1}}{{A99}}\n\n根拠なし。";
+        let published = "本文。[[A1]][00:02:00–00:02:06](audio:00:02:00-00:02:06)\n\n根拠なし。";
+        let mut checkpoint: Checkpoint = serde_json::from_value(json!({
+            "outputs": [{"index": 0, "batches": [[]]}],
+            "pending": null,
+            "markdownHash": content_hash(published),
+            "citationWarnings": {"missingBlocks": 1, "invalidReferences": true},
+        }))
+        .unwrap();
+
+        // V7導入前のタスクのバイト列と照合する。
+        let prompt = r#"{"meetingTitle":"開発定例","startedAtUtcMs":1791028800000,"utterances":[{"citationId":"A1","speakers":["田中"],"text":"点検日は2026-10-09です。田中が担当します。来週金曜までに確認します。"}]}"#;
+        let schema = r#"{"additionalProperties":false,"properties":{"markdown":{"type":"string"}},"required":["markdown"],"type":"object"}"#;
+        let result = json!({"markdown": raw}).to_string();
+        checkpoint.outputs[0].batches[0] = [
+            (
+                "system.txt",
+                "04595d36f47593322217bca933c63dcf9abf862886c83c47b4d16386628f7a90".into(),
+            ),
+            ("prompt.txt", sha256_hex(prompt.as_bytes())),
+            ("schema.json", sha256_hex(schema.as_bytes())),
+            ("result.json", sha256_hex(result.as_bytes())),
+        ]
+        .into_iter()
+        .map(|(name, hash)| Artifact {
+            name: name.into(),
+            id: name.into(),
+            hash,
+        })
+        .collect();
+        let replayed = replay_with(&input, &p, &checkpoint, &|| false, |task, artifacts| {
+            super::super::verify_task_bytes(task, artifacts, |artifact| {
+                let text = match artifact.name.as_str() {
+                    "system.txt" => task.system.as_str(),
+                    "prompt.txt" => prompt,
+                    "schema.json" => schema,
+                    "result.json" => &result,
+                    _ => unreachable!(),
+                };
+                assert_eq!(sha256_hex(text.as_bytes()), artifact.hash);
+                Ok(text.as_bytes().to_vec())
+            })
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!(replayed.outputs, ["本文。[[A1]]{{A1}}\n\n根拠なし。"]);
+        assert!(replayed.invalid_citations);
+        assert_eq!(
+            sha256_hex(task_system(p.merge_system(), version).as_bytes()),
+            "24bd84863255e4742128bdecac59f44d7985b4f023fb5517aad60890985bd8ab"
+        );
+    }
 }

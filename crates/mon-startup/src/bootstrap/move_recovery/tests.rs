@@ -1,12 +1,12 @@
 use super::*;
-use std::os::unix::fs::DirBuilderExt;
 
 struct Fixture {
-    _base: tempfile::TempDir,
     bootstrap: Bootstrap,
     storage: Storage,
     target: PathBuf,
     operation: String,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    _base: tempfile::TempDir,
 }
 impl Fixture {
     fn new(copy: bool) -> Self {
@@ -17,10 +17,7 @@ impl Fixture {
         b.initialize(&storage).unwrap();
         storage.create_meeting("original").unwrap();
         let target = parent.join("target");
-        std::fs::DirBuilder::new()
-            .mode(0o700)
-            .create(&target)
-            .unwrap();
+        mon_native::fs::private_directories(&target, false).unwrap();
         let operation = Uuid::new_v4().to_string();
         {
             let snapshot = storage
@@ -64,7 +61,9 @@ impl Fixture {
 #[test]
 fn pending_review_resumes_claimed_db_without_replacing_inode_and_retires_old_writes() {
     let f = Fixture::new(true);
-    let before = Identity::read(&f.target.join("meetings.sqlite3").metadata().unwrap()).unwrap();
+    let before =
+        Identity::read(&crate::native_fs::metadata(&f.target.join("meetings.sqlite3")).unwrap())
+            .unwrap();
     let review = f.review();
     assert!(
         review.preview().resume_allowed,
@@ -83,7 +82,9 @@ fn pending_review_resumes_claimed_db_without_replacing_inode_and_retires_old_wri
         .unwrap();
     assert!(!receipt.retained);
     assert!(receipt.restart_required);
-    assert!(before.matches(&f.target.join("meetings.sqlite3").metadata().unwrap()));
+    assert!(
+        before.matches(&crate::native_fs::metadata(&f.target.join("meetings.sqlite3")).unwrap())
+    );
     assert_eq!(f.bootstrap.view().unwrap().meeting_root, f.target);
     assert!(f.storage.create_meeting("old root write").is_err());
 }

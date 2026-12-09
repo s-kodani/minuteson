@@ -8,15 +8,16 @@ use crate::{
     },
 };
 use rusqlite::{config::DbConfig, OpenFlags};
-use std::{cell::Cell, os::unix::fs::symlink};
+use std::cell::Cell;
 
 struct Fixture {
-    _base: tempfile::TempDir,
     storage: Storage,
     meeting: String,
     other: String,
     audio: PathBuf,
     operation: String,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    _base: tempfile::TempDir,
 }
 impl Fixture {
     #[cfg(feature = "test-support")]
@@ -35,13 +36,13 @@ impl Fixture {
         storage
             .register_ready_meeting_asset(
                 &meeting,
-                path.strip_prefix(storage.root()).unwrap(),
+                &mon_native::test_support::slash(path.strip_prefix(storage.root()).unwrap()),
                 "audio/flac",
             )
             .unwrap();
         std::fs::write(directory.join("retained.md"), b"SYNTHETIC PRIVATE TEXT").unwrap();
         let lease = AnalysisController::default()
-            .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+            .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
             .unwrap();
         let operation = uuid::Uuid::new_v4().to_string();
         audio::intent::prepare(
@@ -290,7 +291,7 @@ pub(in crate::storage) fn deletion_relocation_kept_audio_and_meeting_are_preserv
     assert_eq!(f.original(), before);
     assert_eq!(std::fs::read(&f.audio).unwrap(), b"SYNTHETIC AUDIO BODY");
     let lease = AnalysisController::default()
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
     assert!(audio::intent::removal::start(
         &f.storage,
@@ -594,7 +595,7 @@ pub(in crate::storage) fn deletion_relocation_source_root_or_kept_parent_symlink
     let directory = f.audio.parent().unwrap();
     let moved = directory.with_extension("retained");
     std::fs::rename(directory, &moved).unwrap();
-    symlink(&moved, directory).unwrap();
+    mon_native::symlink_or_return!(&moved, directory);
     assert!(f
         .storage
         .prepare_relocation_snapshot(&crate::storage::test_support::never_cancelled)
@@ -630,7 +631,7 @@ pub(in crate::storage) fn deletion_relocation_approved_model_root_is_required_fo
         .unwrap();
         let op = uuid::Uuid::new_v4().to_string();
         let lease = AnalysisController::default()
-            .begin_model_deletion(false, false, &crate::storage::test_support::never_cancelled)
+            .begin_model_deletion(false, false, crate::storage::test_support::never_cancelled)
             .unwrap();
         super::super::models::intent::prepare(
             &f.storage,

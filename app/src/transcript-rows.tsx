@@ -23,11 +23,13 @@ export interface TranscriptRowActions {
 }
 type SharedProps = {
   colorKeys?: Readonly<Record<string,string>>;
+  /** 話者分離をしていない会議。手で話者を設定していない発言には、話者を表示しない。 */
+  separated?: boolean;
   meetingId: string; speakers: readonly Speaker[]; canPlay: boolean; editable: boolean;
   saveFailed: boolean; dirty: boolean; actions: RefObject<TranscriptRowActions>;
 };
 
-const TranscriptRow = memo(function TranscriptRow({ utterance, text, playing, meetingId, speakers, colorKeys, canPlay, editable, saveFailed, dirty, actions }: SharedProps & {
+const TranscriptRow = memo(function TranscriptRow({ utterance, text, playing, meetingId, speakers, colorKeys, separated = true, canPlay, editable, saveFailed, dirty, actions }: SharedProps & {
   utterance: Utterance; text: string | undefined; playing: boolean;
 }) {
   const label = timeLabel(utterance.startUs);
@@ -37,7 +39,7 @@ const TranscriptRow = memo(function TranscriptRow({ utterance, text, playing, me
       if (event.target !== event.currentTarget || !canPlay || appShortcut(event.nativeEvent) !== "playback" || overlayOpen()) return;
       event.preventDefault(); actions.current.play(utterance, true);
     }}>
-    <div className="utterance-meta"><SpeakerLabels meetingId={meetingId} speakerIds={utterance.speakerIds} speakers={speakers} colorKeys={colorKeys} />
+    <div className="utterance-meta"><SpeakerLabels meetingId={meetingId} speakerIds={utterance.speakerIds} speakers={speakers} colorKeys={colorKeys} hideUnknown={!separated} />
       <button type="button" className="utterance-stamp" aria-label="音声を再生" title={label + "–" + timeLabel(utterance.endUs)}
         disabled={!canPlay} onClick={() => actions.current.play(utterance, false)}><time>{label}</time></button></div>
     <IdentificationBadge value={utterance.speakerIdentification}/>
@@ -54,7 +56,7 @@ const TranscriptRow = memo(function TranscriptRow({ utterance, text, playing, me
       onKeyDown={event => { if (shouldOpenTranscriptBodyFromKey(event.nativeEvent)) { event.preventDefault(); actions.current.openText(utterance); } }}
       onClick={event => { const body = event.currentTarget; if (shouldOpenTranscriptBody(event.detail, body.ownerDocument.getSelection(), node => body.contains(node))) actions.current.openText(utterance); }}>{utterance.effectiveText}</span> : <span>{utterance.effectiveText}</span>}</div>}
     <div className="utterance-edit-tools options-modal">
-      <IconButton className="options-modal-trigger" label={label + "の話者を変更"} icon="more" aria-haspopup="dialog" disabled={!editable || saveFailed}
+      <IconButton className="options-modal-trigger" label={label + (separated || utterance.speakerIds.length ? "の話者を変更" : "の話者を設定")} icon="more" aria-haspopup="dialog" disabled={!editable || saveFailed}
         onClick={event => actions.current.assign(utterance, event.currentTarget)} />
     </div>
   </article>;

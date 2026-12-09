@@ -433,5 +433,5 @@ async (page, capturePath, detailUI) => {
   try {
     for (const scenario of selected === "all" ? Object.values(scenarios) : [scenarios[selected]]) await scenario();
     return {passed:results.length,results};
-  } catch (cause) { throw Error(`After ${results.length} checks (${results.at(-1)??"startup"}) in ${selected}: ${String(cause)}`); }
+  } catch (cause) { throw Error(`After ${results.length} checks (${results.at(-1)??"startup"}) in ${selected}: ${String(cause)}`, { cause }); }
 }

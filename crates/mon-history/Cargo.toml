@@ -1,0 +1,28 @@
+[package]
+license = "MIT"
+name = "mon-history"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+test-support = []
+
+[dependencies]
+chrono = "0.4"
+mon-core = { path = "../mon-core" }
+mon-storage = { path = "../mon-storage" }
+rusqlite = { version = "0.43", features = ["bundled", "backup", "hooks"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = "1"
+
+[target.'cfg(windows)'.dependencies]
+mon-native = { path = "../mon-native" }
+
+[dev-dependencies]
+mon-storage = { path = "../mon-storage", features = ["test-support"] }
+tempfile = "3"

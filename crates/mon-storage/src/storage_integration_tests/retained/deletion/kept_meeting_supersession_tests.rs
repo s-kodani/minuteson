@@ -6,12 +6,13 @@ use crate::analysis_worker::AnalysisController;
 pub(in crate::storage) mod crash;
 
 struct KeptMeeting {
-    base: tempfile::TempDir,
     storage: Storage,
     meeting: String,
     other: String,
     kept: String,
     originals: Vec<(String, String, String)>,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    base: tempfile::TempDir,
 }
 fn row(db: &Connection, id: &str) -> String {
     db.query_row("SELECT json_array(rowid,id,kind,state,restore_batch_id,target_manifest_json,target_hash,consent_at,progress_json,error_code,created_at,updated_at) FROM maintenance_operations WHERE id=?1", [id], |r| r.get(0)).unwrap()
@@ -19,7 +20,7 @@ fn row(db: &Connection, id: &str) -> String {
 #[cfg(feature = "test-support")]
 fn keep(storage: &Storage, meeting: &str) -> String {
     let lease = AnalysisController::default()
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
     let id = uuid::Uuid::new_v4().to_string();
     intent::prepare(
@@ -65,18 +66,14 @@ impl KeptMeeting {
         storage
             .register_ready_meeting_asset(
                 &meeting,
-                file.strip_prefix(storage.root()).unwrap(),
+                &mon_native::test_support::slash(file.strip_prefix(storage.root()).unwrap()),
                 "audio/flac",
             )
             .unwrap();
         let mut ids = Vec::new();
         if let Some(kept) = audio_kept {
             let lease = AnalysisController::default()
-                .begin_data_maintenance(
-                    false,
-                    false,
-                    &crate::storage::test_support::never_cancelled,
-                )
+                .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
                 .unwrap();
             let id = uuid::Uuid::new_v4().to_string();
             audio::intent::prepare(
@@ -190,7 +187,7 @@ impl KeptMeeting {
         )
         .unwrap();
         let lease = AnalysisController::default()
-            .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+            .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
             .unwrap();
         assert!(
             p.execute(
@@ -430,7 +427,7 @@ pub(in crate::storage) fn kept_meeting_supersession_cancel_rolls_back_then_cold_
             &full,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     let mut p = operations::Prepared::pending(

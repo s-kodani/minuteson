@@ -1,5 +1,8 @@
-//! Explicit regeneration intent. The fixed replacement target is never a
-//! meeting model preference, and failure never changes public text or drafts.
+//! Explicit regeneration and speaker separation intents. The fixed target is never
+//! a meeting model preference, and failure never changes public text or drafts.
+// 公開範囲が pub(crate)・pub(in …) の関数が、同じモジュール階層の内側だけで使う、より狭い可視性の型を受け渡す。
+// 型は呼び出し側の階層でしか構築できないため、可視性は広げずにこの警告だけ対象外にする。
+#![allow(private_interfaces)]
 use super::*;
 use serde::Deserialize;
 
@@ -55,6 +58,14 @@ pub struct Request {
     pub meeting_id: String,
     pub operation_id: String,
     pub expected: Admission,
+}
+/// 利用者が押した「話者分離を実行」。人数は会議全体の上限で、指定しない場合は自動。
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct SeparationRequest {
+    pub meeting_id: String,
+    pub operation_id: String,
+    pub expected: Admission,
     #[serde(default)]
     pub num_speakers: Option<u32>,
 }
@@ -76,7 +87,7 @@ pub enum Publication {
     },
 }
 impl Publication {
-    #[cfg(all(any(test, feature = "test-support"), unix))]
+    #[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
     pub fn published_for_test(self) -> Result<AnalysisFlow, String> {
         self.published()
     }
@@ -153,21 +164,53 @@ fn admission(db: &Transaction<'_>, meeting: &str) -> Result<Admission, String> {
         }),
     })
 }
-fn replay(db: &Connection, request: &Request) -> Result<Option<AnalysisFlow>, String> {
-    let Some(flow) = read_flow(db, &request.meeting_id)? else {
+/// 受け付ける操作ごとの違い。固定した条件と操作IDは、後から変えない。
+struct Intent<'a> {
+    meeting_id: &'a str,
+    operation_id: &'a str,
+    expected: &'a Admission,
+    separation: bool,
+    num_speakers: Option<u32>,
+}
+impl<'a> From<&'a Request> for Intent<'a> {
+    fn from(request: &'a Request) -> Self {
+        Self {
+            meeting_id: &request.meeting_id,
+            operation_id: &request.operation_id,
+            expected: &request.expected,
+            separation: false,
+            num_speakers: None,
+        }
+    }
+}
+impl<'a> From<&'a SeparationRequest> for Intent<'a> {
+    fn from(request: &'a SeparationRequest) -> Self {
+        Self {
+            meeting_id: &request.meeting_id,
+            operation_id: &request.operation_id,
+            expected: &request.expected,
+            separation: true,
+            num_speakers: request.num_speakers,
+        }
+    }
+}
+
+fn replay(db: &Connection, intent: &Intent<'_>) -> Result<Option<AnalysisFlow>, String> {
+    let Some(flow) = read_flow(db, intent.meeting_id)? else {
         return Ok(None);
     };
-    if flow.id != request.operation_id {
+    if flow.id != intent.operation_id {
         return Ok(None);
     }
     let plan = crate::storage::analysis_flows::plan::saved_plan(
         flow.plan.clone().ok_or("再生成の固定条件がありません")?,
         &flow.profile,
     )?;
-    if plan.replacement.as_ref() != request.expected.target.as_ref()
-        || plan.speaker_counts.first().and_then(|t| t.num_speakers) != request.num_speakers
+    if plan.whisper.is_none() != intent.separation
+        || !intent.separation && plan.replacement.as_ref() != intent.expected.target.as_ref()
+        || plan.speaker_counts.first().and_then(|t| t.num_speakers) != intent.num_speakers
     {
-        return Err("同じ再生成操作の置き換え条件が一致しません".into());
+        return Err("同じ操作の対象または条件が一致しません".into());
     }
     Ok(Some(flow))
 }
@@ -178,7 +221,17 @@ impl Storage {
             .connection
             .lock()
             .map_err(|_| "DBロックを取得できません")?;
-        replay(&db, request)
+        replay(&db, &request.into())
+    }
+    pub fn separation_replay(
+        &self,
+        request: &SeparationRequest,
+    ) -> Result<Option<AnalysisFlow>, String> {
+        let db = self
+            .connection
+            .lock()
+            .map_err(|_| "DBロックを取得できません")?;
+        replay(&db, &request.into())
     }
     pub fn regeneration_admission(&self, meeting: &str) -> Result<Admission, String> {
         let mut db = self
@@ -195,39 +248,75 @@ impl Storage {
         prepare_plan: impl FnOnce() -> Result<super::plan::Plan, String>,
         progress: impl Fn(&str, Option<u64>, Option<u64>),
     ) -> Result<AnalysisFlow, String> {
+        self.admit_flow(request.into(), cancelled, prepare_plan, progress)
+    }
+    /// 現在の文字起こしの話者分離を受け付ける。本文は開始前に保存した内容を固定する。
+    pub fn separate_speakers(
+        &self,
+        request: &SeparationRequest,
+        cancelled: &impl Fn() -> bool,
+        prepare_plan: impl FnOnce() -> Result<super::plan::Plan, String>,
+        progress: impl Fn(&str, Option<u64>, Option<u64>),
+    ) -> Result<AnalysisFlow, String> {
+        self.admit_flow(request.into(), cancelled, prepare_plan, progress)
+    }
+    fn admit_flow(
+        &self,
+        intent: Intent<'_>,
+        cancelled: &impl Fn() -> bool,
+        prepare_plan: impl FnOnce() -> Result<super::plan::Plan, String>,
+        progress: impl Fn(&str, Option<u64>, Option<u64>),
+    ) -> Result<AnalysisFlow, String> {
         self.require_data_writable()?;
-        super::super::recordings::SpeakerCounts::validate_count(request.num_speakers)?;
-        if Uuid::parse_str(&request.operation_id)
-            .map_err(|_| "再生成の操作IDが不正です")?
+        mon_core::job::validate_requested_speaker_count(intent.num_speakers)?;
+        if Uuid::parse_str(intent.operation_id)
+            .map_err(|_| "解析の操作IDが不正です")?
             .to_string()
-            != request.operation_id
+            != intent.operation_id
         {
-            return Err("再生成の操作IDが不正です".into());
+            return Err("解析の操作IDが不正です".into());
         }
-        if let Some(target) = &request.expected.target {
+        if let Some(target) = &intent.expected.target {
             target.validate()?;
+        } else if intent.separation {
+            return Err("先に文字起こしを完了してください".into());
         }
         {
             let db = self
                 .connection
                 .lock()
                 .map_err(|_| "DBロックを取得できません")?;
-            if let Some(flow) = replay(&db, request)? {
+            if let Some(flow) = replay(&db, &intent)? {
                 return Ok(flow);
             }
         }
-        let versions = (
-            self.analysis_preferences()?.lock_version,
-            self.diarization_preferences()?.lock_version,
-        );
-        self.ensure_meeting_mix(&request.meeting_id, cancelled, &|done, total| {
+        let version = |db: &Connection| -> Result<i64, String> {
+            Ok(if intent.separation {
+                super::super::diarization_preferences::load(db)?.lock_version
+            } else {
+                super::super::preferences::load(db)?.lock_version
+            })
+        };
+        let prepared_with = {
+            let db = self
+                .connection
+                .lock()
+                .map_err(|_| "DBロックを取得できません")?;
+            version(&db)?
+        };
+        self.ensure_meeting_mix(intent.meeting_id, cancelled, &|done, total| {
             progress("mix", Some(done), Some(total))
         })?;
         progress("verifying", None, None);
         let mut plan = prepare_plan()?;
-        plan.replacement = request.expected.target.clone();
-        if let Some(num_speakers) = request.num_speakers {
-            let source = self.recorded_analysis_input(&request.meeting_id)?.0;
+        if plan.whisper.is_none() != intent.separation {
+            return Err("解析の固定条件が操作と一致しません".into());
+        }
+        if !intent.separation {
+            plan.replacement = intent.expected.target.clone();
+        }
+        if let Some(num_speakers) = intent.num_speakers {
+            let source = self.recorded_analysis_input(intent.meeting_id)?.0;
             plan.speaker_counts_manifest = Some(source.manifest_hash);
             plan.speaker_counts = vec![mon_core::job::TrackSettings {
                 track_id: source.tracks[0].id.clone(),
@@ -242,43 +331,39 @@ impl Storage {
             .lock()
             .map_err(|_| "DBロックを取得できません")?;
         let tx = db.transaction().map_err(|e| e.to_string())?;
-        if let Some(flow) = replay(&tx, request)? {
+        if let Some(flow) = replay(&tx, &intent)? {
             return Ok(flow);
         }
         let reused: bool = tx
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE operation_id IN (?1,?2))",
                 params![
-                    format!("flow:{}:transcription", request.operation_id),
-                    format!("flow:{}:diarization", request.operation_id)
+                    format!("flow:{}:transcription", intent.operation_id),
+                    format!("flow:{}:diarization", intent.operation_id)
                 ],
                 |r| r.get(0),
             )
             .map_err(|e| e.to_string())?;
         if reused {
-            return Err("過去の再生成操作IDは再利用できません".into());
+            return Err("過去の解析の操作IDは再利用できません".into());
         }
         if cancelled() {
-            return Err("文字起こしの再生成を開始していません".into());
+            return Err("解析を開始していません".into());
         }
         self.require_data_writable()?;
-        if admission(&tx, &request.meeting_id)? != request.expected {
+        if admission(&tx, intent.meeting_id)? != *intent.expected {
             return Err(
                 "確認後に文字起こしまたは解析状態が変わりました。現在の内容を保持しています。"
                     .into(),
             );
         }
-        let active: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE meeting_id=?1 AND kind IN ('transcription','diarization') AND state NOT IN ('succeeded','failed','cancelled'))", params![request.meeting_id], |r|r.get(0)).map_err(|e|e.to_string())?;
+        let active: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE meeting_id=?1 AND kind IN ('transcription','diarization') AND state NOT IN ('succeeded','failed','cancelled'))", params![intent.meeting_id], |r|r.get(0)).map_err(|e|e.to_string())?;
         if active {
-            return Err("進行中の文字起こしが終了してから再生成してください".into());
+            return Err("進行中の文字起こし・話者分離が終了してから実行してください".into());
         }
-        if (
-            super::super::preferences::load(&tx)?.lock_version,
-            super::super::diarization_preferences::load(&tx)?.lock_version,
-        ) != versions
-        {
+        if version(&tx)? != prepared_with {
             return Err(
-                "開始準備中に全体設定が変更されました。設定を確認して再生成してください。".into(),
+                "開始準備中に全体設定が変更されました。設定を確認してやり直してください。".into(),
             );
         }
         super::super::model_profiles::jobs::gate_plan(&tx, "standard", &value)?;
@@ -286,13 +371,18 @@ impl Storage {
         // not mutate their frozen plans, public heads or human edit history.
         tx.execute(
             "DELETE FROM analysis_flows WHERE meeting_id=?1",
-            params![request.meeting_id],
+            params![intent.meeting_id],
         )
         .map_err(|e| e.to_string())?;
-        tx.execute("INSERT INTO analysis_flows(id,meeting_id,stage,plan_json,plan_hash,created_at,updated_at) VALUES(?1,?2,'transcription',?3,?4,?5,?5)", params![request.operation_id,request.meeting_id,json,hash,now_ms()?]).map_err(|e|e.to_string())?;
-        let flow = read_flow(&tx, &request.meeting_id)?.ok_or("再生成の工程がありません")?;
+        let stage = if intent.separation {
+            "diarization"
+        } else {
+            "transcription"
+        };
+        tx.execute("INSERT INTO analysis_flows(id,meeting_id,stage,plan_json,plan_hash,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?6)", params![intent.operation_id,intent.meeting_id,stage,json,hash,now_ms()?]).map_err(|e|e.to_string())?;
+        let flow = read_flow(&tx, intent.meeting_id)?.ok_or("解析工程がありません")?;
         if cancelled() {
-            return Err("文字起こしの再生成を開始していません".into());
+            return Err("解析を開始していません".into());
         }
         tx.commit().map_err(|e| e.to_string())?;
         Ok(flow)
@@ -322,7 +412,7 @@ impl Storage {
         if flow.stage == "review" {
             return Ok(Publication::Published { flow });
         } // Lost publication response: read-only replay.
-        if flow.lock_version != version || !flow.replacement_ready {
+        if flow.lock_version != version || !(flow.ready_to_publish || flow.replacement_ready) {
             return Err("再生成の完了状態が変更されています".into());
         }
         match self.complete_analysis_flow_with_confirmation(&flow, confirmed_target, prepare) {

@@ -1,3 +1,4 @@
+/* global navigate */
 async page => {
   const { readFile } = await import("node:fs/promises");
   const { resolve } = await import("node:path");

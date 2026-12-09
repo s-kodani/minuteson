@@ -128,6 +128,33 @@ final class InputEventJournalFileTests: XCTestCase {
       }
     }
   }
+  /// The change time (ctime) also moves when only permissions change. The
+  /// receipt of the committed document must not depend on it.
+  func testChangeTimeOnlyUpdateKeepsTheCommittedReceiptValid() throws {
+    let root = try directory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let document = Data("confirmed document".utf8)
+    let file = try InputEventJournalFile(output: root, initial: document)
+    let leaf = root.appendingPathComponent(InputEventJournalFile.name)
+    var before = stat()
+    XCTAssertEqual(stat(leaf.path, &before), 0)
+    usleep(50_000)
+    XCTAssertEqual(chmod(leaf.path, 0o700), 0)
+    XCTAssertEqual(chmod(leaf.path, 0o600), 0)
+    var after = stat()
+    XCTAssertEqual(stat(leaf.path, &after), 0)
+    XCTAssertTrue(
+      before.st_ctimespec.tv_sec != after.st_ctimespec.tv_sec
+        || before.st_ctimespec.tv_nsec != after.st_ctimespec.tv_nsec)
+    XCTAssertEqual(before.st_mtimespec.tv_sec, after.st_mtimespec.tv_sec)
+    XCTAssertEqual(before.st_mtimespec.tv_nsec, after.st_mtimespec.tv_nsec)
+    try file.verifyCurrent(document)
+
+    // A rewrite that moves the modification time is still rejected.
+    usleep(50_000)
+    try Data("tampered document".utf8).write(to: leaf)
+    XCTAssertThrowsError(try file.verifyCurrent(document))
+  }
   func testCaptureFailureGuidanceKeepsCodesBoundedAndNeverInfersRecoveredOrClosedAudio() throws {
     for code in [
       "raw_segment_storage_full", "raw_segment_storage_io_failed", "capture_clock_failed",

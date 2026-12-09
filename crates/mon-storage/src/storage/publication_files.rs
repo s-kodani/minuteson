@@ -13,8 +13,6 @@ use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
-#[cfg(windows)]
-use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +72,8 @@ impl Identity {
         })
     }
     #[cfg(any(target_os = "macos", windows))]
+    // macOS の libc::S_IF* は u16 のため、mode（u32）との比較にキャストが必要。Windows の代替定義では不要になる。
+    #[allow(clippy::unnecessary_cast)]
     pub(in crate::storage) fn registered(&self) -> Result<(u64, u64, u64), String> {
         self.validate(self.mode & libc::S_IFMT as u32 == libc::S_IFDIR as u32)?;
         Ok((
@@ -87,6 +87,8 @@ impl Identity {
         ))
     }
     #[cfg(any(target_os = "macos", windows))]
+    // macOS の libc::S_IF* は u16 のため、mode（u32）との比較にキャストが必要。Windows の代替定義では不要になる。
+    #[allow(clippy::unnecessary_cast)]
     pub(in crate::storage) fn validate(&self, directory: bool) -> Result<(), String> {
         let kind = if directory {
             libc::S_IFDIR
@@ -177,7 +179,6 @@ pub struct Stamp {
     identity: Identity,
     size: u64,
     modified: (i64, i64),
-    changed: (i64, i64),
 }
 impl Stamp {
     pub(in crate::storage) fn read(file: &File) -> Result<Self, String> {
@@ -186,7 +187,6 @@ impl Stamp {
             identity: Identity::file(file)?,
             size: m.len(),
             modified: (m.mtime(), m.mtime_nsec()),
-            changed: (m.ctime(), m.ctime_nsec()),
         })
     }
     pub(in crate::storage) fn require(&self, file: &File) -> Result<(), String> {
@@ -217,7 +217,6 @@ impl LegacyNativeManifestStamp {
             identity: Identity::read(&m)?,
             size: m.len(),
             modified: (m.mtime(), m.mtime_nsec()),
-            changed: (m.ctime(), m.ctime_nsec()),
         }))
     }
     fn require_file(&self, file: &File) -> Result<(), String> {
@@ -686,5 +685,33 @@ mod legacy_manifest_tests {
             }
             assert!(stamp.require(&directory).is_err(), "{change}");
         }
+    }
+}
+
+#[cfg(test)]
+mod change_time_tests {
+    use super::*;
+
+    #[test]
+    fn change_time_only_update_keeps_the_publication_stamp_valid() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("recording.wav");
+        std::fs::write(&path, b"audio").unwrap();
+        #[cfg(windows)]
+        crate::windows_files::set_private(&path).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let file = File::open(&path).unwrap();
+        let stamp = Stamp::read(&file).unwrap();
+
+        mon_native::change_time::advance(&path);
+        stamp.require(&file).unwrap();
+
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::fs::write(&path, b"other audio").unwrap();
+        assert!(stamp.require(&File::open(&path).unwrap()).is_err());
     }
 }

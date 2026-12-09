@@ -2,16 +2,19 @@ use super::*;
 use crate::storage::{
     analysis::tests as analysis_fixture, current_minutes_fixture as minutes_fixture,
 };
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 use std::{cell::Cell, path::PathBuf};
 
 pub struct Fixture {
-    pub(super) base: tempfile::TempDir,
     pub storage: Storage,
     pub meeting: String,
     pub(super) session: String,
     pub(super) track: String,
     pub(super) asset: String,
     pub path: PathBuf,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    pub(super) base: tempfile::TempDir,
 }
 impl Fixture {
     pub fn use_long_audio_path(&mut self) {
@@ -127,7 +130,7 @@ impl Fixture {
             .unwrap()
             .id;
         {
-            let mut db = storage.connection.lock().unwrap();
+            let db = storage.connection.lock().unwrap();
             db.execute("UPDATE meetings SET source_type='recording',lifecycle='recorded',duration_us=1000000 WHERE id=?1",params![meeting]).unwrap();
             db.execute("INSERT INTO recording_sessions(id,meeting_id,state,capture_mode,capture_config_json,start_operation_id,audio_manifest_hash,created_at,updated_at) VALUES(?1,?2,'saved','system','{}',?1,?3,0,0)",params![session,meeting,"a".repeat(64)]).unwrap();
             db.execute("INSERT INTO audio_tracks(id,meeting_id,session_id,kind,format,sample_rate,channels,state,created_at,updated_at) VALUES(?1,?2,?3,'mic','caf',48000,1,'ready',0,0)",params![track,meeting,session]).unwrap();
@@ -154,7 +157,9 @@ impl Fixture {
             self.storage
                 .register_ready_meeting_asset(
                     &self.meeting,
-                    full.strip_prefix(self.storage.root()).unwrap(),
+                    &mon_native::test_support::slash(
+                        full.strip_prefix(self.storage.root()).unwrap(),
+                    ),
                     media,
                 )
                 .unwrap();
@@ -194,7 +199,7 @@ impl Fixture {
             .register_ready_meeting_asset(&self.meeting, &relative, "application/json")
             .unwrap();
         {
-            let mut db = self.storage.connection.lock().unwrap();
+            let db = self.storage.connection.lock().unwrap();
             db.execute("UPDATE file_assets SET media_type='audio/wav',size_bytes=?2,content_hash=?3 WHERE id=?1", params![self.asset,bytes,hash]).unwrap();
             db.execute("UPDATE audio_tracks SET kind='processed',format='wav',sample_rate=16000 WHERE id=?1", [&self.track]).unwrap();
             db.execute(
@@ -240,6 +245,12 @@ impl Fixture {
     }
 }
 
+impl Default for Fixture {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[test]
 fn documents_fixture_has_verified_canonical_audio_and_keeps_one_deletion_target() {
     let f = Fixture::new();
@@ -274,7 +285,7 @@ pub(in crate::storage) fn audio_only_deletion_keeps_documents_and_originals_afte
     let original = fixture.base.path().join("external-original.wav");
     std::fs::write(&original, b"KEEP EXTERNAL ORIGINAL").unwrap();
     let documents = || {
-        let mut db = fixture.storage.connection.lock().unwrap();
+        let db = fixture.storage.connection.lock().unwrap();
         Scope::capture(&db, &fixture.meeting, "", &|| false)
             .unwrap()
             .tables
@@ -286,7 +297,7 @@ pub(in crate::storage) fn audio_only_deletion_keeps_documents_and_originals_afte
     };
     let before = documents();
     let lease = AnalysisController::default()
-        .begin_data_maintenance(false, false, &|| false)
+        .begin_data_maintenance(false, false, || false)
         .unwrap();
     let operation = uuid::Uuid::new_v4().to_string();
     intent::prepare(
@@ -325,7 +336,7 @@ pub(in crate::storage) fn audio_only_deletion_keeps_documents_and_originals_afte
         .is_some());
     let availability = fixture
         .storage
-        .meeting_deletion_availability(&[fixture.meeting.clone()])
+        .meeting_deletion_availability(std::slice::from_ref(&fixture.meeting))
         .unwrap();
     assert_eq!(availability[0].audio_deleted, Some(true));
     assert!(!fixture.path.exists());
@@ -393,20 +404,18 @@ fn audio_only_census_keeps_documents_history_external_originals_and_neighbors_wi
         assert!(file.is_file());
     }
     assert_eq!(f.storage.list_meetings().unwrap().len(), 2);
-    assert_eq!(
-        f.storage
-            .get_minutes_markdown(&f.meeting)
-            .unwrap()
-            .is_some(),
-        true
-    );
+    assert!(f
+        .storage
+        .get_minutes_markdown(&f.meeting)
+        .unwrap()
+        .is_some());
 }
 
 #[test]
 fn audio_only_census_includes_processed_tracks_and_registered_audio_outside_producer_layout() {
     let f = Fixture::new();
     let file = f.file("arbitrary/nested/processed.flac", Some("audio/flac"));
-    let mut db = f.storage.connection.lock().unwrap();
+    let db = f.storage.connection.lock().unwrap();
     let asset: String = db
         .query_row(
             "SELECT id FROM file_assets WHERE relative_path=?1",
@@ -519,7 +528,7 @@ fn audio_only_census_accounts_for_current_import_files_and_retains_unknown_lefto
     // An independent import-source meeting; the external source is not in DB.
     let meeting = f.storage.create_meeting("IMPORT").unwrap().id;
     let import = uuid::Uuid::new_v4().to_string();
-    let mut db = f.storage.connection.lock().unwrap();
+    let db = f.storage.connection.lock().unwrap();
     db.execute(
         "UPDATE meetings SET source_type='audio_import',lifecycle='imported' WHERE id=?1",
         params![meeting],
@@ -545,10 +554,12 @@ fn audio_only_census_accounts_for_current_import_files_and_retains_unknown_lefto
         .storage
         .register_ready_meeting_asset(
             &meeting,
-            &directory
-                .join("original.flac")
-                .strip_prefix(f.storage.root())
-                .unwrap(),
+            &mon_native::test_support::slash(
+                directory
+                    .join("original.flac")
+                    .strip_prefix(f.storage.root())
+                    .unwrap(),
+            ),
             "audio/flac",
         )
         .unwrap();
@@ -943,7 +954,6 @@ fn audio_only_census_requires_new_review_after_edits_to_retained_text() {
 #[test]
 fn audio_only_census_rejects_links_aliases_special_objects_and_registered_path_escape() {
     #[cfg(unix)]
-    use std::os::unix::fs::symlink;
     for mode in (0..4).filter(|mode| *mode != 0 || cfg!(unix)) {
         let f = Fixture::new();
         let external = f.base.path().join("external.caf");
@@ -952,7 +962,7 @@ fn audio_only_census_rejects_links_aliases_special_objects_and_registered_path_e
             0 => {
                 std::fs::remove_file(&f.path).unwrap();
                 #[cfg(unix)]
-                symlink(&external, &f.path).unwrap();
+                mon_native::symlink_or_return!(&external, &f.path);
             }
             1 => {
                 std::fs::hard_link(&external, f.directory().join("alias.caf")).unwrap();

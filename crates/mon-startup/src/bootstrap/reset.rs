@@ -241,9 +241,9 @@ impl Journal {
         if actual == fresh.identity || resuming && fresh.identity.same_persistent(&actual) {
             return true;
         }
-        // NTFS can give a renamed file the creation time of the previous
-        // destination. Its volume and file ID still belong to our reservation.
-        // Accept only that exact, journaled previous creation time.
+        // The new file can have the creation time of the original that had this name:
+        // NTFS carried it over, or a rollback set it before removing the file. Its volume
+        // and file ID still belong to our reservation. Accept only that journaled time.
         #[cfg(windows)]
         if actual.device == fresh.identity.device && actual.inode == fresh.identity.inode {
             return self.entries.iter().any(|entry| {
@@ -252,6 +252,23 @@ impl Journal {
             });
         }
         false
+    }
+    /// An original that a stopped rollback already moved back, with the creation time
+    /// that NTFS handed over from the new file of its name. Only the same volume and file
+    /// ID with the journaled time of that reservation counts. Used by a resumed rollback
+    /// alone; every other check still requires the original creation time.
+    fn restored_with_reserved_time(&self, entry: &Entry, metadata: &Metadata) -> Option<Identity> {
+        if !cfg!(windows) {
+            return None;
+        }
+        let actual = Identity::read(metadata).ok()?;
+        let source = self.source(entry);
+        ((actual.device, actual.inode) == (entry.identity.device, entry.identity.inode)
+            && actual.birth_ns != entry.identity.birth_ns
+            && self.fresh.iter().any(|fresh| {
+                self.fresh_path(fresh) == source && fresh.identity.birth_ns == actual.birth_ns
+            }))
+        .then_some(actual)
     }
     fn path(&self) -> PathBuf {
         self.config.path.join(JOURNAL)
@@ -852,14 +869,16 @@ pub fn execute(
                 .ok_or("会議保存先がありません")?;
             let reserved = j.workspace(root).join(format!("new-{name}"));
             write_new(&reserved, b"")?;
+            let identity = Identity::read(&meta(&reserved)?)?;
             j.fresh.push(Fresh {
                 name: (*name).into(),
-                identity: Identity::read(&meta(&reserved)?)?,
+                identity: identity.clone(),
                 app_data: false,
             });
             j.save()?;
             checkpoint("fresh_reserved")?;
             rename(&reserved, &s.root().join(name), false)?;
+            keep_creation_time(&s.root().join(name), &identity)?;
             checkpoint("fresh_installed")?;
         }
         let storage = Storage::open_for_reset(
@@ -908,9 +927,11 @@ pub fn execute(
                 };
                 let reserved = j.fresh_workspace(&fresh)?;
                 let target = j.fresh_path(&fresh);
+                let identity = fresh.identity.clone();
                 j.fresh.push(fresh);
                 j.save()?;
                 rename(&reserved, &target, false)?;
+                keep_creation_time(&target, &identity)?;
             }
             binding.models_identity = Identity::read(&directory(models)?)?;
         }
@@ -1004,6 +1025,37 @@ fn remove_owned(p: &Path, id: &Identity) -> Result<(), String> {
         return Err("初期化ファイルが差し替えられています。保持します".into());
     }
     crate::native_fs::remove_owned(p, &m).map_err(err)
+}
+/// NTFS gives a file renamed to a recently freed name the creation time of the file that
+/// left it. Puts the journaled time back on a file this operation moved, after the open
+/// handle confirms its volume and file ID.
+#[cfg(windows)]
+fn keep_creation_time(path: &Path, identity: &Identity) -> Result<(), String> {
+    use std::os::windows::fs::{FileTimesExt, OpenOptionsExt};
+    // FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | READ_CONTROL, on the folder or link
+    // itself (FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).
+    let file = std::fs::OpenOptions::new()
+        .access_mode(0x80 | 0x100 | 0x2_0000)
+        .share_mode(7)
+        .custom_flags(0x0200_0000 | 0x0020_0000)
+        .open(path)
+        .map_err(err)?;
+    let actual = Identity::read(&crate::native_fs::metadata(&file).map_err(err)?)?;
+    if (actual.device, actual.inode) != (identity.device, identity.inode) {
+        return Err("初期化ファイルが差し替えられています。保持します".into());
+    }
+    if actual.birth_ns == identity.birth_ns {
+        return Ok(());
+    }
+    let created = std::time::UNIX_EPOCH + std::time::Duration::from_nanos(identity.birth_ns);
+    file.set_times(std::fs::FileTimes::new().set_created(created))
+        .map_err(err)?;
+    crate::native_fs::sync_path(path)
+}
+// A rename keeps the creation time on macOS.
+#[cfg(not(windows))]
+fn keep_creation_time(_: &Path, _: &Identity) -> Result<(), String> {
+    Ok(())
 }
 fn clear_record(j: &Journal, journal_file: &Metadata) -> Result<(), String> {
     let marker = j.meeting.path.join(PENDING);
@@ -1119,6 +1171,8 @@ fn finish(j: &Journal, lease: &RootLease, evidence: &RecoveryEvidence) -> Result
 
 struct RollbackFiles {
     old: BTreeMap<PathBuf, Identity>,
+    // Originals already moved back that need their own creation time again.
+    retimed: Vec<(PathBuf, Identity)>,
     staged: Vec<Option<Identity>>,
     installed: BTreeMap<PathBuf, Identity>,
     reserved: BTreeMap<PathBuf, Identity>,
@@ -1128,6 +1182,7 @@ impl RollbackFiles {
     fn admit(j: &Journal, resuming: bool) -> Result<Self, String> {
         let mut files = Self {
             old: BTreeMap::new(),
+            retimed: Vec::new(),
             staged: Vec::with_capacity(j.entries.len()),
             installed: BTreeMap::new(),
             reserved: BTreeMap::new(),
@@ -1176,12 +1231,26 @@ impl RollbackFiles {
                 if !exists(&old)? {
                     return Err("元データの所在を確認できません".into());
                 }
-                let identity = bind_identity(
-                    &e.identity,
-                    &meta(&old)?,
-                    resuming,
-                    "元データの所在を確認できません",
-                )?;
+                let metadata = meta(&old)?;
+                let identity = match j
+                    .restored_with_reserved_time(e, &metadata)
+                    .filter(|_| resuming)
+                {
+                    Some(actual) => {
+                        let original = Identity {
+                            birth_ns: e.identity.birth_ns,
+                            ..actual.clone()
+                        };
+                        files.retimed.push((old.clone(), original));
+                        actual
+                    }
+                    None => bind_identity(
+                        &e.identity,
+                        &metadata,
+                        resuming,
+                        "元データの所在を確認できません",
+                    )?,
+                };
                 files.old.insert(old, identity);
                 files.staged.push(None);
             }
@@ -1214,12 +1283,29 @@ impl RollbackFiles {
                 return Err("元データの所在を確認できません".into());
             }
         }
+        for (path, original) in &self.retimed {
+            j.verify_roots()?;
+            lease.verify(&j.meeting.path)?;
+            keep_creation_time(path, original)?;
+        }
         for (p, identity) in &self.installed {
             j.verify_roots()?;
             lease.verify(&j.meeting.path)?;
             let m = meta(p)?;
             if !identity.matches(&m) {
                 return Err("新DBのファイルが差し替えられています。保持します".into());
+            }
+            // The new file takes the creation time of the original that returns to this
+            // name, so that NTFS can only hand the original time back to it.
+            let mut identity = identity.clone();
+            let original = j
+                .entries
+                .iter()
+                .zip(&self.staged)
+                .find_map(|(e, staged)| staged.as_ref().filter(|_| j.source(e) == *p));
+            if let Some(original) = original.filter(|_| cfg!(windows)) {
+                identity.birth_ns = original.birth_ns;
+                keep_creation_time(p, &identity)?;
             }
             if m.is_dir() {
                 let fresh = j
@@ -1229,7 +1315,7 @@ impl RollbackFiles {
                     .ok_or("新DBの作業対象がありません")?;
                 rename(p, &j.fresh_workspace(fresh)?, false)?;
             } else {
-                remove_owned(p, identity)?;
+                remove_owned(p, &identity)?;
             }
         }
         for (p, identity) in &self.reserved {
@@ -1237,6 +1323,7 @@ impl RollbackFiles {
             lease.verify(&j.meeting.path)?;
             remove_owned(p, identity)?;
         }
+        checkpoint("removed")?;
         for (i, (e, identity)) in j.entries.iter().zip(&self.staged).enumerate().rev() {
             let Some(identity) = identity else { continue };
             j.verify_roots()?;
@@ -1246,6 +1333,10 @@ impl RollbackFiles {
                 return Err("退避作業領域が変更されています".into());
             }
             rename(&p, &j.source(e), false)?;
+            checkpoint("renamed")?;
+            // SQLite may have removed the new file of this name before this rollback.
+            keep_creation_time(&j.source(e), identity)?;
+            checkpoint("restored")?;
         }
         Ok(())
     }
@@ -1358,13 +1449,25 @@ fn checkpoint(_: &str) -> Result<(), String> {
 }
 #[cfg(test)]
 thread_local! {static FAIL:std::cell::RefCell<Option<String>>=const{std::cell::RefCell::new(None)};}
+// A test can act on the files as they are at a checkpoint.
+#[cfg(test)]
+type Observer = Box<dyn Fn(&str)>;
+#[cfg(test)]
+thread_local! {static OBSERVE:std::cell::RefCell<Option<Observer>>=const{std::cell::RefCell::new(None)};}
 #[cfg(test)]
 fn checkpoint(stage: &str) -> Result<(), String> {
+    OBSERVE.with(|observe| {
+        if let Some(observe) = observe.borrow().as_ref() {
+            observe(stage);
+        }
+    });
     FAIL.with(|f| {
         if stage == "copy_write" && f.borrow().as_deref() == Some("disk_full") {
             Err("退避先への書込に失敗しました: 容量不足（試験）".into())
         } else if stage == "copy_write" && f.borrow().as_deref() == Some("copy_failure") {
             Err("退避先へのコピーに失敗しました（試験）".into())
+        } else if stage == "database" && f.borrow().as_deref() == Some("publication_failure") {
+            Err("保存先の切替に失敗しました（試験）".into())
         } else if f.borrow().as_deref() == Some(stage) {
             Err("reset test interruption".into())
         } else {

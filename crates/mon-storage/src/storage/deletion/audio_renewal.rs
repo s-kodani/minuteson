@@ -1,6 +1,9 @@
 //! Append-only reviews of an unfinished audio plan. A serialized reference is
 //! not consent: the complete canonical chain and a live, server-held Review
 //! must be checked before granting the fenced transaction writer.
+// 公開範囲が pub(crate)・pub(in …) の関数が、同じモジュール階層の内側だけで使う、より狭い可視性の型を受け渡す。
+// 型は呼び出し側の階層でしか構築できないため、可視性は広げずにこの警告だけ対象外にする。
+#![allow(private_interfaces)]
 use super::super as intent;
 use super::super::super as audio;
 use super::{active, Phase, Prepared, Progress, Receipt};
@@ -340,7 +343,7 @@ impl Review {
     ) -> Result<Self, String> {
         active(lease, check)?;
         let cancelled = || check() || lease.cancelled();
-        let mut db = storage
+        let db = storage
             .connection
             .lock()
             .map_err(|_| "DBロックを取得できません")?;
@@ -372,7 +375,7 @@ impl Review {
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
         active(lease, check)?;
-        let mut db = storage
+        let db = storage
             .connection
             .lock()
             .map_err(|_| "DBロックを取得できません")?;
@@ -447,12 +450,14 @@ fn accept_inner(
         .confirmation
         .as_ref()
         .map_or(1, |r| r.generation + 1);
+    let mut previous_progress = old.progress.clone();
+    previous_progress.drop_retired();
     let record = Record {
         version: 3,
         subtype: "audioRemainingConfirmation".into(),
         source_operation: old.saved.operation().into(),
         source_hash: source_hash(&old.saved)?,
-        previous_progress: old.progress.clone(),
+        previous_progress,
         snapshot_hash: intent::hash(&bytes),
         snapshot_bytes: bytes.len(),
         chunk_count: bytes.len().div_ceil(intent::CHUNK),
@@ -564,6 +569,6 @@ pub(in crate::storage::deletion) fn audit_source(json: &str) -> Result<String, S
     }
     Ok(record.source_operation)
 }
-#[cfg(all(any(test, feature = "test-support"), unix))]
+#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 #[path = "../../storage_integration_tests/retained/deletion/audio_renewal_tests.rs"]
 pub(in crate::storage) mod tests;

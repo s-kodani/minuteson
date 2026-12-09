@@ -74,26 +74,30 @@ fn record_valid(record: &Record, version: u32) -> bool {
         && record.historical_roots.len() <= MAX_ROOTS_PER_RECORD
         && version == 4
         && sha(&record.immutable_hash)
-        && match (
-            record.kind.as_str(),
-            record.state.as_str(),
-            record.validation.as_str(),
-        ) {
+        && matches!(
+            (
+                record.kind.as_str(),
+                record.state.as_str(),
+                record.validation.as_str(),
+            ),
             ("delete_meeting", "recovered", "keptMeeting")
-            | ("delete_assets", "recovered", "keptAudio" | "keptModel")
-            | ("delete_meeting", "completed", "completedMeeting" | "meetingReconfirmation")
-            | (
-                "delete_assets",
-                "completed",
-                "completedAudio"
-                | "restoredAudioUnavailable"
-                | "audioHistorySupersession"
-                | "completedModel"
-                | "modelReconfirmation"
-                | "audioRemainingReconfirmation",
-            ) => true,
-            _ => false,
-        }
+                | ("delete_assets", "recovered", "keptAudio" | "keptModel")
+                | (
+                    "delete_meeting",
+                    "completed",
+                    "completedMeeting" | "meetingReconfirmation"
+                )
+                | (
+                    "delete_assets",
+                    "completed",
+                    "completedAudio"
+                        | "restoredAudioUnavailable"
+                        | "audioHistorySupersession"
+                        | "completedModel"
+                        | "modelReconfirmation"
+                        | "audioRemainingReconfirmation",
+                )
+        )
 }
 fn records(db: &Connection, source: &SourceFacts) -> Result<(), String> {
     if source.version != 4
@@ -687,7 +691,7 @@ fn private_wal_snapshot(
         let mut input = source.try_clone().map_err(|e| e.to_string())?;
         input.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
         let mut output = snapshot.create_file(name)?;
-        #[cfg(all(any(test, feature = "test-support"), unix))]
+        #[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
         if name == "meetings.sqlite3" {
             read_copy_checkpoint("database_registered", snapshot.path());
         }
@@ -710,7 +714,7 @@ fn private_wal_snapshot(
             copied = copied
                 .checked_add(count as u64)
                 .ok_or("読取用コピーの容量が範囲外です")?;
-            #[cfg(all(any(test, feature = "test-support"), unix))]
+            #[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
             if name == "meetings.sqlite3" {
                 read_copy_checkpoint("database_chunk", snapshot.path());
             }
@@ -721,7 +725,7 @@ fn private_wal_snapshot(
         crate::native_fs::sync_handle(&output).map_err(|e| e.to_string())?;
         verify_inspection_files(root, files)?;
     }
-    #[cfg(all(any(test, feature = "test-support"), unix))]
+    #[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
     read_copy_checkpoint("wal_copied", snapshot.path());
     // SQLite may rebuild the WAL index, but only inside the owned copy. Record
     // its empty inode before SQLite can write any shared-memory payload.
@@ -729,13 +733,13 @@ fn private_wal_snapshot(
         .create_file("meetings.sqlite3-shm")?
         .sync_all()
         .map_err(|e| e.to_string())?;
-    #[cfg(all(any(test, feature = "test-support"), unix))]
+    #[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
     read_copy_checkpoint("index_registered", snapshot.path());
     verify_inspection_files(root, files)?;
     Ok(snapshot)
 }
 
-#[cfg(all(any(test, feature = "test-support"), unix))]
+#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 fn read_copy_checkpoint(label: &str, path: &Path) {
     if std::env::var("MON_SYNTHETIC_READ_COPY_CHECKPOINT")
         .ok()
@@ -751,7 +755,7 @@ fn read_copy_checkpoint(label: &str, path: &Path) {
     }
 }
 
-#[cfg(all(any(test, feature = "test-support"), unix))]
+#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 fn publish_read_copy_ready(
     marker: &Path,
     path: &Path,

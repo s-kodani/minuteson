@@ -62,7 +62,6 @@ export interface CommandArguments {
   "review_pending_audio_deletion": { "operationId": string };
   "get_audio_deletion_paths": { "confirmationId": string; "offset": number };
   "get_storage_bootstrap": Record<string, never>;
-  "review_storage_move": Record<string, never>;
   "get_data_operation_availability": Record<string, never>;
   "get_meeting_deletion_availability": { "meetingIds": Array<string> };
   "list_restored_meeting_ids": Record<string, never>;
@@ -92,7 +91,7 @@ export interface CommandArguments {
   "capture_available": Record<string, never>;
   "get_capture_inputs": Record<string, never>;
   "get_capture_applications": Record<string, never>;
-  "start_recording": { "meetingId": string; "microphoneUid"?: (string) | null; "captureScope": unknown; "newTitle"?: (string) | null; "numSpeakers"?: (number) | null };
+  "start_recording": { "meetingId": string; "microphoneUid"?: (string) | null; "captureScope": unknown; "newTitle"?: (string) | null };
   "select_recording_microphone": { "sessionId": string; "microphoneUid"?: (string) | null };
   "get_recording_microphone_selection": { "sessionId": string };
   "get_recording_confirmation": Record<string, never>;
@@ -110,6 +109,9 @@ export interface CommandArguments {
   "list_meetings": Record<string, never>;
   "get_meeting": { "id": string };
   "rename_meeting": { "id": string; "title": string; "expectedLockVersion": number };
+  "list_meeting_tags": Record<string, never>;
+  "add_meeting_tag": { "meetingId": string; "name": string };
+  "remove_meeting_tag": { "meetingId": string; "name": string };
   "get_current_analysis": { "meetingId": string };
   "consolidate_transcript": { "request": unknown };
   "get_voice_matching_preferences": Record<string, never>;
@@ -137,7 +139,7 @@ export interface CommandArguments {
   "publish_regenerated_transcription": { "meetingId": string; "flowId": string; "expectedLockVersion": number; "confirmedTarget"?: (unknown) | null };
   "get_analysis_preparations": Record<string, never>;
   "get_meeting_analysis_audio": { "meetingId": string };
-  "continue_analysis_flow": { "meetingId": string; "expectedLockVersion": number };
+  "separate_speakers": { "request": unknown };
   "start_markdown_minutes_generation": { "request": unknown; "expected"?: (unknown) | null };
   "get_minutes_markdown": { "meetingId": string };
   "get_meeting_body_for_review": { "meetingId": string; "part": unknown };
@@ -1204,15 +1206,6 @@ export const commandContracts = {
       "error": "mon_contracts::AppError"
     }
   },
-  "review_storage_move": {
-    "async": true,
-    "arguments": [],
-    "response": {
-      "type": "Result<data_controller::Snapshot,mon_contracts::AppError>",
-      "ok": "data_controller::Snapshot",
-      "error": "mon_contracts::AppError"
-    }
-  },
   "get_data_operation_availability": {
     "async": false,
     "arguments": [],
@@ -1738,12 +1731,6 @@ export const commandContracts = {
         "wireName": "newTitle",
         "type": "Option<String>",
         "optional": true
-      },
-      {
-        "name": "num_speakers",
-        "wireName": "numSpeakers",
-        "type": "Option<u32>",
-        "optional": true
       }
     ],
     "response": {
@@ -1972,8 +1959,8 @@ export const commandContracts = {
     "async": true,
     "arguments": [],
     "response": {
-      "type": "Result<Vec<Meeting>,mon_contracts::AppError>",
-      "ok": "Vec<Meeting>",
+      "type": "Result<Vec<MeetingListItem>,mon_contracts::AppError>",
+      "ok": "Vec<MeetingListItem>",
       "error": "mon_contracts::AppError"
     }
   },
@@ -2018,6 +2005,59 @@ export const commandContracts = {
     "response": {
       "type": "Result<Meeting,mon_contracts::AppError>",
       "ok": "Meeting",
+      "error": "mon_contracts::AppError"
+    }
+  },
+  "list_meeting_tags": {
+    "async": true,
+    "arguments": [],
+    "response": {
+      "type": "Result<storage::meeting_tags::MeetingTags,mon_contracts::AppError>",
+      "ok": "storage::meeting_tags::MeetingTags",
+      "error": "mon_contracts::AppError"
+    }
+  },
+  "add_meeting_tag": {
+    "async": false,
+    "arguments": [
+      {
+        "name": "meeting_id",
+        "wireName": "meetingId",
+        "type": "String",
+        "optional": false
+      },
+      {
+        "name": "name",
+        "wireName": "name",
+        "type": "String",
+        "optional": false
+      }
+    ],
+    "response": {
+      "type": "Result<storage::meeting_tags::MeetingTags,mon_contracts::AppError>",
+      "ok": "storage::meeting_tags::MeetingTags",
+      "error": "mon_contracts::AppError"
+    }
+  },
+  "remove_meeting_tag": {
+    "async": false,
+    "arguments": [
+      {
+        "name": "meeting_id",
+        "wireName": "meetingId",
+        "type": "String",
+        "optional": false
+      },
+      {
+        "name": "name",
+        "wireName": "name",
+        "type": "String",
+        "optional": false
+      }
+    ],
+    "response": {
+      "type": "Result<storage::meeting_tags::MeetingTags,mon_contracts::AppError>",
+      "ok": "storage::meeting_tags::MeetingTags",
       "error": "mon_contracts::AppError"
     }
   },
@@ -2540,19 +2580,13 @@ export const commandContracts = {
       "error": "mon_contracts::AppError"
     }
   },
-  "continue_analysis_flow": {
-    "async": false,
+  "separate_speakers": {
+    "async": true,
     "arguments": [
       {
-        "name": "meeting_id",
-        "wireName": "meetingId",
-        "type": "String",
-        "optional": false
-      },
-      {
-        "name": "expected_lock_version",
-        "wireName": "expectedLockVersion",
-        "type": "i64",
+        "name": "request",
+        "wireName": "request",
+        "type": "storage::analysis_flows::regeneration::SeparationRequest",
         "optional": false
       }
     ],

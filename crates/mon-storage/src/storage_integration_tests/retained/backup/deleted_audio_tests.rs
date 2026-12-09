@@ -4,7 +4,7 @@ use crate::storage::test_support::delete_meeting_audio_with_admission;
 #[cfg(feature = "test-support")]
 fn deleted(storage: &Storage, meeting: &str) -> String {
     let lease = crate::analysis_worker::AnalysisController::default()
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
     delete_meeting_audio_with_admission(storage, meeting, &lease).unwrap()
 }
@@ -141,7 +141,6 @@ pub(in crate::storage) fn deleted_audio_native_state_revival_stops_export_withou
 
 #[cfg(feature = "test-support")]
 pub(in crate::storage) fn deleted_audio_reappeared_body_link_or_parent_is_never_silently_omitted() {
-    use std::os::unix::fs::symlink;
     for attack in ["file", "link", "parent"] {
         let (_root, storage, meeting) = fixture();
         let path = audio_path(&storage, &meeting);
@@ -151,7 +150,11 @@ pub(in crate::storage) fn deleted_audio_reappeared_body_link_or_parent_is_never_
         std::fs::write(&external, b"external source").unwrap();
         match attack {
             "file" => std::fs::write(&path, b"reappeared source").unwrap(),
-            "link" => symlink(&external, &path).unwrap(),
+            "link" => {
+                if !mon_native::test_support::symlink(&external, &path) {
+                    continue;
+                }
+            }
             "parent" => {
                 let parent = path.parent().unwrap();
                 std::fs::rename(parent, parent.with_extension("kept")).unwrap();

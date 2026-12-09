@@ -39,8 +39,12 @@ class FileHashTests(unittest.TestCase):
         if hasattr(original, "st_birthtime_ns"):
             fields["st_birthtime_ns"] = original.st_birthtime_ns
         before = SimpleNamespace(**fields)
-        # ctime-only changes during the read must still fail, even on Windows.
-        for field in ("st_ctime_ns", "st_mtime_ns", "st_size"):
+        # A ctime-only change is not a change: it also moves on permission and
+        # extended-attribute updates, which leave the bytes alone.
+        later = SimpleNamespace(**{**fields, "st_ctime_ns": fields["st_ctime_ns"] + 1})
+        with patch.object(evidence.os, "fstat", side_effect=[before, later]):
+            self.assertEqual(evidence.sha256_file(self.path), hashlib.sha256(b"source bytes").hexdigest())
+        for field in ("st_mtime_ns", "st_size"):
             with self.subTest(descriptor_change=field):
                 changed = SimpleNamespace(**{**fields, field: fields[field] + 1})
                 with patch.object(evidence.os, "fstat", side_effect=[before, changed]):

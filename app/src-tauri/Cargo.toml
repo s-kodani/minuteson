@@ -1,9 +1,12 @@
 [package]
 license = "MIT"
 name = "mon-desktop"
-version = "1.1.1"
+version = "1.2.0"
 description = "Local meeting recording and minutes"
 edition = "2021"
+
+[lints]
+workspace = true
 
 [lib]
 name = "mon_desktop_lib"
@@ -13,9 +16,13 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+mon-admission = { path = "../../crates/mon-admission" }
 mon-contracts = { path = "../../crates/mon-contracts" }
 mon-core = { path = "../../crates/mon-core" }
+mon-history = { path = "../../crates/mon-history" }
+mon-data-operations = { path = "../../crates/mon-data-operations" }
 mon-media = { path = "../../crates/mon-media" }
+mon-model-download = { path = "../../crates/mon-model-download" }
 mon-models = { path = "../../crates/mon-models" }
 mon-native = { path = "../../crates/mon-native" }
 mon-recording = { path = "../../crates/mon-recording" }
@@ -36,8 +43,11 @@ semver = "1"
 tokio = { version = "1", features = ["time", "sync"] }
 
 [dev-dependencies]
+mon-admission = { path = "../../crates/mon-admission", features = ["test-support"] }
 mon-media = { path = "../../crates/mon-media", features = ["test-support"] }
+mon-model-download = { path = "../../crates/mon-model-download", features = ["test-support"] }
 mon-native = { path = "../../crates/mon-native", features = ["test-support"] }
+mon-test-worker = { path = "../../crates/mon-test-worker" }
 mon-recording = { path = "../../crates/mon-recording", features = ["test-support"] }
 mon-storage = { path = "../../crates/mon-storage", features = ["test-support"] }
 mon-startup = { path = "../../crates/mon-startup", features = ["test-support"] }

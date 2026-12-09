@@ -4,7 +4,7 @@
 use super::*;
 use mon_models::engine::{embedding::ExtractorConfig, resident, sherpa::SherpaConfig};
 
-const INPUT_CHANGED: &str = "編集内容や人物登録が変わったため、後続処理を停止しました。保存済みの文字起こしと編集は保持されています。発言一覧の「声の登録・照合」で最新の内容を照合できます。話者補完からやり直すには「文字起こしを再生成」を選んでください。";
+const INPUT_CHANGED: &str = "編集内容や人物登録が変わったため、後続処理を停止しました。保存済みの文字起こしと編集は保持されています。発言一覧の「声の登録・照合」で最新の内容を照合できます。話者補完からやり直すには「話者分離を実行」を選んでください。";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -34,6 +34,8 @@ macro_rules! intent_types {
         $visibility struct Intent {
             pub id: String,
             pub meeting_id: String,
+            // 試験用（test・test-support）でだけ使う。製品の構成では使われない。
+            #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
             pub analysis_id: String,
             pub current_analysis_id: String,
             pub working_hash: String,
@@ -268,7 +270,7 @@ impl Intent {
 #[cfg(feature = "test-support")]
 pub(crate) mod test_support;
 
-#[cfg(all(unix, feature = "test-support"))]
+#[cfg(all(any(unix, windows), feature = "test-support"))]
 pub(crate) mod test_support_flow;
 
 impl Storage {
@@ -440,7 +442,8 @@ impl Storage {
             }
             if matches!(job.state.as_str(), "failed" | "cancelled") {
                 return Err(
-                    "後続処理が完了していません。通常の再生成で対象を再確認してください".into(),
+                    "後続処理が完了していません。「話者分離を実行」で対象を再確認してください"
+                        .into(),
                 );
             }
             if job.state != "succeeded" {

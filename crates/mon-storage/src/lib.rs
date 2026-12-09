@@ -1,5 +1,7 @@
 //! Durable meeting storage and the native admission around it.
 
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 pub(crate) use mon_core::observation as operation_observation;
 pub(crate) use mon_media::audio;
 pub(crate) use mon_media::capture_manifest;
@@ -8,6 +10,8 @@ pub(crate) use mon_media::import as audio_import;
 pub(crate) use mon_media::input_levels;
 #[cfg(any(unix, windows))]
 pub(crate) use mon_media::recording_segments;
+// 試験でだけ使う。
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) use mon_models::package as model_inspection;
 pub(crate) use mon_native::fs as native_fs;
 #[cfg(windows)]
@@ -32,13 +36,14 @@ pub mod analysis_worker {
     }
 }
 
-/// Desktop-only controllers used by retained storage tests. The product build
-/// does not enable `test-support`, so these modules stay out of the app binary.
-#[cfg(all(feature = "test-support", unix))]
+/// Stand-ins that forward retained storage tests to the implementations above this
+/// crate. The product build does not enable `test-support`, so these modules stay
+/// out of the app binary.
+#[cfg(feature = "test-support")]
 pub mod desktop_suite;
 #[cfg(all(feature = "test-support", target_os = "macos"))]
 pub(crate) use desktop_suite::bootstrap;
-#[cfg(all(feature = "test-support", unix))]
+#[cfg(feature = "test-support")]
 pub(crate) use desktop_suite::{
     analysis_flow, diarization, generation, local_engine, model_application, model_compatibility,
     transcription,

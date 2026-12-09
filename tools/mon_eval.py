@@ -23,7 +23,7 @@ import uuid
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Callable, Iterable, Iterator
+from typing import Any, Callable, Iterator
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -53,7 +53,7 @@ def manifest_lock(path: Path) -> Iterator[None]:
             break
         except FileExistsError:
             if time.monotonic() >= deadline:
-                raise ValueError(f"run manifest is locked: {lock_path}; check for an active writer before removing a stale lock")
+                raise ValueError(f"run manifest is locked: {lock_path}; check for an active writer before removing a stale lock") from None
             time.sleep(0.05)
     try:
         yield
@@ -936,7 +936,7 @@ def host_facts() -> dict[str, Any]:
             nominal = hardware["physical_memory"]
             match = re.fullmatch(r"(\d+(?:\.\d+)?) GB", nominal)
             if not match:
-                raise ValueError("could not parse macOS physical memory")
+                raise ValueError("could not parse macOS physical memory") from None
             total_bytes = round(float(match.group(1)) * (1024 ** 3))
             memory_source = "system_profiler_nominal"
         try:

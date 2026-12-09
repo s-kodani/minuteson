@@ -10,7 +10,9 @@ use crate::storage::Storage;
 use mon_core::operation::MaintenanceAdmission;
 use rusqlite::params;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
+use sha2::Digest;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
@@ -136,7 +138,7 @@ impl Target {
                 )?;
                 let db = storage.connection.observed_lock()?;
                 super::super::database::stopped_for_model_consent(&db)?;
-                if current != *s {
+                if !s.matches_current(&current) {
                     return Err("モデル削除の確認後に対象が変わりました。再確認してください".into());
                 }
                 s.verify_metadata(storage, &db, root, check)?;
@@ -485,6 +487,7 @@ impl Prepared {
     ) -> Result<Self, String> {
         active(lease, check)?;
         authorize_review(storage, Some(operation))?;
+        super::require_closed_models(root, None)?;
         Self::build(
             storage,
             root.into(),
@@ -639,6 +642,7 @@ impl Prepared {
                 lease,
                 check,
                 s.directory_scope,
+                Some(s),
             )?;
             self.target = Target::Unstarted(saved);
             self.preview.pending = true;

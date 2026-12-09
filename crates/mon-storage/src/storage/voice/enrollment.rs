@@ -2,7 +2,7 @@
 //! original, stricter physical-speaker identity policy in the parent module.
 use super::*;
 
-#[cfg(all(unix, any(test, feature = "test-support")))]
+#[cfg(all(any(unix, windows), any(test, feature = "test-support")))]
 #[path = "../../storage_integration_tests/retained/voice/enrollment/tests.rs"]
 pub(crate) mod tests;
 

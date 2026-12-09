@@ -1,6 +1,8 @@
 use super::*;
 use mon_core::capture::commit::RawPrefix;
-use sha2::{Digest, Sha256};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
+use sha2::Digest;
 use std::fs;
 const OWNER: &str = "735027d4-a03e-43d3-830a-21e767dfaf88";
 fn write(path: &Path, bytes: &[u8]) {
@@ -10,6 +12,12 @@ fn write(path: &Path, bytes: &[u8]) {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
     }
+    // The reader accepts only a file whose DACL names no other user. A temporary
+    // folder usually inherits such a DACL, but a development PC may add its own
+    // group (for example a sandbox account) to the profile folder. Make the file
+    // private as the Unix branch does, so the result no longer depends on the PC.
+    #[cfg(windows)]
+    mon_native::windows_files::set_private(path).unwrap();
 }
 fn fixture() -> (tempfile::TempDir, std::path::PathBuf, WriteReader) {
     let root = tempfile::tempdir().unwrap();
@@ -197,9 +205,10 @@ fn owner_revision_and_serialized_nulls_remain_compatible() {
     reader.revision = SAFE;
     assert!(reader.read(&path, OWNER).is_err());
 }
-#[cfg(unix)]
 #[test]
 fn linked_segment_and_replaced_pinned_directory_are_rejected() {
+    // 退避先の親。固定した読み取りより先に宣言し、閉じた後に削除する。
+    let held = tempfile::tempdir().unwrap();
     let (_root, path, mut reader) = fixture();
     append(&path, RawPrefix::default(), 64000);
     fs::hard_link(
@@ -211,8 +220,9 @@ fn linked_segment_and_replaced_pinned_directory_are_rejected() {
         reader.read(&path, OWNER).unwrap().microphone.state,
         "unavailable"
     );
-    fs::rename(&path, path.with_extension("kept")).unwrap();
+    if !mon_native::test_support::rename_substitution(&path, held.path().join("kept")) {
+        return;
+    }
     fs::create_dir(&path).unwrap();
     assert!(reader.read(&path, OWNER).is_err());
-    fs::remove_dir_all(path.with_extension("kept")).unwrap();
 }

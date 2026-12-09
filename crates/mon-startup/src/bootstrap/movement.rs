@@ -2,6 +2,8 @@
 use super::*;
 use crate::storage::backup::relocation::direct::{Destination, Inventory};
 
+// 短命で数の少ない値のため、Box による間接参照は不要。変形の構築・照合の箇所を広く変えずに済ませる。
+#[allow(clippy::large_enum_variant)]
 pub enum Prepared {
     New(NewMove),
     Pending(Box<super::move_recovery::Review>),
@@ -23,7 +25,7 @@ impl Prepared {
         match self {
             Self::New(p) => p.refresh(b, s, cancelled, progress),
             Self::Pending(p) => {
-                *p = Box::new(b.prepare_pending_move(s, cancelled, progress)?);
+                **p = b.prepare_pending_move(s, cancelled, progress)?;
                 Ok(())
             }
         }
@@ -86,24 +88,6 @@ fn check(cancelled: &impl Fn() -> bool) -> Result<(), String> {
     } else {
         Ok(())
     }
-}
-
-#[cfg(windows)]
-pub(super) fn capacity(parent: &Path) -> Result<u64, String> {
-    crate::windows_files::available(parent)
-}
-#[cfg(unix)]
-pub(super) fn capacity(parent: &Path) -> Result<u64, String> {
-    let path = std::ffi::CString::new(parent.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
-    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
-    if unsafe { libc::statvfs(path.as_ptr(), stat.as_mut_ptr()) } != 0 {
-        return Err(std::io::Error::last_os_error().to_string());
-    }
-    let stat = unsafe { stat.assume_init() };
-    (stat.f_bavail as u64)
-        .checked_mul(stat.f_frsize as u64)
-        .filter(|n| *n <= 9_007_199_254_740_991)
-        .ok_or_else(|| "保存先容量が範囲外です".into())
 }
 
 impl Bootstrap {

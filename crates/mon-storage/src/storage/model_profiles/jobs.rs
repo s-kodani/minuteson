@@ -523,8 +523,22 @@ fn flow_selection(
         profile,
     )?;
     let (fixed, snapshot) = match execution {
-        Execution::Asr(_) => (Execution::Asr(&plan.whisper), plan.whisper_managed.clone()),
-        Execution::Sherpa(_) => (Execution::Sherpa(&plan.sherpa), plan.sherpa_managed.clone()),
+        Execution::Asr(_) => (
+            Execution::Asr(
+                plan.whisper
+                    .as_ref()
+                    .ok_or("文字起こしの固定条件がありません")?,
+            ),
+            plan.whisper_managed.clone(),
+        ),
+        Execution::Sherpa(_) => (
+            Execution::Sherpa(
+                plan.sherpa
+                    .as_ref()
+                    .ok_or("話者分離の固定条件がありません")?,
+            ),
+            plan.sherpa_managed.clone(),
+        ),
         _ => unreachable!(),
     };
     if !execution.same_conditions(&fixed) {
@@ -755,11 +769,17 @@ pub(in crate::storage) fn gate_plan(
     value: &Value,
 ) -> Result<(), String> {
     let plan = crate::storage::analysis_flows::plan::saved_plan(value.clone(), profile)?;
-    if current(db, profile, &Execution::Asr(&plan.whisper))?.map(|(s, _)| s) != plan.whisper_managed
-        || current(db, profile, &Execution::Sherpa(&plan.sherpa))?.map(|(s, _)| s)
-            != plan.sherpa_managed
-    {
-        return Err("工程保存前に管理モデルの構成版が変わっています".into());
+    let changed = || Err("工程保存前に管理モデルの構成版が変わっています".into());
+    if let Some(whisper) = &plan.whisper {
+        if current(db, profile, &Execution::Asr(whisper))?.map(|(s, _)| s) != plan.whisper_managed {
+            return changed();
+        }
+    }
+    if let Some(sherpa) = &plan.sherpa {
+        if current(db, profile, &Execution::Sherpa(sherpa))?.map(|(s, _)| s) != plan.sherpa_managed
+        {
+            return changed();
+        }
     }
     Ok(())
 }

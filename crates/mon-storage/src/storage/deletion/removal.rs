@@ -11,6 +11,8 @@ use crate::storage::{now_ms, Storage};
 use rusqlite::{params, Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::Read,
@@ -63,7 +65,7 @@ impl Reviewed {
         include_unregistered: bool,
         check: &impl Fn() -> bool,
     ) -> Result<Self, String> {
-        let mut db = storage.connection.observed_lock()?;
+        let db = storage.connection.observed_lock()?;
         prepared.verify_saved(&db, check)?;
         prepared.verify_locked(storage, &db, check)?;
         let capture = if prepared.manifest().directory_scope() {
@@ -78,7 +80,12 @@ impl Reviewed {
             prepared.operation(),
             check,
         )?;
-        Self::confirm(&census, include_unregistered)
+        let mut reviewed = Self::confirm(&census, include_unregistered)?;
+        // The plan keeps the confirmed record of the same targets.
+        if prepared.manifest().matches_current(&reviewed.manifest) {
+            reviewed.manifest = prepared.manifest().clone();
+        }
+        Ok(reviewed)
     }
 }
 fn check_policy(manifest: &Manifest, policy: &Policy) -> Result<(), String> {
@@ -132,6 +139,15 @@ pub(super) struct Progress {
     pub(super) database_phase: Option<super::completion::Phase>,
 }
 impl Progress {
+    /// Before this progress is rewritten or copied into a new record.
+    pub(super) fn drop_retired(&mut self) {
+        if let Some(pending) = &mut self.pending {
+            pending.before.drop_retired();
+            if let Some(staged) = &mut pending.staged {
+                staged.drop_retired();
+            }
+        }
+    }
     pub(super) fn encode(&self) -> Result<String, String> {
         let s = serde_json::to_string(self).map_err(|e| e.to_string())?;
         if s.len() > 4096 {
@@ -319,7 +335,7 @@ impl Receipt {
         storage: &Storage,
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
-        let mut db = storage.connection.observed_lock()?;
+        let db = storage.connection.observed_lock()?;
         preflight(storage, &db, self, check)
     }
     pub(super) fn processed_paths(&self) -> usize {
@@ -470,10 +486,11 @@ impl Receipt {
         &mut self,
         storage: &Storage,
         db: &Connection,
-        next: Progress,
+        mut next: Progress,
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
         cancel(check)?;
+        next.drop_retired();
         storage.managed_anchor.verify()?;
         // Immutable path observations were fully validated before acquiring
         // the writer. This entire run owns Storage's mutex and SQL guards.
@@ -547,7 +564,7 @@ pub(super) fn verify_reservation_names(
     Ok(())
 }
 pub(super) fn is_database_files(storage: &Storage, operation: &str) -> Result<bool, String> {
-    let mut db = storage.connection.observed_lock()?;
+    let db = storage.connection.observed_lock()?;
     db.query_row("SELECT json_extract(progress_json,'$.version')=4 FROM maintenance_operations WHERE id=?1 AND kind='delete_meeting'", params![operation], |r|r.get::<_, Option<bool>>(0)).map(|v|v.unwrap_or(false)).map_err(|e|e.to_string())
 }
 pub(super) fn read(
@@ -555,7 +572,7 @@ pub(super) fn read(
     operation: &str,
     check: &impl Fn() -> bool,
 ) -> Result<Receipt, String> {
-    let mut db = storage.connection.observed_lock()?;
+    let db = storage.connection.observed_lock()?;
     storage.managed_anchor.verify()?;
     Receipt::load(&db, operation, check)
 }
@@ -996,12 +1013,12 @@ fn verify_unlocked(
     check: &impl Fn() -> bool,
 ) -> Result<(), String> {
     if receipt.manifest.directory_scope() {
-        let mut db = storage.connection.observed_lock()?;
+        let db = storage.connection.observed_lock()?;
         return verify_directory(storage, &db, receipt, check);
     }
     let p = &receipt.confirmed;
     let roots = {
-        let mut db = storage.connection.observed_lock()?;
+        let db = storage.connection.observed_lock()?;
         receipt.verify_saved(&db, check)?;
         if super::fence::other_pending(&db, Some(p.operation()))? {
             return Err("別の保守操作があります".into());
@@ -1035,7 +1052,7 @@ fn verify_unlocked(
         )?
     };
     compare_census(storage, receipt, current)?;
-    let mut db = storage.connection.observed_lock()?;
+    let db = storage.connection.observed_lock()?;
     receipt.verify_saved(&db, check)
 }
 fn save_unlocked(
@@ -1102,7 +1119,13 @@ fn run_inner(
                 }
                 let before = if target.directory {
                     let proof = observed_proof(&dir, leaf, true)?;
-                    if proof.identity != target.proof.as_ref().unwrap().identity {
+                    if proof.identity
+                        != target
+                            .proof
+                            .as_ref()
+                            .ok_or("確認時の実体がありません")?
+                            .identity
+                    {
                         return Err("フォルダーが差し替えられました".into());
                     }
                     proof
@@ -1195,6 +1218,6 @@ pub(super) fn run_observed(
 ) -> Result<(), String> {
     run_inner(storage, receipt, check, event)
 }
-#[cfg(all(any(test, feature = "test-support"), unix))]
+#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 #[path = "removal_tests.rs"]
 pub(in crate::storage) mod tests;

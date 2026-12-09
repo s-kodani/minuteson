@@ -490,7 +490,7 @@ impl Prepared {
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
         cancel(check)?;
-        let mut db = storage
+        let db = storage
             .connection
             .lock()
             .map_err(|_| "DBロックを取得できません")?;
@@ -519,7 +519,7 @@ impl Prepared {
             check,
         )?;
         if !self.intent.scope.matches_current(current.scope())
-            || current.manifest() != &self.manifest
+            || !self.manifest.matches_current(current.manifest())
         {
             return Err("確認後にDB・ファイル・実体が変更されています。再確認してください".into());
         }
@@ -695,7 +695,7 @@ pub(super) fn read(
     operation: &str,
     check: &impl Fn() -> bool,
 ) -> Result<Prepared, String> {
-    let mut db = storage
+    let db = storage
         .connection
         .lock()
         .map_err(|_| "DBロックを取得できません")?;
@@ -712,7 +712,7 @@ pub(super) fn read_keepable(
     operation: &str,
     check: &impl Fn() -> bool,
 ) -> Result<Prepared, String> {
-    let mut db = storage
+    let db = storage
         .connection
         .lock()
         .map_err(|_| "DBロックを取得できません")?;

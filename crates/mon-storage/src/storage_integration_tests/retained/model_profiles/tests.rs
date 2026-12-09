@@ -3,7 +3,14 @@ use crate::model_inspection::{PackageFile, PackageManifest, Target};
 use crate::storage::test_support::transcription::pending_fixture;
 use crate::test_support::diarization::extraction_fixture;
 use mon_native::file_verification::Fingerprint;
-use std::os::unix::fs::PermissionsExt;
+use mon_test_worker::{Condition, Step};
+
+/// The fake engine's file name in the package.
+pub(in crate::storage) const ENGINE_CLI: &str = if cfg!(windows) {
+    "engine-cli.exe"
+} else {
+    "engine-cli"
+};
 
 #[path = "tests/diarization_threads.rs"]
 pub mod diarization_threads;
@@ -16,6 +23,8 @@ pub mod portable;
 #[path = "tests/vad.rs"]
 pub mod vad;
 
+// unix 専用の保持された試験の補助。現時点では呼び出し元がないため、削除せず警告だけ抑える。
+#[allow(dead_code)]
 pub(in crate::storage) fn publication_fixture() -> (
     tempfile::TempDir,
     tempfile::TempDir,
@@ -26,6 +35,8 @@ pub(in crate::storage) fn publication_fixture() -> (
     jobs::publication_fixture()
 }
 
+// unix 専用の保持された試験の補助。現時点では呼び出し元がないため、削除せず警告だけ抑える。
+#[allow(dead_code)]
 pub(in crate::storage) fn catalog_fixture(
     full: bool,
 ) -> (tempfile::TempDir, tempfile::TempDir, Storage, String) {
@@ -54,12 +65,13 @@ struct Package {
     _source: tempfile::TempDir,
 }
 struct Fixture {
-    root: tempfile::TempDir,
-    app_data: tempfile::TempDir,
     storage: Storage,
     meeting: String,
     baseline: JobSnapshot,
     packages: Vec<Package>,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    root: tempfile::TempDir,
+    app_data: tempfile::TempDir,
 }
 impl Fixture {
     fn new() -> Self {
@@ -180,66 +192,89 @@ impl Fixture {
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(file, b"synthetic fixture only, not real model weights").unwrap();
         }
-        let body: String = if fail {
-            "exit 42".into()
+        let body: Vec<Step> = if fail {
+            vec![Step::Exit { code: 42 }]
         } else {
             match engine {
-            Engine::Asr => r#"while [ "$#" -gt 0 ]; do
-case "$1" in
---model) model="$2";shift;; --decoder) decoder="$2";shift;; --joiner) joiner="$2";shift;; --library) library="$2";shift;; --tokens) tokens="$2";shift;;
---output) output="$2";shift;; --mon-first-frame) first="$2";shift;; --mon-end-frame) end="$2";shift;;
-esac
-shift
-done
-printf '{"schemaVersion":1,"backendId":"sherpa-onnx-transducer","models":{"model":"%s","decoder":"%s","joiner":"%s","library":"%s","tokens":"%s"},"durationUs":%s,"segments":[{"startUs":0,"endUs":500000,"text":"文字起こしテスト"}],"tokens":[]}' "$model" "$decoder" "$joiner" "$library" "$tokens" "$(( (end-first)*1000000/16000 ))" > "$output"
-"#.into(),
-            Engine::Whisper=>"model=; output=\nwhile [ \"$#\" -gt 0 ]; do case \"$1\" in --model) model=\"$2\"; shift;; --output-file) output=\"$2\"; shift;; esac; shift; done\nprintf '{\"model\":{\"multilingual\":true},\"params\":{\"model\":\"%s\",\"language\":\"ja\",\"translate\":false},\"transcription\":[]}' \"$model\" > \"$output.json\"".into(),
-            Engine::Llama=>r#"predict=; gpu_layers=0; device=
-while [ "$#" -gt 0 ]; do case "$1" in --predict) predict="$2"; shift;; --gpu-layers) gpu_layers="$2"; shift;; --device) device="$2"; shift;; esac; shift; done
-if [ "$gpu_layers" -gt 0 ]; then
-printf 'llama_prepare_model_devices: using device %s (synthetic fixture)\nload_tensors: offloaded %s/%s layers to GPU\n' "$device" "$gpu_layers" "$gpu_layers" >&2
-fi
-if [ "$predict" = 64 ]; then printf '{"ok":true}'; else printf '{"markdown":"Fixture minutes"}'; fi"#.into(),
-            Engine::Sherpa=> {
+                Engine::Asr => vec![Step::WriteFile {
+                    path: "{arg:--output}".into(),
+                    text: concat!(
+                        r#"{"schemaVersion":1,"backendId":"sherpa-onnx-transducer","models":{"model":"{json_arg:--model}","#,
+                        r#""decoder":"{json_arg:--decoder}","joiner":"{json_arg:--joiner}","library":"{json_arg:--library}","#,
+                        r#""tokens":"{json_arg:--tokens}"},"durationUs":{span_us:--mon-first-frame,--mon-end-frame},"#,
+                        r#""segments":[{"startUs":0,"endUs":500000,"text":"文字起こしテスト"}],"tokens":[]}"#
+                    )
+                    .into(),
+                }],
+                Engine::Whisper => vec![Step::WriteFile {
+                    path: "{arg:--output-file}.json".into(),
+                    text: r#"{"model":{"multilingual":true},"params":{"model":"{json_arg:--model}","language":"ja","translate":false},"transcription":[]}"#.into(),
+                }],
+                Engine::Llama => vec![
+                    Step::If {
+                        condition: Condition::All(vec![
+                            Condition::ArgPresent {
+                                arg: "--gpu-layers".into(),
+                            },
+                            Condition::Not(Box::new(Condition::ArgEquals {
+                                option: "--gpu-layers".into(),
+                                value: "0".into(),
+                            })),
+                        ]),
+                        then: vec![Step::Stderr {
+                            text: "llama_prepare_model_devices: using device {arg:--device} (synthetic fixture)\nload_tensors: offloaded {arg:--gpu-layers}/{arg:--gpu-layers} layers to GPU\n".into(),
+                        }],
+                        otherwise: vec![],
+                    },
+                    Step::If {
+                        condition: Condition::ArgEquals {
+                            option: "--predict".into(),
+                            value: "64".into(),
+                        },
+                        then: vec![Step::Stdout {
+                            text: r#"{"ok":true}"#.into(),
+                        }],
+                        otherwise: vec![Step::Stdout {
+                            text: r#"{"markdown":"Fixture minutes"}"#.into(),
+                        }],
+                    },
+                ],
                 // Echo actual CLI arguments rather than embedding an install
                 // UUID or CPU defaults. Identical fixture bytes can relocate.
-                r#"for arg do
-case "$arg" in
---segmentation.pyannote-model=*) seg=${arg#*=};;
---embedding.model=*) embed=${arg#*=};;
---segmentation.num-threads=*) threads=${arg#*=};;
---clustering.num-clusters=*) clusters=${arg#*=};;
---clustering.cluster-threshold=*) threshold=${arg#*=};;
---segmentation.pyannote-window-shift-ratio=*) shift_ratio=${arg#*=};;
---min-duration-on=*) duration_on=${arg#*=};;
---min-duration-off=*) duration_off=${arg#*=};;
-esac
-done
-printf 'OfflineSpeakerDiarizationConfig(segmentation=OfflineSpeakerSegmentationModelConfig(pyannote=OfflineSpeakerSegmentationPyannoteModelConfig(model="%s", window_shift_ratio=%s), num_threads=%s, debug=False, provider="cpu"), embedding=SpeakerEmbeddingExtractorConfig(model="%s", num_threads=%s, debug=False, provider="cpu"), clustering=FastClusteringConfig(num_clusters=%s, threshold=%s, compute_confidence=False), min_duration_on=%s, min_duration_off=%s)\nStarted\n' "$seg" "$shift_ratio" "$threads" "$embed" "$threads" "$clusters" "$threshold" "$duration_on" "$duration_off"
-"#.into()
-            },
-        }
+                Engine::Sherpa => vec![Step::Stdout {
+                    text: concat!(
+                        "OfflineSpeakerDiarizationConfig(segmentation=OfflineSpeakerSegmentationModelConfig(",
+                        "pyannote=OfflineSpeakerSegmentationPyannoteModelConfig(model=\"{arg:--segmentation.pyannote-model=}\", ",
+                        "window_shift_ratio={arg:--segmentation.pyannote-window-shift-ratio=}), ",
+                        "num_threads={arg:--segmentation.num-threads=}, debug=False, provider=\"cpu\"), ",
+                        "embedding=SpeakerEmbeddingExtractorConfig(model=\"{arg:--embedding.model=}\", ",
+                        "num_threads={arg:--segmentation.num-threads=}, debug=False, provider=\"cpu\"), ",
+                        "clustering=FastClusteringConfig(num_clusters={arg:--clustering.num-clusters=}, ",
+                        "threshold={arg:--clustering.cluster-threshold=}, compute_confidence=False), ",
+                        "min_duration_on={arg:--min-duration-on=}, min_duration_off={arg:--min-duration-off=})\nStarted\n"
+                    )
+                    .into(),
+                }],
+            }
         };
-        std::fs::write(
-            source.path().join("engine-cli"),
-            crate::storage::test_support::worker_script(
-                match engine {
-                    Engine::Whisper => "--output-file",
-                    Engine::Asr => "--output",
-                    Engine::Llama => "--file",
-                    Engine::Sherpa => "wave",
-                },
-                &format!("echo ran >> \"$unit_dir/executed.marker\"\n{body}"),
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(
-            source.path().join("engine-cli"),
-            std::fs::Permissions::from_mode(0o700),
-        )
-        .unwrap();
+        let mut steps = vec![Step::AppendFile {
+            path: "{unit_dir}/executed.marker".into(),
+            text: "ran\n".into(),
+        }];
+        steps.extend(body);
+        let engine_worker = crate::storage::test_support::fake_worker(
+            source.path(),
+            "engine-cli",
+            match engine {
+                Engine::Whisper => "--output-file",
+                Engine::Asr => "--output",
+                Engine::Llama => "--file",
+                Engine::Sherpa => "wave",
+            },
+            &steps,
+        );
         let mut files = vec![PackageFile {
-            relative_path: "engine-cli".into(),
+            relative_path: ENGINE_CLI.into(),
             role: Role::Executable,
             expected_size: None,
             expected_hash: None,
@@ -296,6 +331,8 @@ printf 'OfflineSpeakerDiarizationConfig(segmentation=OfflineSpeakerSegmentationM
             &crate::storage::test_support::never_cancelled,
         )
         .unwrap();
+        // The package keeps only the files its manifest lists, so the steps follow the executable.
+        mon_test_worker::copy_steps(&engine_worker, &models.join(&id).join(ENGINE_CLI));
         let record = self
             .storage
             .model_package_for_check(&id, &inspected.review_hash)
@@ -732,7 +769,10 @@ pub fn profile_application_rechecks_current_model_and_trial_artifacts_without_ch
             "link" => {
                 let file = f.models().join(&p.id).join("model.bin");
                 std::fs::rename(&file, file.with_extension("kept")).unwrap();
-                std::os::unix::fs::symlink(p._source.path().join("model.bin"), &file).unwrap();
+                // A Windows machine without the link privilege cannot make a file link.
+                if !mon_native::test_support::symlink(p._source.path().join("model.bin"), &file) {
+                    continue;
+                }
             }
             _ => (),
         }
@@ -1018,7 +1058,7 @@ pub fn asr_models_switch_in_the_same_profile_and_execute_the_common_pipeline() {
     assert!(profile.components.iter().any(|c| c.engine == Engine::Asr));
     let plan = crate::analysis_flow::prepare(&f.storage, "standard", &|| false).unwrap();
     assert_eq!(
-        crate::transcription::asr_descriptor(&plan.whisper)
+        crate::transcription::asr_descriptor(plan.whisper.as_ref().unwrap())
             .unwrap()
             .id,
         mon_models::manifest::TRANSDUCER
@@ -1027,7 +1067,7 @@ pub fn asr_models_switch_in_the_same_profile_and_execute_the_common_pipeline() {
         &f.storage,
         &f.meeting,
         "asr-adapter-integration",
-        plan.whisper,
+        plan.whisper.unwrap(),
         "standard",
     )
     .unwrap();

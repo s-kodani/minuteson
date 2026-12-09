@@ -5,6 +5,9 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+[lints]
+workspace = true
+
 [dependencies]
 mon-contracts = { path = "../mon-contracts" }
 mon-core = { path = "../mon-core" }
@@ -22,5 +25,6 @@ libc = "0.2"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
+mon-native = { path = "../mon-native", features = ["test-support"] }
 tempfile = "3"
 uuid = { version = "1", features = ["v4"] }

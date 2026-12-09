@@ -72,3 +72,17 @@
 .voice-library [role=alert] { overflow-wrap:anywhere; }
 @media(max-width:600px) { .voice-library .voice-person { padding:16px; } }
 .voice-job > .operation-progress {flex-basis:100%;min-width:0}
+
+/* 見出しは1行：開閉の summary と i を同じ位置に重ね、i だけが操作を受ける。 */
+.voice-panel-head { display:grid; align-items:center; margin-block:-5px; }
+.voice-panel-body:not([hidden]) { margin-block-start:13px; }
+.voice-panel-head > * { grid-area:1 / 1; min-width:0; }
+.voice-panel-info { display:flex; align-items:center; gap:2px; pointer-events:none; }
+.voice-panel-info-spacer { display:list-item; min-width:0; list-style:disclosure-closed inside; visibility:hidden; font-weight:600; }
+/* 狭いパネルでは見出しの文字を折り返し、i は右に残す。summary と見えない文字の折り返し位置をそろえる。 */
+.voice-panel-head summary { padding-inline-end:30px; }
+.voice-panel-info-spacer::after { content:attr(data-text); }
+.voice-panel-info > .info-shell { pointer-events:auto; }
+.voice-panel .voice-panel-info .info-trigger { width:28px; min-width:28px; height:28px; min-height:28px; }
+/* 既定の話者パネル幅（216px）でも見出しが折り返さないように、横の余白へ広げる（引き出し表示では不要）。 */
+.workspace-panel-side-content > .speaker-panel-body .voice-panel { margin-inline:-14px; padding-inline:8px; }

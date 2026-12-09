@@ -8,12 +8,14 @@ test("test-audio cleanup has no UI, command, navigation lock or exit confirmatio
   assert.doesNotMatch(main,/CaptureTestRecovery|captureTestRecovery|未回収のテスト音声|テスト音声の回復/);
   assert.doesNotMatch(ipc,/get_capture_test_recovery|retry_capture_test_recovery/);
   for(const file of ["src/capture-test-recovery.tsx","src/capture-test-recovery-client.ts"])assert.equal(existsSync(new URL(file,root)),false);
-  const controller=readFileSync(new URL("src-tauri/src/capture_test.rs",root),"utf8");
-  assert.match(controller,/mon-test-audio-recovery/);
+  const connection=readFileSync(new URL("src-tauri/src/capture_test.rs",root),"utf8");
+  assert.match(connection,/mon-test-audio-recovery/);
+  assert.match(connection,/idle_recovery_retry\(\)/);
+  assert.match(connection,/recover\(&handle, Some\(revision\)\)/);
+  assert.match(connection,/Duration::from_secs\(30\)/);
+  const controller=readFileSync(new URL("../crates/mon-recording/src/capture_test.rs",root),"utf8");
   assert.match(controller,/state\.current\.is_none\(\)/);
   assert.match(controller,/state\.ownership\.retry_revision\(\)/);
-  assert.match(controller,/Self::recover\(&handle, Some\(revision\)\)/);
-  assert.match(controller,/Duration::from_secs\(30\)/);
 });
 test("failure-job retries and landing management dialogs are not app features",()=>{
   const src=name=>readFileSync(new URL(`../src/${name}`,import.meta.url),"utf8");

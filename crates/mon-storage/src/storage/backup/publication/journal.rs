@@ -634,7 +634,7 @@ fn recover_one(
         let metadata = match admitted.get(target.path.as_str()) {
             Some(Some(metadata)) => metadata,
             Some(None) => {
-                if !matches!(crate::native_fs::symlink_metadata(&root.join(&target.path)),
+                if !matches!(crate::native_fs::symlink_metadata(root.join(&target.path)),
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound)
                 {
                     changed = true;

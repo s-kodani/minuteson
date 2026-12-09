@@ -1,10 +1,10 @@
 use crate::storage::{with_test_database, Storage};
 use rusqlite::params;
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub use crate::storage::minutes_prompt_preferences::MinutesPromptPreferences;
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub fn table_count(storage: &Storage, table: &str) -> i64 {
     with_test_database(storage, |db| {
         db.query_row(
@@ -16,7 +16,7 @@ pub fn table_count(storage: &Storage, table: &str) -> i64 {
     })
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub fn minutes_markdown_count(storage: &Storage, meeting: &str) -> i64 {
     with_test_database(storage, |db| {
         db.query_row(
@@ -28,7 +28,7 @@ pub fn minutes_markdown_count(storage: &Storage, meeting: &str) -> i64 {
     })
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub fn minutes_draft_count(storage: &Storage) -> i64 {
     with_test_database(storage, |db| {
         db.query_row(
@@ -40,7 +40,7 @@ pub fn minutes_draft_count(storage: &Storage) -> i64 {
     })
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub fn asset_relative_path(storage: &Storage, asset: &str) -> String {
     with_test_database(storage, |db| {
         db.query_row(
@@ -52,7 +52,7 @@ pub fn asset_relative_path(storage: &Storage, asset: &str) -> String {
     })
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub fn corrupt_minutes_prompt_preferences(storage: &Storage) {
     with_test_database(storage, |db| {
         db.execute(
@@ -74,6 +74,21 @@ pub fn seed_conflicting_deletion(
         db.execute("INSERT INTO maintenance_operations(id,meeting_id,kind,state,target_manifest_json,target_hash,progress_json,created_at,updated_at)
                 VALUES(?4,?1,'delete_meeting','attention',?2,?3,'{}',0,0)",
         rusqlite::params![meeting, claim.to_string(), "a".repeat(64), operation]).unwrap();
+    });
+}
+
+pub fn seed_unfinished_audio_deletion(storage: &Storage, operation: &str, meeting: &str) {
+    with_test_database(storage, |db| {
+        db.execute("INSERT INTO maintenance_operations(id,meeting_id,kind,state,target_manifest_json,target_hash,progress_json,created_at,updated_at)
+                VALUES(?1,?2,'delete_assets','attention','{}',?3,'{}',1,1)",
+        params![operation, meeting, "a".repeat(64)]).unwrap();
+    });
+}
+
+pub fn recover_maintenance(storage: &Storage) {
+    with_test_database(storage, |db| {
+        db.execute("UPDATE maintenance_operations SET state='recovered'", [])
+            .unwrap();
     });
 }
 

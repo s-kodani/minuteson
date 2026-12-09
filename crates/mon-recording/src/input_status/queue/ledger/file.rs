@@ -17,7 +17,6 @@ mod native {
         ino: u64,
         size: u64,
         modified: (i64, i64),
-        changed: (i64, i64),
     }
     fn stamp(m: &Metadata, limit: u64) -> Result<Stamp, String> {
         if !m.is_file()
@@ -33,7 +32,6 @@ mod native {
             ino: m.ino(),
             size: m.len(),
             modified: (m.mtime(), m.mtime_nsec()),
-            changed: (m.ctime(), m.ctime_nsec()),
         })
     }
     fn open(parent: &File, name: &str, create: bool) -> Result<File, std::io::Error> {

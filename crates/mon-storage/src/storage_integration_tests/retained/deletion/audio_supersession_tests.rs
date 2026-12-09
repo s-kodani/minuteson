@@ -15,7 +15,6 @@ pub(in crate::storage) mod kept_history;
 pub(in crate::storage) mod kept_meeting;
 
 struct Fixture {
-    base: tempfile::TempDir,
     storage: Storage,
     meeting: String,
     other: String,
@@ -23,6 +22,8 @@ struct Fixture {
     audio_record: String,
     paths: String,
     directory: PathBuf,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    base: tempfile::TempDir,
 }
 impl Fixture {
     #[cfg(feature = "test-support")]
@@ -38,7 +39,7 @@ impl Fixture {
         storage
             .register_ready_meeting_asset(
                 &meeting,
-                path.strip_prefix(storage.root()).unwrap(),
+                &mon_native::test_support::slash(path.strip_prefix(storage.root()).unwrap()),
                 "audio/flac",
             )
             .unwrap();
@@ -48,7 +49,7 @@ impl Fixture {
         )
         .unwrap();
         let lease = AnalysisController::default()
-            .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+            .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
             .unwrap();
         let audio_operation = uuid::Uuid::new_v4().to_string();
         audio::intent::prepare(
@@ -254,7 +255,7 @@ pub(in crate::storage) fn audio_supersession_actual_shared_controller_deletes_ro
     let preview = prepared.preview();
     assert!(preview.execute_allowed);
     let lease = AnalysisController::default()
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
     let receipt = prepared
         .execute(
@@ -389,7 +390,7 @@ pub(in crate::storage) fn audio_supersession_committed_rows_survive_cold_restart
             &op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     assert!(
@@ -529,7 +530,7 @@ pub(in crate::storage) fn audio_supersession_recreated_db_or_logical_or_reserved
         if case == 0 {
             f.storage.connection.lock().unwrap().execute("INSERT INTO meetings(id,title,lifecycle,source_type,created_at,updated_at,lock_version) VALUES(?1,'RECREATED','draft','recording',0,0,0)", [&f.meeting]).unwrap();
         } else if case == 1 {
-            std::os::unix::fs::symlink(&outside, &f.directory).unwrap();
+            mon_native::symlink_or_return!(&outside, &f.directory);
         } else {
             let db = f.storage.connection.lock().unwrap();
             let (original, files) = startup::supersession_source(
@@ -628,7 +629,7 @@ pub(in crate::storage) fn audio_supersession_parent_reconfirmation_resolves_reap
             &parent,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     prepared

@@ -29,10 +29,7 @@ fn unchanged(before: &Metadata, after: &Metadata) -> Result<(), String> {
     {
         #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;
-        same &= before.dev() == after.dev()
-            && before.ino() == after.ino()
-            && before.ctime() == after.ctime()
-            && before.ctime_nsec() == after.ctime_nsec();
+        same &= before.dev() == after.dev() && before.ino() == after.ino();
     }
     if same {
         Ok(())

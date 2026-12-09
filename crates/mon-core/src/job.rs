@@ -97,11 +97,24 @@ pub fn is_markdown(spec: &JobSpec) -> bool {
         )
 }
 
+/// 話者分離の出力と、保存済みの人数指定を読むときの上限。
+/// 以前は100人まで指定できたため、保存済みの値の読み取りはこの上限を保つ。
 pub const MAX_SPEAKERS: u32 = 100;
+/// 画面から新しく指定できる会議全体の話者数の上限（1〜10人はタイル、11〜50人は入力欄）。
+pub const MAX_REQUESTED_SPEAKERS: u32 = 50;
 
+/// 保存済みの人数指定を読むときの検査。新しい指定には使わない。
 pub fn validate_speaker_count(count: Option<u32>) -> Result<(), String> {
     if count.is_some_and(|n| !(1..=MAX_SPEAKERS).contains(&n)) {
         return Err("話者数は1〜100人、または自動で指定してください".into());
+    }
+    Ok(())
+}
+
+/// 録音の開始・音声の取り込み・解析のやり直しで新しく受け取る人数指定の検査。
+pub fn validate_requested_speaker_count(count: Option<u32>) -> Result<(), String> {
+    if count.is_some_and(|n| !(1..=MAX_REQUESTED_SPEAKERS).contains(&n)) {
+        return Err("話者数は1〜50人、または自動で指定してください".into());
     }
     Ok(())
 }
@@ -141,4 +154,41 @@ pub struct ReviewRange {
     pub start_us: i64,
     pub end_us: i64,
     pub reason: String,
+}
+
+#[cfg(test)]
+mod speaker_count_tests {
+    use super::*;
+
+    #[test]
+    fn new_requests_accept_one_to_fifty_or_automatic() {
+        assert!(validate_requested_speaker_count(None).is_ok());
+        for count in [1, 10, 11, 50] {
+            assert!(
+                validate_requested_speaker_count(Some(count)).is_ok(),
+                "{count}"
+            );
+        }
+        for count in [0, 51, 100, u32::MAX] {
+            assert!(
+                validate_requested_speaker_count(Some(count)).is_err(),
+                "{count}"
+            );
+        }
+    }
+
+    #[test]
+    fn saved_counts_keep_the_former_limit_of_one_hundred() {
+        for count in [1, 50, 51, 100] {
+            assert!(validate_speaker_count(Some(count)).is_ok(), "{count}");
+            let saved = [TrackSettings {
+                track_id: "track".into(),
+                num_speakers: Some(count),
+            }];
+            assert!(checked_speaker_counts(&saved).is_ok(), "{count}");
+        }
+        for count in [0, 101] {
+            assert!(validate_speaker_count(Some(count)).is_err(), "{count}");
+        }
+    }
 }

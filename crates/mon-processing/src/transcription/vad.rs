@@ -1,24 +1,33 @@
 pub use mon_models::engine::vad::VadOptions;
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::local_engine::Fingerprint;
     use crate::transcription::whisper::{run_unit, AsrConfig};
-    #[cfg(unix)]
-    use std::os::unix::fs::PermissionsExt;
+    use mon_test_worker::Step;
     use std::time::Duration;
     #[test]
-    #[cfg(unix)]
     fn vad_cli_arguments_freeze_all_values_and_off_or_legacy_omit_new_flags() {
         let root = tempfile::tempdir().unwrap();
         let model = root.path().canonicalize().unwrap().join("model");
         let vad = root.path().canonicalize().unwrap().join("vad");
-        let cli = root.path().canonicalize().unwrap().join("cli");
         std::fs::write(&model, b"synthetic model").unwrap();
         std::fs::write(&vad, b"synthetic vad").unwrap();
-        std::fs::write(&cli, crate::test_support::worker_script("--output-file", &format!("printf '%s\\n' \"$@\" > \"$unit_dir/args.log\"\nprintf '%s' '{}' > \"$worker_file.json\"", serde_json::json!({"model":{"multilingual":true},"params":{"model":model,"language":"ja","translate":false},"transcription":[]})))).unwrap();
-        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let cli = crate::test_support::fake_worker(
+            &root.path().canonicalize().unwrap(),
+            "cli",
+            "--output-file",
+            &[
+                Step::RecordArgs {
+                    path: "{unit_dir}/args.log".into(),
+                },
+                Step::WriteFile {
+                    path: "{worker_file}.json".into(),
+                    text: serde_json::json!({"model":{"multilingual":true},"params":{"model":model,"language":"ja","translate":false},"transcription":[]}).to_string(),
+                },
+            ],
+        );
         for (index, options) in [
             Some(VadOptions::default()),
             Some(VadOptions {

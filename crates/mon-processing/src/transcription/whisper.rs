@@ -1,9 +1,11 @@
 pub use crate::local_engine::Fingerprint;
 use crate::local_engine::{OwnedCommand, StableFile};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::fs::{File, OpenOptions};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 #[cfg(test)]
 use std::process::Command;
 use std::process::Stdio;
@@ -362,28 +364,31 @@ mod tests {
         json!({"model":{"multilingual":true}, "params":{"model":"/model.bin","language":"ja","translate":false},"transcription":[{"offsets":{"from":125,"to":1000},"text":" 点検日 "}]})
     }
 
-    #[cfg(unix)]
     #[test]
     fn non_speech_suppression_is_a_decode_flag_and_never_a_text_blacklist() {
-        use std::os::unix::fs::PermissionsExt;
+        use mon_test_worker::Step;
         for suppress in [false, true] {
             let root = tempfile::tempdir().unwrap();
             let model = root.path().join("model.bin");
             std::fs::write(&model, b"model").unwrap();
-            let executable = root.path().join("fake-cli");
             let mut native = output();
             native["params"]["model"] = json!(model.canonicalize().unwrap());
             let text = "(記者)という表記と徳島新聞社について確認する。";
             native["transcription"][0]["text"] = json!(text);
-            std::fs::write(
-                &executable,
-                crate::test_support::worker_script("--output-file", &format!(
-                    "printf '%s\\n' \"$@\" > \"$unit_dir/args.log\"\nprintf '%s' '{}' > \"$worker_file.json\"",
-                    native
-                )),
-            )
-            .unwrap();
-            std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let executable = crate::test_support::fake_worker(
+                root.path(),
+                "fake-cli",
+                "--output-file",
+                &[
+                    Step::RecordArgs {
+                        path: "{unit_dir}/args.log".into(),
+                    },
+                    Step::WriteFile {
+                        path: "{worker_file}.json".into(),
+                        text: native.to_string(),
+                    },
+                ],
+            );
             let config = AsrConfig {
                 backend: None,
                 executable: Fingerprint::capture(
@@ -743,30 +748,30 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn changed_model_during_execution_is_not_checkpointable() {
-        use std::os::unix::fs::PermissionsExt;
+        use mon_test_worker::Step;
         let directory = tempfile::tempdir().unwrap();
         let model = directory.path().join("model.bin");
         std::fs::write(&model, b"model").unwrap();
         let proof = Fingerprint::capture(&model, &crate::test_support::never_cancelled).unwrap();
-        let executable = directory.path().join("fake-cli");
         let mut result = output();
         result["params"]["model"] = json!(proof.path);
-        std::fs::write(
-            &executable,
-            crate::test_support::worker_script(
-                "--output-file",
-                &format!(
-                    "printf changed > '{}'\nprintf '%s' '{}' > \"$worker_file.json\"",
-                    proof.path.display(),
-                    result
-                ),
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let executable = crate::test_support::fake_worker(
+            directory.path(),
+            "fake-cli",
+            "--output-file",
+            &[
+                Step::WriteFile {
+                    path: proof.path.clone(),
+                    text: "changed".into(),
+                },
+                Step::WriteFile {
+                    path: "{worker_file}.json".into(),
+                    text: result.to_string(),
+                },
+            ],
+        );
         let config = AsrConfig {
             backend: None,
             executable: Fingerprint::capture(&executable, &crate::test_support::never_cancelled)
@@ -791,14 +796,12 @@ mod tests {
         .contains("変更"));
     }
 
-    #[cfg(unix)]
     #[test]
     fn process_requires_json_and_is_reaped_on_pause_and_timeout() {
-        use std::os::unix::fs::PermissionsExt;
+        use mon_test_worker::Step;
         let directory = tempfile::tempdir().unwrap();
-        let executable = directory.path().join("fake-cli");
-        std::fs::write(&executable, b"#!/bin/sh\nexit 0\n").unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let executable =
+            mon_test_worker::install(directory.path(), "fake-cli", &[Step::Exit { code: 0 }]);
         let model = directory.path().join("model.bin");
         std::fs::write(&model, b"model").unwrap();
         let mut config = AsrConfig {
@@ -826,14 +829,17 @@ mod tests {
         )
         .unwrap_err()
         .contains("JSON"));
-        std::fs::write(
-            &executable,
-            crate::test_support::worker_script(
-                "--output-file",
-                "printf '%s' $$ > \"$unit_dir/child.pid\"\nexec /bin/sleep 30",
-            ),
-        )
-        .unwrap();
+        let executable = crate::test_support::fake_worker(
+            directory.path(),
+            "sleeping-cli",
+            "--output-file",
+            &[
+                Step::WritePid {
+                    path: "{unit_dir}/child.pid".into(),
+                },
+                Step::SleepMs { millis: 30_000 },
+            ],
+        );
         config.executable =
             Fingerprint::capture(&executable, &crate::test_support::never_cancelled).unwrap();
         for pause in [true, false] {
@@ -848,7 +854,9 @@ mod tests {
                 &unit,
                 1_000_000,
                 Duration::from_millis(350),
-                &|| pause && started.elapsed() > Duration::from_millis(200),
+                // Pause only after the child wrote its PID. A fixed delay can pause before
+                // the spawn on a loaded machine, which cannot prove a running child was reaped.
+                &|| pause && unit.join("child.pid").is_file(),
             );
             if pause {
                 assert_eq!(result.unwrap(), None);
@@ -857,13 +865,9 @@ mod tests {
             }
             assert!(started.elapsed() < Duration::from_secs(3));
             let pid = std::fs::read_to_string(unit.join("child.pid")).unwrap();
-            assert!(!Command::new("/bin/kill")
-                .args(["-0", pid.trim()])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .unwrap()
-                .success());
+            assert!(!mon_native::test_support::process_exists(
+                pid.trim().parse().unwrap()
+            ));
         }
     }
 }

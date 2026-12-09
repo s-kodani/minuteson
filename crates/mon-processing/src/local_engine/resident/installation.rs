@@ -45,10 +45,10 @@ fn resources() -> Result<PathBuf, String> {
             .ok_or("アプリのResourcesがありません")?
             .join("Resources/inference-runtime"));
     }
-    Ok(Path::new(env!("CARGO_MANIFEST_DIR"))
+    Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../.cache/inference-runtime/package")
         .canonicalize()
-        .map_err(|_| "常駐推論ランタイムをビルドしてください".to_string())?)
+        .map_err(|_| "常駐推論ランタイムをビルドしてください".to_string())
 }
 pub fn prepare(root: &Path, engine: &str) -> Result<Option<Snapshot>, String> {
     // Unit fixtures use frozen synthetic engines on every OS. Real bundled
@@ -85,7 +85,7 @@ pub fn prepare_installed(root: &Path, engine: &str) -> Result<Option<Snapshot>, 
             .find(|s| s.engine == engine)
             .ok_or("Windows推論エンジンがありません")?;
         resolve(&snapshot, root)?;
-        return Ok(Some(snapshot));
+        Ok(Some(snapshot))
     }
     #[cfg(not(windows))]
     {
@@ -96,6 +96,8 @@ pub fn prepare_installed(root: &Path, engine: &str) -> Result<Option<Snapshot>, 
     }
 }
 
+// Windows の製品では使わない（Windows 以外の分岐と試験が使う）。
+#[cfg_attr(windows, allow(dead_code))]
 fn prepare_bundled(root: &Path, engine: &str, bundle: &Path) -> Result<Snapshot, String> {
     let mut bytes = Vec::new();
     File::open(bundle.join("runtime-index.json"))
@@ -386,7 +388,7 @@ mod bundled_runtime_tests {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod installation_tests {
     use super::*;
 
@@ -400,7 +402,7 @@ mod installation_tests {
         let snapshot = Snapshot {
             protocol: 1,
             engine: "sherpa".into(),
-            name: "mon-sherpa-worker".into(),
+            name: format!("mon-sherpa-worker{}", std::env::consts::EXE_SUFFIX),
             bytes: bytes.len() as u64,
             sha256: mon_core::hash::sha256_hex(bytes),
             gpu: None,

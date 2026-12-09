@@ -32,3 +32,12 @@
   .audio-drop-icon { width:64px; height:64px; margin-bottom:16px; border-radius:16px; }
   .audio-drop-icon svg { width:48px; height:48px; }
 }
+/* 「音声を取り込む」と、取り込める形式の吹き出し。 */
+.import-entry { display:flex; align-items:center; gap:8px; }
+.import-tip-anchor { display:inline-flex; }
+.import-tip-anchor[data-disabled] { cursor:not-allowed; }
+/* 無効なボタンの上でも吹き出しを出せるように、ポインターは外側で受ける。 */
+.import-tip-anchor > button:disabled { pointer-events:none; }
+.import-tip { position:fixed; inset:auto; margin:0; padding:8px 12px; overflow:visible; border:1px solid var(--border); border-radius:8px; background:var(--surface); box-shadow:var(--floating-shadow); color:var(--text); font-size:12px; line-height:1.6; }
+/* ボタンとの間でポインターが外れないようにする。 */
+.import-tip::before { content:""; position:absolute; inset:-9px 0 100% 0; }

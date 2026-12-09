@@ -38,6 +38,15 @@ struct Progress {
     previously_completed: bool,
 }
 impl Progress {
+    /// Before this progress is rewritten or copied into a new record.
+    fn drop_retired(&mut self) {
+        if let Some(pending) = &mut self.pending {
+            pending.before.drop_retired();
+            if let Some(staged) = &mut pending.staged {
+                staged.drop_retired();
+            }
+        }
+    }
     fn encode(&self) -> Result<String, String> {
         let json = serde_json::to_string(self).map_err(|e| e.to_string())?;
         if json.len() > 4096 {
@@ -121,7 +130,7 @@ impl Receipt {
         &self,
         storage: &Storage,
     ) -> Result<bool, String> {
-        let mut db = storage.connection.observed_lock()?;
+        let db = storage.connection.observed_lock()?;
         self.verify_saved(&db)?;
         renewal::recorded_policy(&db, &self.saved, &self.progress)
     }
@@ -151,7 +160,7 @@ impl Receipt {
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
         active(lease, check)?;
-        let mut db = storage.connection.observed_lock()?;
+        let db = storage.connection.observed_lock()?;
         verify_remaining(storage, &db, self, &|| check() || lease.cancelled())?;
         active(lease, check)
     }
@@ -279,11 +288,12 @@ impl Receipt {
         &mut self,
         storage: &Storage,
         db: &Connection,
-        next: Progress,
+        mut next: Progress,
         lease: &dyn MaintenanceAdmission,
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
         active(lease, check)?;
+        next.drop_retired();
         self.verify_saved(db)?;
         self.metadata(storage, db)?;
         next.validate(&self.saved, &self.plan)?;
@@ -409,12 +419,12 @@ fn verify_remaining(
     verify_tree(storage, r, check)
 }
 fn verify_tree(
-    storage: &Storage,
+    _storage: &Storage,
     r: &Receipt,
     check: &impl Fn() -> bool,
 ) -> Result<Directory, String> {
     let models = Directory::root(Path::new(&r.saved.header.models_root))?;
-    models.verify_identity(&r.saved.snapshot.models_root)?;
+    super::super::verify_model_folder(&models, &r.saved.snapshot.models_root)?;
     if r.saved.snapshot.directory_scope {
         let expected = r.plan.observations.first().and_then(|o| o.proof.as_ref());
         crate::storage::deletion::directory_scope::verify(
@@ -428,6 +438,11 @@ fn verify_tree(
                 .map(|p| (&p.before, p.staged.as_ref())),
             r.progress.next == r.plan.observations.len(),
         )?;
+        for name in [r.saved.header.package_id.clone(), r.reserved(0)] {
+            if let Some(package) = models.child(&name)? {
+                super::super::require_closed_folder(&package)?;
+            }
+        }
         return Ok(models);
     }
     let roots = renewal::review_roots(&r.plan, &r.progress, &r.saved.header.operation_id)?;
@@ -453,8 +468,12 @@ fn verify_tree(
             }
             continue;
         }
-        if index == r.progress.next && r.progress.pending.is_some() {
-            let pending = r.progress.pending.as_ref().unwrap();
+        if let Some(pending) = r
+            .progress
+            .pending
+            .as_ref()
+            .filter(|_| index == r.progress.next)
+        {
             if let Some(staged) = staged {
                 let proof = staged
                     .proof
@@ -518,7 +537,7 @@ fn verify_unlocked(
     Ok(models)
 }
 fn check_metadata(storage: &Storage, r: &Receipt) -> Result<(), String> {
-    let mut db = storage.connection.observed_lock()?;
+    let db = storage.connection.observed_lock()?;
     r.verify_saved(&db)?;
     r.metadata(storage, &db)
 }
@@ -554,7 +573,7 @@ pub fn start(
 ) -> Result<Receipt, String> {
     active(lease, check)?;
     let saved = {
-        let mut db = storage.connection.observed_lock()?;
+        let db = storage.connection.observed_lock()?;
         super::read(&db, operation)?
     };
     let current = super::super::capture_mode(
@@ -574,7 +593,7 @@ pub fn start(
     crate::storage::deletion::database::stopped_for_model_consent(&db)?;
     if saved.kept
         || crate::storage::deletion::fence::other_pending(&db, Some(operation))?
-        || current != saved.snapshot
+        || !saved.snapshot.matches_current(&current)
     {
         return Err("モデル削除の開始対象が保存した削除要求と一致しません".into());
     }
@@ -709,7 +728,7 @@ fn run_inner(
 ) -> Result<Receipt, String> {
     active(lease, check)?;
     let mut r = {
-        let mut db = storage.connection.observed_lock()?;
+        let db = storage.connection.observed_lock()?;
         Receipt::load(&db, operation)?
     };
     if r.saved.snapshot.directory_scope {

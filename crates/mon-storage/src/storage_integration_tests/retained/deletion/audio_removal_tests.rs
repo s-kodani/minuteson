@@ -9,7 +9,7 @@ use std::cell::Cell;
 #[cfg(feature = "test-support")]
 fn owner() -> DataMaintenanceLease {
     AnalysisController::default()
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap()
 }
 fn prepare_fixture(f: &Fixture, lease: &DataMaintenanceLease) -> String {
@@ -46,7 +46,7 @@ fn resume(f: &Fixture, op: &str) -> DataMaintenanceLease {
             op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap()
 }
@@ -62,7 +62,7 @@ fn assert_audio_protected(storage: &Storage, meeting: &str) {
     );
 }
 
-#[cfg(feature = "test-support")]
+#[cfg(all(feature = "test-support", unix))]
 pub(in crate::storage) fn flac_workspace_audio_removal_reopens_after_rename_unlink_and_advance_with_fixed_metadata(
 ) {
     for boundary in [
@@ -145,7 +145,7 @@ pub(in crate::storage) fn flac_workspace_audio_removal_reopens_after_rename_unli
                 &operation,
                 false,
                 false,
-                &crate::storage::test_support::never_cancelled,
+                crate::storage::test_support::never_cancelled,
             )
             .unwrap();
         assert!(run(
@@ -215,7 +215,9 @@ pub(in crate::storage) fn audio_removal_preserves_all_text_rows_manifests_direct
     let unit = uuid::Uuid::new_v4().to_string();
     let pcm = f.file(&format!("analysis/{job}/unit-0-{unit}/input.wav"), None);
     let result = f.file(&format!("analysis/{job}/unit-0-{unit}/result.json"), None);
-    let orphan = f.file("処理済み /別音声.flac", Some("audio/flac"));
+    // A Windows folder name cannot end with a space.
+    let space = if cfg!(windows) { "" } else { " " };
+    let orphan = f.file(&format!("処理済み{space}/別音声.flac"), Some("audio/flac"));
     let leftover = f.file(&format!("audio/{}/system.caf", f.session), None);
     let external = f.base.path().join("external.m4a");
     std::fs::write(&external, b"EXTERNAL").unwrap();
@@ -350,7 +352,7 @@ pub(in crate::storage) fn audio_removal_start_requires_unchanged_consent_real_le
     let f = Fixture::new();
     let controller = AnalysisController::default();
     let lease = controller
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
     let op = prepare_fixture(&f, &lease);
     controller.begin_exit().unwrap();
@@ -728,7 +730,7 @@ fn resume_attempt(f: &Fixture, op: &str) -> Result<DataMaintenanceLease, String>
         op,
         false,
         false,
-        &crate::storage::test_support::never_cancelled,
+        crate::storage::test_support::never_cancelled,
     )
 }
 
@@ -885,7 +887,7 @@ pub(in crate::storage) fn audio_removal_cancelled_shared_owner_cannot_run_even_i
     let f = Fixture::new();
     let c = AnalysisController::default();
     let lease = c
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
     let op = prepare_fixture(&f, &lease);
     start(
@@ -909,7 +911,9 @@ pub(in crate::storage) fn audio_removal_cancelled_shared_owner_cannot_run_even_i
 #[cfg(feature = "test-support")]
 pub(in crate::storage) fn audio_removal_leaf_links_parent_substitution_and_root_substitution_keep_external_data(
 ) {
-    for mode in ["leaf", "parent", "root"] {
+    // "leaf" is last: it needs a file link, which ends the test on a Windows machine
+    // without that privilege.
+    for mode in ["parent", "root", "leaf"] {
         let f = Fixture::new();
         let lease = owner();
         let op = prepare_fixture(&f, &lease);
@@ -927,15 +931,21 @@ pub(in crate::storage) fn audio_removal_leaf_links_parent_substitution_and_root_
         match mode {
             "leaf" => {
                 std::fs::rename(&f.path, f.path.with_extension("held")).unwrap();
-                std::os::unix::fs::symlink(&outside, &f.path).unwrap();
+                mon_native::symlink_or_return!(&outside, &f.path);
             }
             "parent" => {
                 let parent = f.path.parent().unwrap();
                 std::fs::rename(parent, parent.with_extension("held")).unwrap();
-                std::os::unix::fs::symlink(&external, parent).unwrap();
+                mon_native::symlink_or_return!(&external, parent);
             }
             _ => {
-                std::fs::rename(f.storage.root(), f.base.path().join("held-root")).unwrap();
+                // Windows refuses to rename the root while the storage holds it.
+                if !mon_native::test_support::rename_substitution(
+                    f.storage.root(),
+                    f.base.path().join("held-root"),
+                ) {
+                    continue;
+                }
                 std::fs::create_dir(f.storage.root()).unwrap();
             }
         }
@@ -984,7 +994,6 @@ pub(in crate::storage) fn audio_removal_same_parent_many_registered_files_has_ex
 #[cfg(feature = "test-support")]
 pub(in crate::storage) fn audio_removal_sigkill_preserves_exact_reserved_audio_and_resumes_every_persisted_boundary(
 ) {
-    use std::os::unix::process::ExitStatusExt;
     for boundary in [
         "audioArmed",
         "audioRenamed",
@@ -1029,7 +1038,7 @@ pub(in crate::storage) fn audio_removal_sigkill_preserves_exact_reserved_audio_a
             .stderr(std::process::Stdio::null())
             .status()
             .unwrap();
-        assert_eq!(status.signal(), Some(libc::SIGKILL), "{boundary}");
+        assert!(mon_native::test_support::was_killed(status), "{boundary}");
         let storage = Storage::open(root).unwrap();
         assert_audio_protected(&storage, &meeting);
         let c = AnalysisController::default();
@@ -1039,7 +1048,7 @@ pub(in crate::storage) fn audio_removal_sigkill_preserves_exact_reserved_audio_a
                 &op,
                 false,
                 false,
-                &crate::storage::test_support::never_cancelled,
+                crate::storage::test_support::never_cancelled,
             )
             .unwrap();
         let r = run(
@@ -1089,7 +1098,7 @@ pub(in crate::storage) fn audio_removal_crash_child() {
             &op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     run_inner(
@@ -1099,10 +1108,7 @@ pub(in crate::storage) fn audio_removal_crash_child() {
         &crate::storage::test_support::never_cancelled,
         &|event| {
             if event == boundary {
-                unsafe {
-                    libc::kill(libc::getpid(), libc::SIGKILL);
-                }
-                panic!("SIGKILL failed")
+                mon_native::test_support::kill_self();
             }
         },
     )

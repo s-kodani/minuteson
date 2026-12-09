@@ -2,6 +2,7 @@ import AVFoundation
 import CoreMedia
 import Darwin
 import Foundation
+import MONCaptureCore
 
 // Telemetry is deliberately excluded from the saved recording manifest.
 // A received PCM window is not evidence of durable CAF storage.
@@ -23,6 +24,24 @@ struct InputLevelTrack: Encodable {
   }
   static func unknown(_ state: String) -> Self {
     Self(state: state, windowFrames: nil, ageMs: nil, rms: nil, peak: nil)
+  }
+  /// PC 音声の取得は正常で、再生がないため音声が届いていない。
+  static let quiet = unknown("quiet")
+
+  /// 発行時点で PC 音声の取得が接続中で、直近500ミリ秒の測定値がなく、合成処理の無音範囲が
+  /// 直近1秒に届いていれば quiet にする。取得し直した後の unavailable も対象にする。
+  /// 画面は1秒で測定値を古いと判断するため、それより先に quiet を届ける。
+  /// 切断直後は直前の無音範囲がまだ新しいため、接続中の条件で除く。
+  /// 波形がない場合（5秒テストと時刻原点の確定前）は元の値のままにする。
+  static func system(
+    _ track: InputLevelTrack, snapshot: MonWaveformSnapshot?, nowNanoseconds: Int64,
+    connected: Bool
+  ) -> InputLevelTrack {
+    let recent = track.state == "measured" && track.ageMs.map { $0 <= 500 } == true
+    guard connected, !recent, let snapshot, snapshot.available, snapshot.has_quiet,
+      snapshot.quiet_through_ns >= nowNanoseconds - 1_000_000_000
+    else { return track }
+    return .quiet
   }
 }
 
@@ -154,11 +173,26 @@ struct PCMInputLevel {
 }
 
 struct InputLevelReport: Encodable {
-  let schemaVersion = 1
+  let schemaVersion = 2
   let ownerId: String
   let revision: Int64
   let microphone: InputLevelTrack
   let system: InputLevelTrack
+  let waveform: WaveformReport?
+
+  enum CodingKeys: String, CodingKey {
+    case schemaVersion, ownerId, revision, microphone, system, waveform
+  }
+  func encode(to encoder: Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encode(schemaVersion, forKey: .schemaVersion)
+    try c.encode(ownerId, forKey: .ownerId)
+    try c.encode(revision, forKey: .revision)
+    try c.encode(microphone, forKey: .microphone)
+    try c.encode(system, forKey: .system)
+    // 読み取り側は鍵を必須にするため、波形がなくても null を出す。
+    try c.encode(waveform, forKey: .waveform)
+  }
 
   static func validOwner(_ value: String) -> Bool {
     CaptureCore.validOwner(value)

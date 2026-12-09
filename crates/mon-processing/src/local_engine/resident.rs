@@ -16,9 +16,9 @@ pub use installation::prepare_installed;
 #[cfg(windows)]
 pub use installation::windows_runtime_resources;
 pub use installation::{prepare, prepare_job, resolve, Snapshot};
-#[cfg(all(any(test, feature = "test-support"), unix))]
+#[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -131,7 +131,7 @@ struct Worker {
 }
 impl Worker {
     fn launch(job: &Job, directory: &Path, snapshot: &Snapshot) -> Result<Self, String> {
-        let proof = resolve(&snapshot, &job.root)?;
+        let proof = resolve(snapshot, &job.root)?;
         proof.verify(&|| false)?;
         let watched = StableFile::watch(&proof)?;
         let mut launch =
@@ -530,40 +530,6 @@ impl Estimator {
     }
 }
 
-#[cfg(test)]
-mod generation_key_tests {
-    use super::*;
-    #[test]
-    fn warm_admission_identity_includes_model_context_and_placement() {
-        let args: Vec<String> = [
-            "--model",
-            "/model.gguf",
-            "--ctx-size",
-            "40960",
-            "--gpu-layers",
-            "0",
-        ]
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
-        let key = GenerationKey::from_args(&args).unwrap();
-        assert_eq!(
-            key,
-            GenerationKey {
-                model: "/model.gguf".into(),
-                context: 40960,
-                layers: 0
-            }
-        );
-        for (index, value) in [(1, "/other.gguf"), (3, "32768"), (5, "16")] {
-            let mut other = args.clone();
-            other[index] = value.into();
-            assert_ne!(Some(key.clone()), GenerationKey::from_args(&other));
-        }
-        assert!(GenerationKey::from_args(&args[..4]).is_none());
-    }
-}
-
 pub enum Run {
     Direct(ManagedChild),
     Resident(u64),
@@ -651,5 +617,39 @@ impl Run {
                     .poll(*id)
             }),
         }
+    }
+}
+
+#[cfg(test)]
+mod generation_key_tests {
+    use super::*;
+    #[test]
+    fn warm_admission_identity_includes_model_context_and_placement() {
+        let args: Vec<String> = [
+            "--model",
+            "/model.gguf",
+            "--ctx-size",
+            "40960",
+            "--gpu-layers",
+            "0",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        let key = GenerationKey::from_args(&args).unwrap();
+        assert_eq!(
+            key,
+            GenerationKey {
+                model: "/model.gguf".into(),
+                context: 40960,
+                layers: 0
+            }
+        );
+        for (index, value) in [(1, "/other.gguf"), (3, "32768"), (5, "16")] {
+            let mut other = args.clone();
+            other[index] = value.into();
+            assert_ne!(Some(key.clone()), GenerationKey::from_args(&other));
+        }
+        assert!(GenerationKey::from_args(&args[..4]).is_none());
     }
 }

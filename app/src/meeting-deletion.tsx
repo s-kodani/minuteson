@@ -12,6 +12,8 @@ import { type DeletionReceipt } from "./deletion-state";
 import { stopMeetingPlayback } from "./playback-barrier";
 import { useMeetingDeletionAvailability } from "./meeting-deletion-availability";
 import { deletionReviewReason, permitsDeletionRecovery } from "./deletion-review-reason";
+import { runBulk, type BulkRunResult, type BulkTarget } from "./bulk-deletion";
+import { meetingBulkSpec } from "./bulk-deletion-specs";
 
 const checkingDeletion = "削除できる状態か確認しています。";
 
@@ -30,6 +32,8 @@ export function useMeetingDeletion({ operation, locked, withSavedEdits, onDelete
   const completed = useRef<string | null>(null), opened = useRef<string | null>(null);
   const dialog = useRef<HTMLDialogElement>(null), heading = useRef<HTMLHeadingElement>(null);
   const opener = useRef<HTMLElement | null>(null);
+  // まとめての削除の間は、1件ずつの確認の画面と完了の通知を出さない。
+  const bulkActive = useRef(false);
   const s = operation.snapshot, preview = s?.kind === "deletion" ? s.deletionPreview : null;
   const receipt = s?.kind === "deletion" ? s.deletionReceipt : null;
   const audioPreview = s?.kind === "audio_deletion" ? s.audioDeletionPreview : null;
@@ -87,6 +91,29 @@ export function useMeetingDeletion({ operation, locked, withSavedEdits, onDelete
       await send(dataRequest(now, action), now.revision);
     });
   };
+  /** 選んだ会議を、1件ずつの削除と同じ確認・受付・記録で順に削除する。確認の画面は出さない。 */
+  const runBulkDeletion = async (targets: readonly BulkTarget[], progress: (done: number) => void, signal: AbortSignal): Promise<BulkRunResult> => {
+    const unstarted = (reason: string): BulkRunResult => ({ succeeded: [], failures: [], notStarted: [...targets], stoppedReason: reason });
+    if (!canReviewMeeting) return unstarted(reviewUnavailableReason ?? "いまは削除を始められません。");
+    let result: BulkRunResult | null = null;
+    bulkActive.current = true;
+    try {
+      await protect(async () => {
+        result = await runBulk({
+          operation: latest.current.operation, exchange, spec: meetingBulkSpec,
+          // 1件ずつの削除の完了処理と同じ内容を、完了の受領が置き換わる前に実行する。
+          afterCompleted: async snapshot => {
+            const done = snapshot.deletionReceipt;
+            if (!done || completed.current === snapshot.token) return;
+            completed.current = snapshot.token;
+            if (done.deleted) void latest.current.onDeleted(done).catch(cause => setError(`削除は完了しています。会議一覧を再読込してください: ${String(cause)}`));
+            void latest.current.operation.refresh().catch(cause => setError(String(cause)));
+          },
+        }, targets, progress, signal);
+      });
+    } finally { bulkActive.current = false; }
+    return result ?? unstarted("ほかの操作を処理中のため、削除を始められませんでした。");
+  };
   const retryUnknown = async () => {
     if (running.current || locked || s?.busy) return;
     await protect(async () => {
@@ -110,11 +137,11 @@ export function useMeetingDeletion({ operation, locked, withSavedEdits, onDelete
   useEffect(() => {
     if (!s || s.kind !== "deletion") { setOpen(false); return; }
     if (s.busy || receipt) setOpen(false);
-    if (unknown && exchange.reconcile(s, preview?.confirmationId, (now, c) => now.kind === "deletion" && now.revision > c.revision && (now.busy || ["failed", "cancelled", "attention"].includes(now.phase) || (c.pending ? now.deletionPreview?.operationId === c.id : now.deletionPreview?.meetingId === c.id)))) { }
-    if (s.phase === "ready" && preview && !rpcBusy && !locked && !unknown && opened.current !== preview.confirmationId) { opened.current = preview.confirmationId; setOpen(true); }
+    if (unknown && exchange.reconcile(s, preview?.confirmationId, (now, c) => now.kind === "deletion" && now.revision > c.revision && (now.busy || ["failed", "cancelled", "attention"].includes(now.phase) || (c.pending ? now.deletionPreview?.operationId === c.id : now.deletionPreview?.meetingId === c.id)))) { /* 照合の結果だけを使う。ここでは何もしない。 */ }
+    if (s.phase === "ready" && preview && !rpcBusy && !locked && !unknown && opened.current !== preview.confirmationId) { opened.current = preview.confirmationId; if (!bulkActive.current) setOpen(true); }
     if (receipt && completed.current !== s.token) {
       completed.current = s.token; setToastEvent(s.token ?? ""); setError("");
-      setToast(receipt.deleted ? "会議の管理データを削除しました。この操作は取り消せません。" : "ファイル削除を開始せず保持して中止しました。部分削除の復元ではありません。");
+      if (!bulkActive.current) setToast(receipt.deleted ? "会議の管理データを削除しました。この操作は取り消せません。" : "ファイル削除を開始せず保持して中止しました。部分削除の復元ではありません。");
       if (receipt.deleted) void latest.current.onDeleted(receipt).catch(cause => setError(`削除は完了しています。会議一覧を再読込してください: ${String(cause)}`));
       void latest.current.operation.refresh().catch(cause => setError(String(cause)));
     }
@@ -123,6 +150,7 @@ export function useMeetingDeletion({ operation, locked, withSavedEdits, onDelete
     audioAvailability: availability,
     canReviewMeetingId, meetingReviewReason, targetUnavailableReason, meetingBlockers: (id: string) => availability.checkedRows.get(id)?.blockers ?? [], retryAvailability: availability.refresh,
     noticeWaiting, reviewUnavailableReason, rpcBusy, unknown, protectedNow, open, setOpen, preview, receipt, listing, error, toast, toastEvent, setToast,
+    bulkReason: canReviewMeeting ? null : reviewUnavailableReason, runBulkDeletion,
     canDelete, submit, retryUnknown, cancel, dismiss, quit, dialog, heading, opener };
 }
 

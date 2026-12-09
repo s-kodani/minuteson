@@ -1,6 +1,7 @@
-//! Hooks for retained tests that need both private storage rows and Desktop controllers.
-//! Desktop installs one `Suite` before calling the test functions. Product builds leave
-//! this module out because they do not enable `test-support`.
+//! Hooks for retained tests that need both private storage rows and the crates above
+//! storage. `mon-integration-tests` installs one `Suite` before calling the test
+//! functions. Product builds leave this module out because they do not enable
+//! `test-support`.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -15,12 +16,13 @@ use mon_models::engine::sherpa::SherpaConfig;
 use mon_models::engine::vad::VadOptions;
 
 use crate::storage::analysis_flows::plan::Plan;
+use crate::storage::analysis_flows::regeneration::SeparationRequest;
 use crate::storage::analysis_flows::AnalysisFlow;
 use crate::storage::model_profiles::jobs::Snapshot as ManagedSnapshot;
 use crate::storage::model_profiles::{ApplyPreview, ProfileName, ProfileView};
 use crate::storage::{JobSnapshot, MinutesJobRequest, Storage};
 
-const MISSING: &str = "Desktop の統合テストから実行してください";
+const MISSING: &str = "統合テストから実行してください";
 
 static SUITE: OnceLock<&'static dyn Suite> = OnceLock::new();
 
@@ -197,10 +199,24 @@ pub trait Suite: Send + Sync {
         cancelled: &dyn Fn() -> bool,
         changed: &dyn Fn(AnalysisFlow),
     ) -> Result<(), String>;
+    fn prepare_separation(
+        &self,
+        storage: &Storage,
+        profile: &str,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Plan, String>;
+    fn separate_flow(
+        &self,
+        storage: &Storage,
+        request: &SeparationRequest,
+    ) -> Result<AnalysisFlow, String>;
     #[cfg(target_os = "macos")]
     fn open_bootstrap(&self, config: &Path, legacy: &Path)
         -> Result<Box<dyn BootstrapOps>, String>;
-    fn resident_fixture(&self, script: &str) -> (tempfile::TempDir, PathBuf, ResidentSnapshot);
+    fn resident_fixture(
+        &self,
+        steps: &[mon_test_worker::Step],
+    ) -> (tempfile::TempDir, PathBuf, ResidentSnapshot);
     fn enter_resident(&self, snapshot: ResidentSnapshot) -> Box<dyn std::any::Any>;
 }
 
@@ -521,6 +537,21 @@ pub mod analysis_flow {
         suite().prepare_flow(storage, profile, cancelled)
     }
 
+    pub fn prepare_separation(
+        storage: &Storage,
+        profile: &str,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<Plan, String> {
+        suite().prepare_separation(storage, profile, cancelled)
+    }
+
+    pub fn separate(
+        storage: &Storage,
+        request: &SeparationRequest,
+    ) -> Result<AnalysisFlow, String> {
+        suite().separate_flow(storage, request)
+    }
+
     pub fn advance(
         storage: &Storage,
         cancelled: &impl Fn() -> bool,
@@ -559,8 +590,10 @@ pub mod local_engine {
             use super::super::super::{suite, ResidentSnapshot};
             use std::path::PathBuf;
 
-            pub fn fixture(script: &str) -> (tempfile::TempDir, PathBuf, ResidentSnapshot) {
-                suite().resident_fixture(script)
+            pub fn fixture(
+                steps: &[mon_test_worker::Step],
+            ) -> (tempfile::TempDir, PathBuf, ResidentSnapshot) {
+                suite().resident_fixture(steps)
             }
 
             pub struct Admission {

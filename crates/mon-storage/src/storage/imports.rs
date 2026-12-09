@@ -89,7 +89,7 @@ impl Storage {
         options: &ImportOptions,
     ) -> Result<(ImportSnapshot, bool), String> {
         info.validate()?;
-        options.validate()?;
+        options.validate_requested()?;
         let title = title.trim();
         if title.is_empty()
             || title.chars().count() > 200
@@ -770,7 +770,7 @@ pub fn import_configured(
     }
 }
 
-#[cfg(all(any(test, feature = "test-support"), unix))]
+#[cfg(all(test, unix))]
 #[path = "import_unix.rs"]
 pub(crate) mod import_unix;
 

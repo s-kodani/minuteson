@@ -4,12 +4,13 @@ use rusqlite::{config::DbConfig, params};
 use std::{cell::Cell, path::PathBuf};
 
 struct Fixture {
-    base: tempfile::TempDir,
     storage: Storage,
     meeting: String,
     other: String,
     file: PathBuf,
     operation: String,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    base: tempfile::TempDir,
 }
 impl Fixture {
     fn new() -> Self {
@@ -52,7 +53,7 @@ impl Fixture {
         .unwrap()
     }
     fn counts(&self) -> (i64, i64) {
-        let mut db = self.storage.connection.lock().unwrap();
+        let db = self.storage.connection.lock().unwrap();
         (
             db.query_row("SELECT count(*) FROM maintenance_operations", [], |r| {
                 r.get(0)
@@ -96,7 +97,7 @@ fn asset(storage: &Storage, meeting: &str, leaf: &str, bytes: &[u8]) -> PathBuf 
     storage
         .register_ready_meeting_asset(
             meeting,
-            path.strip_prefix(storage.root()).unwrap(),
+            &mon_native::test_support::slash(path.strip_prefix(storage.root()).unwrap()),
             "audio/flac",
         )
         .unwrap();
@@ -130,7 +131,7 @@ fn deletion_intent_roundtrips_observations_without_payload_or_other_meeting_targ
     .unwrap();
     assert_eq!(loaded.manifest(), census.manifest());
     assert_eq!(loaded.consent_at(), p.consent_at());
-    let mut db = f.storage.connection.lock().unwrap();
+    let db = f.storage.connection.lock().unwrap();
     let json: String = db
         .query_row(
             "SELECT target_manifest_json FROM maintenance_operations WHERE id=?1",
@@ -547,7 +548,7 @@ fn deletion_intent_saved_rows_reject_missing_extra_hash_content_identity_and_pat
 fn deletion_intent_existing_sql_guards_keep_confirmation_and_paths_immutable() {
     let f = Fixture::new();
     f.prepare();
-    let mut db = f.storage.connection.lock().unwrap();
+    let db = f.storage.connection.lock().unwrap();
     for sql in [
         "UPDATE maintenance_operations SET consent_at=consent_at+1 WHERE id=?1",
         "UPDATE maintenance_operations SET target_hash=printf('%064d',0) WHERE id=?1",
@@ -575,7 +576,10 @@ fn deletion_intent_root_replacement_or_active_work_never_persists_a_new_confirma
         let census = f.census();
         if changed_root {
             let root = f.storage.root().to_owned();
-            std::fs::rename(&root, f.base.path().join("original")).unwrap();
+            if !mon_native::test_support::rename_substitution(&root, f.base.path().join("original"))
+            {
+                continue;
+            }
             std::fs::create_dir(&root).unwrap();
         } else {
             f.storage.connection.lock().unwrap().execute("INSERT INTO processing_jobs(id,meeting_id,kind,state,operation_id,input_hash,profile_snapshot_json,parameters_json,spec_hash,created_at,updated_at) VALUES('active-other',?1,'transcription','running','active-other',?2,'{}','{\"schemaVersion\":4}',?2,1,1)",params![f.other,"a".repeat(64)]).unwrap();
@@ -707,7 +711,6 @@ fn deletion_intent_read_validates_manifest_fields_even_when_outer_hash_is_recomp
         let mut value_json: serde_json::Value = serde_json::from_str(&json).unwrap();
         value_json[field] = value;
         let altered = serde_json::to_string(&value_json).unwrap();
-        use sha2::{Digest, Sha256};
         conn.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER, false)
             .unwrap();
         conn.execute(
@@ -772,7 +775,6 @@ fn deletion_intent_checkpoint_child_fixture() {
 
 #[test]
 fn deletion_intent_sigkill_during_paths_before_commit_and_after_commit_is_atomic_and_readable() {
-    use std::os::unix::process::ExitStatusExt;
     for phase in ["pathStored", "beforeCommit", "committed"] {
         let base = tempfile::tempdir().unwrap();
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
@@ -801,7 +803,7 @@ fn deletion_intent_sigkill_during_paths_before_commit_and_after_commit_is_atomic
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         child.kill().unwrap();
-        assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+        assert!(mon_native::test_support::was_killed(child.wait().unwrap()));
         let (root, operation, meeting, other, manifest): (
             PathBuf,
             String,

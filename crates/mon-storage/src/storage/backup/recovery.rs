@@ -132,16 +132,14 @@ fn observe(
             #[cfg(unix)]
             use std::os::unix::fs::MetadataExt;
             digest.update(format!(
-                "{}:{}:{}:{}:{}:{}:{}:{}:{}",
+                "{}:{}:{}:{}:{}:{}:{}",
                 m.dev(),
                 m.ino(),
                 m.mode(),
                 m.nlink(),
                 m.len(),
                 m.mtime(),
-                m.mtime_nsec(),
-                m.ctime(),
-                m.ctime_nsec()
+                m.mtime_nsec()
             ));
         }
         digest.update(format!("birth:{:?}:kind:{:?}", m.created(), m.file_type()));
@@ -388,7 +386,7 @@ impl Prepared {
     }
 }
 
-#[cfg(all(any(test, feature = "test-support"), target_os = "macos"))]
+#[cfg(all(any(test, feature = "test-support"), any(target_os = "macos", windows)))]
 pub mod test_support {
     use super::{Listing, Prepared, Storage};
     pub use super::{Outcome, Source};
@@ -407,10 +405,10 @@ pub mod test_support {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod tests;
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 pub(crate) fn unresolved_for_controller_test(storage: &Storage) -> Item {
     let stage = storage.backup_stage().unwrap();
     std::fs::write(stage.path().join("unknown"), b"keep fixture").unwrap();

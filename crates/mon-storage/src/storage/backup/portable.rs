@@ -87,6 +87,8 @@ pub(super) fn tables(db: &Connection) -> Result<Vec<Table>, String> {
                 "maintenance_operations",
                 "maintenance_paths",
                 "model_compatibility_checks",
+                "tags",
+                "meeting_tags",
             ]
             .iter(),
         )

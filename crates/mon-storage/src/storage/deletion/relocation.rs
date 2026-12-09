@@ -2,7 +2,7 @@
 //! evidence, not a deletion permit or a destination-root admission. In
 //! particular, it is deliberately not Deserialize: saved JSON cannot recreate
 //! the typed source validation performed while the native write fence is held.
-#[cfg(all(any(test, feature = "test-support"), unix))]
+#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 use super::intent;
 use super::{database, fs, startup};
 use crate::native_fs::Metadata;
@@ -558,6 +558,6 @@ impl Source {
     }
 }
 
-#[cfg(all(any(test, feature = "test-support"), unix))]
+#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 #[path = "../../storage_integration_tests/retained/deletion/relocation/tests.rs"]
 pub(in crate::storage) mod tests;

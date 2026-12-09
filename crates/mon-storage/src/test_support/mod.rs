@@ -20,8 +20,8 @@ pub use crate::storage::test_support::{
     delete_meeting_audio_with_admission, never_cancelled, saved_meeting, saved_probe_fixture,
 };
 
-#[cfg(all(any(test, feature = "test-support"), unix))]
-pub use crate::storage::test_support::worker_script;
+#[cfg(any(test, feature = "test-support"))]
+pub use crate::storage::test_support::fake_worker;
 
 #[cfg(feature = "test-support")]
 pub use crate::storage::imports::tests::pending_wav;
@@ -42,7 +42,7 @@ pub mod model_deletion {
 #[cfg(feature = "test-support")]
 pub mod voice {
     pub use crate::storage::voice::audio::test_support::*;
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub use crate::storage::voice::enrollment::tests::assign_manual;
     pub use crate::storage::voice::test_support::*;
 }
@@ -58,7 +58,7 @@ pub mod restore_history {
     pub use crate::storage::backup::restore_history_support::*;
 }
 
-#[cfg(all(any(test, feature = "test-support"), target_os = "macos"))]
+#[cfg(all(any(test, feature = "test-support"), any(target_os = "macos", windows)))]
 pub use crate::storage::backup::recovery::test_support as backup_recovery;
 
 #[cfg(feature = "test-support")]
@@ -71,10 +71,15 @@ pub mod audio_deletion {
     pub use crate::storage::deletion::audio::test_support::*;
 }
 
-#[cfg(all(any(test, feature = "test-support"), unix))]
+#[cfg(all(feature = "test-support", any(unix, windows)))]
+pub mod wav_receipts {
+    pub use crate::storage::recordings::wav::receipts::test_support::*;
+}
+
+#[cfg(any(test, feature = "test-support"))]
 pub use crate::storage::test_support::diarization;
 
-#[cfg(all(unix, feature = "test-support"))]
+#[cfg(all(any(unix, windows), feature = "test-support"))]
 pub mod meeting_deletion {
     pub use crate::storage::deletion::operations::test_support::Fixture;
 }
@@ -84,10 +89,10 @@ pub mod wav_relocation {
     pub use crate::storage::backup::wav_relocation_support::*;
 }
 
-#[cfg(all(unix, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 pub use crate::storage::test_support::analysis_flow;
 
-#[cfg(all(unix, feature = "test-support"))]
+#[cfg(all(any(unix, windows), feature = "test-support"))]
 pub mod post_analysis {
     pub use crate::storage::post_analysis::test_support_flow::*;
 }

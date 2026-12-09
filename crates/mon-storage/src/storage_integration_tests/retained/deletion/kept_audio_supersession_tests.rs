@@ -6,12 +6,13 @@ use crate::analysis_worker::AnalysisController;
 pub(in crate::storage) mod crash;
 
 struct Kept {
-    base: tempfile::TempDir,
     storage: Storage,
     meeting: String,
     other: String,
     operation: String,
     originals: Vec<(String, String, String)>,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    base: tempfile::TempDir,
 }
 fn original(db: &Connection, id: &str) -> String {
     db.query_row("SELECT json_array(rowid,id,kind,state,restore_batch_id,target_manifest_json,target_hash,consent_at,progress_json,error_code,created_at,updated_at) FROM maintenance_operations WHERE id=?1", [id], |r|r.get(0)).unwrap()
@@ -33,12 +34,12 @@ impl Kept {
         storage
             .register_ready_meeting_asset(
                 &meeting,
-                file.strip_prefix(storage.root()).unwrap(),
+                &mon_native::test_support::slash(file.strip_prefix(storage.root()).unwrap()),
                 "audio/flac",
             )
             .unwrap();
         let lease = AnalysisController::default()
-            .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+            .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
             .unwrap();
         let parent = uuid::Uuid::new_v4().to_string();
         let policy = audio::intent::Policy {
@@ -173,7 +174,7 @@ impl Kept {
         )
         .unwrap();
         let lease = AnalysisController::default()
-            .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+            .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
             .unwrap();
         assert!(
             prepared
@@ -302,7 +303,7 @@ pub(in crate::storage) fn kept_audio_supersession_kept_only_is_v2_and_never_beco
     drop(db);
     assert!(audio::intent::authorize_review(&f.storage, &f.operation).is_err());
     let lease = AnalysisController::default()
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
     assert!(audio::intent::removal::start(
         &f.storage,
@@ -423,7 +424,7 @@ pub(in crate::storage) fn kept_audio_supersession_cancel_rolls_back_marker_and_f
             &full,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     let mut pending = operations::Prepared::pending(

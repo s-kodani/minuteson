@@ -30,8 +30,9 @@ async (page, capturePath) => {
   await waitForReviewLog(2, 0, 0);
   check(await warning.evaluate(button => button.closest(".info-shell").nextElementSibling.getAttribute("aria-label") === "文字起こしをコピー"),
     "warning button does not immediately precede copy");
-  check(await search.evaluate(input => input.closest(".transcript-search").previousElementSibling === null),
-    "content remains above the search bar");
+  check(await search.evaluate(input => !!input.closest(".transcript-primary-heading") && input.closest(".transcript-search").previousElementSibling === null
+    && !!document.querySelector(".transcript-main").firstElementChild.querySelector(".utterance-list")),
+    "the search field left the heading row or content appeared above the utterances");
   check(!await popup.isVisible(), "warning popup starts open");
   await capture("closed");
   await warning.hover();

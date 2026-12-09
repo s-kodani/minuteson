@@ -7,5 +7,6 @@ pub mod limits;
 pub mod request;
 pub mod supervisor;
 pub mod wav;
+pub mod waveform;
 
 pub mod legacy_pcm;

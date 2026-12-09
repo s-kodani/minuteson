@@ -23,9 +23,9 @@ export function JobNotifications({ locked, onOpen }: { locked: boolean; onOpen: 
     const local=preparations.get(p.meetingId);
     if(!local || local.operationId===p.operationId || p.startedAtMs>=local.startedAtMs) preparations.set(p.meetingId,{...p,startedAtMs:local?.operationId===p.operationId?local.startedAtMs:p.startedAtMs});
   }
-  usePublishProgress("transcription-preparation",[...preparations.values()].filter(p=>!progressJobs.some(j=>j.meetingId===p.meetingId && j.kind==="transcription" && (j.analysisOperation?.id===p.operationId || j.operationId===`flow:${p.operationId}:transcription`))).map(p=>({
+  usePublishProgress("transcription-preparation",[...preparations.values()].filter(p=>!progressJobs.some(j=>j.meetingId===p.meetingId && j.kind===(p.kind??"transcription") && (j.analysisOperation?.id===p.operationId || j.operationId===`flow:${p.operationId}:${p.kind??"transcription"}`))).map(p=>({
     id:`analysis-preparation:${p.operationId}`,meetingId:p.meetingId,target:p.meetingTitle??"会議音声",
-    kind:"transcription",state:p.phase==="waiting"?"queued":"running",startedAtMs:p.startedAtMs,
+    kind:p.kind??"transcription",state:p.phase==="waiting"?"queued":"running",startedAtMs:p.startedAtMs,
     label:({accepting:"受付中",waiting:"ほかの処理を待機中",verifying:"モデルを検証中",mix:"会議音声を準備中"} as Record<string,string>)[p.phase]??"開始準備中",
     completed:p.phase==="mix"?p.completed:null,total:p.phase==="mix"?p.total:null,
   })));

@@ -1,0 +1,21 @@
+# cargo-nextest の設定。CI のネイティブ検査（tools/mon_ci_native_tests.py）の ci プロファイルが使う。
+# quick・heavy・full の分類の正本は tools/rust-test-suites.json で、実行時に filterset を作る。
+# CI は同じ版を .github/workflows/desktop-platform-build.yml の taiki-e/install-action で入れる。
+nextest-version = "0.9.152"
+
+[store]
+dir = "app/src-tauri/target/nextest"
+
+[profile.ci]
+# 1件の失敗で残りのテストを打ち切らない。
+fail-fast = false
+
+[profile.ci.junit]
+path = "junit.xml"
+
+# 60秒を超えたテストは最初に始め、末尾にその1件だけが残らないようにする。
+# macOS の256件の上限（run 47556665876 で約160秒、run 47599387452 で261秒）は heavy と full で、
+# Windows のバックアップの4件は quick でも実行する。
+[[profile.ci.overrides]]
+filter = "test(=storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_model_removal_tests::model_deletion_body_full_256_object_limit_does_not_double_count_staged_missing_originals) | test(=storage::backup::archive::tests::format8_schemas_39_through_42_portable_contents_restore_then_export_as_current) | test(=storage::backup::operations::tests::failed_and_cancelled_imports_do_not_block_restoring_other_meetings) | test(=storage::backup::operations::tests::restore_operation_exact_confirm_adds_and_replays_same_batch_after_source_moves_but_explicit_new_selection_adds_another_batch) | test(=storage::backup::operations::tests::restore_operation_partial_publication_cancel_keeps_existing_and_reconfirms_same_batch_without_double_addition)"
+priority = 100

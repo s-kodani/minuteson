@@ -10,7 +10,9 @@ use crate::storage::{now_ms, Storage};
 use mon_core::operation::MaintenanceAdmission;
 use rusqlite::{params, Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
+use sha2::Digest;
 use std::collections::BTreeSet;
 
 const MAX_GENERATIONS: u32 = 32;
@@ -481,11 +483,13 @@ fn accept_inner(
     removal::Reviewed::confirm(&review.census, include_unregistered)?;
     let original = source.confirmed();
     let observations = Observations::capture(&review.census)?;
+    let mut previous_progress = source.files().clone();
+    previous_progress.drop_retired();
     let record = Record {
         version: 5,
         source_operation: original.operation().into(),
         source_intent_hash: original.intent_hash()?,
-        previous_progress: source.files().clone(),
+        previous_progress,
         previous_database_phase: source.database_phase(),
         observations: observations.header.clone(),
     };
@@ -595,7 +599,7 @@ pub(super) fn accept_database_observed(
     )
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod history_bounds_tests {
     use super::*;
     #[test]

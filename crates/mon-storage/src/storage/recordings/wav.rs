@@ -3,10 +3,13 @@
 use super::manifest::{insert_capture_asset, CapturedFile};
 use super::*;
 use crate::storage::publication_files::{Directory, Identity, Stamp};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 use std::io::{Read, Seek, SeekFrom, Write};
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 pub(in crate::storage) mod generations;
+pub mod receipts;
 
 #[cfg(windows)]
 mod windows;
@@ -556,7 +559,7 @@ impl Storage {
             pending.complete(hash.clone())?;
             let path = pending.path();
             #[cfg(not(windows))]
-            let file = pending.completed_file()?;
+            let file = &pending.completed_file()?;
             #[cfg(windows)]
             let file = {
                 let previously_checked = pending.completed_file()?;
@@ -574,7 +577,7 @@ impl Storage {
                 path.strip_prefix(&self.root)
                     .map_err(|error| error.to_string())?
                     .to_owned(),
-                AudioStamp::read(&file)?,
+                AudioStamp::read(file)?,
                 hash,
             )
         } else {
@@ -951,8 +954,7 @@ mod tests {
         let mut cursor = Cursor::default();
         let error = cursor
             .read(&base, &session.id, &|| false)
-            .err()
-            .expect("corrupted published PCM was accepted");
+            .expect_err("corrupted published PCM was accepted");
         assert_eq!(error, "録音WAVの確定PCMが変更されています");
         assert_eq!(cursor.frames, 0);
         assert_eq!(cursor.sequence, 0);

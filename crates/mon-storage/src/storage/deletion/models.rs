@@ -1,12 +1,17 @@
 //! Read-only model deletion census. No consent, deletion permit or DB mutation.
+// 公開範囲が pub(crate)・pub(in …) の関数が、同じモジュール階層の内側だけで使う、より狭い可視性の型を受け渡す。
+// 型は呼び出し側の階層でしか構築できないため、可視性は広げずにこの警告だけ対象外にする。
+#![allow(private_interfaces)]
 use super::fs::{Directory, Identity, Proof};
 use crate::storage::deletion::fs::NativeProof as _;
 use crate::storage::Storage;
 use mon_models::{manifest::MANIFEST, placement::PlacementRecord};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(unused_imports)]
 #[cfg(test)]
-use sha2::{Digest, Sha256};
+use sha2::Digest;
 use std::{collections::BTreeMap, path::Path};
 
 const MAX_ENTRIES: usize = 256;
@@ -55,6 +60,16 @@ struct Snapshot {
     active_jobs: u64,
 }
 impl Snapshot {
+    /// Before this snapshot is copied into a rewritten record.
+    fn drop_retired(&mut self) {
+        for proof in self
+            .observations
+            .iter_mut()
+            .filter_map(|o| o.proof.as_mut())
+        {
+            proof.drop_retired();
+        }
+    }
     fn validate(&self) -> Result<(), String> {
         self.record.validate()?;
         self.storage_root.validate(true)?;
@@ -365,6 +380,57 @@ fn capture(
     storage.require_data_writable()?;
     Ok(result)
 }
+/// The same rule as placement and use: others may read models but not change them.
+fn require_closed_models(root: &Path, package: Option<&str>) -> Result<(), String> {
+    use mon_models::placement::files::require_closed_to_writers;
+    require_closed_to_writers(root)?;
+    if let Some(package) = package.map(|id| root.join(id)) {
+        if package.try_exists().map_err(|e| e.to_string())? {
+            require_closed_to_writers(&package)?;
+        }
+    }
+    Ok(())
+}
+/// The same rule for a folder that is already open: a folder's permission is not
+/// part of its identity, so check on its own that no one else may change it.
+fn require_closed_folder(directory: &Directory) -> Result<(), String> {
+    mon_models::placement::files::require_closed_to_writers(directory.path())
+}
+/// A model folder is recognized by its directory ID and birth time. Its
+/// permission may change as long as no one else may write to it.
+fn verify_model_folder(directory: &Directory, recorded: &Identity) -> Result<(), String> {
+    super::directory_scope::verify_folder(directory, recorded)?;
+    require_closed_folder(directory)
+}
+/// Whether two proofs differ at most in the permission.
+fn same_but_permission(confirmed: &Proof, current: &Proof) -> bool {
+    let mut current = current.clone();
+    current.identity.mode = confirmed.identity.mode;
+    *confirmed == current
+}
+/// Whether a model file or folder is still the recorded one: everything but its
+/// permission is equal, and no one else may write to it.
+fn matches_model_object(
+    directory: &Directory,
+    leaf: &str,
+    recorded: &Proof,
+    current: &Proof,
+) -> Result<bool, String> {
+    mon_models::placement::files::require_closed_to_writers(&directory.path().join(leaf))?;
+    Ok(same_but_permission(recorded, current))
+}
+/// Compares observations, leaving out the permission. Whoever relies on this
+/// also checks that no one else may write to the objects.
+fn same_observations(confirmed: &[Observation], current: &[Observation]) -> bool {
+    confirmed.len() == current.len()
+        && confirmed.iter().zip(current).all(|(confirmed, current)| {
+            confirmed.entry == current.entry
+                && match (&confirmed.proof, &current.proof) {
+                    (Some(recorded), Some(now)) => same_but_permission(recorded, now),
+                    (recorded, now) => recorded == now,
+                }
+        })
+}
 fn capture_directory(
     storage: &Storage,
     root: &Path,
@@ -421,6 +487,7 @@ fn capture_snapshot(
         return Err("モデル削除の確認対象が配置記録と一致しません".into());
     }
     let models = Directory::root(root)?;
+    require_closed_models(root, Some(package))?;
     let models_root = models.proof()?.identity;
     let (storage_root, database) = storage.managed_anchor.identity()?;
     let inventory = || {
@@ -469,6 +536,20 @@ fn capture_snapshot(
     Ok(snapshot)
 }
 impl Snapshot {
+    /// Whether `current` shows the confirmed targets. A whole-folder request is
+    /// bound to the folders themselves, so a change of their permission alone is
+    /// not a change. The managed root and database are compared as they are.
+    fn matches_current(&self, current: &Self) -> bool {
+        if !self.directory_scope {
+            return self == current;
+        }
+        let mut current = current.clone();
+        current.models_root.mode = self.models_root.mode;
+        if same_observations(&self.observations, &current.observations) {
+            current.observations.clone_from(&self.observations);
+        }
+        *self == current
+    }
     // This is a freshness check for already hashed consent, never permission
     // to remove a file. Execution still rehashes at irreversible boundaries.
     fn verify_metadata(
@@ -493,7 +574,7 @@ impl Snapshot {
             return Err("モデル削除の参照・配置・保存領域が変更されています".into());
         }
         let models = Directory::root(root)?;
-        models.verify_identity(&self.models_root)?;
+        verify_model_folder(&models, &self.models_root)?;
         let package = models.child(&self.record.package_id)?;
         let expected: BTreeMap<_, _> = self
             .observations
@@ -507,7 +588,7 @@ impl Snapshot {
                     .first()
                     .and_then(|o| o.proof.as_ref())
                     .ok_or("確認時にモデルフォルダーがありません")?;
-                directory.verify_identity(&expected.identity)?;
+                verify_model_folder(&directory, &expected.identity)?;
             }
             Some(directory) => verify_metadata_tree(&directory, "", &expected, check)?,
             None if self.observations.iter().all(|o| o.proof.is_none()) => {}
@@ -524,9 +605,14 @@ fn verify_metadata_tree(
 ) -> Result<(), String> {
     cancel(check)?;
     let before = dir.proof()?;
-    if expected.get(path).and_then(|o| o.proof.as_ref()) != Some(&before) {
+    if !expected
+        .get(path)
+        .and_then(|o| o.proof.as_ref())
+        .is_some_and(|recorded| same_but_permission(recorded, &before))
+    {
         return Err("モデルフォルダーの実体が変更されています".into());
     }
+    require_closed_folder(dir)?;
     let names = dir.names(MAX_ENTRIES)?;
     let mut wanted = std::collections::BTreeSet::new();
     for (name, o) in expected {
@@ -560,11 +646,10 @@ fn verify_metadata_tree(
             verify_metadata_tree(&child, &relative, expected, check)?;
         } else {
             let file = dir.regular(&leaf)?;
-            if o.proof.as_ref()
-                != Some(&Proof::read(
-                    &crate::native_fs::metadata(&file).map_err(|e| e.to_string())?,
-                )?)
-            {
+            let current =
+                Proof::read(&crate::native_fs::metadata(&file).map_err(|e| e.to_string())?)?;
+            let recorded = o.proof.as_ref().ok_or("モデルの内容条件がありません")?;
+            if !matches_model_object(dir, &leaf, recorded, &current)? {
                 return Err("モデルの内容条件が変更されています".into());
             }
             dir.verify_file(&leaf, &file)?;

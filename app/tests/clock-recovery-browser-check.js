@@ -55,6 +55,6 @@ async page=>{
     await set("connected",2,1);await state("connected");
     results.push("mini recovers only on confirmed new source epochs");
     return {passed:results.length,results};
-  }catch(cause){throw Error(`after ${results.length} cases: ${cause}; body=${await page.locator("body").innerText()}`);}
+  }catch(cause){throw Error(`after ${results.length} cases: ${cause}; body=${await page.locator("body").innerText()}`, { cause });}
   finally{await page.context().unrouteAll();}
 }

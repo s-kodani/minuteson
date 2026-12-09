@@ -29,7 +29,7 @@ fn audio_job(meeting: &str, operation: &str) -> JobSpec {
 #[cfg(feature = "test-support")]
 fn owner() -> DataMaintenanceLease {
     AnalysisController::default()
-        .begin_data_maintenance(false, false, &crate::storage::test_support::never_cancelled)
+        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap()
 }
 fn prepared(f: &Fixture, lease: &DataMaintenanceLease) -> String {
@@ -88,7 +88,7 @@ fn resume(f: &Fixture, op: &str) -> DataMaintenanceLease {
             op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap()
 }
@@ -982,7 +982,7 @@ pub(in crate::storage) fn completed_parent_replacement_or_symlink_is_attention_n
         std::fs::write(&keep, b"OUTSIDE").unwrap();
         if symlink {
             #[cfg(unix)]
-            std::os::unix::fs::symlink(&outside, parent).unwrap();
+            mon_native::symlink_or_return!(&outside, parent);
         } else {
             std::fs::create_dir(parent).unwrap();
         }
@@ -1030,9 +1030,8 @@ pub(in crate::storage) fn availability_validation_is_independent_of_other_meetin
         .contains("削除済み"));
 }
 #[cfg(feature = "test-support")]
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(in crate::storage) fn completion_sigkill_each_atomic_boundary_is_cleanup_or_fully_completed() {
-    use std::os::unix::process::ExitStatusExt;
     for boundary in [
         "audioAssetsUnavailable",
         "audioChunksUnavailable",
@@ -1054,7 +1053,7 @@ pub(in crate::storage) fn completion_sigkill_each_atomic_boundary_is_cleanup_or_
         .unwrap();
         drop(f.storage);
         let status=std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact","storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_audio_completion_tests::audio_completion_crash_child","--ignored","--nocapture"]).env("MON_AUDIO_COMPLETION_ROOT",&root).env("MON_AUDIO_COMPLETION_MEETING",&meeting).env("MON_AUDIO_COMPLETION_OPERATION",&op).env("MON_AUDIO_COMPLETION_BOUNDARY",boundary).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().unwrap();
-        assert_eq!(status.signal(), Some(libc::SIGKILL), "{boundary}");
+        assert!(mon_native::test_support::was_killed(status), "{boundary}");
         let storage = Storage::open(root.clone()).unwrap();
         let phase: String = storage
             .connection
@@ -1080,7 +1079,7 @@ pub(in crate::storage) fn completion_sigkill_each_atomic_boundary_is_cleanup_or_
                 &op,
                 false,
                 false,
-                &crate::storage::test_support::never_cancelled,
+                crate::storage::test_support::never_cancelled,
             )
             .unwrap();
         finish(
@@ -1100,7 +1099,7 @@ pub(in crate::storage) fn completion_sigkill_each_atomic_boundary_is_cleanup_or_
     }
 }
 #[cfg(feature = "test-support")]
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[ignore = "subprocess-only parent-owned synthetic audio completion fixture"]
 pub(in crate::storage) fn audio_completion_crash_child() {
     let root = std::path::PathBuf::from(std::env::var("MON_AUDIO_COMPLETION_ROOT").unwrap());
@@ -1121,7 +1120,7 @@ pub(in crate::storage) fn audio_completion_crash_child() {
             &op,
             false,
             false,
-            &crate::storage::test_support::never_cancelled,
+            crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     finish_inner(
@@ -1131,10 +1130,7 @@ pub(in crate::storage) fn audio_completion_crash_child() {
         &crate::storage::test_support::never_cancelled,
         &|event| {
             if event == boundary {
-                unsafe {
-                    libc::kill(libc::getpid(), libc::SIGKILL);
-                }
-                panic!("SIGKILL failed")
+                mon_native::test_support::kill_self();
             }
         },
     )

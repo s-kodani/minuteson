@@ -1,5 +1,38 @@
 use super::*;
+use mon_test_worker::Step;
 use serde_json::json;
+
+fn args_log() -> Step {
+    Step::RecordArgs {
+        path: "{unit_dir}/args.log".into(),
+    }
+}
+fn stdout(text: &str) -> Step {
+    Step::Stdout { text: text.into() }
+}
+fn stderr(text: &str) -> Step {
+    Step::Stderr { text: text.into() }
+}
+fn child_pid() -> Step {
+    Step::WritePid {
+        path: "{unit_dir}/child.pid".into(),
+    }
+}
+/// Whether the child that wrote `pid_file` still runs. A child stopped before it wrote
+/// its ID leaves no file; one that survived the stop writes it soon after.
+fn process_exists(pid_file: &Path) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        let pid = std::fs::read_to_string(pid_file).ok();
+        if let Some(pid) = pid.and_then(|pid| pid.parse().ok()) {
+            return mon_native::test_support::process_exists(pid);
+        }
+        if std::time::Instant::now() > deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
 
 #[test]
 fn additional_models_use_only_their_own_sampling_settings() {
@@ -151,18 +184,11 @@ fn output_is_one_complete_object_not_a_log_or_truncated_completion() {
     assert!(parse_output(&vec![b' '; MAX_OUTPUT_BYTES as usize + 1]).is_err());
 }
 
-#[cfg(unix)]
-fn fake(script: &str) -> (tempfile::TempDir, LlamaConfig) {
-    use std::os::unix::fs::PermissionsExt;
+fn fake(body: &[Step]) -> (tempfile::TempDir, LlamaConfig) {
     let dir = tempfile::tempdir().unwrap();
-    let executable = dir.path().join("llama-completion");
+    let executable =
+        crate::test_support::fake_worker(dir.path(), "llama-completion", "--file", body);
     let model = dir.path().join("model.gguf");
-    std::fs::write(
-        &executable,
-        crate::test_support::worker_script("--file", script),
-    )
-    .unwrap();
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
     std::fs::write(&model, b"test GGUF identity").unwrap();
     let config = LlamaConfig {
         executable: Fingerprint::capture(&executable, &crate::test_support::never_cancelled)
@@ -177,7 +203,6 @@ fn fake(script: &str) -> (tempfile::TempDir, LlamaConfig) {
     (dir, config)
 }
 
-#[cfg(unix)]
 fn unit(dir: &Path, name: &str) -> std::path::PathBuf {
     let path = dir.join(name);
     std::fs::create_dir(&path).unwrap();
@@ -185,9 +210,14 @@ fn unit(dir: &Path, name: &str) -> std::path::PathBuf {
 }
 
 #[test]
-#[cfg(unix)]
 fn fixed_arguments_inputs_and_existing_artifacts_are_protected() {
-    let (dir, config) = fake("printf '%s\\n' \"$@\" > \"$unit_dir/args.log\"\n/usr/bin/env > \"$unit_dir/env.log\"\nprintf '{\"items\":[]}\\n [end of text]\\n'");
+    let (dir, config) = fake(&[
+        args_log(),
+        Step::WriteEnvironment {
+            path: "{unit_dir}/env.log".into(),
+        },
+        stdout("{\"items\":[]}\n [end of text]\n"),
+    ]);
     let path = unit(dir.path(), "unit");
     assert_eq!(
         run_unit(
@@ -259,10 +289,8 @@ fn fixed_arguments_inputs_and_existing_artifacts_are_protected() {
 }
 
 #[test]
-#[cfg(unix)]
 fn long_context_input_reaches_completion_without_truncation() {
-    let (dir, mut config) =
-        fake("printf '%s\\n' \"$@\" > \"$unit_dir/args.log\"\nprintf '{\"items\":[]}'");
+    let (dir, mut config) = fake(&[args_log(), stdout("{\"items\":[]}")]);
     config.context_tokens = 262144;
     config.prediction_tokens = 32768;
     let path = unit(dir.path(), "long-context");
@@ -288,12 +316,15 @@ fn long_context_input_reaches_completion_without_truncation() {
     assert!(config.validate().is_err());
 }
 
-#[test]
+// Metal の GPU 名（MTL0）での判定は macOS のもの。Windows の GPU 名は別の試験で扱う
 #[cfg(unix)]
+#[test]
 fn explicit_gpu_selection_is_not_silently_overridden_by_cpu_flags() {
-    let (dir, mut config) = fake(
-        "printf '%s\\n' \"$@\" > \"$unit_dir/args.log\"\nprintf '%s\\n' 'llama_prepare_model_devices: using device MTL0 (Apple GPU)' 'load_tensors: offloaded 3/3 layers to GPU' >&2\nprintf '{\"items\":[]}'",
-    );
+    let (dir, mut config) = fake(&[
+        args_log(),
+        stderr("llama_prepare_model_devices: using device MTL0 (Apple GPU)\nload_tensors: offloaded 3/3 layers to GPU\n"),
+        stdout("{\"items\":[]}"),
+    ]);
     config.gpu_layers = 3;
     let path = unit(dir.path(), "gpu-argument-contract-only");
     run_unit(
@@ -316,14 +347,16 @@ fn explicit_gpu_selection_is_not_silently_overridden_by_cpu_flags() {
 }
 
 #[test]
-#[cfg(unix)]
 fn failure_pause_timeout_and_log_overflow_never_return_a_result_and_reap_child() {
     for script in [
-        "exit 3",
-        "printf '{'",
-        "/usr/bin/head -c 5000000 /dev/zero >&2",
+        vec![Step::Exit { code: 3 }],
+        vec![stdout("{")],
+        vec![Step::Zeros {
+            count: 5_000_000,
+            stderr: true,
+        }],
     ] {
-        let (dir, config) = fake(script);
+        let (dir, config) = fake(&script);
         let path = unit(dir.path(), "bad");
         assert!(run_unit(
             &config,
@@ -337,8 +370,7 @@ fn failure_pause_timeout_and_log_overflow_never_return_a_result_and_reap_child()
         .is_err());
     }
     for pause in [true, false] {
-        let (dir, config) =
-            fake("printf '%s' \"$$\" > \"$unit_dir/child.pid\"\nwhile :; do :; done");
+        let (dir, config) = fake(&[child_pid(), Step::Hang]);
         let path = unit(dir.path(), "running");
         let started = Instant::now();
         let pause_requested = std::cell::Cell::new(None::<Instant>);
@@ -375,22 +407,20 @@ fn failure_pause_timeout_and_log_overflow_never_return_a_result_and_reap_child()
             assert!(result.unwrap_err().contains("minutes_generation_stalled"));
             assert!(started.elapsed() < Duration::from_secs(3));
         }
-        let pid = std::fs::read_to_string(path.join("child.pid")).unwrap();
-        assert!(!Command::new("/bin/kill")
-            .args(["-0", &pid])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .unwrap()
-            .success());
+        assert!(!process_exists(&path.join("child.pid")));
     }
 }
 
 #[test]
-#[cfg(unix)]
 fn running_engine_cannot_change_fixed_model_or_prompt() {
     for target in ["../model.gguf", "prompt.txt"] {
-        let (dir, config) = fake(&format!("printf 'changed' > {target}\nprintf '{{}}'"));
+        let (dir, config) = fake(&[
+            Step::WriteFile {
+                path: format!("{{unit_dir}}/{target}").into(),
+                text: "changed".into(),
+            },
+            stdout("{}"),
+        ]);
         let path = unit(dir.path(), "changed");
         assert!(run_unit(
             &config,
@@ -459,9 +489,13 @@ fn real_llama_completion_runs_local_schema_constrained_json() {
 }
 
 #[test]
-#[cfg(unix)]
 fn growing_result_can_finish_after_the_idle_deadline_but_stderr_cannot_extend_it() {
-    let (dir, config) = fake("printf '{\"markdown\":\"'\nfor part in a b c d e; do printf '%s' \"$part\"; /bin/sleep 0.4; done\nprintf '\"}'");
+    let mut slow = vec![stdout("{\"markdown\":\"")];
+    for part in ["a", "b", "c", "d", "e"] {
+        slow.extend([stdout(part), Step::SleepMs { millis: 400 }]);
+    }
+    slow.push(stdout("\"}"));
+    let (dir, config) = fake(&slow);
     let path = unit(dir.path(), "slow-progress");
     let started = Instant::now();
     let value = run_unit(
@@ -478,7 +512,14 @@ fn growing_result_can_finish_after_the_idle_deadline_but_stderr_cannot_extend_it
     assert!(started.elapsed() > Duration::from_secs(1));
     assert_eq!(value, json!({"markdown":"abcde"}));
 
-    let (dir, config) = fake("printf '%s' \"$$\" > \"$unit_dir/child.pid\"\nprintf '{'\nwhile :; do printf 'still waiting\\n' >&2; /bin/sleep 0.1; done");
+    let (dir, config) = fake(&[
+        child_pid(),
+        stdout("{"),
+        Step::Repeat {
+            times: None,
+            steps: vec![stderr("still waiting\n"), Step::SleepMs { millis: 100 }],
+        },
+    ]);
     let path = unit(dir.path(), "stalled-with-logs");
     let error = run_unit(
         &config,
@@ -492,21 +533,16 @@ fn growing_result_can_finish_after_the_idle_deadline_but_stderr_cannot_extend_it
     .unwrap_err();
     assert!(error.contains("minutes_generation_stalled"));
     assert!(std::fs::metadata(path.join("stderr.log")).unwrap().len() > 0);
-    let pid = std::fs::read_to_string(path.join("child.pid")).unwrap();
-    assert!(!Command::new("/bin/kill")
-        .args(["-0", &pid])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .unwrap()
-        .success());
+    assert!(!process_exists(&path.join("child.pid")));
     assert!(parse_output(&std::fs::read(path.join("result.json")).unwrap()).is_err());
 }
 
 #[test]
-#[cfg(unix)]
 fn measurements_observe_output_without_changing_json_or_disclosing_meeting_text() {
-    let (root, config) = fake("printf '%s\\n' 'llama_perf_context_print: prompt eval time = 12.5 ms / 10 tokens (1.25 ms per token, 800.0 tokens per second)' 'llama_perf_context_print:        eval time = 20.0 ms / 2 runs (10.0 ms per token, 100.0 tokens per second)' >&2\nprintf '%s' '{\"markdown\":\"秘密の本文\"}'");
+    let (root, config) = fake(&[
+        stderr("llama_perf_context_print: prompt eval time = 12.5 ms / 10 tokens (1.25 ms per token, 800.0 tokens per second)\nllama_perf_context_print:        eval time = 20.0 ms / 2 runs (10.0 ms per token, 100.0 tokens per second)\n"),
+        stdout("{\"markdown\":\"秘密の本文\"}"),
+    ]);
     let path = unit(root.path(), "measured");
     let events = std::cell::RefCell::new(Vec::new());
     let value = run_unit_observed(
@@ -543,11 +579,13 @@ fn measurements_observe_output_without_changing_json_or_disclosing_meeting_text(
 }
 
 #[test]
-#[cfg(unix)]
 fn pinned_metal_requires_actual_offload_and_explicit_local_device() {
     for layers in [2, 3] {
-        let script=format!("printf '%s\\n' \"$@\" > \"$unit_dir/args.log\"\nprintf '%s\\n' 'llama_prepare_model_devices: using device MTL0 (Apple M1 Max)' 'load_tensors: offloaded {layers}/3 layers to GPU' >&2\nprintf '%s' '{{\"markdown\":\"GPU result\"}}'");
-        let (root, mut config) = fake(&script);
+        let (root, mut config) = fake(&[
+            args_log(),
+            stderr(&format!("llama_prepare_model_devices: using device MTL0 (Apple M1 Max)\nload_tensors: offloaded {layers}/3 layers to GPU\n")),
+            stdout("{\"markdown\":\"GPU result\"}"),
+        ]);
         config.gpu_layers = 3;
         let dir = unit(root.path(), "metal");
         let result = run_unit_observed_on_device(
@@ -574,7 +612,6 @@ fn pinned_metal_requires_actual_offload_and_explicit_local_device() {
 }
 
 #[test]
-#[cfg(unix)]
 fn auto_metal_request_may_exceed_the_models_total_layers_but_must_actually_offload_all_of_them() {
     for (actual, total, success) in [
         (29, 29, true),
@@ -583,8 +620,12 @@ fn auto_metal_request_may_exceed_the_models_total_layers_but_must_actually_offlo
         (0, 29, false),
         (30, 29, false),
     ] {
-        let script = format!("printf '%s\\n' 'using device MTL0 (Apple GPU)' 'load_tensors: offloaded {actual}/{total} layers to GPU' >&2\nprintf '%s' '{{\"ok\":true}}'");
-        let (root, mut config) = fake(&script);
+        let (root, mut config) = fake(&[
+            stderr(&format!(
+                "using device MTL0 (Apple GPU)\nload_tensors: offloaded {actual}/{total} layers to GPU\n"
+            )),
+            stdout("{\"ok\":true}"),
+        ]);
         config.gpu_layers = 256;
         let dir = unit(root.path(), "auto-metal");
         let result = run_unit_observed_on_device(

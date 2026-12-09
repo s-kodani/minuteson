@@ -1,5 +1,8 @@
 //! Reviewed, atomic application to the existing engine preferences. These are
 //! immutable configuration records, not quality or current filesystem health.
+// 公開範囲が pub(crate)・pub(in …) の関数が、同じモジュール階層の内側だけで使う、より狭い可視性の型を受け渡す。
+// 型は呼び出し側の階層でしか構築できないため、可視性は広げずにこの警告だけ対象外にする。
+#![allow(private_interfaces)]
 use super::*;
 use mon_contracts::{Engine, Role};
 use mon_models::placement::PlacementRecord;
@@ -747,6 +750,8 @@ impl Storage {
             })
             .collect()
     }
+    // 試験用（test・test-support）でだけ使う。製品の構成では使われない。
+    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     pub(crate) fn preview_model_profile_with_tuning(
         &self,
         name: ProfileName,
@@ -960,12 +965,13 @@ pub(in crate::storage) fn current_packages(db: &Connection) -> Result<BTreeSet<S
     Ok(packages)
 }
 
-// Retained integration tests hosted by mon-desktop `storage_integration_tests::retained::tests` (model_profiles/tests.rs).
+// Retained integration tests hosted by mon-integration-tests
+// `storage_integration_tests::retained` (model_profiles/tests.rs).
 #[cfg(any(test, feature = "test-support"))]
 #[path = "../storage_integration_tests/retained/model_profiles/availability_tests.rs"]
 pub(in crate::storage) mod availability_tests;
-// Bodies stay in this module so they can use private profile rows. Desktop
-// tests install the real controllers and call the functions below.
-#[cfg(all(feature = "test-support", unix))]
+// Bodies stay in this module so they can use private profile rows. The integration
+// tests install the real implementations and call the functions below.
+#[cfg(feature = "test-support")]
 #[path = "../storage_integration_tests/retained/model_profiles/tests.rs"]
 pub mod tests;

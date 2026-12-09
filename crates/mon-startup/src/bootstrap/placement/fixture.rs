@@ -1,17 +1,22 @@
 use super::*;
-use std::os::unix::fs::DirBuilderExt;
 
 pub const JOURNAL: &str = super::history::JOURNAL;
 pub const REGISTRY: &str = super::history::REGISTRY;
 
 pub struct Fixture {
-    pub _base: tempfile::TempDir,
     pub bootstrap: Bootstrap,
     pub storage: Storage,
     pub target: PathBuf,
     pub operation: String,
     pub relative: String,
     pub meeting: String,
+    // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
+    pub _base: tempfile::TempDir,
+}
+impl Default for Fixture {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 impl Fixture {
     pub fn new() -> Self {
@@ -29,10 +34,7 @@ impl Fixture {
             .register_ready_meeting_asset(&meeting, Path::new(&relative), "audio/flac")
             .unwrap();
         let target = parent.join("target");
-        std::fs::DirBuilder::new()
-            .mode(0o700)
-            .create(&target)
-            .unwrap();
+        mon_native::fs::private_directories(&target, false).unwrap();
         Self {
             _base: base,
             bootstrap: b,

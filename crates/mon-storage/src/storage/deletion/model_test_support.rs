@@ -1,5 +1,6 @@
 use super::{intent, Storage};
 use mon_core::operation::MaintenanceAdmission;
+#[cfg(windows)]
 use std::path::Path;
 
 pub use super::tests::Fixture;
@@ -39,6 +40,7 @@ pub fn prepare_removal(
         admission,
         check,
         false,
+        None,
     )
     .map(|_| ())
 }

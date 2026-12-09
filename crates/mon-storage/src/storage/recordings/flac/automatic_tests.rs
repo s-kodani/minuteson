@@ -1,5 +1,7 @@
 use super::*;
 
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 fn fail_manifest(f: &Fixture) {
     let path = f.base.join("manifest.json");
     let mut manifest: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();

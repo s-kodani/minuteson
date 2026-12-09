@@ -17,20 +17,6 @@ pub mod wav;
 #[cfg(all(unix, any(test, feature = "test-support")))]
 pub use flac::tests::{partial_fixture as partial_test_fixture, Fixture as PartialTestFixture};
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct SpeakerCounts {
-    pub num_speakers: Option<u32>,
-}
-impl SpeakerCounts {
-    pub(crate) fn validate_count(count: Option<u32>) -> Result<(), String> {
-        mon_core::job::validate_speaker_count(count)
-    }
-    pub fn validate(&self) -> Result<(), String> {
-        Self::validate_count(self.num_speakers)
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecordingConfig {
     pub mode: String,
@@ -231,6 +217,8 @@ impl Storage {
             }))
     }
 
+    // 試験用（test・test-support）でだけ使う。製品の構成では使われない。
+    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     pub(crate) fn recover_completed_recordings(&self) -> Result<Vec<String>, String> {
         self.recover_recordings_observed(&|_| {}, &|_| {})
     }
@@ -268,6 +256,8 @@ impl Storage {
         self.verify_canonical_audio(meeting, cancelled)?;
         complete()
     }
+    // 試験用（test・test-support）でだけ使う。製品の構成では使われない。
+    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     pub(crate) fn recover_recordings_observed(
         &self,
         inventory: &impl Fn(Vec<crate::recording_recovery::Item>),
@@ -381,6 +371,8 @@ impl Storage {
             }) {
                 Ok(_) => {
                     self.clear_startup_diagnostic(&item.meeting_id, "audio_recovery");
+                    #[cfg(any(unix, windows))]
+                    self.retire_saved_wav_receipts(&item.meeting_id);
                     recovered.push(item.session_id.clone());
                     item.phase = "succeeded".into();
                 }
@@ -419,43 +411,17 @@ impl Storage {
         Ok((session, registered))
     }
 
-    #[allow(dead_code)]
     pub fn prepare_recording(
         &self,
         meeting_id: &str,
         config: &RecordingConfig,
         start_operation_id: &str,
     ) -> Result<RecordingSession, String> {
-        self.prepare_recording_with_speaker_counts(
-            meeting_id,
-            config,
-            start_operation_id,
-            &SpeakerCounts::default(),
-        )
-    }
-
-    pub fn prepare_recording_with_speaker_counts(
-        &self,
-        meeting_id: &str,
-        config: &RecordingConfig,
-        start_operation_id: &str,
-        speaker_counts: &SpeakerCounts,
-    ) -> Result<RecordingSession, String> {
         config.validate()?;
-        speaker_counts.validate()?;
         if start_operation_id.trim().is_empty() || start_operation_id.len() > 128 {
             return Err("録音開始の操作IDが不正です".into());
         }
-        // Freeze initial analysis choices with the recording admission, so a
-        // restart or a lost response cannot silently restore automatic counts.
-        let config_json = if *speaker_counts == SpeakerCounts::default() {
-            serde_json::to_string(config).map_err(|e| e.to_string())?
-        } else {
-            let mut value = serde_json::to_value(config).map_err(|e| e.to_string())?;
-            value["numSpeakers"] =
-                serde_json::to_value(speaker_counts.num_speakers).map_err(|e| e.to_string())?;
-            serde_json::to_string(&value).map_err(|e| e.to_string())?
-        };
+        let config_json = serde_json::to_string(config).map_err(|e| e.to_string())?;
         let mut connection = self
             .connection
             .lock()
@@ -633,6 +599,8 @@ fn load_session(connection: &Connection, id: &str) -> Result<Option<RecordingSes
 #[cfg(any(test, feature = "test-support"))]
 pub mod tests {
     use super::*;
+    // test-support だけで組み込む単位や OS では使わない。
+    #[allow(unused_imports)]
     use std::io::Write;
 
     #[test]
@@ -733,53 +701,6 @@ pub mod tests {
             4,
             &vec![0; 48000 * channels as usize * 4],
         )
-    }
-
-    #[test]
-    fn initial_speaker_counts_are_validated_and_frozen_at_recording_admission() {
-        let root = tempfile::tempdir().unwrap();
-        let s = Storage::open(root.path().into()).unwrap();
-        let m = s.create_meeting("人数指定").unwrap();
-        for count in [0, 101, u32::MAX] {
-            let counts = SpeakerCounts {
-                num_speakers: Some(count),
-            };
-            assert!(s
-                .prepare_recording_with_speaker_counts(&m.id, &config(), "invalid", &counts)
-                .is_err());
-        }
-        let counts = SpeakerCounts {
-            num_speakers: Some(5),
-        };
-        let session = s
-            .prepare_recording_with_speaker_counts(&m.id, &config(), "fixed", &counts)
-            .unwrap();
-        assert_eq!(
-            s.prepare_recording_with_speaker_counts(&m.id, &config(), "fixed", &counts)
-                .unwrap()
-                .id,
-            session.id
-        );
-        assert!(s
-            .prepare_recording_with_speaker_counts(
-                &m.id,
-                &config(),
-                "fixed",
-                &SpeakerCounts::default()
-            )
-            .is_err());
-        let text: String = s
-            .connection
-            .lock()
-            .unwrap()
-            .query_row(
-                "SELECT capture_config_json FROM recording_sessions WHERE id=?1",
-                params![session.id],
-                |r| r.get(0),
-            )
-            .unwrap();
-        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(value["numSpeakers"], serde_json::json!(5));
     }
 
     fn config() -> RecordingConfig {
@@ -937,6 +858,8 @@ pub mod tests {
 
     // The original float CAF decoder remains supported for recordings without
     // raw-prefix proofs. Keep its format/finite-PCM tests on that actual path.
+    // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+    #[allow(dead_code)]
     fn legacy_rawless_probe_fixture(
         storage: &Storage,
     ) -> (String, String, PathBuf, serde_json::Value) {
@@ -1047,6 +970,8 @@ pub mod tests {
     // Make native ownership proofs once, before tests mutate any fields.
     pub(in crate::storage) fn seal_probe_fixture(output: &Path, manifest: &mut serde_json::Value) {
         use serde_json::{json, Value};
+        // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+        #[allow(unused_imports)]
         use sha2::{Digest, Sha256};
         let owner = manifest["recordingOwnerId"].clone();
         for lane in ["microphone", "system"] {
@@ -1731,7 +1656,7 @@ pub mod tests {
     fn restart_commits_only_complete_saved_probe_outputs() {
         let temp = tempfile::tempdir().unwrap();
         let storage = Storage::open(temp.path().to_owned()).unwrap();
-        let (meeting_id, session_id, output, mut manifest) = saved_probe_fixture(&storage);
+        let (meeting_id, session_id, _output, manifest) = saved_probe_fixture(&storage);
         let meeting = storage.get_meeting(&meeting_id).unwrap().unwrap();
         let session = load_session(&storage.connection.lock().unwrap(), &session_id)
             .unwrap()
@@ -1777,7 +1702,7 @@ pub mod tests {
             serde_json::to_vec(&manifest).unwrap(),
         )
         .unwrap();
-        std::fs::write(pending_output.join("microphone.caf"), &caf(1)).unwrap();
+        std::fs::write(pending_output.join("microphone.caf"), caf(1)).unwrap();
         std::fs::write(pending_output.join("system.caf"), b"bad!000000000000").unwrap();
         drop(reopened);
 
@@ -1808,8 +1733,8 @@ pub mod tests {
     fn failed_registration_keeps_files_retryable() {
         let temp = tempfile::tempdir().unwrap();
         let storage = Storage::open(temp.path().to_owned()).unwrap();
-        let (meeting_id, session_id, output, mut manifest) = saved_probe_fixture(&storage);
-        let meeting = storage.get_meeting(&meeting_id).unwrap().unwrap();
+        let (meeting_id, session_id, output, _manifest) = saved_probe_fixture(&storage);
+        let _meeting = storage.get_meeting(&meeting_id).unwrap().unwrap();
         let session = load_session(&storage.connection.lock().unwrap(), &session_id)
             .unwrap()
             .unwrap();

@@ -61,7 +61,7 @@ fn install_native_quit_barrier(app: &tauri::App) -> Result<(), Box<dyn std::erro
     let delegate = application
         .delegate()
         .ok_or("macOS application delegate is missing")?;
-    let delegate: &AnyObject = (&*delegate).as_ref();
+    let delegate: &AnyObject = (*delegate).as_ref();
     let parent = delegate.class();
     // Tao owns this instance and its ivars. Never substitute a different
     // instance, add ivars or alter a global NSApplication/NSObject method.

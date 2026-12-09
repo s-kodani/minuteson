@@ -1,6 +1,7 @@
 use super::*;
 use mon_media::playback::{AudioSpan, PreparedAudio};
 use mon_media::{audio::VerifiedAudio, test_support::caf_fixture};
+use mon_test_worker::Step;
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -172,6 +173,8 @@ fn model_rebinding_log_normalization_keeps_overlaps_labels_and_timing_but_cannot
     assert!(parse_output(&duplicates_after_clamping, &runtime, Some(3), 1_000_000).is_err());
 }
 
+// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+#[allow(dead_code)]
 fn wav(directory: &Path) {
     let pcm: Vec<u8> = (0..16_000).flat_map(|_| 0.25_f32.to_le_bytes()).collect();
     let bytes = caf_fixture(16_000, 1, 3, 32, 4, &pcm);
@@ -444,32 +447,23 @@ fn excessive_clusters_report_count_without_inventing_a_speaker_number() {
     assert!(error.contains("実人数ではなく"));
 }
 
-#[cfg(unix)]
-fn executable(config: &mut SherpaConfig, body: &str) {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::write(
-        &config.executable.path,
-        crate::test_support::worker_script("wave", body),
-    )
-    .unwrap();
-    std::fs::set_permissions(
-        &config.executable.path,
-        std::fs::Permissions::from_mode(0o700),
-    )
-    .unwrap();
-    config.executable = Fingerprint::capture(
-        &config.executable.path,
-        &crate::test_support::never_cancelled,
-    )
-    .unwrap();
+fn executable(config: &mut SherpaConfig, body: &[Step]) {
+    let directory = config.executable.path.parent().unwrap().to_owned();
+    let path = crate::test_support::fake_worker(&directory, "fake-cli", "wave", body);
+    config.executable = Fingerprint::capture(&path, &crate::test_support::never_cancelled).unwrap();
 }
 
-#[cfg(unix)]
-fn shell_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
+fn stdout(bytes: &[u8]) -> Step {
+    Step::Stdout {
+        text: String::from_utf8(bytes.to_vec()).unwrap(),
+    }
 }
 
-#[cfg(unix)]
+fn process_exists(pid_file: &Path) -> bool {
+    let pid = std::fs::read_to_string(pid_file).unwrap();
+    mon_native::test_support::process_exists(pid.trim().parse().unwrap())
+}
+
 #[test]
 fn native_process_gets_literal_frozen_arguments_and_does_not_overwrite_outputs() {
     let directory = tempfile::tempdir().unwrap();
@@ -481,10 +475,12 @@ fn native_process_gets_literal_frozen_arguments_and_does_not_overwrite_outputs()
     );
     executable(
         &mut config,
-        &format!(
-            "printf '%s\\n' \"$@\" > \"$unit_dir/args.txt\"\nprintf '%s' {}",
-            shell_quote(std::str::from_utf8(&bytes).unwrap())
-        ),
+        &[
+            Step::RecordArgs {
+                path: "{unit_dir}/args.txt".into(),
+            },
+            stdout(&bytes),
+        ],
     );
     let unit = directory.path().join("unit");
     std::fs::create_dir(&unit).unwrap();
@@ -534,12 +530,11 @@ fn native_process_gets_literal_frozen_arguments_and_does_not_overwrite_outputs()
     assert_eq!(std::fs::read(unit.join("stdout.log")).unwrap(), bytes);
 }
 
-#[cfg(unix)]
 #[test]
 fn empty_exit_wrong_input_and_changed_dependencies_cannot_be_checkpointed() {
     let directory = tempfile::tempdir().unwrap();
     let mut config = config(directory.path());
-    executable(&mut config, "exit 0");
+    executable(&mut config, &[Step::Exit { code: 0 }]);
     let unit = directory.path().join("empty");
     std::fs::create_dir(&unit).unwrap();
     wav(&unit);
@@ -584,11 +579,13 @@ fn empty_exit_wrong_input_and_changed_dependencies_cannot_be_checkpointed() {
         let bytes = output(&config, None, "0.000 -- 1.000 speaker_00\n");
         executable(
             &mut config,
-            &format!(
-                "printf changed > {}\nprintf '%s' {}",
-                shell_quote(target.to_str().unwrap()),
-                shell_quote(std::str::from_utf8(&bytes).unwrap())
-            ),
+            &[
+                Step::WriteFile {
+                    path: target.clone(),
+                    text: "changed".into(),
+                },
+                stdout(&bytes),
+            ],
         );
         let unit = directory.path().join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir(&unit).unwrap();
@@ -607,23 +604,28 @@ fn empty_exit_wrong_input_and_changed_dependencies_cannot_be_checkpointed() {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn nonzero_exit_and_excessive_logs_are_rejected() {
     let directory = tempfile::tempdir().unwrap();
     let mut config = config(directory.path());
     for (body, message) in [
-        ("exit 7".to_string(), "失敗"),
+        (Step::Exit { code: 7 }, "失敗"),
         (
-            format!("exec /usr/bin/head -c {} /dev/zero", MAX_OUTPUT_BYTES + 1),
+            Step::Zeros {
+                count: MAX_OUTPUT_BYTES + 1,
+                stderr: false,
+            },
             "上限",
         ),
         (
-            format!("exec /usr/bin/head -c {} /dev/zero >&2", MAX_LOG_BYTES + 1),
+            Step::Zeros {
+                count: MAX_LOG_BYTES + 1,
+                stderr: true,
+            },
             "上限",
         ),
     ] {
-        executable(&mut config, &body);
+        executable(&mut config, std::slice::from_ref(&body));
         let unit = directory.path().join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir(&unit).unwrap();
         wav(&unit);
@@ -640,7 +642,7 @@ fn nonzero_exit_and_excessive_logs_are_rejected() {
         .unwrap_err();
         assert!(
             error.contains(message),
-            "expected {message}, got {error}; fixture: {body}"
+            "expected {message}, got {error}; fixture: {body:?}"
         );
     }
 }
@@ -655,11 +657,22 @@ fn final_log_growth_after_last_poll_is_rejected_before_accepting_exit() {
         let bytes = output(&config, None, "0.000 -- 0.500 speaker_00\n");
         executable(
             &mut config,
-            &format!(
-                "printf '%s' \"$PPID\" > \"$unit_dir/guardian.pid\"\nprintf '%s' {}\nprintf 'progress 25.00%%\\n' >&2\nwhile [ ! -e \"$unit_dir/release\" ]; do /bin/sleep 0.01; done\nexec /usr/bin/head -c {} /dev/zero {redirect}",
-                shell_quote(std::str::from_utf8(&bytes).unwrap()),
-                limit + 1,
-            ),
+            &[
+                Step::WriteParentPid {
+                    path: "{unit_dir}/guardian.pid".into(),
+                },
+                stdout(&bytes),
+                Step::Stderr {
+                    text: "progress 25.00%\n".into(),
+                },
+                Step::WaitForFile {
+                    path: "{unit_dir}/release".into(),
+                },
+                Step::Zeros {
+                    count: limit + 1,
+                    stderr: !redirect.is_empty(),
+                },
+            ],
         );
         let unit = directory.path().join("unit");
         std::fs::create_dir(&unit).unwrap();
@@ -715,14 +728,22 @@ fn final_log_growth_after_last_poll_is_rejected_before_accepting_exit() {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn pause_and_timeout_reap_native_process_and_emit_no_result() {
     let directory = tempfile::tempdir().unwrap();
     let mut config = config(directory.path());
     executable(
         &mut config,
-        "printf '%s' $$ > \"$unit_dir/child.pid\"\n: > \"$unit_dir/child.ready\"\nexec /bin/sleep 30",
+        &[
+            Step::WritePid {
+                path: "{unit_dir}/child.pid".into(),
+            },
+            Step::WriteFile {
+                path: "{unit_dir}/child.ready".into(),
+                text: String::new(),
+            },
+            Step::SleepMs { millis: 30_000 },
+        ],
     );
     let preflight = directory.path().join("preflight");
     std::fs::create_dir(&preflight).unwrap();
@@ -769,14 +790,7 @@ fn pause_and_timeout_reap_native_process_and_emit_no_result() {
             assert!(result.unwrap_err().contains("制限時間"));
         }
         assert!(started.elapsed() < Duration::from_secs(3));
-        let pid = std::fs::read_to_string(unit.join("child.pid")).unwrap();
-        assert!(!Command::new("/bin/kill")
-            .args(["-0", pid.trim()])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .unwrap()
-            .success());
+        assert!(!process_exists(&unit.join("child.pid")));
     }
 }
 
@@ -854,17 +868,33 @@ fn real_sherpa_diarizes_converted_caf_without_disclosing_meeting_text() {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn native_progress_streams_before_exit_without_completing_or_checkpointing_inference() {
     use std::cell::RefCell;
     let directory = tempfile::tempdir().unwrap();
     let mut config = config(directory.path());
     let bytes = output(&config, None, "0.000 -- 0.500 speaker_00\n");
-    executable(&mut config, &format!(
-        "printf 'progress 25.00%%\\n' >&2\n/bin/sleep 0.4\nprintf 'progress 12.50%%\\rprogress 75.' >&2\n/bin/sleep 0.2\nprintf '00%%\\r\\nprogress 100.00%%\\n' >&2\nprintf '%s' {}\n/usr/bin/touch \"$unit_dir/finished\"",
-        shell_quote(std::str::from_utf8(&bytes).unwrap())
-    ));
+    executable(
+        &mut config,
+        &[
+            Step::Stderr {
+                text: "progress 25.00%\n".into(),
+            },
+            Step::SleepMs { millis: 400 },
+            Step::Stderr {
+                text: "progress 12.50%\rprogress 75.".into(),
+            },
+            Step::SleepMs { millis: 200 },
+            Step::Stderr {
+                text: "00%\r\nprogress 100.00%\n".into(),
+            },
+            stdout(&bytes),
+            Step::WriteFile {
+                path: "{unit_dir}/finished".into(),
+                text: String::new(),
+            },
+        ],
+    );
     let unit = directory.path().join("unit");
     std::fs::create_dir(&unit).unwrap();
     wav(&unit);
@@ -896,7 +926,6 @@ fn native_progress_streams_before_exit_without_completing_or_checkpointing_infer
         .contains("progress 25.00%"));
 }
 
-#[cfg(unix)]
 #[test]
 fn native_progress_100_cannot_authorize_failed_output_and_can_still_be_cancelled() {
     use std::cell::Cell;
@@ -905,7 +934,13 @@ fn native_progress_100_cannot_authorize_failed_output_and_can_still_be_cancelled
         let mut config = config(directory.path());
         executable(
             &mut config,
-            "printf 'progress 100.00%%\\n' >&2\n/bin/sleep 0.3\nexit 42",
+            &[
+                Step::Stderr {
+                    text: "progress 100.00%\n".into(),
+                },
+                Step::SleepMs { millis: 300 },
+                Step::Exit { code: 42 },
+            ],
         );
         let unit = directory.path().join("unit");
         std::fs::create_dir(&unit).unwrap();
