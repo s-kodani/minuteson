@@ -93,8 +93,8 @@ function RetryUpdateButton() {
 }
 function UpdateProgress({ status }: { status: AppUpdateStatus }) {
   if (status.state !== "downloading") return null;
-  return <div aria-label="更新の取得状況"><progress max={status.totalBytes || undefined} value={status.totalBytes ? status.downloadedBytes : undefined} />
-    <span>{(status.downloadedBytes / 1024 / 1024).toFixed(1)} MB{status.totalBytes ? ` / ${(status.totalBytes / 1024 / 1024).toFixed(1)} MB` : ""}</span></div>;
+  return <div className="app-update-progress" aria-label="更新の取得状況"><progress max={status.totalBytes || undefined} value={status.totalBytes ? status.downloadedBytes : undefined} />
+    <span className="app-update-progress-size">{(status.downloadedBytes / 1024 / 1024).toFixed(1)} MB{status.totalBytes ? ` / ${(status.totalBytes / 1024 / 1024).toFixed(1)} MB` : ""}</span></div>;
 }
 
 export function AppUpdateBanner() {

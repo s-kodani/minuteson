@@ -32,6 +32,15 @@ async(page)=>{
       await page.evaluate(()=>window.appUpdateFixture.publish({state:"downloading",downloadedBytes:1048576,totalBytes:2097152}));
       await banner.getByText("1.0 MB / 2.0 MB",{exact:true}).waitFor();
       sameRect(before,await workspace.boundingBox(),"download progress resizes workspace");
+      for(const width of [1200,320]){
+        await page.setViewportSize({width,height:640});
+        const bar=await banner.locator("progress").boundingBox(),size=await banner.getByText("1.0 MB / 2.0 MB",{exact:true}).boundingBox(),wrap=await banner.locator(".app-update-progress").boundingBox(),outer=await banner.boundingBox();
+        check(size.y>=bar.y+bar.height-1||size.x-(bar.x+bar.width)>=8,`download progress bar touches the size text at ${width}px`);
+        check(Math.abs((bar.y+bar.height/2)-(size.y+size.height/2))<=bar.height||size.y>=bar.y+bar.height-1,`download progress bar and size text are misaligned at ${width}px`);
+        check(bar.x+bar.width<=wrap.x+wrap.width+0.5&&size.x+size.width<=outer.x+outer.width,`download progress overflows the banner at ${width}px`);
+        await page.screenshot({path:`output/playwright/app-update-progress-${width}.png`});
+      }
+      await page.setViewportSize({width:1200,height:900});
       await page.evaluate(()=>window.appUpdateFixture.publish({state:"failed",errorMessage:"取得に失敗しました。接続を確認して再試行してください。".repeat(30)}));
       await banner.getByRole("button",{name:"再試行",exact:true}).waitFor();
       const close=banner.getByRole("button",{name:"あとで",exact:true});
