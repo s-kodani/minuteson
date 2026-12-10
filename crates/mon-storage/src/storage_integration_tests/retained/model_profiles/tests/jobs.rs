@@ -174,6 +174,56 @@ pub fn checks_recorded_with_one_thread_still_apply_start_jobs_and_restore() {
     Storage::open(target_root.path().into()).unwrap();
 }
 
+/// Removes the resident worker information from a queued job, leaving it as an
+/// earlier version saved it.
+fn forget_resident_runtime(f: &Fixture, job: &JobSnapshot, parameters: &str) {
+    let (mut spec, _) = f.storage.fixed_job_input(&job.id).unwrap();
+    let saved = spec.parameters.pointer_mut(parameters).unwrap();
+    assert!(saved
+        .as_object_mut()
+        .unwrap()
+        .remove("residentRuntime")
+        .is_some());
+    let hash = mon_core::job::fixed_spec_hash(&spec, None, 1).unwrap();
+    let db = f.storage.connection.lock().unwrap();
+    let triggers = rusqlite::config::DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER;
+    db.set_db_config(triggers, false).unwrap();
+    db.execute(
+        "UPDATE processing_jobs SET parameters_json=?1,spec_hash=?2 WHERE id=?3",
+        params![spec.parameters.to_string(), hash, job.id],
+    )
+    .unwrap();
+    db.set_db_config(triggers, true).unwrap();
+}
+
+pub fn jobs_saved_without_resident_worker_information_stop_with_the_same_explanation() {
+    let mut f = Fixture::new();
+    ready(&mut f);
+    let jobs = enqueue_all(&f);
+    for (job, parameters) in jobs.iter().zip(["", "/diarization", "/generation"]) {
+        forget_resident_runtime(&f, job, parameters);
+    }
+    let never = crate::storage::test_support::never_cancelled;
+    let mut errors = Vec::new();
+    for _ in &jobs {
+        let claimed = f.storage.acquire_local_inference_job().unwrap().unwrap();
+        errors.push(if claimed.id == jobs[0].id {
+            crate::transcription::process(&f.storage, &claimed.id, &never, &|_| {})
+                .unwrap_err()
+                .to_string()
+        } else if claimed.id == jobs[1].id {
+            crate::diarization::process(&f.storage, &claimed.id, &never, &|_| {}).unwrap_err()
+        } else {
+            crate::generation::markdown_job::process(&f.storage, &claimed.id, &never, &|_| {})
+                .unwrap_err()
+        });
+        f.storage
+            .finish_job(&claimed.id, 0, "failed", Some("missing_runtime"))
+            .unwrap();
+    }
+    assert_eq!(errors, [mon_models::engine::resident::MISSING_RUNTIME; 3]);
+}
+
 fn minutes_start(f: &Fixture) -> crate::generation::StartRequest {
     let p = f.storage.minutes_preferences().unwrap().payload.standard;
     crate::generation::StartRequest {

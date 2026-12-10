@@ -414,11 +414,12 @@ fn decode_parameters(spec: &JobSpec) -> Result<Parameters, String> {
         crate::storage::schema_43::transcription_parameters(&spec.parameters)?,
     )
     .map_err(|e| e.to_string())?;
-    if let Some(runtime) = &parameters.resident_runtime {
-        runtime.accepts(asr::adapter(&parameters.engine)?.descriptor().worker)?;
-    }
-    if parameters.resident_runtime.is_none()
-        || parameters.optimization_version != Some(crate::current_formats::OPTIMIZATION)
+    let runtime = parameters
+        .resident_runtime
+        .as_ref()
+        .ok_or(mon_models::engine::resident::MISSING_RUNTIME)?;
+    runtime.accepts(asr::adapter(&parameters.engine)?.descriptor().worker)?;
+    if parameters.optimization_version != Some(crate::current_formats::OPTIMIZATION)
         || !matches!(
             parameters.recognition_policy,
             Some(

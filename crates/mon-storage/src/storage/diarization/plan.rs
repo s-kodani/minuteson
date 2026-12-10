@@ -49,9 +49,10 @@ pub struct Envelope {
 }
 
 pub(crate) fn validate_attribution_policy(p: &Parameters) -> Result<(), String> {
-    if p.resident_runtime.is_none()
-        || p.optimization_version != Some(crate::current_formats::OPTIMIZATION)
-    {
+    if p.resident_runtime.is_none() {
+        return Err(mon_models::engine::resident::MISSING_RUNTIME.into());
+    }
+    if p.optimization_version != Some(crate::current_formats::OPTIMIZATION) {
         return Err("未対応の処理最適化です".into());
     }
     if p.attribution_policy.as_deref() != Some("all_detected_v1") {

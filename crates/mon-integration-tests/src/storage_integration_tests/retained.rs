@@ -66,6 +66,7 @@ mod model_profiles {
             managed_jobs_diarization_and_minutes_runtime_reject_untracked_library_mutation_before_launch,
             automatic_merge_tuning_keeps_started_flow_conditions_and_new_jobs_use_new_threshold,
             checks_recorded_with_one_thread_still_apply_start_jobs_and_restore,
+            jobs_saved_without_resident_worker_information_stop_with_the_same_explanation,
         );
     }
     mod portable {

@@ -167,7 +167,7 @@ pub fn prepare_job(
         let value = parameters
             .get("residentRuntime")
             .filter(|v| !v.is_null())
-            .ok_or("常駐推論情報がありません")?;
+            .ok_or(mon_models::engine::resident::MISSING_RUNTIME)?;
         return serde_json::from_value(value.clone())
             .map(Some)
             .map_err(|e| e.to_string());

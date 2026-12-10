@@ -714,14 +714,16 @@ fn validate_capacity(p: &Parameters) -> Result<(), String> {
     if !p.capacity.is_memory_aware() {
         return Err("現行の議事録実行計画が必要です".into());
     }
+    if p.resident_runtime.is_none() {
+        return Err(mon_models::engine::resident::MISSING_RUNTIME.into());
+    }
     super::optimization::Policy::validate_model(
         p.optimization.as_ref(),
         &p.engine,
         p.resident_runtime.as_ref(),
         &p.capacity,
     )?;
-    if p.resident_runtime.is_none()
-        || (p.optimization_version != Some(crate::current_formats::OPTIMIZATION))
+    if (p.optimization_version != Some(crate::current_formats::OPTIMIZATION))
         || p.optimization.as_ref().is_some_and(|p| {
             !matches!(p.version, 1 | 2)
                 || p.evidence_hash.len() != 64

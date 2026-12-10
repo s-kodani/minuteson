@@ -992,7 +992,10 @@ fn check_plan(tx: &Transaction<'_>, spec: &JobSpec, plan: &Plan) -> Result<(), S
     if serde_json::to_value(plan).map_err(|e| e.to_string())? != spec.parameters["voice"] {
         return Err("声の処理の固定条件が一致しません".into());
     }
-    if plan.schema_version != crate::current_formats::VOICE || plan.resident_runtime.is_none() {
+    if plan.resident_runtime.is_none() {
+        return Err(mon_models::engine::resident::MISSING_RUNTIME.into());
+    }
+    if plan.schema_version != crate::current_formats::VOICE {
         return Err("非対応の声の処理形式です".into());
     }
     if spec.kind == JobKind::VoiceMatching {

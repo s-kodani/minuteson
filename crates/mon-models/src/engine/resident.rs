@@ -6,6 +6,11 @@ use std::fs::{File, OpenOptions};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+/// Why saved processing without resident worker information cannot run. Only
+/// earlier versions, which could launch the engines directly, saved it so.
+pub const MISSING_RUNTIME: &str =
+    "この処理は以前の形式で作成されたため実行できません。新しい処理として実行し直してください";
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Accelerated {

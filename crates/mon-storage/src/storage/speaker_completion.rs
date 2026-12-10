@@ -266,9 +266,11 @@ fn valid_decision(d: &Decision, _t: &Target, plan: &Plan) -> bool {
     .contains(&d.reason.as_str())
 }
 fn check(tx: &Transaction<'_>, spec: &JobSpec, plan: &Plan) -> Result<(), String> {
+    if plan.resident_runtime.is_none() {
+        return Err(mon_models::engine::resident::MISSING_RUNTIME.into());
+    }
     if spec.kind != JobKind::SpeakerCompletion
         || plan.schema_version != crate::current_formats::COMPLETION
-        || plan.resident_runtime.is_none()
         || plan.algorithm != ALGORITHM
         || spec.parameters["completion"] != serde_json::to_value(plan).map_err(|e| e.to_string())?
     {
