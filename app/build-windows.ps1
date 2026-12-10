@@ -115,7 +115,7 @@ try {
     if ($Unsigned) {
         $runtime = Join-Path $workspace '.cache/windows-runtime/package'
         $ownPaths = @($installer.FullName, $nativeApp, $captureHelper)
-        foreach ($relative in @('mon-speaker-embedding.exe', 'workers/mon-whisper-worker.exe', 'workers/mon-llama-worker.exe',
+        foreach ($relative in @('mon-speaker-embedding.exe', 'mon-diarization-helper.exe', 'workers/mon-whisper-worker.exe', 'workers/mon-llama-worker.exe',
             'workers/mon-sherpa-worker.exe', 'workers/mon-transducer-worker.exe', 'workers/mon-whisper-vulkan-worker.exe',
             'workers/mon-llama-vulkan-worker.exe', 'asr/bin/mon-transducer-worker.exe')) {
             $ownPaths += Join-Path $runtime $relative

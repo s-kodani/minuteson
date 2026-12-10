@@ -13,6 +13,10 @@ pub struct DiarizationEnginePreferences {
     pub window_shift_milli: u32,
     pub min_duration_on_ms: u32,
     pub min_duration_off_ms: u32,
+    /// `None` runs the sherpa-onnx CLI. Omitted when absent so that saved
+    /// settings keep their previous bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<String>,
 }
 impl DiarizationEnginePreferences {
     pub fn capture(
@@ -41,7 +45,8 @@ impl DiarizationEnginePreferences {
             },
             mode,
             cancelled,
-        )
+        )?
+        .with_backend(self.backend.clone())
     }
 }
 impl Default for DiarizationEnginePreferences {
@@ -56,6 +61,7 @@ impl Default for DiarizationEnginePreferences {
             window_shift_milli: 100,
             min_duration_on_ms: 0,
             min_duration_off_ms: 0,
+            backend: None,
         }
     }
 }
@@ -83,6 +89,7 @@ pub(super) fn validate(payload: &DiarizationPreferences) -> Result<(), String> {
         {
             return Err("話者分離のスレッド数・閾値・窓移動比率・区間長が不正です".into());
         }
+        mon_models::engine::diarization::descriptor(engine.backend.as_deref())?;
         for path in [
             &engine.executable_path,
             &engine.segmentation_model_path,

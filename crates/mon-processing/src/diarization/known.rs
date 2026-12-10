@@ -227,8 +227,12 @@ fn validate_result(
         || result.num_speakers != parameters.tracks[run.track_index].num_speakers
         || result.run.as_ref() != Some(run)
         || result.matching != parameters.matching
+        || result.execution.is_some() != parameters.engine.backend.is_some()
     {
         return Err("保存区間の話者結果・抽出条件の由来が一致しません".into());
+    }
+    if let Some(execution) = &result.execution {
+        execution.validate()?;
     }
     if cancelled() {
         return Err("話者結果の検証を中断しました".into());
@@ -267,7 +271,7 @@ pub(super) fn load_output(
         "text/plain",
         16 * 1024 * 1024,
     )?;
-    if sherpa::parse_with_merges(
+    if backend::parse_with_merges(
         &bytes,
         &parameters.engine,
         result.num_speakers,
@@ -328,12 +332,11 @@ pub fn run(
             let native_duration = (frames * 1_000_000 / 16000) as i64;
             let observer = super::runtime::Observer::new(&job, index, runtime_progress);
             observer.emit(0, false);
-            let Some(segments) = sherpa::run_track_observed(
+            let Some(completed) = backend::run_meeting(
                 &runtime,
                 parameters.tracks[run.track_index].num_speakers,
                 &directory,
                 native_duration,
-                Duration::from_secs(24 * 3600),
                 &cancelled,
                 &|value| observer.emit(value, false),
             )?
@@ -346,7 +349,7 @@ pub fn run(
                 16 * 1024 * 1024,
                 &cancelled,
             )?;
-            let (_, speaker_merges) = sherpa::parse_with_merges(
+            let (_, speaker_merges) = backend::parse_with_merges(
                 &native_output,
                 &runtime,
                 parameters.tracks[run.track_index].num_speakers,
@@ -369,10 +372,11 @@ pub fn run(
                 duration_us: native_duration,
                 engine: parameters.engine.clone(),
                 num_speakers: parameters.tracks[run.track_index].num_speakers,
-                segments,
+                segments: completed.segments,
                 speaker_merges,
                 run: Some(run.clone()),
                 matching: parameters.matching.clone(),
+                execution: completed.execution,
             };
             validate_result(&result, &spec, &parameters, index, &cancelled)?;
             limits.add(&result)?;
@@ -389,7 +393,7 @@ pub fn run(
                     16 * 1024 * 1024,
                     &cancelled,
                 )?;
-                let normalized = sherpa::logical_output(
+                let normalized = backend::logical_output(
                     &bytes,
                     &runtime,
                     &parameters.engine,
@@ -597,14 +601,32 @@ fn build_candidate(
             confidence: None,
         });
     }
+    let (engine, effective) = engine_record(parameters, result);
     Ok(AnalysisInput {
         audio_manifest_hash: parameters.source.manifest_hash.clone(),
         profile_snapshot: spec.profile_snapshot.clone(),
-        config: serde_json::json!({"jobId":job.id,"specHash":job.spec_hash,"retryOfJobId":job.retry_of_job_id,"attempt":job.attempt,"inputAnalysisId":input.analysis.id,"inputContentHash":spec.input_hash,"diarization":"sherpa-onnx","tracks":parameters.tracks,"requestedSettings":parameters.engine,"effectiveSettings":{"numClusters":parameters.tracks[0].num_speakers.map_or(-1,|n|n as i32),"clusterThresholdMilli":if parameters.engine.cluster_threshold_milli==0 {500}else{parameters.engine.cluster_threshold_milli},"minDurationOnMs":if parameters.engine.min_duration_on_ms==0 {300}else{parameters.engine.min_duration_on_ms},"minDurationOffMs":if parameters.engine.min_duration_off_ms==0 {500}else{parameters.engine.min_duration_off_ms}},"speakerMerges":results.iter().flat_map(|r|r.speaker_merges.iter()).collect::<Vec<_>>(),"estimatedSpeakers":observed,"unmatchedRunGroups":unresolved,"speakerScope":"meeting_mix","speakerMatching":parameters.matching,"overlapDetection":"same_track_interval_intersection","ambiguousTurns":parameters.attribution_policy.as_deref().unwrap_or("keep_text_unknown_needs_split"),"manualAssignments":"preserved","timelineAlignment":"unverified","audioCoverage":{"mode":"known_runs","runCount":known.runs.len(),"missingRangeCount":known.gaps.iter().filter(|gap|!gap.recovered).count(),"timeBase":"meeting"}}),
+        config: serde_json::json!({"jobId":job.id,"specHash":job.spec_hash,"retryOfJobId":job.retry_of_job_id,"attempt":job.attempt,"inputAnalysisId":input.analysis.id,"inputContentHash":spec.input_hash,"diarization":engine,"tracks":parameters.tracks,"requestedSettings":parameters.engine,"effectiveSettings":effective,"speakerMerges":results.iter().flat_map(|r|r.speaker_merges.iter()).collect::<Vec<_>>(),"estimatedSpeakers":observed,"unmatchedRunGroups":unresolved,"speakerScope":"meeting_mix","speakerMatching":parameters.matching,"overlapDetection":"same_track_interval_intersection","ambiguousTurns":parameters.attribution_policy.as_deref().unwrap_or("keep_text_unknown_needs_split"),"manualAssignments":"preserved","timelineAlignment":"unverified","audioCoverage":{"mode":"known_runs","runCount":known.runs.len(),"missingRangeCount":known.gaps.iter().filter(|gap|!gap.recovered).count(),"timeBase":"meeting"}}),
         speakers,
         segments: raw_segments,
         utterances,
     })
+}
+
+/// The engine and the settings it actually applied, for the analysis record.
+fn engine_record(
+    parameters: &Parameters,
+    result: &ResultFile,
+) -> (&'static str, serde_json::Value) {
+    if let Some(execution) = &result.execution {
+        // The backend, preset and device that ran, including a CPU retry.
+        return ("nemo-speech", serde_json::json!(execution));
+    }
+    let engine = &parameters.engine;
+    let or = |value: u32, default: u32| if value == 0 { default } else { value };
+    (
+        "sherpa-onnx",
+        serde_json::json!({"numClusters":parameters.tracks[0].num_speakers.map_or(-1,|n|n as i32),"clusterThresholdMilli":or(engine.cluster_threshold_milli,500),"minDurationOnMs":or(engine.min_duration_on_ms,300),"minDurationOffMs":or(engine.min_duration_off_ms,500)}),
+    )
 }
 
 #[cfg(all(test, any(unix, windows)))]
@@ -613,6 +635,21 @@ mod tests;
 
 #[cfg(windows)]
 pub fn windows_embedding() -> Result<PathBuf, String> {
+    windows_helper(
+        "embedding-index.json",
+        "mon-speaker-embedding.exe",
+        "特徴量ヘルパー",
+    )
+}
+
+/// A helper in the bundled Windows runtime, checked against the size and SHA
+/// that the build recorded in its index.
+#[cfg(windows)]
+pub(super) fn windows_helper(
+    index_name: &str,
+    helper_name: &str,
+    label: &str,
+) -> Result<PathBuf, String> {
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields, rename_all = "camelCase")]
     struct Index {
@@ -623,23 +660,23 @@ pub fn windows_embedding() -> Result<PathBuf, String> {
     }
     let root = crate::local_engine::resident::windows_runtime_resources()?;
     use std::io::Read;
-    let mut source = mon_models::package::Source::open_bundled(&root, "embedding-index.json")?;
+    let mut source = mon_models::package::Source::open_bundled(&root, index_name)?;
     let mut bytes = Vec::new();
     (&mut source.file)
         .take(4097)
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
     if bytes.len() > 4096 {
-        return Err("特徴量ヘルパーの定義が上限を超えています".into());
+        return Err(format!("{label}の定義が上限を超えています"));
     }
     let index: Index = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-    if index.schema_version != 1 || index.name != "mon-speaker-embedding.exe" {
-        return Err("特徴量ヘルパーの定義が不正です".into());
+    if index.schema_version != 1 || index.name != helper_name {
+        return Err(format!("{label}の定義が不正です"));
     }
     let path = root.join(index.name);
     let proof = crate::local_engine::Fingerprint::capture(&path, &|| false)?;
     if proof.size != index.bytes || proof.sha256 != index.sha256 {
-        return Err("同梱特徴量ヘルパーの容量・SHAが一致しません".into());
+        return Err(format!("同梱{label}の容量・SHAが一致しません"));
     }
     source.verify()?;
     Ok(path)

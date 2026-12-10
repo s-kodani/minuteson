@@ -34,7 +34,7 @@ flowchart TB
 
     subgraph helpers["ネイティブヘルパー・ワーカー（別プロセス）"]
         capture["録音ヘルパー<br/>macOS: Swift / Windows: C++"]
-        inference["推論・話者特徴量抽出<br/>Whisper / sherpa-onnx / llama.cpp"]
+        inference["推論・話者分離・話者特徴量抽出<br/>Whisper / sherpa-onnx / NeMo-Speech.cpp / llama.cpp"]
     end
 
     subgraph local["ローカルデータ"]
@@ -64,7 +64,7 @@ flowchart TB
 | `crates/mon-native` | OS別のファイル・プロセス・転送などのネイティブ境界 |
 | `crates/mon-contracts` | 共通の構造型・契約 |
 | `crates/mon-capture-ffi` | 録音のFFI連携 |
-| `probes` | Swift／C++の音声取得、推論ワーカー、声の特徴量ヘルパー |
+| `probes` | Swift／C++の音声取得、推論ワーカー、話者分離と声の特徴量のヘルパー |
 | `tools` | 資材準備、契約生成、配布、テスト・評価ツール |
 
 Rust workspaceと`Cargo.lock`をルートで共有します。録音・解析・データ操作の成功判定はネイティブ側で行い、画面だけで保存済みと推測しません。

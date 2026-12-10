@@ -94,5 +94,16 @@ async page => {
   check(await page.evaluate(()=>!window.monBrowserFixture.separationRequest&&!window.monBrowserFixture.calls.some(c=>c.command==='separate_speakers')),'invalid number started work');
   await generate();check(await isAuto()&&!await reason().count()&&await go().isEnabled(),'a discarded invalid number blocked the next confirmation');
   results.push('tiles are automatic and one to ten; eleven or more is a number field; reasons block confirmation; null and numbers are sent as before');
+
+  // 人数を指定できないモデルでは、人数の欄を出さずに自動で実行する。
+  await boot();
+  await page.evaluate(()=>{window.monBrowserFixture.diarizationPreferences.payload.standard.backend='nemo-speech-diarization';});
+  await panel().getByRole('button',{name:'話者分離を実行',exact:true}).click();
+  await dialog('話者分離をやり直す').waitFor();
+  check(await count().count()===0&&await go().isEnabled(),'a model that decides the speaker count still asks for one');
+  await page.screenshot({path:'output/playwright/speaker-count-unavailable.png'});
+  await accept();
+  check(await sent()===null,'a model without speaker count selection sent a number');
+  results.push('a model that decides the speaker count confirms without a selector and sends null');
   return {passed:results.length,results};
 }

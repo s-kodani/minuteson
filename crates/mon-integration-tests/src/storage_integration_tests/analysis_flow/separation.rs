@@ -234,3 +234,31 @@ fn requested_speaker_count_reaches_diarization_of_a_two_track_recording() {
     advance(&s);
     assert!(s.analysis_flow(&m).unwrap().unwrap().ready_to_publish);
 }
+
+#[test]
+fn a_model_that_decides_the_speaker_count_rejects_a_requested_one_before_any_job() {
+    let root = tempfile::tempdir().unwrap();
+    let (s, m) = fixture(root.path());
+    transcribe_meeting(&s, &m);
+    let saved = s.diarization_preferences().unwrap();
+    let mut preferences = saved.payload;
+    preferences.standard.backend = Some(mon_models::engine::diarization::NEMO_SPEECH.into());
+    s.save_diarization_preferences(saved.lock_version, preferences)
+        .unwrap();
+    let before = s.analysis_flow(&m).unwrap().unwrap().id;
+    assert_eq!(
+        analysis_flow::separate(&s, &separation_request(&s, &m, Some(2)), &never()).unwrap_err(),
+        "このモデルでは話者数を指定できません"
+    );
+    assert_eq!(s.analysis_flow(&m).unwrap().unwrap().id, before);
+    assert_eq!(s.list_jobs(&m).unwrap().len(), 1);
+    // 人数の指定がなければ、ジョブはこのモデルの実行条件を固定して始まる。
+    analysis_flow::separate(&s, &separation_request(&s, &m, None), &never()).unwrap();
+    advance(&s);
+    let flow = s.analysis_flow(&m).unwrap().unwrap();
+    let job = flow.diarization_job.expect("diarization job");
+    assert_eq!(
+        s.fixed_job_input(&job.id).unwrap().0.parameters["diarization"]["engine"]["backend"],
+        "nemo-speech-diarization"
+    );
+}

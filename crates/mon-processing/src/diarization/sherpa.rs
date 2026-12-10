@@ -13,7 +13,7 @@ use std::process::Command;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-mod progress;
+pub(super) mod progress;
 
 const PROCESS_POLICY: mon_native::process::Policy =
     mon_native::process::Purpose::Diarization.policy();
@@ -58,21 +58,11 @@ fn timestamp(value: &str) -> Result<i64, String> {
         .ok_or_else(|| "話者区間の時刻が範囲外です".into())
 }
 
-pub fn parse_output(
-    bytes: &[u8],
+/// Validate saved conditions before interpreting their output.
+pub(super) fn check_fixed_input(
     config: &SherpaConfig,
     num_speakers: Option<u32>,
-    duration_us: i64,
-) -> Result<Vec<Segment>, String> {
-    parse_with_merges(bytes, config, num_speakers, duration_us).map(|(segments, _)| segments)
-}
-
-pub fn parse_with_merges(
-    bytes: &[u8],
-    config: &SherpaConfig,
-    num_speakers: Option<u32>,
-    duration_us: i64,
-) -> Result<(Vec<Segment>, Vec<SpeakerMerge>), String> {
+) -> Result<(), String> {
     config.validate_settings(num_speakers)?;
     // Fixed logical conditions can be unavailable after restore. Accept only
     // exact fingerprint placeholders in this pure parser, never at execution.
@@ -96,6 +86,25 @@ pub fn parse_with_merges(
             return Err("話者分離の固定指紋が不正です".into());
         }
     }
+    Ok(())
+}
+
+pub fn parse_output(
+    bytes: &[u8],
+    config: &SherpaConfig,
+    num_speakers: Option<u32>,
+    duration_us: i64,
+) -> Result<Vec<Segment>, String> {
+    parse_with_merges(bytes, config, num_speakers, duration_us).map(|(segments, _)| segments)
+}
+
+pub fn parse_with_merges(
+    bytes: &[u8],
+    config: &SherpaConfig,
+    num_speakers: Option<u32>,
+    duration_us: i64,
+) -> Result<(Vec<Segment>, Vec<SpeakerMerge>), String> {
+    check_fixed_input(config, num_speakers)?;
     if bytes.len() as u64 > MAX_OUTPUT_BYTES || duration_us <= 0 {
         return Err("話者分離出力のサイズまたは音声時間が不正です".into());
     }
@@ -603,7 +612,7 @@ fn run_track_inner(
     )?))
 }
 
-fn failure_detail(stderr: &Path, error: &str) -> String {
+pub(super) fn failure_detail(stderr: &Path, error: &str) -> String {
     let log = std::fs::File::open(stderr)
         .ok()
         .and_then(|f| {

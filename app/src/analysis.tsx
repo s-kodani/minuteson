@@ -11,7 +11,7 @@ import type { AnalysisFlow } from "./analysis-flow-state";
 import { useActionConfirmation } from "./confirmation-service";
 import { SavedEditsCancelled, withConfirmedEdits } from "./confirmed-action";
 import type { RegenerationRequest, RegenerationTarget, SeparationRequest } from "./transcription-regeneration";
-import { diarizationInstalled, type DiarizationPreferences } from "./diarization-state";
+import { diarizationBackend, diarizationInstalled, type DiarizationPreferences } from "./diarization-state";
 import type { Analysis } from "./transcript-state";
 import { transcriptionAdmissions } from "./transcription-admission";
 import { LoadingOverlay } from "./loading-overlay";
@@ -179,13 +179,15 @@ export function AnalysisPanel({ meetingId, meetingTitle, hasTranscript = false, 
           confirmLabel: "モデルの設定を開く", action: async () => {} }) === "completed";
         return;
       }
+      const maxSpeakers = diarizationBackend(await invoke("get_diarization_backends"), engine).maxRequestedSpeakers;
       const expected = await invoke<RegenerationTarget>("get_transcription_regeneration_target", { meetingId });
       const separated = await speakersSeparated();
       const outcome = await confirm({ title: separated ? "話者分離をやり直す" : "話者分離を実行", target: `会議「${meetingTitle}」`,
         message: separated
           ? "自動で割り当てた話者を、新しい話者分離の結果に置き換えます。手で設定した話者と「話者不明」にした発言は残します。話者名は新しい話者に引き継ぎません。本文と議事録は変更しません。"
           : "全体設定のモデルで話者を分け、発言に割り当てます。手で設定した話者は残します。本文と議事録は変更しません。",
-        speakerCount: null, confirmLabel: separated ? "置き換えて実行" : "話者分離を実行", validate: () => alive.current && sourceAvailable.current,
+        // 人数を指定できないモデルでは、人数の欄を出さない。
+        ...(maxSpeakers === null ? {} : { speakerCount: null, speakerCountMax: maxSpeakers }), confirmLabel: separated ? "置き換えて実行" : "話者分離を実行", validate: () => alive.current && sourceAvailable.current,
         action: async (numSpeakers = null) => { separation.current = { meetingId, operationId: crypto.randomUUID(), expected, numSpeakers }; },
       });
       if (outcome === "completed" && separation.current) await submit(separation, separation.current, "diarization", sendSeparation);

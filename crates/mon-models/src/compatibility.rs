@@ -1,7 +1,8 @@
 //! Model smoke-test evidence and physical revalidation.
+use crate::engine::diarization;
 use crate::placement::files::require_closed_to_writers;
 use crate::placement::{canonical_id, PlacementRecord};
-use mon_contracts::Engine;
+use mon_contracts::{Engine, PackageManifest};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::File;
@@ -82,6 +83,14 @@ pub fn settings(engine: Engine) -> serde_json::Value {
         }
     }
 }
+/// The fixed conditions of the installation check for this package.
+pub fn package_settings(manifest: &PackageManifest) -> serde_json::Value {
+    let backend = manifest.backend.as_ref().map(|b| b.id.as_str());
+    if manifest.engine == Engine::Sherpa && backend == Some(diarization::NEMO_SPEECH) {
+        return serde_json::json!({"protocol":"nemo-speech-rttm-v1","provider":"cpu","preset":"v3-offline","input":"synthetic-silence-16k-mono-pcm16-10s"});
+    }
+    settings(manifest.engine)
+}
 pub fn artifact_names(engine: Engine) -> &'static [&'static str] {
     match engine {
         Engine::Asr => &["input.wav", "result.json", "stderr.log", "stdout.log"],
@@ -112,7 +121,7 @@ impl ProbeReport {
             || self.review_hash != record.review_hash
             || self.engine != record.manifest.engine
             || self.declared_engine_version != record.manifest.engine_version
-            || self.settings != settings(record.manifest.engine)
+            || self.settings != package_settings(&record.manifest)
             || self.artifacts.len() != names.len()
             || self.elapsed_ms > i64::MAX as u64
         {

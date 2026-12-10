@@ -12,6 +12,8 @@ sys.path.insert(0, str(ROOT / 'tools'))
 import mon_model_catalog as catalog
 import mon_windows_runtime as windows_runtime
 
+NEMO_ID = 'nemo-speech-031-nemotron3-diar-q8-titanet-small'
+
 
 def canonical_hash(value):
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
@@ -30,6 +32,10 @@ class ModelCatalogTests(unittest.TestCase):
                 (package / engine / name).write_bytes(engine.encode())
                 if engine.startswith('llama'):
                     (package / engine / 'llama.dll').write_bytes((engine + '-library').encode())
+            (package / 'nemo').mkdir()
+            (package / 'nemo/nemo_speech_asr_c.dll').write_bytes(b'nemo')
+            for name in windows_runtime.NEMO_SHERPA_DLLS:
+                (package / 'sherpa' / name).write_bytes(name.encode())
             redist = root / 'Microsoft Visual Studio/2022/BuildTools/VC/Redist/MSVC/14.0/x64/Microsoft.VC143.CRT'
             redist.mkdir(parents=True)
             for name in ('vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll'):
@@ -63,12 +69,13 @@ class ModelCatalogTests(unittest.TestCase):
         for name, (group, golden) in expected.items():
             generated = catalog.compile_target('macos_aarch64', group)
             self.assertEqual(generated, json.loads((catalog.CATALOG / name).read_text(encoding='utf8')))
-            self.assertEqual(canonical_hash(generated), golden)
+            # Adding a choice leaves every earlier recipe exactly as it was.
+            self.assertEqual(canonical_hash([c for c in generated if c['id'] != NEMO_ID]), golden)
 
     def test_optional_titanet_binds_both_platforms_without_changing_existing_recipes(self):
         identity = 'sherpa-1138-pyannote3-int8-titanet-small'
         mac = catalog.compile_target('macos_aarch64')
-        self.assertEqual(canonical_hash([c for c in mac if c['id'] != identity]),
+        self.assertEqual(canonical_hash([c for c in mac if c['id'] not in (identity, NEMO_ID)]),
                          'f2c19f2a5f8485c6be02e0e1080e9edf35f0dc73c5b06d0573ae377a93e4bd50')
         for target, prefix in [('macos_aarch64', ''), ('windows_x86_64', 'windows-')]:
             choice = next(c for c in catalog.compile_target(target) if c['id'] == prefix + identity)
@@ -91,15 +98,45 @@ class ModelCatalogTests(unittest.TestCase):
             choice = copy.deepcopy(original)
             choice['id'] = 'windows-' + choice['id']
             engine = choice['recipe']['manifest']['engine']
-            choice['label'] += '（Windows CPU）' if engine == 'sherpa-onnx' else '（Windows CPU／Vulkan）'
+            nemo = original['id'] == NEMO_ID
+            if not nemo:
+                choice['label'] += '（Windows CPU）' if engine == 'sherpa-onnx' else '（Windows CPU／Vulkan）'
             manifest = choice['recipe']['manifest']
             manifest['target'] = 'windows_x86_64'
+            # The engine's own notices come with its libraries on each platform.
             pairs = [(f, s) for f, s in zip(manifest['files'], choice['recipe']['sources'])
-                     if f['role'] not in ('executable', 'runtime_library')]
+                     if f['role'] not in ('executable', 'runtime_library')
+                     and not (nemo and f['relativePath'].startswith('notices/nemo-speech-'))]
             manifest['files'] = [f for f, _ in pairs]
             choice['recipe']['sources'] = [s for _, s in pairs]
             expected.append(choice)
         self.assertEqual(catalog.compile_target('windows_x86_64'), expected)
+
+    def test_nemotron_uses_the_pinned_model_and_the_titanet_embedding_on_both_platforms(self):
+        for target, prefix in [('macos_aarch64', ''), ('windows_x86_64', 'windows-')]:
+            choice = next(c for c in catalog.compile_target(target) if c['id'] == prefix + NEMO_ID)
+            manifest = choice['recipe']['manifest']
+            self.assertEqual(choice['label'], 'Nemotron 3 Diarization + TitaNet small')
+            self.assertEqual(manifest['engine'], 'sherpa-onnx')
+            self.assertEqual(manifest['backend'], {'id': 'nemo-speech-diarization', 'files': {}})
+            files = {f['relativePath']: f for f in manifest['files']}
+            sources = {s['relativePath']: s for s in choice['recipe']['sources']}
+            model = files['models/diarization.gguf']
+            self.assertEqual((model['role'], model['expectedSize'], model['expectedHash']),
+                             ('segmentation', 107012128,
+                              '08456d9e22cd9a323c0364d98375f3746d6e68507ebb705cd46438c534c7a3a1'))
+            self.assertIn('/resolve/f667ed73aee57d40cc39428eb768b4fd87a0a29e/',
+                          sources['models/diarization.gguf']['url'])
+            self.assertEqual(files['models/embedding.onnx']['expectedHash'],
+                             'ad4a1802485d8b34c722d2a9d04249662f2ece5d28a7a039063ca22f515a789e')
+            for notice in ['Nemotron-OpenMDW-1.1.txt', 'Nemotron-model-card.md']:
+                self.assertIn('notices/' + notice, files)
+        mac = next(c for c in catalog.compile_target('macos_aarch64') if c['id'] == NEMO_ID)
+        files = mac['recipe']['manifest']['files']
+        self.assertEqual([f['relativePath'] for f in files if f['role'] == 'executable'],
+                         ['lib/libnemo_speech_asr_c.2.dylib'])
+        self.assertLessEqual(sum(f['role'] == 'runtime_library' for f in files), 16)
+        self.assertFalse(any('tts' in f['relativePath'] or 'nmt' in f['relativePath'] for f in files))
 
     def test_eres2net_update_preserves_old_voice_names_and_license_identities(self):
         current = 'f1ee61be04000b50392a63442e5dd9feaea7e81dddd494d3647cf1c3d88a1498'

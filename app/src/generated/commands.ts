@@ -168,6 +168,7 @@ export interface CommandArguments {
   "get_asr_backends": Record<string, never>;
   "get_ui_preferences": Record<string, never>;
   "save_ui_preferences": { "expectedLockVersion": number; "payload": unknown };
+  "get_diarization_backends": Record<string, never>;
   "get_diarization_preferences": Record<string, never>;
   "get_minutes_source": { "meetingId": string };
   "get_model_download_guidance": Record<string, never>;
@@ -3063,6 +3064,15 @@ export const commandContracts = {
     "response": {
       "type": "Result<storage::UiPreferencesSnapshot,mon_contracts::AppError>",
       "ok": "storage::UiPreferencesSnapshot",
+      "error": "mon_contracts::AppError"
+    }
+  },
+  "get_diarization_backends": {
+    "async": false,
+    "arguments": [],
+    "response": {
+      "type": "Result<Vec<mon_models::engine::diarization::Descriptor>,mon_contracts::AppError>",
+      "ok": "Vec<mon_models::engine::diarization::Descriptor>",
       "error": "mon_contracts::AppError"
     }
   },

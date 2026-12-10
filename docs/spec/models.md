@@ -52,14 +52,30 @@ Windows・macOSとも、完了した取得操作の非公開管理領域に残�
 | 用途 | モデル系列 |
 | --- | --- |
 | 文字起こし | Whisper medium／large-v3／large-v3-turbo、ReazonSpeech-k2-v2 |
-| 話者分離 | Pyannote segmentationとERes2Netの標準／int8構成、Pyannote int8＋TitaNet small |
+| 話者分離 | Nemotron 3 Diarization＋TitaNet small、Pyannote segmentationとERes2Netの標準／int8構成、Pyannote int8＋TitaNet small |
 | 議事録 | Qwen 3／3.5、Gemma 4 E4B IT |
 
 実際に選択できる量子化形式・OS別候補・容量・取得元・SHA・利用条件の正本は[モデルカタログ](../../app/model-catalog/)です。利用条件の対応は`model-license-policy.json`でモデルデータと通知原文の容量・SHA・出典へ結び付け、既存の取得レシピとは分けて管理します。[同梱原文](../../third-party/model-licenses/README.md)はクレジットでも表示します。UIはその定義と同梱ランタイムから候補を構成します。候補総数や全ファイルのハッシュを文書へ複製しません。
 
-「Pyannote int8＋TitaNet small」はWindows x64・macOS Apple Silicon共通のCPU構成です。両OSの比較試験でERes2Net baseより処理時間が短かったため、モデル準備画面で【おすすめ】と表示します。ERes2Netの標準構成とint8構成も引き続き選べます。おすすめは選択肢の表示に使い、使用中モデルや話者人数・統合閾値・声照合・話者補完の設定は自動変更しません。取得・検証・適用・取消・再試行は既存のモデル準備操作を使い、開始済みジョブは開始時のモデル条件を維持します。過去会議へ別モデルを適用するときは、既存の編集保護に従って明示的に再解析します。
+「Nemotron 3 Diarization＋TitaNet small」は、比較試験で他の構成より処理時間が大幅に短かったため、モデル準備画面で【おすすめ】と表示します。Pyannoteの各構成も引き続き選べます。おすすめは選択肢の表示に使い、使用中モデルや話者人数・統合閾値・声照合・話者補完の設定は自動変更しません。取得・検証・適用・取消・再試行は既存のモデル準備操作を使い、開始済みジョブは開始時のモデル条件を維持します。過去会議へ別モデルを適用するときは、既存の編集保護に従って明示的に再解析します。
 
 人手で付けた正解ラベルに対する精度は未評価です。過剰分離や誤統合の評価、推奨設定と既定モデルの変更判断は別途行います。CoreMLによる実行は提供しません。登録済みの声とモデルの関係は[声の登録仕様](analysis.md#登録した声)を参照してください。
+
+### Nemotron 3 Diarization
+
+話者の区間分けにNVIDIAのNemotron 3 Diarization（NeMo-Speech.cppで実行）、声の特徴量にTitaNet smallを使う構成です。Windows x64とmacOS Apple Siliconで同じ機能を提供します。
+
+| 項目 | 内容 |
+| --- | --- |
+| 実行 | GPU（WindowsはVulkan、macOSはMetal）。失敗した場合はCPUで1回やり直し、使った方式を解析の記録に残す |
+| 話者数 | 指定できない。最大8人を自動で検出する |
+| 自動の話者統合 | 使わない。設定の欄は「このモデルでは使いません」と表示して無効にする。保存済みの値は残し、他のモデルに戻すと使える |
+| CPU使用量の設定 | 声の特徴量の抽出に使う。話者の区間分けには影響しない |
+| 取得 | モデルは固定した版をモデル準備で取得する。実行環境はWindowsではアプリに同梱し、macOSではモデル準備で取得する |
+
+推論は端末内のファイルだけを使い、外部へ通信しません。指定できる話者数や自動の話者統合の有無は、モデル定義が指す実行方式（バックエンド）の定義で決め、画面はモデル名で分岐しません。判断の理由は[ADR 0019](../adr/0019-nemotron-diarization-helper.md)を参照してください。
+
+## GPUとCPUの使い分け
 
 Whisperや議事録エンジンでは対応するGPUを試行し、条件に従ってCPUへ切り替えます。macOSはMetal、Windowsは同梱CPU／Vulkanワーカーを使います。ReazonSpeechはCPUで動作します。CPUでの導入確認はGPU動作や認識品質の保証ではありません。
 

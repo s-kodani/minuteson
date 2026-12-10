@@ -4082,6 +4082,22 @@
       }
     },
     {
+      "name": "get_diarization_backends",
+      "handler": "get_diarization_backends",
+      "roles": [
+        "main"
+      ],
+      "signature": {
+        "async": false,
+        "arguments": [],
+        "response": {
+          "type": "Result<Vec<mon_models::engine::diarization::Descriptor>,mon_contracts::AppError>",
+          "ok": "Vec<mon_models::engine::diarization::Descriptor>",
+          "error": "mon_contracts::AppError"
+        }
+      }
+    },
+    {
       "name": "get_diarization_preferences",
       "handler": "get_diarization_preferences",
       "roles": [

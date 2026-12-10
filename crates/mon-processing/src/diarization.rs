@@ -2,8 +2,10 @@
 //! labels never identify a registered person without voice matching.
 pub mod runtime;
 // The feature extractor has its own fixed helper identity.
+pub mod backend;
 pub mod embedding;
 pub mod known;
+pub mod nemo;
 use crate::job_context::JobContext;
 use crate::storage::model_profiles::jobs::{self as managed, Execution};
 pub mod sherpa;
@@ -16,7 +18,6 @@ use crate::storage::{
 use serde::{Deserialize, Serialize};
 use sherpa::{Segment, SherpaConfig};
 use std::path::PathBuf;
-use std::time::Duration;
 use timeline::{Attribution, Timeline};
 
 pub use mon_core::job::TrackSettings;
@@ -170,6 +171,9 @@ struct ResultFile {
     run: Option<crate::storage::KnownRun>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     matching: Option<known::Policy>,
+    /// The device that produced the result, for backends that choose one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    execution: Option<nemo::Provenance>,
 }
 
 pub fn enqueue(

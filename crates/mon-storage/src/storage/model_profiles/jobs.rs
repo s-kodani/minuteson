@@ -170,6 +170,7 @@ impl Execution<'_> {
                     window_shift_milli: e.window_shift_milli,
                     min_duration_on_ms: e.min_duration_on_ms,
                     min_duration_off_ms: e.min_duration_off_ms,
+                    backend: e.backend.clone(),
                 })
             }
             Self::Llama(e, prompt_budget) => {
@@ -244,6 +245,8 @@ impl Snapshot {
         if self.profile != name(profile)?
             || self.package.manifest.engine != execution.engine()
             || self.configuration != execution.configuration()
+            || matches!(execution, Execution::Sherpa(e) if e.backend.as_deref()
+                != self.package.manifest.backend.as_ref().map(|b| b.id.as_str()))
         {
             return Err("固定した管理モデルの構成版・条件が一致しません".into());
         }

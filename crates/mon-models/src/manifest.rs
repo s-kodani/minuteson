@@ -1,8 +1,12 @@
 //! Validation shared by offline download recipes and package inspection.
+use crate::engine::diarization;
 use mon_contracts::{Engine, PackageManifest, Role, Target};
 use std::collections::BTreeSet;
 
 pub const MANIFEST: &str = "mon-model.json";
+/// Notice files per package. A statically linked engine ships one license per
+/// bundled component, on top of the model's own terms.
+const MAX_NOTICES: usize = 32;
 pub const WHISPER: &str = "whisper.cpp";
 pub const TRANSDUCER: &str = "sherpa-onnx-transducer";
 pub const WHISPER_SLOTS: &[&str] = &[];
@@ -101,7 +105,7 @@ impl PackageManifestExt for PackageManifest {
         };
         if count(Role::Executable) != 1
             || count(Role::RuntimeLibrary) > 16
-            || count(Role::Notice) > 8
+            || count(Role::Notice) > MAX_NOTICES
             || count(Role::Vad) > 1
             || self.files.iter().any(|f| !roles.contains(&f.role))
             || match self.engine {
@@ -120,10 +124,22 @@ impl PackageManifestExt for PackageManifest {
 
 fn validate_backend(manifest: &PackageManifest) -> Result<(), String> {
     if manifest.engine != Engine::Asr {
-        if manifest.backend.is_some() || manifest.files.iter().any(|f| f.role == Role::AsrAsset) {
+        if manifest.files.iter().any(|f| f.role == Role::AsrAsset) {
             return Err("ASR以外の構成にバックエンド固有ファイルがあります".into());
         }
-        return Ok(());
+        // A diarization backend only changes how the declared roles are run, so
+        // it names no files of its own.
+        return match &manifest.backend {
+            None => Ok(()),
+            Some(backend)
+                if manifest.engine == Engine::Sherpa
+                    && backend.files.is_empty()
+                    && diarization::descriptor(Some(&backend.id)).is_ok() =>
+            {
+                Ok(())
+            }
+            Some(_) => Err("ASR以外の構成にバックエンド固有ファイルがあります".into()),
+        };
     }
     let backend = manifest
         .backend

@@ -127,10 +127,10 @@ fn run(
                     min_duration_on_ms: 300,
                     min_duration_off_ms: 500,
                 },
-            );
-            crate::diarization::sherpa::run_standalone_track(
+            )
+            .with_backend(record.manifest.backend.as_ref().map(|b| b.id.clone()))?;
+            crate::diarization::backend::run_installation_check(
                 &config,
-                None,
                 directory.path(),
                 10_000_000,
                 timeout,
@@ -262,7 +262,7 @@ pub(super) fn check(
                 engine: record.manifest.engine,
                 declared_engine_version: record.manifest.engine_version.clone(),
                 adapter_revision: 1,
-                settings: settings(record.manifest.engine),
+                settings: package_settings(&record.manifest),
                 artifacts: artifacts(directory.path(), &record, cancelled)?,
                 elapsed_ms: u64::try_from(started.elapsed().as_millis())
                     .map_err(|e| e.to_string())?,

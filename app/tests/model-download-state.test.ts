@@ -201,9 +201,14 @@ test("built-in choices bind fixed recipes and archives without downloaded or rea
     } };
   }));
   const options = await assertOfficialModelOptions(native);
-  assert.equal(options.length, 8);
+  assert.equal(options.length, 9);
   const extraChoices = [...native, ...native.map((option, i) => ({ ...option, id: `extra-${i}` }))];
-  assert.equal((await assertOfficialModelOptions(extraChoices)).length, 16);
+  assert.equal((await assertOfficialModelOptions(extraChoices)).length, 18);
+  const nemotron = options.find(o => o.id === "nemo-speech-031-nemotron3-diar-q8-titanet-small")!;
+  assert.deepEqual(nemotron.review.manifest.backend, { id: "nemo-speech-diarization", files: {} });
+  assert.equal(nemotron.review.recipeHash, "6af0cf05c41b09bfdb21c34f5b168d1b68645ecd1623fed5f1f305c4133c0b1c");
+  assert.equal(nemotron.review.manifest.files.find(f => f.role === "segmentation")?.expectedHash,
+    "08456d9e22cd9a323c0364d98375f3746d6e68507ebb705cd46438c534c7a3a1");
   const titanet = options.find(o => o.id === "sherpa-1138-pyannote3-int8-titanet-small")!;
   assert.ok(titanet);
   assert.equal(titanet.review.manifest.files.find(f => f.role === "speaker_embedding")?.expectedHash,

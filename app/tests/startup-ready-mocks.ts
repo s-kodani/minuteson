@@ -13,6 +13,10 @@ export const mockIPC: typeof nativeMockIPC = (callback, options) => nativeMockIP
   if (command === "get_window_environment") return { schemaVersion: 1, productName: "MinutesOn", role: getCurrentWindow().label, platform: new URLSearchParams(location.search).get("resident") ?? (navigator.platform.startsWith("Win") ? "windows" : "macos"), capabilities: { voiceIdentity: true } };
   if (command === "get_voice_audio_storage_state" && !(window as Window & {monVoiceFixture?:unknown}).monVoiceFixture) return {cleanupPending:false};
   if (command === "get_asr_backends") return [{ id: "whisper.cpp", supportsVadOverlap: true, defaultVad: structuredClone(defaultVadOptions) }];
+  if (command === "get_diarization_backends") return [
+    { id: "sherpa-onnx", maxRequestedSpeakers: 50, maxDetectedSpeakers: 100, usesClusterThreshold: true },
+    { id: "nemo-speech-diarization", maxRequestedSpeakers: null, maxDetectedSpeakers: 8, usesClusterThreshold: false },
+  ];
   if (command === "get_startup_report") return { schemaVersion: 1, phase: "ready", failure: null, ...(new URLSearchParams(location.search).has("resident") ? { platform: new URLSearchParams(location.search).get("resident") === "macos" ? "macos" : "windows" } : {}) };
   // Window chrome may mount on Windows before the fixture's workspace providers.
   if (command === "plugin:window|title") return document.title;

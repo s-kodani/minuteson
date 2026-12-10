@@ -59,6 +59,14 @@ test("native macOS packaging includes the generated headless embedding helper at
   assert.ok(runtime.includes('contents.join("Resources/mon-speaker-embedding")'));
 });
 
+test("native macOS packaging includes the diarization helper at the runtime resource path", () => {
+  assert.equal(macos.bundle.resources["../../probes/diarization-helper/.build/mon-diarization-helper"], "mon-diarization-helper");
+  const build = readFileSync(new URL("../build-macos.sh", import.meta.url), "utf8");
+  assert.ok(build.includes('probes/diarization-helper/build.sh" --out-dir "$app_dir/../probes/diarization-helper/.build"'));
+  const runtime = readFileSync(new URL("../../crates/mon-processing/src/diarization/nemo/helper.rs", import.meta.url), "utf8");
+  assert.ok(runtime.includes('contents.join("Resources/mon-diarization-helper")'));
+});
+
 test("native app packaging explicitly builds the capture helper in release and installs that same configuration", () => {
   const build = readFileSync(new URL("../build-macos.sh", import.meta.url), "utf8");
   assert.match(build, /^"\$app_dir\/\.\.\/probes\/macos-capture\/build-bundle\.sh" --configuration release --disable-sandbox$/m);

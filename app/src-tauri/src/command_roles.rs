@@ -170,6 +170,7 @@ pub fn permits(command: &str, role: &str) -> bool {
         "get_asr_backends" => matches!(role, "main"),
         "get_ui_preferences" => matches!(role, "main" | "recorder" | "recording-confirmation"),
         "save_ui_preferences" => matches!(role, "main"),
+        "get_diarization_backends" => matches!(role, "main"),
         "get_diarization_preferences" => matches!(role, "main"),
         "get_minutes_source" => matches!(role, "main"),
         "get_model_download_guidance" => matches!(role, "main"),
