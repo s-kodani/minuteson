@@ -190,11 +190,11 @@ fn resident_session(
     resident::Scope::enter(runtime_root, runtime.as_ref()).map(Some)
 }
 /// The longest a check of this engine may take. The minutes check bounds the
-/// time without output, and on the Windows resident worker a large model takes
-/// minutes on the CPU before its first output.
+/// time without output, and on a CPU without AVX2 a large model takes tens of
+/// seconds or more before its first output.
 pub(super) fn limit(engine: Engine) -> Duration {
     match engine {
-        Engine::Llama => Duration::from_secs(600),
+        Engine::Llama => Duration::from_secs(300),
         Engine::Whisper | Engine::Asr | Engine::Sherpa => Duration::from_secs(120),
     }
 }

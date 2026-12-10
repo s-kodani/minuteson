@@ -321,6 +321,7 @@ fn resident_worker(
         continuous_vad: false,
         whisper_whole_input: None,
         windows_continuous_vad_libraries: None,
+        libraries: Default::default(),
     };
     let installed = f
         .storage
@@ -535,7 +536,7 @@ fn compatibility_cancel_waits_for_the_actual_native_child_and_retains_partial_lo
 
 #[test]
 fn only_the_minutes_check_may_wait_longer_than_two_minutes() {
-    assert_eq!(probe::limit(Engine::Llama), Duration::from_secs(600));
+    assert_eq!(probe::limit(Engine::Llama), Duration::from_secs(300));
     for engine in [Engine::Whisper, Engine::Asr, Engine::Sherpa] {
         assert_eq!(probe::limit(engine), Duration::from_secs(120));
     }

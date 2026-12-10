@@ -249,8 +249,14 @@ def recipe_hash():
     return h.hexdigest()
 
 
+# Every Mac that the app supports is Apple Silicon, so the workers can use the
+# dot-product and half-precision instructions that all of them have.
+CPU_ARCH = "-DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16"
+
+
 def build_options(engine):
     options = list(asr.OPTIONS) if engine == "whisper" else [v for v in asr.OPTIONS if "WHISPER" not in v]
+    options = [CPU_ARCH if v.startswith("-DGGML_CPU_ARM_ARCH=") else v for v in options]
     if engine == "llama":
         options += ["-DLLAMA_BUILD_COMMON=ON", "-DLLAMA_BUILD_TESTS=OFF", "-DLLAMA_BUILD_TOOLS=OFF",
                     "-DLLAMA_BUILD_EXAMPLES=OFF", "-DLLAMA_BUILD_APP=OFF", "-DLLAMA_BUILD_MTMD=OFF",

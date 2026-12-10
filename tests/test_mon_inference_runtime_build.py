@@ -169,6 +169,13 @@ class PersistentWorkerBuildTests(unittest.TestCase):
 
 
 class WorkerToolchainTests(unittest.TestCase):
+    def test_resident_workers_use_the_instructions_every_apple_silicon_mac_has(self):
+        for engine in ('whisper', 'llama'):
+            arch = [v for v in runtime.build_options(engine) if v.startswith('-DGGML_CPU_ARM_ARCH=')]
+            self.assertEqual(arch, ['-DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16'])
+        # The whisper-cli inside installed model packages keeps its build, and so its bytes.
+        self.assertIn('-DGGML_CPU_ARM_ARCH=armv8-a', runtime.asr.OPTIONS)
+
     def test_identity_queries_the_actual_clean_build_environment_and_flags(self):
         calls = []
         def command(arguments, **kwargs):

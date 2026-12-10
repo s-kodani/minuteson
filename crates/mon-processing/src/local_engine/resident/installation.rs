@@ -10,7 +10,7 @@ use mon_models::engine::resident::ensure_directory;
 pub use mon_models::engine::resident::Snapshot;
 
 pub fn resolve(snapshot: &Snapshot, root: &Path) -> Result<Fingerprint, String> {
-    snapshot.resolve_from(root, || Ok(resources()?.join(&snapshot.name)))
+    snapshot.resolve_from(root, || Ok(resources()?.join(snapshot.bundled_path())))
 }
 
 #[cfg(windows)]
@@ -131,7 +131,7 @@ fn prepare_bundled(root: &Path, engine: &str, bundle: &Path) -> Result<Snapshot,
         .into_iter()
         .find(|s| s.engine == engine)
         .ok_or("推論ランタイムがありません")?;
-    snapshot.resolve_from(root, || Ok(bundle.join(&snapshot.name)))?;
+    snapshot.resolve_from(root, || Ok(bundle.join(snapshot.bundled_path())))?;
     Ok(snapshot)
 }
 
@@ -140,7 +140,7 @@ pub(super) fn use_test_bundle(root: &Path, bundle: &Path) -> Result<Snapshot, St
     let snapshot = prepare_bundled(root, "whisper", bundle)?;
     if snapshot.gpu.is_some() {
         let accelerated = snapshot.accelerated()?;
-        accelerated.resolve_from(root, || Ok(bundle.join(&accelerated.name)))?;
+        accelerated.resolve_from(root, || Ok(bundle.join(accelerated.bundled_path())))?;
     }
     Ok(snapshot)
 }
@@ -195,6 +195,7 @@ fn synthetic(root: &Path, engine: &str) -> Result<Snapshot, String> {
         continuous_vad: false,
         whisper_whole_input: None,
         windows_continuous_vad_libraries: None,
+        libraries: Default::default(),
     };
     snapshot.validate()?;
     let cache = root.join("inference-runtimes");
@@ -308,6 +309,7 @@ mod bundled_runtime_tests {
                     continuous_vad: false,
                     whisper_whole_input: None,
                     windows_continuous_vad_libraries: None,
+                    libraries: Default::default(),
                 }
             })
             .collect::<Vec<_>>();
@@ -409,6 +411,7 @@ mod installation_tests {
             continuous_vad: false,
             whisper_whole_input: None,
             windows_continuous_vad_libraries: None,
+            libraries: Default::default(),
         };
         let scope = crate::local_engine::verification::Scope::enter(true).unwrap();
         let proof = snapshot

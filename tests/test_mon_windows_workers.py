@@ -13,20 +13,76 @@ sys.path.insert(0, str(ROOT / 'tools'))
 import mon_windows_workers as workers
 
 
+VARIANTS = ('x64', 'sse42', 'sandybridge', 'haswell', 'skylakex', 'cannonlake', 'cascadelake', 'icelake', 'alderlake')
+VC_RUNTIME = ('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
+LIBRARIES = {
+    engine: {*own, 'ggml.dll', 'ggml-base.dll', *(f'ggml-cpu-{v}.dll' for v in VARIANTS), *VC_RUNTIME}
+    for engine, own in (('whisper', ('whisper.dll',)), ('llama', ('llama.dll', 'llama-common.dll')))
+}
+
+
+def packaged_workers(package):
+    """Each CPU worker that loads DLLs has a folder of its own; the others are single files."""
+    for name in ('mon-sherpa-worker', 'mon-transducer-worker', 'mon-whisper-vulkan-worker', 'mon-llama-vulkan-worker'):
+        (package / (name + '.exe')).write_bytes(name.encode('ascii'))
+    for engine, libraries in LIBRARIES.items():
+        folder = package / engine
+        folder.mkdir()
+        (folder / f'mon-{engine}-worker.exe').write_bytes(engine.encode('ascii'))
+        for name in libraries:
+            (folder / name).write_bytes(f'{engine} {name}'.encode('ascii'))
+
+
 class WorkerExtractionTests(unittest.TestCase):
+    def test_index_records_every_library_of_the_cpu_workers_with_its_bytes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            package = Path(temporary)
+            packaged_workers(package)
+            index = {item['engine']: item for item in workers.worker_index(package, True)}
+            for engine, names in LIBRARIES.items():
+                self.assertEqual(set(index[engine]['libraries']), names)
+                for name, library in index[engine]['libraries'].items():
+                    data = (package / engine / name).read_bytes()
+                    self.assertEqual(library, {'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()})
+                self.assertNotIn('libraries', index[engine]['gpu'])
+            self.assertNotIn('libraries', index['sherpa'])
+            self.assertNotIn('libraries', index['asr-transducer'])
+
+    def test_index_refuses_a_missing_or_unlisted_library(self):
+        for change in ('missing', 'unlisted'):
+            with self.subTest(change), tempfile.TemporaryDirectory() as temporary:
+                package = Path(temporary)
+                packaged_workers(package)
+                if change == 'missing':
+                    # The backend that processors without AVX fall back to.
+                    (package / 'llama/ggml-cpu-x64.dll').unlink()
+                else:
+                    (package / 'whisper/ggml-cpu-other.dll').write_bytes(b'not part of the build')
+                with self.assertRaisesRegex(ValueError, 'ggml-cpu-'):
+                    workers.worker_index(package, False)
+
+    def test_cpu_workers_load_every_cpu_backend_and_vulkan_workers_stay_static(self):
+        cpu = workers.cmake_options(vulkan=False)
+        for option in ('-DGGML_BACKEND_DL=ON', '-DGGML_CPU_ALL_VARIANTS=ON', '-DBUILD_SHARED_LIBS=ON',
+                       '-DGGML_NATIVE=OFF', '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL'):
+            self.assertIn(option, cpu)
+        vulkan = workers.cmake_options(vulkan=True)
+        for option in ('-DGGML_BACKEND_DL=OFF', '-DBUILD_SHARED_LIBS=OFF', '-DGGML_VULKAN=ON',
+                       '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded'):
+            self.assertIn(option, vulkan)
+
     def test_whisper_capability_is_bound_to_each_packaged_binary(self):
         with tempfile.TemporaryDirectory() as temporary:
             package = Path(temporary)
-            for name in (*workers.shared.NAMES.values(), 'mon-whisper-vulkan-worker', 'mon-llama-vulkan-worker'):
-                (package / (name + '.exe')).write_bytes(name.encode('ascii'))
+            packaged_workers(package)
             cpu = {item['engine']: item for item in workers.worker_index(package, False)}
             self.assertEqual(cpu['whisper']['whisperWholeInput'], 2)
             self.assertNotIn('gpu', cpu['whisper'])
             index = {item['engine']: item for item in workers.worker_index(package, True)}
             self.assertEqual(index['whisper']['whisperWholeInput'], 2)
             self.assertEqual(index['whisper']['gpu']['whisperWholeInput'], 2)
-            for entry in (index['whisper'], index['whisper']['gpu']):
-                binary = package / entry['name']
+            for folder, entry in ((package / 'whisper', index['whisper']), (package, index['whisper']['gpu'])):
+                binary = folder / entry['name']
                 self.assertEqual(entry['sha256'], hashlib.sha256(binary.read_bytes()).hexdigest())
             self.assertNotIn('whisperWholeInput', index['llama'])
             self.assertNotIn('whisperWholeInput', index['llama']['gpu'])

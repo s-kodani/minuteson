@@ -33,6 +33,28 @@ build hook bundles the package. Developer ID release signing reseals each worker
 and updates the runtime index in the private release copy before signing the
 outer application. Source license collection does not constitute license review.
 
+## CPU instruction sets
+
+`tools/mon_windows_workers.py` builds the Windows CPU Whisper and llama workers
+with llama.cpp's `GGML_BACKEND_DL=ON` and `GGML_CPU_ALL_VARIANTS=ON`. Each worker
+ships in a folder of its own, `workers/whisper/` and `workers/llama/`, with the
+engine DLLs, the Visual C++ runtime and one `ggml-cpu-<variant>.dll` per
+instruction set: `x64`, `sse42`, `sandybridge`, `haswell`, `skylakex`,
+`cannonlake`, `cascadelake`, `icelake` and `alderlake`. At start ggml loads the
+best variant that the processor supports; a processor without AVX uses `x64`.
+
+The runtime index and the `residentRuntime` snapshot record the size and SHA-256
+of every DLL. MON installs and verifies them with the executable, in a folder
+named after the whole set, and refuses a folder that holds any other DLL. A
+snapshot saved without DLLs keeps using its single executable.
+
+The Vulkan workers stay single static executables without AVX. The Sherpa and
+transducer workers do not use ggml and are unchanged. The macOS workers target
+Apple Silicon only and are built with `armv8.2-a+dotprod+fp16`, which every
+supported Mac has. The `whisper-cli` inside model packages keeps its own build.
+
+## Protocol
+
 The private protocol is bounded JSON Lines on anonymous pipes, with `protocol=1`
 and a monotonic request `id`. The parent sends `init`, then sequential `infer`
 requests carrying `kind`, engine `args`, a canonical unit `directory` and fixed

@@ -38,7 +38,7 @@ class NativeLlamaMemory(unittest.TestCase):
         root = Path(temporary.name).resolve()
         runtime = Path(os.environ['MON_RESIDENT_RUNTIME']).resolve()
         executable = runtime / ('mon-llama-vulkan-worker.exe' if vulkan else
-                                'mon-llama-worker.exe' if os.name == 'nt' else 'mon-llama-worker')
+                                'llama/mon-llama-worker.exe' if os.name == 'nt' else 'mon-llama-worker')
         requests = [dict(protocol=1, id=1, op='init')]
         directories = []
         for index, (kind, context) in enumerate(operations, 1):
