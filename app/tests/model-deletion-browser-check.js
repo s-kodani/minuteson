@@ -63,7 +63,7 @@ async (page) => {
 
   await boot(); await fixture({ partial: true, mode: "absent" });
   await page.getByRole("button", { name: "配置・構成記録を再読込", exact: true }).click();
-  await page.getByText("未完了の配置・途中ファイルは保全", { exact: false }).waitFor();
+  await page.getByText("準備が完了していません", { exact: false }).waitFor();
   await review(); check((await modal().innerText()).includes("0 bytes") && (await modal().innerText()).includes("欠落 1 件"), "partial absent package hidden or relabeled ready");
   await page.keyboard.press("Escape"); await closed();
   results.push("partial/absent placement remains inspectable without readiness");
