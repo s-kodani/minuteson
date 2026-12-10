@@ -1374,6 +1374,8 @@ fn windows_real_models_download_place_check_and_apply() {
             .report
             .review_hash
             .clone();
+        // Readback pins the staged files; Windows cannot move them until it is dropped.
+        drop(readback);
         let package = state[id]["package"]
             .as_str()
             .map(str::to_owned)
