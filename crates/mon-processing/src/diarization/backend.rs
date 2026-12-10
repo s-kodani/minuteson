@@ -111,9 +111,15 @@ pub fn run_installation_check(
     cancelled: &impl Fn() -> bool,
 ) -> Result<Option<Vec<Segment>>, String> {
     match adapter(config)? {
-        Adapter::Sherpa => {
-            sherpa::run_standalone_track(config, None, directory, duration_us, timeout, cancelled)
-        }
+        Adapter::Sherpa => sherpa::run_track_observed(
+            config,
+            None,
+            directory,
+            duration_us,
+            timeout,
+            cancelled,
+            &|_| {},
+        ),
         Adapter::Nemo => Ok(nemo::run_track(
             config,
             &nemo::helper_path()?,

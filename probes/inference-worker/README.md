@@ -9,9 +9,11 @@ directory and survive app updates. Backups retain the identity, not executable
 bytes. A missing version fails explicitly; MON never substitutes a different
 worker or execution mode.
 
-The installation check of a transcription or minutes model package uses the same
-bundled worker, in a session of its own, with the model files of that package. It
-does not run the executable inside the package.
+The installation check of a model package uses the same bundled worker as a job,
+in a session of its own, with the model files and libraries of that package. It
+does not run the executable inside the package. A Nemotron diarization package is
+checked through the [diarization helper](../diarization-helper/README.md), which
+is also what its jobs run.
 
 `tools/mon_inference_runtime.py` builds offline CPU/Metal Whisper and llama
 workers from the same pinned commits as the existing adapters. It patches only

@@ -182,8 +182,9 @@ fn resident_session(
             mon_models::engine::asr::descriptor(&backend.id)?.worker
         }
         Engine::Llama => "llama",
-        // The diarization check still launches the package executable.
-        Engine::Sherpa => return Ok(None),
+        // Nemotron runs both jobs and checks through its own bundled helper.
+        Engine::Sherpa if manifest.backend.is_some() => return Ok(None),
+        Engine::Sherpa => "sherpa",
     };
     let runtime = resident::prepare(runtime_root, worker)?;
     resident::Scope::enter(runtime_root, runtime.as_ref()).map(Some)

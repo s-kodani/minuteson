@@ -3,6 +3,7 @@ use super::*;
 #[test]
 #[ignore = "requires an existing Sherpa package in MON_SHERPA_PACKAGE; copies it into isolated storage"]
 fn real_sherpa_package_passes_preparation_and_profile_application() {
+    let _installed = crate::local_engine::resident::InstalledAdmission::enter();
     let source = std::path::PathBuf::from(std::env::var_os("MON_SHERPA_PACKAGE").unwrap());
     let inspected = mon_models::package::inspect(&source, &|| false).unwrap();
     assert_eq!(inspected.manifest.engine, Engine::Sherpa);

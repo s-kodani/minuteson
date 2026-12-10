@@ -1006,9 +1006,10 @@ fn failed_checkpoint_commit_does_not_reuse_an_uncommitted_native_result() {
 }
 
 #[test]
-#[ignore = "requires MON_SHERPA_CLI, MON_SHERPA_SEGMENTATION, MON_SHERPA_EMBEDDING, MON_SHERPA_INPUT_CAF"]
+#[ignore = "requires the built inference runtime, MON_SHERPA_CLI, MON_SHERPA_SEGMENTATION, MON_SHERPA_EMBEDDING, MON_SHERPA_RUNTIME_LIBRARY (C API), MON_SHERPA_INPUT_CAF"]
 fn real_sherpa_worker_commits_checked_tracks_and_a_candidate_without_replacing_edits() {
     use mon_media::audio::VerifiedAudio;
+    let _installed = mon_processing::local_engine::resident::InstalledAdmission::enter();
     let root = tempfile::tempdir().unwrap();
     let (s, m, _, r) = fixture(root.path(), false);
     let old = s.load_current_analysis(&m).unwrap().unwrap();

@@ -4,6 +4,35 @@ use mon_models::package::{PackageFile, PackageManifest, Target};
 use mon_test_worker::Step;
 use std::time::Duration;
 
+const SHERPA_C_API: &str = if cfg!(windows) {
+    "sherpa-onnx-c-api.dll"
+} else {
+    "libsherpa-onnx-c-api.dylib"
+};
+
+/// What the fake diarization engine prints for the check's fixed conditions. The
+/// header names only the two placed model files.
+fn sherpa_output(package: &Path) -> String {
+    let proof = |name: &str| Fingerprint {
+        path: package.join(name),
+        size: 1,
+        sha256: "0".repeat(64),
+    };
+    let config = crate::diarization::sherpa::SherpaConfig {
+        executable: proof("seg.onnx"),
+        segmentation_model: proof("seg.onnx"),
+        embedding_model: proof("embed.onnx"),
+        runtime_libraries: vec![],
+        threads: 1,
+        cluster_threshold_milli: 500,
+        window_shift_milli: 500,
+        min_duration_on_ms: 300,
+        min_duration_off_ms: 500,
+        backend: None,
+    };
+    format!("{}\nStarted\n", config.expected_header(None))
+}
+
 struct Fixture {
     storage: Storage,
     record: PlacementRecord,
@@ -35,6 +64,7 @@ fn fixture(engine: Engine, script: Option<&[Step]>) -> Fixture {
         Engine::Sherpa => vec![
             ("seg.onnx", Role::Segmentation),
             ("embed.onnx", Role::SpeakerEmbedding),
+            (SHERPA_C_API, Role::RuntimeLibrary),
         ],
     };
     for (name, _) in &roles {
@@ -52,28 +82,9 @@ fn fixture(engine: Engine, script: Option<&[Step]>) -> Fixture {
         Engine::Llama => vec![Step::Stdout {
             text: "{\"ok\":true}".into(),
         }],
-        Engine::Sherpa => {
-            let proof = |name: &str| {
-                let mut p = Fingerprint::capture(&source.path().join(name), &|| false).unwrap();
-                p.path = models.join(&package).join(name);
-                p
-            };
-            let config = crate::diarization::sherpa::SherpaConfig {
-                executable: proof("seg.onnx"),
-                segmentation_model: proof("seg.onnx"),
-                embedding_model: proof("embed.onnx"),
-                runtime_libraries: vec![],
-                threads: 1,
-                cluster_threshold_milli: 500,
-                window_shift_milli: 500,
-                min_duration_on_ms: 300,
-                min_duration_off_ms: 500,
-                backend: None,
-            };
-            vec![Step::Stdout {
-                text: format!("{}\nStarted\n", config.expected_header(None)),
-            }]
-        }
+        Engine::Sherpa => vec![Step::Stdout {
+            text: sherpa_output(&models.join(&package)),
+        }],
     };
     let path_option = match engine {
         Engine::Whisper | Engine::Asr => "--output-file",
@@ -240,17 +251,6 @@ fn compatibility_three_adapters_preserve_data_store_exact_cpu_evidence_and_repea
             "ran\n"
         );
         let env = std::fs::read_to_string(directory(&f, &operation).join("env.log")).unwrap();
-        if engine == Engine::Sherpa {
-            let args = std::fs::read_to_string(directory(&f, &operation).join("args.log")).unwrap();
-            assert!(
-                !args.contains("--mon-"),
-                "upstream CLI received worker options: {args}"
-            );
-            assert_eq!(
-                args.lines().last(),
-                directory(&f, &operation).join("input.wav").to_str()
-            );
-        }
         assert!(
             !env.contains("HF_TOKEN=")
                 && !env.contains("LLAMA_ARG_")
@@ -388,8 +388,18 @@ fn compatibility_runs_on_the_resident_worker_that_meeting_jobs_use() {
         (Engine::Whisper, "whisper", whisper),
         (Engine::Asr, "asr-transducer", asr),
         (Engine::Llama, "llama", llama),
+        // Its answer names the placed package, so it is made with the fixture.
+        (Engine::Sherpa, "sherpa", vec![]),
     ] {
         let f = fixture(engine, None);
+        let answer = if engine == Engine::Sherpa {
+            vec![Step::AppendFile {
+                path: "{request:directory}/{request:stdout}".into(),
+                text: sherpa_output(&f.models.join(&f.record.package_id)),
+            }]
+        } else {
+            answer
+        };
         let _admission = resident_worker(&f, worker, answer);
         let operation = uuid::Uuid::new_v4().to_string();
         let summary = trial(&f, &operation);
