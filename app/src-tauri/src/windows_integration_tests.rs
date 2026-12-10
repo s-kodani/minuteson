@@ -1363,16 +1363,15 @@ fn windows_real_models_download_place_check_and_apply() {
             fs::write(&state_path, serde_json::to_vec_pretty(&state).unwrap()).unwrap();
             operation
         };
-        let readback =
+        // The readback keeps the staged folders open, and Windows cannot move an
+        // open folder. Release it before the placement.
+        let review =
             crate::model_download::readback(&root.join("downloads"), &download, &hash, &|| false)
-                .unwrap();
-        let review = readback
-            .receipt
-            .as_ref()
-            .expect("completed model download")
-            .report
-            .review_hash
-            .clone();
+                .unwrap()
+                .receipt
+                .expect("completed model download")
+                .report
+                .review_hash;
         let package = state[id]["package"]
             .as_str()
             .map(str::to_owned)
