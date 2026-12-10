@@ -789,7 +789,11 @@ fn pause_and_timeout_reap_native_process_and_emit_no_result() {
         } else {
             assert!(result.unwrap_err().contains("制限時間"));
         }
-        assert!(started.elapsed() < Duration::from_secs(3));
+        // Only the child's 30-second sleep must not be waited for. The bound
+        // also covers the launch itself: Windows creates processes one at a
+        // time, and parallel tests can hold that for seconds while a newly
+        // copied executable is scanned.
+        assert!(started.elapsed() < Duration::from_secs(20));
         assert!(!process_exists(&unit.join("child.pid")));
     }
 }
