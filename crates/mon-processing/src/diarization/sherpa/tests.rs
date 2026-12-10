@@ -24,6 +24,7 @@ fn config(directory: &Path) -> SherpaConfig {
         window_shift_milli: 100,
         min_duration_on_ms: 0,
         min_duration_off_ms: 0,
+        backend: None,
     }
 }
 
@@ -821,6 +822,7 @@ fn real_sherpa_diarizes_converted_caf_without_disclosing_meeting_text() {
         window_shift_milli: 100,
         min_duration_on_ms: 0,
         min_duration_off_ms: 0,
+        backend: None,
     };
     let input = proof("MON_SHERPA_INPUT_CAF");
     let verified =

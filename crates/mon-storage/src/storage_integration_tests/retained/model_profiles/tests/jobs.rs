@@ -40,6 +40,7 @@ fn sherpa(f: &Fixture) -> SherpaConfig {
         window_shift_milli: p.window_shift_milli,
         min_duration_on_ms: p.min_duration_on_ms,
         min_duration_off_ms: p.min_duration_off_ms,
+        backend: None,
     }
 }
 /// 現在の本文の「話者分離を実行」を受け付ける。

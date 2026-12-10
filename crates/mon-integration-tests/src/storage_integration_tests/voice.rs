@@ -60,6 +60,7 @@ fn enqueue_with_model(
         window_shift_milli: 100,
         min_duration_on_ms: 0,
         min_duration_off_ms: 0,
+        backend: None,
     };
     let plan = Plan {
         resident_runtime: mon_processing::local_engine::resident::prepare(s.root(), "sherpa")

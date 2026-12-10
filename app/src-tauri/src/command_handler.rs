@@ -168,6 +168,7 @@ tauri::generate_handler![
     get_asr_backends,
     get_ui_preferences,
     save_ui_preferences,
+    get_diarization_backends,
     get_diarization_preferences,
     get_minutes_source,
     get_model_download_guidance,

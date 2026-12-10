@@ -17,7 +17,7 @@ class NativeCacheTests(unittest.TestCase):
             key = cache.windows_runtime_package_key(root, identity)
             self.assertEqual(key, cache.windows_runtime_package_key(root, {**identity, 'workspace': 'D:/pr'}))
             self.assertNotEqual(key, cache.windows_runtime_package_key(root, {**identity, 'redist': 'different'}))
-            for name in ('probes/speaker-embedding/native.rs', 'tools/mon_asr_bundle.py',
+            for name in ('probes/speaker-embedding/native.rs', 'probes/diarization-helper/native.rs', 'tools/mon_asr_bundle.py',
                          'third-party/runtime-notices/index.json'):
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)

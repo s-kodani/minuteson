@@ -72,10 +72,13 @@ test("all Windows model choices from the native IPC pass the production frontend
 }, async () => {
   const native = JSON.parse(readFileSync(process.env.MON_WINDOWS_MODEL_OPTIONS!, "utf8"));
   const choices = await assertOfficialModelOptions(native);
-  assert.equal(choices.length, 13);
+  assert.equal(choices.length, 14);
   assert.deepEqual(choices.map(o => o.review.manifest.engine).reduce((counts, engine) => {
     counts[engine] = (counts[engine] ?? 0) + 1; return counts;
-  }, {} as Record<string, number>), { "whisper.cpp": 3, "sherpa-onnx": 3, "llama.cpp": 5, "asr": 2 });
+  }, {} as Record<string, number>), { "whisper.cpp": 3, "sherpa-onnx": 4, "llama.cpp": 5, "asr": 2 });
+  const nemo = choices.find(option => option.id === "windows-nemo-speech-031-nemotron3-diar-q8-titanet-small");
+  assert.ok(nemo);
+  assert.equal(nemo.review.manifest.backend?.id, "nemo-speech-diarization");
   for (const option of choices.filter(option => option.review.manifest.engine === "asr")) {
     assert.equal(option.review.manifest.backend?.id, "sherpa-onnx-transducer");
   }

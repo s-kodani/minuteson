@@ -316,6 +316,10 @@ impl Storage {
             plan.replacement = intent.expected.target.clone();
         }
         if let Some(num_speakers) = intent.num_speakers {
+            // 人数を指定できないモデルは、工程を作る前に断る。
+            if let Some(sherpa) = &plan.sherpa {
+                sherpa.validate_settings(Some(num_speakers))?;
+            }
             let source = self.recorded_analysis_input(intent.meeting_id)?.0;
             plan.speaker_counts_manifest = Some(source.manifest_hash);
             plan.speaker_counts = vec![mon_core::job::TrackSettings {

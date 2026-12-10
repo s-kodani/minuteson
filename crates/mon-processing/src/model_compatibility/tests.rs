@@ -60,6 +60,7 @@ fn fixture(engine: Engine, script: Option<&[Step]>) -> Fixture {
                 window_shift_milli: 500,
                 min_duration_on_ms: 300,
                 min_duration_off_ms: 500,
+                backend: None,
             };
             vec![Step::Stdout {
                 text: format!("{}\nStarted\n", config.expected_header(None)),

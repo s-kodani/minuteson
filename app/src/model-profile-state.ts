@@ -69,10 +69,10 @@ function settingsEntries(value: ModelSettings): [string, unknown][] {
   const vad = "vadOptions" in value.settings ? value.settings.vadOptions : undefined;
   if (vad !== undefined) checkedVadOptions(vad);
   if (entries.length !== keys[value.engine].length + Number(vad !== undefined) + Number("backend" in value.settings) || keys[value.engine].some(k => !Object.hasOwn(value.settings, k))) fail();
-  if (entries.some(([k, v]) => (k === "backend" || k === "vadOptions") && ["whisper.cpp", "asr"].includes(value.engine) ? false : fileKeys.includes(k)
+  if (entries.some(([k, v]) => (k === "backend" || k === "vadOptions") && ["whisper.cpp", "asr"].includes(value.engine) ? false : k === "backend" && value.engine === "sherpa-onnx" ? typeof v !== "string" || !v : fileKeys.includes(k)
     ? (k === "runtimeLibraryPaths" ? !Array.isArray(v) || v.some(p => typeof p !== "string") : k === "vadModelPath" && v === null ? false : typeof v !== "string")
     : k === "useGpu" ? typeof v !== "boolean" : typeof v !== "number" || !Number.isSafeInteger(v) || v < 0)) fail();
-  if ("backend" in value.settings && value.settings.backend !== undefined) {
+  if (value.engine !== "sherpa-onnx" && "backend" in value.settings && value.settings.backend !== undefined) {
     const b = value.settings.backend;
     if (!b || typeof b.id !== "string" || !b.id || typeof b.files !== "object" || !b.files || Array.isArray(b.files)
       || Object.values(b.files).some(path => typeof path !== "string" || !path || path.length > 4096 || path.includes("\0"))) fail();

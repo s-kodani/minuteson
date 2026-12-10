@@ -1220,6 +1220,465 @@
             "notices/onnxruntime-ThirdPartyNotices.txt"
           ],
           "backendFiles": {}
+        },
+        "nemo-speech-031-nemotron3-diar-q8-titanet-small": {
+          "files": [
+            {
+              "relativePath": "lib/libnemo_speech_asr_c.2.dylib",
+              "role": "executable",
+              "expectedSize": 112000,
+              "expectedHash": "f0cc7becb5a68905f3d75b43afb63f7c597aa9d57eabd30d18e81dca41f858d9"
+            },
+            {
+              "relativePath": "lib/libggml-base.0.dylib",
+              "role": "runtime_library",
+              "expectedSize": 725152,
+              "expectedHash": "38c4380d3ddc9faca32b15b91c878b5da89af63270ed2ce2e33fd73ef601cf67"
+            },
+            {
+              "relativePath": "lib/libggml-blas.0.dylib",
+              "role": "runtime_library",
+              "expectedSize": 72896,
+              "expectedHash": "8b66e983da6952342e7e4e70062897dafe3e06696545a0910cf775417d6d3384"
+            },
+            {
+              "relativePath": "lib/libggml-cpu.0.dylib",
+              "role": "runtime_library",
+              "expectedSize": 967808,
+              "expectedHash": "84dce88e2cee84c8cec546fb508f536438fc01f73ee83bc423227b2555e8cf63"
+            },
+            {
+              "relativePath": "lib/libggml-metal.0.dylib",
+              "role": "runtime_library",
+              "expectedSize": 2178560,
+              "expectedHash": "abf8143d5d986d0263225d5883a0ad00b724bd73cc5ca988b5d49db1f4d0a786"
+            },
+            {
+              "relativePath": "lib/libggml.0.dylib",
+              "role": "runtime_library",
+              "expectedSize": 75024,
+              "expectedHash": "7204eb88974620d3c5ca4b89b4c7d63dc22319ddb7c28a5fcc90a65a0d7d55f6"
+            },
+            {
+              "relativePath": "lib/libllama-common.0.dylib",
+              "role": "runtime_library",
+              "expectedSize": 3520960,
+              "expectedHash": "42d38ba7c9bfdccf265778bbb56c3afe2e55fa51b37bdbd1c3d19cae9491a90a"
+            },
+            {
+              "relativePath": "lib/libllama.0.dylib",
+              "role": "runtime_library",
+              "expectedSize": 2686592,
+              "expectedHash": "4ad06196c0a655ad742a9b697fdeff4118c863ddabafe3d9369166aa57f7e4b2"
+            },
+            {
+              "relativePath": "lib/libnemo_speech_asr.dylib",
+              "role": "runtime_library",
+              "expectedSize": 1550144,
+              "expectedHash": "faa24015877d09061dad42696acceae452529f0d12f590c0ead2ca6883b99bc5"
+            },
+            {
+              "relativePath": "lib/libnemo_speech_speechlm.dylib",
+              "role": "runtime_library",
+              "expectedSize": 1380368,
+              "expectedHash": "f9c8c11cd606eae647aac7d8c4f7b20f480eb1f28f2893e9f4a157e7bd52d930"
+            },
+            {
+              "relativePath": "lib/libnemo_speech_text_normalization.dylib",
+              "role": "runtime_library",
+              "expectedSize": 3107872,
+              "expectedHash": "fc1c6a4b2e6cf5fbceff17789e1fa338533f98965734b6cdb66df7123ef0f5b3"
+            },
+            {
+              "relativePath": "lib/libonnxruntime.dylib",
+              "role": "runtime_library",
+              "expectedSize": 28775120,
+              "expectedHash": "3567d114f7299d559993e536d605a6f46d7bc9d2542004accc80ee9bf5457f0b"
+            },
+            {
+              "relativePath": "lib/libsherpa-onnx-c-api.dylib",
+              "role": "runtime_library",
+              "expectedSize": 2999920,
+              "expectedHash": "ae729669633008692c670d4e4c942db7ea5bdc38abc2f479516062d48849e9d1"
+            },
+            {
+              "relativePath": "notices/nemo-speech-LICENSE.txt",
+              "role": "notice",
+              "expectedSize": 12238,
+              "expectedHash": "eaaca34b26b27c7be5a5099a0b9ddf9913f2db0aa96f6d5854435f2916d6fdc3"
+            },
+            {
+              "relativePath": "notices/nemo-speech-NOTICE.txt",
+              "role": "notice",
+              "expectedSize": 233,
+              "expectedHash": "d5ea773d67035e676503579ecf7d5836a124649d7fe99d59ec3c50cd101e1a80"
+            },
+            {
+              "relativePath": "notices/nemo-speech-THIRD_PARTY_NOTICES.md",
+              "role": "notice",
+              "expectedSize": 15644,
+              "expectedHash": "209012f6c9cef085efc58ebf3609d502eb8446db4580bd5267fa36b285b23d4f"
+            },
+            {
+              "relativePath": "notices/nemo-speech-cpp-httplib-LICENSE.txt",
+              "role": "notice",
+              "expectedSize": 1075,
+              "expectedHash": "4b45cbe16d7b71b89ae6127e26e0d90a029198ca5e958ad8e3d0b8bbed364d8b"
+            },
+            {
+              "relativePath": "notices/nemo-speech-ggml-llama.cpp-LICENSE.txt",
+              "role": "notice",
+              "expectedSize": 1078,
+              "expectedHash": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d"
+            },
+            {
+              "relativePath": "notices/nemo-speech-miniaudio-LICENSE.txt",
+              "role": "notice",
+              "expectedSize": 2598,
+              "expectedHash": "bde09ed161fef45da2194cba70601aab33ca6fdfe6eed2e3d95efd15b48561f9"
+            },
+            {
+              "relativePath": "notices/nemo-speech-openfst-COPYING.txt",
+              "role": "notice",
+              "expectedSize": 559,
+              "expectedHash": "dd0c6c9378a98b6a0e96b559b285c8506434fe2691eeeef151e8a8c1c492778e"
+            },
+            {
+              "relativePath": "notices/nemo-speech-protobuf-LICENSE.txt",
+              "role": "notice",
+              "expectedSize": 1732,
+              "expectedHash": "6e5e117324afd944dcf67f36cf329843bc1a92229a8cd9bb573d7a83130fea7d"
+            },
+            {
+              "relativePath": "notices/nemo-speech-re2-LICENSE.txt",
+              "role": "notice",
+              "expectedSize": 1558,
+              "expectedHash": "6040cda75d90b1738292a631d89934c411ef7ffd543c4d6a1b7edfc8edf29449"
+            },
+            {
+              "relativePath": "notices/nemo-speech-sentencepiece-LICENSE.txt",
+              "role": "notice",
+              "expectedSize": 11358,
+              "expectedHash": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+            },
+            {
+              "relativePath": "notices/nemo-speech-abseil-LICENSE.txt",
+              "role": "notice",
+              "expectedSize": 11365,
+              "expectedHash": "d3e2f59e1d71176dfdb555ece6a41f7a5aa0f52ff21211010ace314f57695f6b"
+            },
+            {
+              "relativePath": "notices/nemo-speech-darts-clone-LICENSE.txt",
+              "role": "notice",
+              "expectedSize": 1481,
+              "expectedHash": "155f59997298ee336602c49f9c1110f268ac394ca2197eb02647a3555935ad52"
+            },
+            {
+              "relativePath": "notices/nemo-speech-sparrowhawk-LICENSE.txt",
+              "role": "notice",
+              "expectedSize": 11358,
+              "expectedHash": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+            }
+          ],
+          "sources": [
+            {
+              "relativePath": "lib/libnemo_speech_asr_c.2.dylib",
+              "url": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-macos-aarch64-metal.tar.gz",
+              "archive": {
+                "format": "tar",
+                "expectedSize": 7251038,
+                "expectedHash": "97f776f7dfb2c17c591105b1fab5125908ce7ac235d8d34fe0193e47595df326",
+                "memberPath": "nemo-speech-0.3.1-macos-aarch64-metal/lib/libnemo_speech_asr_c.2.dylib"
+              }
+            },
+            {
+              "relativePath": "lib/libggml-base.0.dylib",
+              "url": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-macos-aarch64-metal.tar.gz",
+              "archive": {
+                "format": "tar",
+                "expectedSize": 7251038,
+                "expectedHash": "97f776f7dfb2c17c591105b1fab5125908ce7ac235d8d34fe0193e47595df326",
+                "memberPath": "nemo-speech-0.3.1-macos-aarch64-metal/lib/libggml-base.0.25.1.dylib"
+              }
+            },
+            {
+              "relativePath": "lib/libggml-blas.0.dylib",
+              "url": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-macos-aarch64-metal.tar.gz",
+              "archive": {
+                "format": "tar",
+                "expectedSize": 7251038,
+                "expectedHash": "97f776f7dfb2c17c591105b1fab5125908ce7ac235d8d34fe0193e47595df326",
+                "memberPath": "nemo-speech-0.3.1-macos-aarch64-metal/lib/libggml-blas.0.25.1.dylib"
+              }
+            },
+            {
+              "relativePath": "lib/libggml-cpu.0.dylib",
+              "url": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-macos-aarch64-metal.tar.gz",
+              "archive": {
+                "format": "tar",
+                "expectedSize": 7251038,
+                "expectedHash": "97f776f7dfb2c17c591105b1fab5125908ce7ac235d8d34fe0193e47595df326",
+                "memberPath": "nemo-speech-0.3.1-macos-aarch64-metal/lib/libggml-cpu.0.25.1.dylib"
+              }
+            },
+            {
+              "relativePath": "lib/libggml-metal.0.dylib",
+              "url": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-macos-aarch64-metal.tar.gz",
+              "archive": {
+                "format": "tar",
+                "expectedSize": 7251038,
+                "expectedHash": "97f776f7dfb2c17c591105b1fab5125908ce7ac235d8d34fe0193e47595df326",
+                "memberPath": "nemo-speech-0.3.1-macos-aarch64-metal/lib/libggml-metal.0.25.1.dylib"
+              }
+            },
+            {
+              "relativePath": "lib/libggml.0.dylib",
+              "url": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-macos-aarch64-metal.tar.gz",
+              "archive": {
+                "format": "tar",
+                "expectedSize": 7251038,
+                "expectedHash": "97f776f7dfb2c17c591105b1fab5125908ce7ac235d8d34fe0193e47595df326",
+                "memberPath": "nemo-speech-0.3.1-macos-aarch64-metal/lib/libggml.0.25.1.dylib"
+              }
+            },
+            {
+              "relativePath": "lib/libllama-common.0.dylib",
+              "url": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-macos-aarch64-metal.tar.gz",
+              "archive": {
+                "format": "tar",
+                "expectedSize": 7251038,
+                "expectedHash": "97f776f7dfb2c17c591105b1fab5125908ce7ac235d8d34fe0193e47595df326",
+                "memberPath": "nemo-speech-0.3.1-macos-aarch64-metal/lib/libllama-common.0.5.0.dylib"
+              }
+            },
+            {
+              "relativePath": "lib/libllama.0.dylib",
+              "url": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-macos-aarch64-metal.tar.gz",
+              "archive": {
+                "format": "tar",
+                "expectedSize": 7251038,
+                "expectedHash": "97f776f7dfb2c17c591105b1fab5125908ce7ac235d8d34fe0193e47595df326",
+                "memberPath": "nemo-speech-0.3.1-macos-aarch64-metal/lib/libllama.0.5.0.dylib"
+              }
+            },
+            {
+              "relativePath": "lib/libnemo_speech_asr.dylib",
+              "url": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-macos-aarch64-metal.tar.gz",
+              "archive": {
+                "format": "tar",
+                "expectedSize": 7251038,
+                "expectedHash": "97f776f7dfb2c17c591105b1fab5125908ce7ac235d8d34fe0193e47595df326",
+                "memberPath": "nemo-speech-0.3.1-macos-aarch64-metal/lib/libnemo_speech_asr.dylib"
+              }
+            },
+            {
+              "relativePath": "lib/libnemo_speech_speechlm.dylib",
+              "url": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-macos-aarch64-metal.tar.gz",
+              "archive": {
+                "format": "tar",
+                "expectedSize": 7251038,
+                "expectedHash": "97f776f7dfb2c17c591105b1fab5125908ce7ac235d8d34fe0193e47595df326",
+                "memberPath": "nemo-speech-0.3.1-macos-aarch64-metal/lib/libnemo_speech_speechlm.dylib"
+              }
+            },
+            {
+              "relativePath": "lib/libnemo_speech_text_normalization.dylib",
+              "url": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-macos-aarch64-metal.tar.gz",
+              "archive": {
+                "format": "tar",
+                "expectedSize": 7251038,
+                "expectedHash": "97f776f7dfb2c17c591105b1fab5125908ce7ac235d8d34fe0193e47595df326",
+                "memberPath": "nemo-speech-0.3.1-macos-aarch64-metal/lib/libnemo_speech_text_normalization.dylib"
+              }
+            },
+            {
+              "relativePath": "lib/libonnxruntime.dylib",
+              "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-v1.13.8-osx-arm64-shared-no-tts.tar.bz2",
+              "archive": {
+                "format": "tar",
+                "expectedSize": 18252168,
+                "expectedHash": "91b96512c4fa1960f8a9ed5360a6c8dda53a4b5015d0590244f14086a234557a",
+                "memberPath": "sherpa-onnx-v1.13.8-osx-arm64-shared-no-tts/lib/libonnxruntime.dylib"
+              }
+            },
+            {
+              "relativePath": "lib/libsherpa-onnx-c-api.dylib",
+              "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-v1.13.8-osx-arm64-shared-no-tts.tar.bz2",
+              "archive": {
+                "format": "tar",
+                "expectedSize": 18252168,
+                "expectedHash": "91b96512c4fa1960f8a9ed5360a6c8dda53a4b5015d0590244f14086a234557a",
+                "memberPath": "sherpa-onnx-v1.13.8-osx-arm64-shared-no-tts/lib/libsherpa-onnx-c-api.dylib"
+              }
+            },
+            {
+              "relativePath": "notices/nemo-speech-LICENSE.txt",
+              "url": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-macos-aarch64-metal.tar.gz",
+              "archive": {
+                "format": "tar",
+                "expectedSize": 7251038,
+                "expectedHash": "97f776f7dfb2c17c591105b1fab5125908ce7ac235d8d34fe0193e47595df326",
+                "memberPath": "nemo-speech-0.3.1-macos-aarch64-metal/share/licenses/nemo-speech/LICENSE"
+              }
+            },
+            {
+              "relativePath": "notices/nemo-speech-NOTICE.txt",
+              "url": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-macos-aarch64-metal.tar.gz",
+              "archive": {
+                "format": "tar",
+                "expectedSize": 7251038,
+                "expectedHash": "97f776f7dfb2c17c591105b1fab5125908ce7ac235d8d34fe0193e47595df326",
+                "memberPath": "nemo-speech-0.3.1-macos-aarch64-metal/share/licenses/nemo-speech/NOTICE"
+              }
+            },
+            {
+              "relativePath": "notices/nemo-speech-THIRD_PARTY_NOTICES.md",
+              "url": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-macos-aarch64-metal.tar.gz",
+              "archive": {
+                "format": "tar",
+                "expectedSize": 7251038,
+                "expectedHash": "97f776f7dfb2c17c591105b1fab5125908ce7ac235d8d34fe0193e47595df326",
+                "memberPath": "nemo-speech-0.3.1-macos-aarch64-metal/share/licenses/nemo-speech/THIRD_PARTY_NOTICES.md"
+              }
+            },
+            {
+              "relativePath": "notices/nemo-speech-cpp-httplib-LICENSE.txt",
+              "url": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-macos-aarch64-metal.tar.gz",
+              "archive": {
+                "format": "tar",
+                "expectedSize": 7251038,
+                "expectedHash": "97f776f7dfb2c17c591105b1fab5125908ce7ac235d8d34fe0193e47595df326",
+                "memberPath": "nemo-speech-0.3.1-macos-aarch64-metal/share/licenses/nemo-speech/third_party/cpp-httplib/LICENSE"
+              }
+            },
+            {
+              "relativePath": "notices/nemo-speech-ggml-llama.cpp-LICENSE.txt",
+              "url": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-macos-aarch64-metal.tar.gz",
+              "archive": {
+                "format": "tar",
+                "expectedSize": 7251038,
+                "expectedHash": "97f776f7dfb2c17c591105b1fab5125908ce7ac235d8d34fe0193e47595df326",
+                "memberPath": "nemo-speech-0.3.1-macos-aarch64-metal/share/licenses/nemo-speech/third_party/ggml/LICENSE"
+              }
+            },
+            {
+              "relativePath": "notices/nemo-speech-miniaudio-LICENSE.txt",
+              "url": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-macos-aarch64-metal.tar.gz",
+              "archive": {
+                "format": "tar",
+                "expectedSize": 7251038,
+                "expectedHash": "97f776f7dfb2c17c591105b1fab5125908ce7ac235d8d34fe0193e47595df326",
+                "memberPath": "nemo-speech-0.3.1-macos-aarch64-metal/share/licenses/nemo-speech/third_party/miniaudio/LICENSE"
+              }
+            },
+            {
+              "relativePath": "notices/nemo-speech-openfst-COPYING.txt",
+              "url": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-macos-aarch64-metal.tar.gz",
+              "archive": {
+                "format": "tar",
+                "expectedSize": 7251038,
+                "expectedHash": "97f776f7dfb2c17c591105b1fab5125908ce7ac235d8d34fe0193e47595df326",
+                "memberPath": "nemo-speech-0.3.1-macos-aarch64-metal/share/licenses/nemo-speech/third_party/openfst/COPYING"
+              }
+            },
+            {
+              "relativePath": "notices/nemo-speech-protobuf-LICENSE.txt",
+              "url": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-macos-aarch64-metal.tar.gz",
+              "archive": {
+                "format": "tar",
+                "expectedSize": 7251038,
+                "expectedHash": "97f776f7dfb2c17c591105b1fab5125908ce7ac235d8d34fe0193e47595df326",
+                "memberPath": "nemo-speech-0.3.1-macos-aarch64-metal/share/licenses/nemo-speech/third_party/protobuf/LICENSE"
+              }
+            },
+            {
+              "relativePath": "notices/nemo-speech-re2-LICENSE.txt",
+              "url": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-macos-aarch64-metal.tar.gz",
+              "archive": {
+                "format": "tar",
+                "expectedSize": 7251038,
+                "expectedHash": "97f776f7dfb2c17c591105b1fab5125908ce7ac235d8d34fe0193e47595df326",
+                "memberPath": "nemo-speech-0.3.1-macos-aarch64-metal/share/licenses/nemo-speech/third_party/re2/LICENSE"
+              }
+            },
+            {
+              "relativePath": "notices/nemo-speech-sentencepiece-LICENSE.txt",
+              "url": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-macos-aarch64-metal.tar.gz",
+              "archive": {
+                "format": "tar",
+                "expectedSize": 7251038,
+                "expectedHash": "97f776f7dfb2c17c591105b1fab5125908ce7ac235d8d34fe0193e47595df326",
+                "memberPath": "nemo-speech-0.3.1-macos-aarch64-metal/share/licenses/nemo-speech/third_party/sentencepiece/LICENSE"
+              }
+            },
+            {
+              "relativePath": "notices/nemo-speech-abseil-LICENSE.txt",
+              "url": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-macos-aarch64-metal.tar.gz",
+              "archive": {
+                "format": "tar",
+                "expectedSize": 7251038,
+                "expectedHash": "97f776f7dfb2c17c591105b1fab5125908ce7ac235d8d34fe0193e47595df326",
+                "memberPath": "nemo-speech-0.3.1-macos-aarch64-metal/share/licenses/nemo-speech/third_party/sentencepiece/absl-LICENSE"
+              }
+            },
+            {
+              "relativePath": "notices/nemo-speech-darts-clone-LICENSE.txt",
+              "url": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-macos-aarch64-metal.tar.gz",
+              "archive": {
+                "format": "tar",
+                "expectedSize": 7251038,
+                "expectedHash": "97f776f7dfb2c17c591105b1fab5125908ce7ac235d8d34fe0193e47595df326",
+                "memberPath": "nemo-speech-0.3.1-macos-aarch64-metal/share/licenses/nemo-speech/third_party/sentencepiece/darts-clone-LICENSE"
+              }
+            },
+            {
+              "relativePath": "notices/nemo-speech-sparrowhawk-LICENSE.txt",
+              "url": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-macos-aarch64-metal.tar.gz",
+              "archive": {
+                "format": "tar",
+                "expectedSize": 7251038,
+                "expectedHash": "97f776f7dfb2c17c591105b1fab5125908ce7ac235d8d34fe0193e47595df326",
+                "memberPath": "nemo-speech-0.3.1-macos-aarch64-metal/share/licenses/nemo-speech/third_party/sparrowhawk/LICENSE"
+              }
+            }
+          ],
+          "order": [
+            "lib/libnemo_speech_asr_c.2.dylib",
+            "lib/libggml-base.0.dylib",
+            "lib/libggml-blas.0.dylib",
+            "lib/libggml-cpu.0.dylib",
+            "lib/libggml-metal.0.dylib",
+            "lib/libggml.0.dylib",
+            "lib/libllama-common.0.dylib",
+            "lib/libllama.0.dylib",
+            "lib/libnemo_speech_asr.dylib",
+            "lib/libnemo_speech_speechlm.dylib",
+            "lib/libnemo_speech_text_normalization.dylib",
+            "lib/libonnxruntime.dylib",
+            "lib/libsherpa-onnx-c-api.dylib",
+            "models/diarization.gguf",
+            "models/embedding.onnx",
+            "notices/Nemotron-OpenMDW-1.1.txt",
+            "notices/Nemotron-model-card.md",
+            "notices/NeMo-Apache-2.0.txt",
+            "notices/sherpa-Apache-2.0.txt",
+            "notices/onnxruntime-MIT.txt",
+            "notices/onnxruntime-ThirdPartyNotices.txt",
+            "notices/nemo-speech-LICENSE.txt",
+            "notices/nemo-speech-NOTICE.txt",
+            "notices/nemo-speech-THIRD_PARTY_NOTICES.md",
+            "notices/nemo-speech-cpp-httplib-LICENSE.txt",
+            "notices/nemo-speech-ggml-llama.cpp-LICENSE.txt",
+            "notices/nemo-speech-miniaudio-LICENSE.txt",
+            "notices/nemo-speech-openfst-COPYING.txt",
+            "notices/nemo-speech-protobuf-LICENSE.txt",
+            "notices/nemo-speech-re2-LICENSE.txt",
+            "notices/nemo-speech-sentencepiece-LICENSE.txt",
+            "notices/nemo-speech-abseil-LICENSE.txt",
+            "notices/nemo-speech-darts-clone-LICENSE.txt",
+            "notices/nemo-speech-sparrowhawk-LICENSE.txt"
+          ],
+          "backendFiles": {}
         }
       }
     },

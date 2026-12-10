@@ -7,7 +7,7 @@ const controller = () => new ConfirmationController<object, object>();
 test("speaker selection remains editable only until acceptance and the latest choice is frozen exactly once", async () => {
   const c = controller(); const selected: (number | null)[] = []; const accepted: (number | null | undefined)[] = [];
   let release!: () => void;
-  const result = c.request({}, null, null, { ...options(async value => { accepted.push(value); await new Promise<void>(resolve => { release = resolve; }); }), speakerCount: null, onSpeakerCountChange: value => selected.push(value) });
+  const result = c.request({}, null, null, { ...options(async value => { accepted.push(value); await new Promise<void>(resolve => { release = resolve; }); }), speakerCount: null, speakerCountMax: 50, onSpeakerCountChange: value => selected.push(value) });
   const id = c.getSnapshot()!.id;
   for (const invalid of [0, 51, 1.5, NaN]) c.setSpeakerCount(id, invalid);
   c.setSpeakerCount(id, 50); assert.equal(c.getSnapshot()!.speakerCount, 50);
@@ -20,11 +20,18 @@ test("speaker selection remains editable only until acceptance and the latest ch
 });
 test("cancelled speaker selection can be reused without starting work and automatic is explicit null", async () => {
   const c = controller(); let count: number | null = null; const accepted: (number | null | undefined)[] = [];
-  const request = () => c.request({}, null, null, { ...options(async value => { accepted.push(value); }), speakerCount: count, onSpeakerCountChange: value => { count = value; } });
+  const request = () => c.request({}, null, null, { ...options(async value => { accepted.push(value); }), speakerCount: count, speakerCountMax: 50, onSpeakerCountChange: value => { count = value; } });
   const cancelled = request(); c.setSpeakerCount(c.getSnapshot()!.id, 4); c.cancel(c.getSnapshot()!.id);
   assert.equal(await cancelled, "cancelled"); assert.deepEqual(accepted, []);
   const again = request(); assert.equal(c.getSnapshot()!.speakerCount, 4); c.setSpeakerCount(c.getSnapshot()!.id, null);
   await c.execute(c.getSnapshot()!.id); assert.equal(await again, "completed"); assert.deepEqual(accepted, [null]);
+});
+test("speaker selection never exceeds the limit that the model declares", () => {
+  const c = controller();
+  void c.request({}, null, null, { ...options(async () => {}), speakerCount: null, speakerCountMax: 8 });
+  const id = c.getSnapshot()!.id;
+  c.setSpeakerCount(id, 9); assert.equal(c.getSnapshot()!.speakerCount, null);
+  c.setSpeakerCount(id, 8); assert.equal(c.getSnapshot()!.speakerCount, 8);
 });
 test("explicit edit cancellation settles as cancelled without reporting completed or unknown work",async()=>{
   const c=controller();let errors=0;

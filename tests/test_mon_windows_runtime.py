@@ -64,7 +64,7 @@ class WindowsRuntimeRedistributableTests(unittest.TestCase):
             self.enterContext(patch.object(runtime, 'visual_cpp_redistributable', return_value=root/'VC/Redist/MSVC/test/x64/Microsoft.VC143.CRT'))
             unsigned = self.enterContext(patch.object(runtime, 'verify_unsigned_continuous_vad_libraries'))
             record = self.enterContext(patch.object(runtime, 'record_continuous_vad'))
-            with patch.dict(sys.modules,modules),patch.object(runtime,'os',SimpleNamespace(name='nt')),patch.object(runtime,'CACHE',root),patch.object(runtime,'PACKAGE',package),patch.object(runtime,'visual_cpp_runtime_files',return_value={}),patch.object(runtime,'build_whisper'),patch.object(runtime,'upstream_engines'),patch.object(runtime,'catalog'),patch.object(runtime,'build_embedding'):
+            with patch.dict(sys.modules,modules),patch.object(runtime,'os',SimpleNamespace(name='nt')),patch.object(runtime,'CACHE',root),patch.object(runtime,'PACKAGE',package),patch.object(runtime,'visual_cpp_runtime_files',return_value={}),patch.object(runtime,'build_whisper'),patch.object(runtime,'upstream_engines'),patch.object(runtime,'catalog'),patch.object(runtime,'build_embedding'),patch.object(runtime,'build_diarization'):
                 runtime.main()
             self.assertEqual(len(destinations),2)
             unsigned.assert_called_once_with(destinations[0])
@@ -140,13 +140,24 @@ class WindowsRuntimeRedistributableTests(unittest.TestCase):
                     z.writestr(name,b'fixed '+name.encode())
             with tarfile.open(sherpa,'w') as tar:
                 data=b'sherpa';entry=tarfile.TarInfo('sherpa/sherpa-onnx-offline-speaker-diarization.exe');entry.size=len(data);tar.addfile(entry,io.BytesIO(data))
+            nemo=root/'nemo.zip';unused=('nemo-speech.exe','nemo_speech_tts.dll','nemo_speech_nmt.dll','nemo_speech_nmt_c.dll','msvcp140_1.dll')
+            with zipfile.ZipFile(nemo,'w') as z:
+                prefix='nemo-speech-0.3.1-windows-x86_64-vulkan/'
+                for name in (*runtime.NEMO_NATIVE_FILES,*unused):
+                    z.writestr(prefix+'bin/'+name,b'fixed '+name.encode())
+                for member in runtime.NEMO_NOTICES.values():
+                    z.writestr(prefix+'share/licenses/nemo-speech/'+member,b'license '+member.encode())
+            (package/'nemo').mkdir()
+            (package/'nemo/nemo-speech.exe').write_bytes(b'stale')
             def acquire(url,*_):
                 self.assertNotIn('/b11533/',url)
-                return archive if '/llama.cpp/' in url else sherpa
+                return archive if '/llama.cpp/' in url else nemo if '/NeMo-Speech.cpp/' in url else sherpa
             with patch.object(runtime,'PACKAGE',package),patch.object(runtime,'acquire',side_effect=acquire):
                 runtime.upstream_engines()
             self.assertEqual({p.relative_to(package/'llama').as_posix() for p in (package/'llama').rglob('*') if p.is_file()},{'llama-completion.exe','ggml-base.dll','notices/llama-MIT.txt'})
             self.assertEqual((package/'llama/llama-completion.exe').read_bytes(),b'fixed llama-completion.exe')
+            self.assertEqual({p.relative_to(package/'nemo').as_posix() for p in (package/'nemo').rglob('*') if p.is_file()},
+                             {*runtime.NEMO_NATIVE_FILES,*('notices/'+name for name in runtime.NEMO_NOTICES)})
 
     def test_failure_in_new_staging_preserves_published_package(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -252,10 +263,11 @@ class WindowsRuntimeRedistributableTests(unittest.TestCase):
         with patch.object(runtime.os, 'name', 'nt'), patch.object(runtime, 'PACKAGE', package), \
                 patch.object(runtime, 'visual_cpp_runtime_files', side_effect=ValueError('missing VC runtime')), \
                 patch.object(runtime, 'build_whisper') as whisper, patch.object(runtime, 'upstream_engines') as upstream, \
-                patch.object(runtime, 'catalog') as catalog, patch.object(runtime, 'build_embedding') as embedding:
+                patch.object(runtime, 'catalog') as catalog, patch.object(runtime, 'build_embedding') as embedding, \
+                patch.object(runtime, 'build_diarization') as diarization:
             with self.assertRaisesRegex(ValueError, 'missing VC runtime'):
                 runtime.main()
-        for build in (whisper, upstream, catalog, embedding):
+        for build in (whisper, upstream, catalog, embedding, diarization):
             build.assert_not_called()
         self.assertEqual(list(package.iterdir()), [previous])
         self.assertEqual(previous.read_bytes(), b'previous verified runtime')
@@ -290,6 +302,18 @@ class WindowsRuntimeRedistributableTests(unittest.TestCase):
         for engine, name in executables.items():
             (package / engine).mkdir(parents=True)
             (package / engine / name).write_bytes(engine.encode())
+        for name in runtime.NEMO_SHERPA_DLLS:
+            (package / 'sherpa' / name).write_bytes(('sherpa:' + name).encode())
+        policy = json.loads((ROOT / 'app/model-catalog/model-license-policy.json').read_text(encoding='utf8'))
+        (package / 'nemo/notices').mkdir(parents=True)
+        for name in runtime.NEMO_NATIVE_FILES:
+            (package / 'nemo' / name).write_bytes(('nemo:' + name).encode())
+        for name in runtime.NEMO_NOTICES:
+            # Every packaged notice must have a bundled original in the policy.
+            record = next(n for n in policy['notices'] if n['name'] == name
+                          and n['sourceUrl'] == runtime.NEMO_SPEECH[0])
+            (package / 'nemo/notices' / name).write_bytes(
+                (ROOT / 'third-party/model-licenses' / record['file']).read_bytes())
         notice_root = self.native_notice_fixture(package)
         with patch.object(runtime, 'PACKAGE', package), patch.object(runtime, 'ROOT', notice_root), patch.object(runtime, 'sign') as sign:
             runtime.catalog(payload)
@@ -305,6 +329,30 @@ class WindowsRuntimeRedistributableTests(unittest.TestCase):
             self.assertFalse(any(name.startswith('llama11960/') for name in archive.getnames()))
         self.assertFalse((package / 'runtime-index.json').exists())
         choices = json.loads((package / 'catalog.json').read_text(encoding='utf8'))
+        signed = {call.args[0] for call in sign.call_args_list}
+        self.assertFalse({package / 'nemo' / name for name in runtime.NEMO_MICROSOFT_DLLS} & signed)
+        self.assertIn(package / 'nemo/nemo_speech_asr_c.dll', signed)
+        nemo, = [c for c in choices if c['id'] == 'windows-nemo-speech-031-nemotron3-diar-q8-titanet-small']
+        self.assertEqual(nemo['label'], 'Nemotron 3 Diarization + TitaNet small')
+        self.assertEqual(nemo['recipe']['manifest']['backend'], dict(id=runtime.NEMO_BACKEND, files={}))
+        files = {f['relativePath']: f for f in nemo['recipe']['manifest']['files']}
+        members = {s['relativePath']: s['archive']['memberPath']
+                   for s in nemo['recipe']['sources'] if s['url'] == runtime.URI}
+        self.assertEqual(files['nemo_speech_asr_c.dll']['role'], 'executable')
+        self.assertEqual({path for path, f in files.items() if f['role'] == 'runtime_library'},
+                         {*runtime.NEMO_NATIVE_FILES[1:], *runtime.NEMO_SHERPA_DLLS})
+        self.assertLessEqual(sum(f['role'] == 'runtime_library' for f in files.values()), 16)
+        for name in runtime.NEMO_SHERPA_DLLS:
+            self.assertEqual(members[name], 'sherpa/' + name)
+        self.assertFalse(any(path.endswith('.exe') for path in files))
+        # The app shows a model's terms only when every notice matches a bundled original.
+        originals = {(n['name'], n['sha256']) for n in policy['notices']}
+        for path, f in files.items():
+            if f['role'] == 'notice':
+                self.assertIn((path.removeprefix('notices/'), f['expectedHash']), originals, path)
+        with tarfile.open(package / 'runtime.tar') as archive:
+            self.assertFalse(any('nemo-speech.exe' in name or 'tts' in name or 'nmt' in name
+                                 for name in archive.getnames()))
         for choice in choices:
             manifest = choice['recipe']['manifest']
             if manifest['engine'] != 'llama.cpp':

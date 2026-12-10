@@ -102,7 +102,7 @@ mod tests {
     #[test]
     fn fixed_catalog_is_bounded_complete_and_review_only_with_notices() {
         let choices = options().unwrap();
-        assert_eq!(choices.len(), 8);
+        assert_eq!(choices.len(), 9);
         let mut ids = std::collections::BTreeSet::new();
         for choice in choices {
             assert!(ids.insert(choice.id.clone()));
@@ -151,6 +151,9 @@ mod tests {
                 "sherpa-1138-pyannote3-int8-titanet-small" => {
                     "b2ac4fcbd3527ffe7776601b28eb6198d922164cc383340cc67a9cec2e16ceb7"
                 }
+                "nemo-speech-031-nemotron3-diar-q8-titanet-small" => {
+                    "6af0cf05c41b09bfdb21c34f5b168d1b68645ecd1623fed5f1f305c4133c0b1c"
+                }
                 "llama-b11533-qwen3-8b-q4km" => {
                     "c66efebe9750cac5c8d51b3ea6131f70eba6d7cc38ce12923fb12c0d189904fc"
                 }
@@ -168,9 +171,11 @@ mod tests {
                 }
                 _ => panic!("unverified catalog choice"),
             };
-            let notices = match recipe.manifest.engine {
-                crate::model_inspection::Engine::Llama => 2,
-                crate::model_inspection::Engine::Sherpa => 5,
+            let notices = match (recipe.manifest.engine, &recipe.manifest.backend) {
+                (crate::model_inspection::Engine::Llama, None) => 2,
+                (crate::model_inspection::Engine::Sherpa, None) => 5,
+                // モデルの条件6件と、NeMo-Speech.cppの配布物に含まれる13件。
+                (crate::model_inspection::Engine::Sherpa, Some(_)) => 19,
                 _ => panic!("unverified catalog engine"),
             };
             assert_eq!(choice.review.recipe_hash, expected);

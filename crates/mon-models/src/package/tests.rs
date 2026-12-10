@@ -392,3 +392,44 @@ fn change_time_only_update_is_not_a_change_to_the_package_under_inspection() {
     std::fs::write(&path, b"other weights").unwrap();
     assert!(unchanged(&before, &mon_native::fs::symlink_metadata(&path).unwrap()).is_err());
 }
+
+#[test]
+fn only_a_speaker_diarization_package_may_name_a_diarization_backend() {
+    let backend = |id: &str| {
+        Some(mon_contracts::BackendManifest {
+            id: id.into(),
+            files: Default::default(),
+        })
+    };
+    let (_, sherpa) = fixture(Engine::Sherpa);
+    sherpa.validate(Target::MacosAarch64).unwrap();
+    // Omitted when absent: manifests written before backends keep their bytes.
+    assert!(!serde_json::to_string(&sherpa).unwrap().contains("backend"));
+    assert_eq!(
+        crate::compatibility::package_settings(&sherpa),
+        crate::compatibility::settings(Engine::Sherpa)
+    );
+    let mut nemo = sherpa.clone();
+    nemo.backend = backend(crate::engine::diarization::NEMO_SPEECH);
+    nemo.validate(Target::MacosAarch64).unwrap();
+    assert_eq!(
+        crate::compatibility::package_settings(&nemo)["protocol"],
+        "nemo-speech-rttm-v1"
+    );
+    let mut unknown = sherpa.clone();
+    unknown.backend = backend("unknown");
+    assert!(unknown.validate(Target::MacosAarch64).is_err());
+    let mut with_files = nemo.clone();
+    with_files
+        .backend
+        .as_mut()
+        .unwrap()
+        .files
+        .insert("extra".into(), "weights/seg.onnx".into());
+    assert!(with_files.validate(Target::MacosAarch64).is_err());
+    for engine in [Engine::Whisper, Engine::Llama] {
+        let (_, mut other) = fixture(engine);
+        other.backend = backend(crate::engine::diarization::NEMO_SPEECH);
+        assert!(other.validate(Target::MacosAarch64).is_err());
+    }
+}

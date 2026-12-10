@@ -45,6 +45,19 @@ test("high accuracy and both sherpa model roles keep all tuning values and show 
   assert.deepEqual(applicationChanges(p).find(c => c.key === "runtimeLibraryPaths")?.after, ["/app/models/lib.dylib"]);
   assert.throws(() => assertApplicationPreview({ ...p, after: { ...p.after, settings: { ...p.after.settings, clusterThresholdMilli: 900 } } } as ModelApplicationPreview, { ...entry, engine: "sherpa-onnx" }, "high_accuracy", { ...empty, name: "high_accuracy" }));
 });
+test("a speaker model with its own backend applies and switches back, keeping the saved tuning", () => {
+  const settings = { executablePath: "/app/models/sherpa", segmentationModelPath: "/app/models/seg.onnx", embeddingModelPath: "/app/models/emb.onnx", runtimeLibraryPaths: ["/app/models/lib.dylib"], threads: 6, clusterThresholdMilli: 700, windowShiftMilli: 400, minDurationOnMs: 200, minDurationOffMs: 600 };
+  const nemo = { ...settings, executablePath: "/app/models/nemo.dylib", segmentationModelPath: "/app/models/diarization.gguf", backend: "nemo-speech-diarization" };
+  const e = { ...entry, engine: "sherpa-onnx" as const };
+  for (const [from, to] of [[settings, nemo], [nemo, settings]]) {
+    const p: ModelApplicationPreview = { ...preview, before: { engine: "sherpa-onnx", settings: from }, after: { engine: "sherpa-onnx", settings: to } };
+    assert.doesNotThrow(() => assertApplicationPreview(p, e, "standard", empty));
+    assert.doesNotThrow(() => assertAppliedPreferences({ lockVersion: p.expectedPreferencesVersion + 1, payload: { standard: to, highAccuracy: settings } }, p));
+  }
+  for (const backend of ["", 1, { id: "nemo-speech-diarization", files: {} }]) {
+    assert.throws(() => assertApplicationPreview({ ...preview, before: { engine: "sherpa-onnx", settings }, after: { engine: "sherpa-onnx", settings: { ...nemo, backend } } } as ModelApplicationPreview, e, "standard", empty));
+  }
+});
 test("llama review retains seed context input and output budgets rather than CPU trial presets", () => {
   const settings = { executablePath: "", modelPath: "", threads: 5, contextTokens: 8192, predictionTokens: 512, gpuLayers: 2, seed: 777, promptBudget: 5000 };
   const p: ModelApplicationPreview = { ...preview, before: { engine: "llama.cpp", settings }, after: { engine: "llama.cpp", settings: { ...settings, executablePath: "/app/models/llama", modelPath: "/app/models/model.gguf" } } };

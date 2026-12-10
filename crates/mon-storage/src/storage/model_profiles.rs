@@ -158,6 +158,9 @@ impl Settings {
                             .ok_or("ランタイム配置パスを保存できません".into())
                     })
                     .collect::<Result<_, String>>()?;
+                // The merge strength stays saved even when the new backend does
+                // not use it, so switching back restores the previous choice.
+                p.backend = record.manifest.backend.as_ref().map(|b| b.id.clone());
                 Self::Sherpa(p)
             }
             Self::Llama(before) => {

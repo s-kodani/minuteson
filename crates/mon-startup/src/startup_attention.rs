@@ -367,6 +367,7 @@ impl Startup {
                         | "list_job_history"
                         | "get_asr_preferences"
                         | "get_asr_backends"
+                        | "get_diarization_backends"
                         | "get_diarization_preferences"
                         | "get_minutes_preferences"
                         | "get_minutes_prompt_preferences"

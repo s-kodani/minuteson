@@ -35,6 +35,8 @@ enum Configuration {
         window_shift_milli: u32,
         min_duration_on_ms: u32,
         min_duration_off_ms: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        backend: Option<String>,
     },
     #[serde(rename = "llama.cpp", rename_all = "camelCase")]
     Llama {
@@ -61,6 +63,7 @@ impl Configuration {
                 window_shift_milli: s.window_shift_milli,
                 min_duration_on_ms: s.min_duration_on_ms,
                 min_duration_off_ms: s.min_duration_off_ms,
+                backend: s.backend.clone(),
             },
             Settings::Llama(s) => Self::Llama {
                 threads: s.threads,
@@ -127,7 +130,9 @@ impl Configuration {
                 window_shift_milli,
                 min_duration_on_ms,
                 min_duration_off_ms,
+                backend,
             } => Settings::Sherpa(diarization_preferences::DiarizationEnginePreferences {
+                backend,
                 threads,
                 cluster_threshold_milli,
                 window_shift_milli,

@@ -57,5 +57,25 @@ async (page, capturePath, { approveModelLicense }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   check(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "automatic merge settings overflow the narrow viewport");
   results.push("lock state disables changes and reopening settings reloads the saved value in a narrow viewport");
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const unused = page.getByText("このモデルでは使いません", { exact: true });
+  check(await unused.count() === 0, "a model that uses the merge strength shows the unused notice");
+  const use = async id => {
+    await model.selectOption(`official:${id}`);
+    await page.locator(".model-selection-row").filter({ has: model }).getByRole("button", { name: /^(ダウンロードして使用|使用)$/u }).click();
+    await approveModelLicense();
+  };
+  await use("nemo-speech-031-nemotron3-diar-q8-titanet-small");
+  await unused.waitFor();
+  check(await cpu.isDisabled() && await apply.isDisabled(), "merge strength can be changed for a model that does not use it");
+  check(await cpu.inputValue() === "1300", "switching models changed the saved merge strength");
+  check(await page.getByRole("combobox", { name: "話者分離のCPU使用量", exact: true }).isEnabled(), "CPU usage became unavailable");
+  await page.screenshot({ path: "output/playwright/diarization-auto-relaxed/merge-unused.png" });
+  await use("sherpa-1138-pyannote3-eres2net-base");
+  await unused.waitFor({ state: "hidden" });
+  await page.waitForFunction(() => document.querySelector('select[aria-label="自動の話者統合"]')?.disabled === false);
+  check(await cpu.inputValue() === "1300", "the saved merge strength was not restored");
+  results.push("a model without merge strength disables the control with a reason and keeps the saved value for other models");
   return { passed: results.length, results };
 }
