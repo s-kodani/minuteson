@@ -6,7 +6,7 @@
     "previousSpeakerEmbeddingHashes": [
       "1a331345f04805badbb495c775a6ddffcdd1a732567d5ec8b3d5749e3c7a5e4b"
     ],
-    "description": "pyannote segmentation 3.0・3D-Speaker ERes2Net base。人数は通常自動推定です。品質・速度は正式評価前で、取得後にCPU動作確認と適用が必要です。",
+    "description": "pyannote segmentation 3.0・3D-Speaker ERes2Net base。人数は自動で推定します。",
     "group": "base",
     "recipeSchemaVersion": 4,
     "manifest": {
@@ -113,7 +113,7 @@
     "id": "sherpa-1138-pyannote3-int8-eres2net-base",
     "label": "Pyannote int8 + ERes2Net base",
     "speakerEmbeddingName": "3D-Speaker ERes2Net base",
-    "description": "pyannote segmentation 3.0 int8・3D-Speaker ERes2Net base。人数は通常自動推定です。品質・速度は正式評価前で、取得後にCPU動作確認と適用が必要です。",
+    "description": "pyannote segmentation 3.0 int8・3D-Speaker ERes2Net base。人数は自動で推定します。",
     "group": "base",
     "recipeSchemaVersion": 4,
     "manifest": {
@@ -225,7 +225,7 @@
       "tokenizer": "utf8_byte_bpe"
     },
     "label": "Qwen 3 8B · Q4_K_M",
-    "description": "Qwen 3 8B・Q4_K_M。非思考モードで議事録を生成します。品質・速度は正式評価前です。",
+    "description": "Qwen 3 8B・Q4_K_M。非思考モードで議事録を生成します。",
     "group": "base",
     "recipeSchemaVersion": 4,
     "manifest": {
@@ -291,7 +291,7 @@
       "tokenizer": "utf8_byte_bpe"
     },
     "label": "Qwen 3 4B · Q4_K_M",
-    "description": "Qwen 3 4B・Q4_K_M。非思考モードで議事録を生成します。品質・速度は正式評価前です。",
+    "description": "Qwen 3 4B・Q4_K_M。非思考モードで議事録を生成します。",
     "group": "base",
     "recipeSchemaVersion": 4,
     "manifest": {
@@ -357,7 +357,7 @@
       "tokenizer": "utf8_byte_bpe"
     },
     "label": "Qwen 3.5 4B · Q4_K_M",
-    "description": "Qwen 3.5 4B・Q4_K_M（Unsloth配布）。非思考モードで議事録を生成します。品質・速度は正式評価前です。",
+    "description": "Qwen 3.5 4B・Q4_K_M（Unsloth配布）。非思考モードで議事録を生成します。",
     "group": "base",
     "recipeSchemaVersion": 4,
     "manifest": {
@@ -423,7 +423,7 @@
       "tokenizer": "utf8_byte_bpe"
     },
     "label": "Qwen 3.5 9B · Q4_K_M",
-    "description": "Qwen 3.5 9B・Q4_K_M（Unsloth配布）。非思考モードで議事録を生成します。品質・速度は正式評価前です。",
+    "description": "Qwen 3.5 9B・Q4_K_M（Unsloth配布）。非思考モードで議事録を生成します。",
     "group": "base",
     "recipeSchemaVersion": 4,
     "manifest": {
@@ -753,7 +753,7 @@
       "tokenizer": "gguf"
     },
     "label": "Gemma 4 E4B IT · Q4_K_M",
-    "description": "Gemma 4 E4B IT・Q4_K_M。テキストによる議事録生成に使用します。品質・速度は正式評価前です。取得後にCPU動作確認と適用が必要です。",
+    "description": "Gemma 4 E4B IT・Q4_K_M。議事録を生成します。",
     "group": "base",
     "recipeSchemaVersion": 4,
     "manifest": {
@@ -814,7 +814,7 @@
     "id": "sherpa-1138-pyannote3-int8-titanet-small",
     "label": "Pyannote int8 + TitaNet small",
     "speakerEmbeddingName": "NVIDIA TitaNet small",
-    "description": "pyannote segmentation 3.0 int8・NVIDIA TitaNet small。CPUで動作し、人数は通常自動推定です。WindowsとmacOSの比較試験ではERes2Net baseより処理時間が短くなりました。取得後にCPU動作確認と適用が必要です。",
+    "description": "pyannote segmentation 3.0 int8・NVIDIA TitaNet small。CPUで動作し、人数は自動で推定します。",
     "group": "base",
     "recipeSchemaVersion": 4,
     "manifest": {
@@ -921,7 +921,7 @@
     "id": "nemo-speech-031-nemotron3-diar-q8-titanet-small",
     "label": "Nemotron 3 Diarization + TitaNet small",
     "speakerEmbeddingName": "NVIDIA TitaNet small",
-    "description": "NVIDIA Nemotron 3 Diarization。GPU（WindowsはVulkan、macOSはMetal）で実行し、使えない場合はCPUに切り替えます。比較試験ではPyannote int8 + TitaNet smallより処理時間が大幅に短くなりました。人数は指定できず、最大8人を自動で検出します。品質は日本語の会議で評価中です。声の照合と話者補完にはNVIDIA TitaNet smallを使います。",
+    "description": "NVIDIA Nemotron 3 Diarization。GPUで動作し（使えない場合はCPU）、最大8人まで自動で検出します。",
     "group": "base",
     "recipeSchemaVersion": 4,
     "manifest": {

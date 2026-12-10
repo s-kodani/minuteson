@@ -63,7 +63,7 @@ class ModelCatalogTests(unittest.TestCase):
 
     def test_generated_macos_recipes_bind_the_reviewed_runtime_and_preserve_asr(self):
         expected = {
-            'macos.json': ('base', 'b5ead442ca6e1b7abc98744f28a8299d8a72030cd8fe7f6385cd61a873b2d30e'),
+            'macos.json': ('base', '7b775e0bbf74a25896fb8b04390f7e8e2c049eace72afa65dbc2fbaf289b90d1'),
             'asr-transducer.json': ('asr', '797e9ebfbb289e300af59d6a8fb551a7d83bb559cffa4dadaed23a0880f82971'),
         }
         for name, (group, golden) in expected.items():
@@ -76,7 +76,7 @@ class ModelCatalogTests(unittest.TestCase):
         identity = 'sherpa-1138-pyannote3-int8-titanet-small'
         mac = catalog.compile_target('macos_aarch64')
         self.assertEqual(canonical_hash([c for c in mac if c['id'] not in (identity, NEMO_ID)]),
-                         'f2c19f2a5f8485c6be02e0e1080e9edf35f0dc73c5b06d0573ae377a93e4bd50')
+                         'ed7b296040439dd7e17cf431ea604ff0ed603a4a45cc56d36e144aedbf3cda41')
         for target, prefix in [('macos_aarch64', ''), ('windows_x86_64', 'windows-')]:
             choice = next(c for c in catalog.compile_target(target) if c['id'] == prefix + identity)
             files = choice['recipe']['manifest']['files']
