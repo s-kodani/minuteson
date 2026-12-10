@@ -188,6 +188,15 @@ fn resident_session(
     let runtime = resident::prepare(runtime_root, worker)?;
     resident::Scope::enter(runtime_root, runtime.as_ref()).map(Some)
 }
+/// The longest a check of this engine may take. The minutes check bounds the
+/// time without output, and on the Windows resident worker a large model takes
+/// minutes on the CPU before its first output.
+pub(super) fn limit(engine: Engine) -> Duration {
+    match engine {
+        Engine::Llama => Duration::from_secs(600),
+        Engine::Whisper | Engine::Asr | Engine::Sherpa => Duration::from_secs(120),
+    }
+}
 pub(super) fn check(
     storage: &Storage,
     models_root: &Path,
@@ -197,7 +206,7 @@ pub(super) fn check(
     timeout: Duration,
     cancelled: &impl Fn() -> bool,
 ) -> Result<CheckSummary, String> {
-    if !canonical_id(operation) || timeout.is_zero() || timeout > Duration::from_secs(120) {
+    if !canonical_id(operation) || timeout.is_zero() || timeout > limit(Engine::Llama) {
         return Err("互換性確認の操作ID・制限時間が不正です".into());
     }
     check_cancelled(cancelled)?;
@@ -238,6 +247,7 @@ pub(super) fn check(
             let directory = root.child(operation, true)?;
             {
                 let _session = resident_session(&record.manifest, storage.root())?;
+                let timeout = timeout.min(limit(record.manifest.engine));
                 run(&record, &package, &directory, timeout, cancelled)?;
             }
             root.verify()?;

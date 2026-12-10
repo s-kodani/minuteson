@@ -25,7 +25,8 @@ pub fn check(
             operation,
             package,
             expected_review,
-            std::time::Duration::from_secs(120),
+            // The longest limit of any engine; each engine is held to its own.
+            probe::limit(Engine::Llama),
             cancelled,
         )
     }

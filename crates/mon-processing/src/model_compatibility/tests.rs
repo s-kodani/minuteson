@@ -523,6 +523,14 @@ fn compatibility_cancel_waits_for_the_actual_native_child_and_retains_partial_lo
 }
 
 #[test]
+fn only_the_minutes_check_may_wait_longer_than_two_minutes() {
+    assert_eq!(probe::limit(Engine::Llama), Duration::from_secs(600));
+    for engine in [Engine::Whisper, Engine::Asr, Engine::Sherpa] {
+        assert_eq!(probe::limit(engine), Duration::from_secs(120));
+    }
+}
+
+#[test]
 fn compatibility_timeout_is_failed_not_success_and_native_child_is_reaped() {
     let f = fixture(
         Engine::Llama,
