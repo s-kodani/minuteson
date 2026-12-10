@@ -1,5 +1,5 @@
 use super::*;
-use crate::local_engine::Fingerprint;
+use crate::local_engine::{resident, Fingerprint};
 use mon_models::compatibility::{artifacts, check_cancelled, verify_package};
 use mon_models::placement::files::fs::Directory;
 use std::io::Write;
@@ -71,7 +71,7 @@ fn run(
                 use_gpu: false,
             };
             config.verify(cancelled)?;
-            crate::transcription::whisper::run_standalone_unit(
+            crate::transcription::whisper::run_unit(
                 &config,
                 directory.path(),
                 10_000_000,
@@ -166,6 +166,28 @@ fn run(
     }
     check_cancelled(cancelled)
 }
+/// A check runs on the same resident worker as a meeting job, so that its
+/// success means the job can run this package.
+fn resident_session(
+    manifest: &mon_models::package::PackageManifest,
+    runtime_root: &Path,
+) -> Result<Option<resident::Scope>, String> {
+    let worker = match manifest.engine {
+        Engine::Whisper => "whisper",
+        Engine::Asr => {
+            let backend = manifest
+                .backend
+                .as_ref()
+                .ok_or("ASRバックエンドがありません")?;
+            mon_models::engine::asr::descriptor(&backend.id)?.worker
+        }
+        Engine::Llama => "llama",
+        // The diarization check still launches the package executable.
+        Engine::Sherpa => return Ok(None),
+    };
+    let runtime = resident::prepare(runtime_root, worker)?;
+    resident::Scope::enter(runtime_root, runtime.as_ref()).map(Some)
+}
 pub(super) fn check(
     storage: &Storage,
     models_root: &Path,
@@ -214,7 +236,10 @@ pub(super) fn check(
                 return Err("互換性の試行・ログ領域の空き容量が不足しています".into());
             }
             let directory = root.child(operation, true)?;
-            run(&record, &package, &directory, timeout, cancelled)?;
+            {
+                let _session = resident_session(&record.manifest, storage.root())?;
+                run(&record, &package, &directory, timeout, cancelled)?;
+            }
             root.verify()?;
             directory.verify()?;
             directory.sync()?;

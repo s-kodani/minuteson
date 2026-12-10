@@ -22,7 +22,15 @@ fn fixture(engine: Engine, script: Option<&[Step]>) -> Fixture {
     let package = uuid::Uuid::new_v4().to_string();
     let models = app_data.path().canonicalize().unwrap().join("models");
     let roles = match engine {
-        Engine::Whisper | Engine::Asr => vec![("model.bin", Role::Asr)],
+        Engine::Whisper => vec![("model.bin", Role::Asr)],
+        Engine::Asr => vec![
+            ("model.bin", Role::Asr),
+            ("vad.bin", Role::Vad),
+            ("decoder.bin", Role::AsrAsset),
+            ("joiner.bin", Role::AsrAsset),
+            ("tokens.txt", Role::AsrAsset),
+            ("recognizer.bin", Role::RuntimeLibrary),
+        ],
         Engine::Llama => vec![("model.bin", Role::Llm)],
         Engine::Sherpa => vec![
             ("seg.onnx", Role::Segmentation),
@@ -102,8 +110,20 @@ fn fixture(engine: Engine, script: Option<&[Step]>) -> Fixture {
         expected_size: None,
         expected_hash: None,
     }));
+    let backend = (engine == Engine::Asr).then(|| mon_contracts::BackendManifest {
+        id: mon_models::manifest::TRANSDUCER.into(),
+        files: [
+            ("decoder", "decoder.bin"),
+            ("joiner", "joiner.bin"),
+            ("library", "recognizer.bin"),
+            ("tokens", "tokens.txt"),
+        ]
+        .into_iter()
+        .map(|(slot, file)| (slot.into(), file.into()))
+        .collect(),
+    });
     let manifest = PackageManifest {
-        backend: None,
+        backend,
         schema_version: 1,
         engine,
         engine_version: "fixture declaration".into(),
@@ -272,6 +292,127 @@ fn compatibility_three_adapters_preserve_data_store_exact_cpu_evidence_and_repea
                 .state,
             CheckState::Succeeded
         );
+    }
+}
+
+/// A fake resident worker of one engine, admitted as the installed runtime. It
+/// records each request's kind in the request's folder and writes the answer.
+fn resident_worker(
+    f: &Fixture,
+    worker: &str,
+    answer: Vec<Step>,
+) -> crate::local_engine::resident::test_support::Admission {
+    use mon_test_worker::Rule;
+    let bytes = mon_test_worker::executable_bytes();
+    let snapshot = crate::local_engine::resident::Snapshot {
+        protocol: 1,
+        engine: worker.into(),
+        name: format!(
+            "{}{}",
+            mon_models::engine::asr::worker_binary(worker)
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("mon-{worker}-worker")),
+            std::env::consts::EXE_SUFFIX
+        ),
+        bytes: bytes.len() as u64,
+        sha256: mon_core::hash::sha256_hex(&bytes),
+        gpu: None,
+        continuous_vad: false,
+        whisper_whole_input: None,
+        windows_continuous_vad_libraries: None,
+    };
+    let installed = f
+        .storage
+        .root()
+        .join("inference-runtimes")
+        .join(&snapshot.sha256);
+    std::fs::create_dir_all(&installed).unwrap();
+    let reply = |op: &str| Step::Reply {
+        json: serde_json::json!({"protocol":1,"id":"{request:id}","op":op,"message":"canonical_pcm_range_v1"}),
+    };
+    let rule = |op: &str, steps| Rule {
+        op: op.into(),
+        steps,
+    };
+    let mut infer = vec![Step::AppendFile {
+        path: "{request:directory}/resident.log".into(),
+        text: "{request:kind}\n".into(),
+    }];
+    infer.extend(answer);
+    infer.push(reply("done"));
+    mon_test_worker::install_at(
+        &installed.join(&snapshot.name),
+        &[Step::JsonLines {
+            rules: vec![
+                rule("shutdown", vec![Step::Exit { code: 0 }]),
+                rule("infer", infer),
+                rule("*", vec![reply("ready")]),
+            ],
+        }],
+    );
+    crate::local_engine::resident::test_support::Admission::enter(snapshot)
+}
+
+#[test]
+fn compatibility_runs_on_the_resident_worker_that_meeting_jobs_use() {
+    use mon_test_worker::Condition;
+    let whisper = vec![Step::WriteFile {
+        path: "{request_arg:--output-file}.json".into(),
+        text: "{\"model\":{\"multilingual\":true},\"params\":{\"model\":\"{json_request_arg:--model}\",\"language\":\"ja\",\"translate\":false},\"transcription\":[]}".into(),
+    }];
+    let asr = vec![Step::WriteFile {
+        path: "{request_arg:--output}".into(),
+        text: format!(
+            "{{\"schemaVersion\":1,\"backendId\":\"{}\",\"models\":{{\"model\":\"{{json_request_arg:--model}}\",\"decoder\":\"{{json_request_arg:--decoder}}\",\"joiner\":\"{{json_request_arg:--joiner}}\",\"library\":\"{{json_request_arg:--library}}\",\"tokens\":\"{{json_request_arg:--tokens}}\"}},\"durationUs\":10000000,\"segments\":[],\"tokens\":[]}}",
+            mon_models::manifest::TRANSDUCER
+        ),
+    }];
+    // The llama worker first estimates memory, then generates.
+    let estimate = serde_json::json!({"schemaVersion":1,"contextTokens":2048,"gpuLayers":0,"devices":[{"type":"host","name":"CPU","sharedMemory":false,"total":34359738368_u64,"free":17179869184_u64,"modelBytes":1048576,"contextBytes":1048576,"computeBytes":1048576}]});
+    let llama = vec![Step::If {
+        condition: Condition::RequestArgEquals {
+            option: "--log-verbosity".into(),
+            value: "1".into(),
+        },
+        then: vec![Step::WriteFile {
+            path: "{request:directory}/{request:stdout}".into(),
+            text: estimate.to_string(),
+        }],
+        otherwise: vec![Step::AppendFile {
+            path: "{request:directory}/{request:stdout}".into(),
+            text: "{\"ok\":true}".into(),
+        }],
+    }];
+    for (engine, worker, answer) in [
+        (Engine::Whisper, "whisper", whisper),
+        (Engine::Asr, "asr-transducer", asr),
+        (Engine::Llama, "llama", llama),
+    ] {
+        let f = fixture(engine, None);
+        let _admission = resident_worker(&f, worker, answer);
+        let operation = uuid::Uuid::new_v4().to_string();
+        let summary = trial(&f, &operation);
+        assert_eq!(summary.state, CheckState::Succeeded, "{summary:?}");
+        let unit = directory(&f, &operation);
+        assert!(
+            !unit.join("executed.marker").exists(),
+            "{worker}: the package executable must not run"
+        );
+        assert_eq!(
+            std::fs::read_to_string(unit.join("resident.log")).unwrap(),
+            format!("{worker}\n")
+        );
+        // The saved conditions and evidence names do not change with the route,
+        // so records made before this route stay valid.
+        verify_success(
+            &f.storage,
+            &f.models,
+            &operation,
+            &f.record.package_id,
+            &f.record.review_hash,
+            &crate::test_support::never_cancelled,
+        )
+        .unwrap();
     }
 }
 
