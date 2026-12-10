@@ -23,7 +23,7 @@ fn sherpa_output(package: &Path) -> String {
         segmentation_model: proof("seg.onnx"),
         embedding_model: proof("embed.onnx"),
         runtime_libraries: vec![],
-        threads: 1,
+        threads: mon_models::compatibility::CHECK_THREADS,
         cluster_threshold_milli: 500,
         window_shift_milli: 500,
         min_duration_on_ms: 300,

@@ -1,6 +1,6 @@
 use super::*;
 use crate::local_engine::{resident, Fingerprint};
-use mon_models::compatibility::{artifacts, check_cancelled, verify_package};
+use mon_models::compatibility::{artifacts, check_cancelled, verify_package, CHECK_THREADS};
 use mon_models::placement::files::fs::Directory;
 use std::io::Write;
 use std::time::{Duration, Instant};
@@ -67,7 +67,7 @@ fn run(
                     .iter()
                     .any(|f| f.role == Role::Vad)
                     .then(Default::default),
-                threads: 1,
+                threads: CHECK_THREADS,
                 use_gpu: false,
             };
             config.verify(cancelled)?;
@@ -95,7 +95,7 @@ fn run(
                 model: one(record, package, Role::Asr)?,
                 vad_model: fingerprints(record, package, Role::Vad).into_iter().next(),
                 vad_options: Some(Default::default()),
-                threads: 1,
+                threads: CHECK_THREADS,
                 use_gpu: false,
                 backend: Some(crate::transcription::asr::BackendBinding {
                     id: backend.id.clone(),
@@ -121,7 +121,7 @@ fn run(
                 one(record, package, Role::SpeakerEmbedding)?,
                 fingerprints(record, package, Role::RuntimeLibrary),
                 crate::diarization::sherpa::SherpaSettings {
-                    threads: 1,
+                    threads: CHECK_THREADS,
                     cluster_threshold_milli: 500,
                     window_shift_milli: 500,
                     min_duration_on_ms: 300,
@@ -142,7 +142,7 @@ fn run(
             let config = crate::generation::llama::LlamaConfig {
                 executable,
                 model: one(record, package, Role::Llm)?,
-                threads: 1,
+                threads: CHECK_THREADS,
                 context_tokens: 2048,
                 prediction_tokens: 64,
                 gpu_layers: 0,
