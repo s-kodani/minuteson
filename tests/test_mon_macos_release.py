@@ -269,7 +269,7 @@ class ReleaseTests(unittest.TestCase):
     def test_layout_checks_actual_binary_name_identifier_version_privacy_helpers_and_architecture(self):
         with patch.object(release, "command", side_effect=self.signed):
             self.assertEqual(release.layout(self.app, "1.0.0", "MinutesOn"), (self.capture, self.embedding, self.diarization))
-        self.assertEqual(sum("-archs" in argv for argv in self.calls), 3)
+        self.assertEqual(sum("-archs" in argv for argv in self.calls), 4)
         info_path = self.app / "Contents/Info.plist"
         original = release.read_plist(info_path)
         for key, value in [("CFBundleIdentifier", "jp.mon.desktop.qa"), ("CFBundleExecutable", "mon"),
