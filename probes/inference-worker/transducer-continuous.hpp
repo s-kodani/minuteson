@@ -127,7 +127,8 @@ public:
                 pcm.clear();
                 for (auto i = first; i < last; ++i) pcm.push_back(history[i % history.size()]);
                 auto segments = mon_json::array();
-                decode(pcm.data(),0,static_cast<int>(pcm.size()),segments,nullptr);
+                // One utterance per VAD segment: it ends at a silence or at the decoder limit.
+                decode(pcm.data(),0,static_cast<int>(pcm.size()),segments,nullptr,false);
                 if (stage.cancelled()) return false;
                 stage.append({{"type","utterance"},{"index",finalized},{"first",run.first+first},
                               {"end",run.first+last},{"segments",std::move(segments)}});

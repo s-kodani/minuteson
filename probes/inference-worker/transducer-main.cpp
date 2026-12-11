@@ -50,8 +50,12 @@ static void prepare(const std::map<std::string,std::string> &o, float vad_buffer
     }
 }
 
+// With `split`, the result is cut into several segments at a gap of 0.5 s between
+// token times and after 10 s. Without it, the whole input is one segment. The
+// model stamps the first token at the start of its input, however late the speech
+// begins, so the gap after that token is often not a pause.
 static void decode(const float *samples, int a, int b,
-                   mon_json &segments, mon_json *tokens) {
+                   mon_json &segments, mon_json *tokens, bool split) {
     auto stream=API(SherpaOnnxCreateOfflineStream)(recognizer);
     if (!stream) throw std::runtime_error("cannot create ASR stream");
     const auto destroy_stream=[](const SherpaOnnxOfflineStream *s){API(SherpaOnnxDestroyOfflineStream)(s);};
@@ -75,8 +79,9 @@ static void decode(const float *samples, int a, int b,
         if (text.empty())group_start=start;
         text+=token;
         if(tokens) tokens->push_back({{"startUs",int64_t(start)*1000000/16000},{"text",token}});
-        const bool pause=i+1<result->count && result->timestamps[i+1]-result->timestamps[i]>=0.5f;
-        if (i+1==result->count || stop-group_start>=10*16000 || pause) {
+        const bool cut=split && i+1<result->count &&
+            (stop-group_start>=10*16000 || result->timestamps[i+1]-result->timestamps[i]>=0.5f);
+        if (i+1==result->count || cut) {
             if (!text.empty()) segments.push_back({{"startUs",int64_t(group_start)*1000000/16000},{"endUs",int64_t(stop)*1000000/16000},{"text",text}});
             text.clear();
         }
@@ -120,10 +125,12 @@ static mon_json transcribe(const std::map<std::string,std::string> &o) {
     mon_json segments=mon_json::array(), result_tokens=mon_json::array();
     // Chunk without overlap: native ranges have single ownership and tokens are
     // never emitted twice. Outer meeting windows retain the common ownership rule.
+    // That rule gives a segment to one window by its midpoint, so segments stay
+    // short here to limit what is lost or repeated at a window boundary.
     constexpr int segment_frames=30*16000;
     for (auto range:ranges) for (int a=range.first;a<range.second;a+=segment_frames) {
         const int b=std::min(range.second,a+segment_frames);
-        decode(pcm.data()+a,a,b,segments,&result_tokens);
+        decode(pcm.data()+a,a,b,segments,&result_tokens,true);
     }
     mon_json models={{"model",o.at("--model")}};
     for (auto slot:{"decoder","joiner","library","tokens"})models[slot]=o.at(std::string("--")+slot);
