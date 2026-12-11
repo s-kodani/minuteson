@@ -138,6 +138,9 @@ class WorkerExtractionTests(unittest.TestCase):
             (destination / 'json.hpp').write_bytes(b'upstream JSON header')
             (destination / 'c-api.h').write_bytes(b'upstream C API')
             (destination / '.patched').write_bytes(b'patch marker')
+            onnxruntime = ('onnxruntime_c_api.h', 'onnxruntime_ep_c_api.h', 'onnxruntime_error_code.h')
+            for name in onnxruntime:
+                (destination / name).write_bytes(name.encode('ascii'))
             workers.sync_worker_sources(source, destination)
             self.assertEqual(cached.stat().st_mtime_ns, 1_000_000_000)
             self.assertEqual((destination / 'new.cpp').read_bytes(), b'added source')
@@ -145,6 +148,8 @@ class WorkerExtractionTests(unittest.TestCase):
             self.assertEqual((destination / 'json.hpp').read_bytes(), b'upstream JSON header')
             self.assertEqual((destination / 'c-api.h').read_bytes(), b'upstream C API')
             self.assertEqual((destination / '.patched').read_bytes(), b'patch marker')
+            for name in onnxruntime:
+                self.assertEqual((destination / name).read_bytes(), name.encode('ascii'))
             (source / 'worker.hpp').write_bytes(b'changed header')
             workers.sync_worker_sources(source, destination)
             self.assertEqual(cached.read_bytes(), b'changed header')

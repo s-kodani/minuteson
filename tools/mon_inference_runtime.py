@@ -26,8 +26,27 @@ LLAMA_BYTES = 39330086
 SHERPA_COMMIT = "11afbd009a7f8c08f4bcf2fc1b265d0df4670fbf"
 SHERPA_LICENSE_SHA = "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
 HEADER_SHA = "2a1b95084be8fd1deb3228fcad2fd3f7f0258b64582f7402281ec174c7b7f4ce"
+# ONNX Runtime 1.28.2 (MIT), the version that the pinned sherpa-onnx packages
+# bundle on macOS and Windows. The sherpa worker includes its C API headers to
+# register the feature extractor's memory arena.
+ONNXRUNTIME_COMMIT = "33ca9628233dc8f002435e868d4c2e9f82766ca1"  # v1.28.2
+ONNXRUNTIME_HEADERS = (
+    ("onnxruntime_c_api.h", 394991, "b69a133143c0da61782b2b02cc8a620d21ac139231fd211719776d10385135c1"),
+    ("onnxruntime_ep_c_api.h", 152985, "db86df0f846b8d3bdbf429a5c76c5805293196575ca3c475878612591cd18e51"),
+    ("onnxruntime_error_code.h", 2775, "5ce3b054e798eced8d14f5b86e98692fd33470463f96194ce0700a2d53dd8721"),
+)
+ONNXRUNTIME_LICENSE_BYTES = 1073
+ONNXRUNTIME_LICENSE_SHA = "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c"
 NAMES = {"whisper": "mon-whisper-worker", "llama": "mon-llama-worker", "sherpa": "mon-sherpa-worker", "asr-transducer": "mon-transducer-worker"}
 WHISPER_WHOLE_INPUT_PROTOCOL = 2
+
+
+def onnxruntime_url(path):
+    return f"https://raw.githubusercontent.com/microsoft/onnxruntime/{ONNXRUNTIME_COMMIT}/{path}"
+
+
+def onnxruntime_header_url(name):
+    return onnxruntime_url(f"include/onnxruntime/core/session/{name}")
 
 
 def verify_whisper_protocol(worker):
@@ -309,7 +328,7 @@ def source_roots(sources):
     return roots
 
 
-def prepare_sources(cache, intermediate, fingerprint, whisper, llama, header):
+def prepare_sources(cache, intermediate, fingerprint, whisper, llama, header, onnxruntime_headers):
     sources = intermediate / "sources"
     marker = sources / ".complete.json"
     if sources.exists():
@@ -327,6 +346,8 @@ def prepare_sources(cache, intermediate, fingerprint, whisper, llama, header):
             shutil.copytree(ROOT / "probes/inference-worker", root / "mon")
             shutil.copyfile(roots["llama"] / "vendor/nlohmann/json.hpp", root / "mon/json.hpp")
             shutil.copyfile(header, root / "mon/c-api.h")
+            for source in onnxruntime_headers:
+                shutil.copyfile(source, root / "mon" / source.name)
         patch_whisper(roots["whisper"])
         patch_llama(roots["llama"])
         (pending / ".complete.json").write_text(json.dumps({"fingerprint": fingerprint}), encoding="utf8")
@@ -350,7 +371,7 @@ def publish_package(pending, package):
         shutil.rmtree(previous)
 
 
-def prepare(cache, cmake, whisper_source=None, llama_source=None, sherpa_header=None, jobs=4, sherpa_license=None):
+def prepare(cache, cmake, whisper_source=None, llama_source=None, sherpa_header=None, jobs=4, sherpa_license=None, onnxruntime_files=None):
     if not isinstance(jobs, int) or not 1 <= jobs <= 64:
         raise ValueError("worker build jobs must be between 1 and 64")
     cache.mkdir(parents=True, exist_ok=True)
@@ -370,10 +391,15 @@ def prepare(cache, cmake, whisper_source=None, llama_source=None, sherpa_header=
         llama = acquire(downloads,f"llama-source-{LLAMA_COMMIT}.tar.gz",f"https://codeload.github.com/ggml-org/llama.cpp/tar.gz/{LLAMA_COMMIT}",LLAMA_SHA,LLAMA_BYTES,llama_source)
         header = acquire(downloads,"c-api.h",f"https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/{SHERPA_COMMIT}/sherpa-onnx/c-api/c-api.h",HEADER_SHA,supplied=sherpa_header)
         license_file = acquire(downloads,"sherpa-LICENSE",f"https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/{SHERPA_COMMIT}/LICENSE",SHERPA_LICENSE_SHA,11358,sherpa_license)
+        def supplied(name):
+            return onnxruntime_files / name if onnxruntime_files else None
+        onnxruntime_headers = [acquire(downloads,name,onnxruntime_header_url(name),sha,size,supplied(name))
+                               for name,size,sha in ONNXRUNTIME_HEADERS]
+        onnxruntime_license = acquire(downloads,"onnxruntime-LICENSE",onnxruntime_url("LICENSE"),ONNXRUNTIME_LICENSE_SHA,ONNXRUNTIME_LICENSE_BYTES,supplied("LICENSE"))
         intermediate = cache / "intermediates" / fingerprint
         intermediate.mkdir(mode=0o700, parents=True, exist_ok=True)
         asr.private(intermediate, directory=True)
-        roots = prepare_sources(cache, intermediate, fingerprint, whisper, llama, header)
+        roots = prepare_sources(cache, intermediate, fingerprint, whisper, llama, header, onnxruntime_headers)
         with tempfile.TemporaryDirectory(prefix="package-prepare-", dir=cache) as temporary:
             work = Path(temporary)
             pending = work / "package"; pending.mkdir(mode=0o700)
@@ -400,7 +426,7 @@ def prepare(cache, cmake, whisper_source=None, llama_source=None, sherpa_header=
                 if item["engine"] == "whisper":
                     item["whisperWholeInput"] = WHISPER_WHOLE_INPUT_PROTOCOL
             (pending/"runtime-index.json").write_text(json.dumps(index,indent=2)+"\n")
-            (pending/"build-info.json").write_text(json.dumps({"recipeSha256":stamp,"buildFingerprint":fingerprint,"whisperCommit":asr.COMMIT,"llamaCommit":LLAMA_COMMIT,"sherpaCommit":SHERPA_COMMIT,"protocol":1,"licenseReview":"not_verified","distributionReady":False},indent=2)+"\n")
+            (pending/"build-info.json").write_text(json.dumps({"recipeSha256":stamp,"buildFingerprint":fingerprint,"whisperCommit":asr.COMMIT,"llamaCommit":LLAMA_COMMIT,"sherpaCommit":SHERPA_COMMIT,"onnxruntimeCommit":ONNXRUNTIME_COMMIT,"protocol":1,"licenseReview":"not_verified","distributionReady":False},indent=2)+"\n")
             # Include the original source notices alongside the derived workers.
             for name, path in [("whisper-MIT.txt",roots["whisper"]/"LICENSE"),("llama-MIT.txt",roots["llama"]/"LICENSE"),("nlohmann-MIT.txt",roots["llama"]/"vendor/nlohmann/json.hpp")]:
                 if name.startswith("nlohmann"):
@@ -409,6 +435,7 @@ def prepare(cache, cmake, whisper_source=None, llama_source=None, sherpa_header=
                     (pending/name).write_text(header + "\n" + license_text)
                 else: shutil.copyfile(path,pending/name)
             shutil.copyfile(license_file,pending/"sherpa-Apache-2.0.txt")
+            shutil.copyfile(onnxruntime_license,pending/"onnxruntime-MIT.txt")
             # Build only publication: existing installed worker bytes live in
             # the application's hash cache and never get overwritten here.
             verify(pending)
@@ -444,8 +471,9 @@ def main():
     parser.add_argument("--llama-source",type=Path)
     parser.add_argument("--sherpa-header",type=Path)
     parser.add_argument("--sherpa-license",type=Path)
+    parser.add_argument("--onnxruntime-files",type=Path,help="directory with the pinned ONNX Runtime headers and LICENSE")
     parser.add_argument("--jobs",type=int,default=4)
     args=parser.parse_args()
-    print(prepare(args.cache_dir,args.cmake,args.whisper_source,args.llama_source,args.sherpa_header,args.jobs,args.sherpa_license))
+    print(prepare(args.cache_dir,args.cmake,args.whisper_source,args.llama_source,args.sherpa_header,args.jobs,args.sherpa_license,args.onnxruntime_files))
 
 if __name__ == "__main__": main()

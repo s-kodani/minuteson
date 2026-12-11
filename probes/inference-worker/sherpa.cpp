@@ -5,6 +5,7 @@
 // worker.hpp maps the POSIX descriptor API; this file closes a C++ stream.
 #undef close
 #endif
+#include "onnxruntime_c_api.h"
 static const SherpaOnnxOfflineSpeakerDiarization *diarizer = nullptr;
 static const SherpaOnnxSpeakerEmbeddingExtractor *extractor = nullptr;
 static std::string diarizer_key, extractor_key;
@@ -50,17 +51,62 @@ static int diarize(std::map<std::string,std::string> &o) {
     for (int i=0;i<count;++i) printf("%.3f -- %.3f speaker_%02d\n",segments.get()[i].start,segments.get()[i].end,segments.get()[i].speaker);
     return 0;
 }
+// The feature extractor takes its memory from an arena that this worker registers
+// with ONNX Runtime, to choose the size of the arena's first block. ONNX
+// Runtime's own arena grows in blocks of 1, 2, 4 ... MiB, and a window of another
+// length then lands on pages of those blocks that no earlier request touched:
+// TitaNet's resident memory grew by about 100 MiB after the first request (#388).
+// 256 MiB is the smallest size measured that kept both TitaNet small and ERes2Net
+// base stable; with 128, 192 or 384 MiB one of the two still needed at least
+// 40 MiB more. Pages of the block that no request touches do not become resident.
+static constexpr size_t kExtractorArenaFirstBlockBytes = size_t(256)<<20;
+static const OrtApi *ort_api = nullptr;
+// Holds the environment, and so the registered arena, until the extractor is gone.
+static OrtEnv *ort_env = nullptr;
+// Returns why the arena could not be registered, or an empty string.
+static std::string register_extractor_arena() {
+    #ifdef _WIN32
+    // Unlike dlsym, GetProcAddress does not search the dependencies of a library.
+    // Loading sherpa-onnx has already loaded the onnxruntime.dll beside it.
+    const HMODULE runtime=GetModuleHandleW(L"onnxruntime.dll");
+    const auto base=runtime?reinterpret_cast<decltype(&OrtGetApiBase)>(GetProcAddress(runtime,"OrtGetApiBase")):nullptr;
+    #else
+    const auto base=reinterpret_cast<decltype(&OrtGetApiBase)>(dlsym(library,"OrtGetApiBase"));
+    #endif
+    if (!base) return "OrtGetApiBase not found";
+    ort_api=base()->GetApi(ORT_API_VERSION);
+    if (!ort_api) return "ONNX Runtime does not provide API version "+std::to_string(ORT_API_VERSION);
+    std::string reason;
+    const auto succeeded=[&reason](OrtStatus *status) {
+        if (!status) return true;
+        reason=ort_api->GetErrorMessage(status); ort_api->ReleaseStatus(status);
+        return false;
+    };
+    OrtMemoryInfo *memory=nullptr; OrtArenaCfg *arena=nullptr;
+    const char *keys[]={"initial_chunk_size_bytes"}; const size_t values[]={kExtractorArenaFirstBlockBytes};
+    // The environment is one per process: this is the one sherpa-onnx uses too.
+    if (succeeded(ort_api->CreateEnv(ORT_LOGGING_LEVEL_ERROR,"mon",&ort_env))
+        && succeeded(ort_api->CreateCpuMemoryInfo(OrtArenaAllocator,OrtMemTypeDefault,&memory))
+        && succeeded(ort_api->CreateArenaCfgV2(keys,values,1,&arena)))
+        succeeded(ort_api->CreateAndRegisterAllocator(ort_env,memory,arena));
+    if (arena) ort_api->ReleaseArenaCfg(arena);
+    if (memory) ort_api->ReleaseMemoryInfo(memory);
+    return reason;
+}
 // ONNX Runtime's memory pattern takes a second block when an input length repeats
 // and keeps it beside the memory of the first run: about 150 MiB more for a 30 s
-// window, while results and speed are the same without it (#385). The pinned
-// sherpa-onnx accepts this setting only in a file named by the provider string,
-// which it reads while creating the session. The worker has no temporary
-// directory of its own, so the file lives in the unit directory until then.
+// window, while results and speed are the same without it (#385). Only a session
+// with use_env_allocators takes the registered arena; the diarizer's sessions do
+// not set it. The pinned sherpa-onnx accepts these settings only in a file named
+// by the provider string, which it reads while creating the session. The worker
+// has no temporary directory of its own, so the file lives in the unit directory
+// until then.
 struct ExtractorSettings {
     std::filesystem::path path=mon_log_path(mon_unit_directory,"extractor-session.config");
-    ExtractorSettings() {
+    explicit ExtractorSettings(bool registered_arena) {
         std::ofstream file(path,std::ios::binary);
         file << "EnableMemPattern=0\n";
+        if (registered_arena) file << "SessionConfig.session.use_env_allocators=1\n";
         file.close();
         if (!file) throw std::runtime_error("cannot write extractor settings");
     }
@@ -71,7 +117,11 @@ static int embedding(std::map<std::string,std::string> &o) {
     load(o.at("--library"));
     const std::string key=o.at("--model")+":"+o.at("--threads");
     if (!extractor) {
-        const ExtractorSettings settings; const std::string provider=settings.provider();
+        // Without the arena the results are the same, so the job goes on.
+        const std::string unavailable=register_extractor_arena();
+        if (unavailable.empty()) fprintf(stderr,"mon_extractor_arena: registered first_block_mib=%zu\n",kExtractorArenaFirstBlockBytes>>20);
+        else fprintf(stderr,"mon_extractor_arena: unavailable, using the default arena: %s\n",unavailable.c_str());
+        const ExtractorSettings settings(unavailable.empty()); const std::string provider=settings.provider();
         SherpaOnnxSpeakerEmbeddingExtractorConfig c{}; c.model=o.at("--model").c_str(); c.num_threads=std::stoi(o.at("--threads")); c.provider=provider.c_str();
         extractor=API(SherpaOnnxCreateSpeakerEmbeddingExtractor)(&c); if (!extractor) return 3;
         extractor_key=key; fprintf(stderr,"mon_model_load: extractor=1\n");
@@ -104,6 +154,7 @@ int main(int argc,char **argv) {
     int result=mon_loop(argc,argv,[](const std::string &kind,int n,char **a) { auto o=options(n,a); if (kind=="sherpa") return diarize(o); if (kind=="embedding") return embedding(o); return 2; });
     if (extractor) API(SherpaOnnxDestroySpeakerEmbeddingExtractor)(extractor);
     if (diarizer) API(SherpaOnnxDestroyOfflineSpeakerDiarization)(diarizer);
+    if (ort_env) ort_api->ReleaseEnv(ort_env);
     if (library) {
         #ifdef _WIN32
         FreeLibrary(reinterpret_cast<HMODULE>(library));

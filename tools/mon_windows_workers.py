@@ -70,7 +70,7 @@ def sync_worker_sources(source, destination):
     if source.resolve() != source.absolute() or destination.resolve() != destination.absolute():
         raise ValueError('worker source directories must not contain links')
     destination.mkdir(parents=True, exist_ok=True)
-    preserved = {'json.hpp', 'c-api.h', '.patched'}
+    preserved = {'json.hpp', 'c-api.h', '.patched', *(name for name, _, _ in shared.ONNXRUNTIME_HEADERS)}
     wanted = set()
     for path in source.rglob('*'):
         if path.is_symlink():
@@ -86,8 +86,8 @@ def sync_worker_sources(source, destination):
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, target)
-    # The destination contains only copied worker inputs and these three
-    # generated upstream headers/patch marker. Removed inputs must not linger.
+    # The destination contains only copied worker inputs, the upstream headers
+    # and the patch marker. Removed inputs must not linger.
     for path in sorted(destination.rglob('*'), reverse=True):
         relative = path.relative_to(destination).as_posix()
         if path.is_symlink():
@@ -164,6 +164,8 @@ def prepare(vulkan=False, jobs=4, package_root=None):
     whisper=fetch.acquire(definition['sourceUrl'],definition['sourceBytes'],definition['sourceSha256'])
     llama=fetch.acquire(f'https://codeload.github.com/ggml-org/llama.cpp/tar.gz/{shared.LLAMA_COMMIT}',shared.LLAMA_BYTES,shared.LLAMA_SHA)
     header=fetch.acquire(f'https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/{shared.SHERPA_COMMIT}/sherpa-onnx/c-api/c-api.h',167657,shared.HEADER_SHA)
+    onnxruntime_headers={name:fetch.acquire(shared.onnxruntime_header_url(name),size,sha) for name,size,sha in shared.ONNXRUNTIME_HEADERS}
+    onnxruntime_license=fetch.acquire(shared.onnxruntime_url('LICENSE'),shared.ONNXRUNTIME_LICENSE_BYTES,shared.ONNXRUNTIME_LICENSE_SHA)
     digest=hashlib.sha256(Path(__file__).read_bytes()+Path(shared.__file__).read_bytes())
     for path in sorted((ROOT/'probes/inference-worker').iterdir()):
         if path.is_file():digest.update(path.name.encode()+path.read_bytes())
@@ -178,6 +180,7 @@ def prepare(vulkan=False, jobs=4, package_root=None):
             sync_worker_sources(ROOT/'probes/inference-worker',source/'mon')
             shutil.copyfile(ROOT/'.cache/windows-capture-headers/json.hpp',source/'mon/json.hpp')
             shutil.copyfile(header,source/'mon/c-api.h')
+            for name,downloaded in onnxruntime_headers.items():shutil.copyfile(downloaded,source/'mon'/name)
             (shared.patch_whisper if engine=='whisper' else shared.patch_llama)(source)
             (source/'mon/.patched').write_text(source_stamp,encoding='utf8')
         sync_worker_sources(ROOT/'probes/inference-worker',source/'mon')
@@ -236,10 +239,11 @@ def prepare(vulkan=False, jobs=4, package_root=None):
         shared.verify_whisper_protocol(worker_folder(package,'whisper')/'mon-whisper-vulkan-worker.exe')
     index=worker_index(package,vulkan)
     (package/'runtime-index.json').write_text(json.dumps(index,indent=2)+'\n',encoding='utf8')
-    (package/('build-info-vulkan.json' if vulkan else 'build-info.json')).write_text(json.dumps(dict(recipeSha256=stamp,whisperSource=definition['sourceSha256'],llamaCommit=shared.LLAMA_COMMIT,sherpaCommit=shared.SHERPA_COMMIT,vulkan=vulkan,protocol=1),indent=2)+'\n',encoding='utf8')
+    (package/('build-info-vulkan.json' if vulkan else 'build-info.json')).write_text(json.dumps(dict(recipeSha256=stamp,whisperSource=definition['sourceSha256'],llamaCommit=shared.LLAMA_COMMIT,sherpaCommit=shared.SHERPA_COMMIT,onnxruntimeCommit=shared.ONNXRUNTIME_COMMIT,vulkan=vulkan,protocol=1),indent=2)+'\n',encoding='utf8')
     for engine,source in roots.items():shutil.copyfile(source/'LICENSE',package/(engine+'-MIT.txt'))
     header=(roots['llama']/'vendor/nlohmann/json.hpp').read_text(encoding='utf8').split('#ifndef')[0]
     write_nlohmann_notice(package,header)
+    shutil.copyfile(onnxruntime_license,package/'onnxruntime-MIT.txt')
     print('Windows resident workers ready',package,flush=True)
 
 if __name__=='__main__':

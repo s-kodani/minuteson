@@ -726,6 +726,11 @@ class SecurityPolicyTests(unittest.TestCase):
         self.assertEqual(security.blocked(findings, [exception]), [])
         self.assertEqual(len(security.blocked(findings, [{**exception, "target": "npm:example@2"}])), 3)
 
+    def test_pinned_native_sources_are_in_the_dependency_inventory(self):
+        inventory = {(item["repository"], item.get("commit")) for item in security.native_dependencies()}
+        # ONNX Runtime 1.28.2, whose C API headers are compiled into the sherpa worker.
+        self.assertIn(("microsoft/onnxruntime", "33ca9628233dc8f002435e868d4c2e9f82766ca1"), inventory)
+
     def test_cvss_and_provider_severity_are_not_downgraded(self):
         advisory = {"severity": [{"type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}], "database_specific": {"severity": "LOW"}}
         self.assertEqual(security.score(advisory), 9.8)
