@@ -19,7 +19,7 @@ fn sherpa_output(package: &Path) -> String {
         sha256: "0".repeat(64),
     };
     let config = crate::diarization::sherpa::SherpaConfig {
-        executable: proof("seg.onnx"),
+        executable: Some(proof("seg.onnx")),
         segmentation_model: proof("seg.onnx"),
         embedding_model: proof("embed.onnx"),
         runtime_libraries: vec![],

@@ -411,8 +411,6 @@ def prepare(cache, cmake, whisper_source=None, llama_source=None, sherpa_header=
             shutil.copyfile(license_file,pending/"sherpa-Apache-2.0.txt")
             # Build only publication: existing installed worker bytes live in
             # the application's hash cache and never get overwritten here.
-            from mon_asr_bundle import assemble
-            assemble(pending)
             verify(pending)
             publish_package(pending, package)
             return package

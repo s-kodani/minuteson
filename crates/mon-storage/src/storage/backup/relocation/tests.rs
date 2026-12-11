@@ -20,7 +20,7 @@ impl Fixture {
         if layout == crate::storage::schema_40::Layout::Crlf {
             let path = root.path().join("meetings.sqlite3");
             drop(private_file(&path).unwrap());
-            let sql = crate::storage::schema_45::current_sql(layout);
+            let sql = crate::storage::schema_46::current_sql(layout);
             let db = Connection::open(&path).unwrap();
             db.execute_batch(&sql).unwrap();
             db.execute(

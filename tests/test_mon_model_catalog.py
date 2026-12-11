@@ -21,17 +21,11 @@ def canonical_hash(value):
 
 
 class ModelCatalogTests(unittest.TestCase):
-    def test_windows_packages_preserve_model_descriptions_and_bind_llm_runtime(self):
+    def test_windows_packages_preserve_model_descriptions_and_carry_libraries_for_diarization_only(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             package = root / 'package'
-            executables = {'whisper': 'whisper-cli.exe', 'sherpa': 'sherpa-onnx-offline-speaker-diarization.exe',
-                           'llama': 'llama-completion.exe'}
-            for engine, name in executables.items():
-                (package / engine).mkdir(parents=True)
-                (package / engine / name).write_bytes(engine.encode())
-                if engine.startswith('llama'):
-                    (package / engine / 'llama.dll').write_bytes((engine + '-library').encode())
+            (package / 'sherpa').mkdir(parents=True)
             (package / 'nemo').mkdir()
             (package / 'nemo/nemo_speech_asr_c.dll').write_bytes(b'nemo')
             for name in windows_runtime.NEMO_SHERPA_DLLS:
@@ -54,17 +48,14 @@ class ModelCatalogTests(unittest.TestCase):
             for choice in llms:
                 manifest = choice['recipe']['manifest']
                 self.assertEqual(manifest['engineVersion'], 'b12658')
-                engine = 'llama'
-                executable = next(f for f in manifest['files'] if f['role'] == 'executable')
-                self.assertEqual(executable['expectedHash'], hashlib.sha256(engine.encode()).hexdigest())
-                source = next(s for s in choice['recipe']['sources'] if s['relativePath'] == executable['relativePath'])
-                self.assertEqual(source['archive']['memberPath'], engine + '/llama-completion.exe')
+                self.assertFalse({f['role'] for f in manifest['files']} & {'executable', 'runtime_library'})
+                self.assertFalse(any(s['url'] == windows_runtime.URI for s in choice['recipe']['sources']))
                 self.assertTrue(choice['id'].startswith('windows-llama-'))
 
     def test_generated_macos_recipes_bind_the_reviewed_runtime_and_preserve_asr(self):
         expected = {
-            'macos.json': ('base', '7b775e0bbf74a25896fb8b04390f7e8e2c049eace72afa65dbc2fbaf289b90d1'),
-            'asr-transducer.json': ('asr', '797e9ebfbb289e300af59d6a8fb551a7d83bb559cffa4dadaed23a0880f82971'),
+            'macos.json': ('base', 'ccd4bae2779c8dc8c6aff414d83c468634d7095fd83f3b4942370c300ab5d019'),
+            'asr-transducer.json': ('asr', 'c3a4c3a5dca2dfc047d172ce03cc637a09806e8908c6dfc754f388fc6e4a7d7f'),
         }
         for name, (group, golden) in expected.items():
             generated = catalog.compile_target('macos_aarch64', group)
@@ -76,7 +67,7 @@ class ModelCatalogTests(unittest.TestCase):
         identity = 'sherpa-1138-pyannote3-int8-titanet-small'
         mac = catalog.compile_target('macos_aarch64')
         self.assertEqual(canonical_hash([c for c in mac if c['id'] not in (identity, NEMO_ID)]),
-                         'ed7b296040439dd7e17cf431ea604ff0ed603a4a45cc56d36e144aedbf3cda41')
+                         'e80cf556cc407059508a69e34872a61d042958aee1ec10be39544539cbe3350f')
         for target, prefix in [('macos_aarch64', ''), ('windows_x86_64', 'windows-')]:
             choice = next(c for c in catalog.compile_target(target) if c['id'] == prefix + identity)
             files = choice['recipe']['manifest']['files']

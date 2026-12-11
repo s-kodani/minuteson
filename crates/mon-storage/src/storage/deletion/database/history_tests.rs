@@ -112,7 +112,7 @@ fn history_scope_absence_checks_new_rows_without_authorizing_their_deletion() {
 
 #[test]
 fn legacy_meeting_vocabulary_scope_is_verified_before_migration() {
-    use crate::storage::{schema_40::Layout, schema_42, schema_45};
+    use crate::storage::{schema_40::Layout, schema_42, schema_46};
     let mut db = Connection::open_in_memory().unwrap();
     let meeting = uuid::Uuid::new_v4().to_string();
     db.execute_batch(&schema_42::current_sql(Layout::Lf))
@@ -138,7 +138,7 @@ fn legacy_meeting_vocabulary_scope_is_verified_before_migration() {
         .iter()
         .any(|table| table.name == "vocabulary_entries" && table.rows == 1));
     db.execute_batch("PRAGMA query_only=OFF").unwrap();
-    schema_45::migrate(&mut db).unwrap();
+    schema_46::migrate(&mut db).unwrap();
     let current = Scope::capture(&db, &meeting, "", &check).unwrap();
     assert!(saved.matches_current(&current));
     assert!(!current.matches_current(&saved));

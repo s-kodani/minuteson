@@ -481,11 +481,11 @@ fn feature_session_reuses_worker_vectors_and_checks_source_on_cache_hits() {
         }],
     );
     let proof = Fingerprint::capture(&helper, &|| false).unwrap();
-    plan.engine.executable = proof.clone();
+    plan.engine.executable = Some(proof.clone());
     plan.engine.segmentation_model = proof.clone();
     plan.engine.embedding_model = proof.clone();
     plan.engine.runtime_libraries = vec![proof.clone()];
-    plan.extractor.helper = proof.clone();
+    plan.extractor.helper = Some(proof.clone());
     plan.extractor.library = proof.clone();
     let runtime = mon_processing::local_engine::resident::Snapshot {
         gpu: None,

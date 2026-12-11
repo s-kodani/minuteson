@@ -114,21 +114,17 @@ pub fn guarded_transcription_finishes_with_review_ranges_instead_of_publishing_r
         "transcription": [{"offsets":{"from":500,"to":1000},
             "text":"反復の検出を確かめるための発言です。".repeat(4)}],
     });
+    let program = config.executable.as_ref().unwrap().path.clone();
     crate::storage::test_support::fake_worker(
-        config.executable.path.parent().unwrap(),
-        &config
-            .executable
-            .path
-            .file_stem()
-            .unwrap()
-            .to_string_lossy(),
+        program.parent().unwrap(),
+        &program.file_stem().unwrap().to_string_lossy(),
         "--output-file",
         &[mon_test_worker::Step::WriteFile {
             path: "{worker_file}.json".into(),
             text: repeated.to_string(),
         }],
     );
-    config.executable = Fingerprint::capture(&config.executable.path, &|| false).unwrap();
+    config.executable = Some(Fingerprint::capture(&program, &|| false).unwrap());
     let job = enqueue(&storage, &meeting, "guard", config, "standard").unwrap();
     storage.acquire_next_job().unwrap().unwrap();
     let candidate = process(&storage, &job.id, &|| false, &|_| {})
@@ -286,13 +282,12 @@ pub fn retry_after_engine_failure_reuses_only_durable_units_and_preserves_edits(
             otherwise: vec![],
         },
     ];
-    steps.extend(mon_test_worker::steps(&config.executable.path));
-    mon_test_worker::set_steps(&config.executable.path, &steps);
-    config.executable = Fingerprint::capture(
-        &config.executable.path,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
+    let program = config.executable.as_ref().unwrap().path.clone();
+    steps.extend(mon_test_worker::steps(&program));
+    mon_test_worker::set_steps(&program, &steps);
+    config.executable = Some(
+        Fingerprint::capture(&program, &crate::storage::test_support::never_cancelled).unwrap(),
+    );
     let baseline = enqueue(&storage, &meeting, "baseline", config.clone(), "standard").unwrap();
     storage.acquire_next_job().unwrap().unwrap();
     let current = process(
@@ -740,11 +735,13 @@ pub fn real_whisper_worker_persists_output_checkpoint_and_candidate() {
     .unwrap();
     db.execute("UPDATE audio_chunks SET file_asset_id = ?1, end_us = ?2, frame_count = ?3, sample_rate = ?4, channels = ?5 WHERE id = 'chunk'", params![asset.id, duration, i64::try_from(format.frames).unwrap(), format.sample_rate, format.channels]).unwrap();
     drop(db);
-    config.executable = Fingerprint::capture(
-        Path::new(&std::env::var("MON_WHISPER_CLI").unwrap()),
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
+    config.executable = Some(
+        Fingerprint::capture(
+            Path::new(&std::env::var("MON_WHISPER_CLI").unwrap()),
+            &crate::storage::test_support::never_cancelled,
+        )
+        .unwrap(),
+    );
     config.model = Fingerprint::capture(
         Path::new(&std::env::var("MON_WHISPER_MODEL").unwrap()),
         &crate::storage::test_support::never_cancelled,

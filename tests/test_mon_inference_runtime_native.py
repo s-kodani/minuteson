@@ -2,10 +2,11 @@
 
 MON_RESIDENT_RUNTIME: worker package directory
 MON_RESIDENT_INPUT_WAV: synthetic mono PCM16 16k speech WAV
+The *_CLI programs and the bin/ program below are upstream single-shot builds of
+the same engine versions, used only as the baseline. MON does not ship them.
 MON_RESIDENT_WHISPER_MODEL / MON_RESIDENT_WHISPER_CLI
 MON_RESIDENT_LLAMA_MODEL / MON_RESIDENT_LLAMA_CLI (Qwen 3 regression)
 MON_RESIDENT_SHERPA_ROOT: package with bin/, models/, lib/
-MON_RESIDENT_EMBEDDING_HELPER: existing single-shot MON helper
 MON_RESIDENT_VAD_MODEL: optional pinned Silero VAD model
 MON_RESIDENT_METAL: opt into actual Metal GPU tests
 MON_RESIDENT_VULKAN: opt into the Windows Vulkan memory-estimator test
@@ -282,8 +283,8 @@ class NativeResident(unittest.TestCase):
         model = os.environ['MON_RESIDENT_WHISPER_MODEL']
         def args(d, i):
             return ['--model', model, '--file', str(d/'input.wav'), '--language', 'ja', '--output-json', '--output-file', str(d/'result'), '--threads', '2', '--beam-size', '5', '--no-gpu', '--suppress-nst']
-        # The whisper-cli inside macOS model packages keeps the armv8-a build, so its
-        # CPU rounding differs from the worker's. A new worker per unit is the baseline there.
+        # An armv8-a build of whisper-cli rounds differently from the worker on the
+        # CPU. A new worker per unit is the baseline on macOS.
         self.check_sequence('whisper', os.environ['MON_RESIDENT_WHISPER_CLI'], args, lambda d: json.loads((d/'result.json').read_text())['transcription'],
                             fresh_baseline=sys.platform == 'darwin')
 
@@ -393,12 +394,12 @@ class NativeResident(unittest.TestCase):
         def resident(d, i): return legacy(d, i) + ['--library',str(package/'lib/libsherpa-onnx-c-api.dylib')]
         self.check_sequence('sherpa',package/'bin/sherpa-onnx-offline-speaker-diarization',resident,lambda d:(d/'stdout.log').read_text().strip(),legacy_args=legacy)
 
-    @unittest.skipUnless(os.environ.get('MON_RESIDENT_EMBEDDING_HELPER'), 'embedding helper not provided')
+    @unittest.skipUnless(os.environ.get('MON_RESIDENT_SHERPA_ROOT'), 'Sherpa package not provided')
     def test_embedding_windows_reuse_extractor(self):
         package = Path(os.environ['MON_RESIDENT_SHERPA_ROOT'])
         def args(d,i):
             return ['--protocol-version','1','--library',str(package/'lib/libsherpa-onnx-c-api.dylib'),'--model',str(package/'models/embedding.onnx'),'--wave',str(d/'input.wav'),'--first-frame','0','--end-frame',str(min(self.frames,480000)),'--threads','2']
-        self.check_sequence('sherpa',os.environ['MON_RESIDENT_EMBEDDING_HELPER'],args,lambda d:json.loads((d/'stdout.log').read_text()),kind='embedding')
+        self.check_sequence('sherpa',None,args,lambda d:json.loads((d/'stdout.log').read_text()),kind='embedding',fresh_baseline=True)
 
 
 def tearDownModule():

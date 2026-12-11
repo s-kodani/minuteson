@@ -51,12 +51,13 @@ test("the responsible parent app permits audio input under Hardened Runtime with
   assert.equal(release.bundle.macOS.entitlements, undefined);
 });
 
-test("native macOS packaging includes the generated headless embedding helper at the runtime resource path", () => {
-  assert.equal(macos.bundle.resources["../../probes/speaker-embedding/.build/mon-speaker-embedding"], "mon-speaker-embedding");
-  const build = readFileSync(new URL("../build-macos.sh", import.meta.url), "utf8");
-  assert.ok(build.includes('probes/speaker-embedding/build.sh" --out-dir "$app_dir/../probes/speaker-embedding/.build"'));
-  const runtime = readFileSync(new URL("../../crates/mon-processing/src/diarization/known.rs", import.meta.url), "utf8");
-  assert.ok(runtime.includes('contents.join("Resources/mon-speaker-embedding")'));
+test("neither platform package carries programs that only checked an installation", () => {
+  const windows = json("../src-tauri/tauri.windows.bundle.conf.json");
+  for (const config of [macos, windows]) {
+    for (const [source, destination] of Object.entries(config.bundle.resources)) {
+      assert.doesNotMatch(`${source} ${destination}`, /speaker-embedding|embedding-index|asr-runtime|asr-index|llvm-openmp|whisper-runtime/);
+    }
+  }
 });
 
 test("native macOS packaging includes the diarization helper at the runtime resource path", () => {

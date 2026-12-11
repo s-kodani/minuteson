@@ -209,12 +209,12 @@ fn eligible_completion_uses_its_own_hash_domain_and_the_intent_voice_guard() {
         std::fs::write(&path, name).unwrap();
         mon_native::file_verification::Fingerprint::capture_retained(&path, &|| false).unwrap()
     };
-    plan.engine.executable = proof("sherpa-cli");
+    plan.engine.executable = Some(proof("sherpa-cli"));
     plan.engine.segmentation_model = proof("seg.onnx");
     plan.engine.embedding_model = proof("emb.onnx");
     plan.engine.runtime_libraries = vec![proof("runtime.dylib")];
     plan.extractor.library = plan.engine.runtime_libraries[0].clone();
-    plan.extractor.helper = proof("extractor");
+    plan.extractor.helper = Some(proof("extractor"));
     let intent = record_execution_intent(&storage, &meeting, None, &plan, None);
     let first = enqueue_completion_intent(&storage, &intent)
         .unwrap()

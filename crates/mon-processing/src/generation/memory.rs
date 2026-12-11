@@ -438,11 +438,11 @@ mod tests {
     #[test]
     fn native_estimate_validation_rejects_overflow_and_false_cpu_placement() {
         let config = LlamaConfig {
-            executable: crate::local_engine::Fingerprint {
+            executable: Some(crate::local_engine::Fingerprint {
                 path: "/not-used".into(),
                 size: 1,
                 sha256: "a".repeat(64),
-            },
+            }),
             model: crate::local_engine::Fingerprint {
                 path: "/model".into(),
                 size: 1,
@@ -498,13 +498,7 @@ mod tests {
             "01999f17c39cc3074afae5e9c539bc82d45f2dd7faa3917c66cbef76fce8c0c2"
         );
         let mut config = LlamaConfig {
-            executable: Fingerprint::capture(
-                &crate::local_engine::resident::windows_runtime_resources()
-                    .unwrap()
-                    .join("llama/llama-completion.exe"),
-                &|| false,
-            )
-            .unwrap(),
+            executable: None,
             model,
             threads: 2,
             context_tokens: 131072,

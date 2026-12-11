@@ -7,11 +7,11 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct Choice {
-    id: String,
+pub(crate) struct Choice {
+    pub(crate) id: String,
     label: String,
     description: String,
-    recipe: Recipe,
+    pub(crate) recipe: Recipe,
     #[serde(default)]
     token_limits: Option<TokenLimits>,
 }
@@ -26,13 +26,9 @@ pub struct OptionView {
     token_limits: Option<TokenLimits>,
     license_summary: crate::model_license::LicenseSummary,
 }
-// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
-#[allow(dead_code)]
-fn options() -> Result<Vec<OptionView>, String> {
-    let choices: Vec<Choice> =
-        serde_json::from_str(include_str!("../../../app/model-catalog/macos.json"))
-            .map_err(|_| "モデル選択情報を読み取れません")?;
-    choices.into_iter().map(option_view).collect()
+#[cfg(any(target_os = "macos", test))]
+fn fixed_choices(source: &str) -> Result<Vec<Choice>, String> {
+    serde_json::from_str(source).map_err(|_| "モデル選択情報を読み取れません".into())
 }
 fn option_view(choice: Choice) -> Result<OptionView, String> {
     if choice.recipe.manifest.engine == crate::model_inspection::Engine::Llama {
@@ -63,58 +59,60 @@ pub fn options_windows(root: &std::path::Path) -> Result<Vec<OptionView>, String
 }
 
 #[cfg(target_os = "macos")]
-pub fn options_with_bundle(root: &std::path::Path) -> Result<Vec<OptionView>, String> {
-    let mut result = options()?;
-    let mut whisper = Vec::new();
-    for (name, recipe) in crate::model_bundled_runtime::Bundle::open(root)?.recipes()? {
-        whisper.push(OptionView {
+pub fn options_macos() -> Result<Vec<OptionView>, String> {
+    let mut result = Vec::new();
+    for (name, recipe) in crate::model_whisper_catalog::recipes()? {
+        result.push(OptionView {
             license_summary: crate::model_license::official_summary(&recipe.manifest)?,
             id: format!("whisper-194-{name}-multilingual-vad620"),
             label: format!("Whisper {name}（多言語）"),
             description: format!("Whisper {name}（多言語）と発話区間検知用のSilero VADを準備します。文字起こしでは利用可能なGPUを使います。"),
             definition: String::from_utf8(recipe.bytes()?).map_err(|e| e.to_string())?,
-            review: recipe.review()?, token_limits: None,
-        });
-    }
-    whisper.append(&mut result);
-    for choice in crate::model_asr_catalog::options(
-        &root
-            .parent()
-            .ok_or("ASR素材の場所がありません")?
-            .join("inference-runtime"),
-    )? {
-        whisper.push(OptionView {
-            license_summary: crate::model_license::official_summary(&choice.recipe.manifest)?,
-            id: choice.id,
-            label: choice.label,
-            description: choice.description,
-            definition: String::from_utf8(choice.recipe.bytes()?).map_err(|e| e.to_string())?,
-            review: choice.recipe.review()?,
+            review: recipe.review()?,
             token_limits: None,
         });
     }
-    Ok(whisper)
+    for source in [
+        include_str!("../../../app/model-catalog/macos.json"),
+        include_str!("../../../app/model-catalog/asr-transducer.json"),
+    ] {
+        for choice in fixed_choices(source)? {
+            result.push(option_view(choice)?);
+        }
+    }
+    Ok(result)
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model_inspection::{Engine, Role, Target};
+
+    // 定義はビルドする OS によらず macOS 向けなので、Windows でも確かめる。
     #[test]
-    fn fixed_catalog_is_bounded_complete_and_review_only_with_notices() {
-        let choices = options().unwrap();
-        assert_eq!(choices.len(), 9);
+    fn fixed_catalog_is_bounded_complete_and_places_no_check_only_programs() {
+        let choices = [
+            include_str!("../../../app/model-catalog/macos.json"),
+            include_str!("../../../app/model-catalog/asr-transducer.json"),
+        ]
+        .into_iter()
+        .flat_map(|source| fixed_choices(source).unwrap())
+        .collect::<Vec<_>>();
+        assert_eq!(choices.len(), 11);
         let mut ids = std::collections::BTreeSet::new();
         for choice in choices {
             assert!(ids.insert(choice.id.clone()));
-            let recipe = Recipe::parse(choice.definition.as_bytes()).unwrap();
+            let recipe = choice.recipe;
+            recipe.validate_for(Target::MacosAarch64).unwrap();
+            assert!(!recipe.has_bundled());
             if let Some(limits) = &choice.token_limits {
                 let file = recipe
                     .manifest
                     .files
                     .iter()
-                    .find(|f| f.role == crate::model_inspection::Role::Llm)
+                    .find(|f| f.role == Role::Llm)
                     .unwrap();
-                let proof = crate::local_engine::Fingerprint {
+                let proof = mon_processing::local_engine::Fingerprint {
                     path: "/not-executed/model.gguf".into(),
                     size: file.expected_size.unwrap(),
                     sha256: file.expected_hash.clone().unwrap(),
@@ -140,58 +138,45 @@ mod tests {
                     }
                 );
             }
-            assert_eq!(recipe.hash().unwrap(), choice.review.recipe_hash);
-            let expected = match choice.id.as_str() {
-                "sherpa-1138-pyannote3-eres2net-base" => {
-                    "c8dfeba400033dc9c3076dd0335a28b79628800310b57da07a31656a2acc55ae"
-                }
-                "sherpa-1138-pyannote3-int8-eres2net-base" => {
-                    "8849a721ab5b73353b6093de25354f921865c0ccddaa24db79535392a004a8af"
-                }
-                "sherpa-1138-pyannote3-int8-titanet-small" => {
-                    "b2ac4fcbd3527ffe7776601b28eb6198d922164cc383340cc67a9cec2e16ceb7"
-                }
-                "nemo-speech-031-nemotron3-diar-q8-titanet-small" => {
-                    "6af0cf05c41b09bfdb21c34f5b168d1b68645ecd1623fed5f1f305c4133c0b1c"
-                }
-                "llama-b11533-qwen3-8b-q4km" => {
-                    "c66efebe9750cac5c8d51b3ea6131f70eba6d7cc38ce12923fb12c0d189904fc"
-                }
-                "llama-b11533-qwen3-4b-q4km" => {
-                    "a63d532a5582d336aa7e3849a9b852e191d714df76e76a23c6ef0dff50fd3bbf"
-                }
-                "llama-b11533-qwen35-4b-q4km" => {
-                    "bace3ad76dc491728a73bd60cb3ffa490d5ba489c626cf91d0d13309acdbb277"
-                }
-                "llama-b11533-qwen35-9b-q4km" => {
-                    "e13a7cb33fc51d31f585ee346d411a68acdfe6be30598f02f2826d4fe4bf7499"
-                }
-                "llama-b11960-gemma4-e4b-it-q4km" => {
-                    "70a5cf8940c31ccc11331bee6d779a727956d04c9b7a9285b7d550fb90128745"
-                }
-                _ => panic!("unverified catalog choice"),
-            };
+            // 実行ファイルを置くのは、そのファイルを常駐ワーカーが読み込む
+            // Nemotron のライブラリだけ。
+            let programs: Vec<_> = recipe
+                .manifest
+                .files
+                .iter()
+                .filter(|file| file.role == Role::Executable)
+                .map(|file| file.relative_path.as_str())
+                .collect();
+            if recipe.manifest.backend.is_some() && recipe.manifest.engine == Engine::Sherpa {
+                assert_eq!(programs.len(), 1, "{}", choice.id);
+                assert!(programs[0].ends_with(".dylib"), "{programs:?}");
+            } else {
+                assert!(programs.is_empty(), "{}: {programs:?}", choice.id);
+            }
             let notices = match (recipe.manifest.engine, &recipe.manifest.backend) {
-                (crate::model_inspection::Engine::Llama, None) => 2,
-                (crate::model_inspection::Engine::Sherpa, None) => 5,
+                (Engine::Llama, None) => 2,
+                (Engine::Sherpa, None) => 5,
                 // モデルの条件6件と、NeMo-Speech.cppの配布物に含まれる13件。
-                (crate::model_inspection::Engine::Sherpa, Some(_)) => 19,
+                (Engine::Sherpa, Some(_)) => 19,
+                (Engine::Asr, _) => continue,
                 _ => panic!("unverified catalog engine"),
             };
-            assert_eq!(choice.review.recipe_hash, expected);
-            assert!(!choice.review.installed && !choice.review.ready);
-            assert_eq!(choice.review.publisher_authenticity, "not_verified");
             assert_eq!(
                 recipe
                     .manifest
                     .files
                     .iter()
-                    .filter(|file| file.role == crate::model_inspection::Role::Notice)
+                    .filter(|file| file.role == Role::Notice)
                     .count(),
-                notices
+                notices,
+                "{}",
+                choice.id
             );
             assert!(recipe.transfer_bytes().unwrap() < 6 * 1024 * 1024 * 1024);
-            assert!(recipe.manifest.license_ref.contains("notices"));
+            assert!(recipe
+                .manifest
+                .license_ref
+                .ends_with("ライセンス本文はモデルと一緒に保存されます。"));
         }
     }
 }

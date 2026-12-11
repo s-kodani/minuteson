@@ -45,7 +45,7 @@ mod tests {
             let capture = |p: &std::path::Path| Fingerprint::capture(p, &|| false).unwrap();
             let config = AsrConfig {
                 backend: None,
-                executable: capture(&cli),
+                executable: Some(capture(&cli)),
                 model: capture(&model),
                 vad_model: Some(capture(&vad)),
                 vad_options: options,
@@ -129,7 +129,7 @@ mod real_tests {
                 std::fs::copy(&wav, dir.join("input.wav")).unwrap();
                 let config = AsrConfig {
                     backend: None,
-                    executable: cli.clone(),
+                    executable: Some(cli.clone()),
                     model: model.clone(),
                     vad_model: Some(vad.clone()),
                     vad_options: Some(VadOptions {

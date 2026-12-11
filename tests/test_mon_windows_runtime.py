@@ -17,36 +17,6 @@ runtime = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(runtime)
 
 
-class StaleCMakeBuildTests(unittest.TestCase):
-    def configured(self, root, source):
-        build = root / 'whisper-build'
-        build.mkdir()
-        (build / 'CMakeCache.txt').write_text(
-            'CMAKE_HOME_DIRECTORY:INTERNAL=' + source.as_posix() + '\n', encoding='utf8')
-        (build / 'artifact.obj').write_bytes(b'x')
-        return build
-
-    def test_build_configured_for_an_old_extraction_directory_is_removed(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            old, new = root / 'whisper.cpp-old', root / 'tree'
-            old.mkdir()
-            new.mkdir()
-            build = self.configured(root, old)
-            self.assertTrue(runtime.discard_stale_cmake_build(build, new))
-            self.assertFalse(build.exists())
-
-    def test_build_for_the_same_source_and_missing_cache_are_kept(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            source = root / 'tree'
-            source.mkdir()
-            build = self.configured(root, source)
-            self.assertFalse(runtime.discard_stale_cmake_build(build, source))
-            self.assertTrue((build / 'artifact.obj').exists())
-            self.assertFalse(runtime.discard_stale_cmake_build(root / 'absent', source))
-
-
 class WindowsRuntimeRedistributableTests(unittest.TestCase):
     def test_worker_destination_is_explicit_even_for_a_separately_imported_builder(self):
         import sys
@@ -64,7 +34,7 @@ class WindowsRuntimeRedistributableTests(unittest.TestCase):
             self.enterContext(patch.object(runtime, 'visual_cpp_redistributable', return_value=root/'VC/Redist/MSVC/test/x64/Microsoft.VC143.CRT'))
             unsigned = self.enterContext(patch.object(runtime, 'verify_unsigned_continuous_vad_libraries'))
             record = self.enterContext(patch.object(runtime, 'record_continuous_vad'))
-            with patch.dict(sys.modules,modules),patch.object(runtime,'os',SimpleNamespace(name='nt')),patch.object(runtime,'CACHE',root),patch.object(runtime,'PACKAGE',package),patch.object(runtime,'visual_cpp_runtime_files',return_value={}),patch.object(runtime,'build_whisper'),patch.object(runtime,'upstream_engines'),patch.object(runtime,'catalog'),patch.object(runtime,'build_embedding'),patch.object(runtime,'build_diarization'):
+            with patch.dict(sys.modules,modules),patch.object(runtime,'os',SimpleNamespace(name='nt')),patch.object(runtime,'CACHE',root),patch.object(runtime,'PACKAGE',package),patch.object(runtime,'visual_cpp_runtime_files',return_value={}),patch.object(runtime,'upstream_engines'),patch.object(runtime,'catalog'),patch.object(runtime,'build_diarization'):
                 runtime.main()
             self.assertEqual(len(destinations),2)
             unsigned.assert_called_once_with(destinations[0])
@@ -130,16 +100,15 @@ class WindowsRuntimeRedistributableTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '索引'):
             runtime.record_continuous_vad(package)
 
-    def test_fixed_archives_replace_entire_engine_subtrees_and_filter_installer_dlls(self):
+    def test_fixed_archives_replace_engine_subtrees_and_keep_only_loaded_libraries(self):
         with tempfile.TemporaryDirectory() as temporary:
-            root=Path(temporary);package=root/'package';archive=root/'llama.zip';sherpa=root/'sherpa.tar'
-            (package/'llama').mkdir(parents=True)
-            (package/'llama/obsolete.dll').write_bytes(b'old vulnerable runtime')
-            with zipfile.ZipFile(archive,'w') as z:
-                for name in ('llama-completion.exe','ggml-base.dll','ggml-rpc.dll','rpc-server.exe','LICENSE'):
-                    z.writestr(name,b'fixed '+name.encode())
+            root=Path(temporary);package=root/'package';sherpa=root/'sherpa.tar'
+            (package/'sherpa').mkdir(parents=True)
+            (package/'sherpa/obsolete.dll').write_bytes(b'old vulnerable runtime')
             with tarfile.open(sherpa,'w') as tar:
-                data=b'sherpa';entry=tarfile.TarInfo('sherpa/sherpa-onnx-offline-speaker-diarization.exe');entry.size=len(data);tar.addfile(entry,io.BytesIO(data))
+                for name in ('bin/sherpa-onnx-offline-speaker-diarization.exe','bin/sherpa-onnx.exe',
+                             'lib/sherpa-onnx-c-api.dll','lib/onnxruntime.dll','lib/sherpa-onnx-c-api.lib','LICENSE'):
+                    data=name.encode();entry=tarfile.TarInfo('sherpa/'+name);entry.size=len(data);tar.addfile(entry,io.BytesIO(data))
             nemo=root/'nemo.zip';unused=('nemo-speech.exe','nemo_speech_tts.dll','nemo_speech_nmt.dll','nemo_speech_nmt_c.dll','msvcp140_1.dll')
             with zipfile.ZipFile(nemo,'w') as z:
                 prefix='nemo-speech-0.3.1-windows-x86_64-vulkan/'
@@ -150,19 +119,20 @@ class WindowsRuntimeRedistributableTests(unittest.TestCase):
             (package/'nemo').mkdir()
             (package/'nemo/nemo-speech.exe').write_bytes(b'stale')
             def acquire(url,*_):
-                self.assertNotIn('/b11533/',url)
-                return archive if '/llama.cpp/' in url else nemo if '/NeMo-Speech.cpp/' in url else sherpa
+                self.assertIn((url,*_), (runtime.SHERPA, runtime.NEMO_SPEECH))
+                return nemo if '/NeMo-Speech.cpp/' in url else sherpa
             with patch.object(runtime,'PACKAGE',package),patch.object(runtime,'acquire',side_effect=acquire):
                 runtime.upstream_engines()
-            self.assertEqual({p.relative_to(package/'llama').as_posix() for p in (package/'llama').rglob('*') if p.is_file()},{'llama-completion.exe','ggml-base.dll','notices/llama-MIT.txt'})
-            self.assertEqual((package/'llama/llama-completion.exe').read_bytes(),b'fixed llama-completion.exe')
+            self.assertEqual({p.relative_to(package).as_posix() for p in (package/'sherpa').rglob('*') if p.is_file()},
+                             {'sherpa/sherpa-onnx-c-api.dll','sherpa/onnxruntime.dll'})
+            self.assertEqual({p.name for p in package.iterdir()},{'sherpa','nemo'})
             self.assertEqual({p.relative_to(package/'nemo').as_posix() for p in (package/'nemo').rglob('*') if p.is_file()},
                              {*runtime.NEMO_NATIVE_FILES,*('notices/'+name for name in runtime.NEMO_NOTICES)})
 
     def test_failure_in_new_staging_preserves_published_package(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);package=root/'package';package.mkdir();(package/'runtime.tar').write_bytes(b'previous package')
-            with patch.object(runtime,'os',SimpleNamespace(name='nt')),patch.object(runtime,'CACHE',root),patch.object(runtime,'PACKAGE',package),patch.object(runtime,'visual_cpp_runtime_files',return_value={}),patch.object(runtime,'build_whisper',side_effect=ValueError('synthetic staging failure')):
+            with patch.object(runtime,'os',SimpleNamespace(name='nt')),patch.object(runtime,'CACHE',root),patch.object(runtime,'PACKAGE',package),patch.object(runtime,'visual_cpp_runtime_files',return_value={}),patch.object(runtime,'upstream_engines',side_effect=ValueError('synthetic staging failure')):
                 with self.assertRaisesRegex(ValueError,'staging failure'):runtime.main()
                 self.assertEqual(runtime.PACKAGE,package)
             self.assertEqual((package/'runtime.tar').read_bytes(),b'previous package')
@@ -262,12 +232,11 @@ class WindowsRuntimeRedistributableTests(unittest.TestCase):
         previous.write_bytes(b'previous verified runtime')
         with patch.object(runtime.os, 'name', 'nt'), patch.object(runtime, 'PACKAGE', package), \
                 patch.object(runtime, 'visual_cpp_runtime_files', side_effect=ValueError('missing VC runtime')), \
-                patch.object(runtime, 'build_whisper') as whisper, patch.object(runtime, 'upstream_engines') as upstream, \
-                patch.object(runtime, 'catalog') as catalog, patch.object(runtime, 'build_embedding') as embedding, \
+                patch.object(runtime, 'upstream_engines') as upstream, patch.object(runtime, 'catalog') as catalog, \
                 patch.object(runtime, 'build_diarization') as diarization:
             with self.assertRaisesRegex(ValueError, 'missing VC runtime'):
                 runtime.main()
-        for build in (whisper, upstream, catalog, embedding, diarization):
+        for build in (upstream, catalog, diarization):
             build.assert_not_called()
         self.assertEqual(list(package.iterdir()), [previous])
         self.assertEqual(previous.read_bytes(), b'previous verified runtime')
@@ -275,9 +244,9 @@ class WindowsRuntimeRedistributableTests(unittest.TestCase):
     def test_read_failure_does_not_partially_replace_existing_package(self):
         crt = self.redist()
         package = self.root / 'package'
-        (package / 'llama').mkdir(parents=True)
+        (package / 'nemo').mkdir(parents=True)
         for name in runtime.VC_RUNTIME_FILES:
-            (package / 'llama' / name).write_bytes(b'previous DLL')
+            (package / 'nemo' / name).write_bytes(b'previous DLL')
         (package / 'runtime.tar').write_bytes(b'previous archive')
         before = {p.relative_to(package): p.read_bytes() for p in package.rglob('*') if p.is_file()}
         read = Path.read_bytes
@@ -293,15 +262,11 @@ class WindowsRuntimeRedistributableTests(unittest.TestCase):
         after = {p.relative_to(package): p.read_bytes() for p in package.rglob('*') if p.is_file()}
         self.assertEqual(after, before)
 
-    def test_catalog_keeps_every_required_dll_and_hash(self):
+    def test_catalog_packages_libraries_for_diarization_only(self):
         crt = self.redist()
         payload = {name: (crt / name).read_bytes() for name in runtime.VC_RUNTIME_FILES}
         package = self.root / 'package'
-        executables = {'whisper': 'whisper-cli.exe', 'llama': 'llama-completion.exe',
-                       'sherpa': 'sherpa-onnx-offline-speaker-diarization.exe'}
-        for engine, name in executables.items():
-            (package / engine).mkdir(parents=True)
-            (package / engine / name).write_bytes(engine.encode())
+        (package / 'sherpa').mkdir(parents=True)
         for name in runtime.NEMO_SHERPA_DLLS:
             (package / 'sherpa' / name).write_bytes(('sherpa:' + name).encode())
         policy = json.loads((ROOT / 'app/model-catalog/model-license-policy.json').read_text(encoding='utf8'))
@@ -314,24 +279,39 @@ class WindowsRuntimeRedistributableTests(unittest.TestCase):
                           and n['sourceUrl'] == runtime.NEMO_SPEECH[0])
             (package / 'nemo/notices' / name).write_bytes(
                 (ROOT / 'third-party/model-licenses' / record['file']).read_bytes())
-        notice_root = self.native_notice_fixture(package)
+        notice_root = self.native_notice_fixture()
         with patch.object(runtime, 'PACKAGE', package), patch.object(runtime, 'ROOT', notice_root), patch.object(runtime, 'sign') as sign:
             runtime.catalog(payload)
-        self.assertNotIn(package/'llama/libomp.dll', [call.args[0] for call in sign.call_args_list])
-        self.assertFalse(set(package/'llama'/name for name in runtime.VC_RUNTIME_FILES) &
-                         set(call.args[0] for call in sign.call_args_list))
-        with tarfile.open(package / 'runtime.tar') as archive:
-            self.assertIn('llama/notices/llvm-openmp-20.1.8-LICENSE.txt', archive.getnames())
-            self.assertIn('llama/notices/microsoft-vc-runtime.txt', archive.getnames())
-            for name, data in payload.items():
-                self.assertEqual((package / 'llama' / name).read_bytes(), data)
-                self.assertEqual(archive.extractfile('llama/' + name).read(), data)
-            self.assertFalse(any(name.startswith('llama11960/') for name in archive.getnames()))
-        self.assertFalse((package / 'runtime-index.json').exists())
-        choices = json.loads((package / 'catalog.json').read_text(encoding='utf8'))
         signed = {call.args[0] for call in sign.call_args_list}
         self.assertFalse({package / 'nemo' / name for name in runtime.NEMO_MICROSOFT_DLLS} & signed)
         self.assertIn(package / 'nemo/nemo_speech_asr_c.dll', signed)
+        self.assertIn(package / 'sherpa/sherpa-onnx-c-api.dll', signed)
+        with tarfile.open(package / 'runtime.tar') as archive:
+            names = archive.getnames()
+        self.assertEqual({name.split('/')[0] for name in names}, {'sherpa', 'nemo'})
+        self.assertIn('nemo/notices/microsoft-vc-runtime.txt', names)
+        self.assertFalse(any(name.endswith('.exe') or 'tts' in name or 'nmt' in name for name in names))
+        self.assertFalse((package / 'runtime-index.json').exists())
+        choices = json.loads((package / 'catalog.json').read_text(encoding='utf8'))
+        engines = set()
+        for choice in choices:
+            manifest = choice['recipe']['manifest']
+            engines.add(manifest['engine'])
+            bundled = [s for s in choice['recipe']['sources'] if s['url'] == runtime.URI]
+            self.assertFalse(any(f['relativePath'].endswith('.exe') for f in manifest['files']), choice['id'])
+            if manifest['engine'] != 'sherpa-onnx':
+                # Resident workers run these models; nothing native is installed with them.
+                self.assertEqual(bundled, [], choice['id'])
+                self.assertFalse({f['role'] for f in manifest['files']} & {'executable', 'runtime_library'}, choice['id'])
+        self.assertEqual(engines, {'whisper.cpp', 'llama.cpp', 'sherpa-onnx'})
+        pyannote = [c for c in choices if c['recipe']['manifest']['engine'] == 'sherpa-onnx'
+                    and c['recipe']['manifest'].get('backend', {}).get('id') != runtime.NEMO_BACKEND]
+        self.assertTrue(pyannote)
+        for choice in pyannote:
+            files = {f['relativePath']: f for f in choice['recipe']['manifest']['files']}
+            self.assertNotIn('executable', {f['role'] for f in files.values()})
+            self.assertEqual({path for path, f in files.items() if f['role'] == 'runtime_library'},
+                             set(runtime.NEMO_SHERPA_DLLS))
         nemo, = [c for c in choices if c['id'] == 'windows-nemo-speech-031-nemotron3-diar-q8-titanet-small']
         self.assertEqual(nemo['label'], 'Nemotron 3 Diarization + TitaNet small')
         self.assertEqual(nemo['recipe']['manifest']['backend'], dict(id=runtime.NEMO_BACKEND, files={}))
@@ -344,30 +324,17 @@ class WindowsRuntimeRedistributableTests(unittest.TestCase):
         self.assertLessEqual(sum(f['role'] == 'runtime_library' for f in files.values()), 16)
         for name in runtime.NEMO_SHERPA_DLLS:
             self.assertEqual(members[name], 'sherpa/' + name)
-        self.assertFalse(any(path.endswith('.exe') for path in files))
         # The app shows a model's terms only when every notice matches a bundled original.
         originals = {(n['name'], n['sha256']) for n in policy['notices']}
         for path, f in files.items():
             if f['role'] == 'notice':
                 self.assertIn((path.removeprefix('notices/'), f['expectedHash']), originals, path)
-        with tarfile.open(package / 'runtime.tar') as archive:
-            self.assertFalse(any('nemo-speech.exe' in name or 'tts' in name or 'nmt' in name
-                                 for name in archive.getnames()))
-        for choice in choices:
-            manifest = choice['recipe']['manifest']
-            if manifest['engine'] != 'llama.cpp':
-                continue
-            files = {entry['relativePath']: entry for entry in manifest['files']}
-            for name in runtime.VC_RUNTIME_FILES:
-                self.assertEqual(files[name]['role'], 'runtime_library')
-                self.assertEqual(files[name]['expectedHash'], runtime.digest(crt / name))
-            self.assertEqual(files['notices/llvm-openmp-20.1.8-LICENSE.txt']['role'], 'notice')
         provenance = json.loads((package/'notices/native-dll-provenance.json').read_text())
         self.assertEqual(provenance['visualCpp']['sha256'],
                          {name: runtime.hashlib.sha256(data).hexdigest() for name,data in payload.items()})
         self.assertEqual(provenance['visualCpp']['distributorEntitlement'], 'not_verified')
 
-    def native_notice_fixture(self, package):
+    def native_notice_fixture(self):
         source = self.root/'notice-source'
         directory = source/'third-party/runtime-notices'
         directory.mkdir(parents=True)
@@ -375,29 +342,20 @@ class WindowsRuntimeRedistributableTests(unittest.TestCase):
         catalog.mkdir(parents=True)
         for name in ('whisper-network.json', 'whisper-variants.json', 'whisper-vad-network.json'):
             (catalog/name).write_bytes((ROOT/'app/model-catalog'/name).read_bytes())
-        manifest = json.loads((ROOT/'third-party/runtime-notices/index.json').read_text())
+        manifest = json.loads((ROOT/'third-party/runtime-notices/index.json').read_text(encoding='utf8'))
         for record in manifest['files']:
             (directory/record['path']).write_bytes((ROOT/'third-party/runtime-notices'/record['path']).read_bytes())
-        data = b'synthetic known OpenMP DLL'
-        (package/'llama').mkdir(parents=True, exist_ok=True)
-        (package/'llama/libomp.dll').write_bytes(data)
-        manifest['libomp']['sha256'] = runtime.hashlib.sha256(data).hexdigest()
         (directory/'index.json').write_text(json.dumps(manifest))
         return source
 
-    def test_unknown_openmp_or_changed_notice_refuses_before_publishing_texts(self):
+    def test_changed_notice_refuses_before_publishing_texts(self):
         package = self.root/'package'
-        source = self.native_notice_fixture(package)
+        source = self.native_notice_fixture()
         with patch.object(runtime, 'PACKAGE', package), patch.object(runtime, 'ROOT', source):
-            (package/'llama/libomp.dll').write_bytes(b'changed upstream')
-            with self.assertRaisesRegex(ValueError, 'libomp bytes changed'):
-                runtime.write_native_notices({})
-            self.assertFalse((package/'notices').exists())
-            (package/'llama/libomp.dll').write_bytes(b'synthetic known OpenMP DLL')
             (source/'third-party/runtime-notices/microsoft-vc-runtime.txt').write_text('changed')
             with self.assertRaisesRegex(ValueError, 'recorded bytes'):
                 runtime.write_native_notices({})
-            self.assertFalse((package/'notices').exists())
+        self.assertFalse((package/'notices').exists())
 
     def test_supplied_runtime_payload_cannot_omit_a_required_dll(self):
         with patch.object(runtime, 'dump') as dump:

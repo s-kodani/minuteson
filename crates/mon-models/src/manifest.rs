@@ -103,7 +103,17 @@ impl PackageManifestExt for PackageManifest {
                 Role::Notice,
             ],
         };
-        if count(Role::Executable) != 1
+        // Inference runs in the resident workers bundled with the app, so a
+        // package needs no program of its own. Nemotron is the exception: its
+        // executable role names the library that the helper loads. One is still
+        // accepted elsewhere so that packages placed before #382 stay valid.
+        let loads_own_library = self.engine == Engine::Sherpa
+            && self
+                .backend
+                .as_ref()
+                .is_some_and(|b| b.id == diarization::NEMO_SPEECH);
+        if count(Role::Executable) > 1
+            || (loads_own_library && count(Role::Executable) != 1)
             || count(Role::RuntimeLibrary) > 16
             || count(Role::Notice) > MAX_NOTICES
             || count(Role::Vad) > 1

@@ -48,7 +48,7 @@ fn enqueue_with_model(
         sha256: "a".repeat(64),
     };
     let engine = mon_models::engine::sherpa::SherpaConfig {
-        executable: fp.clone(),
+        executable: Some(fp.clone()),
         segmentation_model: fp.clone(),
         embedding_model: mon_native::file_verification::Fingerprint {
             sha256: model_hash.into(),
@@ -71,7 +71,7 @@ fn enqueue_with_model(
         engine,
         extractor: mon_models::engine::embedding::ExtractorConfig {
             library_index: 0,
-            helper: fp.clone(),
+            helper: Some(fp.clone()),
             library: fp,
         },
         book_hash: c.book_hash,

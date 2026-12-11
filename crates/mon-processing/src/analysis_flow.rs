@@ -55,12 +55,14 @@ pub fn prepare(
     // Empty defaults mean no model has been selected. Explain the actionable
     // prerequisite before fingerprinting paths; configured models still pass
     // all identity, file, compatibility and managed-selection verification.
-    if w.executable_path.is_empty() || w.model_path.is_empty() {
+    if w.model_path.is_empty() {
         return Err(ASR_MISSING.into());
     }
     let capture = |path: &str| Fingerprint::capture_retained(std::path::Path::new(path), cancelled);
     let whisper = AsrConfig {
-        executable: capture(&w.executable_path)?,
+        executable: (!w.executable_path.is_empty())
+            .then(|| capture(&w.executable_path))
+            .transpose()?,
         model: capture(&w.model_path)?,
         vad_model: w.vad_model_path.as_deref().map(capture).transpose()?,
         vad_options: w.vad_options,
@@ -91,10 +93,7 @@ pub fn prepare_separation(
         "high_accuracy" => d.high_accuracy,
         _ => return Err("未対応の解析プロファイルです".into()),
     };
-    if d.executable_path.is_empty()
-        || d.segmentation_model_path.is_empty()
-        || d.embedding_model_path.is_empty()
-    {
+    if d.segmentation_model_path.is_empty() || d.embedding_model_path.is_empty() {
         return Err(DIARIZATION_MISSING.into());
     }
     let sherpa = d.capture(CaptureMode::Retained, cancelled)?;
@@ -117,10 +116,7 @@ pub fn prepare_followup(storage: &Storage) -> crate::storage::post_analysis::Pre
                 crate::storage::model_profiles::jobs::Execution::Sherpa(&engine),
                 &|| false,
             )?;
-            let extractor = crate::diarization::embedding::ExtractorConfig::capture(
-                &crate::diarization::known::helper_path()?,
-                &engine,
-            )?;
+            let extractor = crate::diarization::embedding::ExtractorConfig::capture(&engine)?;
             let runtime = crate::local_engine::resident::prepare(storage.root(), "sherpa")?;
             Ok(crate::storage::post_analysis::Execution {
                 engine,

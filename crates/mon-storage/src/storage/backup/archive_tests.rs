@@ -189,36 +189,37 @@ fn format8_schemas_39_through_42_portable_contents_restore_then_export_as_curren
 }
 
 #[test]
-fn format10_schema_44_archive_restores_and_other_pairs_are_refused() {
+fn format10_and_11_archives_restore_with_tags_and_other_pairs_are_refused() {
     let root = tempfile::tempdir().unwrap();
     let source = Storage::open(root.path().into()).unwrap();
-    meeting(&source, "format10");
+    let meeting_id = meeting(&source, "earlier-format");
+    source.add_meeting_tag(&meeting_id, "定例").unwrap();
     let out = tempfile::tempdir().unwrap();
     let (current, _) = write(&source, out.path());
     let archive = verified(&current, out.path());
-    assert_eq!(archive.manifest.format_version, 11);
-    assert_eq!(archive.manifest.schema_version, 45);
-    let mut old = archive.manifest.clone();
-    old.format_version = 10;
-    old.schema_version = 44;
-    let old_path = out.path().join("format10.monbackup");
-    pack(&old_path, &old, &payloads(&archive));
-    let target_root = tempfile::tempdir().unwrap();
-    let target = Storage::open(target_root.path().into()).unwrap();
-    let selection = target
-        .prepare_additive_restore(&old_path, &|| false, &|_| {})
-        .unwrap();
-    let restored = selection
-        .publish(
-            &target,
-            &selection.preview().confirmation_id,
-            &|| false,
-            &|_| {},
-        )
-        .unwrap();
-    assert_eq!(restored.meeting_ids.len(), 1);
-    verify_database_schema(&target.connection.lock().unwrap()).unwrap();
-    for (format, schema) in [(10, 45), (11, 44)] {
+    assert_eq!(archive.manifest.format_version, 12);
+    assert_eq!(archive.manifest.schema_version, 46);
+    // 11/45 は、実行ファイルのないモデルを扱う前のアプリが書き出した組。
+    for (format, schema) in [(10, 44), (11, 45)] {
+        let mut old = archive.manifest.clone();
+        old.format_version = format;
+        old.schema_version = schema;
+        let old_path = out.path().join(format!("format{format}.monbackup"));
+        pack(&old_path, &old, &payloads(&archive));
+        let target_root = tempfile::tempdir().unwrap();
+        let target = Storage::open(target_root.path().into()).unwrap();
+        let restored = restore_into(&target, &old_path).unwrap();
+        assert_eq!(restored.len(), 1);
+        target
+            .verify_canonical_audio(&restored[0], &|| false)
+            .unwrap();
+        assert_eq!(
+            target.list_meeting_tags().unwrap().by_meeting[&restored[0]],
+            ["定例"]
+        );
+        verify_database_schema(&target.connection.lock().unwrap()).unwrap();
+    }
+    for (format, schema) in [(10, 45), (11, 44), (11, 46), (12, 45), (13, 46)] {
         let mut manifest = archive.manifest.clone();
         manifest.format_version = format;
         manifest.schema_version = schema;
@@ -452,7 +453,7 @@ fn tags_round_trip_through_backup_and_merge_into_existing_spellings_without_orph
     let out = tempfile::tempdir().unwrap();
     let (path, _) = write(&source, out.path());
     let archive = verified(&path, out.path());
-    assert_eq!(archive.manifest.format_version, 11);
+    assert_eq!(archive.manifest.format_version, 12);
     let contents: Value = serde_json::from_slice(&payloads(&archive)[0]).unwrap();
     assert_eq!(contents["meetings"][0]["tags"], json!(["QBR", "定例"]));
 

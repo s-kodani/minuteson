@@ -367,10 +367,12 @@ fn run_unit_with_purpose(
     if let Err(error) = config.verify(cancelled) {
         return if cancelled() { Ok(None) } else { Err(error) };
     }
-    let watched = [
-        StableFile::watch(&config.executable)?,
-        StableFile::watch(&config.model)?,
-    ];
+    let watched = config
+        .executable
+        .iter()
+        .chain([&config.model])
+        .map(StableFile::watch)
+        .collect::<Result<Vec<_>, _>>()?;
     let directory = directory.canonicalize().map_err(|e| e.to_string())?;
     for name in [
         "system.txt",
@@ -411,8 +413,8 @@ fn run_unit_with_purpose(
         .map_err(|e| e.to_string())?;
     let _log_capture =
         crate::internal_logs::watch_engine(&directory, &["stderr.log"], "minutes_generation");
-    let mut launch = OwnedCommand::for_purpose(
-        &config.executable.path,
+    let mut launch = OwnedCommand::for_resident(
+        config.executable.as_ref(),
         mon_native::process::Purpose::Generation,
     )?;
     let command = &mut launch.command;

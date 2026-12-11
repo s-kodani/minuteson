@@ -280,7 +280,7 @@ mod tests {
             sha256: "a".repeat(64),
         };
         LlamaConfig {
-            executable: proof.clone(),
+            executable: Some(proof.clone()),
             model: proof,
             threads: 1,
             context_tokens: 8192,

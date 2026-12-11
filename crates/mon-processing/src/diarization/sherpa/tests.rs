@@ -15,7 +15,7 @@ fn config(directory: &Path) -> SherpaConfig {
         })
         .collect();
     SherpaConfig {
-        executable: files[0].clone(),
+        executable: Some(files[0].clone()),
         segmentation_model: files[1].clone(),
         embedding_model: files[2].clone(),
         runtime_libraries: vec![],
@@ -41,12 +41,13 @@ fn shared_capture_builder_preserves_settings_fingerprints_and_cancellation() {
         min_duration_on_ms: 125,
         min_duration_off_ms: 800,
     };
+    let program = Some(expected.executable.as_ref().unwrap().path.as_path());
     let paths = [
-        expected.executable.path.as_path(),
         expected.segmentation_model.path.as_path(),
         expected.embedding_model.path.as_path(),
     ];
     let first = SherpaConfig::capture(
+        program,
         paths,
         &[library.as_path()],
         settings,
@@ -55,6 +56,7 @@ fn shared_capture_builder_preserves_settings_fingerprints_and_cancellation() {
     )
     .unwrap();
     let second = SherpaConfig::capture(
+        program,
         paths,
         &[library.as_path()],
         settings,
@@ -80,8 +82,29 @@ fn shared_capture_builder_preserves_settings_fingerprints_and_cancellation() {
         first.runtime_libraries[0],
         Fingerprint::capture(&library, &crate::test_support::never_cancelled).unwrap()
     );
-    assert!(SherpaConfig::capture(paths, &[], settings, CaptureMode::Transient, &|| true).is_err());
+    // 実行ファイルを置かないモデルは、モデルとライブラリだけを固定する。
+    let without = SherpaConfig::capture(
+        None,
+        paths,
+        &[library.as_path()],
+        settings,
+        CaptureMode::Transient,
+        &crate::test_support::never_cancelled,
+    )
+    .unwrap();
+    assert!(without.executable.is_none());
+    assert_eq!(without.files().len(), 3);
     assert!(SherpaConfig::capture(
+        program,
+        paths,
+        &[],
+        settings,
+        CaptureMode::Transient,
+        &|| true
+    )
+    .is_err());
+    assert!(SherpaConfig::capture(
+        program,
         paths,
         &[library.as_path(); 17],
         settings,
@@ -102,7 +125,7 @@ fn model_rebinding_log_normalization_keeps_overlaps_labels_and_timing_but_cannot
     let runtime = config(directory.path());
     let mut logical = runtime.clone();
     for proof in [
-        &mut logical.executable,
+        logical.executable.as_mut().unwrap(),
         &mut logical.segmentation_model,
         &mut logical.embedding_model,
     ] {
@@ -265,7 +288,7 @@ fn terminal_receptive_field_offset_is_clamped_to_recorded_audio() {
     validate_saved_segments(&expected, None, duration).unwrap();
     let mut logical = runtime.clone();
     for proof in [
-        &mut logical.executable,
+        logical.executable.as_mut().unwrap(),
         &mut logical.segmentation_model,
         &mut logical.embedding_model,
     ] {
@@ -417,9 +440,11 @@ fn excessive_clusters_report_count_without_inventing_a_speaker_number() {
 }
 
 fn executable(config: &mut SherpaConfig, body: &[Step]) {
-    let directory = config.executable.path.parent().unwrap().to_owned();
+    let program = &config.executable.as_ref().unwrap().path;
+    let directory = program.parent().unwrap().to_owned();
     let path = crate::test_support::fake_worker(&directory, "fake-cli", "wave", body);
-    config.executable = Fingerprint::capture(&path, &crate::test_support::never_cancelled).unwrap();
+    config.executable =
+        Some(Fingerprint::capture(&path, &crate::test_support::never_cancelled).unwrap());
 }
 
 fn stdout(bytes: &[u8]) -> Step {
@@ -778,7 +803,7 @@ fn real_sherpa_diarizes_converted_caf_without_disclosing_meeting_text() {
         .unwrap()
     };
     let config = SherpaConfig {
-        executable: proof("MON_SHERPA_CLI"),
+        executable: Some(proof("MON_SHERPA_CLI")),
         segmentation_model: proof("MON_SHERPA_SEGMENTATION"),
         embedding_model: proof("MON_SHERPA_EMBEDDING"),
         runtime_libraries: std::env::var("MON_SHERPA_RUNTIME_LIBRARY")
@@ -845,7 +870,7 @@ fn real_sherpa_diarizes_converted_caf_without_disclosing_meeting_text() {
         assert!(!result.is_empty(), "use a speech fixture, not silence");
         let timeline = crate::diarization::timeline::Timeline::build(&result, duration).unwrap();
         assert!(!timeline.intervals.is_empty());
-        eprintln!("real sherpa native integration: {num_speakers:?}, {} segments, {} ms; CLI SHA {}, segmentation SHA {}, embedding SHA {}, runtime SHAs {:?}", result.len(), started.elapsed().as_millis(), config.executable.sha256, config.segmentation_model.sha256, config.embedding_model.sha256, config.runtime_libraries.iter().map(|p| &p.sha256).collect::<Vec<_>>());
+        eprintln!("real sherpa native integration: {num_speakers:?}, {} segments, {} ms; CLI SHA {}, segmentation SHA {}, embedding SHA {}, runtime SHAs {:?}", result.len(), started.elapsed().as_millis(), config.executable.as_ref().map_or("", |e| e.sha256.as_str()), config.segmentation_model.sha256, config.embedding_model.sha256, config.runtime_libraries.iter().map(|p| &p.sha256).collect::<Vec<_>>());
     }
 }
 

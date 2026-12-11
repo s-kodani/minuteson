@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := check
 
-.PHONY: check test lint lint-rust lint-app lint-python build-macos-probe check-app check-browser prepare-capture-core check-caf-playback check-capture-clock check-input-levels check-input-status check-input-history check-input-journal check-capture-test check-microphone-recovery check-system-recovery check-capture-ending check-pc-only-capture check-recording-raw-prefix check-speaker-embedding check-diarization-helper build-rust-tests test-rust test-rust-quick test-rust-heavy test-rust-focused
+.PHONY: check test lint lint-rust lint-app lint-python build-macos-probe check-app check-browser prepare-capture-core check-caf-playback check-capture-clock check-input-levels check-input-status check-input-history check-input-journal check-capture-test check-microphone-recovery check-system-recovery check-capture-ending check-pc-only-capture check-recording-raw-prefix check-diarization-helper build-rust-tests test-rust test-rust-quick test-rust-heavy test-rust-focused
 
 # Rust のテストは CI と同じ分け方と選び方で実行する。ワークスペースの全ライブラリを
 # tools/mon_ci_native_tests.py（cargo-nextest と tools/rust-test-suites.json の filterset）が
@@ -33,7 +33,7 @@ test-rust-focused:
 	$(FAKE_WORKER)
 	cargo nextest run --workspace --locked --lib --no-tests=fail "$(RUST_TEST_FILTER)"
 
-check: lint test build-macos-probe check-app check-browser check-caf-playback check-capture-clock check-input-levels check-input-status check-input-history check-input-journal check-capture-test check-microphone-recovery check-system-recovery check-capture-ending check-pc-only-capture check-recording-raw-prefix check-single-wav check-speaker-embedding check-diarization-helper
+check: lint test build-macos-probe check-app check-browser check-caf-playback check-capture-clock check-input-levels check-input-status check-input-history check-input-journal check-capture-test check-microphone-recovery check-system-recovery check-capture-ending check-pc-only-capture check-recording-raw-prefix check-single-wav check-diarization-helper
 
 .PHONY: check-single-wav
 check-single-wav: build-macos-probe
@@ -63,9 +63,6 @@ check-input-history: prepare-capture-core
 	trap 'rm -f "$$mon_history_dir/input-status.json" "$$mon_history_dir/input-notices.json" "$$mon_history_dir/input-notices.lock"; rmdir "$$mon_history_dir"' EXIT; \
 	env MON_INPUT_HISTORY_FIXTURE_DIR="$$mon_history_dir" SWIFTPM_MODULECACHE_OVERRIDE=/tmp/mon-swift-module-cache CLANG_MODULE_CACHE_PATH=/tmp/mon-clang-module-cache swift test --package-path probes/macos-capture --disable-sandbox --filter InputEventHistoryTests/testBothRapidTransitionsSurviveOneHeartbeatAndExportForRust && \
 	env MON_INPUT_HISTORY_FIXTURE_DIR="$$mon_history_dir" $(RUST_IGNORED_TEST) -p mon-recording swift_generated_input_history
-
-check-speaker-embedding:
-	sh probes/speaker-embedding/check.sh
 
 check-diarization-helper:
 	sh probes/diarization-helper/check.sh

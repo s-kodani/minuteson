@@ -23,7 +23,11 @@ pub struct SherpaSettings {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct SherpaConfig {
-    pub executable: Fingerprint,
+    /// The library that the Nemotron helper loads. For sherpa-onnx it is the
+    /// CLI of a package placed before #382 and newer packages have none.
+    /// Omitted when absent so that saved jobs and their hashes stay identical.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executable: Option<Fingerprint>,
     pub segmentation_model: Fingerprint,
     pub embedding_model: Fingerprint,
     // Non-system dynamic libraries supplied with a native engine are part of
@@ -35,8 +39,8 @@ pub struct SherpaConfig {
     pub window_shift_milli: u32,
     pub min_duration_on_ms: u32,
     pub min_duration_off_ms: u32,
-    /// `None` runs the sherpa-onnx CLI. Omitted when absent so that settings,
-    /// hashes and jobs saved before other backends existed stay identical.
+    /// `None` runs sherpa-onnx. Omitted when absent so that settings, hashes
+    /// and jobs saved before other backends existed stay identical.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend: Option<String>,
 }
@@ -55,7 +59,7 @@ impl SherpaConfig {
     }
 
     pub fn from_fingerprints(
-        executable: Fingerprint,
+        executable: Option<Fingerprint>,
         segmentation_model: Fingerprint,
         embedding_model: Fingerprint,
         runtime_libraries: Vec<Fingerprint>,
@@ -74,8 +78,10 @@ impl SherpaConfig {
             backend: None,
         }
     }
+    /// `paths` are the segmentation and speaker embedding models.
     pub fn capture(
-        paths: [&Path; 3],
+        executable: Option<&Path>,
+        paths: [&Path; 2],
         libraries: &[&Path],
         settings: SherpaSettings,
         mode: CaptureMode,
@@ -89,9 +95,9 @@ impl SherpaConfig {
             CaptureMode::Retained => Fingerprint::capture_retained(path, cancelled),
         };
         let config = Self::from_fingerprints(
+            executable.map(capture).transpose()?,
             capture(paths[0])?,
             capture(paths[1])?,
-            capture(paths[2])?,
             libraries
                 .iter()
                 .map(|p| capture(p))
@@ -127,6 +133,9 @@ impl SherpaConfig {
         {
             return Err("話者分離の人数または固定設定が不正です".into());
         }
+        if self.backend.as_deref() == Some(diarization::NEMO_SPEECH) && self.executable.is_none() {
+            return Err("このモデルの実行に必要なライブラリがありません".into());
+        }
         if self.descriptor()?.max_requested_speakers.is_none() && num_speakers.is_some() {
             return Err("このモデルでは話者数を指定できません".into());
         }
@@ -134,11 +143,8 @@ impl SherpaConfig {
     }
 
     pub fn files(&self) -> Vec<&Fingerprint> {
-        let mut files = vec![
-            &self.executable,
-            &self.segmentation_model,
-            &self.embedding_model,
-        ];
+        let mut files: Vec<_> = self.executable.iter().collect();
+        files.extend([&self.segmentation_model, &self.embedding_model]);
         files.extend(&self.runtime_libraries);
         files
     }
@@ -186,7 +192,7 @@ mod tests {
             sha256: "a".repeat(64),
         };
         SherpaConfig::from_fingerprints(
-            file.clone(),
+            Some(file.clone()),
             file.clone(),
             file.clone(),
             vec![file],
@@ -217,6 +223,19 @@ mod tests {
             config()
         );
         assert!(config().validate_settings(Some(50)).is_ok());
+    }
+
+    #[test]
+    fn a_config_without_an_executable_omits_it() {
+        let mut current = config();
+        current.executable = None;
+        let saved = serde_json::to_string(&current).unwrap();
+        assert!(!saved.contains("executable"));
+        assert_eq!(
+            serde_json::from_str::<SherpaConfig>(&saved).unwrap(),
+            current
+        );
+        assert_eq!(current.files().len(), 3);
     }
 
     #[test]

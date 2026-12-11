@@ -1,4 +1,5 @@
 use super::*;
+use mon_test_worker::Step;
 use serde_json::json;
 
 fn ready() -> serde_json::Value {
@@ -112,14 +113,14 @@ fn log_ownership_rejects_alias_replacement_and_excess_even_after_native_exit() {
 }
 
 #[test]
-fn helper_conditions_require_exact_runtime_membership_and_preserve_legacy_engine_json() {
+fn extractor_conditions_require_exact_runtime_membership_and_preserve_legacy_engine_json() {
     let proof = |name: &str| Fingerprint {
-        path: std::path::PathBuf::from(format!("/private/tmp/{name}")),
+        path: std::env::temp_dir().join(name),
         size: 1,
         sha256: "a".repeat(64),
     };
     let engine = SherpaConfig {
-        executable: proof("cli"),
+        executable: None,
         segmentation_model: proof("segmentation"),
         embedding_model: proof("embedding"),
         runtime_libraries: vec![proof("libsherpa-onnx-c-api.dylib")],
@@ -133,43 +134,37 @@ fn helper_conditions_require_exact_runtime_membership_and_preserve_legacy_engine
     let original = serde_json::to_vec(&engine).unwrap();
     let config = ExtractorConfig {
         library_index: 0,
-        helper: proof("helper"),
+        helper: None,
         library: engine.runtime_libraries[0].clone(),
     };
-    #[cfg(target_os = "macos")]
     config.validate(&engine).unwrap();
-    for invalid in [
-        ExtractorConfig {
-            library_index: 0,
-            library: proof("other-runtime"),
+    // 以前の版が記録した専用ヘルパーは、読み戻すだけで照合しない。
+    ExtractorConfig {
+        helper: Some(proof("removed-helper")),
+        ..config.clone()
+    }
+    .validate(&engine)
+    .unwrap();
+    assert!(ExtractorConfig {
+        library: proof("other-runtime"),
+        ..config.clone()
+    }
+    .validate(&engine)
+    .is_err());
+    for change in ["sha", "size", "path"] {
+        let mut library = engine.runtime_libraries[0].clone();
+        match change {
+            "sha" => library.sha256 = "A".repeat(64),
+            "size" => library.size = 0,
+            _ => library.path = "relative-library".into(),
+        }
+        let mut changed = engine.clone();
+        changed.runtime_libraries[0] = library.clone();
+        let invalid = ExtractorConfig {
+            library,
             ..config.clone()
-        },
-        ExtractorConfig {
-            library_index: 0,
-            helper: Fingerprint {
-                sha256: "A".repeat(64),
-                ..config.helper.clone()
-            },
-            ..config.clone()
-        },
-        ExtractorConfig {
-            library_index: 0,
-            helper: Fingerprint {
-                size: 0,
-                ..config.helper.clone()
-            },
-            ..config.clone()
-        },
-        ExtractorConfig {
-            library_index: 0,
-            helper: Fingerprint {
-                path: "relative-helper".into(),
-                ..config.helper.clone()
-            },
-            ..config.clone()
-        },
-    ] {
-        assert!(invalid.validate(&engine).is_err());
+        };
+        assert!(invalid.validate(&changed).is_err(), "{change}");
     }
     let mut duplicates = engine.clone();
     duplicates.runtime_libraries.push(config.library.clone());
@@ -179,7 +174,6 @@ fn helper_conditions_require_exact_runtime_membership_and_preserve_legacy_engine
     aliases
         .runtime_libraries
         .push(proof("same-bytes-other-runtime.dylib"));
-    #[cfg(target_os = "macos")]
     config.validate(&aliases).unwrap();
     let mut wrong_slot = config.clone();
     wrong_slot.library_index = 1;
@@ -206,8 +200,6 @@ fn unavailable_protocol_cannot_hide_vectors_or_unknown_reasons() {
     }
 }
 
-// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
-#[allow(dead_code)]
 fn write_wave(path: &Path) {
     let frames = 80000_u32;
     let data = frames * 2;
@@ -230,37 +222,33 @@ fn write_wave(path: &Path) {
     std::fs::write(path, bytes).unwrap();
 }
 
-// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
-#[allow(dead_code)]
+/// 特徴量を返すワーカーを、模擬の実行ファイルに置き換えた固定条件。
 struct Fixture {
     directory: tempfile::TempDir,
     engine: SherpaConfig,
     config: ExtractorConfig,
     wave: Fingerprint,
 }
-// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
-#[allow(dead_code)]
 impl Fixture {
-    // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
-    #[allow(dead_code)]
-    fn fake(mode: &str) -> Self {
+    fn new(steps: &[Step]) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().canonicalize().unwrap();
-        let library = root.join("libsherpa-onnx-c-api.dylib");
-        std::fs::copy(
-            std::env::var("MON_EMBEDDING_FAKE_LIBRARY").unwrap(),
-            &library,
-        )
-        .unwrap();
+        let library = root.join(if cfg!(windows) {
+            "sherpa-onnx-c-api.dll"
+        } else {
+            "libsherpa-onnx-c-api.dylib"
+        });
+        std::fs::write(&library, b"library fixture").unwrap();
         let model = root.join("model.bin");
-        std::fs::write(&model, mode).unwrap();
+        std::fs::write(&model, b"model fixture").unwrap();
         let wave = root.join("run.wav");
         write_wave(&wave);
+        let program = crate::test_support::fake_worker(&root, "feature-worker", "--wave", steps);
         let proof = |path: &Path| {
             Fingerprint::capture(path, &crate::test_support::never_cancelled).unwrap()
         };
         let engine = SherpaConfig {
-            executable: proof(Path::new(&std::env::var("MON_EMBEDDING_HELPER").unwrap())),
+            executable: None,
             segmentation_model: proof(&model),
             embedding_model: proof(&model),
             runtime_libraries: vec![proof(&library)],
@@ -271,232 +259,104 @@ impl Fixture {
             min_duration_off_ms: 0,
             backend: None,
         };
-        let config = ExtractorConfig::capture(&engine.executable.path, &engine).unwrap();
+        let mut config = ExtractorConfig::capture(&engine).unwrap();
+        config.helper = Some(proof(&program));
         Self {
-            directory,
             engine,
             config,
             wave: proof(&wave),
+            directory,
         }
     }
     fn root(&self) -> std::path::PathBuf {
         self.directory.path().canonicalize().unwrap()
     }
-    fn job(&self) -> std::path::PathBuf {
-        let path = self.root().join("job");
-        std::fs::create_dir(&path).unwrap();
-        path
-    }
-    fn pid(&self) -> Option<i32> {
-        std::fs::read_to_string(self.root().join("model.log"))
-            .ok()?
-            .lines()
-            .find_map(|line| line.strip_prefix("pid:")?.parse().ok())
-    }
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-#[ignore = "requires task-owned helper and fake ABI runtime, no capture"]
-fn feature_child_verifies_fixed_inputs_and_reaps_on_cancellation_timeout_overflow_and_failure() {
-    for mode in [
-        "ready",
-        "notready",
-        "nan",
-        "zero",
-        "tamper",
-        "tamper_wave",
-        "crash",
-        "hang",
-        "stdout_flood",
-        "stderr_flood",
-    ] {
-        let fixture = Fixture::fake(mode);
-        let job = fixture.job();
-        let before = std::fs::read(&fixture.wave.path).unwrap();
-        let result = run(
-            &fixture.config,
-            &fixture.engine,
-            &fixture.wave,
+    fn run(
+        &self,
+        timeout: Duration,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<Option<Output>, String> {
+        let job = self.root().join("job");
+        std::fs::create_dir(&job).unwrap();
+        run(
+            &self.config,
+            &self.engine,
+            &self.wave,
             16000,
             64000,
             &job,
-            Duration::from_millis(if mode == "hang" { 200 } else { 5000 }),
-            &crate::test_support::never_cancelled,
-        );
-        match mode {
-            "ready" => assert_eq!(
-                result
-                    .unwrap()
-                    .unwrap()
-                    .vector(16000, 64000)
-                    .unwrap()
-                    .unwrap(),
-                vec![0.25, 0.25, 48000.0]
-            ),
-            "notready" | "nan" | "zero" => assert!(result
-                .unwrap()
-                .unwrap()
-                .vector(16000, 64000)
-                .unwrap()
-                .is_none()),
-            "hang" => assert!(result.err().unwrap().contains("制限時間")),
-            "stdout_flood" | "stderr_flood" => assert!(result.err().unwrap().contains("上限")),
-            "crash" => assert!(result.err().unwrap().contains("失敗")),
-            _ => assert!(result.is_err(), "{mode}"),
-        }
-        if mode != "tamper_wave" {
-            assert_eq!(std::fs::read(&fixture.wave.path).unwrap(), before);
-        }
-        if let Some(pid) = fixture.pid() {
-            assert_eq!(
-                unsafe { libc::kill(pid, 0) },
-                -1,
-                "child {pid} left alive in {mode}"
-            );
-            assert_eq!(
-                std::io::Error::last_os_error().raw_os_error(),
-                Some(libc::ESRCH)
-            );
-        }
+            timeout,
+            cancelled,
+        )
     }
-    let fixture = Fixture::fake("hang");
-    let job = fixture.job();
-    assert!(run(
-        &fixture.config,
-        &fixture.engine,
-        &fixture.wave,
-        16000,
-        64000,
-        &job,
-        Duration::from_secs(5),
-        &|| fixture.pid().is_some()
-    )
-    .unwrap()
-    .is_none());
-    let pid = fixture.pid().unwrap();
-    assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
-    assert_eq!(
-        std::io::Error::last_os_error().raw_os_error(),
-        Some(libc::ESRCH)
-    );
-    for role in ["model", "wave", "runtime", "helper"] {
-        let mut fixture = Fixture::fake("ready");
-        let job = fixture.job();
-        if role == "helper" {
-            // Modify an owned copy, never the executable belonging to the
-            // test runner or another verification task.
-            let helper = fixture.root().join("helper");
-            std::fs::copy(&fixture.config.helper.path, &helper).unwrap();
-            fixture.config.helper =
-                Fingerprint::capture(&helper, &crate::test_support::never_cancelled).unwrap();
-        }
+}
+
+fn answer() -> Step {
+    Step::Stdout {
+        text: ready().to_string(),
+    }
+}
+
+#[test]
+fn feature_child_returns_vectors_and_stops_on_timeout_overflow_and_failure() {
+    let long = Duration::from_secs(30);
+    let never = crate::test_support::never_cancelled;
+    let output = Fixture::new(&[answer()])
+        .run(long, &never)
+        .unwrap()
+        .unwrap();
+    assert!(output.vector(16000, 64000).unwrap().is_some());
+    let error = Fixture::new(&[Step::Exit { code: 42 }])
+        .run(long, &never)
+        .unwrap_err();
+    assert!(error.contains("失敗"), "{error}");
+    let error = Fixture::new(&[Step::Hang])
+        .run(Duration::from_millis(200), &never)
+        .unwrap_err();
+    assert!(error.contains("制限時間"), "{error}");
+    for stderr in [false, true] {
+        let count = if stderr { MAX_LOG } else { MAX_OUTPUT } + 1;
+        let error = Fixture::new(&[Step::Zeros { count, stderr }, Step::Hang])
+            .run(long, &never)
+            .unwrap_err();
+        assert!(error.contains("上限"), "{error}");
+    }
+}
+
+#[test]
+fn cancelled_feature_child_publishes_nothing() {
+    let fixture = Fixture::new(&[
+        Step::WritePid {
+            path: "{unit_dir}/started".into(),
+        },
+        Step::Hang,
+    ]);
+    let started = fixture.root().join("started");
+    assert!(fixture
+        .run(Duration::from_secs(30), &|| started.is_file())
+        .unwrap()
+        .is_none());
+}
+
+#[test]
+fn changed_feature_inputs_are_rejected_before_the_child_starts() {
+    for role in ["model", "wave", "runtime"] {
+        let fixture = Fixture::new(&[answer()]);
         let path = match role {
             "model" => &fixture.engine.embedding_model.path,
             "wave" => &fixture.wave.path,
-            "runtime" => &fixture.config.library.path,
-            _ => &fixture.config.helper.path,
+            _ => &fixture.config.library.path,
         };
         std::fs::write(path, "other").unwrap();
         assert!(
-            run(
-                &fixture.config,
-                &fixture.engine,
-                &fixture.wave,
-                16000,
-                64000,
-                &job,
-                Duration::from_secs(5),
-                &crate::test_support::never_cancelled
-            )
-            .is_err(),
+            fixture
+                .run(
+                    Duration::from_secs(30),
+                    &crate::test_support::never_cancelled
+                )
+                .is_err(),
             "{role}"
         );
-        assert!(!job.join("embedding.stdout.json").exists());
-        assert!(!fixture.root().join("model.log").exists());
+        assert!(!fixture.root().join("job/embedding.stdout.json").exists());
     }
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-#[ignore = "requires pinned real sherpa model/runtime and headless helper, synthetic PCM only"]
-fn real_feature_child_repeats_exact_synthetic_features_with_fixed_library_model_and_wave() {
-    let directory = tempfile::tempdir().unwrap();
-    let root = directory.path().canonicalize().unwrap();
-    let wave_path = root.join("run.wav");
-    write_wave(&wave_path);
-    let mut bytes = std::fs::read(&wave_path).unwrap();
-    for (index, chunk) in bytes[44..].chunks_exact_mut(2).enumerate() {
-        let value =
-            ((index as f64 * 220.0 * std::f64::consts::TAU / 16000.0).sin() * 8000.0) as i16;
-        chunk.copy_from_slice(&value.to_le_bytes());
-    }
-    std::fs::write(&wave_path, &bytes).unwrap();
-    let proof =
-        |path: &Path| Fingerprint::capture(path, &crate::test_support::never_cancelled).unwrap();
-    let helper = proof(Path::new(&std::env::var("MON_EMBEDDING_HELPER").unwrap()));
-    let library = proof(Path::new(
-        &std::env::var("MON_EMBEDDING_REAL_LIBRARY").unwrap(),
-    ));
-    let lib_dir = library.path.parent().unwrap();
-    let engine = SherpaConfig {
-        executable: proof(
-            &lib_dir
-                .parent()
-                .unwrap()
-                .join("bin/sherpa-onnx-offline-speaker-diarization"),
-        ),
-        segmentation_model: proof(Path::new(
-            &std::env::var("MON_EMBEDDING_REAL_SEGMENTATION").unwrap(),
-        )),
-        embedding_model: proof(Path::new(
-            &std::env::var("MON_EMBEDDING_REAL_MODEL").unwrap(),
-        )),
-        runtime_libraries: vec![
-            library.clone(),
-            proof(&lib_dir.join("libonnxruntime.dylib")),
-            proof(&lib_dir.join("libsherpa-onnx-cxx-api.dylib")),
-        ],
-        threads: 1,
-        cluster_threshold_milli: 500,
-        window_shift_milli: 500,
-        min_duration_on_ms: 0,
-        min_duration_off_ms: 0,
-        backend: None,
-    };
-    let config = ExtractorConfig {
-        library_index: 0,
-        helper,
-        library,
-    };
-    let wave = proof(&wave_path);
-    let mut previous = None;
-    for name in ["first", "second"] {
-        let job = root.join(name);
-        std::fs::create_dir(&job).unwrap();
-        let output = run(
-            &config,
-            &engine,
-            &wave,
-            16000,
-            64000,
-            &job,
-            Duration::from_secs(30),
-            &crate::test_support::never_cancelled,
-        )
-        .unwrap()
-        .unwrap();
-        assert!(output.vector(16000, 64000).unwrap().is_some());
-        let stdout = std::fs::read(job.join("embedding.stdout.json")).unwrap();
-        assert_eq!(parse(&stdout, 16000, 64000).unwrap(), output);
-        if let Some(previous) = previous {
-            assert_eq!(output, previous);
-        }
-        previous = Some(output);
-    }
-    wave.verify(&crate::test_support::never_cancelled).unwrap();
-    engine
-        .verify(&crate::test_support::never_cancelled)
-        .unwrap();
-    assert_eq!(std::fs::read(wave_path).unwrap(), bytes);
 }

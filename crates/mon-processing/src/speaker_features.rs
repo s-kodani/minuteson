@@ -42,19 +42,9 @@ impl<'a> Session<'a> {
     ) -> Result<Self, String> {
         let files = crate::local_engine::verification::Scope::enter(true)?;
         engine.verify(cancelled)?;
-        extractor.helper.verify(cancelled)?;
         extractor.library.verify(cancelled)?;
         let mut watched = Vec::new();
-        for f in [
-            &engine.executable,
-            &engine.segmentation_model,
-            &engine.embedding_model,
-            &extractor.helper,
-            &extractor.library,
-        ]
-        .into_iter()
-        .chain(engine.runtime_libraries.iter())
-        {
+        for f in engine.files().into_iter().chain([&extractor.library]) {
             watched.push(StableFile::watch(f)?);
         }
         let namespace = mon_core::hash::sha256_hex(
@@ -172,7 +162,6 @@ impl<'a> Session<'a> {
     pub fn finish(&self, cancelled: &impl Fn() -> bool) -> Result<(), String> {
         self.verify()?;
         self.engine.verify(cancelled)?;
-        self.extractor.helper.verify(cancelled)?;
         self.extractor.library.verify(cancelled)?;
         self.files.finish(cancelled)?;
         self.verify()

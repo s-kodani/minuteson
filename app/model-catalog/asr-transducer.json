@@ -12,7 +12,7 @@
         "modelName": "ReazonSpeech-k2-v2（軽量）",
         "modelVersion": "291488c8151be24d7da4bf7af26e533fad96e407",
         "quantization": "int8-fp32",
-        "licenseRef": "ReazonSpeech-k2-v2 / sherpa-onnx: Apache-2.0; ONNX Runtime / Silero VAD / nlohmann-json: MIT. License texts and the official model card are included in notices/.",
+        "licenseRef": "ReazonSpeech-k2-v2・sherpa-onnx（Apache-2.0） ; ONNX Runtime・Silero VAD・nlohmann-json（MIT） ; ライセンス本文と公式のモデルカードはモデルと一緒に保存されます。",
         "backend": {
           "id": "sherpa-onnx-transducer",
           "files": {
@@ -95,6 +95,12 @@
             "role": "notice",
             "expectedSize": 1075,
             "expectedHash": "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b"
+          },
+          {
+            "relativePath": "notices/nlohmann-MIT.txt",
+            "role": "notice",
+            "expectedSize": 2011,
+            "expectedHash": "7233e8200b31f6e3d28f5c2df0e00b3734ccef458ac167ca85140db26b352be8"
           }
         ]
       },
@@ -158,6 +164,10 @@
         {
           "relativePath": "notices/silero-MIT.txt",
           "url": "https://raw.githubusercontent.com/snakers4/silero-vad/caddb3b7ce1dee88a14d5621a0e9a8fdeb2c2c48/LICENSE"
+        },
+        {
+          "relativePath": "notices/nlohmann-MIT.txt",
+          "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/8642541b255bfb5dc39cd351a178be09013a55d6/vendor/nlohmann/json.hpp"
         }
       ]
     }
@@ -175,7 +185,7 @@
         "modelName": "ReazonSpeech-k2-v2（FP32）",
         "modelVersion": "291488c8151be24d7da4bf7af26e533fad96e407",
         "quantization": "fp32",
-        "licenseRef": "ReazonSpeech-k2-v2 / sherpa-onnx: Apache-2.0; ONNX Runtime / Silero VAD / nlohmann-json: MIT. License texts and the official model card are included in notices/.",
+        "licenseRef": "ReazonSpeech-k2-v2・sherpa-onnx（Apache-2.0） ; ONNX Runtime・Silero VAD・nlohmann-json（MIT） ; ライセンス本文と公式のモデルカードはモデルと一緒に保存されます。",
         "backend": {
           "id": "sherpa-onnx-transducer",
           "files": {
@@ -258,6 +268,12 @@
             "role": "notice",
             "expectedSize": 1075,
             "expectedHash": "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b"
+          },
+          {
+            "relativePath": "notices/nlohmann-MIT.txt",
+            "role": "notice",
+            "expectedSize": 2011,
+            "expectedHash": "7233e8200b31f6e3d28f5c2df0e00b3734ccef458ac167ca85140db26b352be8"
           }
         ]
       },
@@ -321,6 +337,10 @@
         {
           "relativePath": "notices/silero-MIT.txt",
           "url": "https://raw.githubusercontent.com/snakers4/silero-vad/caddb3b7ce1dee88a14d5621a0e9a8fdeb2c2c48/LICENSE"
+        },
+        {
+          "relativePath": "notices/nlohmann-MIT.txt",
+          "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/8642541b255bfb5dc39cd351a178be09013a55d6/vendor/nlohmann/json.hpp"
         }
       ]
     }

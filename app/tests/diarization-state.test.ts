@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { diarizationBackend, type DiarizationEngine } from "../src/diarization-state.ts";
+import { diarizationBackend, diarizationInstalled, type DiarizationEngine } from "../src/diarization-state.ts";
 
 const engine: DiarizationEngine = { executablePath: "", segmentationModelPath: "", embeddingModelPath: "", runtimeLibraryPaths: [], threads: 4, clusterThresholdMilli: 500, windowShiftMilli: 100, minDurationOnMs: 0, minDurationOffMs: 0 };
 const backends = [
@@ -19,4 +19,11 @@ test("an unknown backend or a malformed definition is never guessed", () => {
   assert.throws(() => diarizationBackend(undefined, engine));
   assert.throws(() => diarizationBackend([{ ...backends[0], maxRequestedSpeakers: 0 }], engine));
   assert.throws(() => diarizationBackend([{ id: "sherpa-onnx", maxRequestedSpeakers: 50 }], engine));
+});
+test("a diarization model is installed when both weights are chosen, with or without a program", () => {
+  const weights = { ...engine, segmentationModelPath: "/models/segmentation.onnx", embeddingModelPath: "/models/embedding.onnx" };
+  assert.ok(diarizationInstalled(weights));
+  assert.ok(diarizationInstalled({ ...weights, executablePath: "/models/bin/engine" }));
+  assert.equal(diarizationInstalled(engine), false);
+  assert.equal(diarizationInstalled({ ...weights, embeddingModelPath: "" }), false);
 });

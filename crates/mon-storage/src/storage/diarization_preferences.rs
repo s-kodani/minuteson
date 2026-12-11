@@ -13,8 +13,8 @@ pub struct DiarizationEnginePreferences {
     pub window_shift_milli: u32,
     pub min_duration_on_ms: u32,
     pub min_duration_off_ms: u32,
-    /// `None` runs the sherpa-onnx CLI. Omitted when absent so that saved
-    /// settings keep their previous bytes.
+    /// `None` runs sherpa-onnx. Omitted when absent so that saved settings
+    /// keep their previous bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend: Option<String>,
 }
@@ -26,8 +26,8 @@ impl DiarizationEnginePreferences {
     ) -> Result<mon_models::engine::sherpa::SherpaConfig, String> {
         use mon_models::engine::sherpa::{SherpaConfig, SherpaSettings};
         SherpaConfig::capture(
+            (!self.executable_path.is_empty()).then(|| Path::new(&self.executable_path)),
             [
-                Path::new(&self.executable_path),
                 Path::new(&self.segmentation_model_path),
                 Path::new(&self.embedding_model_path),
             ],

@@ -7,7 +7,7 @@ test("deletion requires checksum-selected SQL objects and fences prior admission
   const code = source("database.rs");
   assert.doesNotMatch(code, /known_schemas|historical_scope_fixture|historical_schema_hash_fixture|legacy_without_journal/);
   const adapter = readFileSync(new URL("../../crates/mon-storage/src/storage/schema_40.rs", import.meta.url), "utf8");
-  assert.match(code, /schema_45::current_layout\(db\)/);
+  assert.match(code, /schema_46::current_layout\(db\)/);
   assert.match(code, /Ok\(layout\) => current_schema_for\(layout\)\?/);
   assert.match(code, /verify_readonly_previous\(db\)/);
   assert.match(code, /readonly_schema\(version, layout\)\?/);

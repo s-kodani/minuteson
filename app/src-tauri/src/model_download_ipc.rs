@@ -105,8 +105,9 @@ pub(crate) async fn start_model_download(
                 }
                 crate::job_history::model_stage(history_operation_id.as_deref(), &recipe.manifest.model_name, false, || {
                     let root = app.path().app_data_dir().map_err(|e| e.to_string())?.join("model-downloads");
+                    // 同梱素材から取り出すファイルがあるのは Windows だけ。
                     let bundled = app.path().resource_dir().map_err(|e| e.to_string())?
-                        .join(if cfg!(windows) { "windows-runtime" } else { "asr-runtime" });
+                        .join("windows-runtime");
                     let storage = app.state::<Storage>();
                     let reuse_root = storage.native_models_root()?;
                     let reusable = storage.list_model_placements()?;

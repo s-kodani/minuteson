@@ -13,7 +13,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 if sys.platform == 'win32':
     raise unittest.SkipTest('The macOS worker builder requires POSIX file locks')
-import mon_asr_bundle as bundle
 import mon_inference_runtime as runtime
 
 
@@ -40,8 +39,7 @@ class PersistentWorkerBuildTests(unittest.TestCase):
                      patch.object(runtime, 'patch_llama', side_effect=self.patch_source),
                      patch.object(runtime.asr, 'command', side_effect=self.command),
                      patch.object(runtime.asr, 'verify_binary'),
-                     patch.object(runtime, 'verify_whisper_protocol'),
-                     patch.object(bundle, 'assemble', side_effect=self.assemble)):
+                     patch.object(runtime, 'verify_whisper_protocol')):
             mock.start()
             self.addCleanup(mock.stop)
 
@@ -69,10 +67,6 @@ class PersistentWorkerBuildTests(unittest.TestCase):
         if 'patched' in text:
             raise AssertionError('source was patched twice')
         path.write_text(text + 'patched\n')
-
-    @staticmethod
-    def assemble(package):
-        (package / 'asr-runtime.tar').write_bytes(b'assembled package')
 
     def command(self, arguments, **_kwargs):
         self.commands.append(arguments)
@@ -135,10 +129,7 @@ class PersistentWorkerBuildTests(unittest.TestCase):
     def test_failed_assembly_keeps_previous_package_bytes(self):
         package = self.prepare()
         before = {path.name: path.read_bytes() for path in package.iterdir()}
-        def fail_assembly(pending):
-            (pending / 'asr-runtime.tar').write_bytes(b'partial archive')
-            raise ValueError('synthetic assembly failure')
-        with patch.object(bundle, 'assemble', side_effect=fail_assembly):
+        with patch.object(runtime.asr, 'verify_binary', side_effect=ValueError('synthetic assembly failure')):
             with self.assertRaisesRegex(ValueError, 'assembly failure'):
                 self.prepare()
         self.assertEqual({path.name: path.read_bytes() for path in package.iterdir()}, before)
@@ -173,8 +164,6 @@ class WorkerToolchainTests(unittest.TestCase):
         for engine in ('whisper', 'llama'):
             arch = [v for v in runtime.build_options(engine) if v.startswith('-DGGML_CPU_ARM_ARCH=')]
             self.assertEqual(arch, ['-DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16'])
-        # The whisper-cli inside installed model packages keeps its build, and so its bytes.
-        self.assertIn('-DGGML_CPU_ARM_ARCH=armv8-a', runtime.asr.OPTIONS)
 
     def test_minutes_worker_does_not_repack_weights_into_the_slower_dot_product_layout(self):
         # Without i8mm (M1), repacked Q4_K reads a prompt much more slowly than the plain weights.

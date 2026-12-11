@@ -25,7 +25,7 @@ pub(super) fn fixture(root: &Path) -> (Storage, String) {
 fn pending_fixture(root: &Path) -> (Storage, String) {
     let (s, m, w) = pending_recording(root, 4);
     let mut p = AnalysisPreferences::default();
-    p.standard.executable_path = w.executable.path.to_str().unwrap().into();
+    p.standard.executable_path = w.executable.as_ref().unwrap().path.to_str().unwrap().into();
     p.standard.model_path = w.model.path.to_str().unwrap().into();
     p.standard.threads = 1;
     s.save_analysis_preferences(0, p).unwrap();
@@ -56,7 +56,7 @@ fn pending_fixture(root: &Path) -> (Storage, String) {
     };
     let library = extraction_fixture(root);
     let engine = mon_models::engine::sherpa::SherpaConfig {
-        executable: proof(&cli),
+        executable: Some(proof(&cli)),
         segmentation_model: proof(&seg),
         embedding_model: proof(&emb),
         runtime_libraries: vec![library.clone()],

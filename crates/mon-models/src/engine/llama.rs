@@ -5,8 +5,11 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct LlamaConfig {
-    // llama-completion, not the newer interactive/server-backed llama-cli.
-    pub executable: Fingerprint,
+    /// The program of a package placed before #382. Inference runs in the
+    /// resident worker, so newer packages have none. Omitted when absent so
+    /// that saved jobs and their hashes stay identical.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executable: Option<Fingerprint>,
     pub model: Fingerprint,
     pub threads: u32,
     pub context_tokens: u32,
@@ -28,7 +31,9 @@ impl LlamaConfig {
     }
     pub fn verify(&self, cancelled: &impl Fn() -> bool) -> Result<(), String> {
         self.validate()?;
-        self.executable.verify(cancelled)?;
+        if let Some(executable) = &self.executable {
+            executable.verify(cancelled)?;
+        }
         self.model.verify(cancelled)
     }
 }

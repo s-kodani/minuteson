@@ -450,7 +450,13 @@ fn official(manifest: &PackageManifest) -> Result<Option<Disclosure>, String> {
     {
         return Ok(None);
     }
+    // Packages placed before #382 carry the DLLs of llama-completion and must
+    // keep their notices. Newer ones hold no program files.
     if windows_llama
+        && manifest
+            .files
+            .iter()
+            .any(|f| f.role == Role::RuntimeLibrary)
         && WINDOWS_LLAMA_NOTICES
             .iter()
             .any(|name| !present.iter().any(|key| key.0 == *name))

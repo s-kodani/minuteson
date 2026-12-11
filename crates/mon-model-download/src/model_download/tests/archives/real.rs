@@ -3,26 +3,17 @@ use sha2::Sha256;
 
 #[test]
 #[ignore = "requires official local assets and explicit permission for a synthetic CPU trial"]
-fn real_llama_catalog_archive_copy_and_cpu_with_reused_assets() {
-    let archive_path =
-        PathBuf::from(std::env::var("MON_QA_LLAMA_ARCHIVE").expect("official archive path"));
+fn real_llama_catalog_copy_and_cpu_with_reused_assets() {
     let model_path =
         PathBuf::from(std::env::var("MON_QA_QWEN_MODEL").expect("existing Qwen model path"));
-    let license_path = PathBuf::from(
-        std::env::var("MON_QA_QWEN_LICENSE").expect("fixed official Qwen license path"),
-    );
     trial(
         "llama-b11533-qwen3-4b-q4km",
         &|url| {
-            if url.ends_with(".tar.gz") {
-                archive_path.clone()
-            } else if url.ends_with(".gguf") {
-                model_path.clone()
-            } else {
-                license_path.clone()
-            }
+            assert!(url.ends_with(".gguf"), "unexpected fetch: {url}");
+            model_path.clone()
         },
-        3,
+        // Notices are embedded; only the weights reach the transport.
+        1,
     );
 }
 
@@ -91,43 +82,34 @@ fn trial(choice_id: &str, local: &impl Fn(&str) -> PathBuf, expected_calls: usiz
         .find(|c| c["id"] == choice_id)
         .unwrap();
     let recipe = Recipe::parse(&serde_json::to_vec(&choice["recipe"]).unwrap()).unwrap();
-    trial_recipe(choice_id, recipe, local, expected_calls, None, None);
+    trial_recipe(choice_id, recipe, local, expected_calls, None);
 }
 
 #[test]
-#[ignore = "requires the app-owned bundled runtime and fixed medium model assets; explicit synthetic CPU permission"]
+#[ignore = "requires fixed medium model assets; explicit synthetic CPU permission"]
 fn real_whisper_hybrid_catalog_copy_cpu_and_test_owned_apply_with_reused_assets() {
-    let bundle_root = PathBuf::from(
-        std::env::var("MON_QA_ASR_BUNDLE").expect("native app bundle resource directory"),
-    );
     let payload =
         PathBuf::from(std::env::var("MON_QA_ASR_PAYLOAD").expect("fixed ASR download payload"));
-    let mut bundle = crate::model_bundled_runtime::Bundle::open(&bundle_root).unwrap();
-    let recipe = bundle.recipe().unwrap();
-    bundle
-        .prepare(&bundle_root, &recipe, &crate::test_support::never_cancelled)
+    let (_, recipe) = crate::model_whisper_catalog::recipes()
+        .unwrap()
+        .into_iter()
+        .next()
         .unwrap();
     trial_recipe(
         "whisper-194-medium-multilingual",
         recipe,
         &|url| {
-            if url.ends_with("ggml-medium.bin") {
-                payload.join("models/ggml-medium.bin")
-            } else if url.ends_with("README.md") {
-                payload.join("notices/whisper-model-card.md")
-            } else {
-                assert!(url.ends_with("/LICENSE"));
-                payload.join("notices/openai-whisper-MIT.txt")
-            }
+            assert!(url.ends_with("ggml-medium.bin"), "unexpected fetch: {url}");
+            payload.join("models/ggml-medium.bin")
         },
-        7,
-        Some(bundle),
+        // The model and the VAD weights; notices are embedded.
+        2,
         None,
     );
 }
 
 #[test]
-#[ignore = "requires all three fixed Whisper assets, the app-owned runtime, and explicit synthetic CPU permission"]
+#[ignore = "requires all three fixed Whisper assets and explicit synthetic CPU permission"]
 fn real_all_whisper_variants_copy_cpu_and_apply_with_reused_assets() {
     all_whisper_trials(None);
 }
@@ -150,17 +132,11 @@ fn real_all_whisper_variants_import_transcribe_publish_and_reopen_synthetic_voic
 }
 
 fn all_whisper_trials(voice: Option<&Path>) {
-    let bundle_root = PathBuf::from(std::env::var("MON_QA_ASR_BUNDLE").expect("app runtime"));
-    let payload =
-        PathBuf::from(std::env::var("MON_QA_ASR_PAYLOAD").expect("Whisper download notices"));
     let extra = PathBuf::from(
         std::env::var("MON_QA_EXTRA_MODELS")
             .expect("fixed medium, large-v3 and large-v3-turbo assets"),
     );
-    let choices = crate::model_bundled_runtime::Bundle::open(&bundle_root)
-        .unwrap()
-        .recipes()
-        .unwrap();
+    let choices = crate::model_whisper_catalog::recipes().unwrap();
     assert_eq!(
         choices
             .iter()
@@ -172,25 +148,17 @@ fn all_whisper_trials(voice: Option<&Path>) {
     // Exercise the same recipe, placement and CPU admission for every variant.
     for (name, recipe) in choices {
         let model = extra.join(format!("ggml-{name}.bin"));
-        let mut bundle = crate::model_bundled_runtime::Bundle::open(&bundle_root).unwrap();
-        bundle
-            .prepare(&bundle_root, &recipe, &crate::test_support::never_cancelled)
-            .unwrap();
         trial_recipe(
             &format!("whisper-194-{name}-multilingual"),
             recipe,
             &|url| {
-                if url.ends_with(&format!("ggml-{name}.bin")) {
-                    model.clone()
-                } else if url.ends_with("README.md") {
-                    payload.join("notices/whisper-model-card.md")
-                } else {
-                    assert!(url.ends_with("/LICENSE"));
-                    payload.join("notices/openai-whisper-MIT.txt")
-                }
+                assert!(
+                    url.ends_with(&format!("ggml-{name}.bin")),
+                    "unexpected fetch: {url}"
+                );
+                model.clone()
             },
-            7,
-            Some(bundle),
+            2,
             voice,
         );
     }
@@ -201,18 +169,9 @@ fn trial_recipe(
     recipe: Recipe,
     local: &impl Fn(&str) -> PathBuf,
     expected_calls: usize,
-    bundle: Option<crate::model_bundled_runtime::Bundle>,
     voice: Option<&Path>,
 ) {
-    trial_recipe_at(
-        choice_id,
-        recipe,
-        local,
-        expected_calls,
-        bundle,
-        voice,
-        None,
-    );
+    trial_recipe_at(choice_id, recipe, local, expected_calls, voice, None);
 }
 
 fn vad_asset(url: &str) -> Option<PathBuf> {
@@ -238,7 +197,6 @@ fn trial_recipe_at(
     recipe: Recipe,
     local: &impl Fn(&str) -> PathBuf,
     expected_calls: usize,
-    mut bundle: Option<crate::model_bundled_runtime::Bundle>,
     voice: Option<&Path>,
     native: Option<(&Path, &Path, &crate::storage::Storage)>,
 ) {
@@ -292,12 +250,6 @@ fn trial_recipe_at(
         &mut |_, _| {},
         &mut |url, expected_size, expected_hash, output, cancelled, report| {
             calls += 1;
-            if url == crate::model_download_recipe::BUNDLED_WHISPER {
-                return bundle
-                    .as_mut()
-                    .ok_or("同梱ファイルの事前照合がありません")?
-                    .fetch(url, expected_size, expected_hash, output, cancelled);
-            }
             let path = vad_asset(url).unwrap_or_else(|| local(url));
             let mut source = Source::open(
                 path.parent().unwrap(),
@@ -473,9 +425,10 @@ fn trial_recipe_at(
     for (entry, source) in recipe.manifest.files.iter().zip(&recipe.sources) {
         if entry.role == crate::model_inspection::Role::Notice && source.archive.is_none() {
             assert_eq!(
-                std::fs::read(models.join(&package).join(&entry.relative_path)).unwrap(),
-                std::fs::read(vad_asset(&source.url).unwrap_or_else(|| local(&source.url)))
-                    .unwrap()
+                Some(hash(
+                    &std::fs::read(models.join(&package).join(&entry.relative_path)).unwrap()
+                )),
+                entry.expected_hash
             );
         }
     }
@@ -624,14 +577,10 @@ fn real_seed_stopped_abnormal_native_qa_with_reused_official_assets() {
         })
         .collect::<Vec<_>>();
     allowed.extend(
-        crate::model_bundled_runtime::Bundle::open(&PathBuf::from(
-            std::env::var("MON_QA_ASR_BUNDLE").unwrap(),
-        ))
-        .unwrap()
-        .recipes()
-        .unwrap()
-        .into_iter()
-        .map(|(_, recipe)| recipe.hash().unwrap()),
+        crate::model_whisper_catalog::recipes()
+            .unwrap()
+            .into_iter()
+            .map(|(_, recipe)| recipe.hash().unwrap()),
     );
     assert!(
         storage
@@ -650,33 +599,19 @@ fn real_seed_stopped_abnormal_native_qa_with_reused_official_assets() {
         .unwrap()
         .iter()
         .all(|m| m.title.starts_with("QA-abnormal-")));
-    let bundle_root = PathBuf::from(std::env::var("MON_QA_ASR_BUNDLE").unwrap());
-    let payload = PathBuf::from(std::env::var("MON_QA_ASR_PAYLOAD").unwrap());
     let extra = PathBuf::from(std::env::var("MON_QA_EXTRA_MODELS").unwrap());
-    let recipes = crate::model_bundled_runtime::Bundle::open(&bundle_root)
-        .unwrap()
-        .recipes()
-        .unwrap();
-    for (name, recipe) in recipes {
-        let mut bundle = crate::model_bundled_runtime::Bundle::open(&bundle_root).unwrap();
-        bundle
-            .prepare(&bundle_root, &recipe, &crate::test_support::never_cancelled)
-            .unwrap();
+    for (name, recipe) in crate::model_whisper_catalog::recipes().unwrap() {
         trial_recipe_at(
             &format!("whisper-194-{name}-multilingual"),
             recipe,
             &|url| {
-                if url.ends_with(&format!("ggml-{name}.bin")) {
-                    extra.join(format!("ggml-{name}.bin"))
-                } else if url.ends_with("README.md") {
-                    payload.join("notices/whisper-model-card.md")
-                } else {
-                    assert!(url.ends_with("/LICENSE"));
-                    payload.join("notices/openai-whisper-MIT.txt")
-                }
+                assert!(
+                    url.ends_with(&format!("ggml-{name}.bin")),
+                    "unexpected fetch: {url}"
+                );
+                extra.join(format!("ggml-{name}.bin"))
             },
-            7,
-            Some(bundle),
+            2,
             None,
             Some((&meetings, &models, &storage)),
         );
@@ -687,13 +622,11 @@ fn real_seed_stopped_abnormal_native_qa_with_reused_official_assets() {
     .unwrap();
     let assets = PathBuf::from(std::env::var("MON_QA_SHERPA_ASSETS").unwrap());
     let notices = PathBuf::from(std::env::var("MON_QA_SHERPA_NOTICES").unwrap());
-    let archive = PathBuf::from(std::env::var("MON_QA_LLAMA_ARCHIVE").unwrap());
     let qwen = PathBuf::from(std::env::var("MON_QA_QWEN_MODEL").unwrap());
-    let license = PathBuf::from(std::env::var("MON_QA_QWEN_LICENSE").unwrap());
     for (choice_id, calls) in [
-        ("sherpa-1138-pyannote3-eres2net-base", 7),
-        ("sherpa-1138-pyannote3-int8-eres2net-base", 7),
-        ("llama-b11533-qwen3-4b-q4km", 3),
+        ("sherpa-1138-pyannote3-eres2net-base", 3),
+        ("sherpa-1138-pyannote3-int8-eres2net-base", 3),
+        ("llama-b11533-qwen3-4b-q4km", 1),
     ] {
         let choice = catalog
             .as_array()
@@ -706,12 +639,8 @@ fn real_seed_stopped_abnormal_native_qa_with_reused_official_assets() {
             choice_id,
             recipe,
             &|url| {
-                if url.ends_with(".tar.gz") {
-                    archive.clone()
-                } else if url.ends_with(".gguf") {
+                if url.ends_with(".gguf") {
                     qwen.clone()
-                } else if url.contains("/Qwen/") {
-                    license.clone()
                 } else if url.ends_with("osx-arm64-shared-no-tts.tar.bz2") {
                     assets.join("sherpa.tar.bz2")
                 } else if url.ends_with("segmentation-3-0.tar.bz2") {
@@ -732,7 +661,6 @@ fn real_seed_stopped_abnormal_native_qa_with_reused_official_assets() {
                 }
             },
             calls,
-            None,
             None,
             Some((&meetings, &models, &storage)),
         );

@@ -167,10 +167,10 @@ mod tests {
             assert_eq!(analysis.analysis.id, "analysis");
             assert_eq!(analysis.analysis.content_hash, hash);
             let mut db = storage.connection.lock().unwrap();
-            assert_eq!(schema_45::current_layout(&db).unwrap(), layout);
+            assert_eq!(schema_46::current_layout(&db).unwrap(), layout);
             assert!(schema_40::verify_startup(&db).is_err());
-            schema_45::migrate(&mut db).unwrap();
-            verify_objects(&db, &schema_45::current_sql(layout)).unwrap();
+            schema_46::migrate(&mut db).unwrap();
+            verify_objects(&db, &schema_46::current_sql(layout)).unwrap();
             assert_eq!(
                 db.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r
                     .get::<_, i64>(

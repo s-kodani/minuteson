@@ -203,14 +203,13 @@ fn macos_acquisition_without_a_bundle_reuses_installed_model_bytes_before_transp
     let staging = temp.path().join("downloads");
     let cancelled = AtomicBool::new(false);
     let mut copied_reports = 0;
-    let error = super::super::download_with_bundle_reuse(
+    let error = super::super::download_macos(
         &staging,
-        &temp.path().join("absent-asr-runtime"),
         Some((&models, &[entry])),
         &operation,
         &recipe,
         &recipe.hash().unwrap(),
-        &|| cancelled.load(Ordering::SeqCst),
+        &super::super::DownloadControl::uninterrupted(&|| cancelled.load(Ordering::SeqCst)),
         &mut |done, _| {
             if done == EMBEDDING.len() as u64 {
                 copied_reports += 1;

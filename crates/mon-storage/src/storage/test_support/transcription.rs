@@ -64,8 +64,10 @@ pub fn pending_fixture(root: &Path, seconds: i64) -> (Storage, String, AsrConfig
     );
     let config = AsrConfig {
         backend: None,
-        executable: Fingerprint::capture(&cli_path, &crate::storage::test_support::never_cancelled)
-            .unwrap(),
+        executable: Some(
+            Fingerprint::capture(&cli_path, &crate::storage::test_support::never_cancelled)
+                .unwrap(),
+        ),
         model: Fingerprint::capture(&model_path, &crate::storage::test_support::never_cancelled)
             .unwrap(),
         vad_model: None,

@@ -11,7 +11,9 @@ pub(super) enum Resolved {
     },
     Vulkan {
         adapter: crate::gpu::Adapter,
-        engine_sha256: String,
+        /// Absent when the package has no program of its own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        engine_sha256: Option<String>,
         model_sha256: String,
         log: String,
         result: String,
@@ -34,7 +36,8 @@ impl Resolved {
                 result,
             } => {
                 if !adapter.validate()
-                    || *engine_sha256 != engine.executable.sha256
+                    || engine_sha256.as_deref()
+                        != engine.executable.as_ref().map(|f| f.sha256.as_str())
                     || *model_sha256 != engine.model.sha256
                     || log.len() > 65536
                     || result.len() > 65536
@@ -125,7 +128,7 @@ pub(super) fn resolve(
         }
         let resolved = Resolved::Vulkan {
             adapter,
-            engine_sha256: engine.executable.sha256.clone(),
+            engine_sha256: engine.executable.as_ref().map(|f| f.sha256.clone()),
             model_sha256: engine.model.sha256.clone(),
             log,
             result,

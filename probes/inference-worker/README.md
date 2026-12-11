@@ -10,10 +10,12 @@ bytes. A missing version fails explicitly; MON never substitutes a different
 worker or execution mode.
 
 The installation check of a model package uses the same bundled worker as a job,
-in a session of its own, with the model files and libraries of that package. It
-does not run the executable inside the package. A Nemotron diarization package is
-checked through the [diarization helper](../diarization-helper/README.md), which
-is also what its jobs run.
+in a session of its own, with the model files and libraries of that package.
+Official packages hold no engine executable. A package installed by an earlier
+version may still hold one; MON verifies it with the other files and does not run
+it. A Nemotron diarization package is checked through the
+[diarization helper](../diarization-helper/README.md), which is also what its jobs
+run.
 
 `tools/mon_inference_runtime.py` builds offline CPU/Metal Whisper and llama
 workers from the same pinned commits as the existing adapters. It patches only
@@ -22,8 +24,7 @@ Model-specific templates, grammar, sampling, output and bounds still use those
 CLI implementations. Sherpa uses the pinned 1.13.8 C API and keeps one diarizer
 and one lazily initialized feature extractor. Each feature request creates a
 fresh stream. Speaker completion, voice registration and voice matching jobs
-also use this job-owned extractor. The product no longer launches the older
-[embedding helper](../speaker-embedding/README.md).
+also use this job-owned extractor.
 
 The Whisper, llama, Sherpa and transducer workers and their notices are packaged
 in `.cache/inference-runtime/package`. Build with CMake on Apple Silicon; optional
@@ -61,8 +62,7 @@ workers target Apple Silicon only and are built with `armv8.2-a+dotprod+fp16`,
 which every supported Mac has. The macOS llama worker is built with
 `GGML_CPU_REPACK=OFF`: with dot product but without i8mm (M1), ggml repacks Q4_K
 weights into a layout that reads a prompt at about half the speed of the plain
-weights, which made a whole generation slower than the `armv8-a` build. The
-`whisper-cli` inside model packages keeps its own build.
+weights, which made a whole generation slower than the `armv8-a` build.
 
 ## Protocol
 
@@ -90,9 +90,10 @@ they describe full offload. A different effective count still fails explicitly.
 Run `make test-rust-focused RUST_TEST_FILTER=resident_` for lifecycle, cold resume,
 identity, protocol and cancellation checks. The opt-in
 `tests/test_mon_inference_runtime_native.py` compares three requests (speech,
-silence, speech, or distinct JSON requests) against single-shot engines. It also
-covers VAD state and Metal reuse, including the automatic trial's transition
-from 256 requested layers to the actual count for Qwen 3.
+silence, speech, or distinct JSON requests) against single-shot engines, which
+are upstream CLI builds that MON does not ship. It also covers VAD state and Metal
+reuse, including the automatic trial's transition from 256 requested layers to the
+actual count for Qwen 3.
 Its environment variables are documented at the
 top of that file. Use only synthetic audio, matching pinned engine versions,
 and `/usr/bin/time -l` in an environment allowing its resource queries. The test

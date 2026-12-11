@@ -12,7 +12,7 @@ fn whisper(f: &Fixture) -> AsrConfig {
     };
     AsrConfig {
         backend: None,
-        executable: capture(&p.executable_path),
+        executable: Some(capture(&p.executable_path)),
         model: capture(&p.model_path),
         vad_model: p.vad_model_path.as_deref().map(capture),
         vad_options: p.vad_options,
@@ -31,7 +31,7 @@ fn sherpa(f: &Fixture) -> SherpaConfig {
         Fingerprint::capture(Path::new(s), &crate::storage::test_support::never_cancelled).unwrap()
     };
     SherpaConfig {
-        executable: capture(&p.executable_path),
+        executable: Some(capture(&p.executable_path)),
         segmentation_model: capture(&p.segmentation_model_path),
         embedding_model: capture(&p.embedding_model_path),
         runtime_libraries: p.runtime_library_paths.iter().map(|s| capture(s)).collect(),
@@ -60,7 +60,7 @@ fn llama(f: &Fixture) -> (LlamaConfig, usize) {
     };
     (
         LlamaConfig {
-            executable: capture(&p.executable_path),
+            executable: Some(capture(&p.executable_path)),
             model: capture(&p.model_path),
             threads: p.threads,
             context_tokens: p.context_tokens,
@@ -850,7 +850,7 @@ pub fn managed_jobs_portable_decoder_accepts_other_supported_target_but_rejects_
     let profile = managed::attach(json!({"profile":"standard"}), selected).unwrap();
     let mut portable = w.clone();
     for p in [
-        &mut portable.executable,
+        portable.executable.as_mut().unwrap(),
         &mut portable.model,
         portable.vad_model.as_mut().unwrap(),
     ] {

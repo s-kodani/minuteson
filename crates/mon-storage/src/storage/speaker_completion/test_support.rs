@@ -144,7 +144,7 @@ pub fn fixture(
         sha256: "a".repeat(64),
     };
     let engine = mon_models::engine::sherpa::SherpaConfig {
-        executable: fp.clone(),
+        executable: Some(fp.clone()),
         segmentation_model: fp.clone(),
         embedding_model: fp.clone(),
         runtime_libraries: vec![fp.clone()],
@@ -163,7 +163,7 @@ pub fn fixture(
         engine,
         extractor: mon_models::engine::embedding::ExtractorConfig {
             library_index: 0,
-            helper: fp.clone(),
+            helper: None,
             library: fp,
         },
         source,

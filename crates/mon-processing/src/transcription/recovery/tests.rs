@@ -14,7 +14,7 @@ fn fixture(seconds: u64) -> (tempfile::TempDir, whisper::AsrConfig) {
     };
     let config = whisper::AsrConfig {
         backend: None,
-        executable: proof.clone(),
+        executable: Some(proof.clone()),
         model: proof,
         vad_model: None,
         vad_options: Some(super::super::vad::VadOptions::default()),
@@ -220,7 +220,7 @@ fn private_meeting_transcription_reaches_the_last_unit() {
         crate::local_engine::resident::Scope::enter(&output, Some(&snapshot)).unwrap();
     let config = whisper::AsrConfig {
         backend: None,
-        executable: crate::local_engine::resident::resolve(&snapshot, &output).unwrap(),
+        executable: Some(crate::local_engine::resident::resolve(&snapshot, &output).unwrap()),
         model: Fingerprint::capture(&model, &|| false).unwrap(),
         vad_model: Some(Fingerprint::capture(&vad, &|| false).unwrap()),
         vad_options: Some(super::super::vad::VadOptions::default()),

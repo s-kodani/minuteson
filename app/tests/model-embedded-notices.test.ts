@@ -45,21 +45,21 @@ test("all official standalone notices have exact embedded bytes and require no t
       references++;
     });
   }
-  assert.equal(unique.size, 17);
-  assert.equal(references, 37);
+  assert.equal(unique.size, 20);
+  assert.equal(references, 45);
   const nemo = licensePolicy.notices.find(notice => notice.name === "NeMo-Apache-2.0.txt");
   assert.ok(nemo);
   assert.ok(unique.has(JSON.stringify([nemo.sourceUrl, nemo.bytes, nemo.sha256])));
 });
 
-test("ReazonSpeech still counts weights and its runtime archive while excluding all five standalone notices", () => {
+test("ReazonSpeech still counts weights and its runtime archive while excluding all six standalone notices", () => {
   for (const option of json("../model-catalog/asr-transducer.json")) {
     const recipe = canonicalRecipe(option.recipe);
     const modelBytes = recipe.manifest.files.filter(file => ["asr", "asr_asset", "vad"].includes(file.role))
       .reduce((total, file) => total + file.expectedSize, 0);
     const archiveBytes = 18_252_168;
     assert.deepEqual(downloadByteTotals(recipe), { downloadBytes: modelBytes + archiveBytes, archiveBytes });
-    assert.equal(recipe.manifest.files.filter(file => file.role === "notice").length, 5);
+    assert.equal(recipe.manifest.files.filter(file => file.role === "notice").length, 6);
   }
 });
 

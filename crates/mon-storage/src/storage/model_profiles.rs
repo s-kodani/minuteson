@@ -97,7 +97,12 @@ impl Settings {
         if self.engine() != record.manifest.engine {
             return Err("適用するエンジン種別が一致しません".into());
         }
-        let executable = path(Role::Executable)?;
+        // An empty path means that the package has no program of its own.
+        let executable = if record.files.iter().any(|f| f.role == Role::Executable) {
+            path(Role::Executable)?
+        } else {
+            String::new()
+        };
         Ok(match self {
             Self::Whisper(before) | Self::Asr(before) => {
                 let mut p = before.clone();

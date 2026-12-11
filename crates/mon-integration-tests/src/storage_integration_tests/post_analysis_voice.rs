@@ -11,12 +11,12 @@ fn fixture(cleanup_pending: bool) -> (tempfile::TempDir, Storage, String, String
         std::fs::write(&path, name).unwrap();
         mon_native::file_verification::Fingerprint::capture_retained(&path, &NEVER).unwrap()
     };
-    plan.engine.executable = proof("sherpa-cli");
+    plan.engine.executable = Some(proof("sherpa-cli"));
     plan.engine.segmentation_model = proof("seg.onnx");
     plan.engine.embedding_model = proof("emb.onnx");
     plan.engine.runtime_libraries = vec![proof("runtime-library")];
     plan.extractor.library = plan.engine.runtime_libraries[0].clone();
-    plan.extractor.helper = proof("extractor");
+    plan.extractor.helper = Some(proof("extractor"));
 
     let (source, _, _) = pending_wav(&storage, "voice-source");
     if cleanup_pending {

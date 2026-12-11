@@ -2,11 +2,10 @@
 //! the app and the official choices built from them, the bounded download into
 //! native-owned staging, and the managed placement of a completed download.
 
-mod model_asr_catalog;
-#[cfg(target_os = "macos")]
-pub mod model_bundled_runtime;
 pub mod model_download;
 pub mod model_official_catalog;
+#[cfg(any(target_os = "macos", test))]
+pub mod model_whisper_catalog;
 #[cfg(windows)]
 pub mod windows_runtime;
 
@@ -20,15 +19,18 @@ use mon_native::windows_files;
 use mon_storage::storage;
 
 mod model_download_recipe {
+    #[cfg(test)]
+    pub(crate) use mon_models::recipe::ArchiveMember;
     #[cfg(all(test, target_os = "macos"))]
     pub(crate) use mon_models::recipe::DownloadOrigin;
-    #[cfg(target_os = "macos")]
+    #[cfg(all(test, target_os = "macos"))]
     pub(crate) use mon_models::recipe::BUNDLED_WHISPER;
     #[cfg(windows)]
     pub(crate) use mon_models::recipe::BUNDLED_WINDOWS;
-    pub(crate) use mon_models::recipe::{
-        is_bundled, validate_url, ArchiveMember, DownloadSource, Recipe, RecipeExt, MAX_RECIPE,
-    };
+    // macOS の Whisper の定義と、試験が使う。
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) use mon_models::recipe::DownloadSource;
+    pub(crate) use mon_models::recipe::{is_bundled, validate_url, Recipe, RecipeExt, MAX_RECIPE};
     pub(crate) use mon_models::recipe_review::{RecipeReviewExt, Review};
 }
 

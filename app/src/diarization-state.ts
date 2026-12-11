@@ -23,5 +23,6 @@ export function diarizationBackend(backends: unknown, engine: DiarizationEngine)
 export interface DiarizationPreferences { standard: DiarizationEngine; highAccuracy: DiarizationEngine }
 /** 話者分離のモデルを選んでいるか。ファイルの照合は実行の受付で行う。 */
 export function diarizationInstalled(engine: DiarizationEngine): boolean {
-  return !!engine.executablePath && !!engine.segmentationModelPath && !!engine.embeddingModelPath;
+  // executablePathは、ライブラリを読み込むモデル（Nemotron）だけが持つ。
+  return !!engine.segmentationModelPath && !!engine.embeddingModelPath;
 }

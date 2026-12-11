@@ -62,7 +62,9 @@ pub(super) enum CpuReason {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(super) struct Proof {
     schema_version: u32,
-    engine_sha256: String,
+    /// Absent when the package has no program of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    engine_sha256: Option<String>,
     model_sha256: String,
     context_tokens: u32,
     gpu_layers: u32,
@@ -112,7 +114,8 @@ impl Resolved {
         }
         if let Self::Metal { proof } | Self::Vulkan { proof, .. } = self {
             if proof.schema_version != policy.proof_version()
-                || proof.engine_sha256 != base.executable.sha256
+                || proof.engine_sha256.as_deref()
+                    != base.executable.as_ref().map(|f| f.sha256.as_str())
                 || proof.model_sha256 != base.model.sha256
                 || proof.context_tokens != context
                 || !(1..=256).contains(&proof.gpu_layers)
@@ -212,7 +215,7 @@ pub(super) fn resolve(
             crate::local_engine::resident::confirm_generation_layers(actual_layers);
             let proof = Proof {
                 schema_version: policy.proof_version(),
-                engine_sha256: base.executable.sha256.clone(),
+                engine_sha256: base.executable.as_ref().map(|f| f.sha256.clone()),
                 model_sha256: base.model.sha256.clone(),
                 context_tokens: context,
                 gpu_layers: actual_layers,

@@ -44,7 +44,8 @@ fn evaluation(line: &str) -> Option<Evaluation> {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Metrics<'a> {
     schema_version: u32,
-    engine_sha256: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    engine_sha256: Option<&'a str>,
     model_sha256: &'a str,
     threads: u32,
     gpu_layers: u32,
@@ -199,7 +200,7 @@ impl<'a> Metrics<'a> {
         let metal = metal_evidence(log);
         Self {
             schema_version: 1,
-            engine_sha256: &config.executable.sha256,
+            engine_sha256: config.executable.as_ref().map(|f| f.sha256.as_str()),
             model_sha256: &config.model.sha256,
             threads: config.threads,
             gpu_layers: config.gpu_layers,
@@ -233,7 +234,7 @@ mod tests {
             sha256: "a".repeat(64),
         };
         let config = LlamaConfig {
-            executable: proof.clone(),
+            executable: Some(proof.clone()),
             model: proof,
             threads: 1,
             context_tokens: 2048,

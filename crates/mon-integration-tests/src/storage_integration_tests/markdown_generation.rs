@@ -17,11 +17,13 @@ pub(crate) fn engine(root: &Path, kind: &str) -> LlamaConfig {
     let model = root.join("model.gguf");
     std::fs::write(&model, b"synthetic GGUF").unwrap();
     LlamaConfig {
-        executable: Fingerprint::capture(
-            &executable,
-            &mon_storage::storage::test_support::never_cancelled,
-        )
-        .unwrap(),
+        executable: Some(
+            Fingerprint::capture(
+                &executable,
+                &mon_storage::storage::test_support::never_cancelled,
+            )
+            .unwrap(),
+        ),
         model: Fingerprint::capture(&model, &mon_storage::storage::test_support::never_cancelled)
             .unwrap(),
         threads: 1,
@@ -1055,11 +1057,13 @@ fn real_metal_generation_pins_choice_before_first_unit_and_resumes_after_reopen(
     let storage = Storage::open(root.path().into()).unwrap();
     let req = request(&storage, false);
     let engine = LlamaConfig {
-        executable: Fingerprint::capture(
-            &executable,
-            &mon_storage::storage::test_support::never_cancelled,
-        )
-        .unwrap(),
+        executable: Some(
+            Fingerprint::capture(
+                &executable,
+                &mon_storage::storage::test_support::never_cancelled,
+            )
+            .unwrap(),
+        ),
         model: Fingerprint::capture(&model, &mon_storage::storage::test_support::never_cancelled)
             .unwrap(),
         threads: 4,

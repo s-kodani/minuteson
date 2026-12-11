@@ -159,14 +159,37 @@ pub fn run_unit_with_suppression(
     suppress_non_speech: bool,
     cancelled: &impl Fn() -> bool,
 ) -> Result<Option<Vec<Segment>>, String> {
+    run_unit_observed(
+        config,
+        directory,
+        duration_us,
+        timeout,
+        suppress_non_speech,
+        cancelled,
+        &|| {},
+    )
+}
+
+/// `spawned` はエンジンを起動した直後に呼ぶ。`timeout` はそこから数える。
+fn run_unit_observed(
+    config: &AsrConfig,
+    directory: &Path,
+    duration_us: i64,
+    timeout: Duration,
+    suppress_non_speech: bool,
+    cancelled: &impl Fn() -> bool,
+    spawned: &dyn Fn(),
+) -> Result<Option<Vec<Segment>>, String> {
     if cancelled() {
         return Ok(None);
     }
     config.validate_settings()?;
-    let mut watched = vec![
-        StableFile::watch(&config.executable)?,
-        StableFile::watch(&config.model)?,
-    ];
+    let mut watched = config
+        .executable
+        .iter()
+        .chain([&config.model])
+        .map(StableFile::watch)
+        .collect::<Result<Vec<_>, _>>()?;
     if let Some(vad) = &config.vad_model {
         watched.push(StableFile::watch(vad)?);
     }
@@ -201,8 +224,8 @@ pub fn run_unit_with_suppression(
         &["stdout.log", "stderr.log"],
         "transcription",
     );
-    let mut launch = OwnedCommand::for_purpose(
-        &config.executable.path,
+    let mut launch = OwnedCommand::for_resident(
+        config.executable.as_ref(),
         mon_native::process::Purpose::Inference,
     )?;
     let command = &mut launch.command;
@@ -254,6 +277,7 @@ pub fn run_unit_with_suppression(
     )
     .map_err(|e| format!("whisper.cppを起動できません: {e}"))?;
     let started = Instant::now();
+    spawned();
     loop {
         if cancelled() {
             return Ok(None);
@@ -335,11 +359,10 @@ mod tests {
             );
             let config = AsrConfig {
                 backend: None,
-                executable: Fingerprint::capture(
-                    &executable,
-                    &crate::test_support::never_cancelled,
-                )
-                .unwrap(),
+                executable: Some(
+                    Fingerprint::capture(&executable, &crate::test_support::never_cancelled)
+                        .unwrap(),
+                ),
                 model: Fingerprint::capture(&model, &crate::test_support::never_cancelled).unwrap(),
                 vad_model: None,
                 vad_options: None,
@@ -538,7 +561,7 @@ mod tests {
         };
         let config = AsrConfig {
             backend: None,
-            executable: proof("MON_WHISPER_CLI"),
+            executable: Some(proof("MON_WHISPER_CLI")),
             model: proof("MON_WHISPER_MODEL"),
             vad_model: Some(proof("MON_WHISPER_VAD_MODEL")),
             vad_options: Some(Default::default()),
@@ -607,7 +630,9 @@ mod tests {
         };
         let config = AsrConfig {
             backend: None,
-            executable: Fingerprint::capture(&cli, &crate::test_support::never_cancelled).unwrap(),
+            executable: Some(
+                Fingerprint::capture(&cli, &crate::test_support::never_cancelled).unwrap(),
+            ),
             model: Fingerprint::capture(&model, &crate::test_support::never_cancelled).unwrap(),
             vad_model: None,
             vad_options: None,
@@ -648,7 +673,7 @@ mod tests {
             "real whisper.cpp integration: {} segments, input {} us, CLI SHA {}, model SHA {}",
             segments.len(),
             duration,
-            config.executable.sha256,
+            config.executable.as_ref().map_or("", |e| e.sha256.as_str()),
             config.model.sha256
         );
     }
@@ -679,8 +704,9 @@ mod tests {
         );
         let config = AsrConfig {
             backend: None,
-            executable: Fingerprint::capture(&executable, &crate::test_support::never_cancelled)
-                .unwrap(),
+            executable: Some(
+                Fingerprint::capture(&executable, &crate::test_support::never_cancelled).unwrap(),
+            ),
             model: proof,
             vad_model: None,
             vad_options: None,
@@ -711,8 +737,9 @@ mod tests {
         std::fs::write(&model, b"model").unwrap();
         let mut config = AsrConfig {
             backend: None,
-            executable: Fingerprint::capture(&executable, &crate::test_support::never_cancelled)
-                .unwrap(),
+            executable: Some(
+                Fingerprint::capture(&executable, &crate::test_support::never_cancelled).unwrap(),
+            ),
             model: Fingerprint::capture(&model, &crate::test_support::never_cancelled).unwrap(),
             vad_model: None,
             vad_options: None,
@@ -746,29 +773,35 @@ mod tests {
             ],
         );
         config.executable =
-            Fingerprint::capture(&executable, &crate::test_support::never_cancelled).unwrap();
+            Some(Fingerprint::capture(&executable, &crate::test_support::never_cancelled).unwrap());
         for pause in [true, false] {
             let unit = directory
                 .path()
                 .join(if pause { "paused" } else { "timeout" });
             std::fs::create_dir(&unit).unwrap();
             crate::test_support::write_wave(&unit.join("input.wav"));
-            let started = Instant::now();
-            let result = run_unit(
+            let spawned = std::cell::Cell::new(None::<Instant>);
+            let result = run_unit_observed(
                 &config,
                 &unit,
                 1_000_000,
                 Duration::from_millis(350),
+                false,
                 // Pause only after the child wrote its PID. A fixed delay can pause before
                 // the spawn on a loaded machine, which cannot prove a running child was reaped.
                 &|| pause && unit.join("child.pid").is_file(),
+                &|| spawned.set(Some(Instant::now())),
             );
             if pause {
                 assert_eq!(result.unwrap(), None);
             } else {
                 assert!(result.unwrap_err().contains("制限時間"));
             }
-            assert!(started.elapsed() < Duration::from_secs(3));
+            // 起動の呼び出しは時間上限の対象外なので測らない。Windows の標準ライブラリは
+            // プロセスの起動を直列にするため、並列のテストが新しい実行ファイルの初回起動を
+            // 待つ間は、この起動も数秒待たされる（#384）。
+            let elapsed = spawned.get().unwrap().elapsed();
+            assert!(elapsed < Duration::from_secs(3), "{elapsed:?}");
             let pid = std::fs::read_to_string(unit.join("child.pid")).unwrap();
             assert!(!mon_native::test_support::process_exists(
                 pid.trim().parse().unwrap()

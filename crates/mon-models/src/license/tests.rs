@@ -200,7 +200,7 @@ fn preserved_notice_bytes_and_sources_are_checked_and_complete() {
     // Includes both previous ERes2Net weight identities for installed packages.
     assert_eq!(registry.models.len(), 16);
     // NeMo-Speech.cpp ships different notice bytes in its Windows and macOS archives.
-    assert_eq!(registry.notices.len(), 45);
+    assert_eq!(registry.notices.len(), 46);
     for record in &registry.notices {
         let bytes = assets::embedded(&record.sha256).unwrap();
         let text = verify_notice(record, bytes).unwrap();
@@ -278,12 +278,13 @@ fn disclosure_hash_matches_renderer_golden_with_original_notice_bytes() {
 fn matching_weights_with_a_non_catalog_runtime_remain_unconfirmed() {
     let mut manifest = qwen();
     assert!(installed(&manifest, &fixed()).unwrap().official);
-    manifest
-        .files
-        .iter_mut()
-        .find(|f| f.role == Role::Executable)
-        .unwrap()
-        .expected_hash = Some("f".repeat(64));
+    // A package placed by an earlier version also holds a program file.
+    manifest.files.push(PackageFile {
+        relative_path: "bin/llama-completion".into(),
+        role: Role::Executable,
+        expected_size: Some(1),
+        expected_hash: Some("f".repeat(64)),
+    });
     assert!(official(&manifest).unwrap().is_some());
     assert!(!installed(&manifest, &fixed()).unwrap().official);
 }
@@ -294,6 +295,15 @@ fn windows_llama_requires_both_dll_notices_and_keeps_provenance_recipe_bound() {
     let macos_hash = official(&macos).unwrap().unwrap().disclosure_hash;
     let mut manifest = macos.clone();
     manifest.target = Target::WindowsX86_64;
+    // A package without program files carries none of the DLLs, or their notices.
+    assert!(official(&manifest).unwrap().is_some());
+    // A package placed with llama-completion's DLLs must keep their notices.
+    manifest.files.push(PackageFile {
+        relative_path: "libomp.dll".into(),
+        role: Role::RuntimeLibrary,
+        expected_size: Some(1),
+        expected_hash: Some("b".repeat(64)),
+    });
     assert!(official(&manifest).unwrap().is_none());
     for name in WINDOWS_LLAMA_NOTICES {
         let record = registry()

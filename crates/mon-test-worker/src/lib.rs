@@ -651,7 +651,10 @@ fn run_steps(steps: &[Step], arguments: &[String], context: &mut Context) -> Opt
                 let _ = if stderr {
                     std::io::copy(&mut zeros, &mut std::io::stderr())
                 } else {
-                    std::io::copy(&mut zeros, &mut std::io::stdout())
+                    // Standard output is buffered: without the flush, a step that
+                    // waits afterwards would withhold the last bytes.
+                    let mut out = std::io::stdout();
+                    std::io::copy(&mut zeros, &mut out).and_then(|n| out.flush().map(|()| n))
                 };
             }
             Step::Flood { text } => {

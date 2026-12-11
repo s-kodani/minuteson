@@ -17,7 +17,7 @@ fn config(directory: &Path) -> SherpaConfig {
         })
         .collect();
     SherpaConfig {
-        executable: files[0].clone(),
+        executable: Some(files[0].clone()),
         segmentation_model: files[1].clone(),
         embedding_model: files[2].clone(),
         runtime_libraries: vec![],
@@ -32,7 +32,8 @@ fn config(directory: &Path) -> SherpaConfig {
 
 /// A stand-in for `mon-diarization-helper` that records how it was started.
 fn helper(config: &SherpaConfig, body: &[Step]) -> std::path::PathBuf {
-    let directory = config.executable.path.parent().unwrap().to_owned();
+    let library = &config.executable.as_ref().unwrap().path;
+    let directory = library.parent().unwrap().to_owned();
     let mut steps = vec![
         Step::RecordArgs {
             path: "{unit_dir}/args.txt".into(),
@@ -206,7 +207,7 @@ fn the_gpu_gets_the_frozen_arguments_and_an_isolated_environment() {
             "--protocol-version",
             "1",
             "--library",
-            config.executable.path.to_str().unwrap(),
+            config.executable.as_ref().unwrap().path.to_str().unwrap(),
             "--model",
             config.segmentation_model.path.to_str().unwrap(),
             "--wave",
@@ -431,7 +432,7 @@ fn real_nemo_speech_diarizes_a_complete_wav() {
     let path = |name: &str| std::path::PathBuf::from(std::env::var_os(name).expect(name));
     let capture = |name: &str| Fingerprint::capture(&path(name), &never).unwrap();
     let config = SherpaConfig {
-        executable: capture("MON_NEMO_LIBRARY"),
+        executable: Some(capture("MON_NEMO_LIBRARY")),
         segmentation_model: capture("MON_NEMO_MODEL"),
         embedding_model: capture("MON_TITANET_MODEL"),
         runtime_libraries: vec![],

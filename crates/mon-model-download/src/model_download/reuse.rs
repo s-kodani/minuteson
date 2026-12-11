@@ -1,15 +1,43 @@
 //! Reuse exact, non-executable model bytes from recorded app-managed packages.
-use crate::model_inspection::{Role, Source};
+use crate::model_inspection::{PackageFile, Role, Source};
 use crate::model_placement::CatalogEntry;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 pub(super) struct Candidate {
     pub url: String,
     root: PathBuf,
-    relative: String,
+    pub relative: String,
 }
+fn is_weight(role: Role) -> bool {
+    matches!(
+        role,
+        Role::Asr
+            | Role::AsrAsset
+            | Role::Vad
+            | Role::Llm
+            | Role::Segmentation
+            | Role::SpeakerEmbedding
+    )
+}
+/// Whether this installed package holds the weight that `file` declares.
+fn holds(root: &Path, entry: &CatalogEntry, file: &PackageFile) -> bool {
+    entry.placement_recorded
+        && !entry.body_removed
+        && entry.source_type == "download"
+        && entry.model_files.iter().any(|f| {
+            f.role == file.role
+                && Some(f.size) == file.expected_size
+                && Some(&f.sha256) == file.expected_hash.as_ref()
+        })
+        && present(root, entry, file)
+}
+fn present(root: &Path, entry: &CatalogEntry, file: &PackageFile) -> bool {
+    crate::native_fs::join(&root.join(&entry.package_id), &file.relative_path).exists()
+}
+/// Files of a recipe that are downloaded one by one and are already installed.
 pub(super) fn candidates(
     root: &Path,
     entries: &[CatalogEntry],
@@ -17,31 +45,60 @@ pub(super) fn candidates(
 ) -> Vec<Candidate> {
     let mut result = vec![];
     for (file, source) in recipe.manifest.files.iter().zip(&recipe.sources) {
-        if !matches!(
-            file.role,
-            Role::Asr | Role::AsrAsset | Role::Vad | Role::Llm | Role::SpeakerEmbedding
-        ) || source.archive.is_some()
-        {
+        if !is_weight(file.role) || source.archive.is_some() {
             continue;
         }
-        if let Some(entry) = entries.iter().find(|entry| {
-            entry.placement_recorded
-                && !entry.body_removed
-                && entry.source_type == "download"
-                && entry.model_files.iter().any(|f| {
-                    f.role == file.role
-                        && Some(f.size) == file.expected_size
-                        && Some(&f.sha256) == file.expected_hash.as_ref()
-                })
-                && crate::native_fs::join(&root.join(&entry.package_id), &file.relative_path)
-                    .exists()
-        }) {
+        if let Some(entry) = entries.iter().find(|entry| holds(root, entry, file)) {
             result.push(Candidate {
                 url: source.url.clone(),
                 root: root.join(&entry.package_id),
                 relative: file.relative_path.clone(),
             });
         }
+    }
+    result
+}
+/// Members of the downloaded archives that need not be fetched at all: every
+/// file the recipe takes from the archive is a weight or its notice, and one
+/// installed package has them all. An archive that also supplies programs or
+/// libraries is always fetched.
+pub(super) fn archive_members(
+    root: &Path,
+    entries: &[CatalogEntry],
+    recipe: &super::Recipe,
+) -> Vec<Candidate> {
+    let mut archives = BTreeMap::<&str, Vec<&PackageFile>>::new();
+    for (file, source) in recipe.manifest.files.iter().zip(&recipe.sources) {
+        if source.archive.is_some() && !crate::model_download_recipe::is_bundled(&source.url) {
+            archives.entry(&source.url).or_default().push(file);
+        }
+    }
+    let mut result = vec![];
+    for (url, files) in archives {
+        if !files.iter().any(|f| is_weight(f.role))
+            || !files
+                .iter()
+                .all(|f| is_weight(f.role) || f.role == Role::Notice)
+        {
+            continue;
+        }
+        let Some(entry) = entries.iter().find(|entry| {
+            files.iter().all(|file| {
+                if is_weight(file.role) {
+                    holds(root, entry, file)
+                } else {
+                    // The copy checks the notice's size and SHA like any other.
+                    present(root, entry, file)
+                }
+            })
+        }) else {
+            continue;
+        };
+        result.extend(files.iter().map(|file| Candidate {
+            url: url.into(),
+            root: root.join(&entry.package_id),
+            relative: file.relative_path.clone(),
+        }));
     }
     result
 }

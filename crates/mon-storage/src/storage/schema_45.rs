@@ -1,9 +1,11 @@
-//! 文字起こしと話者分離を別々の工程にする会議DBの移行。現行の会議DB形式（schema 45）を判定する。
+//! 文字起こしと話者分離を別々の工程にする会議DBの移行。旧DBと旧バックアップの受け入れに使う。
 use super::{schema_40::Layout, schema_44, *};
 
 pub(super) const PREVIOUS_VERSION: usize = schema_44::SCHEMA_VERSION;
+/// この版の会議DB形式。現行は schema_46 が受け持つ。
+pub(super) const SCHEMA_VERSION: usize = 45;
 
-fn checksum_for(layout: Layout) -> String {
+pub(super) fn checksum_for(layout: Layout) -> String {
     match layout {
         Layout::Lf => schema_checksum().to_owned(),
         Layout::Crlf => mon_core::hash::sha256_hex(current_sql(layout).as_bytes()),
@@ -24,6 +26,13 @@ pub(super) fn current_layout(db: &Connection) -> Result<Layout, Box<dyn Error>> 
         }
     }
     Err(schema_40::UnsupportedSchema(format!("非対応の会議DB形式です。元のデータを保持しています（記録された形式版: {version}、対応形式版: {SCHEMA_VERSION}）")).into())
+}
+
+/// 検証済みの schema 45 の会議DB。schema 46 への移行元と、旧DBの読み取りに使う。
+pub(super) fn verify_45(db: &Connection) -> Result<Layout, Box<dyn Error>> {
+    let layout = current_layout(db)?;
+    schema_41::verify_objects(db, &current_sql(layout))?;
+    Ok(layout)
 }
 
 pub(super) fn verify_startup(db: &Connection) -> Result<(), Box<dyn Error>> {
@@ -258,18 +267,5 @@ mod tests {
                 )
                 .is_err());
         }
-    }
-
-    #[test]
-    fn fresh_databases_are_schema_45_and_older_or_newer_ones_are_refused() {
-        let mut fresh = Connection::open_in_memory().unwrap();
-        initialize_database(&mut fresh).unwrap();
-        assert_eq!(current_layout(&fresh).unwrap(), Layout::Lf);
-        fresh
-            .execute("UPDATE schema_migrations SET version=46", [])
-            .unwrap();
-        let error = migrate(&mut fresh).unwrap_err().to_string();
-        assert!(!error.is_empty());
-        assert!(verify_startup(&fresh).is_err());
     }
 }

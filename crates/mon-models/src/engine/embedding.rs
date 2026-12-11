@@ -2,18 +2,21 @@
 use super::sherpa::SherpaConfig;
 use mon_native::file_verification::Fingerprint;
 use serde::{Deserialize, Serialize};
-use std::path::Path;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ExtractorConfig {
     pub library_index: usize,
-    pub helper: Fingerprint,
+    /// The separate feature helper that plans saved before #382 recorded. The
+    /// app no longer ships it and never checks this record; it is kept so that
+    /// those plans read back, and hash, unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub helper: Option<Fingerprint>,
     pub library: Fingerprint,
 }
 
 impl ExtractorConfig {
-    pub fn capture(helper: &Path, engine: &SherpaConfig) -> Result<Self, String> {
+    pub fn capture(engine: &SherpaConfig) -> Result<Self, String> {
         let matches: Vec<_> = engine
             .runtime_libraries
             .iter()
@@ -39,7 +42,7 @@ impl ExtractorConfig {
                 .iter()
                 .position(|p| std::ptr::eq(p, matches[0]))
                 .ok_or("抽出ランタイムの位置がありません")?,
-            helper: Fingerprint::capture(helper, &|| false)?,
+            helper: None,
             library: matches[0].clone(),
         };
         config.validate(engine)?;
@@ -61,21 +64,20 @@ impl ExtractorConfig {
         {
             return Err("特徴量抽出のランタイムが固定エンジンと一致しません".into());
         }
-        for proof in [&self.helper, &self.library] {
-            if !proof.path.is_absolute()
-                || proof
-                    .path
-                    .to_str()
-                    .is_none_or(|text| text.len() > 4096 || text.contains(['\0', '\n', '\r']))
-                || proof.size == 0
-                || proof.sha256.len() != 64
-                || !proof
-                    .sha256
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            {
-                return Err("特徴量抽出の固定指紋が不正です".into());
-            }
+        let proof = &self.library;
+        if !proof.path.is_absolute()
+            || proof
+                .path
+                .to_str()
+                .is_none_or(|text| text.len() > 4096 || text.contains(['\0', '\n', '\r']))
+            || proof.size == 0
+            || proof.sha256.len() != 64
+            || !proof
+                .sha256
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return Err("特徴量抽出の固定指紋が不正です".into());
         }
         Ok(())
     }

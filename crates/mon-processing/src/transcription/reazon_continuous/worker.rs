@@ -545,7 +545,7 @@ printf '{"type":"finished","frames":16000,"utterances":1,"emptyAfterCut":1}\n' >
         let executable = fingerprint(&path("MON_REAZON_CONTINUOUS_WORKER"));
         let model = |name| fingerprint(&package.join("models").join(name));
         let engine = AsrConfig {
-            executable: executable.clone(),
+            executable: Some(executable.clone()),
             model: model("encoder.int8.onnx"),
             vad_model: Some(model("silero_vad.onnx")),
             vad_options: Some(asr::find(asr::TRANSDUCER).unwrap().descriptor().default_vad),
