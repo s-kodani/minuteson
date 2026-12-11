@@ -149,3 +149,20 @@ test("changing weights within one ASR backend preserves customized VAD settings"
   assert.doesNotThrow(() => assertApplicationPreview(p,e,"standard",empty));
   assert.throws(() => assertApplicationPreview({...p,after:{engine:"asr",settings:{...p.after.settings,vadOptions:{...vadOptions,thresholdMilli:500}}}},e,"standard",empty));
 });
+test("a package without its own program applies from earlier and empty settings, but never an empty model file", () => {
+  const sherpa = { segmentationModelPath: "/app/models/seg.onnx", embeddingModelPath: "/app/models/emb.onnx", runtimeLibraryPaths: ["/app/models/lib.dylib"], threads: 6, clusterThresholdMilli: 700, windowShiftMilli: 400, minDurationOnMs: 200, minDurationOffMs: 600 };
+  const asr = { modelPath: "/app/models/model.bin", vadModelPath: null, threads: 7, useGpu: true };
+  const llama = { modelPath: "/app/models/model.gguf", threads: 5, contextTokens: 8192, predictionTokens: 512, gpuLayers: 2, seed: 777, promptBudget: 5000 };
+  for (const [engine, settings, model] of [["whisper.cpp", asr, "modelPath"], ["asr", asr, "modelPath"], ["llama.cpp", llama, "modelPath"], ["sherpa-onnx", sherpa, "embeddingModelPath"]] as const) {
+    const e = { ...entry, engine };
+    // 空は、実行ファイルを持たないパッケージ（#382）。旧構成からの更新と、初めての導入の両方。
+    for (const earlier of ["/app/models/earlier/bin/program", ""]) {
+      const p = { ...preview, before: { engine, settings: { ...settings, executablePath: earlier } }, after: { engine, settings: { ...settings, executablePath: "" } } } as ModelApplicationPreview;
+      assert.doesNotThrow(() => assertApplicationPreview(p, e, "standard", empty), `${engine} ${earlier}`);
+    }
+    for (const patch of [{ executablePath: "relative" }, { executablePath: "", [model]: "" }]) {
+      const p = { ...preview, before: { engine, settings: { ...settings, executablePath: "" } }, after: { engine, settings: { ...settings, executablePath: "", ...patch } } } as ModelApplicationPreview;
+      assert.throws(() => assertApplicationPreview(p, e, "standard", empty), `${engine} ${JSON.stringify(patch)}`);
+    }
+  }
+});
