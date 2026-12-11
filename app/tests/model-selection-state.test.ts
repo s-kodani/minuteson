@@ -27,7 +27,7 @@ test("startup runtime guidance includes unused installed models but excludes abs
 function entry(option = qwen, packageId = "installed"): ModelPlacementEntry {
   const manifest = option.review.manifest;
   return { packageId, engine: manifest.engine, engineVersion: manifest.engineVersion, modelName: manifest.modelName,
-    modelVersion: manifest.modelVersion, quantization: manifest.quantization, totalBytes: option.review.totalBytes,
+    modelVersion: manifest.modelVersion, quantization: manifest.quantization, totalBytes: option.review.totalBytes, backendId: manifest.backend?.id,
     placementRecorded: true, ready: false, sourceType: "download", reviewHash: option.review.packageReviewHash,
     download: { operationId: "33333333-3333-4333-8333-333333333333", recipeHash: option.review.recipeHash },
     modelFiles: manifest.files.filter(file => !["executable", "runtime_library", "notice"].includes(file.role))
@@ -131,7 +131,7 @@ test("Sherpa keeps model identity but reacquires the package with the voice C AP
   assert.equal(olderOnly[0].entry, undefined);
   assert.deepEqual(olderOnly[0].packageIds, [old.packageId]);
   assert.equal(modelChoices("sherpa-onnx", [old, current], [option], [])[0].entry, current);
-  for (const choice of options.filter(o => o.review.manifest.engine === "sherpa-onnx")) {
+  for (const choice of options.filter(o => o.review.manifest.engine === "sherpa-onnx" && !o.review.manifest.backend)) {
     const runtimes = choice.review.manifest.files.filter(f => f.role === "runtime_library");
     assert.equal(runtimes.length, 2);
     assert.deepEqual(runtimes.find(f => f.relativePath === "lib/libsherpa-onnx-c-api.dylib"), {

@@ -1,12 +1,19 @@
 # Job-owned inference workers
 
-MON starts a worker lazily for a new job and keeps it until that job pauses,
-finishes, fails or is cancelled. Existing jobs without `residentRuntime` retain
-single-shot execution, including their retries. The optional job snapshot is
-path-free and freezes the exact signed worker SHA-256. Installed workers live
-under the storage root's `inference-runtimes/<sha256>/` directory and survive app
-updates. Backups retain the identity, not executable bytes. A missing version
-fails explicitly; MON never substitutes a different worker or execution mode.
+MON starts a worker lazily for a job and keeps it until that job pauses,
+finishes, fails or is cancelled. Every job fixes a `residentRuntime` snapshot. A
+job without one cannot run or be retried: MON rejects it before it launches an
+engine. The snapshot is path-free and freezes the exact signed worker SHA-256.
+Installed workers live under the storage root's `inference-runtimes/<sha256>/`
+directory and survive app updates. Backups retain the identity, not executable
+bytes. A missing version fails explicitly; MON never substitutes a different
+worker or execution mode.
+
+The installation check of a model package uses the same bundled worker as a job,
+in a session of its own, with the model files and libraries of that package. It
+does not run the executable inside the package. A Nemotron diarization package is
+checked through the [diarization helper](../diarization-helper/README.md), which
+is also what its jobs run.
 
 `tools/mon_inference_runtime.py` builds offline CPU/Metal Whisper and llama
 workers from the same pinned commits as the existing adapters. It patches only
@@ -14,17 +21,50 @@ model ownership and per-request reset/cleanup around the upstream CLI code.
 Model-specific templates, grammar, sampling, output and bounds still use those
 CLI implementations. Sherpa uses the pinned 1.13.8 C API and keeps one diarizer
 and one lazily initialized feature extractor. Each feature request creates a
-fresh stream. New speaker completion, voice registration and voice matching jobs also use
-this job-owned extractor. The old embedding helper remains unchanged for old
-jobs without a feature session.
+fresh stream. Speaker completion, voice registration and voice matching jobs
+also use this job-owned extractor. The product no longer launches the older
+[embedding helper](../speaker-embedding/README.md).
 
-The three static binaries and notices are packaged in
-`.cache/inference-runtime/package`. Build with CMake on Apple Silicon; optional
+The Whisper, llama, Sherpa and transducer workers and their notices are packaged
+in `.cache/inference-runtime/package`. Build with CMake on Apple Silicon; optional
 `--whisper-source`, `--llama-source`, `--sherpa-header` and `--sherpa-license`
 arguments permit a completely offline build from SHA-checked files. The macOS
 build hook bundles the package. Developer ID release signing reseals each worker
 and updates the runtime index in the private release copy before signing the
 outer application. Source license collection does not constitute license review.
+
+## CPU instruction sets
+
+`tools/mon_windows_workers.py` builds the Windows Whisper and llama workers with
+llama.cpp's `GGML_BACKEND_DL=ON` and `GGML_CPU_ALL_VARIANTS=ON`. Each engine
+ships in a folder of its own, `workers/whisper/` and `workers/llama/`, with the
+engine DLLs, the Visual C++ runtime and one `ggml-cpu-<variant>.dll` per
+instruction set: `x64`, `sse42`, `sandybridge`, `haswell`, `skylakex`,
+`cannonlake`, `cascadelake`, `icelake` and `alderlake`. At start ggml loads the
+best variant that the processor supports; a processor without AVX uses `x64`.
+
+The Vulkan workers are the same build with `GGML_VULKAN=ON`. Each sits in its
+engine's folder, shares those DLLs and adds `ggml-vulkan.dll`, the only file that
+needs the system's Vulkan loader. If that DLL cannot load or finds no device,
+the worker still starts and has only the CPU; MON's GPU trial then finds no
+Vulkan evidence and uses the CPU worker.
+
+The runtime index and the `residentRuntime` snapshot record the size and SHA-256
+of every DLL; the DLLs of the Vulkan worker alone are listed under `gpu`. MON
+installs and verifies them with the executable, in a folder named after the whole
+set, and refuses a folder that holds any other DLL. The CPU worker's folder
+therefore never holds the Vulkan backend. A snapshot saved without DLLs keeps
+using its single executable.
+
+The Sherpa and transducer workers do not use ggml and are unchanged. The macOS
+workers target Apple Silicon only and are built with `armv8.2-a+dotprod+fp16`,
+which every supported Mac has. The macOS llama worker is built with
+`GGML_CPU_REPACK=OFF`: with dot product but without i8mm (M1), ggml repacks Q4_K
+weights into a layout that reads a prompt at about half the speed of the plain
+weights, which made a whole generation slower than the `armv8-a` build. The
+`whisper-cli` inside model packages keeps its own build.
+
+## Protocol
 
 The private protocol is bounded JSON Lines on anonymous pipes, with `protocol=1`
 and a monotonic request `id`. The parent sends `init`, then sequential `infer`
@@ -85,9 +125,11 @@ PCM16 16 kHz WAV), and
 `python -X utf8 tests/check_whisper_whole.py <mon-whisper-vulkan-worker.exe>`.
 Record the device and driver version along with the model, worker, and audio
 digests. The same test accepts `cpu` and `metal` for those builds. These
-checks exercise the runtime; normal Whisper job registration still uses v4.
+checks exercise the runtime. A job uses the whole input only when
+`transcription/whisper_whole_job/admission.rs` admits it; other Whisper jobs
+process the input in windows.
 
-## Evaluated minutes optimizations
+## Minutes token counting and prefix reuse
 
 The pinned llama worker additionally accepts `llama_tokenize` (vocabulary-only
 model, exact completion chat template, bounded JSON token count) and
@@ -97,10 +139,9 @@ fresh sampler, grammar and repetition history. The last retained token is
 removed and replayed before continuing; previous user input and generated text
 are removed. No session state is written to disk or shared across jobs.
 
-New minutes specifications use version 8. Token-based plans and prefix reuse
-require packaged evidence matching model, worker and prompt hashes, quality
-checks for both CPU and Metal, and at least a 10% median speed improvement.
-`optimization-evidence.json` currently contains no approved entries. Therefore
-new jobs use the existing partitioning and full context reset while benefiting
-from shared physical-file verification. Existing version 7 jobs remain valid.
-Stored token-count memos permit read-only merge replay without loading a model.
+Product minutes jobs plan their input with token counts from the model's own
+tokenizer and reset the whole context between requests. They do not use
+`llama_prefix`: the selection that could enable it from measured evidence
+(`optimization-evidence.json`, which has no approved entries) is compiled only
+for tests. Stored token-count memos permit read-only merge replay without loading
+a model.

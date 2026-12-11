@@ -8,8 +8,10 @@
     "resources": {
       "../../.cache/windows-runtime/package/catalog.json": "windows-runtime/catalog.json",
       "../../.cache/windows-runtime/package/embedding-index.json": "windows-runtime/embedding-index.json",
+      "../../.cache/windows-runtime/package/diarization-index.json": "windows-runtime/diarization-index.json",
       "../../.cache/windows-runtime/package/runtime.tar": "windows-runtime/runtime.tar",
       "../../.cache/windows-runtime/package/mon-speaker-embedding.exe": "windows-runtime/mon-speaker-embedding.exe",
+      "../../.cache/windows-runtime/package/mon-diarization-helper.exe": "windows-runtime/mon-diarization-helper.exe",
       "../../.cache/windows-runtime/package/asr/notices/nlohmann-MIT.txt": "windows-runtime/asr/notices/nlohmann-MIT.txt",
       "../../.cache/windows-runtime/package/whisper/notices/whisper-MIT.txt": "windows-runtime/whisper/notices/whisper-MIT.txt",
       "../../.cache/windows-runtime/package/workers/": "windows-runtime/workers/",

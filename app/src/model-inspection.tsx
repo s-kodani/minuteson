@@ -18,7 +18,7 @@ import { modelPreparationError } from "./model-preparation-error";
 import { assertCompatibilitySummary, assertPlacementReceipt, placementLabel, type ModelPlacementEntry, type ModelPlacementReceipt, type ModelCompatibilitySummary } from "./model-inspection-state";
 import { assertOfficialModelOptions, assertDownloadReceipt, assertDownloadReadback, assertDownloadLifetime, assertDownloadCatalog, assertDownloadCopyResult, type OfficialModelOption, type DownloadReceipt } from "./model-download-state";
 import { assertProfileCatalog, assertApplicationPreview, assertApplicationResult, assertAppliedPreferences, canReviewApplication, type ModelApplicationPreview, type ModelProfileView } from "./model-profile-state";
-import type { DiarizationPreferences } from "./diarization-state";
+import { diarizationBackend, type DiarizationPreferences } from "./diarization-state";
 import { modelChoices, modelChoiceAction, modelDisplayName, installedModelGroups, canReuseOfficialModel, isAsrEngine, runtimeUpdateChoices } from "./model-selection-state";
 import { ToastNotice } from "./toast";
 import { ModelLicenseDialog } from "./model-license";
@@ -40,7 +40,7 @@ const automaticMergeChoices = [{value:500,label:"従来（分けやすい）"},{
 const engines = [{ engine: "asr", label: "文字起こし" }, { engine: "sherpa-onnx", label: "話者分離" }, { engine: "llama.cpp", label: "議事録生成" }];
 const recommendedModelIds = new Set([
   "reazonspeech-k2-v2-fp32",
-  "sherpa-1138-pyannote3-int8-titanet-small",
+  "nemo-speech-031-nemotron3-diar-q8-titanet-small",
   "llama-b11960-gemma4-e4b-it-q4km",
 ]);
 function modelOptionLabel(choice: ModelChoice): string {
@@ -80,6 +80,7 @@ export function ModelInspectionPanel({ locked, recordingActive, refreshEpoch = 0
   });
   const [cpuThreads, setCpuThreads] = useState<number | null>(null), [threadChoice, setThreadChoice] = useState("");
   const [clusterThreshold, setClusterThreshold] = useState<number | null>(null), [thresholdChoice, setThresholdChoice] = useState("");
+  const [clusterThresholdUsed, setClusterThresholdUsed] = useState(true);
   const [busy, setBusy] = useState(""), [error, setError] = useState(""), [pending, setPending] = useState<Pending | null>(unresolved);
   const [recovering, setRecovering] = useState(false);
   const [license, setLicense] = useState<LicenseRequest | null>(null);
@@ -175,13 +176,14 @@ export function ModelInspectionPanel({ locked, recordingActive, refreshEpoch = 0
   const profileId = profiles.find(item => item.name === "standard")?.id;
   useEffect(() => {
     let active = true;
-    setCpuThreads(null); setClusterThreshold(null);
-    if (visible && isTauri() && selectedDiarization) void invoke<{ lockVersion: number; payload: DiarizationPreferences }>("get_diarization_preferences").then(value => {
+    setCpuThreads(null); setClusterThreshold(null); setClusterThresholdUsed(true);
+    if (visible && isTauri() && selectedDiarization) void Promise.all([invoke<{ lockVersion: number; payload: DiarizationPreferences }>("get_diarization_preferences"), invoke("get_diarization_backends")]).then(([value, backends]) => {
       const threads = value?.payload?.standard?.threads;
       if (!Number.isInteger(threads) || threads < 1 || threads > 64) throw Error("話者分離のCPU使用量を確認できません。");
       const threshold = value?.payload?.standard?.clusterThresholdMilli;
       if (!Number.isInteger(threshold) || threshold < 0 || threshold > 2000) throw Error("自動の話者統合の強さを確認できません。");
-      if (active) { setCpuThreads(threads); setThreadChoice(String(threads)); setClusterThreshold(threshold); setThresholdChoice(String(threshold)); }
+      const used = diarizationBackend(backends, value.payload.standard).usesClusterThreshold;
+      if (active) { setCpuThreads(threads); setThreadChoice(String(threads)); setClusterThreshold(threshold); setThresholdChoice(String(threshold)); setClusterThresholdUsed(used); }
     }).catch(cause => { if (active) setError(modelPreparationError(cause)); });
     return () => { active = false; };
   }, [visible, profileId, selectedDiarization?.packageId]);
@@ -515,14 +517,15 @@ export function ModelInspectionPanel({ locked, recordingActive, refreshEpoch = 0
     </section>
     <section className="ai-settings-group" aria-label="自動の話者統合"><div className="heading-with-info"><h3>自動の話者統合</h3><InfoPopover label="自動の話者統合">人数が「自動」のときのまとめやすさを調整します。強くすると話者の増えすぎを抑えられますが、別人を同じ話者にまとめる場合があります。次に開始する処理から適用します。</InfoPopover></div>
     {selectedDiarization ? <div className="diarization-performance">
-      <div className="model-selection-row"><label>自動の話者統合<select aria-label="自動の話者統合" value={thresholdChoice} disabled={disabled || clusterThreshold === null} onChange={event => setThresholdChoice(event.target.value)}>
+      <div className="model-selection-row"><label>自動の話者統合<select aria-label="自動の話者統合" aria-describedby={clusterThresholdUsed ? undefined : "diarization-merge-unused"} value={thresholdChoice} disabled={disabled || clusterThreshold === null || !clusterThresholdUsed} onChange={event => setThresholdChoice(event.target.value)}>
         {clusterThreshold !== null && !automaticMergeChoices.some(choice => choice.value === clusterThreshold) && <option value={clusterThreshold}>現在の設定（{clusterThreshold / 1000}）</option>}
         {automaticMergeChoices.map(choice => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
-      </select></label><button type="button" disabled={disabled || clusterThreshold === null || !thresholdChoice || Number(thresholdChoice) === clusterThreshold || !selectedDiarization.settingsMatch || !selectedDiarization.compatibilityCurrent} onClick={() => void run("自動の話者統合の強さを保存しています", async () => {
+      </select></label><button type="button" disabled={disabled || clusterThreshold === null || !clusterThresholdUsed || !thresholdChoice || Number(thresholdChoice) === clusterThreshold || !selectedDiarization.settingsMatch || !selectedDiarization.compatibilityCurrent} onClick={() => void run("自動の話者統合の強さを保存しています", async () => {
         const entry = entries.find(item => item.packageId === selectedDiarization.packageId);
         if (!entry || !canReviewApplication(entry)) throw Error("使用中の話者モデルを確認できません。");
         setTarget("自動の話者統合"); await apply(entry, undefined, Number(thresholdChoice));
       })}>統合の強さを適用</button></div>
+      {!clusterThresholdUsed && <p id="diarization-merge-unused">このモデルでは使いません</p>}
     </div> : <p>話者分離モデルを選択すると設定できます。</p>}
     </section>
     <VoiceMatchingSettings embedded locked={disabled} />
@@ -557,7 +560,7 @@ function InstalledModel({ item, name, status, purpose, disabled, deletion }: {
         <dt>量子化</dt><dd>{item.quantization || "不明"}</dd><dt>エンジン</dt><dd>{item.engine || "不明"} · {item.engineVersion || "不明"}</dd>
         <dt>発話検知モデル</dt><dd>{item.modelFiles?.some(file => file.role === "vad") ? "あり" : "なし"}</dd>
         <dt>容量</dt><dd>{bytesLabel(item.totalBytes)}</dd><dt>取得元</dt><dd>{item.sourceType === "download" ? "ダウンロード" : item.sourceType === "manual_import" ? "ローカルからの取り込み" : "不明"}</dd>
-        <dt>選択状態</dt><dd>{status}</dd><dt>互換性確認</dt><dd>{placementLabel(item)}</dd>
+        <dt>選択状態</dt><dd>{status}</dd><dt>動作確認</dt><dd>{placementLabel(item)}</dd>
         <dt>パッケージID</dt><dd className="data-path">{item.packageId}</dd></dl>
     </OptionsModal><button type="button" className="small-secondary deletion-trigger" aria-describedby={(!deletion?.canReviewModel || disabled) ? "model-deletion-unavailable" : undefined} aria-label={`${name}をローカルから削除`} disabled={!deletion?.canReviewModel || disabled} onClick={() => void deletion?.reviewModel(item.packageId, item.reviewHash)}>ローカルから削除</button></div>
   </div>;

@@ -13,7 +13,7 @@ use std::process::Command;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-mod progress;
+pub(super) mod progress;
 
 const PROCESS_POLICY: mon_native::process::Policy =
     mon_native::process::Purpose::Diarization.policy();
@@ -58,21 +58,11 @@ fn timestamp(value: &str) -> Result<i64, String> {
         .ok_or_else(|| "話者区間の時刻が範囲外です".into())
 }
 
-pub fn parse_output(
-    bytes: &[u8],
+/// Validate saved conditions before interpreting their output.
+pub(super) fn check_fixed_input(
     config: &SherpaConfig,
     num_speakers: Option<u32>,
-    duration_us: i64,
-) -> Result<Vec<Segment>, String> {
-    parse_with_merges(bytes, config, num_speakers, duration_us).map(|(segments, _)| segments)
-}
-
-pub fn parse_with_merges(
-    bytes: &[u8],
-    config: &SherpaConfig,
-    num_speakers: Option<u32>,
-    duration_us: i64,
-) -> Result<(Vec<Segment>, Vec<SpeakerMerge>), String> {
+) -> Result<(), String> {
     config.validate_settings(num_speakers)?;
     // Fixed logical conditions can be unavailable after restore. Accept only
     // exact fingerprint placeholders in this pure parser, never at execution.
@@ -96,6 +86,25 @@ pub fn parse_with_merges(
             return Err("話者分離の固定指紋が不正です".into());
         }
     }
+    Ok(())
+}
+
+pub fn parse_output(
+    bytes: &[u8],
+    config: &SherpaConfig,
+    num_speakers: Option<u32>,
+    duration_us: i64,
+) -> Result<Vec<Segment>, String> {
+    parse_with_merges(bytes, config, num_speakers, duration_us).map(|(segments, _)| segments)
+}
+
+pub fn parse_with_merges(
+    bytes: &[u8],
+    config: &SherpaConfig,
+    num_speakers: Option<u32>,
+    duration_us: i64,
+) -> Result<(Vec<Segment>, Vec<SpeakerMerge>), String> {
+    check_fixed_input(config, num_speakers)?;
     if bytes.len() as u64 > MAX_OUTPUT_BYTES || duration_us <= 0 {
         return Err("話者分離出力のサイズまたは音声時間が不正です".into());
     }
@@ -311,33 +320,6 @@ pub fn run_track(
     )
 }
 
-// Package checks execute the upstream CLI, which accepts a complete WAV but
-// does not implement MON's private worker range options.
-pub fn run_standalone_track(
-    config: &SherpaConfig,
-    num_speakers: Option<u32>,
-    directory: &Path,
-    duration_us: i64,
-    timeout: Duration,
-    cancelled: &impl Fn() -> bool,
-) -> Result<Option<Vec<Segment>>, String> {
-    run(
-        config,
-        num_speakers,
-        directory,
-        duration_us,
-        timeout,
-        Invocation::Standalone,
-        cancelled,
-        &|_| {},
-    )
-}
-
-enum Invocation {
-    Standalone,
-    Worker,
-}
-
 pub fn run_track_observed(
     config: &SherpaConfig,
     num_speakers: Option<u32>,
@@ -347,35 +329,12 @@ pub fn run_track_observed(
     cancelled: &impl Fn() -> bool,
     progress: &impl Fn(u32),
 ) -> Result<Option<Vec<Segment>>, String> {
-    run(
-        config,
-        num_speakers,
-        directory,
-        duration_us,
-        timeout,
-        Invocation::Worker,
-        cancelled,
-        progress,
-    )
-}
-
-fn run(
-    config: &SherpaConfig,
-    num_speakers: Option<u32>,
-    directory: &Path,
-    duration_us: i64,
-    timeout: Duration,
-    invocation: Invocation,
-    cancelled: &impl Fn() -> bool,
-    progress: &impl Fn(u32),
-) -> Result<Option<Vec<Segment>>, String> {
     match run_track_inner(
         config,
         num_speakers,
         directory,
         duration_us,
         timeout,
-        invocation,
         cancelled,
         progress,
     ) {
@@ -390,7 +349,6 @@ fn run_track_inner(
     directory: &Path,
     duration_us: i64,
     timeout: Duration,
-    invocation: Invocation,
     cancelled: &impl Fn() -> bool,
     progress: &impl Fn(u32),
 ) -> Result<Option<Vec<Segment>>, String> {
@@ -410,13 +368,6 @@ fn run_track_inner(
         || ((input.frames() * 1_000_000 / 16000) as i64 - duration_us).abs() > 100
     {
         return Err("話者分離の入力範囲が不正です".into());
-    }
-    if matches!(invocation, Invocation::Standalone) {
-        let mut file = File::open(&input.proof.path).map_err(|e| e.to_string())?;
-        let layout = mon_media::audio::wave::inspect(&mut file, input.proof.size)?;
-        if input.first_frame != 0 || input.end_frame != layout.frames {
-            return Err("通常版sherpa-onnx CLIの動作確認には音声ファイル全体が必要です".into());
-        }
     }
     let wav = input.proof.path.clone();
     let stdout_path = directory.join("stdout.log");
@@ -495,14 +446,11 @@ fn run_track_inner(
                 config.min_duration_off_ms
             })
         ))
-        .arg(&wav);
-    if matches!(invocation, Invocation::Worker) {
-        command
-            .arg("--mon-first-frame")
-            .arg(input.first_frame.to_string())
-            .arg("--mon-end-frame")
-            .arg(input.end_frame.to_string());
-    }
+        .arg(&wav)
+        .arg("--mon-first-frame")
+        .arg(input.first_frame.to_string())
+        .arg("--mon-end-frame")
+        .arg(input.end_frame.to_string());
     if crate::local_engine::resident::enabled() {
         let libraries: Vec<_> = config
             .runtime_libraries
@@ -603,7 +551,7 @@ fn run_track_inner(
     )?))
 }
 
-fn failure_detail(stderr: &Path, error: &str) -> String {
+pub(super) fn failure_detail(stderr: &Path, error: &str) -> String {
     let log = std::fs::File::open(stderr)
         .ok()
         .and_then(|f| {

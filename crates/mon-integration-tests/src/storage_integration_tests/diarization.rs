@@ -305,6 +305,7 @@ pub(super) fn fixture(
         window_shift_milli: 100,
         min_duration_on_ms: 0,
         min_duration_off_ms: 0,
+        backend: None,
     };
     let rows="0.000 -- 4.000 speaker_00\n2.000 -- 3.000 speaker_01\n5.000 -- 6.000 speaker_01\n7.000 -- 8.000 speaker_00\n";
     let auto = format!("{}\nStarted\n{rows}", config.expected_header(None));
@@ -1005,9 +1006,10 @@ fn failed_checkpoint_commit_does_not_reuse_an_uncommitted_native_result() {
 }
 
 #[test]
-#[ignore = "requires MON_SHERPA_CLI, MON_SHERPA_SEGMENTATION, MON_SHERPA_EMBEDDING, MON_SHERPA_INPUT_CAF"]
+#[ignore = "requires the built inference runtime, MON_SHERPA_CLI, MON_SHERPA_SEGMENTATION, MON_SHERPA_EMBEDDING, MON_SHERPA_RUNTIME_LIBRARY (C API), MON_SHERPA_INPUT_CAF"]
 fn real_sherpa_worker_commits_checked_tracks_and_a_candidate_without_replacing_edits() {
     use mon_media::audio::VerifiedAudio;
+    let _installed = mon_processing::local_engine::resident::InstalledAdmission::enter();
     let root = tempfile::tempdir().unwrap();
     let (s, m, _, r) = fixture(root.path(), false);
     let old = s.load_current_analysis(&m).unwrap().unwrap();

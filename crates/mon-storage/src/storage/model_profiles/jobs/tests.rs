@@ -144,6 +144,24 @@ pub fn fixture(choice: usize, target: Target) -> (Snapshot, AsrConfig) {
 }
 
 #[test]
+fn a_saved_check_may_name_the_current_or_the_earlier_thread_count_only() {
+    let (snapshot, _) = fixture(0, Target::current().unwrap());
+    let mut report = snapshot.compatibility.clone();
+    assert_eq!(report.settings["threads"], 4);
+    report.validate_portable(&snapshot.package).unwrap();
+    report.settings["threads"] = 1.into();
+    report.validate_portable(&snapshot.package).unwrap();
+    for threads in [0, 2, 3, 5, 8] {
+        report.settings["threads"] = threads.into();
+        assert!(report.validate_portable(&snapshot.package).is_err());
+    }
+    // The earlier thread count excuses no other difference.
+    report.settings["threads"] = 1.into();
+    report.settings["provider"] = "gpu".into();
+    assert!(report.validate_portable(&snapshot.package).is_err());
+}
+
+#[test]
 fn managed_asr_catalog_snapshots_accept_implicit_libraries_and_notices() {
     for target in [Target::MacosAarch64, Target::WindowsX86_64] {
         for choice in 0..2 {

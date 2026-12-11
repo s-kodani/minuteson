@@ -137,7 +137,10 @@ export const modelDownloadIPC = async (command: string, args: any) => {
       after.embeddingModelPath = `/synthetic/${entry.packageId}/embedding.onnx`;
       after.runtimeLibraryPaths = [`/synthetic/${entry.packageId}/runtime.dylib`];
     } else after.modelPath = `/synthetic/${entry.packageId}/model`;
-    if (entry.backendId) after.backend = { id: entry.backendId, files: {} };
+    // A speaker model saves only its backend ID; ASR saves the backend files too.
+    if (entry.engine === "sherpa-onnx") {
+      if (entry.backendId) after.backend = entry.backendId; else delete after.backend;
+    } else if (entry.backendId) after.backend = { id: entry.backendId, files: {} };
     if (isAsrEngine(entry.engine) && entry.modelFiles?.some((f: any) => f.role === "vad")) {
       after.vadModelPath = `/synthetic/${entry.packageId}/vad`;
       after.vadOptions = args.whisperVadOptions ?? before.vadOptions ?? structuredClone(defaultVadOptions);

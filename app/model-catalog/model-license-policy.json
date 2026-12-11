@@ -154,6 +154,167 @@
       "bytes": 11356,
       "sha256": "43070e2d4e532684de521b885f385d0841030efa2b1a20bafb76133a5e1379c1",
       "sourceUrl": "https://raw.githubusercontent.com/NVIDIA/NeMo/2331b063d6f0282fa79c32e4e780db6cc7ef19f2/LICENSE"
+    },
+    {
+      "name": "Nemotron-OpenMDW-1.1.txt",
+      "file": "2ab44b68365473c112f5092211a38f231cb23e50de68b75a13369adbd76a74df.txt",
+      "bytes": 2619,
+      "sha256": "2ab44b68365473c112f5092211a38f231cb23e50de68b75a13369adbd76a74df",
+      "sourceUrl": "https://raw.githubusercontent.com/OpenMDW/OpenMDW/b26b32b34ad2edcc29a7707abb68dcfb25a538c1/1.1/LICENSE.OpenMDW-1.1"
+    },
+    {
+      "name": "Nemotron-model-card.md",
+      "file": "5fe88ca4020d2ee134f806a0a02c52c19855b73047bc2e6f25b9171e1abeebfd.txt",
+      "bytes": 43239,
+      "sha256": "5fe88ca4020d2ee134f806a0a02c52c19855b73047bc2e6f25b9171e1abeebfd",
+      "sourceUrl": "https://huggingface.co/nvidia/Nemotron-3-Diarization/resolve/f667ed73aee57d40cc39428eb768b4fd87a0a29e/README.md"
+    },
+    {
+      "name": "nemo-speech-LICENSE.txt",
+      "file": "6eb0d1526ef4d4e4f5516c6d679eb148aefc36d0d2df9d9cc1fa048fa287963c.txt",
+      "bytes": 12454,
+      "sha256": "6eb0d1526ef4d4e4f5516c6d679eb148aefc36d0d2df9d9cc1fa048fa287963c",
+      "sourceUrl": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-windows-x86_64-vulkan.zip"
+    },
+    {
+      "name": "nemo-speech-NOTICE.txt",
+      "file": "0f55f591903fe80a07f8b1331029983b2b9f460967ccfb8dbe60f958958bec25.txt",
+      "bytes": 239,
+      "sha256": "0f55f591903fe80a07f8b1331029983b2b9f460967ccfb8dbe60f958958bec25",
+      "sourceUrl": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-windows-x86_64-vulkan.zip"
+    },
+    {
+      "name": "nemo-speech-THIRD_PARTY_NOTICES.md",
+      "file": "428a6cbcbbe419750b4b5021290dd367a3bd2d45d58ffe0e40ca85ef7e637fd9.txt",
+      "bytes": 16003,
+      "sha256": "428a6cbcbbe419750b4b5021290dd367a3bd2d45d58ffe0e40ca85ef7e637fd9",
+      "sourceUrl": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-windows-x86_64-vulkan.zip"
+    },
+    {
+      "name": "nemo-speech-cpp-httplib-LICENSE.txt",
+      "file": "bb546eae5924d8ee842e0e567e6d533c5824bdebccf605f99a5b3429034e6697.txt",
+      "bytes": 1097,
+      "sha256": "bb546eae5924d8ee842e0e567e6d533c5824bdebccf605f99a5b3429034e6697",
+      "sourceUrl": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-windows-x86_64-vulkan.zip"
+    },
+    {
+      "name": "nemo-speech-ggml-llama.cpp-LICENSE.txt",
+      "file": "bcd8ec749126d45cb06737d0690295d73df4b6e7e194205bcf91190368f27285.txt",
+      "bytes": 1099,
+      "sha256": "bcd8ec749126d45cb06737d0690295d73df4b6e7e194205bcf91190368f27285",
+      "sourceUrl": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-windows-x86_64-vulkan.zip"
+    },
+    {
+      "name": "nemo-speech-miniaudio-LICENSE.txt",
+      "file": "489be3a4efdd827cb424bf0787b9a3300fb05153ad2709b1d4439e6f51f94b93.txt",
+      "bytes": 2645,
+      "sha256": "489be3a4efdd827cb424bf0787b9a3300fb05153ad2709b1d4439e6f51f94b93",
+      "sourceUrl": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-windows-x86_64-vulkan.zip"
+    },
+    {
+      "name": "nemo-speech-abseil-LICENSE.txt",
+      "file": "c79a7fea0e3cac04cd43f20e7b648e5a0ff8fa5344e644b0ee09ca1162b62747.txt",
+      "bytes": 11361,
+      "sha256": "c79a7fea0e3cac04cd43f20e7b648e5a0ff8fa5344e644b0ee09ca1162b62747",
+      "sourceUrl": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-windows-x86_64-vulkan.zip"
+    },
+    {
+      "name": "nemo-speech-protobuf-LICENSE.txt",
+      "file": "6e5e117324afd944dcf67f36cf329843bc1a92229a8cd9bb573d7a83130fea7d.txt",
+      "bytes": 1732,
+      "sha256": "6e5e117324afd944dcf67f36cf329843bc1a92229a8cd9bb573d7a83130fea7d",
+      "sourceUrl": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-windows-x86_64-vulkan.zip"
+    },
+    {
+      "name": "nemo-speech-sentencepiece-LICENSE.txt",
+      "file": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30.txt",
+      "bytes": 11358,
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "sourceUrl": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-windows-x86_64-vulkan.zip"
+    },
+    {
+      "name": "nemo-speech-utf8-range-LICENSE.txt",
+      "file": "02de69b64fc36d9e938f418e52723e42f0b2b226d58a9cb3c8dcbdf7059f5074.txt",
+      "bytes": 1091,
+      "sha256": "02de69b64fc36d9e938f418e52723e42f0b2b226d58a9cb3c8dcbdf7059f5074",
+      "sourceUrl": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-windows-x86_64-vulkan.zip"
+    },
+    {
+      "name": "nemo-speech-LICENSE.txt",
+      "file": "eaaca34b26b27c7be5a5099a0b9ddf9913f2db0aa96f6d5854435f2916d6fdc3.txt",
+      "bytes": 12238,
+      "sha256": "eaaca34b26b27c7be5a5099a0b9ddf9913f2db0aa96f6d5854435f2916d6fdc3",
+      "sourceUrl": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-macos-aarch64-metal.tar.gz"
+    },
+    {
+      "name": "nemo-speech-NOTICE.txt",
+      "file": "d5ea773d67035e676503579ecf7d5836a124649d7fe99d59ec3c50cd101e1a80.txt",
+      "bytes": 233,
+      "sha256": "d5ea773d67035e676503579ecf7d5836a124649d7fe99d59ec3c50cd101e1a80",
+      "sourceUrl": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-macos-aarch64-metal.tar.gz"
+    },
+    {
+      "name": "nemo-speech-THIRD_PARTY_NOTICES.md",
+      "file": "209012f6c9cef085efc58ebf3609d502eb8446db4580bd5267fa36b285b23d4f.txt",
+      "bytes": 15644,
+      "sha256": "209012f6c9cef085efc58ebf3609d502eb8446db4580bd5267fa36b285b23d4f",
+      "sourceUrl": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-macos-aarch64-metal.tar.gz"
+    },
+    {
+      "name": "nemo-speech-cpp-httplib-LICENSE.txt",
+      "file": "4b45cbe16d7b71b89ae6127e26e0d90a029198ca5e958ad8e3d0b8bbed364d8b.txt",
+      "bytes": 1075,
+      "sha256": "4b45cbe16d7b71b89ae6127e26e0d90a029198ca5e958ad8e3d0b8bbed364d8b",
+      "sourceUrl": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-macos-aarch64-metal.tar.gz"
+    },
+    {
+      "name": "nemo-speech-ggml-llama.cpp-LICENSE.txt",
+      "file": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d.txt",
+      "bytes": 1078,
+      "sha256": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d",
+      "sourceUrl": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-macos-aarch64-metal.tar.gz"
+    },
+    {
+      "name": "nemo-speech-miniaudio-LICENSE.txt",
+      "file": "bde09ed161fef45da2194cba70601aab33ca6fdfe6eed2e3d95efd15b48561f9.txt",
+      "bytes": 2598,
+      "sha256": "bde09ed161fef45da2194cba70601aab33ca6fdfe6eed2e3d95efd15b48561f9",
+      "sourceUrl": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-macos-aarch64-metal.tar.gz"
+    },
+    {
+      "name": "nemo-speech-openfst-COPYING.txt",
+      "file": "dd0c6c9378a98b6a0e96b559b285c8506434fe2691eeeef151e8a8c1c492778e.txt",
+      "bytes": 559,
+      "sha256": "dd0c6c9378a98b6a0e96b559b285c8506434fe2691eeeef151e8a8c1c492778e",
+      "sourceUrl": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-macos-aarch64-metal.tar.gz"
+    },
+    {
+      "name": "nemo-speech-re2-LICENSE.txt",
+      "file": "6040cda75d90b1738292a631d89934c411ef7ffd543c4d6a1b7edfc8edf29449.txt",
+      "bytes": 1558,
+      "sha256": "6040cda75d90b1738292a631d89934c411ef7ffd543c4d6a1b7edfc8edf29449",
+      "sourceUrl": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-macos-aarch64-metal.tar.gz"
+    },
+    {
+      "name": "nemo-speech-abseil-LICENSE.txt",
+      "file": "d3e2f59e1d71176dfdb555ece6a41f7a5aa0f52ff21211010ace314f57695f6b.txt",
+      "bytes": 11365,
+      "sha256": "d3e2f59e1d71176dfdb555ece6a41f7a5aa0f52ff21211010ace314f57695f6b",
+      "sourceUrl": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-macos-aarch64-metal.tar.gz"
+    },
+    {
+      "name": "nemo-speech-darts-clone-LICENSE.txt",
+      "file": "155f59997298ee336602c49f9c1110f268ac394ca2197eb02647a3555935ad52.txt",
+      "bytes": 1481,
+      "sha256": "155f59997298ee336602c49f9c1110f268ac394ca2197eb02647a3555935ad52",
+      "sourceUrl": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-macos-aarch64-metal.tar.gz"
+    },
+    {
+      "name": "nemo-speech-sparrowhawk-LICENSE.txt",
+      "file": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30.txt",
+      "bytes": 11358,
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "sourceUrl": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-macos-aarch64-metal.tar.gz"
     }
   ],
   "models": [
@@ -796,6 +957,60 @@
           "name": "3DSpeaker-Apache-2.0.txt",
           "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
           "sourceUrl": "https://raw.githubusercontent.com/modelscope/3D-Speaker/065629c313eaf1a01c65c640c46d77e61e9607b4/LICENSE"
+        },
+        {
+          "name": "onnxruntime-MIT.txt",
+          "sha256": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c",
+          "sourceUrl": "https://raw.githubusercontent.com/microsoft/onnxruntime/33ca9628233dc8f002435e868d4c2e9f82766ca1/LICENSE"
+        },
+        {
+          "name": "onnxruntime-ThirdPartyNotices.txt",
+          "sha256": "0e07b95f3a8d6230037707c5c4a2b554d12c4cb67369669ac255635528ffcee2",
+          "sourceUrl": "https://raw.githubusercontent.com/microsoft/onnxruntime/33ca9628233dc8f002435e868d4c2e9f82766ca1/ThirdPartyNotices.txt"
+        }
+      ]
+    },
+    {
+      "id": "nemo-speech-031-nemotron3-diar-q8-titanet-small",
+      "engine": "sherpa-onnx",
+      "modelFiles": [
+        {
+          "role": "segmentation",
+          "size": 107012128,
+          "sha256": "08456d9e22cd9a323c0364d98375f3746d6e68507ebb705cd46438c534c7a3a1"
+        },
+        {
+          "role": "speaker_embedding",
+          "size": 40257283,
+          "sha256": "ad4a1802485d8b34c722d2a9d04249662f2ece5d28a7a039063ca22f515a789e"
+        }
+      ],
+      "licenseNames": [
+        "モデル: OpenMDW-1.1 / Apache-2.0",
+        "実行エンジン: Apache-2.0 / MIT"
+      ],
+      "summary": "NVIDIA Nemotron 3 DiarizationはOpenMDW-1.1、NVIDIA TitaNet smallはモデルカードが指定するNeMo ToolkitのApache-2.0です。TitaNetはsherpa-onnxによるONNX変換版です。NeMo-Speech.cppはApache-2.0と同梱の第三者条件、sherpa-onnxはApache-2.0、ONNX RuntimeはMITと同梱の第三者条件に従います。",
+      "restrictions": [],
+      "requiredNotices": [
+        {
+          "name": "Nemotron-OpenMDW-1.1.txt",
+          "sha256": "2ab44b68365473c112f5092211a38f231cb23e50de68b75a13369adbd76a74df",
+          "sourceUrl": "https://raw.githubusercontent.com/OpenMDW/OpenMDW/b26b32b34ad2edcc29a7707abb68dcfb25a538c1/1.1/LICENSE.OpenMDW-1.1"
+        },
+        {
+          "name": "Nemotron-model-card.md",
+          "sha256": "5fe88ca4020d2ee134f806a0a02c52c19855b73047bc2e6f25b9171e1abeebfd",
+          "sourceUrl": "https://huggingface.co/nvidia/Nemotron-3-Diarization/resolve/f667ed73aee57d40cc39428eb768b4fd87a0a29e/README.md"
+        },
+        {
+          "name": "sherpa-Apache-2.0.txt",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "sourceUrl": "https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/11afbd009a7f8c08f4bcf2fc1b265d0df4670fbf/LICENSE"
+        },
+        {
+          "name": "NeMo-Apache-2.0.txt",
+          "sha256": "43070e2d4e532684de521b885f385d0841030efa2b1a20bafb76133a5e1379c1",
+          "sourceUrl": "https://raw.githubusercontent.com/NVIDIA/NeMo/2331b063d6f0282fa79c32e4e780db6cc7ef19f2/LICENSE"
         },
         {
           "name": "onnxruntime-MIT.txt",

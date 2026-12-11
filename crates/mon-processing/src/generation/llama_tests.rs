@@ -489,6 +489,22 @@ fn real_llama_completion_runs_local_schema_constrained_json() {
 }
 
 #[test]
+fn stall_message_names_the_operation_and_its_actual_limit() {
+    use crate::generation::memory::MemoryCheckPurpose::{MinutesGeneration, ModelPreparation};
+    assert_eq!(
+        stalled_error(MinutesGeneration, Duration::from_secs(1800)),
+        "議事録の出力が30分間更新されなかったため処理を停止しました。完了済みの解析結果は保持しています。（minutes_generation_stalled）"
+    );
+    // The GPU trial's limit; its message reaches only the internal log.
+    assert!(stalled_error(MinutesGeneration, Duration::from_secs(60))
+        .starts_with("議事録の出力が1分間更新されなかった"));
+    assert_eq!(
+        stalled_error(ModelPreparation, Duration::from_secs(300)),
+        "議事録モデルの動作確認が5分以内に終わらなかったため停止しました。（minutes_generation_stalled）"
+    );
+}
+
+#[test]
 fn growing_result_can_finish_after_the_idle_deadline_but_stderr_cannot_extend_it() {
     let mut slow = vec![stdout("{\"markdown\":\"")];
     for part in ["a", "b", "c", "d", "e"] {
@@ -532,6 +548,7 @@ fn growing_result_can_finish_after_the_idle_deadline_but_stderr_cannot_extend_it
     )
     .unwrap_err();
     assert!(error.contains("minutes_generation_stalled"));
+    assert!(error.contains("完了済みの解析結果は保持しています"));
     assert!(std::fs::metadata(path.join("stderr.log")).unwrap().len() > 0);
     assert!(!process_exists(&path.join("child.pid")));
     assert!(parse_output(&std::fs::read(path.join("result.json")).unwrap()).is_err());

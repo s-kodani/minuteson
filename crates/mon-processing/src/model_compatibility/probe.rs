@@ -1,6 +1,6 @@
 use super::*;
-use crate::local_engine::Fingerprint;
-use mon_models::compatibility::{artifacts, check_cancelled, verify_package};
+use crate::local_engine::{resident, Fingerprint};
+use mon_models::compatibility::{artifacts, check_cancelled, verify_package, CHECK_THREADS};
 use mon_models::placement::files::fs::Directory;
 use std::io::Write;
 use std::time::{Duration, Instant};
@@ -67,11 +67,11 @@ fn run(
                     .iter()
                     .any(|f| f.role == Role::Vad)
                     .then(Default::default),
-                threads: 1,
+                threads: CHECK_THREADS,
                 use_gpu: false,
             };
             config.verify(cancelled)?;
-            crate::transcription::whisper::run_standalone_unit(
+            crate::transcription::whisper::run_unit(
                 &config,
                 directory.path(),
                 10_000_000,
@@ -95,7 +95,7 @@ fn run(
                 model: one(record, package, Role::Asr)?,
                 vad_model: fingerprints(record, package, Role::Vad).into_iter().next(),
                 vad_options: Some(Default::default()),
-                threads: 1,
+                threads: CHECK_THREADS,
                 use_gpu: false,
                 backend: Some(crate::transcription::asr::BackendBinding {
                     id: backend.id.clone(),
@@ -121,16 +121,16 @@ fn run(
                 one(record, package, Role::SpeakerEmbedding)?,
                 fingerprints(record, package, Role::RuntimeLibrary),
                 crate::diarization::sherpa::SherpaSettings {
-                    threads: 1,
+                    threads: CHECK_THREADS,
                     cluster_threshold_milli: 500,
                     window_shift_milli: 500,
                     min_duration_on_ms: 300,
                     min_duration_off_ms: 500,
                 },
-            );
-            crate::diarization::sherpa::run_standalone_track(
+            )
+            .with_backend(record.manifest.backend.as_ref().map(|b| b.id.clone()))?;
+            crate::diarization::backend::run_installation_check(
                 &config,
-                None,
                 directory.path(),
                 10_000_000,
                 timeout,
@@ -142,7 +142,7 @@ fn run(
             let config = crate::generation::llama::LlamaConfig {
                 executable,
                 model: one(record, package, Role::Llm)?,
-                threads: 1,
+                threads: CHECK_THREADS,
                 context_tokens: 2048,
                 prediction_tokens: 64,
                 gpu_layers: 0,
@@ -166,6 +166,38 @@ fn run(
     }
     check_cancelled(cancelled)
 }
+/// A check runs on the same resident worker as a meeting job, so that its
+/// success means the job can run this package.
+fn resident_session(
+    manifest: &mon_models::package::PackageManifest,
+    runtime_root: &Path,
+) -> Result<Option<resident::Scope>, String> {
+    let worker = match manifest.engine {
+        Engine::Whisper => "whisper",
+        Engine::Asr => {
+            let backend = manifest
+                .backend
+                .as_ref()
+                .ok_or("ASRバックエンドがありません")?;
+            mon_models::engine::asr::descriptor(&backend.id)?.worker
+        }
+        Engine::Llama => "llama",
+        // Nemotron runs both jobs and checks through its own bundled helper.
+        Engine::Sherpa if manifest.backend.is_some() => return Ok(None),
+        Engine::Sherpa => "sherpa",
+    };
+    let runtime = resident::prepare(runtime_root, worker)?;
+    resident::Scope::enter(runtime_root, runtime.as_ref()).map(Some)
+}
+/// The longest a check of this engine may take. The minutes check bounds the
+/// time without output, and on a CPU without AVX2 a large model takes tens of
+/// seconds or more before its first output.
+pub(super) fn limit(engine: Engine) -> Duration {
+    match engine {
+        Engine::Llama => Duration::from_secs(300),
+        Engine::Whisper | Engine::Asr | Engine::Sherpa => Duration::from_secs(120),
+    }
+}
 pub(super) fn check(
     storage: &Storage,
     models_root: &Path,
@@ -175,7 +207,7 @@ pub(super) fn check(
     timeout: Duration,
     cancelled: &impl Fn() -> bool,
 ) -> Result<CheckSummary, String> {
-    if !canonical_id(operation) || timeout.is_zero() || timeout > Duration::from_secs(120) {
+    if !canonical_id(operation) || timeout.is_zero() || timeout > limit(Engine::Llama) {
         return Err("互換性確認の操作ID・制限時間が不正です".into());
     }
     check_cancelled(cancelled)?;
@@ -214,7 +246,11 @@ pub(super) fn check(
                 return Err("互換性の試行・ログ領域の空き容量が不足しています".into());
             }
             let directory = root.child(operation, true)?;
-            run(&record, &package, &directory, timeout, cancelled)?;
+            {
+                let _session = resident_session(&record.manifest, storage.root())?;
+                let timeout = timeout.min(limit(record.manifest.engine));
+                run(&record, &package, &directory, timeout, cancelled)?;
+            }
             root.verify()?;
             directory.verify()?;
             directory.sync()?;
@@ -227,7 +263,7 @@ pub(super) fn check(
                 engine: record.manifest.engine,
                 declared_engine_version: record.manifest.engine_version.clone(),
                 adapter_revision: 1,
-                settings: settings(record.manifest.engine),
+                settings: package_settings(&record.manifest),
                 artifacts: artifacts(directory.path(), &record, cancelled)?,
                 elapsed_ms: u64::try_from(started.elapsed().as_millis())
                     .map_err(|e| e.to_string())?,

@@ -1,7 +1,8 @@
 //! Model smoke-test evidence and physical revalidation.
+use crate::engine::diarization;
 use crate::placement::files::require_closed_to_writers;
 use crate::placement::{canonical_id, PlacementRecord};
-use mon_contracts::Engine;
+use mon_contracts::{Engine, PackageManifest};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::File;
@@ -65,21 +66,49 @@ fn hash(value: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
+/// CPU threads of the installation check, the same as the default of meeting jobs.
+pub const CHECK_THREADS: u32 = 4;
+/// Checks saved before they used `CHECK_THREADS` recorded one thread. They stay
+/// valid, so installed models are not checked again.
+const EARLIER_CHECK_THREADS: u32 = 1;
+
 pub fn settings(engine: Engine) -> serde_json::Value {
     use serde_json::json;
     match engine {
         Engine::Asr => {
-            json!({"protocol":"asr-result-v1","threads":1,"provider":"cpu","input":"synthetic-silence-16k-mono-pcm16-10s"})
+            json!({"protocol":"asr-result-v1","threads":CHECK_THREADS,"provider":"cpu","input":"synthetic-silence-16k-mono-pcm16-10s"})
         }
         Engine::Whisper => {
-            json!({"protocol":"whisper-cli-json-v1","threads":1,"useGpu":false,"language":"ja","translate":false,"beamSize":5,"input":"synthetic-silence-16k-mono-pcm16-10s","prompt":""})
+            json!({"protocol":"whisper-cli-json-v1","threads":CHECK_THREADS,"useGpu":false,"language":"ja","translate":false,"beamSize":5,"input":"synthetic-silence-16k-mono-pcm16-10s","prompt":""})
         }
         Engine::Sherpa => {
-            json!({"protocol":"sherpa-offline-diarization-v1","threads":1,"provider":"cpu","numSpeakers":null,"clusterThresholdMilli":500,"windowShiftMilli":500,"minDurationOnMs":300,"minDurationOffMs":500,"input":"synthetic-silence-16k-mono-pcm16-10s"})
+            json!({"protocol":"sherpa-offline-diarization-v1","threads":CHECK_THREADS,"provider":"cpu","numSpeakers":null,"clusterThresholdMilli":500,"windowShiftMilli":500,"minDurationOnMs":300,"minDurationOffMs":500,"input":"synthetic-silence-16k-mono-pcm16-10s"})
         }
         Engine::Llama => {
-            json!({"protocol":"llama-completion-json-v1","threads":1,"contextTokens":2048,"predictionTokens":64,"gpuLayers":0,"seed":42,"input":"synthetic-json-ok-true-v1"})
+            json!({"protocol":"llama-completion-json-v1","threads":CHECK_THREADS,"contextTokens":2048,"predictionTokens":64,"gpuLayers":0,"seed":42,"input":"synthetic-json-ok-true-v1"})
         }
+    }
+}
+/// The fixed conditions of the installation check for this package.
+pub fn package_settings(manifest: &PackageManifest) -> serde_json::Value {
+    let backend = manifest.backend.as_ref().map(|b| b.id.as_str());
+    if manifest.engine == Engine::Sherpa && backend == Some(diarization::NEMO_SPEECH) {
+        return serde_json::json!({"protocol":"nemo-speech-rttm-v1","provider":"cpu","preset":"v3-offline","input":"synthetic-silence-16k-mono-pcm16-10s"});
+    }
+    settings(manifest.engine)
+}
+/// Whether conditions saved with a successful check still prove this package.
+fn proves_package(manifest: &PackageManifest, saved: &serde_json::Value) -> bool {
+    let mut conditions = package_settings(manifest);
+    if *saved == conditions {
+        return true;
+    }
+    match conditions.get_mut("threads") {
+        Some(threads) => {
+            *threads = EARLIER_CHECK_THREADS.into();
+            *saved == conditions
+        }
+        None => false,
     }
 }
 pub fn artifact_names(engine: Engine) -> &'static [&'static str] {
@@ -112,7 +141,7 @@ impl ProbeReport {
             || self.review_hash != record.review_hash
             || self.engine != record.manifest.engine
             || self.declared_engine_version != record.manifest.engine_version
-            || self.settings != settings(record.manifest.engine)
+            || !proves_package(&record.manifest, &self.settings)
             || self.artifacts.len() != names.len()
             || self.elapsed_ms > i64::MAX as u64
         {

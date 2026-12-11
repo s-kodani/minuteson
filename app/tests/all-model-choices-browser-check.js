@@ -2,12 +2,12 @@
   const results = [], check = (value, message) => { if (!value) throw Error(message); };
   const choices = [
     ["文字起こし", ["whisper-synthetic-medium", "whisper-synthetic-large-v3", "whisper-synthetic-large-v3-turbo", "reazonspeech-k2-v2-int8-fp32", "reazonspeech-k2-v2-fp32"]],
-    ["話者分離", ["sherpa-1138-pyannote3-eres2net-base", "sherpa-1138-pyannote3-int8-eres2net-base", "sherpa-1138-pyannote3-int8-titanet-small"]],
+    ["話者分離", ["sherpa-1138-pyannote3-eres2net-base", "sherpa-1138-pyannote3-int8-eres2net-base", "sherpa-1138-pyannote3-int8-titanet-small", "nemo-speech-031-nemotron3-diar-q8-titanet-small"]],
     ["議事録生成", ["llama-b11533-qwen3-8b-q4km", "llama-b11533-qwen3-4b-q4km", "llama-b11533-qwen35-4b-q4km", "llama-b11533-qwen35-9b-q4km", "llama-b11960-gemma4-e4b-it-q4km"]],
   ];
   const recommended = {
     "reazonspeech-k2-v2-fp32": "ReazonSpeech-k2-v2（FP32）",
-    "sherpa-1138-pyannote3-int8-titanet-small": "Pyannote int8 + TitaNet small",
+    "nemo-speech-031-nemotron3-diar-q8-titanet-small": "Nemotron 3 Diarization + TitaNet small",
     "llama-b11960-gemma4-e4b-it-q4km": "Gemma 4 E4B IT · Q4_K_M",
   };
   const prefix = "【おすすめ】";
@@ -146,12 +146,16 @@
   results.push("duplicate packages and older recipe IDs reuse exact model bytes with one label and retain the active selection");
   await page.screenshot({ path: "output/playwright/model-choices.png" });
   await use("文字起こし", "asr", "reazonspeech-k2-v2-fp32");
-  await use("話者分離", "sherpa-onnx", "sherpa-1138-pyannote3-int8-titanet-small");
+  await use("話者分離", "sherpa-onnx", "nemo-speech-031-nemotron3-diar-q8-titanet-small");
   results.push("all three recommendations retain their selected labels after installation, with the original names in license review and inventory");
-  const titanet = await page.evaluate(() => JSON.parse(window.modelDownloadFixture.calls.filter(c => c.command === "start_model_download").at(-1).args.definition));
-  check(titanet.manifest.files.find(file => file.role === "speaker_embedding").expectedHash === "ad4a1802485d8b34c722d2a9d04249662f2ece5d28a7a039063ca22f515a789e", "TitaNet weights not bound");
-  check(titanet.manifest.files.some(file => file.relativePath === "notices/NeMo-Apache-2.0.txt"), "TitaNet notice missing");
-  check(await inventory.getByText("Pyannote int8 + ERes2Net base", {exact:true}).count() === 1, "TitaNet removed the previous model");
-  results.push("TitaNet setup binds its own weights and NeMo notice while keeping the previous ERes2Net package");
+  const nemotron = await page.evaluate(() => JSON.parse(window.modelDownloadFixture.calls.filter(c => c.command === "start_model_download").at(-1).args.definition));
+  check(nemotron.manifest.backend.id === "nemo-speech-diarization", "Nemotron backend not bound");
+  check(nemotron.manifest.files.find(file => file.role === "segmentation").expectedHash === "08456d9e22cd9a323c0364d98375f3746d6e68507ebb705cd46438c534c7a3a1", "Nemotron weights not bound");
+  check(nemotron.manifest.files.find(file => file.role === "speaker_embedding").expectedHash === "ad4a1802485d8b34c722d2a9d04249662f2ece5d28a7a039063ca22f515a789e", "TitaNet weights not bound");
+  for (const notice of ["Nemotron-OpenMDW-1.1.txt", "Nemotron-model-card.md", "NeMo-Apache-2.0.txt"]) {
+    check(nemotron.manifest.files.some(file => file.relativePath === `notices/${notice}`), `${notice} missing`);
+  }
+  check(await inventory.getByText("Pyannote int8 + ERes2Net base", {exact:true}).count() === 1, "Nemotron removed the previous model");
+  results.push("Nemotron setup binds its own weights and license texts while keeping the previous ERes2Net package");
   return { passed: results.length, results };
 })

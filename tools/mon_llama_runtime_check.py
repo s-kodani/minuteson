@@ -231,7 +231,7 @@ def main(argv=None):
     try:
         catalog=ROOT/'.cache/windows-runtime/package/catalog.json' if os.name=='nt' else ROOT/'app/model-catalog/macos.json'
         worker_root=ROOT/('.cache/windows-runtime/package/workers' if os.name=='nt' else '.cache/inference-runtime/package')
-        worker=worker_root/('mon-llama-worker.exe' if os.name=='nt' else 'mon-llama-worker')
+        worker=worker_root/('llama/mon-llama-worker.exe' if os.name=='nt' else 'mon-llama-worker')
         index=json.loads((worker_root/'runtime-index.json').read_text())
         worker_identity=next(r for r in index if r['engine']=='llama')
         verify(worker,worker_identity['bytes'],worker_identity['sha256'],current)

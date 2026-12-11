@@ -492,6 +492,7 @@ fn feature_session_reuses_worker_vectors_and_checks_source_on_cache_hits() {
         continuous_vad: false,
         whisper_whole_input: None,
         windows_continuous_vad_libraries: None,
+        libraries: Default::default(),
         protocol: 1,
         engine: "sherpa".into(),
         name: format!("mon-sherpa-worker{}", std::env::consts::EXE_SUFFIX),

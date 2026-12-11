@@ -1,9 +1,9 @@
-//! Incremental, bounded parser for the CLI's stderr `progress 12.50%` records.
+//! Incremental, bounded parser for an engine's stderr `progress 12.50%` records.
 use std::fs::File;
 use std::io::Read;
 
 #[derive(Default)]
-pub(super) struct LogProgress {
+pub(in crate::diarization) struct LogProgress {
     pending: Vec<u8>,
     oversized: bool,
     latest: u32,
@@ -31,7 +31,7 @@ impl LogProgress {
         (self.latest > before).then_some(self.latest)
     }
 
-    pub(super) fn poll(&mut self, file: &mut File, publish: &impl Fn(u32)) {
+    pub(in crate::diarization) fn poll(&mut self, file: &mut File, publish: &impl Fn(u32)) {
         let before = self.latest;
         let mut buffer = [0; 8192];
         // The caller enforces the existing 4 MiB log limit. Bound each poll too.

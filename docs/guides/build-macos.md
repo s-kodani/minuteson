@@ -45,7 +45,7 @@ npm --prefix app run tauri -- dev
 CARGO_INCREMENTAL=0 npm --prefix app run tauri:qa:build -- --bundles app
 ```
 
-`app/build-macos.sh`が画面、依存通知文、Whisperランタイム、推論ワーカー、録音・話者特徴量ヘルパーを準備し、Tauriがアプリを構築します。出力は`app/src-tauri/target/release/bundle/macos/MinutesOn QA.app`です。モデルの重みは設定から取得します。
+`app/build-macos.sh`が画面、依存通知文、Whisperランタイム、推論ワーカー、録音・話者特徴量・話者分離のヘルパーを準備し、Tauriがアプリを構築します。出力は`app/src-tauri/target/release/bundle/macos/MinutesOn QA.app`です。モデルの重みは設定から取得します。
 
 | 項目 | 通常版 | QA版 |
 | --- | --- | --- |

@@ -23,10 +23,12 @@ COMPONENTS = {
                   'tools/mon_windows_preparation.py', 'tools/mon_store_provenance.py', 'app/prepare-windows.ps1',
                   'probes/speaker-embedding/main.rs', 'probes/speaker-embedding/native.rs',
                   'probes/speaker-embedding/wave.rs',
+                  'probes/diarization-helper/main.rs', 'probes/diarization-helper/native.rs',
+                  'probes/diarization-helper/wave.rs',
                   'third-party/notices/spdx-MIT-template.txt', 'third-party/notices/defmt-LICENSE-APACHE.txt'),
         'trees': ('app/model-catalog', 'probes/inference-worker', 'third-party/runtime-notices'),
         'paths': ('.cache/windows-runtime/whisper-source', '.cache/windows-runtime/whisper-build',
-                  '.cache/windows-runtime/workers-source-*', '.cache/windows-runtime/workers-build-*',
+                  '.cache/windows-runtime/workers-source-*', '.cache/cpw-*', '.cache/cpl-*',
                   '.cache/vkw-*', '.cache/vkl-*'),
     },
     'windows-capture': {

@@ -54,7 +54,10 @@ def compile_target(target, group='base'):
         choice = {key: copy.deepcopy(definition[key]) for key in ('id', 'label', 'description')}
         choice['id'] = platform['idPrefix'] + choice['id']
         if group == 'base':
-            choice['label'] += platform['labelSuffix'].get(manifest['engine'], '')
+            # A backend runs on other devices than its engine slot suggests, so
+            # it has its own suffix (or none).
+            runtime_name = manifest.get('backend', {}).get('id', manifest['engine'])
+            choice['label'] += platform['labelSuffix'].get(runtime_name, '')
         if 'tokenLimits' in definition:
             choice['tokenLimits'] = copy.deepcopy(definition['tokenLimits'])
         choice['recipe'] = dict(schemaVersion=definition['recipeSchemaVersion'], manifest=manifest,

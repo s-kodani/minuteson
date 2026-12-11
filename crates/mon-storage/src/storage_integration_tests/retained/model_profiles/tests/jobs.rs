@@ -40,6 +40,7 @@ fn sherpa(f: &Fixture) -> SherpaConfig {
         window_shift_milli: p.window_shift_milli,
         min_duration_on_ms: p.min_duration_on_ms,
         min_duration_off_ms: p.min_duration_off_ms,
+        backend: None,
     }
 }
 /// 現在の本文の「話者分離を実行」を受け付ける。
@@ -71,6 +72,9 @@ fn llama(f: &Fixture) -> (LlamaConfig, usize) {
     )
 }
 fn ready(f: &mut Fixture) {
+    ready_after_checks(f, |_, _| {});
+}
+fn ready_after_checks(f: &mut Fixture, after_check: impl Fn(&Fixture, usize)) {
     f.storage.acquire_local_inference_job().unwrap().unwrap();
     let id = crate::transcription::process(
         &f.storage,
@@ -85,8 +89,139 @@ fn ready(f: &mut Fixture) {
         .unwrap();
     for engine in [Engine::Whisper, Engine::Sherpa, Engine::Llama] {
         let index = f.add(engine, true, false);
+        after_check(f, index);
         f.apply(index, ProfileName::Standard);
     }
+}
+
+/// Rewrites a successful check into the form saved while checks used one thread.
+fn record_with_one_thread(f: &Fixture, index: usize) {
+    let check = &f.packages[index].check;
+    let db = f.storage.connection.lock().unwrap();
+    let saved: String = db
+        .query_row(
+            "SELECT report_json FROM model_compatibility_checks WHERE id=?1",
+            params![check],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let mut report: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(report["settings"]["threads"], 4);
+    report["settings"]["threads"] = 1.into();
+    let report = serde_json::to_string(&report).unwrap();
+    let triggers = rusqlite::config::DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER;
+    db.set_db_config(triggers, false).unwrap();
+    db.execute(
+        "UPDATE model_compatibility_checks SET report_json=?1,report_hash=?2 WHERE id=?3",
+        params![report, mon_core::hash::sha256_hex(report.as_bytes()), check],
+    )
+    .unwrap();
+    db.set_db_config(triggers, true).unwrap();
+}
+
+/// The thread count recorded by the check that each saved job was admitted with.
+fn admitted_check_threads(storage: &Storage) -> Vec<i64> {
+    let db = storage.connection.lock().unwrap();
+    let mut query = db
+        .prepare("SELECT json_extract(profile_snapshot_json,'$.managedModel.compatibility.settings.threads') FROM processing_jobs WHERE json_extract(profile_snapshot_json,'$.managedModel') IS NOT NULL")
+        .unwrap();
+    let rows = query.query_map([], |r| r.get(0)).unwrap();
+    rows.map(Result::unwrap).collect()
+}
+
+pub fn checks_recorded_with_one_thread_still_apply_start_jobs_and_restore() {
+    let mut f = Fixture::new();
+    ready_after_checks(&mut f, record_with_one_thread);
+    // The installed models stay ready without another check.
+    let calls = (0..3).map(|i| f.executed(i)).collect::<Vec<_>>();
+    assert_eq!(f.storage.list_model_placements().unwrap().len(), 3);
+    assert!(f.storage.model_profiles().unwrap()[0]
+        .components
+        .iter()
+        .all(|c| c.compatibility_current && c.settings_match));
+    let jobs = enqueue_all(&f);
+    assert_eq!(admitted_check_threads(&f.storage), [1, 1, 1]);
+    f.storage.acquire_local_inference_job().unwrap().unwrap();
+    crate::transcription::process(
+        &f.storage,
+        &jobs[0].id,
+        &crate::storage::test_support::never_cancelled,
+        &|_| {},
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!((0..3).map(|i| f.executed(i)).collect::<Vec<_>>(), calls);
+
+    let output = tempfile::tempdir().unwrap();
+    let archive = output.path().join("one-thread.monbackup");
+    f.storage
+        .create_backup_archive(&archive, &crate::storage::test_support::never_cancelled)
+        .unwrap();
+    let target_root = tempfile::tempdir().unwrap();
+    let target = Storage::open(target_root.path().into()).unwrap();
+    let prepared = target
+        .prepare_additive_restore(&archive, &|| false, &|_| {})
+        .unwrap();
+    let confirmation = prepared.preview().confirmation_id;
+    let restored = prepared
+        .publish(&target, &confirmation, &|| false, &|_| {})
+        .unwrap();
+    assert_eq!(restored.meeting_ids.len(), 1);
+    drop(prepared);
+    // A backup carries meeting contents, not the conditions jobs were admitted with.
+    assert!(admitted_check_threads(&target).is_empty());
+    drop(target);
+    Storage::open(target_root.path().into()).unwrap();
+}
+
+/// Removes the resident worker information from a queued job, leaving it as an
+/// earlier version saved it.
+fn forget_resident_runtime(f: &Fixture, job: &JobSnapshot, parameters: &str) {
+    let (mut spec, _) = f.storage.fixed_job_input(&job.id).unwrap();
+    let saved = spec.parameters.pointer_mut(parameters).unwrap();
+    assert!(saved
+        .as_object_mut()
+        .unwrap()
+        .remove("residentRuntime")
+        .is_some());
+    let hash = mon_core::job::fixed_spec_hash(&spec, None, 1).unwrap();
+    let db = f.storage.connection.lock().unwrap();
+    let triggers = rusqlite::config::DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER;
+    db.set_db_config(triggers, false).unwrap();
+    db.execute(
+        "UPDATE processing_jobs SET parameters_json=?1,spec_hash=?2 WHERE id=?3",
+        params![spec.parameters.to_string(), hash, job.id],
+    )
+    .unwrap();
+    db.set_db_config(triggers, true).unwrap();
+}
+
+pub fn jobs_saved_without_resident_worker_information_stop_with_the_same_explanation() {
+    let mut f = Fixture::new();
+    ready(&mut f);
+    let jobs = enqueue_all(&f);
+    for (job, parameters) in jobs.iter().zip(["", "/diarization", "/generation"]) {
+        forget_resident_runtime(&f, job, parameters);
+    }
+    let never = crate::storage::test_support::never_cancelled;
+    let mut errors = Vec::new();
+    for _ in &jobs {
+        let claimed = f.storage.acquire_local_inference_job().unwrap().unwrap();
+        errors.push(if claimed.id == jobs[0].id {
+            crate::transcription::process(&f.storage, &claimed.id, &never, &|_| {})
+                .unwrap_err()
+                .to_string()
+        } else if claimed.id == jobs[1].id {
+            crate::diarization::process(&f.storage, &claimed.id, &never, &|_| {}).unwrap_err()
+        } else {
+            crate::generation::markdown_job::process(&f.storage, &claimed.id, &never, &|_| {})
+                .unwrap_err()
+        });
+        f.storage
+            .finish_job(&claimed.id, 0, "failed", Some("missing_runtime"))
+            .unwrap();
+    }
+    assert_eq!(errors, [mon_models::engine::resident::MISSING_RUNTIME; 3]);
 }
 
 fn minutes_start(f: &Fixture) -> crate::generation::StartRequest {

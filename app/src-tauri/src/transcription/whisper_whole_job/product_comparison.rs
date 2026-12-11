@@ -78,7 +78,7 @@ fn whisper_whole_product_comparison() {
         _ => panic!("use v4 or v5"),
     };
     let worker_name = if cfg!(windows) {
-        "mon-whisper-worker.exe"
+        "whisper/mon-whisper-worker.exe"
     } else {
         "mon-whisper-worker"
     };

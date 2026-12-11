@@ -219,7 +219,7 @@ impl Registry {
         if registry.schema_version != 1
             || registry.models.is_empty()
             || registry.models.len() > 64
-            || registry.notices.len() > 32
+            || registry.notices.len() > 64
         {
             return Err("モデル利用条件の形式・件数が不正です".into());
         }

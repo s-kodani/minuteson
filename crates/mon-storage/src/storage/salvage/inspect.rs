@@ -65,6 +65,7 @@ fn detach_setting(db: &Connection, setting: &mut Setting) -> Result<bool, String
                 engine.segmentation_model_path.clear();
                 engine.embedding_model_path.clear();
                 engine.runtime_library_paths.clear();
+                engine.backend = None;
             }
             (serde_json::to_string(&payload), payload != before)
         }

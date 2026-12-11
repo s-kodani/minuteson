@@ -24,6 +24,7 @@ fn config(directory: &Path) -> SherpaConfig {
         window_shift_milli: 100,
         min_duration_on_ms: 0,
         min_duration_off_ms: 0,
+        backend: None,
     }
 }
 
@@ -92,38 +93,6 @@ fn shared_capture_builder_preserves_settings_fingerprints_and_cancellation() {
 
 fn output(config: &SherpaConfig, count: Option<u32>, rows: &str) -> Vec<u8> {
     format!("{}\nStarted\n{rows}", config.expected_header(count)).into_bytes()
-}
-
-#[test]
-fn standalone_cli_rejects_partial_input_before_launching_or_creating_logs() {
-    let root = tempfile::tempdir().unwrap();
-    let config = config(root.path());
-    crate::test_support::write_wave(&root.path().join("source.wav"));
-    for (index, (first, end)) in [(0, 8000), (8000, 16000)].into_iter().enumerate() {
-        let unit = root.path().join(index.to_string());
-        std::fs::create_dir(&unit).unwrap();
-        crate::transcription::input::Input::new(
-            &root.path().join("source.wav"),
-            first,
-            end,
-            &|| false,
-        )
-        .unwrap()
-        .write(&unit)
-        .unwrap();
-        let error = run_standalone_track(
-            &config,
-            None,
-            &unit,
-            500_000,
-            Duration::from_secs(1),
-            &|| false,
-        )
-        .unwrap_err();
-        assert!(error.contains("音声ファイル全体"), "{error}");
-        assert!(!unit.join("stdout.log").exists());
-        assert!(!unit.join("stderr.log").exists());
-    }
 }
 
 #[test]
@@ -789,13 +758,17 @@ fn pause_and_timeout_reap_native_process_and_emit_no_result() {
         } else {
             assert!(result.unwrap_err().contains("制限時間"));
         }
-        assert!(started.elapsed() < Duration::from_secs(3));
+        // Only the child's 30-second sleep must not be waited for. The bound
+        // also covers the launch itself: Windows creates processes one at a
+        // time, and parallel tests can hold that for seconds while a newly
+        // copied executable is scanned.
+        assert!(started.elapsed() < Duration::from_secs(20));
         assert!(!process_exists(&unit.join("child.pid")));
     }
 }
 
 #[test]
-#[ignore = "requires MON_SHERPA_CLI, MON_SHERPA_SEGMENTATION, MON_SHERPA_EMBEDDING, MON_SHERPA_INPUT_CAF"]
+#[ignore = "requires the built inference runtime, MON_SHERPA_CLI, MON_SHERPA_SEGMENTATION, MON_SHERPA_EMBEDDING, MON_SHERPA_RUNTIME_LIBRARY (C API), MON_SHERPA_INPUT_CAF"]
 fn real_sherpa_diarizes_converted_caf_without_disclosing_meeting_text() {
     let proof = |name| {
         Fingerprint::capture(
@@ -821,6 +794,7 @@ fn real_sherpa_diarizes_converted_caf_without_disclosing_meeting_text() {
         window_shift_milli: 100,
         min_duration_on_ms: 0,
         min_duration_off_ms: 0,
+        backend: None,
     };
     let input = proof("MON_SHERPA_INPUT_CAF");
     let verified =
@@ -842,6 +816,12 @@ fn real_sherpa_diarizes_converted_caf_without_disclosing_meeting_text() {
             frames,
         }],
     };
+    // The bundled resident worker and the C API, as a meeting job runs them.
+    let _installed = crate::local_engine::resident::InstalledAdmission::enter();
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path().canonicalize().unwrap();
+    let runtime = crate::local_engine::resident::prepare(&root, "sherpa").unwrap();
+    let _session = crate::local_engine::resident::Scope::enter(&root, runtime.as_ref()).unwrap();
     for num_speakers in [None, Some(3)] {
         let directory = tempfile::tempdir().unwrap();
         crate::transcription::wave::write_track(
@@ -851,13 +831,14 @@ fn real_sherpa_diarizes_converted_caf_without_disclosing_meeting_text() {
         )
         .unwrap();
         let started = Instant::now();
-        let result = run_standalone_track(
+        let result = run_track_observed(
             &config,
             num_speakers,
             directory.path(),
             duration,
             Duration::from_secs(300),
             &crate::test_support::never_cancelled,
+            &|_| {},
         )
         .unwrap()
         .unwrap();

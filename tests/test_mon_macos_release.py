@@ -107,7 +107,8 @@ class ReleaseConfigurationTests(unittest.TestCase):
             stack.enter_context(patch.object(release, "command", side_effect=command))
             stack.enter_context(patch.object(release.shutil, "disk_usage", return_value=type("Disk", (), {"free": 8 * 1024 ** 3})()))
             stack.enter_context(patch.object(release, "layout", side_effect=lambda app, version, name: (
-                app / "Contents/Resources/MONCaptureProbe.app", app / "Contents/Resources/mon-speaker-embedding")))
+                app / "Contents/Resources/MONCaptureProbe.app", app / "Contents/Resources/mon-speaker-embedding",
+                app / "Contents/Resources/mon-diarization-helper")))
             for name in ("verify_notices", "verify_asr_runtime", "verify_inference_runtime"):
                 stack.enter_context(patch.object(release, name, return_value={}))
             for name in ("sign_asr_runtime", "sign_inference_runtime", "verify_signature"):
@@ -120,8 +121,8 @@ class ReleaseConfigurationTests(unittest.TestCase):
 
         self.assertTrue((output / "MinutesOn Preview.app/source").is_file())
         self.assertTrue((output / "image-source/MinutesOn Preview.app/source").is_file())
-        self.assertEqual(signed, ["MONCaptureProbe.app", "mon-speaker-embedding", "MinutesOn Preview.app",
-                                  "MinutesOn Preview_1.0.0_aarch64.dmg"])
+        self.assertEqual(signed, ["MONCaptureProbe.app", "mon-speaker-embedding", "mon-diarization-helper",
+                                  "MinutesOn Preview.app", "MinutesOn Preview_1.0.0_aarch64.dmg"])
         creation = next(argv for argv in commands if "--destination" in argv)
         self.assertEqual(creation[creation.index("--product-name") + 1], "MinutesOn Preview")
         self.assertEqual(result["productName"], "MinutesOn Preview")
@@ -153,6 +154,7 @@ class ReleaseTests(unittest.TestCase):
         self.file(self.capture / "Contents/MacOS/mon-macos-capture")
         self.file(self.capture / "Contents/Resources/PrivacyInfo.xcprivacy")
         self.embedding = self.file(self.app / "Contents/Resources/mon-speaker-embedding")
+        self.diarization = self.file(self.app / "Contents/Resources/mon-diarization-helper")
         self.notice_text = self.file(self.app / "Contents/Resources/THIRD_PARTY_NOTICES.txt", b"synthetic notices")
         self.notice_inventory = self.app / "Contents/Resources/third-party-inventory.json"
         self.inventory = {"schemaVersion": 1, "target": "aarch64-apple-darwin",
@@ -173,7 +175,8 @@ class ReleaseTests(unittest.TestCase):
         asr_directory = self.app / "Contents/Resources/asr-runtime"
         asr_directory.mkdir()
         runtime.package(self.embedding, self.notice_text, asr_directory)
-        for executable in (self.app / "Contents/MacOS/mon-desktop", self.capture / "Contents/MacOS/mon-macos-capture", self.embedding):
+        for executable in (self.app / "Contents/MacOS/mon-desktop", self.capture / "Contents/MacOS/mon-macos-capture",
+                           self.embedding, self.diarization):
             executable.chmod(0o755)
         workers = self.app / "Contents/Resources/inference-runtime"
         entries = []
@@ -217,7 +220,7 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(index["signingTeamId"], TEAM)
         if "--entitlements" in argv and "--display" in argv:
             target = argv[-1]
-            policy = "embedding.plist" if target.endswith(("mon-speaker-embedding", "mon-sherpa-worker", "mon-transducer-worker")) else "capture.plist" if target.endswith("MONCaptureProbe.app") else "main.plist"
+            policy = "embedding.plist" if target.endswith(("mon-speaker-embedding", "mon-diarization-helper", "mon-sherpa-worker", "mon-transducer-worker")) else "capture.plist" if target.endswith("MONCaptureProbe.app") else "main.plist"
             return (self.policy / policy).read_bytes(), b"warning: display"
         if "--display" in argv:
             return b"", (f"Authority={IDENTITY}\nTeamIdentifier={TEAM}\nTimestamp=Oct 10 2026\nCodeDirectory v=20500 size=100 flags=0x10000(runtime) hashes=3+2\n").encode()
@@ -265,8 +268,8 @@ class ReleaseTests(unittest.TestCase):
 
     def test_layout_checks_actual_binary_name_identifier_version_privacy_helpers_and_architecture(self):
         with patch.object(release, "command", side_effect=self.signed):
-            self.assertEqual(release.layout(self.app, "1.0.0", "MinutesOn"), (self.capture, self.embedding))
-        self.assertEqual(sum("-archs" in argv for argv in self.calls), 3)
+            self.assertEqual(release.layout(self.app, "1.0.0", "MinutesOn"), (self.capture, self.embedding, self.diarization))
+        self.assertEqual(sum("-archs" in argv for argv in self.calls), 4)
         info_path = self.app / "Contents/Info.plist"
         original = release.read_plist(info_path)
         for key, value in [("CFBundleIdentifier", "jp.mon.desktop.qa"), ("CFBundleExecutable", "mon"),
@@ -396,7 +399,7 @@ class ReleaseTests(unittest.TestCase):
     def test_sign_only_pipeline_is_inside_out_creates_new_dmg_and_never_uploads_staples_or_launches(self):
         output, result = self.pipeline()
         signs = [argv for argv in self.calls if "--sign" in argv]
-        self.assertEqual([Path(argv[-1]).name for argv in signs], ["whisper-cli", *release.WORKER_NAMES, "MONCaptureProbe.app", "mon-speaker-embedding", "MinutesOn.app", "MinutesOn_1.0.0_aarch64.dmg"])
+        self.assertEqual([Path(argv[-1]).name for argv in signs], ["whisper-cli", *release.WORKER_NAMES, "MONCaptureProbe.app", "mon-speaker-embedding", "mon-diarization-helper", "MinutesOn.app", "MinutesOn_1.0.0_aarch64.dmg"])
         creation = next(argv for argv in self.calls if "--destination" in argv)
         self.assertEqual(creation[creation.index("--product-name") + 1], "MinutesOn")
         self.assertEqual(result["productName"], "MinutesOn")

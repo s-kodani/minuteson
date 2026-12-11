@@ -3,7 +3,9 @@
 use crate::storage::Storage;
 #[cfg(test)]
 use mon_models::compatibility::artifact_names;
-use mon_models::compatibility::{settings, CheckState, CheckSummary, ProbeReport};
+#[cfg(test)]
+use mon_models::compatibility::settings;
+use mon_models::compatibility::{package_settings, CheckState, CheckSummary, ProbeReport};
 use mon_models::package::{Engine, Role};
 use mon_models::placement::{canonical_id, PlacementRecord};
 use std::path::Path;
@@ -25,7 +27,8 @@ pub fn check(
             operation,
             package,
             expected_review,
-            std::time::Duration::from_secs(120),
+            // The longest limit of any engine; each engine is held to its own.
+            probe::limit(Engine::Llama),
             cancelled,
         )
     }

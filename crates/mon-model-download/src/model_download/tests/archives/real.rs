@@ -242,6 +242,8 @@ fn trial_recipe_at(
     voice: Option<&Path>,
     native: Option<(&Path, &Path, &crate::storage::Storage)>,
 ) {
+    // The check runs on the bundled resident workers, as in the product.
+    let _installed = mon_processing::local_engine::resident::InstalledAdmission::enter();
     if let Some((_, models, storage)) = native {
         let recipe_hash = recipe.hash().unwrap();
         let existing = storage.list_model_placements().unwrap();

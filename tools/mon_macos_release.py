@@ -179,13 +179,14 @@ def layout(app, version, product_name):
     capture_executable = private_path(capture / "Contents/MacOS/mon-macos-capture")
     private_path(capture / "Contents/Resources/PrivacyInfo.xcprivacy")
     embedding = private_path(app / "Contents/Resources/mon-speaker-embedding")
-    for executable in (main_executable, capture_executable, embedding):
+    diarization = private_path(app / "Contents/Resources/mon-diarization-helper")
+    for executable in (main_executable, capture_executable, embedding, diarization):
         if executable.stat().st_mode & 0o111 == 0:
             raise ValueError("distribution executable has no execute permission")
         architectures, _ = command(["/usr/bin/lipo", "-archs", str(executable)], timeout=30)
         if architectures.strip() != b"arm64":
             raise ValueError("distribution executable is not Apple Silicon arm64 only")
-    return capture, embedding
+    return capture, embedding, diarization
 
 
 def verify_signature(path, team, *, runtime, entitlements=None):
@@ -534,10 +535,10 @@ def build(output, identity, team, profile, environment, prepared=None):
             command(["/usr/bin/ditto", "-x", "-k", str(archive), str(cache)], timeout=300)
             built = cache / bundle_name
         timings["buildSeconds"] = round(time.monotonic() - started, 3)
-        capture, embedding = layout(built, version, product_name)
+        layout(built, version, product_name)
         app = output / bundle_name
         command(["/usr/bin/ditto", str(built), str(app)], timeout=120)
-        capture, embedding = layout(app, version, product_name)
+        capture, embedding, diarization = layout(app, version, product_name)
         verify_notices(app) if prepared is None else verify_notices(app, receipt["notices"])
         verify_asr_runtime(app)
         verify_inference_runtime(app)
@@ -546,6 +547,8 @@ def build(output, identity, team, profile, environment, prepared=None):
         sign_inference_runtime(app, identity, team, policy)
         sign(capture, identity, team, policy / "capture.plist")
         sign(embedding, identity, team, policy / "embedding.plist")
+        # Both helpers load libraries from a downloaded model package.
+        sign(diarization, identity, team, policy / "embedding.plist")
         sign(app, identity, team, policy / "main.plist")
         timings["signAndVerifySeconds"] = round(time.monotonic() - started, 3)
         requests = []
@@ -572,7 +575,8 @@ def build(output, identity, team, profile, environment, prepared=None):
             command(["/usr/bin/xcrun", "stapler", "validate", str(dmg)], timeout=180)
         # Reverify the signed components after stapling. A valid signature or
         # accepted ticket does not prove GUI, Gatekeeper, model or update QA.
-        for path, policy_file in ((capture, "capture.plist"), (embedding, "embedding.plist"), (app, "main.plist")):
+        for path, policy_file in ((capture, "capture.plist"), (embedding, "embedding.plist"),
+                                  (diarization, "embedding.plist"), (app, "main.plist")):
             verify_signature(path, team, runtime=True, entitlements=policy / policy_file)
         verify_signature(dmg, team, runtime=False)
         dependency_notices = verify_notices(app) if prepared is None else verify_notices(app, receipt["notices"])

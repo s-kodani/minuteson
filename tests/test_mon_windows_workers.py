@@ -13,20 +13,101 @@ sys.path.insert(0, str(ROOT / 'tools'))
 import mon_windows_workers as workers
 
 
+VARIANTS = ('x64', 'sse42', 'sandybridge', 'haswell', 'skylakex', 'cannonlake', 'cascadelake', 'icelake', 'alderlake')
+VC_RUNTIME = ('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
+LIBRARIES = {
+    engine: {*own, 'ggml.dll', 'ggml-base.dll', *(f'ggml-cpu-{v}.dll' for v in VARIANTS), *VC_RUNTIME}
+    for engine, own in (('whisper', ('whisper.dll',)), ('llama', ('llama.dll', 'llama-common.dll')))
+}
+
+
+def packaged_workers(package, vulkan=True):
+    """Each ggml engine has a folder of DLLs that its CPU and Vulkan workers share;
+    the others are single files."""
+    for name in ('mon-sherpa-worker', 'mon-transducer-worker'):
+        (package / (name + '.exe')).write_bytes(name.encode('ascii'))
+    for engine, libraries in LIBRARIES.items():
+        folder = package / engine
+        folder.mkdir()
+        (folder / f'mon-{engine}-worker.exe').write_bytes(engine.encode('ascii'))
+        for name in libraries:
+            (folder / name).write_bytes(f'{engine} {name}'.encode('ascii'))
+        if vulkan:
+            (folder / f'mon-{engine}-vulkan-worker.exe').write_bytes(f'{engine} vulkan'.encode('ascii'))
+            (folder / 'ggml-vulkan.dll').write_bytes(f'{engine} ggml-vulkan.dll'.encode('ascii'))
+
+
+def library_entry(path):
+    data = path.read_bytes()
+    return {'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
+
+
 class WorkerExtractionTests(unittest.TestCase):
+    def test_index_records_every_library_with_its_bytes_and_the_vulkan_backend_apart(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            package = Path(temporary)
+            packaged_workers(package)
+            index = {item['engine']: item for item in workers.worker_index(package, True)}
+            for engine, names in LIBRARIES.items():
+                self.assertEqual(set(index[engine]['libraries']), names)
+                for name, library in index[engine]['libraries'].items():
+                    self.assertEqual(library, library_entry(package / engine / name))
+                # MON adds these to the CPU worker's libraries for the Vulkan worker.
+                self.assertEqual(index[engine]['gpu']['libraries'],
+                                 {'ggml-vulkan.dll': library_entry(package / engine / 'ggml-vulkan.dll')})
+            self.assertNotIn('libraries', index['sherpa'])
+            self.assertNotIn('libraries', index['asr-transducer'])
+
+    def test_index_refuses_a_missing_or_unlisted_library(self):
+        for change in ('missing', 'unlisted'):
+            with self.subTest(change), tempfile.TemporaryDirectory() as temporary:
+                package = Path(temporary)
+                packaged_workers(package, vulkan=False)
+                if change == 'missing':
+                    # The backend that processors without AVX fall back to.
+                    (package / 'llama/ggml-cpu-x64.dll').unlink()
+                else:
+                    (package / 'whisper/ggml-cpu-other.dll').write_bytes(b'not part of the build')
+                with self.assertRaisesRegex(ValueError, 'ggml-cpu-'):
+                    workers.worker_index(package, False)
+
+    def test_index_refuses_a_vulkan_worker_without_its_backend_or_its_own_bytes(self):
+        for change, message in (('backend', 'ggml-vulkan'), ('executable', 'same bytes')):
+            with self.subTest(change), tempfile.TemporaryDirectory() as temporary:
+                package = Path(temporary)
+                packaged_workers(package)
+                if change == 'backend':
+                    (package / 'llama/ggml-vulkan.dll').unlink()
+                else:
+                    # MON tells the running CPU and Vulkan workers apart by their hashes.
+                    (package / 'llama/mon-llama-vulkan-worker.exe').write_bytes(b'llama')
+                with self.assertRaisesRegex(ValueError, message):
+                    workers.worker_index(package, True)
+
+    def test_the_vulkan_build_differs_from_the_cpu_build_only_by_its_backend(self):
+        cpu = workers.cmake_options(vulkan=False)
+        for option in ('-DGGML_BACKEND_DL=ON', '-DGGML_CPU_ALL_VARIANTS=ON', '-DBUILD_SHARED_LIBS=ON',
+                       '-DGGML_NATIVE=OFF', '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL'):
+            self.assertIn(option, cpu)
+        vulkan = workers.cmake_options(vulkan=True)
+        self.assertEqual([option for option in vulkan if option not in cpu], ['-DGGML_VULKAN=ON'])
+        self.assertEqual([option for option in cpu if option not in vulkan], ['-DGGML_VULKAN=OFF'])
+
     def test_whisper_capability_is_bound_to_each_packaged_binary(self):
         with tempfile.TemporaryDirectory() as temporary:
             package = Path(temporary)
-            for name in (*workers.shared.NAMES.values(), 'mon-whisper-vulkan-worker', 'mon-llama-vulkan-worker'):
-                (package / (name + '.exe')).write_bytes(name.encode('ascii'))
+            packaged_workers(package, vulkan=False)
             cpu = {item['engine']: item for item in workers.worker_index(package, False)}
             self.assertEqual(cpu['whisper']['whisperWholeInput'], 2)
             self.assertNotIn('gpu', cpu['whisper'])
+        with tempfile.TemporaryDirectory() as temporary:
+            package = Path(temporary)
+            packaged_workers(package)
             index = {item['engine']: item for item in workers.worker_index(package, True)}
             self.assertEqual(index['whisper']['whisperWholeInput'], 2)
             self.assertEqual(index['whisper']['gpu']['whisperWholeInput'], 2)
             for entry in (index['whisper'], index['whisper']['gpu']):
-                binary = package / entry['name']
+                binary = package / 'whisper' / entry['name']
                 self.assertEqual(entry['sha256'], hashlib.sha256(binary.read_bytes()).hexdigest())
             self.assertNotIn('whisperWholeInput', index['llama'])
             self.assertNotIn('whisperWholeInput', index['llama']['gpu'])

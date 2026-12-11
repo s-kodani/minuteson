@@ -45,8 +45,8 @@ test("all official standalone notices have exact embedded bytes and require no t
       references++;
     });
   }
-  assert.equal(unique.size, 15);
-  assert.equal(references, 31);
+  assert.equal(unique.size, 17);
+  assert.equal(references, 37);
   const nemo = licensePolicy.notices.find(notice => notice.name === "NeMo-Apache-2.0.txt");
   assert.ok(nemo);
   assert.ok(unique.has(JSON.stringify([nemo.sourceUrl, nemo.bytes, nemo.sha256])));

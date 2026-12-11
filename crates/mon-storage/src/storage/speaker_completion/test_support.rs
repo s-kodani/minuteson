@@ -153,6 +153,7 @@ pub fn fixture(
         window_shift_milli: 100,
         min_duration_on_ms: 0,
         min_duration_off_ms: 0,
+        backend: None,
     };
     let plan = Plan {
         resident_runtime: prepare_runtime(s.root()).unwrap(),

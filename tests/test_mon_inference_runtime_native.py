@@ -19,6 +19,7 @@ import re
 import select
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -37,8 +38,8 @@ class NativeLlamaMemory(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name).resolve()
         runtime = Path(os.environ['MON_RESIDENT_RUNTIME']).resolve()
-        executable = runtime / ('mon-llama-vulkan-worker.exe' if vulkan else
-                                'mon-llama-worker.exe' if os.name == 'nt' else 'mon-llama-worker')
+        executable = runtime / ('llama/mon-llama-vulkan-worker.exe' if vulkan else
+                                'llama/mon-llama-worker.exe' if os.name == 'nt' else 'mon-llama-worker')
         requests = [dict(protocol=1, id=1, op='init')]
         directories = []
         for index, (kind, context) in enumerate(operations, 1):
@@ -244,7 +245,12 @@ class NativeResident(unittest.TestCase):
         match = re.search(r'(\d+)\s+maximum resident set size', text)
         return dict(elapsedSeconds=time.monotonic()-started, peakRssBytes=int(match[1]) if match else None)
 
-    def check_sequence(self, engine, executable, arguments, read, output='stdout.log', kind=None, legacy_args=None):
+    def fresh_worker(self, engine, args, directory, output, kind):
+        worker = Worker(self, engine)
+        worker.run(1, args, directory, output, kind)
+        return worker.close()
+
+    def check_sequence(self, engine, executable, arguments, read, output='stdout.log', kind=None, legacy_args=None, fresh_baseline=False):
         worker = Worker(self, engine)
         native, baseline, measurements, pids = [], [], [], []
         for index, audio in enumerate((self.speech, self.silence, self.speech), 1):
@@ -253,7 +259,10 @@ class NativeResident(unittest.TestCase):
             args = arguments(resident, index)
             worker.run(index, args, resident, output, kind)
             pids += re.findall(r'mon_session: pid=(\d+)', (resident / 'stderr.log').read_text())
-            measurements.append(self.legacy(executable, (legacy_args or arguments)(old, index), old, output))
+            if fresh_baseline:
+                measurements.append(self.fresh_worker(engine, arguments(old, index), old, output, kind))
+            else:
+                measurements.append(self.legacy(executable, (legacy_args or arguments)(old, index), old, output))
             native.append(read(resident))
             baseline.append(read(old))
             if kind == 'llama_prefix':
@@ -273,7 +282,10 @@ class NativeResident(unittest.TestCase):
         model = os.environ['MON_RESIDENT_WHISPER_MODEL']
         def args(d, i):
             return ['--model', model, '--file', str(d/'input.wav'), '--language', 'ja', '--output-json', '--output-file', str(d/'result'), '--threads', '2', '--beam-size', '5', '--no-gpu', '--suppress-nst']
-        self.check_sequence('whisper', os.environ['MON_RESIDENT_WHISPER_CLI'], args, lambda d: json.loads((d/'result.json').read_text())['transcription'])
+        # The whisper-cli inside macOS model packages keeps the armv8-a build, so its
+        # CPU rounding differs from the worker's. A new worker per unit is the baseline there.
+        self.check_sequence('whisper', os.environ['MON_RESIDENT_WHISPER_CLI'], args, lambda d: json.loads((d/'result.json').read_text())['transcription'],
+                            fresh_baseline=sys.platform == 'darwin')
 
     @unittest.skipUnless(os.environ.get('MON_RESIDENT_VAD_MODEL'), 'VAD model not provided')
     def test_whisper_vad_model_and_recurrent_state_reuse(self):

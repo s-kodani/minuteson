@@ -1,4 +1,5 @@
 //! Frozen speaker-diarization inputs and protocol metadata.
+use super::diarization;
 use mon_core::job::MAX_SPEAKERS;
 use mon_native::file_verification::Fingerprint;
 use serde::{Deserialize, Serialize};
@@ -34,9 +35,25 @@ pub struct SherpaConfig {
     pub window_shift_milli: u32,
     pub min_duration_on_ms: u32,
     pub min_duration_off_ms: u32,
+    /// `None` runs the sherpa-onnx CLI. Omitted when absent so that settings,
+    /// hashes and jobs saved before other backends existed stay identical.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<String>,
 }
 
 impl SherpaConfig {
+    /// The same inputs for another backend. `segmentation_model` then holds that
+    /// backend's diarization model; the embedding model keeps its meaning.
+    pub fn with_backend(mut self, backend: Option<String>) -> Result<Self, String> {
+        self.backend = backend;
+        self.validate_settings(None)?;
+        Ok(self)
+    }
+
+    pub fn descriptor(&self) -> Result<diarization::Descriptor, String> {
+        diarization::descriptor(self.backend.as_deref())
+    }
+
     pub fn from_fingerprints(
         executable: Fingerprint,
         segmentation_model: Fingerprint,
@@ -54,6 +71,7 @@ impl SherpaConfig {
             window_shift_milli: settings.window_shift_milli,
             min_duration_on_ms: settings.min_duration_on_ms,
             min_duration_off_ms: settings.min_duration_off_ms,
+            backend: None,
         }
     }
     pub fn capture(
@@ -109,6 +127,9 @@ impl SherpaConfig {
         {
             return Err("話者分離の人数または固定設定が不正です".into());
         }
+        if self.descriptor()?.max_requested_speakers.is_none() && num_speakers.is_some() {
+            return Err("このモデルでは話者数を指定できません".into());
+        }
         Ok(())
     }
 
@@ -151,5 +172,63 @@ pub fn decimal(milli: u32) -> String {
         format!("{}.{:03}", milli / 1000, milli % 1000)
             .trim_end_matches('0')
             .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config() -> SherpaConfig {
+        let file = Fingerprint {
+            path: "/fixed".into(),
+            size: 1,
+            sha256: "a".repeat(64),
+        };
+        SherpaConfig::from_fingerprints(
+            file.clone(),
+            file.clone(),
+            file.clone(),
+            vec![file],
+            SherpaSettings {
+                threads: 4,
+                cluster_threshold_milli: 500,
+                window_shift_milli: 100,
+                min_duration_on_ms: 300,
+                min_duration_off_ms: 500,
+            },
+        )
+    }
+
+    // Saved settings, fixed job inputs and their hashes must not change for
+    // users who already prepared a sherpa-onnx model.
+    #[test]
+    fn a_config_without_a_backend_keeps_the_previous_bytes() {
+        let file = format!(
+            r#"{{"path":"/fixed","size":1,"sha256":"{}"}}"#,
+            "a".repeat(64)
+        );
+        let previous = format!(
+            r#"{{"executable":{file},"segmentationModel":{file},"embeddingModel":{file},"runtimeLibraries":[{file}],"threads":4,"clusterThresholdMilli":500,"windowShiftMilli":100,"minDurationOnMs":300,"minDurationOffMs":500}}"#
+        );
+        assert_eq!(serde_json::to_string(&config()).unwrap(), previous);
+        assert_eq!(
+            serde_json::from_str::<SherpaConfig>(&previous).unwrap(),
+            config()
+        );
+        assert!(config().validate_settings(Some(50)).is_ok());
+    }
+
+    #[test]
+    fn a_model_that_decides_the_speaker_count_rejects_a_requested_one() {
+        let nemo = config()
+            .with_backend(Some(diarization::NEMO_SPEECH.into()))
+            .unwrap();
+        assert!(nemo.validate_settings(None).is_ok());
+        assert_eq!(
+            nemo.validate_settings(Some(2)).unwrap_err(),
+            "このモデルでは話者数を指定できません"
+        );
+        assert!(config().with_backend(Some("unknown".into())).is_err());
     }
 }

@@ -531,6 +531,9 @@ impl Estimator {
 }
 
 pub enum Run {
+    /// A test's stand-in engine, run as its own process. The product runs every
+    /// engine through the resident worker and has no such route.
+    #[cfg(any(test, feature = "test-support"))]
     Direct(ManagedChild),
     Resident(u64),
 }
@@ -545,7 +548,10 @@ impl Run {
         JOB.with(|cell| {
             let mut current = cell.borrow_mut();
             let Some(job) = current.as_mut() else {
+                #[cfg(any(test, feature = "test-support"))]
                 return launch.spawn().map(Self::Direct).map_err(|e| e.to_string());
+                #[cfg(not(any(test, feature = "test-support")))]
+                return Err(mon_models::engine::resident::MISSING_RUNTIME.into());
             };
             job.snapshot.accepts(kind)?;
             let args = launch
@@ -608,6 +614,7 @@ impl Run {
     }
     pub fn try_wait(&mut self) -> Result<Option<ExitStatus>, String> {
         match self {
+            #[cfg(any(test, feature = "test-support"))]
             Self::Direct(child) => child.child.try_wait().map_err(|e| e.to_string()),
             Self::Resident(id) => JOB.with(|cell| {
                 cell.borrow_mut()

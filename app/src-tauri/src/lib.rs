@@ -153,7 +153,7 @@ use data_controller::commands::{
     review_pending_model_deletion,
 };
 use data_controller::DataController;
-use diarization::commands::get_diarization_preferences;
+use diarization::commands::{get_diarization_backends, get_diarization_preferences};
 use exports::commands::{export_plain_minutes_markdown, get_plain_minutes_export_status};
 use generation::commands::minutes_app;
 use generation::commands::{

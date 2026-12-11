@@ -84,7 +84,7 @@ export function VoicePanel({meetingId,speakers,revision,locked,beforeOperation,o
     {/* i は summary の外に置き、押しても開閉しない。見えない同じ文字で、見出しのすぐ右へ送る。 */}
     <div className="voice-panel-head">
       <details onToggle={event=>setOpen(event.currentTarget.open)}><summary id={summaryId} aria-controls={bodyId}>声の登録・照合</summary></details>
-      <div className="voice-panel-info"><span className="voice-panel-info-spacer" data-text="声の登録・照合" aria-hidden="true" /><InfoPopover lazy label="声の登録・照合"><p>会議の声を人物として登録すると、以降の解析で照合します。名前の変更だけでは声を登録しません。</p><p>実音声で評価済みの判定条件がないモデルでは、名前を候補として表示します。</p></InfoPopover></div>
+      <div className="voice-panel-info"><span className="voice-panel-info-spacer" data-text="声の登録・照合" aria-hidden="true" /><InfoPopover lazy label="声の登録・照合"><p>会議の声を人物として登録すると、以降の解析で照合します。名前の変更だけでは声を登録しません。</p><p>モデルによっては、照合した名前を確定せず候補として表示します。</p></InfoPopover></div>
     </div>
     {/* 中身は details の外に置くため、見出しとの関係を属性で示す。 */}
     <div id={bodyId} className="voice-panel-body" role="group" aria-labelledby={summaryId} hidden={!open}>{open&&<>

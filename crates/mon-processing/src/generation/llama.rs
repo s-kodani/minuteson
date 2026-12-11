@@ -216,6 +216,21 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
     file.sync_all().map_err(|e| e.to_string())
 }
 
+/// The error for a run that wrote nothing within `idle_timeout`. A model check
+/// has no analysis results to keep, so it says only that the check did not end.
+fn stalled_error(purpose: super::memory::MemoryCheckPurpose, idle_timeout: Duration) -> String {
+    use super::memory::MemoryCheckPurpose;
+    let minutes = idle_timeout.as_secs().div_ceil(60).max(1);
+    match purpose {
+        MemoryCheckPurpose::MinutesGeneration => format!(
+            "議事録の出力が{minutes}分間更新されなかったため処理を停止しました。完了済みの解析結果は保持しています。（minutes_generation_stalled）"
+        ),
+        MemoryCheckPurpose::ModelPreparation => format!(
+            "議事録モデルの動作確認が{minutes}分以内に終わらなかったため停止しました。（minutes_generation_stalled）"
+        ),
+    }
+}
+
 // A fresh task-owned directory is mandatory. Partial logs are retained, but
 // cancellation never publishes a usable result or a durable checkpoint.
 #[allow(dead_code)]
@@ -523,7 +538,7 @@ fn run_unit_with_purpose(
             break;
         }
         if PROCESS_POLICY.expired(last_output.elapsed(), Some(idle_timeout)) {
-            return Err("議事録の出力が30分間更新されなかったため処理を停止しました。完了済みの解析結果は保持しています。（minutes_generation_stalled）".into());
+            return Err(stalled_error(purpose, idle_timeout));
         }
         std::thread::sleep(Duration::from_millis(100));
     }

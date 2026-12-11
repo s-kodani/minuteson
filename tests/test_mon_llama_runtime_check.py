@@ -245,7 +245,8 @@ class NativeFailureReportTests(unittest.TestCase):
         package = self.root / ('.cache/windows-runtime/package/workers'
                                if native.os.name == 'nt' else '.cache/inference-runtime/package')
         package.mkdir(parents=True)
-        worker = package / ('mon-llama-worker.exe' if native.os.name == 'nt' else 'mon-llama-worker')
+        worker = package / ('llama/mon-llama-worker.exe' if native.os.name == 'nt' else 'mon-llama-worker')
+        worker.parent.mkdir(exist_ok=True)
         worker.write_bytes(b'worker')
         (package / 'runtime-index.json').write_text(json.dumps([dict(
             engine='llama', bytes=6, sha256=hashlib.sha256(b'worker').hexdigest())]))

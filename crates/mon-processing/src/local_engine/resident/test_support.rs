@@ -12,6 +12,7 @@ pub fn fixture(steps: &[Step]) -> (tempfile::TempDir, PathBuf, Snapshot) {
         continuous_vad: false,
         whisper_whole_input: None,
         windows_continuous_vad_libraries: None,
+        libraries: Default::default(),
         protocol: 1,
         engine: "whisper".into(),
         name: format!("mon-whisper-worker{}", std::env::consts::EXE_SUFFIX),
