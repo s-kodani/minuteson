@@ -76,7 +76,8 @@ private struct QuietRecording {
     let control = control
     recorder = SystemAudioRecorder(
       outputURL: root.appendingPathComponent("system.wav"), clock: try CaptureClockDomain.live(),
-      retries: true, factory: { recorder, _ in
+      retries: true,
+      factory: { recorder, _ in
         while control.isHeld { try await Task.sleep(for: .milliseconds(5)) }
         return try control.make(recorder)
       }, now: { control.now() }, rawSegments: raw)
@@ -85,11 +86,11 @@ private struct QuietRecording {
   /// PC 音声の時刻を `origin + offset` まで進める観測を1回発行し、反映を待つ。
   func observe(through offset: Int64) throws {
     recorder.observeUnreceived(at: origin + offset + 250_000_000)
-    try await_("system frontier") { writer.captureGeometry().systemEnd == origin + offset }
+    try waitUntil("system frontier") { writer.captureGeometry().systemEnd == origin + offset }
     try raw.drainNormalization()
   }
 
-  func await_(_ label: String, _ condition: () -> Bool) throws {
+  func waitUntil(_ label: String, _ condition: () -> Bool) throws {
     let deadline = ContinuousClock.now.advanced(by: .seconds(5))
     while !condition() {
       guard ContinuousClock.now < deadline else { throw ProbeError.capture("timed out: \(label)") }
@@ -106,7 +107,7 @@ private struct QuietRecording {
   func reconnect() throws {
     control.advance()
     recorder.maintain()
-    try await_("reconnection") { state == "connected" && !recorder.acquisitionPending }
+    try waitUntil("reconnection") { state == "connected" && !recorder.acquisitionPending }
   }
 
   func deliver(from source: QuietSource, at start: Int64, frames: Int) throws {
@@ -420,7 +421,7 @@ final class UnreceivedSystemAudioTests: XCTestCase, @unchecked Sendable {
     try recording.raw.drainNormalization()
     XCTAssertEqual(recording.writer.captureGeometry().systemEnd, recording.origin + 4 * second)
     recording.control.hold(false)
-    try recording.await_("replacement") {
+    try recording.waitUntil("replacement") {
       recording.state == "connected" && !recording.recorder.acquisitionPending
     }
     try recording.observe(through: 5 * second)
@@ -551,7 +552,8 @@ final class UnreceivedSystemAudioTests: XCTestCase, @unchecked Sendable {
           as? [String: Any])
       return (
         (value["system"] as? [String: Any])?["state"] as? String,
-        try XCTUnwrap(writer.waveformSnapshot()).quiet_through_ns)
+        try XCTUnwrap(writer.waveformSnapshot()).quiet_through_ns
+      )
     }
     XCTAssertEqual(try published().system, "quiet")
     recording.end()

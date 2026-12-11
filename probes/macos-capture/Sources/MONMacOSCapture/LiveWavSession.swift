@@ -139,7 +139,9 @@ final class LiveWavSession: @unchecked Sendable {
     if let failure = lock.withLock({ failure }) { throw failure }
   }
   private func failed(_ error: Error) {
-    lock.withLock { if failure == nil { failure = WavWriteError(detail: String(describing: error)) } }
+    lock.withLock {
+      if failure == nil { failure = WavWriteError(detail: String(describing: error)) }
+    }
   }
   private func index(_ lane: String) -> UInt32 { lane == "microphone" ? 0 : 1 }
 
@@ -177,24 +179,29 @@ final class LiveWavSession: @unchecked Sendable {
         }
         quietFrontier = false
       }
-      let outcome: (keptFrom: Int64?, discarded: Int, through: Int64) = try pcm.withUnsafeBufferPointer {
-        if !persistent {
-          guard mon_wav_mixer_push(
-            mixer, lane, epoch, next, $0.baseAddress, $0.count, start, end)
-          else { throw ProbeError.capture("WAV input order or capture clock is invalid") }
-          return (start, 0, end)
+      let outcome: (keptFrom: Int64?, discarded: Int, through: Int64) =
+        try pcm.withUnsafeBufferPointer {
+          if !persistent {
+            guard
+              mon_wav_mixer_push(
+                mixer, lane, epoch, next, $0.baseAddress, $0.count, start, end)
+            else { throw ProbeError.capture("WAV input order or capture clock is invalid") }
+            return (start, 0, end)
+          }
+          let result = mon_wav_mixer_push_recording(
+            mixer, lane, epoch, next, $0.baseAddress, $0.count, start, end,
+            observed)
+          switch result.code {
+          case MonWavAccepted, MonWavMixedFrontier, MonWavLaneOverlap, MonWavInvalidTime,
+            MonWavFutureTime, MonWavClockRatio, MonWavCapacityDropped:
+            return (
+              result.kept_from_ns >= 0 ? result.kept_from_ns : nil, result.discarded,
+              result.through_ns
+            )
+          default:
+            throw WavInputError(code: result.code)
+          }
         }
-        let result = mon_wav_mixer_push_recording(
-          mixer, lane, epoch, next, $0.baseAddress, $0.count, start, end,
-          observed)
-        switch result.code {
-        case MonWavAccepted, MonWavMixedFrontier, MonWavLaneOverlap, MonWavInvalidTime,
-          MonWavFutureTime, MonWavClockRatio, MonWavCapacityDropped:
-          return (result.kept_from_ns >= 0 ? result.kept_from_ns : nil, result.discarded, result.through_ns)
-        default:
-          throw WavInputError(code: result.code)
-        }
-      }
       sequence[Int(lane)] = next
       let discarded = acquiredNanoseconds * Int64(outcome.discarded) / Int64(pcm.count)
       if discarded > 0 { commits.releaseAcquired(lane: laneName(lane), nanoseconds: discarded) }
@@ -372,8 +379,8 @@ final class LiveWavSession: @unchecked Sendable {
     return mon_wav_mixer_finish(mixer, context, Self.receive)
   }
 
-  private static let omit:
-    @convention(c) (UnsafeMutableRawPointer?, UInt64, Int64, Int64) -> Bool = {
+  private static let omit: @convention(c) (UnsafeMutableRawPointer?, UInt64, Int64, Int64) -> Bool =
+    {
       context, frame, start, end in
       guard let context else { return false }
       let session = Unmanaged<LiveWavSession>.fromOpaque(context).takeUnretainedValue()
@@ -418,7 +425,8 @@ final class LiveWavSession: @unchecked Sendable {
       return -1
     }
     if session.reserveOutput() { return 64_000 - session.active.count / 2 }
-    let edge = (session.origin ?? 0) + Int64(session.emittedFrames * 62_500) + session.omittedNanoseconds
+    let edge =
+      (session.origin ?? 0) + Int64(session.emittedFrames * 62_500) + session.omittedNanoseconds
     mon_capture_pressure(2, 0, edge, edge, 0)
     return 0
   }
@@ -515,18 +523,20 @@ final class LiveWavSession: @unchecked Sendable {
           guard actual == data else { throw ProbeError.capture("WAV saved PCM differs from input") }
           let sequence = snapshot().checkpoints + 1
           var receipt: [String: Any] = [
-              "schemaVersion": 1, "ownerId": owner, "sequence": sequence,
-              "frameStart": first, "frames": data.count / 2,
-              "captureOriginNanoseconds": origin,
-              "pcmSHA256": Self.hex(SHA256.hash(data: actual)),
-              "missingRanges": missing,
-              "coverageFrames": coverage,
-              "previousEntrySHA256": snapshot().lastEntrySHA256 as Any? ?? NSNull(),
+            "schemaVersion": 1, "ownerId": owner, "sequence": sequence,
+            "frameStart": first, "frames": data.count / 2,
+            "captureOriginNanoseconds": origin,
+            "pcmSHA256": Self.hex(SHA256.hash(data: actual)),
+            "missingRanges": missing,
+            "coverageFrames": coverage,
+            "previousEntrySHA256": snapshot().lastEntrySHA256 as Any? ?? NSNull(),
           ]
           if let omission {
-            receipt["omittedCapture"] = [
-              "frame": omission.frame, "startNanoseconds": omission.start, "endNanoseconds": omission.end,
-            ] as [String: Any]
+            receipt["omittedCapture"] =
+              [
+                "frame": omission.frame, "startNanoseconds": omission.start,
+                "endNanoseconds": omission.end,
+              ] as [String: Any]
           }
           let entry = try JSONSerialization.data(withJSONObject: receipt, options: [.sortedKeys])
           var next = prefix

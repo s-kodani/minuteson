@@ -27,9 +27,10 @@ final class RawSegmentCommitWorker: @unchecked Sendable {
     condition.lock()
     defer { condition.unlock() }
     let pending = acquired[lane, default: 0]
-    guard CaptureCore.permitsStoragePending(
-      bytes: 0, nanoseconds: pending, jobs: 0,
-      nextBytes: 0, nextNanoseconds: nanoseconds)
+    guard
+      CaptureCore.permitsStoragePending(
+        bytes: 0, nanoseconds: pending, jobs: 0,
+        nextBytes: 0, nextNanoseconds: nanoseconds)
     else { return false }
     acquired[lane] = pending + nanoseconds
     return true
@@ -45,9 +46,10 @@ final class RawSegmentCommitWorker: @unchecked Sendable {
   func tryBeginSegment() -> Bool {
     condition.lock()
     defer { condition.unlock() }
-    guard CaptureCore.permitsStoragePending(
-      bytes: compactBytes, nanoseconds: 0, jobs: compactJobs,
-      nextBytes: Self.segmentReserveBytes, nextNanoseconds: 0)
+    guard
+      CaptureCore.permitsStoragePending(
+        bytes: compactBytes, nanoseconds: 0, jobs: compactJobs,
+        nextBytes: Self.segmentReserveBytes, nextNanoseconds: 0)
     else { return false }
     compactJobs += 1
     compactBytes += Self.segmentReserveBytes
@@ -70,9 +72,10 @@ final class RawSegmentCommitWorker: @unchecked Sendable {
   func beginControl() throws {
     condition.lock()
     defer { condition.unlock() }
-    guard CaptureCore.permitsStoragePending(
-      bytes: compactBytes, nanoseconds: 0, jobs: compactJobs,
-      nextBytes: Self.controlReserveBytes, nextNanoseconds: 0)
+    guard
+      CaptureCore.permitsStoragePending(
+        bytes: compactBytes, nanoseconds: 0, jobs: compactJobs,
+        nextBytes: Self.controlReserveBytes, nextNanoseconds: 0)
     else { throw ProbeError.capture("compact commit queue exceeded its bounded capacity") }
     compactJobs += 1
     compactBytes += Self.controlReserveBytes
@@ -110,7 +113,8 @@ final class RawSegmentCommitWorker: @unchecked Sendable {
   private func process() {
     while true {
       condition.lock()
-      let order = previousLane == "microphone" ? ["system", "microphone"] : ["microphone", "system"]
+      let order =
+        previousLane == "microphone" ? ["system", "microphone"] : ["microphone", "system"]
       guard let lane = order.first(where: { !(jobs[$0] ?? []).isEmpty }) else {
         running = false
         condition.broadcast()

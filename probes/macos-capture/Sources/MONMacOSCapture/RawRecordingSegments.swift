@@ -298,7 +298,8 @@ final class RawRecordingSegments: @unchecked Sendable {
           packets: pendingPackets, nextBytes: bytes, nextNanoseconds: duration)
       else {
         if wavSession?.recoversCapacity == true {
-          mon_capture_pressure(0, lane == "microphone" ? 0 : 1, timestamp, timestamp + duration, UInt64(frames))
+          mon_capture_pressure(
+            0, lane == "microphone" ? 0 : 1, timestamp, timestamp + duration, UInt64(frames))
           throw CaptureInputFault.acquisitionOverload
         }
         accepting = false
@@ -308,7 +309,8 @@ final class RawRecordingSegments: @unchecked Sendable {
       guard commits.reserveAcquired(lane: lane, nanoseconds: duration) else {
         if wavSession?.recoversCapacity == true {
           refusedThrough = max(refusedThrough ?? 0, timestamp + duration)
-          mon_capture_pressure(1, lane == "microphone" ? 0 : 1, timestamp, timestamp + duration, UInt64(frames))
+          mon_capture_pressure(
+            1, lane == "microphone" ? 0 : 1, timestamp, timestamp + duration, UInt64(frames))
           return
         }
         accepting = false
@@ -600,7 +602,8 @@ final class RawRecordingSegments: @unchecked Sendable {
     if converter == nil {
       converter = try VoicePCM(rate: rate, channels: channels)
       converterInputFrames = 0
-      converterOutputBase = wavSession == nil ? lock.withLock { compactStats.frames } : normalizedFrames
+      converterOutputBase =
+        wavSession == nil ? lock.withLock { compactStats.frames } : normalizedFrames
     }
     let mapped =
       try allowsClockRebasing
@@ -649,7 +652,8 @@ final class RawRecordingSegments: @unchecked Sendable {
                 sampleRate: 16000, maximumSegments: maximumTotalClockSegments)
             }
             try compactStats.timing?.recordSaved(
-              frames: frames - Int64(outcome.discarded), observation: .timestamp(keptFrom), sourceFrame: nil,
+              frames: frames - Int64(outcome.discarded), observation: .timestamp(keptFrom),
+              sourceFrame: nil,
               sourceEpoch: outputEpoch, captureEndNanoseconds: end)
           } catch { compactStats.clockFailure = String(describing: error) }
         }
