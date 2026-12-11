@@ -31,6 +31,8 @@ static std::wstring mon_wide(const std::string &text) {
 #include <stdexcept>
 using mon_json = nlohmann::ordered_json;
 static int mon_protocol_fd = -1;
+// The unit directory of the running request, for files an engine needs briefly.
+static std::string mon_unit_directory;
 static void mon_reply(uint64_t id, const char *op, const std::string &message = "") {
     std::string line = mon_json{{"protocol",1},{"id",id},{"op",op},{"message",message}}.dump() + "\n";
     const char *data = line.data(); size_t remaining = line.size();
@@ -110,6 +112,7 @@ static int mon_loop(int argc, char **argv, int (*infer)(const std::string &,int,
             if (!initialized || op != "infer" || id <= previous) throw std::runtime_error("invalid request order");
             previous = id;
             std::string directory = request.at("directory");
+            mon_unit_directory = directory;
             mon_redirect(directory,request.at("stdout"),STDOUT_FILENO);
             mon_redirect(directory,request.at("stderr"),STDERR_FILENO);
             auto args = request.at("args").get<std::vector<std::string>>();
