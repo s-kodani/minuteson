@@ -27,3 +27,27 @@ if(MON_JSON_INCLUDE_DIR)
     "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/check_worker_log_paths.py" "$<TARGET_FILE:mon_worker_protocol_test>")
   set_tests_properties(resident_log_paths PROPERTIES TIMEOUT 30)
 endif()
+
+# The real transducer worker with a stand-in sherpa library that returns
+# synthetic segments and tokens.
+set(MON_SHERPA_INCLUDE_DIR "" CACHE PATH "Directory containing the pinned sherpa-onnx c-api.h")
+if(MON_JSON_INCLUDE_DIR AND MON_SHERPA_INCLUDE_DIR)
+  add_library(mon_transducer_test_library SHARED transducer-test-library.cpp)
+  target_include_directories(mon_transducer_test_library PRIVATE "${MON_SHERPA_INCLUDE_DIR}")
+  target_compile_features(mon_transducer_test_library PRIVATE cxx_std_17)
+  # The worker accepts only this file name on Windows.
+  set_target_properties(mon_transducer_test_library PROPERTIES
+    PREFIX "" OUTPUT_NAME sherpa-onnx-c-api WINDOWS_EXPORT_ALL_SYMBOLS ON)
+  add_executable(mon_transducer_test_worker transducer-main.cpp)
+  target_include_directories(mon_transducer_test_worker PRIVATE "${MON_JSON_INCLUDE_DIR}" "${MON_SHERPA_INCLUDE_DIR}")
+  target_compile_features(mon_transducer_test_worker PRIVATE cxx_std_17)
+  target_link_libraries(mon_transducer_test_worker PRIVATE ${CMAKE_DL_LIBS})
+  if(MSVC)
+    target_compile_options(mon_transducer_test_worker PRIVATE /utf-8)
+    target_link_options(mon_transducer_test_worker PRIVATE "/MANIFESTINPUT:${CMAKE_CURRENT_SOURCE_DIR}/windows.manifest")
+  endif()
+  add_test(NAME transducer_utterances COMMAND "${Python3_EXECUTABLE}" -X utf8
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/check_transducer_segments.py"
+    "$<TARGET_FILE:mon_transducer_test_worker>" "$<TARGET_FILE:mon_transducer_test_library>")
+  set_tests_properties(transducer_utterances PROPERTIES TIMEOUT 60)
+endif()
