@@ -53,7 +53,10 @@ fn run(
     cancelled: &impl Fn() -> bool,
 ) -> Result<(), String> {
     check_cancelled(cancelled)?;
-    let executable = one(record, package, Role::Executable)?;
+    // Absent unless the package has a program of its own.
+    let executable = fingerprints(record, package, Role::Executable)
+        .into_iter()
+        .next();
     match record.manifest.engine {
         Engine::Whisper => {
             wave(directory)?;

@@ -25,13 +25,7 @@ fn windows_real_llama_vulkan_trial_and_cpu_fallback() {
         .unwrap()
         .unwrap();
     let config = LlamaConfig {
-        executable: Fingerprint::capture(
-            &crate::local_engine::resident::windows_runtime_resources()
-                .unwrap()
-                .join("llama/llama-completion.exe"),
-            &|| false,
-        )
-        .unwrap(),
+        executable: None,
         model: Fingerprint::capture(Path::new(value["path"].as_str().unwrap()), &|| false).unwrap(),
         threads: 2,
         context_tokens: 2048,
@@ -86,11 +80,11 @@ fn windows_real_llama_vulkan_trial_and_cpu_fallback() {
 fn config() -> LlamaConfig {
     use crate::local_engine::Fingerprint;
     LlamaConfig {
-        executable: Fingerprint {
+        executable: Some(Fingerprint {
             path: "/unavailable/llama-completion".into(),
             size: 33472,
             sha256: "e3d5205729cb4c1e176d5c8e39796aefbe361a2300d0593586db9503dd0d63d1".into(),
-        },
+        }),
         model: Fingerprint {
             path: "/unavailable/model.gguf".into(),
             size: 5_027_783_488,
@@ -105,7 +99,7 @@ fn config() -> LlamaConfig {
 }
 fn choice() -> Resolved {
     let c = config();
-    Resolved::Metal { proof:Proof { schema_version:2, engine_sha256:c.executable.sha256,model_sha256:c.model.sha256,context_tokens:40960,gpu_layers:256,device:DEVICE.into(),result:"{\"ok\":true}\n[end of text]".into(),log:"llama_prepare_model_devices: using device MTL0 (Apple M1 Max)\nload_tensors: offloaded 256/256 layers to GPU\n".to_string() } }
+    Resolved::Metal { proof:Proof { schema_version:2, engine_sha256:c.executable.map(|e| e.sha256),model_sha256:c.model.sha256,context_tokens:40960,gpu_layers:256,device:DEVICE.into(),result:"{\"ok\":true}\n[end of text]".into(),log:"llama_prepare_model_devices: using device MTL0 (Apple M1 Max)\nload_tensors: offloaded 256/256 layers to GPU\n".to_string() } }
 }
 #[test]
 fn exact_bytes_and_separate_positive_gpu_proof_are_required() {
@@ -140,7 +134,7 @@ fn exact_bytes_and_separate_positive_gpu_proof_are_required() {
             "truncated" => proof.result = "{\"ok\":".into(),
             "duplicate" => proof.result = "{\"ok\":false,\"ok\":true}".into(),
             "oversized" => proof.log.push_str(&"x".repeat(LOG_LIMIT)),
-            _ => proof.engine_sha256 = "b".repeat(64),
+            _ => proof.engine_sha256 = Some("b".repeat(64)),
         }
         assert!(
             invalid.validate(Policy::AutoMetalV2, &c, 40960).is_err(),
@@ -148,6 +142,26 @@ fn exact_bytes_and_separate_positive_gpu_proof_are_required() {
         );
     }
 }
+#[test]
+fn a_model_without_a_program_keeps_no_engine_hash_in_its_proof() {
+    let mut c = config();
+    c.executable = None;
+    let mut resolved = choice();
+    // 実行ファイルがあった条件の記録は、ない条件には使えない。
+    assert!(resolved.validate(Policy::AutoMetalV2, &c, 40960).is_err());
+    let Resolved::Metal { proof } = &mut resolved else {
+        unreachable!()
+    };
+    proof.engine_sha256 = None;
+    resolved.validate(Policy::AutoMetalV2, &c, 40960).unwrap();
+    assert!(!serde_json::to_string(&resolved)
+        .unwrap()
+        .contains("engineSha256"));
+    assert!(resolved
+        .validate(Policy::AutoMetalV2, &config(), 40960)
+        .is_err());
+}
+
 #[test]
 fn pinned_choices_roundtrip_without_paths_or_implicit_cpu_switches() {
     let valid = choice();
@@ -202,8 +216,9 @@ fn every_catalog_model_and_other_model_bytes_are_eligible_for_auto_metal() {
     let mut c = config();
     c.model.sha256 = "a".repeat(64);
     c.model.size = 123;
-    c.executable.sha256 = "b".repeat(64);
-    c.executable.size = 456;
+    let program = c.executable.as_mut().unwrap();
+    program.sha256 = "b".repeat(64);
+    program.size = 456;
     assert!(Policy::AutoMetalV2.accepts(&c));
     let mut proof = choice();
     let Resolved::Metal { proof: p } = &mut proof else {
@@ -211,7 +226,7 @@ fn every_catalog_model_and_other_model_bytes_are_eligible_for_auto_metal() {
     };
     p.schema_version = 2;
     p.model_sha256 = c.model.sha256.clone();
-    p.engine_sha256 = c.executable.sha256.clone();
+    p.engine_sha256 = c.executable.as_ref().map(|e| e.sha256.clone());
     proof.validate(Policy::AutoMetalV2, &c, 40960).unwrap();
     let Resolved::Metal { proof: p } = &mut proof else {
         unreachable!()
@@ -227,11 +242,13 @@ fn automatic_config(root: &Path, body: &[Step]) -> LlamaConfig {
     let model = root.join("model.gguf");
     std::fs::write(&model, b"different model bytes").unwrap();
     let mut c = config();
-    c.executable = crate::local_engine::Fingerprint::capture(
-        &executable,
-        &crate::test_support::never_cancelled,
-    )
-    .unwrap();
+    c.executable = Some(
+        crate::local_engine::Fingerprint::capture(
+            &executable,
+            &crate::test_support::never_cancelled,
+        )
+        .unwrap(),
+    );
     c.model =
         crate::local_engine::Fingerprint::capture(&model, &crate::test_support::never_cancelled)
             .unwrap();

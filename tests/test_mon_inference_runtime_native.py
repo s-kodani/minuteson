@@ -2,10 +2,11 @@
 
 MON_RESIDENT_RUNTIME: worker package directory
 MON_RESIDENT_INPUT_WAV: synthetic mono PCM16 16k speech WAV
+The *_CLI programs and the bin/ program below are upstream single-shot builds of
+the same engine versions, used only as the baseline. MON does not ship them.
 MON_RESIDENT_WHISPER_MODEL / MON_RESIDENT_WHISPER_CLI
 MON_RESIDENT_LLAMA_MODEL / MON_RESIDENT_LLAMA_CLI (Qwen 3 regression)
 MON_RESIDENT_SHERPA_ROOT: package with bin/, models/, lib/
-MON_RESIDENT_EMBEDDING_HELPER: existing single-shot MON helper
 MON_RESIDENT_VAD_MODEL: optional pinned Silero VAD model
 MON_RESIDENT_METAL: opt into actual Metal GPU tests
 MON_RESIDENT_VULKAN: opt into the Windows Vulkan memory-estimator test
@@ -282,8 +283,8 @@ class NativeResident(unittest.TestCase):
         model = os.environ['MON_RESIDENT_WHISPER_MODEL']
         def args(d, i):
             return ['--model', model, '--file', str(d/'input.wav'), '--language', 'ja', '--output-json', '--output-file', str(d/'result'), '--threads', '2', '--beam-size', '5', '--no-gpu', '--suppress-nst']
-        # The whisper-cli inside macOS model packages keeps the armv8-a build, so its
-        # CPU rounding differs from the worker's. A new worker per unit is the baseline there.
+        # An armv8-a build of whisper-cli rounds differently from the worker on the
+        # CPU. A new worker per unit is the baseline on macOS.
         self.check_sequence('whisper', os.environ['MON_RESIDENT_WHISPER_CLI'], args, lambda d: json.loads((d/'result.json').read_text())['transcription'],
                             fresh_baseline=sys.platform == 'darwin')
 
@@ -393,12 +394,32 @@ class NativeResident(unittest.TestCase):
         def resident(d, i): return legacy(d, i) + ['--library',str(package/'lib/libsherpa-onnx-c-api.dylib')]
         self.check_sequence('sherpa',package/'bin/sherpa-onnx-offline-speaker-diarization',resident,lambda d:(d/'stdout.log').read_text().strip(),legacy_args=legacy)
 
-    @unittest.skipUnless(os.environ.get('MON_RESIDENT_EMBEDDING_HELPER'), 'embedding helper not provided')
+    @unittest.skipUnless(os.environ.get('MON_RESIDENT_SHERPA_ROOT'), 'Sherpa package not provided')
     def test_embedding_windows_reuse_extractor(self):
         package = Path(os.environ['MON_RESIDENT_SHERPA_ROOT'])
-        def args(d,i):
-            return ['--protocol-version','1','--library',str(package/'lib/libsherpa-onnx-c-api.dylib'),'--model',str(package/'models/embedding.onnx'),'--wave',str(d/'input.wav'),'--first-frame','0','--end-frame',str(min(self.frames,480000)),'--threads','2']
-        self.check_sequence('sherpa',os.environ['MON_RESIDENT_EMBEDDING_HELPER'],args,lambda d:json.loads((d/'stdout.log').read_text()),kind='embedding')
+        longest = min(self.frames, 480000)
+        def args(d, i, end=longest):
+            return ['--protocol-version','1','--library',str(package/'lib/libsherpa-onnx-c-api.dylib'),'--model',str(package/'models/embedding.onnx'),'--wave',str(d/'input.wav'),'--first-frame','0','--end-frame',str(end),'--threads','2']
+        # A new worker per unit is the baseline: reusing the extractor must not change a result.
+        self.check_sequence('sherpa',None,args,lambda d:json.loads((d/'stdout.log').read_text()),kind='embedding',fresh_baseline=True)
+
+        # The file the worker writes to configure the extractor does not outlive its creation.
+        self.assertEqual(sorted(path.name for path in (self.root/'resident-1').iterdir()), ['input.wav','result.json','stderr.log','stdout.log'])
+
+        # A job asks one worker for many windows. The first one here is the longest,
+        # so every later one, repeated or shorter, has to fit in the memory it took.
+        worker = Worker(self, 'sherpa')
+        for index in range(1, 31):
+            directory = self.directory('long-' + str(index), self.speech)
+            end = longest // {3: 2, 4: 3}.get(index % 5, 1)
+            worker.run(index, args(directory, index, end), directory, 'stdout.log', 'embedding')
+        rss = worker.close()['rssAfterUnitsBytes']
+        self.assertNotIn(None, rss)
+        MiB = 1024*1024
+        trace = 'resident memory after each request (MiB): ' + ' '.join(str(value//MiB) for value in rss)
+        self.assertLessEqual(max(rss), rss[0] + 32*MiB, 'later requests need more memory than the first; ' + trace)
+        self.assertLessEqual(max(rss[-10:]), max(rss[:10]) + 8*MiB, 'resident memory keeps growing; ' + trace)
+        REPORT.append(dict(engine='embedding_long_run', rssAfterUnitsBytes=rss))
 
 
 def tearDownModule():

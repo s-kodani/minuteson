@@ -12,15 +12,9 @@
         "modelName": "pyannote segmentation 3.0 + 3D-Speaker ERes2Net base",
         "modelVersion": "segmentation-3-0+eres2net-base-16k-20261119-SHA-fixed-capi1",
         "quantization": null,
-        "licenseRef": "sherpa-onnx Apache-2.0: https://github.com/k2-fsa/sherpa-onnx/blob/11afbd009a7f8c08f4bcf2fc1b265d0df4670fbf/LICENSE ; segmentation MITは公式配布アーカイブ内。3D-Speaker Apache-2.0: https://github.com/modelscope/3D-Speaker/blob/065629c313eaf1a01c65c640c46d77e61e9607b4/LICENSE ; ONNX Runtime 1.28.2 MIT/ThirdPartyNotices: https://github.com/microsoft/onnxruntime/tree/33ca9628233dc8f002435e868d4c2e9f82766ca1 ; 本文はnoticesに保持。segmentationアーカイブ・内部ファイル・本文SHAは独立算出の照合値で、配布元署名の認証や再配布承認ではない。",
+        "licenseRef": "sherpa-onnx（Apache-2.0）: https://github.com/k2-fsa/sherpa-onnx/blob/11afbd009a7f8c08f4bcf2fc1b265d0df4670fbf/LICENSE ; pyannote segmentation 3.0（MIT） ; 3D-Speaker（Apache-2.0）: https://github.com/modelscope/3D-Speaker/blob/065629c313eaf1a01c65c640c46d77e61e9607b4/LICENSE ; ONNX Runtime 1.28.2（MIT、第三者の通知を含む）: https://github.com/microsoft/onnxruntime/tree/33ca9628233dc8f002435e868d4c2e9f82766ca1 ; ライセンス本文はモデルと一緒に保存されます。",
         "target": "macos_aarch64",
         "files": [
-          {
-            "relativePath": "bin/sherpa-onnx-offline-speaker-diarization",
-            "role": "executable",
-            "expectedSize": 405440,
-            "expectedHash": "e1170a93308867d8e343ac22a00b46b1d8e786c763c32a17caff07cf934ff66f"
-          },
           {
             "relativePath": "lib/libonnxruntime.dylib",
             "role": "runtime_library",
@@ -78,16 +72,6 @@
         ]
       },
       "sources": [
-        {
-          "relativePath": "bin/sherpa-onnx-offline-speaker-diarization",
-          "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-v1.13.8-osx-arm64-shared-no-tts.tar.bz2",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 18252168,
-            "expectedHash": "91b96512c4fa1960f8a9ed5360a6c8dda53a4b5015d0590244f14086a234557a",
-            "memberPath": "sherpa-onnx-v1.13.8-osx-arm64-shared-no-tts/bin/sherpa-onnx-offline-speaker-diarization"
-          }
-        },
         {
           "relativePath": "lib/libonnxruntime.dylib",
           "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-v1.13.8-osx-arm64-shared-no-tts.tar.bz2",
@@ -164,15 +148,9 @@
         "modelName": "pyannote segmentation 3.0 int8 + 3D-Speaker ERes2Net base",
         "modelVersion": "segmentation-3-0-int8+eres2net-base-16k-20261119-SHA-fixed-capi1",
         "quantization": null,
-        "licenseRef": "sherpa-onnx Apache-2.0: https://github.com/k2-fsa/sherpa-onnx/blob/11afbd009a7f8c08f4bcf2fc1b265d0df4670fbf/LICENSE ; segmentation MITは公式配布アーカイブ内。3D-Speaker Apache-2.0: https://github.com/modelscope/3D-Speaker/blob/065629c313eaf1a01c65c640c46d77e61e9607b4/LICENSE ; ONNX Runtime 1.28.2 MIT/ThirdPartyNotices: https://github.com/microsoft/onnxruntime/tree/33ca9628233dc8f002435e868d4c2e9f82766ca1 ; 本文はnoticesに保持。segmentationアーカイブ・内部ファイル・本文SHAは独立算出の照合値で、配布元署名の認証や再配布承認ではない。",
+        "licenseRef": "sherpa-onnx（Apache-2.0）: https://github.com/k2-fsa/sherpa-onnx/blob/11afbd009a7f8c08f4bcf2fc1b265d0df4670fbf/LICENSE ; pyannote segmentation 3.0（MIT） ; 3D-Speaker（Apache-2.0）: https://github.com/modelscope/3D-Speaker/blob/065629c313eaf1a01c65c640c46d77e61e9607b4/LICENSE ; ONNX Runtime 1.28.2（MIT、第三者の通知を含む）: https://github.com/microsoft/onnxruntime/tree/33ca9628233dc8f002435e868d4c2e9f82766ca1 ; ライセンス本文はモデルと一緒に保存されます。",
         "target": "macos_aarch64",
         "files": [
-          {
-            "relativePath": "bin/sherpa-onnx-offline-speaker-diarization",
-            "role": "executable",
-            "expectedSize": 405440,
-            "expectedHash": "e1170a93308867d8e343ac22a00b46b1d8e786c763c32a17caff07cf934ff66f"
-          },
           {
             "relativePath": "lib/libonnxruntime.dylib",
             "role": "runtime_library",
@@ -230,16 +208,6 @@
         ]
       },
       "sources": [
-        {
-          "relativePath": "bin/sherpa-onnx-offline-speaker-diarization",
-          "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-v1.13.8-osx-arm64-shared-no-tts.tar.bz2",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 18252168,
-            "expectedHash": "91b96512c4fa1960f8a9ed5360a6c8dda53a4b5015d0590244f14086a234557a",
-            "memberPath": "sherpa-onnx-v1.13.8-osx-arm64-shared-no-tts/bin/sherpa-onnx-offline-speaker-diarization"
-          }
-        },
         {
           "relativePath": "lib/libonnxruntime.dylib",
           "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-v1.13.8-osx-arm64-shared-no-tts.tar.bz2",
@@ -322,69 +290,9 @@
         "modelName": "Qwen3-8B",
         "modelVersion": "7c41481f57cb95916b40956ab2f0b139b296d974",
         "quantization": "Q4_K_M",
-        "licenseRef": "llama.cpp MIT: https://github.com/ggml-org/llama.cpp/blob/edd6e2bbdad5930899a93db8fa73c3b61c7b9bcc/LICENSE ; Qwen3 Apache-2.0: https://huggingface.co/Qwen/Qwen3-8B-GGUF/blob/7c41481f57cb95916b40956ab2f0b139b296d974/LICENSE ; 本文はnoticesに保持。ファイルSHAは固定版の照合値で、配布元署名の認証ではない。",
+        "licenseRef": "llama.cpp（MIT）: https://github.com/ggml-org/llama.cpp/blob/edd6e2bbdad5930899a93db8fa73c3b61c7b9bcc/LICENSE ; Qwen3（Apache-2.0）: https://huggingface.co/Qwen/Qwen3-8B-GGUF/blob/7c41481f57cb95916b40956ab2f0b139b296d974/LICENSE ; ライセンス本文はモデルと一緒に保存されます。",
         "target": "macos_aarch64",
         "files": [
-          {
-            "relativePath": "llama-completion",
-            "role": "executable",
-            "expectedSize": 33472,
-            "expectedHash": "37bd17f568b4b9632f7ab998ccb9bf3e70af9aa037b60cfc832580634f92c5d6"
-          },
-          {
-            "relativePath": "libllama-completion-impl.dylib",
-            "role": "runtime_library",
-            "expectedSize": 123584,
-            "expectedHash": "345205e9ad877cfad3b9dcadce9cb0e0fe3f15c6a24f84ade918ca72e92965c2"
-          },
-          {
-            "relativePath": "libllama-common.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 8375384,
-            "expectedHash": "e1dcd6735a2ab496bad91585eb174f4b3cb286767895068f06a21c5bed7af532"
-          },
-          {
-            "relativePath": "libllama.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 3942192,
-            "expectedHash": "405a9a5499308a4d9d45438527ab2b19f5897b0185e2568dda4d75812d143b89"
-          },
-          {
-            "relativePath": "libggml.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 60016,
-            "expectedHash": "7d3702e5e30ba6a7b342bee26496a018bc289d44c90c6c5627b75dd9862b2cde"
-          },
-          {
-            "relativePath": "libggml-base.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 770920,
-            "expectedHash": "45941a7a0daefa6cc5dd9f2041c98f4c3782bede0694af000cb88a69ccf518e0"
-          },
-          {
-            "relativePath": "libggml-cpu.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 976448,
-            "expectedHash": "6636de017f92a89c4a6466c1113f56eab74ee92d98254a5cb967cf9c00cf3740"
-          },
-          {
-            "relativePath": "libggml-blas.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 58776,
-            "expectedHash": "8bfc2b86400db027c4d85571e838c149bd09e66093d707405f9be37fd51bdccc"
-          },
-          {
-            "relativePath": "libggml-metal.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 5705080,
-            "expectedHash": "072d36cd371406654118e1d4454f6b70b72695d87e334448ff6bc90efbeca13f"
-          },
-          {
-            "relativePath": "libggml-rpc.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 264928,
-            "expectedHash": "99e5e03de7e6d2b509a1545e40c1335e4027b10e55ebb1e778392eda9e6ff839"
-          },
           {
             "relativePath": "model.gguf",
             "role": "llm",
@@ -407,118 +315,12 @@
       },
       "sources": [
         {
-          "relativePath": "llama-completion",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/llama-completion"
-          }
-        },
-        {
-          "relativePath": "libllama-completion-impl.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libllama-completion-impl.dylib"
-          }
-        },
-        {
-          "relativePath": "libllama-common.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libllama-common.1.0.0.dylib"
-          }
-        },
-        {
-          "relativePath": "libllama.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libllama.1.0.0.dylib"
-          }
-        },
-        {
-          "relativePath": "libggml.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libggml.1.0.0.dylib"
-          }
-        },
-        {
-          "relativePath": "libggml-base.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libggml-base.1.0.0.dylib"
-          }
-        },
-        {
-          "relativePath": "libggml-cpu.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libggml-cpu.1.0.0.dylib"
-          }
-        },
-        {
-          "relativePath": "libggml-blas.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libggml-blas.1.0.0.dylib"
-          }
-        },
-        {
-          "relativePath": "libggml-metal.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libggml-metal.1.0.0.dylib"
-          }
-        },
-        {
-          "relativePath": "libggml-rpc.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libggml-rpc.1.0.0.dylib"
-          }
-        },
-        {
           "relativePath": "model.gguf",
           "url": "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/7c41481f57cb95916b40956ab2f0b139b296d974/Qwen3-8B-Q4_K_M.gguf"
         },
         {
           "relativePath": "notices/llama-MIT.txt",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/LICENSE"
-          }
+          "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/03813c56e47f6cd7a9b9bc2ad8edcebed88ce342/LICENSE"
         },
         {
           "relativePath": "notices/Qwen-Apache-2.0.txt",
@@ -546,69 +348,9 @@
         "modelName": "Qwen3-4B",
         "modelVersion": "bc640142c66e1fdd12af0bd68f40445458f3869b",
         "quantization": "Q4_K_M",
-        "licenseRef": "llama.cpp MIT: https://github.com/ggml-org/llama.cpp/blob/edd6e2bbdad5930899a93db8fa73c3b61c7b9bcc/LICENSE ; Qwen3 Apache-2.0: https://huggingface.co/Qwen/Qwen3-4B-GGUF/blob/bc640142c66e1fdd12af0bd68f40445458f3869b/LICENSE ; 本文はnoticesに保持。ファイルSHAは固定版の照合値で、配布元署名の認証ではない。",
+        "licenseRef": "llama.cpp（MIT）: https://github.com/ggml-org/llama.cpp/blob/edd6e2bbdad5930899a93db8fa73c3b61c7b9bcc/LICENSE ; Qwen3（Apache-2.0）: https://huggingface.co/Qwen/Qwen3-4B-GGUF/blob/bc640142c66e1fdd12af0bd68f40445458f3869b/LICENSE ; ライセンス本文はモデルと一緒に保存されます。",
         "target": "macos_aarch64",
         "files": [
-          {
-            "relativePath": "llama-completion",
-            "role": "executable",
-            "expectedSize": 33472,
-            "expectedHash": "37bd17f568b4b9632f7ab998ccb9bf3e70af9aa037b60cfc832580634f92c5d6"
-          },
-          {
-            "relativePath": "libllama-completion-impl.dylib",
-            "role": "runtime_library",
-            "expectedSize": 123584,
-            "expectedHash": "345205e9ad877cfad3b9dcadce9cb0e0fe3f15c6a24f84ade918ca72e92965c2"
-          },
-          {
-            "relativePath": "libllama-common.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 8375384,
-            "expectedHash": "e1dcd6735a2ab496bad91585eb174f4b3cb286767895068f06a21c5bed7af532"
-          },
-          {
-            "relativePath": "libllama.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 3942192,
-            "expectedHash": "405a9a5499308a4d9d45438527ab2b19f5897b0185e2568dda4d75812d143b89"
-          },
-          {
-            "relativePath": "libggml.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 60016,
-            "expectedHash": "7d3702e5e30ba6a7b342bee26496a018bc289d44c90c6c5627b75dd9862b2cde"
-          },
-          {
-            "relativePath": "libggml-base.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 770920,
-            "expectedHash": "45941a7a0daefa6cc5dd9f2041c98f4c3782bede0694af000cb88a69ccf518e0"
-          },
-          {
-            "relativePath": "libggml-cpu.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 976448,
-            "expectedHash": "6636de017f92a89c4a6466c1113f56eab74ee92d98254a5cb967cf9c00cf3740"
-          },
-          {
-            "relativePath": "libggml-blas.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 58776,
-            "expectedHash": "8bfc2b86400db027c4d85571e838c149bd09e66093d707405f9be37fd51bdccc"
-          },
-          {
-            "relativePath": "libggml-metal.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 5705080,
-            "expectedHash": "072d36cd371406654118e1d4454f6b70b72695d87e334448ff6bc90efbeca13f"
-          },
-          {
-            "relativePath": "libggml-rpc.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 264928,
-            "expectedHash": "99e5e03de7e6d2b509a1545e40c1335e4027b10e55ebb1e778392eda9e6ff839"
-          },
           {
             "relativePath": "model.gguf",
             "role": "llm",
@@ -631,118 +373,12 @@
       },
       "sources": [
         {
-          "relativePath": "llama-completion",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/llama-completion"
-          }
-        },
-        {
-          "relativePath": "libllama-completion-impl.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libllama-completion-impl.dylib"
-          }
-        },
-        {
-          "relativePath": "libllama-common.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libllama-common.1.0.0.dylib"
-          }
-        },
-        {
-          "relativePath": "libllama.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libllama.1.0.0.dylib"
-          }
-        },
-        {
-          "relativePath": "libggml.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libggml.1.0.0.dylib"
-          }
-        },
-        {
-          "relativePath": "libggml-base.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libggml-base.1.0.0.dylib"
-          }
-        },
-        {
-          "relativePath": "libggml-cpu.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libggml-cpu.1.0.0.dylib"
-          }
-        },
-        {
-          "relativePath": "libggml-blas.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libggml-blas.1.0.0.dylib"
-          }
-        },
-        {
-          "relativePath": "libggml-metal.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libggml-metal.1.0.0.dylib"
-          }
-        },
-        {
-          "relativePath": "libggml-rpc.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libggml-rpc.1.0.0.dylib"
-          }
-        },
-        {
           "relativePath": "model.gguf",
           "url": "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf"
         },
         {
           "relativePath": "notices/llama-MIT.txt",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/LICENSE"
-          }
+          "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/03813c56e47f6cd7a9b9bc2ad8edcebed88ce342/LICENSE"
         },
         {
           "relativePath": "notices/Qwen-Apache-2.0.txt",
@@ -770,69 +406,9 @@
         "modelName": "Qwen3.5-4B",
         "modelVersion": "e87f176479d0855a907a41277aca2f8ee7a09523",
         "quantization": "Q4_K_M",
-        "licenseRef": "llama.cpp MIT: https://github.com/ggml-org/llama.cpp/blob/edd6e2bbdad5930899a93db8fa73c3b61c7b9bcc/LICENSE ; Qwen3.5 Apache-2.0: https://huggingface.co/Qwen/Qwen3.5-4B/blob/851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a/LICENSE ; GGUF: https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/tree/e87f176479d0855a907a41277aca2f8ee7a09523 ; 本文はnoticesに保持。ファイルSHAは固定版の照合値で、配布元署名の認証ではない。",
+        "licenseRef": "llama.cpp（MIT）: https://github.com/ggml-org/llama.cpp/blob/edd6e2bbdad5930899a93db8fa73c3b61c7b9bcc/LICENSE ; Qwen3.5（Apache-2.0）: https://huggingface.co/Qwen/Qwen3.5-4B/blob/851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a/LICENSE ; GGUF 変換（Unsloth）: https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/tree/e87f176479d0855a907a41277aca2f8ee7a09523 ; ライセンス本文はモデルと一緒に保存されます。",
         "target": "macos_aarch64",
         "files": [
-          {
-            "relativePath": "llama-completion",
-            "role": "executable",
-            "expectedSize": 33472,
-            "expectedHash": "37bd17f568b4b9632f7ab998ccb9bf3e70af9aa037b60cfc832580634f92c5d6"
-          },
-          {
-            "relativePath": "libllama-completion-impl.dylib",
-            "role": "runtime_library",
-            "expectedSize": 123584,
-            "expectedHash": "345205e9ad877cfad3b9dcadce9cb0e0fe3f15c6a24f84ade918ca72e92965c2"
-          },
-          {
-            "relativePath": "libllama-common.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 8375384,
-            "expectedHash": "e1dcd6735a2ab496bad91585eb174f4b3cb286767895068f06a21c5bed7af532"
-          },
-          {
-            "relativePath": "libllama.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 3942192,
-            "expectedHash": "405a9a5499308a4d9d45438527ab2b19f5897b0185e2568dda4d75812d143b89"
-          },
-          {
-            "relativePath": "libggml.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 60016,
-            "expectedHash": "7d3702e5e30ba6a7b342bee26496a018bc289d44c90c6c5627b75dd9862b2cde"
-          },
-          {
-            "relativePath": "libggml-base.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 770920,
-            "expectedHash": "45941a7a0daefa6cc5dd9f2041c98f4c3782bede0694af000cb88a69ccf518e0"
-          },
-          {
-            "relativePath": "libggml-cpu.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 976448,
-            "expectedHash": "6636de017f92a89c4a6466c1113f56eab74ee92d98254a5cb967cf9c00cf3740"
-          },
-          {
-            "relativePath": "libggml-blas.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 58776,
-            "expectedHash": "8bfc2b86400db027c4d85571e838c149bd09e66093d707405f9be37fd51bdccc"
-          },
-          {
-            "relativePath": "libggml-metal.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 5705080,
-            "expectedHash": "072d36cd371406654118e1d4454f6b70b72695d87e334448ff6bc90efbeca13f"
-          },
-          {
-            "relativePath": "libggml-rpc.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 264928,
-            "expectedHash": "99e5e03de7e6d2b509a1545e40c1335e4027b10e55ebb1e778392eda9e6ff839"
-          },
           {
             "relativePath": "model.gguf",
             "role": "llm",
@@ -855,118 +431,12 @@
       },
       "sources": [
         {
-          "relativePath": "llama-completion",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/llama-completion"
-          }
-        },
-        {
-          "relativePath": "libllama-completion-impl.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libllama-completion-impl.dylib"
-          }
-        },
-        {
-          "relativePath": "libllama-common.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libllama-common.1.0.0.dylib"
-          }
-        },
-        {
-          "relativePath": "libllama.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libllama.1.0.0.dylib"
-          }
-        },
-        {
-          "relativePath": "libggml.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libggml.1.0.0.dylib"
-          }
-        },
-        {
-          "relativePath": "libggml-base.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libggml-base.1.0.0.dylib"
-          }
-        },
-        {
-          "relativePath": "libggml-cpu.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libggml-cpu.1.0.0.dylib"
-          }
-        },
-        {
-          "relativePath": "libggml-blas.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libggml-blas.1.0.0.dylib"
-          }
-        },
-        {
-          "relativePath": "libggml-metal.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libggml-metal.1.0.0.dylib"
-          }
-        },
-        {
-          "relativePath": "libggml-rpc.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libggml-rpc.1.0.0.dylib"
-          }
-        },
-        {
           "relativePath": "model.gguf",
           "url": "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/Qwen3.5-4B-Q4_K_M.gguf"
         },
         {
           "relativePath": "notices/llama-MIT.txt",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/LICENSE"
-          }
+          "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/03813c56e47f6cd7a9b9bc2ad8edcebed88ce342/LICENSE"
         },
         {
           "relativePath": "notices/Qwen-Apache-2.0.txt",
@@ -994,69 +464,9 @@
         "modelName": "Qwen3.5-9B",
         "modelVersion": "3885219b6810b007914f3a7950a8d1b469d598a5",
         "quantization": "Q4_K_M",
-        "licenseRef": "llama.cpp MIT: https://github.com/ggml-org/llama.cpp/blob/edd6e2bbdad5930899a93db8fa73c3b61c7b9bcc/LICENSE ; Qwen3.5 Apache-2.0: https://huggingface.co/Qwen/Qwen3.5-9B/blob/c202236235762e1c871ad0ccb60c8ee5ba337b9a/LICENSE ; GGUF: https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/tree/3885219b6810b007914f3a7950a8d1b469d598a5 ; 本文はnoticesに保持。ファイルSHAは固定版の照合値で、配布元署名の認証ではない。",
+        "licenseRef": "llama.cpp（MIT）: https://github.com/ggml-org/llama.cpp/blob/edd6e2bbdad5930899a93db8fa73c3b61c7b9bcc/LICENSE ; Qwen3.5（Apache-2.0）: https://huggingface.co/Qwen/Qwen3.5-9B/blob/c202236235762e1c871ad0ccb60c8ee5ba337b9a/LICENSE ; GGUF 変換（Unsloth）: https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/tree/3885219b6810b007914f3a7950a8d1b469d598a5 ; ライセンス本文はモデルと一緒に保存されます。",
         "target": "macos_aarch64",
         "files": [
-          {
-            "relativePath": "llama-completion",
-            "role": "executable",
-            "expectedSize": 33472,
-            "expectedHash": "37bd17f568b4b9632f7ab998ccb9bf3e70af9aa037b60cfc832580634f92c5d6"
-          },
-          {
-            "relativePath": "libllama-completion-impl.dylib",
-            "role": "runtime_library",
-            "expectedSize": 123584,
-            "expectedHash": "345205e9ad877cfad3b9dcadce9cb0e0fe3f15c6a24f84ade918ca72e92965c2"
-          },
-          {
-            "relativePath": "libllama-common.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 8375384,
-            "expectedHash": "e1dcd6735a2ab496bad91585eb174f4b3cb286767895068f06a21c5bed7af532"
-          },
-          {
-            "relativePath": "libllama.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 3942192,
-            "expectedHash": "405a9a5499308a4d9d45438527ab2b19f5897b0185e2568dda4d75812d143b89"
-          },
-          {
-            "relativePath": "libggml.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 60016,
-            "expectedHash": "7d3702e5e30ba6a7b342bee26496a018bc289d44c90c6c5627b75dd9862b2cde"
-          },
-          {
-            "relativePath": "libggml-base.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 770920,
-            "expectedHash": "45941a7a0daefa6cc5dd9f2041c98f4c3782bede0694af000cb88a69ccf518e0"
-          },
-          {
-            "relativePath": "libggml-cpu.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 976448,
-            "expectedHash": "6636de017f92a89c4a6466c1113f56eab74ee92d98254a5cb967cf9c00cf3740"
-          },
-          {
-            "relativePath": "libggml-blas.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 58776,
-            "expectedHash": "8bfc2b86400db027c4d85571e838c149bd09e66093d707405f9be37fd51bdccc"
-          },
-          {
-            "relativePath": "libggml-metal.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 5705080,
-            "expectedHash": "072d36cd371406654118e1d4454f6b70b72695d87e334448ff6bc90efbeca13f"
-          },
-          {
-            "relativePath": "libggml-rpc.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 264928,
-            "expectedHash": "99e5e03de7e6d2b509a1545e40c1335e4027b10e55ebb1e778392eda9e6ff839"
-          },
           {
             "relativePath": "model.gguf",
             "role": "llm",
@@ -1079,118 +489,12 @@
       },
       "sources": [
         {
-          "relativePath": "llama-completion",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/llama-completion"
-          }
-        },
-        {
-          "relativePath": "libllama-completion-impl.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libllama-completion-impl.dylib"
-          }
-        },
-        {
-          "relativePath": "libllama-common.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libllama-common.1.0.0.dylib"
-          }
-        },
-        {
-          "relativePath": "libllama.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libllama.1.0.0.dylib"
-          }
-        },
-        {
-          "relativePath": "libggml.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libggml.1.0.0.dylib"
-          }
-        },
-        {
-          "relativePath": "libggml-base.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libggml-base.1.0.0.dylib"
-          }
-        },
-        {
-          "relativePath": "libggml-cpu.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libggml-cpu.1.0.0.dylib"
-          }
-        },
-        {
-          "relativePath": "libggml-blas.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libggml-blas.1.0.0.dylib"
-          }
-        },
-        {
-          "relativePath": "libggml-metal.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libggml-metal.1.0.0.dylib"
-          }
-        },
-        {
-          "relativePath": "libggml-rpc.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libggml-rpc.1.0.0.dylib"
-          }
-        },
-        {
           "relativePath": "model.gguf",
           "url": "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/3885219b6810b007914f3a7950a8d1b469d598a5/Qwen3.5-9B-Q4_K_M.gguf"
         },
         {
           "relativePath": "notices/llama-MIT.txt",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/LICENSE"
-          }
+          "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/03813c56e47f6cd7a9b9bc2ad8edcebed88ce342/LICENSE"
         },
         {
           "relativePath": "notices/Qwen-Apache-2.0.txt",
@@ -1218,69 +522,9 @@
         "modelName": "gemma-4-E4B-it",
         "modelVersion": "bfc15c382204943c3a8fff0c750b94ae2364d7a3",
         "quantization": "Q4_K_M",
-        "licenseRef": "llama.cpp MIT: https://github.com/ggml-org/llama.cpp/blob/8642541b255bfb5dc39cd351a178be09013a55d6/LICENSE ; Model: https://huggingface.co/google/gemma-4-E4B-it/tree/ee0ef6023621cff504d758262d4e04895a5af4a2 ; License text: https://raw.githubusercontent.com/google/gemma_pytorch/014acb7ac4563a5f77c76d7ff98f31b568c16508/LICENSE ; 本文はnoticesに保持。容量・SHAは配布ファイルの照合値で、配布元署名の認証ではない。",
+        "licenseRef": "llama.cpp（MIT）: https://github.com/ggml-org/llama.cpp/blob/8642541b255bfb5dc39cd351a178be09013a55d6/LICENSE ; Gemma 4 E4B: https://huggingface.co/google/gemma-4-E4B-it/tree/ee0ef6023621cff504d758262d4e04895a5af4a2 ; ライセンス（Apache-2.0）: https://raw.githubusercontent.com/google/gemma_pytorch/014acb7ac4563a5f77c76d7ff98f31b568c16508/LICENSE ; ライセンス本文はモデルと一緒に保存されます。",
         "target": "macos_aarch64",
         "files": [
-          {
-            "relativePath": "llama-completion",
-            "role": "executable",
-            "expectedSize": 33472,
-            "expectedHash": "37bd17f568b4b9632f7ab998ccb9bf3e70af9aa037b60cfc832580634f92c5d6"
-          },
-          {
-            "relativePath": "libllama-completion-impl.dylib",
-            "role": "runtime_library",
-            "expectedSize": 123584,
-            "expectedHash": "345205e9ad877cfad3b9dcadce9cb0e0fe3f15c6a24f84ade918ca72e92965c2"
-          },
-          {
-            "relativePath": "libllama-common.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 8375384,
-            "expectedHash": "e1dcd6735a2ab496bad91585eb174f4b3cb286767895068f06a21c5bed7af532"
-          },
-          {
-            "relativePath": "libllama.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 3942192,
-            "expectedHash": "405a9a5499308a4d9d45438527ab2b19f5897b0185e2568dda4d75812d143b89"
-          },
-          {
-            "relativePath": "libggml.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 60016,
-            "expectedHash": "7d3702e5e30ba6a7b342bee26496a018bc289d44c90c6c5627b75dd9862b2cde"
-          },
-          {
-            "relativePath": "libggml-base.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 770920,
-            "expectedHash": "45941a7a0daefa6cc5dd9f2041c98f4c3782bede0694af000cb88a69ccf518e0"
-          },
-          {
-            "relativePath": "libggml-cpu.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 976448,
-            "expectedHash": "6636de017f92a89c4a6466c1113f56eab74ee92d98254a5cb967cf9c00cf3740"
-          },
-          {
-            "relativePath": "libggml-blas.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 58776,
-            "expectedHash": "8bfc2b86400db027c4d85571e838c149bd09e66093d707405f9be37fd51bdccc"
-          },
-          {
-            "relativePath": "libggml-metal.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 5705080,
-            "expectedHash": "072d36cd371406654118e1d4454f6b70b72695d87e334448ff6bc90efbeca13f"
-          },
-          {
-            "relativePath": "libggml-rpc.1.dylib",
-            "role": "runtime_library",
-            "expectedSize": 264928,
-            "expectedHash": "99e5e03de7e6d2b509a1545e40c1335e4027b10e55ebb1e778392eda9e6ff839"
-          },
           {
             "relativePath": "model.gguf",
             "role": "llm",
@@ -1303,118 +547,12 @@
       },
       "sources": [
         {
-          "relativePath": "llama-completion",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/llama-completion"
-          }
-        },
-        {
-          "relativePath": "libllama-completion-impl.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libllama-completion-impl.dylib"
-          }
-        },
-        {
-          "relativePath": "libllama-common.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libllama-common.1.0.0.dylib"
-          }
-        },
-        {
-          "relativePath": "libllama.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libllama.1.0.0.dylib"
-          }
-        },
-        {
-          "relativePath": "libggml.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libggml.1.0.0.dylib"
-          }
-        },
-        {
-          "relativePath": "libggml-base.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libggml-base.1.0.0.dylib"
-          }
-        },
-        {
-          "relativePath": "libggml-cpu.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libggml-cpu.1.0.0.dylib"
-          }
-        },
-        {
-          "relativePath": "libggml-blas.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libggml-blas.1.0.0.dylib"
-          }
-        },
-        {
-          "relativePath": "libggml-metal.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libggml-metal.1.0.0.dylib"
-          }
-        },
-        {
-          "relativePath": "libggml-rpc.1.dylib",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/libggml-rpc.1.0.0.dylib"
-          }
-        },
-        {
           "relativePath": "model.gguf",
           "url": "https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/bfc15c382204943c3a8fff0c750b94ae2364d7a3/gemma-4-E4B-it-Q4_K_M.gguf"
         },
         {
           "relativePath": "notices/llama-MIT.txt",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 16647882,
-            "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-            "memberPath": "llama-b12658/LICENSE"
-          }
+          "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/03813c56e47f6cd7a9b9bc2ad8edcebed88ce342/LICENSE"
         },
         {
           "relativePath": "notices/Gemma-Apache-2.0.txt",
@@ -1436,15 +574,9 @@
         "modelName": "pyannote segmentation 3.0 int8 + NVIDIA TitaNet small",
         "modelVersion": "segmentation-3-0-int8+titanet-small-16k-SHA-fixed-capi1",
         "quantization": null,
-        "licenseRef": "sherpa-onnx Apache-2.0: https://github.com/k2-fsa/sherpa-onnx/blob/11afbd009a7f8c08f4bcf2fc1b265d0df4670fbf/LICENSE ; segmentation MITは公式配布アーカイブ内。NVIDIA TitaNet small 1.19.0: https://catalog.ngc.nvidia.com/orgs/nvidia/nemo/models/titanet_small/1.19.0 （NeMo Toolkit Apache-2.0）。NeMo利用条件原文: https://raw.githubusercontent.com/NVIDIA/NeMo/2331b063d6f0282fa79c32e4e780db6cc7ef19f2/LICENSE ; ONNX変換: sherpa-onnx。ONNX Runtime 1.28.2 MIT/ThirdPartyNotices: https://github.com/microsoft/onnxruntime/tree/33ca9628233dc8f002435e868d4c2e9f82766ca1 ; 本文はnoticesに保持。容量・SHAは配布ファイルの照合値で、配布元署名の認証ではない。",
+        "licenseRef": "sherpa-onnx（Apache-2.0）: https://github.com/k2-fsa/sherpa-onnx/blob/11afbd009a7f8c08f4bcf2fc1b265d0df4670fbf/LICENSE ; pyannote segmentation 3.0（MIT） ; NVIDIA TitaNet small 1.19.0（NeMo Toolkit Apache-2.0、sherpa-onnx で ONNX に変換）: https://catalog.ngc.nvidia.com/orgs/nvidia/nemo/models/titanet_small/1.19.0 ; NeMo のライセンス: https://raw.githubusercontent.com/NVIDIA/NeMo/2331b063d6f0282fa79c32e4e780db6cc7ef19f2/LICENSE ; ONNX Runtime 1.28.2（MIT、第三者の通知を含む）: https://github.com/microsoft/onnxruntime/tree/33ca9628233dc8f002435e868d4c2e9f82766ca1 ; ライセンス本文はモデルと一緒に保存されます。",
         "target": "macos_aarch64",
         "files": [
-          {
-            "relativePath": "bin/sherpa-onnx-offline-speaker-diarization",
-            "role": "executable",
-            "expectedSize": 405440,
-            "expectedHash": "e1170a93308867d8e343ac22a00b46b1d8e786c763c32a17caff07cf934ff66f"
-          },
           {
             "relativePath": "lib/libonnxruntime.dylib",
             "role": "runtime_library",
@@ -1502,16 +634,6 @@
         ]
       },
       "sources": [
-        {
-          "relativePath": "bin/sherpa-onnx-offline-speaker-diarization",
-          "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-v1.13.8-osx-arm64-shared-no-tts.tar.bz2",
-          "archive": {
-            "format": "tar",
-            "expectedSize": 18252168,
-            "expectedHash": "91b96512c4fa1960f8a9ed5360a6c8dda53a4b5015d0590244f14086a234557a",
-            "memberPath": "sherpa-onnx-v1.13.8-osx-arm64-shared-no-tts/bin/sherpa-onnx-offline-speaker-diarization"
-          }
-        },
         {
           "relativePath": "lib/libonnxruntime.dylib",
           "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-v1.13.8-osx-arm64-shared-no-tts.tar.bz2",
@@ -1592,7 +714,7 @@
         "modelName": "NVIDIA Nemotron 3 Diarization + NVIDIA TitaNet small",
         "modelVersion": "f667ed73aee5+titanet-small-16k-SHA-fixed",
         "quantization": "q8_0",
-        "licenseRef": "NeMo-Speech.cpp v0.3.1 Apache-2.0と同梱の第三者条件: https://github.com/NVIDIA/NeMo-Speech.cpp/tree/v0.3.1 ; NVIDIA Nemotron 3 Diarization OpenMDW-1.1: https://huggingface.co/nvidia/Nemotron-3-Diarization/tree/f667ed73aee57d40cc39428eb768b4fd87a0a29e ; NVIDIA TitaNet small 1.19.0（NeMo Toolkit Apache-2.0、ONNX変換: sherpa-onnx）: https://catalog.ngc.nvidia.com/orgs/nvidia/nemo/models/titanet_small/1.19.0 ; sherpa-onnx v1.13.8 Apache-2.0、ONNX Runtime 1.28.2 MIT/ThirdPartyNotices。本文はnoticesに保持。容量・SHAは配布ファイルの照合値で、配布元署名の認証ではない。",
+        "licenseRef": "NeMo-Speech.cpp v0.3.1（Apache-2.0、同梱する第三者ソフトウェアの条件を含む）: https://github.com/NVIDIA/NeMo-Speech.cpp/tree/v0.3.1 ; NVIDIA Nemotron 3 Diarization（OpenMDW-1.1）: https://huggingface.co/nvidia/Nemotron-3-Diarization/tree/f667ed73aee57d40cc39428eb768b4fd87a0a29e ; NVIDIA TitaNet small 1.19.0（NeMo Toolkit Apache-2.0、sherpa-onnx で ONNX に変換）: https://catalog.ngc.nvidia.com/orgs/nvidia/nemo/models/titanet_small/1.19.0 ; sherpa-onnx v1.13.8（Apache-2.0） ; ONNX Runtime 1.28.2（MIT、第三者の通知を含む） ; ライセンス本文はモデルと一緒に保存されます。",
         "target": "macos_aarch64",
         "files": [
           {

@@ -115,8 +115,9 @@ mod tests {
         let model = root.path().join("model.gguf");
         std::fs::write(&model, b"synthetic GGUF").unwrap();
         let config = LlamaConfig {
-            executable: Fingerprint::capture(&executable, &crate::test_support::never_cancelled)
-                .unwrap(),
+            executable: Some(
+                Fingerprint::capture(&executable, &crate::test_support::never_cancelled).unwrap(),
+            ),
             model: Fingerprint::capture(&model, &crate::test_support::never_cancelled).unwrap(),
             threads: 2,
             context_tokens: 2048,

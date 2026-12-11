@@ -206,7 +206,7 @@ test("built-in choices bind fixed recipes and archives without downloaded or rea
   assert.equal((await assertOfficialModelOptions(extraChoices)).length, 18);
   const nemotron = options.find(o => o.id === "nemo-speech-031-nemotron3-diar-q8-titanet-small")!;
   assert.deepEqual(nemotron.review.manifest.backend, { id: "nemo-speech-diarization", files: {} });
-  assert.equal(nemotron.review.recipeHash, "6af0cf05c41b09bfdb21c34f5b168d1b68645ecd1623fed5f1f305c4133c0b1c");
+  assert.equal(nemotron.review.recipeHash, "1fd474a70d62de194ea7b203f608031edb9ad6fd5c5db348d0ca6c1ebc00fa76");
   assert.equal(nemotron.review.manifest.files.find(f => f.role === "segmentation")?.expectedHash,
     "08456d9e22cd9a323c0364d98375f3746d6e68507ebb705cd46438c534c7a3a1");
   const titanet = options.find(o => o.id === "sherpa-1138-pyannote3-int8-titanet-small")!;
@@ -228,26 +228,26 @@ test("built-in choices bind fixed recipes and archives without downloaded or rea
   assert.equal(sherpa.review.manifest.files.filter(f => f.role === "notice").length, 5);
   assert.equal(sherpa.review.downloadBytes, 64_804_374);
   assert.equal(sherpa.review.archiveBytes, 25_210_612);
-  assert.equal(sherpa.review.totalBytes, 78_117_058);
-  assert.equal(sherpa.review.recipeHash, "c8dfeba400033dc9c3076dd0335a28b79628800310b57da07a31656a2acc55ae");
+  assert.equal(sherpa.review.totalBytes, 77_711_618);
+  assert.equal(sherpa.review.recipeHash, "b7b862ca47506037ceb0eb7c27a50f0e1edbf17c847d55d08ce6e3ea0f342d74");
   const int8 = options.find(o => o.id === "sherpa-1138-pyannote3-int8-eres2net-base")!;
   assert.equal(int8.tokenLimits, null);
-  assert.equal(int8.review.recipeHash, "8849a721ab5b73353b6093de25354f921865c0ccddaa24db79535392a004a8af");
+  assert.equal(int8.review.recipeHash, "01e48242735cd3a8a212ea2d7f65eedf00f057e4af615d1a6d93f7e9a6df9e3f");
   const qwen3 = options.find(o => o.id === "llama-b11533-qwen3-8b-q4km")!;
   assert.equal(qwen3.label, "Qwen 3 8B · Q4_K_M");
   assert.deepEqual(qwen3.tokenLimits, { maxInputTokens: 40960, maxOutputTokens: 32768, maxContextTokens: 40960, tokenizer: "utf8_byte_bpe" });
-  assert.equal(qwen3.review.recipeHash, "c66efebe9750cac5c8d51b3ea6131f70eba6d7cc38ce12923fb12c0d189904fc");
+  assert.equal(qwen3.review.recipeHash, "01979bc92e5521a535756462c556e6ef6396bd73df9881324f6f45c94279bfdc");
   assert.equal(qwen3.review.manifest.files.find(file => file.role === "llm")?.expectedHash, "d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785");
   const qwen3_4b = options.find(o => o.id === "llama-b11533-qwen3-4b-q4km")!;
   assert.equal(qwen3_4b.label, "Qwen 3 4B · Q4_K_M");
   assert.deepEqual(qwen3_4b.tokenLimits, qwen3.tokenLimits);
-  assert.equal(qwen3_4b.review.recipeHash, "a63d532a5582d336aa7e3849a9b852e191d714df76e76a23c6ef0dff50fd3bbf");
+  assert.equal(qwen3_4b.review.recipeHash, "4219c3a636aa850b4eecf0c0753f3bd7a3f0458c71dfff5a8dc97b26605b0d0e");
   const model4b = qwen3_4b.review.manifest.files.find(file => file.role === "llm")!;
   assert.equal(model4b.expectedHash, "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5");
   assert.equal(model4b.expectedSize, 2_497_280_256);
   for (const [size, bytes, hash, recipeHash] of [
-    ["4B", 2_740_937_888, "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4", "bace3ad76dc491728a73bd60cb3ffa490d5ba489c626cf91d0d13309acdbb277"],
-    ["9B", 5_680_522_464, "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8", "e13a7cb33fc51d31f585ee346d411a68acdfe6be30598f02f2826d4fe4bf7499"],
+    ["4B", 2_740_937_888, "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4", "a1bb99f08669300810a5d5190135493386e627ceb3c2516adfc9cfa5f09a1fa2"],
+    ["9B", 5_680_522_464, "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8", "fb3aa671353c9d9f9538305079fb7b04cb227ac5425ff2c46174cb24853f7f66"],
   ] as const) {
     const option = options.find(o => o.id === `llama-b11533-qwen35-${size.toLowerCase()}-q4km`)!;
     assert.equal(option.label, `Qwen 3.5 ${size} · Q4_K_M`);

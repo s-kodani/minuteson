@@ -7,48 +7,6 @@ use std::path::Path;
 pub(super) use crate::storage::diarization::plan::Policy;
 use crate::storage::diarization::plan::{envelope, run_frames, validate};
 
-// Windows では先頭の分岐で return するため、以降は他の OS 用のコードになる。
-#[cfg_attr(windows, allow(unreachable_code))]
-pub fn helper_path() -> Result<PathBuf, String> {
-    #[cfg(windows)]
-    return windows_embedding();
-    let executable = std::env::current_exe().map_err(|e| e.to_string())?;
-    let mut paths = Vec::new();
-    // Tests inject an owned signed binary, without changing production lookup.
-    #[cfg(any(test, feature = "test-support"))]
-    if let Some(path) = std::env::var_os("MON_EMBEDDING_HELPER") {
-        paths.push(PathBuf::from(path));
-    }
-    if let Some(macos) = executable
-        .parent()
-        .filter(|parent| parent.file_name().is_some_and(|name| name == "MacOS"))
-    {
-        if let Some(contents) = macos.parent() {
-            paths.push(contents.join("Resources/mon-speaker-embedding"));
-        }
-    }
-    paths.push(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../probes/speaker-embedding/.build/mon-speaker-embedding"),
-    );
-    for path in paths {
-        if let Ok(path) = path.canonicalize() {
-            if path.is_file()
-                && std::process::Command::new("/usr/bin/codesign")
-                    .args(["--verify", "--strict"])
-                    .arg(&path)
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .status()
-                    .is_ok_and(|status| status.success())
-            {
-                return Ok(path);
-            }
-        }
-    }
-    Err("署名済み話者特徴量ヘルパーがありません。Mac用ビルドまたはprobes/speaker-embedding/build.shを実行してください".into())
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn enqueue(
     storage: &Storage,
@@ -632,15 +590,6 @@ fn engine_record(
 #[cfg(all(test, any(unix, windows)))]
 #[path = "known_tests.rs"]
 mod tests;
-
-#[cfg(windows)]
-pub fn windows_embedding() -> Result<PathBuf, String> {
-    windows_helper(
-        "embedding-index.json",
-        "mon-speaker-embedding.exe",
-        "特徴量ヘルパー",
-    )
-}
 
 /// A helper in the bundled Windows runtime, checked against the size and SHA
 /// that the build recorded in its index.

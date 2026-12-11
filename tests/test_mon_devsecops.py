@@ -1535,7 +1535,7 @@ class HandoffTests(unittest.TestCase):
             output = Path(temporary).resolve() / "prepared"
             with patch.object(mac.sys, "platform", "darwin"), patch.object(mac, "command", side_effect=command), \
                     patch.object(mac, "layout"), patch.object(mac, "verify_notices", return_value={"state": "collected_not_reviewed"}), \
-                    patch.object(mac, "verify_asr_runtime"), patch.object(mac, "verify_inference_runtime"):
+                    patch.object(mac, "verify_inference_runtime"):
                 key = base64.b64encode(b"untrusted comment: test\n" + base64.b64encode(b"Ed" + bytes(40)) + b"\n").decode()
                 result = mac.prepare(output, {"APPLE_SIGNING_IDENTITY": "must not reach dependency fetch", "TAURI_UPDATER_PUBLIC_KEY": key})
                 self.assertEqual(result["updaterPublicKey"], key)

@@ -226,7 +226,7 @@ fn run_inner(
         return Err("特徴量抽出の時間範囲・制限時間・音声パスが不正です".into());
     }
     engine.verify(cancelled)?;
-    let proofs = [&config.helper, &config.library, wave];
+    let proofs = [&config.library, wave];
     for proof in proofs {
         proof.verify(cancelled)?;
     }
@@ -234,14 +234,7 @@ fn run_inner(
         .iter()
         .map(|proof| StableFile::watch(proof))
         .collect::<Result<Vec<_>, _>>()?;
-    for proof in [
-        &engine.executable,
-        &engine.segmentation_model,
-        &engine.embedding_model,
-    ]
-    .into_iter()
-    .chain(engine.runtime_libraries.iter())
-    {
+    for proof in engine.files() {
         watched.push(StableFile::watch(proof)?);
     }
     let directory = directory.canonicalize().map_err(|e| e.to_string())?;
@@ -252,8 +245,12 @@ fn run_inner(
     }
     let _log_capture =
         crate::internal_logs::watch_engine(&directory, &["embedding.stderr.log"], "diarization");
-    let mut launch =
-        OwnedCommand::for_purpose(&config.helper.path, mon_native::process::Purpose::Embedding)?;
+    // The sherpa-onnx resident worker extracts the features. `helper` is only
+    // set by plans saved before #382 and by test doubles.
+    let mut launch = OwnedCommand::for_resident(
+        config.helper.as_ref(),
+        mon_native::process::Purpose::Embedding,
+    )?;
     launch
         .command
         .env_clear()

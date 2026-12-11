@@ -25,13 +25,12 @@ REQUIRED = (
     ".cache/windows-third-party-notices/third-party-inventory.json",
     *OUTPUT_FILES,
     *(".cache/windows-runtime/package/" + name for name in (
-        "catalog.json", "runtime.tar", "embedding-index.json",
-        "mon-speaker-embedding.exe", "diarization-index.json", "mon-diarization-helper.exe",
+        "catalog.json", "runtime.tar", "diarization-index.json", "mon-diarization-helper.exe",
         "workers/runtime-index.json", "workers/whisper/mon-whisper-worker.exe",
         "workers/llama/mon-llama-worker.exe", "workers/mon-sherpa-worker.exe", "workers/mon-transducer-worker.exe",
         "workers/whisper/mon-whisper-vulkan-worker.exe", "workers/whisper/ggml-vulkan.dll",
-        "workers/llama/mon-llama-vulkan-worker.exe", "workers/llama/ggml-vulkan.dll", "asr/bin/mon-transducer-worker.exe",
-        "notices/llvm-openmp-20.1.8-LICENSE.txt", "notices/microsoft-vc-runtime.txt",
+        "workers/llama/mon-llama-vulkan-worker.exe", "workers/llama/ggml-vulkan.dll",
+        "notices/microsoft-vc-runtime.txt",
         "notices/native-dll-provenance.json",
     )),
 )

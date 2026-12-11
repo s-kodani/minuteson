@@ -2,6 +2,7 @@
 pub(crate) mod commands;
 
 use serde::{Deserialize, Serialize};
+use std::fs::File;
 use std::io::{Read, Seek};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -87,23 +88,23 @@ impl Drop for Probe {
     }
 }
 pub(crate) fn read(binary: &Path) -> Result<InputDevices, String> {
-    read_with_timeout(binary, PROCESS_POLICY.timeout().expect("metadata deadline"))
-}
-fn read_with_timeout(binary: &Path, timeout: Duration) -> Result<InputDevices, String> {
-    parse(&read_report(binary, "--list-input-devices", timeout)?)
+    parse(&read_metadata(binary, "--list-input-devices")?)
 }
 pub(crate) fn read_metadata(binary: &Path, flag: &str) -> Result<Vec<u8>, String> {
     if !matches!(flag, "--list-input-devices" | "--list-capture-applications") {
         return Err("一覧取得のコマンドが不正です".into());
     }
-    read_report(
-        binary,
-        flag,
+    let (report, child) = spawn_report(binary, flag)?;
+    wait_report(
+        report,
+        child,
         PROCESS_POLICY.timeout().expect("metadata deadline"),
     )
 }
-fn read_report(binary: &Path, flag: &str, timeout: Duration) -> Result<Vec<u8>, String> {
-    let mut report = tempfile::tempfile().map_err(|e| e.to_string())?;
+/// 一覧を一時ファイルへ書き出す補助プログラムを起動する。OSのプロセス生成は途中で
+/// 打ち切れないため、時間上限はこの呼び出しに掛けず、`wait_report`の待ちに掛ける。
+fn spawn_report(binary: &Path, flag: &str) -> Result<(File, Probe), String> {
+    let report = tempfile::tempfile().map_err(|e| e.to_string())?;
     let mut command = Command::new(binary);
     mon_native::process::configure(&mut command, mon_native::process::Purpose::CaptureMetadata);
     #[cfg(windows)]
@@ -111,7 +112,7 @@ fn read_report(binary: &Path, flag: &str, timeout: Duration) -> Result<Vec<u8>, 
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000);
     }
-    let mut child = Probe(
+    let child = Probe(
         command
             .arg(flag)
             .stdin(Stdio::null())
@@ -120,6 +121,11 @@ fn read_report(binary: &Path, flag: &str, timeout: Duration) -> Result<Vec<u8>, 
             .spawn()
             .map_err(|e| e.to_string())?,
     );
+    Ok((report, child))
+}
+/// 起動した補助プログラムを`timeout`まで待って出力を読む。どの経路で戻っても、
+/// 補助プログラムは停止して回収する。
+fn wait_report(mut report: File, mut child: Probe, timeout: Duration) -> Result<Vec<u8>, String> {
     let start = Instant::now();
     let status = loop {
         if report.metadata().map_err(|e| e.to_string())?.len() > MAX_BYTES {
@@ -227,11 +233,17 @@ mod tests {
     fn metadata_helper_timeout_is_bounded_even_before_helper_startup() {
         let temp = tempfile::tempdir().unwrap();
         let helper = fake_helper(temp.path(), &[mon_test_worker::Step::Hang]);
+        // 起動の呼び出しは時間上限の対象外なので測らない。Windows の標準ライブラリは
+        // プロセスの起動を直列にするため、並列のテストが新しい実行ファイルの初回起動を
+        // 待つ間は、この起動も数秒待たされる（#384）。
+        let (report, child) = spawn_report(&helper, "--list-input-devices").unwrap();
+        // 起動した直後で、補助プログラムの処理がまだ始まっていなくても、上限で打ち切る。
         let start = Instant::now();
-        assert!(read_with_timeout(&helper, Duration::from_millis(100))
+        assert!(wait_report(report, child, Duration::from_millis(100))
             .unwrap_err()
             .contains("時間上限"));
-        assert!(start.elapsed() < Duration::from_secs(3));
+        let elapsed = start.elapsed();
+        assert!(elapsed < Duration::from_secs(3), "{elapsed:?}");
     }
 
     #[test]

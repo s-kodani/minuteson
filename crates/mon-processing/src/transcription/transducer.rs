@@ -99,10 +99,12 @@ pub fn run(
     {
         return Err("ASR入力範囲が不正です".into());
     }
-    let mut watched = vec![
-        StableFile::watch(&config.executable)?,
-        StableFile::watch(&config.model)?,
-    ];
+    let mut watched = config
+        .executable
+        .iter()
+        .chain([&config.model])
+        .map(StableFile::watch)
+        .collect::<Result<Vec<_>, _>>()?;
     for file in config
         .backend
         .as_ref()
@@ -117,8 +119,8 @@ pub fn run(
     if result.exists() {
         return Err("ASR結果は既に存在しています".into());
     }
-    let mut launch = OwnedCommand::for_purpose(
-        &config.executable.path,
+    let mut launch = OwnedCommand::for_resident(
+        config.executable.as_ref(),
         mon_native::process::Purpose::Inference,
     )?;
     let c = &mut launch.command;

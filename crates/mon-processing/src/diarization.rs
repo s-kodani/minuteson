@@ -47,11 +47,9 @@ impl StartRequest {
             return Err("同梱ランタイムの指定が多すぎます".into());
         }
         let engine = SherpaConfig::capture(
-            [
-                &self.executable_path,
-                &self.segmentation_model_path,
-                &self.embedding_model_path,
-            ],
+            (!self.executable_path.as_os_str().is_empty())
+                .then_some(self.executable_path.as_path()),
+            [&self.segmentation_model_path, &self.embedding_model_path],
             &self
                 .runtime_library_paths
                 .iter()
@@ -198,6 +196,8 @@ pub fn enqueue_source(
     #[cfg(any(test, feature = "test-support"))]
     let fixture_helper = engine
         .executable
+        .as_ref()
+        .unwrap_or(&engine.segmentation_model)
         .path
         .ancestors()
         .skip(1)

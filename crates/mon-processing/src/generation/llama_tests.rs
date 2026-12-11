@@ -191,8 +191,9 @@ fn fake(body: &[Step]) -> (tempfile::TempDir, LlamaConfig) {
     let model = dir.path().join("model.gguf");
     std::fs::write(&model, b"test GGUF identity").unwrap();
     let config = LlamaConfig {
-        executable: Fingerprint::capture(&executable, &crate::test_support::never_cancelled)
-            .unwrap(),
+        executable: Some(
+            Fingerprint::capture(&executable, &crate::test_support::never_cancelled).unwrap(),
+        ),
         model: Fingerprint::capture(&model, &crate::test_support::never_cancelled).unwrap(),
         threads: 2,
         context_tokens: 2048,
@@ -372,9 +373,9 @@ fn failure_pause_timeout_and_log_overflow_never_return_a_result_and_reap_child()
     for pause in [true, false] {
         let (dir, config) = fake(&[child_pid(), Step::Hang]);
         let path = unit(dir.path(), "running");
-        let started = Instant::now();
+        let spawned = std::cell::Cell::new(None::<Instant>);
         let pause_requested = std::cell::Cell::new(None::<Instant>);
-        let result = run_unit(
+        let result = run_unit_observed(
             &config,
             &path,
             "fixed",
@@ -399,13 +400,23 @@ fn failure_pause_timeout_and_log_overflow_never_return_a_result_and_reap_child()
                 }
                 ready
             },
+            // 起動した直後に最初の「入力中」を通知する。時間上限はそこから数える。
+            &|sample| {
+                if spawned.get().is_none() && matches!(sample.phase, Phase::Input) {
+                    spawned.set(Some(Instant::now()));
+                }
+            },
         );
         if pause {
             assert!(result.unwrap().is_none());
             assert!(pause_requested.get().unwrap().elapsed() < Duration::from_secs(3));
         } else {
             assert!(result.unwrap_err().contains("minutes_generation_stalled"));
-            assert!(started.elapsed() < Duration::from_secs(3));
+            // 起動の呼び出しは時間上限の対象外なので測らない。Windows の標準ライブラリは
+            // プロセスの起動を直列にするため、並列のテストが新しい実行ファイルの初回起動を
+            // 待つ間は、この起動も数秒待たされる（#384）。
+            let elapsed = spawned.get().unwrap().elapsed();
+            assert!(elapsed < Duration::from_secs(3), "{elapsed:?}");
         }
         assert!(!process_exists(&path.join("child.pid")));
     }
@@ -439,11 +450,13 @@ fn running_engine_cannot_change_fixed_model_or_prompt() {
 #[ignore = "requires MON_LLAMA_COMPLETION and MON_LLAMA_MODEL"]
 fn real_llama_completion_runs_local_schema_constrained_json() {
     let config = LlamaConfig {
-        executable: Fingerprint::capture(
-            Path::new(&std::env::var("MON_LLAMA_COMPLETION").unwrap()),
-            &crate::test_support::never_cancelled,
-        )
-        .unwrap(),
+        executable: Some(
+            Fingerprint::capture(
+                Path::new(&std::env::var("MON_LLAMA_COMPLETION").unwrap()),
+                &crate::test_support::never_cancelled,
+            )
+            .unwrap(),
+        ),
         model: Fingerprint::capture(
             Path::new(&std::env::var("MON_LLAMA_MODEL").unwrap()),
             &crate::test_support::never_cancelled,

@@ -247,7 +247,6 @@ pub fn run(context: &JobContext<'_>) -> Result<Option<String>, String> {
         feature_session.finish(&cancelled)?;
         context.completion_inputs().check_plan(&spec, &plan)?;
         plan.engine.verify(&cancelled)?;
-        plan.extractor.helper.verify(&cancelled)?;
         plan.extractor.library.verify(&cancelled)?;
         let saved = context
             .completion_result()

@@ -1462,7 +1462,7 @@ mod citation_replay_tests {
             sha256: "a".repeat(64),
         };
         let engine = super::super::llama::LlamaConfig {
-            executable: fingerprint.clone(),
+            executable: Some(fingerprint.clone()),
             model: fingerprint,
             threads: 1,
             context_tokens: 32768,

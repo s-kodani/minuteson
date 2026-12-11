@@ -169,7 +169,7 @@ mod tests {
     }
     fn config(id: &str) -> AsrConfig {
         AsrConfig {
-            executable: proof("engine"),
+            executable: Some(proof("engine")),
             model: proof("model"),
             vad_model: None,
             vad_options: None,
@@ -350,7 +350,7 @@ mod tests {
             };
             let suffix = if variant == "fp32" { "" } else { ".int8" };
             let mut c = config(TRANSDUCER);
-            c.executable = binary.clone();
+            c.executable = Some(binary.clone());
             c.model = fingerprint(&assets.join(format!("encoder-epoch-99-avg-1{suffix}.onnx")));
             c.vad_model = Some(fingerprint(&assets.join("silero_vad.onnx")));
             c.vad_options = Some(adapter(&c).unwrap().descriptor().default_vad);

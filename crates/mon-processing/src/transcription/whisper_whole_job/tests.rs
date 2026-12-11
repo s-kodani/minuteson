@@ -24,7 +24,7 @@ fn fixed_job(storage: &Storage, meeting: &str, name: &str) -> JobSpec {
         source,
         known_input,
         engine: Engine {
-            executable: executable.clone(),
+            executable: Some(executable.clone()),
             model: executable,
             vad_model: None,
             vad_options: None,

@@ -2,6 +2,10 @@
 
 確認日: 2026-11-13（日本時間）。調査対象はリリース候補`abaad2b56be302b22d31b2735d2499b3f27a9d29`、[run 43297943714](https://github.com/s-kodani/minuteson/actions/runs/43297943714)。公開済みStore版の実際の配信ファイルとの同一性は別途確認する。
 
+## #382 以降の対象
+
+議事録の確認専用の実行ファイル（llama-completion とその DLL）を配布から外したため、現在の Windows 版は libomp.dll を配布しない。生成処理が記録する DLL の来歴は Microsoft CRT だけになる。LLVM OpenMP の全文は、以前の版で準備した議事録モデルの利用条件を表示するために残す。以下は 2026-11-13 時点の確認記録である。
+
 ## 今回の修正
 
 - macOSで通知本文が欠けていた12件には、版固定の上流全文を補完する。MITのみのblock2・objc2・objc2-encode・objc2-foundationはMITを維持し、他8件は宣言内のZlibを選ぶ。以前のSteven SheldonのMIT通知も保持する。

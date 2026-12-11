@@ -107,11 +107,11 @@ class ReleaseConfigurationTests(unittest.TestCase):
             stack.enter_context(patch.object(release, "command", side_effect=command))
             stack.enter_context(patch.object(release.shutil, "disk_usage", return_value=type("Disk", (), {"free": 8 * 1024 ** 3})()))
             stack.enter_context(patch.object(release, "layout", side_effect=lambda app, version, name: (
-                app / "Contents/Resources/MONCaptureProbe.app", app / "Contents/Resources/mon-speaker-embedding",
+                app / "Contents/Resources/MONCaptureProbe.app",
                 app / "Contents/Resources/mon-diarization-helper")))
-            for name in ("verify_notices", "verify_asr_runtime", "verify_inference_runtime"):
+            for name in ("verify_notices", "verify_inference_runtime"):
                 stack.enter_context(patch.object(release, name, return_value={}))
-            for name in ("sign_asr_runtime", "sign_inference_runtime", "verify_signature"):
+            for name in ("sign_inference_runtime", "verify_signature"):
                 stack.enter_context(patch.object(release, name))
             stack.enter_context(patch.object(release, "sign", side_effect=lambda path, *args: signed.append(path.name)))
             # Creating the Applications alias itself is covered by POSIX tests.
@@ -121,7 +121,7 @@ class ReleaseConfigurationTests(unittest.TestCase):
 
         self.assertTrue((output / "MinutesOn Preview.app/source").is_file())
         self.assertTrue((output / "image-source/MinutesOn Preview.app/source").is_file())
-        self.assertEqual(signed, ["MONCaptureProbe.app", "mon-speaker-embedding", "mon-diarization-helper",
+        self.assertEqual(signed, ["MONCaptureProbe.app", "mon-diarization-helper",
                                   "MinutesOn Preview.app", "MinutesOn Preview_1.0.0_aarch64.dmg"])
         creation = next(argv for argv in commands if "--destination" in argv)
         self.assertEqual(creation[creation.index("--product-name") + 1], "MinutesOn Preview")
@@ -153,7 +153,6 @@ class ReleaseTests(unittest.TestCase):
             "NSMicrophoneUsageDescription": "microphone", "NSAudioCaptureUsageDescription": "audio"})
         self.file(self.capture / "Contents/MacOS/mon-macos-capture")
         self.file(self.capture / "Contents/Resources/PrivacyInfo.xcprivacy")
-        self.embedding = self.file(self.app / "Contents/Resources/mon-speaker-embedding")
         self.diarization = self.file(self.app / "Contents/Resources/mon-diarization-helper")
         self.notice_text = self.file(self.app / "Contents/Resources/THIRD_PARTY_NOTICES.txt", b"synthetic notices")
         self.notice_inventory = self.app / "Contents/Resources/third-party-inventory.json"
@@ -169,14 +168,8 @@ class ReleaseTests(unittest.TestCase):
             self.notice_text.read_bytes(), json.loads(json.dumps(self.inventory))))
         expected.start()
         self.addCleanup(expected.stop)
-        runtime_spec = importlib.util.spec_from_file_location("release_test_runtime", release.REPOSITORY / "tools/mon_whisper_runtime.py")
-        runtime = importlib.util.module_from_spec(runtime_spec)
-        runtime_spec.loader.exec_module(runtime)
-        asr_directory = self.app / "Contents/Resources/asr-runtime"
-        asr_directory.mkdir()
-        runtime.package(self.embedding, self.notice_text, asr_directory)
         for executable in (self.app / "Contents/MacOS/mon-desktop", self.capture / "Contents/MacOS/mon-macos-capture",
-                           self.embedding, self.diarization):
+                           self.diarization):
             executable.chmod(0o755)
         workers = self.app / "Contents/Resources/inference-runtime"
         entries = []
@@ -207,20 +200,9 @@ class ReleaseTests(unittest.TestCase):
             if "-L" in argv:
                 return b"cli:\n\t/usr/lib/libSystem.B.dylib (compatibility version 1)\n", b""
             return b"cmd LC_BUILD_VERSION\n minos 15.0\n", b""
-        if "--sign" in argv and Path(argv[-1]).name == "whisper-cli":
-            # Synthetic signature stand-in changes bytes. No real signing key,
-            # executable, ticket or distribution proof is used in this test.
-            binary = Path(argv[-1])
-            binary.write_bytes(binary.read_bytes() + b" synthetic Developer ID signature")
-        if "--sign" in argv and Path(argv[-1]).name == "MinutesOn.app":
-            # Repacking must finish before the enclosing resource seal is made.
-            directory = Path(argv[-1]) / "Contents/Resources/asr-runtime"
-            index = release.asr_module().verify_package(directory)
-            self.assertEqual(index["runtimeSigning"], "developer_id_signed")
-            self.assertEqual(index["signingTeamId"], TEAM)
         if "--entitlements" in argv and "--display" in argv:
             target = argv[-1]
-            policy = "embedding.plist" if target.endswith(("mon-speaker-embedding", "mon-diarization-helper", "mon-sherpa-worker", "mon-transducer-worker")) else "capture.plist" if target.endswith("MONCaptureProbe.app") else "main.plist"
+            policy = "embedding.plist" if target.endswith(("mon-diarization-helper", "mon-sherpa-worker", "mon-transducer-worker")) else "capture.plist" if target.endswith("MONCaptureProbe.app") else "main.plist"
             return (self.policy / policy).read_bytes(), b"warning: display"
         if "--display" in argv:
             return b"", (f"Authority={IDENTITY}\nTeamIdentifier={TEAM}\nTimestamp=Oct 10 2026\nCodeDirectory v=20500 size=100 flags=0x10000(runtime) hashes=3+2\n").encode()
@@ -268,8 +250,8 @@ class ReleaseTests(unittest.TestCase):
 
     def test_layout_checks_actual_binary_name_identifier_version_privacy_helpers_and_architecture(self):
         with patch.object(release, "command", side_effect=self.signed):
-            self.assertEqual(release.layout(self.app, "1.0.0", "MinutesOn"), (self.capture, self.embedding, self.diarization))
-        self.assertEqual(sum("-archs" in argv for argv in self.calls), 4)
+            self.assertEqual(release.layout(self.app, "1.0.0", "MinutesOn"), (self.capture, self.diarization))
+        self.assertEqual(sum("-archs" in argv for argv in self.calls), 3)
         info_path = self.app / "Contents/Info.plist"
         original = release.read_plist(info_path)
         for key, value in [("CFBundleIdentifier", "jp.mon.desktop.qa"), ("CFBundleExecutable", "mon"),
@@ -284,15 +266,15 @@ class ReleaseTests(unittest.TestCase):
         self.plist(info_path, original)
         with patch.object(release, "command", return_value=(b"x86_64 arm64", b"")), self.assertRaises(ValueError):
             release.layout(self.app, "1.0.0", "MinutesOn")
-        self.embedding.chmod(0o644)
+        self.diarization.chmod(0o644)
         with patch.object(release, "command", side_effect=self.signed), self.assertRaises(ValueError):
             release.layout(self.app, "1.0.0", "MinutesOn")
 
     def test_layout_rejects_missing_and_linked_helper(self):
         for linked in [False, True]:
-            self.embedding.unlink(missing_ok=True)
+            self.diarization.unlink(missing_ok=True)
             if linked:
-                self.embedding.symlink_to(self.app / "Contents/MacOS/mon-desktop")
+                self.diarization.symlink_to(self.app / "Contents/MacOS/mon-desktop")
             with self.subTest(linked=linked), patch.object(release, "command") as command, self.assertRaises(ValueError):
                 release.layout(self.app, "1.0.0", "MinutesOn")
             command.assert_not_called()
@@ -335,13 +317,13 @@ class ReleaseTests(unittest.TestCase):
 
     def test_notary_requires_accepted_response_and_explicit_profile_not_environment_secrets(self):
         with patch.object(release, "command", return_value=(json.dumps({"status": "Accepted", "id": REQUEST}).encode(), b"")) as command:
-            self.assertEqual(release.notarize(self.embedding, "my-profile"), REQUEST)
+            self.assertEqual(release.notarize(self.diarization, "my-profile"), REQUEST)
         self.assertIn("--keychain-profile", command.call_args.args[0])
         self.assertIn("my-profile", command.call_args.args[0])
         for response in [b'{"status":"Invalid","id":"request"}', b'{"status":"In Progress","id":"request"}',
                          b'{"status":"Accepted"}', b'{"status":"Accepted","id":"not-a-request"}', b'[]', b'{}', b'not-json']:
             with self.subTest(response=response), patch.object(release, "command", return_value=(response, b"")), self.assertRaises(ValueError):
-                release.notarize(self.embedding, "my-profile")
+                release.notarize(self.diarization, "my-profile")
 
     def test_cli_requires_one_explicit_mode_and_missing_credentials_do_not_print_secrets(self):
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
@@ -399,7 +381,7 @@ class ReleaseTests(unittest.TestCase):
     def test_sign_only_pipeline_is_inside_out_creates_new_dmg_and_never_uploads_staples_or_launches(self):
         output, result = self.pipeline()
         signs = [argv for argv in self.calls if "--sign" in argv]
-        self.assertEqual([Path(argv[-1]).name for argv in signs], ["whisper-cli", *release.WORKER_NAMES, "MONCaptureProbe.app", "mon-speaker-embedding", "mon-diarization-helper", "MinutesOn.app", "MinutesOn_1.0.0_aarch64.dmg"])
+        self.assertEqual([Path(argv[-1]).name for argv in signs], [*release.WORKER_NAMES, "MONCaptureProbe.app", "mon-diarization-helper", "MinutesOn.app", "MinutesOn_1.0.0_aarch64.dmg"])
         creation = next(argv for argv in self.calls if "--destination" in argv)
         self.assertEqual(creation[creation.index("--product-name") + 1], "MinutesOn")
         self.assertEqual(result["productName"], "MinutesOn")
@@ -410,25 +392,12 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual([result[key] for key in ["gatekeeper", "licenseReview", "manualUpdate"]], ["not_verified"] * 3)
         self.assertEqual(result["dependencyNotices"]["state"], "collected_not_reviewed")
         self.assertEqual(result["dependencyNotices"]["missingNoticeTexts"], ["synthetic"])
-        self.assertEqual(result["asrRuntime"]["state"], "packaged_onboarding_unverified")
-        self.assertEqual(result["asrRuntime"]["runtimeSigning"], "developer_id_signed")
-        self.assertEqual(result["asrRuntime"]["developerIdSigning"], "verified")
-        self.assertEqual(result["asrRuntime"]["standaloneNotarization"], "not_verified")
         self.assertEqual(result["dmgSha256"], release.digest(output / result["dmg"]))
         self.assertEqual(json.loads((output / "build-result.json").read_text()), result)
         self.assertEqual((output / "image-source/Applications").readlink(), Path("/Applications"))
         self.assertNotIn("secret", (output / "build-result.json").read_text())
         self.assertFalse(Path(result["buildCache"]).exists())
         self.assertFalse(result["buildCacheRetained"])
-        self.assertEqual([p.name for p in output.iterdir() if p.name.startswith("mon-asr-")], [])
-        runtime = release.asr_module()
-        original, old_files = runtime.package_contents(self.app / "Contents/Resources/asr-runtime")
-        sealed, files = runtime.package_contents(output / "MinutesOn.app/Contents/Resources/asr-runtime")
-        self.assertEqual(original["runtimeSigning"], "ad_hoc_only")
-        self.assertEqual(sealed["signingTeamId"], TEAM)
-        self.assertNotEqual(files["bin/whisper-cli"], old_files["bin/whisper-cli"])
-        self.assertEqual(sealed["files"][1:], original["files"][1:])
-        self.assertNotEqual(sealed["archive"]["sha256"], original["archive"]["sha256"])
 
     def test_explicit_notary_pipeline_staples_app_before_dmg_and_never_rebuilds_accepted_dmg(self):
         _, result = self.pipeline("existing-explicit-profile")
@@ -537,12 +506,6 @@ class ReleaseTests(unittest.TestCase):
         self.assertFalse(any("--sign" in argv or "notarytool" in argv for argv in self.calls))
         self.assertFalse((self.root / "distribution/build-result.json").exists())
 
-    def test_asr_resource_verification_does_not_claim_inner_cli_signed_or_notarized(self):
-        proof = release.verify_asr_runtime(self.app)
-        self.assertEqual(proof["runtimeSigning"], "ad_hoc_only")
-        self.assertEqual(proof["developerIdSigning"], "not_verified")
-        self.assertEqual(proof["nativeOnboarding"], "not_verified")
-
     def test_changed_worker_refuses_release_before_any_signing(self):
         binary = self.app / "Contents/Resources/inference-runtime/mon-whisper-worker"
         binary.write_bytes(binary.read_bytes() + b"changed")
@@ -553,7 +516,7 @@ class ReleaseTests(unittest.TestCase):
     def test_worker_index_cannot_reference_a_path_outside_resources(self):
         index = self.app / "Contents/Resources/inference-runtime/runtime-index.json"
         entries = json.loads(index.read_text())
-        entries[0]["name"] = "../mon-speaker-embedding"
+        entries[0]["name"] = "../mon-diarization-helper"
         index.write_text(json.dumps(entries))
         with self.assertRaises(ValueError):
             release.verify_inference_runtime(self.app)
@@ -567,68 +530,6 @@ class ReleaseTests(unittest.TestCase):
                 index.write_text(json.dumps(entries))
                 with self.assertRaisesRegex(ValueError, "whole-input capability"):
                     release.verify_inference_runtime(self.app)
-
-    def test_changed_asr_archive_refuses_release_before_sign_or_upload(self):
-        archive = self.app / "Contents/Resources/asr-runtime/whisper-runtime.tar"
-        archive.write_bytes(archive.read_bytes() + b"changed")
-        with self.assertRaises(ValueError):
-            self.pipeline()
-        self.assertFalse(any("--sign" in argv or "notarytool" in argv for argv in self.calls))
-        self.assertFalse((self.root / "distribution/build-result.json").exists())
-
-    def test_asr_signing_failure_never_signs_outer_app_or_uploads_or_changes_source_package(self):
-        source = self.app / "Contents/Resources/asr-runtime/whisper-runtime.tar"
-        before = source.read_bytes()
-        original = self.signed
-        def refuse(argv, **kwargs):
-            if "--sign" in argv and Path(argv[-1]).name == "whisper-cli":
-                raise ValueError("synthetic missing signing key")
-            return original(argv, **kwargs)
-        with patch.object(self, "signed", side_effect=refuse), redirect_stderr(io.StringIO()), self.assertRaises(ValueError):
-            self.pipeline("existing-explicit-profile")
-        self.assertEqual(source.read_bytes(), before)
-        self.assertFalse(any("notarytool" in argv or ("--sign" in argv and argv[-1].endswith("MinutesOn.app")) for argv in self.calls))
-        self.assertFalse((self.root / "distribution/build-result.json").exists())
-
-    def test_asr_metadata_alone_cannot_substitute_for_native_certificate_verification(self):
-        release.asr_module()
-        directory = self.app / "Contents/Resources/asr-runtime"
-        index_path = directory / "runtime-index.json"
-        index = json.loads(index_path.read_text())
-        index.update(runtimeSigning="developer_id_signed", signingTeamId=TEAM)
-        index_path.write_text(json.dumps(index))
-        # Without an expected Team and actual OS checks, the label proves nothing.
-        self.assertEqual(release.verify_asr_runtime(self.app)["developerIdSigning"], "not_verified")
-        def reject_certificate(argv, **kwargs):
-            if "--verify" in argv and "-R" in argv:
-                raise ValueError("native certificate requirement refusal")
-            return self.signed(argv, **kwargs)
-        with patch.object(release, "command", side_effect=reject_certificate), self.assertRaises(ValueError):
-            release.verify_asr_runtime(self.app, TEAM)
-        self.assertTrue(any("--verify" in argv and "--strict" in argv for argv in self.calls))
-        with patch.object(release, "command") as command, self.assertRaises(ValueError):
-            release.verify_asr_runtime(self.app, "KLMNOPQRST")
-        command.assert_not_called()
-
-    def test_asr_signature_refuses_jit_or_library_validation_exceptions(self):
-        def injected_policy(argv, **kwargs):
-            if "--display" in argv and "--entitlements" in argv and Path(argv[-1]).name == "whisper-cli":
-                return plistlib.dumps({"com.apple.security.cs.disable-library-validation": True}), b""
-            return self.signed(argv, **kwargs)
-        with patch.object(release, "command", side_effect=injected_policy), self.assertRaises(ValueError):
-            release.sign_asr_runtime(self.app, IDENTITY, TEAM, self.policy)
-        self.assertEqual(release.verify_asr_runtime(self.app)["runtimeSigning"], "ad_hoc_only")
-
-    def test_asr_final_checks_reject_ad_hoc_fallback_or_changed_archive(self):
-        with self.assertRaises(ValueError):
-            release.verify_asr_runtime(self.app, TEAM)
-        with patch.object(release, "command", side_effect=self.signed):
-            release.sign_asr_runtime(self.app, IDENTITY, TEAM, self.policy)
-        archive = self.app / "Contents/Resources/asr-runtime/whisper-runtime.tar"
-        archive.write_bytes(archive.read_bytes() + b"tampered after signing")
-        with patch.object(release, "command") as command, self.assertRaises(ValueError):
-            release.verify_asr_runtime(self.app, TEAM)
-        command.assert_not_called()
 
 
 if __name__ == "__main__":

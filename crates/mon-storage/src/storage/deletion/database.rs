@@ -65,7 +65,8 @@ pub(in crate::storage) const TARGETS: &[(&str, &str)] = &[
 
 /// 用語辞書の表を持つ schema 42 以前の画像か。schema 43 と現行は持たない。
 fn old_vocabulary_image(db: &Connection) -> bool {
-    crate::storage::schema_45::current_layout(db).is_err()
+    crate::storage::schema_46::current_layout(db).is_err()
+        && crate::storage::schema_45::current_layout(db).is_err()
         && crate::storage::schema_44::current_layout(db).is_err()
         && crate::storage::schema_43::current_layout(db).is_err()
 }
@@ -160,10 +161,10 @@ fn current_schema_for(
     };
     cache
         .get_or_init(|| {
-            use crate::storage::{schema_41, schema_45};
+            use crate::storage::{schema_41, schema_46};
             let expected = Connection::open_in_memory().map_err(|e| e.to_string())?;
             expected
-                .execute_batch(&schema_45::current_sql(layout))
+                .execute_batch(&schema_46::current_sql(layout))
                 .map_err(|e| e.to_string())?;
             let objects = schema(&expected)?;
             let hash = readonly_schema(schema_41::PREVIOUS_VERSION, layout)?
@@ -180,6 +181,7 @@ fn readonly_schema(
 ) -> Result<&'static KnownSchema, String> {
     use crate::storage::{
         schema_40, schema_40::Layout, schema_41, schema_42, schema_43, schema_44, schema_45,
+        schema_46,
     };
     static LF39: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
     static CRLF39: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
@@ -193,7 +195,11 @@ fn readonly_schema(
     static CRLF42: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
     static LF44: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
     static CRLF44: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
+    static LF45: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
+    static CRLF45: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
     let cache = match (version, layout) {
+        (schema_46::PREVIOUS_VERSION, Layout::Lf) => &LF45,
+        (schema_46::PREVIOUS_VERSION, Layout::Crlf) => &CRLF45,
         (schema_45::PREVIOUS_VERSION, Layout::Lf) => &LF44,
         (schema_45::PREVIOUS_VERSION, Layout::Crlf) => &CRLF44,
         (schema_44::PREVIOUS_VERSION, Layout::Lf) => &LF43,
@@ -212,6 +218,7 @@ fn readonly_schema(
         .get_or_init(|| {
             let expected = Connection::open_in_memory().map_err(|e| e.to_string())?;
             let sql = match version {
+                schema_46::PREVIOUS_VERSION => Ok(schema_45::current_sql(layout)),
                 schema_45::PREVIOUS_VERSION => Ok(schema_44::current_sql(layout)),
                 schema_44::PREVIOUS_VERSION => Ok(schema_43::current_sql(layout)),
                 schema_43::PREVIOUS_VERSION => Ok(schema_42::current_sql(layout)),
@@ -224,7 +231,8 @@ fn readonly_schema(
                 .map_err(|e| e.to_string())?;
             let objects = schema(&expected)?;
             let hash = match version {
-                schema_45::PREVIOUS_VERSION
+                schema_46::PREVIOUS_VERSION
+                | schema_45::PREVIOUS_VERSION
                 | schema_44::PREVIOUS_VERSION
                 | schema_43::PREVIOUS_VERSION
                 | schema_42::PREVIOUS_VERSION => {
@@ -261,12 +269,12 @@ fn inspect_schema(db: &Connection) -> Result<&'static KnownSchema, String> {
     {
         return Err("削除対象DBに未対応の一時オブジェクトがあります".into());
     }
-    let expected = match crate::storage::schema_45::current_layout(db) {
+    let expected = match crate::storage::schema_46::current_layout(db) {
         Ok(layout) => current_schema_for(layout)?,
         Err(original) => {
             // A selected native history/rebinding image is inspected before
             // 読み取り専用の旧イメージを移行前に照合する。
-            let (version, layout) = crate::storage::schema_45::verify_readonly_previous(db)
+            let (version, layout) = crate::storage::schema_46::verify_readonly_previous(db)
                 .map_err(|_| original.to_string())?;
             readonly_schema(version, layout)?
         }

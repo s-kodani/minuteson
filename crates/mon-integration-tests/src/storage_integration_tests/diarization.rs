@@ -284,11 +284,10 @@ pub(super) fn fixture(
     std::fs::write(&cli, b"fixture").unwrap();
     let library = extraction_fixture(root);
     let mut config = SherpaConfig {
-        executable: Fingerprint::capture(
-            &cli,
-            &mon_storage::storage::test_support::never_cancelled,
-        )
-        .unwrap(),
+        executable: Some(
+            Fingerprint::capture(&cli, &mon_storage::storage::test_support::never_cancelled)
+                .unwrap(),
+        ),
         segmentation_model: Fingerprint::capture(
             &segmentation,
             &mon_storage::storage::test_support::never_cancelled,
@@ -326,8 +325,9 @@ pub(super) fn fixture(
             },
         ],
     );
-    config.executable =
-        Fingerprint::capture(&cli, &mon_storage::storage::test_support::never_cancelled).unwrap();
+    config.executable = Some(
+        Fingerprint::capture(&cli, &mon_storage::storage::test_support::never_cancelled).unwrap(),
+    );
     (storage, meeting, config, request)
 }
 
@@ -900,8 +900,9 @@ fn recording_and_exit_pause_kill_and_reap_unfinished_whole_track_without_a_check
     for recording in [false, true] {
         let root = tempfile::tempdir().unwrap();
         let (s, _, mut c, r) = fixture(root.path(), false);
+        let program = c.executable.as_ref().unwrap().path.clone();
         mon_test_worker::install_at(
-            &c.executable.path,
+            &program,
             &[
                 Step::WriteFile {
                     path: root.path().join("child.pid"),
@@ -910,11 +911,13 @@ fn recording_and_exit_pause_kill_and_reap_unfinished_whole_track_without_a_check
                 Step::SleepMs { millis: 30_000 },
             ],
         );
-        c.executable = Fingerprint::capture(
-            &c.executable.path,
-            &mon_storage::storage::test_support::never_cancelled,
-        )
-        .unwrap();
+        c.executable = Some(
+            Fingerprint::capture(
+                &program,
+                &mon_storage::storage::test_support::never_cancelled,
+            )
+            .unwrap(),
+        );
         let job = enqueue(&s, r, c);
         s.acquire_local_inference_job().unwrap().unwrap();
         let started = std::time::Instant::now();

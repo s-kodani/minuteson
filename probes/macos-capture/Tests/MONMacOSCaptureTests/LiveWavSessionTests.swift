@@ -84,7 +84,8 @@ final class LiveWavSessionTests: XCTestCase {
     }
     let base: Int64 = 5_000_000_000
     for index in 0..<4200 {
-      try append(writer, lane: "system", value: 6000, frames: 1, start: base + Int64(index) * 62_500)
+      try append(
+        writer, lane: "system", value: 6000, frames: 1, start: base + Int64(index) * 62_500)
     }
     let resumed = base + 4200 * 62_500
     for lane in ["microphone", "system"] {
@@ -205,7 +206,8 @@ final class LiveWavSessionTests: XCTestCase {
     let bins = try XCTUnwrap(writer.waveformSnapshot()).systemBins
     XCTAssertEqual(bins.count, 16)
     XCTAssertEqual([0, 1, 9].map { bins[$0] }, [-1, -2, -1], "\(bins)")
-    XCTAssertEqual([2, 3, 5, 6, 7, 11, 12, 14, 15].map { bins[$0] }, Array(repeating: -2, count: 9), "\(bins)")
+    XCTAssertEqual(
+      [2, 3, 5, 6, 7, 11, 12, 14, 15].map { bins[$0] }, Array(repeating: -2, count: 9), "\(bins)")
     XCTAssertTrue([4, 8, 10, 13].allSatisfy { bins[$0] > 0 }, "\(bins)")
   }
 
@@ -231,7 +233,8 @@ final class LiveWavSessionTests: XCTestCase {
   /// 時刻の検査で除かれる PCM の開始までは、合成処理の位置を進めない。
   func testExtendingQuietDoesNotChangeTheSavedWav() throws {
     let base = try XCTUnwrap(PCMInputLevel.nowNanoseconds())
-    func record(continuesQuiet: Bool) throws -> (wav: Data, receipts: [NSDictionary], quiet: Int64) {
+    func record(continuesQuiet: Bool) throws -> (wav: Data, receipts: [NSDictionary], quiet: Int64)
+    {
       let root = try directory()
       defer { try? FileManager.default.removeItem(at: root) }
       let writer = try LiveWavSession(
@@ -411,7 +414,8 @@ final class LiveWavSessionTests: XCTestCase {
     let root = try directory()
     defer { try? FileManager.default.removeItem(at: root) }
     let commits = RawSegmentCommitWorker()
-    let writer = try LiveWavSession(output: root, owner: UUID().uuidString.lowercased(), commits: commits)
+    let writer = try LiveWavSession(
+      output: root, owner: UUID().uuidString.lowercased(), commits: commits)
     for lane in ["microphone", "system"] {
       try append(writer, lane: lane, value: 3000, frames: 64_000, start: 1_000_000_000)
     }
@@ -458,7 +462,8 @@ final class LiveWavSessionTests: XCTestCase {
     let start: Int64 = 1_000_000_000
     try input.enqueue(pcm, observation: .timestamp(start), sourceFrame: 0)
     try input.drainNormalization()
-    let remaining = CaptureCore.maximumStoragePendingNanoseconds
+    let remaining =
+      CaptureCore.maximumStoragePendingNanoseconds
       - commits.pending(lane: "microphone").nanoseconds
     XCTAssertTrue(commits.reserveAcquired(lane: "microphone", nanoseconds: remaining))
     try input.enqueue(pcm, observation: .timestamp(start + 10_000_000), sourceFrame: 480)
@@ -591,7 +596,8 @@ final class LiveWavSessionTests: XCTestCase {
     XCTAssertTrue(writer.snapshot().producerClosed)
     XCTAssertEqual(writer.snapshot().frames, 64_016)
     let wav = try Data(contentsOf: root.appendingPathComponent("recording.wav"))
-    let expected = [Int16](repeating: 10_000, count: 64_000)
+    let expected =
+      [Int16](repeating: 10_000, count: 64_000)
       + [Int16](repeating: 3000, count: 8) + [Int16](repeating: 1000, count: 4) + [0, 0, 0, 0]
     let sampleBytes = expected.map(\.littleEndian).withUnsafeBytes { Data($0) }
     XCTAssertEqual(wav.dropFirst(80), sampleBytes)

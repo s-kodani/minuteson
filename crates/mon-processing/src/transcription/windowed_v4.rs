@@ -63,10 +63,14 @@ impl StartRequest {
     pub fn enqueue(self, storage: &Storage) -> Result<JobSnapshot, String> {
         let engine = AsrConfig {
             backend: None,
-            executable: whisper::Fingerprint::capture(
-                &self.executable_path,
-                &crate::test_support::never_cancelled,
-            )?,
+            executable: (!self.executable_path.as_os_str().is_empty())
+                .then(|| {
+                    whisper::Fingerprint::capture(
+                        &self.executable_path,
+                        &crate::test_support::never_cancelled,
+                    )
+                })
+                .transpose()?,
             model: whisper::Fingerprint::capture(
                 &self.model_path,
                 &crate::test_support::never_cancelled,
@@ -1150,11 +1154,11 @@ mod recognition_policy_tests {
     fn gpu_policy_is_optional_versioned_and_preserves_base_configuration() {
         let base = AsrConfig {
             backend: None,
-            executable: whisper::Fingerprint {
+            executable: Some(whisper::Fingerprint {
                 path: "/cli".into(),
                 size: 1,
                 sha256: "a".repeat(64),
-            },
+            }),
             model: whisper::Fingerprint {
                 path: "/model".into(),
                 size: 1,

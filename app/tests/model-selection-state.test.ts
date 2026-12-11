@@ -54,15 +54,16 @@ test("older transport recipes reuse exact package bytes and display the catalog 
   assert.equal(modelDisplayName(installed, options), qwen.label);
 });
 
-test("minutes models also prepare changed executables instead of reusing weights alone", async () => {
+test("a minutes model installed with the programs of an earlier version is updated, keeping its identity", async () => {
   const option = options.find(o => o.review.manifest.engine === "llama.cpp")!;
-  const { installed, used, profiles } = checkedSelection(option);
-  const changed = structuredClone(option);
-  changed.review.manifest.files.find(file => file.role === "executable")!.expectedHash = "f".repeat(64);
-  changed.review.packageReviewHash = await packageReviewHash(changed.review.manifest);
-  assert.equal(matchesOfficialModel(installed, changed), true);
-  assert.equal(canReuseOfficialModel(installed, changed), false);
-  const choice = modelChoices(installed.engine, [installed], [changed], profiles)[0];
+  assert.ok(!option.review.manifest.files.some(file => ["executable", "runtime_library"].includes(file.role)));
+  const earlier = structuredClone(option);
+  earlier.review.manifest.files.unshift({ relativePath: "llama-completion", role: "executable", expectedSize: 100, expectedHash: "f".repeat(64) });
+  earlier.review.packageReviewHash = await packageReviewHash(earlier.review.manifest);
+  const { installed, used, profiles } = checkedSelection(earlier);
+  assert.equal(matchesOfficialModel(installed, option), true);
+  assert.equal(canReuseOfficialModel(installed, option), false);
+  const choice = modelChoices(installed.engine, [installed], [option], profiles)[0];
   assert.equal(choice.entry, undefined); assert.equal(modelChoiceAction(choice, [installed], used), "update_runtime");
 });
 test("Whisper keeps its model name but prepares the current engine instead of reusing a CPU-only recipe", () => {
@@ -144,7 +145,8 @@ test("Sherpa keeps model identity but reacquires the package with the voice C AP
 test("Mac and Windows reuse complete speech packages across transport-only changes", async () => {
   for (const target of ["macos_aarch64", "windows_x86_64"] as const) {
     for (const engine of ["whisper.cpp", "sherpa-onnx", "asr"] as const) {
-      const option = structuredClone(options.find(o => o.review.manifest.engine === "sherpa-onnx")!);
+      // The Nemotron package is the one with an executable (the library it loads).
+      const option = structuredClone(options.find(o => o.review.manifest.files.some(f => f.role === "executable"))!);
       option.review.manifest.target = target; option.review.manifest.engine = engine;
       if (engine === "asr") option.review.manifest.backend = { id: "sherpa-onnx-transducer", files: { model: "models/segmentation.onnx" } };
       option.review.packageReviewHash = await packageReviewHash(option.review.manifest);

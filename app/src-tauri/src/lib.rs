@@ -31,8 +31,6 @@ use mon_processing::local_engine;
 #[cfg(target_os = "macos")]
 mod macos_menu;
 mod model_application;
-#[cfg(target_os = "macos")]
-use mon_model_download::model_bundled_runtime;
 mod model_compatibility;
 use mon_model_download::model_download;
 mod model_download_ipc;

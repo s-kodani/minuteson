@@ -268,55 +268,9 @@ pub fn download(
     )
 }
 
-#[cfg(all(test, target_os = "macos"))]
-pub(crate) fn download_with_bundle(
-    staging_root: &Path,
-    bundle_root: &Path,
-    operation_id: &str,
-    recipe: &Recipe,
-    expected_recipe_hash: &str,
-    cancelled: &impl Fn() -> bool,
-    progress: &mut impl FnMut(u64, u64),
-) -> Result<DownloadReceipt, String> {
-    download_with_bundle_reuse(
-        staging_root,
-        bundle_root,
-        None,
-        operation_id,
-        recipe,
-        expected_recipe_hash,
-        cancelled,
-        progress,
-    )
-}
-
-#[cfg(all(test, target_os = "macos"))]
-pub(crate) fn download_with_bundle_reuse(
-    staging_root: &Path,
-    bundle_root: &Path,
-    reusable: Option<(&Path, &[crate::model_placement::CatalogEntry])>,
-    operation_id: &str,
-    recipe: &Recipe,
-    expected_recipe_hash: &str,
-    cancelled: &impl Fn() -> bool,
-    progress: &mut impl FnMut(u64, u64),
-) -> Result<DownloadReceipt, String> {
-    download_macos(
-        staging_root,
-        bundle_root,
-        reusable,
-        operation_id,
-        recipe,
-        expected_recipe_hash,
-        &DownloadControl::uninterrupted(cancelled),
-        progress,
-    )
-}
-
 #[cfg(target_os = "macos")]
 fn download_macos(
     staging_root: &Path,
-    bundle_root: &Path,
     reusable: Option<(&Path, &[crate::model_placement::CatalogEntry])>,
     operation_id: &str,
     recipe: &Recipe,
@@ -324,52 +278,29 @@ fn download_macos(
     control: &DownloadControl<'_>,
     progress: &mut impl FnMut(u64, u64),
 ) -> Result<DownloadReceipt, String> {
-    let cancelled = &|| (control.checkpoint)();
-    check(cancelled)?;
-    if recipe.review()?.recipe_hash != expected_recipe_hash {
-        return Err("同梱モデルの確認した取得定義と一致しません".into());
-    }
-    let mut bundle = if recipe
-        .sources
-        .iter()
-        .any(|source| source.url == crate::model_download_recipe::BUNDLED_WHISPER)
-    {
-        let mut bundle = crate::model_bundled_runtime::Bundle::open(bundle_root)?;
-        bundle.prepare_with_pause(bundle_root, recipe, cancelled, control.paused_time)?;
-        Some(bundle)
-    } else {
-        None
-    };
-    let asr_root = bundle_root
-        .parent()
-        .ok_or("ASR素材の場所がありません")?
-        .join("inference-runtime");
-    if recipe
-        .sources
-        .iter()
-        .any(|s| s.url == crate::model_asr_catalog::URI)
-    {
-        crate::model_asr_catalog::validate(&asr_root, recipe)?;
+    check(&|| (control.checkpoint)())?;
+    // 以前のアプリの定義は、いまは同梱していない実行ファイルを参照する。
+    if recipe.review()?.recipe_hash != expected_recipe_hash || recipe.has_bundled() {
+        return Err(
+            "同梱モデルの準備内容がこのアプリの固定構成と一致しません。再確認してください".into(),
+        );
     }
     let candidates = reusable
         .map(|(root, entries)| reuse::candidates(root, entries, recipe))
+        .unwrap_or_default();
+    let members = reusable
+        .map(|(root, entries)| reuse::archive_members(root, entries, recipe))
         .unwrap_or_default();
     stage_with_control(
         staging_root,
         operation_id,
         recipe,
         expected_recipe_hash,
+        &members,
         control,
         progress,
         &mut |url, size, hash, output, cancelled, report| {
-            if url == crate::model_download_recipe::BUNDLED_WHISPER {
-                bundle
-                    .as_mut()
-                    .ok_or("Whisperの同梱実体を確認できません")?
-                    .fetch_with_pause(url, size, hash, output, cancelled, control.paused_time)
-            } else if url == crate::model_asr_catalog::URI {
-                crate::model_asr_catalog::fetch(&asr_root, size, hash, output, cancelled)
-            } else if let Some(candidate) = candidates.iter().find(|c| c.url == url) {
+            if let Some(candidate) = candidates.iter().find(|c| c.url == url) {
                 candidate.copy(size, hash, output, cancelled, report)
             } else {
                 transfer::fetch_https(url, size, hash, output, control, report)
@@ -423,9 +354,10 @@ pub fn download_platform_with_control(
 ) -> Result<DownloadReceipt, String> {
     #[cfg(target_os = "macos")]
     {
+        // アプリの同梱素材から取り出すファイルがあるのは Windows だけ。
+        let _ = bundle_root;
         download_macos(
             staging_root,
-            bundle_root,
             reusable,
             operation_id,
             recipe,
@@ -441,11 +373,15 @@ pub fn download_platform_with_control(
             .map(|(root, entries)| reuse::candidates(root, entries, recipe))
             .unwrap_or_default();
         crate::windows_runtime::validate_recipe(bundle_root, recipe)?;
+        let members = reusable
+            .map(|(root, entries)| reuse::archive_members(root, entries, recipe))
+            .unwrap_or_default();
         stage_with_control(
             staging_root,
             operation_id,
             recipe,
             expected_recipe_hash,
+            &members,
             control,
             progress,
             &mut |url, size, hash, output, cancelled, report| {
@@ -518,6 +454,7 @@ fn stage(
         operation_id,
         recipe,
         expected_recipe_hash,
+        &[],
         &DownloadControl::uninterrupted(cancelled),
         progress,
         fetch,
@@ -529,6 +466,7 @@ fn stage_with_control(
     operation_id: &str,
     recipe: &Recipe,
     expected_recipe_hash: &str,
+    installed_members: &[reuse::Candidate],
     control: &DownloadControl<'_>,
     progress: &mut impl FnMut(u64, u64),
     fetch: &mut Fetch<'_>,
@@ -586,6 +524,14 @@ fn stage_with_control(
         payload.verify()?;
         if let Some(archive_source) = &source.archive {
             if !archives_seen.insert(&source.url) {
+                continue;
+            }
+            // An installed package already has everything this archive would
+            // supply, so it is copied instead of downloading the archive again.
+            if copy_installed_members(installed_members, &payload, recipe, &source.url, cancelled)?
+            {
+                completed += archive_source.expected_size;
+                progress(completed, transfer_total);
                 continue;
             }
 
@@ -697,6 +643,43 @@ fn stage_with_control(
         ready: false,
     })
 }
+fn copy_installed_members(
+    installed: &[reuse::Candidate],
+    payload: &Directory,
+    recipe: &Recipe,
+    url: &str,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<bool, String> {
+    if !installed.iter().any(|c| c.url == url) {
+        return Ok(false);
+    }
+    for (file, _) in recipe
+        .manifest
+        .files
+        .iter()
+        .zip(&recipe.sources)
+        .filter(|(_, source)| source.url == url)
+    {
+        let member = installed
+            .iter()
+            .find(|c| c.url == url && c.relative == file.relative_path)
+            .ok_or("再利用するモデルファイルが不足しています")?;
+        let (mut output, parent) = payload.create(&file.relative_path)?;
+        member.copy(
+            file.expected_size.ok_or("取得容量がありません")?,
+            file.expected_hash.as_ref().ok_or("取得SHAがありません")?,
+            &mut output,
+            cancelled,
+            &mut |_| {},
+        )?;
+        output
+            .sync_all()
+            .map_err(|_| "ダウンロードファイルを確定できません")?;
+        parent.sync()?;
+        payload.verify()?;
+    }
+    Ok(true)
+}
 fn durable_file(directory: &Directory, relative: &str, bytes: &[u8]) -> Result<(), String> {
     let (mut file, parent) = directory.create(relative)?;
     file.write_all(bytes)
@@ -718,6 +701,10 @@ mod embedded_notice_tests;
 #[path = "model_download/archive_reuse_tests.rs"]
 mod archive_reuse_tests;
 
+#[cfg(test)]
+#[path = "model_download/installed_weights_tests.rs"]
+mod installed_weights_tests;
+
 #[cfg(any(test, feature = "test-support"))]
 pub fn stage_http_fixture(
     root: &Path,
@@ -735,6 +722,7 @@ pub fn stage_http_fixture(
         operation,
         recipe,
         &recipe.hash()?,
+        &[],
         control,
         progress,
         &mut |url, size, hash, file, _, report| {

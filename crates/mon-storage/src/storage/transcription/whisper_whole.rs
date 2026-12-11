@@ -22,7 +22,8 @@ pub const MAX_LOAD_SECONDS: u64 = 120;
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Engine {
-    pub executable: Fingerprint,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executable: Option<Fingerprint>,
     pub model: Fingerprint,
     pub vad_model: Option<Fingerprint>,
     pub vad_options: Option<VadOptions>,

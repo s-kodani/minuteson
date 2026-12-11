@@ -1,5 +1,5 @@
 //! Desktop IPC for the version-fixed download choices. The choices are built in
-//! `mon-model-download`; this module only resolves the app's resource directory.
+//! `mon-model-download`; Windows resolves the app's resource directory here.
 use tauri::{Manager, WebviewWindow};
 
 #[cfg(all(test, windows))]
@@ -22,15 +22,15 @@ pub(crate) fn get_official_model_options(
 }
 
 pub(crate) fn native_options(app: &tauri::AppHandle) -> Result<Vec<OptionView>, String> {
-    let resources = app.path().resource_dir().map_err(|e| e.to_string())?;
     #[cfg(target_os = "macos")]
     {
-        mon_model_download::model_official_catalog::options_with_bundle(
-            &resources.join("asr-runtime"),
-        )
+        // macOS の定義はアプリに埋め込まれていて、同梱のファイルを読まない。
+        let _ = app;
+        mon_model_download::model_official_catalog::options_macos()
     }
     #[cfg(target_os = "windows")]
     {
+        let resources = app.path().resource_dir().map_err(|e| e.to_string())?;
         mon_model_download::model_official_catalog::options_windows(
             &resources.join("windows-runtime"),
         )

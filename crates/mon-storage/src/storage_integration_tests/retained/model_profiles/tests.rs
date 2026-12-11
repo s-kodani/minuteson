@@ -112,7 +112,14 @@ impl Fixture {
         let mut asr = storage.analysis_preferences().unwrap().payload;
         asr.standard = preferences::EnginePreferences {
             backend: None,
-            executable_path: engine.executable.path.to_str().unwrap().into(),
+            executable_path: engine
+                .executable
+                .as_ref()
+                .unwrap()
+                .path
+                .to_str()
+                .unwrap()
+                .into(),
             model_path: engine.model.path.to_str().unwrap().into(),
             vad_model_path: None,
             vad_options: None,

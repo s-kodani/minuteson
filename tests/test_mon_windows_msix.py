@@ -18,10 +18,8 @@ msix = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(msix)
 
 LOOSE_RUNTIME_BINARIES = (
-    "asr/bin/mon-transducer-worker.exe",
-    "llama/llama.dll",
+    "nemo/nemo_speech_asr_c.dll",
     "sherpa/sherpa-onnx-c-api.dll",
-    "whisper/whisper-cli.exe",
 )
 
 
@@ -42,7 +40,7 @@ class StorePackageTests(unittest.TestCase):
             self.put(".cache/windows-runtime/package/" + name + "/worker.dll", b"MZlibrary")
         for name in LOOSE_RUNTIME_BINARIES:
             self.put(".cache/windows-runtime/package/" + name, b"MZbuild input")
-        self.put(".cache/windows-runtime/package/mon-speaker-embedding.pdb", b"debug only")
+        self.put(".cache/windows-runtime/package/mon-diarization-helper.pdb", b"debug only")
         self.put(".cache/windows-runtime/package/workers/worker.pdb", b"debug only")
         for name in msix.LOGOS:
             self.put("app/src-tauri/icons/" + name, (ROOT / "app/src-tauri/icons" / name).read_bytes())
@@ -156,13 +154,9 @@ class StorePackageTests(unittest.TestCase):
         self.assertTrue({
             "windows-runtime/catalog.json",
             "windows-runtime/runtime.tar",
-            "windows-runtime/embedding-index.json",
             "windows-runtime/diarization-index.json",
-            "windows-runtime/mon-speaker-embedding.exe",
             "windows-runtime/mon-diarization-helper.exe",
             "windows-runtime/workers/worker.dll",
-            "windows-runtime/asr/notices/nlohmann-MIT.txt",
-            "windows-runtime/whisper/notices/whisper-MIT.txt",
         } <= names)
         self.assertTrue(names.isdisjoint("windows-runtime/" + name for name in LOOSE_RUNTIME_BINARIES))
         self.assertIn("notices/nlohmann-json-MIT.txt", names)

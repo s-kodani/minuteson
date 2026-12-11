@@ -7,7 +7,7 @@ use sha2::Digest;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::File,
-    io::{Read, Seek, SeekFrom},
+    io::Read,
     path::{Path, PathBuf},
 };
 use tauri::{Manager, WebviewWindow};
@@ -84,10 +84,7 @@ fn paths(resources: &Path, repository: Option<&Path>, target: Target) -> Paths {
                 },
                 Target::Macos => Paths {
                     notices: cache.join("third-party-notices"),
-                    runtime: vec![
-                        cache.join("whisper-metal-runtime/package"),
-                        cache.join("inference-runtime/package"),
-                    ],
+                    runtime: vec![cache.join("inference-runtime/package")],
                     extra_notices: resources.join("notices"),
                 },
             };
@@ -97,10 +94,7 @@ fn paths(resources: &Path, repository: Option<&Path>, target: Target) -> Paths {
         notices: resources.to_path_buf(),
         runtime: match target {
             Target::Windows => vec![resources.join("windows-runtime")],
-            Target::Macos => vec![
-                resources.join("asr-runtime"),
-                resources.join("inference-runtime"),
-            ],
+            Target::Macos => vec![resources.join("inference-runtime")],
         },
         extra_notices: resources.join("notices"),
     }
@@ -217,12 +211,6 @@ fn load(paths: Paths, target: Target) -> Result<Credits, String> {
     }];
     for runtime in &paths.runtime {
         collect_notices(runtime, runtime, 0, false, &mut notices)?;
-        for archive in ["whisper-runtime.tar", "asr-runtime.tar"] {
-            let path = runtime.join(archive);
-            if path.is_file() {
-                tar_notices(&path, &mut notices)?;
-            }
-        }
     }
     if paths.extra_notices.is_dir() {
         collect_notices(
@@ -270,9 +258,7 @@ fn catalog(runtime: &[PathBuf], target: Target) -> Result<Vec<Value>, String> {
                     .map_err(|e| e.to_string())?;
             choices.extend(asr);
             #[cfg(target_os = "macos")]
-            for (name, recipe) in
-                crate::model_bundled_runtime::Bundle::open(&runtime[0])?.recipes()?
-            {
+            for (name, recipe) in mon_model_download::model_whisper_catalog::recipes()? {
                 choices.push(serde_json::json!({"label":format!("Whisper {name}（多言語）"),"recipe":recipe}));
             }
             Ok(choices)
@@ -408,66 +394,6 @@ fn collect_notices(
     }
     Ok(())
 }
-// Read only text members; never unpack or execute the bundled runtimes.
-fn tar_notices(path: &Path, output: &mut Vec<Notice>) -> Result<(), String> {
-    let metadata = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
-    if metadata.file_type().is_symlink() || metadata.len() > 256 * 1024 * 1024 {
-        return Err("同梱通知文アーカイブの形式・容量が不正です".into());
-    }
-    let mut file = File::open(path).map_err(|e| e.to_string())?;
-    let mut position = 0u64;
-    while position + 512 <= metadata.len() {
-        let mut header = [0u8; 512];
-        file.read_exact(&mut header).map_err(|e| e.to_string())?;
-        if header.iter().all(|byte| *byte == 0) {
-            break;
-        }
-        let string = |bytes: &[u8]| {
-            String::from_utf8_lossy(bytes)
-                .trim_end_matches('\0')
-                .trim()
-                .to_string()
-        };
-        let name = string(&header[..100]);
-        let prefix = string(&header[345..500]);
-        let name = if prefix.is_empty() {
-            name
-        } else {
-            format!("{prefix}/{name}")
-        };
-        let size = u64::from_str_radix(&string(&header[124..136]), 8)
-            .map_err(|_| "同梱通知文アーカイブの容量が不正です")?;
-        let next = position
-            .checked_add(512)
-            .and_then(|n| n.checked_add(size.div_ceil(512) * 512))
-            .filter(|end| *end <= metadata.len())
-            .ok_or("同梱通知文アーカイブが途中で終わっています")?;
-        if (header[156] == b'0' || header[156] == 0) && name.starts_with("notices/") {
-            if size > 1024 * 1024 {
-                return Err("同梱通知文が容量上限を超えています".into());
-            }
-            let mut text = String::new();
-            Read::by_ref(&mut file)
-                .take(size)
-                .read_to_string(&mut text)
-                .map_err(|_| "同梱通知文をUTF-8で読めません")?;
-            output.push(Notice {
-                title: format!(
-                    "{}/{name}",
-                    path.file_name().unwrap_or_default().to_string_lossy()
-                ),
-                text,
-            });
-            if output.iter().map(|notice| notice.text.len()).sum::<usize>() > MAX_TOTAL {
-                return Err("クレジット資料の合計容量が上限を超えています".into());
-            }
-        }
-        file.seek(SeekFrom::Start(next))
-            .map_err(|e| e.to_string())?;
-        position = next;
-    }
-    Ok(())
-}
 
 #[cfg(test)]
 mod tests {
@@ -519,16 +445,13 @@ mod tests {
         );
         assert_eq!(
             macos.runtime[0],
-            root.path().join(".cache/whisper-metal-runtime/package")
+            root.path().join(".cache/inference-runtime/package")
         );
         std::fs::write(root.path().join("third-party-inventory.json"), "{}").unwrap();
         let packaged = paths(root.path(), Some(root.path()), Target::Macos);
         assert_eq!(
             packaged.runtime,
-            vec![
-                root.path().join("asr-runtime"),
-                root.path().join("inference-runtime")
-            ]
+            vec![root.path().join("inference-runtime")]
         );
     }
     #[test]

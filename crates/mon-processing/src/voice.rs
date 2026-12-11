@@ -12,10 +12,7 @@ pub fn engine(storage: &Storage) -> Result<SherpaConfig, String> {
     }
     let preferences = storage.diarization_preferences()?;
     let e = preferences.payload.standard;
-    if e.executable_path.is_empty()
-        || e.embedding_model_path.is_empty()
-        || e.segmentation_model_path.is_empty()
-    {
+    if e.embedding_model_path.is_empty() || e.segmentation_model_path.is_empty() {
         return Err("ローカルAI設定で標準プロファイルの話者分離モデルを準備してください".into());
     }
     let engine = e.capture(crate::diarization::sherpa::CaptureMode::Transient, &|| {
@@ -36,10 +33,7 @@ pub fn prepare_execution(
     storage: &Storage,
 ) -> Result<crate::storage::post_analysis::Execution, String> {
     let engine = engine(storage)?;
-    let extractor = crate::diarization::embedding::ExtractorConfig::capture(
-        &crate::diarization::known::helper_path()?,
-        &engine,
-    )?;
+    let extractor = crate::diarization::embedding::ExtractorConfig::capture(&engine)?;
     let managed = storage.prepare_model_selection(
         "standard",
         crate::storage::model_profiles::jobs::Execution::Sherpa(&engine),

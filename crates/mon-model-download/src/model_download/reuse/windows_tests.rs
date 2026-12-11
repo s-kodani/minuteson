@@ -16,7 +16,7 @@ fn fixture() -> (tempfile::TempDir, PathBuf, CatalogEntry, Recipe) {
     let root = Directory::open_existing(&models).unwrap();
     let package_id = uuid::Uuid::new_v4().to_string();
     let package = root.child(&package_id, true).unwrap();
-    let choices: Vec<crate::model_asr_catalog::Choice> = serde_json::from_str(include_str!(
+    let choices: Vec<crate::model_official_catalog::Choice> = serde_json::from_str(include_str!(
         "../../../../../app/model-catalog/asr-transducer.json"
     ))
     .unwrap();

@@ -478,11 +478,7 @@ fn windows_real_speaker_embedding_cpu_and_resident_reuse() {
         .collect::<Vec<_>>();
     libraries.sort();
     let engine = crate::diarization::sherpa::SherpaConfig {
-        executable: Fingerprint::capture(
-            &package.join("sherpa-onnx-offline-speaker-diarization.exe"),
-            &|| false,
-        )
-        .unwrap(),
+        executable: None,
         segmentation_model: asset("segmentation"),
         embedding_model: asset("speaker_embedding"),
         runtime_libraries: libraries
@@ -496,11 +492,7 @@ fn windows_real_speaker_embedding_cpu_and_resident_reuse() {
         min_duration_off_ms: 0,
         backend: None,
     };
-    let extractor = crate::diarization::embedding::ExtractorConfig::capture(
-        &crate::windows_runtime::embedding().unwrap(),
-        &engine,
-    )
-    .unwrap();
+    let extractor = crate::diarization::embedding::ExtractorConfig::capture(&engine).unwrap();
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("声の特徴量 日本語");
     fs::create_dir(&root).unwrap();
@@ -515,15 +507,14 @@ fn windows_real_speaker_embedding_cpu_and_resident_reuse() {
     fs::write(root.join("input.wav"), bytes).unwrap();
     let wave = Fingerprint::capture(&root.join("input.wav"), &|| false).unwrap();
     let mut vectors = Vec::new();
-    for resident in [false, true] {
-        let snapshot = resident.then(|| {
-            crate::local_engine::resident::prepare_installed(&root, "sherpa")
-                .unwrap()
-                .unwrap()
-        });
-        let _scope = crate::local_engine::resident::Scope::enter(&root, snapshot.as_ref()).unwrap();
+    let snapshot = crate::local_engine::resident::prepare_installed(&root, "sherpa")
+        .unwrap()
+        .unwrap();
+    // 同じワーカーでの繰り返しと、起動し直したワーカーで同じ結果になること。
+    for start in 0..2 {
+        let _scope = crate::local_engine::resident::Scope::enter(&root, Some(&snapshot)).unwrap();
         for unit in 0..2 {
-            let path = root.join(format!("{resident}-{unit}"));
+            let path = root.join(format!("{start}-{unit}"));
             fs::create_dir(&path).unwrap();
             let output = crate::diarization::embedding::run(
                 &extractor,
@@ -546,7 +537,10 @@ fn windows_real_speaker_embedding_cpu_and_resident_reuse() {
             .iter()
             .zip(&vectors[0])
             .all(|(a, b)| (a - b).abs() < 1e-5)));
-    eprintln!("CPU native helper and resident extractor produced identical {}-dimensional normalized vectors",vectors[0].len());
+    eprintln!(
+        "resident extractor produced identical {}-dimensional normalized vectors",
+        vectors[0].len()
+    );
 }
 #[test]
 #[ignore = "requires --raw-four-hour-fixture output in MON_WINDOWS_RAW_FIXTURE"]
@@ -740,7 +734,7 @@ fn windows_real_worker_reuses_cpu_model_and_runs_available_vulkan() {
         .unwrap();
     let config = crate::transcription::asr::AsrConfig {
         backend: None,
-        executable: crate::local_engine::resident::resolve(&snapshot, &root).unwrap(),
+        executable: Some(crate::local_engine::resident::resolve(&snapshot, &root).unwrap()),
         model,
         vad_model: None,
         vad_options: None,
@@ -1573,17 +1567,13 @@ fn windows_saved_speech_runs_transcription_diarization_and_minutes() {
     let current = store.load_current_analysis(&meeting.id).unwrap().unwrap();
     assert!(!current.utterances.is_empty());
     let preferences = store.minutes_preferences().unwrap().payload.standard;
+    let capture =
+        |path: &str| crate::local_engine::Fingerprint::capture(Path::new(path), &|| false).unwrap();
     let engine = crate::generation::llama::LlamaConfig {
-        executable: crate::local_engine::Fingerprint::capture(
-            Path::new(&preferences.executable_path),
-            &|| false,
-        )
-        .unwrap(),
-        model: crate::local_engine::Fingerprint::capture(
-            Path::new(&preferences.model_path),
-            &|| false,
-        )
-        .unwrap(),
+        // 以前の版で導入したパッケージだけが実行ファイルを持つ。
+        executable: (!preferences.executable_path.is_empty())
+            .then(|| capture(&preferences.executable_path)),
+        model: capture(&preferences.model_path),
         threads: preferences.threads,
         context_tokens: preferences.context_tokens,
         prediction_tokens: preferences.prediction_tokens,

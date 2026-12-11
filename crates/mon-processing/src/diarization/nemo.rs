@@ -378,6 +378,10 @@ fn attempt(
     let stderr = create(&stderr_path)?;
     let _log_capture = crate::internal_logs::watch_engine(logs, &["stderr.log"], "diarization");
     let mut telemetry = File::open(&stderr_path).map_err(|e| e.to_string())?;
+    let library = config
+        .executable
+        .as_ref()
+        .ok_or("このモデルの実行に必要なライブラリがありません")?;
     let mut parser = LogProgress::default();
     let mut launch = OwnedCommand::for_purpose(helper, mon_native::process::Purpose::Diarization)?;
     let command = &mut launch.command;
@@ -392,7 +396,7 @@ fn attempt(
         .stderr(stderr)
         .args(["--protocol-version", "1", "--library"])
         // The package's "executable" is the engine library the helper loads.
-        .arg(&config.executable.path)
+        .arg(&library.path)
         .arg("--model")
         .arg(&config.segmentation_model.path)
         .arg("--wave")

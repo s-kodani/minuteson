@@ -384,8 +384,8 @@ fn run_track_inner(
         .map_err(|e| e.to_string())?;
     let _log_capture =
         crate::internal_logs::watch_engine(&directory, &["stderr.log"], "diarization");
-    let mut launch = OwnedCommand::for_purpose(
-        &config.executable.path,
+    let mut launch = OwnedCommand::for_resident(
+        config.executable.as_ref(),
         mon_native::process::Purpose::Diarization,
     )?;
     let command = &mut launch.command;

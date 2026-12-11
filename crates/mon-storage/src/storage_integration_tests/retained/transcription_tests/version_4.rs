@@ -133,7 +133,7 @@ fn assert_original_spec(storage: &Storage, meeting: &str, config: &AsrConfig, jo
         "schemaVersion": 4,
         "source": source,
         "engine": {
-            "executable": fingerprint_bytes(&config.executable),
+            "executable": fingerprint_bytes(config.executable.as_ref().unwrap()),
             "model": fingerprint_bytes(&config.model),
             "vadModel": null,
             "threads": 1,

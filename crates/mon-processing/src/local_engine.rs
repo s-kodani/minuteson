@@ -59,9 +59,24 @@ pub struct OwnedCommand {
     #[cfg(target_os = "macos")]
     owner: Option<std::os::unix::net::UnixStream>,
 }
+/// What stands in for the program of a package that has none.
+const RESIDENT_WORKER: &str = "mon-resident-worker";
+
 impl OwnedCommand {
     pub fn new(program: &Path) -> Result<Self, String> {
         Self::for_purpose(program, mon_native::process::Purpose::Inference)
+    }
+    /// A request to the resident worker, which receives only the arguments.
+    /// `program` is what an older package or a test double names; the product
+    /// never starts it.
+    pub fn for_resident(
+        program: Option<&Fingerprint>,
+        purpose: mon_native::process::Purpose,
+    ) -> Result<Self, String> {
+        Self::for_purpose(
+            program.map_or(Path::new(RESIDENT_WORKER), |file| file.path.as_path()),
+            purpose,
+        )
     }
     pub fn for_purpose(
         program: &Path,

@@ -29,14 +29,9 @@ RESCAP = "http://schemas.microsoft.com/appx/manifest/foundation/windows10/restri
 MIN_OS = "10.0.26100.0"
 RUNTIME_FILES = (
     "catalog.json",
-    "embedding-index.json",
     "diarization-index.json",
     "runtime.tar",
-    "mon-speaker-embedding.exe",
     "mon-diarization-helper.exe",
-    "asr/notices/nlohmann-MIT.txt",
-    "whisper/notices/whisper-MIT.txt",
-    "notices/llvm-openmp-20.1.8-LICENSE.txt",
     "notices/microsoft-vc-runtime.txt",
     "notices/native-dll-provenance.json",
 )

@@ -114,7 +114,8 @@ export function assertApplicationPreview(preview: ModelApplicationPreview, entry
     if (change.key === "useGpu" && preview.after.engine === "asr" && change.after === false) continue;
     if (!change.file && JSON.stringify(change.before) !== JSON.stringify(change.after) && !(change.key === "vadOptions" && hasVad && (whisperVadOptions !== undefined || change.before === undefined && sameVadOptions(checkedVadOptions(change.after), { enabled: true, thresholdMilli: 600, minSpeechDurationMs: 300, minSilenceDurationMs: 100, maxSpeechDurationS: 30, speechPadMs: 30, samplesOverlapMs: 100 }))) && !(change.key === "threads" && diarizationThreads !== undefined) && !(change.key === "clusterThresholdMilli" && diarizationClusterThresholdMilli !== undefined)) fail();
     if (tuning && change.file && JSON.stringify(change.before) !== JSON.stringify(change.after)) fail();
-    if (change.file) for (const path of Array.isArray(change.after) ? change.after : change.after === null ? [] : [change.after]) {
+    // 空のexecutablePathは、実行ファイルを持たないパッケージ。
+    if (change.file && !(change.key === "executablePath" && change.after === "")) for (const path of Array.isArray(change.after) ? change.after : change.after === null ? [] : [change.after]) {
       if (typeof path !== "string" || path.length > 4096 || path.includes("\0") || !(/^\//.test(path) || /^[a-z]:[\\/]/i.test(path) || /^\\\\/.test(path))) fail();
     }
   }

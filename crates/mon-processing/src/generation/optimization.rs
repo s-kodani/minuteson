@@ -221,7 +221,7 @@ impl Scope {
             sha256: "a".repeat(64),
         };
         let engine = LlamaConfig {
-            executable: proof.clone(),
+            executable: Some(proof.clone()),
             model: proof,
             threads: 1,
             context_tokens: 32768,
@@ -357,8 +357,8 @@ impl Counter {
             std::fs::File::create(dir.join(name)).map_err(|e| e.to_string())?;
         }
         self.engine.model.verify(&|| false)?;
-        let mut cmd = OwnedCommand::for_purpose(
-            &self.engine.executable.path,
+        let mut cmd = OwnedCommand::for_resident(
+            self.engine.executable.as_ref(),
             mon_native::process::Purpose::Tokenize,
         )?;
         cmd.command
@@ -670,7 +670,7 @@ fn real_token_counter_builds_and_replays_complete_plans() {
     std::fs::create_dir_all(&directory).unwrap();
     std::fs::copy(&worker.path, directory.join(&snapshot.name)).unwrap();
     let engine = LlamaConfig {
-        executable: worker,
+        executable: Some(worker),
         model: Fingerprint::capture(&model, &|| false).unwrap(),
         threads: 2,
         context_tokens: 32768,

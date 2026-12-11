@@ -16,7 +16,7 @@
       "modelName": "pyannote segmentation 3.0 + 3D-Speaker ERes2Net base",
       "modelVersion": "segmentation-3-0+eres2net-base-16k-20261119-SHA-fixed-capi1",
       "quantization": null,
-      "licenseRef": "sherpa-onnx Apache-2.0: https://github.com/k2-fsa/sherpa-onnx/blob/11afbd009a7f8c08f4bcf2fc1b265d0df4670fbf/LICENSE ; segmentation MITは公式配布アーカイブ内。3D-Speaker Apache-2.0: https://github.com/modelscope/3D-Speaker/blob/065629c313eaf1a01c65c640c46d77e61e9607b4/LICENSE ; ONNX Runtime 1.28.2 MIT/ThirdPartyNotices: https://github.com/microsoft/onnxruntime/tree/33ca9628233dc8f002435e868d4c2e9f82766ca1 ; 本文はnoticesに保持。segmentationアーカイブ・内部ファイル・本文SHAは独立算出の照合値で、配布元署名の認証や再配布承認ではない。"
+      "licenseRef": "sherpa-onnx（Apache-2.0）: https://github.com/k2-fsa/sherpa-onnx/blob/11afbd009a7f8c08f4bcf2fc1b265d0df4670fbf/LICENSE ; pyannote segmentation 3.0（MIT） ; 3D-Speaker（Apache-2.0）: https://github.com/modelscope/3D-Speaker/blob/065629c313eaf1a01c65c640c46d77e61e9607b4/LICENSE ; ONNX Runtime 1.28.2（MIT、第三者の通知を含む）: https://github.com/microsoft/onnxruntime/tree/33ca9628233dc8f002435e868d4c2e9f82766ca1 ; ライセンス本文はモデルと一緒に保存されます。"
     },
     "files": [
       {
@@ -123,7 +123,7 @@
       "modelName": "pyannote segmentation 3.0 int8 + 3D-Speaker ERes2Net base",
       "modelVersion": "segmentation-3-0-int8+eres2net-base-16k-20261119-SHA-fixed-capi1",
       "quantization": null,
-      "licenseRef": "sherpa-onnx Apache-2.0: https://github.com/k2-fsa/sherpa-onnx/blob/11afbd009a7f8c08f4bcf2fc1b265d0df4670fbf/LICENSE ; segmentation MITは公式配布アーカイブ内。3D-Speaker Apache-2.0: https://github.com/modelscope/3D-Speaker/blob/065629c313eaf1a01c65c640c46d77e61e9607b4/LICENSE ; ONNX Runtime 1.28.2 MIT/ThirdPartyNotices: https://github.com/microsoft/onnxruntime/tree/33ca9628233dc8f002435e868d4c2e9f82766ca1 ; 本文はnoticesに保持。segmentationアーカイブ・内部ファイル・本文SHAは独立算出の照合値で、配布元署名の認証や再配布承認ではない。"
+      "licenseRef": "sherpa-onnx（Apache-2.0）: https://github.com/k2-fsa/sherpa-onnx/blob/11afbd009a7f8c08f4bcf2fc1b265d0df4670fbf/LICENSE ; pyannote segmentation 3.0（MIT） ; 3D-Speaker（Apache-2.0）: https://github.com/modelscope/3D-Speaker/blob/065629c313eaf1a01c65c640c46d77e61e9607b4/LICENSE ; ONNX Runtime 1.28.2（MIT、第三者の通知を含む）: https://github.com/microsoft/onnxruntime/tree/33ca9628233dc8f002435e868d4c2e9f82766ca1 ; ライセンス本文はモデルと一緒に保存されます。"
     },
     "files": [
       {
@@ -235,7 +235,7 @@
       "modelName": "Qwen3-8B",
       "modelVersion": "7c41481f57cb95916b40956ab2f0b139b296d974",
       "quantization": "Q4_K_M",
-      "licenseRef": "llama.cpp MIT: https://github.com/ggml-org/llama.cpp/blob/edd6e2bbdad5930899a93db8fa73c3b61c7b9bcc/LICENSE ; Qwen3 Apache-2.0: https://huggingface.co/Qwen/Qwen3-8B-GGUF/blob/7c41481f57cb95916b40956ab2f0b139b296d974/LICENSE ; 本文はnoticesに保持。ファイルSHAは固定版の照合値で、配布元署名の認証ではない。"
+      "licenseRef": "llama.cpp（MIT）: https://github.com/ggml-org/llama.cpp/blob/edd6e2bbdad5930899a93db8fa73c3b61c7b9bcc/LICENSE ; Qwen3（Apache-2.0）: https://huggingface.co/Qwen/Qwen3-8B-GGUF/blob/7c41481f57cb95916b40956ab2f0b139b296d974/LICENSE ; ライセンス本文はモデルと一緒に保存されます。"
     },
     "files": [
       {
@@ -264,13 +264,7 @@
       },
       {
         "relativePath": "notices/llama-MIT.txt",
-        "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-        "archive": {
-          "format": "tar",
-          "expectedSize": 16647882,
-          "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-          "memberPath": "llama-b12658/LICENSE"
-        }
+        "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/03813c56e47f6cd7a9b9bc2ad8edcebed88ce342/LICENSE"
       },
       {
         "relativePath": "notices/Qwen-Apache-2.0.txt",
@@ -301,7 +295,7 @@
       "modelName": "Qwen3-4B",
       "modelVersion": "bc640142c66e1fdd12af0bd68f40445458f3869b",
       "quantization": "Q4_K_M",
-      "licenseRef": "llama.cpp MIT: https://github.com/ggml-org/llama.cpp/blob/edd6e2bbdad5930899a93db8fa73c3b61c7b9bcc/LICENSE ; Qwen3 Apache-2.0: https://huggingface.co/Qwen/Qwen3-4B-GGUF/blob/bc640142c66e1fdd12af0bd68f40445458f3869b/LICENSE ; 本文はnoticesに保持。ファイルSHAは固定版の照合値で、配布元署名の認証ではない。"
+      "licenseRef": "llama.cpp（MIT）: https://github.com/ggml-org/llama.cpp/blob/edd6e2bbdad5930899a93db8fa73c3b61c7b9bcc/LICENSE ; Qwen3（Apache-2.0）: https://huggingface.co/Qwen/Qwen3-4B-GGUF/blob/bc640142c66e1fdd12af0bd68f40445458f3869b/LICENSE ; ライセンス本文はモデルと一緒に保存されます。"
     },
     "files": [
       {
@@ -330,13 +324,7 @@
       },
       {
         "relativePath": "notices/llama-MIT.txt",
-        "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-        "archive": {
-          "format": "tar",
-          "expectedSize": 16647882,
-          "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-          "memberPath": "llama-b12658/LICENSE"
-        }
+        "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/03813c56e47f6cd7a9b9bc2ad8edcebed88ce342/LICENSE"
       },
       {
         "relativePath": "notices/Qwen-Apache-2.0.txt",
@@ -367,7 +355,7 @@
       "modelName": "Qwen3.5-4B",
       "modelVersion": "e87f176479d0855a907a41277aca2f8ee7a09523",
       "quantization": "Q4_K_M",
-      "licenseRef": "llama.cpp MIT: https://github.com/ggml-org/llama.cpp/blob/edd6e2bbdad5930899a93db8fa73c3b61c7b9bcc/LICENSE ; Qwen3.5 Apache-2.0: https://huggingface.co/Qwen/Qwen3.5-4B/blob/851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a/LICENSE ; GGUF: https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/tree/e87f176479d0855a907a41277aca2f8ee7a09523 ; 本文はnoticesに保持。ファイルSHAは固定版の照合値で、配布元署名の認証ではない。"
+      "licenseRef": "llama.cpp（MIT）: https://github.com/ggml-org/llama.cpp/blob/edd6e2bbdad5930899a93db8fa73c3b61c7b9bcc/LICENSE ; Qwen3.5（Apache-2.0）: https://huggingface.co/Qwen/Qwen3.5-4B/blob/851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a/LICENSE ; GGUF 変換（Unsloth）: https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/tree/e87f176479d0855a907a41277aca2f8ee7a09523 ; ライセンス本文はモデルと一緒に保存されます。"
     },
     "files": [
       {
@@ -396,13 +384,7 @@
       },
       {
         "relativePath": "notices/llama-MIT.txt",
-        "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-        "archive": {
-          "format": "tar",
-          "expectedSize": 16647882,
-          "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-          "memberPath": "llama-b12658/LICENSE"
-        }
+        "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/03813c56e47f6cd7a9b9bc2ad8edcebed88ce342/LICENSE"
       },
       {
         "relativePath": "notices/Qwen-Apache-2.0.txt",
@@ -433,7 +415,7 @@
       "modelName": "Qwen3.5-9B",
       "modelVersion": "3885219b6810b007914f3a7950a8d1b469d598a5",
       "quantization": "Q4_K_M",
-      "licenseRef": "llama.cpp MIT: https://github.com/ggml-org/llama.cpp/blob/edd6e2bbdad5930899a93db8fa73c3b61c7b9bcc/LICENSE ; Qwen3.5 Apache-2.0: https://huggingface.co/Qwen/Qwen3.5-9B/blob/c202236235762e1c871ad0ccb60c8ee5ba337b9a/LICENSE ; GGUF: https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/tree/3885219b6810b007914f3a7950a8d1b469d598a5 ; 本文はnoticesに保持。ファイルSHAは固定版の照合値で、配布元署名の認証ではない。"
+      "licenseRef": "llama.cpp（MIT）: https://github.com/ggml-org/llama.cpp/blob/edd6e2bbdad5930899a93db8fa73c3b61c7b9bcc/LICENSE ; Qwen3.5（Apache-2.0）: https://huggingface.co/Qwen/Qwen3.5-9B/blob/c202236235762e1c871ad0ccb60c8ee5ba337b9a/LICENSE ; GGUF 変換（Unsloth）: https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/tree/3885219b6810b007914f3a7950a8d1b469d598a5 ; ライセンス本文はモデルと一緒に保存されます。"
     },
     "files": [
       {
@@ -462,13 +444,7 @@
       },
       {
         "relativePath": "notices/llama-MIT.txt",
-        "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-        "archive": {
-          "format": "tar",
-          "expectedSize": 16647882,
-          "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-          "memberPath": "llama-b12658/LICENSE"
-        }
+        "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/03813c56e47f6cd7a9b9bc2ad8edcebed88ce342/LICENSE"
       },
       {
         "relativePath": "notices/Qwen-Apache-2.0.txt",
@@ -493,7 +469,7 @@
       "modelName": "ReazonSpeech-k2-v2（軽量）",
       "modelVersion": "291488c8151be24d7da4bf7af26e533fad96e407",
       "quantization": "int8-fp32",
-      "licenseRef": "ReazonSpeech-k2-v2 / sherpa-onnx: Apache-2.0; ONNX Runtime / Silero VAD / nlohmann-json: MIT. License texts and the official model card are included in notices/.",
+      "licenseRef": "ReazonSpeech-k2-v2・sherpa-onnx（Apache-2.0） ; ONNX Runtime・Silero VAD・nlohmann-json（MIT） ; ライセンス本文と公式のモデルカードはモデルと一緒に保存されます。",
       "backend": {
         "id": "sherpa-onnx-transducer",
         "files": {
@@ -563,6 +539,12 @@
         "role": "notice",
         "expectedSize": 1075,
         "expectedHash": "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b"
+      },
+      {
+        "relativePath": "notices/nlohmann-MIT.txt",
+        "role": "notice",
+        "expectedSize": 2011,
+        "expectedHash": "7233e8200b31f6e3d28f5c2df0e00b3734ccef458ac167ca85140db26b352be8"
       }
     ],
     "sources": [
@@ -605,6 +587,10 @@
       {
         "relativePath": "notices/silero-MIT.txt",
         "url": "https://raw.githubusercontent.com/snakers4/silero-vad/caddb3b7ce1dee88a14d5621a0e9a8fdeb2c2c48/LICENSE"
+      },
+      {
+        "relativePath": "notices/nlohmann-MIT.txt",
+        "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/8642541b255bfb5dc39cd351a178be09013a55d6/vendor/nlohmann/json.hpp"
       }
     ],
     "targets": [
@@ -625,7 +611,7 @@
       "modelName": "ReazonSpeech-k2-v2（FP32）",
       "modelVersion": "291488c8151be24d7da4bf7af26e533fad96e407",
       "quantization": "fp32",
-      "licenseRef": "ReazonSpeech-k2-v2 / sherpa-onnx: Apache-2.0; ONNX Runtime / Silero VAD / nlohmann-json: MIT. License texts and the official model card are included in notices/.",
+      "licenseRef": "ReazonSpeech-k2-v2・sherpa-onnx（Apache-2.0） ; ONNX Runtime・Silero VAD・nlohmann-json（MIT） ; ライセンス本文と公式のモデルカードはモデルと一緒に保存されます。",
       "backend": {
         "id": "sherpa-onnx-transducer",
         "files": {
@@ -695,6 +681,12 @@
         "role": "notice",
         "expectedSize": 1075,
         "expectedHash": "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b"
+      },
+      {
+        "relativePath": "notices/nlohmann-MIT.txt",
+        "role": "notice",
+        "expectedSize": 2011,
+        "expectedHash": "7233e8200b31f6e3d28f5c2df0e00b3734ccef458ac167ca85140db26b352be8"
       }
     ],
     "sources": [
@@ -737,6 +729,10 @@
       {
         "relativePath": "notices/silero-MIT.txt",
         "url": "https://raw.githubusercontent.com/snakers4/silero-vad/caddb3b7ce1dee88a14d5621a0e9a8fdeb2c2c48/LICENSE"
+      },
+      {
+        "relativePath": "notices/nlohmann-MIT.txt",
+        "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/8642541b255bfb5dc39cd351a178be09013a55d6/vendor/nlohmann/json.hpp"
       }
     ],
     "targets": [
@@ -763,7 +759,7 @@
       "modelName": "gemma-4-E4B-it",
       "modelVersion": "bfc15c382204943c3a8fff0c750b94ae2364d7a3",
       "quantization": "Q4_K_M",
-      "licenseRef": "llama.cpp MIT: https://github.com/ggml-org/llama.cpp/blob/8642541b255bfb5dc39cd351a178be09013a55d6/LICENSE ; Model: https://huggingface.co/google/gemma-4-E4B-it/tree/ee0ef6023621cff504d758262d4e04895a5af4a2 ; License text: https://raw.githubusercontent.com/google/gemma_pytorch/014acb7ac4563a5f77c76d7ff98f31b568c16508/LICENSE ; 本文はnoticesに保持。容量・SHAは配布ファイルの照合値で、配布元署名の認証ではない。"
+      "licenseRef": "llama.cpp（MIT）: https://github.com/ggml-org/llama.cpp/blob/8642541b255bfb5dc39cd351a178be09013a55d6/LICENSE ; Gemma 4 E4B: https://huggingface.co/google/gemma-4-E4B-it/tree/ee0ef6023621cff504d758262d4e04895a5af4a2 ; ライセンス（Apache-2.0）: https://raw.githubusercontent.com/google/gemma_pytorch/014acb7ac4563a5f77c76d7ff98f31b568c16508/LICENSE ; ライセンス本文はモデルと一緒に保存されます。"
     },
     "files": [
       {
@@ -792,13 +788,7 @@
       },
       {
         "relativePath": "notices/llama-MIT.txt",
-        "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz",
-        "archive": {
-          "format": "tar",
-          "expectedSize": 16647882,
-          "expectedHash": "39902f26edc23d67819a7a92a5d6e80eb57518ad238619244641d53f99f87b81",
-          "memberPath": "llama-b12658/LICENSE"
-        }
+        "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/03813c56e47f6cd7a9b9bc2ad8edcebed88ce342/LICENSE"
       },
       {
         "relativePath": "notices/Gemma-Apache-2.0.txt",
@@ -824,7 +814,7 @@
       "modelName": "pyannote segmentation 3.0 int8 + NVIDIA TitaNet small",
       "modelVersion": "segmentation-3-0-int8+titanet-small-16k-SHA-fixed-capi1",
       "quantization": null,
-      "licenseRef": "sherpa-onnx Apache-2.0: https://github.com/k2-fsa/sherpa-onnx/blob/11afbd009a7f8c08f4bcf2fc1b265d0df4670fbf/LICENSE ; segmentation MITは公式配布アーカイブ内。NVIDIA TitaNet small 1.19.0: https://catalog.ngc.nvidia.com/orgs/nvidia/nemo/models/titanet_small/1.19.0 （NeMo Toolkit Apache-2.0）。NeMo利用条件原文: https://raw.githubusercontent.com/NVIDIA/NeMo/2331b063d6f0282fa79c32e4e780db6cc7ef19f2/LICENSE ; ONNX変換: sherpa-onnx。ONNX Runtime 1.28.2 MIT/ThirdPartyNotices: https://github.com/microsoft/onnxruntime/tree/33ca9628233dc8f002435e868d4c2e9f82766ca1 ; 本文はnoticesに保持。容量・SHAは配布ファイルの照合値で、配布元署名の認証ではない。"
+      "licenseRef": "sherpa-onnx（Apache-2.0）: https://github.com/k2-fsa/sherpa-onnx/blob/11afbd009a7f8c08f4bcf2fc1b265d0df4670fbf/LICENSE ; pyannote segmentation 3.0（MIT） ; NVIDIA TitaNet small 1.19.0（NeMo Toolkit Apache-2.0、sherpa-onnx で ONNX に変換）: https://catalog.ngc.nvidia.com/orgs/nvidia/nemo/models/titanet_small/1.19.0 ; NeMo のライセンス: https://raw.githubusercontent.com/NVIDIA/NeMo/2331b063d6f0282fa79c32e4e780db6cc7ef19f2/LICENSE ; ONNX Runtime 1.28.2（MIT、第三者の通知を含む）: https://github.com/microsoft/onnxruntime/tree/33ca9628233dc8f002435e868d4c2e9f82766ca1 ; ライセンス本文はモデルと一緒に保存されます。"
     },
     "files": [
       {
@@ -935,7 +925,7 @@
       "modelName": "NVIDIA Nemotron 3 Diarization + NVIDIA TitaNet small",
       "modelVersion": "f667ed73aee5+titanet-small-16k-SHA-fixed",
       "quantization": "q8_0",
-      "licenseRef": "NeMo-Speech.cpp v0.3.1 Apache-2.0と同梱の第三者条件: https://github.com/NVIDIA/NeMo-Speech.cpp/tree/v0.3.1 ; NVIDIA Nemotron 3 Diarization OpenMDW-1.1: https://huggingface.co/nvidia/Nemotron-3-Diarization/tree/f667ed73aee57d40cc39428eb768b4fd87a0a29e ; NVIDIA TitaNet small 1.19.0（NeMo Toolkit Apache-2.0、ONNX変換: sherpa-onnx）: https://catalog.ngc.nvidia.com/orgs/nvidia/nemo/models/titanet_small/1.19.0 ; sherpa-onnx v1.13.8 Apache-2.0、ONNX Runtime 1.28.2 MIT/ThirdPartyNotices。本文はnoticesに保持。容量・SHAは配布ファイルの照合値で、配布元署名の認証ではない。"
+      "licenseRef": "NeMo-Speech.cpp v0.3.1（Apache-2.0、同梱する第三者ソフトウェアの条件を含む）: https://github.com/NVIDIA/NeMo-Speech.cpp/tree/v0.3.1 ; NVIDIA Nemotron 3 Diarization（OpenMDW-1.1）: https://huggingface.co/nvidia/Nemotron-3-Diarization/tree/f667ed73aee57d40cc39428eb768b4fd87a0a29e ; NVIDIA TitaNet small 1.19.0（NeMo Toolkit Apache-2.0、sherpa-onnx で ONNX に変換）: https://catalog.ngc.nvidia.com/orgs/nvidia/nemo/models/titanet_small/1.19.0 ; sherpa-onnx v1.13.8（Apache-2.0） ; ONNX Runtime 1.28.2（MIT、第三者の通知を含む） ; ライセンス本文はモデルと一緒に保存されます。"
     },
     "files": [
       {

@@ -62,13 +62,15 @@ final class CoreAudioCaptureTests: XCTestCase, @unchecked Sendable {
     let samples = try (480..<551).map { try sample(frames: $0) }
     let first = try XCTUnwrap(samples.first)
     let original = source(
-      driver, deliver: { _, buffer in
+      driver,
+      deliver: { _, buffer in
         if buffer.numSamples == 480 {
           entered.signal()
           XCTAssertEqual(release.wait(timeout: .now() + 5), .success)
         }
         events.append("\(ObjectIdentifier(buffer))")
-      }, ended: { _, error in
+      },
+      ended: { _, error in
         XCTAssertEqual(error as? CaptureInputFault, .acquisitionOverload)
         XCTAssertEqual(driver.state.events, ["start-background", "stop"])
         events.append("overload")

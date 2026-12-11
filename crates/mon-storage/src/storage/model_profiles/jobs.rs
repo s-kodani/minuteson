@@ -84,9 +84,13 @@ impl Execution<'_> {
         }
     }
     fn files(&self) -> Vec<(Role, &Fingerprint)> {
+        fn program(file: &Option<Fingerprint>) -> Vec<(Role, &Fingerprint)> {
+            file.iter().map(|f| (Role::Executable, f)).collect()
+        }
         match self {
             Self::Asr(e) => {
-                let mut files = vec![(Role::Executable, &e.executable), (Role::Asr, &e.model)];
+                let mut files = program(&e.executable);
+                files.push((Role::Asr, &e.model));
                 files.extend(e.vad_model.iter().map(|f| (Role::Vad, f)));
                 if let Some(backend) = &e.backend {
                     files.extend(backend.files.iter().map(|(k, f)| {
@@ -103,11 +107,11 @@ impl Execution<'_> {
                 files
             }
             Self::Sherpa(e) => {
-                let mut files = vec![
-                    (Role::Executable, &e.executable),
+                let mut files = program(&e.executable);
+                files.extend([
                     (Role::Segmentation, &e.segmentation_model),
                     (Role::SpeakerEmbedding, &e.embedding_model),
-                ];
+                ]);
                 files.extend(
                     e.runtime_libraries
                         .iter()
@@ -115,7 +119,11 @@ impl Execution<'_> {
                 );
                 files
             }
-            Self::Llama(e, _) => vec![(Role::Executable, &e.executable), (Role::Llm, &e.model)],
+            Self::Llama(e, _) => {
+                let mut files = program(&e.executable);
+                files.push((Role::Llm, &e.model));
+                files
+            }
         }
     }
     fn settings(&self) -> Result<Settings, String> {
@@ -125,10 +133,14 @@ impl Execution<'_> {
                 .map(str::to_owned)
                 .ok_or("モデルパスが不正です".into())
         };
+        // An empty path means that the package has no program of its own.
+        let program = |file: &Option<Fingerprint>| -> Result<String, String> {
+            Ok(file.as_ref().map(path).transpose()?.unwrap_or_default())
+        };
         Ok(match self {
             Self::Asr(e) => {
                 let preferences = preferences::EnginePreferences {
-                    executable_path: path(&e.executable)?,
+                    executable_path: program(&e.executable)?,
                     model_path: path(&e.model)?,
                     vad_model_path: e.vad_model.as_ref().map(path).transpose()?,
                     vad_options: e.vad_options,
@@ -157,7 +169,7 @@ impl Execution<'_> {
             }
             Self::Sherpa(e) => {
                 Settings::Sherpa(diarization_preferences::DiarizationEnginePreferences {
-                    executable_path: path(&e.executable)?,
+                    executable_path: program(&e.executable)?,
                     segmentation_model_path: path(&e.segmentation_model)?,
                     embedding_model_path: path(&e.embedding_model)?,
                     runtime_library_paths: e
@@ -175,7 +187,7 @@ impl Execution<'_> {
             }
             Self::Llama(e, prompt_budget) => {
                 Settings::Llama(minutes_preferences::MinutesEnginePreferences {
-                    executable_path: path(&e.executable)?,
+                    executable_path: program(&e.executable)?,
                     model_path: path(&e.model)?,
                     threads: e.threads,
                     context_tokens: e.context_tokens,
@@ -330,15 +342,21 @@ impl Snapshot {
         cancel: &impl Fn() -> bool,
     ) -> Result<(), String> {
         self.validate(profile, execution)?;
-        let executable = execution.files()[0].1;
+        // Every fixed file sits in the same package folder; any one locates it.
+        let files = execution.files();
+        let (role, proof) = files.first().ok_or("管理モデルは未配置です")?;
         let relative = &self
             .package
             .files
             .iter()
-            .find(|f| f.role == Role::Executable)
-            .ok_or("実行ファイルがありません")?
+            .find(|f| {
+                f.role == *role
+                    && f.actual_hash == proof.sha256
+                    && proof.path.ends_with(&f.relative_path)
+            })
+            .ok_or("管理モデルは未配置です")?
             .relative_path;
-        let mut directory = executable.path.as_path();
+        let mut directory = proof.path.as_path();
         for _ in Path::new(relative).components() {
             directory = directory.parent().ok_or("管理モデルは未配置です")?;
         }
@@ -640,7 +658,12 @@ impl Storage {
             })
         };
         let engine = LlamaConfig {
-            executable: fingerprint(Role::Executable)?,
+            executable: record
+                .files
+                .iter()
+                .any(|f| f.role == Role::Executable)
+                .then(|| fingerprint(Role::Executable))
+                .transpose()?,
             model: fingerprint(Role::Llm)?,
             threads: request.threads,
             context_tokens: request.context_tokens,

@@ -178,15 +178,14 @@ def layout(app, version, product_name):
         raise ValueError("capture helper identity or privacy declarations are missing")
     capture_executable = private_path(capture / "Contents/MacOS/mon-macos-capture")
     private_path(capture / "Contents/Resources/PrivacyInfo.xcprivacy")
-    embedding = private_path(app / "Contents/Resources/mon-speaker-embedding")
     diarization = private_path(app / "Contents/Resources/mon-diarization-helper")
-    for executable in (main_executable, capture_executable, embedding, diarization):
+    for executable in (main_executable, capture_executable, diarization):
         if executable.stat().st_mode & 0o111 == 0:
             raise ValueError("distribution executable has no execute permission")
         architectures, _ = command(["/usr/bin/lipo", "-archs", str(executable)], timeout=30)
         if architectures.strip() != b"arm64":
             raise ValueError("distribution executable is not Apple Silicon arm64 only")
-    return capture, embedding, diarization
+    return capture, diarization
 
 
 def verify_signature(path, team, *, runtime, entitlements=None):
@@ -293,8 +292,8 @@ def verify_notices(app, expected=None):
     return result
 
 
-def asr_module():
-    spec = importlib.util.spec_from_file_location("mon_release_asr_runtime", REPOSITORY / "tools/mon_whisper_runtime.py")
+def worker_helpers():
+    spec = importlib.util.spec_from_file_location("mon_release_worker_helpers", REPOSITORY / "tools/mon_whisper_runtime.py")
     runtime = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(runtime)
     # One supervised command boundary, including Mach-O and signature checks.
@@ -315,7 +314,7 @@ def verify_inference_runtime(app, team=None):
     expected = dict(zip(("whisper", "llama", "sherpa", "asr-transducer"), WORKER_NAMES))
     if {item.get("engine") for item in index} != set(expected):
         raise ValueError("worker index engines differ")
-    runtime = asr_module()
+    runtime = worker_helpers()
     for item in index:
         fields = {"protocol", "engine", "name", "bytes", "sha256"}
         if item["engine"] == "asr-transducer" and item.get("continuousVad") is True:
@@ -350,71 +349,7 @@ def sign_inference_runtime(app, identity, team, policy):
     # Final signed bytes are the identities frozen into future jobs. This runs
     # only in the private release copy, before sealing the enclosing app.
     (root / "runtime-index.json").write_text(json.dumps(index, indent=2) + "\n")
-    spec = importlib.util.spec_from_file_location("mon_release_asr_bundle", REPOSITORY / "tools/mon_asr_bundle.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    module.assemble(root)
     return verify_inference_runtime(app, team)
-
-
-def sign_asr_runtime(app, identity, team, policy):
-    """Reseal the CLI in our copied, not-yet-signed app; never change the cache."""
-    credentials(identity, team, None)
-    runtime = asr_module()
-    directory = private_path(app / "Contents/Resources/asr-runtime", directory=True)
-    with tempfile.TemporaryDirectory(prefix="mon-asr-sign-", dir=app.parent) as temporary:
-        work = Path(temporary)
-        extracted = work / "extracted"
-        extracted.mkdir(mode=0o700)
-        before = runtime.unpack_package(directory, extracted)
-        if before["runtimeSigning"] != "ad_hoc_only":
-            raise ValueError("release preparation must start from the original ad-hoc runtime")
-        binary = extracted / "bin/whisper-cli"
-        runtime.verify_binary(binary)
-        # Static CPU/Metal with embedded shaders; use the normal app policy.
-        sign(binary, identity, team, policy / "main.plist")
-        runtime.verify_binary(binary)
-        package = work / "package"
-        package.mkdir(mode=0o700)
-        after = runtime.package(binary, extracted / "notices/whisper-MIT.txt", package, signing_team=team)
-        if after["files"][1:] != before["files"][1:]:
-            raise ValueError("runtime signing changed the notice or pinned build provenance")
-        # Only the two known resources in our private copy are replaced, before
-        # signing its outer bundle. A failure cannot publish a success result.
-        for name in ("whisper-runtime.tar", "runtime-index.json"):
-            private_path(directory / name)
-            os.replace(private_path(package / name), directory / name)
-    return verify_asr_runtime(app, team)
-
-
-def verify_asr_runtime(app, team=None):
-    """Hash proof; with an explicit Team ID, also check the actual inner CLI.
-
-    Neither an outer app ticket nor JSON metadata proves standalone
-    notarization, Gatekeeper acceptance, native onboarding or license approval.
-    """
-    runtime = asr_module()
-    index = runtime.verify_package(private_path(app / "Contents/Resources/asr-runtime", directory=True))
-    signing = "not_verified"
-    if team is not None:
-        if (not TEAM.fullmatch(team) or index["runtimeSigning"] != "developer_id_signed"
-                or index.get("signingTeamId") != team):
-            raise ValueError("release runtime signing metadata does not match the expected Team ID")
-        with tempfile.TemporaryDirectory(prefix="mon-asr-verify-", dir=app.parent) as temporary:
-            extracted = Path(temporary)
-            checked = runtime.unpack_package(app / "Contents/Resources/asr-runtime", extracted)
-            if checked != index:
-                raise ValueError("runtime package changed during signature verification")
-            binary = extracted / "bin/whisper-cli"
-            runtime.verify_binary(binary)
-            verify_signature(binary, team, runtime=True,
-                             entitlements=REPOSITORY / "app/src-tauri/release-entitlements/main.plist")
-        signing = "verified"
-    return {"state": "packaged_onboarding_unverified", "engineVersion": index["engineVersion"],
-            "sourceCommit": index["sourceCommit"], "archiveSha256": index["archive"]["sha256"],
-            "archiveBytes": index["archive"]["bytes"], "runtimeSigning": index["runtimeSigning"],
-            "developerIdSigning": signing, "standaloneNotarization": "not_verified",
-            "nativeOnboarding": "not_verified", "licenseReview": "not_verified"}
 
 
 def prepared_receipt(prepared):
@@ -475,7 +410,6 @@ def prepare(output, environment):
     app = cache / "release/bundle/macos" / (config["productName"] + ".app")
     layout(app, config["version"], config["productName"])
     notices = verify_notices(app)
-    verify_asr_runtime(app)
     verify_inference_runtime(app)
     archive = output / "prepared-app.zip"
     command(["/usr/bin/ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", str(app), str(archive)], timeout=300)
@@ -538,16 +472,13 @@ def build(output, identity, team, profile, environment, prepared=None):
         layout(built, version, product_name)
         app = output / bundle_name
         command(["/usr/bin/ditto", str(built), str(app)], timeout=120)
-        capture, embedding, diarization = layout(app, version, product_name)
+        capture, diarization = layout(app, version, product_name)
         verify_notices(app) if prepared is None else verify_notices(app, receipt["notices"])
-        verify_asr_runtime(app)
         verify_inference_runtime(app)
         started = time.monotonic()
-        sign_asr_runtime(app, identity, team, policy)
         sign_inference_runtime(app, identity, team, policy)
         sign(capture, identity, team, policy / "capture.plist")
-        sign(embedding, identity, team, policy / "embedding.plist")
-        # Both helpers load libraries from a downloaded model package.
+        # The helper loads libraries from a downloaded model package.
         sign(diarization, identity, team, policy / "embedding.plist")
         sign(app, identity, team, policy / "main.plist")
         timings["signAndVerifySeconds"] = round(time.monotonic() - started, 3)
@@ -575,12 +506,11 @@ def build(output, identity, team, profile, environment, prepared=None):
             command(["/usr/bin/xcrun", "stapler", "validate", str(dmg)], timeout=180)
         # Reverify the signed components after stapling. A valid signature or
         # accepted ticket does not prove GUI, Gatekeeper, model or update QA.
-        for path, policy_file in ((capture, "capture.plist"), (embedding, "embedding.plist"),
-                                  (diarization, "embedding.plist"), (app, "main.plist")):
+        for path, policy_file in ((capture, "capture.plist"), (diarization, "embedding.plist"),
+                                  (app, "main.plist")):
             verify_signature(path, team, runtime=True, entitlements=policy / policy_file)
         verify_signature(dmg, team, runtime=False)
         dependency_notices = verify_notices(app) if prepared is None else verify_notices(app, receipt["notices"])
-        asr_runtime = verify_asr_runtime(app, team)
         verify_inference_runtime(app, team)
         updater_assets = updater.create(app, version, dict(environment)) if profile else []
         # Only this newly-created cache is reclaimed, after all owned commands
@@ -595,7 +525,6 @@ def build(output, identity, team, profile, environment, prepared=None):
                   "notaryRequestIds": requests, "runtimeQA": "not_verified", "gatekeeper": "not_verified",
                   "licenseReview": "not_verified", "manualUpdate": "not_verified", "distributionReady": False,
                   "dependencyNotices": dependency_notices,
-                  "asrRuntime": asr_runtime,
                   "updaterPublicKey": updater_key,
                   "updaterFiles": {asset.name: digest(asset) for asset in updater_assets},
                   "timings": timings, "buildCache": str(cache), "buildCacheRetained": False}

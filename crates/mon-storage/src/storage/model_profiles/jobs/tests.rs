@@ -12,6 +12,12 @@ use mon_models::{engine::asr::BackendBinding, manifest::TRANSDUCER};
 // 試験と Windows x86_64 の再エクスポート（asr_test_fixture）だけが使う。それ以外の構成では未使用。
 #[cfg_attr(not(any(test, all(windows, target_arch = "x86_64"))), allow(dead_code))]
 pub fn fixture(choice: usize, target: Target) -> (Snapshot, AsrConfig) {
+    // 確認専用の実行ファイルを置いていた版で準備したパッケージ。
+    fixture_with(choice, target, true)
+}
+
+#[cfg_attr(not(any(test, all(windows, target_arch = "x86_64"))), allow(dead_code))]
+fn fixture_with(choice: usize, target: Target, program: bool) -> (Snapshot, AsrConfig) {
     let catalog: Value = serde_json::from_str(include_str!(
         "../../../../../../app/model-catalog/asr-transducer.json"
     ))
@@ -25,12 +31,11 @@ pub fn fixture(choice: usize, target: Target) -> (Snapshot, AsrConfig) {
         expected_size: Some(path.len() as u64),
         expected_hash: Some(digest(&path).unwrap()),
     };
-    manifest
-        .files
-        .insert(0, file("bin/worker", Role::Executable));
-    manifest
-        .files
-        .push(file("notices/nlohmann-MIT.txt", Role::Notice));
+    if program {
+        manifest
+            .files
+            .insert(0, file("bin/worker", Role::Executable));
+    }
     if target == Target::WindowsX86_64 {
         manifest.files.retain(|f| f.role != Role::RuntimeLibrary);
         for path in [
@@ -100,7 +105,7 @@ pub fn fixture(choice: usize, target: Target) -> (Snapshot, AsrConfig) {
     };
     let role = |role| proof(package.files.iter().find(|f| f.role == role).unwrap());
     let config = AsrConfig {
-        executable: role(Role::Executable),
+        executable: program.then(|| role(Role::Executable)),
         model: role(Role::Asr),
         vad_model: Some(role(Role::Vad)),
         vad_options: None,
@@ -164,14 +169,16 @@ fn a_saved_check_may_name_the_current_or_the_earlier_thread_count_only() {
 #[test]
 fn managed_asr_catalog_snapshots_accept_implicit_libraries_and_notices() {
     for target in [Target::MacosAarch64, Target::WindowsX86_64] {
-        for choice in 0..2 {
-            let (snapshot, config) = fixture(choice, target);
+        for (choice, program) in [(0, true), (0, false), (1, true), (1, false)] {
+            let (snapshot, config) = fixture_with(choice, target, program);
             snapshot
                 .validate("standard", &Execution::Asr(&config))
                 .unwrap();
             let mut portable = config.clone();
-            for proof in [&mut portable.executable, &mut portable.model]
-                .into_iter()
+            for proof in portable
+                .executable
+                .iter_mut()
+                .chain([&mut portable.model])
                 .chain(portable.vad_model.iter_mut())
                 .chain(portable.backend.as_mut().unwrap().files.values_mut())
             {
@@ -232,7 +239,18 @@ fn managed_asr_catalog_snapshots_accept_implicit_libraries_and_notices() {
 
 #[test]
 fn managed_asr_verification_still_checks_implicit_libraries_and_notices() {
-    let (mut snapshot, mut config) = fixture(1, Target::current().unwrap());
+    check_implicit_files(true);
+}
+
+// 実行ファイルのないパッケージでも、同じ範囲を照合する。
+#[test]
+fn managed_asr_verification_without_a_program_checks_the_whole_package() {
+    check_implicit_files(false);
+}
+
+#[cfg(test)]
+fn check_implicit_files(program: bool) {
+    let (mut snapshot, mut config) = fixture_with(1, Target::current().unwrap(), program);
     // The product's application data grants no one else the right to write.
     let temp = mon_native::test_support::private_tempdir();
     let directory = temp
@@ -276,16 +294,14 @@ fn managed_asr_verification_still_checks_implicit_libraries_and_notices() {
         serde_json::to_vec(&snapshot.package.manifest).unwrap(),
     )
     .unwrap();
-    let previous = config
+    let previous = std::env::current_dir()
+        .unwrap()
+        .join("models")
+        .join(&snapshot.package.package_id);
+    for proof in config
         .executable
-        .path
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_owned();
-    for proof in [&mut config.executable, &mut config.model]
-        .into_iter()
+        .iter_mut()
+        .chain([&mut config.model])
         .chain(config.vad_model.iter_mut())
         .chain(config.backend.as_mut().unwrap().files.values_mut())
     {

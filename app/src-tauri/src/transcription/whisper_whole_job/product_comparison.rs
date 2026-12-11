@@ -94,7 +94,7 @@ fn whisper_whole_product_comparison() {
     let model_hash = model.sha256.clone();
     let vad_hash = vad.as_ref().map(|p| p.sha256.clone());
     let engine = AsrConfig {
-        executable: executable.clone(),
+        executable: Some(executable.clone()),
         model,
         vad_model: vad,
         vad_options: Some(options),
