@@ -46,11 +46,29 @@ static int diarize(std::map<std::string,std::string> &o) {
     for (int i=0;i<count;++i) printf("%.3f -- %.3f speaker_%02d\n",segments.get()[i].start,segments.get()[i].end,segments.get()[i].speaker);
     return 0;
 }
+// ONNX Runtime's memory pattern takes a second block when an input length repeats
+// and keeps it beside the memory of the first run: about 150 MiB more for a 30 s
+// window, while results and speed are the same without it (#385). The pinned
+// sherpa-onnx accepts this setting only in a file named by the provider string,
+// which it reads while creating the session. The worker has no temporary
+// directory of its own, so the file lives in the unit directory until then.
+struct ExtractorSettings {
+    std::filesystem::path path=mon_log_path(mon_unit_directory,"extractor-session.config");
+    ExtractorSettings() {
+        std::ofstream file(path,std::ios::binary);
+        file << "EnableMemPattern=0\n";
+        file.close();
+        if (!file) throw std::runtime_error("cannot write extractor settings");
+    }
+    ~ExtractorSettings() { std::error_code ignored; std::filesystem::remove(path,ignored); }
+    std::string provider() const { const auto text=path.u8string(); return "cpu:"+std::string(text.begin(),text.end()); }
+};
 static int embedding(std::map<std::string,std::string> &o) {
     load(o.at("--library"));
     const std::string key=o.at("--model")+":"+o.at("--threads");
     if (!extractor) {
-        SherpaOnnxSpeakerEmbeddingExtractorConfig c{}; c.model=o.at("--model").c_str(); c.num_threads=std::stoi(o.at("--threads")); c.provider="cpu";
+        const ExtractorSettings settings; const std::string provider=settings.provider();
+        SherpaOnnxSpeakerEmbeddingExtractorConfig c{}; c.model=o.at("--model").c_str(); c.num_threads=std::stoi(o.at("--threads")); c.provider=provider.c_str();
         extractor=API(SherpaOnnxCreateSpeakerEmbeddingExtractor)(&c); if (!extractor) return 3;
         extractor_key=key; fprintf(stderr,"mon_model_load: extractor=1\n");
     } else if (key!=extractor_key) throw std::runtime_error("extractor configuration changed");
