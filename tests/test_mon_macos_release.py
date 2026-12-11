@@ -180,7 +180,7 @@ class ReleaseTests(unittest.TestCase):
             if engine == "whisper":
                 entries[-1]["whisperWholeInput"] = 2
         self.file(workers / "runtime-index.json", json.dumps(entries).encode())
-        for name in ("whisper-MIT.txt", "llama-MIT.txt", "nlohmann-MIT.txt", "sherpa-Apache-2.0.txt", "build-info.json"):
+        for name in ("whisper-MIT.txt", "llama-MIT.txt", "nlohmann-MIT.txt", "sherpa-Apache-2.0.txt", "onnxruntime-MIT.txt", "build-info.json"):
             self.file(workers / name)
         self.policy = release.REPOSITORY / "app/src-tauri/release-entitlements"
 
@@ -512,6 +512,13 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.pipeline()
         self.assertFalse(any("--sign" in argv for argv in self.calls))
+
+    def test_workers_without_the_onnxruntime_license_are_rejected(self):
+        with patch.object(release, "command", side_effect=self.signed):
+            release.verify_inference_runtime(self.app)
+            (self.app / "Contents/Resources/inference-runtime/onnxruntime-MIT.txt").unlink()
+            with self.assertRaises(ValueError):
+                release.verify_inference_runtime(self.app)
 
     def test_worker_index_cannot_reference_a_path_outside_resources(self):
         index = self.app / "Contents/Resources/inference-runtime/runtime-index.json"

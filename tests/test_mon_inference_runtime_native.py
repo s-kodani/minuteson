@@ -7,6 +7,7 @@ the same engine versions, used only as the baseline. MON does not ship them.
 MON_RESIDENT_WHISPER_MODEL / MON_RESIDENT_WHISPER_CLI
 MON_RESIDENT_LLAMA_MODEL / MON_RESIDENT_LLAMA_CLI (Qwen 3 regression)
 MON_RESIDENT_SHERPA_ROOT: package with bin/, models/, lib/
+MON_RESIDENT_TITANET_MODEL: optional TitaNet small embedding model, run with the libraries above
 MON_RESIDENT_VAD_MODEL: optional pinned Silero VAD model
 MON_RESIDENT_METAL: opt into actual Metal GPU tests
 MON_RESIDENT_VULKAN: opt into the Windows Vulkan memory-estimator test
@@ -27,6 +28,8 @@ import unittest
 import wave
 
 REPORT = []
+# What the sherpa worker logs when the feature extractor got its own arena.
+ARENA_REGISTERED = 'mon_extractor_arena: registered first_block_mib=256\n'
 
 
 @unittest.skipUnless(os.environ.get('MON_RESIDENT_RUNTIME') and os.environ.get('MON_RESIDENT_LLAMA_MODEL'),
@@ -386,40 +389,147 @@ class NativeResident(unittest.TestCase):
         self.test_llama_schema_seed_and_context_reset()
 
 
+    def sherpa_args(self, directory, speakers=-1):
+        package = Path(os.environ['MON_RESIDENT_SHERPA_ROOT'])
+        return [f'--segmentation.pyannote-model={package}/models/segmentation.onnx',f'--embedding.model={package}/models/embedding.onnx','--segmentation.num-threads=2','--embedding.num-threads=2','--segmentation.pyannote-window-shift-ratio=0.5',f'--clustering.num-clusters={speakers}','--clustering.cluster-threshold=0.5','--clustering.compute-confidence=false','--min-duration-on=0.3','--min-duration-off=0.5',str(directory/'input.wav')]
+
+    def sherpa_library(self):
+        return ['--library', str(Path(os.environ['MON_RESIDENT_SHERPA_ROOT'])/'lib/libsherpa-onnx-c-api.dylib')]
+
+    def embedding_args(self, model, directory, end):
+        return ['--protocol-version','1',*self.sherpa_library(),'--model',str(model),'--wave',str(directory/'input.wav'),'--first-frame','0','--end-frame',str(end),'--threads','2']
+
     @unittest.skipUnless(os.environ.get('MON_RESIDENT_SHERPA_ROOT'), 'Sherpa package not provided')
     def test_sherpa_track_settings_reset(self):
         package = Path(os.environ['MON_RESIDENT_SHERPA_ROOT'])
-        def legacy(d, i):
-            return [f'--segmentation.pyannote-model={package}/models/segmentation.onnx',f'--embedding.model={package}/models/embedding.onnx','--segmentation.num-threads=2','--embedding.num-threads=2','--segmentation.pyannote-window-shift-ratio=0.5','--clustering.num-clusters=' + ('2' if i==2 else '-1'),'--clustering.cluster-threshold=0.5','--clustering.compute-confidence=false','--min-duration-on=0.3','--min-duration-off=0.5',str(d/'input.wav')]
-        def resident(d, i): return legacy(d, i) + ['--library',str(package/'lib/libsherpa-onnx-c-api.dylib')]
+        def legacy(d, i): return self.sherpa_args(d, 2 if i == 2 else -1)
+        def resident(d, i): return legacy(d, i) + self.sherpa_library()
         self.check_sequence('sherpa',package/'bin/sherpa-onnx-offline-speaker-diarization',resident,lambda d:(d/'stdout.log').read_text().strip(),legacy_args=legacy)
 
     @unittest.skipUnless(os.environ.get('MON_RESIDENT_SHERPA_ROOT'), 'Sherpa package not provided')
     def test_embedding_windows_reuse_extractor(self):
-        package = Path(os.environ['MON_RESIDENT_SHERPA_ROOT'])
+        self.check_embedding_windows(Path(os.environ['MON_RESIDENT_SHERPA_ROOT'])/'models/embedding.onnx')
+
+    @unittest.skipUnless(os.environ.get('MON_RESIDENT_SHERPA_ROOT') and os.environ.get('MON_RESIDENT_TITANET_MODEL'),
+                         'Sherpa package and TitaNet model not provided')
+    def test_embedding_windows_reuse_extractor_with_titanet(self):
+        self.check_embedding_windows(Path(os.environ['MON_RESIDENT_TITANET_MODEL']).resolve())
+
+    def check_embedding_windows(self, model):
         longest = min(self.frames, 480000)
-        def args(d, i, end=longest):
-            return ['--protocol-version','1','--library',str(package/'lib/libsherpa-onnx-c-api.dylib'),'--model',str(package/'models/embedding.onnx'),'--wave',str(d/'input.wav'),'--first-frame','0','--end-frame',str(end),'--threads','2']
+        def args(d, i, end=longest): return self.embedding_args(model, d, end)
         # A new worker per unit is the baseline: reusing the extractor must not change a result.
         self.check_sequence('sherpa',None,args,lambda d:json.loads((d/'stdout.log').read_text()),kind='embedding',fresh_baseline=True)
+        # A worker that fell back to ONNX Runtime's own arena would still return results.
+        self.assertIn(ARENA_REGISTERED, (self.root/'resident-1'/'stderr.log').read_text())
 
         # The file the worker writes to configure the extractor does not outlive its creation.
         self.assertEqual(sorted(path.name for path in (self.root/'resident-1').iterdir()), ['input.wav','result.json','stderr.log','stdout.log'])
 
-        # A job asks one worker for many windows. The first one here is the longest,
-        # so every later one, repeated or shorter, has to fit in the memory it took.
+        # A job asks one worker for many windows of different lengths. The first one here
+        # is the longest, so every later one has to fit in the memory it took.
         worker = Worker(self, 'sherpa')
-        for index in range(1, 31):
+        for index, seconds in enumerate((30, 30, 15, 10, 3, 30) * 5, 1):
             directory = self.directory('long-' + str(index), self.speech)
-            end = longest // {3: 2, 4: 3}.get(index % 5, 1)
-            worker.run(index, args(directory, index, end), directory, 'stdout.log', 'embedding')
+            worker.run(index, args(directory, index, longest * seconds // 30), directory, 'stdout.log', 'embedding')
         rss = worker.close()['rssAfterUnitsBytes']
         self.assertNotIn(None, rss)
         MiB = 1024*1024
         trace = 'resident memory after each request (MiB): ' + ' '.join(str(value//MiB) for value in rss)
         self.assertLessEqual(max(rss), rss[0] + 32*MiB, 'later requests need more memory than the first; ' + trace)
         self.assertLessEqual(max(rss[-10:]), max(rss[:10]) + 8*MiB, 'resident memory keeps growing; ' + trace)
-        REPORT.append(dict(engine='embedding_long_run', rssAfterUnitsBytes=rss))
+        REPORT.append(dict(engine='embedding_long_run', model=model.name, rssAfterUnitsBytes=rss))
+
+    @unittest.skipUnless(os.environ.get('MON_RESIDENT_SHERPA_ROOT'), 'Sherpa package not provided')
+    def test_extractor_arena_does_not_change_the_diarizer(self):
+        # A job may diarize first, which creates the ONNX Runtime environment before
+        # the extractor registers its arena there.
+        model = Path(os.environ['MON_RESIDENT_SHERPA_ROOT'])/'models/embedding.onnx'
+        worker = Worker(self, 'sherpa')
+        first, feature, again = (self.directory(name, self.speech) for name in ('diarize', 'feature', 'diarize-again'))
+        worker.run(1, self.sherpa_args(first) + self.sherpa_library(), first, 'stdout.log')
+        worker.run(2, self.embedding_args(model, feature, min(self.frames, 480000)), feature, 'stdout.log', 'embedding')
+        worker.run(3, self.sherpa_args(again) + self.sherpa_library(), again, 'stdout.log')
+        worker.close()
+        self.assertIn(ARENA_REGISTERED, (feature/'stderr.log').read_text())
+        self.assertEqual((first/'stdout.log').read_text(), (again/'stdout.log').read_text())
+        alone = self.directory('feature-alone', self.speech)
+        self.fresh_worker('sherpa', self.embedding_args(model, alone, min(self.frames, 480000)), alone, 'stdout.log', 'embedding')
+        self.assertEqual((feature/'stdout.log').read_text(), (alone/'stdout.log').read_text())
+
+
+# Stands in for sherpa-onnx, so that the worker finds no ONNX Runtime it can use.
+# It reports the settings that the worker asked the extractor to be created with.
+FAKE_SHERPA = r'''
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+typedef struct { const char *model; int32_t num_threads; int32_t debug; const char *provider; } Config;
+const char *SherpaOnnxGetVersionStr(void) { return "1.13.8"; }
+const void *SherpaOnnxCreateSpeakerEmbeddingExtractor(const Config *config) {
+    char line[256];
+    FILE *settings = fopen(strchr(config->provider, ':') + 1, "r");
+    if (!settings) return 0;
+    while (fgets(line, sizeof(line), settings)) fprintf(stderr, "extractor setting: %s", line);
+    fclose(settings);
+    return "extractor";
+}
+void SherpaOnnxDestroySpeakerEmbeddingExtractor(const void *e) {}
+int32_t SherpaOnnxSpeakerEmbeddingExtractorDim(const void *e) { return 2; }
+const void *SherpaOnnxSpeakerEmbeddingExtractorCreateStream(const void *e) { return "stream"; }
+void SherpaOnnxDestroyOnlineStream(const void *s) {}
+void SherpaOnnxOnlineStreamAcceptWaveform(const void *s, int32_t rate, const float *samples, int32_t n) {}
+void SherpaOnnxOnlineStreamInputFinished(const void *s) {}
+int32_t SherpaOnnxSpeakerEmbeddingExtractorIsReady(const void *e, const void *s) { return 1; }
+const float *SherpaOnnxSpeakerEmbeddingExtractorComputeEmbedding(const void *e, const void *s) {
+    static const float vector[2] = {1, 0};
+    return vector;
+}
+void SherpaOnnxSpeakerEmbeddingExtractorDestroyEmbedding(const float *v) {}
+#ifdef OLD_ONNXRUNTIME
+typedef struct { const void *(*GetApi)(uint32_t); const char *(*GetVersionString)(void); } Base;
+static const void *no_api(uint32_t version) { return 0; }
+static const char *old_version(void) { return "1.0.0"; }
+const Base *OrtGetApiBase(void) { static const Base base = {no_api, old_version}; return &base; }
+#endif
+'''
+
+
+@unittest.skipUnless(sys.platform == 'darwin' and os.environ.get('MON_RESIDENT_RUNTIME'), 'explicit native worker required')
+class NativeExtractorArenaFallback(unittest.TestCase):
+    """Needs no model: a stand-in library replaces sherpa-onnx."""
+
+    def test_extraction_continues_without_the_arena_when_onnx_runtime_cannot_register_it(self):
+        temporary = tempfile.TemporaryDirectory(prefix='mon-arena-fallback-check-')
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name).resolve()
+        self.runtime = Path(os.environ['MON_RESIDENT_RUNTIME']).resolve()
+        source = root / 'fake-sherpa.c'
+        source.write_text(FAKE_SHERPA)
+        cases = (('missing', [], 'OrtGetApiBase not found'),
+                 ('old', ['-DOLD_ONNXRUNTIME'], 'ONNX Runtime does not provide API version 28'))
+        for name, flags, reason in cases:
+            with self.subTest(name):
+                self.root = root / name
+                self.root.mkdir()
+                library = self.root / 'libsherpa-onnx-c-api.dylib'
+                subprocess.run(['/usr/bin/clang', '-dynamiclib', *flags, str(source), '-o', str(library)], check=True)
+                directory = self.root / 'unit'
+                directory.mkdir()
+                for file in ('stdout.log', 'stderr.log'):
+                    (directory / file).touch()
+                with wave.open(str(directory / 'input.wav'), 'w') as target:
+                    target.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
+                    target.writeframes(b'\0\0' * 16000)
+                worker = Worker(self, 'sherpa')
+                worker.run(1, ['--library', str(library), '--model', 'unused', '--wave', str(directory / 'input.wav'),
+                               '--first-frame', '0', '--end-frame', '16000', '--threads', '2'],
+                           directory, 'stdout.log', 'embedding')
+                worker.close()
+                log = (directory / 'stderr.log').read_text()
+                self.assertIn(f'mon_extractor_arena: unavailable, using the default arena: {reason}\n', log)
+                self.assertEqual(re.findall(r'extractor setting: (.*)', log), ['EnableMemPattern=0'])
+                self.assertEqual(json.loads((directory / 'stdout.log').read_text())['status'], 'ready')
 
 
 def tearDownModule():

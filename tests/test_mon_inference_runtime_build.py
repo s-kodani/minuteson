@@ -120,6 +120,15 @@ class PersistentWorkerBuildTests(unittest.TestCase):
         self.assertEqual(len(list((self.cache / 'intermediates').iterdir())), 1)
         self.assertTrue(all(path.is_file() for path in (self.cache / 'downloads').iterdir()))
 
+    def test_sherpa_worker_gets_the_onnxruntime_headers_and_ships_their_license(self):
+        package = self.prepare()
+        mon = next((self.cache / 'intermediates').glob('*/sources/llama/upstream/mon'))
+        for name in ('onnxruntime_c_api.h', 'onnxruntime_ep_c_api.h', 'onnxruntime_error_code.h'):
+            self.assertTrue((mon / name).is_file(), name)
+        self.assertTrue((package / 'onnxruntime-MIT.txt').is_file())
+        info = json.loads((package / 'build-info.json').read_text())
+        self.assertEqual(info['onnxruntimeCommit'], runtime.ONNXRUNTIME_COMMIT)
+
     def test_changed_toolchain_uses_a_different_source_and_build_tree(self):
         self.prepare()
         self.identity['clang'] = 'upgraded'
@@ -160,6 +169,14 @@ class PersistentWorkerBuildTests(unittest.TestCase):
 
 
 class WorkerToolchainTests(unittest.TestCase):
+    def test_onnxruntime_headers_come_from_the_release_that_the_model_packages_bundle(self):
+        # The worker calls into the library of a model package through these headers.
+        policy = json.loads((ROOT / 'app/model-catalog/model-license-policy.json').read_text(encoding='utf8'))
+        notice = next(item for item in policy['notices'] if item['name'] == 'onnxruntime-MIT.txt')
+        self.assertEqual(notice['sourceUrl'], runtime.onnxruntime_url('LICENSE'))
+        self.assertEqual((notice['bytes'], notice['sha256']),
+                         (runtime.ONNXRUNTIME_LICENSE_BYTES, runtime.ONNXRUNTIME_LICENSE_SHA))
+
     def test_resident_workers_use_the_instructions_every_apple_silicon_mac_has(self):
         for engine in ('whisper', 'llama'):
             arch = [v for v in runtime.build_options(engine) if v.startswith('-DGGML_CPU_ARM_ARCH=')]

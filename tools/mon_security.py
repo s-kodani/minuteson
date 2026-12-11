@@ -104,7 +104,7 @@ def native_dependencies(root=ROOT):
                 for target in node.targets:
                     if isinstance(target, ast.Name):
                         constants[target.id] = node.value.value
-        for key, repository in (("COMMIT", "ggml-org/whisper.cpp"), ("LLAMA_COMMIT", "ggml-org/llama.cpp"), ("SHERPA_COMMIT", "k2-fsa/sherpa-onnx")):
+        for key, repository in (("COMMIT", "ggml-org/whisper.cpp"), ("LLAMA_COMMIT", "ggml-org/llama.cpp"), ("SHERPA_COMMIT", "k2-fsa/sherpa-onnx"), ("ONNXRUNTIME_COMMIT", "microsoft/onnxruntime")):
             if key in constants:
                 commit = constants[key]
                 if not re.fullmatch(r"[0-9a-f]{40}", commit):

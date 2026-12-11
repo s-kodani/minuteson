@@ -26,21 +26,49 @@ and one lazily initialized feature extractor. Each feature request creates a
 fresh stream. Speaker completion, voice registration and voice matching jobs
 also use this job-owned extractor.
 
-The feature extractor runs with ONNX Runtime's memory pattern disabled. With it
-enabled, the first repeated input length takes a second block that stays beside
-the memory of the first request (about 150 MiB more for a 30 s window on macOS),
-with identical results and no measurable speed gain. The pinned sherpa-onnx
-accepts this setting only through a `cpu:<file>` provider string, so the worker
-writes `extractor-session.config` into the unit directory while it creates the
-extractor and removes it afterwards. The diarizer keeps the default settings.
+The feature extractor changes two ONNX Runtime memory settings. Neither changes
+a result or the speed, and the diarizer keeps the default settings.
+
+- The memory pattern is disabled. With it enabled, the first repeated input length
+  takes a second block that stays beside the memory of the first request (about
+  150 MiB more for a 30 s window on macOS).
+- Its CPU arena starts with one block of 256 MiB. ONNX Runtime's own arena grows
+  in blocks of 1, 2, 4 ... MiB, and a window of another length lands on pages of
+  those blocks that no earlier request touched, so TitaNet small needed up to
+  about 100 MiB more than for its first request. 256 MiB is the smallest size
+  measured that kept both TitaNet small and ERes2Net base stable. Only touched
+  pages become resident; on Windows the whole block counts toward the commit size
+  as soon as the extractor takes it.
+
+sherpa-onnx has no setting for the arena, so the worker registers one on the
+process's ONNX Runtime environment through the ONNX Runtime C API, and the
+extractor's session asks for it with `use_env_allocators`. The diarizer's
+sessions do not, and keep arenas of their own. If the library of a model package
+cannot register the arena, the worker logs
+`mon_extractor_arena: unavailable, using the default arena: <reason>` and
+extracts with the memory pattern setting alone; otherwise it logs
+`mon_extractor_arena: registered first_block_mib=256`.
+
+The pinned sherpa-onnx accepts both settings only through a `cpu:<file>` provider
+string, so the worker writes `extractor-session.config` into the unit directory
+while it creates the extractor and removes it afterwards.
 
 The Whisper, llama, Sherpa and transducer workers and their notices are packaged
 in `.cache/inference-runtime/package`. Build with CMake on Apple Silicon; optional
-`--whisper-source`, `--llama-source`, `--sherpa-header` and `--sherpa-license`
-arguments permit a completely offline build from SHA-checked files. The macOS
-build hook bundles the package. Developer ID release signing reseals each worker
-and updates the runtime index in the private release copy before signing the
-outer application. Source license collection does not constitute license review.
+`--whisper-source`, `--llama-source`, `--sherpa-header`, `--sherpa-license` and
+`--onnxruntime-files` arguments permit a completely offline build from
+SHA-checked files. The macOS build hook bundles the package. Developer ID release
+signing reseals each worker and updates the runtime index in the private release
+copy before signing the outer application. Source license collection does not
+constitute license review.
+
+The Sherpa worker is compiled with three C API headers of ONNX Runtime 1.28.2,
+the version in the pinned sherpa-onnx packages for macOS and Windows:
+`onnxruntime_c_api.h`, `onnxruntime_ep_c_api.h` and `onnxruntime_error_code.h`.
+Both builders fetch them and the MIT license from the commit fixed in
+`tools/mon_inference_runtime.py`, check each size and SHA-256, ship the license
+as `onnxruntime-MIT.txt` and record the commit in `build-info.json`.
+`--onnxruntime-files` names a directory with those three headers and `LICENSE`.
 
 ## CPU instruction sets
 
@@ -101,10 +129,14 @@ identity, protocol and cancellation checks. The opt-in
 silence, speech, or distinct JSON requests) against single-shot engines, which
 are upstream CLI builds that MON does not ship, or against a new worker per
 request where there is no matching engine, as for feature extraction. For feature
-extraction it also sends 30 windows to one worker: none may need more than 32 MiB
-above the first, longest one, and the last ten may not exceed the first ten by
-more than 8 MiB. It also covers VAD state and Metal reuse, including the automatic
-trial's transition from 256 requested layers to the actual count for Qwen 3.
+extraction it runs ERes2Net and, with `MON_RESIDENT_TITANET_MODEL`, TitaNet
+small. Each must register its arena and then take 30 windows of 30, 30, 15, 10, 3
+and 30 seconds, repeated: none may need more than 32 MiB above the first, longest
+one, and the last ten may not exceed the first ten by more than 8 MiB. It checks
+that diarization in the same worker is unaffected, and, with a stand-in library,
+that extraction continues when the arena cannot be registered. It also covers VAD
+state and Metal reuse, including the automatic trial's transition from 256
+requested layers to the actual count for Qwen 3.
 Its environment variables are documented at the
 top of that file. Use only synthetic audio, matching pinned engine versions,
 and `/usr/bin/time -l` in an environment allowing its resource queries. The test

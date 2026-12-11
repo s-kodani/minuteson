@@ -334,7 +334,7 @@ def verify_inference_runtime(app, team=None):
             policy = "embedding.plist" if item["engine"] in ("sherpa", "asr-transducer") else "main.plist"
             verify_signature(binary, team, runtime=True,
                              entitlements=REPOSITORY / "app/src-tauri/release-entitlements" / policy)
-    for notice in ("whisper-MIT.txt", "llama-MIT.txt", "nlohmann-MIT.txt", "sherpa-Apache-2.0.txt", "build-info.json"):
+    for notice in ("whisper-MIT.txt", "llama-MIT.txt", "nlohmann-MIT.txt", "sherpa-Apache-2.0.txt", "onnxruntime-MIT.txt", "build-info.json"):
         if not private_path(root / notice).stat().st_size:
             raise ValueError("worker provenance or license notice is missing")
     return index
