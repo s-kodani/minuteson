@@ -1,6 +1,10 @@
 #include "worker.hpp"
 #include "pcm-input.hpp"
 #include "sherpa-api.hpp"
+#ifdef _WIN32
+// worker.hpp maps the POSIX descriptor API; this file closes a C++ stream.
+#undef close
+#endif
 static const SherpaOnnxOfflineSpeakerDiarization *diarizer = nullptr;
 static const SherpaOnnxSpeakerEmbeddingExtractor *extractor = nullptr;
 static std::string diarizer_key, extractor_key;
