@@ -51,7 +51,11 @@ snapshot saved without DLLs keeps using its single executable.
 The Vulkan workers stay single static executables without AVX. The Sherpa and
 transducer workers do not use ggml and are unchanged. The macOS workers target
 Apple Silicon only and are built with `armv8.2-a+dotprod+fp16`, which every
-supported Mac has. The `whisper-cli` inside model packages keeps its own build.
+supported Mac has. The macOS llama worker is built with `GGML_CPU_REPACK=OFF`:
+with dot product but without i8mm (M1), ggml repacks Q4_K weights into a layout
+that reads a prompt at about half the speed of the plain weights, which made a
+whole generation slower than the `armv8-a` build. The `whisper-cli` inside model
+packages keeps its own build.
 
 ## Protocol
 

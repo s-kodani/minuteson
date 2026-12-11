@@ -258,7 +258,10 @@ def build_options(engine):
     options = list(asr.OPTIONS) if engine == "whisper" else [v for v in asr.OPTIONS if "WHISPER" not in v]
     options = [CPU_ARCH if v.startswith("-DGGML_CPU_ARM_ARCH=") else v for v in options]
     if engine == "llama":
-        options += ["-DLLAMA_BUILD_COMMON=ON", "-DLLAMA_BUILD_TESTS=OFF", "-DLLAMA_BUILD_TOOLS=OFF",
+        # With dot product but without i8mm (M1), ggml repacks Q4_K weights into
+        # a layout that reads a prompt much more slowly than the plain weights.
+        options += ["-DGGML_CPU_REPACK=OFF",
+                    "-DLLAMA_BUILD_COMMON=ON", "-DLLAMA_BUILD_TESTS=OFF", "-DLLAMA_BUILD_TOOLS=OFF",
                     "-DLLAMA_BUILD_EXAMPLES=OFF", "-DLLAMA_BUILD_APP=OFF", "-DLLAMA_BUILD_MTMD=OFF",
                     "-DLLAMA_OPENSSL=OFF"]
     return options
