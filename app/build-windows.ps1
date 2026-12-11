@@ -116,11 +116,11 @@ try {
         $runtime = Join-Path $workspace '.cache/windows-runtime/package'
         $ownPaths = @($installer.FullName, $nativeApp, $captureHelper)
         foreach ($relative in @('mon-speaker-embedding.exe', 'mon-diarization-helper.exe', 'workers/whisper/mon-whisper-worker.exe', 'workers/llama/mon-llama-worker.exe',
-            'workers/mon-sherpa-worker.exe', 'workers/mon-transducer-worker.exe', 'workers/mon-whisper-vulkan-worker.exe',
-            'workers/mon-llama-vulkan-worker.exe', 'asr/bin/mon-transducer-worker.exe')) {
+            'workers/mon-sherpa-worker.exe', 'workers/mon-transducer-worker.exe', 'workers/whisper/mon-whisper-vulkan-worker.exe',
+            'workers/llama/mon-llama-vulkan-worker.exe', 'asr/bin/mon-transducer-worker.exe')) {
             $ownPaths += Join-Path $runtime $relative
         }
-        # The DLLs built with the CPU workers. Microsoft's runtime DLLs beside them keep their signatures.
+        # The DLLs built with the ggml workers. Microsoft's runtime DLLs beside them keep their signatures.
         foreach ($engine in @('whisper', 'llama')) {
             $ownPaths += @(Get-ChildItem -LiteralPath (Join-Path $runtime "workers/$engine") -Filter '*.dll' |
                 Where-Object { $_.Name -notmatch '^(msvcp|vcruntime)' } | ForEach-Object { $_.FullName })

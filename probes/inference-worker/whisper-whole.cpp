@@ -1,6 +1,7 @@
 #include "whisper-whole.hpp"
 #include "pcm-input.hpp"
 #include "whisper.h"
+#include "ggml-backend.h"
 #include "json.hpp"
 #ifdef MON_WHOLE_DEVICE
 #include "whisper-device.hpp"
@@ -356,6 +357,8 @@ Json device_evidence(whisper_context * context, const Request & req) {
 uint64_t transcribe(const Request & req, Attempt & attempt) {
     BackendLog log;
     whisper_log_set(BackendLog::write, &log);
+    // Backends that are DLLs beside the executable register only when loaded.
+    ggml_backend_load_all();
     attempt.progress("loadingModel");
     auto context_params = whisper_context_default_params();
     context_params.use_gpu = req.backend != "cpu";

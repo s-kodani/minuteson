@@ -114,8 +114,7 @@ def check_runtime(package):
 
     runtime.verify_unsigned_continuous_vad_libraries(package)
     verify_whisper_protocol(package / 'workers/whisper/mon-whisper-worker.exe')
-    if (Path(os.environ['SystemRoot']) / 'System32/vulkan-1.dll').is_file():
-        verify_whisper_protocol(package / 'workers/mon-whisper-vulkan-worker.exe')
+    verify_whisper_protocol(package / 'workers/whisper/mon-whisper-vulkan-worker.exe')
     runtime.record_continuous_vad(package, verify_only=True)
 
 

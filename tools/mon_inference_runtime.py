@@ -125,6 +125,14 @@ def patch_whisper(root):
     text = text.replace('#include "whisper.h"', '#include "whisper.h"\n#include <chrono>\n#include "pcm-input.hpp"')
     text = replace(text, "::read_audio_data(fname_inp, pcmf32, pcmf32s, params.diarize)", "mon_read_audio_data(fname_inp, pcmf32, pcmf32s, params.diarize)")
     source.write_text(text,encoding="utf8")
+    # whisper.cpp reaches the device accessor through the Vulkan registry, which
+    # also works when that backend is a DLL.
+    vulkan = root / "ggml/src/ggml-vulkan/ggml-vulkan.cpp"
+    text = vulkan.read_text(encoding="utf8")
+    table = "static const struct ggml_backend_reg_i ggml_backend_vk_reg_i = {"
+    text = replace(text, table, "void * mon_vulkan_proc_address(ggml_backend_reg_t, const char *);\n\n" + table)
+    text = replace(text, "    /* .get_proc_address = */ NULL,", "    /* .get_proc_address = */ mon_vulkan_proc_address,")
+    vulkan.write_text(text, encoding="utf8")
     for filename, include in (
         ("src/whisper.cpp", "../mon/whisper-device-whisper.inc"),
         ("ggml/src/ggml-vulkan/ggml-vulkan.cpp", "../../../mon/whisper-device-vulkan.inc"),

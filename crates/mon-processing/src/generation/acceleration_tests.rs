@@ -18,6 +18,9 @@ fn windows_real_llama_vulkan_trial_and_cpu_fallback() {
         .unwrap();
     let root = tempfile::tempdir().unwrap();
     let path = root.path().canonicalize().unwrap();
+    // The memory check before each run starts a worker of its own; without
+    // this it would start the synthetic one of the unit tests.
+    let _installed = crate::local_engine::resident::InstalledAdmission::enter();
     let snapshot = crate::local_engine::resident::prepare_installed(&path, "llama")
         .unwrap()
         .unwrap();
