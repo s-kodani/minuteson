@@ -397,9 +397,29 @@ class NativeResident(unittest.TestCase):
     @unittest.skipUnless(os.environ.get('MON_RESIDENT_SHERPA_ROOT'), 'Sherpa package not provided')
     def test_embedding_windows_reuse_extractor(self):
         package = Path(os.environ['MON_RESIDENT_SHERPA_ROOT'])
-        def args(d,i):
-            return ['--protocol-version','1','--library',str(package/'lib/libsherpa-onnx-c-api.dylib'),'--model',str(package/'models/embedding.onnx'),'--wave',str(d/'input.wav'),'--first-frame','0','--end-frame',str(min(self.frames,480000)),'--threads','2']
+        longest = min(self.frames, 480000)
+        def args(d, i, end=longest):
+            return ['--protocol-version','1','--library',str(package/'lib/libsherpa-onnx-c-api.dylib'),'--model',str(package/'models/embedding.onnx'),'--wave',str(d/'input.wav'),'--first-frame','0','--end-frame',str(end),'--threads','2']
+        # A new worker per unit is the baseline: reusing the extractor must not change a result.
         self.check_sequence('sherpa',None,args,lambda d:json.loads((d/'stdout.log').read_text()),kind='embedding',fresh_baseline=True)
+
+        # The file the worker writes to configure the extractor does not outlive its creation.
+        self.assertEqual(sorted(path.name for path in (self.root/'resident-1').iterdir()), ['input.wav','result.json','stderr.log','stdout.log'])
+
+        # A job asks one worker for many windows. The first one here is the longest,
+        # so every later one, repeated or shorter, has to fit in the memory it took.
+        worker = Worker(self, 'sherpa')
+        for index in range(1, 31):
+            directory = self.directory('long-' + str(index), self.speech)
+            end = longest // {3: 2, 4: 3}.get(index % 5, 1)
+            worker.run(index, args(directory, index, end), directory, 'stdout.log', 'embedding')
+        rss = worker.close()['rssAfterUnitsBytes']
+        self.assertNotIn(None, rss)
+        MiB = 1024*1024
+        trace = 'resident memory after each request (MiB): ' + ' '.join(str(value//MiB) for value in rss)
+        self.assertLessEqual(max(rss), rss[0] + 32*MiB, 'later requests need more memory than the first; ' + trace)
+        self.assertLessEqual(max(rss[-10:]), max(rss[:10]) + 8*MiB, 'resident memory keeps growing; ' + trace)
+        REPORT.append(dict(engine='embedding_long_run', rssAfterUnitsBytes=rss))
 
 
 def tearDownModule():

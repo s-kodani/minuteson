@@ -26,6 +26,14 @@ and one lazily initialized feature extractor. Each feature request creates a
 fresh stream. Speaker completion, voice registration and voice matching jobs
 also use this job-owned extractor.
 
+The feature extractor runs with ONNX Runtime's memory pattern disabled. With it
+enabled, the first repeated input length takes a second block that stays beside
+the memory of the first request (about 150 MiB more for a 30 s window on macOS),
+with identical results and no measurable speed gain. The pinned sherpa-onnx
+accepts this setting only through a `cpu:<file>` provider string, so the worker
+writes `extractor-session.config` into the unit directory while it creates the
+extractor and removes it afterwards. The diarizer keeps the default settings.
+
 The Whisper, llama, Sherpa and transducer workers and their notices are packaged
 in `.cache/inference-runtime/package`. Build with CMake on Apple Silicon; optional
 `--whisper-source`, `--llama-source`, `--sherpa-header` and `--sherpa-license`
@@ -91,9 +99,12 @@ Run `make test-rust-focused RUST_TEST_FILTER=resident_` for lifecycle, cold resu
 identity, protocol and cancellation checks. The opt-in
 `tests/test_mon_inference_runtime_native.py` compares three requests (speech,
 silence, speech, or distinct JSON requests) against single-shot engines, which
-are upstream CLI builds that MON does not ship. It also covers VAD state and Metal
-reuse, including the automatic trial's transition from 256 requested layers to the
-actual count for Qwen 3.
+are upstream CLI builds that MON does not ship, or against a new worker per
+request where there is no matching engine, as for feature extraction. For feature
+extraction it also sends 30 windows to one worker: none may need more than 32 MiB
+above the first, longest one, and the last ten may not exceed the first ten by
+more than 8 MiB. It also covers VAD state and Metal reuse, including the automatic
+trial's transition from 256 requested layers to the actual count for Qwen 3.
 Its environment variables are documented at the
 top of that file. Use only synthetic audio, matching pinned engine versions,
 and `/usr/bin/time -l` in an environment allowing its resource queries. The test
