@@ -567,10 +567,11 @@ fn compatibility_timeout_is_failed_not_success_and_native_child_is_reaped() {
     )
     .unwrap();
     assert_eq!(summary.state, CheckState::Failed);
-    assert!(summary
-        .error_message
-        .unwrap()
-        .contains("minutes_generation_stalled"));
+    let message = summary.error_message.unwrap();
+    assert!(message.contains("minutes_generation_stalled"));
+    // A check has no analysis results to keep.
+    assert!(message.starts_with("議事録モデルの動作確認が"));
+    assert!(!message.contains("完了済みの解析結果"));
     pid_gone(&directory(&f, &operation).join("pid"));
 }
 

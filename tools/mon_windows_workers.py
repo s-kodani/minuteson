@@ -19,20 +19,23 @@ OPTIONS=['-DGGML_NATIVE=OFF','-DGGML_OPENMP=OFF','-DCMAKE_CXX_FLAGS=/utf-8 /EHsc
 # The CPU backends that GGML_CPU_ALL_VARIANTS builds. At run time ggml loads the
 # best one the processor supports; x64 needs no AVX.
 CPU_VARIANTS=('x64','sse42','sandybridge','haswell','skylakex','cannonlake','cascadelake','icelake','alderlake')
-# The engines whose CPU worker loads DLLs, with the DLLs besides ggml's. Each gets
+# The engines whose workers load DLLs, with the DLLs besides ggml's. Each gets
 # a folder of its own because their ggml DLLs share names but not contents.
 ENGINE_LIBRARIES={'whisper':('whisper.dll',),'llama':('llama.dll','llama-common.dll')}
+# The one DLL that only the Vulkan worker loads; it shares all the others with
+# the CPU worker in the same folder.
+VULKAN_LIBRARY='ggml-vulkan.dll'
 WINDOWS_MARKER='# MON Windows UTF-8 and long native paths'
 
 def cmake_options(vulkan):
-    if vulkan:
-        # A single static executable without AVX, so it starts on any x64 processor.
-        return OPTIONS+['-DBUILD_SHARED_LIBS=OFF','-DGGML_BACKEND_DL=OFF','-DGGML_AVX=OFF','-DGGML_AVX2=OFF',
-            '-DGGML_FMA=OFF','-DGGML_F16C=OFF','-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded','-DGGML_VULKAN=ON']
     # Backends loaded at run time need shared libraries, and one C runtime that
-    # the executable and those libraries share.
+    # the executable and those libraries share. The Vulkan build is the same
+    # build with that backend added.
     return OPTIONS+['-DBUILD_SHARED_LIBS=ON','-DGGML_BACKEND_DL=ON','-DGGML_CPU_ALL_VARIANTS=ON',
-        '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL','-DGGML_VULKAN=OFF']
+        '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL',f"-DGGML_VULKAN={'ON' if vulkan else 'OFF'}"]
+
+def vulkan_worker(name):
+    return name.replace('-worker','-vulkan-worker')
 
 def built_libraries(engine):
     return (*ENGINE_LIBRARIES[engine],'ggml.dll','ggml-base.dll',*(f'ggml-cpu-{name}.dll' for name in CPU_VARIANTS))
@@ -52,7 +55,7 @@ def windows_cmake(text):
     return text.split('\n'+WINDOWS_MARKER)[0]+block+'endif()\n'
 
 def package_libraries(built,folder,engine):
-    """Fills a CPU worker's folder with the DLLs of this build and the C runtime."""
+    """Fills an engine's folder with the DLLs of the CPU build and the C runtime."""
     if folder.exists():shutil.rmtree(folder)
     folder.mkdir(parents=True)
     for name in built_libraries(engine):
@@ -119,28 +122,32 @@ def extract(archive,target):
         (target/'.complete').write_text('verified source\n',encoding='utf8')
     return target/'tree'
 
+def file_record(path):
+    return dict(bytes=path.stat().st_size, sha256=runtime.digest(path))
+
 def worker_index(package, vulkan):
     index = []
     for engine, name in shared.NAMES.items():
         folder = worker_folder(package, engine)
         primary = folder / (name + '.exe')
-        item = dict(protocol=1, engine=engine, name=primary.name,
-                    bytes=primary.stat().st_size, sha256=runtime.digest(primary))
+        item = dict(protocol=1, engine=engine, name=primary.name, **file_record(primary))
         if engine in ENGINE_LIBRARIES:
-            expected = {*built_libraries(engine), *runtime.VC_RUNTIME_FILES}
+            shared_libraries = {*built_libraries(engine), *runtime.VC_RUNTIME_FILES}
+            expected = shared_libraries | ({VULKAN_LIBRARY} if vulkan else set())
             found = {path.name for path in folder.glob('*.dll')}
             if found != expected:
                 raise ValueError(f'{engine} worker libraries differ: missing {sorted(expected - found)}, '
                                  f'unexpected {sorted(found - expected)}')
-            item['libraries'] = {library: dict(bytes=(folder / library).stat().st_size,
-                                               sha256=runtime.digest(folder / library))
-                                 for library in sorted(expected)}
+            item['libraries'] = {library: file_record(folder / library) for library in sorted(shared_libraries)}
         if engine == 'whisper':
             item['whisperWholeInput'] = shared.WHISPER_WHOLE_INPUT_PROTOCOL
-        if vulkan and engine in ('whisper', 'llama'):
-            accelerated = package / (name.replace('-worker', '-vulkan-worker') + '.exe')
-            item['gpu'] = dict(name=accelerated.name, bytes=accelerated.stat().st_size,
-                               sha256=runtime.digest(accelerated))
+        if vulkan and engine in ENGINE_LIBRARIES:
+            accelerated = folder / (vulkan_worker(name) + '.exe')
+            item['gpu'] = dict(name=accelerated.name, **file_record(accelerated),
+                               libraries={VULKAN_LIBRARY: file_record(folder / VULKAN_LIBRARY)})
+            # MON tells the running CPU and Vulkan workers apart by their hashes.
+            if item['gpu']['sha256'] == item['sha256']:
+                raise ValueError(f'{engine} CPU and Vulkan workers have the same bytes')
             if engine == 'whisper':
                 item['gpu']['whisperWholeInput'] = shared.WHISPER_WHOLE_INPUT_PROTOCOL
         index.append(item)
@@ -205,11 +212,16 @@ def prepare(vulkan=False, jobs=4, package_root=None):
         for name in targets:
             candidates=list(build.rglob(name+'.exe'));candidates=[p for p in candidates if p.parent.name=='Release']
             if len(candidates)!=1:raise ValueError('worker output missing or ambiguous')
-            output=name.replace('-worker','-vulkan-worker') if vulkan else name
+            output=vulkan_worker(name) if vulkan else name
             folder=package
-            if not vulkan and name==shared.NAMES[engine]:
+            if name==shared.NAMES[engine]:
                 folder=worker_folder(package,engine)
-                package_libraries(candidates[0].parent,folder,engine)
+                if vulkan:
+                    # Beside the CPU worker, whose other DLLs it shares.
+                    shutil.copyfile(candidates[0].parent/VULKAN_LIBRARY,folder/VULKAN_LIBRARY)
+                    runtime.sign(folder/VULKAN_LIBRARY)
+                else:
+                    package_libraries(candidates[0].parent,folder,engine)
                 # Earlier builds put this worker beside the others.
                 (package/(output+'.exe')).unlink(missing_ok=True)
             binary=folder/(output+'.exe')
@@ -218,9 +230,10 @@ def prepare(vulkan=False, jobs=4, package_root=None):
     # The Vulkan-only entry point reuses the packaged CPU worker. Check its
     # actual bytes before advertising a capability for either package build.
     shared.verify_whisper_protocol(worker_folder(package,'whisper')/'mon-whisper-worker.exe')
-    # Vulkan links the system loader, which may be absent on the build host.
-    if vulkan and (Path(os.environ['SystemRoot'])/'System32'/'vulkan-1.dll').is_file():
-        shared.verify_whisper_protocol(package/'mon-whisper-vulkan-worker.exe')
+    # Only ggml-vulkan.dll needs the system's Vulkan loader, so the worker also
+    # starts on a build host without one.
+    if vulkan:
+        shared.verify_whisper_protocol(worker_folder(package,'whisper')/'mon-whisper-vulkan-worker.exe')
     index=worker_index(package,vulkan)
     (package/'runtime-index.json').write_text(json.dumps(index,indent=2)+'\n',encoding='utf8')
     (package/('build-info-vulkan.json' if vulkan else 'build-info.json')).write_text(json.dumps(dict(recipeSha256=stamp,whisperSource=definition['sourceSha256'],llamaCommit=shared.LLAMA_COMMIT,sherpaCommit=shared.SHERPA_COMMIT,vulkan=vulkan,protocol=1),indent=2)+'\n',encoding='utf8')

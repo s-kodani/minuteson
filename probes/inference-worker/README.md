@@ -35,27 +35,34 @@ outer application. Source license collection does not constitute license review.
 
 ## CPU instruction sets
 
-`tools/mon_windows_workers.py` builds the Windows CPU Whisper and llama workers
-with llama.cpp's `GGML_BACKEND_DL=ON` and `GGML_CPU_ALL_VARIANTS=ON`. Each worker
+`tools/mon_windows_workers.py` builds the Windows Whisper and llama workers with
+llama.cpp's `GGML_BACKEND_DL=ON` and `GGML_CPU_ALL_VARIANTS=ON`. Each engine
 ships in a folder of its own, `workers/whisper/` and `workers/llama/`, with the
 engine DLLs, the Visual C++ runtime and one `ggml-cpu-<variant>.dll` per
 instruction set: `x64`, `sse42`, `sandybridge`, `haswell`, `skylakex`,
 `cannonlake`, `cascadelake`, `icelake` and `alderlake`. At start ggml loads the
 best variant that the processor supports; a processor without AVX uses `x64`.
 
-The runtime index and the `residentRuntime` snapshot record the size and SHA-256
-of every DLL. MON installs and verifies them with the executable, in a folder
-named after the whole set, and refuses a folder that holds any other DLL. A
-snapshot saved without DLLs keeps using its single executable.
+The Vulkan workers are the same build with `GGML_VULKAN=ON`. Each sits in its
+engine's folder, shares those DLLs and adds `ggml-vulkan.dll`, the only file that
+needs the system's Vulkan loader. If that DLL cannot load or finds no device,
+the worker still starts and has only the CPU; MON's GPU trial then finds no
+Vulkan evidence and uses the CPU worker.
 
-The Vulkan workers stay single static executables without AVX. The Sherpa and
-transducer workers do not use ggml and are unchanged. The macOS workers target
-Apple Silicon only and are built with `armv8.2-a+dotprod+fp16`, which every
-supported Mac has. The macOS llama worker is built with `GGML_CPU_REPACK=OFF`:
-with dot product but without i8mm (M1), ggml repacks Q4_K weights into a layout
-that reads a prompt at about half the speed of the plain weights, which made a
-whole generation slower than the `armv8-a` build. The `whisper-cli` inside model
-packages keeps its own build.
+The runtime index and the `residentRuntime` snapshot record the size and SHA-256
+of every DLL; the DLLs of the Vulkan worker alone are listed under `gpu`. MON
+installs and verifies them with the executable, in a folder named after the whole
+set, and refuses a folder that holds any other DLL. The CPU worker's folder
+therefore never holds the Vulkan backend. A snapshot saved without DLLs keeps
+using its single executable.
+
+The Sherpa and transducer workers do not use ggml and are unchanged. The macOS
+workers target Apple Silicon only and are built with `armv8.2-a+dotprod+fp16`,
+which every supported Mac has. The macOS llama worker is built with
+`GGML_CPU_REPACK=OFF`: with dot product but without i8mm (M1), ggml repacks Q4_K
+weights into a layout that reads a prompt at about half the speed of the plain
+weights, which made a whole generation slower than the `armv8-a` build. The
+`whisper-cli` inside model packages keeps its own build.
 
 ## Protocol
 

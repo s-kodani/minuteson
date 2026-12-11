@@ -34,3 +34,9 @@ bool mon_whisper_vulkan_device(ggml_backend * backend, MonWhisperDevice & info) 
     }
     return true;
 }
+
+// What the registry of the Vulkan backend offers; see tools/mon_inference_runtime.py.
+void * mon_vulkan_proc_address(ggml_backend_reg_t, const char * name) {
+    return strcmp(name, "mon_whisper_vulkan_device") == 0
+        ? reinterpret_cast<void *>(&mon_whisper_vulkan_device) : nullptr;
+}

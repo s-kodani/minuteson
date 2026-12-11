@@ -125,8 +125,8 @@ test("copy readback binds exact receipt; partial/no receipt is not a successful 
 });
 test("placement catalog source type and origin are mutually bound without changing legacy fixtures", () => {
   const base = { placementRecorded: true, ready: false as const };
-  assert.match(placementLabel(base), /配置記録/);
-  assert.match(placementLabel({ ...base, sourceType: "download", download: { operationId: id, recipeHash: hash } }), /配置記録/);
+  assert.equal(placementLabel(base), "動作確認待ち");
+  assert.equal(placementLabel({ ...base, sourceType: "download", download: { operationId: id, recipeHash: hash } }), "動作確認待ち");
   for (const bad of [{ ...base, sourceType: "download" as const }, { ...base, sourceType: "manual_import" as const, download: { operationId: id, recipeHash: hash } }, { ...base, sourceType: "download" as const, download: { operationId: "../x", recipeHash: hash } }]) assert.throws(() => placementLabel(bad));
 });
 function archivedRecipe() {

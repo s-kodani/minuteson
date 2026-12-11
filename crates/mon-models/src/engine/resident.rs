@@ -20,6 +20,10 @@ pub struct Accelerated {
     pub sha256: String,
     #[serde(default, skip_serializing)]
     pub whisper_whole_input: Option<u32>,
+    /// DLLs that only this worker loads, besides all those of the CPU worker.
+    /// Empty for a Vulkan worker in a single file, as earlier versions saved it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub libraries: BTreeMap<String, Library>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -60,6 +64,12 @@ fn library_name(name: &str) -> bool {
                     .bytes()
                     .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-.".contains(&b))
         })
+}
+fn valid_library((name, library): (&String, &Library)) -> bool {
+    library_name(name)
+        && library.bytes > 0
+        && library.bytes <= 128 * 1024 * 1024
+        && mon_core::hash::is_sha256_hex(&library.sha256)
 }
 const WINDOWS_CONTINUOUS_VAD_LIBRARIES: [&str; 3] = [
     "lib/sherpa-onnx-c-api.dll",
@@ -108,6 +118,14 @@ impl Snapshot {
                 || gpu.bytes == 0
                 || gpu.bytes > 128 * 1024 * 1024
                 || !mon_core::hash::is_sha256_hex(&gpu.sha256)
+                || (!gpu.libraries.is_empty()
+                    && (self.libraries.is_empty()
+                        || self.libraries.len() + gpu.libraries.len() > 32
+                        || !gpu.libraries.iter().all(valid_library)
+                        || gpu
+                            .libraries
+                            .keys()
+                            .any(|name| self.libraries.contains_key(name))))
                 || gpu
                     .whisper_whole_input
                     .is_some_and(|version| self.engine != "whisper" || !matches!(version, 1 | 2))
@@ -139,14 +157,8 @@ impl Snapshot {
         };
         let valid_libraries = self.libraries.is_empty()
             || (matches!(self.engine.as_str(), "whisper" | "llama")
-                && self.name != accelerated_name
                 && self.libraries.len() <= 32
-                && self.libraries.iter().all(|(name, library)| {
-                    library_name(name)
-                        && library.bytes > 0
-                        && library.bytes <= 128 * 1024 * 1024
-                        && mon_core::hash::is_sha256_hex(&library.sha256)
-                }));
+                && self.libraries.iter().all(valid_library));
         if self.protocol != 1
             || !valid_libraries
             || !valid_vad
@@ -172,6 +184,10 @@ impl Snapshot {
     pub fn accelerated(&self) -> Result<Self, String> {
         self.validate()?;
         let gpu = self.gpu.as_ref().ok_or("固定Vulkanワーカーがありません")?;
+        let mut libraries = gpu.libraries.clone();
+        if !libraries.is_empty() {
+            libraries.extend(self.libraries.clone());
+        }
         Ok(Self {
             protocol: 1,
             engine: self.engine.clone(),
@@ -182,7 +198,7 @@ impl Snapshot {
             continuous_vad: false,
             whisper_whole_input: gpu.whisper_whole_input,
             windows_continuous_vad_libraries: None,
-            libraries: BTreeMap::new(),
+            libraries,
         })
     }
     pub fn accepts(&self, kind: &str) -> Result<(), String> {
@@ -537,8 +553,50 @@ mod portable_metadata_tests {
         }
     }
 
+    /// The Vulkan worker beside the CPU worker, with the one DLL only it loads.
+    fn add_vulkan(snapshot: &mut Snapshot, folder: &Path) {
+        std::fs::write(folder.join("mon-llama-vulkan-worker.exe"), b"gpu worker").unwrap();
+        std::fs::write(folder.join("ggml-vulkan.dll"), b"vulkan backend").unwrap();
+        let executable = library(b"gpu worker");
+        snapshot.gpu = Some(Accelerated {
+            name: "mon-llama-vulkan-worker.exe".into(),
+            bytes: executable.bytes,
+            sha256: executable.sha256,
+            whisper_whole_input: None,
+            libraries: [("ggml-vulkan.dll".to_owned(), library(b"vulkan backend"))].into(),
+        });
+    }
+
     #[test]
-    fn only_the_cpu_workers_that_load_libraries_list_them_as_plain_dll_names() {
+    fn only_the_vulkan_worker_is_installed_with_the_vulkan_backend() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        let bundle = root.join("bundle");
+        let mut snapshot = with_libraries(&bundle);
+        add_vulkan(&mut snapshot, &bundle);
+        let accelerated = snapshot.accelerated().unwrap();
+        assert_eq!(
+            accelerated.bundled_path(),
+            Path::new("llama").join("mon-llama-vulkan-worker.exe")
+        );
+        let processor = snapshot
+            .resolve_from(&root, || {
+                Ok(bundle.join(snapshot.bundled_path().file_name().unwrap()))
+            })
+            .unwrap();
+        let vulkan = accelerated
+            .resolve_from(&root, || Ok(bundle.join("mon-llama-vulkan-worker.exe")))
+            .unwrap();
+        assert_ne!(processor.path.parent(), vulkan.path.parent());
+        // ggml loads every backend beside the executable.
+        assert!(!processor.path.with_file_name("ggml-vulkan.dll").exists());
+        for name in ["ggml-vulkan.dll", "ggml-cpu-x64.dll", "ggml.dll"] {
+            assert!(vulkan.path.with_file_name(name).exists(), "{name}");
+        }
+    }
+
+    #[test]
+    fn only_the_ggml_workers_that_load_libraries_list_them_as_plain_dll_names() {
         let temporary = tempfile::tempdir().unwrap();
         let snapshot = with_libraries(&temporary.path().join("bundle"));
         snapshot.validate().unwrap();
@@ -564,15 +622,35 @@ mod portable_metadata_tests {
         invalid.name = "mon-sherpa-worker.exe".into();
         assert!(invalid.validate().is_err());
 
-        // The Vulkan worker is a single file.
         let mut both = snapshot.clone();
-        both.gpu = Some(Accelerated {
-            name: "mon-llama-vulkan-worker.exe".into(),
-            bytes: 2048,
-            sha256: "b".repeat(64),
-            whisper_whole_input: None,
-        });
-        assert!(both.accelerated().unwrap().libraries.is_empty());
+        add_vulkan(&mut both, &temporary.path().join("bundle"));
+        both.validate().unwrap();
+        let bytes = serde_json::to_vec(&both).unwrap();
+        assert_eq!(serde_json::from_slice::<Snapshot>(&bytes).unwrap(), both);
+        let accelerated = both.accelerated().unwrap();
+        accelerated.validate().unwrap();
+        assert_eq!(accelerated.libraries.len(), snapshot.libraries.len() + 1);
+        for name in ["../ggml-vulkan.dll", "ggml.dll"] {
+            let mut invalid = both.clone();
+            let gpu = invalid.gpu.as_mut().unwrap();
+            gpu.libraries.insert(name.into(), library(b"x"));
+            assert!(invalid.validate().is_err(), "{name}");
+        }
+        // The Vulkan worker's DLLs only add to those of the CPU worker.
+        let mut alone = both.clone();
+        alone.libraries.clear();
+        assert!(alone.validate().is_err());
+        // Earlier versions saved the Vulkan worker as a single file.
+        both.gpu.as_mut().unwrap().libraries.clear();
+        let single_file = both.accelerated().unwrap();
+        assert!(single_file.libraries.is_empty());
+        assert_eq!(
+            single_file.bundled_path(),
+            Path::new("mon-llama-vulkan-worker.exe")
+        );
+        assert!(!serde_json::to_string(&both.gpu)
+            .unwrap()
+            .contains("libraries"));
         // Workers saved by earlier versions have none, and are saved as before.
         let mut single = snapshot;
         single.libraries.clear();
@@ -604,6 +682,7 @@ mod portable_metadata_tests {
                     bytes: 2048,
                     sha256: "b".repeat(64),
                     whisper_whole_input: None,
+                    libraries: Default::default(),
                 });
                 saved.validate().unwrap();
                 let bytes = serde_json::to_vec(&saved).unwrap();

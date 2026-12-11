@@ -79,17 +79,17 @@ export function placementLabel(entry: Pick<ModelPlacementEntry, "placementRecord
   if (entry.compatibility) {
     validateCompatibility(entry.compatibility);
     if (!entry.placementRecorded || entry.compatibility.packageId !== entry.packageId || entry.compatibility.reviewHash !== entry.reviewHash) throw Error("配置と互換性の記録が一致しません。");
-    if (!available) return "モデル本体は削除済み・配置とCPU確認の履歴は保持";
+    if (!available) return "モデル本体は削除済み";
     switch (entry.compatibility.state) {
-      case "preparing": return "互換性確認中";
-      case "succeeded": return "CPU互換性確認済み（適用状態は構成記録を参照）";
-      case "failed": return "互換性確認失敗";
-      case "cancelled": return "互換性確認取消・明示的な再確認が必要";
-      case "interrupted": return "前回の互換性確認が中断・明示的な再確認が必要";
+      case "preparing": return "動作確認中";
+      case "succeeded": return "動作確認済み";
+      case "failed": return "動作確認に失敗しました";
+      case "cancelled": return "動作確認を取り消しました。もう一度確認してください";
+      case "interrupted": return "動作確認が中断しました。もう一度確認してください";
     }
   }
-  if (!available) return "モデル本体は削除済み・履歴記録は保持";
-  return entry.placementRecorded ? "配置記録あり・互換性検証待ち" : "未完了の配置・途中ファイルは保全";
+  if (!available) return "モデル本体は削除済み";
+  return entry.placementRecorded ? "動作確認待ち" : "準備が完了していません";
 }
 export function assertPlacementReceipt(receipt: ModelPlacementReceipt, token: string, reviewHash: string) {
   if (receipt.packageId !== token || receipt.reviewHash !== reviewHash || receipt.ready !== false || receipt.placementRecorded !== true || receipt.engineCompatibility !== "not_verified") {
