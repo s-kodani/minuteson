@@ -128,3 +128,13 @@ python tools/mon_asr_eval.py score --reference <set>.json --hypothesis <out>.jso
 - 取得したデータ・テストセット・ログ・試作のワーカー・仮想環境は `output/<作業名>/` に置き、終わったら削除する。
 - 残すのは、記録として必要な数値の表と、PR 本文の下書きだけ。
 - 使用中のプロセスを終了してから削除する。インストール済みのアプリとその保存領域には触れない。
+
+## 9. 記録：SenseVoice Small の版と sherpa-onnx の版（#398）
+
+7 の「極端に悪い版は、版を替えて確かめる」の結果を残す。
+
+- SenseVoice Small の 2025-09-09 版（sherpa-onnx の配布物）は使わない。FLEURS の日本語で CER 約79%、英語で WER 約25%、AMI の会議でも 2024-07-17 版の約2倍の WER になる（2024-07-17 版は日本語 CER 9.7%・英語 WER 10.1%）。
+- 原因は sherpa-onnx の版ではなくモデル。2025-09-09 版は `ASLP-lab/WSYue-ASR` の `sensevoice_small_yue`（広東語向け）から変換したもので、`iic/SenseVoiceSmall`（2024-07-17 版）とは重みが別（入出力と語彙数は同じ）。sherpa-onnx の [#3064](https://github.com/k2-fsa/sherpa-onnx/issues/3064) も、同じモデルではないとしている。
+- sherpa-onnx を 1.13.8・v2.0.0・v2.0.4 で比べても、SenseVoice（2024-07-17・2025-09-09）と ReazonSpeech-k2-v2 の認識結果（本文・時刻）、Silero VAD の区間、声の特徴量（全ビット）は同一で、言語を固定しても直らない。つまり、版を上げて直す方向では解決しない。
+- 版を上げたときに変わるのは話者分離だけ。v2.0.0 は 1.13.8 と同一で、v2.0.3 以降（v2.0.4 で確認）は出力が変わる（話者数は実際の人数に近づく向き）。将来更新するときは、AMI など正解のある会議で話者分離を比べる。配布物のライブラリが大きくなり（v2.0.4 で Windows +2.0 MB、macOS +3.3 MB）、ワーカーの C の型（`SpeechSegment.start` が64ビットになる）、固定したハッシュ、macOS の確認も更新が要る。
+- 新しい SenseVoice の版を評価するときは、モデルの出どころ（README・メタデータの `model_author` と `comment`）を先に確かめ、`iic/SenseVoiceSmall` の系統かどうかを見る。
