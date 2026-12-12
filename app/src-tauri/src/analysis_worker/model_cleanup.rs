@@ -63,7 +63,26 @@ fn history(job: &Job, state: &str, detail: Option<&str>) {
     job_history::record(entry);
 }
 
-fn job(id: Option<&str>, target: &str, applied_package: Option<&str>) -> Job {
+/// The refusal of a recording while a cleanup runs. The cleanup of the models
+/// of an ended engine names itself differently from the cleanup of duplicates;
+/// the sentence after the name is the same.
+pub(super) fn recording_refusal(retired: bool) -> mon_contracts::AppError {
+    let activity = if retired {
+        "使わなくなったモデルを整理中"
+    } else {
+        "重複モデルを整理中"
+    };
+    mon_contracts::AppError {
+        code: "recording_model_cleanup_not_started".into(),
+        message: format!(
+            "{activity}です。録音は開始していません。整理が完了してから再試行してください。"
+        ),
+        operation_id: None,
+        retry_disposition: mon_contracts::RetryDisposition::NotStarted,
+    }
+}
+
+fn job(id: Option<&str>, target: &str, applied_package: Option<&str>, retired: bool) -> Job {
     Job {
         id: id.map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_owned),
         target: if target.is_empty() {
@@ -74,6 +93,7 @@ fn job(id: Option<&str>, target: &str, applied_package: Option<&str>) -> Job {
         .to_owned(),
         started_at_ms: chrono::Utc::now().timestamp_millis() as u64,
         applied_package: applied_package.map(str::to_owned),
+        retired,
     }
 }
 
@@ -124,7 +144,7 @@ impl AnalysisController {
     ) {
         let controller = app.state::<Self>();
         controller.model_application_finished();
-        let job = job(history_id, target, Some(package));
+        let job = job(history_id, target, Some(package), false);
         let mut started = false;
         let result = (|| -> Result<bool, String> {
             let storage = app.state::<Storage>();
@@ -163,7 +183,7 @@ impl AnalysisController {
                 let job = target
                     .job()
                     .cloned()
-                    .unwrap_or_else(|| job(None, name, None));
+                    .unwrap_or_else(|| job(None, name, None, target.retired()));
                 let Some(running) = Self::start_model_cleanup(app, &job, None)? else {
                     return Ok(false);
                 };
@@ -234,5 +254,30 @@ mod tests {
     fn only_a_cleanup_of_an_ended_engine_has_its_own_history_name() {
         assert_eq!(cleanup_name(true), "使わなくなったモデルの整理");
         assert_eq!(cleanup_name(false), "重複モデルの整理");
+    }
+
+    #[test]
+    fn the_refusal_of_a_recording_names_the_running_cleanup() {
+        let retired = recording_refusal(true);
+        assert_eq!(
+            retired.message,
+            "使わなくなったモデルを整理中です。録音は開始していません。整理が完了してから再試行してください。"
+        );
+        let duplicates = recording_refusal(false);
+        assert_eq!(
+            duplicates.message,
+            "重複モデルを整理中です。録音は開始していません。整理が完了してから再試行してください。"
+        );
+        assert_eq!(retired.code, duplicates.code);
+        assert_eq!(retired.code, "recording_model_cleanup_not_started");
+    }
+
+    #[test]
+    fn the_screens_learn_that_a_cleanup_is_of_an_ended_engine() {
+        let retired = serde_json::to_value(job(None, "Whisperモデル", None, true)).unwrap();
+        assert_eq!(retired["retired"], true);
+        // The cleanup of duplicates keeps the shape the screens always had.
+        let duplicates = serde_json::to_value(job(None, "重複モデルの整理", None, false)).unwrap();
+        assert!(duplicates.get("retired").is_none());
     }
 }

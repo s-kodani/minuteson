@@ -19,6 +19,13 @@ async (page, capturePath, { approveModelLicense }) => {
   check(await page.locator(".job-nav-count").innerText() === "1", "lazy Settings duplicated automatic model cleanup");
   await page.evaluate(() => window.operationProgressFixture.automaticCleanup(false));
   await common().waitFor({ state: "hidden" });
+  // The cleanup of the models of an ended engine (Whisper) is named apart from the cleanup of duplicates.
+  await page.evaluate(() => window.operationProgressFixture.automaticCleanup(true, true));
+  await expand(); await common().getByText("使わなくなったモデルを整理中", { exact: true }).waitFor();
+  check(await common().getByText("重複モデルを整理中", { exact: true }).count() === 0, "cleanup of an ended engine was named a duplicate cleanup");
+  await common().getByText("完了後に録音・音声取り込みを開始できます", { exact: false }).waitFor();
+  await page.evaluate(() => window.operationProgressFixture.automaticCleanup(false));
+  await common().waitFor({ state: "hidden" });
   results.push("automatic cleanup is visible before first Settings visit and keeps one row when Settings loads");
   await models.getByRole("combobox", { name: "文字起こしのモデル", exact: true }).selectOption("official:synthetic-catalog");
   await page.evaluate(() => { window.modelDownloadFixture.mode = "delay"; });

@@ -245,7 +245,7 @@ function MainWindow() {
   const modelPreparationStopRequested = modelDownloadStopRequested || recordingDecision.visible || recordingDecision.requestBusy || captureTest.blocked || captureBusy || startConfirm.pending;
   const publication = useAnalysisPublication(writeLocked, action => withSavedEdits(action, "transcription"));
   const { root, startRecording, selectRecordingMicrophone, startCaptureTest, cancelCaptureTest, finishCaptureTest, stopRecording, prepareNewRecording, confirmPreparationResult } = useCaptureActions({
-    context: { selectedMeeting, preparation, screen, baseWriteLocked: baseWriteLocked || (screen === "recording" && selectedProtected), modelCleanupActive, reconcileModelCleanup: modelCleanup.reconcile, captureAvailable, captureInputs, captureScope, captureTest, state },
+    context: { selectedMeeting, preparation, screen, baseWriteLocked: baseWriteLocked || (screen === "recording" && selectedProtected), modelCleanupActive, modelCleanupRetired: modelCleanup.active?.retired === true, reconcileModelCleanup: modelCleanup.reconcile, captureAvailable, captureInputs, captureScope, captureTest, state },
     controller: captureController, captureOwner, closing, activeMicrophoneInput, microphoneSession, microphoneSelection,
     startConfirm, withSavedEdits: saveEdits, recordingDecision, navigationLocked, setPreparation, setSelectedMeeting, setRenameTitle, setScreen, refreshMeetings,
   });

@@ -72,6 +72,31 @@ async (page,capturePath,detailUI)=>{
   check(await count("start_recording") === 2 && await page.evaluate(() => window.dataFixture.meetings.length === 2), "explicit retry did not record exactly once after cleanup");
   results.push("late cleanup admission stops recording before a draft and allows a fresh explicit retry");
 
+  // The cleanup of the models of an ended engine (Whisper) is named apart from the cleanup of duplicates; the rest of the guidance is the same.
+  await boot();
+  await name().fill("使わなくなったモデルの整理後に録音する会議");
+  await start().click();
+  await modal().waitFor();
+  await page.evaluate(() => window.closeFixture.changeModelCleanup(true, false, true));
+  await accept().click();
+  const retiredRefusal = page.getByRole("alert").filter({hasText:"録音は開始していません"});
+  await retiredRefusal.waitFor();
+  check((await retiredRefusal.innerText()).includes("使わなくなったモデルを整理中です。録音は開始していません。整理が完了してから再試行してください。")&&!(await retiredRefusal.innerText()).includes("重複モデル"),"retired cleanup refusal did not name the cleanup that runs");
+  await dismissFailure();
+  await page.waitForFunction(() => document.querySelector('.common-operation-progress progress')?.getAttribute('aria-valuetext') === '使わなくなったモデルを整理中');
+  check(await start().isDisabled() && await count("start_recording") === 1 && await page.evaluate(() => window.dataFixture.meetings.length === 1), "retired cleanup started capture or left a draft");
+  // Once the screen knows the cleanup runs, it refuses before asking the native side, with the same name.
+  await page.evaluate(() => window.closeFixture.changeModelCleanup(false));
+  await start().click();
+  await modal().waitFor();
+  await page.evaluate(() => window.closeFixture.changeModelCleanup(true, true, true));
+  await accept().click();
+  const knownRefusal = page.getByRole("alert").filter({hasText:"録音は開始していません"});
+  await knownRefusal.waitFor();
+  check((await knownRefusal.innerText()).includes("使わなくなったモデルを整理中です。録音は開始していません。整理が完了してから再試行してください。")&&await count("start_recording") === 1,"known retired cleanup refusal differs from the native one or called native start");
+  await dismissFailure();
+  results.push("recording refusal and progress name the cleanup of the models of an ended engine apart from the cleanup of duplicates");
+
   await boot();await page.evaluate(()=>{window.closeFixture.startLost=true;});await start().click();await accept().click();await dismissFailure();
   check(await count("start_recording")===1&&await name().isDisabled()&&await start().count()===0,"lost accepted reply replayed or enabled new start");
   await workspace().getByRole("button",{name:"録音の受付結果を確認",exact:true}).click();

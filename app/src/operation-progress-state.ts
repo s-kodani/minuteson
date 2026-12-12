@@ -172,7 +172,11 @@ export function acceptTransferProgress(current: TransferProgress | null, value: 
   return { receivedBytes: next.receivedBytes, totalBytes: next.totalBytes };
 }
 
-export function modelProgress(target: string, stage: string | undefined, transfer: TransferProgress | null, state: "running" | "queued" | "paused" | "interrupted" | "recovering" = "running", startedAtMs?: number): OperationProgress {
+/** What a model cleanup is doing: the duplicates of a model in use, or the models of an engine that has ended (Whisper). */
+export const cleanupActivity = (retired: boolean) => retired ? "使わなくなったモデルを整理中" : "重複モデルを整理中";
+export const cleanupBlocksRecording = (retired: boolean) => `${cleanupActivity(retired)}です。録音は開始していません。整理が完了してから再試行してください。`;
+
+export function modelProgress(target: string, stage: string | undefined, transfer: TransferProgress | null, state: "running" | "queued" | "paused" | "interrupted" | "recovering" = "running", startedAtMs?: number, retiredCleanup = false): OperationProgress {
   if (state === "paused") return {
     id: "model-preparation", target, kind: "model", state, startedAtMs, paused: true,
     label: "録音・保存のため一時停止中", completed: transfer?.receivedBytes ?? null, total: transfer?.totalBytes ?? null,
@@ -191,7 +195,7 @@ export function modelProgress(target: string, stage: string | undefined, transfe
   };
   if (stage === "cleanup") return {
     id: "model-preparation", target, kind: "model", state, startedAtMs,
-    label: "重複モデルを整理中", completed: null, total: null,
+    label: cleanupActivity(retiredCleanup), completed: null, total: null,
     detail: "完了後に録音・音声取り込みを開始できます",
   };
   const verifying = stage === "download" && transfer !== null && transfer.receivedBytes === transfer.totalBytes;
@@ -206,7 +210,7 @@ export function modelProgress(target: string, stage: string | undefined, transfe
 }
 
 export function modelCleanupProgress(job: ModelCleanupJob, startedAtMs = job.startedAtMs): OperationProgress {
-  return { ...modelProgress(job.target, "cleanup", null, "running", startedAtMs), id: `model:${job.id}` };
+  return { ...modelProgress(job.target, "cleanup", null, "running", startedAtMs, job.retired === true), id: `model:${job.id}` };
 }
 
 /** UI-only progress; never authorizes commands or establishes success. */

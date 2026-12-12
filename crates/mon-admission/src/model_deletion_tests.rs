@@ -31,6 +31,7 @@ fn model_cleanup_handoff_keeps_one_owner_and_releases_the_visible_gate() {
         target: "合成モデル".into(),
         started_at_ms: 1,
         applied_package: Some(uuid::Uuid::new_v4().to_string()),
+        retired: false,
     };
     assert!(controller
         .begin_model_cleanup(job.clone(), false, false, None)
@@ -60,6 +61,32 @@ fn model_cleanup_handoff_keeps_one_owner_and_releases_the_visible_gate() {
     assert_eq!(state.model_cleanup.revision, 2);
     assert!(state.model_cleanup.active.is_none());
     assert!(state.admission(request, false).can_reserve());
+}
+
+#[test]
+fn a_recording_refused_by_a_cleanup_says_which_cleanup_runs() {
+    let root = tempfile::tempdir().unwrap();
+    let storage = Storage::open(root.path().join("data")).unwrap();
+    for retired in [false, true] {
+        let controller = Admission::default();
+        let job = model_cleanup::Job {
+            id: uuid::Uuid::new_v4().to_string(),
+            target: "合成モデル".into(),
+            started_at_ms: 1,
+            applied_package: None,
+            retired,
+        };
+        let cleanup = controller
+            .begin_model_cleanup(job, false, false, None)
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            controller.reserve_recording(&storage),
+            Err(RecordingRefusal::ModelCleanupActive { retired: refused }) if refused == retired
+        ));
+        drop(cleanup);
+        assert!(controller.reserve_recording(&storage).is_ok());
+    }
 }
 
 #[test]

@@ -28,6 +28,11 @@ pub struct Job {
     pub target: String,
     pub started_at_ms: u64,
     pub applied_package: Option<String>,
+    /// The cleanup of the models of an engine that has ended (Whisper), which
+    /// the screens name differently from the cleanup of duplicates. Omitted
+    /// when false so that earlier records stay identical.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retired: bool,
 }
 
 impl Job {

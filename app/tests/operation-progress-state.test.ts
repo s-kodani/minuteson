@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { acceptTransferProgress, importProgress, jobProgress, modelProgress, operationElapsed, orderedProgress, progressPercent, ProgressRegistry, recordingSaveProgress } from "../src/operation-progress-state.ts";
+import { acceptTransferProgress, cleanupBlocksRecording, importProgress, jobProgress, modelCleanupProgress, modelProgress, operationElapsed, orderedProgress, progressPercent, ProgressRegistry, recordingSaveProgress } from "../src/operation-progress-state.ts";
 import { acceptImport, type ImportSnapshot } from "../src/import-state.ts";
 import { JobNotificationTracker, type NotificationJob } from "../src/job-notification-state.ts";
 import type { RecordingSnapshot } from "../src/session.ts";
@@ -336,4 +336,27 @@ test("speaker completion shows transient work separately from durable result uni
   }
   const large = jobProgress({ ...completion, executionProgress: { phase: "saving", completed: 999, total: 1000, phaseCompleted: 0, phaseTotal: 1 } }, "会議A")!;
   assert.equal(progressPercent(large.completed, large.total), null);
+});
+
+test("the cleanup of duplicate models and of the models of an ended engine are named apart", () => {
+  const duplicates = { id: "a", target: "重複モデルの整理", startedAtMs: 5, appliedPackage: null };
+  const retired = { ...duplicates, id: "b", target: "使わなくなったモデルの整理", retired: true };
+  // A record without the flag, or with it false, is the cleanup of duplicates.
+  for (const job of [duplicates, { ...duplicates, retired: false }]) {
+    const progress = modelCleanupProgress(job);
+    assert.equal(progress.label, "重複モデルを整理中");
+    assert.equal(progress.detail, "完了後に録音・音声取り込みを開始できます");
+    assert.equal(progress.id, "model:a");
+  }
+  const ended = modelCleanupProgress(retired);
+  assert.equal(ended.label, "使わなくなったモデルを整理中");
+  assert.equal(ended.detail, "完了後に録音・音声取り込みを開始できます");
+  assert.equal(ended.id, "model:b");
+  assert.equal(modelProgress("x", "cleanup", null).label, "重複モデルを整理中");
+  assert.equal(modelProgress("x", "cleanup", null, "running", undefined, true).label, "使わなくなったモデルを整理中");
+});
+
+test("recording is refused with the name of the cleanup that runs, and only the name differs", () => {
+  assert.equal(cleanupBlocksRecording(false), "重複モデルを整理中です。録音は開始していません。整理が完了してから再試行してください。");
+  assert.equal(cleanupBlocksRecording(true), "使わなくなったモデルを整理中です。録音は開始していません。整理が完了してから再試行してください。");
 });

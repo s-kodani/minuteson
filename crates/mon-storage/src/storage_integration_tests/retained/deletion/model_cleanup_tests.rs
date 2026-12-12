@@ -52,6 +52,7 @@ fn folder_job(keeper: &str) -> Job {
         target: "合成モデル".into(),
         started_at_ms: 1,
         applied_package: Some(keeper.into()),
+        retired: false,
     }
 }
 
@@ -470,6 +471,7 @@ pub(in crate::storage) fn automatic_cleanup_sweep_retires_old_profile_body_after
         target: "重複モデルの整理".into(),
         started_at_ms: 1,
         applied_package: None,
+        retired: false,
     };
     let targets = plan(&f.storage, Some(&j.keeper.record.package_id)).unwrap();
     assert_eq!(targets.len(), 1);
@@ -533,6 +535,7 @@ pub(in crate::storage) fn retired_whisper_body_is_removed_without_a_replacement_
                 target: "使わなくなったモデルの整理".into(),
                 started_at_ms: 1,
                 applied_package: None,
+                retired: true,
             }),
         };
         assert!(save(&other.storage, &journal, None, &lease, &|| false).is_err());
@@ -550,6 +553,7 @@ pub(in crate::storage) fn retired_whisper_body_is_removed_without_a_replacement_
         target: "使わなくなったモデルの整理".into(),
         started_at_ms: 1,
         applied_package: None,
+        retired: true,
     };
     // Cleaning up after a model was applied never retires another package.
     assert!(plan(&f.storage, Some(&f.package)).unwrap().is_empty());
@@ -597,6 +601,7 @@ pub(in crate::storage) fn retired_whisper_cleanup_resumes_and_preserves_unowned_
             target: "使わなくなったモデルの整理".into(),
             started_at_ms: 1,
             applied_package: None,
+            retired: true,
         };
         let before = source.observations[0]
             .proof
