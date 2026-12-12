@@ -106,8 +106,15 @@ impl Purpose {
                 4 * 1024 * 1024,
                 2 * 1024 * 1024,
             ),
+            // The first request of a job also starts the resident worker: the OS
+            // scans a never-run binary, loads its libraries and the worker reads
+            // the model's vocabulary (not its tensors). That takes about 1 s on an
+            // idle machine, up to about 4 s when the scan is slow and about 10 s
+            // while the CPU is saturated. A request after the worker is up takes
+            // well under 1 s even for the largest (1 MiB) input. This clock only
+            // has to tell a hung worker from a slow one.
             Self::Tokenize => (
-                Deadline::Wall(Duration::from_secs(5)),
+                Deadline::Wall(Duration::from_secs(60)),
                 4096,
                 1024 * 1024,
                 4096,
@@ -197,6 +204,14 @@ mod tests {
             Purpose::Generation.policy().deadline,
             Deadline::Idle(Duration::from_secs(1800))
         );
+    }
+    #[test]
+    fn token_counting_waits_for_a_slow_worker_start_but_not_for_a_hung_one() {
+        let tokenize = Purpose::Tokenize.policy();
+        // Starting the worker under CPU load took about 10 s in measurement.
+        assert!(!tokenize.expired(Duration::from_secs(15), None));
+        assert!(!tokenize.expired(Duration::from_secs(60), None));
+        assert!(tokenize.expired(Duration::from_secs(61), None));
     }
     #[test]
     fn every_purpose_removes_inherited_credentials_and_loader_overrides() {
