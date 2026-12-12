@@ -1,12 +1,14 @@
 //! Built-in adapters' frozen inputs and metadata.
-use crate::manifest::{
-    SENSE_VOICE, SENSE_VOICE_SLOTS, TRANSDUCER, TRANSDUCER_SLOTS, WHISPER, WHISPER_SLOTS,
-};
+use crate::manifest::{SENSE_VOICE, SENSE_VOICE_SLOTS, TRANSDUCER, TRANSDUCER_SLOTS};
 use mon_contracts::Engine;
 use mon_native::file_verification::Fingerprint;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
+
+/// Why a saved Whisper configuration cannot be used. Whisper support has
+/// ended; the model settings pick SenseVoice Small after an update.
+pub const LEGACY_WHISPER: &str = super::resident::MISSING_RUNTIME;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -127,41 +129,32 @@ pub struct Descriptor {
 
 #[derive(Clone, Copy)]
 pub enum BuiltIn {
-    Whisper,
     Transducer,
     SenseVoice,
 }
 
 impl BuiltIn {
-    pub const ALL: [Self; 3] = [Self::Whisper, Self::Transducer, Self::SenseVoice];
+    pub const ALL: [Self; 2] = [Self::Transducer, Self::SenseVoice];
 
     fn lookup(id: &str) -> Result<Self, String> {
         match id {
-            WHISPER => Ok(Self::Whisper),
             TRANSDUCER => Ok(Self::Transducer),
             SENSE_VOICE => Ok(Self::SenseVoice),
             _ => Err("未対応の文字起こしバックエンドです".into()),
         }
     }
 
+    /// A configuration without a backend is the one that Whisper used. It is
+    /// kept only to read saved settings and jobs; nothing can run it.
     fn for_config(config: &AsrConfig) -> Result<Self, String> {
-        Self::lookup(config.backend.as_ref().map_or(WHISPER, |b| b.id.as_str()))
+        match &config.backend {
+            Some(backend) => Self::lookup(&backend.id),
+            None => Err(LEGACY_WHISPER.into()),
+        }
     }
 
     pub fn descriptor(self) -> Descriptor {
         match self {
-            Self::Whisper => Descriptor {
-                id: WHISPER,
-                revision: 1,
-                worker: "whisper",
-                worker_binary: "mon-whisper-worker",
-                slots: WHISPER_SLOTS,
-                supports_gpu: true,
-                supports_vad: true,
-                supports_vad_overlap: true,
-                default_vad: Default::default(),
-                max_input_seconds: 30,
-            },
             Self::Transducer => Descriptor {
                 id: TRANSDUCER,
                 revision: 1,
@@ -193,7 +186,6 @@ impl BuiltIn {
 
     pub fn validate(self, config: &AsrConfig) -> Result<(), String> {
         match self {
-            Self::Whisper => Ok(()),
             Self::Transducer => validate_transducer(config),
             Self::SenseVoice => validate_sense_voice(config),
         }

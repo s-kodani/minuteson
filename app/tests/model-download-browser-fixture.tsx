@@ -10,34 +10,9 @@ import "../src/style.css";
 import "../src/prototype-alignment.css";
 import officialChoices from "../model-catalog/macos.json";
 import asrChoices from "../model-catalog/asr-transducer.json";
-import whisperNetwork from "../model-catalog/whisper-network.json";
-import vadNetwork from "../model-catalog/whisper-vad-network.json";
 import { defaultVadOptions } from "../src/vad-state";
-import whisperVariants from "../model-catalog/whisper-variants.json";
 import { modelLicenseFixture } from "./model-license-fixture";
 import { isAsrEngine } from "../src/model-selection-state";
-// Build-specific bundle hashes cannot be a static catalog. Browser-only fake
-// runtime metadata exercises the same review shape; never actual IO/CPU proof.
-const fakeRuntimeFiles = [
-  { relativePath: "bin/whisper-cli", role: "executable", expectedSize: 100, expectedHash: "a".repeat(64) },
-  { relativePath: "notices/whisper-MIT.txt", role: "notice", expectedSize: 16, expectedHash: "a".repeat(64) },
-  { relativePath: "build-info.json", role: "notice", expectedSize: 32, expectedHash: "a".repeat(64) },
-];
-const hybridChoice = { id: "whisper-synthetic-bundle", label: "文字起こし", description: "同梱処理の画面検証のみ・実ファイルなし", recipe: {
-  schemaVersion: 4, manifest: { schemaVersion: 1, engine: "whisper.cpp", engineVersion: "v1.9.4", modelName: "Whisper medium（UI合成）", modelVersion: "5359861c739e955e79d9a303bcbc70fb988958b1", quantization: null, licenseRef: "synthetic runtime; fixed model metadata; not actual acquisition", target: "macos_aarch64", files: [...fakeRuntimeFiles, ...whisperNetwork.files, ...vadNetwork.files] },
-  sources: [...fakeRuntimeFiles.map(file => ({ relativePath: file.relativePath, url: "mon-bundled://whisper-v1.9.4/whisper-runtime.tar", archive: { format: "tar", expectedSize: 2_478_080, expectedHash: "a".repeat(64), memberPath: file.relativePath } })), ...whisperNetwork.sources, ...vadNetwork.sources],
-} };
-const hybridChoices = whisperVariants.map(variant => {
-  const choice = structuredClone(hybridChoice), path = `models/ggml-${variant.name}.bin`;
-  choice.id = `whisper-synthetic-${variant.name}`;
-  choice.label = `Whisper ${variant.name}（多言語）`;
-  choice.recipe.manifest.modelName = choice.label;
-  choice.recipe.manifest.files[3] = { ...choice.recipe.manifest.files[3], relativePath: path,
-    expectedSize: variant.bytes, expectedHash: variant.sha256 };
-  choice.recipe.sources[3] = { ...choice.recipe.sources[3], relativePath: path,
-    url: `https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-${variant.name}.bin` };
-  return choice;
-});
 const transducerChoices = asrChoices.map(choice => {
   const runtime = [
     { relativePath: "bin/mon-transducer-worker", role: "executable", expectedSize: 100, expectedHash: "a".repeat(64) },
@@ -78,7 +53,7 @@ async function officialOptions() {
       return { ...option, licenseSummary: { licenseNames, summary, restrictions, disclosureHash } };
     }));
     const catalog = new URLSearchParams(location.search).get("official");
-    if (catalog === "1" || catalog === "windows") return Promise.all([...hybridChoices, ...transducerChoices, ...officialChoices].map(async choice => {
+    if (catalog === "1" || catalog === "windows") return Promise.all([...transducerChoices, ...officialChoices].map(async choice => {
       const definition = JSON.stringify(parseDownloadDefinition(JSON.stringify(choice.recipe)));
       const review = await reviewed(definition), { licenseNames, summary, restrictions, disclosureHash } = await modelLicenseFixture(choice.label, { recipeHash: review.recipeHash }, false, f.policyRevision);
       // Exercise Windows IDs in the selector with the same synthetic recipes.

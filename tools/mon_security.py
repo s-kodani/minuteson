@@ -97,14 +97,14 @@ def score(advisory):
 def native_dependencies(root=ROOT):
     """Read literal definitions, never import/execute build scripts or download models."""
     result = {}
-    for filename in ("mon_whisper_runtime.py", "mon_inference_runtime.py"):
+    for filename in ("mon_inference_runtime.py",):
         constants = {}
         for node in ast.parse((root / "tools" / filename).read_text()).body:
             if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant):
                 for target in node.targets:
                     if isinstance(target, ast.Name):
                         constants[target.id] = node.value.value
-        for key, repository in (("COMMIT", "ggml-org/whisper.cpp"), ("LLAMA_COMMIT", "ggml-org/llama.cpp"), ("SHERPA_COMMIT", "k2-fsa/sherpa-onnx"), ("ONNXRUNTIME_COMMIT", "microsoft/onnxruntime")):
+        for key, repository in (("LLAMA_COMMIT", "ggml-org/llama.cpp"), ("SHERPA_COMMIT", "k2-fsa/sherpa-onnx"), ("ONNXRUNTIME_COMMIT", "microsoft/onnxruntime")):
             if key in constants:
                 commit = constants[key]
                 if not re.fullmatch(r"[0-9a-f]{40}", commit):

@@ -85,85 +85,6 @@ fn trial(choice_id: &str, local: &impl Fn(&str) -> PathBuf, expected_calls: usiz
     trial_recipe(choice_id, recipe, local, expected_calls, None);
 }
 
-#[test]
-#[ignore = "requires fixed medium model assets; explicit synthetic CPU permission"]
-fn real_whisper_hybrid_catalog_copy_cpu_and_test_owned_apply_with_reused_assets() {
-    let payload =
-        PathBuf::from(std::env::var("MON_QA_ASR_PAYLOAD").expect("fixed ASR download payload"));
-    let (_, recipe) = crate::model_whisper_catalog::recipes()
-        .unwrap()
-        .into_iter()
-        .next()
-        .unwrap();
-    trial_recipe(
-        "whisper-194-medium-multilingual",
-        recipe,
-        &|url| {
-            assert!(url.ends_with("ggml-medium.bin"), "unexpected fetch: {url}");
-            payload.join("models/ggml-medium.bin")
-        },
-        // The model and the VAD weights; notices are embedded.
-        2,
-        None,
-    );
-}
-
-#[test]
-#[ignore = "requires all three fixed Whisper assets and explicit synthetic CPU permission"]
-fn real_all_whisper_variants_copy_cpu_and_apply_with_reused_assets() {
-    all_whisper_trials(None);
-}
-
-#[test]
-#[ignore = "requires fixed synthetic voice, official Whisper assets and bundled import helper; no recording or playback"]
-fn real_all_whisper_variants_import_transcribe_publish_and_reopen_synthetic_voice() {
-    let voice = PathBuf::from(std::env::var("MON_QA_SYNTHETIC_VOICE").expect("synthetic voice"));
-    // Only the previously documented synthetic fixture is admitted. This is
-    // not an opt-in to read arbitrary existing meetings or capture live audio.
-    let proof =
-        crate::local_engine::Fingerprint::capture(&voice, &crate::test_support::never_cancelled)
-            .unwrap();
-    assert_eq!(
-        proof.sha256,
-        "7eee2b4a3ba2057234d2e0a1367b0aaf66f5aa1b0895c9cf0aaa7807f5d706be"
-    );
-    all_whisper_trials(Some(&voice));
-    proof.verify(&crate::test_support::never_cancelled).unwrap();
-}
-
-fn all_whisper_trials(voice: Option<&Path>) {
-    let extra = PathBuf::from(
-        std::env::var("MON_QA_EXTRA_MODELS")
-            .expect("fixed medium, large-v3 and large-v3-turbo assets"),
-    );
-    let choices = crate::model_whisper_catalog::recipes().unwrap();
-    assert_eq!(
-        choices
-            .iter()
-            .map(|(name, _)| name.as_str())
-            .collect::<Vec<_>>(),
-        ["medium", "large-v3", "large-v3-turbo"]
-    );
-    // Keep only one variant's staging and managed copies alive at a time.
-    // Exercise the same recipe, placement and CPU admission for every variant.
-    for (name, recipe) in choices {
-        let model = extra.join(format!("ggml-{name}.bin"));
-        trial_recipe(
-            &format!("whisper-194-{name}-multilingual"),
-            recipe,
-            &|url| {
-                assert!(
-                    url.ends_with(&format!("ggml-{name}.bin")),
-                    "unexpected fetch: {url}"
-                );
-                model.clone()
-            },
-            2,
-            voice,
-        );
-    }
-}
-
 fn trial_recipe(
     choice_id: &str,
     recipe: Recipe,
@@ -172,22 +93,6 @@ fn trial_recipe(
     voice: Option<&Path>,
 ) {
     trial_recipe_at(choice_id, recipe, local, expected_calls, voice, None);
-}
-
-fn vad_asset(url: &str) -> Option<PathBuf> {
-    if !url.contains("ggml-org/whisper-vad/") && !url.contains("snakers4/silero-vad/") {
-        return None;
-    }
-    let root = PathBuf::from(
-        std::env::var("MON_QA_VAD_ASSETS").expect("fixed Silero VAD model and notices"),
-    );
-    Some(root.join(if url.ends_with(".bin") {
-        "ggml-silero-v6.2.0.bin"
-    } else if url.ends_with("README.md") {
-        "silero-vad-model-card.md"
-    } else {
-        "silero-vad-MIT.txt"
-    }))
 }
 
 // The opt-in native fixture uses the same staging, placement and CPU admission
@@ -250,7 +155,7 @@ fn trial_recipe_at(
         &mut |_, _| {},
         &mut |url, expected_size, expected_hash, output, cancelled, report| {
             calls += 1;
-            let path = vad_asset(url).unwrap_or_else(|| local(url));
+            let path = local(url);
             let mut source = Source::open(
                 path.parent().unwrap(),
                 path.file_name().unwrap().to_str().unwrap(),
@@ -436,10 +341,7 @@ fn trial_recipe_at(
         "test-owned profile applied; original assets, other profile and real meetings untouched"
     );
     if let Some(voice) = voice {
-        assert_eq!(
-            recipe.manifest.engine,
-            crate::model_inspection::Engine::Whisper
-        );
+        assert_eq!(recipe.manifest.engine, crate::model_inspection::Engine::Asr);
         real_voiced_transcription(temporary_storage.unwrap(), models, voice, choice_id);
         return;
     }
@@ -557,7 +459,7 @@ fn real_seed_stopped_abnormal_native_qa_with_reused_official_assets() {
         "../../../../../../app/model-catalog/macos.json"
     ))
     .unwrap();
-    let mut allowed = catalog
+    let allowed = catalog
         .as_array()
         .unwrap()
         .iter()
@@ -576,12 +478,6 @@ fn real_seed_stopped_abnormal_native_qa_with_reused_official_assets() {
                 .unwrap()
         })
         .collect::<Vec<_>>();
-    allowed.extend(
-        crate::model_whisper_catalog::recipes()
-            .unwrap()
-            .into_iter()
-            .map(|(_, recipe)| recipe.hash().unwrap()),
-    );
     assert!(
         storage
             .list_model_placements()
@@ -599,23 +495,6 @@ fn real_seed_stopped_abnormal_native_qa_with_reused_official_assets() {
         .unwrap()
         .iter()
         .all(|m| m.title.starts_with("QA-abnormal-")));
-    let extra = PathBuf::from(std::env::var("MON_QA_EXTRA_MODELS").unwrap());
-    for (name, recipe) in crate::model_whisper_catalog::recipes().unwrap() {
-        trial_recipe_at(
-            &format!("whisper-194-{name}-multilingual"),
-            recipe,
-            &|url| {
-                assert!(
-                    url.ends_with(&format!("ggml-{name}.bin")),
-                    "unexpected fetch: {url}"
-                );
-                extra.join(format!("ggml-{name}.bin"))
-            },
-            2,
-            None,
-            Some((&meetings, &models, &storage)),
-        );
-    }
     let catalog: Value = serde_json::from_str(include_str!(
         "../../../../../../app/model-catalog/macos.json"
     ))
@@ -734,6 +613,7 @@ fn real_voiced_transcription(
         model_path: engine.model_path.clone().into(),
         vad_model_path: engine.vad_model_path.clone().map(Into::into),
         vad_options: engine.vad_options,
+        backend: engine.backend.clone(),
         threads: engine.threads,
         use_gpu: engine.use_gpu,
         profile: "standard".into(),

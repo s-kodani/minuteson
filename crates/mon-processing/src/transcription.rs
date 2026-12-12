@@ -1,26 +1,17 @@
 //! Local ASR execution through registered adapters.
 pub mod asr;
 pub mod continuous;
-mod guard;
 pub mod input;
 mod reazon_continuous;
-mod recovery;
 mod transducer;
 pub mod vad;
 pub mod wave;
-pub mod whisper;
-pub mod whisper_whole;
-mod whisper_whole_job;
 mod windowed_v4;
-mod windows_acceleration;
 
 use crate::job_context::JobContext;
 #[cfg(any(test, feature = "test-support"))]
 use crate::storage::{JobSnapshot, Storage};
 use mon_contracts::ProcessingError;
-use recovery::ReviewRange;
-#[cfg(any(test, feature = "test-support"))]
-pub use whisper_whole_job::with_forced_v4;
 #[cfg(any(test, feature = "test-support"))]
 pub use windowed_v4::{enqueue, RetryRequest, StartRequest};
 pub use windowed_v4::{enqueue_cancellable, RecognitionPolicy};
@@ -40,8 +31,10 @@ pub fn run(context: &JobContext<'_>) -> Result<Option<String>, ProcessingError> 
 
     let (spec, checkpoint) = context.fixed_input()?;
     match continuous_transcription(&spec.parameters) {
+        // Whisper has ended. Jobs that it started stay readable, but nothing
+        // can run them again.
         Some(ContinuousMode::WhisperWholeInput) => {
-            whisper_whole_job::run(context, spec).map_err(Into::into)
+            Err(mon_models::engine::resident::MISSING_RUNTIME.into())
         }
         Some(ContinuousMode::ReazonSpeechContinuousVad) => {
             if checkpoint.is_some_and(|data| data != serde_json::json!({"restart":true})) {

@@ -105,39 +105,6 @@ pub(crate) fn fixture(root: &Path, seconds: i64) -> (Storage, String, AsrConfig)
     (storage, meeting, config)
 }
 
-pub fn guarded_transcription_finishes_with_review_ranges_instead_of_publishing_repetition() {
-    let root = tempfile::tempdir().unwrap();
-    let (storage, meeting, mut config) = fixture(root.path(), 4);
-    let repeated = serde_json::json!({
-        "model": {"multilingual": true},
-        "params": {"model": config.model.path, "language": "ja", "translate": false},
-        "transcription": [{"offsets":{"from":500,"to":1000},
-            "text":"反復の検出を確かめるための発言です。".repeat(4)}],
-    });
-    let program = config.executable.as_ref().unwrap().path.clone();
-    crate::storage::test_support::fake_worker(
-        program.parent().unwrap(),
-        &program.file_stem().unwrap().to_string_lossy(),
-        "--output-file",
-        &[mon_test_worker::Step::WriteFile {
-            path: "{worker_file}.json".into(),
-            text: repeated.to_string(),
-        }],
-    );
-    config.executable = Some(Fingerprint::capture(&program, &|| false).unwrap());
-    let job = enqueue(&storage, &meeting, "guard", config, "standard").unwrap();
-    storage.acquire_next_job().unwrap().unwrap();
-    let candidate = process(&storage, &job.id, &|| false, &|_| {})
-        .unwrap()
-        .unwrap();
-    let view = storage
-        .load_visible_analysis(&meeting, &candidate)
-        .unwrap()
-        .unwrap();
-    assert!(view.utterances.is_empty());
-    assert_eq!(view.review_ranges.len(), 1);
-}
-
 /// Capture inputs before the explicit canonical-WAV publication boundary.
 use crate::storage::test_support::transcription::pending_fixture;
 
@@ -705,177 +672,14 @@ pub fn user_pause_is_not_resumed_by_recording_and_candidate_completion_is_atomic
     );
 }
 
-pub fn real_whisper_worker_persists_output_checkpoint_and_candidate() {
-    use crate::audio::VerifiedAudio;
-    let directory = tempfile::tempdir().unwrap();
-    let (storage, meeting, mut config) = fixture(directory.path(), 4);
-    let input = PathBuf::from(std::env::var("MON_WHISPER_INPUT_CAF").unwrap());
-    let proof =
-        Fingerprint::capture(&input, &crate::storage::test_support::never_cancelled).unwrap();
-    let audio = VerifiedAudio::open(
-        std::fs::File::open(&input).unwrap(),
-        proof.size,
-        &proof.sha256,
-    )
-    .unwrap();
-    let format = audio.format.clone();
-    let duration = (format.frames * 1_000_000 / u64::from(format.sample_rate)) as i64;
-    let relative = PathBuf::from("meetings")
-        .join(&meeting)
-        .join("audio/real.caf");
-    std::fs::copy(input, storage.managed_path(&relative).unwrap()).unwrap();
-    let asset = storage
-        .register_ready_meeting_asset(&meeting, &relative, "audio/x-caf")
-        .unwrap();
-    let db = storage.connection.lock().unwrap();
-    db.execute(
-        "UPDATE audio_tracks SET sample_rate = ?1, channels = ?2 WHERE id = 'track'",
-        params![format.sample_rate, format.channels],
-    )
-    .unwrap();
-    db.execute("UPDATE audio_chunks SET file_asset_id = ?1, end_us = ?2, frame_count = ?3, sample_rate = ?4, channels = ?5 WHERE id = 'chunk'", params![asset.id, duration, i64::try_from(format.frames).unwrap(), format.sample_rate, format.channels]).unwrap();
-    drop(db);
-    config.executable = Some(
-        Fingerprint::capture(
-            Path::new(&std::env::var("MON_WHISPER_CLI").unwrap()),
-            &crate::storage::test_support::never_cancelled,
-        )
-        .unwrap(),
-    );
-    config.model = Fingerprint::capture(
-        Path::new(&std::env::var("MON_WHISPER_MODEL").unwrap()),
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    config.threads = 4;
-    let job = enqueue(
-        &storage,
-        &meeting,
-        "real-integration",
-        config.clone(),
-        "standard",
-    )
-    .unwrap();
-    storage
-        .acquire_job_kind(Some(JobKind::Transcription))
-        .unwrap()
-        .unwrap();
-    let candidate = process(
-        &storage,
-        &job.id,
-        &crate::storage::test_support::never_cancelled,
-        &|_| {},
-    )
-    .unwrap()
-    .unwrap();
-    let snapshot = storage.get_job(&job.id).unwrap();
-    assert_eq!(snapshot.state, "succeeded");
-    assert_eq!(snapshot.completed_units, 1);
-    assert_eq!(
-        snapshot.output_analysis_id.as_deref(),
-        Some(candidate.as_str())
-    );
-    assert!(storage.load_current_analysis(&meeting).unwrap().is_none());
-    let lock = storage.get_meeting(&meeting).unwrap().unwrap().lock_version;
-    storage
-        .commit_analysis_candidate(&meeting, &candidate, lock, false)
-        .unwrap();
-    assert!(storage.verify_analysis_content_hash(&candidate).unwrap());
-    let view = storage.load_current_analysis(&meeting).unwrap().unwrap();
-    assert!(!view.utterances.is_empty());
-    assert!(view
-        .utterances
-        .iter()
-        .all(|utterance| utterance.attribution_state == "unknown"));
-    let draft = storage
-        .create_transcript_draft(&meeting, &candidate)
-        .unwrap();
-    let mut payload = draft.payload.clone();
-    payload
-        .utterances
-        .push(super::super::drafts::UtteranceEdit {
-            utterance_id: view.utterances[0].id.clone(),
-            effective_text: "再試行後も保持する編集".into(),
-            speaker_ids: vec![],
-        });
-    let edited = storage
-        .save_transcript_draft(&draft.id, draft.lock_version, payload)
-        .unwrap();
-    let source = enqueue(
-        &storage,
-        &meeting,
-        "real-cancelled-source",
-        config,
-        "standard",
-    )
-    .unwrap();
-    storage.acquire_next_job().unwrap().unwrap();
-    assert!(process(
-        &storage,
-        &source.id,
-        &crate::storage::test_support::never_cancelled,
-        &|snapshot| {
-            if snapshot.state == "running" && snapshot.completed_units == 1 {
-                storage.request_job_pause(&source.id, "user").unwrap();
-            }
-        }
-    )
-    .unwrap()
-    .is_none());
-    let source = storage
-        .finish_job(&source.id, 1, "cancelled", None)
-        .unwrap();
-    let fixed = storage.fixed_job_input(&source.id).unwrap();
-    let asset_count = || {
-        storage
-            .connection
-            .lock()
-            .unwrap()
-            .query_row("SELECT COUNT(*) FROM file_assets", [], |row| {
-                row.get::<_, i64>(0)
-            })
-            .unwrap()
-    };
-    let before = asset_count();
-    let retry = RetryRequest {
-        meeting_id: meeting.clone(),
-        job_id: source.id.clone(),
-        operation_id: "real-retry".into(),
-        expected_spec_hash: source.spec_hash.clone(),
-    }
-    .enqueue(&storage)
-    .unwrap();
-    assert_eq!(retry.completed_units, 1);
-    assert_eq!(storage.acquire_next_job().unwrap().unwrap().id, retry.id);
-    let retry_candidate = process(
-        &storage,
-        &retry.id,
-        &crate::storage::test_support::never_cancelled,
-        &|_| {},
-    )
-    .unwrap()
-    .unwrap();
-    assert_eq!(asset_count(), before); // No new unit WAV/JSON: all completed results are reused.
-    assert_eq!(storage.fixed_job_input(&retry.id).unwrap().1, fixed.1);
-    assert_eq!(storage.fixed_job_input(&source.id).unwrap(), fixed);
-    assert_eq!(storage.get_job(&source.id).unwrap(), source);
-    assert_eq!(storage.get_job(&retry.id).unwrap().state, "succeeded");
-    assert_eq!(
-        storage.load_current_analysis(&meeting).unwrap().unwrap(),
-        view
-    );
-    assert_eq!(
-        storage.load_transcript_draft(&meeting).unwrap().unwrap(),
-        edited
-    );
-    assert!(!storage
-        .load_visible_analysis(&meeting, &retry_candidate)
-        .unwrap()
-        .unwrap()
-        .utterances
-        .is_empty());
-    eprintln!("real whisper.cpp worker integration: {} verified utterances, 1 durable unit, candidate adopted manually; cancelled job retried with all result assets reused and current edits preserved", view.utterances.len());
-}
+/// What the resident transducer runtime writes for one window.
+pub(crate) const RESIDENT_RESULT: &str = concat!(
+    r#"{"schemaVersion":1,"backendId":"sherpa-onnx-transducer","models":{"model":"{json_request_arg:--model}","#,
+    r#""decoder":"{json_request_arg:--decoder}","joiner":"{json_request_arg:--joiner}","#,
+    r#""library":"{json_request_arg:--library}","tokens":"{json_request_arg:--tokens}"},"#,
+    r#""durationUs":{request_span_us:--mon-first-frame,--mon-end-frame},"#,
+    r#""segments":[{"startUs":2500000,"endUs":3000000,"text":"点検日です"}],"tokens":[]}"#
+);
 
 pub fn resident_transcription_keeps_durable_units_across_cold_resume() {
     use crate::local_engine::resident::tests::{fixture as worker_fixture, Admission};
@@ -904,7 +708,7 @@ pub fn resident_transcription_keeps_durable_units_across_cold_resume() {
                     },
                     Step::WriteFile {
                         path: "{request:directory}/result.json".into(),
-                        text: r#"{"model": {"multilingual": true}, "params": {"model": "{json_request_arg:--model}", "language": "ja", "translate": false}, "transcription": [{"offsets": {"from": 2500, "to": 3000}, "text": "点検日です"}]}"#.into(),
+                        text: RESIDENT_RESULT.into(),
                     },
                     Step::Reply {
                         json: json!({"protocol": 1, "id": "{request:id}", "op": "done"}),

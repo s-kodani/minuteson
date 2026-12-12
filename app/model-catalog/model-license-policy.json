@@ -16,21 +16,7 @@
       "sourceUrl": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2"
     },
     {
-      "name": "whisper-model-card.md",
-      "file": "21fd967098804f33fc84e803fb0e5ab7666d71801f4027cf28a65e7af09c1758.txt",
-      "bytes": 3196,
-      "sha256": "21fd967098804f33fc84e803fb0e5ab7666d71801f4027cf28a65e7af09c1758",
-      "sourceUrl": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/README.md"
-    },
-    {
       "name": "silero-MIT.txt",
-      "file": "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b.txt",
-      "bytes": 1075,
-      "sha256": "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b",
-      "sourceUrl": "https://raw.githubusercontent.com/snakers4/silero-vad/caddb3b7ce1dee88a14d5621a0e9a8fdeb2c2c48/LICENSE"
-    },
-    {
-      "name": "silero-vad-MIT.txt",
       "file": "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b.txt",
       "bytes": 1075,
       "sha256": "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b",
@@ -56,13 +42,6 @@
       "bytes": 11544,
       "sha256": "5de36594c10839788a8c589443a8ef9d8b8d17c65a1b5807206ae037fc36c6bd",
       "sourceUrl": "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/7c41481f57cb95916b40956ab2f0b139b296d974/LICENSE"
-    },
-    {
-      "name": "silero-vad-model-card.md",
-      "file": "6c1077880c654e84e103c34d2f7560e058ee62fecd2bc868db0249641c5d247e.txt",
-      "bytes": 182,
-      "sha256": "6c1077880c654e84e103c34d2f7560e058ee62fecd2bc868db0249641c5d247e",
-      "sourceUrl": "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/README.md"
     },
     {
       "name": "nlohmann-MIT.txt",
@@ -91,20 +70,6 @@
       "bytes": 1078,
       "sha256": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d",
       "sourceUrl": "https://raw.githubusercontent.com/ggml-org/llama.cpp/03813c56e47f6cd7a9b9bc2ad8edcebed88ce342/LICENSE"
-    },
-    {
-      "name": "whisper-MIT.txt",
-      "file": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d.txt",
-      "bytes": 1078,
-      "sha256": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d",
-      "sourceUrl": "https://raw.githubusercontent.com/ggml-org/whisper.cpp/927cfce34f31707e17f2bff35c349632fb9e2c3a/LICENSE"
-    },
-    {
-      "name": "openai-whisper-MIT.txt",
-      "file": "b5d65a59060e68c4ff940e1eddfa6f94b2d68fdf58ed7f4dd57721c997e35e9d.txt",
-      "bytes": 1063,
-      "sha256": "b5d65a59060e68c4ff940e1eddfa6f94b2d68fdf58ed7f4dd57721c997e35e9d",
-      "sourceUrl": "https://raw.githubusercontent.com/openai/whisper/31243bad24cc746f07d4c8bfdd2d974872cb1803/LICENSE"
     },
     {
       "name": "Qwen-Apache-2.0.txt",
@@ -771,138 +736,6 @@
           "name": "silero-MIT.txt",
           "sha256": "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b",
           "sourceUrl": "https://raw.githubusercontent.com/snakers4/silero-vad/caddb3b7ce1dee88a14d5621a0e9a8fdeb2c2c48/LICENSE"
-        }
-      ]
-    },
-    {
-      "id": "whisper-medium",
-      "engine": "whisper.cpp",
-      "modelFiles": [
-        {
-          "role": "asr",
-          "size": 1533763059,
-          "sha256": "6c14d5adee5f86394037b4e4e8b59f1673b6cee10e3cf0b11bbdbee79c156208"
-        },
-        {
-          "role": "vad",
-          "size": 885098,
-          "sha256": "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987"
-        }
-      ],
-      "licenseNames": [
-        "モデル・VAD: MIT",
-        "実行エンジン: MIT"
-      ],
-      "summary": "OpenAI Whisperのモデル本体、Silero VAD、whisper.cpp実行エンジンはMITです。",
-      "restrictions": [],
-      "requiredNotices": [
-        {
-          "name": "whisper-model-card.md",
-          "sha256": "21fd967098804f33fc84e803fb0e5ab7666d71801f4027cf28a65e7af09c1758",
-          "sourceUrl": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/README.md"
-        },
-        {
-          "name": "openai-whisper-MIT.txt",
-          "sha256": "b5d65a59060e68c4ff940e1eddfa6f94b2d68fdf58ed7f4dd57721c997e35e9d",
-          "sourceUrl": "https://raw.githubusercontent.com/openai/whisper/31243bad24cc746f07d4c8bfdd2d974872cb1803/LICENSE"
-        },
-        {
-          "name": "silero-vad-MIT.txt",
-          "sha256": "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b",
-          "sourceUrl": "https://raw.githubusercontent.com/snakers4/silero-vad/caddb3b7ce1dee88a14d5621a0e9a8fdeb2c2c48/LICENSE"
-        },
-        {
-          "name": "silero-vad-model-card.md",
-          "sha256": "6c1077880c654e84e103c34d2f7560e058ee62fecd2bc868db0249641c5d247e",
-          "sourceUrl": "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/README.md"
-        }
-      ]
-    },
-    {
-      "id": "whisper-large-v3",
-      "engine": "whisper.cpp",
-      "modelFiles": [
-        {
-          "role": "asr",
-          "size": 3095033483,
-          "sha256": "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2"
-        },
-        {
-          "role": "vad",
-          "size": 885098,
-          "sha256": "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987"
-        }
-      ],
-      "licenseNames": [
-        "モデル・VAD: MIT",
-        "実行エンジン: MIT"
-      ],
-      "summary": "OpenAI Whisperのモデル本体、Silero VAD、whisper.cpp実行エンジンはMITです。",
-      "restrictions": [],
-      "requiredNotices": [
-        {
-          "name": "whisper-model-card.md",
-          "sha256": "21fd967098804f33fc84e803fb0e5ab7666d71801f4027cf28a65e7af09c1758",
-          "sourceUrl": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/README.md"
-        },
-        {
-          "name": "openai-whisper-MIT.txt",
-          "sha256": "b5d65a59060e68c4ff940e1eddfa6f94b2d68fdf58ed7f4dd57721c997e35e9d",
-          "sourceUrl": "https://raw.githubusercontent.com/openai/whisper/31243bad24cc746f07d4c8bfdd2d974872cb1803/LICENSE"
-        },
-        {
-          "name": "silero-vad-MIT.txt",
-          "sha256": "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b",
-          "sourceUrl": "https://raw.githubusercontent.com/snakers4/silero-vad/caddb3b7ce1dee88a14d5621a0e9a8fdeb2c2c48/LICENSE"
-        },
-        {
-          "name": "silero-vad-model-card.md",
-          "sha256": "6c1077880c654e84e103c34d2f7560e058ee62fecd2bc868db0249641c5d247e",
-          "sourceUrl": "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/README.md"
-        }
-      ]
-    },
-    {
-      "id": "whisper-large-v3-turbo",
-      "engine": "whisper.cpp",
-      "modelFiles": [
-        {
-          "role": "asr",
-          "size": 1624555275,
-          "sha256": "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69"
-        },
-        {
-          "role": "vad",
-          "size": 885098,
-          "sha256": "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987"
-        }
-      ],
-      "licenseNames": [
-        "モデル・VAD: MIT",
-        "実行エンジン: MIT"
-      ],
-      "summary": "OpenAI Whisperのモデル本体、Silero VAD、whisper.cpp実行エンジンはMITです。",
-      "restrictions": [],
-      "requiredNotices": [
-        {
-          "name": "whisper-model-card.md",
-          "sha256": "21fd967098804f33fc84e803fb0e5ab7666d71801f4027cf28a65e7af09c1758",
-          "sourceUrl": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/README.md"
-        },
-        {
-          "name": "openai-whisper-MIT.txt",
-          "sha256": "b5d65a59060e68c4ff940e1eddfa6f94b2d68fdf58ed7f4dd57721c997e35e9d",
-          "sourceUrl": "https://raw.githubusercontent.com/openai/whisper/31243bad24cc746f07d4c8bfdd2d974872cb1803/LICENSE"
-        },
-        {
-          "name": "silero-vad-MIT.txt",
-          "sha256": "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b",
-          "sourceUrl": "https://raw.githubusercontent.com/snakers4/silero-vad/caddb3b7ce1dee88a14d5621a0e9a8fdeb2c2c48/LICENSE"
-        },
-        {
-          "name": "silero-vad-model-card.md",
-          "sha256": "6c1077880c654e84e103c34d2f7560e058ee62fecd2bc868db0249641c5d247e",
-          "sourceUrl": "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/README.md"
         }
       ]
     },

@@ -4,8 +4,6 @@
 
 pub mod model_download;
 pub mod model_official_catalog;
-#[cfg(any(target_os = "macos", test))]
-pub mod model_whisper_catalog;
 #[cfg(windows)]
 pub mod windows_runtime;
 
@@ -23,13 +21,12 @@ mod model_download_recipe {
     pub(crate) use mon_models::recipe::ArchiveMember;
     #[cfg(all(test, target_os = "macos"))]
     pub(crate) use mon_models::recipe::DownloadOrigin;
+    #[cfg(test)]
+    pub(crate) use mon_models::recipe::DownloadSource;
     #[cfg(all(test, target_os = "macos"))]
     pub(crate) use mon_models::recipe::BUNDLED_WHISPER;
     #[cfg(windows)]
     pub(crate) use mon_models::recipe::BUNDLED_WINDOWS;
-    // macOS の Whisper の定義と、試験が使う。
-    #[cfg(any(target_os = "macos", test))]
-    pub(crate) use mon_models::recipe::DownloadSource;
     pub(crate) use mon_models::recipe::{is_bundled, validate_url, Recipe, RecipeExt, MAX_RECIPE};
     pub(crate) use mon_models::recipe_review::{RecipeReviewExt, Review};
 }

@@ -1,6 +1,6 @@
 use crate::storage::*;
 use mon_media::test_support::caf_fixture;
-use mon_models::engine::asr::AsrConfig;
+use mon_models::engine::asr::{AsrConfig, BackendBinding};
 use mon_native::file_verification::Fingerprint;
 use mon_test_worker::Step;
 
@@ -48,29 +48,57 @@ pub fn pending_fixture(root: &Path, seconds: i64) -> (Storage, String, AsrConfig
     db.execute("INSERT INTO audio_tracks (id, meeting_id, session_id, kind, format, sample_rate, channels, state, created_at, updated_at) VALUES ('track', ?1, 'session', 'mic', 'caf', 16000, 1, 'ready', 0, 0)", params![meeting.id]).unwrap();
     db.execute("INSERT INTO audio_chunks (id, meeting_id, track_id, file_asset_id, sequence, start_us, end_us, frame_count, sample_rate, channels, state, created_at) VALUES ('chunk', ?1, 'track', ?2, 0, 0, ?3, ?4, 16000, 1, 'ready', 0)", params![meeting.id, audio.id, seconds * 1_000_000, seconds * 16_000]).unwrap();
     drop(db);
-    let model_path = root.join("model.bin");
-    std::fs::write(&model_path, b"model").unwrap();
-    let model_path = model_path.canonicalize().unwrap();
-    let json = serde_json::json!({"model":{"multilingual":true},"params":{"model":model_path,"language":"ja","translate":false},"transcription":[{"offsets":{"from":2500,"to":3000},"text":"点検日です"}]}).to_string();
-    // A protocol fixture, not a speech recognizer or a quality claim.
+    let prove = |name: &str| {
+        let path = root.join(name);
+        std::fs::write(&path, name.as_bytes()).unwrap();
+        Fingerprint::capture(
+            &path.canonicalize().unwrap(),
+            &crate::storage::test_support::never_cancelled,
+        )
+        .unwrap()
+    };
+    let model = prove("model.bin");
+    let backend = BackendBinding {
+        id: mon_models::manifest::TRANSDUCER.into(),
+        files: [
+            ("decoder", "decoder.bin"),
+            ("joiner", "joiner.bin"),
+            ("library", "library.bin"),
+            ("tokens", "tokens.txt"),
+        ]
+        .into_iter()
+        .map(|(slot, name)| (slot.to_owned(), prove(name)))
+        .collect(),
+    };
+    // A protocol fixture, not a speech recognizer or a quality claim. The fixed
+    // window length comes from the request, as the product's worker reports it.
+    let json = format!(
+        concat!(
+            r#"{{"schemaVersion":1,"backendId":"{}","models":{{"model":"{{json_arg:--model}}","#,
+            r#""decoder":"{{json_arg:--decoder}}","joiner":"{{json_arg:--joiner}}","#,
+            r#""library":"{{json_arg:--library}}","tokens":"{{json_arg:--tokens}}"}},"#,
+            r#""durationUs":{{span_us:--mon-first-frame,--mon-end-frame}},"#,
+            r#""segments":[{{"startUs":2500000,"endUs":3000000,"text":"点検日です"}}],"tokens":[]}}"#
+        ),
+        mon_models::manifest::TRANSDUCER
+    );
     let cli_path = crate::storage::test_support::fake_worker(
         root,
         "fake-cli",
-        "--output-file",
+        "--output",
         &[Step::WriteFile {
-            path: "{worker_file}.json".into(),
+            path: "{worker_file}".into(),
             text: json,
         }],
     );
     let config = AsrConfig {
-        backend: None,
+        backend: Some(backend),
         executable: Some(
             Fingerprint::capture(&cli_path, &crate::storage::test_support::never_cancelled)
                 .unwrap(),
         ),
-        model: Fingerprint::capture(&model_path, &crate::storage::test_support::never_cancelled)
-            .unwrap(),
-        vad_model: None,
+        model,
+        vad_model: Some(prove("vad.onnx")),
         vad_options: None,
         threads: 1,
         use_gpu: false,

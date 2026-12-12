@@ -939,6 +939,16 @@ mod storage_integration_tests_retained_deletion_model_cleanup_tests {
         super::super::real_admission::install();
         mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_model_cleanup_tests::folder_cleanup_resumes_original_job_and_preserves_unowned_changes();
     }
+    #[test]
+    fn retired_whisper_body_is_removed_without_a_replacement_and_its_record_stays() {
+        super::super::real_admission::install();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_model_cleanup_tests::retired_whisper_body_is_removed_without_a_replacement_and_its_record_stays();
+    }
+    #[test]
+    fn retired_whisper_cleanup_resumes_and_preserves_unowned_changes() {
+        super::super::real_admission::install();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_model_cleanup_tests::retired_whisper_cleanup_resumes_and_preserves_unowned_changes();
+    }
 }
 mod storage_integration_tests_retained_deletion_model_intent_tests {
     #[cfg(any(unix, windows))]

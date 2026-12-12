@@ -7,7 +7,7 @@ use std::fs::OpenOptions;
 use std::io::{BufWriter, Write};
 use std::path::Path;
 
-pub const WHISPER_RATE: u32 = 16_000;
+pub const ASR_RATE: u32 = 16_000;
 const MAX_WINDOW_SECONDS: u64 = 124;
 
 // Bounded windows, not an entire meeting. Context is converted with the window
@@ -43,7 +43,7 @@ pub fn write_window(
         }
         offset += count;
     }
-    let output_frames = (frames * u64::from(WHISPER_RATE) + u64::from(audio.sample_rate) / 2)
+    let output_frames = (frames * u64::from(ASR_RATE) + u64::from(audio.sample_rate) / 2)
         / u64::from(audio.sample_rate);
     if output_frames == 0 {
         return Err("変換後の音声が空です".into());
@@ -58,12 +58,12 @@ pub fn write_window(
     writer
         .write_all(&wav_header(output_frames as u32))
         .map_err(|e| e.to_string())?;
-    let filter = Filter::new(audio.sample_rate, WHISPER_RATE);
+    let filter = Filter::new(audio.sample_rate, ASR_RATE);
     for index in 0..output_frames {
         if index % 4096 == 0 {
             check_cancelled(cancelled)?;
         }
-        let value = if audio.sample_rate == WHISPER_RATE {
+        let value = if audio.sample_rate == ASR_RATE {
             mono[index as usize]
         } else {
             filter.sample(&mono, index, audio.sample_rate)
@@ -97,7 +97,7 @@ pub fn write_track(
         return Err("話者分離用の音声形式が不正です".into());
     }
     let output_frames = frames
-        .checked_mul(u64::from(WHISPER_RATE))
+        .checked_mul(u64::from(ASR_RATE))
         .and_then(|n| n.checked_add(u64::from(audio.sample_rate) / 2))
         .ok_or("話者分離用の音声時間が範囲外です")?
         / u64::from(audio.sample_rate);
@@ -116,15 +116,15 @@ pub fn write_track(
     writer
         .write_all(&wav_header(output_frames as u32))
         .map_err(|e| e.to_string())?;
-    let filter = Filter::new(audio.sample_rate, WHISPER_RATE);
+    let filter = Filter::new(audio.sample_rate, ASR_RATE);
     let mut first_output = 0;
     while first_output < output_frames {
         check_cancelled(cancelled)?;
-        let last_output = (first_output + u64::from(WHISPER_RATE)).min(output_frames);
-        let first_source = (first_output * u64::from(audio.sample_rate) / u64::from(WHISPER_RATE))
+        let last_output = (first_output + u64::from(ASR_RATE)).min(output_frames);
+        let first_source = (first_output * u64::from(audio.sample_rate) / u64::from(ASR_RATE))
             .saturating_sub(filter.half as u64);
         let last_source = (((last_output - 1) * u64::from(audio.sample_rate)
-            / u64::from(WHISPER_RATE))
+            / u64::from(ASR_RATE))
             + filter.half as u64
             + 1)
         .min(frames);
@@ -147,7 +147,7 @@ pub fn write_track(
             if index % 4096 == 0 {
                 check_cancelled(cancelled)?;
             }
-            let value = if audio.sample_rate == WHISPER_RATE {
+            let value = if audio.sample_rate == ASR_RATE {
                 mono[(index - first_source) as usize]
             } else {
                 filter.sample_from(&mono, index, audio.sample_rate, first_source)
@@ -182,8 +182,8 @@ pub fn wav_header(frames: u32) -> [u8; 44] {
     header[16..20].copy_from_slice(&16_u32.to_le_bytes());
     header[20..22].copy_from_slice(&1_u16.to_le_bytes());
     header[22..24].copy_from_slice(&1_u16.to_le_bytes());
-    header[24..28].copy_from_slice(&WHISPER_RATE.to_le_bytes());
-    header[28..32].copy_from_slice(&(WHISPER_RATE * 2).to_le_bytes());
+    header[24..28].copy_from_slice(&ASR_RATE.to_le_bytes());
+    header[28..32].copy_from_slice(&(ASR_RATE * 2).to_le_bytes());
     header[32..34].copy_from_slice(&2_u16.to_le_bytes());
     header[34..36].copy_from_slice(&16_u16.to_le_bytes());
     header[36..40].copy_from_slice(b"data");
@@ -281,7 +281,7 @@ mod tests {
     #[test]
     fn lowpass_preserves_speech_band_and_rejects_aliases() {
         for rate in [8_000, 44_100, 48_000, 96_000] {
-            let filter = Filter::new(rate, WHISPER_RATE);
+            let filter = Filter::new(rate, ASR_RATE);
             let frequency = if rate == 8_000 { 1_000.0 } else { 12_000.0 };
             let input: Vec<f32> = (0..rate)
                 .map(|i| (2.0 * PI * frequency * f64::from(i) / f64::from(rate)).sin() as f32)

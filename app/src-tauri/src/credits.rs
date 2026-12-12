@@ -242,25 +242,29 @@ fn load(paths: Paths, target: Target) -> Result<Credits, String> {
     })
 }
 
+/// The speech recognition models are the same on both systems; only the
+/// diarization and minutes models differ by target.
+fn asr_choices() -> Result<Vec<Value>, String> {
+    serde_json::from_str(include_str!("../../model-catalog/asr-transducer.json"))
+        .map_err(|e| e.to_string())
+}
+
 fn catalog(runtime: &[PathBuf], target: Target) -> Result<Vec<Value>, String> {
     match target {
-        Target::Windows => serde_json::from_str(&read_text(
-            &runtime[0].join("catalog.json"),
-            4 * 1024 * 1024,
-        )?)
-        .map_err(|_| "モデルカタログの形式が不正です".into()),
+        Target::Windows => {
+            let mut choices: Vec<Value> = serde_json::from_str(&read_text(
+                &runtime[0].join("catalog.json"),
+                4 * 1024 * 1024,
+            )?)
+            .map_err(|_| "モデルカタログの形式が不正です".to_string())?;
+            choices.extend(asr_choices()?);
+            Ok(choices)
+        }
         Target::Macos => {
             let mut choices: Vec<Value> =
                 serde_json::from_str(include_str!("../../model-catalog/macos.json"))
                     .map_err(|e| e.to_string())?;
-            let asr: Vec<Value> =
-                serde_json::from_str(include_str!("../../model-catalog/asr-transducer.json"))
-                    .map_err(|e| e.to_string())?;
-            choices.extend(asr);
-            #[cfg(target_os = "macos")]
-            for (name, recipe) in mon_model_download::model_whisper_catalog::recipes()? {
-                choices.push(serde_json::json!({"label":format!("Whisper {name}（多言語）"),"recipe":recipe}));
-            }
+            choices.extend(asr_choices()?);
             Ok(choices)
         }
     }
@@ -412,7 +416,7 @@ mod tests {
         assert!(result
             .models
             .iter()
-            .any(|entry| entry.name.contains("Whisper")));
+            .any(|entry| entry.name.contains("SenseVoice")));
         assert!(result
             .models
             .iter()
@@ -514,5 +518,9 @@ mod tests {
             .models
             .iter()
             .any(|entry| entry.name.contains("Qwen")));
+        // The speech recognition models are listed on every target.
+        for name in ["SenseVoice", "ReazonSpeech"] {
+            assert!(result.models.iter().any(|entry| entry.name.contains(name)));
+        }
     }
 }

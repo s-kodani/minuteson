@@ -55,7 +55,9 @@ pub fn prepare(
     // Empty defaults mean no model has been selected. Explain the actionable
     // prerequisite before fingerprinting paths; configured models still pass
     // all identity, file, compatibility and managed-selection verification.
-    if w.model_path.is_empty() {
+    // A model without a backend is the Whisper that an earlier version saved.
+    // Whisper has ended, so it counts as not selected.
+    if w.model_path.is_empty() || w.backend.is_none() {
         return Err(ASR_MISSING.into());
     }
     let capture = |path: &str| Fingerprint::capture_retained(std::path::Path::new(path), cancelled);
@@ -397,19 +399,4 @@ fn enqueue_separation(
         tracks,
         None,
     )
-}
-
-// Private-data verification must never advance another meeting's pending work.
-#[cfg(any(test, feature = "test-support"))]
-pub fn advance_selected_for_test(storage: &Storage, meeting: &str) -> Result<AnalysisFlow, String> {
-    let mut flow = storage
-        .analysis_flow(meeting)?
-        .ok_or("対象の解析工程がありません")?;
-    for _ in 0..4 {
-        match step(storage, &flow, &|| false)? {
-            Some(next) => flow = next,
-            None => break,
-        }
-    }
-    Ok(flow)
 }

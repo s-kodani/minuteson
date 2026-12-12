@@ -85,7 +85,7 @@ python tools/mon_asr_eval.py run --worker <mon-transducer-worker> --library <she
   -- --model <model.onnx> --tokens <tokens.txt> <候補ごとの引数>
 ```
 
-比較対象が別のエンジン（例：whisper.cpp）のときは、その CLI を `measure` で測り、出力を `score` で同じ基準に通す。
+比較対象が別のエンジン（例：whisper.cpp。製品はサポートを終了したが、比較の基準として使える）のときは、その CLI を `measure` で測り、出力を `score` で同じ基準に通す。
 
 ```sh
 python tools/mon_asr_eval.py measure -- <whisper-cli> --model <ggml.bin> --file <set>.wav --language en --output-json --output-file <out>

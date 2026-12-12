@@ -21,8 +21,6 @@ pub enum Progress {
         #[allow(dead_code)] // 発話数は ReazonSpeech アダプターの通知検査で扱う。
         finalized_utterances: u64,
     },
-    // VADの使用時は、無音を除いたデコーダー内での進捗になり得る。
-    WhisperDecodePercent(u8),
 }
 
 pub enum Event {
@@ -74,11 +72,6 @@ impl Attempt {
                 ..
             }) if self.mode != Mode::ReazonSpeechContinuousVad
                 || consumed_input_frames > self.input_frames.get() =>
-            {
-                Err(InvalidEvent::InvalidProgress)
-            }
-            Event::Progress(Progress::WhisperDecodePercent(percent))
-                if percent > 100 || self.mode != Mode::WhisperWholeInput =>
             {
                 Err(InvalidEvent::InvalidProgress)
             }

@@ -95,7 +95,7 @@ python3 tools/mon_eval.py score-minutes \
   --run evaluation/runs/<run-id> --trial-id <trial-id>
 ```
 
-whisper.cppの`--output-json`で得たセグメントJSONは、ミリ秒の`offsets`を評価用のマイクロ秒区間へ変換できる。単語・トークンの時刻は使わない。
+製品はWhisperのサポートを終了した。whisper.cppの`--output-json`で得たセグメントJSONは、比較の基準として評価に使える。そのJSONは、ミリ秒の`offsets`を評価用のマイクロ秒区間へ変換できる。単語・トークンの時刻は使わない。
 
 ```sh
 python3 tools/mon_eval.py convert-whisper \

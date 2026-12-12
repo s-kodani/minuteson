@@ -75,6 +75,7 @@ impl Suite for Real {
             model_path: request.model_path,
             vad_model_path: request.vad_model_path,
             vad_options: request.vad_options,
+            backend: request.backend,
             threads: request.threads,
             use_gpu: request.use_gpu,
             profile: request.profile,

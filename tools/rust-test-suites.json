@@ -378,10 +378,6 @@
       "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 26.2 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
     },
     {
-      "name": "transcription::whisper_whole::tests::fixtures::accepts_only_the_attempts_valid_closed_result",
-      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 26.0 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
-    },
-    {
       "name": "storage_integration_tests::retained::transcription::retry_preflight_rejects_changed_files_and_checkpoint_without_new_job",
       "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 21.8 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
     },
@@ -468,10 +464,6 @@
     {
       "name": "storage_integration_tests::retained::model_profiles::jobs::minutes_admission_uses_sealed_metadata_and_worker_rejects_missing_model_before_inference",
       "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 10.8 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
-    },
-    {
-      "name": "transcription::whisper_whole::tests::fixtures::cancels_cooperatively_and_reaps_an_unresponsive_worker",
-      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 10.5 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
     },
     {
       "name": "storage_integration_tests::retained::model_profiles::jobs::minutes_admission_rejects_unselected_paths_and_changed_settings_without_file_reads",
@@ -727,10 +719,6 @@
     },
     {
       "name": "storage_integration_tests::retained::model_profiles::jobs::managed_jobs_portable_decoder_accepts_other_supported_target_but_rejects_tampered_hash_roles_and_mixed_paths",
-      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 4.3 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
-    },
-    {
-      "name": "storage_integration_tests::retained::transcription::guarded_transcription_finishes_with_review_ranges_instead_of_publishing_repetition",
       "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 4.3 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
     },
     {

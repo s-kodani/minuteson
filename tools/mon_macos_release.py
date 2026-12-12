@@ -293,7 +293,7 @@ def verify_notices(app, expected=None):
 
 
 def worker_helpers():
-    spec = importlib.util.spec_from_file_location("mon_release_worker_helpers", REPOSITORY / "tools/mon_whisper_runtime.py")
+    spec = importlib.util.spec_from_file_location("mon_release_worker_helpers", REPOSITORY / "tools/mon_native_build.py")
     runtime = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(runtime)
     # One supervised command boundary, including Mach-O and signature checks.
@@ -301,7 +301,7 @@ def worker_helpers():
     return runtime
 
 
-WORKER_NAMES = ("mon-whisper-worker", "mon-llama-worker", "mon-sherpa-worker", "mon-transducer-worker")
+WORKER_NAMES = ("mon-llama-worker", "mon-sherpa-worker", "mon-transducer-worker")
 
 def verify_inference_runtime(app, team=None):
     root = private_path(app / "Contents/Resources/inference-runtime", directory=True)
@@ -311,7 +311,7 @@ def verify_inference_runtime(app, team=None):
     index = json.loads(index_file.read_text())
     if not isinstance(index, list) or len(index) != len(WORKER_NAMES):
         raise ValueError("worker index is incomplete")
-    expected = dict(zip(("whisper", "llama", "sherpa", "asr-transducer"), WORKER_NAMES))
+    expected = dict(zip(("llama", "sherpa", "asr-transducer"), WORKER_NAMES))
     if {item.get("engine") for item in index} != set(expected):
         raise ValueError("worker index engines differ")
     runtime = worker_helpers()
@@ -319,10 +319,6 @@ def verify_inference_runtime(app, team=None):
         fields = {"protocol", "engine", "name", "bytes", "sha256"}
         if item["engine"] == "asr-transducer" and item.get("continuousVad") is True:
             fields.add("continuousVad")
-        if item["engine"] == "whisper":
-            fields.add("whisperWholeInput")
-            if type(item.get("whisperWholeInput")) is not int or item["whisperWholeInput"] != 2:
-                raise ValueError("Whisper whole-input capability is missing or unsupported")
         if (set(item) != fields
                 or item["protocol"] != 1 or item["name"] != expected[item["engine"]]):
             raise ValueError("worker identity is invalid")
@@ -334,7 +330,7 @@ def verify_inference_runtime(app, team=None):
             policy = "embedding.plist" if item["engine"] in ("sherpa", "asr-transducer") else "main.plist"
             verify_signature(binary, team, runtime=True,
                              entitlements=REPOSITORY / "app/src-tauri/release-entitlements" / policy)
-    for notice in ("whisper-MIT.txt", "llama-MIT.txt", "nlohmann-MIT.txt", "sherpa-Apache-2.0.txt", "onnxruntime-MIT.txt", "build-info.json"):
+    for notice in ("llama-MIT.txt", "nlohmann-MIT.txt", "sherpa-Apache-2.0.txt", "onnxruntime-MIT.txt", "build-info.json"):
         if not private_path(root / notice).stat().st_size:
             raise ValueError("worker provenance or license notice is missing")
     return index

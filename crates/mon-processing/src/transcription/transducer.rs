@@ -1,8 +1,7 @@
 //! Native transducer adapter. The worker emits the common ASR result contract.
 use super::{
-    asr,
+    asr::{self, AsrConfig, Segment},
     input::Input,
-    whisper::{AsrConfig, Segment},
 };
 use crate::local_engine::{OwnedCommand, StableFile};
 use serde::Deserialize;

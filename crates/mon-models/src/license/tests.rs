@@ -168,39 +168,12 @@ fn previous_llama_runtime_packages_keep_offline_terms_by_weight_identity() {
     }
 }
 #[test]
-fn all_dynamic_whisper_weights_resolve_without_runtime_or_recipe_identity_changes() {
-    let network: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../app/model-catalog/whisper-network.json"
-    ))
-    .unwrap();
-    let vad: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../app/model-catalog/whisper-vad-network.json"
-    ))
-    .unwrap();
-    let variants: Vec<serde_json::Value> = serde_json::from_str(include_str!(
-        "../../../../app/model-catalog/whisper-variants.json"
-    ))
-    .unwrap();
-    assert_eq!(variants.len(), 3);
-    for variant in variants {
-        let mut manifest = qwen();
-        manifest.engine = Engine::Whisper;
-        manifest.files = serde_json::from_value(network["files"].clone()).unwrap();
-        manifest
-            .files
-            .extend(serde_json::from_value::<Vec<PackageFile>>(vad["files"].clone()).unwrap());
-        manifest.files[0].expected_size = variant["bytes"].as_u64();
-        manifest.files[0].expected_hash = variant["sha256"].as_str().map(str::to_owned);
-        assert!(official(&manifest).unwrap().is_some());
-    }
-}
-#[test]
 fn preserved_notice_bytes_and_sources_are_checked_and_complete() {
     let registry = registry().unwrap();
     // Includes both previous ERes2Net weight identities for installed packages.
-    assert_eq!(registry.models.len(), 17);
+    assert_eq!(registry.models.len(), 14);
     // NeMo-Speech.cpp ships different notice bytes in its Windows and macOS archives.
-    assert_eq!(registry.notices.len(), 48);
+    assert_eq!(registry.notices.len(), 43);
     for record in &registry.notices {
         let bytes = assets::embedded(&record.sha256).unwrap();
         let text = verify_notice(record, bytes).unwrap();

@@ -1,7 +1,7 @@
 (async function (page, capturePath, { approveModelLicense }) {
   const results = [], check = (value, message) => { if (!value) throw Error(message); };
   const choices = [
-    ["文字起こし", ["whisper-synthetic-medium", "whisper-synthetic-large-v3", "whisper-synthetic-large-v3-turbo", "reazonspeech-k2-v2-int8-fp32", "reazonspeech-k2-v2-fp32"]],
+    ["文字起こし", ["reazonspeech-k2-v2-int8-fp32", "reazonspeech-k2-v2-fp32", "sensevoice-small-2024-07-17-int8"]],
     ["話者分離", ["sherpa-1138-pyannote3-eres2net-base", "sherpa-1138-pyannote3-int8-eres2net-base", "sherpa-1138-pyannote3-int8-titanet-small", "nemo-speech-031-nemotron3-diar-q8-titanet-small"]],
     ["議事録生成", ["llama-b11533-qwen3-8b-q4km", "llama-b11533-qwen3-4b-q4km", "llama-b11533-qwen35-4b-q4km", "llama-b11533-qwen35-9b-q4km", "llama-b11960-gemma4-e4b-it-q4km"]],
   ];
@@ -75,7 +75,7 @@
     check(JSON.stringify(await field.locator('option').allTextContents()) === JSON.stringify(beforeOptions), "download duplicated or renamed a choice");
     check(await page.getByRole("region", {name:"導入済みモデル管理"}).getByText(modelName, {exact:true}).count() === 1, "installed model name changed");
   };
-  await use("文字起こし", "whisper.cpp", "whisper-synthetic-medium");
+  await use("文字起こし", "asr", "sensevoice-small-2024-07-17-int8");
   await use("議事録生成", "llama.cpp", "llama-b11533-qwen3-4b-q4km");
   await use("話者分離", "sherpa-onnx", "sherpa-1138-pyannote3-int8-eres2net-base");
   const initial = await page.evaluate(() => structuredClone(window.modelDownloadFixture.profiles[0]));
@@ -84,7 +84,7 @@
   await use("話者分離", "sherpa-onnx", "sherpa-1138-pyannote3-eres2net-base");
   const latest = await page.evaluate(() => structuredClone(window.modelDownloadFixture.profiles[0]));
   check(latest.configurationComplete && latest.components.length === 3, "switching models lost global settings");
-  check(latest.components.find(c => c.engine === "whisper.cpp").packageId === initial.components.find(c => c.engine === "whisper.cpp").packageId, "unrelated ASR choice changed");
+  check(latest.components.find(c => c.engine === "asr").packageId === initial.components.find(c => c.engine === "asr").packageId, "unrelated ASR choice changed");
   check(latest.components.find(c => c.engine === "llama.cpp").packageId !== initial.components.find(c => c.engine === "llama.cpp").packageId, "LLM choice was not switched");
   await use("議事録生成", "llama.cpp", "llama-b11533-qwen35-4b-q4km");
   await use("議事録生成", "llama.cpp", "llama-b11533-qwen3-8b-q4km");

@@ -1,4 +1,4 @@
-"""Pinned whisper.cpp source and the macOS build helpers of the resident workers.
+"""The macOS build helpers of the resident workers.
 
 `mon_inference_runtime.py` compiles the workers with these CMake options and
 checks every built binary here. No app/user data or global tool installation is
@@ -15,12 +15,6 @@ import stat
 import subprocess
 
 REPOSITORY = Path(__file__).resolve().parents[1]
-COMMIT = "927cfce34f31707e17f2bff35c349632fb9e2c3a"
-VERSION = "v1.9.4"
-SOURCE_URL = f"https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/{COMMIT}"
-SOURCE_BYTES = 9357755
-# Independently calculated from the acquired official archive, not a signature.
-SOURCE_SHA = "41b664fee09e79176ac277b5237debec34f8d74af3c7d71f333f1ec67989ecde"
 MAX_BINARY = 16 * 1024 ** 2
 OPTIONS = (
     "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=OFF",
@@ -30,9 +24,7 @@ OPTIONS = (
     "-DGGML_METAL=ON", "-DGGML_METAL_EMBED_LIBRARY=ON",
     "-DGGML_OPENMP=OFF", "-DGGML_ACCELERATE=ON",
     "-DGGML_BLAS=ON", "-DGGML_BLAS_VENDOR=Apple", "-DGGML_CPU_KLEIDIAI=OFF",
-    "-DGGML_BACKEND_DL=OFF", "-DWHISPER_COREML=OFF", "-DWHISPER_OPENVINO=OFF",
-    "-DWHISPER_BUILD_TESTS=OFF", "-DWHISPER_BUILD_EXAMPLES=ON",
-    "-DFETCHCONTENT_FULLY_DISCONNECTED=ON",
+    "-DGGML_BACKEND_DL=OFF", "-DFETCHCONTENT_FULLY_DISCONNECTED=ON",
 )
 
 

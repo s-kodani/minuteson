@@ -42,12 +42,12 @@ pub(in crate::storage) fn catalog_fixture(
 ) -> (tempfile::TempDir, tempfile::TempDir, Storage, String) {
     let mut f = Fixture::new();
     if full {
-        for engine in [Engine::Whisper, Engine::Sherpa, Engine::Llama] {
+        for engine in [Engine::Asr, Engine::Sherpa, Engine::Llama] {
             let index = f.add(engine, true, false);
             f.apply(index, ProfileName::Standard);
             f.apply(index, ProfileName::HighAccuracy);
         }
-        f.add(Engine::Whisper, false, false);
+        f.add(Engine::Asr, false, false);
     } else {
         let index = f.add(Engine::Llama, true, false);
         f.apply(index, ProfileName::Standard);
@@ -69,6 +69,8 @@ struct Fixture {
     meeting: String,
     baseline: JobSnapshot,
     packages: Vec<Package>,
+    /// The backend of the next speech recognition package: SenseVoice instead of the transducer.
+    sense_voice: bool,
     // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
     root: tempfile::TempDir,
     app_data: tempfile::TempDir,
@@ -111,7 +113,16 @@ impl Fixture {
         .unwrap();
         let mut asr = storage.analysis_preferences().unwrap().payload;
         asr.standard = preferences::EnginePreferences {
-            backend: None,
+            backend: engine.backend.as_ref().map(|backend| {
+                mon_models::engine::asr::BackendPreferences {
+                    id: backend.id.clone(),
+                    files: backend
+                        .files
+                        .iter()
+                        .map(|(slot, file)| (slot.clone(), file.path.to_str().unwrap().into()))
+                        .collect(),
+                }
+            }),
             executable_path: engine
                 .executable
                 .as_ref()
@@ -121,10 +132,13 @@ impl Fixture {
                 .unwrap()
                 .into(),
             model_path: engine.model.path.to_str().unwrap().into(),
-            vad_model_path: None,
+            vad_model_path: engine
+                .vad_model
+                .as_ref()
+                .map(|file| file.path.to_str().unwrap().into()),
             vad_options: None,
             threads: 7,
-            use_gpu: true,
+            use_gpu: false,
         };
         asr.high_accuracy = asr.standard.clone();
         asr.high_accuracy.threads = 3;
@@ -156,6 +170,7 @@ impl Fixture {
             meeting,
             baseline,
             packages: Vec::new(),
+            sense_voice: false,
         }
     }
     fn models(&self) -> PathBuf {
@@ -169,7 +184,14 @@ impl Fixture {
         let id = Uuid::new_v4().to_string();
         let check = Uuid::new_v4().to_string();
         let models = self.models();
+        let sense_voice = engine == Engine::Asr && self.sense_voice;
         let roles = match engine {
+            Engine::Asr if sense_voice => vec![
+                ("model.bin", Role::Asr),
+                ("vad.bin", Role::Vad),
+                ("tokens", Role::AsrAsset),
+                ("lib/runtime", Role::RuntimeLibrary),
+            ],
             Engine::Asr => vec![
                 ("model.bin", Role::Asr),
                 ("vad.bin", Role::Vad),
@@ -203,6 +225,16 @@ impl Fixture {
             vec![Step::Exit { code: 42 }]
         } else {
             match engine {
+                Engine::Asr if sense_voice => vec![Step::WriteFile {
+                    path: "{arg:--output}".into(),
+                    text: concat!(
+                        r#"{"schemaVersion":1,"backendId":"sherpa-onnx-sense-voice","models":{"model":"{json_arg:--model}","#,
+                        r#""library":"{json_arg:--library}","tokens":"{json_arg:--tokens}"},"#,
+                        r#""durationUs":{span_us:--mon-first-frame,--mon-end-frame},"#,
+                        r#""segments":[{"startUs":0,"endUs":500000,"text":"文字起こしテスト"}],"tokens":[]}"#
+                    )
+                    .into(),
+                }],
                 Engine::Asr => vec![Step::WriteFile {
                     path: "{arg:--output}".into(),
                     text: concat!(
@@ -293,7 +325,15 @@ impl Fixture {
             expected_hash: None,
         }));
         let manifest = PackageManifest {
-            backend: if engine == Engine::Asr {
+            backend: if sense_voice {
+                Some(mon_contracts::BackendManifest {
+                    id: mon_models::manifest::SENSE_VOICE.into(),
+                    files: [("library", "lib/runtime"), ("tokens", "tokens")]
+                        .into_iter()
+                        .map(|(k, p)| (k.into(), p.into()))
+                        .collect(),
+                })
+            } else if engine == Engine::Asr {
                 Some(mon_contracts::BackendManifest {
                     id: mon_models::manifest::TRANSDUCER.into(),
                     files: [
@@ -422,7 +462,7 @@ pub fn profile_application_three_engines_keep_parameters_other_profiles_meetings
     let original_asr = f.storage.analysis_preferences().unwrap();
     let original_speakers = f.storage.diarization_preferences().unwrap();
     let original_minutes = f.storage.minutes_preferences().unwrap();
-    for engine in [Engine::Whisper, Engine::Sherpa, Engine::Llama] {
+    for engine in [Engine::Asr, Engine::Sherpa, Engine::Llama] {
         let index = f.add(engine, true, false);
         let calls = f.executed(index);
         let preview = f.preview(index, ProfileName::Standard);
@@ -451,7 +491,7 @@ pub fn profile_application_three_engines_keep_parameters_other_profiles_meetings
     let speakers = f.storage.diarization_preferences().unwrap();
     let minutes = f.storage.minutes_preferences().unwrap();
     assert_eq!(asr.payload.standard.threads, 7);
-    assert!(asr.payload.standard.use_gpu);
+    assert!(!asr.payload.standard.use_gpu);
     assert!(asr.payload.standard.vad_model_path.is_some());
     assert_eq!(
         asr.payload.high_accuracy,
@@ -501,6 +541,7 @@ pub fn profile_application_three_engines_keep_parameters_other_profiles_meetings
         model_path: selected.model_path.into(),
         vad_model_path: selected.vad_model_path.map(Into::into),
         vad_options: selected.vad_options,
+        backend: selected.backend,
         threads: selected.threads,
         use_gpu: selected.use_gpu,
         profile: "standard".into(),
@@ -509,7 +550,7 @@ pub fn profile_application_three_engines_keep_parameters_other_profiles_meetings
     .unwrap();
     let spec = f.storage.fixed_job_input(&job.id).unwrap().0;
     assert_eq!(spec.parameters["engine"]["threads"], 7);
-    assert_eq!(spec.parameters["engine"]["useGpu"], true);
+    assert_eq!(spec.parameters["engine"]["useGpu"], false);
     assert_eq!(
         spec.parameters["engine"]["model"]["sha256"],
         f.packages[0]
@@ -588,7 +629,7 @@ pub fn profile_application_high_accuracy_is_separate_and_exact_retry_does_not_du
 pub fn profile_application_stale_settings_head_or_altered_review_cannot_write() {
     for condition in ["preferences", "head", "review", "digest", "identity"] {
         let mut f = Fixture::new();
-        let index = f.add(Engine::Whisper, true, false);
+        let index = f.add(Engine::Asr, true, false);
         let mut preview = f.preview(index, ProfileName::Standard);
         let mut operation = Uuid::new_v4().to_string();
         match condition {
@@ -601,7 +642,7 @@ pub fn profile_application_stale_settings_head_or_altered_review_cannot_write() 
                 f.apply(index, ProfileName::Standard);
             }
             "review" => {
-                if let Settings::Whisper(p) = &mut preview.after {
+                if let Settings::Asr(p) = &mut preview.after {
                     p.threads = 1;
                 }
                 let mut checked = preview.clone();
@@ -639,7 +680,7 @@ pub fn profile_application_transaction_failure_and_late_cancellation_roll_back_p
 ) {
     for fail in [true, false] {
         let mut f = Fixture::new();
-        let index = f.add(Engine::Whisper, true, false);
+        let index = f.add(Engine::Asr, true, false);
         let p = &f.packages[index];
         let preview = f.preview(index, ProfileName::Standard);
         let before = f.storage.analysis_preferences().unwrap();
@@ -994,7 +1035,7 @@ pub fn profile_application_current_reopen_keeps_settings_and_backup_excludes_pro
 pub fn profile_application_backup_maintenance_blocks_publication_and_later_application_preserves_snapshot(
 ) {
     let mut f = Fixture::new();
-    let index = f.add(Engine::Whisper, true, false);
+    let index = f.add(Engine::Asr, true, false);
     let preview = f.preview(index, ProfileName::Standard);
     let before = f.storage.analysis_preferences().unwrap();
     let old = f.storage.fixed_job_input(&f.baseline.id).unwrap();
@@ -1041,12 +1082,13 @@ pub fn asr_models_switch_in_the_same_profile_and_execute_the_common_pipeline() {
     crate::transcription::process(&f.storage, &f.baseline.id, &|| false, &|_| {})
         .unwrap()
         .unwrap();
-    let whisper = f.add(Engine::Whisper, true, false);
-    f.apply(whisper, ProfileName::Standard);
+    let transducer = f.add(Engine::Asr, true, false);
+    f.apply(transducer, ProfileName::Standard);
     let original = f.storage.analysis_preferences().unwrap().payload.standard;
     let original_model = std::fs::read(&original.model_path).unwrap();
     let diarization = f.add(Engine::Sherpa, true, false);
     f.apply(diarization, ProfileName::Standard);
+    f.sense_voice = true;
     let asr = f.add(Engine::Asr, true, false);
     f.apply(asr, ProfileName::Standard);
     let profiles = f.storage.model_profiles().unwrap();
@@ -1068,7 +1110,7 @@ pub fn asr_models_switch_in_the_same_profile_and_execute_the_common_pipeline() {
         crate::transcription::asr_descriptor(plan.whisper.as_ref().unwrap())
             .unwrap()
             .id,
-        mon_models::manifest::TRANSDUCER
+        mon_models::manifest::SENSE_VOICE
     );
     let job = crate::transcription::enqueue(
         &f.storage,
@@ -1088,9 +1130,9 @@ pub fn asr_models_switch_in_the_same_profile_and_execute_the_common_pipeline() {
             .is_some()
     );
     assert_eq!(f.storage.get_job(&job.id).unwrap().state, "succeeded");
-    f.apply(whisper, ProfileName::Standard);
+    f.apply(transducer, ProfileName::Standard);
     let selected = f.storage.analysis_preferences().unwrap().payload.standard;
     assert_eq!(selected.model_path, original.model_path);
-    assert!(selected.backend.is_none());
+    assert_eq!(selected.backend, original.backend);
     assert_eq!(std::fs::read(&selected.model_path).unwrap(), original_model);
 }

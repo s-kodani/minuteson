@@ -130,7 +130,7 @@ if ($installed.Publisher -cne $plan.identity.publisher) {
 if ($installed.Status.ToString() -ne 'Ok') {
     throw ('登録されたパッケージの状態が正常ではありません: ' + $installed.Status)
 }
-foreach ($relative in @('mon-desktop.exe', 'mon-windows-capture.exe', 'windows-runtime/workers/mon-whisper-worker.exe')) {
+foreach ($relative in @('mon-desktop.exe', 'mon-windows-capture.exe', 'windows-runtime/workers/mon-transducer-worker.exe')) {
     $expected = @($plan.files | Where-Object { $_.path -ceq $relative })
     if ($expected.Count -ne 1) { throw ('照合用のペイロード情報が不正です: ' + $relative) }
     $actual = Join-Path $installed.InstallLocation $relative

@@ -489,6 +489,177 @@ pub(in crate::storage) fn automatic_cleanup_sweep_retires_old_profile_body_after
     assert!(!f.storage.data_write_blocked());
 }
 
+/// A saved Whisper package has no engine to run it: its body is removed on its
+/// own, no other package is needed, and the record stays as history.
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn retired_whisper_body_is_removed_without_a_replacement_and_its_record_stays(
+) {
+    // Only Whisper is retired: a package of an engine that still runs is not a
+    // target, and no record can be saved to remove one that way.
+    let other = Fixture::new();
+    assert!(plan(&other.storage, None).unwrap().is_empty());
+    {
+        let controller = AnalysisController::default();
+        let lease = controller
+            .begin_model_deletion(false, false, || false)
+            .unwrap();
+        let source = super::super::capture_mode(
+            &other.storage,
+            &other.root,
+            &other.package,
+            &other.review,
+            &|| false,
+            false,
+        )
+        .unwrap();
+        let before = source.observations[0]
+            .proof
+            .as_ref()
+            .unwrap()
+            .directory_scope();
+        let journal = Journal {
+            version: 3,
+            models_root: other.root.to_str().unwrap().into(),
+            keeper: source.clone(),
+            source,
+            next: 0,
+            pending: Some(Pending {
+                before,
+                staged: None,
+            }),
+            job: Some(Job {
+                id: uuid::Uuid::new_v4().to_string(),
+                target: "重複モデルの整理".into(),
+                started_at_ms: 1,
+                applied_package: None,
+            }),
+        };
+        assert!(save(&other.storage, &journal, None, &lease, &|| false).is_err());
+        assert!(other.root.join(&other.package).exists());
+    }
+    drop(other);
+
+    let f = Fixture::legacy_whisper();
+    let controller = AnalysisController::default();
+    let lease = controller
+        .begin_model_deletion(false, false, || false)
+        .unwrap();
+    let job = Job {
+        id: uuid::Uuid::new_v4().to_string(),
+        target: "重複モデルの整理".into(),
+        started_at_ms: 1,
+        applied_package: None,
+    };
+    // Cleaning up after a model was applied never retires another package.
+    assert!(plan(&f.storage, Some(&f.package)).unwrap().is_empty());
+    let targets = plan(&f.storage, None).unwrap();
+    assert_eq!(targets.len(), 1);
+    execute(&f.storage, &f.root, targets, &job, &lease).unwrap();
+    assert!(!f.root.join(&f.package).exists());
+    assert!(plan(&f.storage, None).unwrap().is_empty());
+    drop(lease);
+    let f = f.cold();
+    let entry = f
+        .storage
+        .list_model_placements()
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.package_id == f.package)
+        .unwrap();
+    assert!(entry.placement_recorded && entry.body_removed);
+    assert!(plan(&f.storage, None).unwrap().is_empty());
+    assert!(!f.storage.data_write_blocked());
+}
+
+/// The same record resumes after any interruption, and it never removes what
+/// the cleanup did not place there.
+#[cfg(feature = "test-support")]
+pub(in crate::storage) fn retired_whisper_cleanup_resumes_and_preserves_unowned_changes() {
+    for stage in ["armed", "renamed", "partial", "removed", "extra", "changed"] {
+        let f = Fixture::legacy_whisper();
+        let controller = AnalysisController::default();
+        let lease = controller
+            .begin_model_deletion(false, false, || false)
+            .unwrap();
+        let source = super::super::capture_mode(
+            &f.storage,
+            &f.root,
+            &f.package,
+            &f.review,
+            &|| false,
+            false,
+        )
+        .unwrap();
+        let job = Job {
+            id: uuid::Uuid::new_v4().to_string(),
+            target: "重複モデルの整理".into(),
+            started_at_ms: 1,
+            applied_package: None,
+        };
+        let before = source.observations[0]
+            .proof
+            .as_ref()
+            .unwrap()
+            .directory_scope();
+        let mut journal = Journal {
+            version: 3,
+            models_root: f.root.to_str().unwrap().into(),
+            keeper: source.clone(),
+            source,
+            next: 0,
+            pending: Some(Pending {
+                before: before.clone(),
+                staged: None,
+            }),
+            job: Some(job.clone()),
+        };
+        save(&f.storage, &journal, None, &lease, &|| false).unwrap();
+        let reserved = format!(".mon-delete-cleanup-{}-folder", f.package);
+        let staged = f.root.join(&reserved);
+        if stage != "armed" {
+            Directory::root(&f.root)
+                .unwrap()
+                .rename_exclusive(&f.package, &reserved)
+                .unwrap();
+        }
+        if !matches!(stage, "armed" | "renamed") {
+            let prior = journal.clone();
+            journal.pending.as_mut().unwrap().staged = Some(before);
+            save(&f.storage, &journal, Some(&prior), &lease, &|| false).unwrap();
+        }
+        match stage {
+            "partial" => std::fs::remove_file(staged.join("cli")).unwrap(),
+            "removed" => std::fs::remove_dir_all(&staged).unwrap(),
+            "extra" => std::fs::write(staged.join("unregistered"), b"keep").unwrap(),
+            "changed" => std::fs::write(staged.join("weights/model.bin"), b"keep").unwrap(),
+            _ => {}
+        }
+        let f = f.cold();
+        let targets = plan(&f.storage, None).unwrap();
+        assert_eq!(targets.len(), 1, "{stage}");
+        let target = targets.into_iter().next().unwrap();
+        assert_eq!(target.job(), Some(&job));
+        let result = execute(&f.storage, &f.root, vec![target], &job, &lease);
+        if matches!(stage, "extra" | "changed") {
+            assert!(result.is_err(), "{stage}");
+            let changed = if stage == "extra" {
+                "unregistered"
+            } else {
+                "weights/model.bin"
+            };
+            assert_eq!(std::fs::read(staged.join(changed)).unwrap(), b"keep");
+            assert!(staged.join("cli").exists());
+        } else {
+            result.unwrap();
+            assert!(
+                !staged.exists() && !f.root.join(&f.package).exists(),
+                "{stage}"
+            );
+            assert!(plan(&f.storage, None).unwrap().is_empty());
+        }
+    }
+}
+
 // A tool or policy can grant access to application data after a model was placed.
 #[cfg(all(test, windows))]
 #[test]

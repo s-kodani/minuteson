@@ -21,7 +21,7 @@ OPTIONS=['-DGGML_NATIVE=OFF','-DGGML_OPENMP=OFF','-DCMAKE_CXX_FLAGS=/utf-8 /EHsc
 CPU_VARIANTS=('x64','sse42','sandybridge','haswell','skylakex','cannonlake','cascadelake','icelake','alderlake')
 # The engines whose workers load DLLs, with the DLLs besides ggml's. Each gets
 # a folder of its own because their ggml DLLs share names but not contents.
-ENGINE_LIBRARIES={'whisper':('whisper.dll',),'llama':('llama.dll','llama-common.dll')}
+ENGINE_LIBRARIES={'llama':('llama.dll','llama-common.dll')}
 # The one DLL that only the Vulkan worker loads; it shares all the others with
 # the CPU worker in the same folder.
 VULKAN_LIBRARY='ggml-vulkan.dll'
@@ -111,9 +111,6 @@ def extract(archive,target):
             selected=[]
             for member in members:
                 parts=Path(member.name).parts[1:]
-                # Mobile applications are unrelated to the CLI worker and
-                # exceed legacy Windows extraction path limits.
-                if len(parts)>1 and parts[0]=='examples' and parts[1].startswith(('whisper.android','whisper.objc','whisper.swift','whisper.wasm')):continue
                 # The disabled llama tools UI also contains paths over MAX_PATH.
                 if parts[:1]==('ui',) or parts[:2]==('tools','ui'):continue
                 member.name=str(Path('tree',*parts))
@@ -139,8 +136,6 @@ def worker_index(package, vulkan):
                 raise ValueError(f'{engine} worker libraries differ: missing {sorted(expected - found)}, '
                                  f'unexpected {sorted(found - expected)}')
             item['libraries'] = {library: file_record(folder / library) for library in sorted(shared_libraries)}
-        if engine == 'whisper':
-            item['whisperWholeInput'] = shared.WHISPER_WHOLE_INPUT_PROTOCOL
         if vulkan and engine in ENGINE_LIBRARIES:
             accelerated = folder / (vulkan_worker(name) + '.exe')
             item['gpu'] = dict(name=accelerated.name, **file_record(accelerated),
@@ -148,8 +143,6 @@ def worker_index(package, vulkan):
             # MON tells the running CPU and Vulkan workers apart by their hashes.
             if item['gpu']['sha256'] == item['sha256']:
                 raise ValueError(f'{engine} CPU and Vulkan workers have the same bytes')
-            if engine == 'whisper':
-                item['gpu']['whisperWholeInput'] = shared.WHISPER_WHOLE_INPUT_PROTOCOL
         index.append(item)
     return index
 
@@ -160,8 +153,6 @@ def prepare(vulkan=False, jobs=4, package_root=None):
         sdk_root=sdk();os.environ['VULKAN_SDK']=str(sdk_root)
         os.environ['PATH']=str(sdk_root/'Bin')+os.pathsep+os.environ['PATH']
     fetch=Fetch(30*1024**3)
-    definition=json.loads((ROOT/'app/model-catalog/whisper-runtime-build.json').read_text(encoding='utf8'))
-    whisper=fetch.acquire(definition['sourceUrl'],definition['sourceBytes'],definition['sourceSha256'])
     llama=fetch.acquire(f'https://codeload.github.com/ggml-org/llama.cpp/tar.gz/{shared.LLAMA_COMMIT}',shared.LLAMA_BYTES,shared.LLAMA_SHA)
     header=fetch.acquire(f'https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/{shared.SHERPA_COMMIT}/sherpa-onnx/c-api/c-api.h',167657,shared.HEADER_SHA)
     onnxruntime_headers={name:fetch.acquire(shared.onnxruntime_header_url(name),size,sha) for name,size,sha in shared.ONNXRUNTIME_HEADERS}
@@ -170,18 +161,18 @@ def prepare(vulkan=False, jobs=4, package_root=None):
     for path in sorted((ROOT/'probes/inference-worker').iterdir()):
         if path.is_file():digest.update(path.name.encode()+path.read_bytes())
     stamp=digest.hexdigest()[:16]
-    source_stamp=hashlib.sha256(Path(shared.__file__).read_bytes()+definition['sourceSha256'].encode()
+    source_stamp=hashlib.sha256(Path(shared.__file__).read_bytes()
         +shared.LLAMA_SHA.encode()+shared.HEADER_SHA.encode()
         +hashlib.sha256((ROOT/'.cache/windows-capture-headers/json.hpp').read_bytes()).digest()).hexdigest()[:12]
     roots={}
-    for engine,archive in [('whisper',whisper),('llama',llama)]:
+    for engine,archive in [('llama',llama)]:
         source=extract(archive,CACHE/f'workers-source-{source_stamp}'/engine)
         if not (source/'mon/.patched').exists():
             sync_worker_sources(ROOT/'probes/inference-worker',source/'mon')
             shutil.copyfile(ROOT/'.cache/windows-capture-headers/json.hpp',source/'mon/json.hpp')
             shutil.copyfile(header,source/'mon/c-api.h')
             for name,downloaded in onnxruntime_headers.items():shutil.copyfile(downloaded,source/'mon'/name)
-            (shared.patch_whisper if engine=='whisper' else shared.patch_llama)(source)
+            shared.patch_llama(source)
             (source/'mon/.patched').write_text(source_stamp,encoding='utf8')
         sync_worker_sources(ROOT/'probes/inference-worker',source/'mon')
         cmake=source/'CMakeLists.txt'
@@ -207,8 +198,7 @@ def prepare(vulkan=False, jobs=4, package_root=None):
                     shared.replace(text, shader_project, shader_project + short_build),
                     encoding='utf8',
                 )
-        if engine=='whisper':options+=['-DWHISPER_BUILD_TESTS=OFF','-DWHISPER_BUILD_EXAMPLES=ON']
-        else:options+=['-DLLAMA_BUILD_COMMON=ON','-DLLAMA_BUILD_TESTS=OFF','-DLLAMA_BUILD_TOOLS=OFF','-DLLAMA_BUILD_EXAMPLES=OFF','-DLLAMA_BUILD_APP=OFF','-DLLAMA_BUILD_MTMD=OFF','-DLLAMA_OPENSSL=OFF']
+        options+=['-DLLAMA_BUILD_COMMON=ON','-DLLAMA_BUILD_TESTS=OFF','-DLLAMA_BUILD_TOOLS=OFF','-DLLAMA_BUILD_EXAMPLES=OFF','-DLLAMA_BUILD_APP=OFF','-DLLAMA_BUILD_MTMD=OFF','-DLLAMA_OPENSSL=OFF']
         subprocess.run(['cmake','-S',str(source),'-B',str(build),'-G','Visual Studio 17 2022','-A','x64',*options],check=True)
         targets=[shared.NAMES[engine]]+([shared.NAMES['sherpa'], shared.NAMES['asr-transducer']] if engine=='llama' and not vulkan else [])
         subprocess.run(['cmake','--build',str(build),'--config','Release','--target',*targets,'--parallel',str(jobs)],check=True)
@@ -230,16 +220,9 @@ def prepare(vulkan=False, jobs=4, package_root=None):
             binary=folder/(output+'.exe')
             shutil.copyfile(candidates[0],binary)
             runtime.sign(binary)
-    # The Vulkan-only entry point reuses the packaged CPU worker. Check its
-    # actual bytes before advertising a capability for either package build.
-    shared.verify_whisper_protocol(worker_folder(package,'whisper')/'mon-whisper-worker.exe')
-    # Only ggml-vulkan.dll needs the system's Vulkan loader, so the worker also
-    # starts on a build host without one.
-    if vulkan:
-        shared.verify_whisper_protocol(worker_folder(package,'whisper')/'mon-whisper-vulkan-worker.exe')
     index=worker_index(package,vulkan)
     (package/'runtime-index.json').write_text(json.dumps(index,indent=2)+'\n',encoding='utf8')
-    (package/('build-info-vulkan.json' if vulkan else 'build-info.json')).write_text(json.dumps(dict(recipeSha256=stamp,whisperSource=definition['sourceSha256'],llamaCommit=shared.LLAMA_COMMIT,sherpaCommit=shared.SHERPA_COMMIT,onnxruntimeCommit=shared.ONNXRUNTIME_COMMIT,vulkan=vulkan,protocol=1),indent=2)+'\n',encoding='utf8')
+    (package/('build-info-vulkan.json' if vulkan else 'build-info.json')).write_text(json.dumps(dict(recipeSha256=stamp,llamaCommit=shared.LLAMA_COMMIT,sherpaCommit=shared.SHERPA_COMMIT,onnxruntimeCommit=shared.ONNXRUNTIME_COMMIT,vulkan=vulkan,protocol=1),indent=2)+'\n',encoding='utf8')
     for engine,source in roots.items():shutil.copyfile(source/'LICENSE',package/(engine+'-MIT.txt'))
     header=(roots['llama']/'vendor/nlohmann/json.hpp').read_text(encoding='utf8').split('#ifndef')[0]
     write_nlohmann_notice(package,header)
