@@ -63,8 +63,10 @@ pub(crate) fn start(app: &AppHandle, request: Request) -> Result<Snapshot, Strin
         // request. Losing its reply must not require resending start to
         // discover whether anything was accepted.
         let admission = (|| {
-            if app.state::<AnalysisController>().model_cleanup_active() {
-                return Err("重複モデルを整理中です。完了後に録音前テストを開始できます。".into());
+            if let Some(retired) = app.state::<AnalysisController>().model_cleanup_retired() {
+                return Err(mon_admission::model_cleanup::cleanup_blocks_capture_test(
+                    retired,
+                ));
             }
             if app.state::<SessionStore>().snapshot().is_active()
                 || app

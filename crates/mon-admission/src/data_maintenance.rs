@@ -111,6 +111,17 @@ impl Admission {
             Kind::Worker => "AI処理中",
         }
     }
+    /// Why a data operation waits. While a model cleanup holds the model
+    /// deletion lane, the reason names that cleanup (`cleanup_retired` is
+    /// `Some`); other blockers keep their fixed message.
+    pub fn blocker_reason(kind: Kind, cleanup_retired: Option<bool>) -> String {
+        match (kind, cleanup_retired) {
+            (Kind::ModelDeletion, Some(retired)) => {
+                super::model_cleanup::cleanup_activity(retired).to_owned()
+            }
+            _ => Self::blocker_message(kind).to_owned(),
+        }
+    }
     fn operation_blocker(&self, ignore_notice_writers: bool) -> Result<Option<String>, String> {
         let state = self
             .state

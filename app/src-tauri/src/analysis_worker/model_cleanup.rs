@@ -67,11 +67,7 @@ fn history(job: &Job, state: &str, detail: Option<&str>) {
 /// of an ended engine names itself differently from the cleanup of duplicates;
 /// the sentence after the name is the same.
 pub(super) fn recording_refusal(retired: bool) -> mon_contracts::AppError {
-    let activity = if retired {
-        "使わなくなったモデルを整理中"
-    } else {
-        "重複モデルを整理中"
-    };
+    let activity = mon_admission::model_cleanup::cleanup_activity(retired);
     mon_contracts::AppError {
         code: "recording_model_cleanup_not_started".into(),
         message: format!(

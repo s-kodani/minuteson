@@ -279,8 +279,8 @@ impl Admission {
             .state
             .lock()
             .map_err(|_| "解析ロックを取得できません")?;
-        if state.model_cleanup.active.is_some() {
-            return Err("重複モデルを整理中です。完了後に音声取り込みを開始できます。".into());
+        if let Some(job) = &state.model_cleanup.active {
+            return Err(model_cleanup::cleanup_blocks_import(job.retired));
         }
         if cancelled()
             || !state

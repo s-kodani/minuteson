@@ -89,6 +89,74 @@ fn a_recording_refused_by_a_cleanup_says_which_cleanup_runs() {
     }
 }
 
+fn cleanup_job(retired: bool) -> model_cleanup::Job {
+    model_cleanup::Job {
+        id: uuid::Uuid::new_v4().to_string(),
+        target: "合成モデル".into(),
+        started_at_ms: 1,
+        applied_package: None,
+        retired,
+    }
+}
+
+#[test]
+fn an_import_refused_by_a_cleanup_says_which_cleanup_runs() {
+    let root = tempfile::tempdir().unwrap();
+    let storage = Storage::open(root.path().join("data")).unwrap();
+    for (retired, name) in [
+        (false, "重複モデルを整理中"),
+        (true, "使わなくなったモデルを整理中"),
+    ] {
+        let controller = Admission::default();
+        let cleanup = controller
+            .begin_model_cleanup(cleanup_job(retired), false, false, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(controller.model_cleanup_retired(), Some(retired));
+        let refusal = controller
+            .reserve_import(&storage, &|| false, || false)
+            .unwrap_err();
+        assert_eq!(
+            refusal,
+            format!("{name}です。完了後に音声取り込みを開始できます。")
+        );
+        drop(cleanup);
+        assert_eq!(controller.model_cleanup_retired(), None);
+        assert!(controller
+            .reserve_import(&storage, &|| false, || false)
+            .is_ok());
+    }
+}
+
+#[test]
+fn the_other_refusals_and_reasons_name_the_running_cleanup_the_same_way() {
+    assert_eq!(
+        model_cleanup::cleanup_blocks_capture_test(false),
+        "重複モデルを整理中です。完了後に録音前テストを開始できます。"
+    );
+    assert_eq!(
+        model_cleanup::cleanup_blocks_capture_test(true),
+        "使わなくなったモデルを整理中です。完了後に録音前テストを開始できます。"
+    );
+    assert_eq!(
+        Admission::blocker_reason(Kind::ModelDeletion, Some(false)),
+        "重複モデルを整理中"
+    );
+    assert_eq!(
+        Admission::blocker_reason(Kind::ModelDeletion, Some(true)),
+        "使わなくなったモデルを整理中"
+    );
+    // Without a running cleanup, and for any other blocker, the fixed message stays.
+    assert_eq!(
+        Admission::blocker_reason(Kind::ModelDeletion, None),
+        "モデルの削除確認・処理中"
+    );
+    assert_eq!(
+        Admission::blocker_reason(Kind::Import, Some(true)),
+        "音声取り込み中"
+    );
+}
+
 #[test]
 fn model_deletion_coexists_with_existing_and_new_notification_owners() {
     let c = Admission::default();
