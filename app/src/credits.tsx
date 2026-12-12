@@ -49,7 +49,7 @@ export function Credits() {
       {data&&<div className="credits-content">
         <section aria-label="主要な利用技術"><h3>主要な利用技術</h3><CreditList entries={data.technologies}/></section>
         <section aria-label="AIモデル"><h3>AIモデル</h3><p className="credits-description">公式カタログに掲載しているモデルです。</p><CreditList entries={data.models}/></section>
-        <section aria-label="依存ライブラリ"><h3>依存ライブラリ</h3><details><summary>ライブラリ一覧（{data.dependencies.length}件）</summary><CreditList entries={data.dependencies}/></details></section>
+        <section aria-label="依存ライブラリ"><h3>依存ライブラリ</h3><CreditList entries={data.dependencies}/></section>
         <section aria-label="ライセンス・通知文"><h3>ライセンス・通知文</h3><p className="credits-description">このアプリに同梱されているライセンスと通知文です。</p>{data.notices.map((notice,index)=><NoticeText key={`${notice.title}:${index}`} notice={notice}/>)}</section>
       </div>}
     </CommonModal>

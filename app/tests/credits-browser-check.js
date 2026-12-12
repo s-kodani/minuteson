@@ -18,9 +18,32 @@ async(page)=>{
   await modal.getByText("Qwen3-4B",{exact:true}).waitFor();
   check(await page.evaluate(()=>window.creditsFixture.calls===2),"retry count incorrect");
   results.push("settings link loads lazily; native errors and explicit retry stay inside credits modal");
-  await modal.getByText("ライブラリ一覧（80件）",{exact:true}).click();
+  // 4つの区分とも一覧は最初から見え、折りたたむのは項目ごとの出典と通知の本文だけ。
+  const sections=["主要な利用技術","AIモデル","依存ライブラリ","ライセンス・通知文"];
+  check(JSON.stringify(await modal.getByRole("heading",{level:3}).allTextContents())===JSON.stringify(sections),"credit sections incorrect");
+  const dependencies=modal.getByRole("region",{name:"依存ライブラリ",exact:true});
+  check(await modal.getByText(/ライブラリ一覧/).count()===0,"dependency list is still collapsed behind a summary");
+  check(await dependencies.locator(":scope > details").count()===0,"dependency list is wrapped in a collapsible");
+  check(await dependencies.locator(".credits-list > li").count()===80,"dependency count incorrect");
+  await modal.getByText("dependency-0",{exact:true}).waitFor();
+  check(await modal.getByText("dependency-0",{exact:true}).isVisible(),"first dependency hidden until opened");
   await modal.getByText("dependency-79",{exact:true}).scrollIntoViewIfNeeded();
-  await modal.getByText("dependency-79",{exact:true}).waitFor();
+  check(await modal.getByText("dependency-79",{exact:true}).isVisible(),"last dependency hidden until opened");
+  for(const name of sections.slice(0,3)){
+    const section=modal.getByRole("region",{name,exact:true});
+    const items=section.locator(".credits-list > li");
+    check(await items.first().isVisible(),`${name} list hidden`);
+    const sources=section.locator(".credits-sources");
+    const source=sources.first().locator("li");
+    check(await sources.count()===await items.count(),`${name} entries lack a source disclosure`);
+    check(await sources.first().evaluate(element=>!element.open)&&!await source.isVisible(),`${name} source is not collapsed`);
+    await sources.first().locator("summary").scrollIntoViewIfNeeded();
+    await sources.first().locator("summary").click();
+    check(await source.isVisible()&&(await source.innerText()).startsWith("https://example.test/"),`${name} source cannot be opened`);
+  }
+  const noticeSection=modal.getByRole("region",{name:sections[3],exact:true});
+  check(await noticeSection.locator(".credits-notice").first().isVisible(),"notice list hidden");
+  check(await noticeSection.locator(".credits-notice pre").count()===0,"notice body is not collapsed");
   const summary=modal.getByText("依存ライブラリの通知文",{exact:true});
   await summary.scrollIntoViewIfNeeded();await summary.click();
   const notice=modal.locator(".credits-notice pre");
