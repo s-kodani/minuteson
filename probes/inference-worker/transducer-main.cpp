@@ -61,15 +61,17 @@ static void prepare(const std::map<std::string,std::string> &o, float vad_buffer
     }
 }
 
-// The model writes its first token at the start of its input, however late the
-// speech begins, and conditions every later token on it. When the input starts
-// within speech, that first token is often wrong and the sentences before the
-// one it belongs to are dropped (#397: 561 of 5263 characters lost on FLEURS
-// ja, 114 when the same speech is decoded with silence before it). Every input
-// therefore gets silence in front of and behind it, and the token times are
-// shifted back. transducer-test-library.cpp stamps its tokens for the same lead.
-constexpr int decode_lead=2*16000, decode_tail=16000/2;
-constexpr double decode_lead_seconds=decode_lead/16000.0;
+// ReazonSpeech writes its first token at the start of its input, however late
+// the speech begins, and conditions every later token on it. When the input
+// starts within speech, that first token is often wrong and the sentences before
+// the one it belongs to are dropped (#397: 556 of 5263 characters lost on FLEURS
+// ja; 114 when the same speech is decoded with silence before it). A recognition
+// therefore gets silence in front of and behind its input, and the token times
+// are shifted back, so recordings and utterance times do not change. A model
+// without this property sets both to 0 where it is created in prepare().
+// transducer-test-library.cpp stamps its tokens for the same lead.
+struct InputPadding { int lead, tail; };
+static InputPadding input_padding{2*16000, 16000/2};
 
 // With `split`, the result is cut into several segments at a gap of 0.5 s between
 // token times and after 10 s. Without it, the whole input is one segment. The
@@ -81,8 +83,9 @@ static void decode(const float *samples, int a, int b,
     if (!stream) throw std::runtime_error("cannot create ASR stream");
     const auto destroy_stream=[](const SherpaOnnxOfflineStream *s){API(SherpaOnnxDestroyOfflineStream)(s);};
     std::unique_ptr<const SherpaOnnxOfflineStream,decltype(destroy_stream)> owned_stream(stream,destroy_stream);
-    std::vector<float> padded(size_t(decode_lead)+size_t(b-a)+size_t(decode_tail));
-    std::copy_n(samples,b-a,padded.begin()+decode_lead);
+    const int lead=input_padding.lead, tail=input_padding.tail;
+    std::vector<float> padded(size_t(lead)+size_t(b-a)+size_t(tail));
+    std::copy_n(samples,b-a,padded.begin()+lead);
     API(SherpaOnnxAcceptWaveformOffline)(stream,16000,padded.data(),int(padded.size()));
     API(SherpaOnnxDecodeOfflineStream)(recognizer,stream);
     auto result=API(SherpaOnnxGetOfflineStreamResult)(stream);
@@ -93,8 +96,9 @@ static void decode(const float *samples, int a, int b,
         throw std::runtime_error("invalid ASR token result");
     for (int i=0;i<result->count;++i) if (!std::isfinite(result->timestamps[i]) || !result->tokens_arr[i])
         throw std::runtime_error("missing ASR timestamps or token");
-    // Times in the padded input; before the speech they become the segment start.
-    const auto time_of=[&](int i){return std::max(0.0,double(result->timestamps[i])-decode_lead_seconds);};
+    // Times in the padded input. A token in the silence before the speech starts at
+    // the segment start; one in the silence after it is clamped to the segment end below.
+    const auto time_of=[&](int i){return std::max(0.0,double(result->timestamps[i])-double(lead)/16000);};
     int group_start=a; std::string text;
     for (int i=0;i<result->count;++i) {
         if (!result->timestamps || !result->tokens_arr || !std::isfinite(result->timestamps[i])) throw std::runtime_error("missing ASR timestamps");

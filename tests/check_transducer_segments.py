@@ -8,8 +8,9 @@ import wave
 
 RATE = 16000
 FRAMES = 31 * RATE
-# The tokens that the fake library returns for each of its two speech segments.
-TEXT = "abcd" + "e" * 26
+# The tokens that the fake library returns for each of its two speech segments:
+# "x" is stamped inside the silence before the speech and "z" inside the silence behind it.
+TEXT = "axbcd" + "e" * 26 + "z"
 
 
 SENSE_VOICE = ["--sense-voice-language", "auto", "--sense-voice-itn", "1"]
@@ -50,10 +51,21 @@ def windowed(worker, library, directory, audio, sense_voice=False):
     return json.loads(output.read_text(encoding="utf-8"))
 
 
-def lead_removed(tokens):
-    """The fake model stamps its tokens after the 2 s of silence that the worker adds before the speech."""
+def times_stay_inside(result):
+    """The worker adds silence around each input; the times it reports must not leave the input."""
+    duration = result["durationUs"]
+    tokens = result["tokens"]
     # "a" is at the start of the input and "b" 2.0 s after it, as without the silence.
-    assert tokens[1]["startUs"] - tokens[0]["startUs"] == 2_000_000, tokens[:2]
+    assert tokens[2]["startUs"] - tokens[0]["startUs"] == 2_000_000, tokens[:3]
+    # "x" was stamped inside the silence before the speech, so it starts with "a", not before it.
+    assert tokens[1]["startUs"] == tokens[0]["startUs"], tokens[:2]
+    for token in tokens:
+        assert 0 <= token["startUs"] <= duration, token
+    for segment in result["segments"]:
+        assert 0 <= segment["startUs"] < segment["endUs"] <= duration, segment
+    # "z" was stamped inside the silence behind the speech, so it ends the input and is kept.
+    ends = [segment["endUs"] for segment in result["segments"] if segment["text"] == "z"]
+    assert len(ends) == 2 and ends[0] < ends[1], ends
 
 
 def main(worker, library):
@@ -78,8 +90,8 @@ def main(worker, library):
         assert output["backendId"] == "sherpa-onnx-transducer"
         assert sorted(output["models"]) == ["decoder", "joiner", "library", "model", "tokens"]
         segments = output["segments"]
-        lead_removed(output["tokens"])
-        parts = ["a", "bc", "d" + "e" * 24, "ee"]
+        times_stay_inside(output)
+        parts = ["ax", "bc", "d" + "e" * 24, "ee", "z"]
         assert [segment["text"] for segment in segments] == parts * 2, segments
 
         # SenseVoice: spaces inside Japanese and at the ends of the text go, one space stays

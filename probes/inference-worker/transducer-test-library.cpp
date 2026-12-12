@@ -18,18 +18,22 @@ int32_t fed = 0, popped = 0, ready = 0;
 // 0.8 s, and the tokens from "d" on run for more than 10 s without a pause. Like
 // the real model, it stamps the first token at the start of its input and the
 // rest after the 2 s of silence that the worker puts in front of the speech
-// (decode_lead in transducer-main.cpp).
+// (input_padding in transducer-main.cpp). "x" comes inside that silence and "z"
+// inside the 0.5 s of silence behind the speech: the worker keeps both and
+// moves them to the start and the end of the input.
 constexpr float lead = 2.0f;
+int32_t accepted = 0;
 std::vector<float> times;
 std::vector<const char *> tokens;
 void fill_tokens() {
-    if (!times.empty()) return;
-    times = {0.0f, lead + 2.0f, lead + 2.2f, lead + 3.0f};
-    tokens = {"a", "b", "c", "d"};
+    times = {0.0f, 1.0f, lead + 2.0f, lead + 2.2f, lead + 3.0f};
+    tokens = {"a", "x", "b", "c", "d"};
     for (int i = 1; i <= 26; ++i) {
         times.push_back(lead + 3.0f + 0.4f * i);
         tokens.push_back("e");
     }
+    times.push_back(static_cast<float>(accepted) / 16000.0f - 0.1f);
+    tokens.push_back("z");
 }
 // What the SenseVoice model of the configuration returns, one result per call.
 bool sense_voice = false;
@@ -56,7 +60,7 @@ const SherpaOnnxOfflineStream *SherpaOnnxCreateOfflineStream(const SherpaOnnxOff
     return handle<SherpaOnnxOfflineStream>();
 }
 void SherpaOnnxDestroyOfflineStream(const SherpaOnnxOfflineStream *) {}
-void SherpaOnnxAcceptWaveformOffline(const SherpaOnnxOfflineStream *, int32_t, const float *, int32_t) {}
+void SherpaOnnxAcceptWaveformOffline(const SherpaOnnxOfflineStream *, int32_t, const float *, int32_t n) { accepted = n; }
 void SherpaOnnxDecodeOfflineStream(const SherpaOnnxOfflineRecognizer *, const SherpaOnnxOfflineStream *) {}
 const SherpaOnnxOfflineRecognizerResult *SherpaOnnxGetOfflineStreamResult(const SherpaOnnxOfflineStream *) {
     fill_tokens();
