@@ -58,31 +58,8 @@ fn run(
         .into_iter()
         .next();
     match record.manifest.engine {
-        Engine::Whisper => {
-            wave(directory)?;
-            let config = crate::transcription::asr::AsrConfig {
-                backend: None,
-                executable,
-                model: one(record, package, Role::Asr)?,
-                vad_model: fingerprints(record, package, Role::Vad).into_iter().next(),
-                vad_options: record
-                    .files
-                    .iter()
-                    .any(|f| f.role == Role::Vad)
-                    .then(Default::default),
-                threads: CHECK_THREADS,
-                use_gpu: false,
-            };
-            config.verify(cancelled)?;
-            crate::transcription::whisper::run_unit(
-                &config,
-                directory.path(),
-                10_000_000,
-                timeout,
-                cancelled,
-            )?
-            .ok_or("モデル互換性確認を取り消しました")?;
-        }
+        // Whisper has ended; an installed package can no longer be checked.
+        Engine::Whisper => return Err(mon_models::engine::asr::LEGACY_WHISPER.into()),
         Engine::Asr => {
             wave(directory)?;
             let backend = record
@@ -176,7 +153,7 @@ fn resident_session(
     runtime_root: &Path,
 ) -> Result<Option<resident::Scope>, String> {
     let worker = match manifest.engine {
-        Engine::Whisper => "whisper",
+        Engine::Whisper => return Err(mon_models::engine::asr::LEGACY_WHISPER.into()),
         Engine::Asr => {
             let backend = manifest
                 .backend

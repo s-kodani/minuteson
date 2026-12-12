@@ -649,6 +649,12 @@ pub mod storage_integration_tests_retained_deletion_model_cleanup_tests {
     pub fn folder_cleanup_resumes_original_job_and_preserves_unowned_changes() {
         crate::storage::deletion::models::cleanup::tests::folder_cleanup_resumes_original_job_and_preserves_unowned_changes();
     }
+    pub fn retired_whisper_body_is_removed_without_a_replacement_and_its_record_stays() {
+        crate::storage::deletion::models::cleanup::tests::retired_whisper_body_is_removed_without_a_replacement_and_its_record_stays();
+    }
+    pub fn retired_whisper_cleanup_resumes_and_preserves_unowned_changes() {
+        crate::storage::deletion::models::cleanup::tests::retired_whisper_cleanup_resumes_and_preserves_unowned_changes();
+    }
 }
 pub mod storage_integration_tests_retained_deletion_model_intent_tests {
     #[cfg(any(unix, windows))]

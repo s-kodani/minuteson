@@ -10,13 +10,10 @@ pub use mon_contracts::BackendManifest;
 use mon_models::engine::asr::BuiltIn;
 pub use mon_models::engine::asr::{engine, BackendBinding, BackendPreferences, Descriptor};
 pub use mon_models::engine::asr::{AsrConfig, Segment};
-pub use mon_models::manifest::{TRANSDUCER, WHISPER};
+pub use mon_models::manifest::{SENSE_VOICE, TRANSDUCER};
 
 pub trait AsrAdapter: Sync {
     fn descriptor(&self) -> Descriptor;
-    fn recognition_policy(&self) -> super::RecognitionPolicy {
-        super::RecognitionPolicy::AdapterV1
-    }
     fn prepare(&self, config: &AsrConfig) -> Result<(), String> {
         self.validate(config)
     }
@@ -34,45 +31,13 @@ pub trait AsrAdapter: Sync {
         config: &AsrConfig,
         duration: i64,
     ) -> Result<Vec<Segment>, String>;
-    fn guarded(
-        &self,
-        config: &AsrConfig,
-        directory: &Path,
-        duration: i64,
-        _check: bool,
-        cancelled: &dyn Fn() -> bool,
-    ) -> Result<Option<std::path::PathBuf>, mon_contracts::ProcessingError> {
-        Ok(self
-            .recognize(config, directory, duration, cancelled)?
-            .map(|_| directory.join("result.json")))
-    }
-    fn logical_output(
-        &self,
-        bytes: &[u8],
-        runtime: &AsrConfig,
-        logical: &AsrConfig,
-        duration: i64,
-    ) -> Result<Vec<u8>, String> {
-        self.parse_result(bytes, runtime, duration)?;
-        let mut value: serde_json::Value =
-            serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
-        value["models"]["model"] = serde_json::json!(logical.model.path);
-        if let Some(backend) = &logical.backend {
-            for (slot, file) in &backend.files {
-                value["models"][slot] = serde_json::json!(file.path);
-            }
-        }
-        let result = serde_json::to_vec(&value).map_err(|e| e.to_string())?;
-        self.parse_result(&result, logical, duration)?;
-        Ok(result)
-    }
 }
-struct WhisperAdapter;
 struct TransducerAdapter;
-static WHISPER_ADAPTER: WhisperAdapter = WhisperAdapter;
+struct SenseVoiceAdapter;
 static TRANSDUCER_ADAPTER: TransducerAdapter = TransducerAdapter;
+static SENSE_VOICE_ADAPTER: SenseVoiceAdapter = SenseVoiceAdapter;
 pub fn registry() -> [&'static dyn AsrAdapter; 2] {
-    [&WHISPER_ADAPTER, &TRANSDUCER_ADAPTER]
+    [&TRANSDUCER_ADAPTER, &SENSE_VOICE_ADAPTER]
 }
 fn lookup<'a>(
     adapters: impl IntoIterator<Item = &'a dyn AsrAdapter>,
@@ -86,51 +51,12 @@ fn lookup<'a>(
 pub fn find(id: &str) -> Result<&'static dyn AsrAdapter, String> {
     lookup(registry(), id)
 }
+/// A configuration without a backend is Whisper's. It is only read from saved
+/// settings and jobs, and nothing can run it.
 pub fn adapter(config: &AsrConfig) -> Result<&'static dyn AsrAdapter, String> {
-    find(config.backend.as_ref().map_or(WHISPER, |b| b.id.as_str()))
-}
-impl AsrAdapter for WhisperAdapter {
-    fn recognition_policy(&self) -> super::RecognitionPolicy {
-        super::RecognitionPolicy::AdaptiveRecoveryV3
-    }
-    fn descriptor(&self) -> Descriptor {
-        BuiltIn::Whisper.descriptor()
-    }
-    fn validate(&self, _: &AsrConfig) -> Result<(), String> {
-        Ok(())
-    }
-    fn recognize(
-        &self,
-        c: &AsrConfig,
-        d: &Path,
-        t: i64,
-        cancelled: &dyn Fn() -> bool,
-    ) -> Result<Option<Vec<Segment>>, String> {
-        super::whisper::run_unit(c, d, t, std::time::Duration::from_secs(1800), &|| {
-            cancelled()
-        })
-    }
-    fn parse_result(&self, b: &[u8], c: &AsrConfig, t: i64) -> Result<Vec<Segment>, String> {
-        super::whisper::parse_output(b, &c.model.path, t)
-    }
-    fn guarded(
-        &self,
-        c: &AsrConfig,
-        d: &Path,
-        t: i64,
-        check: bool,
-        cancelled: &dyn Fn() -> bool,
-    ) -> Result<Option<std::path::PathBuf>, mon_contracts::ProcessingError> {
-        super::guard::run(c, d, t, check, check, &|| cancelled())
-    }
-    fn logical_output(
-        &self,
-        bytes: &[u8],
-        runtime: &AsrConfig,
-        logical: &AsrConfig,
-        duration: i64,
-    ) -> Result<Vec<u8>, String> {
-        super::whisper::logical_output(bytes, &runtime.model.path, &logical.model.path, duration)
+    match &config.backend {
+        Some(backend) => find(&backend.id),
+        None => Err(mon_models::engine::asr::LEGACY_WHISPER.into()),
     }
 }
 impl AsrAdapter for TransducerAdapter {
@@ -139,6 +65,27 @@ impl AsrAdapter for TransducerAdapter {
     }
     fn validate(&self, config: &AsrConfig) -> Result<(), String> {
         BuiltIn::Transducer.validate(config)
+    }
+    fn recognize(
+        &self,
+        c: &AsrConfig,
+        d: &Path,
+        t: i64,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<Vec<Segment>>, String> {
+        super::transducer::run(c, d, t, &|| cancelled())
+    }
+    fn parse_result(&self, b: &[u8], c: &AsrConfig, t: i64) -> Result<Vec<Segment>, String> {
+        super::transducer::parse(b, c, t)
+    }
+}
+
+impl AsrAdapter for SenseVoiceAdapter {
+    fn descriptor(&self) -> Descriptor {
+        BuiltIn::SenseVoice.descriptor()
+    }
+    fn validate(&self, config: &AsrConfig) -> Result<(), String> {
+        BuiltIn::SenseVoice.validate(config)
     }
     fn recognize(
         &self,
@@ -175,43 +122,35 @@ mod tests {
             vad_options: None,
             threads: 4,
             use_gpu: false,
-            backend: if id == WHISPER {
-                None
-            } else {
-                Some(BackendBinding {
-                    id: id.into(),
-                    files: find(id)
-                        .unwrap()
-                        .descriptor()
-                        .slots
-                        .iter()
-                        .map(|s| (s.to_string(), proof(s)))
-                        .collect(),
-                })
-            },
+            backend: Some(BackendBinding {
+                id: id.into(),
+                files: find(id)
+                    .unwrap()
+                    .descriptor()
+                    .slots
+                    .iter()
+                    .map(|s| (s.to_string(), proof(s)))
+                    .collect(),
+            }),
         }
     }
 
     #[test]
     fn asr_adapters_share_a_validated_segment_contract() {
-        for id in [WHISPER, TRANSDUCER] {
+        for id in [TRANSDUCER, SENSE_VOICE] {
             let c = config(id);
             let a = adapter(&c).unwrap();
             a.prepare(&c).unwrap();
-            let mut value = if id == WHISPER {
-                json!({"model":{"multilingual":true},"params":{"model":c.model.path,"language":"ja","translate":false},"transcription":[{"offsets":{"from":100,"to":500},"text":"確認します"}]})
-            } else {
-                let mut models = c
-                    .backend
-                    .as_ref()
-                    .unwrap()
-                    .files
-                    .iter()
-                    .map(|(k, f)| (k.clone(), f.path.clone()))
-                    .collect::<BTreeMap<_, _>>();
-                models.insert("model".into(), c.model.path.clone());
-                json!({"schemaVersion":1,"backendId":id,"models":models,"durationUs":1_000_000,"segments":[{"startUs":100_000,"endUs":500_000,"text":"確認します"}],"tokens":[]})
-            };
+            let mut models = c
+                .backend
+                .as_ref()
+                .unwrap()
+                .files
+                .iter()
+                .map(|(k, f)| (k.clone(), f.path.clone()))
+                .collect::<BTreeMap<_, _>>();
+            models.insert("model".into(), c.model.path.clone());
+            let mut value = json!({"schemaVersion":1,"backendId":id,"models":models,"durationUs":1_000_000,"segments":[{"startUs":100_000,"endUs":500_000,"text":"確認します"}],"tokens":[]});
             let result = a
                 .parse_result(&serde_json::to_vec(&value).unwrap(), &c, 1_000_000)
                 .unwrap();
@@ -223,23 +162,27 @@ mod tests {
                     text: "確認します".into()
                 }]
             );
-            if id == WHISPER {
-                value["params"]["language"] = json!("en");
+            value["models"][if id == TRANSDUCER {
+                "decoder"
             } else {
-                value["models"]["decoder"] = json!("/different");
-            }
+                "tokens"
+            }] = json!("/different");
             assert!(a
                 .parse_result(&serde_json::to_vec(&value).unwrap(), &c, 1_000_000)
                 .is_err());
         }
         assert!(find("unregistered-backend").is_err());
+        let mut legacy = config(TRANSDUCER);
+        legacy.backend = None;
+        assert!(adapter(&legacy).is_err());
+        assert!(legacy.validate_settings().is_err());
     }
     #[test]
     fn asr_test_adapter_registers_without_scheduler_or_ui_branches() {
         struct TestAdapter;
         impl AsrAdapter for TestAdapter {
             fn descriptor(&self) -> Descriptor {
-                let mut d = WHISPER_ADAPTER.descriptor();
+                let mut d = TRANSDUCER_ADAPTER.descriptor();
                 d.id = "test-backend";
                 d.worker = "test-worker";
                 d.worker_binary = "test-worker";
@@ -272,7 +215,7 @@ mod tests {
             .chain(std::iter::once(&test as &dyn AsrAdapter))
             .collect::<Vec<_>>();
         let a = lookup(adapters, "test-backend").unwrap();
-        let c = config(WHISPER);
+        let c = config(TRANSDUCER);
         assert!(a
             .recognize(&c, Path::new("/"), 1, &|| true)
             .unwrap()

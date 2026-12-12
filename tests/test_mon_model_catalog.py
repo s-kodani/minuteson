@@ -13,6 +13,8 @@ import mon_model_catalog as catalog
 import mon_windows_runtime as windows_runtime
 
 NEMO_ID = 'nemo-speech-031-nemotron3-diar-q8-titanet-small'
+SENSEVOICE_ID = 'sensevoice-small-2024-07-17-int8'
+GEMMA_E2B_ID = 'llama-b11960-gemma4-e2b-it-q4km'
 
 
 def canonical_hash(value):
@@ -44,7 +46,7 @@ class ModelCatalogTests(unittest.TestCase):
             windows_titanet = next(c for c in choices if c['id'] == 'windows-' + titanet_id)
             self.assertEqual(windows_titanet['description'], mac_titanet['description'])
             llms = [c for c in choices if c['recipe']['manifest']['engine'] == 'llama.cpp']
-            self.assertEqual(len(llms), 5)
+            self.assertEqual(len(llms), 6)
             for choice in llms:
                 manifest = choice['recipe']['manifest']
                 self.assertEqual(manifest['engineVersion'], 'b12658')
@@ -61,12 +63,12 @@ class ModelCatalogTests(unittest.TestCase):
             generated = catalog.compile_target('macos_aarch64', group)
             self.assertEqual(generated, json.loads((catalog.CATALOG / name).read_text(encoding='utf8')))
             # Adding a choice leaves every earlier recipe exactly as it was.
-            self.assertEqual(canonical_hash([c for c in generated if c['id'] != NEMO_ID]), golden)
+            self.assertEqual(canonical_hash([c for c in generated if c['id'] not in (NEMO_ID, SENSEVOICE_ID, GEMMA_E2B_ID)]), golden)
 
     def test_optional_titanet_binds_both_platforms_without_changing_existing_recipes(self):
         identity = 'sherpa-1138-pyannote3-int8-titanet-small'
         mac = catalog.compile_target('macos_aarch64')
-        self.assertEqual(canonical_hash([c for c in mac if c['id'] not in (identity, NEMO_ID)]),
+        self.assertEqual(canonical_hash([c for c in mac if c['id'] not in (identity, NEMO_ID, GEMMA_E2B_ID)]),
                          'e80cf556cc407059508a69e34872a61d042958aee1ec10be39544539cbe3350f')
         for target, prefix in [('macos_aarch64', ''), ('windows_x86_64', 'windows-')]:
             choice = next(c for c in catalog.compile_target(target) if c['id'] == prefix + identity)

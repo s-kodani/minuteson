@@ -35,11 +35,9 @@ class PersistentWorkerBuildTests(unittest.TestCase):
                      patch.object(runtime, 'build_identity', side_effect=lambda *_: dict(self.identity)),
                      patch.object(runtime, 'acquire', side_effect=self.acquire),
                      patch.object(runtime, 'extract', side_effect=self.extract),
-                     patch.object(runtime, 'patch_whisper', side_effect=self.patch_source),
                      patch.object(runtime, 'patch_llama', side_effect=self.patch_source),
-                     patch.object(runtime.asr, 'command', side_effect=self.command),
-                     patch.object(runtime.asr, 'verify_binary'),
-                     patch.object(runtime, 'verify_whisper_protocol')):
+                     patch.object(runtime.native, 'command', side_effect=self.command),
+                     patch.object(runtime.native, 'verify_binary')):
             mock.start()
             self.addCleanup(mock.stop)
 
@@ -95,7 +93,7 @@ class PersistentWorkerBuildTests(unittest.TestCase):
 
     def test_restored_intermediates_keep_source_mtime_and_regenerate_checked_signed_package(self):
         package = self.prepare()
-        source = next((self.cache / 'intermediates').glob('*/sources/whisper/upstream/CMakeLists.txt'))
+        source = next((self.cache / 'intermediates').glob('*/sources/llama/upstream/CMakeLists.txt'))
         os.utime(source, ns=(1_000_000_000, 1_000_000_000))
         compiled = next((self.cache / 'intermediates').glob('*/build/llama/bin/mon-llama-worker'))
         unsigned = compiled.read_bytes()
@@ -107,16 +105,15 @@ class PersistentWorkerBuildTests(unittest.TestCase):
         packaged = (package / compiled.name).read_bytes()
         self.assertEqual(packaged, unsigned + b' stripped signed')
         index = json.loads((package / 'runtime-index.json').read_text())
-        whisper = next(item for item in index if item['engine'] == 'whisper')
-        self.assertEqual(whisper['whisperWholeInput'], 2)
+        self.assertEqual({item['engine'] for item in index}, {'llama', 'sherpa', 'asr-transducer'})
         llama = next(item for item in index if item['name'] == compiled.name)
         self.assertEqual(llama['bytes'], len(packaged))
         self.assertEqual(llama['sha256'], hashlib.sha256(packaged).hexdigest())
         self.assertEqual(json.loads((package / 'build-info.json').read_text())['buildFingerprint'], fingerprint)
-        self.assertEqual(sum('--build' in command for command in self.commands), 4)
-        self.assertEqual(sum('-S' in command for command in self.commands), 4)
-        self.assertEqual(sum(command[0] == '/usr/bin/strip' for command in self.commands), 8)
-        self.assertEqual(sum(command[0] == '/usr/bin/codesign' for command in self.commands), 8)
+        self.assertEqual(sum('--build' in command for command in self.commands), 2)
+        self.assertEqual(sum('-S' in command for command in self.commands), 2)
+        self.assertEqual(sum(command[0] == '/usr/bin/strip' for command in self.commands), 6)
+        self.assertEqual(sum(command[0] == '/usr/bin/codesign' for command in self.commands), 6)
         self.assertEqual(len(list((self.cache / 'intermediates').iterdir())), 1)
         self.assertTrue(all(path.is_file() for path in (self.cache / 'downloads').iterdir()))
 
@@ -138,7 +135,7 @@ class PersistentWorkerBuildTests(unittest.TestCase):
     def test_failed_assembly_keeps_previous_package_bytes(self):
         package = self.prepare()
         before = {path.name: path.read_bytes() for path in package.iterdir()}
-        with patch.object(runtime.asr, 'verify_binary', side_effect=ValueError('synthetic assembly failure')):
+        with patch.object(runtime.native, 'verify_binary', side_effect=ValueError('synthetic assembly failure')):
             with self.assertRaisesRegex(ValueError, 'assembly failure'):
                 self.prepare()
         self.assertEqual({path.name: path.read_bytes() for path in package.iterdir()}, before)
@@ -178,9 +175,8 @@ class WorkerToolchainTests(unittest.TestCase):
                          (runtime.ONNXRUNTIME_LICENSE_BYTES, runtime.ONNXRUNTIME_LICENSE_SHA))
 
     def test_resident_workers_use_the_instructions_every_apple_silicon_mac_has(self):
-        for engine in ('whisper', 'llama'):
-            arch = [v for v in runtime.build_options(engine) if v.startswith('-DGGML_CPU_ARM_ARCH=')]
-            self.assertEqual(arch, ['-DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16'])
+        arch = [v for v in runtime.build_options('llama') if v.startswith('-DGGML_CPU_ARM_ARCH=')]
+        self.assertEqual(arch, ['-DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16'])
 
     def test_minutes_worker_does_not_repack_weights_into_the_slower_dot_product_layout(self):
         # Without i8mm (M1), repacked Q4_K reads a prompt much more slowly than the plain weights.
@@ -191,7 +187,7 @@ class WorkerToolchainTests(unittest.TestCase):
         def command(arguments, **kwargs):
             calls.append((arguments, kwargs['env']))
             return (' '.join(arguments).encode(), b'')
-        with patch.object(runtime.asr, 'command', side_effect=command), \
+        with patch.object(runtime.native, 'command', side_effect=command), \
                 patch.dict(os.environ, {'DEVELOPER_DIR': '/untrusted/compiler', 'CXXFLAGS': '-unexpected'}):
             identity = runtime.build_identity(Path('/usr/bin/cmake'), Path('/private/tmp/cache'))
         self.assertTrue(any(arguments[0] == '/usr/bin/clang' for arguments, _ in calls))

@@ -9,6 +9,8 @@ export interface ModelCleanupJob {
   target: string;
   startedAtMs: number;
   appliedPackage: string | null;
+  /** The cleanup of the models of an engine that has ended. Absent for the cleanup of duplicates. */
+  retired?: boolean;
 }
 
 interface Snapshot {
@@ -21,7 +23,8 @@ function checkedSnapshot(value: Snapshot): Snapshot {
   if (!Number.isSafeInteger(value?.revision) || value.revision < 0 ||
     (job !== null && (!job || typeof job.id !== "string" || !job.id || typeof job.target !== "string" ||
       !Number.isSafeInteger(job.startedAtMs) || job.startedAtMs < 0 ||
-      (job.appliedPackage !== null && typeof job.appliedPackage !== "string")))) {
+      (job.appliedPackage !== null && typeof job.appliedPackage !== "string") ||
+      (job.retired !== undefined && typeof job.retired !== "boolean")))) {
     throw Error("モデル整理の状態を確認できません。");
   }
   return value;

@@ -305,40 +305,6 @@ impl Registry {
                 self.validate_notice_sources(&manifest.files, &recipe.sources)?;
             }
         }
-        let network: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../app/model-catalog/whisper-network.json"
-        ))
-        .map_err(|_| "Whisper固定情報が不正です")?;
-        let vad: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../app/model-catalog/whisper-vad-network.json"
-        ))
-        .map_err(|_| "VAD固定情報が不正です")?;
-        for definition in [&network, &vad] {
-            let files: Vec<PackageFile> = serde_json::from_value(definition["files"].clone())
-                .map_err(|_| "Whisper文書構成が不正です")?;
-            let sources: Vec<DownloadSource> =
-                serde_json::from_value(definition["sources"].clone())
-                    .map_err(|_| "Whisper文書の配布元が不正です")?;
-            self.validate_notice_sources(&files, &sources)?;
-        }
-        let mut files: Vec<PackageFile> = serde_json::from_value(network["files"].clone())
-            .map_err(|_| "Whisper構成が不正です")?;
-        files.extend(
-            serde_json::from_value::<Vec<PackageFile>>(vad["files"].clone())
-                .map_err(|_| "VAD構成が不正です")?,
-        );
-        let variants: Vec<serde_json::Value> = serde_json::from_str(include_str!(
-            "../../../app/model-catalog/whisper-variants.json"
-        ))
-        .map_err(|_| "Whisper候補が不正です")?;
-        for variant in variants {
-            let weight = files.first_mut().ok_or("Whisperのモデル本体がありません")?;
-            weight.expected_size = variant["bytes"].as_u64();
-            weight.expected_hash = variant["sha256"].as_str().map(str::to_owned);
-            if !self.covers(Engine::Whisper, &files) {
-                return Err("Whisperモデルの利用条件が欠けています".into());
-            }
-        }
         Ok(())
     }
 }
@@ -416,9 +382,7 @@ fn official(manifest: &PackageManifest) -> Result<Option<Disclosure>, String> {
     let mut present = BTreeSet::new();
     for file in manifest.files.iter().filter(|f| f.role == Role::Notice) {
         // Build provenance is not license text; its bytes remain recipe-bound.
-        if (manifest.engine == Engine::Whisper && file.relative_path == "build-info.json")
-            || (windows_llama && file.relative_path == "notices/native-dll-provenance.json")
-        {
+        if windows_llama && file.relative_path == "notices/native-dll-provenance.json" {
             continue;
         }
         let Some(hash) = file.expected_hash.as_ref() else {

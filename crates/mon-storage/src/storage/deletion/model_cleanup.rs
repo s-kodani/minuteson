@@ -28,6 +28,11 @@ pub struct Job {
     pub target: String,
     pub started_at_ms: u64,
     pub applied_package: Option<String>,
+    /// The cleanup of the models of an engine that has ended (Whisper), which
+    /// the screens name differently from the cleanup of duplicates. Omitted
+    /// when false so that earlier records stay identical.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retired: bool,
 }
 
 impl Job {
@@ -74,8 +79,13 @@ impl Journal {
     fn complete(&self) -> bool {
         self.next == self.steps()
     }
+    /// A package that no longer has a replacement to keep: the engine ended, so
+    /// the record names the package itself as the keeper.
+    fn retired(&self) -> bool {
+        self.version == 3
+    }
     fn steps(&self) -> usize {
-        if self.version == 2 {
+        if matches!(self.version, 2 | 3) {
             1
         } else {
             self.source.observations.len()
@@ -84,10 +94,17 @@ impl Journal {
     fn validate(&self) -> Result<(), String> {
         self.source.validate()?;
         self.keeper.validate()?;
-        if !matches!(self.version, 1 | 2)
+        if !matches!(self.version, 1..=3)
             || self.version == 1 && self.job.is_some()
-            || self.version == 2 && !self.job.as_ref().is_some_and(Job::valid)
-            || self.version == 2 && !(self.complete() || self.pending.is_some())
+            || self.version >= 2 && !self.job.as_ref().is_some_and(Job::valid)
+            || self.version >= 2 && !(self.complete() || self.pending.is_some())
+            || self.retired()
+                && (self.source.record.manifest.engine != mon_contracts::Engine::Whisper
+                    || self
+                        .job
+                        .as_ref()
+                        .is_some_and(|job| job.applied_package.is_some())
+                    || self.source != self.keeper)
             || self
                 .job
                 .as_ref()
@@ -97,7 +114,7 @@ impl Journal {
             || self.keeper.directory_scope
             || !Path::new(&self.models_root).is_absolute()
             || Path::new(&self.models_root).file_name() != Some(std::ffi::OsStr::new("models"))
-            || self.source.record.package_id == self.keeper.record.package_id
+            || (self.source.record.package_id == self.keeper.record.package_id) != self.retired()
             || record_identity(&self.source) != record_identity(&self.keeper)
             || record_identity(&self.source).is_none()
             || !self.source.placed
@@ -120,7 +137,7 @@ impl Journal {
             return Err("モデル自動整理の保存対象が不正です。対象を保持します".into());
         }
         if let Some(p) = &self.pending {
-            if self.version == 2 {
+            if self.version >= 2 {
                 let expected = self.source.observations[0]
                     .proof
                     .as_ref()
@@ -188,7 +205,7 @@ pub(in crate::storage) fn pending_keepers(db: &Connection) -> Result<BTreeSet<St
     let mut keepers = BTreeSet::new();
     for package in journal_ids(db)? {
         let j = read(db, &package)?.ok_or("モデル整理記録がありません")?;
-        if !j.complete() {
+        if !j.complete() && !j.retired() {
             keepers.insert(j.keeper.record.package_id);
         }
     }
@@ -262,10 +279,16 @@ fn scope(
         || super::super::super::model_placements::load_history(db, &j.keeper.record.package_id)?
             != Some((j.keeper.record.clone(), true))
         || protected(db, &j.source.record.package_id)?
-        || unavailable(db, &j.keeper.record.package_id)?
-        || super::intent::removal::deleted(db, &j.keeper.record.package_id)?
+        || !j.retired()
+            && (unavailable(db, &j.keeper.record.package_id)?
+                || super::intent::removal::deleted(db, &j.keeper.record.package_id)?)
     {
         return Err("モデル整理の配置・参照・保存先が変わりました。対象を保持します".into());
+    }
+    if j.retired() {
+        // Nothing is kept: the whole package goes, and there is no other
+        // folder whose bytes must stay as they are.
+        return Ok(());
     }
     // Keep all verified keeper bytes pinned on Windows; elsewhere check its
     // unchanged object metadata here, with full hashes on every new attempt.
@@ -604,20 +627,34 @@ enum Work {
         source: Box<CatalogEntry>,
         keeper: Box<CatalogEntry>,
     },
+    /// A package of an engine that has ended. Nothing replaces it.
+    Retired {
+        source: Box<CatalogEntry>,
+    },
 }
 
 impl Target {
     pub fn package(&self) -> &str {
         match &self.work {
             Work::Resume(journal) => &journal.source.record.package_id,
-            Work::Duplicate { source, .. } => &source.package_id,
+            Work::Duplicate { source, .. } | Work::Retired { source } => &source.package_id,
+        }
+    }
+
+    /// Whether the package belongs to an engine that has ended (Whisper), not
+    /// to a duplicate of a model that is still in use.
+    pub fn retired(&self) -> bool {
+        match &self.work {
+            Work::Resume(journal) => journal.retired(),
+            Work::Duplicate { .. } => false,
+            Work::Retired { .. } => true,
         }
     }
 
     pub fn job(&self) -> Option<&Job> {
         match &self.work {
             Work::Resume(journal) => journal.job.as_ref(),
-            Work::Duplicate { .. } => None,
+            Work::Duplicate { .. } | Work::Retired { .. } => None,
         }
     }
 }
@@ -643,12 +680,35 @@ pub fn plan(storage: &Storage, applied_package: Option<&str>) -> Result<Vec<Targ
             }
         }
     }
-    if !groups.values().any(|group| group.len() > 1) {
+    let retired = if applied_package.is_none() {
+        storage
+            .list_model_placements()?
+            .into_iter()
+            .filter(|entry| entry.placement_recorded && !entry.body_removed)
+            .filter(|entry| entry.engine == "whisper.cpp")
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+    if retired.is_empty() && !groups.values().any(|group| group.len() > 1) {
         return Ok(targets);
     }
     let db = storage.connection.observed_lock()?;
     let selected = super::super::super::model_profiles::current_packages(&db)?;
     let pending = pending_keepers(&db)?;
+    for source in retired {
+        if !pending.contains(&source.package_id)
+            && !unavailable(&db, &source.package_id)?
+            && !protected(&db, &source.package_id)?
+        {
+            targets.push(Target {
+                work: Work::Retired {
+                    source: Box::new(source),
+                },
+            });
+            return Ok(targets);
+        }
+    }
     for group in groups.values().filter(|group| group.len() > 1) {
         let keeper = match applied_package {
             Some(package) => group
@@ -726,6 +786,10 @@ pub fn execute(
                     run_legacy(storage, &mut journal, lease, &check)?;
                     continue;
                 }
+                if journal.retired() {
+                    folder::run(storage, &mut journal, lease, &check)?;
+                    continue;
+                }
                 let stored_keeper = &journal.keeper;
                 let keeper = verified_keeper(
                     &mut keepers,
@@ -740,6 +804,36 @@ pub fn execute(
                 {
                     return Err("保持するモデルの内容・実体が変わっています".into());
                 }
+                folder::run(storage, &mut journal, lease, &check)?;
+            }
+            Work::Retired { source } => {
+                let source = super::capture_snapshot(
+                    storage,
+                    root,
+                    &source.package_id,
+                    &source.review_hash,
+                    &check,
+                    false,
+                    false,
+                )?;
+                let before = source.observations[0]
+                    .proof
+                    .as_ref()
+                    .ok_or("整理対象のフォルダーがありません")?
+                    .directory_scope();
+                let mut journal = Journal {
+                    version: 3,
+                    models_root: root.to_str().ok_or("モデル保存先が不正です")?.into(),
+                    keeper: source.clone(),
+                    source,
+                    next: 0,
+                    pending: Some(Pending {
+                        before,
+                        staged: None,
+                    }),
+                    job: Some(job.clone()),
+                };
+                save(storage, &journal, None, lease, &check)?;
                 folder::run(storage, &mut journal, lease, &check)?;
             }
             Work::Duplicate { source, keeper } => {

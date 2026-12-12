@@ -14,8 +14,8 @@ pub fn fixture(steps: &[Step]) -> (tempfile::TempDir, PathBuf, Snapshot) {
         windows_continuous_vad_libraries: None,
         libraries: Default::default(),
         protocol: 1,
-        engine: "whisper".into(),
-        name: format!("mon-whisper-worker{}", std::env::consts::EXE_SUFFIX),
+        engine: "asr-transducer".into(),
+        name: format!("mon-transducer-worker{}", std::env::consts::EXE_SUFFIX),
         bytes: bytes.len() as u64,
         sha256: mon_core::hash::sha256_hex(&bytes),
     };

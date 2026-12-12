@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type Dispatch, type RefObject, type SetSta
 import { errorMessage, operationNotStarted } from "./app-error";
 import { invoke } from "./ipc.ts";
 import { toasts } from "./toast";
+import { cleanupBlocksRecording } from "./operation-progress-state";
 import type { useCaptureInputs } from "./capture-inputs";
 import type { useCaptureScope } from "./capture-applications";
 import type { useCaptureTest } from "./capture-test";
@@ -47,6 +48,7 @@ interface CaptureContext {
   baseWriteLocked: boolean;
   captureAvailable: boolean;
   modelCleanupActive: boolean;
+  modelCleanupRetired: boolean;
   reconcileModelCleanup: () => void;
   captureInputs: ReturnType<typeof useCaptureInputs>;
   captureScope: ReturnType<typeof useCaptureScope>;
@@ -117,7 +119,7 @@ export function useCaptureActions(dependencies: CaptureDependencies) {
         validate: () => ownerUnchanged() && root.current.captureAvailable && root.current.captureInputs.mode===microphoneMode&&(microphoneUID===null||root.current.captureInputs.uid===microphoneUID)&&!!root.current.captureInputs.selected && scopeUnchanged() && !root.current.baseWriteLocked && root.current.state.kind === "ready" && ["idle", "error"].includes(root.current.state.snapshot.phase), action: () => withConfirmedEdits(withSavedEdits, async () => {
         if (root.current.modelCleanupActive) throw {
           code: "recording_model_cleanup_not_started", operationId: null, retryDisposition: "not_started",
-          message: "重複モデルを整理中です。録音は開始していません。整理が完了してから再試行してください。",
+          message: cleanupBlocksRecording(root.current.modelCleanupRetired),
         };
         const [meeting, recording, currentImport, currentInputs, currentApplications] = await Promise.all([invoke<CaptureMeeting | null>("get_meeting", { id: expected.id }), invoke<RecordingSnapshot>("get_recording_snapshot"), invoke<ImportSnapshot>("get_audio_import"),invoke("get_capture_inputs").then(checkedCaptureInputs),scope.mode==="application"?invoke("get_capture_applications").then(checkedCaptureApplications):Promise.resolve(null)]);
         assertCloseRecording(recording);

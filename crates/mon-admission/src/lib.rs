@@ -128,7 +128,11 @@ impl State {
 /// Why a recording was not admitted. Nothing was started in either case.
 #[derive(Debug)]
 pub enum RecordingRefusal {
-    ModelCleanupActive,
+    /// A model cleanup is running; `retired` is true for the cleanup of the
+    /// models of an engine that has ended, which the screens name differently.
+    ModelCleanupActive {
+        retired: bool,
+    },
     Refused(String),
 }
 
@@ -229,8 +233,10 @@ impl Admission {
             .state
             .lock()
             .map_err(|_| RecordingRefusal::Refused("解析ロックを取得できません".into()))?;
-        if state.model_cleanup.active.is_some() {
-            return Err(RecordingRefusal::ModelCleanupActive);
+        if let Some(job) = &state.model_cleanup.active {
+            return Err(RecordingRefusal::ModelCleanupActive {
+                retired: job.retired,
+            });
         }
         if !state
             .admission(
@@ -273,8 +279,8 @@ impl Admission {
             .state
             .lock()
             .map_err(|_| "解析ロックを取得できません")?;
-        if state.model_cleanup.active.is_some() {
-            return Err("重複モデルを整理中です。完了後に音声取り込みを開始できます。".into());
+        if let Some(job) = &state.model_cleanup.active {
+            return Err(model_cleanup::cleanup_blocks_import(job.retired));
         }
         if cancelled()
             || !state

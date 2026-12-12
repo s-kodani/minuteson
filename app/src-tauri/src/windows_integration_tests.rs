@@ -392,10 +392,10 @@ fn windows_real_model_body_deletion_keeps_history_and_other_packages() {
     assert!(root.ends_with("windows-parity/model-validation"));
     let state: serde_json::Value =
         serde_json::from_slice(&fs::read(root.join("model-state.json")).unwrap()).unwrap();
-    let id = state["windows-whisper-194-medium"]["package"]
+    let id = state["windows-reazonspeech-k2-v2-int8-fp32"]["package"]
         .as_str()
         .unwrap();
-    let other = state["windows-whisper-194-large-v3-turbo"]["package"]
+    let other = state["windows-sensevoice-small-2024-07-17-int8"]["package"]
         .as_str()
         .unwrap();
     let storage = Storage::open_with_models(root.join("data"), root.join("models")).unwrap();
@@ -707,135 +707,6 @@ fn windows_real_import_four_formats_aac_alac_and_invalid_containers() {
         )
         .unwrap();
     assert!(result.meeting_ids.len() >= 6);
-}
-#[test]
-#[ignore = "requires SHA-verified real model assets in MON_WINDOWS_PARITY_ASSETS"]
-fn windows_real_worker_reuses_cpu_model_and_runs_available_vulkan() {
-    let assets: serde_json::Value = serde_json::from_slice(
-        &fs::read(std::env::var_os("MON_WINDOWS_PARITY_ASSETS").unwrap()).unwrap(),
-    )
-    .unwrap();
-    let tiny = &assets["be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21"];
-    let model = crate::local_engine::Fingerprint::capture(
-        Path::new(tiny["path"].as_str().unwrap()),
-        &|| false,
-    )
-    .unwrap();
-    assert_eq!(
-        model.sha256,
-        "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21"
-    );
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().join("常駐ワーカー 日本語");
-    fs::create_dir(&root).unwrap();
-    let root = root.canonicalize().unwrap();
-    let snapshot = crate::local_engine::resident::prepare_installed(&root, "whisper")
-        .unwrap()
-        .unwrap();
-    let config = crate::transcription::asr::AsrConfig {
-        backend: None,
-        executable: Some(crate::local_engine::resident::resolve(&snapshot, &root).unwrap()),
-        model,
-        vad_model: None,
-        vad_options: None,
-        threads: 2,
-        use_gpu: false,
-    };
-    let mut pcm = Vec::new();
-    for n in 0..32000 {
-        pcm.extend_from_slice(
-            &(((n as f64 * 440.0 * std::f64::consts::TAU / 16000.0).sin() * 2048.0) as i16)
-                .to_le_bytes(),
-        );
-    }
-    let mut wav = b"RIFF".to_vec();
-    wav.extend_from_slice(&(36 + pcm.len() as u32).to_le_bytes());
-    wav.extend_from_slice(b"WAVEfmt ");
-    wav.extend_from_slice(&16u32.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&16000u32.to_le_bytes());
-    wav.extend_from_slice(&32000u32.to_le_bytes());
-    wav.extend_from_slice(&2u16.to_le_bytes());
-    wav.extend_from_slice(&16u16.to_le_bytes());
-    wav.extend_from_slice(b"data");
-    wav.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
-    wav.extend_from_slice(&pcm);
-    let mut logs = Vec::new();
-    {
-        let _scope = crate::local_engine::resident::Scope::enter(&root, Some(&snapshot)).unwrap();
-        for index in 0..2 {
-            use std::os::windows::ffi::OsStrExt;
-            let prefix = format!("区間 {index} ");
-            // Physical directory length 251, log path length 262: reproduce
-            // the Store installation's failure while keeping CWD under 260.
-            let length =
-                root.as_os_str().encode_wide().count() - 4 + 1 + prefix.encode_utf16().count();
-            let unit = root.join(format!(
-                "{prefix}{}",
-                "x".repeat(251usize.saturating_sub(length))
-            ));
-            assert!(unit.join("stdout.log").as_os_str().encode_wide().count() > 264);
-            fs::create_dir(&unit).unwrap();
-            fs::write(unit.join("input.wav"), &wav).unwrap();
-            crate::transcription::whisper::run_unit(
-                &config,
-                &unit,
-                2_000_000,
-                Duration::from_secs(60),
-                &|| false,
-            )
-            .unwrap()
-            .unwrap();
-            // The worker stays alive, but completed unit logs must no longer
-            // have writable handles when the parent seals their provenance.
-            for name in ["stdout.log", "stderr.log"] {
-                crate::restored_processing::read_local(&unit.join(name), 4 * 1024 * 1024, &|| {
-                    false
-                })
-                .unwrap();
-            }
-            logs.push(fs::read_to_string(unit.join("stderr.log")).unwrap());
-        }
-    }
-    let pid = |log: &str| {
-        log.lines()
-            .find_map(|line| {
-                line.strip_prefix("mon_session: pid=")
-                    .and_then(|rest| rest.split_whitespace().next())
-            })
-            .unwrap()
-            .to_owned()
-    };
-    assert_eq!(pid(&logs[0]), pid(&logs[1]));
-    assert!(logs[1].contains("reusing model"));
-    let adapters = crate::gpu::adapters();
-    eprintln!(
-        "Vulkan adapters: {}",
-        serde_json::to_string(&adapters).unwrap()
-    );
-    if adapters.is_empty() {
-        eprintln!("No Vulkan hardware available; GPU inference remains unverified");
-        return;
-    }
-    let unit = root.join("GPU 試行");
-    fs::create_dir(&unit).unwrap();
-    fs::write(unit.join("input.wav"), &wav).unwrap();
-    let _scope = crate::local_engine::resident::Scope::enter(&root, Some(&snapshot)).unwrap();
-    let mut gpu = config;
-    gpu.use_gpu = true;
-    crate::transcription::whisper::run_unit(
-        &gpu,
-        &unit,
-        2_000_000,
-        Duration::from_secs(60),
-        &|| false,
-    )
-    .unwrap()
-    .unwrap();
-    let log = fs::read_to_string(unit.join("stderr.log")).unwrap();
-    assert!(log.contains("using Vulkan0 backend"));
-    assert!(adapters.iter().any(|adapter| log.contains(&adapter.name)));
 }
 fn synthetic_recording(scenario: &str) -> (tempfile::TempDir, Storage, String, String, PathBuf) {
     synthetic_recording_result(scenario, true)
@@ -1234,14 +1105,14 @@ fn windows_capture_stop_restores_current_audio_without_capture_history() {
 fn windows_bundled_model_catalog_is_complete_and_target_bound() {
     let root = crate::windows_runtime::resources().unwrap();
     let options = crate::model_official_catalog::options_windows(&root).unwrap();
-    assert_eq!(options.len(), 14);
+    assert_eq!(options.len(), 13);
     if let Some(path) = std::env::var_os("MON_WINDOWS_MODEL_OPTIONS") {
         // Feed the exact IPC shape and Rust digests to the production TS reader.
         fs::write(path, serde_json::to_vec(&options).unwrap()).unwrap();
     }
     let bytes = crate::windows_runtime::catalog(&root).unwrap();
     let choices: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(choices.len(), 14);
+    assert_eq!(choices.len(), 13);
     let mut engines = std::collections::BTreeMap::new();
     for choice in choices {
         let recipe =
@@ -1253,10 +1124,10 @@ fn windows_bundled_model_catalog_is_complete_and_target_bound() {
             crate::model_inspection::Target::WindowsX86_64
         );
         if recipe.manifest.engine == crate::model_inspection::Engine::Asr {
-            assert_eq!(
-                recipe.manifest.backend.as_ref().unwrap().id,
-                crate::transcription::asr::TRANSDUCER
-            );
+            assert!(matches!(
+                recipe.manifest.backend.as_ref().unwrap().id.as_str(),
+                crate::transcription::asr::TRANSDUCER | crate::transcription::asr::SENSE_VOICE
+            ));
         }
         *engines
             .entry(
@@ -1269,15 +1140,10 @@ fn windows_bundled_model_catalog_is_complete_and_target_bound() {
     }
     assert_eq!(
         engines,
-        [
-            ("asr", 2),
-            ("llama.cpp", 5),
-            ("sherpa-onnx", 4),
-            ("whisper.cpp", 3)
-        ]
-        .into_iter()
-        .map(|(engine, count)| (engine.to_owned(), count))
-        .collect()
+        [("asr", 3), ("llama.cpp", 6), ("sherpa-onnx", 4)]
+            .into_iter()
+            .map(|(engine, count)| (engine.to_owned(), count))
+            .collect()
     );
 }
 
@@ -1310,8 +1176,8 @@ fn windows_real_models_download_place_check_and_apply() {
         choices.iter().map(|c| c.id.as_str()).collect::<Vec<_>>()
     } else {
         vec![
-            "windows-whisper-194-medium",
-            "windows-whisper-194-large-v3-turbo",
+            "windows-reazonspeech-k2-v2-int8-fp32",
+            "windows-sensevoice-small-2024-07-17-int8",
             "windows-sherpa-1138-pyannote3-eres2net-base",
             "windows-sherpa-1138-pyannote3-int8-titanet-small",
             "windows-llama-b11533-qwen3-4b-q4km",

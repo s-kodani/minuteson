@@ -17,7 +17,7 @@ VARIANTS = ('x64', 'sse42', 'sandybridge', 'haswell', 'skylakex', 'cannonlake', 
 VC_RUNTIME = ('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
 LIBRARIES = {
     engine: {*own, 'ggml.dll', 'ggml-base.dll', *(f'ggml-cpu-{v}.dll' for v in VARIANTS), *VC_RUNTIME}
-    for engine, own in (('whisper', ('whisper.dll',)), ('llama', ('llama.dll', 'llama-common.dll')))
+    for engine, own in (('llama', ('llama.dll', 'llama-common.dll')),)
 }
 
 
@@ -67,7 +67,7 @@ class WorkerExtractionTests(unittest.TestCase):
                     # The backend that processors without AVX fall back to.
                     (package / 'llama/ggml-cpu-x64.dll').unlink()
                 else:
-                    (package / 'whisper/ggml-cpu-other.dll').write_bytes(b'not part of the build')
+                    (package / 'llama/ggml-cpu-other.dll').write_bytes(b'not part of the build')
                 with self.assertRaisesRegex(ValueError, 'ggml-cpu-'):
                     workers.worker_index(package, False)
 
@@ -92,25 +92,6 @@ class WorkerExtractionTests(unittest.TestCase):
         vulkan = workers.cmake_options(vulkan=True)
         self.assertEqual([option for option in vulkan if option not in cpu], ['-DGGML_VULKAN=ON'])
         self.assertEqual([option for option in cpu if option not in vulkan], ['-DGGML_VULKAN=OFF'])
-
-    def test_whisper_capability_is_bound_to_each_packaged_binary(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            package = Path(temporary)
-            packaged_workers(package, vulkan=False)
-            cpu = {item['engine']: item for item in workers.worker_index(package, False)}
-            self.assertEqual(cpu['whisper']['whisperWholeInput'], 2)
-            self.assertNotIn('gpu', cpu['whisper'])
-        with tempfile.TemporaryDirectory() as temporary:
-            package = Path(temporary)
-            packaged_workers(package)
-            index = {item['engine']: item for item in workers.worker_index(package, True)}
-            self.assertEqual(index['whisper']['whisperWholeInput'], 2)
-            self.assertEqual(index['whisper']['gpu']['whisperWholeInput'], 2)
-            for entry in (index['whisper'], index['whisper']['gpu']):
-                binary = package / 'whisper' / entry['name']
-                self.assertEqual(entry['sha256'], hashlib.sha256(binary.read_bytes()).hexdigest())
-            self.assertNotIn('whisperWholeInput', index['llama'])
-            self.assertNotIn('whisperWholeInput', index['llama']['gpu'])
 
     @unittest.skipIf(os.name == 'nt', 'directory links require Windows privileges')
     def test_sync_rejects_linked_destination_parent_before_copying(self):

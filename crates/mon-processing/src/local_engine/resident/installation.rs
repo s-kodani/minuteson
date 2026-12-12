@@ -137,7 +137,7 @@ fn prepare_bundled(root: &Path, engine: &str, bundle: &Path) -> Result<Snapshot,
 
 #[cfg(any(test, feature = "test-support"))]
 pub(super) fn use_test_bundle(root: &Path, bundle: &Path) -> Result<Snapshot, String> {
-    let snapshot = prepare_bundled(root, "whisper", bundle)?;
+    let snapshot = prepare_bundled(root, "llama", bundle)?;
     if snapshot.gpu.is_some() {
         let accelerated = snapshot.accelerated()?;
         accelerated.resolve_from(root, || Ok(bundle.join(accelerated.bundled_path())))?;
@@ -159,7 +159,7 @@ pub fn prepare_job(
     {
         let (spec, _) = storage.fixed_job_input(&existing.id)?;
         let parameters = match engine {
-            "whisper" | "asr-transducer" => &spec.parameters,
+            "asr-transducer" => &spec.parameters,
             "sherpa" => &spec.parameters["diarization"],
             "llama" => &spec.parameters["generation"],
             _ => return Err("未知の常駐推論工程です".into()),
@@ -223,7 +223,7 @@ mod bundled_runtime_tests {
         let root = root.path().canonicalize().unwrap();
         assert!(prepare(&root, "unregistered-unit-test-engine").is_err());
         assert!(!root.join("inference-runtimes").exists());
-        for engine in ["whisper", "llama", "sherpa", "asr-transducer"] {
+        for engine in ["llama", "sherpa", "asr-transducer"] {
             let snapshot = prepare(&root, engine).unwrap().unwrap();
             assert!(is_synthetic(&snapshot));
             assert_eq!(snapshot.engine, engine);
@@ -233,9 +233,9 @@ mod bundled_runtime_tests {
                 .starts_with(root.join("inference-runtimes")));
             assert_eq!(std::fs::read(fingerprint.path).unwrap(), SYNTHETIC);
         }
-        let worker = prepare(&root, "whisper").unwrap().unwrap();
+        let worker = prepare(&root, "llama").unwrap().unwrap();
         std::fs::write(resolve(&worker, &root).unwrap().path, b"changed").unwrap();
-        assert!(prepare(&root, "whisper").is_err());
+        assert!(prepare(&root, "llama").is_err());
     }
 
     #[test]
@@ -281,7 +281,7 @@ mod bundled_runtime_tests {
         let actual = prepare(&root, "llama").unwrap().unwrap();
         assert!(!is_synthetic(&actual));
         assert_eq!(actual.sha256, expected.sha256);
-        assert!(prepare(&root, "whisper").is_err());
+        assert!(prepare(&root, "unregistered-unit-test-engine").is_err());
         std::fs::write(resolve(&actual, &root).unwrap().path, b"changed").unwrap();
         assert!(prepare(&root, "llama").is_err());
     }
@@ -289,7 +289,7 @@ mod bundled_runtime_tests {
     fn bundle_fixture(root: &Path) -> (PathBuf, Vec<Snapshot>) {
         let bundle = root.join("bundle");
         std::fs::create_dir(&bundle).unwrap();
-        let snapshots = ["whisper", "llama", "sherpa", "asr-transducer"]
+        let snapshots = ["llama", "sherpa", "asr-transducer"]
             .into_iter()
             .map(|engine| {
                 let name = if engine == "asr-transducer" {
@@ -344,8 +344,8 @@ mod bundled_runtime_tests {
                 "missing" => {
                     entries.pop();
                 }
-                "duplicate" => entries[3] = entries[0].clone(),
-                "unknown" => entries[3].engine = "unregistered-worker".into(),
+                "duplicate" => entries[2] = entries[0].clone(),
+                "unknown" => entries[2].engine = "unregistered-worker".into(),
                 "invalid-hash" => entries[0].sha256 = "invalid".into(),
                 _ => unreachable!(),
             }
@@ -355,7 +355,7 @@ mod bundled_runtime_tests {
             )
             .unwrap();
             assert!(
-                prepare_bundled(&root, "whisper", &bundle).is_err(),
+                prepare_bundled(&root, "llama", &bundle).is_err(),
                 "{corruption}"
             );
             assert!(!root.join("inference-runtimes").exists());
@@ -365,8 +365,8 @@ mod bundled_runtime_tests {
             serde_json::to_vec(&snapshots).unwrap(),
         )
         .unwrap();
-        std::fs::write(bundle.join("mon-whisper-worker"), b"tampered").unwrap();
-        assert!(prepare_bundled(&root, "whisper", &bundle).is_err());
+        std::fs::write(bundle.join("mon-llama-worker"), b"tampered").unwrap();
+        assert!(prepare_bundled(&root, "llama", &bundle).is_err());
     }
 
     #[test]
@@ -379,7 +379,7 @@ mod bundled_runtime_tests {
             .unwrap();
         let root = tempfile::tempdir().unwrap();
         let root = root.path().canonicalize().unwrap();
-        for engine in ["whisper", "llama", "sherpa", "asr-transducer"] {
+        for engine in ["llama", "sherpa", "asr-transducer"] {
             let snapshot = prepare_bundled(&root, engine, &bundle).unwrap();
             assert_eq!(snapshot.engine, engine);
             resolve(&snapshot, &root)

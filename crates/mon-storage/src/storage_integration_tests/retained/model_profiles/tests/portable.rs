@@ -18,7 +18,7 @@ fn decode(value: Value) -> Result<Catalog, String> {
 
 pub fn portable_catalog_retains_download_origin_without_availability_or_current_host_execution() {
     let mut f = Fixture::new();
-    let index = f.add(Engine::Whisper, false, false);
+    let index = f.add(Engine::Asr, false, false);
     let mut record = f.packages[index].record.clone();
     record.package_id = Uuid::new_v4().to_string();
     for (declared, actual) in record.manifest.files.iter_mut().zip(&mut record.files) {
@@ -101,12 +101,12 @@ pub fn portable_catalog_retains_download_origin_without_availability_or_current_
 pub fn portable_model_catalog_preserves_unused_packages_all_versions_and_both_numeric_profiles_without_paths_or_execution(
 ) {
     let mut f = Fixture::new();
-    for engine in [Engine::Whisper, Engine::Sherpa, Engine::Llama] {
+    for engine in [Engine::Asr, Engine::Sherpa, Engine::Llama] {
         let index = f.add(engine, true, false);
         f.apply(index, ProfileName::Standard);
         f.apply(index, ProfileName::HighAccuracy);
     }
-    let unused = f.add(Engine::Whisper, false, false);
+    let unused = f.add(Engine::Asr, false, false);
     let before = [
         f.count("processing_jobs"),
         f.count("model_profiles"),
@@ -134,11 +134,11 @@ pub fn portable_model_catalog_preserves_unused_packages_all_versions_and_both_nu
     let configs = &value["preferences"];
     assert_eq!(
         configs[0]["configurations"][0],
-        json!({"engine":"whisper.cpp","threads":7,"useGpu":true})
+        json!({"engine":"whisper.cpp","backend":"sherpa-onnx-transducer","threads":7,"useGpu":false})
     );
     assert_eq!(
         configs[1]["configurations"][0],
-        json!({"engine":"whisper.cpp","threads":3,"useGpu":false})
+        json!({"engine":"whisper.cpp","backend":"sherpa-onnx-transducer","threads":3,"useGpu":false})
     );
     assert_eq!(
         configs[0]["configurations"][1],
@@ -199,7 +199,7 @@ pub fn portable_model_catalog_preserves_unused_packages_all_versions_and_both_nu
 pub fn portable_model_catalog_rejects_unknown_fields_hash_roles_missing_packages_duplicate_heads_and_invalid_numeric_conditions(
 ) {
     let mut f = Fixture::new();
-    let whisper = f.add(Engine::Whisper, true, false);
+    let whisper = f.add(Engine::Asr, true, false);
     let llama = f.add(Engine::Llama, true, false);
     f.apply(whisper, ProfileName::Standard);
     f.apply(llama, ProfileName::Standard);
@@ -291,7 +291,7 @@ pub fn portable_model_catalog_rejects_unknown_fields_hash_roles_missing_packages
 
 pub fn portable_model_catalog_rejects_corrupt_unused_package_but_current_backup_is_independent() {
     let mut f = Fixture::new();
-    let index = f.add(Engine::Whisper, false, false);
+    let index = f.add(Engine::Asr, false, false);
     let output = tempfile::tempdir().unwrap();
     let target = output.path().join("invalid.monbackup");
     {
@@ -317,7 +317,7 @@ pub fn portable_model_catalog_rejects_corrupt_unused_package_but_current_backup_
 pub fn portable_model_catalog_checks_superseded_profile_and_never_repairs_it_or_changes_current_head(
 ) {
     let mut f = Fixture::new();
-    let whisper = f.add(Engine::Whisper, true, false);
+    let whisper = f.add(Engine::Asr, true, false);
     let llama = f.add(Engine::Llama, true, false);
     let old = f.apply(whisper, ProfileName::Standard).id.unwrap();
     let latest = f.apply(llama, ProfileName::Standard).id.unwrap();

@@ -1,10 +1,9 @@
 //! version 4 の文字起こし計画、チェックポイント、窓処理。
 
 use super::asr::AsrConfig;
-use super::recovery::ReviewRange;
 #[cfg(any(test, feature = "test-support"))]
 use super::vad;
-use super::{asr, guard, input, recovery, whisper, windows_acceleration, ProcessingError};
+use super::{asr, input, ProcessingError};
 use crate::job_context::JobContext;
 use crate::storage::model_profiles::jobs::{self as managed, Execution};
 use crate::storage::KnownInput;
@@ -53,6 +52,8 @@ pub struct StartRequest {
     pub vad_model_path: Option<std::path::PathBuf>,
     #[serde(default)]
     pub vad_options: Option<vad::VadOptions>,
+    #[serde(default)]
+    pub backend: Option<asr::BackendPreferences>,
     pub threads: u32,
     pub use_gpu: bool,
     pub profile: String,
@@ -61,24 +62,42 @@ pub struct StartRequest {
 #[cfg(any(test, feature = "test-support"))]
 impl StartRequest {
     pub fn enqueue(self, storage: &Storage) -> Result<JobSnapshot, String> {
+        let capture = |path: &std::path::Path| {
+            crate::local_engine::Fingerprint::capture(path, &crate::test_support::never_cancelled)
+        };
         let engine = AsrConfig {
-            backend: None,
+            backend: self
+                .backend
+                .map(|backend| {
+                    Ok::<_, String>(asr::BackendBinding {
+                        id: backend.id,
+                        files: backend
+                            .files
+                            .into_iter()
+                            .map(|(slot, path)| Ok((slot, capture(std::path::Path::new(&path))?)))
+                            .collect::<Result<_, String>>()?,
+                    })
+                })
+                .transpose()?,
             executable: (!self.executable_path.as_os_str().is_empty())
                 .then(|| {
-                    whisper::Fingerprint::capture(
+                    crate::local_engine::Fingerprint::capture(
                         &self.executable_path,
                         &crate::test_support::never_cancelled,
                     )
                 })
                 .transpose()?,
-            model: whisper::Fingerprint::capture(
+            model: crate::local_engine::Fingerprint::capture(
                 &self.model_path,
                 &crate::test_support::never_cancelled,
             )?,
             vad_model: self
                 .vad_model_path
                 .map(|path| {
-                    whisper::Fingerprint::capture(&path, &crate::test_support::never_cancelled)
+                    crate::local_engine::Fingerprint::capture(
+                        &path,
+                        &crate::test_support::never_cancelled,
+                    )
                 })
                 .transpose()?,
             vad_options: self.vad_options,
@@ -203,29 +222,12 @@ fn verify_saved_outputs(
 }
 
 // Frozen per job so old checkpoints keep their original decoding settings.
+// Whisper's policies are gone with Whisper, and a job that saved one is
+// rejected before it is read any further.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum RecognitionPolicy {
-    GuardedV2,
-    AdaptiveRecoveryV3,
     AdapterV1,
-}
-
-// Frozen for new jobs only. `use_gpu` requests the engine's GPU backend; when
-// no device exists whisper.cpp selects CPU. It is not evidence of GPU use.
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-enum AccelerationPolicy {
-    AutoMetalV1,
-    AutoVulkanV1,
-}
-
-impl AccelerationPolicy {
-    fn configure(self, engine: &mut AsrConfig) {
-        if self == Self::AutoMetalV1 && cfg!(target_os = "macos") {
-            engine.use_gpu = true;
-        }
-    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -243,8 +245,6 @@ struct Parameters {
     known_input: Option<KnownInput>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     recognition_policy: Option<RecognitionPolicy>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    acceleration_policy: Option<AccelerationPolicy>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -291,17 +291,6 @@ impl Unit {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Checkpoint {
     outputs: Vec<UnitOutput>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    acceleration: Option<windows_acceleration::Resolved>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pending_recovery: Option<PendingRecovery>,
-}
-
-#[derive(Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct PendingRecovery {
-    index: usize,
-    reference: ResultReference,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -320,7 +309,7 @@ struct UnitOutput {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct RecognitionAudit {
     mode: RecognitionMode,
-    reasons: Vec<guard::Reason>,
+    reasons: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rejected: Option<ResultReference>,
 }
@@ -329,7 +318,6 @@ struct RecognitionAudit {
 #[serde(rename_all = "camelCase")]
 enum RecognitionMode {
     Unhinted,
-    Recovered,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -344,61 +332,15 @@ fn checked_output(
     output: &UnitOutput,
     bytes: &[u8],
     duration: i64,
-) -> Result<Vec<whisper::Segment>, String> {
-    if parameters.recognition_policy == Some(RecognitionPolicy::AdapterV1) {
-        if output
-            .recognition
-            .as_ref()
-            .is_none_or(|a| a.rejected.is_some() || !a.reasons.is_empty())
-        {
-            return Err("ASR採用記録が不正です".into());
-        }
-        return asr::adapter(&parameters.engine)?.parse_result(bytes, &parameters.engine, duration);
-    }
-    if parameters.recognition_policy == Some(RecognitionPolicy::AdaptiveRecoveryV3)
-        && output
-            .recognition
-            .as_ref()
-            .is_some_and(|a| a.mode == RecognitionMode::Recovered)
-    {
-        let unit = parameters
-            .units
-            .get(output.index)
-            .ok_or("再認識の処理単位がありません")?;
-        let rate = u64::from(parameters.source.tracks[unit.track_index].sample_rate);
-        let first = (unit.core_first - unit.window_first) * 16_000 / rate;
-        let end = (unit.core_end - unit.window_first) * 16_000 / rate;
-        if output
-            .recognition
-            .as_ref()
-            .is_some_and(|a| a.rejected.is_some() || !a.reasons.is_empty())
-        {
-            return Err("再認識の採用記録が不正です".into());
-        }
-        return recovery::checked(bytes, &parameters.engine.model.path, duration, first, end)
-            .map(|v| v.0);
-    }
-    let segments = whisper::parse_output(bytes, &parameters.engine.model.path, duration)?;
-    if parameters.recognition_policy.is_none() {
-        if output.recognition.is_some() {
-            return Err("旧認識方式に新しい採用記録があります".into());
-        }
-        return Ok(segments);
-    }
-    let audit = output
+) -> Result<Vec<asr::Segment>, String> {
+    if output
         .recognition
         .as_ref()
-        .ok_or("認識結果の採用記録がありません")?;
-    if !guard::reasons(&segments).is_empty() {
-        return Err("保存した認識結果に反復があります".into());
-    }
-    if audit.mode != RecognitionMode::Unhinted
-        || !audit.reasons.is_empty()
-        || audit.rejected.is_some()
+        .is_none_or(|a| a.rejected.is_some() || !a.reasons.is_empty())
     {
-        return Err("認識結果の採用モードが固定条件と一致しません".into());
+        return Err("ASR採用記録が不正です".into());
     }
-    Ok(segments)
+    asr::adapter(&parameters.engine)?.parse_result(bytes, &parameters.engine, duration)
 }
 
 fn saved_output(
@@ -406,7 +348,7 @@ fn saved_output(
     p: &Parameters,
     output: &UnitOutput,
     duration: i64,
-) -> Result<Vec<whisper::Segment>, String> {
+) -> Result<Vec<asr::Segment>, String> {
     let bytes = context
         .artifacts()
         .read_analysis(&output.json_asset_id, &output.json_hash)?;
@@ -414,24 +356,19 @@ fn saved_output(
 }
 
 fn decode_parameters(spec: &JobSpec) -> Result<Parameters, String> {
-    let parameters: Parameters = serde_json::from_value(
-        crate::storage::schema_43::transcription_parameters(&spec.parameters)?,
-    )
-    .map_err(|e| e.to_string())?;
+    let value = crate::storage::schema_43::transcription_parameters(&spec.parameters)?;
+    // Whisper's settings have no backend. Jobs that it started cannot run again.
+    if value.pointer("/engine/backend").is_none() {
+        return Err(mon_models::engine::resident::MISSING_RUNTIME.into());
+    }
+    let parameters: Parameters = serde_json::from_value(value).map_err(|e| e.to_string())?;
     let runtime = parameters
         .resident_runtime
         .as_ref()
         .ok_or(mon_models::engine::resident::MISSING_RUNTIME)?;
     runtime.accepts(asr::adapter(&parameters.engine)?.descriptor().worker)?;
     if parameters.optimization_version != Some(crate::current_formats::OPTIMIZATION)
-        || !matches!(
-            parameters.recognition_policy,
-            Some(
-                RecognitionPolicy::GuardedV2
-                    | RecognitionPolicy::AdaptiveRecoveryV3
-                    | RecognitionPolicy::AdapterV1
-            )
-        )
+        || parameters.recognition_policy != Some(RecognitionPolicy::AdapterV1)
         || spec.kind != JobKind::Transcription
         || parameters.schema_version != crate::current_formats::TRANSCRIPTION
         || parameters.known_input.is_none()
@@ -454,11 +391,7 @@ fn checked_checkpoint(
         .transpose()
         .map_err(|e| e.to_string())?
         .unwrap_or_default();
-    if checkpoint
-        .pending_recovery
-        .as_ref()
-        .is_some_and(|p| p.index != checkpoint.outputs.len())
-        || checkpoint.outputs.len() as i64 != job.completed_units
+    if checkpoint.outputs.len() as i64 != job.completed_units
         || checkpoint
             .outputs
             .iter()
@@ -556,17 +489,18 @@ pub fn enqueue_cancellable(
         return Err("解析プロファイルが不正です".into());
     }
     if let Err(error) = engine.verify(cancelled) {
-        if engine
-            .backend
-            .as_ref()
-            .is_some_and(|backend| backend.id == asr::TRANSDUCER)
-            && engine.vad_options.unwrap_or_default().enabled
+        if engine.backend.as_ref().is_some_and(|backend| {
+            matches!(backend.id.as_str(), asr::TRANSDUCER | asr::SENSE_VOICE)
+        }) && engine.vad_options.unwrap_or_default().enabled
             && engine
                 .vad_model
                 .as_ref()
                 .is_some_and(|model| model.verify(&|| false).is_err())
         {
-            return Err(format!("Silero VAD を確認できません。ReazonSpeech のモデルを準備し直してください（{error}）"));
+            return Err(format!(
+                "Silero VAD を確認できません。{} のモデルを準備し直してください（{error}）",
+                super::reazon_continuous::model_name(&engine)
+            ));
         }
         return Err(error);
     }
@@ -597,15 +531,11 @@ pub fn enqueue_cancellable(
         .as_ref()
         .map(|job| storage.fixed_job_input(&job.id))
         .transpose()?;
-    if let Some((spec, _)) = &existing {
-        if crate::current_formats::continuous_transcription(&spec.parameters)
+    if existing.as_ref().is_some_and(|(spec, _)| {
+        crate::current_formats::continuous_transcription(&spec.parameters)
             == Some(super::continuous::Mode::WhisperWholeInput)
-        {
-            if spec.input_hash != source.manifest_hash {
-                return Err("同じ操作IDで会議音声が変更されています".into());
-            }
-            return storage.enqueue_job(spec.clone());
-        }
+    }) {
+        return Err(mon_models::engine::resident::MISSING_RUNTIME.into());
     }
     let continuous = existing.as_ref().map_or_else(
         || {
@@ -642,42 +572,9 @@ pub fn enqueue_cancellable(
             total_units: None,
         });
     }
-    if existing.is_none() {
-        if let Some(parameters) = super::whisper_whole_job::admission::parameters(
-            storage,
-            meeting_id,
-            &source,
-            known_input.as_ref(),
-            &engine,
-            resident_runtime.as_ref(),
-            optimization_version,
-            cancelled,
-        )? {
-            return storage.enqueue_job(JobSpec {
-                meeting_id: meeting_id.into(),
-                kind: JobKind::Transcription,
-                operation_id: operation_id.into(),
-                input_analysis_id: None,
-                input_hash: source.manifest_hash,
-                profile_snapshot,
-                parameters,
-                total_units: None,
-            });
-        }
-    }
     if cancelled() {
         return Err("文字起こしの準備を中断しました".into());
     }
-    let acceleration_policy = if !descriptor.supports_gpu {
-        None
-    } else if cfg!(target_os = "macos") {
-        Some(AccelerationPolicy::AutoMetalV1)
-    } else if cfg!(windows) && resident_runtime.as_ref().is_some_and(|r| r.gpu.is_some()) {
-        Some(AccelerationPolicy::AutoVulkanV1)
-    } else {
-        None
-    };
-    let recognition_policy = asr::adapter(&engine)?.recognition_policy();
     let units = planned_units(&source, known_input.as_ref())?;
     let total = units.len() as i64;
     let parameters = Parameters {
@@ -688,8 +585,7 @@ pub fn enqueue_cancellable(
         engine,
         units,
         known_input,
-        recognition_policy: Some(recognition_policy),
-        acceleration_policy,
+        recognition_policy: Some(RecognitionPolicy::AdapterV1),
     };
     storage.enqueue_job(JobSpec {
         meeting_id: meeting_id.into(),
@@ -744,37 +640,7 @@ pub(super) fn run(
     };
     let cancelled = || check_cancelled(false);
     let attempt = (|| {
-        let mut runtime = parameters.engine.clone();
-        if let Some(policy) = parameters.acceleration_policy {
-            policy.configure(&mut runtime);
-        }
-        if parameters.acceleration_policy == Some(AccelerationPolicy::AutoVulkanV1) {
-            if checkpoint.acceleration.is_none() {
-                if !checkpoint.outputs.is_empty() {
-                    return Err(
-                        "保存済み区間に対応するGPU固定情報がありません。結果を保持しています"
-                            .into(),
-                    );
-                }
-                let directory = context.artifacts().unit_directory(0)?;
-                let Some(resolved) =
-                    windows_acceleration::resolve(&runtime, &directory, &cancelled)?
-                else {
-                    return Ok(None);
-                };
-                checkpoint.acceleration = Some(resolved);
-                context.emit_job(context.checkpoint(
-                    job.completed_units,
-                    job.completed_units,
-                    serde_json::to_value(&checkpoint).map_err(|e| e.to_string())?,
-                )?);
-            }
-            checkpoint
-                .acceleration
-                .as_ref()
-                .unwrap()
-                .configure(&mut runtime)?;
-        }
+        let runtime = parameters.engine.clone();
         runtime.verify(&cancelled)?;
         managed::verify(
             &spec.profile_snapshot,
@@ -856,75 +722,14 @@ pub(super) fn run(
                 }
                 cancelled()
             };
-            let adaptive =
-                parameters.recognition_policy == Some(RecognitionPolicy::AdaptiveRecoveryV3);
-            let guarded = if checkpoint.pending_recovery.is_some() {
-                Err(ProcessingError::quality("再認識を再開", vec![]))
-            } else {
-                asr::adapter(&runtime)?.guarded(
-                    &runtime,
-                    &directory,
-                    duration,
-                    parameters.recognition_policy.is_some(),
-                    &observed_cancelled,
-                )
-            };
-            let (selected, recovered) = match guarded {
-                Ok(Some(value)) => (value, false),
-                Ok(None) => return Ok(None),
-                Err(error) if adaptive && error.is_quality_rejection() => {
-                    let state = checkpoint
-                        .pending_recovery
-                        .as_ref()
-                        .map(|pending| {
-                            let bytes = context.artifacts().read_analysis(
-                                &pending.reference.json_asset_id,
-                                &pending.reference.json_hash,
-                            )?;
-                            serde_json::from_slice::<recovery::State>(&bytes)
-                                .map_err(|e| e.to_string())
-                        })
-                        .transpose()?;
-                    let rate = u64::from(parameters.source.tracks[unit.track_index].sample_rate);
-                    let first = (unit.core_first - unit.window_first) * 16_000 / rate;
-                    let end = (unit.core_end - unit.window_first) * 16_000 / rate;
-                    let path = recovery::run(
-                        &runtime,
-                        &parameters.engine.model.path,
-                        &directory,
-                        first,
-                        end,
-                        state,
-                        &observed_cancelled,
-                        &mut |state| {
-                            let path = directory
-                                .join(format!("recovery-progress-{}.json", uuid::Uuid::new_v4()));
-                            crate::restored_processing::write_new(
-                                &path,
-                                &serde_json::to_vec(state).map_err(|e| e.to_string())?,
-                            )?;
-                            let asset = context.artifacts().register(&path, "application/json")?;
-                            checkpoint.pending_recovery = Some(PendingRecovery {
-                                index,
-                                reference: ResultReference {
-                                    json_asset_id: asset.id,
-                                    json_hash: asset.content_hash,
-                                },
-                            });
-                            context.emit_job(context.checkpoint(
-                                index as i64,
-                                index as i64,
-                                serde_json::to_value(&checkpoint).map_err(|e| e.to_string())?,
-                            )?);
-                            Ok(())
-                        },
-                    )?;
-                    let Some(selected) = path else {
-                        return Ok(None);
-                    };
-                    (selected, true)
-                }
-                Err(error) => return Err(error),
+            let selected = match asr::adapter(&runtime)?.recognize(
+                &runtime,
+                &directory,
+                duration,
+                &observed_cancelled,
+            )? {
+                Some(_) => directory.join("result.json"),
+                None => return Ok(None),
             };
             transient_progress.clear();
             if check_cancelled(true) {
@@ -935,38 +740,17 @@ pub(super) fn run(
                 Execution::Asr(&parameters.engine),
                 &cancelled,
             )?;
-            let register_result = |path: &std::path::Path| -> Result<_, String> {
-                let mut result_path = path.to_owned();
-                if !recovered && runtime.model.path != parameters.engine.model.path {
-                    let bytes =
-                        crate::restored_processing::read_local(path, 8 * 1024 * 1024, &cancelled)?;
-                    let normalized = asr::adapter(&runtime)?.logical_output(
-                        &bytes,
-                        &runtime,
-                        &parameters.engine,
-                        duration,
-                    )?;
-                    result_path = path.with_file_name("logical-result.json");
-                    crate::restored_processing::write_new(&result_path, &normalized)?;
-                }
-                context
-                    .artifacts()
-                    .register(&result_path, "application/json")
-            };
-            let json = register_result(&selected)?;
+            let json = context
+                .artifacts()
+                .register(&selected, "application/json")?;
             let recognition = parameters
                 .recognition_policy
                 .is_some()
                 .then(|| RecognitionAudit {
-                    mode: if recovered {
-                        RecognitionMode::Recovered
-                    } else {
-                        RecognitionMode::Unhinted
-                    },
+                    mode: RecognitionMode::Unhinted,
                     reasons: Vec::new(),
                     rejected: None,
                 });
-            checkpoint.pending_recovery = None;
             checkpoint.outputs.push(UnitOutput {
                 index,
                 wav_asset_id: wav.asset_id.clone(),
@@ -998,7 +782,6 @@ pub(super) fn run(
         check_source(context, &parameters)?;
         optimization.finish(&cancelled)?;
         let mut utterances = Vec::new();
-        let mut review_ranges = Vec::<recovery::ReviewRange>::new();
         managed::verify(
             &spec.profile_snapshot,
             Execution::Asr(&parameters.engine),
@@ -1019,32 +802,6 @@ pub(super) fn run(
             let known_end = run.map_or(track.end_us, |run| run.end_us);
             let duration = ((unit.window_end - unit.window_first) * 1_000_000
                 / u64::from(track.sample_rate)) as i64;
-            if output
-                .recognition
-                .as_ref()
-                .is_some_and(|a| a.mode == RecognitionMode::Recovered)
-            {
-                let bytes = context
-                    .artifacts()
-                    .read_analysis(&output.json_asset_id, &output.json_hash)?;
-                let rate = u64::from(track.sample_rate);
-                let (_, state) = recovery::checked(
-                    &bytes,
-                    &parameters.engine.model.path,
-                    duration,
-                    (unit.core_first - unit.window_first) * 16_000 / rate,
-                    (unit.core_end - unit.window_first) * 16_000 / rate,
-                )?;
-                let window_start = (unit.window_first * 1_000_000 / rate) as i64;
-                for (first, end) in state.review() {
-                    review_ranges.push(recovery::ReviewRange {
-                        track_id: track.id.clone(),
-                        start_us: origin + window_start + first,
-                        end_us: (origin + window_start + end).min(known_end),
-                        reason: "repetition_after_recovery".into(),
-                    });
-                }
-            }
             let segments = saved_output(context, &parameters, output, duration)?;
             for segment in segments {
                 if let Some(utterance) = unit.utterance(
@@ -1068,36 +825,14 @@ pub(super) fn run(
         check_source(context, &parameters)?;
         let mut config = serde_json::json!({"jobId":context.job_id(),"specHash":job.spec_hash,"retryOfJobId":job.retry_of_job_id,"attempt":job.attempt,"diarization":"pending","timelineAlignment":"unverified","chunkSeconds":120,"contextSeconds":2,"ownership":"segment_midpoint"});
         config["transcriptionMode"] = serde_json::json!("windowed_v4");
-        review_ranges.sort_by_key(|r| (r.track_id.clone(), r.start_us, r.end_us));
-        let mut merged = Vec::<ReviewRange>::new();
-        for range in review_ranges {
-            if let Some(last) = merged.last_mut().filter(|r| {
-                r.track_id == range.track_id
-                    && r.reason == range.reason
-                    && r.end_us >= range.start_us
-            }) {
-                last.end_us = last.end_us.max(range.end_us);
-            } else {
-                merged.push(range);
-            }
-        }
-        let review_ranges = merged;
-        config["reviewRanges"] = serde_json::to_value(&review_ranges).map_err(|e| e.to_string())?;
-        config["completionStatus"] = serde_json::json!(if review_ranges.is_empty() {
-            "complete"
-        } else {
-            "needs_review"
-        });
+        config["reviewRanges"] = serde_json::json!([]);
+        config["completionStatus"] = serde_json::json!("complete");
         if let Some(policy) = parameters.recognition_policy {
             config["recognitionPolicy"] =
                 serde_json::to_value(policy).map_err(|e| e.to_string())?;
         }
         if parameters.recognition_policy.is_some() {
             config["recognitionAudit"] = serde_json::json!(checkpoint.outputs.iter().map(|o| serde_json::json!({"index":o.index,"mode":o.recognition.as_ref().map(|a|a.mode),"reasons":o.recognition.as_ref().map(|a|&a.reasons)})).collect::<Vec<_>>());
-        }
-        if let Some(policy) = parameters.acceleration_policy {
-            config["accelerationPolicy"] =
-                serde_json::to_value(policy).map_err(|e| e.to_string())?;
         }
         if let Some(known) = &parameters.known_input {
             config["audioCoverage"] = serde_json::json!({"mode":"known_runs","runCount":known.runs.len(),"missingRangeCount":known.gaps.iter().filter(|gap|!gap.recovered).count(),"timeBase":"meeting"});
@@ -1144,42 +879,3 @@ pub(super) fn run(
 #[cfg(test)]
 #[path = "boundary_tests.rs"]
 mod boundary_tests;
-
-#[cfg(test)]
-mod recognition_policy_tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn gpu_policy_is_optional_versioned_and_preserves_base_configuration() {
-        let base = AsrConfig {
-            backend: None,
-            executable: Some(whisper::Fingerprint {
-                path: "/cli".into(),
-                size: 1,
-                sha256: "a".repeat(64),
-            }),
-            model: whisper::Fingerprint {
-                path: "/model".into(),
-                size: 1,
-                sha256: "b".repeat(64),
-            },
-            vad_model: None,
-            vad_options: None,
-            threads: 4,
-            use_gpu: false,
-        };
-        let mut configured = base.clone();
-        AccelerationPolicy::AutoMetalV1.configure(&mut configured);
-        assert_eq!(configured.use_gpu, cfg!(target_os = "macos"));
-        assert_eq!(configured.model, base.model);
-        assert_eq!(configured.executable, base.executable);
-        assert_eq!(configured.threads, base.threads);
-        assert!(!base.use_gpu);
-        assert_eq!(
-            serde_json::to_value(AccelerationPolicy::AutoMetalV1).unwrap(),
-            json!("autoMetalV1")
-        );
-        assert!(serde_json::from_value::<AccelerationPolicy>(json!("unknownPolicy")).is_err());
-    }
-}

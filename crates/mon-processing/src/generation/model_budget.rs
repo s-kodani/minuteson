@@ -396,7 +396,7 @@ mod tests {
             e.model.size += 1;
             assert!(Capacity::reviewed(&e.model).is_err());
         }
-        assert_eq!(seen.len(), 5);
+        assert_eq!(seen.len(), 6);
     }
     #[test]
     fn model_input_limit_is_independent_of_context_and_output_limits() {

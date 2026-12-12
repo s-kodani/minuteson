@@ -18,7 +18,7 @@ COMPONENTS = {
         'files': ('tools/mon_windows_runtime.py', 'tools/mon_windows_workers.py',
                   'tools/mon_windows_vulkan_sdk.py', 'tools/mon_windows_parity_assets.py',
                   'tools/mon_windows_capture_dependencies.py', 'tools/mon_inference_runtime.py',
-                  'tools/mon_whisper_runtime.py', 'tools/mon_asr_bundle.py',
+                  'tools/mon_native_build.py', 'tools/mon_asr_bundle.py',
                   'tools/mon_model_catalog.py', 'tools/mon_windows_runtime_cache.py',
                   'tools/mon_windows_preparation.py', 'tools/mon_store_provenance.py', 'app/prepare-windows.ps1',
                   'probes/diarization-helper/main.rs', 'probes/diarization-helper/native.rs',
@@ -42,7 +42,7 @@ COMPONENTS = {
     },
     'macos-workers': {
         'host': 'darwin',
-        'files': ('tools/mon_inference_runtime.py', 'tools/mon_whisper_runtime.py',
+        'files': ('tools/mon_inference_runtime.py', 'tools/mon_native_build.py',
                   'third-party/notices/spdx-MIT-template.txt'),
         'trees': ('probes/inference-worker',),
         'paths': ('.cache/inference-runtime/intermediates', '.cache/inference-runtime/downloads'),

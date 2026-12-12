@@ -45,9 +45,9 @@ const f = window.closeFixture = {
   testChanged:patch=>{if(!f.captureTest)throw Error("模擬テストなし");f.captureTest={...f.captureTest,...patch,revision:f.captureTest.revision+1};},
   testReady:()=>f.testChanged({phase:"ready",busy:false,microphone:{frames:240000,sampleRate:48000,channels:1,durationMs:5000,hasGaps:false},system:{frames:192000,sampleRate:48000,channels:2,durationMs:4000,hasGaps:true}}),
   request: quit => emit("main-close-requested", { quit }),
-  changeModelCleanup: async (active, publish = true) => {
+  changeModelCleanup: async (active, publish = true, retired = false) => {
     cleanup.snapshot = { revision: cleanup.snapshot.revision + 1, active: active
-      ? { id: crypto.randomUUID(), target: "重複モデルの整理", startedAtMs: Date.now(), appliedPackage: null } : null };
+      ? { id: crypto.randomUUID(), target: retired ? "使わなくなったモデルの整理" : "重複モデルの整理", startedAtMs: Date.now(), appliedPackage: null, ...(retired ? { retired: true } : {}) } : null };
     if (publish) await emit("model-cleanup-changed", clone(cleanup.snapshot));
   },
   recordChanged: async patch => { f.recording = { ...f.recording, ...patch, revision: f.recording.revision + 1 }; await emit("session-changed", clone(f.recording)); },
@@ -220,7 +220,7 @@ mockIPC(async (command, args) => {
   }
   if (command === "start_recording") {
     if (cleanup.snapshot.active) throw { code: "recording_model_cleanup_not_started", operationId: null,
-      retryDisposition: "not_started", message: "重複モデルを整理中です。録音は開始していません。整理が完了してから再試行してください。" };
+      retryDisposition: "not_started", message: `${cleanup.snapshot.active.retired ? "使わなくなったモデル" : "重複モデル"}を整理中です。録音は開始していません。整理が完了してから再試行してください。` };
     if(f.captureRecovery.phase!=="clear")throw Error("模擬テスト音声の回復が未完了");
     if(f.captureTest)throw Error("模擬テスト所有が残っています");
     if (!["idle", "error"].includes(f.recording.phase)||f.startBeforeCommitFailure) throw Error("模擬録音対象変更・受付前失敗");

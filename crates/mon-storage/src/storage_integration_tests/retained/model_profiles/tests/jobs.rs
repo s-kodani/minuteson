@@ -11,7 +11,17 @@ fn whisper(f: &Fixture) -> AsrConfig {
         Fingerprint::capture(Path::new(s), &crate::storage::test_support::never_cancelled).unwrap()
     };
     AsrConfig {
-        backend: None,
+        backend: p
+            .backend
+            .as_ref()
+            .map(|backend| mon_models::engine::asr::BackendBinding {
+                id: backend.id.clone(),
+                files: backend
+                    .files
+                    .iter()
+                    .map(|(slot, path)| (slot.clone(), capture(path)))
+                    .collect(),
+            }),
         executable: Some(capture(&p.executable_path)),
         model: capture(&p.model_path),
         vad_model: p.vad_model_path.as_deref().map(capture),
@@ -87,7 +97,7 @@ fn ready_after_checks(f: &mut Fixture, after_check: impl Fn(&Fixture, usize)) {
     f.storage
         .commit_analysis_candidate(&f.meeting, &id, 0, false)
         .unwrap();
-    for engine in [Engine::Whisper, Engine::Sherpa, Engine::Llama] {
+    for engine in [Engine::Asr, Engine::Sherpa, Engine::Llama] {
         let index = f.add(engine, true, false);
         after_check(f, index);
         f.apply(index, ProfileName::Standard);
@@ -430,7 +440,7 @@ pub fn managed_jobs_all_three_engines_bind_partial_or_complete_profile_without_r
     assert_eq!((0..3).map(|i| f.executed(i)).collect::<Vec<_>>(), calls);
     // Missing unrelated engines do not prevent an explicitly applied ASR.
     let mut partial = Fixture::new();
-    let i = partial.add(Engine::Whisper, true, false);
+    let i = partial.add(Engine::Asr, true, false);
     partial.apply(i, ProfileName::Standard);
     let w = whisper(&partial);
     assert!(partial
@@ -450,12 +460,12 @@ pub fn managed_jobs_current_model_vad_executable_library_manifest_and_trial_arti
         "model.bin",
         "vad.bin",
         super::ENGINE_CLI,
-        "lib/whisper-runtime.dylib",
+        "lib/runtime",
         "mon-model.json",
         "trial",
     ] {
         let mut f = Fixture::new();
-        let i = f.add(Engine::Whisper, true, false);
+        let i = f.add(Engine::Asr, true, false);
         f.apply(i, ProfileName::Standard);
         let before = f.count("processing_jobs");
         let path = if target == "trial" {
@@ -501,7 +511,7 @@ pub fn managed_jobs_current_model_vad_executable_library_manifest_and_trial_arti
 pub fn managed_jobs_stale_numeric_settings_manual_paths_other_profile_and_cancellation_cannot_bypass_application(
 ) {
     let mut f = Fixture::new();
-    let i = f.add(Engine::Whisper, true, false);
+    let i = f.add(Engine::Asr, true, false);
     f.apply(i, ProfileName::Standard);
     let mut w = whisper(&f);
     w.threads += 1;
@@ -578,7 +588,7 @@ pub fn managed_jobs_transaction_gate_rejects_removed_or_forged_proof_and_head_ch
             assert_eq!(f.count("processing_jobs"), before);
         }
     }
-    let index = f.add(Engine::Whisper, true, false);
+    let index = f.add(Engine::Asr, true, false);
     f.apply(index, ProfileName::Standard);
     for original in specs {
         let mut s = original;
@@ -632,7 +642,7 @@ pub fn managed_jobs_fixed_execution_and_same_operation_survive_head_settings_and
     let w = whisper(&f);
     let d = sherpa(&f);
     let (l, b) = llama(&f);
-    let i = f.add(Engine::Whisper, true, false);
+    let i = f.add(Engine::Asr, true, false);
     f.apply(i, ProfileName::Standard);
     let duplicate =
         crate::transcription::enqueue(&f.storage, &f.meeting, "managed-asr", w.clone(), "standard")
@@ -690,7 +700,7 @@ pub fn managed_jobs_fixed_execution_and_same_operation_survive_head_settings_and
 pub fn managed_jobs_runtime_refuses_mutated_package_before_any_child_process_and_preserves_fixed_spec(
 ) {
     let mut f = Fixture::new();
-    let i = f.add(Engine::Whisper, true, false);
+    let i = f.add(Engine::Asr, true, false);
     f.apply(i, ProfileName::Standard);
     let w = whisper(&f);
     let job =
@@ -836,7 +846,7 @@ pub fn cpu_thread_tuning_keeps_started_flow_conditions_and_new_jobs_use_new_thre
 pub fn managed_jobs_portable_decoder_accepts_other_supported_target_but_rejects_tampered_hash_roles_and_mixed_paths(
 ) {
     let mut f = Fixture::new();
-    let i = f.add(Engine::Whisper, true, false);
+    let i = f.add(Engine::Asr, true, false);
     f.apply(i, ProfileName::Standard);
     let w = whisper(&f);
     let selected = f
@@ -853,7 +863,10 @@ pub fn managed_jobs_portable_decoder_accepts_other_supported_target_but_rejects_
         portable.executable.as_mut().unwrap(),
         &mut portable.model,
         portable.vad_model.as_mut().unwrap(),
-    ] {
+    ]
+    .into_iter()
+    .chain(portable.backend.as_mut().unwrap().files.values_mut())
+    {
         p.path = PathBuf::from(format!("mon-unavailable:{}", p.sha256));
     }
     managed::validate(&profile, Execution::Asr(&portable)).unwrap();
@@ -910,7 +923,7 @@ pub fn managed_jobs_retry_all_three_engines_keeps_old_conditions_after_profile_c
         .iter()
         .map(|j| f.storage.fixed_job_input(&j.id).unwrap().0)
         .collect::<Vec<_>>();
-    let i = f.add(Engine::Whisper, true, false);
+    let i = f.add(Engine::Asr, true, false);
     f.apply(i, ProfileName::Standard);
     let mut retried = vec![];
     for job in &jobs {
@@ -984,7 +997,7 @@ pub fn managed_jobs_plan_save_rechecks_current_head_and_never_commits_a_stale_pl
         )
         .unwrap();
     let plan = json!({"schemaVersion":1,"profile":"standard","whisper":w,"sherpa":d,"whisperManaged":ws,"sherpaManaged":ds});
-    let i = f.add(Engine::Whisper, true, false);
+    let i = f.add(Engine::Asr, true, false);
     f.apply(i, ProfileName::Standard);
     assert!(f
         .storage

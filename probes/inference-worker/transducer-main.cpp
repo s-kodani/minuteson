@@ -5,6 +5,7 @@
 #include "worker.hpp"
 #include "pcm-input.hpp"
 #include "sherpa-api.hpp"
+#include "sense-voice-text.hpp"
 #ifdef _WIN32
 // worker.hpp maps the POSIX descriptor API; this file closes a C++ stream.
 #undef close
@@ -13,6 +14,21 @@
 static const SherpaOnnxOfflineRecognizer *recognizer = nullptr;
 static const SherpaOnnxVoiceActivityDetector *vad = nullptr;
 static std::string model_key;
+// SenseVoice Small has one model file and detects the language itself; the
+// transducer needs encoder, decoder and joiner. The rest of the path is shared.
+static bool sense_voice = false;
+
+// ReazonSpeech writes its first token at the start of its input, however late
+// the speech begins, and conditions every later token on it. When the input
+// starts within speech, that first token is often wrong and the sentences before
+// the one it belongs to are dropped (#397: 556 of 5263 characters lost on FLEURS
+// ja; 114 when the same speech is decoded with silence before it). A recognition
+// therefore gets silence in front of and behind its input, and the token times
+// are shifted back, so recordings and utterance times do not change. A model
+// without this property (SenseVoice) sets both to 0 where it is created in prepare().
+// transducer-test-library.cpp stamps its tokens for the same lead.
+struct InputPadding { int lead, tail; };
+static InputPadding input_padding{2*16000, 16000/2};
 
 static void prepare(const std::map<std::string,std::string> &o, float vad_buffer_seconds) {
     load(o.at("--library"));
@@ -22,13 +38,22 @@ static void prepare(const std::map<std::string,std::string> &o, float vad_buffer
     if (recognizer && key!=model_key) throw std::runtime_error("ASR session configuration changed");
     if (!recognizer) {
         SherpaOnnxOfflineRecognizerConfig c{};
-        c.model_config.transducer.encoder=o.at("--model").c_str();
-        c.model_config.transducer.decoder=o.at("--decoder").c_str();
-        c.model_config.transducer.joiner=o.at("--joiner").c_str();
+        sense_voice=o.count("--sense-voice-itn")!=0;
+        // Only ReazonSpeech gets the silence (#397). SenseVoice decodes its input as it is.
+        input_padding=sense_voice?InputPadding{0,0}:InputPadding{2*16000,16000/2};
+        if (sense_voice) {
+            c.model_config.sense_voice.model=o.at("--model").c_str();
+            c.model_config.sense_voice.language=o.at("--sense-voice-language").c_str();
+            c.model_config.sense_voice.use_itn=std::stoi(o.at("--sense-voice-itn"));
+        } else {
+            c.model_config.transducer.encoder=o.at("--model").c_str();
+            c.model_config.transducer.decoder=o.at("--decoder").c_str();
+            c.model_config.transducer.joiner=o.at("--joiner").c_str();
+            c.model_config.modeling_unit="cjkchar";
+        }
         c.model_config.tokens=o.at("--tokens").c_str();
         c.model_config.provider="cpu";
         c.model_config.num_threads=std::stoi(o.at("--threads"));
-        c.model_config.modeling_unit="cjkchar";
         c.feat_config.sample_rate=16000; c.feat_config.feature_dim=80;
         c.decoding_method="greedy_search";
         c.max_active_paths=4;
@@ -60,7 +85,10 @@ static void decode(const float *samples, int a, int b,
     if (!stream) throw std::runtime_error("cannot create ASR stream");
     const auto destroy_stream=[](const SherpaOnnxOfflineStream *s){API(SherpaOnnxDestroyOfflineStream)(s);};
     std::unique_ptr<const SherpaOnnxOfflineStream,decltype(destroy_stream)> owned_stream(stream,destroy_stream);
-    API(SherpaOnnxAcceptWaveformOffline)(stream,16000,samples,b-a);
+    const int lead=input_padding.lead, tail=input_padding.tail;
+    std::vector<float> padded(size_t(lead)+size_t(b-a)+size_t(tail));
+    std::copy_n(samples,b-a,padded.begin()+lead);
+    API(SherpaOnnxAcceptWaveformOffline)(stream,16000,padded.data(),int(padded.size()));
     API(SherpaOnnxDecodeOfflineStream)(recognizer,stream);
     auto result=API(SherpaOnnxGetOfflineStreamResult)(stream);
     if (!result) throw std::runtime_error("missing ASR result");
@@ -70,18 +98,22 @@ static void decode(const float *samples, int a, int b,
         throw std::runtime_error("invalid ASR token result");
     for (int i=0;i<result->count;++i) if (!std::isfinite(result->timestamps[i]) || !result->tokens_arr[i])
         throw std::runtime_error("missing ASR timestamps or token");
+    // Times in the padded input. A token in the silence before the speech starts at
+    // the segment start; one in the silence after it is clamped to the segment end below.
+    const auto time_of=[&](int i){return std::max(0.0,double(result->timestamps[i])-double(lead)/16000);};
     int group_start=a; std::string text;
     for (int i=0;i<result->count;++i) {
         if (!result->timestamps || !result->tokens_arr || !std::isfinite(result->timestamps[i])) throw std::runtime_error("missing ASR timestamps");
-        const int start=std::clamp(a+int(std::llround(result->timestamps[i]*16000)),a,b-1);
-        const int stop=i+1<result->count?std::clamp(a+int(std::llround(result->timestamps[i+1]*16000)),start+1,b):b;
+        const int start=std::clamp(a+int(std::llround(time_of(i)*16000)),a,b-1);
+        const int stop=i+1<result->count?std::clamp(a+int(std::llround(time_of(i+1)*16000)),start+1,b):b;
         const std::string token=result->tokens_arr[i];
         if (text.empty())group_start=start;
         text+=token;
         if(tokens) tokens->push_back({{"startUs",int64_t(start)*1000000/16000},{"text",token}});
         const bool cut=split && i+1<result->count &&
-            (stop-group_start>=10*16000 || result->timestamps[i+1]-result->timestamps[i]>=0.5f);
+            (stop-group_start>=10*16000 || time_of(i+1)-time_of(i)>=0.5);
         if (i+1==result->count || cut) {
+            if (sense_voice) text=clean_sense_voice_text(text);
             if (!text.empty()) segments.push_back({{"startUs",int64_t(group_start)*1000000/16000},{"endUs",int64_t(stop)*1000000/16000},{"text",text}});
             text.clear();
         }
@@ -133,8 +165,9 @@ static mon_json transcribe(const std::map<std::string,std::string> &o) {
         decode(pcm.data()+a,a,b,segments,&result_tokens,true);
     }
     mon_json models={{"model",o.at("--model")}};
-    for (auto slot:{"decoder","joiner","library","tokens"})models[slot]=o.at(std::string("--")+slot);
-    mon_json output={{"schemaVersion",1},{"backendId","sherpa-onnx-transducer"},{"models",models},
+    for (auto slot:{"decoder","joiner","library","tokens"})
+        if (!sense_voice || std::string(slot)=="library" || std::string(slot)=="tokens") models[slot]=o.at(std::string("--")+slot);
+    mon_json output={{"schemaVersion",1},{"backendId",sense_voice?"sherpa-onnx-sense-voice":"sherpa-onnx-transducer"},{"models",models},
         {"durationUs",int64_t(pcm.size())*1000000/16000},{"segments",segments},{"tokens",result_tokens}};
     return output;
 }

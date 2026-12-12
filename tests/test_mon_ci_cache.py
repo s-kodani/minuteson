@@ -32,8 +32,7 @@ class NativeCacheTests(unittest.TestCase):
             workers = {'windows-runtime', 'macos-workers'}
             inputs = {'Cargo.lock': captures,
                       'tools/mon_windows_workers.py': {'windows-runtime'},
-                      'tools/mon_whisper_runtime.py': workers,
-                      'app/model-catalog/whisper-runtime-build.json': {'windows-runtime'},
+                      'tools/mon_native_build.py': workers,
                       'probes/inference-worker/llama-main.cpp': workers,
                       'probes/windows-capture/CMakeLists.txt': {'windows-capture'},
                       'crates/mon-core/src/lib.rs': captures,

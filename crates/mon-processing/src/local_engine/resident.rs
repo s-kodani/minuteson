@@ -216,7 +216,7 @@ impl Worker {
         }
         bytes.push(b'\n');
         if !self.initialized {
-            self.requires_pcm_ranges = matches!(kind, "whisper" | "sherpa" | "embedding");
+            self.requires_pcm_ranges = matches!(kind, "sherpa" | "embedding");
             writeln!(self.input, "{}", json!({"protocol":1,"id":id,"op":"init"}))
                 .map_err(|e| e.to_string())?;
             self.initialized = true;
@@ -577,8 +577,6 @@ impl Run {
                             .as_ref()
                             .is_some_and(|gpu| gpu.sha256 == worker.runtime_sha256)
                     })
-                } else if kind == "whisper" {
-                    !args.iter().any(|v| v == "--no-gpu")
                 } else if kind == "llama" || kind == "llama_prefix" {
                     args.windows(2).any(|v| {
                         matches!(v[0].as_str(), "--n-gpu-layers" | "-ngl" | "--gpu-layers")

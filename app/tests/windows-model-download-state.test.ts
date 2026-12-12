@@ -72,20 +72,25 @@ test("all Windows model choices from the native IPC pass the production frontend
 }, async () => {
   const native = JSON.parse(readFileSync(process.env.MON_WINDOWS_MODEL_OPTIONS!, "utf8"));
   const choices = await assertOfficialModelOptions(native);
-  assert.equal(choices.length, 14);
+  assert.equal(choices.length, 13);
   assert.deepEqual(choices.map(o => o.review.manifest.engine).reduce((counts, engine) => {
     counts[engine] = (counts[engine] ?? 0) + 1; return counts;
-  }, {} as Record<string, number>), { "whisper.cpp": 3, "sherpa-onnx": 4, "llama.cpp": 5, "asr": 2 });
+  }, {} as Record<string, number>), { "sherpa-onnx": 4, "llama.cpp": 6, "asr": 3 });
   const nemo = choices.find(option => option.id === "windows-nemo-speech-031-nemotron3-diar-q8-titanet-small");
   assert.ok(nemo);
   assert.equal(nemo.review.manifest.backend?.id, "nemo-speech-diarization");
   for (const option of choices.filter(option => option.review.manifest.engine === "asr")) {
-    assert.equal(option.review.manifest.backend?.id, "sherpa-onnx-transducer");
+    assert.equal(option.review.manifest.backend?.id,
+      option.id === "windows-sensevoice-small-2024-07-17-int8" ? "sherpa-onnx-sense-voice" : "sherpa-onnx-transducer");
   }
   const gemma = choices.find(option => option.id === "windows-llama-b11960-gemma4-e4b-it-q4km");
   assert.ok(gemma);
   assert.equal(gemma.review.manifest.engineVersion, "b12658");
   assert.equal(gemma.tokenLimits?.tokenizer, "gguf");
+  const gemmaE2b = choices.find(option => option.id === "windows-llama-b11960-gemma4-e2b-it-q4km");
+  assert.ok(gemmaE2b);
+  assert.equal(gemmaE2b.review.manifest.engineVersion, "b12658");
+  assert.equal(gemmaE2b.tokenLimits?.tokenizer, "gguf");
   const titanet = choices.find(option => option.id === "windows-sherpa-1138-pyannote3-int8-titanet-small");
   assert.ok(titanet);
   assert.equal(titanet.review.manifest.files.find(file => file.role === "speaker_embedding")?.expectedHash,

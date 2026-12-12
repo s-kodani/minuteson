@@ -562,6 +562,64 @@
     }
   },
   {
+    "id": "llama-b11960-gemma4-e2b-it-q4km",
+    "label": "Gemma 4 E2B IT · Q4_K_M",
+    "description": "Gemma 4 E2B IT・Q4_K_M。議事録を生成します。",
+    "tokenLimits": {
+      "maxInputTokens": 131072,
+      "maxOutputTokens": 32768,
+      "maxContextTokens": 131072,
+      "tokenizer": "gguf"
+    },
+    "recipe": {
+      "schemaVersion": 4,
+      "manifest": {
+        "schemaVersion": 1,
+        "engine": "llama.cpp",
+        "engineVersion": "b12658",
+        "modelName": "gemma-4-E2B-it",
+        "modelVersion": "0314792d7f1f7e229411f620751375812bb9faf2",
+        "quantization": "Q4_K_M",
+        "licenseRef": "llama.cpp（MIT）: https://github.com/ggml-org/llama.cpp/blob/8642541b255bfb5dc39cd351a178be09013a55d6/LICENSE ; Gemma 4 E2B: https://huggingface.co/google/gemma-4-E2B-it/tree/3e22461f65e89153144f8adb70e3b8c2cc9845a7 ; ライセンス（Apache-2.0）: https://raw.githubusercontent.com/google/gemma_pytorch/014acb7ac4563a5f77c76d7ff98f31b568c16508/LICENSE ; ライセンス本文はモデルと一緒に保存されます。",
+        "target": "macos_aarch64",
+        "files": [
+          {
+            "relativePath": "model.gguf",
+            "role": "llm",
+            "expectedSize": 3106738272,
+            "expectedHash": "740185b21d22ceb83a11c3aa62ad5842ef32c70f6096d756bbee85a1e4ec34b8"
+          },
+          {
+            "relativePath": "notices/llama-MIT.txt",
+            "role": "notice",
+            "expectedSize": 1078,
+            "expectedHash": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d"
+          },
+          {
+            "relativePath": "notices/Gemma-Apache-2.0.txt",
+            "role": "notice",
+            "expectedSize": 11357,
+            "expectedHash": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+          }
+        ]
+      },
+      "sources": [
+        {
+          "relativePath": "model.gguf",
+          "url": "https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/0314792d7f1f7e229411f620751375812bb9faf2/gemma-4-E2B-it-Q4_K_M.gguf"
+        },
+        {
+          "relativePath": "notices/llama-MIT.txt",
+          "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/03813c56e47f6cd7a9b9bc2ad8edcebed88ce342/LICENSE"
+        },
+        {
+          "relativePath": "notices/Gemma-Apache-2.0.txt",
+          "url": "https://raw.githubusercontent.com/google/gemma_pytorch/014acb7ac4563a5f77c76d7ff98f31b568c16508/LICENSE"
+        }
+      ]
+    }
+  },
+  {
     "id": "sherpa-1138-pyannote3-int8-titanet-small",
     "label": "Pyannote int8 + TitaNet small",
     "description": "pyannote segmentation 3.0 int8・NVIDIA TitaNet small。CPUで動作し、人数は自動で推定します。",

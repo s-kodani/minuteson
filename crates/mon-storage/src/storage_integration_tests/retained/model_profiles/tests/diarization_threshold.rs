@@ -86,7 +86,7 @@ pub fn automatic_merge_tuning_rejects_unselected_models_forgery_stale_input_and_
     }
     let other = f.add(Engine::Sherpa, true, false);
     assert!(tuning(&f, other, 1300).is_err());
-    let whisper = f.add(Engine::Whisper, true, false);
+    let whisper = f.add(Engine::Asr, true, false);
     f.apply(whisper, ProfileName::Standard);
     assert!(tuning(&f, whisper, 1300).is_err());
     for mutation in [

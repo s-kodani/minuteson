@@ -50,7 +50,7 @@ FRONTEND_TEST_INPUTS = {
     "probes/macos-capture/Sources/MONMacOSCaptureCLI/App.swift",
 }
 NATIVE_TOOLS = ("mon_ci_", "mon_rust_", "mon_contracts", "mon_model_catalog",
-                "mon_inference_", "mon_llama_", "mon_whisper_", "mon_windows_",
+                "mon_inference_", "mon_llama_", "mon_native_", "mon_windows_",
                 "mon_macos_", "mon_owned_engine", "mon_minutes_models_native")
 DOCUMENTATION_FILES = {
     "README.md", "SECURITY.md", "AGENTS.md", ".github/pull_request_template.md",

@@ -33,6 +33,20 @@ impl Fixture {
     }
 
     pub(crate) fn with_weight_size(bytes: usize) -> Self {
+        Self::with_engine(Engine::Llama, bytes)
+    }
+
+    /// A package that an earlier version placed for Whisper, which can no longer run.
+    pub(crate) fn legacy_whisper() -> Self {
+        Self::with_engine(Engine::Whisper, 150000)
+    }
+
+    fn with_engine(engine: Engine, bytes: usize) -> Self {
+        let weights = if engine == Engine::Whisper {
+            Role::Asr
+        } else {
+            Role::Llm
+        };
         let source = tempfile::tempdir().unwrap();
         let meetings = tempfile::tempdir().unwrap();
         let app_data = tempfile::tempdir().unwrap();
@@ -43,7 +57,7 @@ impl Fixture {
         let manifest = PackageManifest {
             backend: None,
             schema_version: 1,
-            engine: Engine::Whisper,
+            engine,
             engine_version: "test".into(),
             model_name: "合成モデル".into(),
             model_version: "1".into(),
@@ -59,7 +73,7 @@ impl Fixture {
                 },
                 PackageFile {
                     relative_path: "weights/model.bin".into(),
-                    role: Role::Asr,
+                    role: weights,
                     expected_size: None,
                     expected_hash: None,
                 },

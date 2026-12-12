@@ -106,7 +106,7 @@ fn history(storage: &Storage) -> String {
 #[cfg(feature = "test-support")]
 pub(in crate::storage) fn deleted_selected_model_keeps_profiles_readable_and_allows_replacement_after_restart(
 ) {
-    let mut f = Fixture::new();
+    let mut f = Fixture::legacy_whisper();
     let asr = f
         .storage
         .model_package_for_check(&f.package, &f.review)
@@ -229,6 +229,75 @@ pub(in crate::storage) fn deleted_selected_model_keeps_profiles_readable_and_all
         .components
         .iter()
         .any(|c| c.package_id == old.package_id));
+}
+
+#[test]
+fn retiring_whisper_resets_only_selections_without_a_backend_and_keeps_threads() {
+    use crate::storage::preferences::EnginePreferences;
+    use mon_models::engine::asr::BackendPreferences;
+    let root = tempfile::tempdir().unwrap();
+    let storage = Storage::open(root.path().into()).unwrap();
+    // Nothing is selected on a fresh installation.
+    assert!(!storage.retire_whisper_selection().unwrap());
+    let current = EnginePreferences {
+        executable_path: String::new(),
+        model_path: crate::storage::test_support::absolute("/models/reazon/model.onnx"),
+        vad_model_path: Some(crate::storage::test_support::absolute("/models/vad.onnx")),
+        vad_options: None,
+        threads: 3,
+        use_gpu: false,
+        backend: Some(BackendPreferences {
+            id: mon_models::manifest::TRANSDUCER.into(),
+            files: ["decoder", "joiner", "library", "tokens"]
+                .into_iter()
+                .map(|slot| {
+                    (
+                        slot.to_owned(),
+                        crate::storage::test_support::absolute(&format!("/models/reazon/{slot}")),
+                    )
+                })
+                .collect(),
+        }),
+    };
+    let whisper = EnginePreferences {
+        executable_path: crate::storage::test_support::absolute("/models/whisper/cli"),
+        model_path: crate::storage::test_support::absolute("/models/whisper/ggml-medium.bin"),
+        vad_model_path: Some(crate::storage::test_support::absolute(
+            "/models/whisper/vad.bin",
+        )),
+        vad_options: None,
+        threads: 6,
+        use_gpu: true,
+        backend: None,
+    };
+    let mut saved = storage.analysis_preferences().unwrap();
+    saved.payload.standard = whisper;
+    saved.payload.high_accuracy = current.clone();
+    storage
+        .save_analysis_preferences(saved.lock_version, saved.payload)
+        .unwrap();
+    let before = storage.analysis_preferences().unwrap();
+
+    assert!(storage.retire_whisper_selection().unwrap());
+    let after = storage.analysis_preferences().unwrap();
+    assert_eq!(after.lock_version, before.lock_version + 1);
+    // The Whisper model is gone from the settings, as if none had been chosen;
+    // the number of threads stays for the next model.
+    assert_eq!(
+        after.payload.standard,
+        EnginePreferences {
+            threads: 6,
+            ..Default::default()
+        }
+    );
+    assert_eq!(after.payload.high_accuracy, current);
+    // A second start changes nothing.
+    assert!(!storage.retire_whisper_selection().unwrap());
+    let again = storage.analysis_preferences().unwrap();
+    assert_eq!(
+        (again.payload, again.lock_version),
+        (after.payload, after.lock_version)
+    );
 }
 
 #[test]

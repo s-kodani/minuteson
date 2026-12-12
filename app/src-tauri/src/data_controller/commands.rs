@@ -308,13 +308,7 @@ pub(crate) fn get_data_operation_availability(
             let controller = app.state::<AnalysisController>();
             let kind = controller.data_operation_blocker_kind()?;
             let reason = kind.map(|kind| {
-                if kind == mon_core::operation::Kind::ModelDeletion
-                    && controller.model_cleanup_active()
-                {
-                    "重複モデルを整理中".to_owned()
-                } else {
-                    mon_admission::Admission::blocker_message(kind).to_owned()
-                }
+                mon_admission::Admission::blocker_reason(kind, controller.model_cleanup_retired())
             });
             let code = kind.map(|kind| {
                 if kind == mon_core::operation::Kind::Restart {

@@ -34,7 +34,7 @@ flowchart TB
 
     subgraph helpers["ネイティブヘルパー・ワーカー（別プロセス）"]
         capture["録音ヘルパー<br/>macOS: Swift / Windows: C++"]
-        inference["推論・話者分離・話者特徴量抽出<br/>Whisper / sherpa-onnx / NeMo-Speech.cpp / llama.cpp"]
+        inference["推論・話者分離・話者特徴量抽出<br/>sherpa-onnx / NeMo-Speech.cpp / llama.cpp"]
     end
 
     subgraph local["ローカルデータ"]

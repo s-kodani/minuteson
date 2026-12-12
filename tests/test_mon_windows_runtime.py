@@ -48,20 +48,20 @@ class WindowsRuntimeRedistributableTests(unittest.TestCase):
         worker.parent.mkdir()
         worker.write_bytes(b'final worker')
         index = worker.parent / 'runtime-index.json'
-        whisper = worker.parent / 'mon-whisper-worker.exe'
-        vulkan = worker.parent / 'mon-whisper-vulkan-worker.exe'
-        whisper.write_bytes(b'final CPU worker')
+        llama = worker.parent / 'mon-llama-worker.exe'
+        vulkan = worker.parent / 'mon-llama-vulkan-worker.exe'
+        llama.write_bytes(b'final CPU worker')
         vulkan.write_bytes(b'final Vulkan worker')
-        whisper_entry = dict(
-            engine='whisper', protocol=1, name=whisper.name, whisperWholeInput=1,
-            bytes=whisper.stat().st_size, sha256=runtime.digest(whisper),
+        llama_entry = dict(
+            engine='llama', protocol=1, name=llama.name,
+            bytes=llama.stat().st_size, sha256=runtime.digest(llama),
             gpu=dict(name=vulkan.name, bytes=vulkan.stat().st_size,
-                     sha256=runtime.digest(vulkan), whisperWholeInput=1),
+                     sha256=runtime.digest(vulkan)),
         )
         index.write_text(json.dumps([dict(
             engine='asr-transducer', protocol=1, name=worker.name,
             bytes=worker.stat().st_size, sha256=runtime.digest(worker),
-        ), whisper_entry]), encoding='utf8')
+        ), llama_entry]), encoding='utf8')
 
         digests = {}
         (package / 'sherpa').mkdir()
@@ -92,10 +92,10 @@ class WindowsRuntimeRedistributableTests(unittest.TestCase):
             runtime.record_continuous_vad(package)
         run.assert_called_once_with([str(worker), '--mon-capabilities'],
                                     capture_output=True, check=True, timeout=10)
-        entry, retained_whisper = json.loads(index.read_bytes())
+        entry, retained_llama = json.loads(index.read_bytes())
         self.assertIs(entry['continuousVad'], True)
         self.assertEqual(entry['windowsContinuousVadLibraries'], digests)
-        self.assertEqual(retained_whisper, whisper_entry)
+        self.assertEqual(retained_llama, llama_entry)
         worker.write_bytes(b'other worker')
         with self.assertRaisesRegex(ValueError, '索引'):
             runtime.record_continuous_vad(package)
@@ -303,7 +303,7 @@ class WindowsRuntimeRedistributableTests(unittest.TestCase):
                 # Resident workers run these models; nothing native is installed with them.
                 self.assertEqual(bundled, [], choice['id'])
                 self.assertFalse({f['role'] for f in manifest['files']} & {'executable', 'runtime_library'}, choice['id'])
-        self.assertEqual(engines, {'whisper.cpp', 'llama.cpp', 'sherpa-onnx'})
+        self.assertEqual(engines, {'llama.cpp', 'sherpa-onnx'})
         pyannote = [c for c in choices if c['recipe']['manifest']['engine'] == 'sherpa-onnx'
                     and c['recipe']['manifest'].get('backend', {}).get('id') != runtime.NEMO_BACKEND]
         self.assertTrue(pyannote)
@@ -338,10 +338,7 @@ class WindowsRuntimeRedistributableTests(unittest.TestCase):
         source = self.root/'notice-source'
         directory = source/'third-party/runtime-notices'
         directory.mkdir(parents=True)
-        catalog = source/'app/model-catalog'
-        catalog.mkdir(parents=True)
-        for name in ('whisper-network.json', 'whisper-variants.json', 'whisper-vad-network.json'):
-            (catalog/name).write_bytes((ROOT/'app/model-catalog'/name).read_bytes())
+        (source/'app/model-catalog').mkdir(parents=True)
         manifest = json.loads((ROOT/'third-party/runtime-notices/index.json').read_text(encoding='utf8'))
         for record in manifest['files']:
             (directory/record['path']).write_bytes((ROOT/'third-party/runtime-notices'/record['path']).read_bytes())

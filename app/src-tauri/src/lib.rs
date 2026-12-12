@@ -18,8 +18,6 @@ mod data_controller;
 mod diarization;
 mod exports;
 mod generation;
-#[cfg(all(test, target_os = "windows"))]
-use mon_processing::gpu;
 mod import_controller;
 mod input_levels;
 mod input_status;
@@ -425,6 +423,12 @@ pub fn run() {
                         storage.finish_pending_import_audio(),
                     );
                     recover("audio_import", ImportController::recover(&handle));
+                    // Whisper has ended. Drop a saved Whisper selection before the
+                    // screens read the model settings.
+                    recover(
+                        "whisper_retirement",
+                        storage.retire_whisper_selection().map(|_| ()),
+                    );
                 }
                 let startup = handle.state::<startup_attention::Startup>();
                 if let Err(error) = startup

@@ -261,6 +261,7 @@ pub mod transcription {
         pub model_path: PathBuf,
         pub vad_model_path: Option<PathBuf>,
         pub vad_options: Option<VadOptions>,
+        pub backend: Option<mon_models::engine::asr::BackendPreferences>,
         pub threads: u32,
         pub use_gpu: bool,
         pub profile: String,

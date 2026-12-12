@@ -12,6 +12,7 @@ async (page, capturePath, { approveModelLicense }) => {
     "official:llama-b11533-qwen3-8b-q4km", "official:llama-b11533-qwen3-4b-q4km",
     "official:llama-b11533-qwen35-4b-q4km", "official:llama-b11533-qwen35-9b-q4km",
     "official:llama-b11960-gemma4-e4b-it-q4km",
+    "official:llama-b11960-gemma4-e2b-it-q4km",
   ]), "minutes model choices are missing, duplicated or reordered");
   const before = await field.locator("option").allTextContents();
   for (const size of ["4B", "9B"]) {

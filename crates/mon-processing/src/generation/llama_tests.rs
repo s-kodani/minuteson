@@ -45,6 +45,13 @@ fn additional_models_use_only_their_own_sampling_settings() {
             ],
         ),
         (
+            3_106_738_272,
+            "740185b21d22ceb83a11c3aa62ad5842ef32c70f6096d756bbee85a1e4ec34b8",
+            vec![
+                "--temp", "1.0", "--top-p", "0.95", "--top-k", "64", "--min-p", "0",
+            ],
+        ),
+        (
             1_099_627_808,
             "3793e1e6e2266919d6e015287221b41100175a98eddaba92e111aed3b05c93c4",
             vec!["--temp", "0.1", "--top-k", "50", "--repeat-penalty", "1.1"],

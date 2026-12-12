@@ -4,7 +4,6 @@ MON_RESIDENT_RUNTIME: worker package directory
 MON_RESIDENT_INPUT_WAV: synthetic mono PCM16 16k speech WAV
 The *_CLI programs and the bin/ program below are upstream single-shot builds of
 the same engine versions, used only as the baseline. MON does not ship them.
-MON_RESIDENT_WHISPER_MODEL / MON_RESIDENT_WHISPER_CLI
 MON_RESIDENT_LLAMA_MODEL / MON_RESIDENT_LLAMA_CLI (Qwen 3 regression)
 MON_RESIDENT_SHERPA_ROOT: package with bin/, models/, lib/
 MON_RESIDENT_TITANET_MODEL: optional TitaNet small embedding model, run with the libraries above
@@ -280,25 +279,6 @@ class NativeResident(unittest.TestCase):
         if all(v is not None for v in metrics['rssAfterUnitsBytes']):
             self.assertLessEqual(metrics['rssAfterUnitsBytes'][-1], metrics['rssAfterUnitsBytes'][0] + 128*1024*1024, 'resident memory grows across requests')
         REPORT.append(dict(engine=kind or engine, resident=metrics, legacy=measurements, residentModelLoads=load_lines, legacyModelLoads=3, outputsMatch=True, pidReused=True))
-
-    @unittest.skipUnless(os.environ.get('MON_RESIDENT_WHISPER_MODEL'), 'Whisper model not provided')
-    def test_whisper_speech_silence_speech(self):
-        model = os.environ['MON_RESIDENT_WHISPER_MODEL']
-        def args(d, i):
-            return ['--model', model, '--file', str(d/'input.wav'), '--language', 'ja', '--output-json', '--output-file', str(d/'result'), '--threads', '2', '--beam-size', '5', '--no-gpu', '--suppress-nst']
-        # An armv8-a build of whisper-cli rounds differently from the worker on the
-        # CPU. A new worker per unit is the baseline on macOS.
-        self.check_sequence('whisper', os.environ['MON_RESIDENT_WHISPER_CLI'], args, lambda d: json.loads((d/'result.json').read_text())['transcription'],
-                            fresh_baseline=sys.platform == 'darwin')
-
-    @unittest.skipUnless(os.environ.get('MON_RESIDENT_VAD_MODEL'), 'VAD model not provided')
-    def test_whisper_vad_model_and_recurrent_state_reuse(self):
-        def args(d, i):
-            return ['--model',os.environ['MON_RESIDENT_WHISPER_MODEL'],'--file',str(d/'input.wav'),'--language','ja','--output-json','--output-file',str(d/'result'),'--threads','2','--beam-size','5','--no-gpu','--suppress-nst','--vad','--vad-model',os.environ['MON_RESIDENT_VAD_MODEL'],'--vad-threshold','0.60','--vad-min-speech-duration-ms','300','--vad-min-silence-duration-ms','100','--vad-max-speech-duration-s','30','--vad-speech-pad-ms','30','--vad-samples-overlap','0.10']
-        self.check_sequence('whisper',os.environ['MON_RESIDENT_WHISPER_CLI'],args,lambda d:json.loads((d/'result.json').read_text())['transcription'])
-        logs = [(self.root/('resident-'+str(i))/'stderr.log').read_text() for i in range(1,4)]
-        self.assertEqual(sum(text.count('loading VAD model') for text in logs),1)
-        REPORT[-1]['engine'] = 'whisper_vad'
 
     @unittest.skipUnless(os.environ.get('MON_RESIDENT_LLAMA_MODEL'), 'llama model not provided')
     def test_llama_schema_seed_and_context_reset(self):

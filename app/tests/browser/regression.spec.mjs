@@ -47,7 +47,7 @@ for (const [name, fixture, source] of browserSuites) {
     };
     if (fixture) {
       await routeFixture(page.context(), fixture);
-      await page.goto(`${baseURL}/${["vad-settings", "all-model-choices", "whisper-variants", "qwen35-models"].includes(name) ? "?official=1" : ""}`);
+      await page.goto(`${baseURL}/${["vad-settings", "all-model-choices", "qwen35-models"].includes(name) ? "?official=1" : ""}`);
       if (fixtureReadiness[fixture]) await page.waitForFunction(key => !!window[key], fixtureReadiness[fixture]);
     }
     const capturePath = path => info.outputPath(basename(path));
