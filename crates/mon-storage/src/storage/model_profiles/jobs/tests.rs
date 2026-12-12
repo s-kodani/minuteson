@@ -1,11 +1,11 @@
 use super::*;
 use mon_models::compatibility::{artifact_names, settings, Artifact};
 // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
+use mon_models::engine::asr::BackendBinding;
 #[allow(unused_imports)]
 use mon_models::package::{
     review_hash, FileReport, PackageFile, PackageManifest, Target, MANIFEST,
 };
-use mon_models::{engine::asr::BackendBinding, manifest::TRANSDUCER};
 
 // Use the shipped model definitions, with synthetic worker/DLL identities.
 // These tests never load weights or run an executable.
@@ -112,7 +112,7 @@ fn fixture_with(choice: usize, target: Target, program: bool) -> (Snapshot, AsrC
         threads: 4,
         use_gpu: false,
         backend: Some(BackendBinding {
-            id: TRANSDUCER.into(),
+            id: package.manifest.backend.as_ref().unwrap().id.clone(),
             files: package
                 .manifest
                 .backend
@@ -169,7 +169,14 @@ fn a_saved_check_may_name_the_current_or_the_earlier_thread_count_only() {
 #[test]
 fn managed_asr_catalog_snapshots_accept_implicit_libraries_and_notices() {
     for target in [Target::MacosAarch64, Target::WindowsX86_64] {
-        for (choice, program) in [(0, true), (0, false), (1, true), (1, false)] {
+        for (choice, program) in [
+            (0, true),
+            (0, false),
+            (1, true),
+            (1, false),
+            (2, true),
+            (2, false),
+        ] {
             let (snapshot, config) = fixture_with(choice, target, program);
             snapshot
                 .validate("standard", &Execution::Asr(&config))

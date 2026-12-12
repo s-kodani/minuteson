@@ -741,6 +741,136 @@
     ]
   },
   {
+    "id": "sensevoice-small-2024-07-17-int8",
+    "label": "SenseVoice Small",
+    "description": "多言語（日本語・英語・中国語・韓国語・広東語）・CPU動作。INT8。",
+    "group": "asr",
+    "recipeSchemaVersion": 4,
+    "manifest": {
+      "schemaVersion": 1,
+      "engine": "asr",
+      "engineVersion": "v1.13.8",
+      "modelName": "SenseVoice Small",
+      "modelVersion": "2365baeacb507f821a0c8120fcee3d484dba7a07",
+      "quantization": "int8",
+      "licenseRef": "SenseVoice Small（FunASR Model Open Source License Agreement v1.1） ; sherpa-onnx（Apache-2.0） ; ONNX Runtime・Silero VAD・nlohmann-json（MIT） ; ライセンス本文と公式のモデルカードはモデルと一緒に保存されます。",
+      "backend": {
+        "id": "sherpa-onnx-sense-voice",
+        "files": {
+          "tokens": "models/tokens.txt"
+        }
+      }
+    },
+    "targets": [
+      "macos_aarch64",
+      "windows_x86_64"
+    ],
+    "files": [
+      {
+        "relativePath": "models/model.int8.onnx",
+        "role": "asr",
+        "expectedSize": 239233841,
+        "expectedHash": "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51"
+      },
+      {
+        "relativePath": "models/tokens.txt",
+        "role": "asr_asset",
+        "expectedSize": 315894,
+        "expectedHash": "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc"
+      },
+      {
+        "relativePath": "models/silero_vad.onnx",
+        "role": "vad",
+        "expectedSize": 643854,
+        "expectedHash": "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"
+      },
+      {
+        "relativePath": "notices/sherpa-Apache-2.0.txt",
+        "role": "notice",
+        "expectedSize": 11358,
+        "expectedHash": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+      },
+      {
+        "relativePath": "notices/onnxruntime-MIT.txt",
+        "role": "notice",
+        "expectedSize": 1073,
+        "expectedHash": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c"
+      },
+      {
+        "relativePath": "notices/onnxruntime-ThirdPartyNotices.txt",
+        "role": "notice",
+        "expectedSize": 325054,
+        "expectedHash": "0e07b95f3a8d6230037707c5c4a2b554d12c4cb67369669ac255635528ffcee2"
+      },
+      {
+        "relativePath": "notices/FunASR-MODEL_LICENSE.txt",
+        "role": "notice",
+        "expectedSize": 5306,
+        "expectedHash": "7dba975a2069691db4992b0592d70828b330d2f8a30a71450f4e152a554e84f8"
+      },
+      {
+        "relativePath": "notices/sensevoice-model-card.md",
+        "role": "notice",
+        "expectedSize": 11952,
+        "expectedHash": "6add90487ea3d685b6604ad0932b565fc5cf7e9daaf8aebc674de49da4560958"
+      },
+      {
+        "relativePath": "notices/silero-MIT.txt",
+        "role": "notice",
+        "expectedSize": 1075,
+        "expectedHash": "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b"
+      },
+      {
+        "relativePath": "notices/nlohmann-MIT.txt",
+        "role": "notice",
+        "expectedSize": 2011,
+        "expectedHash": "7233e8200b31f6e3d28f5c2df0e00b3734ccef458ac167ca85140db26b352be8"
+      }
+    ],
+    "sources": [
+      {
+        "relativePath": "models/model.int8.onnx",
+        "url": "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/model.int8.onnx"
+      },
+      {
+        "relativePath": "models/tokens.txt",
+        "url": "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/tokens.txt"
+      },
+      {
+        "relativePath": "models/silero_vad.onnx",
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx"
+      },
+      {
+        "relativePath": "notices/sherpa-Apache-2.0.txt",
+        "url": "https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/11afbd009a7f8c08f4bcf2fc1b265d0df4670fbf/LICENSE"
+      },
+      {
+        "relativePath": "notices/onnxruntime-MIT.txt",
+        "url": "https://raw.githubusercontent.com/microsoft/onnxruntime/33ca9628233dc8f002435e868d4c2e9f82766ca1/LICENSE"
+      },
+      {
+        "relativePath": "notices/onnxruntime-ThirdPartyNotices.txt",
+        "url": "https://raw.githubusercontent.com/microsoft/onnxruntime/33ca9628233dc8f002435e868d4c2e9f82766ca1/ThirdPartyNotices.txt"
+      },
+      {
+        "relativePath": "notices/FunASR-MODEL_LICENSE.txt",
+        "url": "https://raw.githubusercontent.com/modelscope/FunASR/58830eca4012644aac0c3218c3ccc7d98f003fda/MODEL_LICENSE"
+      },
+      {
+        "relativePath": "notices/sensevoice-model-card.md",
+        "url": "https://huggingface.co/FunAudioLLM/SenseVoiceSmall/resolve/3847d57b6bdf2dd8875cb1508d2af43d80a16bf7/README.md"
+      },
+      {
+        "relativePath": "notices/silero-MIT.txt",
+        "url": "https://raw.githubusercontent.com/snakers4/silero-vad/caddb3b7ce1dee88a14d5621a0e9a8fdeb2c2c48/LICENSE"
+      },
+      {
+        "relativePath": "notices/nlohmann-MIT.txt",
+        "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/8642541b255bfb5dc39cd351a178be09013a55d6/vendor/nlohmann/json.hpp"
+      }
+    ]
+  },
+  {
     "id": "llama-b11960-gemma4-e4b-it-q4km",
     "tokenLimits": {
       "maxInputTokens": 131072,

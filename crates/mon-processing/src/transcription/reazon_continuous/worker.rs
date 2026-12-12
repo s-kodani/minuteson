@@ -287,7 +287,10 @@ pub(super) fn run(
         }
         if let Some(status) = status {
             if !status.success() {
-                return Err(format!("ReazonSpeech の連続 VAD に失敗しました: {status}"));
+                return Err(format!(
+                    "{} の連続 VAD に失敗しました: {status}",
+                    super::model_name(engine)
+                ));
             }
             if !line.is_empty() {
                 return Err("連続 VAD の結果が途中で切れています".into());

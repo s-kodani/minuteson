@@ -205,6 +205,14 @@ pub(super) fn engine_args(c: &mut std::process::Command, config: &AsrConfig) -> 
     for (key, file) in &backend.files {
         c.arg(format!("--{key}")).arg(&file.path);
     }
+    if backend.id == asr::SENSE_VOICE {
+        // The model detects the language of each utterance. Punctuation and
+        // number formatting (ITN) are part of the transcript text.
+        c.arg("--sense-voice-language")
+            .arg("auto")
+            .arg("--sense-voice-itn")
+            .arg("1");
+    }
     let vad = config.vad_options.unwrap_or_default();
     if vad.enabled && config.vad_model.is_none() {
         return Err("VADモデルがありません".into());

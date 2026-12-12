@@ -68,25 +68,36 @@ pub(super) fn certified(
     } else {
         false
     };
-    backend.id == asr::TRANSDUCER
-        && library_matches
-        && engine.model.sha256 == "2c7bd08a8a99f9ddd0d9e458456577b1f6279214e51426f114f9eced44c54e1d"
-        && [
-            (
-                "decoder",
-                "58b18211ae06265466bfa17172dab574df94f76c8bcb61a3640c28ba860e4124",
-            ),
-            (
-                "joiner",
-                "49cc7ea1d3d35a40a27442db5e89996da64bf0e683a903dce76e99e57a12e4de",
-            ),
-            (
+    let (model, assets): (&str, &[(&str, &str)]) = match backend.id.as_str() {
+        asr::TRANSDUCER => (
+            "2c7bd08a8a99f9ddd0d9e458456577b1f6279214e51426f114f9eced44c54e1d",
+            &[
+                (
+                    "decoder",
+                    "58b18211ae06265466bfa17172dab574df94f76c8bcb61a3640c28ba860e4124",
+                ),
+                (
+                    "joiner",
+                    "49cc7ea1d3d35a40a27442db5e89996da64bf0e683a903dce76e99e57a12e4de",
+                ),
+                (
+                    "tokens",
+                    "2c3ac659818a48a0c04010e0593bbc4d7c8a24a054340b01131499c05fd52def",
+                ),
+            ],
+        ),
+        asr::SENSE_VOICE => (
+            "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51",
+            &[(
                 "tokens",
-                "2c3ac659818a48a0c04010e0593bbc4d7c8a24a054340b01131499c05fd52def",
-            ),
-        ]
-        .iter()
-        .all(|(slot, hash)| {
+                "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc",
+            )],
+        ),
+        _ => return false,
+    };
+    library_matches
+        && engine.model.sha256 == model
+        && assets.iter().all(|(slot, hash)| {
             backend
                 .files
                 .get(*slot)
@@ -98,17 +109,26 @@ pub(super) fn certified(
             .is_none_or(|model| model.sha256 == SILERO_SHA)
 }
 
+/// The model name shown in messages about the continuous VAD.
+pub(super) fn model_name(engine: &AsrConfig) -> &'static str {
+    match engine.backend.as_ref().map(|backend| backend.id.as_str()) {
+        Some(asr::SENSE_VOICE) => "SenseVoice Small",
+        _ => "ReazonSpeech",
+    }
+}
+
 fn required_vad(engine: &AsrConfig) -> Result<VadOptions, String> {
     let vad = engine.vad_options.unwrap_or_default();
+    let name = model_name(engine);
     if !vad.enabled {
-        return Err(
-            "ReazonSpeech の連続処理には VAD が必要です。設定で VAD を有効にしてください".into(),
-        );
+        return Err(format!(
+            "{name} の連続処理には VAD が必要です。設定で VAD を有効にしてください"
+        ));
     }
     if engine.vad_model.is_none() {
-        return Err(
-            "ReazonSpeech の Silero VAD モデルがありません。モデルを準備してください".into(),
-        );
+        return Err(format!(
+            "{name} の Silero VAD モデルがありません。モデルを準備してください"
+        ));
     }
     Ok(vad)
 }
@@ -147,6 +167,23 @@ fn windows_continuous_vad_requires_the_certified_model_and_runtime() {
 
     let (fp32_package, fp32_engine) = managed::asr_test_fixture(1, Target::WindowsX86_64);
     assert!(!certified(&fp32_engine, &runtime, Some(&fp32_package)));
+
+    // SenseVoice Small runs through the same worker and is certified on its own hashes.
+    let (voice_package, voice_engine) = managed::asr_test_fixture(2, Target::WindowsX86_64);
+    assert!(certified(&voice_engine, &runtime, Some(&voice_package)));
+    let mut changed = voice_engine.clone();
+    changed.model.sha256 = "c".repeat(64);
+    assert!(!certified(&changed, &runtime, Some(&voice_package)));
+    let mut changed = voice_engine.clone();
+    changed
+        .backend
+        .as_mut()
+        .unwrap()
+        .files
+        .get_mut("tokens")
+        .unwrap()
+        .sha256 = "d".repeat(64);
+    assert!(!certified(&changed, &runtime, Some(&voice_package)));
 
     runtime
         .windows_continuous_vad_libraries

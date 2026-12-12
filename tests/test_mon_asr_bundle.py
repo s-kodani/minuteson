@@ -29,6 +29,7 @@ class AsrBundleTests(unittest.TestCase):
             choices=json.loads((root/'catalog.json').read_text(encoding='utf8'))
             self.assertEqual([choice['id'] for choice in choices[1:]], [
                 'windows-reazonspeech-k2-v2-int8-fp32', 'windows-reazonspeech-k2-v2-fp32',
+                'windows-sensevoice-small-2024-07-17-int8',
             ])
             # Recognition runs in the resident worker, so nothing is added to the archive.
             self.assertEqual((root/'runtime.tar').read_bytes(),archived)
@@ -52,8 +53,15 @@ class AsrBundleTests(unittest.TestCase):
                     self.assertEqual(file['relativePath'],source['relativePath'])
                     self.assertEqual(file['expectedSize'],len(sherpa_members[member]))
                     self.assertEqual(file['expectedHash'],hashlib.sha256(sherpa_members[member]).hexdigest())
-                self.assertEqual(manifest['backend']['id'], 'sherpa-onnx-transducer')
-                self.assertEqual(manifest['modelVersion'], '291488c8151be24d7da4bf7af26e533fad96e407')
+                if 'sensevoice' in choice['id']:
+                    self.assertEqual(manifest['backend']['id'], 'sherpa-onnx-sense-voice')
+                    self.assertEqual(manifest['modelVersion'], '2365baeacb507f821a0c8120fcee3d484dba7a07')
+                    self.assertEqual(sorted(manifest['backend']['files']), ['library', 'tokens'])
+                    self.assertEqual(choice['label'], 'SenseVoice Small')
+                    self.assertEqual(choice['description'], '多言語（日本語・英語・中国語・韓国語・広東語）・CPU動作。INT8。')
+                else:
+                    self.assertEqual(manifest['backend']['id'], 'sherpa-onnx-transducer')
+                    self.assertEqual(manifest['modelVersion'], '291488c8151be24d7da4bf7af26e533fad96e407')
             first = (root/'catalog.json').read_bytes()
             bundle.append_windows_choices(root)
             self.assertEqual((root/'catalog.json').read_bytes(), first)

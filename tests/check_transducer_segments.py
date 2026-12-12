@@ -12,10 +12,17 @@ FRAMES = 31 * RATE
 TEXT = "abcd" + "e" * 26
 
 
-def run(worker, library, directory, *arguments):
+SENSE_VOICE = ["--sense-voice-language", "auto", "--sense-voice-itn", "1"]
+# SenseVoice's first speech segment is "今 日は 晴れ。 Hello world" with spaces and an ITN
+# space at both ends; the second is nothing but spaces and has no utterance text.
+SENSE_VOICE_TEXT = "今日は晴れ。 Hello world"
+
+
+def run(worker, library, directory, *arguments, sense_voice=False):
     engine = []
-    for name in ("model", "decoder", "joiner", "tokens", "vad"):
+    for name in ("model", "tokens", "vad") if sense_voice else ("model", "decoder", "joiner", "tokens", "vad"):
         engine += [f"--{name}", str(directory / name)]
+    engine += SENSE_VOICE if sense_voice else []
     engine += ["--library", str(library), "--threads", "1", "--vad-enabled", "1",
                "--vad-threshold", "0.5", "--vad-min-speech", "0.25", "--vad-min-silence", "0.5",
                "--vad-max-speech", "30", "--vad-pad", "0.2"]
@@ -24,23 +31,23 @@ def run(worker, library, directory, *arguments):
     assert result.returncode == 0, f"worker failed ({result.returncode}): {result.stderr}"
 
 
-def continuous(worker, library, directory, audio):
+def continuous(worker, library, directory, audio, sense_voice=False):
     """Returns the utterances of each speech segment on the continuous VAD path."""
     runs, output = directory / "runs.json", directory / "staged.jsonl"
     runs.write_text(json.dumps([[0, FRAMES]]), encoding="utf-8")
     run(worker, library, directory, "--mon-continuous-vad-v1", 1, "--vad-lookahead", 0,
         "--decode-seconds", 15, "--attempt-id", "test", "--cancel", directory / "cancel",
-        "--runs", runs, "--output", output, "--file", audio)
+        "--runs", runs, "--output", output, "--file", audio, sense_voice=sense_voice)
     records = [json.loads(line) for line in output.read_text(encoding="utf-8").splitlines()]
     return [record for record in records if record["type"] == "utterance"]
 
 
-def windowed(worker, library, directory, audio):
-    """Returns the utterances of one window on the path without continuous VAD."""
+def windowed(worker, library, directory, audio, sense_voice=False):
+    """Returns the result of one window on the path without continuous VAD."""
     output = directory / "result.json"
     run(worker, library, directory, "--mon-first-frame", 0, "--mon-end-frame", FRAMES,
-        "--output", output, "--file", audio)
-    return json.loads(output.read_text(encoding="utf-8"))["segments"]
+        "--output", output, "--file", audio, sense_voice=sense_voice)
+    return json.loads(output.read_text(encoding="utf-8"))
 
 
 def main(worker, library):
@@ -61,9 +68,24 @@ def main(worker, library):
             assert record["segments"] == [{"startUs": 0, "endUs": length, "text": TEXT}], record["segments"]
 
         # The window path still cuts at a gap of 0.5 s between tokens and after 10 s.
-        segments = windowed(worker, library, directory, audio)
+        output = windowed(worker, library, directory, audio)
+        assert output["backendId"] == "sherpa-onnx-transducer"
+        assert sorted(output["models"]) == ["decoder", "joiner", "library", "model", "tokens"]
+        segments = output["segments"]
         parts = ["a", "bc", "d" + "e" * 24, "ee"]
         assert [segment["text"] for segment in segments] == parts * 2, segments
+
+        # SenseVoice: spaces inside Japanese and at the ends of the text go, one space stays
+        # between scripts, and a result of nothing but spaces is not an utterance text.
+        records = continuous(worker, library, directory, audio, sense_voice=True)
+        assert len(records) == 2, records
+        length = (records[0]["end"] - records[0]["first"]) * 1_000_000 // RATE
+        assert records[0]["segments"] == [{"startUs": 100000, "endUs": length, "text": SENSE_VOICE_TEXT}], records[0]
+        assert records[1]["segments"] == [], records[1]
+        output = windowed(worker, library, directory, audio, sense_voice=True)
+        assert output["backendId"] == "sherpa-onnx-sense-voice"
+        assert sorted(output["models"]) == ["library", "model", "tokens"]
+        assert [segment["text"] for segment in output["segments"]] == [SENSE_VOICE_TEXT], output["segments"]
 
 
 if __name__ == "__main__":

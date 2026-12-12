@@ -10,7 +10,7 @@ pub use mon_contracts::BackendManifest;
 use mon_models::engine::asr::BuiltIn;
 pub use mon_models::engine::asr::{engine, BackendBinding, BackendPreferences, Descriptor};
 pub use mon_models::engine::asr::{AsrConfig, Segment};
-pub use mon_models::manifest::{TRANSDUCER, WHISPER};
+pub use mon_models::manifest::{SENSE_VOICE, TRANSDUCER, WHISPER};
 
 pub trait AsrAdapter: Sync {
     fn descriptor(&self) -> Descriptor;
@@ -69,10 +69,12 @@ pub trait AsrAdapter: Sync {
 }
 struct WhisperAdapter;
 struct TransducerAdapter;
+struct SenseVoiceAdapter;
 static WHISPER_ADAPTER: WhisperAdapter = WhisperAdapter;
 static TRANSDUCER_ADAPTER: TransducerAdapter = TransducerAdapter;
-pub fn registry() -> [&'static dyn AsrAdapter; 2] {
-    [&WHISPER_ADAPTER, &TRANSDUCER_ADAPTER]
+static SENSE_VOICE_ADAPTER: SenseVoiceAdapter = SenseVoiceAdapter;
+pub fn registry() -> [&'static dyn AsrAdapter; 3] {
+    [&WHISPER_ADAPTER, &TRANSDUCER_ADAPTER, &SENSE_VOICE_ADAPTER]
 }
 fn lookup<'a>(
     adapters: impl IntoIterator<Item = &'a dyn AsrAdapter>,
@@ -154,6 +156,27 @@ impl AsrAdapter for TransducerAdapter {
     }
 }
 
+impl AsrAdapter for SenseVoiceAdapter {
+    fn descriptor(&self) -> Descriptor {
+        BuiltIn::SenseVoice.descriptor()
+    }
+    fn validate(&self, config: &AsrConfig) -> Result<(), String> {
+        BuiltIn::SenseVoice.validate(config)
+    }
+    fn recognize(
+        &self,
+        c: &AsrConfig,
+        d: &Path,
+        t: i64,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<Vec<Segment>>, String> {
+        super::transducer::run(c, d, t, &|| cancelled())
+    }
+    fn parse_result(&self, b: &[u8], c: &AsrConfig, t: i64) -> Result<Vec<Segment>, String> {
+        super::transducer::parse(b, c, t)
+    }
+}
+
 pub use mon_models::engine::asr::worker_binary;
 
 #[cfg(test)]
@@ -194,7 +217,7 @@ mod tests {
 
     #[test]
     fn asr_adapters_share_a_validated_segment_contract() {
-        for id in [WHISPER, TRANSDUCER] {
+        for id in [WHISPER, TRANSDUCER, SENSE_VOICE] {
             let c = config(id);
             let a = adapter(&c).unwrap();
             a.prepare(&c).unwrap();
@@ -226,7 +249,11 @@ mod tests {
             if id == WHISPER {
                 value["params"]["language"] = json!("en");
             } else {
-                value["models"]["decoder"] = json!("/different");
+                value["models"][if id == TRANSDUCER {
+                    "decoder"
+                } else {
+                    "tokens"
+                }] = json!("/different");
             }
             assert!(a
                 .parse_result(&serde_json::to_vec(&value).unwrap(), &c, 1_000_000)

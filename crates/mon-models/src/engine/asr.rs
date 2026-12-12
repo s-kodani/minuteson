@@ -1,5 +1,7 @@
 //! Built-in adapters' frozen inputs and metadata.
-use crate::manifest::{TRANSDUCER, TRANSDUCER_SLOTS, WHISPER, WHISPER_SLOTS};
+use crate::manifest::{
+    SENSE_VOICE, SENSE_VOICE_SLOTS, TRANSDUCER, TRANSDUCER_SLOTS, WHISPER, WHISPER_SLOTS,
+};
 use mon_contracts::Engine;
 use mon_native::file_verification::Fingerprint;
 use serde::{Deserialize, Serialize};
@@ -127,15 +129,17 @@ pub struct Descriptor {
 pub enum BuiltIn {
     Whisper,
     Transducer,
+    SenseVoice,
 }
 
 impl BuiltIn {
-    pub const ALL: [Self; 2] = [Self::Whisper, Self::Transducer];
+    pub const ALL: [Self; 3] = [Self::Whisper, Self::Transducer, Self::SenseVoice];
 
     fn lookup(id: &str) -> Result<Self, String> {
         match id {
             WHISPER => Ok(Self::Whisper),
             TRANSDUCER => Ok(Self::Transducer),
+            SENSE_VOICE => Ok(Self::SenseVoice),
             _ => Err("未対応の文字起こしバックエンドです".into()),
         }
     }
@@ -177,6 +181,13 @@ impl BuiltIn {
                 },
                 max_input_seconds: 30,
             },
+            // The same resident worker and VAD as the transducer; only the
+            // recognizer differs (one model file, language detected by the model).
+            Self::SenseVoice => Descriptor {
+                id: SENSE_VOICE,
+                slots: SENSE_VOICE_SLOTS,
+                ..Self::Transducer.descriptor()
+            },
         }
     }
 
@@ -184,6 +195,7 @@ impl BuiltIn {
         match self {
             Self::Whisper => Ok(()),
             Self::Transducer => validate_transducer(config),
+            Self::SenseVoice => validate_sense_voice(config),
         }
     }
 }
@@ -196,6 +208,14 @@ fn validate_transducer(c: &AsrConfig) -> Result<(), String> {
     let b = c.backend.as_ref().ok_or("ASRモデル構成がありません")?;
     if b.files.keys().map(String::as_str).collect::<Vec<_>>() != TRANSDUCER_SLOTS || c.use_gpu {
         return Err("Transducerのファイル構成またはCPU設定が不正です".into());
+    }
+    Ok(())
+}
+
+fn validate_sense_voice(c: &AsrConfig) -> Result<(), String> {
+    let b = c.backend.as_ref().ok_or("ASRモデル構成がありません")?;
+    if b.files.keys().map(String::as_str).collect::<Vec<_>>() != SENSE_VOICE_SLOTS || c.use_gpu {
+        return Err("SenseVoiceのファイル構成またはCPU設定が不正です".into());
     }
     Ok(())
 }

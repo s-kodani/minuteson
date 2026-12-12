@@ -322,6 +322,20 @@
       "bytes": 11358,
       "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
       "sourceUrl": "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.3.1/nemo-speech-0.3.1-macos-aarch64-metal.tar.gz"
+    },
+    {
+      "name": "FunASR-MODEL_LICENSE.txt",
+      "file": "7dba975a2069691db4992b0592d70828b330d2f8a30a71450f4e152a554e84f8.txt",
+      "bytes": 5306,
+      "sha256": "7dba975a2069691db4992b0592d70828b330d2f8a30a71450f4e152a554e84f8",
+      "sourceUrl": "https://raw.githubusercontent.com/modelscope/FunASR/58830eca4012644aac0c3218c3ccc7d98f003fda/MODEL_LICENSE"
+    },
+    {
+      "name": "sensevoice-model-card.md",
+      "file": "6add90487ea3d685b6604ad0932b565fc5cf7e9daaf8aebc674de49da4560958.txt",
+      "bytes": 11952,
+      "sha256": "6add90487ea3d685b6604ad0932b565fc5cf7e9daaf8aebc674de49da4560958",
+      "sourceUrl": "https://huggingface.co/FunAudioLLM/SenseVoiceSmall/resolve/3847d57b6bdf2dd8875cb1508d2af43d80a16bf7/README.md"
     }
   ],
   "models": [
@@ -690,6 +704,68 @@
           "name": "reazonspeech-model-card.md",
           "sha256": "7debad4c9430f3310ad6d119fce385787c1c19f3ebc0cabe685a48dbe72a4de0",
           "sourceUrl": "https://huggingface.co/reazon-research/reazonspeech-k2-v2/resolve/291488c8151be24d7da4bf7af26e533fad96e407/README.md"
+        },
+        {
+          "name": "silero-MIT.txt",
+          "sha256": "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b",
+          "sourceUrl": "https://raw.githubusercontent.com/snakers4/silero-vad/caddb3b7ce1dee88a14d5621a0e9a8fdeb2c2c48/LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "sensevoice-small-2024-07-17-int8",
+      "engine": "asr",
+      "modelFiles": [
+        {
+          "role": "asr",
+          "size": 239233841,
+          "sha256": "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51"
+        },
+        {
+          "role": "asr_asset",
+          "size": 315894,
+          "sha256": "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc"
+        },
+        {
+          "role": "vad",
+          "size": 643854,
+          "sha256": "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"
+        }
+      ],
+      "licenseNames": [
+        "モデル: FunASR Model Open Source License v1.1",
+        "VAD: MIT",
+        "実行エンジン: Apache-2.0 / MIT"
+      ],
+      "summary": "SenseVoice SmallはFunASR Model Open Source License Agreement v1.1に従います。使用・複製・改変・共有は自由で、出典と作者の表示、モデル名の保持が必要です。Silero VADはMIT、sherpa-onnxはApache-2.0、ONNX Runtimeとnlohmann/jsonはMITおよび同梱の第三者条件に従います。",
+      "restrictions": [
+        "出典と作者の表示、モデル名の保持が必要です"
+      ],
+      "requiredNotices": [
+        {
+          "name": "FunASR-MODEL_LICENSE.txt",
+          "sha256": "7dba975a2069691db4992b0592d70828b330d2f8a30a71450f4e152a554e84f8",
+          "sourceUrl": "https://raw.githubusercontent.com/modelscope/FunASR/58830eca4012644aac0c3218c3ccc7d98f003fda/MODEL_LICENSE"
+        },
+        {
+          "name": "sensevoice-model-card.md",
+          "sha256": "6add90487ea3d685b6604ad0932b565fc5cf7e9daaf8aebc674de49da4560958",
+          "sourceUrl": "https://huggingface.co/FunAudioLLM/SenseVoiceSmall/resolve/3847d57b6bdf2dd8875cb1508d2af43d80a16bf7/README.md"
+        },
+        {
+          "name": "sherpa-Apache-2.0.txt",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "sourceUrl": "https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/11afbd009a7f8c08f4bcf2fc1b265d0df4670fbf/LICENSE"
+        },
+        {
+          "name": "onnxruntime-MIT.txt",
+          "sha256": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c",
+          "sourceUrl": "https://raw.githubusercontent.com/microsoft/onnxruntime/33ca9628233dc8f002435e868d4c2e9f82766ca1/LICENSE"
+        },
+        {
+          "name": "onnxruntime-ThirdPartyNotices.txt",
+          "sha256": "0e07b95f3a8d6230037707c5c4a2b554d12c4cb67369669ac255635528ffcee2",
+          "sourceUrl": "https://raw.githubusercontent.com/microsoft/onnxruntime/33ca9628233dc8f002435e868d4c2e9f82766ca1/ThirdPartyNotices.txt"
         },
         {
           "name": "silero-MIT.txt",

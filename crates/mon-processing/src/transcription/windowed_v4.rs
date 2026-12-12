@@ -556,17 +556,18 @@ pub fn enqueue_cancellable(
         return Err("解析プロファイルが不正です".into());
     }
     if let Err(error) = engine.verify(cancelled) {
-        if engine
-            .backend
-            .as_ref()
-            .is_some_and(|backend| backend.id == asr::TRANSDUCER)
-            && engine.vad_options.unwrap_or_default().enabled
+        if engine.backend.as_ref().is_some_and(|backend| {
+            matches!(backend.id.as_str(), asr::TRANSDUCER | asr::SENSE_VOICE)
+        }) && engine.vad_options.unwrap_or_default().enabled
             && engine
                 .vad_model
                 .as_ref()
                 .is_some_and(|model| model.verify(&|| false).is_err())
         {
-            return Err(format!("Silero VAD を確認できません。ReazonSpeech のモデルを準備し直してください（{error}）"));
+            return Err(format!(
+                "Silero VAD を確認できません。{} のモデルを準備し直してください（{error}）",
+                super::reazon_continuous::model_name(&engine)
+            ));
         }
         return Err(error);
     }

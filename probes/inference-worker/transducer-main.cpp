@@ -5,6 +5,7 @@
 #include "worker.hpp"
 #include "pcm-input.hpp"
 #include "sherpa-api.hpp"
+#include "sense-voice-text.hpp"
 #ifdef _WIN32
 // worker.hpp maps the POSIX descriptor API; this file closes a C++ stream.
 #undef close
@@ -13,6 +14,9 @@
 static const SherpaOnnxOfflineRecognizer *recognizer = nullptr;
 static const SherpaOnnxVoiceActivityDetector *vad = nullptr;
 static std::string model_key;
+// SenseVoice Small has one model file and detects the language itself; the
+// transducer needs encoder, decoder and joiner. The rest of the path is shared.
+static bool sense_voice = false;
 
 static void prepare(const std::map<std::string,std::string> &o, float vad_buffer_seconds) {
     load(o.at("--library"));
@@ -22,13 +26,20 @@ static void prepare(const std::map<std::string,std::string> &o, float vad_buffer
     if (recognizer && key!=model_key) throw std::runtime_error("ASR session configuration changed");
     if (!recognizer) {
         SherpaOnnxOfflineRecognizerConfig c{};
-        c.model_config.transducer.encoder=o.at("--model").c_str();
-        c.model_config.transducer.decoder=o.at("--decoder").c_str();
-        c.model_config.transducer.joiner=o.at("--joiner").c_str();
+        sense_voice=o.count("--sense-voice-itn")!=0;
+        if (sense_voice) {
+            c.model_config.sense_voice.model=o.at("--model").c_str();
+            c.model_config.sense_voice.language=o.at("--sense-voice-language").c_str();
+            c.model_config.sense_voice.use_itn=std::stoi(o.at("--sense-voice-itn"));
+        } else {
+            c.model_config.transducer.encoder=o.at("--model").c_str();
+            c.model_config.transducer.decoder=o.at("--decoder").c_str();
+            c.model_config.transducer.joiner=o.at("--joiner").c_str();
+            c.model_config.modeling_unit="cjkchar";
+        }
         c.model_config.tokens=o.at("--tokens").c_str();
         c.model_config.provider="cpu";
         c.model_config.num_threads=std::stoi(o.at("--threads"));
-        c.model_config.modeling_unit="cjkchar";
         c.feat_config.sample_rate=16000; c.feat_config.feature_dim=80;
         c.decoding_method="greedy_search";
         c.max_active_paths=4;
@@ -82,6 +93,7 @@ static void decode(const float *samples, int a, int b,
         const bool cut=split && i+1<result->count &&
             (stop-group_start>=10*16000 || result->timestamps[i+1]-result->timestamps[i]>=0.5f);
         if (i+1==result->count || cut) {
+            if (sense_voice) text=clean_sense_voice_text(text);
             if (!text.empty()) segments.push_back({{"startUs",int64_t(group_start)*1000000/16000},{"endUs",int64_t(stop)*1000000/16000},{"text",text}});
             text.clear();
         }
@@ -133,8 +145,9 @@ static mon_json transcribe(const std::map<std::string,std::string> &o) {
         decode(pcm.data()+a,a,b,segments,&result_tokens,true);
     }
     mon_json models={{"model",o.at("--model")}};
-    for (auto slot:{"decoder","joiner","library","tokens"})models[slot]=o.at(std::string("--")+slot);
-    mon_json output={{"schemaVersion",1},{"backendId","sherpa-onnx-transducer"},{"models",models},
+    for (auto slot:{"decoder","joiner","library","tokens"})
+        if (!sense_voice || std::string(slot)=="library" || std::string(slot)=="tokens") models[slot]=o.at(std::string("--")+slot);
+    mon_json output={{"schemaVersion",1},{"backendId",sense_voice?"sherpa-onnx-sense-voice":"sherpa-onnx-transducer"},{"models",models},
         {"durationUs",int64_t(pcm.size())*1000000/16000},{"segments",segments},{"tokens",result_tokens}};
     return output;
 }

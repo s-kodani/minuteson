@@ -38,6 +38,8 @@ pub(super) fn embedded(sha256: &str) -> Option<&'static [u8]> {
         "6040cda75d90b1738292a631d89934c411ef7ffd543c4d6a1b7edfc8edf29449" => Some(include_bytes!("../../../../third-party/model-licenses/6040cda75d90b1738292a631d89934c411ef7ffd543c4d6a1b7edfc8edf29449.txt")),
         "d3e2f59e1d71176dfdb555ece6a41f7a5aa0f52ff21211010ace314f57695f6b" => Some(include_bytes!("../../../../third-party/model-licenses/d3e2f59e1d71176dfdb555ece6a41f7a5aa0f52ff21211010ace314f57695f6b.txt")),
         "155f59997298ee336602c49f9c1110f268ac394ca2197eb02647a3555935ad52" => Some(include_bytes!("../../../../third-party/model-licenses/155f59997298ee336602c49f9c1110f268ac394ca2197eb02647a3555935ad52.txt")),
+        "7dba975a2069691db4992b0592d70828b330d2f8a30a71450f4e152a554e84f8" => Some(include_bytes!("../../../../third-party/model-licenses/7dba975a2069691db4992b0592d70828b330d2f8a30a71450f4e152a554e84f8.txt")),
+        "6add90487ea3d685b6604ad0932b565fc5cf7e9daaf8aebc674de49da4560958" => Some(include_bytes!("../../../../third-party/model-licenses/6add90487ea3d685b6604ad0932b565fc5cf7e9daaf8aebc674de49da4560958.txt")),
         _ => None,
     }
 }

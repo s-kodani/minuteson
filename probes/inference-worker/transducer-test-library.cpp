@@ -1,8 +1,11 @@
 // A stand-in for the sherpa-onnx C API, used only by the CTest of the
 // transducer worker. It needs no model and returns synthetic data: two speech
-// segments, each recognized as the same token sequence.
+// segments, each recognized as the same token sequence. With the SenseVoice
+// configuration, the first segment is recognized as text with ITN spaces and the
+// second as nothing but spaces.
 #include "c-api.h"
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace {
@@ -24,6 +27,13 @@ void fill_tokens() {
         tokens.push_back("e");
     }
 }
+// What the SenseVoice model of the configuration returns, one result per call.
+bool sense_voice = false;
+int32_t decoded = 0;
+std::vector<float> sense_times = {0.1f, 0.3f, 0.5f, 0.7f, 0.9f, 1.1f, 1.3f, 1.5f, 1.7f, 1.9f, 2.1f, 2.3f};
+std::vector<const char *> sense_tokens = {" ", "\xe4\xbb\x8a", " \xe6\x97\xa5", "\xe3\x81\xaf", " ", "\xe6\x99\xb4\xe3\x82\x8c", "\xe3\x80\x82", " ", "Hello", " world", " ", "\xe3\x80\x80"};
+std::vector<float> blank_times = {0.1f, 0.4f};
+std::vector<const char *> blank_tokens = {" ", "\xe3\x80\x80"};
 int placeholder = 0;
 template <typename T> const T *handle() { return reinterpret_cast<const T *>(&placeholder); }
 }
@@ -31,7 +41,10 @@ template <typename T> const T *handle() { return reinterpret_cast<const T *>(&pl
 const char *SherpaOnnxGetVersionStr() { return "1.13.8"; }
 const char *SherpaOnnxGetGitSha1() { return "11afbd00"; }
 
-const SherpaOnnxOfflineRecognizer *SherpaOnnxCreateOfflineRecognizer(const SherpaOnnxOfflineRecognizerConfig *) {
+const SherpaOnnxOfflineRecognizer *SherpaOnnxCreateOfflineRecognizer(const SherpaOnnxOfflineRecognizerConfig *config) {
+    const auto &model = config->model_config.sense_voice;
+    sense_voice = model.model != nullptr && model.language != nullptr && std::string(model.language) == "auto" &&
+                  model.use_itn == 1 && config->model_config.transducer.encoder == nullptr;
     return handle<SherpaOnnxOfflineRecognizer>();
 }
 void SherpaOnnxDestroyOfflineRecognizer(const SherpaOnnxOfflineRecognizer *) {}
@@ -44,9 +57,12 @@ void SherpaOnnxDecodeOfflineStream(const SherpaOnnxOfflineRecognizer *, const Sh
 const SherpaOnnxOfflineRecognizerResult *SherpaOnnxGetOfflineStreamResult(const SherpaOnnxOfflineStream *) {
     fill_tokens();
     auto *result = new SherpaOnnxOfflineRecognizerResult{};
-    result->count = static_cast<int32_t>(times.size());
-    result->timestamps = times.data();
-    result->tokens_arr = tokens.data();
+    const bool blank = sense_voice && decoded++ % 2 == 1;
+    auto &t = sense_voice ? (blank ? blank_times : sense_times) : times;
+    auto &k = sense_voice ? (blank ? blank_tokens : sense_tokens) : tokens;
+    result->count = static_cast<int32_t>(t.size());
+    result->timestamps = t.data();
+    result->tokens_arr = k.data();
     return result;
 }
 void SherpaOnnxDestroyOfflineRecognizerResult(const SherpaOnnxOfflineRecognizerResult *result) { delete result; }
