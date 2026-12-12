@@ -3,7 +3,7 @@
   const choices = [
     ["文字起こし", ["reazonspeech-k2-v2-int8-fp32", "reazonspeech-k2-v2-fp32", "sensevoice-small-2024-07-17-int8"]],
     ["話者分離", ["sherpa-1138-pyannote3-eres2net-base", "sherpa-1138-pyannote3-int8-eres2net-base", "sherpa-1138-pyannote3-int8-titanet-small", "nemo-speech-031-nemotron3-diar-q8-titanet-small"]],
-    ["議事録生成", ["llama-b11533-qwen3-8b-q4km", "llama-b11533-qwen3-4b-q4km", "llama-b11533-qwen35-4b-q4km", "llama-b11533-qwen35-9b-q4km", "llama-b11960-gemma4-e4b-it-q4km"]],
+    ["議事録生成", ["llama-b11533-qwen3-8b-q4km", "llama-b11533-qwen3-4b-q4km", "llama-b11533-qwen35-4b-q4km", "llama-b11533-qwen35-9b-q4km", "llama-b11960-gemma4-e4b-it-q4km", "llama-b11960-gemma4-e2b-it-q4km"]],
   ];
   const recommended = {
     "reazonspeech-k2-v2-fp32": "ReazonSpeech-k2-v2（FP32）",

@@ -548,6 +548,35 @@
       ]
     },
     {
+      "id": "llama-b11960-gemma4-e2b-it-q4km",
+      "engine": "llama.cpp",
+      "modelFiles": [
+        {
+          "role": "llm",
+          "size": 3106738272,
+          "sha256": "740185b21d22ceb83a11c3aa62ad5842ef32c70f6096d756bbee85a1e4ec34b8"
+        }
+      ],
+      "licenseNames": [
+        "モデル: Apache-2.0",
+        "実行エンジン: MIT"
+      ],
+      "summary": "モデル本体にはApache-2.0、llama.cpp実行エンジンにはMITが適用されます。",
+      "restrictions": [],
+      "requiredNotices": [
+        {
+          "name": "llama-MIT.txt",
+          "sha256": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d",
+          "sourceUrl": "https://github.com/ggml-org/llama.cpp/releases/download/b12658/llama-b12658-bin-macos-arm64.tar.gz"
+        },
+        {
+          "name": "Gemma-Apache-2.0.txt",
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+          "sourceUrl": "https://raw.githubusercontent.com/google/gemma_pytorch/014acb7ac4563a5f77c76d7ff98f31b568c16508/LICENSE"
+        }
+      ]
+    },
+    {
       "id": "reazonspeech-k2-v2-int8-fp32",
       "engine": "asr",
       "modelFiles": [

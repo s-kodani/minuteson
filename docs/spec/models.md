@@ -53,7 +53,7 @@ Windows・macOSとも、完了した取得操作の非公開管理領域に残�
 | --- | --- |
 | 文字起こし | SenseVoice Small（2024-07-17、INT8）、ReazonSpeech-k2-v2 |
 | 話者分離 | Nemotron 3 Diarization＋TitaNet small、Pyannote segmentationとERes2Netの標準／int8構成、Pyannote int8＋TitaNet small |
-| 議事録 | Qwen 3／3.5、Gemma 4 E4B IT |
+| 議事録 | Qwen 3／3.5、Gemma 4 E2B／E4B IT |
 
 実際に選択できる量子化形式・OS別候補・容量・取得元・SHA・利用条件の正本は[モデルカタログ](../../app/model-catalog/)です。利用条件の対応は`model-license-policy.json`でモデルデータと通知原文の容量・SHA・出典へ結び付け、既存の取得レシピとは分けて管理します。[同梱原文](../../third-party/model-licenses/README.md)はクレジットでも表示します。UIはその定義と同梱ランタイムから候補を構成します。候補総数や全ファイルのハッシュを文書へ複製しません。
 

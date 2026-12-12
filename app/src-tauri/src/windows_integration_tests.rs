@@ -1105,14 +1105,14 @@ fn windows_capture_stop_restores_current_audio_without_capture_history() {
 fn windows_bundled_model_catalog_is_complete_and_target_bound() {
     let root = crate::windows_runtime::resources().unwrap();
     let options = crate::model_official_catalog::options_windows(&root).unwrap();
-    assert_eq!(options.len(), 12);
+    assert_eq!(options.len(), 13);
     if let Some(path) = std::env::var_os("MON_WINDOWS_MODEL_OPTIONS") {
         // Feed the exact IPC shape and Rust digests to the production TS reader.
         fs::write(path, serde_json::to_vec(&options).unwrap()).unwrap();
     }
     let bytes = crate::windows_runtime::catalog(&root).unwrap();
     let choices: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(choices.len(), 12);
+    assert_eq!(choices.len(), 13);
     let mut engines = std::collections::BTreeMap::new();
     for choice in choices {
         let recipe =
@@ -1140,7 +1140,7 @@ fn windows_bundled_model_catalog_is_complete_and_target_bound() {
     }
     assert_eq!(
         engines,
-        [("asr", 3), ("llama.cpp", 5), ("sherpa-onnx", 4)]
+        [("asr", 3), ("llama.cpp", 6), ("sherpa-onnx", 4)]
             .into_iter()
             .map(|(engine, count)| (engine.to_owned(), count))
             .collect()

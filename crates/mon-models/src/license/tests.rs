@@ -171,7 +171,7 @@ fn previous_llama_runtime_packages_keep_offline_terms_by_weight_identity() {
 fn preserved_notice_bytes_and_sources_are_checked_and_complete() {
     let registry = registry().unwrap();
     // Includes both previous ERes2Net weight identities for installed packages.
-    assert_eq!(registry.models.len(), 14);
+    assert_eq!(registry.models.len(), 15);
     // NeMo-Speech.cpp ships different notice bytes in its Windows and macOS archives.
     assert_eq!(registry.notices.len(), 43);
     for record in &registry.notices {
@@ -233,18 +233,17 @@ fn disclosure_hash_matches_renderer_golden_with_original_notice_bytes() {
         official(&manifest).unwrap().unwrap().disclosure_hash,
         "49e1995361b02b28b19161defb870fb57fd76159975551a090054559f4acd587"
     );
-    let gemma = fixed()
-        .into_iter()
-        .find(|m| m.model_name == "gemma-4-E4B-it")
-        .unwrap();
-    let disclosure = official(&gemma).unwrap().unwrap();
-    let notice = disclosure
-        .notices
-        .iter()
-        .find(|n| n.name == "Gemma-Apache-2.0.txt")
-        .unwrap();
-    assert!(notice.source_url.contains("google/gemma_pytorch/014acb7"));
-    assert!(!notice.source_url.contains("3D-Speaker"));
+    for name in ["gemma-4-E4B-it", "gemma-4-E2B-it"] {
+        let gemma = fixed().into_iter().find(|m| m.model_name == name).unwrap();
+        let disclosure = official(&gemma).unwrap().unwrap();
+        let notice = disclosure
+            .notices
+            .iter()
+            .find(|n| n.name == "Gemma-Apache-2.0.txt")
+            .unwrap();
+        assert!(notice.source_url.contains("google/gemma_pytorch/014acb7"));
+        assert!(!notice.source_url.contains("3D-Speaker"));
+    }
 }
 
 #[test]
