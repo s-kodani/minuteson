@@ -87,7 +87,7 @@ mod tests {
         .into_iter()
         .flat_map(|source| fixed_choices(source).unwrap())
         .collect::<Vec<_>>();
-        assert_eq!(choices.len(), 12);
+        assert_eq!(choices.len(), 13);
         let mut ids = std::collections::BTreeSet::new();
         for choice in choices {
             assert!(ids.insert(choice.id.clone()));
