@@ -636,6 +636,16 @@ impl Target {
         }
     }
 
+    /// Whether the package belongs to an engine that has ended (Whisper), not
+    /// to a duplicate of a model that is still in use.
+    pub fn retired(&self) -> bool {
+        match &self.work {
+            Work::Resume(journal) => journal.retired(),
+            Work::Duplicate { .. } => false,
+            Work::Retired { .. } => true,
+        }
+    }
+
     pub fn job(&self) -> Option<&Job> {
         match &self.work {
             Work::Resume(journal) => journal.job.as_ref(),

@@ -9,6 +9,17 @@ use tauri::WebviewWindow;
 pub(crate) use cleanup::Job;
 
 const PENDING: &str = "モデル設定は反映済み。重複モデルの整理は未完了";
+const DUPLICATES: &str = "重複モデルの整理";
+/// The models of an engine that has ended (Whisper) are not duplicates of anything.
+const RETIRED: &str = "使わなくなったモデルの整理";
+
+fn cleanup_name(retired: bool) -> &'static str {
+    if retired {
+        RETIRED
+    } else {
+        DUPLICATES
+    }
+}
 
 #[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -148,10 +159,11 @@ impl AnalysisController {
                 let Some(target) = cleanup::plan(&storage, None)?.into_iter().next() else {
                     return Ok(false);
                 };
+                let name = cleanup_name(target.retired());
                 let job = target
                     .job()
                     .cloned()
-                    .unwrap_or_else(|| job(None, "重複モデルの整理", None));
+                    .unwrap_or_else(|| job(None, name, None));
                 let Some(running) = Self::start_model_cleanup(app, &job, None)? else {
                     return Ok(false);
                 };
@@ -174,7 +186,7 @@ impl AnalysisController {
                 match &result {
                     Ok(()) => history(&job, "succeeded", None),
                     Err(_) if cancelled => {
-                        history(&job, "interrupted", Some("重複モデルの整理を中断しました"))
+                        history(&job, "interrupted", Some(&format!("{name}を中断しました")))
                     }
                     Err(_) if job.applied_package.is_some() => {
                         history(&job, "attention", Some(PENDING))
@@ -182,7 +194,7 @@ impl AnalysisController {
                     Err(_) => history(
                         &job,
                         "failed",
-                        Some("重複モデルの整理を完了できませんでした"),
+                        Some(&format!("{name}を完了できませんでした")),
                     ),
                 }
                 if cancelled {
@@ -212,4 +224,15 @@ pub(crate) fn get_model_cleanup(
         .map_err(|error| mon_contracts::AppError::from_command("get_model_cleanup", error))?;
     snapshot(&app.state::<AnalysisController>())
         .map_err(|error| mon_contracts::AppError::from_command("get_model_cleanup", error))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_cleanup_of_an_ended_engine_has_its_own_history_name() {
+        assert_eq!(cleanup_name(true), "使わなくなったモデルの整理");
+        assert_eq!(cleanup_name(false), "重複モデルの整理");
+    }
 }

@@ -100,6 +100,7 @@ pub(in crate::storage) fn folder_cleanup_resumes_original_job_and_preserves_unow
         let targets = plan(&f.storage, None).unwrap();
         assert_eq!(targets.len(), 1, "{stage}");
         let target = targets.into_iter().next().unwrap();
+        assert!(!target.retired(), "{stage}");
         assert_eq!(target.job(), Some(&job));
         let result = execute(&f.storage, &f.root, vec![target], &job, &lease);
         if matches!(stage, "extra" | "changed") {
@@ -529,7 +530,7 @@ pub(in crate::storage) fn retired_whisper_body_is_removed_without_a_replacement_
             }),
             job: Some(Job {
                 id: uuid::Uuid::new_v4().to_string(),
-                target: "重複モデルの整理".into(),
+                target: "使わなくなったモデルの整理".into(),
                 started_at_ms: 1,
                 applied_package: None,
             }),
@@ -546,7 +547,7 @@ pub(in crate::storage) fn retired_whisper_body_is_removed_without_a_replacement_
         .unwrap();
     let job = Job {
         id: uuid::Uuid::new_v4().to_string(),
-        target: "重複モデルの整理".into(),
+        target: "使わなくなったモデルの整理".into(),
         started_at_ms: 1,
         applied_package: None,
     };
@@ -554,6 +555,7 @@ pub(in crate::storage) fn retired_whisper_body_is_removed_without_a_replacement_
     assert!(plan(&f.storage, Some(&f.package)).unwrap().is_empty());
     let targets = plan(&f.storage, None).unwrap();
     assert_eq!(targets.len(), 1);
+    assert!(targets[0].retired());
     execute(&f.storage, &f.root, targets, &job, &lease).unwrap();
     assert!(!f.root.join(&f.package).exists());
     assert!(plan(&f.storage, None).unwrap().is_empty());
@@ -592,7 +594,7 @@ pub(in crate::storage) fn retired_whisper_cleanup_resumes_and_preserves_unowned_
         .unwrap();
         let job = Job {
             id: uuid::Uuid::new_v4().to_string(),
-            target: "重複モデルの整理".into(),
+            target: "使わなくなったモデルの整理".into(),
             started_at_ms: 1,
             applied_package: None,
         };
@@ -638,6 +640,7 @@ pub(in crate::storage) fn retired_whisper_cleanup_resumes_and_preserves_unowned_
         let targets = plan(&f.storage, None).unwrap();
         assert_eq!(targets.len(), 1, "{stage}");
         let target = targets.into_iter().next().unwrap();
+        assert!(target.retired(), "{stage}");
         assert_eq!(target.job(), Some(&job));
         let result = execute(&f.storage, &f.root, vec![target], &job, &lease);
         if matches!(stage, "extra" | "changed") {
