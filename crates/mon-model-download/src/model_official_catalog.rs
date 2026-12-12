@@ -61,17 +61,6 @@ pub fn options_windows(root: &std::path::Path) -> Result<Vec<OptionView>, String
 #[cfg(target_os = "macos")]
 pub fn options_macos() -> Result<Vec<OptionView>, String> {
     let mut result = Vec::new();
-    for (name, recipe) in crate::model_whisper_catalog::recipes()? {
-        result.push(OptionView {
-            license_summary: crate::model_license::official_summary(&recipe.manifest)?,
-            id: format!("whisper-194-{name}-multilingual-vad620"),
-            label: format!("Whisper {name}（多言語）"),
-            description: format!("Whisper {name}（多言語）と発話区間検知用のSilero VADを準備します。文字起こしでは利用可能なGPUを使います。"),
-            definition: String::from_utf8(recipe.bytes()?).map_err(|e| e.to_string())?,
-            review: recipe.review()?,
-            token_limits: None,
-        });
-    }
     for source in [
         include_str!("../../../app/model-catalog/macos.json"),
         include_str!("../../../app/model-catalog/asr-transducer.json"),
@@ -98,7 +87,7 @@ mod tests {
         .into_iter()
         .flat_map(|source| fixed_choices(source).unwrap())
         .collect::<Vec<_>>();
-        assert_eq!(choices.len(), 11);
+        assert_eq!(choices.len(), 13);
         let mut ids = std::collections::BTreeSet::new();
         for choice in choices {
             assert!(ids.insert(choice.id.clone()));

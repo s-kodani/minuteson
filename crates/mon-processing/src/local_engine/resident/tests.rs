@@ -9,10 +9,14 @@ fn start(root: &Path, index: usize) -> Run {
     std::fs::create_dir(&dir).unwrap();
     let mut command = OwnedCommand::new(Path::new("/unused-frozen-cli")).unwrap();
     command.command.arg("--model").arg("/same-model");
-    // Windows selects the Vulkan worker for whisper unless the job asks for the CPU.
-    #[cfg(windows)]
-    command.command.arg("--no-gpu");
-    Run::spawn(&mut command, "whisper", &dir, "stdout.log", "stderr.log").unwrap()
+    Run::spawn(
+        &mut command,
+        "asr-transducer",
+        &dir,
+        "stdout.log",
+        "stderr.log",
+    )
+    .unwrap()
 }
 fn wait(run: &mut Run) -> Result<(), String> {
     let start = Instant::now();
@@ -90,7 +94,7 @@ fn resident_does_not_launch_for_completed_jobs_or_reuse_failed_responses() {
         std::fs::create_dir(&dir).unwrap();
         assert!(Run::spawn(
             &mut OwnedCommand::new(Path::new("/unused")).unwrap(),
-            "whisper",
+            "asr-transducer",
             &dir,
             "out",
             "err"

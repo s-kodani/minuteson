@@ -27,6 +27,21 @@ fn pending_fixture(root: &Path) -> (Storage, String) {
     let mut p = AnalysisPreferences::default();
     p.standard.executable_path = w.executable.as_ref().unwrap().path.to_str().unwrap().into();
     p.standard.model_path = w.model.path.to_str().unwrap().into();
+    p.standard.backend =
+        w.backend
+            .as_ref()
+            .map(|backend| mon_models::engine::asr::BackendPreferences {
+                id: backend.id.clone(),
+                files: backend
+                    .files
+                    .iter()
+                    .map(|(slot, file)| (slot.clone(), file.path.to_str().unwrap().into()))
+                    .collect(),
+            });
+    p.standard.vad_model_path = w
+        .vad_model
+        .as_ref()
+        .map(|file| file.path.to_str().unwrap().into());
     p.standard.threads = 1;
     s.save_analysis_preferences(0, p).unwrap();
     let fail = Step::ExitIfExists {
@@ -331,6 +346,52 @@ fn missing_models_preserve_recording_and_explicit_generation_explains_settings()
     assert_eq!(s.analysis_flow(&m).unwrap().unwrap().stage, "configuration");
 }
 
+/// Whisper support has ended. A meeting whose settings still name a Whisper model
+/// is told that no transcription model is installed, and an old Whisper job
+/// asks to be started again; neither one starts an engine.
+#[test]
+fn a_saved_whisper_model_is_reported_as_not_installed_and_old_jobs_are_not_started() {
+    let root = tempfile::tempdir().unwrap();
+    let (s, m) = fixture(root.path());
+    let saved = s.analysis_preferences().unwrap();
+    let mut preferences = saved.payload.clone();
+    preferences.standard.backend = None;
+    preferences.standard.vad_model_path = None;
+    s.save_analysis_preferences(saved.lock_version, preferences)
+        .unwrap();
+    assert!(analysis_flow::prepare(&s, "standard", &never())
+        .unwrap_err()
+        .contains("文字起こしモデルが未導入"));
+    s.ensure_analysis_flow(&m).unwrap();
+    advance(&s);
+    let flow = s.analysis_flow(&m).unwrap().unwrap();
+    assert_eq!(flow.stage, "configuration");
+    assert!(flow
+        .error_message
+        .as_deref()
+        .unwrap()
+        .contains("設定のローカルAI"));
+    assert!(s.list_jobs(&m).unwrap().is_empty());
+
+    let w = saved.payload.standard;
+    let error = transcription::StartRequest {
+        meeting_id: m.clone(),
+        operation_id: "whisper-job".into(),
+        executable_path: w.executable_path.into(),
+        model_path: w.model_path.into(),
+        vad_model_path: None,
+        vad_options: None,
+        backend: None,
+        threads: 1,
+        use_gpu: false,
+        profile: "standard".into(),
+    }
+    .enqueue(&s)
+    .unwrap_err();
+    assert_eq!(error, mon_models::engine::resident::MISSING_RUNTIME);
+    assert!(s.list_jobs(&m).unwrap().is_empty());
+}
+
 #[test]
 fn transcription_needs_no_speaker_model_and_separation_explains_settings() {
     let root = tempfile::tempdir().unwrap();
@@ -500,8 +561,9 @@ fn automatic_publication_protects_existing_current_and_saved_edits() {
         operation_id: "baseline".into(),
         executable_path: w.executable_path.into(),
         model_path: w.model_path.into(),
-        vad_model_path: None,
+        vad_model_path: w.vad_model_path.map(Into::into),
         vad_options: None,
+        backend: w.backend,
         threads: 1,
         use_gpu: false,
         profile: "standard".into(),
@@ -571,8 +633,9 @@ fn unrelated_candidate_cannot_be_a_fixed_input_without_a_flow_and_original_check
         operation_id: "standalone".into(),
         executable_path: w.executable_path.into(),
         model_path: w.model_path.into(),
-        vad_model_path: None,
+        vad_model_path: w.vad_model_path.map(Into::into),
         vad_options: None,
+        backend: w.backend,
         threads: 1,
         use_gpu: false,
         profile: "standard".into(),

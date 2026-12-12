@@ -90,7 +90,7 @@ pub fn cpu_thread_tuning_rejects_invalid_counts_other_models_and_changed_conditi
     }
     let other = f.add(Engine::Sherpa, true, false);
     assert!(tuning(&f, other, 8).is_err());
-    let whisper = f.add(Engine::Whisper, true, false);
+    let whisper = f.add(Engine::Asr, true, false);
     f.apply(whisper, ProfileName::Standard);
     assert!(tuning(&f, whisper, 8).is_err());
     for mutation in ["window", "threshold", "model", "stale", "cancel"] {

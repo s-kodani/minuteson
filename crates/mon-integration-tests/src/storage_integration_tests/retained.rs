@@ -102,7 +102,6 @@ mod model_profiles {
 mod transcription {
     desktop_tests!(mon_storage::storage::transcription::tests;
         transcription_continuous_publication_is_atomic_and_does_not_resume_staged_output,
-        guarded_transcription_finishes_with_review_ranges_instead_of_publishing_repetition,
         corrected_source_is_sealed_in_new_jobs_and_legacy_plan_bytes_keep_their_shape,
         corrected_sealed_input_ignores_retired_piecewise_clock_after_publication,
         retry_after_engine_failure_reuses_only_durable_units_and_preserves_edits,
@@ -110,13 +109,11 @@ mod transcription {
         durable_units_pause_resume_and_publish_a_candidate_without_replacing_edits,
         changed_source_model_and_checkpointed_output_are_rejected,
         user_pause_is_not_resumed_by_recording_and_candidate_completion_is_atomic,
-        #[ignore = "requires MON_WHISPER_CLI, MON_WHISPER_MODEL and MON_WHISPER_INPUT_CAF"]
-        real_whisper_worker_persists_output_checkpoint_and_candidate,
         resident_transcription_keeps_durable_units_across_cold_resume,
     );
     mod version_4 {
         desktop_tests!(mon_storage::storage::transcription::tests::version_4;
-            new_jobs_still_freeze_v4_for_whisper_and_reazon_speech,
+            new_jobs_freeze_v4_for_reazon_speech_and_sense_voice,
             v4_fixed_bytes_cold_resume_and_retry_preserve_edited_results,
         );
     }

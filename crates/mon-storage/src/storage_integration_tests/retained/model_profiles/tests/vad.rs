@@ -1,5 +1,12 @@
 use super::*;
 use crate::transcription::vad::VadOptions;
+/// The transducer backends read speech ranges without overlap.
+fn no_overlap() -> VadOptions {
+    VadOptions {
+        samples_overlap_ms: 0,
+        ..Default::default()
+    }
+}
 fn tuning(f: &Fixture, index: usize, options: VadOptions) -> Result<ApplyPreview, String> {
     let p = &f.packages[index];
     crate::model_application::preview_with_vad(
@@ -17,12 +24,12 @@ fn tuning(f: &Fixture, index: usize, options: VadOptions) -> Result<ApplyPreview
 }
 pub fn vad_tuning_is_atomic_and_keeps_fixed_jobs_and_other_settings() {
     let mut f = Fixture::new();
-    let i = f.add(Engine::Whisper, true, false);
+    let i = f.add(Engine::Asr, true, false);
     let options = VadOptions {
         enabled: false,
         threshold_milli: 750,
         min_speech_duration_ms: 450,
-        ..Default::default()
+        ..no_overlap()
     };
     assert!(tuning(&f, i, options).is_err());
     f.apply(i, ProfileName::Standard);
@@ -42,7 +49,7 @@ pub fn vad_tuning_is_atomic_and_keeps_fixed_jobs_and_other_settings() {
     assert_eq!(after.lock_version, before.lock_version + 1);
     assert_eq!(f.storage.fixed_job_input(&f.baseline.id).unwrap(), fixed);
     assert_eq!(f.executed(i), calls);
-    let next = f.add(Engine::Whisper, true, false);
+    let next = f.add(Engine::Asr, true, false);
     f.apply(next, ProfileName::Standard);
     assert_eq!(
         f.storage
@@ -74,6 +81,7 @@ pub fn vad_tuning_is_atomic_and_keeps_fixed_jobs_and_other_settings() {
         model_path: p.model_path.into(),
         vad_model_path: p.vad_model_path.map(Into::into),
         vad_options: p.vad_options,
+        backend: p.backend,
         threads: p.threads,
         use_gpu: p.use_gpu,
         profile: "standard".into(),
@@ -125,8 +133,8 @@ pub fn vad_tuning_rejects_foreign_engine_invalid_ranges_and_cancellation() {
     let mut f = Fixture::new();
     let i = f.add(Engine::Sherpa, true, false);
     f.apply(i, ProfileName::Standard);
-    assert!(tuning(&f, i, Default::default()).is_err());
-    let i = f.add(Engine::Whisper, true, false);
+    assert!(tuning(&f, i, no_overlap()).is_err());
+    let i = f.add(Engine::Asr, true, false);
     f.apply(i, ProfileName::Standard);
     assert!(tuning(
         &f,
@@ -134,11 +142,11 @@ pub fn vad_tuning_rejects_foreign_engine_invalid_ranges_and_cancellation() {
         VadOptions {
             min_speech_duration_ms: 2000,
             max_speech_duration_s: 1,
-            ..Default::default()
+            ..no_overlap()
         }
     )
     .is_err());
-    let preview = tuning(&f, i, Default::default()).unwrap();
+    let preview = tuning(&f, i, no_overlap()).unwrap();
     let before = f.storage.analysis_preferences().unwrap();
     assert!(crate::model_application::apply(
         &f.storage,

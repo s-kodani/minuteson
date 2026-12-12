@@ -87,7 +87,7 @@ test("Whisper keeps its model name but prepares the current engine instead of re
 test("duplicate packages collapse and preserve the package currently selected by the profile", () => {
   const current = entry(qwen, "current"), newer = entry(qwen, "newer");
   const choices = modelChoices("llama.cpp", [newer, current], options, profile("current"));
-  assert.equal(choices.length, 5);
+  assert.equal(choices.length, 6);
   assert.equal(choices.find(choice => choice.option === qwen)?.entry?.packageId, "current");
   assert.deepEqual(choices.find(choice => choice.option === qwen)?.packageIds, ["newer", "current"]);
   assert.equal(installedModelGroups([newer, current], profile("current")).length, 1);
@@ -105,19 +105,19 @@ test("removed and unfinished packages do not hide the official download choice",
   for (const patch of [{ bodyRemoved: true }, { placementRecorded: false }]) {
     const choices = modelChoices("llama.cpp", [{ ...entry(), ...patch }], options, []);
     assert.equal(choices.find(choice => choice.option === qwen)?.entry, undefined);
-    assert.equal(choices.length, 5);
+    assert.equal(choices.length, 6);
   }
 });
 test("matching bytes never make an unchecked manual executable reusable", () => {
   const manual = { ...entry(), sourceType: "manual_import" as const, download: null };
   const choices = modelChoices("llama.cpp", [manual], options, []);
-  assert.equal(choices.length, 5);
+  assert.equal(choices.length, 6);
   assert.equal(choices.find(choice => choice.option === qwen)?.entry, undefined);
 });
 test("unknown imported model keeps its own name and quantization", () => {
   const other = { ...entry(), modelFiles: [{ role: "llm", size: 10, sha256: "f".repeat(64) }], modelName: "Local model", download: null, sourceType: "manual_import" as const };
   assert.equal(modelDisplayName(other, options), "Local model · Q4_K_M");
-  assert.equal(modelChoices("llama.cpp", [other], options, []).length, 6);
+  assert.equal(modelChoices("llama.cpp", [other], options, []).length, 7);
 });
 
 test("Sherpa keeps model identity but reacquires the package with the voice C API", () => {

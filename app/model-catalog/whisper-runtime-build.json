@@ -1,8 +1,0 @@
-{
-  "engine": "whisper.cpp",
-  "engineVersion": "v1.9.4",
-  "sourceCommit": "927cfce34f31707e17f2bff35c349632fb9e2c3a",
-  "sourceUrl": "https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/927cfce34f31707e17f2bff35c349632fb9e2c3a",
-  "sourceBytes": 9357755,
-  "sourceSha256": "41b664fee09e79176ac277b5237debec34f8d74af3c7d71f333f1ec67989ecde"
-}

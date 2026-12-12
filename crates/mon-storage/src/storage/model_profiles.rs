@@ -128,11 +128,13 @@ impl Settings {
                 });
                 let backend_id = p.backend.as_ref().map(|b| b.id.clone());
                 if previous_backend != backend_id {
+                    // A package without a backend is Whisper's. It stays readable,
+                    // but nothing can switch to it.
                     p.vad_options = Some(
                         mon_models::engine::asr::descriptor(
                             backend_id
                                 .as_deref()
-                                .unwrap_or(mon_models::manifest::WHISPER),
+                                .ok_or(mon_models::engine::asr::LEGACY_WHISPER)?,
                         )?
                         .default_vad,
                     );
@@ -956,7 +958,8 @@ impl Storage {
 }
 
 // Historical profile rows are immutable provenance, not live ownership.
-// Automatic retirement protects only the validated current heads.
+// Automatic retirement protects only the validated current heads. A Whisper
+// package is never kept: nothing can run it, so no selection protects it.
 pub(in crate::storage) fn current_packages(db: &Connection) -> Result<BTreeSet<String>, String> {
     let (heads, _) = heads(db)?;
     let mut packages = BTreeSet::new();
@@ -966,11 +969,56 @@ pub(in crate::storage) fn current_packages(db: &Connection) -> Result<BTreeSet<S
                 load_profile(db, name, head)?
                     .bindings
                     .into_iter()
+                    .filter(|b| !matches!(b.settings, Settings::Whisper(_)))
                     .map(|b| b.package_id),
             );
         }
     }
     Ok(packages)
+}
+
+impl Storage {
+    /// Whisper support has ended. A transcription model that an earlier version
+    /// selected (one without a backend) is dropped from the saved settings, so
+    /// the model has to be chosen again and jobs say that it is not installed.
+    /// The saved model files are retired by the model cleanup, and nothing is
+    /// downloaded. Returns whether a selection was dropped.
+    pub fn retire_whisper_selection(&self) -> Result<bool, String> {
+        let mut db = self
+            .connection
+            .lock()
+            .map_err(|_| "DBロックを取得できません")?;
+        let tx = db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
+        let saved = super::preferences::load(&tx)?;
+        let retired =
+            |p: &preferences::EnginePreferences| p.backend.is_none() && !p.model_path.is_empty();
+        if !retired(&saved.payload.standard) && !retired(&saved.payload.high_accuracy) {
+            return Ok(false);
+        }
+        let mut value = saved.payload;
+        for p in [&mut value.standard, &mut value.high_accuracy] {
+            if retired(p) {
+                *p = preferences::EnginePreferences {
+                    threads: p.threads,
+                    ..Default::default()
+                };
+            }
+        }
+        super::preferences::validate(&value)?;
+        persist(
+            &tx,
+            "whisper_profiles",
+            saved
+                .lock_version
+                .checked_add(1)
+                .ok_or("解析設定の版番号が範囲外です")?,
+            &value,
+        )?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(true)
+    }
 }
 
 // Retained integration tests hosted by mon-integration-tests

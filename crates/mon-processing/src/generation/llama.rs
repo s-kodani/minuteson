@@ -55,9 +55,16 @@ pub(super) fn model_arguments(model: &Fingerprint) -> &'static [&'static str] {
             "--chat-template",
             QWEN3_NON_THINKING_TEMPLATE,
         ]
-    } else if model.size == 4_977_171_584
-        && model.sha256 == "85a896a047553e842f25297ee5b031d64ff30147d9c4af17b1e4b394cd1fab87"
-    {
+    } else if matches!(
+        (model.size, model.sha256.as_str()),
+        (
+            4_977_171_584,
+            "85a896a047553e842f25297ee5b031d64ff30147d9c4af17b1e4b394cd1fab87"
+        ) | (
+            3_106_738_272,
+            "740185b21d22ceb83a11c3aa62ad5842ef32c70f6096d756bbee85a1e4ec34b8"
+        )
+    ) {
         &[
             "--temp", "1.0", "--top-p", "0.95", "--top-k", "64", "--min-p", "0",
         ]

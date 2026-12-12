@@ -242,29 +242,42 @@ fn load(paths: Paths, target: Target) -> Result<Credits, String> {
     })
 }
 
+/// The speech recognition models are the same on both systems; only the
+/// diarization and minutes models differ by target.
+fn asr_choices() -> Result<Vec<Value>, String> {
+    serde_json::from_str(include_str!("../../model-catalog/asr-transducer.json"))
+        .map_err(|e| e.to_string())
+}
+
 fn catalog(runtime: &[PathBuf], target: Target) -> Result<Vec<Value>, String> {
     match target {
-        Target::Windows => serde_json::from_str(&read_text(
-            &runtime[0].join("catalog.json"),
-            4 * 1024 * 1024,
-        )?)
-        .map_err(|_| "モデルカタログの形式が不正です".into()),
+        Target::Windows => {
+            let mut choices: Vec<Value> = serde_json::from_str(&read_text(
+                &runtime[0].join("catalog.json"),
+                4 * 1024 * 1024,
+            )?)
+            .map_err(|_| "モデルカタログの形式が不正です".to_string())?;
+            choices.extend(asr_choices()?);
+            Ok(choices)
+        }
         Target::Macos => {
             let mut choices: Vec<Value> =
                 serde_json::from_str(include_str!("../../model-catalog/macos.json"))
                     .map_err(|e| e.to_string())?;
-            let asr: Vec<Value> =
-                serde_json::from_str(include_str!("../../model-catalog/asr-transducer.json"))
-                    .map_err(|e| e.to_string())?;
-            choices.extend(asr);
-            #[cfg(target_os = "macos")]
-            for (name, recipe) in mon_model_download::model_whisper_catalog::recipes()? {
-                choices.push(serde_json::json!({"label":format!("Whisper {name}（多言語）"),"recipe":recipe}));
-            }
+            choices.extend(asr_choices()?);
             Ok(choices)
         }
     }
 }
+/// The name shown for an engine. The speech recognition models share one
+/// runtime whose internal name ("asr") is not a product name.
+fn engine_name(engine: &str) -> String {
+    match engine {
+        "asr" => "sherpa-onnx（文字起こし）".into(),
+        other => other.into(),
+    }
+}
+
 fn catalog_credits(choices: &[Value]) -> Result<(Vec<Credit>, Vec<Credit>), String> {
     let mut engines = BTreeMap::new();
     let mut models = BTreeMap::new();
@@ -311,7 +324,7 @@ fn catalog_credits(choices: &[Value]) -> Result<(Vec<Credit>, Vec<Credit>), Stri
         };
         let key = (engine.clone(), engine_version.clone());
         let entry = engines.entry(key).or_insert_with(|| Credit {
-            name: engine,
+            name: engine_name(&engine),
             version: engine_version,
             license: license.clone(),
             sources: vec![],
@@ -412,7 +425,7 @@ mod tests {
         assert!(result
             .models
             .iter()
-            .any(|entry| entry.name.contains("Whisper")));
+            .any(|entry| entry.name.contains("SenseVoice")));
         assert!(result
             .models
             .iter()
@@ -468,6 +481,20 @@ mod tests {
         assert!(catalog_credits(&[serde_json::json!({})]).is_err());
     }
     #[test]
+    fn speech_recognition_runtime_is_listed_by_its_product_name() {
+        let choices: Vec<Value> =
+            serde_json::from_str(include_str!("../../model-catalog/asr-transducer.json")).unwrap();
+        let (engines, _) = catalog_credits(&choices).unwrap();
+        let names: Vec<_> = engines.iter().map(|engine| engine.name.as_str()).collect();
+        assert_eq!(names, ["sherpa-onnx（文字起こし）"]);
+        // The other engines keep their names.
+        let choices: Vec<Value> =
+            serde_json::from_str(include_str!("../../model-catalog/macos.json")).unwrap();
+        let (engines, _) = catalog_credits(&choices).unwrap();
+        assert!(engines.iter().all(|engine| engine.name != "asr"));
+        assert!(engines.iter().any(|engine| engine.name == "llama.cpp"));
+    }
+    #[test]
     fn inventory_and_notice_integrity_are_required() {
         let root = tempfile::tempdir().unwrap();
         let paths = || Paths {
@@ -514,5 +541,14 @@ mod tests {
             .models
             .iter()
             .any(|entry| entry.name.contains("Qwen")));
+        assert!(result.technologies.iter().all(|entry| entry.name != "asr"));
+        assert!(result
+            .technologies
+            .iter()
+            .any(|entry| entry.name == "sherpa-onnx（文字起こし）"));
+        // The speech recognition models are listed on every target.
+        for name in ["SenseVoice", "ReazonSpeech"] {
+            assert!(result.models.iter().any(|entry| entry.name.contains(name)));
+        }
     }
 }

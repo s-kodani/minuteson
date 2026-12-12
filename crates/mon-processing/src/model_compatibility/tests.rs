@@ -75,9 +75,15 @@ fn fixture(engine: Engine, script: Option<&[Step]>) -> Fixture {
         .unwrap();
     }
     let native = match engine {
-        Engine::Whisper | Engine::Asr => vec![Step::WriteFile {
-            path: "{arg:--output-file}.json".into(),
-            text: "{\"model\":{\"multilingual\":true},\"params\":{\"model\":\"{json_arg:--model}\",\"language\":\"ja\",\"translate\":false},\"transcription\":[]}".into(),
+        Engine::Whisper => vec![],
+        Engine::Asr => vec![Step::WriteFile {
+            path: "{arg:--output}".into(),
+            text: concat!(
+                r#"{"schemaVersion":1,"backendId":"sherpa-onnx-transducer","models":{"model":"{json_arg:--model}","#,
+                r#""decoder":"{json_arg:--decoder}","joiner":"{json_arg:--joiner}","library":"{json_arg:--library}","#,
+                r#""tokens":"{json_arg:--tokens}"},"durationUs":10000000,"segments":[],"tokens":[]}"#
+            )
+            .into(),
         }],
         Engine::Llama => vec![Step::Stdout {
             text: "{\"ok\":true}".into(),
@@ -87,7 +93,7 @@ fn fixture(engine: Engine, script: Option<&[Step]>) -> Fixture {
         }],
     };
     let path_option = match engine {
-        Engine::Whisper | Engine::Asr => "--output-file",
+        Engine::Whisper | Engine::Asr => "--output",
         Engine::Llama => "--file",
         Engine::Sherpa => "wave",
     };
@@ -213,12 +219,13 @@ fn pid_gone(path: &Path) {
 #[test]
 fn compatibility_three_adapters_preserve_data_store_exact_cpu_evidence_and_repeat_without_execution(
 ) {
-    for engine in [Engine::Whisper, Engine::Sherpa, Engine::Llama] {
+    for engine in [Engine::Asr, Engine::Sherpa, Engine::Llama] {
         let f = fixture(engine, None);
         let meetings = f.storage.list_meetings().unwrap();
         let settings = f.storage.analysis_preferences().unwrap();
         let operation = uuid::Uuid::new_v4().to_string();
-        assert_eq!(trial(&f, &operation).state, CheckState::Succeeded);
+        let first = trial(&f, &operation);
+        assert_eq!(first.state, CheckState::Succeeded, "{engine:?}: {first:?}");
         let (summary, report) = f.storage.model_check_record(&operation).unwrap().unwrap();
         assert_eq!(summary.review_hash, f.record.review_hash);
         let report = report.unwrap();
@@ -358,10 +365,6 @@ fn resident_worker(
 #[test]
 fn compatibility_runs_on_the_resident_worker_that_meeting_jobs_use() {
     use mon_test_worker::Condition;
-    let whisper = vec![Step::WriteFile {
-        path: "{request_arg:--output-file}.json".into(),
-        text: "{\"model\":{\"multilingual\":true},\"params\":{\"model\":\"{json_request_arg:--model}\",\"language\":\"ja\",\"translate\":false},\"transcription\":[]}".into(),
-    }];
     let asr = vec![Step::WriteFile {
         path: "{request_arg:--output}".into(),
         text: format!(
@@ -386,7 +389,6 @@ fn compatibility_runs_on_the_resident_worker_that_meeting_jobs_use() {
         }],
     }];
     for (engine, worker, answer) in [
-        (Engine::Whisper, "whisper", whisper),
         (Engine::Asr, "asr-transducer", asr),
         (Engine::Llama, "llama", llama),
         // Its answer names the placed package, so it is made with the fixture.

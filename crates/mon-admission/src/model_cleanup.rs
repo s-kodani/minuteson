@@ -12,7 +12,43 @@ pub struct Cleanup {
     pub active: Option<Job>,
 }
 
+/// What a running cleanup is called on the screens: the cleanup of the models
+/// of an engine that has ended (Whisper) is named apart from the cleanup of
+/// duplicates. Every refusal below starts with this name.
+pub fn cleanup_activity(retired: bool) -> &'static str {
+    if retired {
+        "使わなくなったモデルを整理中"
+    } else {
+        "重複モデルを整理中"
+    }
+}
+
+/// The refusal of an audio import while a cleanup runs.
+pub fn cleanup_blocks_import(retired: bool) -> String {
+    format!(
+        "{}です。完了後に音声取り込みを開始できます。",
+        cleanup_activity(retired)
+    )
+}
+
+/// The refusal of a capture test while a cleanup runs.
+pub fn cleanup_blocks_capture_test(retired: bool) -> String {
+    format!(
+        "{}です。完了後に録音前テストを開始できます。",
+        cleanup_activity(retired)
+    )
+}
+
 impl Admission {
+    /// Whether the running cleanup is of the models of an ended engine, or
+    /// `None` when none runs. Read it in one call with the decision to refuse.
+    pub fn model_cleanup_retired(&self) -> Option<bool> {
+        self.model_cleanup_state()
+            .ok()?
+            .active
+            .map(|job| job.retired)
+    }
+
     pub fn model_cleanup_state(&self) -> Result<Cleanup, String> {
         self.state
             .lock()

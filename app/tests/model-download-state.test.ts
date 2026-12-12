@@ -201,9 +201,9 @@ test("built-in choices bind fixed recipes and archives without downloaded or rea
     } };
   }));
   const options = await assertOfficialModelOptions(native);
-  assert.equal(options.length, 9);
+  assert.equal(options.length, 10);
   const extraChoices = [...native, ...native.map((option, i) => ({ ...option, id: `extra-${i}` }))];
-  assert.equal((await assertOfficialModelOptions(extraChoices)).length, 18);
+  assert.equal((await assertOfficialModelOptions(extraChoices)).length, 20);
   const nemotron = options.find(o => o.id === "nemo-speech-031-nemotron3-diar-q8-titanet-small")!;
   assert.deepEqual(nemotron.review.manifest.backend, { id: "nemo-speech-diarization", files: {} });
   assert.equal(nemotron.review.recipeHash, "1fd474a70d62de194ea7b203f608031edb9ad6fd5c5db348d0ca6c1ebc00fa76");
@@ -222,6 +222,14 @@ test("built-in choices bind fixed recipes and archives without downloaded or rea
   assert.equal(gemma.review.manifest.quantization, "Q4_K_M");
   assert.equal(gemma.review.manifest.files.filter(f => f.role === "notice").length, 2);
   assert.equal(gemma.review.ready, false);
+  const gemmaE2b = options.find(o => o.id === "llama-b11960-gemma4-e2b-it-q4km")!;
+  assert.equal(gemmaE2b.label, "Gemma 4 E2B IT · Q4_K_M");
+  assert.deepEqual(gemmaE2b.tokenLimits, gemma.tokenLimits);
+  assert.equal(gemmaE2b.review.manifest.engineVersion, "b12658");
+  assert.equal(gemmaE2b.review.manifest.quantization, "Q4_K_M");
+  assert.equal(gemmaE2b.review.manifest.files.find(f => f.role === "llm")?.expectedHash, "740185b21d22ceb83a11c3aa62ad5842ef32c70f6096d756bbee85a1e4ec34b8");
+  assert.equal(gemmaE2b.review.manifest.files.filter(f => f.role === "notice").length, 2);
+  assert.equal(gemmaE2b.review.ready, false);
 
   const sherpa = options.find(o => o.id === "sherpa-1138-pyannote3-eres2net-base")!;
   assert.equal(sherpa.tokenLimits, null);

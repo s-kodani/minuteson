@@ -1,24 +1,15 @@
 //! Desktop IPC and integration tests for local ASR.
 pub(crate) mod commands;
-#[cfg(test)]
-mod recovery {
-    mod tests;
-}
-#[cfg(all(test, any(windows, target_os = "macos")))]
-mod whisper_whole_job {
-    mod product_comparison;
-}
 
 use crate::analysis_worker::{job_context::JobContext, runners::JobRunner};
 use crate::storage::JobSnapshot;
 use mon_contracts::ProcessingError;
-#[cfg(all(test, any(windows, target_os = "macos")))]
-pub(crate) use mon_processing::transcription::enqueue_cancellable;
-#[cfg(all(test, windows))]
-pub(crate) use mon_processing::transcription::whisper;
-pub(crate) use mon_processing::transcription::{asr, vad};
 #[cfg(test)]
-pub(crate) use mon_processing::transcription::{process, wave};
+pub(crate) use mon_processing::transcription::wave;
+pub(crate) use mon_processing::transcription::{asr, vad};
+// Only the Windows integration tests start a transcription job themselves.
+#[cfg(all(test, windows))]
+pub(crate) use mon_processing::transcription::process;
 
 pub(crate) struct Runner;
 

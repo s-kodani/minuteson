@@ -17,7 +17,8 @@ window.__TAURI_INTERNALS__.invoke=async(command,args,options)=>{
   return {
     technologies:[entry("React","19.0.0","MIT"),entry("llama.cpp","b11533","MIT")],
     models:[entry("Qwen3-4B","fixed-model-version","Apache-2.0")],
-    dependencies:Array.from({length:80},(_,i)=>entry(`dependency-${i}`,"1.2.3","MIT")),
+    // React は主要な利用技術と同じ名前・版（1つにまとまる）。llama.cpp は依存ライブラリにない（名前順に混ざる）。
+    dependencies:[entry("React","19.0.0","MIT"),...Array.from({length:80},(_,i)=>entry(`dependency-${i}`,"1.2.3","MIT"))],
     notices:[{title:"依存ライブラリの通知文",text:`Synthetic notice\n${"All original attribution text remains readable.\n".repeat(300)}<script>window.creditMarkupExecuted=true</script>`}],
   };
 };

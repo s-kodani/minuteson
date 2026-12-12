@@ -173,14 +173,12 @@ class ReleaseTests(unittest.TestCase):
             executable.chmod(0o755)
         workers = self.app / "Contents/Resources/inference-runtime"
         entries = []
-        for engine, name in zip(("whisper", "llama", "sherpa", "asr-transducer"), release.WORKER_NAMES):
+        for engine, name in zip(("llama", "sherpa", "asr-transducer"), release.WORKER_NAMES):
             binary = self.file(workers / name, ("synthetic " + name).encode())
             binary.chmod(0o755)
             entries.append({"protocol":1,"engine":engine,"name":name,"bytes":binary.stat().st_size,"sha256":release.digest(binary)})
-            if engine == "whisper":
-                entries[-1]["whisperWholeInput"] = 2
         self.file(workers / "runtime-index.json", json.dumps(entries).encode())
-        for name in ("whisper-MIT.txt", "llama-MIT.txt", "nlohmann-MIT.txt", "sherpa-Apache-2.0.txt", "onnxruntime-MIT.txt", "build-info.json"):
+        for name in ("llama-MIT.txt", "nlohmann-MIT.txt", "sherpa-Apache-2.0.txt", "onnxruntime-MIT.txt", "build-info.json"):
             self.file(workers / name)
         self.policy = release.REPOSITORY / "app/src-tauri/release-entitlements"
 
@@ -507,7 +505,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertFalse((self.root / "distribution/build-result.json").exists())
 
     def test_changed_worker_refuses_release_before_any_signing(self):
-        binary = self.app / "Contents/Resources/inference-runtime/mon-whisper-worker"
+        binary = self.app / "Contents/Resources/inference-runtime/mon-llama-worker"
         binary.write_bytes(binary.read_bytes() + b"changed")
         with self.assertRaises(ValueError):
             self.pipeline()
@@ -527,16 +525,6 @@ class ReleaseTests(unittest.TestCase):
         index.write_text(json.dumps(entries))
         with self.assertRaises(ValueError):
             release.verify_inference_runtime(self.app)
-
-    def test_worker_index_requires_exact_whisper_whole_input_version(self):
-        index = self.app / "Contents/Resources/inference-runtime/runtime-index.json"
-        entries = json.loads(index.read_text())
-        for unsupported in (True, 1, 3, None):
-            with self.subTest(unsupported=unsupported):
-                entries[0]["whisperWholeInput"] = unsupported
-                index.write_text(json.dumps(entries))
-                with self.assertRaisesRegex(ValueError, "whole-input capability"):
-                    release.verify_inference_runtime(self.app)
 
 
 if __name__ == "__main__":

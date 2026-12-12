@@ -176,7 +176,7 @@ sources:
 
 ### 文字起こしのジョブ形式と移行
 
-schema 42 では、文字起こしの保存形式 version 4 に加え、`whisperWholeInput` または `reazonSpeechContinuousVad` を指定した version 5 をDBが受け入れます。モードのない version 5 と未知のモードは拒否します。実行できる方式はアプリ側の対応に従います。
+schema 42 では、文字起こしの保存形式 version 4 に加え、`whisperWholeInput` または `reazonSpeechContinuousVad` を指定した version 5 をDBが受け入れます。モードのない version 5 と未知のモードは拒否します。実行できる方式はアプリ側の対応に従います。Whisper のサポート終了後も、`whisperWholeInput` の保存データとジョブ形式は読み取れます（実行はできません）。
 
 schema 41 の既知の LF／CRLF チェックサムとSQL構造を照合し、ジョブ形式の保護トリガーとDBの版を同じトランザクションで更新します。保存済みのジョブ、チェックポイント、解析、削除履歴はそのまま保持します。schema 41 まで対応する旧版で schema 42 の保存先を選ぶと、元データを保持して非対応の案内を表示します。
 

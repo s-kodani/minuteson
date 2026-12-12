@@ -3,7 +3,6 @@
 No model weights are bundled. Upstream archives are checksum checked before
 reading members; the generated runtime index binds every packaged byte.
 """
-import copy
 import hashlib
 import io
 import json
@@ -268,17 +267,7 @@ def catalog(redist_files=None, *, redist_source=None):
         raise ValueError('All required Visual C++ redistributable DLL bytes must be supplied')
     write_native_notices(redist_files, redist_source)
     upstream=mon_model_catalog.compile_target('windows_x86_64')
-    whisper_network=json.loads((ROOT/'app/model-catalog/whisper-network.json').read_text(encoding="utf8"))
-    variants=json.loads((ROOT/'app/model-catalog/whisper-variants.json').read_text(encoding="utf8"))
     choices=[]
-    for variant in variants:
-        network=copy.deepcopy(whisper_network)
-        model_path=f"models/ggml-{variant['name']}.bin"
-        network['files'][0].update(relativePath=model_path,expectedSize=variant['bytes'],expectedHash=variant['sha256'])
-        network['sources'][0].update(relativePath=model_path,url=f"https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-{variant['name']}.bin")
-        vad=json.loads((ROOT/'app/model-catalog/whisper-vad-network.json').read_text(encoding="utf8"))
-        network['files']+=vad['files'];network['sources']+=vad['sources']
-        choices.append(dict(id=f"windows-whisper-194-{variant['name']}",label=f"Whisper {variant['name']}（多言語・CPU／Vulkan）",description=f"Whisper {variant['name']}（多言語）と発話区間検知用のSilero VADを準備します。文字起こしでは利用可能なGPUを使います。",recipe=dict(schemaVersion=4,manifest=dict(schemaVersion=1,engine='whisper.cpp',engineVersion='v1.9.4',modelName=f"Whisper {variant['name']}",modelVersion='5359861c739e955e79d9a303bcbc70fb988958b1',quantization=None,licenseRef='whisper.cpp・OpenAI Whisper・Silero VAD（MIT） ; ライセンス本文と公式のモデルカードはモデルと一緒に保存されます。',target='windows_x86_64',files=network['files']),sources=network['sources'])))
     for choice in upstream:
         if choice['recipe']['manifest']['engine'] not in ('llama.cpp','sherpa-onnx'):
             raise ValueError('unsupported shared model engine')

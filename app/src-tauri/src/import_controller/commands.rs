@@ -21,8 +21,8 @@ pub(crate) async fn select_audio_import(
 ) -> Result<import_controller::Snapshot, mon_contracts::AppError> {
     let result: Result<import_controller::Snapshot, String> = async move {
         require_main_window(&window, "Only the main window can select audio")?;
-        if window.state::<AnalysisController>().model_cleanup_active() {
-            return Err("重複モデルを整理中です。完了後に音声取り込みを開始できます。".into());
+        if let Some(retired) = window.state::<AnalysisController>().model_cleanup_retired() {
+            return Err(mon_admission::model_cleanup::cleanup_blocks_import(retired));
         }
         ImportController::select(&window, path).await
     }
@@ -37,8 +37,8 @@ pub(crate) fn start_audio_import(
 ) -> Result<import_controller::Snapshot, mon_contracts::AppError> {
     let result: Result<import_controller::Snapshot, String> = (|| {
         require_main_window(&window, "Only the main window can import audio")?;
-        if window.state::<AnalysisController>().model_cleanup_active() {
-            return Err("重複モデルを整理中です。完了後に音声取り込みを開始できます。".into());
+        if let Some(retired) = window.state::<AnalysisController>().model_cleanup_retired() {
+            return Err(mon_admission::model_cleanup::cleanup_blocks_import(retired));
         }
         ImportController::start(window.app_handle(), request)
     })();

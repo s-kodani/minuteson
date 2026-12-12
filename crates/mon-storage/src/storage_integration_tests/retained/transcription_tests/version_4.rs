@@ -49,7 +49,7 @@ fn worker() -> Vec<Step> {
                     },
                     Step::WriteFile {
                         path: "{request:directory}/result.json".into(),
-                        text: r#"{"model": {"multilingual": true}, "params": {"model": "{json_request_arg:--model}", "language": "ja", "translate": false}, "transcription": [{"offsets": {"from": 2500, "to": 3000}, "text": "点検日です"}]}"#.into(),
+                        text: super::RESIDENT_RESULT.into(),
                     },
                     reply("done"),
                 ],
@@ -58,39 +58,20 @@ fn worker() -> Vec<Step> {
     }]
 }
 
-pub fn new_jobs_still_freeze_v4_for_whisper_and_reazon_speech() {
-    use mon_models::{engine::asr::BackendBinding, manifest::TRANSDUCER};
+pub fn new_jobs_freeze_v4_for_reazon_speech_and_sense_voice() {
+    use mon_models::manifest::SENSE_VOICE;
 
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().canonicalize().unwrap();
     let (storage, meeting, mut config) = fixture(&root, 124);
-    let whisper = enqueue(
+    let reazon = enqueue(
         &storage,
         &meeting,
-        "whole-test-whisper",
+        "whole-test-reazon",
         config.clone(),
         "standard",
     )
     .unwrap();
-    assert_eq!(whisper.total_units, Some(2));
-    let (spec, checkpoint) = storage.fixed_job_input(&whisper.id).unwrap();
-    assert_eq!(spec.parameters["schemaVersion"], 4);
-    assert_eq!(spec.parameters["residentRuntime"]["engine"], "whisper");
-    assert!(spec.parameters.get("vocabulary").is_none());
-    assert!(spec.parameters["engine"].get("prompt").is_none());
-    assert!(spec.parameters.get("executionMode").is_none() && checkpoint.is_none());
-    storage
-        .finish_job(&whisper.id, 0, "cancelled", None)
-        .unwrap();
-
-    config.backend = Some(BackendBinding {
-        id: TRANSDUCER.into(),
-        files: ["decoder", "joiner", "library", "tokens"]
-            .into_iter()
-            .map(|slot| (slot.to_owned(), config.model.clone()))
-            .collect(),
-    });
-    let reazon = enqueue(&storage, &meeting, "whole-test-reazon", config, "standard").unwrap();
     assert_eq!(reazon.total_units, Some(2));
     let (spec, checkpoint) = storage.fixed_job_input(&reazon.id).unwrap();
     assert_eq!(spec.parameters["schemaVersion"], 4);
@@ -100,6 +81,33 @@ pub fn new_jobs_still_freeze_v4_for_whisper_and_reazon_speech() {
     );
     assert!(spec.parameters.get("vocabulary").is_none());
     assert!(spec.parameters["engine"].get("prompt").is_none());
+    assert!(spec.parameters.get("executionMode").is_none() && checkpoint.is_none());
+    storage
+        .finish_job(&reazon.id, 0, "cancelled", None)
+        .unwrap();
+
+    // SenseVoice keeps the library and tokens only, on the same worker.
+    let backend = config.backend.as_mut().unwrap();
+    backend.id = SENSE_VOICE.into();
+    backend
+        .files
+        .retain(|slot, _| ["library", "tokens"].contains(&slot.as_str()));
+    let sense_voice = enqueue(
+        &storage,
+        &meeting,
+        "whole-test-sense-voice",
+        config,
+        "standard",
+    )
+    .unwrap();
+    assert_eq!(sense_voice.total_units, Some(2));
+    let (spec, checkpoint) = storage.fixed_job_input(&sense_voice.id).unwrap();
+    assert_eq!(spec.parameters["schemaVersion"], 4);
+    assert_eq!(
+        spec.parameters["residentRuntime"]["engine"],
+        "asr-transducer"
+    );
+    assert_eq!(spec.parameters["engine"]["backend"]["id"], SENSE_VOICE);
     assert!(spec.parameters.get("executionMode").is_none() && checkpoint.is_none());
 }
 
@@ -122,20 +130,29 @@ fn assert_original_spec(storage: &Storage, meeting: &str, config: &AsrConfig, jo
     let worker_file = mon_test_worker::executable_bytes();
     let worker = json!({
         "protocol": 1,
-        "engine": "whisper",
-        "name": format!("mon-whisper-worker{}", std::env::consts::EXE_SUFFIX),
+        "engine": "asr-transducer",
+        "name": format!("mon-transducer-worker{}", std::env::consts::EXE_SUFFIX),
         "bytes": worker_file.len(),
         "sha256": mon_core::hash::sha256_hex(&worker_file),
     });
-    let mut parameters = json!({
+    let backend = config.backend.as_ref().unwrap();
+    let parameters = json!({
         "optimizationVersion": 1,
         "residentRuntime": worker,
         "schemaVersion": 4,
         "source": source,
         "engine": {
+            "backend": {
+                "id": backend.id,
+                "files": backend
+                    .files
+                    .iter()
+                    .map(|(slot, file)| (slot.clone(), fingerprint_bytes(file)))
+                    .collect::<serde_json::Map<_, _>>(),
+            },
             "executable": fingerprint_bytes(config.executable.as_ref().unwrap()),
             "model": fingerprint_bytes(&config.model),
-            "vadModel": null,
+            "vadModel": fingerprint_bytes(config.vad_model.as_ref().unwrap()),
             "threads": 1,
             "useGpu": false,
         },
@@ -146,15 +163,12 @@ fn assert_original_spec(storage: &Storage, meeting: &str, config: &AsrConfig, jo
              "windowFirst": 1_888_000, "windowEnd": 1_984_000, "runIndex": 0},
         ],
         "knownInput": known.unwrap(),
-        "recognitionPolicy": "adaptiveRecoveryV3",
+        "recognitionPolicy": "adapterV1",
     });
-    if cfg!(target_os = "macos") {
-        parameters["accelerationPolicy"] = json!("autoMetalV1");
-    }
     let profile = json!({
         "profile": "standard",
-        "engine": "whisper.cpp",
-        "backendId": "whisper.cpp",
+        "engine": "asr",
+        "backendId": backend.id,
         "adapterRevision": 1,
         "modelSha256": config.model.sha256,
         "qualityStatus": "unverified",

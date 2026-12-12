@@ -17,7 +17,7 @@ it. A Nemotron diarization package is checked through the
 [diarization helper](../diarization-helper/README.md), which is also what its jobs
 run.
 
-`tools/mon_inference_runtime.py` builds offline CPU/Metal Whisper and llama
+`tools/mon_inference_runtime.py` builds offline CPU/Metal llama
 workers from the same pinned commits as the existing adapters. It patches only
 model ownership and per-request reset/cleanup around the upstream CLI code.
 Model-specific templates, grammar, sampling, output and bounds still use those
@@ -53,9 +53,9 @@ The pinned sherpa-onnx accepts both settings only through a `cpu:<file>` provide
 string, so the worker writes `extractor-session.config` into the unit directory
 while it creates the extractor and removes it afterwards.
 
-The Whisper, llama, Sherpa and transducer workers and their notices are packaged
+The llama, Sherpa and transducer workers and their notices are packaged
 in `.cache/inference-runtime/package`. Build with CMake on Apple Silicon; optional
-`--whisper-source`, `--llama-source`, `--sherpa-header`, `--sherpa-license` and
+`--llama-source`, `--sherpa-header`, `--sherpa-license` and
 `--onnxruntime-files` arguments permit a completely offline build from
 SHA-checked files. The macOS build hook bundles the package. Developer ID release
 signing reseals each worker and updates the runtime index in the private release
@@ -72,9 +72,9 @@ as `onnxruntime-MIT.txt` and record the commit in `build-info.json`.
 
 ## CPU instruction sets
 
-`tools/mon_windows_workers.py` builds the Windows Whisper and llama workers with
-llama.cpp's `GGML_BACKEND_DL=ON` and `GGML_CPU_ALL_VARIANTS=ON`. Each engine
-ships in a folder of its own, `workers/whisper/` and `workers/llama/`, with the
+`tools/mon_windows_workers.py` builds the Windows llama workers with
+llama.cpp's `GGML_BACKEND_DL=ON` and `GGML_CPU_ALL_VARIANTS=ON`. The engine
+ships in a folder of its own, `workers/llama/`, with the
 engine DLLs, the Visual C++ runtime and one `ggml-cpu-<variant>.dll` per
 instruction set: `x64`, `sse42`, `sandybridge`, `haswell`, `skylakex`,
 `cannonlake`, `cascadelake`, `icelake` and `alderlake`. At start ggml loads the
@@ -142,36 +142,6 @@ top of that file. Use only synthetic audio, matching pinned engine versions,
 and `/usr/bin/time -l` in an environment allowing its resource queries. The test
 records actual load counts, stable worker PIDs, output equality, elapsed time,
 peak RSS and RSS after each unit. Smoke timings are not a controlled benchmark.
-
-## Whisper whole-input worker
-
-The bundled Whisper worker accepts `--mon-whisper-whole-v1` alongside
-`--mon-resident-v1`. The standalone whole-input CMake test builds the same
-implementation. The runtime index records `whisperWholeInput: 2` against the
-digest of each bundled Whisper executable, including the Windows Vulkan
-variant. Release signing refreshes the digest of the signed copy. The
-application's saved resident snapshot continues to record the worker identity
-used by the job. Protocol 1 keeps its original `whisperWholeInput` handshake
-and also negotiates `whisperWholeInputDevice` on the same entry point. The
-new mode reports the initialized device and remaining device memory before
-reading audio. A null `expectedDevice` measures a prefix of up to 60 seconds.
-An infer request with a fixed identity requires an exact match before reading
-the complete input. The fixed whisper.cpp/ggml sources receive read-only
-accessors for the initialized backend. The accessors use the Vulkan physical
-device and the actual Metal device instead of GPU names or enumeration order.
-
-The macOS and Windows package builders verify both entry points before
-packaging. The Windows Vulkan handshake runs when the system loader is
-available. Verify inference on a device with a Vulkan driver by setting
-`MON_WHISPER_WHOLE_MODEL`, `MON_WHISPER_WHOLE_AUDIO` (a short synthetic mono
-PCM16 16 kHz WAV), and
-`MON_WHISPER_WHOLE_BACKEND=vulkan`, then running
-`python -X utf8 tests/check_whisper_whole.py <mon-whisper-vulkan-worker.exe>`.
-Record the device and driver version along with the model, worker, and audio
-digests. The same test accepts `cpu` and `metal` for those builds. These
-checks exercise the runtime. A job uses the whole input only when
-`transcription/whisper_whole_job/admission.rs` admits it; other Whisper jobs
-process the input in windows.
 
 ## Minutes token counting and prefix reuse
 

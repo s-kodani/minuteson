@@ -219,12 +219,9 @@ impl AnalysisController {
             controller
                 .reserve_recording(&app.state::<Storage>())
                 .map_err(|refusal| match refusal {
-                    RecordingRefusal::ModelCleanupActive => mon_contracts::AppError {
-                        code: "recording_model_cleanup_not_started".into(),
-                        message: "重複モデルを整理中です。録音は開始していません。整理が完了してから再試行してください。".into(),
-                        operation_id: None,
-                        retry_disposition: mon_contracts::RetryDisposition::NotStarted,
-                    },
+                    RecordingRefusal::ModelCleanupActive { retired } => {
+                        model_cleanup::recording_refusal(retired)
+                    }
                     RecordingRefusal::Refused(message) => message.into(),
                 })
         })();

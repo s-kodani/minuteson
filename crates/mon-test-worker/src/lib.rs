@@ -12,7 +12,8 @@
 //! - `{arg:OPTION}` (`{json_arg:OPTION}` escaped for a JSON string), the argument after
 //!   `OPTION`, or with `OPTION` ending in `=` the rest of the argument `OPTION...`;
 //! - `{span_us:FIRST,END}`, the microseconds between the 16 kHz frames after the options
-//!   `FIRST` and `END`;
+//!   `FIRST` and `END`, and `{request_span_us:FIRST,END}`, the same for the `args` of the JSON
+//!   request;
 //! - `{request:FIELD}` and `{request_arg:OPTION}`, a field of the JSON request that
 //!   [`Step::ReadRequest`] or [`Step::JsonLines`] read, and the value after `OPTION` in its
 //!   `args` (`{json_request_arg:OPTION}` escaped for a JSON string);
@@ -376,6 +377,12 @@ impl Context {
                     .and_then(|frame| frame.parse().ok())
                     .unwrap_or_default()
             };
+            let (first, end) = options.split_once(',').unwrap_or((options, ""));
+            ((frame(end) - frame(first)) * 1_000_000 / 16_000).to_string()
+        });
+        value = Self::named(&value, "request_span_us", |options| {
+            let frame =
+                |option: &str| -> i64 { self.request_arg(option).parse().unwrap_or_default() };
             let (first, end) = options.split_once(',').unwrap_or((options, ""));
             ((frame(end) - frame(first)) * 1_000_000 / 16_000).to_string()
         });

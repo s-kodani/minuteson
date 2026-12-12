@@ -1,8 +1,7 @@
 //! Native transducer adapter. The worker emits the common ASR result contract.
 use super::{
-    asr,
+    asr::{self, AsrConfig, Segment},
     input::Input,
-    whisper::{AsrConfig, Segment},
 };
 use crate::local_engine::{OwnedCommand, StableFile};
 use serde::Deserialize;
@@ -204,6 +203,14 @@ pub(super) fn engine_args(c: &mut std::process::Command, config: &AsrConfig) -> 
         .arg(config.threads.to_string());
     for (key, file) in &backend.files {
         c.arg(format!("--{key}")).arg(&file.path);
+    }
+    if backend.id == asr::SENSE_VOICE {
+        // The model detects the language of each utterance. Punctuation and
+        // number formatting (ITN) are part of the transcript text.
+        c.arg("--sense-voice-language")
+            .arg("auto")
+            .arg("--sense-voice-itn")
+            .arg("1");
     }
     let vad = config.vad_options.unwrap_or_default();
     if vad.enabled && config.vad_model.is_none() {
