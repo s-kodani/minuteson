@@ -33,6 +33,34 @@ const DECODE_SECONDS: u64 = 15;
 const SILERO_SHA: &str = "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6";
 const CAPABILITY: &str = "continuous_vad_v1";
 
+// The model files that the continuous VAD is certified for. Changing a model's
+// version (for example SenseVoice Small 2024-07-17 to 2025-09-09) or the
+// sherpa-onnx version changes these hashes together with `model-definitions.json`
+// (regenerate the catalogs with `tools/mon_model_catalog.py`), the library hashes
+// below and `model-license-policy.json`; the certification needs a new check on real
+// models (`tests/check_transducer_segments.py` and the ignored real-model tests).
+const REAZON_MODEL_SHA: &str = "2c7bd08a8a99f9ddd0d9e458456577b1f6279214e51426f114f9eced44c54e1d";
+const REAZON_ASSET_SHAS: &[(&str, &str)] = &[
+    (
+        "decoder",
+        "58b18211ae06265466bfa17172dab574df94f76c8bcb61a3640c28ba860e4124",
+    ),
+    (
+        "joiner",
+        "49cc7ea1d3d35a40a27442db5e89996da64bf0e683a903dce76e99e57a12e4de",
+    ),
+    (
+        "tokens",
+        "2c3ac659818a48a0c04010e0593bbc4d7c8a24a054340b01131499c05fd52def",
+    ),
+];
+const SENSE_VOICE_MODEL_SHA: &str =
+    "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51";
+const SENSE_VOICE_ASSET_SHAS: &[(&str, &str)] = &[(
+    "tokens",
+    "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc",
+)];
+
 pub(super) fn certified(
     engine: &AsrConfig,
     runtime: &Snapshot,
@@ -69,30 +97,8 @@ pub(super) fn certified(
         false
     };
     let (model, assets): (&str, &[(&str, &str)]) = match backend.id.as_str() {
-        asr::TRANSDUCER => (
-            "2c7bd08a8a99f9ddd0d9e458456577b1f6279214e51426f114f9eced44c54e1d",
-            &[
-                (
-                    "decoder",
-                    "58b18211ae06265466bfa17172dab574df94f76c8bcb61a3640c28ba860e4124",
-                ),
-                (
-                    "joiner",
-                    "49cc7ea1d3d35a40a27442db5e89996da64bf0e683a903dce76e99e57a12e4de",
-                ),
-                (
-                    "tokens",
-                    "2c3ac659818a48a0c04010e0593bbc4d7c8a24a054340b01131499c05fd52def",
-                ),
-            ],
-        ),
-        asr::SENSE_VOICE => (
-            "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51",
-            &[(
-                "tokens",
-                "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc",
-            )],
-        ),
+        asr::TRANSDUCER => (REAZON_MODEL_SHA, REAZON_ASSET_SHAS),
+        asr::SENSE_VOICE => (SENSE_VOICE_MODEL_SHA, SENSE_VOICE_ASSET_SHAS),
         _ => return false,
     };
     library_matches

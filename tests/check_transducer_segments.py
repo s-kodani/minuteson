@@ -105,6 +105,9 @@ def main(worker, library):
         assert output["backendId"] == "sherpa-onnx-sense-voice"
         assert sorted(output["models"]) == ["library", "model", "tokens"]
         assert [segment["text"] for segment in output["segments"]] == [SENSE_VOICE_TEXT], output["segments"]
+        # SenseVoice gets no silence around its input: its first token, stamped 0.1 s into
+        # the input, stays at 0.1 s. With the 2 s lead of ReazonSpeech it would move to 0.
+        assert output["tokens"][0]["startUs"] == 100000, output["tokens"][:2]
 
 
 if __name__ == "__main__":

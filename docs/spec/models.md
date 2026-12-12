@@ -84,7 +84,7 @@ FunAudioLLMのSenseVoice Smallを、sherpa-onnxの常駐ワーカーでCPU実行
 | 対応言語 | 日本語・英語・中国語・韓国語・広東語。言語は音声から自動で判定し、利用者は指定しない。短い雑音が別の言語として認識されることがある |
 | 句読点 | 認識結果に付ける（ITNを使う）。日本語の文字どうしの間の空白は取り除く |
 | 空の結果 | 空または空白だけの認識結果は発言にしない |
-| 区切り | 音声区間検出（Silero VAD）を使う従来の窓方式（保存形式 version 4）で実行する |
+| 区切り | ReazonSpeechと同じ共通のワーカーと音声区間検出（Silero VAD）で実行する。ReazonSpeechと違い、認識の入力に無音を足さない |
 | 利用条件 | FunASR Model License v1.1。出典と作者の表示、モデル名の保持が必要。原文とモデルカードはモデルの通知としてクレジットに表示する |
 
 Whisperのサポートは終了しました。更新後、Whisperを選んでいた設定は未導入の状態になり、「文字起こしモデルが未導入です」の案内を表示します。SenseVoice Smallは自動で取得せず、モデル準備から導入して選びます。導入済みのWhisperのモデルデータは、起動後の自動整理で削除します。Whisperで文字起こしした過去の会議は、閲覧・編集・コピー・話者分離を引き続き使えます。更新時に実行中・一時停止中だったWhisperのジョブは再開できず、現在のモデル設定で新しい処理を開始するよう案内します。
@@ -134,6 +134,7 @@ Whisperのサポートは終了しました。更新後、Whisperを選んでい
 ASRは共通の`AsrAdapter`へ登録し、選択・準備・取消・チェックポイント・結果公開を共有します。バックエンドはビルド時に登録し、モデル名によるUIやジョブ分岐を追加しません。
 
 - 既存バックエンドへのモデル追加は`model-definitions.json`に固定出典・容量・SHAを定義し、`python3 tools/mon_model_catalog.py`でプラットフォームカタログを再生成します。
+- モデルや sherpa-onnx の版を変えるときは、`model-definitions.json`（取得元・容量・SHA）、`model-license-policy.json`と通知、連続VADの認定ハッシュ（`reazon_continuous.rs`の定数）を一緒に更新し、実モデルで再検証します。SenseVoice Smallの版（2024-07-17→2025-09-09）もこの手順で変えます。
 - 新バックエンドはID・revision・worker・必須スロット・GPU/VAD能力・入力上限・辞書方式を宣言し、入力検証・推論・共通Segmentへの変換を実装します。
 - モデルの役割・全構成を検査します。モデル本体は`asr`、付属資材は`asr_asset`、実行依存は`runtime_library`を使います。推論は常駐ワーカーが行うため、`executable`は定義しません。
 - ReazonSpeechは登録した表記を復号時のヒントに使います。Apple Silicon の macOS と Windows x64 では、確認済みの軽量版（int8-fp32）・Silero VAD・CPU ランタイムで連続 VAD を使い、1回の復号は最大15秒です。従来方式（version 4）は最大30秒の復号区間を使います。

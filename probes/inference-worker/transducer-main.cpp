@@ -18,6 +18,18 @@ static std::string model_key;
 // transducer needs encoder, decoder and joiner. The rest of the path is shared.
 static bool sense_voice = false;
 
+// ReazonSpeech writes its first token at the start of its input, however late
+// the speech begins, and conditions every later token on it. When the input
+// starts within speech, that first token is often wrong and the sentences before
+// the one it belongs to are dropped (#397: 556 of 5263 characters lost on FLEURS
+// ja; 114 when the same speech is decoded with silence before it). A recognition
+// therefore gets silence in front of and behind its input, and the token times
+// are shifted back, so recordings and utterance times do not change. A model
+// without this property (SenseVoice) sets both to 0 where it is created in prepare().
+// transducer-test-library.cpp stamps its tokens for the same lead.
+struct InputPadding { int lead, tail; };
+static InputPadding input_padding{2*16000, 16000/2};
+
 static void prepare(const std::map<std::string,std::string> &o, float vad_buffer_seconds) {
     load(o.at("--library"));
     auto stable=o;
@@ -27,6 +39,8 @@ static void prepare(const std::map<std::string,std::string> &o, float vad_buffer
     if (!recognizer) {
         SherpaOnnxOfflineRecognizerConfig c{};
         sense_voice=o.count("--sense-voice-itn")!=0;
+        // Only ReazonSpeech gets the silence (#397). SenseVoice decodes its input as it is.
+        input_padding=sense_voice?InputPadding{0,0}:InputPadding{2*16000,16000/2};
         if (sense_voice) {
             c.model_config.sense_voice.model=o.at("--model").c_str();
             c.model_config.sense_voice.language=o.at("--sense-voice-language").c_str();
@@ -60,18 +74,6 @@ static void prepare(const std::map<std::string,std::string> &o, float vad_buffer
         fprintf(stderr,"mon_model_load: asr-transducer=1\n");
     }
 }
-
-// ReazonSpeech writes its first token at the start of its input, however late
-// the speech begins, and conditions every later token on it. When the input
-// starts within speech, that first token is often wrong and the sentences before
-// the one it belongs to are dropped (#397: 556 of 5263 characters lost on FLEURS
-// ja; 114 when the same speech is decoded with silence before it). A recognition
-// therefore gets silence in front of and behind its input, and the token times
-// are shifted back, so recordings and utterance times do not change. A model
-// without this property sets both to 0 where it is created in prepare().
-// transducer-test-library.cpp stamps its tokens for the same lead.
-struct InputPadding { int lead, tail; };
-static InputPadding input_padding{2*16000, 16000/2};
 
 // With `split`, the result is cut into several segments at a gap of 0.5 s between
 // token times and after 10 s. Without it, the whole input is one segment. The
