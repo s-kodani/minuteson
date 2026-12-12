@@ -195,6 +195,8 @@ make build-rust-tests
 
 `make test-rust-quick`は、環境変数`TAURI_CONFIG`がない場合に配布用リソースの準備を無効にする値を設定します。ほかのMakeターゲット、直接の`cargo`、`tauri dev`はこの値を設定しません。同じビルド先で`TAURI_CONFIG`の有無や値を切り替えると、`mon-desktop`が作り直されます。続けて実行する場合は同じ値を環境変数に設定してください。
 
+macOSで`make test-rust-heavy`や`make test-rust`（全件）を実行するときは、先に`app/build-macos.sh`で配布資材を作ります。画面、依存通知文、推論ワーカー、録音ヘルパー、話者分離のヘルパーが対象です（[macOSのビルド](build-macos.md)）。資材がないと、`mon-desktop`のbuild.rsが[`tauri.macos.conf.json`](../../app/src-tauri/tauri.macos.conf.json)のリソース（`probes/diarization-helper/.build/mon-diarization-helper`など）を見つけられず、ビルドで失敗します。`make test-rust-quick`は上の`TAURI_CONFIG`でリソースを無効にするため、この準備は要りません。
+
 `make check`はPython・Rust・画面・ブラウザー・Swift録音プローブ・専用連携をまとめて実行します。実マイク録音の品質評価とは別です。
 
 ## Windowsのネイティブ検査
