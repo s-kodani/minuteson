@@ -15,15 +15,19 @@ constexpr Speech speech[] = {{1600, 14 * 16000}, {15 * 16000 + 8000, 29 * 16000}
 int32_t fed = 0, popped = 0, ready = 0;
 
 // "a" is stamped at the start long before the next token, "d" follows a pause of
-// 0.8 s, and the tokens from "d" on run for more than 10 s without a pause.
+// 0.8 s, and the tokens from "d" on run for more than 10 s without a pause. Like
+// the real model, it stamps the first token at the start of its input and the
+// rest after the 2 s of silence that the worker puts in front of the speech
+// (decode_lead in transducer-main.cpp).
+constexpr float lead = 2.0f;
 std::vector<float> times;
 std::vector<const char *> tokens;
 void fill_tokens() {
     if (!times.empty()) return;
-    times = {0.0f, 2.0f, 2.2f, 3.0f};
+    times = {0.0f, lead + 2.0f, lead + 2.2f, lead + 3.0f};
     tokens = {"a", "b", "c", "d"};
     for (int i = 1; i <= 26; ++i) {
-        times.push_back(3.0f + 0.4f * i);
+        times.push_back(lead + 3.0f + 0.4f * i);
         tokens.push_back("e");
     }
 }

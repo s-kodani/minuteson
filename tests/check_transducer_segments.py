@@ -50,6 +50,12 @@ def windowed(worker, library, directory, audio, sense_voice=False):
     return json.loads(output.read_text(encoding="utf-8"))
 
 
+def lead_removed(tokens):
+    """The fake model stamps its tokens after the 2 s of silence that the worker adds before the speech."""
+    # "a" is at the start of the input and "b" 2.0 s after it, as without the silence.
+    assert tokens[1]["startUs"] - tokens[0]["startUs"] == 2_000_000, tokens[:2]
+
+
 def main(worker, library):
     with tempfile.TemporaryDirectory() as temporary:
         directory = Path(temporary).resolve()
@@ -72,6 +78,7 @@ def main(worker, library):
         assert output["backendId"] == "sherpa-onnx-transducer"
         assert sorted(output["models"]) == ["decoder", "joiner", "library", "model", "tokens"]
         segments = output["segments"]
+        lead_removed(output["tokens"])
         parts = ["a", "bc", "d" + "e" * 24, "ee"]
         assert [segment["text"] for segment in segments] == parts * 2, segments
 
