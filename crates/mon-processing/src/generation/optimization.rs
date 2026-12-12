@@ -318,7 +318,9 @@ pub(super) fn fits(system: &str, prompt: &str) -> Option<bool> {
                     .is_some_and(|n| n <= c.engine.context_tokens),
             ),
             Err(e) => {
-                c.error = Some(e);
+                // Keep the first failure: later requests to a worker that
+                // already failed only report that it stopped.
+                c.error.get_or_insert(e);
                 Some(false)
             }
         }

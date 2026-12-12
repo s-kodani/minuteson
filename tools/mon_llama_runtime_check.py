@@ -138,8 +138,9 @@ def prepare(choice, destination, fetch, models, metrics=None):
                         shutil.copyfileobj(data, target)
                 verify(output, file['expectedSize'], file['expectedHash'], metrics); output.chmod(0o700)
                 if file['role'] == 'executable': executable = output
-    if executable is None or model is None:
-        raise ValueError('representative executable or model missing')
+    # The packages hold weights and notices; only an older recipe carries a program.
+    if model is None:
+        raise ValueError('representative model missing')
     return executable, model
 
 
@@ -174,36 +175,44 @@ def check(choice, root, fetch, models, worker, metal, metrics=None):
     metrics['stage'] = 'preparation'
     started = time.monotonic()
     try:
-        executable,model=prepare(choice,root,fetch,models,metrics)
+        _,model=prepare(choice,root,fetch,models,metrics)
     finally:
         metrics['preparationSeconds'] = time.monotonic() - started
     family=choice['id'];qwen3='qwen3-' in family or 'qwen35-' in family
     env={k:v for k,v in os.environ.items() if k.upper() in ('SYSTEMROOT','WINDIR','TEMP','TMP','HOME','TMPDIR')}
     if os.name!='nt':env['PATH']='/usr/bin:/bin'
-    directory=root/'direct';args=inputs(directory,model,qwen3,metal)
-    with measured(metrics, 'direct'):
-        with (directory/'result.json').open('wb') as out,(directory/'stderr.log').open('wb') as log:
-            command=[str(executable),*args]
-            if sys.platform=='darwin':command=['/usr/bin/time','-l',*command]
-            subprocess.run(command,cwd=directory,env=env,stdout=out,stderr=log,check=True,timeout=180)
-        result(directory/'result.json',True)
-        if metal:
-            diagnostics=(directory/'stderr.log').read_text(errors='replace')
-            if not re.search(r'offloaded [1-9][0-9]*/[1-9][0-9]* layers to GPU',diagnostics):raise ValueError('Metal execution was not observed')
-    requests=[dict(protocol=1,id=1,op='init')]
-    for index,expected in enumerate((True,False,True),2):
-        directory=root/('resident-'+str(index));args=inputs(directory,model,qwen3,metal,expected)
-        requests.append(dict(protocol=1,id=index,op='infer',kind='llama',args=args,directory=str(directory),stdout='result.json',stderr='stderr.log'))
-    requests.append(dict(protocol=1,id=0,op='shutdown'))
-    with measured(metrics, 'resident'):
-        completed=subprocess.run([str(worker),'--mon-resident-v1'],input=''.join(json.dumps(r)+'\n' for r in requests).encode(),stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,timeout=540,check=True)
+    def requests(indexes, directories):
+        rows=[dict(protocol=1,id=1,op='init')]
+        for index,expected in indexes:
+            directory=directories(index);args=inputs(directory,model,qwen3,metal,expected)
+            rows.append(dict(protocol=1,id=index,op='infer',kind='llama',args=args,directory=str(directory),stdout='result.json',stderr='stderr.log'))
+        rows.append(dict(protocol=1,id=0,op='shutdown'))
+        return rows
+    def serve(rows, timeout, measured_memory=False):
+        command=[str(worker),'--mon-resident-v1']
+        if measured_memory and sys.platform=='darwin':command=['/usr/bin/time','-l',*command]
+        completed=subprocess.run(command,input=''.join(json.dumps(r)+'\n' for r in rows).encode(),stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,timeout=timeout,check=True)
         replies=[json.loads(row) for row in completed.stdout.splitlines()]
-        if any(r['op']=='error' for r in replies) or [r['id'] for r in replies if r['op']=='done'] != [2,3,4]:raise ValueError('resident protocol did not complete every request')
-        for index,expected in enumerate((True,False,True),2):result(root/('resident-'+str(index))/'result.json',expected)
-        if metal:
-            diagnostics='\n'.join((root/('resident-'+str(i))/'stderr.log').read_text(errors='replace') for i in (2,3,4))
-            if not re.search(r'offloaded [1-9][0-9]*/[1-9][0-9]* layers to GPU',diagnostics):raise ValueError('resident Metal execution was not observed')
-    peak=re.search(r'(\d+)\s+maximum resident set size',(root/'direct/stderr.log').read_text(errors='replace'))
+        expected_ids=[r['id'] for r in rows if r['op']=='infer']
+        if any(r['op']=='error' for r in replies) or [r['id'] for r in replies if r['op']=='done'] != expected_ids:raise ValueError('resident protocol did not complete every request')
+        return completed
+    def offloaded(*logs):
+        diagnostics='\n'.join(log.read_text(errors='replace') for log in logs)
+        return re.search(r'offloaded [1-9][0-9]*/[1-9][0-9]* layers to GPU',diagnostics)
+    # The standalone llama.cpp program is no longer shipped. "Direct" is one
+    # request in a freshly started resident worker: the cold start the product
+    # performs, with its peak memory measured where the platform reports it.
+    with measured(metrics, 'direct'):
+        directory=root/'direct'
+        completed=serve(requests([(2,True)],lambda index:directory),180,True)
+        result(directory/'result.json',True)
+        if metal and not offloaded(directory/'stderr.log'):raise ValueError('Metal execution was not observed')
+    with measured(metrics, 'resident'):
+        indexes=list(enumerate((True,False,True),2))
+        serve(requests(indexes,lambda index:root/('resident-'+str(index))),540)
+        for index,expected in indexes:result(root/('resident-'+str(index))/'result.json',expected)
+        if metal and not offloaded(*(root/('resident-'+str(i))/'stderr.log' for i,_ in indexes)):raise ValueError('resident Metal execution was not observed')
+    peak=re.search(r'(\d+)\s+maximum resident set size',completed.stderr.decode(errors='replace'))
     return dict(choice=family,engineVersion=choice['recipe']['manifest']['engineVersion'],backend='metal' if metal else 'cpu',directSeconds=metrics['phaseSeconds']['direct'],directPeakRssBytes=int(peak[1]) if peak else None,residentThreeRequestsSeconds=metrics['phaseSeconds']['resident'],modelSha256=next(f['expectedHash'] for f in choice['recipe']['manifest']['files'] if f['role']=='llm'))
 
 

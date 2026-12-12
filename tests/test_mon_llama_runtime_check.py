@@ -36,27 +36,30 @@ class NativeOutputTests(unittest.TestCase):
                 native.result(path, True)
 
     def test_direct_and_all_three_resident_results_are_required(self):
+        # Both the cold-start run and the three-request run go through the worker.
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             model = root / 'model.gguf'; model.write_bytes(b'synthetic')
             choice = dict(id='llama-b11533-qwen3-4b-q4km', recipe=dict(manifest=dict(
                 engineVersion='b12658', files=[dict(role='llm', expectedHash='model-sha')])) )
+            runs = []
             def run(arguments, **kwargs):
-                if 'input' not in kwargs:
-                    kwargs['stdout'].write(b'{"ok":true}')
-                    return subprocess.CompletedProcess(arguments, 0)
                 requests = [json.loads(row) for row in kwargs['input'].splitlines()]
                 infer = [request for request in requests if request['op'] == 'infer']
-                self.assertEqual([request['id'] for request in infer], [2, 3, 4])
+                runs.append([request['id'] for request in infer])
                 self.assertEqual(requests[0]['op'], 'init')
                 self.assertEqual(requests[-1]['op'], 'shutdown')
-                for request, expected in zip(infer, (True, False, True)):
-                    (Path(request['directory']) / 'result.json').write_text(json.dumps({'ok': expected}))
+                self.assertEqual(arguments[-2:], [str(root / 'worker'), '--mon-resident-v1'])
+                expected = (True,) if len(runs) == 1 else (True, False, True)
+                for request, ok in zip(infer, expected):
+                    (Path(request['directory']) / 'result.json').write_text(json.dumps({'ok': ok}))
                 return subprocess.CompletedProcess(arguments, 0, stdout=b'\n'.join(
-                    json.dumps({'id': request['id'], 'op': 'done'}).encode() for request in infer))
-            with patch.object(native, 'prepare', return_value=(root / 'cli', model)), \
+                    json.dumps({'id': request['id'], 'op': 'done'}).encode() for request in infer),
+                    stderr=b'  4096  maximum resident set size\n')
+            with patch.object(native, 'prepare', return_value=(None, model)), \
                     patch.object(native.subprocess, 'run', side_effect=run):
                 report = native.check(choice, root, None, None, root / 'worker', False)
+            self.assertEqual(runs, [[2], [2, 3, 4]])
             self.assertEqual(report['engineVersion'], 'b12658')
             self.assertEqual(report['modelSha256'], 'model-sha')
             self.assertGreaterEqual(report['directSeconds'], 0)
@@ -159,6 +162,28 @@ class NativeArchiveTests(unittest.TestCase):
         again.mkdir()
         native.prepare(self.choice(), again, fetch, None)
         self.assertEqual(fetch.acquire.call_count, 4)
+
+    def test_weights_only_package_is_prepared_without_a_program(self):
+        choice = self.choice()
+        choice['recipe']['manifest']['files'] = choice['recipe']['manifest']['files'][2:]
+        choice['recipe']['sources'] = choice['recipe']['sources'][2:]
+        fetch = self.fetch()
+        executable, model = native.prepare(choice, self.destination, fetch, None)
+        self.assertIsNone(executable)
+        self.assertEqual(model, self.weights)
+        self.assertEqual(fetch.acquire.call_count, 1)
+        with self.assertRaisesRegex(ValueError, 'model missing'):
+            native.prepare(dict(id=choice['id'], recipe=dict(manifest=dict(files=[]), sources=[])),
+                           self.destination, fetch, None)
+
+    def test_reviewed_catalog_representatives_are_weights_only_packages(self):
+        # The check must follow the shipped definitions, which hold no program.
+        catalog = json.loads((ROOT / 'app/model-catalog/macos.json').read_text(encoding='utf8'))
+        for ident in native.REPRESENTATIVES:
+            choice = next(c for c in catalog if c['id'] == ident)
+            roles = {f['role'] for f in choice['recipe']['manifest']['files']}
+            self.assertIn('llm', roles)
+            self.assertFalse(roles & {'executable', 'runtime_library'})
 
     def test_changed_expected_hash_is_not_reused_for_the_same_url(self):
         choice = self.choice()

@@ -90,5 +90,17 @@ test("all Windows model choices from the native IPC pass the production frontend
   assert.ok(titanet);
   assert.equal(titanet.review.manifest.files.find(file => file.role === "speaker_embedding")?.expectedHash,
     "ad4a1802485d8b34c722d2a9d04249662f2ece5d28a7a039063ca22f515a789e");
-  for (const choice of choices) assert.ok(choice.review.bundledBytes! > 0);
+  // Only packages that load native libraries (speaker diarization and the
+  // transducer ASR) take them from the bundled archive. Whisper and llama.cpp
+  // run in the resident workers, so their packages hold weights and notices only
+  // and have no archive bytes to count.
+  for (const choice of choices) {
+    const engine = choice.review.manifest.engine;
+    const libraries = choice.review.manifest.files.some(file => file.role === "runtime_library" || file.role === "executable");
+    const bundled = choice.review.sources.some(source => source.url === bundledWindowsSource);
+    assert.equal(libraries, engine === "sherpa-onnx" || engine === "asr", choice.id);
+    assert.equal(bundled, libraries, choice.id);
+    if (bundled) assert.ok(choice.review.bundledBytes! > 0, choice.id);
+    else assert.equal(choice.review.bundledBytes, undefined, choice.id);
+  }
 });
