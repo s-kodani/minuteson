@@ -8,6 +8,32 @@ use std::process::ExitStatus;
 #[cfg(windows)]
 pub const KILLED_EXIT_CODE: u32 = 0x4B49_4C4C;
 
+/// Run `rewrite`, which rewrites `path` without changing its length, then make
+/// the change visible through the modification time. The checks under test
+/// compare the identity, length and modification time, and NTFS stamps the
+/// time only on the system clock tick (1 to 15.6 ms), so a rewrite made soon
+/// after the file was written can land in the same tick and keep the old time.
+/// Move the time two seconds before the original instead of waiting for the
+/// clock, which would depend on timing.
+pub fn rewrite_with_distinct_modified(path: &Path, rewrite: impl FnOnce()) {
+    let before = std::fs::metadata(path).unwrap().modified().unwrap();
+    rewrite();
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_times(
+            std::fs::FileTimes::new().set_modified(before - std::time::Duration::from_secs(2)),
+        )
+        .unwrap();
+    assert_ne!(
+        std::fs::metadata(path).unwrap().modified().unwrap(),
+        before,
+        "{}",
+        path.display()
+    );
+}
+
 /// The physical path of a temporary directory. Windows paths stay ordinary absolute paths: the
 /// product never receives the `\?\` form that `canonicalize` produces there, and a test that
 /// compares paths would otherwise differ only by that prefix.

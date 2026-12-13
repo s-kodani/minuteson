@@ -215,7 +215,11 @@ fn canonical_playback_reuses_unchanged_wav_and_hashes_same_size_edits() {
 
     let mut bytes = std::fs::read(&path).unwrap();
     *bytes.last_mut().unwrap() ^= 1;
-    std::fs::write(&path, bytes).unwrap();
+    // The verified-audio reuse keys on the modification time, so a same-length
+    // edit must not share the original's clock tick.
+    mon_native::test_support::rewrite_with_distinct_modified(&path, || {
+        std::fs::write(&path, &bytes).unwrap()
+    });
     let error = prepare().err().unwrap();
     assert!(error.contains("ハッシュ"));
 }

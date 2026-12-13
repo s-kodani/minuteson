@@ -732,7 +732,9 @@ fn source_database_same_inode_rewrite_link_and_permissions_are_rejected() {
                 let bytes = std::fs::read(&path).unwrap();
                 // SQLite's cached logical rows may remain unchanged. The native
                 // source file itself was touched outside the held write fence.
-                std::fs::write(&path, bytes).unwrap();
+                mon_native::test_support::rewrite_with_distinct_modified(&path, || {
+                    std::fs::write(&path, &bytes).unwrap()
+                });
             }
             "hardlink" => {
                 std::fs::hard_link(&path, f.storage.root.join("foreign-db-link")).unwrap()
