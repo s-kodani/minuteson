@@ -21,7 +21,9 @@ fn snapshot_drop_rechecks_source_binding_even_when_cancelled_before_source_verif
             }
             "rewrite" => {
                 let bytes = std::fs::read(&path).unwrap();
-                std::fs::write(&path, bytes).unwrap();
+                mon_native::test_support::rewrite_with_distinct_modified(&path, || {
+                    std::fs::write(&path, &bytes).unwrap()
+                });
             }
             "root" => {
                 if !mon_native::test_support::rename_substitution(

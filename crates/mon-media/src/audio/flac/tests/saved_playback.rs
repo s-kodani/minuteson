@@ -48,7 +48,10 @@ fn saved_flac_checks_packet_crc_size_and_later_mutation() {
     let mut audio = saved(&path, info.size, &info.sha256).unwrap();
     let mut bytes = std::fs::read(&path).unwrap();
     *bytes.last_mut().unwrap() ^= 1;
-    std::fs::write(&path, &bytes).unwrap();
+    // Only the modification time tells this same-length edit from the original.
+    mon_native::test_support::rewrite_with_distinct_modified(&path, || {
+        std::fs::write(&path, &bytes).unwrap()
+    });
     assert!(audio.read_frames(0, 1).is_err());
     // An unread damaged packet is detected when reached, not by a full scan
     // before playback. Source publication and AI retain whole-file validation.

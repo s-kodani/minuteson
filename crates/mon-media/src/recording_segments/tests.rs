@@ -509,7 +509,9 @@ fn changed_leaf_link_permissions_or_fifo_cannot_be_replayed_or_block_reader() {
             let saved = fixture.root.path().join("original");
             let bytes = std::fs::read(&path).unwrap();
             match kind {
-                "modify" => write(&path, &bytes),
+                "modify" => mon_native::test_support::rewrite_with_distinct_modified(&path, || {
+                    write(&path, &bytes)
+                }),
                 "replace" | "symlink" | "fifo" => {
                     std::fs::rename(&path, &saved).unwrap();
                     if kind == "replace" {
@@ -569,10 +571,11 @@ fn cancellation_and_raw_mutation_cannot_publish_flac_or_turn_prefix_into_closed_
             .unwrap();
     assert!(!error.published);
     assert!(!output.exists());
-    write(
-        &fixture.root.path().join(fixture.lane.name_at(1, "caf")),
-        &caf(32000),
-    );
+    // Segment 1 already holds exactly these bytes: only its time can differ.
+    let segment = fixture.root.path().join(fixture.lane.name_at(1, "caf"));
+    mon_native::test_support::rewrite_with_distinct_modified(&segment, || {
+        write(&segment, &caf(32000))
+    });
     assert!(source.read_frames(0, 1).is_err());
     assert!(
         crate::audio::flac::write_segment(&mut source, 0, 34_000, &output, &check, &|_| {})
