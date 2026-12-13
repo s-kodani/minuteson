@@ -13,8 +13,10 @@ pub const KILLED_EXIT_CODE: u32 = 0x4B49_4C4C;
 /// compare the identity, length and modification time, and NTFS stamps the
 /// time only on the system clock tick (1 to 15.6 ms), so a rewrite made soon
 /// after the file was written can land in the same tick and keep the old time.
-/// Move the time two seconds before the original instead of waiting for the
-/// clock, which would depend on timing.
+/// Move the time two seconds after the original instead of waiting for the
+/// clock, which would depend on timing. Never move it earlier: on macOS (APFS)
+/// a modified time before the creation time also moves the creation time back,
+/// which changes the file identity that callers compare.
 pub fn rewrite_with_distinct_modified(path: &Path, rewrite: impl FnOnce()) {
     let before = std::fs::metadata(path).unwrap().modified().unwrap();
     rewrite();
@@ -23,7 +25,7 @@ pub fn rewrite_with_distinct_modified(path: &Path, rewrite: impl FnOnce()) {
         .open(path)
         .unwrap()
         .set_times(
-            std::fs::FileTimes::new().set_modified(before - std::time::Duration::from_secs(2)),
+            std::fs::FileTimes::new().set_modified(before + std::time::Duration::from_secs(2)),
         )
         .unwrap();
     assert_ne!(
