@@ -72,7 +72,7 @@ MSIXの署名準備処理が生成する`検証手順.md`を使い、今回の�
 
 正式配布物を作るときは、許可された対象コミットの40桁の完全SHAを控え、Actionsの**Release candidate → Run workflow**でブランチに`main`を選んで`source_sha`に入力する。開始時のmainと入力が一致した実行の成功を確認し、サマリーから同じ成果物を取得して検証する。既存のMain build由来の候補や進行中の下書きは、記録済みのSHAと実行・成果物の識別子を維持して扱う。
 
-Main build は配布物を作らない。下書きへの添付には Release candidate（`source_sha` に完全SHA）を使う。対象のコミットを変えるときは、新しいコミットで Release candidate をやり直し、下書きの `target_commitish` を `tag_name` と一緒に更新する（API の PATCH では `tag_name` も送る）。
+Main build は配布物を作らない。下書きへの添付には Release candidate（`source_sha` に完全SHA）を使う。対象のコミットを変えるときは、下書きの `target_commitish` を PATCH で書き換えない。本文末尾の管理コメント `<!-- mon-release:... -->` に添付した候補の `sourceSha` が入っていて、別の SHA へ変えて controller を回すと `tools/mon_release.py` が「draft source changed; create a new draft for a different candidate」で拒む。新しい下書きを作り直す。手順は[開発フローの「Releases画面でバージョンタグを管理する」](../../../docs/guides/development-workflow.md#対象の候補を変えるときは下書きを作り直す)に従う。同じ候補のまま本文だけを直すときは、取得した本文を元に PATCH で編集してよい（管理コメントを消さない）。
 
 リリースの下書きの前に、対象に近いコミットの夜間の full（Desktop full validation）が通っているかを確かめる。失敗していれば、原因を直してから候補を作る（#371）。
 

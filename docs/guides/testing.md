@@ -61,6 +61,7 @@ make check-single-wav
 | アプリの更新 | 更新状態の合成IPC、実際のTauri CLI署名と独立検証、処理開始と更新の排他 | 取得進捗、取得失敗の再試行、署名・公開鍵・版数不一致、正常終了経路、作業中の適用拒否。実機更新は別途確認 |
 | 入力通知の鮮度・配送 | リーダー単位の時計とファイル更新時刻 | 所有、版、宛先、表示、配送世代、期限切れ。同じ報告の再読込みによる鮮度回復を認めない |
 | 入力レベル・保存診断の経過 | 保持した時刻またはリーダーの時計を明示的に進める | 同じheartbeatやmtimeの書換えを新しい入力・保存完了として扱わない |
+| ファイルの更新時刻の変化 | `mon_native::test_support::rewrite_with_distinct_modified`で書き直し、更新時刻を元の2秒前へ確実にずらす | 同じ内容・同じ長さの書き直しを更新時刻だけで検出する経路。待機（sleep）で時刻を進めない |
 | 保守処理の待機期限 | 経過時間を注入し、期限前と期限到達を選ぶ | 履歴書込み中の拒否、予約の解放、取消・panic時の保護 |
 | ログキューの飽和 | 満杯のチャネルを作り、保持した要素と破棄件数を読む | 先頭を上書きせず、追加書込み・照会を待機させない |
 | Pythonの取得・評価 | 取得期限の仮想時刻、評価用子プロセスの入力パイプによる握手 | 所有する子だけの停止・回収、評価成果物の内容と出所。RSS採取の偶然のタイミングに依存しない |
@@ -123,6 +124,7 @@ nextestは一覧と実行の前にもCargoのビルドを呼びますが、ビ�
 - `mon-test-worker`に依存するクレート（`dev-dependencies`、または`test-support`だけが有効にするoptionalの依存）は、このクレートが変わるとPRのクレート別の選別（[選別の仕組み](development-workflow.md#rustテストのクレート単位の選別)）に含まれます。
 - 強制終了の検査には`mon_native::test_support`の`kill_self`（自分を`kill -9`相当で終了）、`kill_child`、`was_killed`（Unixはシグナル、Windowsは専用の終了コード）を使います。
 - シンボリックリンクは`mon_native::test_support::symlink`で作ります。Windowsは作成に権限（開発者モードか管理者）が要ります。GitHubのrunnerでは作れ、CI（環境変数`CI`あり）では権限がないと失敗します。権限のない手元の端末では、ディレクトリはジャンクションで代用し、ファイルのリンクが要るテストは理由を表示して中断します。
+- 書き直しを更新時刻の変化で検出するテストは、`mon_native::test_support::rewrite_with_distinct_modified`（`crates/mon-native/src/test_support.rs`）で書き直します。Windows（NTFS）の更新時刻はシステム時刻の刻み（およそ1〜15.6 ms）でしか進まないため、作った直後に同じ内容・同じ長さで書き直すと、更新時刻が変わらないことがあります（2000回中110回）。この補助関数は更新時刻を元より前にずらして、変わったことを確かめます。sleepで待ちません（#405）。
 - `test-support`の機能は`dev-dependencies`からだけ有効にします。製品のビルドには入りません。
 
 `--timings-json`を指定すると、ビルドと実行の時間のJSON、Cargo timings、テストごとの時間を含むJUnit（`junit/tests.xml`、Swiftのfixtureは`junit/swift.xml`）を同じフォルダーに残します。CIでは各OSの`rust-tests-<OS>`成果物で確認できます。

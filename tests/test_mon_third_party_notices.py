@@ -1,8 +1,11 @@
 import importlib.util
+import io
 import json
 from pathlib import Path
+import shutil
 import sys
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -377,6 +380,62 @@ class NoticeTests(unittest.TestCase):
         (self.root / "third-party/notices/index.json").unlink()
         with self.assertRaises(OSError):
             notices.collect(self.root, self.metadata, self.lock)
+
+    def test_complete_inventory_passes_and_missing_text_names_every_package(self):
+        notices.require_complete_notice_texts({"missingNoticeTexts": []})
+        with self.assertRaises(ValueError) as caught:
+            notices.require_complete_notice_texts(
+                {"missingNoticeTexts": ["cargo:one@1.0", "cargo:two@2.0"]})
+        self.assertIn("cargo:one@1.0, cargo:two@2.0", str(caught.exception))
+
+    def run_main(self, target, missing):
+        output = self.root / "main-output"
+        inventory = {"packages": [], "missingNoticeTexts": missing}
+        self.file("app/package-lock.json", "{}")
+        argv = ["mon_third_party_notices.py", "--output-dir", str(output), "--target", target]
+        with (patch.object(notices, "REPOSITORY", self.root),
+              patch.object(notices.subprocess, "check_output", return_value=b"{}"),
+              patch.object(notices, "collect", return_value=(b"notices", inventory)) as collect,
+              patch.object(sys, "argv", argv),
+              patch("sys.stderr", new_callable=io.StringIO) as stderr,
+              patch("sys.stdout", new_callable=io.StringIO)):
+            try:
+                code = notices.main()
+            except SystemExit as error:
+                code = error.code
+        collect.assert_called_once()
+        self.assertEqual(collect.call_args.args[3], target)
+        return code, output, stderr.getvalue()
+
+    def test_generation_fails_without_outputs_when_a_text_is_missing_on_every_target(self):
+        for target in ("aarch64-apple-darwin", "x86_64-pc-windows-msvc"):
+            with self.subTest(target=target):
+                code, output, message = self.run_main(target, ["cargo:objc2-osa-kit@0.3.2"])
+                self.assertEqual(code, 1)
+                self.assertIn("cargo:objc2-osa-kit@0.3.2", message)
+                self.assertFalse(output.exists())
+
+    def test_generation_writes_outputs_when_every_text_is_present_on_every_target(self):
+        for target in ("aarch64-apple-darwin", "x86_64-pc-windows-msvc"):
+            with self.subTest(target=target):
+                code, output, _ = self.run_main(target, [])
+                self.assertEqual(code, 0)
+                self.assertEqual((output / notices.OUTPUTS[0]).read_bytes(), b"notices")
+                shutil.rmtree(output)
+
+    def test_every_supplement_record_matches_the_locked_crate_checksum(self):
+        repository = Path(__file__).resolve().parents[1]
+        lock = tomllib.loads((repository / "Cargo.lock").read_text(encoding="utf8"))
+        locked = {(entry["name"], entry["version"]): entry.get("checksum") for entry in lock["package"]}
+        index = json.loads((repository / "third-party/notices/index.json").read_text(encoding="utf8"))
+        osa_kit = [entry for entry in index["packages"] if entry["name"] == "objc2-osa-kit"]
+        self.assertEqual([entry["version"] for entry in osa_kit], ["0.3.2"])
+        self.assertEqual(osa_kit[0]["selectedLicense"], "Zlib")
+        for entry in index["packages"]:
+            with self.subTest(package=entry["name"]):
+                key = (entry["name"], entry["version"])
+                if key in locked:
+                    self.assertEqual(locked[key], entry["crateChecksum"])
 
 
 if __name__ == "__main__":
