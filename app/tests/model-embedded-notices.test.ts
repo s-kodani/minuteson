@@ -62,6 +62,15 @@ test("ReazonSpeech still counts weights and its runtime archive while excluding 
   }
 });
 
+test("SenseVoice Small shows no conditions: the credits meet its attribution terms", () => {
+  const model = licensePolicy.models.find(item => item.id === "sensevoice-small-2024-07-17-int8")!;
+  assert.deepEqual(model.restrictions, []);
+  assert.match(model.summary, /FunASR Model Open Source License Agreement v1\.1/u);
+  for (const removed of ["使用・複製・改変・共有は自由", "出典と作者の表示", "モデル名の保持"]) assert.ok(!model.summary.includes(removed), removed);
+  const names = model.requiredNotices.map(notice => notice.name);
+  assert.ok(names.includes("FunASR-MODEL_LICENSE.txt") && names.includes("sensevoice-model-card.md"));
+});
+
 test("only an exact standalone notice match can reduce the transfer estimate", () => {
   for (const change of ["url", "size", "hash", "role", "path"]) {
     const recipe = noticeRecipe();

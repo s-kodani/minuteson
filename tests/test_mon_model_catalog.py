@@ -186,6 +186,17 @@ class ModelCatalogTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'unsupported'):
             catalog.compile_target('unknown')
 
+    def test_sensevoice_credit_terms_are_met_by_the_app_and_show_no_conditions_to_the_user(self):
+        # Attribution and the model name are kept by the credits, so no condition is shown, as for the other models.
+        policy = json.loads((catalog.CATALOG / 'model-license-policy.json').read_text(encoding='utf8'))
+        model = next(m for m in policy['models'] if m['id'] == SENSEVOICE_ID)
+        self.assertEqual(model['restrictions'], [])
+        self.assertIn('FunASR Model Open Source License Agreement v1.1', model['summary'])
+        for text in ('使用・複製・改変・共有は自由', '出典と作者の表示', 'モデル名の保持'):
+            self.assertNotIn(text, model['summary'])
+        self.assertEqual({n['name'] for n in model['requiredNotices']} & {'FunASR-MODEL_LICENSE.txt', 'sensevoice-model-card.md'},
+                         {'FunASR-MODEL_LICENSE.txt', 'sensevoice-model-card.md'})
+
 
 if __name__ == '__main__':
     unittest.main()

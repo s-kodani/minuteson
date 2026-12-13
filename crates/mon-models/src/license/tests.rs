@@ -342,6 +342,30 @@ fn windows_llama_requires_both_dll_notices_and_keeps_provenance_recipe_bound() {
 }
 
 #[test]
+fn sensevoice_shows_no_conditions_because_the_credits_meet_its_attribution_terms() {
+    let manifest = fixed()
+        .into_iter()
+        .find(|manifest| manifest.model_name == "SenseVoice Small")
+        .unwrap();
+    let disclosure = official(&manifest).unwrap().unwrap();
+    assert!(disclosure.restrictions.is_empty());
+    assert!(disclosure
+        .summary
+        .contains("FunASR Model Open Source License Agreement v1.1"));
+    for removed in [
+        "使用・複製・改変・共有は自由",
+        "出典と作者の表示",
+        "モデル名の保持",
+    ] {
+        assert!(!disclosure.summary.contains(removed), "{removed}");
+    }
+    // The original terms and the model card stay available as notices.
+    for name in ["FunASR-MODEL_LICENSE.txt", "sensevoice-model-card.md"] {
+        assert!(disclosure.notices.iter().any(|n| n.name == name), "{name}");
+    }
+}
+
+#[test]
 fn removing_one_official_model_policy_fails_closed_before_any_transfer() {
     let mut incomplete: serde_json::Value = serde_json::from_slice(include_bytes!(
         "../../../../app/model-catalog/model-license-policy.json"
