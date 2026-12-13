@@ -388,6 +388,27 @@
       "licenseTextBasis": "Published SPDX declaration plus upstream root texts added in ee9a7ad; original release VCS explanation retained; not a retroactive relicensing or attribution clearance."
     },
     {
+      "name": "objc2-osa-kit",
+      "version": "0.3.2",
+      "declaredLicense": "Zlib OR Apache-2.0 OR MIT",
+      "crateChecksum": "f112d1746737b0da274ef79a23aac283376f335f4095a083a267a082f21db0c0",
+      "vcsCommit": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+      "vcsPath": "framework-crates/objc2-osa-kit",
+      "files": [
+        "objc2-7b1abfd-LICENSE.md",
+        "objc2-ee9a7ad-LICENSE-ZLIB.txt"
+      ],
+      "selectedLicense": "Zlib",
+      "noticeReview": {
+        "state": "not_verified",
+        "reasons": [
+          "Apple SDK-derived bindings: distribution assessment remains separate from license-text collection."
+        ],
+        "sourceUrl": "https://github.com/madsmtm/objc2/issues/826"
+      },
+      "licenseTextBasis": "Published SPDX declaration plus upstream root texts added in ee9a7ad; original release VCS explanation retained; not a retroactive relicensing or attribution clearance."
+    },
+    {
       "name": "objc2-quartz-core",
       "version": "0.3.2",
       "declaredLicense": "Zlib OR Apache-2.0 OR MIT",

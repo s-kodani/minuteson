@@ -22,3 +22,5 @@ MIT templateの`<year>`・`<copyright holders>`は原文のまま残す。MONや
 MPL対象のソース取得先とSHAは、アプリ同梱の依存一覧・通知文へ記録する。ビルドはソースarchiveを取得せず、参照の状態は`source_reference_not_download_verified`。2026-10-10の別の実取得確認は[11件の検証記録](mpl-source-availability-2026-10-10.json)に保持する。将来の配布時にもソースの提供方法・通知・取得可否を確認する。
 
 2026-11-13追記: objc2の上流全文補完とWindowsネイティブDLLの資料は[確認記録](../runtime-notices/README.md)を参照。本文欠落と追加著作権・SDK等の未解決判断を分け、生成する一覧と通知の両方に残す。
+
+2026-12-13追記: macOSの`objc2-osa-kit` 0.3.2だけ本文が欠けていたため、同じ上流commit 7b1abfdの`LICENSE.md`と、ee9a7adのZlib原文を補った（他のobjc2のフレームワークcrateと同じ形、選択はZlib）。あわせて、`tools/mon_third_party_notices.py`は`missingNoticeTexts`が空でないと失敗し、出力を書かない。新しいcrateで本文が欠けたら、ここへ上流の本文と記録を足す。

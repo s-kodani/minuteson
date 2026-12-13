@@ -278,6 +278,19 @@ def collect(repository, metadata, lock, target="aarch64-apple-darwin"):
     return notices, inventory
 
 
+def require_complete_notice_texts(inventory):
+    """Refuse to publish an inventory that lists a package without its license text.
+
+    collect() only records the gap so the inventory stays honest; the command
+    that produces the files for a distributed app must not succeed with it.
+    """
+    missing = inventory["missingNoticeTexts"]
+    if missing:
+        raise ValueError(
+            "license text is missing for " + ", ".join(missing)
+            + "; add the upstream text and its record to third-party/notices/index.json")
+
+
 def write_outputs(output, notices, inventory):
     if not output.is_absolute() or output.is_symlink() or output.resolve() != output:
         raise ValueError("generated notice directory must be an absolute non-linked path")
@@ -318,6 +331,7 @@ def main():
              "--filter-platform", args.target], cwd=REPOSITORY / "app/src-tauri", timeout=120))
         lock = json.loads((REPOSITORY / "app/package-lock.json").read_text(encoding="utf8"))
         notices, inventory = collect(REPOSITORY, metadata, lock, args.target)
+        require_complete_notice_texts(inventory)
         write_outputs(output, notices, inventory)
         print(json.dumps({"packages": len(inventory["packages"]), "bytes": len(notices),
                           "missingNoticeTexts": inventory["missingNoticeTexts"], "licenseReview": "not_verified"}))
