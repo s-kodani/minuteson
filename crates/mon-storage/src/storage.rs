@@ -68,6 +68,7 @@ pub mod salvage;
 mod salvage_schema;
 pub(crate) mod speaker_assignment_update;
 pub mod speaker_completion;
+pub mod speaker_shares;
 pub mod startup_diagnostics;
 #[cfg(all(test, target_os = "macos"))]
 #[path = "storage_integration_tests/swift_capture.rs"]
@@ -86,6 +87,7 @@ pub mod voice;
 pub use analysis::AnalysisPresentation;
 pub use analysis::AnalysisView;
 pub use analysis::{AnalysisInput, UtteranceInput};
+pub use speaker_shares::SpeakerShare;
 // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
 #[allow(unused_imports)]
 #[cfg(test)]

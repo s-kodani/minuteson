@@ -543,7 +543,13 @@ fn build_candidate(
                 parameters.attribution_policy.is_some(),
             )? {
                 Attribution::Assigned { speaker } => vec![keys[speaker as usize].clone()],
-                Attribution::Overlap { speakers } => speakers
+                // 話した時間の長い順に並べ、ごく短い話者を外す。先頭がメインの話者になる。
+                Attribution::Overlap { speakers } => timeline
+                    .speakers_by_speaking(
+                        original.start_us - offset,
+                        original.end_us - offset,
+                        &speakers,
+                    )
                     .iter()
                     .map(|speaker| keys[*speaker as usize].clone())
                     .collect(),

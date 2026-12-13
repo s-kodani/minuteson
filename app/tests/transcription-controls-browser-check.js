@@ -15,7 +15,7 @@ async page => {
   await page.getByRole("button", { name: "文字起こしをコピー", exact: true }).click();
   await page.getByRole("complementary", {name:"通知",exact:true}).getByRole("status").filter({hasText:"文字起こしをコピーしました。"}).waitFor();
   check(await page.locator(".transcript-copy-status").count() === 0, "copy status remains beside button");
-  check(await page.evaluate(() => window.monBrowserFixture.copiedText === "[00:00:00] 田中：コピーする編集本文\n[00:00:20] 田中、佐藤：はい、確認します。"), "copy omitted edited/full text");
+  check(await page.evaluate(() => window.monBrowserFixture.copiedText === "[00:00:00] 田中：コピーする編集本文\n[00:00:20] 田中（ほか佐藤）：はい、確認します。"), "copy omitted edited/full text");
   await page.getByRole("searchbox", { name: "発言を検索", exact: true }).fill("コピーする");
   await page.getByRole("button", { name: "文字起こしをコピー", exact: true }).click();
   await page.waitForFunction(() => window.monBrowserFixture.copiedText.includes("佐藤"));

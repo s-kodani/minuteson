@@ -102,3 +102,34 @@ test('identification evidence follows its original assignment and window, preser
   const split=splitUtterance(b,empty(),'u',5,1,children,[['a'],['a']]);
   assert.ok(projectTranscript(b,split).utterances.filter(u=>u.sourceUtteranceId).every(u=>!u.speakerIdentification));
 });
+test("main speaker is the one who spoke longest, ties keep the stored order and unknown times are not guessed",()=>{
+  const b=structuredClone(base);b.speakerShares={u:[{speakerId:"a",durationUs:3},{speakerId:"b",durationUs:7}]};
+  const [u,v]=projectTranscript(b,null).utterances;
+  assert.deepEqual(u.speakerIds,["b","a"]);
+  assert.deepEqual(u.speakerTimes,[{id:"b",us:7},{id:"a",us:3}]);
+  assert.equal(v,b.utterances[1]);
+  assert.equal(b.utterances[0].speakerIds.join(),"a,b");
+  b.speakerShares.u=[{speakerId:"a",durationUs:5},{speakerId:"b",durationUs:5}];
+  assert.deepEqual(projectTranscript(b,null).utterances[0].speakerIds,["a","b"]);
+  b.speakerShares.u=[];
+  assert.equal(projectTranscript(b,null).utterances[0].speakerTimes,undefined);
+  delete b.speakerShares;
+  assert.equal(projectTranscript(b,null),b);
+});
+test("a draft keeps the main speaker first: merged speakers add up and manual choices are not dropped",()=>{
+  const b=structuredClone(base);b.utterances[0].speakerIds=["a","b","c"];
+  b.speakerShares={u:[{speakerId:"a",durationUs:4},{speakerId:"b",durationUs:3},{speakerId:"c",durationUs:5}]};
+  const merged={...empty(),speaker_merges:[{source_id:"a",target_id:"b"}]};
+  assert.deepEqual(projectTranscript(b,merged).utterances[0].speakerIds,["b","c"]);
+  assert.deepEqual(projectTranscript(b,merged).utterances[0].speakerTimes,[{id:"b",us:7},{id:"c",us:5}]);
+  // 手で付けた話者は外さず、話した時間が分かる話者を先頭にする。
+  const edited={...empty(),utterances:[{utterance_id:"u",effective_text:"原文",speaker_ids:["a","c","b"]}]};
+  const row=projectTranscript(b,edited).utterances[0];
+  assert.deepEqual([...row.speakerIds].sort(),["a","b","c"]);
+  assert.equal(row.speakerIds[0],"c");
+  // 話者区間に現れない話者だけを手で付けた発言は、並びを変えない。
+  const unrelated={...empty(),utterances:[{utterance_id:"u",effective_text:"原文",speaker_ids:["x","y"]}]};
+  assert.deepEqual(projectTranscript(b,unrelated).utterances[0].speakerIds,["x","y"]);
+  // 下書きに触れていない発言は、保存済みの並びのまま。
+  assert.deepEqual(projectTranscript(b,{...empty(),utterances:[{utterance_id:"v",effective_text:"未確認",speaker_ids:[]}]}).utterances[0].speakerIds,["c","a","b"]);
+});

@@ -24,6 +24,20 @@ pub struct MinutesInput {
     pub meeting_created_at: i64,
     pub meeting_started_at_utc_ms: Option<i64>,
     pub working_content_hash: String,
+    /// 発言ID → メインの話者ID（発言の話者のうち、いちばん長く話した話者）。
+    /// 議事録の生成へは、各発言の話者をメインの話者だけにして渡す。
+    pub main_speakers: HashMap<String, String>,
+}
+
+impl MinutesInput {
+    /// 生成へ渡す、発言のメインの話者のID。話者がなければ `None`。
+    /// 求めていない発言は、話者の先頭にする。
+    pub fn main_speaker_id<'a>(&'a self, utterance: &'a AnalysisUtterance) -> Option<&'a str> {
+        self.main_speakers
+            .get(&utterance.id)
+            .or_else(|| utterance.speaker_ids.first())
+            .map(String::as_str)
+    }
 }
 
 // The native generation entry point checks the selected local engine first.
@@ -44,7 +58,14 @@ impl Storage {
         let payload = draft.map(|d| d.payload).unwrap_or_default();
         apply_edits(&mut analysis, &payload);
         let hash = working_hash(&tx, &analysis, &title, created, started, Some(&payload))?;
+        // 下書きで統合した話者は、統合先の話者として話した時間を数える。
+        let main_speakers = super::speaker_shares::main_speakers(&tx, &analysis, &|id| {
+            merged_assignments(&payload, &[id.to_owned()])
+                .pop()
+                .unwrap_or_else(|| id.to_owned())
+        })?;
         Ok(MinutesInput {
+            main_speakers,
             analysis,
             meeting_title: title,
             meeting_created_at: created,
@@ -787,7 +808,9 @@ pub(super) fn read_snapshot(
     if working_hash(tx, &view, &title, created_at, started_at, None)? != working {
         return Err("生成入力の作業内容ハッシュが一致しません".into());
     }
+    let main_speakers = super::speaker_shares::main_speakers(tx, &view, &|id| id.to_owned())?;
     Ok(MinutesInput {
+        main_speakers,
         analysis: view,
         meeting_title: title,
         meeting_created_at: created_at,

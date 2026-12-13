@@ -113,6 +113,53 @@ fn current_prompts_preserve_metadata_and_partition_every_utf8_byte_with_rounded_
     assert_eq!(plan.nodes.len(), extracts * 2 - 1);
 }
 #[test]
+fn each_utterance_carries_only_its_main_speaker() {
+    let mut input = input();
+    let mut other = input.analysis.speakers[0].clone();
+    other.id = "other".into();
+    other.label = "話者B".into();
+    other.display_name = Some("鈴木".into());
+    input.analysis.speakers.push(other);
+    let mut second = input.analysis.utterances[0].clone();
+    second.id = "second".into();
+    second.speaker_ids = vec!["speaker".into(), "other".into()];
+    let mut third = second.clone();
+    third.id = "third".into();
+    let mut unset = second.clone();
+    unset.id = "unset".into();
+    unset.speaker_ids = vec![];
+    input.analysis.utterances = vec![input.analysis.utterances[0].clone(), second, third, unset];
+    // 2番目はメインが鈴木。3番目は話した時間を求められないので先頭（田中）。
+    input.main_speakers.insert("second".into(), "other".into());
+    let slices: Vec<_> = (0..4)
+        .map(|utterance_index| Slice {
+            utterance_index,
+            first_byte: 0,
+            end_byte: input.analysis.utterances[utterance_index]
+                .effective_text
+                .len(),
+        })
+        .collect();
+    let prompt: serde_json::Value =
+        serde_json::from_str(&extract_prompt(&input, &slices).unwrap()).unwrap();
+    let speakers: Vec<_> = prompt["utterances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|u| u["speakers"].clone())
+        .collect();
+    assert_eq!(
+        speakers,
+        [
+            serde_json::json!(["田中"]),
+            serde_json::json!(["鈴木"]),
+            serde_json::json!(["田中"]),
+            serde_json::json!([]),
+        ]
+    );
+}
+
+#[test]
 fn empty_or_impossible_inputs_fail_without_admitting_a_truncated_plan() {
     let mut input = input();
     for value in [0, 2047, 262145, usize::MAX] {

@@ -97,6 +97,8 @@ pub struct AnalysisPresentation {
     #[serde(flatten)]
     pub analysis: AnalysisView,
     pub speaker_color_keys: HashMap<String, String>,
+    /// 発言ごとの話者と、発言の中で話した時間。メインの話者と割合を画面に出すために使う。
+    pub speaker_shares: super::speaker_shares::SpeakerShares,
     /// 会議に話者分離を反映したことがあるか。false の会議は話者の欄を出さない。
     pub speakers_separated: bool,
 }
@@ -295,7 +297,9 @@ impl Storage {
         self.load_analysis_view(meeting_id, None, true, |db, analysis| {
             let speaker_color_keys =
                 super::minutes_input::lineage_map(db, "speakers", &analysis.id)?;
+            let speaker_shares = super::speaker_shares::presentation_shares(db, &analysis)?;
             Ok(AnalysisPresentation {
+                speaker_shares,
                 speakers_separated: super::analysis_flows::speakers_separated(
                     db,
                     &analysis.meeting_id,

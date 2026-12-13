@@ -95,7 +95,7 @@ pub(super) fn extract_prompt_with_version(
     let utterances=slices.iter().map(|s| {
         let utterance=input.analysis.utterances.get(s.utterance_index).ok_or("生成区間の発言がありません")?;
         let text=utterance.effective_text.get(s.first_byte..s.end_byte).filter(|s|!s.is_empty()).ok_or("生成区間のUTF-8境界が不正です")?;
-        let names:Vec<_>=utterance.speaker_ids.iter().map(|id|input.analysis.speakers.iter().find(|s|&s.id==id).map(|s|s.display_name.as_deref().unwrap_or(&s.label)).unwrap_or("話者不明")).collect();
+        let names:Vec<_>=input.main_speaker_id(utterance).into_iter().map(|id|input.analysis.speakers.iter().find(|s|s.id==id).map(|s|s.display_name.as_deref().unwrap_or(&s.label)).unwrap_or("話者不明")).collect();
         let (start,end)=interval(utterance.start_us,utterance.end_us,version)?;
         let mut value=json!({"start":start,"end":end,"speakers":names,"text":text,"partial":s.first_byte!=0||s.end_byte!=utterance.effective_text.len()});
         if version.uses_citations() {
