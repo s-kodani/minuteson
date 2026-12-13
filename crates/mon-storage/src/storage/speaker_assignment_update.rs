@@ -240,16 +240,30 @@ impl Storage {
             if gap {
                 continue;
             }
-            let mut q=tx.prepare("SELECT DISTINCT speaker_id FROM speaker_segments WHERE analysis_revision_id=?1 AND track_id=?2 AND start_us<?4 AND end_us>?3 AND speaker_id IS NOT NULL ORDER BY speaker_id").map_err(|e|e.to_string())?;
+            // 発言の中で話した時間の長い順にし、ごく短い話者は付けない（先頭がメインの話者）。
+            let mut q=tx.prepare("SELECT speaker_id,start_us,end_us FROM speaker_segments WHERE analysis_revision_id=?1 AND track_id=?2 AND start_us<?4 AND end_us>?3 AND speaker_id IS NOT NULL").map_err(|e|e.to_string())?;
             let rows = q
                 .query_map(params![source.id, u.track_id, u.start_us, u.end_us], |r| {
-                    r.get::<_, String>(0)
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, i64>(2)?,
+                    ))
                 })
-                .map_err(|e| e.to_string())?;
-            let ids = rows
+                .map_err(|e| e.to_string())?
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|e| e.to_string())?;
-            let ids = super::drafts::merged_assignments(&payload, &ids);
+            let spoken = mon_core::speaker_share::speaking_us(
+                rows.into_iter().map(|(speaker, start, end)| {
+                    let speaker = super::drafts::merged_assignments(&payload, &[speaker])
+                        .pop()
+                        .unwrap_or_default();
+                    (speaker, start, end)
+                }),
+                u.start_us,
+                u.end_us,
+            );
+            let ids = mon_core::speaker_share::assign_by_speaking(spoken.into_iter().collect());
             if !ids.is_empty() {
                 assignments.insert(lineage.clone(), ids);
             }
@@ -358,6 +372,13 @@ impl Storage {
 mod tests {
     use super::*;
     fn fixture_with_span(sequential: bool) -> (tempfile::TempDir, Storage, Request) {
+        fixture_with_turns(sequential, 500_000)
+    }
+    // 話者Aは 0〜`boundary`、話者Bは `boundary`〜1秒。
+    fn fixture_with_turns(
+        sequential: bool,
+        boundary: i64,
+    ) -> (tempfile::TempDir, Storage, Request) {
         let root = tempfile::tempdir().unwrap();
         let s = Storage::open(root.path().into()).unwrap();
         let (meeting, _, _) = super::super::playback::tests::fixture(&s);
@@ -383,14 +404,14 @@ mod tests {
                             track_id: "track".into(),
                             speaker_key: Some("a".into()),
                             start_us: 0,
-                            end_us: 500000,
+                            end_us: boundary,
                             overlap_group: None,
                             confidence: None,
                         },
                         SpeakerSegmentInput {
                             track_id: "track".into(),
                             speaker_key: Some("b".into()),
-                            start_us: 500000,
+                            start_us: boundary,
                             end_us: 1000000,
                             overlap_group: None,
                             confidence: None,
@@ -492,6 +513,34 @@ mod tests {
             .utterances
             .iter()
             .all(|u| u.speaker_ids == vec![reply.analysis.speakers[0].id.clone()]));
+    }
+    #[test]
+    fn the_longest_speaker_is_main_and_a_brief_speaker_is_not_assigned() {
+        // 話者Bは0.3秒、話者Aは0.7秒。B は付けず、A だけにする。
+        let (_root, s, r) = fixture_with_turns(true, 700_000);
+        let reply = s.update_speaker_assignments(&r).unwrap();
+        let a = reply
+            .analysis
+            .speakers
+            .iter()
+            .find(|speaker| speaker.label == "話者A")
+            .unwrap()
+            .id
+            .clone();
+        assert_eq!(reply.analysis.utterances[0].speaker_ids, vec![a.clone()]);
+        assert_eq!(reply.analysis.utterances[0].attribution_state, "assigned");
+        // 話者Bが長いときは、話者Bが先頭（これまでの番号順では A が先頭だった）。
+        let (_root, s, r) = fixture_with_turns(true, 300_000);
+        let reply = s.update_speaker_assignments(&r).unwrap();
+        let b = reply
+            .analysis
+            .speakers
+            .iter()
+            .find(|speaker| speaker.label == "話者B")
+            .unwrap()
+            .id
+            .clone();
+        assert_eq!(reply.analysis.utterances[0].speaker_ids, vec![b]);
     }
     #[test]
     fn gaps_busy_state_and_transaction_failure_do_not_change_current_revision() {

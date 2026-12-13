@@ -39,7 +39,7 @@ const TranscriptRow = memo(function TranscriptRow({ utterance, text, playing, me
       if (event.target !== event.currentTarget || !canPlay || appShortcut(event.nativeEvent) !== "playback" || overlayOpen()) return;
       event.preventDefault(); actions.current.play(utterance, true);
     }}>
-    <div className="utterance-meta"><SpeakerLabels meetingId={meetingId} speakerIds={utterance.speakerIds} speakers={speakers} colorKeys={colorKeys} hideUnknown={!separated} />
+    <div className="utterance-meta"><SpeakerLabels meetingId={meetingId} speakerIds={utterance.speakerIds} times={utterance.speakerTimes} speakers={speakers} colorKeys={colorKeys} hideUnknown={!separated} />
       <button type="button" className="utterance-stamp" aria-label="音声を再生" title={label + "–" + timeLabel(utterance.endUs)}
         disabled={!canPlay} onClick={() => actions.current.play(utterance, false)}><time>{label}</time></button></div>
     <IdentificationBadge value={utterance.speakerIdentification}/>

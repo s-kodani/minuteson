@@ -224,7 +224,7 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
       setConsolidationError("");
       try {
         await stopAllPlayback();
-        const result=await invoke<{analysis:Analysis;draft:Draft|null;changed:boolean;speakerIdMap:Record<string,string>;speakerColorKeys:Record<string,string>}>("consolidate_transcript",{request:{meetingId,analysisId:analysis.id,expectedContentHash:analysis.contentHash,expectedDraft:snapshot.draft?{id:snapshot.draft.id,lockVersion:snapshot.draft.lockVersion}:null,operationId}});
+        const result=await invoke<{analysis:Analysis;draft:Draft|null;changed:boolean;speakerIdMap:Record<string,string>;speakerColorKeys:Record<string,string>;speakerShares?:Analysis["speakerShares"]}>("consolidate_transcript",{request:{meetingId,analysisId:analysis.id,expectedContentHash:analysis.contentHash,expectedDraft:snapshot.draft?{id:snapshot.draft.id,lockVersion:snapshot.draft.lockVersion}:null,operationId}});
         if(!mounted.current)return;
         if(!result||result.analysis.meetingId!==meetingId||!/^[a-f0-9]{64}$/.test(result.analysis.contentHash)
           ||result.changed&&(result.analysis.id===analysis.id||result.draft!==null||result.analysis.utterances.length>=view.utterances.length)
@@ -233,7 +233,7 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
           if(speakers.some(speaker=>!result.analysis.speakers.some(next=>next.id===result.speakerIdMap?.[speaker.id])))throw Error("発言統合後の話者の対応を確認できません。再試行してください。");
           if(result.analysis.speakers.some(speaker=>!result.speakerColorKeys?.[speaker.id]))throw Error("発言統合後の話者の表示を確認できません。再試行してください。");
           setSpeakerFilter(current=>current===""||current==="unknown"?current:result.speakerIdMap[current]??current);
-          setAnalysis({...result.analysis,speakerColorKeys:result.speakerColorKeys,speakersSeparated:analysis.speakersSeparated});queue.load(result.draft);await onConsolidated?.();
+          setAnalysis({...result.analysis,speakerColorKeys:result.speakerColorKeys,speakerShares:result.speakerShares,speakersSeparated:analysis.speakersSeparated});queue.load(result.draft);await onConsolidated?.();
         }
       } catch(cause) {if(mounted.current)setConsolidationError(String(cause));}
     });

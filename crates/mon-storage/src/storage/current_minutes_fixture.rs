@@ -32,6 +32,7 @@ pub fn input() -> MinutesInput {
         meeting_created_at: 0,
         meeting_started_at_utc_ms: Some(1791028800000),
         working_content_hash: "b".repeat(64),
+        main_speakers: Default::default(),
     }
 }
 

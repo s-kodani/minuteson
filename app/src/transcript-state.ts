@@ -13,10 +13,16 @@ export interface Utterance {
   effectiveText: string; attributionState: string; speakerIds: string[];
   recognitionIsSource?: boolean;
   sourceUtteranceId?: string;
+  /** 発言の中で各話者が話した時間（マイクロ秒）。話者の並び（speakerIds）と同じ順で、先頭がメインの話者。話者区間がなければ付かない。 */
+  speakerTimes?: { id: string; us: number }[];
 }
+/** 発言の中で、ある話者が話した時間。保存済みの話者区間から求めたもの。 */
+export interface SpeakerShare { speakerId: string; durationUs: number }
 export interface RecognitionReviewRange { trackId: string; startUs: number; endUs: number; reason: string }
 export interface Analysis {
   speakerColorKeys?: Record<string, string>;
+  /** 発言ID → 発言の中で話した話者と時間。メインの話者と割合を決める。話者区間がない会議では付かない。 */
+  speakerShares?: Record<string, SpeakerShare[]>;
   reviewRanges?: RecognitionReviewRange[];
   /** false は話者分離をしていない会議。話者の欄と話者一覧を出さない。 */
   speakersSeparated?: boolean;
@@ -50,32 +56,51 @@ export function canonicalPayload(payload: DraftPayload): DraftPayload {
   if (payload.utterance_splits?.length) result.utterance_splits=payload.utterance_splits.map(s=>({...s,parts:s.parts.map(p=>({...p,speaker_ids:[...p.speaker_ids].sort(compareId)}))})).sort((a,b)=>compareId(a.source_utterance_id,b.source_utterance_id));
   return result;
 }
+/**
+ * 発言の話者を、発言の中で話した時間の長い順に並べる。先頭がメインの話者。
+ * 同じ長さは、渡された順のまま。話した時間を求められないときは並べ替えない。
+ * 統合した話者は、統合先の話者として時間を足す。
+ * 議事録の生成へ渡すメインの話者と同じ決め方（crates/mon-core/src/speaker_share.rs）。
+ */
+export function rankSpeakers(ids: string[], shares: readonly SpeakerShare[] | undefined, merges: ReadonlyMap<string, string>): { ids: string[]; times?: { id: string; us: number }[] } {
+  if (ids.length < 2 || !shares?.length) return { ids };
+  const spoken = new Map<string, number>();
+  for (const share of shares) { const id = merges.get(share.speakerId) ?? share.speakerId; spoken.set(id, (spoken.get(id) ?? 0) + share.durationUs); }
+  if (!ids.some(id => spoken.has(id))) return { ids };
+  const times = ids.map(id => ({ id, us: spoken.get(id) ?? 0 })).sort((a, b) => b.us - a.us);
+  return { ids: times.map(item => item.id), times };
+}
 // A projection for editing/display only. Never use it as an immutable analysis
 // identity or send its changed contents with the base contentHash to a read RPC.
 export function projectTranscript(base: Analysis, payload: DraftPayload | null): Analysis {
-  if (!payload) return base;
-  const names = new Map(payload.speaker_names.map(e => [e.speaker_id,e.display_name]));
-  const edits = new Map(payload.utterances.map(e => [e.utterance_id,e]));
+  const names = new Map(payload?.speaker_names.map(e => [e.speaker_id,e.display_name]));
+  const edits = new Map(payload?.utterances.map(e => [e.utterance_id,e]));
   const splits = new Map<string, UtteranceSplit>();
-  for (const split of payload.utterance_splits ?? []) {
+  for (const split of payload?.utterance_splits ?? []) {
     if (!splits.has(split.source_utterance_id)) splits.set(split.source_utterance_id, split);
   }
-  const merges = new Map(payload.speaker_merges?.map(merge => [merge.source_id, merge.target_id]));
+  if (!payload && !base.speakerShares) return base;
+  const merges = new Map(payload?.speaker_merges?.map(merge => [merge.source_id, merge.target_id]));
+  // 下書きで手を入れた発言と、話者を統合したときだけ話者の並びを整える（保存済みの並びは、並べ替えない）。
   const mergedIds = (ids: string[]) => [...new Set(ids.map(id => merges.get(id) ?? id))].sort(compareId);
+  const ranked = (id: string, ids: string[]) => rankSpeakers(ids, base.speakerShares?.[id], merges);
   const utterances = base.utterances.flatMap(u => {
       const split=splits.get(u.id);
       if(split) return split.parts.map(p=>{
-        const edit=edits.get(p.id),speakerIds=mergedIds(edit?.speaker_ids ?? p.speaker_ids);
-        return {...u,id:p.id,startUs:p.start_us,endUs:p.end_us,effectiveText:edit?.effective_text ?? p.effective_text,speakerIds,
+        const edit=edits.get(p.id),{ids:speakerIds,times:speakerTimes}=ranked(u.id,mergedIds(edit?.speaker_ids ?? p.speaker_ids));
+        return {...u,id:p.id,startUs:p.start_us,endUs:p.end_us,effectiveText:edit?.effective_text ?? p.effective_text,speakerIds,...(speakerTimes?{speakerTimes}:{}),
           speakerIdentification:undefined,recognitionIsSource:true,sourceUtteranceId:u.id,attributionState:speakerIds.length===0?"unknown":speakerIds.length===1?"assigned":"overlap"};
       });
       const edit = edits.get(u.id);
-      const speakerIds = mergedIds(edit?.speaker_ids ?? u.speakerIds);
+      const {ids:speakerIds,times:speakerTimes} = ranked(u.id, edit||merges.size ? mergedIds(edit?.speaker_ids ?? u.speakerIds) : u.speakerIds);
       const changed = speakerIds.length!==u.speakerIds.length || speakerIds.some(id=>!u.speakerIds.includes(id));
-      return [{...u,effectiveText:edit?.effective_text ?? u.effectiveText,speakerIds,
+      // 下書きがなく話者区間もない発言は、そのまま使う。
+      if (!payload && !speakerTimes) return [u];
+      return [{...u,effectiveText:edit?.effective_text ?? u.effectiveText,speakerIds,...(speakerTimes?{speakerTimes}:{}),
         ...(changed?{speakerIdentification:undefined}:{}),
-        attributionState:speakerIds.length===0?"unknown":speakerIds.length===1?"assigned":"overlap"}];
+        attributionState:payload?speakerIds.length===0?"unknown":speakerIds.length===1?"assigned":"overlap":u.attributionState}];
     });
+  if (!payload) return { ...base, utterances };
   // Preserve the stored sequence unless a structural split needs a new one.
   // For splits, match the native projection's time/track/ID ordering.
   if (payload.utterance_splits?.length) utterances.sort((a,b)=>a.startUs-b.startUs||compareId(a.trackId??"",b.trackId??"")||compareId(a.id,b.id));

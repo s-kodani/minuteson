@@ -74,13 +74,18 @@ fn overlapping(
     if gap {
         return Ok(Vec::new());
     }
-    Ok(turns
-        .iter()
-        .filter(|turn| turn.track == track && turn.start < end && turn.end > start)
-        .filter_map(|turn| turn.speaker.clone())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect())
+    // 話した時間の長い順にし、ごく短い話者は付けない（先頭がメインの話者）。
+    let spoken = mon_core::speaker_share::speaking_us(
+        turns
+            .iter()
+            .filter(|turn| turn.track == track)
+            .filter_map(|turn| Some((turn.speaker.clone()?, turn.start, turn.end))),
+        start,
+        end,
+    );
+    Ok(mon_core::speaker_share::assign_by_speaking(
+        spoken.into_iter().collect(),
+    ))
 }
 
 fn assign(

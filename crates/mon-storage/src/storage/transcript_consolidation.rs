@@ -22,6 +22,7 @@ pub struct Reply {
     pub changed: bool,
     pub speaker_id_map: HashMap<String, String>,
     pub speaker_color_keys: HashMap<String, String>,
+    pub speaker_shares: super::speaker_shares::SpeakerShares,
 }
 
 // Row/speaker UUIDs belong to an immutable revision. Carry the persistent
@@ -358,6 +359,7 @@ impl Storage {
                 && draft.is_none()
             {
                 return Ok(Reply {
+                    speaker_shares: super::speaker_shares::presentation_shares(&tx, &source)?,
                     speaker_color_keys: super::minutes_input::lineage_map(
                         &tx, "speakers", &source.id,
                     )?,
@@ -396,6 +398,7 @@ impl Storage {
         let voice_busy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE meeting_id=?1 AND input_analysis_id=?2 AND kind IN ('voice_registration','voice_matching','speaker_completion') AND state IN ('queued','running','pausing','paused','interrupted'))",params![request.meeting_id,source.id],|r|r.get(0)).map_err(|e|e.to_string())?;
         if groups.is_empty() || voice_busy {
             return Ok(Reply {
+                speaker_shares: super::speaker_shares::presentation_shares(&tx, &source)?,
                 speaker_color_keys: super::minutes_input::lineage_map(&tx, "speakers", &source.id)?,
                 speaker_id_map: speaker_id_map(&tx, &source.id, &source.id)?,
                 analysis: source,
@@ -442,8 +445,10 @@ impl Storage {
             super::analysis::read_analysis_content(&tx, &request.meeting_id, &id, &hash)?;
         let speaker_id_map = speaker_id_map(&tx, &source.id, &id)?;
         let speaker_color_keys = super::minutes_input::lineage_map(&tx, "speakers", &id)?;
+        let speaker_shares = super::speaker_shares::presentation_shares(&tx, &analysis)?;
         tx.commit().map_err(|e| e.to_string())?;
         Ok(Reply {
+            speaker_shares,
             speaker_color_keys,
             speaker_id_map,
             analysis,
