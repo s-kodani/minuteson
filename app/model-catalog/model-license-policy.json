@@ -731,10 +731,8 @@
         "VAD: MIT",
         "実行エンジン: Apache-2.0 / MIT"
       ],
-      "summary": "SenseVoice SmallはFunASR Model Open Source License Agreement v1.1に従います。使用・複製・改変・共有は自由で、出典と作者の表示、モデル名の保持が必要です。Silero VADはMIT、sherpa-onnxはApache-2.0、ONNX Runtimeとnlohmann/jsonはMITおよび同梱の第三者条件に従います。",
-      "restrictions": [
-        "出典と作者の表示、モデル名の保持が必要です"
-      ],
+      "summary": "SenseVoice SmallはFunASR Model Open Source License Agreement v1.1に従います。Silero VADはMIT、sherpa-onnxはApache-2.0、ONNX Runtimeとnlohmann/jsonはMITおよび同梱の第三者条件に従います。",
+      "restrictions": [],
       "requiredNotices": [
         {
           "name": "FunASR-MODEL_LICENSE.txt",
