@@ -17,8 +17,21 @@ test("copy includes every projected utterance, edited names, text, assignments a
   const draft: DraftPayload = { schema_version: 4, speaker_names: [{ speaker_id: "s1", display_name: "山田" }],
     utterances: [{ utterance_id: "u1", effective_text: "修正した本文\n続き", speaker_ids: ["s2"] }] };
   assert.equal(transcriptCopyText(projectTranscript(analysis, draft)),
-    "[00:00:05] 話者B：修正した本文\n続き\n[01:01:01] 山田、話者B：次の発言\n[01:01:03] 話者不明：不明");
+    "[00:00:05] 話者B：修正した本文\n続き\n[01:01:01] 山田（ほか話者B）：次の発言\n[01:01:03] 話者不明：不明");
   assert.equal(analysis.utterances[0].effectiveText, "原文");
+});
+
+test("copy puts the main speaker first and groups the others in parentheses", () => {
+  const view: Analysis = { ...analysis, speakers: [...analysis.speakers, { id: "s3", label: "話者C", displayName: "佐藤" }],
+    speakerShares: { u2: [{ speakerId: "s1", durationUs: 100_000 }, { speakerId: "s2", durationUs: 700_000 }, { speakerId: "s3", durationUs: 200_000 }] },
+    utterances: [analysis.utterances[0], { ...analysis.utterances[1], speakerIds: ["s1", "s2", "s3"] }, analysis.utterances[2]] };
+  // 話した時間の長い順（話者B、佐藤、山田）。話者名が未設定の話者は「話者B」と出す。
+  assert.equal(transcriptCopyText(projectTranscript(view, null)),
+    "[00:00:05] 田中：原文\n[01:01:01] 話者B（ほか佐藤、田中）：次の発言\n[01:01:03] 話者不明：不明");
+  // 話した時間が分からないときは、並びの先頭がメイン。
+  assert.equal(transcriptCopyText({ ...view, speakerShares: undefined }),
+    "[00:00:05] 田中：原文\n[01:01:01] 田中（ほか話者B、佐藤）：次の発言\n[01:01:03] 話者不明：不明");
+  assert.equal(transcriptCopyText({ ...analysis, utterances: [{ ...analysis.utterances[1], speakerIds: ["missing", "s1"] }] }), "[01:01:01] 話者不明（ほか田中）：次の発言");
 });
 
 test("empty transcripts and missing speaker references copy without invented names", () => {
