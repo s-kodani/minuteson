@@ -129,16 +129,24 @@ private struct QuietRecording {
     try raw.drainNormalization()
   }
 
-  /// マイクを `seconds` 秒分渡し、確定した PC 音声の区間を返す。
-  func systemBins(microphoneSeconds seconds: Double) throws -> [Int16] {
-    let total = Int(seconds * 16000)
-    for first in stride(from: 0, to: total, by: 4000) {
-      let count = min(4000, total - first)
+  /// マイクの音声を `first` 秒から `last` 秒まで渡す。波形の時刻原点は最初に受け付けた音声の
+  /// 開始時刻で決まるため、PC 音声より前の時間を波形に含めたい試験は、先に短く渡しておく。
+  func microphone(from first: Double, to last: Double) throws {
+    let begin = Int(first * 16000)
+    let total = Int(last * 16000)
+    for start in stride(from: begin, to: total, by: 4000) {
+      let count = min(4000, total - start)
       try writer.append(
         lane: "microphone", epoch: 0, pcm: [Int16](repeating: 3200, count: count),
-        start: origin + Int64(first) * 62_500, end: origin + Int64(first + count) * 62_500,
+        start: origin + Int64(start) * 62_500, end: origin + Int64(start + count) * 62_500,
         acquiredNanoseconds: 0)
     }
+  }
+
+  /// マイクを `seconds` 秒分まで渡し、確定した PC 音声の区間を返す。`fed` 秒までは
+  /// `microphone(from:to:)` で渡し済みとする。
+  func systemBins(microphoneSeconds seconds: Double, fed: Double = 0) throws -> [Int16] {
+    try microphone(from: fed, to: seconds)
     return try XCTUnwrap(writer.waveformSnapshot()).systemBins
   }
 }
@@ -448,13 +456,15 @@ final class UnreceivedSystemAudioTests: XCTestCase, @unchecked Sendable {
     let origin = try XCTUnwrap(PCMInputLevel.nowNanoseconds())
     let recording = try QuietRecording(root: root, origin: origin)
     try await recording.recorder.start(targetPID: nil)
+    // 波形の原点を録音の開始に置くため、PC 音声より先にマイクの音声を受け付ける。
+    try recording.microphone(from: 0, to: 0.25)
     try recording.observe(through: 1 * second)
     try recording.observe(through: 2 * second)
     let source = try await between(recording, try XCTUnwrap(recording.control.source))
     // 変換器が短い入力を保持しても、同じ条件が最初の出力に適用される。
     try recording.deliver(from: source, at: origin + 2_350_000_000, frames: 8)
     try recording.deliver(from: source, at: origin + 2_350_500_000, frames: 8000)
-    let bins = try recording.systemBins(microphoneSeconds: 3)
+    let bins = try recording.systemBins(microphoneSeconds: 3, fed: 0.25)
     _ = try? await recording.recorder.stopRecording()
     XCTAssertGreaterThan(bins.count, 9, "\(bins)")
     XCTAssertGreaterThan(bins[9], 0, "\(bins)")
@@ -494,11 +504,13 @@ final class UnreceivedSystemAudioTests: XCTestCase, @unchecked Sendable {
     let origin = try XCTUnwrap(PCMInputLevel.nowNanoseconds())
     let recording = try QuietRecording(root: root, origin: origin)
     try await recording.recorder.start(targetPID: nil)
+    // 波形の原点を録音の開始に置くため、PC 音声より先にマイクの音声を受け付ける。
+    try recording.microphone(from: 0, to: 0.25)
     // 接続直後の最初の更新は無音ではない。
     try recording.observe(through: 1 * second)
     try recording.deliver(
       from: try XCTUnwrap(recording.control.source), at: origin + 1_350_000_000, frames: 8000)
-    let bins = try recording.systemBins(microphoneSeconds: 2)
+    let bins = try recording.systemBins(microphoneSeconds: 2, fed: 0.25)
     XCTAssertEqual(Array(bins.prefix(5)), gap + [-2])
     _ = try? await recording.recorder.stopRecording()
   }
