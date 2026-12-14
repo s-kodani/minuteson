@@ -67,7 +67,7 @@ typedef struct MonWavInputResult {
 } MonWavInputResult;
 
 /**
- * 保存用 WAV の確定済み波形区間。1区間は 4000 フレーム（250ms）。
+ * 受け付けた音声の確定済み波形区間。保存の進み具合には左右されない。1区間は 4000 フレーム（250ms）。
  */
 typedef struct MonWaveformSnapshot {
   /**
@@ -234,7 +234,7 @@ bool mon_wav_mixer_advance_quiet(struct LiveMixer *value,
 
 /**
  * 波形区間を写し取る。合成処理を変更する呼び出しと同じスレッドかロックの中で呼ぶ。
- * 原点が確定するまでは `available` が false で区間を持たない。
+ * 音声を受け付けて原点が決まるまでは `available` が false で区間を持たない。
  */
 bool mon_wav_mixer_waveform(const struct LiveMixer *value,
                             struct MonWaveformSnapshot *out);

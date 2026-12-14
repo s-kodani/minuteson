@@ -133,7 +133,8 @@ final class LiveWavSession: @unchecked Sendable {
   var failureDetail: String? { lock.withLock { failure?.detail } }
   var recoversCapacity: Bool { persistent }
   func snapshot() -> SingleWavStatus { lock.withLock { status } }
-  /// 直近の合成後に写し取った波形区間。5秒テストの短い WAV では持たない。
+  /// 直近の入力の受け付けまたは時刻の更新の後に写し取った波形区間。保存の空きや書き込みの
+  /// 進み具合に関係しない。5秒テストの短い WAV では持たない。
   func waveformSnapshot() -> MonWaveformSnapshot? { lock.withLock { waveform } }
   func requireHealthy() throws {
     if let failure = lock.withLock({ failure }) { throw failure }
@@ -154,6 +155,8 @@ final class LiveWavSession: @unchecked Sendable {
     acquiredNanoseconds: Int64, continuesQuiet: Bool = false
   ) throws -> (keptFrom: Int64?, discarded: Int) {
     try dsp.sync {
+      // 保存へ渡せない間も、早期の復帰や失敗でも、受け付けた音声の波形を写し取る。
+      defer { if persistent { cacheWaveform() } }
       try requireHealthy()
       let lane = index(lane)
       guard !finished, !closed[Int(lane)], onlyLane.map({ $0 == lane }) ?? true else {
@@ -249,6 +252,7 @@ final class LiveWavSession: @unchecked Sendable {
   /// 確かめた場合だけ指定する。波形にだけ使い、マイクでは無視する。
   func observeUnreceived(lane: String, through: Int64, quiet: Bool = false) throws {
     try dsp.sync {
+      defer { if persistent { cacheWaveform() } }
       try requireHealthy()
       guard !finished, onlyLane == nil else { return }
       let lane = index(lane)

@@ -447,6 +447,40 @@ final class LiveWavSessionTests: XCTestCase {
     XCTAssertEqual(last["missingRanges"] as? [[Int]], [])
   }
 
+  /// 保存の空きがない間も、波形は受け取った音声で確定し続ける。保存が戻ると WAV は欠けない。
+  func testWaveformFollowsReceivedAudioWhileStorageIsStalled() throws {
+    let root = try directory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let commits = RawSegmentCommitWorker()
+    let writer = try LiveWavSession(
+      output: root, owner: UUID().uuidString.lowercased(), commits: commits)
+    let start: Int64 = 1_000_000_000
+    // 片方の入力しか届いていない間でも、原点が決まった波形を写し取る。
+    try append(writer, lane: "microphone", value: 3000, frames: 16_000, start: start)
+    let early = try XCTUnwrap(writer.waveformSnapshot())
+    XCTAssertTrue(early.available)
+    XCTAssertEqual(early.origin_ns, start)
+    XCTAssertEqual(early.count, 0)
+    var reservations = 0
+    while commits.tryBeginSegment() { reservations += 1 }
+    try append(
+      writer, lane: "microphone", value: 3000, frames: 48_000, start: start + 1_000_000_000)
+    try append(writer, lane: "system", value: 3000, frames: 64_000, start: start)
+    let stalled = try XCTUnwrap(writer.waveformSnapshot())
+    XCTAssertEqual(stalled.first_bin, 0)
+    XCTAssertEqual(stalled.microphoneBins, [Int16](repeating: 92, count: 16))
+    XCTAssertEqual(stalled.systemBins, [Int16](repeating: 92, count: 16))
+    for _ in 0..<reservations { commits.abandonSegment() }
+    try writer.observeUnreceived(lane: "system", through: start + 4_000_000_000)
+    for lane in ["microphone", "system"] { try writer.closeLane(lane) }
+    try writer.finish()
+    let last = try verifiedLastCheckpoint(root, writer: writer, frames: 64_000)
+    XCTAssertEqual(last["coverageFrames"] as? [Int], [64_000, 64_000])
+    // 確定済みの区間は、保存が戻っても変わらない。
+    let resumed = try XCTUnwrap(writer.waveformSnapshot()).microphoneBins
+    XCTAssertEqual(Array(resumed.prefix(16)), stalled.microphoneBins)
+  }
+
   func testStorageTimeBoundLeavesAnExactGapAndResumes() throws {
     let root = try directory()
     defer { try? FileManager.default.removeItem(at: root) }

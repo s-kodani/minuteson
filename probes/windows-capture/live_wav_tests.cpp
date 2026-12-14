@@ -991,6 +991,67 @@ static void extending_quiet_leaves_wav_and_receipts_unchanged(){
   require(extended.second!=plain.second,"extending quiet left the waveform unchanged");
 }
 
+// Storage that cannot take the audio yet must not delay the waveform. The IO
+// worker is held at its first write while 110 s arrive: the bins follow what was
+// received, and once storage resumes the WAV and its receipts are exactly those
+// of a recording whose storage never stalled.
+static void stalled_storage_does_not_hold_back_the_waveform(){
+  struct Outcome {std::vector<BYTE> saved;std::uint64_t first_bin;std::uint32_t count;
+    std::vector<std::int16_t> microphone,system;std::uint64_t durable_frames;};
+  const auto run=[](bool stalled){
+    Directory directory;auto pending=std::make_shared<product::StoragePending>();
+    std::mutex mutex;std::condition_variable changed;bool entered=false,released=!stalled;
+    product::LiveWav recording(directory.path,recording_owner,pending,[&](const char* stage,std::uint64_t){
+      if(std::string_view(stage)!="pcm_write")return;
+      std::unique_lock lock(mutex);if(released)return;entered=true;changed.notify_all();
+      if(!changed.wait_for(lock,std::chrono::seconds(30),[&]{return released;}))throw std::runtime_error("test storage gate timed out");
+    });
+    constexpr std::int64_t origin=1000000000LL,packet_ns=10000000LL;
+    for(unsigned packet=0;packet<11000;++packet){
+      const unsigned second=packet/100;const std::int64_t start=origin+packet*packet_ns,end=start+packet_ns;
+      const std::vector<std::int16_t> microphone(160,static_cast<std::int16_t>((second%4+1)*4000));
+      recording.push(0,1,microphone.data(),microphone.size(),start,end,pending->acquire(0,480));
+      // PC audio is silent every seventh second, and plays at another level otherwise.
+      if(second%7==5)recording.advance(1,end,true);
+      else{
+        const std::vector<std::int16_t> system(160,static_cast<std::int16_t>((second%3+1)*2000));
+        recording.push(1,1,system.data(),system.size(),start,end,pending->acquire(1,480));
+      }
+      recording.advance(0,end);recording.advance(1,end);recording.drain(end);
+    }
+    Outcome outcome{};
+    const auto snapshot=recording.waveform();
+    require(snapshot&&snapshot->first_bin+snapshot->count==440,"waveform did not follow the received audio");
+    outcome.first_bin=snapshot->first_bin;outcome.count=snapshot->count;
+    outcome.microphone.assign(snapshot->microphone,snapshot->microphone+snapshot->count);
+    outcome.system.assign(snapshot->system,snapshot->system+snapshot->count);
+    outcome.durable_frames=recording.status()["frames"].get<std::uint64_t>();
+    if(stalled){
+      {std::unique_lock lock(mutex);require(changed.wait_for(lock,std::chrono::seconds(5),[&]{return entered;}),"WAV IO worker missed gate");}
+      require(outcome.durable_frames==0,"the held WAV advertised unwritten audio");
+      {std::lock_guard lock(mutex);released=true;changed.notify_all();}
+    }
+    recording.finish();
+    outcome.saved=bytes(directory.path/L"recording.wav");
+    const auto checkpoints=recording.status()["checkpoints"].get<unsigned>();
+    require(checkpoints>=3,"stalled storage comparison produced too few receipts");
+    for(unsigned i=1;i<=checkpoints;++i){
+      std::ostringstream name;name<<"wav-"<<std::setw(8)<<std::setfill('0')<<i<<".json";
+      const auto receipt=bytes(directory.path/product::wide(name.str()));
+      outcome.saved.insert(outcome.saved.end(),receipt.begin(),receipt.end());
+    }
+    return outcome;
+  };
+  const auto plain=run(false),stalled=run(true);
+  require(stalled.first_bin==320&&stalled.count==120,"stalled storage changed the bins kept");
+  require(stalled.microphone==plain.microphone&&stalled.system==plain.system,
+    "stalled storage changed the waveform");
+  require(std::count(stalled.system.begin(),stalled.system.end(),std::int16_t(-1))>0
+    &&std::count_if(stalled.microphone.begin(),stalled.microphone.end(),[](auto bin){return bin>0;})==120,
+    "stalled waveform lost its quiet and audio bins");
+  require(stalled.saved==plain.saved,"stalled storage changed the WAV or its receipts");
+}
+
 // A PC input the mixer discards for its clock must not move the quiet frontier
 // to its start: that would change which later audio still reaches the WAV.
 static void pc_audio_discarded_for_its_clock_never_extends_quiet(){
@@ -1138,6 +1199,7 @@ int wmain(int argc,wchar_t** argv){try{
   pc_audio_resuming_after_quiet_leaves_no_gap();
   pumped_pc_audio_after_quiet_leaves_no_gap();
   extending_quiet_leaves_wav_and_receipts_unchanged();
+  stalled_storage_does_not_hold_back_the_waveform();
   pc_audio_discarded_for_its_clock_never_extends_quiet();
   pc_audio_behind_the_mixed_frontier_never_extends_quiet();
   for(const auto* stage:{"pcm_write","pcm_sync","receipt","tip","close"})failed_checkpoint_preserves_prior_prefix(stage);

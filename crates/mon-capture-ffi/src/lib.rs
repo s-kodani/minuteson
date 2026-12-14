@@ -499,7 +499,7 @@ pub unsafe extern "C" fn mon_wav_mixer_advance_quiet(
     })).unwrap_or(false)
 }
 
-/// 保存用 WAV の確定済み波形区間。1区間は 4000 フレーム（250ms）。
+/// 受け付けた音声の確定済み波形区間。保存の進み具合には左右されない。1区間は 4000 フレーム（250ms）。
 #[repr(C)]
 pub struct MonWaveformSnapshot {
     /// 原点が確定していれば true
@@ -520,7 +520,7 @@ pub struct MonWaveformSnapshot {
 const _: () = assert!(WAVEFORM_BINS == 120);
 
 /// 波形区間を写し取る。合成処理を変更する呼び出しと同じスレッドかロックの中で呼ぶ。
-/// 原点が確定するまでは `available` が false で区間を持たない。
+/// 音声を受け付けて原点が決まるまでは `available` が false で区間を持たない。
 #[no_mangle]
 pub unsafe extern "C" fn mon_wav_mixer_waveform(
     value: *const LiveMixer,
