@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { addSpeaker, assignSpeakers, canonicalPayload, mergeSpeaker, projectTranscript, activeSpeakers, type Analysis, type DraftPayload } from "../src/transcript-state.ts";
-import { filterUtterances, splitPosition, splitUtterance, textPieces } from "../src/transcript-state.ts";
+import { filterUtterances, speakerUtteranceCounts, splitPosition, splitUtterance, textPieces } from "../src/transcript-state.ts";
 const base:Analysis={id:"base",meetingId:"m",contentHash:"h",speakers:["a","b","c"].map(id=>({id,label:id,displayName:null})),utterances:[
   {id:"u",startUs:0,endUs:10,recognizedText:"原文",effectiveText:"原文",attributionState:"overlap",speakerIds:["a","b"]},
   {id:"v",startUs:10,endUs:20,recognizedText:"未確認",effectiveText:"未確認",attributionState:"unknown",speakerIds:[]},
@@ -56,6 +56,36 @@ test("search and speaker filter combine over all effective split portions",()=>{
   assert.deepEqual(filterUtterances(view,"a","原").map(u=>u.id),[children[0]]);
   assert.equal(filterUtterances(view,"a","未確認").length,0);
   assert.equal(filterUtterances(view,""," 文 ").length,1);
+});
+test("speaker filter and counts use only the main speaker: others in an overlap are not counted",()=>{
+  const b=structuredClone(base);
+  b.utterances.push({id:"w",startUs:20,endUs:30,recognizedText:"三人",effectiveText:"三人",attributionState:"overlap",speakerIds:["c","a","b"]});
+  b.utterances.push({id:"x",startUs:30,endUs:40,recognizedText:"単独",effectiveText:"単独",attributionState:"assigned",speakerIds:["b"]});
+  const ids=(speaker:string)=>filterUtterances(b,speaker,"").map(u=>u.id);
+  assert.deepEqual([ids("a"),ids("b"),ids("c")],[["u"],["x"],["w"]]);
+  assert.deepEqual(ids("unknown"),["v"]);
+  assert.deepEqual(ids(""),["u","v","w","x"]);
+  // 検索語とは今までどおり重ねて絞る。
+  assert.deepEqual(filterUtterances(b,"b","三人"),[]);
+  assert.deepEqual(filterUtterances(b,"c","三人").map(u=>u.id),["w"]);
+  // 発言数に使う話者は、絞り込みと同じ決め方（先頭、いなければ話者不明）。
+  const counts=speakerUtteranceCounts(b.utterances);
+  assert.deepEqual([...counts].sort(),[["a",1],["b",1],["c",1],["unknown",1]]);
+  assert.equal(speakerUtteranceCounts([]).size,0);
+  // 絞り込みの後の発言数は、そのまま話者一覧の数に一致する。
+  for(const [speaker,count] of counts)assert.equal(filterUtterances(b,speaker,"").length,count);
+});
+test("the main speaker for filtering follows the ranked order, so a longer speaker is counted and the shorter one is not",()=>{
+  const b=structuredClone(base);b.speakerShares={u:[{speakerId:"a",durationUs:3},{speakerId:"b",durationUs:7}]};
+  const view=projectTranscript(b,null);
+  assert.deepEqual(filterUtterances(view,"b","").map(u=>u.id),["u"]);
+  assert.deepEqual(filterUtterances(view,"a","").map(u=>u.id),[]);
+  // 統合しても、統合先の話した時間で決まるメインの話者で数える。
+  const merged={...empty(),speaker_merges:[{source_id:"b",target_id:"a"}]};
+  const afterMerge=projectTranscript(b,merged);
+  assert.deepEqual(afterMerge.utterances[0].speakerIds,["a"]);
+  assert.deepEqual(filterUtterances(afterMerge,"a","").map(u=>u.id),["u"]);
+  assert.deepEqual(filterUtterances(afterMerge,"b","").map(u=>u.id),[]);
 });
 test("current serialization includes explicit empty arrays",()=>{
   assert.equal(JSON.stringify(canonicalPayload({...empty(),manual_speakers:[],speaker_merges:[]})),JSON.stringify(empty()));

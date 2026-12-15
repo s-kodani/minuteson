@@ -175,9 +175,17 @@ export function splitUtterance(base:Analysis,payload:DraftPayload,utteranceId:st
   });
 }
 
+/** 話者での絞り込みと発言数に使う話者。メインの話者（speakerIds の先頭）だけで、話者のいない発言は "unknown"。 */
+export function mainSpeakerKey(u: Pick<Utterance, "speakerIds">): string { return u.speakerIds[0] ?? "unknown"; }
+/** 話者一覧の発言数。絞り込みと同じく、メインの話者だけで数える（話者がいない発言は "unknown"）。 */
+export function speakerUtteranceCounts(utterances: readonly Pick<Utterance, "speakerIds">[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const u of utterances) { const id = mainSpeakerKey(u); counts.set(id, (counts.get(id) ?? 0) + 1); }
+  return counts;
+}
 export function filterUtterances(view:Analysis,speakerId:string,query:string):Utterance[] {
   const text=query.trim().toLocaleLowerCase();
-  return view.utterances.filter(u=>(speakerId===""||speakerId==="unknown"?speakerId===""||u.speakerIds.length===0:u.speakerIds.includes(speakerId))&&(!text||u.effectiveText.toLocaleLowerCase().includes(text)));
+  return view.utterances.filter(u=>(speakerId===""||mainSpeakerKey(u)===speakerId)&&(!text||u.effectiveText.toLocaleLowerCase().includes(text)));
 }
 export function assignSpeakers(base: Analysis, payload: DraftPayload, selected: string[], speakerIds: string[]): DraftPayload {
   const view = projectTranscript(base,payload);

@@ -20,7 +20,7 @@ import { playingRows, playbackTimeline } from "./playback-follow";
 import { usePlaybackHighlights } from "./playback-highlights";
 import { useTranscriptTrackKinds } from "./transcript-track-kinds-hook";
 import { overlayOpen } from "./keyboard";
-import { canonicalPayload, projectTranscript, filterUtterances, activeSpeakers, addSpeaker, assignSpeakers, mergeSpeaker, splitUtterance, splitPosition, textPieces, type Analysis, type DraftPayload, type RecognitionReviewRange, type Utterance } from "./transcript-state";
+import { canonicalPayload, projectTranscript, filterUtterances, speakerUtteranceCounts, activeSpeakers, addSpeaker, assignSpeakers, mergeSpeaker, splitUtterance, splitPosition, textPieces, type Analysis, type DraftPayload, type RecognitionReviewRange, type Utterance } from "./transcript-state";
 import { retainedTextRows } from "./transcript-edit-session";
 import { stopAllPlayback } from "./playback-barrier";
 import { hasConsolidationCandidate } from "./transcript-groups";
@@ -91,13 +91,7 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
   const view = useMemo(() => analysis ? projectTranscript(analysis, matching ? snapshot.payload : null) : null, [analysis, matching, snapshot.payload]);
   const speakers = useMemo(() => view ? activeSpeakers(view, snapshot.payload) : [], [view, snapshot.payload]);
   const separated = analysis?.speakersSeparated !== false;
-  const speakerCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const row of view?.utterances ?? []) {
-      for (const id of row.speakerIds.length ? row.speakerIds : ["unknown"]) counts.set(id, (counts.get(id) ?? 0) + 1);
-    }
-    return counts;
-  }, [view]);
+  const speakerCounts = useMemo(() => speakerUtteranceCounts(view?.utterances ?? []), [view]);
   const filtered = useMemo(() => view ? filterUtterances(view, speakerFilter, query) : [], [view, speakerFilter, query]);
   // 入力のたびに全発言の絞り込みや高さの索引を作り直さない。
   const textIdsKey = JSON.stringify(Object.keys(texts));
