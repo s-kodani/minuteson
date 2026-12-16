@@ -3,6 +3,7 @@
 #define wmain unused_capture_entry
 #include "main.cpp"
 #undef wmain
+#include <deque>
 #include <fstream>
 
 static void require(bool ok,const char* message){if(!ok)throw std::runtime_error(message);}
@@ -1128,6 +1129,142 @@ static void pc_quiet_extends_only_from_an_uninterrupted_quiet_frontier(){
     "an output reopened after the quiet frontier was extended over");
 }
 
+// The recorder waveform ends one second behind the capture clock, so a frontier
+// older than that leaves the newest bars blank. PC audio is emitted a quarter of
+// a second after it is captured, and its acquisition holds an idle output for
+// 750 ms. Once playback stops, the control step must take the idle frontier as
+// soon as that hold ends, not another 750 ms after the last append. The
+// microphone keeps going throughout, and `turn_ms` is the control period: a
+// loaded machine runs its control thread less often.
+struct SilenceLag {
+  std::uint64_t worst_ms=0,blank_turns=0,turns=0;
+};
+static SilenceLag pc_playback_stops(std::uint64_t turn_ms,std::uint64_t publish_ms){
+  Directory directory;auto pending=std::make_shared<product::StoragePending>();
+  auto recording=std::make_shared<product::LiveWav>(directory.path,recording_owner,pending);
+  product::Lane pc(directory.path/L"system.wav",2);
+  pc.wav=std::make_unique<product::WavInput>(pc.path,1,2,recording);
+  product::PreparedInput ready;ready.matching_position_rate=true;ready.reader=std::make_unique<ManualWavReader>();
+  pc.adopt(std::move(ready));
+  product::QuietFrontier quiet;
+  constexpr std::uint64_t origin=100000000ULL,ms=10000ULL,latency=250,hold=750,playback_ms=5000;
+  const auto at=[&](std::uint64_t t){return origin+t*ms;};
+  const auto time=[&](std::uint64_t t){return static_cast<std::int64_t>(at(t)*100);};
+  const std::vector<std::int16_t> mic(160,10000);const std::vector<float> pcm(960,0.5f);
+  std::uint64_t mic_next=0,pc_next=0,next_publish=0;
+  // Bins as of each publication, and the one a screen reading 100 ms later shows.
+  std::deque<std::pair<std::uint64_t,std::uint64_t>> published;
+  SilenceLag result;
+  for(std::uint64_t now=0;now<=9000;now+=turn_ms){
+    // One microphone packet per 10 ms of capture time, delivered as it is captured.
+    while(mic_next+10<=now){
+      recording->push(0,1,mic.data(),mic.size(),time(mic_next),time(mic_next+10),pending->acquire(0,480));mic_next+=10;
+    }
+    // PC audio reaches the control thread 250 ms after capture and stops after 5 s.
+    while(pc_next<playback_ms&&pc_next+10+latency<=now){
+      pc.wav->append(pcm.data(),480,at(pc_next),at(pc_next+10),false,0);pc_next+=10;
+      pc.measured=at(now);
+    }
+    // The acquisition owner follows the clock a quarter second behind, but keeps
+    // an output that just played at the end of its last packet for 750 ms.
+    auto observed=at(now>latency?now-latency:0);
+    if(pc_next&&now-pc_next<=hold)observed=std::min(observed,at(pc_next));
+    pc.reader->queue.observe(observed);
+    product::advance_frontier(*recording,pc,1,at(now),at(now>latency?now-latency:0),quiet);
+    recording->advance(0,time(mic_next));
+    recording->drain(time(now));
+    if(now<1000)continue;
+    const auto through=std::min(recording->frontier(0),recording->frontier(1));
+    const auto lag=(time(now)-through)/1000000;
+    result.worst_ms=std::max<std::uint64_t>(result.worst_ms,static_cast<std::uint64_t>(std::max<std::int64_t>(lag,0)));
+    if(now>=next_publish){
+      next_publish=now+publish_ms;
+      const auto snapshot=recording->waveform();
+      published.emplace_back(now,snapshot?(snapshot->first_bin+snapshot->count)*250:0);
+    }
+    // The newest bar the screen draws ends at the last whole bin before head - 1 s.
+    std::uint64_t settled=0;
+    for(const auto& [at_ms,count]:published)if(at_ms+100<=now)settled=count;
+    ++result.turns;
+    if(settled<(now-1000)/250*250)++result.blank_turns;
+  }
+  return result;
+}
+
+static void pc_silence_does_not_hold_the_waveform_past_the_display_delay(){
+  // The session publishes every 250 ms; a screen reads that 100 ms later.
+  const auto steady=pc_playback_stops(16,250);
+  const auto loaded=pc_playback_stops(100,250);
+  require(steady.blank_turns==0,"the newest waveform bars were blank after PC audio stopped");
+  require(steady.worst_ms<=800,"PC silence held the waveform frontier more than 800 ms behind the capture clock");
+  require(loaded.blank_turns==0,"a loaded control thread left the newest waveform bars blank after PC audio stopped");
+  require(pc_playback_stops(16,100).blank_turns==0,"publishing every 100 ms left the newest waveform bars blank");
+}
+
+// A control thread that runs less often must not fall further behind. The
+// acquisition threads keep queueing 10 ms packets; every `turn_ms` the session's
+// own step pumps the lanes, advances the frontiers and drains the mixer on a
+// virtual clock. Returns how far the slower input's frontier trails the capture
+// clock in each ten-second window, so growth shows as an increasing series.
+struct LoadedTurns {
+  std::vector<std::uint64_t> lag_ms;
+  // Second at which the acquisition queue overflowed and the input was reacquired; 0 if never.
+  std::uint64_t overflow_s=0;
+};
+static LoadedTurns loaded_control_turns(std::uint64_t turn_ms,std::uint64_t seconds){
+  Directory directory;auto pending=std::make_shared<product::StoragePending>();
+  auto recording=std::make_shared<product::LiveWav>(directory.path,recording_owner,pending);
+  product::Lane mic(directory.path/L"microphone.wav",1),pc(directory.path/L"system.wav",2);
+  mic.wav=std::make_unique<product::WavInput>(mic.path,0,1,recording);
+  pc.wav=std::make_unique<product::WavInput>(pc.path,1,2,recording);
+  for(auto* lane:{&mic,&pc}){
+    product::PreparedInput ready;ready.matching_position_rate=true;ready.reader=std::make_unique<ManualWavReader>();
+    lane->adopt(std::move(ready));
+  }
+  product::QuietFrontier quiet;
+  constexpr std::uint64_t origin=100000000ULL,ms=10000ULL,latency=250;
+  const auto at=[&](std::uint64_t t){return origin+t*ms;};
+  std::array<std::uint64_t,2> next{},position{};
+  LoadedTurns result;std::uint64_t window_worst=0;
+  for(std::uint64_t now=0;now<=seconds*1000;now+=turn_ms){
+    // Packets the acquisition side captured by now. PC audio is emitted 250 ms late.
+    for(unsigned index=0;index<2;++index){
+      auto& lane=index?pc:mic;const auto delay=index?latency:0;
+      while(next[index]+10+delay<=now){
+        product::CapturePacket packet;packet.frames=480;packet.time=at(next[index]);packet.arrival=at(next[index]+10);
+        packet.position=position[index];position[index]+=480;
+        packet.samples.assign(480*lane.channels,0.25f);
+        try{lane.reader->queue.push(std::move(packet));}
+        catch(const product::InputOverload&){result.overflow_s=now/1000;return result;}
+        next[index]+=10;
+      }
+    }
+    mic.pump(mic.pump_budget(at(now)));pc.pump(pc.pump_budget(at(now)));
+    for(unsigned index=0;index<2;++index)
+      product::advance_frontier(*recording,index?pc:mic,index,at(now),at(now>latency?now-latency:0),quiet);
+    recording->drain(static_cast<std::int64_t>(at(now)*100));
+    const auto through=std::min(recording->frontier(0),recording->frontier(1));
+    const auto lag=(static_cast<std::int64_t>(at(now)*100)-through)/1000000;
+    window_worst=std::max<std::uint64_t>(window_worst,static_cast<std::uint64_t>(std::max<std::int64_t>(lag,0)));
+    if(now/10000!=(now+turn_ms)/10000){result.lag_ms.push_back(window_worst);window_worst=0;}
+  }
+  return result;
+}
+
+static void slow_control_turns_do_not_fall_further_behind(){
+  // Turns further than 100 ms apart used to leave audio in the queue every turn,
+  // so the lag grew until the queue overflowed and the input was reacquired.
+  for(const auto turn_ms:{16,100,120,150,300,1000}){
+    const auto result=loaded_control_turns(turn_ms,60);
+    require(!result.overflow_s,"a slow control thread overflowed the acquisition queue");
+    require(result.lag_ms.size()==6,"control turn simulation ended early");
+    // The first window includes the start, before both inputs have audio. PC audio is
+    // emitted 250 ms late; nothing may add to that however far apart the turns are.
+    for(std::size_t window=1;window<result.lag_ms.size();++window)
+      require(result.lag_ms[window]<=300,"the frontier fell behind the capture clock when control turns were slow");
+  }
+}
+
 int wmain(int argc,wchar_t** argv){try{
   if(argc==3&&std::wstring_view(argv[1])==L"--pressure-fixtures"){
     const fs::path fixtures=argv[2];
@@ -1200,6 +1337,8 @@ int wmain(int argc,wchar_t** argv){try{
   pumped_pc_audio_after_quiet_leaves_no_gap();
   extending_quiet_leaves_wav_and_receipts_unchanged();
   stalled_storage_does_not_hold_back_the_waveform();
+  pc_silence_does_not_hold_the_waveform_past_the_display_delay();
+  slow_control_turns_do_not_fall_further_behind();
   pc_audio_discarded_for_its_clock_never_extends_quiet();
   pc_audio_behind_the_mixed_frontier_never_extends_quiet();
   for(const auto* stage:{"pcm_write","pcm_sync","receipt","tip","close"})failed_checkpoint_preserves_prior_prefix(stage);

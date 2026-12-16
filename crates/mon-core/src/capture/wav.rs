@@ -1076,12 +1076,20 @@ impl Lane {
             return Err("live WAV filter capacity exceeded");
         }
         let raw = span.first + base as u64;
+        // フィルターが読む範囲 `[from, to)` を覆うところまでだけ、連続するスパンをたどる。
+        // 待ちが積んで連続するスパンが数千に及んでも、1フレームの処理量を一定に保つ。
+        let wanted_from = raw.saturating_sub(half as u64);
+        let wanted_to = raw + half as u64 + 2;
         let mut run_first = index;
-        while run_first > 0 && self.spans[run_first - 1].end == self.spans[run_first].start {
+        while run_first > 0
+            && self.spans[run_first].first > wanted_from
+            && self.spans[run_first - 1].end == self.spans[run_first].start
+        {
             run_first -= 1;
         }
         let mut run_last = index;
         while run_last + 1 < self.spans.len()
+            && self.spans[run_last].first + (self.spans[run_last].samples.len() as u64) < wanted_to
             && self.spans[run_last].end == self.spans[run_last + 1].start
         {
             run_last += 1;
@@ -1132,6 +1140,78 @@ mod tests {
     use super::*;
     use crate::capture::waveform::{WAVEFORM_BINS, WAVEFORM_BIN_FRAMES, WAVEFORM_GAP};
     const OWNER: &str = "8fded017-0c11-4caf-aab3-ce668fd67275";
+
+    /// 保存や相手の入力を待って連続するスパンが積んでも、混合の結果は、1つずつ混合した場合と
+    /// 同じになる（フィルターの読む範囲だけをたどっても、サンプルは変わらない）。
+    #[test]
+    fn backlogged_spans_mix_exactly_like_incremental_ones() {
+        const SPANS: i64 = 1500;
+        // 時計が公称とずれる幅（10.0001 ms）で、フィルターの経路を通す。途中に隙間を入れる。
+        const WIDTH: i64 = 10_000_100;
+        let run = |incremental: bool| {
+            let mut mixer = LiveMixer::new();
+            let mut written: Vec<(Vec<i16>, u32)> = Vec::new();
+            let mut sequence = [0u64; 2];
+            let start = 1_000_000_000i64;
+            let mut drain = |mixer: &mut LiveMixer, through: i64| {
+                mixer
+                    .drain_recording_available(
+                        through,
+                        u64::MAX / 4,
+                        None,
+                        &mut || Ok(MAX_BLOCK),
+                        &mut |pcm, _, _, mask| {
+                            written.push((pcm.to_vec(), mask));
+                            Ok(())
+                        },
+                        &mut |_| Ok(()),
+                        &mut |_, _, _, _| {},
+                    )
+                    .unwrap();
+            };
+            for index in 0..SPANS {
+                for lane in 0..2u32 {
+                    // マイクは 40 スパンごとに 3 スパン欠ける。
+                    if lane == 0 && index % 40 >= 37 {
+                        continue;
+                    }
+                    let samples: Vec<i16> = (0..160)
+                        .map(|n| {
+                            ((index * 160 + n) * (7 + i64::from(lane)) % 20_000) as i16 - 10_000
+                        })
+                        .collect();
+                    sequence[lane as usize] += 1;
+                    let from = start + index * WIDTH;
+                    mixer
+                        .push(
+                            lane,
+                            1,
+                            sequence[lane as usize],
+                            &samples,
+                            from,
+                            from + WIDTH,
+                        )
+                        .unwrap();
+                }
+                if incremental {
+                    drain(&mut mixer, start + (index + 1) * WIDTH);
+                }
+            }
+            let end = start + SPANS * WIDTH;
+            mixer.advance(0, sequence[0], end).unwrap();
+            mixer.advance(1, sequence[1], end).unwrap();
+            drain(&mut mixer, end);
+            let flat: Vec<(i16, u32)> = written
+                .iter()
+                .flat_map(|(pcm, mask)| pcm.iter().map(move |value| (*value, *mask)))
+                .collect();
+            flat
+        };
+        let incremental = run(true);
+        let backlog = run(false);
+        assert!(incremental.len() > 200_000);
+        assert_eq!(incremental, backlog);
+    }
 
     #[test]
     fn fixed_header_switches_to_rf64_without_moving_pcm() {
