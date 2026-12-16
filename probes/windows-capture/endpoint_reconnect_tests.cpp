@@ -10,6 +10,9 @@ template<class Predicate>void wait_for(Predicate predicate,const char* message){
   while(!predicate()&&GetTickCount64()<deadline)Sleep(1);
   require(predicate(),message);
 }
+// Every scenario runs twice: once with streams that refuse events (polled
+// every millisecond) and once with streams that signal each 10 ms period.
+bool g_event_driven=false;
 float normal_generation_sample(unsigned generation){return std::ldexp(1.0f,static_cast<int>(generation)-11);}
 struct EndpointStats {
   std::atomic<unsigned> opens{0},live{0},released{0},overlaps{0},stops{0},enumerations{0},wrong_thread{0},packets{0};
@@ -18,6 +21,7 @@ struct EndpointStats {
   std::atomic<bool> continuous{false},block_stop{false},release_stop{false},stop_entered{false};
   std::atomic<bool> fail_poll{false},fail_start{false},block_open{false},release_open{false},open_entered{false},final_tail{false};
   std::atomic<bool> invalid_pcm{false};
+  const bool event_driven=g_event_driven;
   std::atomic<unsigned> tails{0};
   std::atomic<std::uint64_t> stop_at{0};
   std::atomic<std::uint64_t> tail_raw{0},tail_position{0},tail_read_at{0},tail_released_at{0};
@@ -76,12 +80,16 @@ class ReplugCapture final : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::
 class ReplugClient final : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,IAudioClient> {
   std::shared_ptr<EndpointStats> stats_;
   ComPtr<IAudioCaptureClient> capture_;ReplugCapture* capture_value_=nullptr;DWORD owner_=0;
+  std::atomic<HANDLE> event_{nullptr};
+  std::atomic<bool> pacing_{false};
+  std::thread pace_;
+  void stop_pacing(){pacing_=false;if(pace_.joinable())pace_.join();}
  public:
   explicit ReplugClient(std::shared_ptr<EndpointStats> stats):stats_(std::move(stats)){
     if(stats_->live.fetch_add(1))++stats_->overlaps;
     ++stats_->opens;auto capture=Microsoft::WRL::Make<ReplugCapture>(stats_);capture_value_=capture.Get();capture_=capture;
   }
-  ~ReplugClient(){capture_.Reset();if(owner_&&owner_!=GetCurrentThreadId())++stats_->wrong_thread;--stats_->live;++stats_->released;}
+  ~ReplugClient(){stop_pacing();capture_.Reset();if(owner_&&owner_!=GetCurrentThreadId())++stats_->wrong_thread;--stats_->live;++stats_->released;}
   HRESULT STDMETHODCALLTYPE Initialize(AUDCLNT_SHAREMODE,DWORD,REFERENCE_TIME,REFERENCE_TIME,const WAVEFORMATEX*,LPCGUID)override{return S_OK;}
   HRESULT STDMETHODCALLTYPE GetBufferSize(UINT32*)override{return E_NOTIMPL;}
   HRESULT STDMETHODCALLTYPE GetStreamLatency(REFERENCE_TIME*)override{return E_NOTIMPL;}
@@ -92,15 +100,24 @@ class ReplugClient final : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::R
     **format={WAVE_FORMAT_IEEE_FLOAT,2,48000,384000,8,32,0};return S_OK;
   }
   HRESULT STDMETHODCALLTYPE GetDevicePeriod(REFERENCE_TIME*,REFERENCE_TIME*)override{return E_NOTIMPL;}
-  HRESULT STDMETHODCALLTYPE Start()override{return stats_->fail_start.exchange(false)?AUDCLNT_E_DEVICE_INVALIDATED:S_OK;}
+  HRESULT STDMETHODCALLTYPE Start()override{
+    if(stats_->fail_start.exchange(false))return AUDCLNT_E_DEVICE_INVALIDATED;
+    // The audio engine signals the registered event once per 10 ms period.
+    if(event_.load()){pacing_=true;pace_=std::thread([this]{while(pacing_){Sleep(10);if(auto event=event_.load())SetEvent(event);}});}
+    return S_OK;
+  }
   HRESULT STDMETHODCALLTYPE Stop()override{
     if(owner_!=GetCurrentThreadId())++stats_->wrong_thread;
+    stop_pacing();
     ++stats_->stops;capture_value_->stopped(product::qpc());stats_->stop_entered=true;
     while(stats_->block_stop&&!stats_->release_stop)Sleep(1);
     return S_OK;
   }
   HRESULT STDMETHODCALLTYPE Reset()override{return E_NOTIMPL;}
-  HRESULT STDMETHODCALLTYPE SetEventHandle(HANDLE)override{return E_NOTIMPL;}
+  HRESULT STDMETHODCALLTYPE SetEventHandle(HANDLE event)override{
+    if(!stats_->event_driven)return AUDCLNT_E_EVENTHANDLE_NOT_EXPECTED;
+    event_=event;return S_OK;
+  }
   HRESULT STDMETHODCALLTYPE GetService(REFIID iid,void** value)override{
     if(iid!=__uuidof(IAudioCaptureClient)){*value=nullptr;return E_NOINTERFACE;}
     owner_=GetCurrentThreadId();capture_->AddRef();*value=capture_.Get();return S_OK;
@@ -572,22 +589,26 @@ void shutdown_storage_failure_supersedes_an_input_fault(){
 int main(){
   try{
     product::CaptureApartment apartment;
-    enumeration_does_not_block_active_readers();
-    same_id_reconnection_releases_old_render_client();
-    microphone_reconnection_revokes_old_native_generation();
-    repeated_slow_endpoint_stops_keep_the_healthy_output();
-    rapid_replug_discards_only_the_unadopted_opening();
-    endpoint_failures_retry_without_restarting_the_peer();
-    final_stop_waits_for_cancelled_open_disposal();
-    coverage_ends_while_every_render_output_is_reopening();
-    coverage_continues_while_another_output_stays_open();
-    endpoint_ingress_has_one_aggregate_budget();
-    full_mixed_output_preserves_native_tail_and_stop();
-    cancelled_unadopted_full_output_disposes_without_a_consumer();
-    native_ingress_overload_preserves_every_accepted_sample();
-    fatal_error_is_terminal_only_after_retirement_tail();
-    shutdown_storage_failure_supersedes_an_input_fault();
-    std::cout<<"same-ID reconnect: repeated gated endpoint retirement, peer continuity, local retry, cancelled-open closure, shared ingress budget and COM owner cleanup passed\n";
+    for(const bool events:{false,true}){
+      g_event_driven=events;
+      enumeration_does_not_block_active_readers();
+      same_id_reconnection_releases_old_render_client();
+      microphone_reconnection_revokes_old_native_generation();
+      repeated_slow_endpoint_stops_keep_the_healthy_output();
+      rapid_replug_discards_only_the_unadopted_opening();
+      endpoint_failures_retry_without_restarting_the_peer();
+      final_stop_waits_for_cancelled_open_disposal();
+      coverage_ends_while_every_render_output_is_reopening();
+      coverage_continues_while_another_output_stays_open();
+      endpoint_ingress_has_one_aggregate_budget();
+      full_mixed_output_preserves_native_tail_and_stop();
+      cancelled_unadopted_full_output_disposes_without_a_consumer();
+      // The 20-second ingress budgets do not depend on how a reader waits.
+      if(!events)native_ingress_overload_preserves_every_accepted_sample();
+      fatal_error_is_terminal_only_after_retirement_tail();
+      shutdown_storage_failure_supersedes_an_input_fault();
+    }
+    std::cout<<"same-ID reconnect: repeated gated endpoint retirement, peer continuity, local retry, cancelled-open closure, shared ingress budget and COM owner cleanup passed with polled and event-driven streams\n";
     return 0;
   }catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}
 }

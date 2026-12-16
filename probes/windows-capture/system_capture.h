@@ -18,7 +18,13 @@ class SystemCapture final : public CaptureReader {
     std::unique_ptr<RetirementOperation> operation;
     bool queue_ended=false;
   };
+  // How long the mix loop sleeps while no endpoint holds queued PCM. Endpoint
+  // readers wait for the audio engine's own events; this thread only moves
+  // their queues into the mixer, which holds output back by latency_frames
+  // (250 ms), so waking per packet or per millisecond would add nothing.
+  static constexpr DWORD loop_wait_ms=10;
   std::atomic<bool> stopping_{false};
+  Handle stop_event_{CreateEventW(nullptr,TRUE,FALSE,nullptr)};
   // 0 while no output is open, otherwise since when at least one has been open.
   std::atomic<std::uint64_t> capturing_since_{0};
   std::thread thread_;
@@ -69,7 +75,11 @@ class SystemCapture final : public CaptureReader {
     if(mix)CoTaskMemFree(mix);stream->clock.begin_stream(matching);
     WAVEFORMATEX format{};format.wFormatTag=WAVE_FORMAT_IEEE_FLOAT;format.nChannels=2;format.nSamplesPerSec=48000;
     format.wBitsPerSample=32;format.nBlockAlign=8;format.nAvgBytesPerSec=384000;
-    acquisition(client->Initialize(AUDCLNT_SHAREMODE_SHARED,AUDCLNT_STREAMFLAGS_LOOPBACK|AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM|AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,5000000,0,&format,nullptr),"initialize PC audio output loopback");
+    initialize_capture_client(client,[&]{
+      ComPtr<IAudioClient> fresh;
+      acquisition(device->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,reinterpret_cast<void**>(fresh.GetAddressOf())),"activate PC audio output");
+      return fresh;
+    },AUDCLNT_STREAMFLAGS_LOOPBACK|AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM|AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,format,"initialize PC audio output loopback");
     // Every endpoint keeps GetService, buffer calls, Stop and native release
     // on its own owner. One Bluetooth driver cannot stall a healthy peer.
     stream->reader=std::make_unique<AsyncCapture>(std::move(client),2,false,std::string{},nullptr,std::move(ingress));
@@ -92,6 +102,7 @@ class SystemCapture final : public CaptureReader {
   }
  public:
   explicit SystemCapture(std::function<ComPtr<IMMDeviceEnumerator>()> device_enumerator=enumerator){
+    if(!stop_event_.value)throw std::runtime_error("PC audio stop event could not be created");
     thread_=std::thread([this,device_enumerator=std::move(device_enumerator)]{
       try{
         CaptureApartment apartment;
@@ -250,7 +261,7 @@ class SystemCapture final : public CaptureReader {
             flush_ready(!backlog);
             // Round-robin packets keep endpoints fair, but sleeping with a
             // backlog can make a 10 ms stream fall behind the Windows timer.
-            if(!backlog)Sleep(1);
+            if(!backlog)WaitForSingleObject(stop_event_.value,loop_wait_ms);
           }
         }catch(...){remember_failure(std::current_exception());startup(failure);}
         // Cancellation is not native closure. Own every opening/enumeration
@@ -263,7 +274,7 @@ class SystemCapture final : public CaptureReader {
           try{flush_ready(false);}catch(...){remember_failure(std::current_exception());}
           if(enumeration&&enumeration->finished())enumeration.reset();
           for(auto it=openings.begin();it!=openings.end();)if(it->second->finished())it=openings.erase(it);else ++it;
-          if(!backlog)Sleep(1);
+          if(!backlog)Sleep(5); // stop_event_ is already set here: wait for a worker, not for a stop
         }
         try{mixer.flush(std::numeric_limits<std::uint64_t>::max(),qpc(),emit);}catch(...){remember_failure(std::current_exception());}
         observe_alignment(mixer);if(failure)std::rethrow_exception(failure);
@@ -276,7 +287,7 @@ class SystemCapture final : public CaptureReader {
     const auto since=capturing_since_.load(std::memory_order_acquire);
     return since?std::optional<std::uint64_t>(since):std::nullopt;
   }
-  void stop() override{stopping_.store(true,std::memory_order_release);if(thread_.joinable())thread_.join();}
+  void stop() override{stopping_.store(true,std::memory_order_release);SetEvent(stop_event_.value);if(thread_.joinable())thread_.join();}
   void discard() override{queue.discard_waiters();stop();}
   AlignmentDiagnostics alignment_diagnostics() override{std::lock_guard lock(alignment_mutex_);return alignment_;}
   ~SystemCapture() override{discard();}

@@ -147,6 +147,8 @@ PreparedInput prepare_input(bool microphone,const std::string& uid,DWORD selecte
     if(!microphone&&selected_pid&&process_identity(selected_pid)!=identity)throw InputFailure(E_FAIL,"selected application identity changed");
   };
   current();
+  // Gives a new, uninitialized client when event-driven buffering is refused.
+  std::function<ComPtr<IAudioClient>()> reactivate;
   if(!microphone&&!selected_pid){
     result.reader=std::make_unique<SystemCapture>();result.matching_position_rate=true;
     current();return result;
@@ -158,11 +160,17 @@ PreparedInput prepare_input(bool microphone,const std::string& uid,DWORD selecte
     current();
     acquisition(e->GetDevice(wide(result.choice.uid).c_str(),&device),"get selected microphone");
     acquisition(device->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,reinterpret_cast<void**>(result.client.GetAddressOf())),"activate WASAPI microphone");
+    reactivate=[device]{
+      ComPtr<IAudioClient> fresh;
+      acquisition(device->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,reinterpret_cast<void**>(fresh.GetAddressOf())),"activate WASAPI microphone");
+      return fresh;
+    };
   }else{
     if(selected_pid&&process_identity(selected_pid)!=identity)throw InputFailure(E_FAIL,"selected application identity changed");
     // Selected-app capture never falls back to global endpoint loopback.
     // The worker retains an unfinished native activation even after UI timeout.
     result.client=activate_process_loopback(selected_pid,false,INFINITE);
+    reactivate=[selected_pid]{return activate_process_loopback(selected_pid,false,INFINITE);};
   }
   current();
   WAVEFORMATEX* mix=nullptr;
@@ -172,7 +180,7 @@ PreparedInput prepare_input(bool microphone,const std::string& uid,DWORD selecte
   current();
   const UINT32 channels=microphone?1:2;
   WAVEFORMATEX format={};format.wFormatTag=WAVE_FORMAT_IEEE_FLOAT;format.nChannels=WORD(channels);format.nSamplesPerSec=48000;format.wBitsPerSample=32;format.nBlockAlign=WORD(channels*4);format.nAvgBytesPerSec=48000*format.nBlockAlign;
-  acquisition(result.client->Initialize(AUDCLNT_SHAREMODE_SHARED,AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM|AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY|(microphone?0:AUDCLNT_STREAMFLAGS_LOOPBACK),5000000,0,&format,nullptr),"initialize 48 kHz floating-point WASAPI");
+  initialize_capture_client(result.client,reactivate,AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM|AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY|(microphone?0:AUDCLNT_STREAMFLAGS_LOOPBACK),format,"initialize 48 kHz floating-point WASAPI");
   current();result.reader=std::make_unique<AsyncCapture>(std::move(result.client),channels,microphone,result.choice.uid,lifetime);
   current();
   return result;
@@ -386,7 +394,7 @@ class Lane {
         if(raw)raw->drain();if(wav)wav->drain_converter();
         throw std::runtime_error("input retirement or preparation is still pending; recording closure is unproven");
       }
-      Sleep(1);
+      Sleep(5);
     }
     if(preparation)preparation.reset();
     if(raw)raw->drain();if(wav)wav->finish();if(file.value!=INVALID_HANDLE_VALUE){auto length=frames*channels*4+4;BYTE size[8];for(int i=0;i<8;++i)size[i]=BYTE(length>>(56-i*8));LARGE_INTEGER offset;offset.QuadPart=56;if(!SetFilePointerEx(file.value,offset,nullptr,FILE_BEGIN))throw std::runtime_error("CAF finalization seek failed");write_all(file.value,size,8);if(!capture_flush(file.value,"caf_finalize_sync"))throw std::runtime_error("CAF finalization flush failed");CloseHandle(file.value);file.value=INVALID_HANDLE_VALUE;}}
