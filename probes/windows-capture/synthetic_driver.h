@@ -23,6 +23,12 @@ class SyntheticDriver {
 public:
   explicit SyntheticDriver(SyntheticOptions options):options_(std::move(options)){}
   bool finished()const{return packets_>=500;}
+  // Where the 100 ms packet cadence stands after the packets issued so far. The
+  // control thread's wall clock runs slower than this (a turn takes one timer
+  // tick or more, not 100 ms / 10), and the capture timeline of a resampled or
+  // overlapping scenario ends earlier than the cadence. Waits that compare the
+  // wall clock with the timeline would then see a live input as silent.
+  std::uint64_t nominal_arrival(std::uint64_t start)const{return start+packets_*100000;}
   SyntheticPacket next(std::uint64_t start,std::uint64_t now){
     const auto index=packets_++;
     SyntheticPacket packet;

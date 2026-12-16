@@ -258,7 +258,10 @@ struct CaptureSession {
         const auto now=qpc();
         const auto observed=s.synthetic?static_cast<std::uint64_t>(std::max(mic.wav->normalized_through(),system.wav->normalized_through())/100):now;
         const auto idle_through=observed>EndpointMixer::latency_frames*10000000/48000?observed-EndpointMixer::latency_frames*10000000/48000:0;
-        for(unsigned index=0;index<2;++index)advance_frontier(*live_wav,index?system:mic,index,now,idle_through,system_quiet);
+        // Packets come from the synthetic driver's cadence, not from the wall
+        // clock; measure how long an input has been quiet on that same cadence.
+        const auto quiet_now=s.synthetic?synthetic.nominal_arrival(start):now;
+        for(unsigned index=0;index<2;++index)advance_frontier(*live_wav,index?system:mic,index,quiet_now,idle_through,system_quiet);
         live_wav->drain(static_cast<std::int64_t>(now*100));
       }
       const auto estimates=mic.clock.estimated_packets+system.clock.estimated_packets;
