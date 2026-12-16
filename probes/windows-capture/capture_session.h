@@ -27,7 +27,11 @@ void advance_frontier(LiveWav& recording,Lane& lane,unsigned index,std::uint64_t
   if(lane.queued())return;
   auto through=lane.wav->normalized_through();
   bool idle=false;
-  if(!lane.measured||now-lane.measured>7500000){
+  // The wait is counted from where this input's PCM ends on the capture clock,
+  // not from when the control thread appended it. PC audio is emitted a quarter
+  // of a second after it was captured, so the append time would double that
+  // delay and hold the recorder waveform back for a second after playback stops.
+  if(!lane.measured||static_cast<std::int64_t>(now)-through/100>7500000){
     if(auto frontier=lane.idle_frontier(idle_through)){
       lane.wav->drain_converter();through=std::max(through,static_cast<std::int64_t>(*frontier*100));idle=true;
     }

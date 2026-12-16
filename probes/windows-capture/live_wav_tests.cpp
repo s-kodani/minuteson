@@ -3,6 +3,7 @@
 #define wmain unused_capture_entry
 #include "main.cpp"
 #undef wmain
+#include <deque>
 #include <fstream>
 
 static void require(bool ok,const char* message){if(!ok)throw std::runtime_error(message);}
@@ -1128,6 +1129,78 @@ static void pc_quiet_extends_only_from_an_uninterrupted_quiet_frontier(){
     "an output reopened after the quiet frontier was extended over");
 }
 
+// The recorder waveform ends one second behind the capture clock, so a frontier
+// older than that leaves the newest bars blank. PC audio is emitted a quarter of
+// a second after it is captured, and its acquisition holds an idle output for
+// 750 ms. Once playback stops, the control step must take the idle frontier as
+// soon as that hold ends, not another 750 ms after the last append. The
+// microphone keeps going throughout, and `turn_ms` is the control period: a
+// loaded machine runs its control thread less often.
+struct SilenceLag {
+  std::uint64_t worst_ms=0,blank_turns=0,turns=0;
+};
+static SilenceLag pc_playback_stops(std::uint64_t turn_ms,std::uint64_t publish_ms){
+  Directory directory;auto pending=std::make_shared<product::StoragePending>();
+  auto recording=std::make_shared<product::LiveWav>(directory.path,recording_owner,pending);
+  product::Lane pc(directory.path/L"system.wav",2);
+  pc.wav=std::make_unique<product::WavInput>(pc.path,1,2,recording);
+  product::PreparedInput ready;ready.matching_position_rate=true;ready.reader=std::make_unique<ManualWavReader>();
+  pc.adopt(std::move(ready));
+  product::QuietFrontier quiet;
+  constexpr std::uint64_t origin=100000000ULL,ms=10000ULL,latency=250,hold=750,playback_ms=5000;
+  const auto at=[&](std::uint64_t t){return origin+t*ms;};
+  const auto time=[&](std::uint64_t t){return static_cast<std::int64_t>(at(t)*100);};
+  const std::vector<std::int16_t> mic(160,10000);const std::vector<float> pcm(960,0.5f);
+  std::uint64_t mic_next=0,pc_next=0,next_publish=0;
+  // Bins as of each publication, and the one a screen reading 100 ms later shows.
+  std::deque<std::pair<std::uint64_t,std::uint64_t>> published;
+  SilenceLag result;
+  for(std::uint64_t now=0;now<=9000;now+=turn_ms){
+    // One microphone packet per 10 ms of capture time, delivered as it is captured.
+    while(mic_next+10<=now){
+      recording->push(0,1,mic.data(),mic.size(),time(mic_next),time(mic_next+10),pending->acquire(0,480));mic_next+=10;
+    }
+    // PC audio reaches the control thread 250 ms after capture and stops after 5 s.
+    while(pc_next<playback_ms&&pc_next+10+latency<=now){
+      pc.wav->append(pcm.data(),480,at(pc_next),at(pc_next+10),false,0);pc_next+=10;
+      pc.measured=at(now);
+    }
+    // The acquisition owner follows the clock a quarter second behind, but keeps
+    // an output that just played at the end of its last packet for 750 ms.
+    auto observed=at(now>latency?now-latency:0);
+    if(pc_next&&now-pc_next<=hold)observed=std::min(observed,at(pc_next));
+    pc.reader->queue.observe(observed);
+    product::advance_frontier(*recording,pc,1,at(now),at(now>latency?now-latency:0),quiet);
+    recording->advance(0,time(mic_next));
+    recording->drain(time(now));
+    if(now<1000)continue;
+    const auto through=std::min(recording->frontier(0),recording->frontier(1));
+    const auto lag=(time(now)-through)/1000000;
+    result.worst_ms=std::max<std::uint64_t>(result.worst_ms,static_cast<std::uint64_t>(std::max<std::int64_t>(lag,0)));
+    if(now>=next_publish){
+      next_publish=now+publish_ms;
+      const auto snapshot=recording->waveform();
+      published.emplace_back(now,snapshot?(snapshot->first_bin+snapshot->count)*250:0);
+    }
+    // The newest bar the screen draws ends at the last whole bin before head - 1 s.
+    std::uint64_t settled=0;
+    for(const auto& [at_ms,count]:published)if(at_ms+100<=now)settled=count;
+    ++result.turns;
+    if(settled<(now-1000)/250*250)++result.blank_turns;
+  }
+  return result;
+}
+
+static void pc_silence_does_not_hold_the_waveform_past_the_display_delay(){
+  // The session publishes every 250 ms; a screen reads that 100 ms later.
+  const auto steady=pc_playback_stops(16,250);
+  const auto loaded=pc_playback_stops(100,250);
+  require(steady.blank_turns==0,"the newest waveform bars were blank after PC audio stopped");
+  require(steady.worst_ms<=800,"PC silence held the waveform frontier more than 800 ms behind the capture clock");
+  require(loaded.blank_turns==0,"a loaded control thread left the newest waveform bars blank after PC audio stopped");
+  require(pc_playback_stops(16,100).blank_turns==0,"publishing every 100 ms left the newest waveform bars blank");
+}
+
 int wmain(int argc,wchar_t** argv){try{
   if(argc==3&&std::wstring_view(argv[1])==L"--pressure-fixtures"){
     const fs::path fixtures=argv[2];
@@ -1200,6 +1273,7 @@ int wmain(int argc,wchar_t** argv){try{
   pumped_pc_audio_after_quiet_leaves_no_gap();
   extending_quiet_leaves_wav_and_receipts_unchanged();
   stalled_storage_does_not_hold_back_the_waveform();
+  pc_silence_does_not_hold_the_waveform_past_the_display_delay();
   pc_audio_discarded_for_its_clock_never_extends_quiet();
   pc_audio_behind_the_mixed_frontier_never_extends_quiet();
   for(const auto* stage:{"pcm_write","pcm_sync","receipt","tip","close"})failed_checkpoint_preserves_prior_prefix(stage);
