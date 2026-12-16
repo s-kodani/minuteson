@@ -147,7 +147,7 @@ jobs:
           cache: pip
           cache-dependency-path: tools/requirements-security.txt
       - run: python -m pip install -r tools/requirements-security.txt
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master（toolchain 入力を使用）
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master（toolchain 入力を使用）
         if: matrix.language == 'rust' || matrix.language == 'swift'
         with:
           toolchain: '1.100.1'
