@@ -13,6 +13,7 @@ int main(){
     const auto packet=recovery.next(start,0);
     require(packet.time==start+i*100000&&packet.position==i*480&&packet.frames==480);
     require(packet.arrival==start+(i+1)*100000);
+    require(recovery.nominal_arrival(start)==packet.arrival);
     if(packet.microphone_lost){require(i==25);++mic_losses;}
     if(packet.microphone_connected){require(i==60);++mic_connections;}
     if(packet.system_lost){require(i==80);++system_losses;}
