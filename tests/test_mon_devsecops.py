@@ -239,10 +239,10 @@ class DesktopWorkflowTests(unittest.TestCase):
         command = "cargo clippy --workspace --all-targets --locked -- -D warnings"
         for operating_system in ("Windows", "macOS"):
             with self.subTest(os=operating_system):
-                for scope, expected in (("desktop", True), ("capture", False), ("updater", False)):
+                for native_scope, expected in (("desktop", True), ("capture", False), ("updater", False)):
                     commands = [step.get("run", "") for step in self.native_steps(
-                        operating_system=operating_system, native_scope=scope)]
-                    self.assertEqual(command in commands, expected, scope)
+                        operating_system=operating_system, native_scope=native_scope)]
+                    self.assertEqual(command in commands, expected, native_scope)
         for job in ("browser", "native"):
             toolchains = [step for step in self.workflow["jobs"][job]["steps"]
                           if step.get("uses", "").startswith("dtolnay/rust-toolchain@")]
