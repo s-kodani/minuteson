@@ -14,7 +14,7 @@ pub(super) fn set_tray_tooltip(
 ) -> Result<(), String> {
     let guid = uuid::Uuid::parse_str(guid).map_err(|e| e.to_string())?;
     let data = tooltip_notification(icon.window_handle(), guid, tooltip);
-    // tray-icon 0.25.1 omits NIF_GUID in set_tooltip, so its HWND/uID update
+    // tray-icon 0.28.0 still omits NIF_GUID in set_tooltip, so its HWND/uID update
     // cannot address our GUID-registered icon. Keep the same Shell identity
     // used for registration, presence checks and removal.
     if unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) } == 0 {

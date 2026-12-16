@@ -44,12 +44,14 @@ pub(super) fn create(app: &tauri::AppHandle) -> Result<(), String> {
     let name = app.config().product_name.as_deref().unwrap_or("MinutesOn");
     let builder = TrayIconBuilder::new()
         .with_id("mon-resident")
-        .with_icon(icon)
         .with_menu(Box::new(menu))
         .with_tooltip(format!("{name} — 待機中"))
         .with_menu_on_left_click(false);
+    // macOS ではテンプレートとして描き、メニューバーの明暗に合わせて色を変える。
     #[cfg(target_os = "macos")]
-    let builder = builder.with_icon_as_template(true);
+    let builder = builder.with_icon_templated(icon);
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.with_icon(icon);
     #[cfg(windows)]
     let builder = builder.with_guid(
         uuid::Uuid::parse_str(&guid)
