@@ -21,6 +21,14 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
+    # windows と windows-sys は、Tauri・tao・wry・webview2-com が使う版（windows 0.62）に合わせる。
+    # 単独で上げると Windows API のクレートが二重になり、型が合わなくなってビルドが失敗する。
+    # Tauri が上げたときに、手で合わせる。
+    ignore:
+      - dependency-name: windows
+        update-types: ['version-update:semver-major']
+      - dependency-name: windows-sys
+        update-types: ['version-update:semver-major']
     open-pull-requests-limit: 5
   - package-ecosystem: github-actions
     directory: /
@@ -29,6 +37,11 @@ updates:
       day: monday
       time: '10:00'
       timezone: Asia/Tokyo
+    # init と analyze は同じ版でないと失敗するため、1つの PR にまとめる。
+    groups:
+      codeql-action:
+        patterns:
+          - 'github/codeql-action/*'
     open-pull-requests-limit: 5
   - package-ecosystem: pip
     directory: /tools
