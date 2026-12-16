@@ -179,7 +179,7 @@ PreparedInput prepare_input(bool microphone,const std::string& uid,DWORD selecte
 }
 class Lane {
  public:
-  fs::path path;UINT32 channels;std::uint64_t frames=0,packets=0,first=0;double rms=0,peak=0;UINT32 window_frames=0;std::uint64_t measured=0;PacketClock clock;
+  fs::path path;UINT32 channels;std::uint64_t frames=0,packets=0,first=0;double rms=0,peak=0;UINT32 window_frames=0;std::uint64_t measured=0,pumped_at=0;PacketClock clock;
   Handle file;
   std::uint64_t converted_epoch=0;
   std::uint64_t admitted_sequence=0;
@@ -270,7 +270,7 @@ class Lane {
         }
       }
     };
-    if(!retirement_queue_ended)drain(4800);
+    if(!retirement_queue_ended)drain(pump_budget(qpc()));
     // Taking the quiesced reader releases the worker's acceptance handshake;
     // only finished() also proves disposal of its native operation context.
     (void)retirement->take();
@@ -345,6 +345,16 @@ class Lane {
     converted_epoch=clock.stream_epoch;
     if(!this->raw&&!wav)write_all(file.value,samples,std::size_t(count)*channels*4);frames+=count;++packets;rms=std::sqrt(sum/(double(count)*channels));peak=maximum;window_frames=count;measured=qpc();
     if(started)mon_capture_input_valid(&input_retry,GetTickCount64()*1000000ULL);
+  }
+  // Frames one control turn may take from this input's queue. A turn that comes
+  // late must clear what arrived while it waited, or the queue only grows: a
+  // fixed 100 ms per turn cannot keep up once turns are further than 100 ms
+  // apart. Four times the time since the previous turn, within [100 ms, 2 s],
+  // drains a backlog while still bounding one turn, which has a heartbeat to keep.
+  std::uint64_t pump_budget(std::uint64_t now){
+    const auto elapsed=pumped_at&&now>pumped_at?now-pumped_at:0;
+    pumped_at=now;
+    return std::clamp<std::uint64_t>(elapsed*4*48000/10000000,4800,96000);
   }
   void pump(std::uint64_t budget=4800){auto* source=reader?reader.get():retiring_reader.get();if(!source)return;std::uint64_t frames_written=0;while(frames_written<budget){auto packet=source->queue.pop();if(!packet)break;if(packet->sequence!=admitted_sequence+1)throw InputDataFault("capture ingress order changed");admitted_sequence=packet->sequence;if(packet->follows_storage_gap)clock.resume_after_loss();append(packet->samples.data(),packet->frames,packet->time,packet->position,packet->flags,packet->arrival,packet->storage_end);frames_written+=packet->frames;}}
   bool queued(){return (reader&&reader->queue.pending_frames()!=0)||(retiring_reader&&retiring_reader->queue.pending_frames()!=0);}

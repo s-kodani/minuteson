@@ -1201,6 +1201,70 @@ static void pc_silence_does_not_hold_the_waveform_past_the_display_delay(){
   require(pc_playback_stops(16,100).blank_turns==0,"publishing every 100 ms left the newest waveform bars blank");
 }
 
+// A control thread that runs less often must not fall further behind. The
+// acquisition threads keep queueing 10 ms packets; every `turn_ms` the session's
+// own step pumps the lanes, advances the frontiers and drains the mixer on a
+// virtual clock. Returns how far the slower input's frontier trails the capture
+// clock in each ten-second window, so growth shows as an increasing series.
+struct LoadedTurns {
+  std::vector<std::uint64_t> lag_ms;
+  // Second at which the acquisition queue overflowed and the input was reacquired; 0 if never.
+  std::uint64_t overflow_s=0;
+};
+static LoadedTurns loaded_control_turns(std::uint64_t turn_ms,std::uint64_t seconds){
+  Directory directory;auto pending=std::make_shared<product::StoragePending>();
+  auto recording=std::make_shared<product::LiveWav>(directory.path,recording_owner,pending);
+  product::Lane mic(directory.path/L"microphone.wav",1),pc(directory.path/L"system.wav",2);
+  mic.wav=std::make_unique<product::WavInput>(mic.path,0,1,recording);
+  pc.wav=std::make_unique<product::WavInput>(pc.path,1,2,recording);
+  for(auto* lane:{&mic,&pc}){
+    product::PreparedInput ready;ready.matching_position_rate=true;ready.reader=std::make_unique<ManualWavReader>();
+    lane->adopt(std::move(ready));
+  }
+  product::QuietFrontier quiet;
+  constexpr std::uint64_t origin=100000000ULL,ms=10000ULL,latency=250;
+  const auto at=[&](std::uint64_t t){return origin+t*ms;};
+  std::array<std::uint64_t,2> next{},position{};
+  LoadedTurns result;std::uint64_t window_worst=0;
+  for(std::uint64_t now=0;now<=seconds*1000;now+=turn_ms){
+    // Packets the acquisition side captured by now. PC audio is emitted 250 ms late.
+    for(unsigned index=0;index<2;++index){
+      auto& lane=index?pc:mic;const auto delay=index?latency:0;
+      while(next[index]+10+delay<=now){
+        product::CapturePacket packet;packet.frames=480;packet.time=at(next[index]);packet.arrival=at(next[index]+10);
+        packet.position=position[index];position[index]+=480;
+        packet.samples.assign(480*lane.channels,0.25f);
+        try{lane.reader->queue.push(std::move(packet));}
+        catch(const product::InputOverload&){result.overflow_s=now/1000;return result;}
+        next[index]+=10;
+      }
+    }
+    mic.pump(mic.pump_budget(at(now)));pc.pump(pc.pump_budget(at(now)));
+    for(unsigned index=0;index<2;++index)
+      product::advance_frontier(*recording,index?pc:mic,index,at(now),at(now>latency?now-latency:0),quiet);
+    recording->drain(static_cast<std::int64_t>(at(now)*100));
+    const auto through=std::min(recording->frontier(0),recording->frontier(1));
+    const auto lag=(static_cast<std::int64_t>(at(now)*100)-through)/1000000;
+    window_worst=std::max<std::uint64_t>(window_worst,static_cast<std::uint64_t>(std::max<std::int64_t>(lag,0)));
+    if(now/10000!=(now+turn_ms)/10000){result.lag_ms.push_back(window_worst);window_worst=0;}
+  }
+  return result;
+}
+
+static void slow_control_turns_do_not_fall_further_behind(){
+  // Turns further than 100 ms apart used to leave audio in the queue every turn,
+  // so the lag grew until the queue overflowed and the input was reacquired.
+  for(const auto turn_ms:{16,100,120,150,300,1000}){
+    const auto result=loaded_control_turns(turn_ms,60);
+    require(!result.overflow_s,"a slow control thread overflowed the acquisition queue");
+    require(result.lag_ms.size()==6,"control turn simulation ended early");
+    // The first window includes the start, before both inputs have audio. PC audio is
+    // emitted 250 ms late; nothing may add to that however far apart the turns are.
+    for(std::size_t window=1;window<result.lag_ms.size();++window)
+      require(result.lag_ms[window]<=300,"the frontier fell behind the capture clock when control turns were slow");
+  }
+}
+
 int wmain(int argc,wchar_t** argv){try{
   if(argc==3&&std::wstring_view(argv[1])==L"--pressure-fixtures"){
     const fs::path fixtures=argv[2];
@@ -1274,6 +1338,7 @@ int wmain(int argc,wchar_t** argv){try{
   extending_quiet_leaves_wav_and_receipts_unchanged();
   stalled_storage_does_not_hold_back_the_waveform();
   pc_silence_does_not_hold_the_waveform_past_the_display_delay();
+  slow_control_turns_do_not_fall_further_behind();
   pc_audio_discarded_for_its_clock_never_extends_quiet();
   pc_audio_behind_the_mixed_frontier_never_extends_quiet();
   for(const auto* stage:{"pcm_write","pcm_sync","receipt","tip","close"})failed_checkpoint_preserves_prior_prefix(stage);
