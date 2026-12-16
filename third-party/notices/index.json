@@ -80,9 +80,9 @@
       "bytes": 1087
     },
     {
-      "path": "tauri-30da1fd6e17d-LICENSE-MIT.txt",
+      "path": "tauri-e8a798648533-LICENSE-MIT.txt",
       "kind": "license_text",
-      "sourceUrl": "https://raw.githubusercontent.com/tauri-apps/tauri/30da1fd6e17de6107ecc850c95dfb16b5729f2dd/LICENSE-MIT",
+      "sourceUrl": "https://raw.githubusercontent.com/tauri-apps/tauri/e8a798648533627cda58889c09ec970a47e56dc8/LICENSE-MIT",
       "sha256": "9dd42ea92cff2ede5cd477cbfcce051b2d0115c0ac7f368ee88cb545055dff1d",
       "bytes": 1090
     },
@@ -430,6 +430,27 @@
       "licenseTextBasis": "Published SPDX declaration plus upstream root texts added in ee9a7ad; original release VCS explanation retained; not a retroactive relicensing or attribution clearance."
     },
     {
+      "name": "objc2-uniform-type-identifiers",
+      "version": "0.3.2",
+      "declaredLicense": "Zlib OR Apache-2.0 OR MIT",
+      "crateChecksum": "7902ac02859fc1f7045f8b598c63f1ae0cc7efeaa06a9bc9f3d9a3c955974fa4",
+      "vcsCommit": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+      "vcsPath": "framework-crates/objc2-uniform-type-identifiers",
+      "files": [
+        "objc2-7b1abfd-LICENSE.md",
+        "objc2-ee9a7ad-LICENSE-ZLIB.txt"
+      ],
+      "selectedLicense": "Zlib",
+      "noticeReview": {
+        "state": "not_verified",
+        "reasons": [
+          "Apple SDK-derived bindings: distribution assessment remains separate from license-text collection."
+        ],
+        "sourceUrl": "https://github.com/madsmtm/objc2/issues/826"
+      },
+      "licenseTextBasis": "Published SPDX declaration plus upstream root texts added in ee9a7ad; original release VCS explanation retained; not a retroactive relicensing or attribution clearance."
+    },
+    {
       "name": "objc2-web-kit",
       "version": "0.3.2",
       "declaredLicense": "Zlib OR Apache-2.0 OR MIT",
@@ -452,10 +473,10 @@
     },
     {
       "name": "selectors",
-      "version": "0.38.0",
+      "version": "0.41.0",
       "declaredLicense": "MPL-2.0",
-      "crateChecksum": "8adfa1c298912827b8a28b223b3b874357397ae706e6190acd9bf28cee99114d",
-      "vcsCommit": "572ecba2d1600e7c3d490586692a209faf703baa",
+      "crateChecksum": "8322aebea94a6cc288ff884e8a49bdbceef60206c400c6c46d22e62fc4fd91a6",
+      "vcsCommit": "34d25f741765a0bdb894f8271852e633299352d8",
       "vcsPath": "selectors",
       "files": [
         "mozilla-MPL-2.0.txt"
@@ -529,13 +550,13 @@
     },
     {
       "name": "tauri-plugin",
-      "version": "2.7.1",
+      "version": "2.8.1",
       "declaredLicense": "Apache-2.0 OR MIT",
-      "crateChecksum": "1140cf34a3b3b836a13103dcab17f18831d5cc3534cbd435dc01a5c6daa65aa2",
-      "vcsCommit": "30da1fd6e17de6107ecc850c95dfb16b5729f2dd",
+      "crateChecksum": "c458aa06455c8fe2a142e696b736e329ea8c79c4a9663a8f828aa379c9e323ff",
+      "vcsCommit": "e8a798648533627cda58889c09ec970a47e56dc8",
       "vcsPath": "crates/tauri-plugin",
       "files": [
-        "tauri-30da1fd6e17d-LICENSE-MIT.txt"
+        "tauri-e8a798648533-LICENSE-MIT.txt"
       ]
     },
     {

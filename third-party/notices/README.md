@@ -24,3 +24,5 @@ MPL対象のソース取得先とSHAは、アプリ同梱の依存一覧・通�
 2026-11-13追記: objc2の上流全文補完とWindowsネイティブDLLの資料は[確認記録](../runtime-notices/README.md)を参照。本文欠落と追加著作権・SDK等の未解決判断を分け、生成する一覧と通知の両方に残す。
 
 2026-12-13追記: macOSの`objc2-osa-kit` 0.3.2だけ本文が欠けていたため、同じ上流commit 7b1abfdの`LICENSE.md`と、ee9a7adのZlib原文を補った（他のobjc2のフレームワークcrateと同じ形、選択はZlib）。あわせて、`tools/mon_third_party_notices.py`は`missingNoticeTexts`が空でないと失敗し、出力を書かない。新しいcrateで本文が欠けたら、ここへ上流の本文と記録を足す。
+
+2026-12-17追記: 依存の更新（#423）で、`selectors` 0.41.0（上流commit 34d25f7、ソースが明示するMPL 2.0で、`mozilla-MPL-2.0.txt`を引き続き使う）と`tauri-plugin` 2.8.1（上流commit e8a798648533の`LICENSE-MIT`を`tauri-e8a798648533-LICENSE-MIT.txt`として取得。使われなくなった30da1fd6e17dの本文は削除）の記録が古い版のまま残り、本文が欠けた。macOSの`objc2-uniform-type-identifiers` 0.3.2も新しく入って本文が欠けたため、`objc2-osa-kit`と同じ上流commit 7b1abfdの`LICENSE.md`とee9a7adのZlib原文を補った（選択はZlib）。
