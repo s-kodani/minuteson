@@ -216,7 +216,10 @@ final class MicrophoneRecorder: @unchecked Sendable {
           self.normalPreparation == nil, self.engine === source,
           self.configurationRevision == work.revision
         else { return }
-        self.rawSegments?.observeUnreceived(at: now, quiet: false)
+        // 接続中のマイクは無音でも届き続ける。途絶は配達の異常として待ち、3 秒の途絶で
+        // 再取得に移る（切断扱い）まで時刻を進めない。
+        let connected = self.recovery?.status.state == "connected"
+        self.rawSegments?.observeUnreceived(at: now, evidence: connected ? .delivering : .absent)
       }
     }
     if let source { source.afterAcceptedPCM(observation) } else { observation() }

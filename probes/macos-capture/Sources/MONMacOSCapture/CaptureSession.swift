@@ -66,10 +66,6 @@ enum CaptureSession {
     }
     try FileManager.default.createDirectory(at: options.output, withIntermediateDirectories: true)
     defer {
-      if options.inputLevelOwner != nil {
-        try? FileManager.default.removeItem(
-          at: options.output.appendingPathComponent("input-levels.json"))
-      }
       if options.publishesInputStatus {
         try? FileManager.default.removeItem(
           at: options.output.appendingPathComponent("input-status.json"))
@@ -257,7 +253,8 @@ enum CaptureSession {
       if let owner = options.inputLevelOwner {
         let standalone = options.usesStandaloneTapProbe
         telemetry = CaptureTelemetryPublisher(
-          output: options.output, owner: owner, publishesStatus: options.publishesInputStatus,
+          output: options.output, levels: .standardOutput(), owner: owner,
+          publishesStatus: options.publishesInputStatus,
           snapshots: { (mic.snapshot(), standalone ? tap.snapshot() : system.snapshot()) },
           journal: {
             if let inputEvents { try? journalStatus?.publish(inputEvents.persistence()) }

@@ -507,8 +507,11 @@ final class LiveWavSessionTests: XCTestCase {
     try writer.closeLane("system")
     try writer.finish()
     let last = try verifiedLastCheckpoint(root, writer: writer, frames: 480)
-    XCTAssertEqual(last["missingRanges"] as? [[Int]], [[160, 320]])
-    XCTAssertEqual(last["coverageFrames"] as? [Int], [320, 0])
+    // 欠落した 10 ms は変換器を作り直さず無音を流して埋める。欠落の前後に実音声が 0 へ続くのと
+    // 同じ結果になるため、フィルターの半幅（48 kHz → 16 kHz で 17 フレーム）が両端の欠落に
+    // かかり、欠落の範囲はその分だけ内側へ狭まる。
+    XCTAssertEqual(last["missingRanges"] as? [[Int]], [[160 + 17, 320 - 17]])
+    XCTAssertEqual(last["coverageFrames"] as? [Int], [320 + 2 * 17, 0])
   }
 
   func testSingleWavPublishesVerifiedMixedPrefixAndTrailingGap() throws {

@@ -4,13 +4,17 @@ import MONCaptureCore
 /// One bounded timer owns telemetry IO and revisions. Native reconfiguration
 /// may wait for Bluetooth on the control thread; it must not age the other
 /// input's live status. Every tick reads the actual policies, never old reports.
+/// 入力レベルは標準出力へ 1 行ずつ書く（`LevelLineWriter`）。`input-status.json` などの
+/// 状態は従来どおり `output` のファイルへ書く。
 final class CaptureTelemetryPublisher: @unchecked Sendable {
-  private let queue = DispatchQueue(label: "app.mon.capture.telemetry")
+  /// 波形は 100 ms ごとに受信側へ届く値で、遅れると画面が止まって見える。
+  private let queue = DispatchQueue(label: "app.mon.capture.telemetry", qos: .userInteractive)
   private let key = DispatchSpecificKey<UInt8>()
   private var timer: DispatchSourceTimer?
   private var stopped = false
   private var revision: Int64 = 0
   private let output: URL
+  private let levels: LevelLineWriter
   private let owner: String
   private let publishesStatus: Bool
   private let snapshots: @Sendable () -> (TrackStats, TrackStats)
@@ -19,12 +23,13 @@ final class CaptureTelemetryPublisher: @unchecked Sendable {
   private let waveform: @Sendable () -> MonWaveformSnapshot?
 
   init(
-    output: URL, owner: String, publishesStatus: Bool,
+    output: URL, levels: LevelLineWriter, owner: String, publishesStatus: Bool,
     snapshots: @escaping @Sendable () -> (TrackStats, TrackStats),
     journal: @escaping @Sendable () -> Void = {},
     waveform: @escaping @Sendable () -> MonWaveformSnapshot? = { nil }
   ) {
     self.output = output
+    self.levels = levels
     self.owner = owner
     self.publishesStatus = publishesStatus
     self.snapshots = snapshots
@@ -53,6 +58,7 @@ final class CaptureTelemetryPublisher: @unchecked Sendable {
       self.timer?.setEventHandler {}
       self.timer?.cancel()
       self.timer = nil
+      self.levels.close()
     }
     if DispatchQueue.getSpecific(key: key) != nil { cancel() } else { queue.sync(execute: cancel) }
   }
@@ -82,12 +88,13 @@ final class CaptureTelemetryPublisher: @unchecked Sendable {
         systemLevel, snapshot: bins, nowNanoseconds: now,
         connected: system.systemRecovery?.state == "connected")
     }
-    try? InputLevelReport(
-      ownerId: owner, revision: revision,
-      microphone: microphone.inputLevel.snapshot(at: now), system: systemLevel,
-      waveform: now.flatMap { now in
-        bins.flatMap { WaveformReport.make($0, nowNanoseconds: now) }
-      }
-    ).publish(to: output)
+    levels.publish(
+      InputLevelReport(
+        ownerId: owner, revision: revision,
+        microphone: microphone.inputLevel.snapshot(at: now), system: systemLevel,
+        waveform: now.flatMap { now in
+          bins.flatMap { WaveformReport.make($0, nowNanoseconds: now) }
+        }
+      ))
   }
 }

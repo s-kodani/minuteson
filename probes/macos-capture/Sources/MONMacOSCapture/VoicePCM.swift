@@ -53,6 +53,21 @@ final class VoicePCM {
       }
     }
   }
+  /// 入力レートで `frames` フレームの無音を、キャプチャ時刻 [start, end) として流す。
+  /// 変換器のフィルター状態と時計は途切れない。無音だけで決まる出力は `write` に渡らないため、
+  /// 呼び出し側はその時間を欠落または quiet として扱う。
+  static let maximumSilenceFrames = 768_000
+  func pushSilence(
+    frames: Int, start: Int64, end: Int64,
+    write: @escaping ([Int16], Int64, Int64) throws -> Void
+  ) throws {
+    guard (1...Self.maximumSilenceFrames).contains(frames), end > start else {
+      throw ProbeError.capture("voice PCM silence range is invalid")
+    }
+    try perform(write) { context, callback in
+      mon_voice_push_silence(value, frames, start, end, context, callback)
+    }
+  }
   func finish(write: @escaping ([Int16], Int64, Int64) throws -> Void) throws {
     try perform(write) { mon_voice_finish(value, $0, $1) }
   }

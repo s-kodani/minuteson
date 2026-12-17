@@ -1125,7 +1125,16 @@ mod tests {
             std::path::PathBuf::from(std::env::var("MON_INPUT_LEVEL_FIXTURE_DIR").unwrap())
                 .canonicalize()
                 .unwrap();
-        let r = LevelReader::default().read(&directory, OWNER).unwrap();
+        // The helper writes one JSON line to its stdout. Hand exactly that line
+        // to the feed, as the app does with the helper's output.
+        let bytes = std::fs::read(directory.join("input-levels.line")).unwrap();
+        assert_eq!(bytes.last(), Some(&b'\n'), "a line ends with a newline");
+        assert_eq!(bytes.iter().filter(|b| **b == b'\n').count(), 1);
+        assert!(bytes.len() < LINE_LIMIT, "newline included");
+        let feed = LevelFeed::new(OWNER).unwrap();
+        feed.accept_line(&bytes[..bytes.len() - 1]);
+        assert_eq!(feed.counts(), FeedCounts::default());
+        let r = feed.latest().unwrap();
         assert_eq!(r.schema_version, 2);
         assert_eq!(r.waveform, None);
         assert_eq!(r.microphone.state, "measured");
@@ -1137,5 +1146,9 @@ mod tests {
         assert_eq!(r.system.rms, Some(0.0));
         assert_eq!(r.system.peak, Some(0.0));
         assert!(!directory.join("microphone.caf").exists());
+        // The same bytes through `pump` are taken as the same publication.
+        let pumped = LevelFeed::new(OWNER).unwrap();
+        pumped.pump(&bytes[..]);
+        assert_eq!(pumped.latest().unwrap().microphone.peak, Some(0.5));
     }
 }

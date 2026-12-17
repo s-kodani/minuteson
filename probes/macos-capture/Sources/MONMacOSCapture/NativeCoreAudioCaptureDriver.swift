@@ -65,11 +65,22 @@ protocol CoreAudioTapHAL: Sendable {
     _ device: AudioObjectID, queue: DispatchQueue,
     block: @escaping AudioDeviceIOBlock
   ) throws -> AudioDeviceIOProcID
+  /// OS が示す「再生しているか」。`processes` のどれかが出力の IO を動かしているか。
+  /// 読めなければ nil。IO の外（制御側の監視）だけで呼ぶ。
+  func processesRunningOutput(_ processes: [AudioObjectID]) -> Bool?
+  /// 既定の出力機器が、いずれかのプロセスで動作中か。読めなければ nil。
+  func defaultOutputRunningSomewhere() -> Bool?
   func start(_ device: AudioObjectID, io: AudioDeviceIOProcID) -> OSStatus
   func stop(_ device: AudioObjectID, io: AudioDeviceIOProcID) -> OSStatus
   func destroyIO(_ device: AudioObjectID, io: AudioDeviceIOProcID) throws
   func destroyAggregate(_ device: AudioObjectID) throws
   func destroyTap(_ tap: AudioObjectID) throws
+}
+
+extension CoreAudioTapHAL {
+  // テスト用の HAL は再生の情報を持たない。
+  func processesRunningOutput(_ processes: [AudioObjectID]) -> Bool? { nil }
+  func defaultOutputRunningSomewhere() -> Bool? { nil }
 }
 
 /// All lifecycle methods are serialized by CoreAudioCaptureStream. HAL blocks
@@ -90,6 +101,12 @@ final class NativeCoreAudioCaptureDriver: CoreAudioCaptureDriver, @unchecked Sen
   private let requireIdentity: @Sendable (CaptureApplicationIdentity) throws -> Void
   private let mayContinue: @Sendable () -> Bool
   private let processFamily: CaptureProcessFamily?
+  private let playbackLock = NSLock()
+  private var playback: Bool?
+
+  /// 250 ms ごとの監視が読んだ「再生しているか」の最新値。IO・配達のキューは待たない。
+  /// 読めない間は nil（呼び出し側は無音の確証に使わない）。
+  var playingOutput: Bool? { playbackLock.withLock { playback } }
 
   init(
     scope: CoreAudioTapScope, hal: any CoreAudioTapHAL = NativeCoreAudioTapHAL(),
@@ -191,15 +208,37 @@ final class NativeCoreAudioCaptureDriver: CoreAudioCaptureDriver, @unchecked Sen
           throw ProbeError.capture("tap device disconnected or audio format changed")
         }
       } catch { failure(error) }
+      self.refreshPlayback(selected: selected)
     }
     monitor = timer
     timer.resume()
+  }
+
+  /// kAudioProcessPropertyIsRunningOutput は、そのプロセスが出力ストリームの IO を動かしている
+  /// （0=動かしていない、1=動かしている）ことだけを示す。実際に無音かは示さないため、
+  /// 録音側は「再生している」を無音の確証にせず、待つ根拠にだけ使う。
+  /// アプリ指定では選んだ対象、PC 全体では自プロセス以外の全プロセスを見る。
+  /// どれも読めない場合は既定の出力機器の kAudioDevicePropertyDeviceIsRunningSomewhere で代える。
+  private func refreshPlayback(selected: [AudioObjectID]) {
+    var value: Bool?
+    switch scope {
+    case .application:
+      value = hal.processesRunningOutput(selected)
+    case .system:
+      if let objects = try? hal.processes() {
+        let others = objects.filter { $0.pid != getpid() }.map(\.objectID)
+        value = hal.processesRunningOutput(others)
+      }
+      if value == nil { value = hal.defaultOutputRunningSomewhere() }
+    }
+    playbackLock.withLock { playback = value }
   }
 
   func stop() throws {
     monitor?.cancel()
     monitor = nil
     monitorQueue.sync {}
+    playbackLock.withLock { playback = nil }
     if let io {
       if running || startAttempted {
         let status = hal.stop(aggregate, io: io)
@@ -311,6 +350,26 @@ struct NativeCoreAudioTapHAL: CoreAudioTapHAL {
       AudioDeviceCreateIOProcIDWithBlock(&io, device, queue, block), "create tap IO callback")
     guard let io else { throw ProbeError.capture("created tap IO callback is missing") }
     return io
+  }
+  func processesRunningOutput(_ processes: [AudioObjectID]) -> Bool? {
+    var read = false
+    for object in processes {
+      guard let running: UInt32 = try? value(object, kAudioProcessPropertyIsRunningOutput) else {
+        continue
+      }
+      read = true
+      if running != 0 { return true }
+    }
+    return read || processes.isEmpty ? false : nil
+  }
+  func defaultOutputRunningSomewhere() -> Bool? {
+    guard
+      let device: AudioObjectID = try? value(
+        AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice),
+      device != kAudioObjectUnknown,
+      let running: UInt32 = try? value(device, kAudioDevicePropertyDeviceIsRunningSomewhere)
+    else { return nil }
+    return running != 0
   }
   func start(_ device: AudioObjectID, io: AudioDeviceIOProcID) -> OSStatus {
     AudioDeviceStart(device, io)

@@ -13,8 +13,11 @@ protocol CoreAudioCaptureDriver: AnyObject, Sendable {
   func stop() throws
   func detach() throws
   func afterAcceptedPCM(_ observation: @escaping @Sendable () -> Void)
+  /// OS が示す再生の有無（監視が最後に読んだ値）。nil は不明。
+  var playingOutput: Bool? { get }
 }
 extension CoreAudioCaptureDriver {
+  var playingOutput: Bool? { nil }
   // Test drivers invoke sample synchronously and own no upstream queue.
   func afterAcceptedPCM(_ observation: @escaping @Sendable () -> Void) { observation() }
 }
@@ -134,6 +137,8 @@ final class CoreAudioCaptureStream: SystemCaptureStream, @unchecked Sendable {
   }
 
   private struct OwnedSample: @unchecked Sendable { let value: CMSampleBuffer }
+
+  var playingOutput: Bool? { driver.playingOutput }
 
   func afterAcceptedPCM(_ observation: @escaping @Sendable () -> Void) {
     driver.afterAcceptedPCM { [self] in

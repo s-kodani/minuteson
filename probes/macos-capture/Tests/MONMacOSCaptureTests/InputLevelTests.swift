@@ -212,10 +212,6 @@ final class InputLevelTests: XCTestCase {
   }
 
   func testSwiftLevelPublicationAndManifestExclusion() throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
-      "mon-input-level-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-    defer { try? FileManager.default.removeItem(at: directory) }
     var microphone = PCMInputLevel()
     var system = PCMInputLevel()
     microphone.receive(try buffer([[0.25, -0.5]]), at: 100_000_000)
@@ -224,9 +220,14 @@ final class InputLevelTests: XCTestCase {
       ownerId: owner, revision: 1,
       microphone: microphone.snapshot(at: 110_000_000), system: system.snapshot(at: 110_000_000),
       waveform: nil)
-    try report.publish(to: directory)
-    let data = try Data(contentsOf: directory.appendingPathComponent("input-levels.json"))
-    let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let capture = try LevelLineCapture()
+    capture.writer.publish(report)
+    // 1 行は本文と末尾の改行だけで、以前の input-levels.json と同じ本文。
+    let line = try XCTUnwrap(capture.lines().first)
+    XCTAssertEqual(try capture.lines().count, 1)
+    XCTAssertEqual(line.last, 0x0A)
+    XCTAssertEqual(line.filter { $0 == 0x0A }.count, 1)
+    let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: line) as? [String: Any])
     XCTAssertEqual(fields.count, 6)
     XCTAssertEqual(fields["schemaVersion"] as? Int, 2)
     // 波形がないときも、鍵は null として必ず出す。
@@ -237,8 +238,11 @@ final class InputLevelTests: XCTestCase {
     let saved = try XCTUnwrap(
       JSONSerialization.jsonObject(with: JSONEncoder().encode(stats)) as? [String: Any])
     XCTAssertNil(saved["inputLevel"])
+    // Rust の LevelFeed が読む 1 行を、Swift が実際に書いたまま渡す。
     if let path = ProcessInfo.processInfo.environment["MON_INPUT_LEVEL_FIXTURE_DIR"] {
-      try report.publish(to: URL(fileURLWithPath: path, isDirectory: true))
+      try line.write(
+        to: URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent(
+          "input-levels.line"))
     }
   }
 
@@ -295,20 +299,17 @@ final class InputLevelTests: XCTestCase {
   }
 
   func testLargestWaveformReportStaysWithinTheFileLimit() throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
-      "mon-input-level-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-    defer { try? FileManager.default.removeItem(at: directory) }
     let bins = [Int16](repeating: 1000, count: 120)
     let full = waveform(
       microphone: bins, system: bins, firstBin: 9_007_199_254_740, origin: 0)
     var level = PCMInputLevel()
     level.receive(try buffer([[Float(1.0 / 3), Float(-2.0 / 3)]]), at: 0)
-    try InputLevelReport(
+    let line = try InputLevelReport(
       ownerId: owner, revision: 9_007_199_254_740_991, microphone: level.snapshot(at: 1),
       system: level.snapshot(at: 1),
       waveform: WaveformReport.make(full, nowNanoseconds: Int64.max)
-    ).publish(to: directory)
+    ).line()
+    XCTAssertLessThan(line.count, LevelLineWriter.lineLimit)
   }
 
   func testQuietReplacesOnlyAStaleSystemLevelWithARecentQuietRange() throws {
@@ -363,6 +364,7 @@ final class InputLevelTests: XCTestCase {
       "mon-input-level-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: directory) }
+    let levels = try LevelLineCapture()
     let now = try XCTUnwrap(PCMInputLevel.nowNanoseconds())
     let snapshot = waveform(
       microphone: [5], system: [-1], firstBin: 3, origin: now - 2_000_000_000,
@@ -372,14 +374,11 @@ final class InputLevelTests: XCTestCase {
       state: "connected", sourceEpoch: 1, interruptions: 0, reason: nil)
     let system = connected
     let publisher = CaptureTelemetryPublisher(
-      output: directory, owner: owner, publishesStatus: false,
+      output: directory, levels: levels.writer, owner: owner, publishesStatus: false,
       snapshots: { (TrackStats(), system) }, waveform: { snapshot })
     publisher.start()
     publisher.stop()
-    let fields = try XCTUnwrap(
-      JSONSerialization.jsonObject(
-        with: Data(contentsOf: directory.appendingPathComponent("input-levels.json")))
-        as? [String: Any])
+    let fields = try XCTUnwrap(try levels.objects().first)
     XCTAssertEqual((fields["microphone"] as? [String: Any])?["state"] as? String, "waiting")
     XCTAssertEqual((fields["system"] as? [String: Any])?["state"] as? String, "quiet")
     let report = try XCTUnwrap(fields["waveform"] as? [String: Any])
