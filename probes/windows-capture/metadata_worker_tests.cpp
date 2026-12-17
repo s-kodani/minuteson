@@ -1,4 +1,5 @@
 #include "json.hpp"
+#include "audio_priority.h"
 #include <atomic>
 #include <condition_variable>
 #include <filesystem>

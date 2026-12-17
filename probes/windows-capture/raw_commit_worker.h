@@ -73,6 +73,9 @@ class RawCommitWorker {
     pending_->committed(job.lane_index,job.source_end,job.charged_bytes);
   }
   void run(){
+    // Raw segment commits free the pending-PCM budget; when this thread is
+    // starved the acquisition queue backs up behind it.
+    ScopedAudioPriority priority;
     for(;;){
       RawCommitJob job;
       {

@@ -16,6 +16,9 @@ class MetadataWorker {
   bool stopping_=false;
   std::thread thread_;
   void run() {
+    // Under heavy PC load a commit thread at normal priority waits behind
+    // ordinary work; the journal then lags the audio it describes.
+    ScopedAudioPriority priority;
     std::uint64_t committed=0,diagnostic_revision=0;
     Json last_committed=nullptr;
     for(;;) {
