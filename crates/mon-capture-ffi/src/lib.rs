@@ -1012,9 +1012,10 @@ mod tests {
                 Some(collect)
             ));
             assert!(mon_voice_finish(converter, context, Some(collect)));
-            // The second of silence is not written, only audio the real input
-            // determines: both bursts and the filter tails on either side.
-            assert!(written.len() > 3200 && written.len() < 3200 + 200);
+            // The second of silence is not written. Only outputs centred on a real
+            // input frame are: exactly the 1600 samples (16 kHz) of each 100 ms burst,
+            // with no filter tail reaching into the silence on either side.
+            assert_eq!(written.len(), 3200);
             assert!(!mon_voice_push_silence(
                 converter,
                 0,

@@ -48,5 +48,6 @@ int main(){
   require(resampled.time==start+75000&&resampled.position==160&&resampled.frames==479);
   SyntheticDriver drift({"",true,false,false,true});
   drift.next(start,0);const auto overlap=drift.next(start,0);
-  require(overlap.time==start+100000&&overlap.flags==1);
+  // The overlap (5 ms, beyond the clock's 2 ms jitter tolerance) and the drift (1 us per packet) add up independently.
+  require(overlap.time==start+100000-50000+10&&overlap.flags==1);
 }
