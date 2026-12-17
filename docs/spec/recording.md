@@ -31,7 +31,7 @@ Windows・macOSの取得、時刻補正、共通Rustでの変換・統合、単�
 | --- | --- | --- |
 | マイク取得 | WASAPI、48 kHz・float・1 ch、取得と停止・COM解放を専用スレッドで所有 | 入力専用AUHAL、実デバイスのレート・チャンネル数。出力busは無効 |
 | PC音声取得 | PC全体は出力別のWASAPIループバックとEndpointMixer、アプリ指定はprocess loopback | 製品の通常起動は全体・アプリ指定ともCore Audio Taps。全体は自プロセス除外、指定時は確認したプロセスツリーに限定 |
-| 入力時計 | QPCを使い、2ミリ秒以内のずれは異常にしない。異常時は機器位置・サンプル数・到着時刻で推定するが、使えるQPCや到着時刻があれば取得の穴を穴のまま残し、QPCが続けて合えばQPCへ戻る。補正下限は自入力の変換末尾と共通WAVの混合出力済み末尾の最大値（遅れて届いたPCMを後ろへずらす補正は、WAVの合成では行わない） | CaptureClockDomainでOSのhost時刻をmach_continuous_timeへ橋渡し。CapturePCMAlignmentは、補正時に自入力の直前PCM末尾と変換出力末尾の最大値を下限にし、接続ごとの補正量を保持 |
+| 入力時計 | QPCを使い、2ミリ秒以内のずれは異常にしない。異常時は機器位置・サンプル数・到着時刻で推定するが、使えるQPCや到着時刻があれば取得の穴を穴のまま残し、QPCが続けて合えばQPCへ戻る。補正下限は自入力の変換末尾と共通WAVの混合出力済み末尾の最大値（遅れて届いたPCMを後ろへずらす補正は、WAVの合成では行わない） | CaptureClockDomainでOSのhost時刻をmach_continuous_timeへ橋渡し。CapturePCMAlignmentは、補正時に自入力の直前PCM末尾と変換出力末尾の最大値を下限にし、その制約が外れたら補正量を最大1000 ppmでOSの時刻へ戻す |
 | 共通Rustへの接続 | C++のVoicePCM・WavInput・LiveWavからFFIを呼ぶ | SwiftのVoicePCM・LiveWavSessionから同じFFIを呼ぶ |
 | 同期保存 | LiveWav保存ワーカー、書込量確認、FlushFileBuffers。公開済みPCMはアプリ側でSHA-256照合 | LiveWavSessionとRawSegmentCommitWorker、fsync、読戻し照合 |
 
