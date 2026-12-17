@@ -60,8 +60,10 @@ final class CaptureTelemetryPublisherTests: XCTestCase {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: directory) }
     let inputs = TelemetryInputs()
+    let levels = try LevelLineCapture()
     let publisher = CaptureTelemetryPublisher(
-      output: directory, owner: owner, publishesStatus: true, snapshots: inputs.snapshots)
+      output: directory, levels: levels.writer, owner: owner, publishesStatus: true,
+      snapshots: inputs.snapshots)
     defer { publisher.stop() }
     publisher.start()
     let first = try awaitRevision(1, in: directory)

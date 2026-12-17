@@ -198,14 +198,18 @@ struct InputLevelReport: Encodable {
     CaptureCore.validOwner(value)
   }
 
-  func publish(to output: URL) throws {
+  /// JSON Lines の 1 行（本文＋改行）。以前の `input-levels.json` と同じ本文で、
+  /// 改行を含めて `LevelLineWriter.lineLimit` 未満でなければならない。
+  func line(limit: Int = LevelLineWriter.lineLimit) throws -> Data {
     guard Self.validOwner(ownerId), revision > 0, revision <= 9_007_199_254_740_991 else {
       throw ProbeError.capture("input level report owner or revision is invalid")
     }
-    let data = try JSONEncoder().encode(self)
-    guard data.count <= 16 * 1024 else {
-      throw ProbeError.capture("input level report exceeds limit")
+    var data = try JSONEncoder().encode(self)
+    guard !data.contains(0x0A) else {
+      throw ProbeError.capture("input level report contains a newline")
     }
-    try data.write(to: output.appendingPathComponent("input-levels.json"), options: .atomic)
+    data.append(0x0A)
+    guard data.count < limit else { throw LevelLineWriter.Oversized() }
+    return data
   }
 }

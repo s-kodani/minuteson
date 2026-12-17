@@ -49,6 +49,11 @@ private final class QuietSource: SystemCaptureStream, @unchecked Sendable {
   let applicationName: String? = nil
   let bundleIdentifier: String? = nil
   var starting: (() throws -> Void)?
+  /// OS が示す再生の有無（既定は不明）。
+  private let playingLock = NSLock()
+  private var playing: Bool?
+  var playingOutput: Bool? { playingLock.withLock { playing } }
+  func setPlaying(_ value: Bool?) { playingLock.withLock { playing = value } }
   func start() async throws { try starting?() }
   func stop() async throws {}
   func requestStop(_ completion: @escaping @Sendable (Error?) -> Void) { completion(nil) }
@@ -471,6 +476,38 @@ final class UnreceivedSystemAudioTests: XCTestCase, @unchecked Sendable {
     return Array(bins.prefix(9))
   }
 
+  /// OS が再生中と示す間は、受付の遅れかもしれないため位置を進めず、5 秒受け付けなければ
+  /// 無音とみなして進める。再生していない、または情報がなければ、接続中の継続だけで無音にする。
+  func testPlayingOutputWaitsForDeliveryThenOverridesAfterFiveSeconds() async throws {
+    let root = try directory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let origin = try XCTUnwrap(PCMInputLevel.nowNanoseconds())
+    let recording = try QuietRecording(root: root, origin: origin)
+    try await recording.recorder.start(targetPID: nil)
+    let source = try XCTUnwrap(recording.control.source)
+    // 接続直後の最初の更新は無音ではない（空白）。その後は接続中の継続。
+    try recording.observe(through: 1 * second)
+    source.setPlaying(false)
+    try recording.observe(through: 2 * second)
+    XCTAssertEqual(recording.raw.silenceFill.playingOverrides, 0)
+    // 再生中: 5 秒未満は待つ。位置は進まない。
+    source.setPlaying(true)
+    recording.recorder.observeUnreceived(at: recording.origin + 4 * second)
+    try recording.raw.drainNormalization()
+    XCTAssertEqual(recording.writer.captureGeometry().systemEnd, recording.origin + 2 * second)
+    // 5 秒受け付けなければ無音とみなして進め、数える。
+    try recording.observe(through: 6 * second)
+    XCTAssertEqual(recording.raw.silenceFill.playingOverrides, 1)
+    // 情報が取れなくなれば、接続中の継続で無音にする。
+    source.setPlaying(nil)
+    try recording.observe(through: 7 * second)
+    XCTAssertEqual(recording.raw.silenceFill.playingOverrides, 1)
+    XCTAssertEqual(
+      try recording.systemBins(microphoneSeconds: 7),
+      gap + quiet + quiet + quiet + quiet + quiet + quiet)
+    _ = try? await recording.recorder.stopRecording()
+  }
+
   func testPlaybackAfterSilenceStaysQuietUpToTheFirstPCM() async throws {
     let bins = try await resumption { _, source in source }
     XCTAssertEqual(bins, gap + quiet + [-1])
@@ -552,16 +589,15 @@ final class UnreceivedSystemAudioTests: XCTestCase, @unchecked Sendable {
     func published() throws -> (system: String?, quietThrough: Int64) {
       let writer = recording.writer
       let recorder = recording.recorder
+      let levels = try LevelLineCapture()
       let publisher = CaptureTelemetryPublisher(
-        output: root, owner: UUID().uuidString.lowercased(), publishesStatus: false,
+        output: root, levels: levels.writer, owner: UUID().uuidString.lowercased(),
+        publishesStatus: false,
         snapshots: { (TrackStats(), recorder.snapshot()) },
         waveform: { writer.waveformSnapshot() })
       publisher.start()
       publisher.stop()
-      let value = try XCTUnwrap(
-        JSONSerialization.jsonObject(
-          with: Data(contentsOf: root.appendingPathComponent("input-levels.json")))
-          as? [String: Any])
+      let value = try XCTUnwrap(try levels.objects().last)
       return (
         (value["system"] as? [String: Any])?["state"] as? String,
         try XCTUnwrap(writer.waveformSnapshot()).quiet_through_ns
