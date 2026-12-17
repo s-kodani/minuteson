@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""Build native tests once with Cargo; run quick, heavy or full with cargo-nextest.
+"""Build native tests once with Cargo; run quick, heavy, helper or full with cargo-nextest.
 
 A pull request may narrow the quick run to the packages its plan names. The build
 stays whole, so dependency features and cached artifacts match the main build.
+
+`helper` runs the heavy tests that need only the built Windows recording helper. The
+pull request job runs it after quick and the helper's CMake build, with the same
+environment, so Cargo reuses the quick run's test binaries.
 """
 import argparse
 from contextlib import contextmanager
@@ -137,11 +141,11 @@ def check_selection(listing, packages, suite, only=None):
     for item in sorted(targets, key=lambda value: value["binary-id"]):
         names = list(item["testcases"])
         ignored = {name for name, case in item["testcases"].items() if case["ignored"]}
-        # Only libraries are classified. Other targets stay whole and out of the heavy suite.
+        # Only libraries are classified. Other targets stay whole and out of the heavy suites.
         if item["kind"] == "lib":
             selected = set(suites.select_tests(names, suite, rules))
         else:
-            selected = set() if suite == "heavy" else set(names)
+            selected = set() if suite in ("heavy", "helper") else set(names)
         if only is not None and item["package-name"] not in only:
             selected = set()
         differences = matched_tests(item) ^ (selected - ignored)
@@ -153,7 +157,21 @@ def check_selection(listing, packages, suite, only=None):
                                      if suite == "quick" else 0}
         print(f"[rust-tests] suite={suite}: {len(selected)} of {len(names)} inventoried tests in "
               f"{item['binary-id']} (ignored tests retain libtest policy)", flush=True)
+        if suite == "helper":
+            for name in sorted(selected - ignored):
+                print(f"[rust-tests] helper test: {item['binary-id']} {name}", flush=True)
+    if suite == "helper":
+        check_helper_rules(targets, rules, suites)
     return counts
+
+
+def check_helper_rules(targets, rules, suites):
+    """A renamed or removed helper-only test must not silently leave the pull request run."""
+    inventory = [name for item in targets if item["kind"] == "lib" for name in item["testcases"]]
+    missing = [rule["name"] for rule in suites.helper_rules(rules)
+               if "name" in rule and rule["name"] not in inventory]
+    if missing:
+        raise ValueError(f"helper-only rules match no test on this platform: {', '.join(missing[:5])}")
 
 
 def head_sha(repository):
@@ -382,7 +400,7 @@ def _run_native_tests(repository, swift_fixture, suite, all_targets, threads, me
                                  report=report, destination=junit("swift"), metrics=metrics)
             if code:
                 return code
-        if all_targets and suite != "heavy":
+        if all_targets and suite not in ("heavy", "helper"):
             # nextest does not run doc tests. Keep this inside executionSeconds,
             # but expose its whole cost.
             timing_started_ns = time.time_ns()
@@ -401,9 +419,9 @@ def _run_native_tests(repository, swift_fixture, suite, all_targets, threads, me
 
 def run_native_tests(root=None, swift_fixture=False, *, suite="full", all_targets=False,
                      threads=None, timings_json=None):
-    if suite not in ("quick", "heavy", "full"):
+    if suite not in ("quick", "heavy", "full", "helper"):
         raise ValueError("unknown Rust test suite")
-    if swift_fixture and suite == "quick":
+    if swift_fixture and suite in ("quick", "helper"):
         raise ValueError("the Swift integration fixture requires the heavy or full suite")
     if threads is not None and not 1 <= threads <= 64:
         raise ValueError("test threads must be between 1 and 64")
@@ -446,7 +464,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--swift-fixture", action="store_true",
                         help="also run the ignored Swift capture fixtures from the same build")
-    parser.add_argument("--suite", choices=("quick", "heavy", "full"), default="full")
+    parser.add_argument("--suite", choices=("quick", "heavy", "full", "helper"), default="full",
+                        help="helper: the heavy tests that need only the built Windows recording helper")
     parser.add_argument("--all-targets", action="store_true",
                         help="also build and run workspace binary/integration targets and desktop doc tests")
     parser.add_argument("--threads", type=int, choices=range(1, 65),

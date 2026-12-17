@@ -2,6 +2,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import re
 import tempfile
 import unittest
 
@@ -79,6 +80,117 @@ class SuiteDefinitionTests(unittest.TestCase):
                     path.write_text(json.dumps(definition))
                     with self.assertRaises(ValueError):
                         suites.heavy_rules(path)
+
+
+class HelperSuiteTests(unittest.TestCase):
+    RULES = [{"prefix": "module::", "reason": "needs resources"},
+             {"name": "module::helper_only", "helperOnly": True, "reason": "needs only the helper"},
+             {"name": "other::helper_only", "helperOnly": True, "reason": "needs only the helper"},
+             {"name": "other::special", "reason": "large input"}]
+    NAMES = ["regular::first", "module::resource", "module::helper_only", "other::helper_only",
+             "other::special", "module::new_test"]
+
+    def test_helper_is_a_part_of_heavy_and_quick_plus_heavy_still_cover_every_test_once(self):
+        quick, heavy, helper, full = (suites.select_tests(self.NAMES, suite, self.RULES)
+                                      for suite in ("quick", "heavy", "helper", "full"))
+        self.assertEqual(helper, ["module::helper_only", "other::helper_only"])
+        self.assertTrue(set(helper) <= set(heavy))
+        self.assertFalse(set(helper) & set(quick))
+        self.assertFalse(set(quick) & set(heavy))
+        self.assertEqual(sorted(quick + heavy), sorted(self.NAMES))
+        self.assertEqual(full, self.NAMES)
+        # What a pull request runs (quick, then helper) and what is left for the nightly
+        # run's heavy part never overlap and always add up to the full suite.
+        rest = [name for name in heavy if name not in helper]
+        self.assertEqual(sorted(quick + helper + rest), sorted(full))
+        # A new test in the heavy module needs the resources until it is listed as helper-only.
+        self.assertIn("module::new_test", rest)
+        self.assertNotIn("module::new_test", helper)
+
+    def test_helper_filterset_names_only_the_helper_only_rules_of_libraries(self):
+        self.assertEqual(suites.filterset("helper", self.RULES),
+                         "(kind(lib) & (test(=module::helper_only) | test(=other::helper_only)))")
+        self.assertEqual(suites.filterset("helper", [{"prefix": "slow::", "reason": "x"}]), "none()")
+        # The existing suites still treat every rule, helper-only or not, as heavy.
+        heavy = suites.filterset("heavy", self.RULES)
+        self.assertIn("test(/^module::/)", heavy)
+        self.assertIn("test(=other::helper_only)", heavy)
+        self.assertEqual(suites.filterset("quick", self.RULES), f"not {heavy}")
+
+    def test_helper_only_is_true_or_absent(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "rules.json"
+            for value in (False, "yes", 1, None):
+                with self.subTest(value=value):
+                    path.write_text(json.dumps({"schemaVersion": 1, "heavy": [
+                        {"name": "slow::test", "helperOnly": value, "reason": "needs the helper"}]}))
+                    with self.assertRaises(ValueError):
+                        suites.heavy_rules(path)
+            path.write_text(json.dumps({"schemaVersion": 1, "heavy": [
+                {"name": "slow::test", "helperOnly": True, "reason": "needs the helper"}]}))
+            self.assertEqual(len(suites.helper_rules(suites.heavy_rules(path))), 1)
+
+
+class CommittedHelperClassificationTests(unittest.TestCase):
+    """The committed split of the Windows recording tests, checked against their sources."""
+    MODULE = "windows_integration_tests::"
+    INTEGRATION = ROOT / "app/src-tauri/src/windows_integration_tests.rs"
+    # Tests that need the bundled inference runtime or model catalog (prepared by prepare-windows.ps1).
+    NEEDS_RESOURCES = {"windows_bundled_model_catalog_is_complete_and_target_bound"}
+    RESOURCE_MARKERS = ("windows_runtime", "model_official_catalog", "MON_WINDOWS_", "std::env::var")
+
+    def integration_tests(self):
+        """Test name -> (ignored, source text up to the next test) for windows_integration_tests.rs."""
+        text = self.INTEGRATION.read_text(encoding="utf-8")
+        found = {}
+        for chunk in re.split(r"(?m)^(?=#\[test\]$)", text)[1:]:
+            name = re.search(r"(?m)^fn (\w+)\(", chunk).group(1)
+            found[name] = ("#[ignore" in chunk.split("fn " + name, 1)[0], chunk)
+        return found
+
+    def helper_names(self):
+        return {rule["name"] for rule in suites.helper_rules()}
+
+    def test_every_integration_test_is_either_helper_only_or_a_listed_resource_test(self):
+        tests = self.integration_tests()
+        self.assertGreater(len(tests), 10)
+        active = {name for name, (ignored, _) in tests.items() if not ignored}
+        listed = {name.removeprefix(self.MODULE) for name in self.helper_names() if name.startswith(self.MODULE)}
+        self.assertEqual(listed, active - self.NEEDS_RESOURCES)
+        self.assertLessEqual(self.NEEDS_RESOURCES, active)
+        # Ignored tests (real models, QA roots, external fixtures) are never helper-only.
+        self.assertFalse(listed & {name for name, (ignored, _) in tests.items() if ignored})
+
+    def test_helper_only_integration_tests_never_touch_the_runtime_resources_or_the_environment(self):
+        tests = self.integration_tests()
+        for name in sorted(self.helper_names()):
+            if name.startswith(self.MODULE):
+                body = tests[name.removeprefix(self.MODULE)][1]
+                for marker in self.RESOURCE_MARKERS:
+                    with self.subTest(test=name, marker=marker):
+                        self.assertNotIn(marker, body)
+        # The marker check does see the resource test.
+        self.assertIn("windows_runtime", tests[next(iter(self.NEEDS_RESOURCES))][1])
+
+    def test_every_helper_only_rule_names_an_existing_exact_test_that_stays_heavy(self):
+        rust = "\n".join(path.read_text(encoding="utf-8") for folder in ("app/src-tauri/src", "crates")
+                         for path in (ROOT / folder).rglob("*.rs"))
+        rules = suites.heavy_rules()
+        for rule in suites.helper_rules(rules):
+            with self.subTest(rule=rule):
+                self.assertIn("name", rule)
+                self.assertRegex(rust, rf"(?m)^\s*fn {rule['name'].rsplit('::', 1)[1]}\(")
+                self.assertEqual(suites.select_tests([rule["name"]], "quick", rules), [])
+                self.assertEqual(suites.select_tests([rule["name"]], "heavy", rules), [rule["name"]])
+        names = self.helper_names()
+        self.assertEqual(len(names), 19)
+        for name in ("windows_integration_tests::windows_resampled_packets_cross_wav_checkpoint_without_reversing_or_losing_pcm",
+                     "capture_test::files::windows_five_second_synthetic_capture_validates_and_releases_audio",
+                     "capture_test::journal::tests::windows_owned_five_second_helper_completes_with_inherited_lease"):
+            self.assertIn(name, names)
+        resource = "windows_integration_tests::windows_bundled_model_catalog_is_complete_and_target_bound"
+        self.assertEqual(suites.select_tests([resource], "heavy", rules), [resource])
+        self.assertEqual(suites.select_tests([resource], "helper", rules), [])
 
 
 class LocalMakeTargetTests(unittest.TestCase):

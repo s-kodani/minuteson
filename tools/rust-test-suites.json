@@ -95,35 +95,102 @@
     },
     {
       "prefix": "windows_integration_tests::",
-      "reason": "Windows capture helper and bundled inference/catalog resources must be built before these native integration tests."
+      "reason": "Windows capture helper and bundled inference/catalog resources must be built before these native integration tests. A test added to this module defaults to needing the resources; list it below with helperOnly when the built helper is all it needs."
+    },
+    {
+      "name": "windows_integration_tests::windows_clock_drift_uses_the_single_wav_proofs_and_finalizes_without_rewriting_pcm",
+      "helperOnly": true,
+      "reason": "Needs only the built Windows capture helper in synthetic mode and temporary storage; no inference runtime, model catalog or external fixture. Pull requests that change recording code run it after the helper is built."
+    },
+    {
+      "name": "windows_integration_tests::windows_finalization_requires_exact_single_wav_ownership_and_verified_receipts",
+      "helperOnly": true,
+      "reason": "Needs only the built Windows capture helper in synthetic mode and temporary storage; no inference runtime, model catalog or external fixture. Pull requests that change recording code run it after the helper is built."
+    },
+    {
+      "name": "windows_integration_tests::windows_finalization_preserves_verified_pcm_when_descriptive_metadata_is_damaged",
+      "helperOnly": true,
+      "reason": "Needs only the built Windows capture helper in synthetic mode and temporary storage; no inference runtime, model catalog or external fixture. Pull requests that change recording code run it after the helper is built."
+    },
+    {
+      "name": "windows_integration_tests::windows_resampled_packets_cross_wav_checkpoint_without_reversing_or_losing_pcm",
+      "helperOnly": true,
+      "reason": "Needs only the built Windows capture helper in synthetic mode and temporary storage; no inference runtime, model catalog or external fixture. Pull requests that change recording code run it after the helper is built."
+    },
+    {
+      "name": "windows_integration_tests::windows_chapter_m4a_fixtures_decode_without_external_fixture_generation",
+      "helperOnly": true,
+      "reason": "Needs only the built Windows capture helper (it decodes the checked-in tests/fixtures/audio-import/chapters-*.m4a files) and temporary storage; no inference runtime or model catalog. Pull requests that change recording code run it after the helper is built."
+    },
+    {
+      "name": "windows_integration_tests::windows_delayed_endpoint_packets_keep_recording_and_preserve_pcm_with_clock_evidence",
+      "helperOnly": true,
+      "reason": "Needs only the built Windows capture helper in synthetic mode and temporary storage; no inference runtime, model catalog or external fixture. Pull requests that change recording code run it after the helper is built."
+    },
+    {
+      "name": "windows_integration_tests::windows_endpoint_phase_and_batched_arrivals_keep_continuous_pcm",
+      "helperOnly": true,
+      "reason": "Needs only the built Windows capture helper in synthetic mode and temporary storage; no inference runtime, model catalog or external fixture. Pull requests that change recording code run it after the helper is built."
+    },
+    {
+      "name": "windows_integration_tests::windows_simultaneous_device_switches_and_stop_immediately_after_recovery_save",
+      "helperOnly": true,
+      "reason": "Needs only the built Windows capture helper in synthetic mode and temporary storage; no inference runtime, model catalog or external fixture. Pull requests that change recording code run it after the helper is built."
+    },
+    {
+      "name": "windows_integration_tests::windows_parity_independent_input_recovery_and_sealed_history",
+      "helperOnly": true,
+      "reason": "Needs only the built Windows capture helper in synthetic mode and temporary storage; no inference runtime, model catalog or external fixture. Pull requests that change recording code run it after the helper is built."
+    },
+    {
+      "name": "windows_integration_tests::windows_parity_missing_microphone_keeps_pc_audio",
+      "helperOnly": true,
+      "reason": "Needs only the built Windows capture helper in synthetic mode and temporary storage; no inference runtime, model catalog or external fixture. Pull requests that change recording code run it after the helper is built."
+    },
+    {
+      "name": "windows_integration_tests::windows_model_directory_keeps_existing_bytes_and_rejects_links_and_parent_replacement",
+      "helperOnly": true,
+      "reason": "Needs neither the helper nor any packaged resource (temporary directories, links and replacement only); it stays heavy only because the module prefix is heavy. Pull requests that change recording code run it with the other helper-only tests."
+    },
+    {
+      "name": "windows_integration_tests::windows_capture_stop_restores_current_audio_without_capture_history",
+      "helperOnly": true,
+      "reason": "Needs only the built Windows capture helper in synthetic mode and temporary storage; no inference runtime, model catalog or external fixture. Pull requests that change recording code run it after the helper is built."
     },
     {
       "name": "capture_test::files::windows_five_second_synthetic_capture_validates_and_releases_audio",
-      "reason": "Launches the built Windows capture helper; quick checks must run without QA/native resource preparation."
+      "helperOnly": true,
+      "reason": "Launches the built Windows capture helper in synthetic mode only; quick checks run before the helper exists, and pull requests that change recording code run it after the helper is built."
     },
     {
       "name": "capture_test::files::windows_five_second_clock_anomalies_validate_and_release_audio",
-      "reason": "Launches the built Windows capture helper; quick checks must run without QA/native resource preparation."
+      "helperOnly": true,
+      "reason": "Launches the built Windows capture helper in synthetic mode only; quick checks run before the helper exists, and pull requests that change recording code run it after the helper is built."
     },
     {
       "name": "capture_test::files::windows_five_second_initialization_failure_retains_the_primary_error",
-      "reason": "Launches the built Windows capture helper; quick checks must run without QA/native resource preparation."
+      "helperOnly": true,
+      "reason": "Launches the built Windows capture helper in synthetic mode only; quick checks run before the helper exists, and pull requests that change recording code run it after the helper is built."
     },
     {
       "name": "capture_test::journal::tests::windows_owned_five_second_helper_completes_with_inherited_lease",
-      "reason": "Launches the built Windows capture helper; quick checks must run without QA/native resource preparation."
+      "helperOnly": true,
+      "reason": "Launches the built Windows capture helper in synthetic mode only; quick checks run before the helper exists, and pull requests that change recording code run it after the helper is built."
     },
     {
       "name": "capture_test::journal::tests::windows_owned_pc_only_test_keeps_system_audio_without_a_microphone_file",
-      "reason": "Launches the built Windows capture helper; quick checks must run without QA/native resource preparation."
+      "helperOnly": true,
+      "reason": "Launches the built Windows capture helper in synthetic mode only; quick checks run before the helper exists, and pull requests that change recording code run it after the helper is built."
     },
     {
       "name": "capture_test::journal::tests::windows_owned_test_reports_early_lease_failure_and_rejects_another_parent",
-      "reason": "Launches the built Windows capture helper; quick checks must run without QA/native resource preparation."
+      "helperOnly": true,
+      "reason": "Launches the built Windows capture helper in synthetic mode only; quick checks run before the helper exists, and pull requests that change recording code run it after the helper is built."
     },
     {
       "name": "capture_test::journal::tests::windows_parity_test_lease_survives_parent_handles_and_recovers_after_helper_exit",
-      "reason": "Launches the built Windows capture helper; quick checks must run without QA/native resource preparation."
+      "helperOnly": true,
+      "reason": "Launches the built Windows capture helper in synthetic mode only; quick checks run before the helper exists, and pull requests that change recording code run it after the helper is built."
     },
     {
       "prefix": "bootstrap::placement::activation::tests::",

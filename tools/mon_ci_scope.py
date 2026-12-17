@@ -34,6 +34,28 @@ CAPTURE_TEST_PATHS = {
     "windows-2022": r"probes/windows-capture/[^/]+_tests\.cpp",
 }
 UPDATER_SOURCE = "crates/mon-update-verify/src/main.rs"
+# A pull request that changes one of these runs the heavy tests that need only the built
+# Windows recording helper (`--suite helper` in tools/mon_ci_native_tests.py). Prefixes also
+# match the same-named file, so `recording_segments` covers the module file and its directory.
+CAPTURE_INTEGRATION_INPUTS = (
+    # The Windows recording helper, the capture core it shares with macOS and their foreign-function boundary.
+    "probes/windows-capture/",
+    "crates/mon-core/src/capture/", "crates/mon-core/src/media/voice.rs", "crates/mon-capture-ffi/",
+    # Saving and recovering recordings: the tests start the helper and then finalize, recover,
+    # play back and back up what it wrote.
+    "crates/mon-recording/", "crates/mon-media/src/",
+    "crates/mon-storage/src/storage/recordings", "crates/mon-storage/src/storage/recording_generations.rs",
+    "crates/mon-storage/src/storage/meeting_audio", "crates/mon-storage/src/audio_finalization.rs",
+    "crates/mon-storage/src/recording_recovery.rs",
+    "app/src-tauri/src/recording_", "app/src-tauri/src/recorder.rs", "app/src-tauri/src/recorder/",
+    "app/src-tauri/src/input_status", "app/src-tauri/src/input_levels.rs",
+    "app/src-tauri/src/capture_inputs", "app/src-tauri/src/capture_test",
+    "app/src-tauri/src/audio_import", "app/src-tauri/src/windows_files",
+    "app/src-tauri/src/windows_integration_tests.rs",
+    # This mechanism itself.
+    "tools/rust-test-suites.json", "tools/mon_rust_suites.py", "tools/mon_ci_scope.py",
+    "tools/mon_ci_native_tests.py", ".github/workflows/desktop-platform-build.yml",
+)
 SHARED_RUST_INPUTS = ("Cargo.toml", "Cargo.lock", "rust-toolchain", "rust-toolchain.toml")
 # Rust tests include or read these files from outside their packages.
 RUST_TEST_INPUT_ROOTS = ("app/tests/fixtures/", "tests/contracts/", "tests/fixtures/")
@@ -282,6 +304,14 @@ def desktop_plan(checks, changes):
     }, reason
 
 
+def capture_integration(names):
+    """Whether this change must run the recording helper's integration tests in the PR."""
+    if names is None:
+        return True  # Diff unavailable: fail closed.
+    return any(name.startswith(CAPTURE_INTEGRATION_INPUTS) and not documentation(name)
+               and PurePosixPath(name).suffix != ".md" for name in names)
+
+
 def widen_for_rust_readers(values, names):
     """JavaScript and Python tests read Rust sources outside Cargo's dependency graph."""
     if not any(job["scope"] == "desktop" for job in values["native_matrix"]["include"]):
@@ -342,6 +372,8 @@ def main():
             values["native"] = True
         plan, reason = desktop_plan(values, changes)
         values.update(plan)
+        # A manual run is "full" for the plan but may still choose the quick suite; run the helper tests there.
+        values["capture_integration"] = full or capture_integration(names)
         if selection:
             widen_for_rust_readers(values, names or [])
             try:
@@ -357,6 +389,7 @@ def main():
                     f"### Desktop validation scope\n\n{reason}\n\n"
                     f"- Native: {json.dumps(plan['native_matrix']['include'])}\n"
                     f"- Browser: {', '.join(plan['browser_suites']) or ('all' if values['browser'] else 'none')}\n"
+                    f"- Windows recording helper integration tests: {values['capture_integration']}\n"
                     f"- Python: {values['python']}, separate frontend tests: {values['frontend']}\n"
                 )
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf8") as stream:

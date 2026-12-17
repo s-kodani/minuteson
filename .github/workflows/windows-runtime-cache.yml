@@ -21,20 +21,40 @@ jobs:
       id-token: write
     steps:
       - name: Download the newly built runtime from this run
+        # Every attempt of this run uploads its own artifact (windows-runtime-cache-input-<attempt>), and
+        # "Re-run failed jobs" keeps the earlier attempts' artifacts. Take all of them, one directory
+        # each, because the attempt that publishes is not the attempt that built the runtime.
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: windows-runtime-cache-input-${{ github.run_attempt }}
-          merge-multiple: true
-          path: output/ci-windows-runtime
+          pattern: windows-runtime-cache-input-*
+          path: output/ci-windows-runtime-inputs
       - name: Identify the runtime archive and recipe
         id: runtime
         run: |
-          $archives = @(Get-ChildItem -LiteralPath 'output/ci-windows-runtime' -Filter '*.tar' -File -ErrorAction SilentlyContinue)
-          if ($archives.Count -eq 0) { exit 0 }
-          if ($archives.Count -ne 1 -or $archives[0].BaseName -cnotmatch '^windows-runtime-package-v1-[0-9a-f]{64}$') {
-            throw 'Unexpected Windows runtime cache archive.'
+          $inputs = 'output/ci-windows-runtime-inputs'
+          $files = @(Get-ChildItem -LiteralPath $inputs -File -Recurse -ErrorAction SilentlyContinue)
+          if ($files.Count -eq 0) { exit 0 }
+          # One artifact per attempt, each holding exactly one archive; anything else is unexpected.
+          $attempts = @{}
+          foreach ($file in $files) {
+            if ($file.Extension -cne '.tar' -or $file.Directory.Parent.FullName -ne (Get-Item -LiteralPath $inputs).FullName `
+                -or $file.Directory.Name -cnotmatch '^windows-runtime-cache-input-[0-9]+$' `
+                -or $attempts.ContainsKey($file.Directory.Name)) {
+              throw 'Unexpected Windows runtime cache artifact.'
+            }
+            if ($file.BaseName -cnotmatch '^windows-runtime-package-v1-[0-9a-f]{64}$') {
+              throw 'Unexpected Windows runtime cache archive.'
+            }
+            $attempts[$file.Directory.Name] = $file
           }
-          "key=$($archives[0].BaseName)" >> $env:GITHUB_OUTPUT
+          # The same recipe key from several attempts is one package: use the newest attempt's archive.
+          # Different keys mean the attempts did not build the same runtime, so nothing is published.
+          $keys = @($files | ForEach-Object { $_.BaseName } | Select-Object -Unique)
+          if ($keys.Count -ne 1) { throw 'Unexpected Windows runtime cache archive.' }
+          $newest = $files | Sort-Object { [int]($_.Directory.Name -replace '^windows-runtime-cache-input-', '') } -Descending | Select-Object -First 1
+          New-Item -ItemType Directory -Force -Path 'output/ci-windows-runtime' | Out-Null
+          Copy-Item -LiteralPath $newest.FullName -Destination "output/ci-windows-runtime/$($keys[0]).tar"
+          "key=$($keys[0])" >> $env:GITHUB_OUTPUT
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         if: steps.runtime.outputs.key != ''
         id: runtime_attestation

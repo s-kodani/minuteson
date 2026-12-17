@@ -193,7 +193,7 @@ class DesktopWorkflowTests(unittest.TestCase):
     def native_steps(self, event="pull_request", full=False, suite="", operating_system="Windows", rust_cache_hit=False,
                      build_release=False, workflow="Desktop platform validation", seed_runtime_cache=False,
                      ref="refs/heads/main", runtime_cache_status="built", source_ref="", native_scope="desktop",
-                     package_qa=False):
+                     package_qa=False, capture_integration=False):
         context = {"inputs.full": full, "inputs.suite": suite, "github.event_name": event,
                    "inputs.build_release": build_release,
                    "inputs.package_qa": package_qa,
@@ -204,7 +204,8 @@ class DesktopWorkflowTests(unittest.TestCase):
                    "steps.windows_preparation.outputs.runtime-cache": runtime_cache_status,
                    **{f"steps.{name}_cache.outputs.cache-hit": "false" for name in (
                        "windows_runtime", "windows_capture", "macos_capture", "macos_workers")},
-                   "steps.rust_cache.outputs.cache-hit": str(rust_cache_hit).lower()}
+                   "steps.rust_cache.outputs.cache-hit": str(rust_cache_hit).lower(),
+                   "env.MON_CAPTURE_INTEGRATION": str(capture_integration).lower()}
         native = self.workflow["jobs"]["native"]
         context["env.MON_CI_FULL"] = str(self.expression(native["env"]["MON_CI_FULL"], context)).lower()
         context["env.MON_SAVE_CI_CACHE"] = str(self.expression(native["env"]["MON_SAVE_CI_CACHE"], context)).lower()
@@ -234,6 +235,46 @@ class DesktopWorkflowTests(unittest.TestCase):
                 for steps in (capture, updater):
                     self.assertIn("Rust formatting", steps)
                     self.assertNotIn("Quick native Rust tests without packaged resources", steps)
+
+    def test_recording_changes_run_the_helper_only_tests_after_quick_and_the_helper_build_on_windows(self):
+        name = "Windows recording helper integration tests without packaged resources"
+        build = "Windows capture regression tests without packaged resources"
+        quick = "Quick native Rust tests without packaged resources"
+        def names(**options):
+            return [step.get("name") for step in self.native_steps(**options)]
+        for event in ("pull_request", "push"):
+            with self.subTest(event=event):
+                steps = names(event=event, capture_integration=True)
+                self.assertLess(steps.index(quick), steps.index(build))
+                self.assertLess(steps.index(build), steps.index(name))
+                self.assertEqual(steps.count(name), 1)
+                # Without a recording change the pull request job is exactly what it was.
+                self.assertNotIn(name, names(event=event))
+        # Only the Windows desktop job, never the updater or capture-only scopes, the macOS job or a full run.
+        for options in (dict(operating_system="macOS"), dict(native_scope="updater"), dict(native_scope="capture"),
+                        dict(event="workflow_dispatch", full=True, suite="full")):
+            with self.subTest(options=options):
+                self.assertNotIn(name, names(capture_integration=True, **options))
+        # A manual quick run still runs them.
+        self.assertIn(name, names(event="workflow_dispatch", suite="quick", capture_integration=True))
+        steps = {step.get("name"): step for step in self.workflow["jobs"]["native"]["steps"]}
+        step = steps[name]
+        # The environment is the quick run's, so Cargo reuses its test binaries; no resources are prepared.
+        self.assertEqual(step["env"], {"TAURI_CONFIG": steps[quick]["env"]["TAURI_CONFIG"]})
+        self.assertEqual(step["run"], "python tools/mon_ci_native_tests.py --suite helper --threads 8 "
+                                      "--timings-json output/rust-tests/helper/${{ runner.os }}.json")
+        for text in (step["run"], str(step.get("if"))):
+            self.assertNotIn("prepare-windows", text)
+            self.assertNotIn("ctest", text)
+        self.assertNotIn("MON_RUST_SELECTION", step["env"])
+        self.assertEqual(self.workflow["jobs"]["changes"]["outputs"]["capture_integration"],
+                         "${{ steps.scope.outputs.capture_integration }}")
+        self.assertEqual(self.workflow["jobs"]["native"]["env"]["MON_CAPTURE_INTEGRATION"],
+                         "${{ needs.changes.outputs.capture_integration }}")
+        # The full run keeps running everything, with the resources prepared and no helper suite.
+        full = self.native_commands(event="workflow_dispatch", full=True, suite="full")
+        self.assertIn("--suite full", full)
+        self.assertNotIn("--suite helper", full)
 
     def test_desktop_scope_runs_clippy_with_warnings_denied_on_both_systems(self):
         command = "cargo clippy --workspace --all-targets --locked -- -D warnings"
@@ -348,6 +389,38 @@ class DesktopWorkflowTests(unittest.TestCase):
             names = [step.get('name') for step in self.native_steps(
                 event=event, full=True, workflow=workflow, seed_runtime_cache=True, source_ref=SHA)]
             self.assertNotIn(upload, names, (event, workflow))
+
+    def test_publish_finds_the_runtime_from_any_attempt_of_the_same_run(self):
+        """A re-run of failed jobs publishes under a later attempt than the one that built the runtime."""
+        import fnmatch
+        build = yaml.safe_load((release.ROOT / '.github/workflows/desktop-platform-build.yml').read_text(encoding='utf8'))
+        upload, = [step for step in build['jobs']['native']['steps']
+                   if step.get('name') == 'Upload the unsigned Windows runtime for same-run attestation']
+        self.assertEqual(upload['with']['name'], 'windows-runtime-cache-input-${{ github.run_attempt }}')
+        publisher = yaml.safe_load((release.ROOT / '.github/workflows/windows-runtime-cache.yml').read_text(encoding='utf8'))
+        steps = publisher['jobs']['publish']['steps']
+        download, = [step for step in steps if step.get('uses', '').startswith('actions/download-artifact@')]
+        pattern = download['with']['pattern']
+        # Not tied to the current attempt, and still limited to this workflow's own artifact names.
+        self.assertNotIn('run_attempt', pattern)
+        self.assertEqual(pattern, 'windows-runtime-cache-input-*')
+        for attempt in (1, 2, 3, 12):
+            self.assertTrue(fnmatch.fnmatch(upload['with']['name'].replace('${{ github.run_attempt }}', str(attempt)), pattern))
+        self.assertFalse(fnmatch.fnmatch('rust-tests-Windows', pattern))
+        # Attempts stay in separate directories, so the script can tell them apart and refuse a mix of keys.
+        self.assertNotIn('merge-multiple', download['with'])
+        self.assertNotIn('run-id', download['with'])
+        self.assertNotIn('github-token', download['with'])
+        script, = [step['run'] for step in steps if step.get('id') == 'runtime']
+        for required in ('^windows-runtime-package-v1-[0-9a-f]{64}$', '^windows-runtime-cache-input-[0-9]+$',
+                         '$keys.Count -ne 1', "throw 'Unexpected Windows runtime cache archive.'",
+                         "throw 'Unexpected Windows runtime cache artifact.'"):
+            self.assertIn(required, script)
+        # Only the one validated archive is staged for the attestation and the cache.
+        attest, = [step for step in steps if step.get('uses', '').startswith('actions/attest-build-provenance@')]
+        self.assertEqual(attest['with']['subject-path'], 'output/ci-windows-runtime/${{ steps.runtime.outputs.key }}.tar')
+        save, = [step for step in steps if step.get('uses', '').startswith('actions/cache/save@')]
+        self.assertEqual(save['with']['path'], 'output/ci-windows-runtime')
 
     def test_only_trusted_main_runs_publish_the_windows_runtime_cache(self):
         workflows = {path.name: yaml.safe_load(path.read_text(encoding='utf8'))
@@ -789,6 +862,59 @@ class SecurityPolicyTests(unittest.TestCase):
         for paths, expected in cases:
             self.assertEqual({key for key in scope.CHECKS if scope.select(paths)[key]}, expected, paths)
         self.assertTrue(all(scope.select(['app/src/main.ts'], main=True)[key] for key in scope.CHECKS))
+
+    def test_recording_inputs_select_the_helper_only_integration_tests(self):
+        for path in ('probes/windows-capture/main.cpp', 'probes/windows-capture/CMakeLists.txt',
+                     'crates/mon-core/src/capture/wav.rs', 'crates/mon-core/src/media/voice.rs',
+                     'crates/mon-capture-ffi/src/lib.rs', 'app/src-tauri/src/windows_integration_tests.rs',
+                     'crates/mon-recording/src/capture_test/files.rs',
+                     'crates/mon-storage/src/storage/recordings.rs',
+                     'crates/mon-storage/src/storage/recordings/legacy.rs',
+                     'crates/mon-storage/src/audio_finalization.rs',
+                     'crates/mon-media/src/recording_segments/live.rs',
+                     'app/src-tauri/src/recording_recovery.rs', 'app/src-tauri/src/recorder.rs',
+                     'app/src-tauri/src/input_status/diagnostics.rs',
+                     'tools/rust-test-suites.json', 'tools/mon_rust_suites.py', 'tools/mon_ci_scope.py',
+                     'tools/mon_ci_native_tests.py', '.github/workflows/desktop-platform-build.yml'):
+            with self.subTest(path=path):
+                self.assertTrue(scope.capture_integration([path]), path)
+        for path in ('docs/guides/testing.md', 'app/src/main.ts', 'probes/windows-capture/README.md',
+                     'crates/mon-processing/src/generation.rs', 'crates/mon-storage/src/storage/backup/archive.rs',
+                     'crates/mon-contracts/src/model.rs', 'app/src-tauri/src/generation.rs',
+                     'probes/macos-capture/Sources/MONMacOSCapture/App.swift', 'tests/test_mon_rust_suites.py'):
+            with self.subTest(path=path):
+                self.assertFalse(scope.capture_integration([path]), path)
+        self.assertTrue(scope.capture_integration(['docs/guides/testing.md', 'crates/mon-core/src/capture/wav.rs']))
+        self.assertFalse(scope.capture_integration([]))
+        # Without a diff the plan fails closed.
+        self.assertTrue(scope.capture_integration(None))
+
+    def test_scope_program_writes_the_capture_integration_output_for_pull_requests_and_runs(self):
+        def outputs(changes, **environment):
+            with tempfile.TemporaryDirectory() as temporary, chdir(temporary):
+                root = Path(temporary)
+                values = {"MON_BASE": SHA, "MON_FULL": "false", "MON_MAIN": "false", "MON_DESKTOP": "true",
+                          "MON_DESKTOP_PR": "true", "MON_RUST_SELECTION": "", "MON_SECURITY_PR": "false",
+                          "GITHUB_OUTPUT": str(root / "output.txt"), "GITHUB_STEP_SUMMARY": str(root / "summary"),
+                          **environment}
+                with patch.dict(os.environ, values), patch.object(scope, "pr_changes", return_value=changes), \
+                        patch.object(scope, "changed_paths", return_value=None if changes is None else
+                                     [path for _, path in changes]), redirect_stdout(io.StringIO()):
+                    scope.main()
+                result = dict(line.split("=", 1) for line in (root / "output.txt").read_text().splitlines())
+                return json.loads(result["capture_integration"]), (root / "summary").read_text(encoding="utf-8")
+        recording = [("M", "crates/mon-core/src/capture/wav.rs"), ("M", "docs/guides/testing.md")]
+        unrelated = [("M", "crates/mon-processing/src/generation.rs")]
+        flag, summary = outputs(recording)
+        self.assertTrue(flag)
+        self.assertIn("Windows recording helper integration tests: True", summary)
+        self.assertFalse(outputs(unrelated)[0])
+        self.assertFalse(outputs([("M", "docs/guides/testing.md")])[0])
+        self.assertTrue(outputs(None)[0])
+        # Main pushes decide from the pushed paths in the same way; a full or manual run always asks for them.
+        self.assertTrue(outputs(recording, MON_DESKTOP_PR="false", MON_MAIN="true")[0])
+        self.assertFalse(outputs(unrelated, MON_DESKTOP_PR="false", MON_MAIN="true")[0])
+        self.assertTrue(outputs(unrelated, MON_FULL="true")[0])
 
     def test_rust_source_regressions_and_other_native_inputs_select_frontend(self):
         paths = (

@@ -49,6 +49,7 @@ jobs:
       python: ${{ steps.scope.outputs.python }}
       frontend: ${{ steps.scope.outputs.frontend }}
       rust_selection: ${{ steps.scope.outputs.rust_selection }}
+      capture_integration: ${{ steps.scope.outputs.capture_integration }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -334,6 +335,8 @@ jobs:
       MON_CI_FULL: ${{ inputs.full || inputs.suite == 'full' }}
       MON_BUILD_RELEASE: ${{ inputs.build_release }}
       MON_PACKAGE_QA: ${{ inputs.package_qa || inputs.suite == 'full' }}
+      # Recording code changed: run the heavy tests that need only the built Windows recording helper.
+      MON_CAPTURE_INTEGRATION: ${{ needs.changes.outputs.capture_integration }}
       MON_SAVE_CI_CACHE: ${{ github.ref == 'refs/heads/main' && github.workflow != 'Release build' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (inputs.source_ref == '' || inputs.source_ref == github.sha) }}
     strategy:
       fail-fast: false
@@ -545,6 +548,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ctest --test-dir probes/windows-capture/build -C Release --output-on-failure --no-tests=error
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Windows recording helper integration tests without packaged resources
+        # The quick run above cannot launch the helper, which is built just before this step, so these
+        # heavy tests ran only in the nightly full validation. They need no inference runtime,
+        # model catalog or prepared resource, so a pull request that changes recording code runs them
+        # here. The environment matches the quick step, so Cargo reuses its test binaries.
+        if: env.MON_CI_FULL != 'true' && runner.os == 'Windows' && matrix.scope == 'desktop' && env.MON_CAPTURE_INTEGRATION == 'true'
+        env:
+          TAURI_CONFIG: '{"bundle":{"resources":null,"externalBin":null,"active":false}}'
+        run: python tools/mon_ci_native_tests.py --suite helper --threads 8 --timings-json output/rust-tests/helper/${{ runner.os }}.json
       - name: Windows public signing preflight fails without a certificate
         if: runner.os == 'Windows' && matrix.scope == 'desktop'
         run: python -m unittest discover -s tests -p test_windows_release_signing.py -v
