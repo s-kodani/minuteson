@@ -169,6 +169,15 @@ PRでは、対応表に登録したフロントエンドの既存ファイルだ
 
 通常ネイティブ検証でも、macOSのSwift検査とWindowsの録音ヘルパーのCMake・CTestを実行します。WindowsのBluetooth再接続・停止待ち・単一WAVの回帰検査はPR段階で必須とし、推論資材やインストーラーを準備する全件検証まで先送りしません。
 
+### 録音処理の変更で実行するWindowsの結合テスト
+
+`windows_integration_tests`と`capture_test`のうち、ビルド済みの録音ヘルパーだけで動く19件（`helperOnly`）は、これまで夜間の全件でしか実行されず、録音ヘルパーの変更による退行がマージ後まで見つかりませんでした（#427、#432で修正）。PRでは、録音に関わるファイルを変更した場合だけ、Windowsのdesktopのnativeジョブで`python tools/mon_ci_native_tests.py --suite helper`を、ヘルパーのCMakeビルドとCTestの後に実行します。`changes`ジョブの出力`capture_integration`が`true`のときに限ります。
+
+- 対象のファイル：`probes/windows-capture/`、`crates/mon-core/src/capture/`、`crates/mon-core/src/media/voice.rs`、`crates/mon-capture-ffi/`、録音の保存・回復を行うRust（`crates/mon-recording/`、`crates/mon-media/src/`、`crates/mon-storage`の録音・音声の確定と回復、`app/src-tauri/src`の録音・入力状態・音声取り込み・Windowsのファイル操作）、`windows_integration_tests.rs`、この仕組み自体（スイート定義、`tools/mon_ci_scope.py`・`mon_rust_suites.py`・`mon_ci_native_tests.py`、このワークフロー）。正確な一覧は`tools/mon_ci_scope.py`の`CAPTURE_INTEGRATION_INPUTS`です。Markdownは対象外です。差分が取得できない場合は実行します。
+- 対象外のPRの時間は変わりません。quickと同じ`TAURI_CONFIG`で実行し、quickのテストの実行ファイルを使い回します。推論ランタイム・モデル一覧の資源の準備（`app/prepare-windows.ps1`）はPRでは実行しません。
+- 夜間・Release candidate・手動のfullは、これまでどおり全件（19件も資源が要るテストも）を1回ずつ実行します。mainのpushと手動のquickは、対象のファイルがあれば同じ段階を実行します。
+- 資源が要るテストと、ignoredの実モデル・QA・外部フィクスチャのテストは、これまでどおり夜間・Release candidateでだけ実行します。分類の根拠と手順は[テストガイド](testing.md#録音ヘルパーだけで動く結合テスト)です。
+
 mainのコード変更では、[Main build](../../.github/workflows/main-validation.yml)が両OSのネイティブquick全体、Swift／Windows録音ヘルパー、全ブラウザー、Node・Pythonを検査します。[Main security validation](../../.github/workflows/main-security.yml)は同じSHAで全言語のCodeQLと全依存検査を並行して実行し、別の実行結果を記録します。文書だけの変更では文書・方針・秘密情報などを軽量に検査します。
 
 [Desktop full validation](../../.github/workflows/desktop-daily.yml)は毎日03:20（日本時間）に、同じmainのSHAでネイティブ全件、Swift合成、代表モデル、所有境界、全ブラウザーと全セキュリティ検査を実行します。夜間はインストーラー作成・署名を省き、手動実行では従来のQAパッケージ検査を使えます。mainの定期実行と手動実行でWindowsの推論ランタイムを新しくビルドした場合は、全件検証の成功後に[来歴付きのキャッシュ](testing.md)を保存します。夜間の失敗や未実行を調べるときは、Actionsに表示された対象SHAと直近の成功日時を確認し、同じSHAで失敗箇所を再現して、PRの検査選択と照合します。

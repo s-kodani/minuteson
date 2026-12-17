@@ -186,8 +186,10 @@ class NativeCiTests(unittest.TestCase):
                 self.assertFalse(json.loads((self.root / "plan.json").read_text())["rustSelection"]["narrowed"])
 
     def test_only_the_quick_suite_follows_a_plan(self):
-        for suite in ("heavy", "full"):
+        for suite in ("heavy", "full", "helper"):
             self.calls = []
+            if suite == "helper":
+                self.helper_inventory()
             with self.subTest(suite=suite), patch.dict(os.environ, {"MON_RUST_SELECTION": self.plan()}), \
                     patch.object(native, "head_sha", return_value="a" * 40), self.cargo():
                 self.assertEqual(self.run_native(suite=suite), 0)
@@ -225,6 +227,70 @@ class NativeCiTests(unittest.TestCase):
         for command in self.commands():
             self.assertNotIn("--filterset", command)
             self.assertNotIn("--test-threads", command)
+
+    def helper_inventory(self):
+        """A desktop library that holds every committed helper-only test, one resource test and a quick test."""
+        suites = native.suites_module()
+        helper = [rule["name"] for rule in suites.helper_rules()]
+        resource = "windows_integration_tests::windows_bundled_model_catalog_is_complete_and_target_bound"
+        self.tests["mon-desktop"] = {"regular::passes": False, resource: False,
+                                     **{name: False for name in helper}}
+        def match_helper(listing):
+            for package, suite in listing["rust-suites"].items():
+                for name, case in suite["testcases"].items():
+                    selected = package == "mon-desktop" and name in helper
+                    case["filter-match"]["status"] = "matches" if selected else "mismatch"
+            return listing
+        self.listing_override = match_helper
+        return helper, resource
+
+    def test_helper_suite_runs_only_the_helper_only_tests_from_the_quick_build(self):
+        helper, resource = self.helper_inventory()
+        with self.cargo() as cargo:
+            self.assertEqual(self.run_native(suite="helper", threads=8), 0)
+        # The same workspace library build as quick; helper never adds doc tests or other targets.
+        cargo.assert_called_once_with(
+            ["cargo", "test", *self.selection(), "--timings", "--no-run", "--message-format=json"],
+            cwd=self.root, stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+        selected = self.selection()
+        filterset = native.suites_module().filterset("helper")
+        self.assertEqual(self.commands(), [
+            [*NEXTEST, "list", *selected, "--profile", "ci", "--message-format", "json", "--filterset", filterset],
+            [*NEXTEST, "run", *selected, "--profile", "ci", "--test-threads", "8", "--filterset", filterset],
+        ])
+        self.assertIn(f"[rust-tests] suite=helper: {len(helper)} of {len(helper) + 2} inventoried tests "
+                      "in mon-desktop (ignored tests retain libtest policy)", self.output)
+        self.assertIn("suite=helper: 0 of 4 inventoried tests in mon-storage", self.output)
+        for name in helper:
+            self.assertIn(f"[rust-tests] helper test: mon-desktop {name}", self.output)
+        self.assertNotIn(resource, self.output)
+        # Even with every target, helper adds no desktop doc tests.
+        self.calls = []
+        with self.cargo():
+            self.assertEqual(self.run_native(suite="helper", all_targets=True), 0)
+        self.assertFalse([command for command in self.commands() if "--doc" in command])
+
+    def test_helper_suite_stops_when_a_helper_only_test_no_longer_exists_or_the_selection_differs(self):
+        helper, resource = self.helper_inventory()
+        # A renamed test must not quietly drop out of the pull request run.
+        renamed = self.tests["mon-desktop"]
+        renamed[helper[0] + "_renamed"] = renamed.pop(helper[0])
+        with self.cargo(), self.assertRaisesRegex(ValueError, "match no test"):
+            self.run_native(suite="helper")
+        self.assertEqual(self.commands("run"), [])
+        # Selecting a resource test, or leaving out a helper-only test, is refused before running.
+        self.tests["mon-desktop"] = {"regular::passes": False, resource: False, **{name: False for name in helper}}
+        base = self.listing_override
+        for change in ({resource: "matches"}, {helper[0]: "mismatch"}):
+            def select(listing, change=change):
+                listing = base(listing)
+                for name, status in change.items():
+                    listing["rust-suites"]["mon-desktop"]["testcases"][name]["filter-match"]["status"] = status
+                return listing
+            self.listing_override, self.calls = select, []
+            with self.subTest(change=change), self.cargo(), self.assertRaisesRegex(ValueError, "differs from the declared"):
+                self.run_native(suite="helper")
+            self.assertEqual(self.commands("run"), [])
 
     def test_a_test_binary_rewritten_after_the_build_is_reported_without_failing(self):
         report = self.root / "diagnostics/rust-tests.json"
@@ -359,7 +425,8 @@ class NativeCiTests(unittest.TestCase):
         with patch.object(native.subprocess, "Popen") as popen:
             for options, message in ((dict(suite="other"), "unknown"), (dict(threads=0), "threads"),
                                      (dict(threads=65), "threads"),
-                                     (dict(suite="quick", swift_fixture=True), "Swift")):
+                                     (dict(suite="quick", swift_fixture=True), "Swift"),
+                                     (dict(suite="helper", swift_fixture=True), "Swift")):
                 with self.subTest(options=options), self.assertRaisesRegex(ValueError, message):
                     native.run_native_tests(self.root, **options)
             popen.assert_not_called()

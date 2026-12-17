@@ -2,13 +2,18 @@
 
 No Cargo features or Rust profiles change between suites. Ignored libtest children
 remain ignored unless explicitly requested by their existing parent tests.
+
+`helper` is a part of heavy: the heavy tests whose only prerequisite is the built
+Windows recording helper (`helperOnly` rules). A pull request that changes recording
+code runs it after that helper is built; the full suite runs it together with every
+other heavy test, so no test runs twice or not at all.
 """
 import json
 from pathlib import Path
 import re
 
 RULES = Path(__file__).with_name("rust-test-suites.json")
-SUITES = ("quick", "heavy", "full")
+SUITES = ("quick", "heavy", "full", "helper")
 
 
 def heavy_rules(path=RULES):
@@ -19,9 +24,11 @@ def heavy_rules(path=RULES):
     for rule in value["heavy"]:
         if not isinstance(rule, dict):
             raise ValueError("invalid heavy test rule")
-        keys = set(rule) - {"reason"}
+        keys = set(rule) - {"reason", "helperOnly"}
         if keys not in ({"prefix"}, {"name"}) or not isinstance(rule.get("reason"), str) or not rule["reason"].strip():
             raise ValueError("heavy rules require one name/prefix and a reason")
+        if "helperOnly" in rule and rule["helperOnly"] is not True:
+            raise ValueError("helperOnly is true or absent")
         key = next(iter(keys))
         name = rule[key]
         if (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*(?:::)?", name)
@@ -32,16 +39,37 @@ def heavy_rules(path=RULES):
     return value["heavy"]
 
 
+def matches(rule, name):
+    return name.startswith(rule["prefix"]) if "prefix" in rule else name == rule["name"]
+
+
+def helper_rules(rules=None):
+    """The heavy rules whose tests need only the built Windows recording helper."""
+    return [rule for rule in (heavy_rules() if rules is None else rules) if rule.get("helperOnly")]
+
+
 def select_tests(names, suite, rules=None):
     if suite not in SUITES:
         raise ValueError("unknown Rust suite")
     rules = heavy_rules() if rules is None else rules
     if len(names) != len(set(names)):
         raise ValueError("duplicate tests in inventory")
+    helper = helper_rules(rules)
     def heavy(name):
-        return any(name.startswith(rule["prefix"]) if "prefix" in rule else name == rule["name"]
-                   for rule in rules)
-    return [name for name in names if suite == "full" or heavy(name) == (suite == "heavy")]
+        return any(matches(rule, name) for rule in rules)
+    def helper_only(name):
+        return any(matches(rule, name) for rule in helper)
+    def selected(name):
+        if suite == "full":
+            return True
+        if suite == "helper":
+            return helper_only(name)
+        return heavy(name) == (suite == "heavy")
+    return [name for name in names if selected(name)]
+
+
+def term(rule):
+    return f"test(/^{rule['prefix']}/)" if "prefix" in rule else f"test(={rule['name']})"
 
 
 def filterset(suite, rules=None):
@@ -55,7 +83,8 @@ def filterset(suite, rules=None):
     if suite == "full":
         return None
     rules = heavy_rules() if rules is None else rules
-    terms = " | ".join(f"test(/^{rule['prefix']}/)" if "prefix" in rule else f"test(={rule['name']})"
-                       for rule in rules)
-    heavy = f"(kind(lib) & ({terms}))"
+    if suite == "helper":
+        terms = " | ".join(term(rule) for rule in helper_rules(rules))
+        return f"(kind(lib) & ({terms}))" if terms else "none()"
+    heavy = f"(kind(lib) & ({' | '.join(term(rule) for rule in rules)}))"
     return heavy if suite == "heavy" else f"not {heavy}"

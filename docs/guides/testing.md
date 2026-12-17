@@ -97,9 +97,9 @@ JSONには既存の`directSeconds`・`residentThreeRequestsSeconds`に加え、`
 
 ## 通常・重い検証・全件の使い分け
 
-Rustランナーの`--suite quick|heavy|full`で実行範囲を選びます。省略時は従来どおり全件です。日常の変更後確認には`quick`を使い、配布物の作成や大容量・多数の中断地点・履歴世代上限を調べる検証は`heavy`で実行します。`full`は両方を実行します。通常側の成功を全件成功とは扱いません。
+Rustランナーの`--suite quick|heavy|full|helper`で実行範囲を選びます。省略時は従来どおり全件です。日常の変更後確認には`quick`を使い、配布物の作成や大容量・多数の中断地点・履歴世代上限を調べる検証は`heavy`で実行します。`full`は両方を実行します。通常側の成功を全件成功とは扱いません。`helper`はWindowsの録音ヘルパーだけを前提にするheavyのテストで、後述の[録音ヘルパーだけで動く結合テスト](#録音ヘルパーだけで動く結合テスト)を指します。
 
-分類の正本は[スイート定義](../../tools/rust-test-suites.json)です。通常の保存・削除・同意と一覧の検査、音声削除の基本完了、現行バックアップ形式の往復、登録音声の保持、完了音声クリーンアップの基本検証は通常側に残します。旧版で移動済みの保存先やWALの互換性、FLAC作業領域の再開、複数世代の再確認、各SQL段階での破損・取消・SIGKILLの組合せと、`mon-media`の4時間分の合成raw-prefix、256件の上限のモデル本体の削除テスト（macOSで約260秒）は重い側で確認します。文字列だけを扱う履歴上限の検査は通常側です。macOSでだけ実行していた共通コードのテストをWindowsへ広げた際（#296）、Windowsで1件10秒以上かかる削除・移設の17件と、偽ワーカーを`mon-test-worker`に置き換えた推論・解析の流れの99件を重い側へ移しました（macOSでも重い側で実行します）。定義に一致しない新しい通常テストは`quick`に入ります。重いモジュールへの追加はそのモジュールと同じ分類になります。分類はMacとWindowsで共通ですが、OS条件により存在するテストは異なります。
+分類の正本は[スイート定義](../../tools/rust-test-suites.json)です。通常の保存・削除・同意と一覧の検査、音声削除の基本完了、現行バックアップ形式の往復、登録音声の保持、完了音声クリーンアップの基本検証は通常側に残します。旧版で移動済みの保存先やWALの互換性、FLAC作業領域の再開、複数世代の再確認、各SQL段階での破損・取消・SIGKILLの組合せと、`mon-media`の4時間分の合成raw-prefix、256件の上限のモデル本体の削除テスト（macOSで約260秒）は重い側で確認します。文字列だけを扱う履歴上限の検査は通常側です。macOSでだけ実行していた共通コードのテストをWindowsへ広げた際（#296）、Windowsで1件10秒以上かかる削除・移設の17件と、偽ワーカーを`mon-test-worker`に置き換えた推論・解析の流れの99件を重い側へ移しました（macOSでも重い側で実行します）。定義に一致しない新しい通常テストは`quick`に入ります。重いモジュールへの追加はそのモジュールと同じ分類になります（`windows_integration_tests`に追加したテストは、スイート定義に`helperOnly`で載せるまで、資材が要るテストとして夜間・候補でだけ実行します）。分類はMacとWindowsで共通ですが、OS条件により存在するテストは異なります。
 
 PRは変更範囲に応じて通常スイートを実行します。mainのコード変更では両OSのquick全体、全ブラウザーと別実行の全セキュリティ検査を行います。夜間は同じSHAでネイティブとセキュリティを全件検査します。文書だけのPR・main更新では文書と秘密情報などを検査します。PRのネイティブのquickは、Rustのクレート単位の選別の候補のテストだけを実行します（mainのpushは全クレートです）。[開発フロー](development-workflow.md)が実行条件と[選別の仕組み](development-workflow.md#rustテストのクレート単位の選別)の正本です。
 
@@ -109,7 +109,7 @@ CIのRustテストは`--lib`相当だけをコンパイル・実行します。0
 
 CIと手元のネイティブ検査（`tools/mon_ci_native_tests.py`）は、ワークスペースの全ライブラリを1回の`cargo test --workspace --lib --no-run`でまとめてビルドし、同じ対象を[cargo-nextest](https://nexte.st/)で実行します。まとめてビルドすると依存のfeatureが統合され、各クレート自身のテストでもdev-dependenciesが指定する`test-support`が有効になります。製品のビルドはdev-dependenciesを含めないため変わりません。nextestはテストごとに別のプロセスを使い、実行ファイルをまたいで同時に実行します。そのため、プロセス内で一度だけ作る共有物はテストごとに作り直します。
 
-quick・heavyはスイート定義から作ったfiltersetで選び、実行前にnextestの一覧が定義どおりの選択になることを確かめます。ライブラリのテスト対象が必ず1つあるパッケージは、デスクトップと`mon-storage`・`mon-startup`・`mon-processing`・`mon-history`・`mon-model-download`・`mon-data-operations`・`mon-recording`・`mon-integration-tests`・`mon-test-worker`で、欠けている場合は実行しません（`tools/mon_ci_native_tests.py`の`DEDICATED_PACKAGES`）。1件の失敗では打ち切らず、失敗の自動再試行は行いません。長時間のテストは[nextestの設定](../../.config/nextest.toml)で最初に開始します。Swiftのfixtureは、同じビルドからignoredの2件だけを実行します。
+quick・heavy・helperはスイート定義から作ったfiltersetで選び、実行前にnextestの一覧が定義どおりの選択になることを確かめます。ライブラリのテスト対象が必ず1つあるパッケージは、デスクトップと`mon-storage`・`mon-startup`・`mon-processing`・`mon-history`・`mon-model-download`・`mon-data-operations`・`mon-recording`・`mon-integration-tests`・`mon-test-worker`で、欠けている場合は実行しません（`tools/mon_ci_native_tests.py`の`DEDICATED_PACKAGES`）。1件の失敗では打ち切らず、失敗の自動再試行は行いません。長時間のテストは[nextestの設定](../../.config/nextest.toml)で最初に開始します。Swiftのfixtureは、同じビルドからignoredの2件だけを実行します。
 
 nextestは一覧と実行の前にもCargoのビルドを呼びますが、ビルドの手順の後は作り直さないのが正常です。テストの実行ファイルが書き換わった場合は、失敗にせず警告を表示し、時間のJSONの`rebuiltAfterBuild`に名前を残します。原因は`CARGO_LOG=cargo::compiler::fingerprint=info`を付けて同じCargoのコマンドを2回実行し、2回目の`stale:`の行で確かめます。ビルドスクリプトが監視するパスへ自分で書き込むと起きるため、`app/src-tauri/build.rs`は`permissions/`全体ではなく、手で管理する`permissions/application.toml`だけを読んで監視します。コンパイル中のマクロが`OUT_DIR`へ書いたファイルでも同じことが起きます。macOSでは`generate_context!`と`include_image!`がアイコンと`Info.plist`を書くため、この書き込みを作り直しの対象にしない`tauri-codegen` 2.7.4以上（[tauri#16318](https://github.com/tauri-apps/tauri/issues/16318)の修正）を使います。
 
@@ -224,7 +224,7 @@ python tools/mon_ci_native_tests.py --suite heavy
 python tools/mon_ci_native_tests.py --suite full --all-targets
 ```
 
-準備をせずに重い側（`windows_integration_tests`の12件と`capture_test`の7件）を実行すると、`probes/windows-capture/build/Release/mon-windows-capture.exe`または`Windows推論ランタイムをビルドしてください`というエラーで19件が失敗します。CIの全件実行は必ず準備してから実行するため、この失敗を省略（skip）には変えません。手元で実行できない場合は、上の準備コマンドを実行するか、通常側（`--suite quick`）だけを実行し、重い側を未実施として記録します。準備は初回に推論ランタイムをビルドするため時間がかかります。成果物は`.cache/`・`probes/windows-capture/build/`・`app/src-tauri/binaries/`・`app/dist/`にあり、いずれもGitの管理対象外です。
+準備をせずに重い側（`windows_integration_tests`の13件と`capture_test`の7件）を実行すると、`probes/windows-capture/build/Release/mon-windows-capture.exe`または`Windows推論ランタイムをビルドしてください`というエラーで20件が失敗します。CIの全件実行は必ず準備してから実行するため、この失敗を省略（skip）には変えません。手元で実行できない場合は、上の準備コマンドを実行するか、通常側（`--suite quick`）だけを実行し、重い側を未実施として記録します。準備は初回に推論ランタイムをビルドするため時間がかかります。成果物は`.cache/`・`probes/windows-capture/build/`・`app/src-tauri/binaries/`・`app/dist/`にあり、いずれもGitの管理対象外です。
 
 Windows専用のリンク・実行結果はWindows上で取得します。Macでのクロスターゲット型検査をWASAPI・実画面・インストーラーの合格にしません。
 
@@ -233,6 +233,14 @@ PC音声の取得待ち上限では、合成COM入力で合成後の出力キュ
 Windowsの通常PR検証でも、固定ヘッダーと録音ヘルパーだけを構築してCTestを実行します。推論ランタイムやインストーラーの準備を必要とせず、同IDでのBluetooth再接続、停止・解放待ちと正常出力の継続、共有キュー上限、現在の`Lane + WavInput + LiveWav`による反復復帰を必須にします。遅延PCMの全フレーム・波形、元時刻と補正時刻、保存済み範囲の不変、停止後の所有解放を確認し、不正なPCM・連番・保存失敗の検査を省略しません。旧RawSegments経路の成功だけで通常録音の回帰を合格にしません。
 
 実機では、自動選択とBluetoothマイク固定指定のそれぞれで、短い受信途絶、切断・同IDでの再接続、PC出力も同時に変わる操作を繰り返します。録音がユーザーの停止まで継続し、取得できた音声・欠損区間と停止後の保存が一致することを確認します。合成COMやWAVの自動検査は、特定機種・ドライバーでの実機結果とは区別します。
+
+### 録音ヘルパーだけで動く結合テスト
+
+重い側のうち、ビルド済みの録音ヘルパー（`probes/windows-capture/build/Release/mon-windows-capture.exe`）だけを前提にするテストは、`--suite helper`で単独に実行できます。合成モードで一時フォルダーに録音し、保存・回復・再生・バックアップまでを確かめるテストで、推論ランタイム・モデル一覧・同梱の資源・外部のフィクスチャは使いません。`windows_integration_tests`の12件と`capture_test`の7件の計19件で、[スイート定義](../../tools/rust-test-suites.json)では`helperOnly: true`を付けた名前の規則です。`windows_integration_tests::windows_bundled_model_catalog_is_complete_and_target_bound`（同梱の資源が要る）と、ignoredの実モデル・QA・外部フィクスチャのテストは含みません。
+
+PRでは、録音に関わるファイルを変更した場合だけ、Windowsのdesktopのnativeジョブで、録音ヘルパーのCMakeビルドとCTestの後に実行します。quickと同じ`TAURI_CONFIG`で実行するため、quickがビルドしたテストの実行ファイルを使い回し、資源の準備（`app/prepare-windows.ps1`）はしません。対象のファイルは[`tools/mon_ci_scope.py`](../../tools/mon_ci_scope.py)の`CAPTURE_INTEGRATION_INPUTS`で、判定は`changes`ジョブの出力`capture_integration`です。変更の内容は[開発フロー](development-workflow.md#録音処理の変更で実行するwindowsの結合テスト)を参照してください。夜間・Release candidateの全件は、この19件も資源が要るテストも1回ずつ実行します。
+
+手元では、録音ヘルパーをCMakeでビルドしたあとに、quickと同じ`TAURI_CONFIG`で`python tools/mon_ci_native_tests.py --suite helper`を実行します。スイート定義に載せた名前が現在のテストに存在しない場合は、実行前に失敗します。
 
 ## 所要時間の確認
 
