@@ -212,6 +212,9 @@ fn windows_five_second_initialization_failure_retains_the_primary_error() {
     assert!(!directory.path.join("system.caf").exists());
     child.terminate().unwrap();
 }
+// Files a capture child may leave in its private folder, removed by cleanup.
+// `input-levels.json` is no longer written (levels arrive on the helper's standard
+// output); it stays listed only so a folder left by an older helper is still cleaned.
 #[cfg(unix)]
 const FILES: [&str; 7] = [
     "manifest.json",

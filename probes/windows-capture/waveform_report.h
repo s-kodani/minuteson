@@ -1,8 +1,8 @@
 #pragma once
 
 // Included inside namespace product after Json and the shared capture ABI.
-// Publication form of the mixer's finalized waveform bins (input-levels.json
-// schema 2) and the conditions for reporting PC audio without playback.
+// Publication form of the mixer's finalized waveform bins (input-levels
+// schema 2, one JSON line on stdout) and the conditions for reporting PC audio without playback.
 inline Json waveform_lane_json(const MonWaveformSnapshot& snapshot,const std::int16_t* values,bool system) {
   Json bins=Json::array();
   for(std::uint32_t index=0;index<snapshot.count;++index) {
@@ -31,7 +31,7 @@ inline Json system_level_with_quiet(Json level,const MonWaveformSnapshot* snapsh
   if(level.at("state")=="measured"&&level.at("ageMs").get<std::uint64_t>()<=measured_ms)return level;
   return Json{{"state","quiet"},{"windowFrames",nullptr},{"ageMs",nullptr},{"rms",nullptr},{"peak",nullptr}};
 }
-// The complete input-levels.json publication. Without a snapshot (the
+// The complete input-levels publication (one line on stdout). Without a snapshot (the
 // five-second test, or before the mixer origin) there is no waveform or quiet.
 inline Json input_levels_json(const std::string& owner,std::uint64_t revision,Json microphone,Json system,
     bool system_connected,const std::optional<MonWaveformSnapshot>& snapshot,std::uint64_t now_ns) {

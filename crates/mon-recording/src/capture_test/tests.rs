@@ -1085,33 +1085,23 @@ fn test_private_directory_refuses_replaced_root_hardlinks_and_nonempty_stop() {
 }
 
 #[test]
-fn test_private_levels_use_the_pinned_file_and_do_not_fabricate_measured_silence() {
-    let directory = files::TestDirectory::new().unwrap();
+fn test_private_levels_arrive_as_a_line_and_do_not_fabricate_measured_silence() {
     let r = request();
     let waiting = serde_json::json!({"state":"waiting","windowFrames":null,"ageMs":null,"rms":null,"peak":null});
     let publication = serde_json::json!({"schemaVersion":2,"ownerId":r.run_id,"revision":1,
         "microphone":waiting,"system":waiting,"waveform":null});
-    std::fs::write(
-        directory.path.join("input-levels.json"),
-        serde_json::to_vec(&publication).unwrap(),
-    )
-    .unwrap();
-    let mut reader = mon_media::input_levels::LevelReader::default();
-    let info = reader
-        .read_file(
-            directory.open("input-levels.json", 16 * 1024).unwrap(),
-            &r.run_id,
-        )
-        .unwrap();
-    let value = serde_json::to_value(info).unwrap();
+    let mut line = serde_json::to_vec(&publication).unwrap();
+    line.push(b'\n');
+    let feed = mon_media::input_levels::LevelFeed::new(&r.run_id).unwrap();
+    feed.pump(&line[..]);
+    let value = serde_json::to_value(feed.latest().unwrap()).unwrap();
     assert_eq!(value["microphone"]["state"], "waiting");
     assert!(value["microphone"]["rms"].is_null());
-    assert!(reader
-        .read_file(
-            directory.open("input-levels.json", 16 * 1024).unwrap(),
-            &uuid::Uuid::new_v4().to_string()
-        )
-        .is_err());
+    // A line for another recording is never taken as this one's levels.
+    let foreign =
+        mon_media::input_levels::LevelFeed::new(&uuid::Uuid::new_v4().to_string()).unwrap();
+    foreign.pump(&line[..]);
+    assert!(foreign.latest().is_err());
 }
 
 #[test]
