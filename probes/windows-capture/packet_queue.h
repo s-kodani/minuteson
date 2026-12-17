@@ -38,6 +38,9 @@ struct AlignmentLoss {
 struct AlignmentDiagnostics {
   std::uint64_t late_packets=0,late_frames=0,discarded_frames=0,capacity_frames=0,reset_frames=0;
   std::uint64_t retimed_packets=0,retimed_frames=0,clock_adjustment_frames=0,pressure_flushes=0;
+  // Times PC audio that was not delivered for 5 s was treated as silent although
+  // the endpoint's meter still reported sound (SilenceEvidence::override_ticks).
+  std::uint64_t silence_meter_overrides=0;
   std::vector<AlignmentLoss> losses;
   bool truncated=false;
   void loss(std::uint64_t first,std::uint64_t frames,const char* reason,std::uint64_t mapped_first=0,std::string_view endpoint_uid={}){
@@ -49,6 +52,7 @@ struct AlignmentDiagnostics {
     capacity_frames+=other.capacity_frames;reset_frames+=other.reset_frames;
     retimed_packets+=other.retimed_packets;retimed_frames+=other.retimed_frames;
     clock_adjustment_frames+=other.clock_adjustment_frames;pressure_flushes+=other.pressure_flushes;
+    silence_meter_overrides+=other.silence_meter_overrides;
     for(const auto& entry:other.losses)loss(entry.first,entry.frames,entry.reason,entry.mapped_first,entry.endpoint_uid);
     truncated|=other.truncated;
   }

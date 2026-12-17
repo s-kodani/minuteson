@@ -134,7 +134,13 @@ class PacketClock {
     const auto duration=std::uint64_t(frames)*10000000/rate_;
     const auto host_start=arrival>=duration?arrival-duration:0;
     const bool future=raw>arrival;
-    const bool stale=raw&&!timestamp_error&&raw<host_start&&host_start-raw>max_host_lag_ticks;
+    // A QPC from another clock base is older than the host by far on every
+    // packet and disagrees with the samples already saved. One that continues
+    // where the samples end is only delivered late, however late (PC audio held
+    // up for more than 5 s by a starved capture thread): its time is right and
+    // must not be replaced by the arrival time.
+    const bool stale=raw&&!timestamp_error&&raw<host_start&&host_start-raw>max_host_lag_ticks
+      &&(!have_observation_||(raw>previous_end_?raw-previous_end_:previous_end_-raw)>hole_evidence_ticks);
     const bool overlaps_saved=!have_observation_&&!parts.empty()&&raw<parts.back().last_end;
     const bool unusable=timestamp_error||!raw||equal||reversed||overlap||future||behind_frontier
       ||stale||overlaps_saved;

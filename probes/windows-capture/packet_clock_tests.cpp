@@ -265,6 +265,23 @@ int main() {
       require(maximum<=PacketClock::hole_evidence_ticks,"the clock drifted away from the QPC in an hour with faults");
     }
     {
+      // PC audio held up for more than 5 s (a starved capture thread) and then
+      // delivered in a burst is late, not on a wrong clock: its QPC continues
+      // where the samples end, so it keeps its own time. A QPC from another clock
+      // base disagrees with the saved samples and is still re-anchored to arrival.
+      PacketClock late;
+      std::uint64_t index=0;
+      for(;index<100;++index){auto p=late.observe(480,start+index*100000,index*480,0,start+index*100000+200000);late.append(index*480,480,p.start,p.boundary);}
+      const auto arrival=start+100*100000+60000000;       // delivered 6 s after the stall began
+      for(;index<130;++index){
+        const auto raw=start+index*100000;
+        auto p=late.observe(480,raw,index*480,0,arrival+(index-100)*1000);
+        require(p.start==raw&&std::string(p.source)=="wasapi_qpc"&&std::string(p.reason)=="none"&&!p.host_adjustment,"a QPC delivered more than 5 s late was re-anchored to its arrival");
+        late.append(index*480,480,p.start,p.boundary);
+      }
+      require(!late.host_rebases&&!late.estimated_packets,"late delivery was treated as a clock fault");
+    }
+    {
       // Addition: a live WAV never shifts a packet that arrives behind PCM that
       // was already passed; the WAV trims the overlap and keeps the rest in place.
       PacketClock live;

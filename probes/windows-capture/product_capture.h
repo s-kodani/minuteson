@@ -8,6 +8,7 @@
 #include "synthetic_driver.h"
 #include <avrt.h>
 #include "audio_priority.h"
+#include "silence_evidence.h"
 #include <functiondiscoverykeys_devpkey.h>
 #include <tlhelp32.h>
 #include <audiopolicy.h>
@@ -225,7 +226,7 @@ class Lane {
       if(!entry.endpoint_uid.empty())loss["endpointUid"]=entry.endpoint_uid;
       losses.push_back(std::move(loss));
     }
-    return Json{{"latePackets",value.late_packets},{"lateFrames",value.late_frames},{"retimedPackets",value.retimed_packets},{"retimedFrames",value.retimed_frames},{"clockAdjustmentFrames",value.clock_adjustment_frames},{"pressureFlushes",value.pressure_flushes},{"discardedFrames",value.discarded_frames},{"capacityFrames",value.capacity_frames},{"resyncFrames",value.reset_frames},{"ranges",losses},{"rangesTruncated",value.truncated}};
+    return Json{{"latePackets",value.late_packets},{"lateFrames",value.late_frames},{"retimedPackets",value.retimed_packets},{"retimedFrames",value.retimed_frames},{"clockAdjustmentFrames",value.clock_adjustment_frames},{"pressureFlushes",value.pressure_flushes},{"discardedFrames",value.discarded_frames},{"capacityFrames",value.capacity_frames},{"resyncFrames",value.reset_frames},{"silenceMeterOverrides",value.silence_meter_overrides},{"ranges",losses},{"rangesTruncated",value.truncated}};
   }
   Lane(fs::path output,UINT32 count,bool bounded=false):path(std::move(output)),channels(count),clock(bounded?PacketClock::bounded_capacity:PacketClock::recording_capacity){}
   // An aborted session no longer drains this lane. Release any producer blocked
