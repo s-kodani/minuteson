@@ -13,6 +13,8 @@ struct EndpointCursor {
   std::optional<std::uint64_t> next;
   std::uint64_t correction=0,last_arrival=0;
   bool estimated=false;
+  // The connection is being closed and only its tail is still delivered.
+  bool retiring=false;
   std::uint64_t safe_through(std::uint64_t now,std::uint64_t through)const {
     // Endpoint capacity (500 ms) plus the alignment window. Idle endpoints do
     // not hold an active output indefinitely; returning PCM is preserved below.
@@ -54,7 +56,7 @@ class EndpointMixer {
       const auto distance=mapped>*source.next?mapped-*source.next:*source.next-mapped;
       if(distance<=1)mapped=*source.next;
     }
-    bool late_noted=false;
+    bool late_noted=false,overlap_noted=false;
     auto note_late=[&](std::uint64_t count){
       if(!late_noted)++diagnostics_.late_packets;
       diagnostics_.late_frames+=count;
@@ -87,6 +89,28 @@ class EndpointMixer {
         result.discarded+=skipped;
         consumed+=skipped;
         if(consumed==frames)break;
+      }
+      // A packet of a connection that already delivered PCM, arriving after its time
+      // was sealed or advanced over (a stalled capture thread, an unreadable meter, a
+      // silence the endpoint's playback later contradicted): what overlaps the passed
+      // time is dropped and counted, and the rest keeps its own time. Moving the whole
+      // packet later would put real audio, and every later packet of the connection,
+      // at a time it never had. A new connection (no cursor position yet) still has its
+      // clock placed after the frontier by advance() below, and so has the tail of a
+      // connection that is being closed (nothing follows it, so a shift cannot spread).
+      if(source.next&&!source.retiring){
+        const auto passed=std::max(sealed_,published_through_);
+        if(const auto now_at=checked_add(mapped,consumed);now_at<passed){
+          const auto skipped=static_cast<std::uint32_t>(std::min<std::uint64_t>(frames-consumed,passed-now_at));
+          if(!overlap_noted)++diagnostics_.late_overlap_packets;
+          overlap_noted=true;
+          note_late(skipped);
+          diagnostics_.late_overlap_frames+=skipped;
+          diagnostics_.loss(checked_add(first,consumed),skipped,"late_overlap",now_at,source.endpoint_uid);
+          result.discarded+=skipped;
+          consumed+=skipped;
+          if(consumed==frames)break;
+        }
       }
       advance(std::max({sealed_,published_through_,source.next.value_or(0)}),consumed);
       checked_add(mapped,frames);

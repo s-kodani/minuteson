@@ -336,7 +336,7 @@ class WavInput {
   bool storage_gap_=false;
   // What the mixer discarded of this input (16 kHz frames), and how often the
   // converter was fed silence or restarted instead of continuing.
-  std::uint64_t discarded_frames_=0,discarded_packets_=0,fills_=0,filled_frames_=0,restarts_=0;
+  std::uint64_t discarded_frames_=0,discarded_packets_=0,fills_=0,filled_frames_=0,gap_fills_=0,gap_filled_frames_=0,restarts_=0;
   PacketClock clock_;
   std::string clock_error_;
   void converted(const std::int16_t* pcm,std::size_t count,std::int64_t start,std::int64_t end){
@@ -372,7 +372,7 @@ class WavInput {
   // is what produced a step in the audio after every pause). The silence itself
   // is never sent to the mixer: that time stays missing or quiet exactly as
   // before. Returns false when the converter has to be restarted instead.
-  bool fill_to(std::int64_t through){
+  bool fill_to(std::int64_t through,bool hole=false){
     if(!converter_)return false;
     if(through<=received_end_)return true;
     const auto gap=through-received_end_;
@@ -383,18 +383,22 @@ class WavInput {
     if(static_cast<std::uint64_t>(rounded)>max_silence_fill_frames)return false;
     converter_->push_silence(static_cast<std::size_t>(rounded),received_end_,through,
       [&](auto samples,auto n,auto start,auto end){converted(samples,n,start,end);});
-    received_end_=through;++fills_;filled_frames_+=static_cast<std::uint64_t>(rounded);
+    received_end_=through;
+    // A verified-silent stretch and a hole in a delivered stream are counted apart.
+    (hole?gap_fills_:fills_)+=1;(hole?gap_filled_frames_:filled_frames_)+=static_cast<std::uint64_t>(rounded);
     return true;
   }
   // The input is idle until `through` (nothing waiting, verified or observed by
   // the caller): carry the converter across it. A silence too long to bridge
   // finishes the converter, as an idle input always did.
   void fill_silence(std::int64_t through){if(!fill_to(through))drain_converter();}
-  bool bridge_hole(std::int64_t start_ns,bool same_stream){return same_stream&&start_ns>=received_end_&&fill_to(start_ns);}
+  bool bridge_hole(std::int64_t start_ns,bool same_stream){return same_stream&&start_ns>=received_end_&&fill_to(start_ns,true);}
   std::uint64_t discarded_frames()const{return discarded_frames_;}
   std::uint64_t discarded_packets()const{return discarded_packets_;}
   std::uint64_t fills()const{return fills_;}
   std::uint64_t filled_frames()const{return filled_frames_;}
+  std::uint64_t gap_fills()const{return gap_fills_;}
+  std::uint64_t gap_filled_frames()const{return gap_filled_frames_;}
   std::uint64_t restarts()const{return restarts_;}
   void drain_converter(){if(converter_){converter_->finish([&](auto pcm,auto count,auto start,auto end){converted(pcm,count,start,end);});converter_.reset();}}
   // `same_stream`: this packet continues the native stream of the previous one,

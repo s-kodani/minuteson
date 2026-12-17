@@ -1427,9 +1427,78 @@ static void late_pc_audio_behind_the_frontier_is_trimmed_and_later_clicks_stay(b
   }
   const auto diagnostics=session.pc.diagnostics();
   require(session.pc.clock.frontier_rebases==0&&session.pc.clock.host_rebases==0,"late PC audio was moved to the frontier or to its arrival");
-  require(diagnostics["mixerDiscardedFrames"].get<std::uint64_t>()>0,"the overlap with the passed frontier was not discarded and counted");
+  require(diagnostics["lateOverlapFrames"].get<std::uint64_t>()>0,"the overlap with the passed frontier was not discarded and counted");
   const auto found=session.clicks();
   require_clicks(found,0,end_at,resume_at+100,override_after_five_seconds?"5 s override":"verified silence");
+}
+
+// Intent: the same late delivery as above, but through the PC endpoint mixer that
+// sits in front of the PC lane in the product (endpoint clock -> EndpointMixer ->
+// lane). The mixer used to move a late packet of a running connection to its
+// published frontier and keep that offset for every later packet, which put all PC
+// audio after a stall later by the amount of the stall. Now the overlap with the
+// passed time is dropped and counted and later PC clicks stay at 0 +- 5 ms. The
+// three ways the frontier gets ahead of real delivery are covered: the meter reports
+// silence, the meter cannot be read (legacy observation), and the 5 s override.
+enum class FrontierBasis {verified_silence,meter_unreadable,five_second_override};
+static void late_pc_audio_through_the_endpoint_mixer_is_trimmed_and_later_clicks_stay(FrontierBasis basis){
+  ClickSession session;
+  product::PacketClock endpoint_clock(product::PacketClock::recording_capacity);
+  product::EndpointMixer mixer(true);
+  product::EndpointCursor cursor;
+  product::SilenceEvidence evidence(ClickSession::at(0));
+  std::uint64_t pc_position=0;
+  auto emit=[&](product::CapturePacket mixed){session.pc.reader->queue.push(std::move(mixed));};
+  // One 10 ms PC packet captured at `capture` and delivered at `arrival`, as
+  // SystemCapture::drain hands it to the endpoint mixer.
+  auto deliver=[&](std::uint64_t capture,std::uint64_t arrival){
+    product::CapturePacket packet;packet.frames=480;packet.time=capture;packet.arrival=arrival;packet.position=pc_position;
+    packet.samples.assign(std::size_t(480)*2,0.0f);
+    if((capture-ClickSession::origin)/ClickSession::ms%100==40)for(unsigned channel=0;channel<2;++channel)packet.samples[channel]=0.4f;
+    DWORD flags=0;
+    const auto mapped=endpoint_clock.observe(480,packet.time,packet.position,flags,arrival);
+    if(mapped.boundary)flags|=AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY;
+    mixer.add(cursor,product::EndpointMixer::frame_at(mapped.start),480,packet.samples.data(),flags,arrival,emit);
+    evidence.delivered(mapped.end);pc_position+=480;
+    session.pc.pump();
+  };
+  // SystemCapture::flush_ready: the mixer follows the clock a latency behind, limited
+  // by the connection's own queue and by what the meter vouches for.
+  auto flush_ready=[&](std::uint64_t now){
+    const auto frame=product::EndpointMixer::frame_at(now);
+    auto through=frame>product::EndpointMixer::latency_frames?frame-product::EndpointMixer::latency_frames:0;
+    through=cursor.safe_through(now,through);
+    through=std::min(through,product::EndpointMixer::frame_at(evidence.allowed(now,product::EndpointMixer::ticks_at(through))));
+    mixer.flush(through,now,emit);
+    const auto observed=product::EndpointMixer::ticks_at(mixer.observed_through(through));
+    session.pc.reader->queue.observe(observed);session.pc.pump();
+    return observed;
+  };
+  const std::uint64_t stall_from=2000,resume_at=basis==FrontierBasis::five_second_override?7200:2900,end_at=resume_at+3000;
+  for(std::uint64_t t=0;t<resume_at;t+=10){
+    const auto capture=ClickSession::at(t),now=capture+ClickSession::packet_ticks;
+    session.feed(session.mic,capture,now);
+    if(t<stall_from)deliver(capture,now);
+    else if(basis!=FrontierBasis::meter_unreadable)evidence.read(now,basis==FrontierBasis::five_second_override?0.4f:0.0f);
+    const auto observed=flush_ready(now);
+    if(t>=stall_from)session.idle_pc(now,observed);else session.flush(now);
+  }
+  if(basis==FrontierBasis::five_second_override)require(evidence.overrides()==1,"the 5 s override was not used");
+  // The withheld packets reach the mixer together, then PC audio is on time again.
+  const auto delivered_at=ClickSession::at(resume_at);
+  for(std::uint64_t t=stall_from;t<resume_at;t+=10)deliver(ClickSession::at(t),delivered_at);
+  flush_ready(delivered_at);session.flush(delivered_at);
+  for(std::uint64_t t=resume_at;t<end_at;t+=10){
+    const auto capture=ClickSession::at(t),now=capture+ClickSession::packet_ticks;
+    session.feed(session.mic,capture,now);deliver(capture,now);flush_ready(now);session.flush(now);
+  }
+  // Stopping flushes what the mixer still holds back for alignment.
+  mixer.flush(std::numeric_limits<std::uint64_t>::max(),ClickSession::at(end_at),emit);
+  session.pc.reader->queue.observe(ClickSession::at(end_at));session.pc.pump();session.flush(ClickSession::at(end_at));
+  const auto& alignment=mixer.diagnostics();
+  require(alignment.late_overlap_frames>0&&alignment.late_overlap_packets>0,"the late overlap was not discarded and counted by the mixer");
+  require(alignment.retimed_packets==0&&alignment.clock_adjustment_frames==0,"late PC audio was moved to the mixer's frontier");
+  require_clicks(session.clicks(),0,end_at,resume_at+100,"late PC audio through the endpoint mixer");
 }
 
 // Intent: a hole in capture (a flagged discontinuity with the device's QPC ahead
@@ -1463,7 +1532,7 @@ static void a_capture_hole_keeps_both_inputs_in_step(bool earlier_anomaly){
   // was estimated and had to keep the hole on purpose.
   require(earlier_anomaly?session.mic.clock.hole_count==1&&session.mic.clock.estimated_packets>0
     :session.mic.clock.estimated_packets==0,"the capture hole was not kept");
-  require(session.mic.wav->fills()==1&&session.mic.wav->restarts()==1,"the microphone converter was restarted for a hole in the same stream");
+  require(session.mic.wav->gap_fills()==1&&session.mic.wav->fills()==0&&session.mic.wav->restarts()==1,"the microphone converter was restarted for a hole in the same stream");
 }
 
 // Intent: PC audio idle for seconds (the meter verified silence) no longer ends
@@ -1564,6 +1633,8 @@ int wmain(int argc,wchar_t** argv){try{
   first_pc_packets_are_not_flushed_as_idle_audio();
   late_pc_audio_behind_the_frontier_is_trimmed_and_later_clicks_stay(false);
   late_pc_audio_behind_the_frontier_is_trimmed_and_later_clicks_stay(true);
+  for(const auto basis:{FrontierBasis::verified_silence,FrontierBasis::meter_unreadable,FrontierBasis::five_second_override})
+    late_pc_audio_through_the_endpoint_mixer_is_trimmed_and_later_clicks_stay(basis);
   a_capture_hole_keeps_both_inputs_in_step(false);
   a_capture_hole_keeps_both_inputs_in_step(true);
   a_verified_silent_stretch_does_not_restart_the_converter();

@@ -39,8 +39,12 @@ struct AlignmentDiagnostics {
   std::uint64_t late_packets=0,late_frames=0,discarded_frames=0,capacity_frames=0,reset_frames=0;
   std::uint64_t retimed_packets=0,retimed_frames=0,clock_adjustment_frames=0,pressure_flushes=0;
   // Times PC audio that was not delivered for 5 s was treated as silent although
-  // the endpoint's meter still reported sound (SilenceEvidence::override_ticks).
-  std::uint64_t silence_meter_overrides=0;
+  // the endpoint's meter still reported playing (SilenceEvidence::override_ticks).
+  std::uint64_t playing_overrides=0;
+  // PCM of a continuing endpoint connection that arrived after its time had been
+  // passed (sealed or advanced over): the overlap is dropped and counted here, the
+  // rest keeps its own time. 48 kHz frames.
+  std::uint64_t late_overlap_packets=0,late_overlap_frames=0;
   std::vector<AlignmentLoss> losses;
   bool truncated=false;
   void loss(std::uint64_t first,std::uint64_t frames,const char* reason,std::uint64_t mapped_first=0,std::string_view endpoint_uid={}){
@@ -52,7 +56,7 @@ struct AlignmentDiagnostics {
     capacity_frames+=other.capacity_frames;reset_frames+=other.reset_frames;
     retimed_packets+=other.retimed_packets;retimed_frames+=other.retimed_frames;
     clock_adjustment_frames+=other.clock_adjustment_frames;pressure_flushes+=other.pressure_flushes;
-    silence_meter_overrides+=other.silence_meter_overrides;
+    playing_overrides+=other.playing_overrides;late_overlap_packets+=other.late_overlap_packets;late_overlap_frames+=other.late_overlap_frames;
     for(const auto& entry:other.losses)loss(entry.first,entry.frames,entry.reason,entry.mapped_first,entry.endpoint_uid);
     truncated|=other.truncated;
   }

@@ -98,7 +98,7 @@ class PacketClock {
   // had been distrusted was trusted again.
   std::uint64_t hole_count=0,hole_ticks=0,envelope_holes=0,requalified_to_raw=0;
   // Largest single correction (100 ns) a packet's end took toward the reference.
-  std::uint64_t max_slew_ticks=0,slewed_packets=0;
+  std::uint64_t max_slew_ticks=0,slewed_packets=0,slew_total_ticks=0;
   // What decided the latest packet's time: the device's QPC, host arrival
   // times, or only the sample count.
   const char* reference_source="none";
@@ -254,7 +254,7 @@ class PacketClock {
     if(slew>0)end=add(end,std::uint64_t(slew));
     else if(slew<0&&end-time>std::uint64_t(-slew))end-=std::uint64_t(-slew);
     else slew=0;
-    if(slew){++slewed_packets;max_slew_ticks=std::max(max_slew_ticks,std::uint64_t(slew<0?-slew:slew));}
+    if(slew){const auto amount=std::uint64_t(slew<0?-slew:slew);++slewed_packets;slew_total_ticks+=amount;max_slew_ticks=std::max(max_slew_ticks,amount);}
     if(estimated_&&good_run_>=requalify_packets) {
       estimated_=false;++requalified_to_raw;good_run_=drift_run_=0;slewing_=false;
     }

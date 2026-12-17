@@ -218,15 +218,19 @@ class Lane {
   std::string capture_clock_error;
   Json recent=Json::array(),anomalies=Json::array();std::uint64_t observed=0;
   AlignmentDiagnostics previous_alignment;
-  Json alignment_diagnostics(){
+  AlignmentDiagnostics merged_alignment(){
     auto value=previous_alignment;if(reader)value.merge(reader->alignment_diagnostics());if(retiring_reader)value.merge(retiring_reader->alignment_diagnostics());
+    return value;
+  }
+  Json alignment_diagnostics(){
+    const auto value=merged_alignment();
     Json losses=Json::array();
     for(const auto& entry:value.losses){
       Json loss={{"startQpc100ns",EndpointMixer::ticks_at(entry.first)},{"frames",entry.frames},{"reason",entry.reason},{"mappedStartQpc100ns",EndpointMixer::ticks_at(entry.mapped_first)}};
       if(!entry.endpoint_uid.empty())loss["endpointUid"]=entry.endpoint_uid;
       losses.push_back(std::move(loss));
     }
-    return Json{{"latePackets",value.late_packets},{"lateFrames",value.late_frames},{"retimedPackets",value.retimed_packets},{"retimedFrames",value.retimed_frames},{"clockAdjustmentFrames",value.clock_adjustment_frames},{"pressureFlushes",value.pressure_flushes},{"discardedFrames",value.discarded_frames},{"capacityFrames",value.capacity_frames},{"resyncFrames",value.reset_frames},{"silenceMeterOverrides",value.silence_meter_overrides},{"ranges",losses},{"rangesTruncated",value.truncated}};
+    return Json{{"latePackets",value.late_packets},{"lateFrames",value.late_frames},{"retimedPackets",value.retimed_packets},{"retimedFrames",value.retimed_frames},{"clockAdjustmentFrames",value.clock_adjustment_frames},{"pressureFlushes",value.pressure_flushes},{"discardedFrames",value.discarded_frames},{"capacityFrames",value.capacity_frames},{"resyncFrames",value.reset_frames},{"playingOverrides",value.playing_overrides},{"lateOverlapPackets",value.late_overlap_packets},{"lateOverlapFrames",value.late_overlap_frames},{"ranges",losses},{"rangesTruncated",value.truncated}};
   }
   Lane(fs::path output,UINT32 count,bool bounded=false):path(std::move(output)),channels(count),clock(bounded?PacketClock::bounded_capacity:PacketClock::recording_capacity){}
   // An aborted session no longer drains this lane. Release any producer blocked
@@ -373,19 +377,28 @@ class Lane {
     if(preparation&&!preparation_schedule.cancelled)return std::nullopt;
     return no_source_through;
   }
-  Json diagnostics(){return Json{{"observedPackets",observed},{"savedFrames",frames},{"discontinuityPackets",discontinuities},{"acquisitionQueuePeakFrames",std::max(peak_queued_frames,reader?reader->queue.peak():0ULL)},{"acquisitionQueueLimitFrames",PacketQueue::max_frames},{"equalTimestampPackets",clock.equal_timestamps},{"reversedTimestampPackets",clock.reversed_timestamps},{"timestampErrorPackets",clock.timestamp_errors},{"devicePositionFallbackPackets",clock.device_fallbacks},{"sampleCountFallbackPackets",clock.frame_fallbacks},{"estimatedPackets",clock.estimated_packets},{"wavFrontierRebases",clock.frontier_rebases},{"maxWavFrontierAdjustment100ns",clock.max_frontier_adjustment_ticks},
+  Json diagnostics(){const auto endpoint=merged_alignment();return Json{{"observedPackets",observed},{"savedFrames",frames},{"discontinuityPackets",discontinuities},{"acquisitionQueuePeakFrames",std::max(peak_queued_frames,reader?reader->queue.peak():0ULL)},{"acquisitionQueueLimitFrames",PacketQueue::max_frames},{"equalTimestampPackets",clock.equal_timestamps},{"reversedTimestampPackets",clock.reversed_timestamps},{"timestampErrorPackets",clock.timestamp_errors},{"devicePositionFallbackPackets",clock.device_fallbacks},{"sampleCountFallbackPackets",clock.frame_fallbacks},{"estimatedPackets",clock.estimated_packets},{"wavFrontierRebases",clock.frontier_rebases},{"maxWavFrontierAdjustment100ns",clock.max_frontier_adjustment_ticks},
     {"hostClockRebases",clock.host_rebases},{"maxHostClockAdjustment100ns",clock.max_host_adjustment_ticks},
     // Holes the capture clock kept, the largest correction toward the device's
     // QPC (<= 1000 ppm of a packet), what decided the latest packet's time, and
     // how often a distrusted QPC was trusted again.
     {"holeCount",clock.hole_count},{"holeTotal100ns",clock.hole_ticks},{"holesFromArrival",clock.envelope_holes},
-    {"clockSlewMax100ns",clock.max_slew_ticks},{"slewedPackets",clock.slewed_packets},
+    {"clockSlewMax100ns",clock.max_slew_ticks},{"recoveredNanoseconds",clock.slew_total_ticks*100},{"recoveredPackets",clock.slewed_packets},
     {"referenceSource",clock.reference_source},{"requalifiedToRaw",clock.requalified_to_raw},
     // Converter continuity: silence fed across holes and idle stretches instead of
     // restarting it, restarts that were still needed, and PCM the mixer dropped
     // because it arrived behind time that was already passed (16 kHz frames).
-    {"converterSilenceFills",wav?wav->fills():0},{"converterSilenceFilledFrames",wav?wav->filled_frames():0},{"converterRestarts",wav?wav->restarts():0},
-    {"mixerDiscardedFrames",wav?wav->discarded_frames():0},{"mixerDiscardedPackets",wav?wav->discarded_packets():0},
+    // The names and meaning match what macOS reports (docs/spec/recording.md):
+    // silence fed for verified-silent stretches, and for holes in a delivered
+    // stream (48 kHz input frames); late PCM dropped where it overlapped time that
+    // had passed, in the endpoint mixer and in the WAV mix (counted in 48 kHz frames,
+    // the WAV's 16 kHz frames times 3); and playback-contradicted silences.
+    {"silenceFills",wav?wav->fills():0},{"silenceFilledFrames",wav?wav->filled_frames():0},
+    {"gapFills",wav?wav->gap_fills():0},{"gapFilledFrames",wav?wav->gap_filled_frames():0},
+    {"playingOverrides",endpoint.playing_overrides},
+    {"lateOverlapPackets",(wav?wav->discarded_packets():0)+endpoint.late_overlap_packets},
+    {"lateOverlapFrames",(wav?wav->discarded_frames()*3:0)+endpoint.late_overlap_frames},
+    {"converterRestarts",wav?wav->restarts():0},
     {"timingEstimated",clock.estimated_packets!=0},{"firstAnomalies",anomalies},{"recentPackets",recent}};}
   void close(std::uint64_t wait_ms=PreparationSchedule::timeout_ms){stop_acquisition();
     const auto deadline=GetTickCount64()+wait_ms;

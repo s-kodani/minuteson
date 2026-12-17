@@ -146,7 +146,7 @@ fn windows_synthetic_capture_case(scenario: &str) {
             // the window, but never more than the slew allows, and never loses PCM.
             let received = diagnostic[lane]["observedPackets"].as_u64().unwrap() * 480;
             let selected = received.min(240_000 - 960);
-            let slewed = diagnostic[lane]["slewedPackets"].as_u64().unwrap();
+            let slewed = diagnostic[lane]["recoveredPackets"].as_u64().unwrap();
             assert!(slewed > 0);
             let saved = diagnostic[lane]["savedFrames"].as_u64().unwrap();
             assert!(

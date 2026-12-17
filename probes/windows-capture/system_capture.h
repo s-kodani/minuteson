@@ -33,7 +33,7 @@ class SystemCapture final : public CaptureReader {
   std::mutex alignment_mutex_;
   AlignmentDiagnostics alignment_;
   std::atomic<std::uint64_t> silence_overrides_{0};
-  void observe_alignment(const EndpointMixer& mixer){std::lock_guard lock(alignment_mutex_);alignment_=mixer.diagnostics();alignment_.silence_meter_overrides=silence_overrides_.load(std::memory_order_relaxed);}
+  void observe_alignment(const EndpointMixer& mixer){std::lock_guard lock(alignment_mutex_);alignment_=mixer.diagnostics();alignment_.playing_overrides=silence_overrides_.load(std::memory_order_relaxed);}
   void startup(std::exception_ptr error=nullptr){std::lock_guard lock(startup_mutex_);if(!startup_finished_){startup_error_=error;startup_finished_=true;startup_changed_.notify_all();}}
   static std::optional<bool> playing(IMMDevice* device){
     ComPtr<IAudioSessionManager2> manager;ComPtr<IAudioSessionEnumerator> sessions;
@@ -136,6 +136,9 @@ class SystemCapture final : public CaptureReader {
         auto retire=[&](auto iterator){
           auto id=iterator->first;Retirement retiring;retiring.stream=std::move(iterator->second);streams.erase(iterator);
           if(retiring.stream->silence)closed_overrides+=retiring.stream->silence->overrides();
+          // Its last packets are the connection's tail: nothing follows them, so placing them
+          // after the passed time (instead of dropping them) cannot shift later audio.
+          retiring.stream->cursor.retiring=true;
           auto* source=retiring.stream->reader.get();
           retiring.operation=std::make_unique<RetirementOperation>([source](auto){source->stop();return true;});
           retirements.emplace(std::move(id),std::move(retiring));
