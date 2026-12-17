@@ -80,10 +80,22 @@ class PacketClock {
   // device without a step in the audio, and a wrong reference moves the end of
   // a packet by at most 10 us per 10 ms.
   static constexpr std::uint64_t max_slew_ppm=1000;
-  // 100 packets (about 1 s at 10 ms): how long a raw QPC must keep agreeing
-  // before it is trusted again, and how long it must be consistent before the
+  // 100 packets (about 1 s at 10 ms): how many packets are judged together before a
+  // raw QPC is trusted again, and how long it must stay within 20 ms before the
   // sample clock is pulled toward it.
   static constexpr unsigned requalify_packets=100;
+  // The slew follows an average of the QPC's offset, not the offset of one packet:
+  // a packet's QPC jitters by up to a few ms around where the samples say it is, and
+  // following that would turn the jitter into a time-stretch of the audio (3 kHz at
+  // +-1 ms: 18 dB signal-to-noise instead of 90). An average over 32 packets (about
+  // 0.3 s) is 8 times less noisy than a packet and still faster than any drift.
+  static constexpr unsigned offset_average_packets=32;
+  // The average must leave +-0.5 ms (a quarter of the jitter tolerance) before the
+  // clock starts to follow the QPC, and is followed until it is back within 0.25 ms.
+  // Jitter alone, even at the full +-2 ms tolerance, averages to well below that, so
+  // it never moves the clock; a drift of 100 ppm is 1 us per packet and crosses it
+  // after 5 s, and is then followed at up to 1000 ppm.
+  static constexpr std::int64_t slew_start_ticks=jitter_tolerance_ticks/4,slew_stop_ticks=jitter_tolerance_ticks/8;
   explicit PacketClock(std::size_t capacity=bounded_capacity,std::uint32_t rate=48000):capacity_(capacity),rate_(rate) {
     if(!capacity_||capacity_>recording_capacity||rate_<8000||rate_>384000)throw std::invalid_argument("invalid recording clock capacity");
   }
@@ -102,6 +114,12 @@ class PacketClock {
   // What decided the latest packet's time: the device's QPC, host arrival
   // times, or only the sample count.
   const char* reference_source="none";
+  // How far the device's QPC was from where the sample count put the packet
+  // (|QPC - end of the previous packet|, 100 ns), over packets with a usable QPC
+  // and neither a discontinuity nor a hole: the largest, the sum for a mean, and how
+  // often it exceeded the 2 ms jitter tolerance. It tells how much a real device
+  // jitters, which the thresholds above were chosen without.
+  std::uint64_t offset_samples=0,offset_abs_sum=0,offset_abs_max=0,offset_beyond_tolerance=0;
 
   // Device positions are correlated only within one uninterrupted stream.
   // A raw QPC that breaks the order puts the clock into estimated mode: the
@@ -109,7 +127,7 @@ class PacketClock {
   // Estimated mode ends when the QPC agrees again, or at the next reopen.
   void begin_stream(bool matching_position_rate=true){
     have_observation_=false;estimated_=false;host_rebased_=false;remainder_=0;matching_position_rate_=matching_position_rate;
-    good_run_=drift_run_=0;slewing_=false;envelope_.reset();++stream_epoch;
+    reset_offset_filter();envelope_.reset();++stream_epoch;
   }
   void resume_after_loss(){begin_stream(matching_position_rate_);}
   PacketTime observe(std::uint32_t frames,std::uint64_t raw,
@@ -124,7 +142,6 @@ class PacketClock {
     // timestamps must never move behind its already committed fragment. Within
     // the jitter tolerance the packet simply continues from the previous end.
     const bool overlap=have_observation_&&raw+jitter_tolerance_ticks<previous_end_;
-    const bool jitter_overlap=have_observation_&&!overlap&&raw<previous_end_;
     // A reopened endpoint can retain a monotone timestamp from before its
     // disconnection. It cannot place new PCM behind an already emitted WAV.
     // Establish one estimated clock for the new stream, retaining every frame.
@@ -197,9 +214,17 @@ class PacketClock {
         if(!parts.empty())time=std::max(time,parts.back().last_end);
         source="host_arrival";
       }
-    } else if(have_observation_&&raw<previous_end_) {
-      // Jitter only: continue from the previous end, as the sample count says.
-      time=previous_end_;
+    } else if(have_observation_) {
+      // The QPC is in order and plausible (an overlap beyond the tolerance would have
+      // made it unusable above). Within the tolerance, on either side, the packet
+      // continues from the previous end as the sample count says: the QPC's few
+      // hundred microseconds of jitter must not become a time-stretch of the audio
+      // (the converter treats a start that differs from the previous end as one). A
+      // QPC further ahead is a hole when the device says so (a discontinuity, or 20 ms)
+      // and keeps its own time; otherwise it is followed slowly by the slew below.
+      const bool raw_hole=offset>std::int64_t(jitter_tolerance_ticks)
+        &&(discontinuity||offset>=std::int64_t(hole_evidence_ticks));
+      if(!raw_hole)time=previous_end_;
     }
     if(hole){++hole_count;hole_ticks+=time-previous_end_;}
     // 既存のサンプル時計がホストと揃っていれば、壊れた生 QPC を無視するだけでよい。
@@ -232,31 +257,37 @@ class PacketClock {
       estimated_=true;time=minimum_start;++frontier_rebases;
       max_frontier_adjustment_ticks=std::max(max_frontier_adjustment_ticks,frontier_adjustment);
     }
-    // Follow the QPC slowly while it is the better reference, and return to it
-    // when it has agreed with the samples for long enough.
+    // Follow the QPC slowly, by its average offset, whether the clock is estimated or
+    // not, and judge in estimated mode whether it can be trusted again.
     std::int64_t slew=0;
-    if(estimated_&&have_observation_&&raw_ok&&!hole&&!frontier_adjustment&&!host_adjustment&&time==previous_end_) {
+    if(have_observation_&&raw_ok&&!hole&&!discontinuity&&!frontier_adjustment&&!host_adjustment&&time==previous_end_) {
       const auto distance=offset<0?std::uint64_t(-offset):std::uint64_t(offset);
-      good_run_=distance<=jitter_tolerance_ticks?good_run_+1:0;
+      if(distance<hole_evidence_ticks) {
+        ++offset_samples;offset_abs_sum+=distance;offset_abs_max=std::max(offset_abs_max,distance);
+        offset_beyond_tolerance+=distance>jitter_tolerance_ticks;
+      }
+      if(!mean_valid_){mean_offset_=offset;mean_valid_=true;}
+      else mean_offset_+=(offset-mean_offset_)/std::int64_t(offset_average_packets);
+      window_[window_next_]=offset;window_next_=(window_next_+1)%requalify_packets;
+      window_count_=std::min<unsigned>(window_count_+1,requalify_packets);
       drift_run_=distance<=hole_evidence_ticks?drift_run_+1:0;
       if(drift_run_>=requalify_packets) {
-        if(distance>jitter_tolerance_ticks)slewing_=true;
-        else if(distance<=jitter_tolerance_ticks/2)slewing_=false;
+        const auto average=mean_offset_<0?-mean_offset_:mean_offset_;
+        if(average>slew_start_ticks)slewing_=true;
+        else if(average<=slew_stop_ticks)slewing_=false;
         if(slewing_) {
           const auto cap=std::int64_t(std::max<std::uint64_t>(1,duration*max_slew_ppm/1000000));
-          slew=std::clamp(offset,-cap,cap);
+          slew=std::clamp(mean_offset_,-cap,cap);
         }
       } else slewing_=false;
-    } else if(estimated_) {
-      good_run_=drift_run_=0;slewing_=false;
-    }
+    } else reset_offset_filter();
     auto end=add(time,frame_ticks(frames));
     if(slew>0)end=add(end,std::uint64_t(slew));
     else if(slew<0&&end-time>std::uint64_t(-slew))end-=std::uint64_t(-slew);
     else slew=0;
     if(slew){const auto amount=std::uint64_t(slew<0?-slew:slew);++slewed_packets;slew_total_ticks+=amount;max_slew_ticks=std::max(max_slew_ticks,amount);}
-    if(estimated_&&good_run_>=requalify_packets) {
-      estimated_=false;++requalified_to_raw;good_run_=drift_run_=0;slewing_=false;
+    if(estimated_&&trustworthy()) {
+      estimated_=false;++requalified_to_raw;reset_offset_filter();
     }
     if(!discontinuity&&!host_adjustment&&!frontier_adjustment&&time<=host_start)envelope_.add(std::int64_t(host_start)-std::int64_t(time));
     reference_source=source;
@@ -307,9 +338,31 @@ class PacketClock {
   std::uint64_t last_packet_start_=0;
   bool have_observation_=false,estimated_=false,host_rebased_=false,matching_position_rate_=true;
   std::uint64_t previous_raw_=0,previous_position_=0,previous_frames_=0,previous_end_=0,remainder_=0;
-  unsigned good_run_=0,drift_run_=0;
-  bool slewing_=false;
+  unsigned drift_run_=0,window_next_=0,window_count_=0;
+  bool slewing_=false,mean_valid_=false;
+  std::int64_t mean_offset_=0;
+  std::array<std::int64_t,requalify_packets> window_{};
   LagEnvelope envelope_;
+  void reset_offset_filter(){drift_run_=window_count_=window_next_=0;slewing_=mean_valid_=false;mean_offset_=0;}
+  // Whether the raw QPC can be trusted again, judged on the last 100 packets that
+  // had one. The old rule (all 100 within 2 ms of the sample clock) was never met by a
+  // device whose QPC jitters by more than that on even one packet in a hundred, and a
+  // single outlier restarts the count, so such a device stayed estimated for good. What
+  // matters is (a) the middle of the offsets is within the tolerance: the QPC and the
+  // sample clock agree on where the packets are, jitter aside; and (b) the lower
+  // envelope is not beyond it: a QPC that is behind the samples by more than the
+  // tolerance makes the packet an overlap, which would send the clock back to
+  // estimated mode on the next packet. Late-side outliers cannot do that (they are
+  // followed slowly or are holes), so they do not count against it.
+  bool trustworthy()const{
+    if(window_count_<requalify_packets)return false;
+    auto sorted=window_;
+    const auto tolerance=std::int64_t(jitter_tolerance_ticks);
+    std::nth_element(sorted.begin(),sorted.begin()+requalify_packets/2,sorted.end());
+    const auto median=sorted[requalify_packets/2];
+    const auto lowest=*std::min_element(window_.begin(),window_.end());
+    return median>=-tolerance&&median<=tolerance&&lowest>=-tolerance;
+  }
   static std::uint64_t add(std::uint64_t a,std::uint64_t b) {
     if(b>std::numeric_limits<std::uint64_t>::max()-a)throw std::runtime_error("recording clock overflow");
     return a+b;

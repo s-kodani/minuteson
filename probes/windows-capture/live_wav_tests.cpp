@@ -1336,14 +1336,14 @@ struct ClickSession {
   }
   static std::uint64_t at(std::uint64_t milliseconds){return origin+milliseconds*ms;}
   // One 10 ms packet captured at `capture` (QPC) and delivered at `arrival`.
-  void feed(product::Lane& lane,std::uint64_t capture,std::uint64_t arrival,DWORD flags=0,std::uint64_t raw=0,bool jump_position=false){
+  void feed(product::Lane& lane,std::uint64_t capture,std::uint64_t arrival,DWORD flags=0,std::uint64_t raw=0,bool jump_position=false,bool quiet=false){
     const unsigned index=lane.channels==1?0:1;
     const auto offset=(capture-origin)/ms%100;
     product::CapturePacket packet;packet.frames=480;packet.time=raw?raw:capture;packet.arrival=arrival;
     if(jump_position)position[index]+=96000;
     packet.position=position[index];packet.flags=flags;
     packet.samples.assign(std::size_t(480)*lane.channels,0.0f);
-    if(offset==(index?40u:0u))for(UINT32 channel=0;channel<lane.channels;++channel)packet.samples[channel]=index?0.4f:0.8f;
+    if(!quiet&&offset==(index?40u:0u))for(UINT32 channel=0;channel<lane.channels;++channel)packet.samples[channel]=index?0.4f:0.8f;
     lane.reader->queue.push(std::move(packet));lane.pump();position[index]+=480;
     lane.reader->queue.observe(capture+packet_ticks);
   }
@@ -1356,6 +1356,22 @@ struct ClickSession {
     pc.reader->queue.observe(idle_through);
     product::advance_frontier(*recording,pc,1,now,idle_through,quiet);
     recording->advance(0,mic.wav->normalized_through());recording->drain(static_cast<std::int64_t>(now*100));
+  }
+  // A 10 ms packet of a sine (`frequency` Hz, 48 kHz, continuing from `first_frame`) of the
+  // microphone whose QPC is `raw`, captured around `capture` and delivered at `arrival`.
+  void feed_tone(std::uint64_t raw,std::uint64_t capture,std::uint64_t arrival,double frequency,std::uint64_t first_frame){
+    product::CapturePacket packet;packet.frames=480;packet.time=raw;packet.arrival=arrival;packet.position=position[0];
+    packet.samples.resize(480);
+    for(std::size_t i=0;i<480;++i)packet.samples[i]=float(0.5*std::sin(2*3.14159265358979323846*frequency*double(first_frame+i)/48000.0));
+    mic.reader->queue.push(std::move(packet));mic.pump();position[0]+=480;
+    mic.reader->queue.observe(capture+packet_ticks);
+  }
+  // The saved recording's samples (16 kHz).
+  std::vector<std::int16_t> saved_pcm(){
+    mic.close();pc.close();recording->finish();
+    const auto saved=bytes(directory.path/L"recording.wav");
+    std::vector<std::int16_t> pcm((saved.size()-80)/2);std::memcpy(pcm.data(),saved.data()+80,pcm.size()*2);
+    return pcm;
   }
   // Positions (ms from the recording's origin) of every click in the saved WAV.
   std::vector<double> clicks(){
@@ -1389,6 +1405,63 @@ static void require_clicks(const std::vector<double>& found,std::uint64_t from_m
     if(!present){
       std::string seen;for(const auto position:found)if(position>double(at)-400&&position<double(at)+3000)seen+=std::to_string(int(position))+" ";
       throw std::runtime_error(std::string(message)+": PC click at "+std::to_string(at)+" ms is missing or displaced; nearby clicks: "+seen);
+    }
+  }
+}
+
+// Signal-to-noise ratio (dB) of 16000 samples (whole cycles of `frequency`) against the
+// best-fitting sine of that frequency.
+static double tone_snr_db(const std::vector<std::int16_t>& samples,std::size_t from,double frequency){
+  constexpr std::size_t count=16000;
+  const double pi=3.14159265358979323846;
+  double sine=0,cosine=0,mean=0;
+  for(std::size_t i=0;i<count;++i){
+    const double phase=2*pi*frequency*double(i)/16000.0,value=samples[from+i];
+    sine+=value*std::sin(phase);cosine+=value*std::cos(phase);mean+=value;
+  }
+  sine*=2.0/count;cosine*=2.0/count;mean/=count;
+  double signal=0,noise=0;
+  for(std::size_t i=0;i<count;++i){
+    const double phase=2*pi*frequency*double(i)/16000.0;
+    const double fit=sine*std::sin(phase)+cosine*std::cos(phase)+mean,value=samples[from+i];
+    signal+=fit*fit;noise+=(value-fit)*(value-fit);
+  }
+  return 10*std::log10(signal/std::max(noise,1e-9));
+}
+
+// Intent: the QPC of a converted packet jitters by a few hundred microseconds, and the
+// mix places the converter's output by the packets' start and end times, so a packet
+// that starts anywhere but at the previous end is heard as a stretch of the audio. A
+// packet within the 2 ms tolerance of the sample-count time must continue from it,
+// whichever side the QPC is on. The old rule continued only when the QPC was behind
+// and took the QPC when it was ahead: a 3 kHz tone came out at 18 dB signal-to-noise
+// at +-1 ms of jitter.
+static void jitter_within_the_tolerance_does_not_distort_a_tone(){
+  for(const double frequency:{1000.0,3000.0}){
+    double reference=0;
+    for(const std::int64_t jitter:{0,3000,10000}){
+      ClickSession session;
+      std::uint64_t random=0x9E3779B97F4A7C15ULL;
+      auto next=[&]{random^=random<<13;random^=random>>7;random^=random<<17;return random;};
+      constexpr std::uint64_t seconds=6;
+      for(std::uint64_t t=0;t<seconds*1000;t+=10){
+        const auto capture=ClickSession::at(t),now=capture+ClickSession::packet_ticks;
+        // The first packet defines where the clock starts, so it is exact; the others jitter
+        // around the line it sets. (A first packet that is itself off by a millisecond makes
+        // the clock follow the QPC for a second at up to 1000 ppm, which is not what is
+        // measured here.)
+        const auto raw=t&&jitter?std::uint64_t(std::int64_t(capture)+std::int64_t(next()%std::uint64_t(2*jitter+1))-jitter):capture;
+        session.feed_tone(raw,capture,now,frequency,t/10*480);
+        session.feed(session.pc,capture,now,0,0,false,true);
+        session.flush(now);
+      }
+      const auto pcm=session.saved_pcm();
+      double worst=1000;
+      for(std::size_t second=1;second+2<=seconds&&(second+1)*16000<=pcm.size();++second)
+        worst=std::min(worst,tone_snr_db(pcm,second*16000,frequency));
+      if(!jitter){reference=worst;require(reference>=60,"the reference tone is not clean");}
+      if(worst<60)throw std::runtime_error("jitter of +-"+std::to_string(jitter/10)+" us gave a "+std::to_string(int(frequency))+" Hz tone of "+std::to_string(worst)+" dB (without jitter "+std::to_string(reference)+" dB)");
+      require(session.mic.clock.estimated_packets==0,"jitter inside the tolerance made the clock estimated");
     }
   }
 }
@@ -1631,6 +1704,7 @@ int wmain(int argc,wchar_t** argv){try{
   stalled_storage_does_not_hold_back_the_waveform();
   pc_silence_does_not_hold_the_waveform_past_the_display_delay();
   first_pc_packets_are_not_flushed_as_idle_audio();
+  jitter_within_the_tolerance_does_not_distort_a_tone();
   late_pc_audio_behind_the_frontier_is_trimmed_and_later_clicks_stay(false);
   late_pc_audio_behind_the_frontier_is_trimmed_and_later_clicks_stay(true);
   for(const auto basis:{FrontierBasis::verified_silence,FrontierBasis::meter_unreadable,FrontierBasis::five_second_override})

@@ -385,6 +385,12 @@ class Lane {
     {"holeCount",clock.hole_count},{"holeTotal100ns",clock.hole_ticks},{"holesFromArrival",clock.envelope_holes},
     {"clockSlewMax100ns",clock.max_slew_ticks},{"recoveredNanoseconds",clock.slew_total_ticks*100},{"recoveredPackets",clock.slewed_packets},
     {"referenceSource",clock.reference_source},{"requalifiedToRaw",clock.requalified_to_raw},
+    // How far the device's QPC was from the sample-count time of each packet: the
+    // largest and the mean of the absolute difference (100 ns), the number of packets
+    // measured, and how many exceeded the 2 ms jitter tolerance.
+    {"rawOffsetSamples",clock.offset_samples},{"rawOffsetMaxAbs100ns",clock.offset_abs_max},
+    {"rawOffsetMeanAbs100ns",clock.offset_samples?clock.offset_abs_sum/clock.offset_samples:0},
+    {"rawOffsetBeyondTolerance",clock.offset_beyond_tolerance},
     // Converter continuity: silence fed across holes and idle stretches instead of
     // restarting it, restarts that were still needed, and PCM the mixer dropped
     // because it arrived behind time that was already passed (16 kHz frames).
