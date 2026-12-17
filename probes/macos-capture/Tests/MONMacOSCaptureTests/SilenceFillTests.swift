@@ -262,9 +262,9 @@ final class SilenceFillTests: XCTestCase {
         as? [String: Any])
     let missing = try XCTUnwrap(last["missingRanges"] as? [[Int]])
     XCTAssertEqual(missing.count, 1)
-    // 欠落は 0.5〜1.0 秒（8000〜16000 フレーム）。フィルターの半幅（17）だけ両端が狭まる。
-    XCTAssertEqual(missing[0][0], 8000 + 17)
-    XCTAssertEqual(missing[0][1], 16_000 - 17)
+    // 欠落は 0.5〜1.0 秒（8000〜16000 フレーム）ちょうど。無音の位置を中心とする出力は渡されない。
+    XCTAssertEqual(missing[0][0], 8000)
+    XCTAssertEqual(missing[0][1], 16_000)
     let expected = try referenceOutput(
       recording: recording, delivered: Array(0..<50) + Array(100..<150), clickIndex: nil,
       silenceFrom: 50, silenceTo: 100, count: output.count)
