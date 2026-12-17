@@ -39,8 +39,9 @@ async (page, capturePath=path=>`output/recorder-panel-ui/${path}`, detailUI) => 
   await report(.25,.81,saved(10,[250],[810]));await states("measured","measured");await lineCounts(1,1);
   check(JSON.stringify(await shape("microphone"))==="[[254,10,26]]"&&JSON.stringify(await shape("system"))==="[[254,3.6,32.4]]",`separate bins did not drive separate bars: ${JSON.stringify([await shape("microphone"),await shape("system")])}`);
   await page.clock.runFor(350);
-  check(await bars("microphone").count()===1&&await rightEdge("microphone")===250,"polling the same revision duplicated waveform data or froze its time axis");
-  results.push("separate saved-audio bins drive gray bars that move with recorder time without duplicating immutable revisions");
+  // The time axis is the publication's own recorder time: polling an unchanged revision neither duplicates data nor moves the bars on this window's clock.
+  check(await bars("microphone").count()===1&&await rightEdge("microphone")===254,"polling the same revision duplicated waveform data or moved the time axis without new data");
+  results.push("separate saved-audio bins drive gray bars that stay where the recorder published them; polling an unchanged revision neither duplicates nor moves them");
   await report(0,"quiet",saved(15,[null,null,null,null,0],[-1,-1,null,-1,-1]));await states("measured","quiet");await lineCounts(2,5);
   check(JSON.stringify(await shape("microphone"))==="[[234,10,26],[254,17,19]]",`saved silence did not draw a flat bar at its own time: ${JSON.stringify(await shape("microphone"))}`);
   check(JSON.stringify(await shape("system"))==="[[234,3.6,32.4],[238,17,19],[242,17,19],[250,17,19],[254,17,19]]",`quiet PC audio and a gap are not distinct: ${JSON.stringify(await shape("system"))}`);
@@ -53,9 +54,10 @@ async (page, capturePath=path=>`output/recorder-panel-ui/${path}`, detailUI) => 
   check(await page.getByRole('img',{name:'マイク',exact:true}).count()===1&&await page.getByRole('img',{name:'PC音声',exact:true}).count()===1,"source icons lost accessible names");
   results.push("a missing PC signal stays blank without hiding its accessible icon");
   await page.clock.runFor(1100);await states("stale","waiting");
-  check(await bars("microphone").count()===4&&await rightEdge("microphone")<254&&await rightEdge("system")<254,"expired telemetry erased prior bars or left an old bar at the right edge");
+  // Nothing is drawn that was not received: with no new publication the bars hold still instead of scrolling away on a local clock.
+  check(await bars("microphone").count()===4&&await rightEdge("microphone")===254&&await rightEdge("system")===246,"expired telemetry erased prior bars or moved them without new data");
   check(await title("microphone")==="マイク：更新なし","expired telemetry was still described as input");
-  results.push("expired telemetry keeps prior bars while blank slots advance at the right edge");
+  results.push("expired telemetry keeps prior bars where they were; they do not scroll without new data");
   await page.evaluate(()=>{window.closeFixture.refreshInputStatus=false;});
   await page.clock.runFor(1500);
   await page.waitForFunction(()=>document.querySelector('.mini-input-indicator')?.dataset.inputState==="stale");
@@ -102,15 +104,17 @@ async (page, capturePath=path=>`output/recorder-panel-ui/${path}`, detailUI) => 
   results.push("PC audio without playback fills the whole window with flat bars in both themes");
   await page.evaluate(()=>{window.closeFixture.failInputLevels=true;});await page.clock.runFor(100);await states("unavailable","unavailable");
   check(await bars("microphone").count()>0&&await bars("system").count()>0,"a failed level read cleared saved-audio history");
+  const heldEdges=[await rightEdge("microphone"),await rightEdge("system")];
   await page.clock.runFor(2000);
-  check(await rightEdge("microphone")<254&&await rightEdge("system")<254,"failed level reads kept an old bar at the right edge");
+  check(await rightEdge("microphone")===heldEdges[0]&&await rightEdge("system")===heldEdges[1],"failed level reads moved the bars on this window's clock");
   await page.evaluate(()=>{window.closeFixture.failInputLevels=false;});await page.clock.runFor(500);await states("measured","quiet");await lineCounts(64,64);
-  results.push("failed reads keep history moving; the next publications fill the whole gap");
+  results.push("failed reads hold the history still; the next publications move it to the present and fill the whole gap");
   await page.evaluate(()=>{clearInterval(window.miniWaveformFixtureTimer);window.closeFixture.failInputLevels=true;});await page.clock.runFor(100);await states("unavailable","unavailable");
-  // 64 slots of 250 ms plus the display delay scroll every old bar out.
+  // A lasting read failure draws nothing new: the last received bars stay as they were, however long it lasts.
+  const heldCounts=[await bars("microphone").count(),await bars("system").count()];
   await page.clock.runFor(18000);
-  check(await bars("microphone").count()===0&&await bars("system").count()===0,"failed level reads never scrolled old bars out");
-  results.push("a lasting read failure scrolls both old waveforms out");
+  check(heldCounts.every(count=>count>0)&&await bars("microphone").count()===heldCounts[0]&&await bars("system").count()===heldCounts[1],"a lasting read failure scrolled or erased the last received bars");
+  results.push("a lasting read failure keeps both waveforms exactly as last received");
   await page.evaluate(()=>window.closeFixture.recordChanged({phase:"stopping"}));
   await page.locator('.mini-stop').waitFor({state:"detached"});
   await page.clock.runFor(16);await states("unavailable","unavailable");

@@ -41,7 +41,11 @@ public:
       packet.microphone_lost=packet.system_lost=index==25||index==80;
       packet.microphone_connected=packet.system_connected=index==60||index==499;
     }
-    packet.time=start+index*100000-(options_.overlap&&index?10:0);
+    // The overlapping scenario starts every packet after the first earlier than
+    // the previous one ended. The overlap must exceed the clock's jitter
+    // tolerance (2 ms) to count as an anomaly rather than as conversion jitter.
+    constexpr std::uint64_t overlap_ticks=50000;
+    packet.time=start+index*100000-(options_.overlap&&index?overlap_ticks:0);
     if(options_.drift)packet.time+=std::min<std::uint64_t>(index,399)*10;
     packet.position=index*480;
     packet.flags=options_.overlap&&index==1?1:0;

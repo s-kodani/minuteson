@@ -140,10 +140,21 @@ fn windows_synthetic_capture_case(scenario: &str) {
             // All selected PCM survives. The only excluded frames are beyond
             // the shared five-second window, including the known 20 ms gap.
             // Diagnostics count acquired 48 kHz frames; the WAV contains 16 kHz frames.
+            // In this scenario the QPC never shows the device-position gap, so the
+            // sample clock is slowly pulled back toward the QPC (at most 1000 ppm,
+            // 4.8 frames per 10 ms packet). That recovers a few frames at the end of
+            // the window, but never more than the slew allows, and never loses PCM.
             let received = diagnostic[lane]["observedPackets"].as_u64().unwrap() * 480;
             let selected = received.min(240_000 - 960);
-            assert_eq!(diagnostic[lane]["savedFrames"], selected);
-            assert_eq!(raw[lane]["frames"], selected.div_ceil(3));
+            let slewed = diagnostic[lane]["slewedPackets"].as_u64().unwrap();
+            assert!(slewed > 0);
+            let saved = diagnostic[lane]["savedFrames"].as_u64().unwrap();
+            assert!(
+                (selected..=selected + slewed * 5).contains(&saved),
+                "saved {saved} outside {selected}..+{}",
+                slewed * 5
+            );
+            assert_eq!(raw[lane]["frames"], saved.div_ceil(3));
             let events = diagnostic[lane]["firstAnomalies"].as_array().unwrap();
             assert!(events.iter().any(|e| e["reason"] == "equal_timestamp"));
             assert!(events.iter().any(|e| e["reason"] == "reversed_timestamp"));

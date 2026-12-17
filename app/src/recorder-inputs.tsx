@@ -24,8 +24,9 @@ function Waveform({input,level,waveform,label}:{input:InputKind;level:VisibleLev
     const headMs=head.current.read(waveform?.headMs??null);
     setSlots(headMs===null?noSlots:history.current.slots(headMs));
   },[input,level,waveform]);
-  // The right-most bin describes the input; without one the live level does.
-  const right=slots.at(-1);
+  // The right-most bin describes the input while its publication is current. The bars hold
+  // still when updates stop, so an expired or failed read must not keep describing them as live input.
+  const right=level.state==="stale"||level.state==="unavailable"?undefined:slots.at(-1);
   const status=right==="quiet"||right===0?"無音":typeof right==="number"?"入力中"
     :level.state==="measured"?(level.peak===0?"無音":"入力中"):{quiet:"無音",waiting:"音声未受信",unavailable:"確認不可",stale:"更新なし"}[level.state];
   return <span className="mini-waveform" data-level-state={level.state} role="img" aria-label={`${label}の音声波形：${status}`} title={`${label}：${status}`}>
