@@ -194,6 +194,12 @@
    "expect": "16384"
   },
   {
+   "label": "同じ接続の遅れたパケットは重なる分だけ捨てて数える(late_overlap)",
+   "file": "probes/windows-capture/endpoint_mixer.h",
+   "pattern": "\"(late_overlap)\"",
+   "expect": "late_overlap"
+  },
+  {
    "label": "書込み前の空き容量確認(16MiB)",
    "file": "probes/windows-capture/live_wav.h",
    "pattern": "available\\.QuadPart<([0-9A-Z*]+)\\)",
@@ -612,7 +618,7 @@ SCEN.input = {
       S.micLate = true; S.gap.b = S.T;
       addLog(S, 'ok', 'マイク: 新しい接続世代で最初のPCMを受信。取得を再開');
     }},
-    {T: 13.6, fn: S => addLog(S, 'warn', '時計補正: 受信PCMの時刻が合成済みの位置より前。パケット全体を後ろへ補正(切り捨てない)・推定として記録')},
+    {T: 13.6, fn: S => addLog(S, 'warn', '遅れて届いたPCM: 合成済みの位置と重なる分だけ捨てて数え、残りは元の時刻で保存')},
     {T: 15.5, fn: S => {
       const l = S.lane[0]; l.st = 'run'; l.failures = 0; l.label = '取得中';
       addLog(S, 'ok', 'マイク: 正常PCMを3秒受信。再取得の間隔を1秒へ戻した');
@@ -632,9 +638,9 @@ SCEN.input = {
     {T: 12.5, kind: 'info', title: '新しい接続世代で再開する',
      body: '初期化を終え、最初のPCMを受信してから取得を再開します。この時点では待ち時間をまだ戻しません。',
      ref: 'docs/spec/recording.md'},
-    {T: 13.6, kind: 'warn', title: '遅れて届いた音声はずらして保存する',
-     body: '再開後の音声の時刻が、合成済みの位置より前になることがあります。PCMを切り捨てず、パケット全体を後ろへ補正して保存し、時刻は推定として記録します。',
-     ref: 'probes/windows-capture/endpoint_mixer.h · clock_rebased'},
+    {T: 13.6, kind: 'warn', title: '遅れて届いた音声はずらさず、重なる分だけ捨てる',
+     body: '再開後の音声の時刻が、合成済みの位置より前になることがあります。時刻はずらさず、合成済みの位置と重なる分だけを捨てて数え、残りは元の時刻で保存します。後から届いた1つのパケットが、以後の音声の時刻を動かすことはありません。',
+     ref: 'crates/mon-core/src/capture/wav.rs'},
     {T: 15.5, kind: 'ok', title: '間隔が戻り、通常へ',
      body: '正常なPCMを3秒受信すると再取得の間隔が1秒に戻ります。マイクの未取得範囲は記録に残り、欠けた音声を補うことはしません。',
      ref: 'crates/mon-core/src/capture/input.rs'}
@@ -699,8 +705,8 @@ SCEN.device = {
     {T: 10.9, kind: 'info', title: '新しい接続世代で再開する',
      body: '最初のPCMを受信できた時点で、Bは新しい時計と新しい位置で加算に加わります。',
      ref: 'probes/windows-capture/system_capture.h'},
-    {T: 12.2, kind: 'warn', title: '遅れて届いた音声はずらして加算する',
-     body: '再開後のPCMの時刻が、確定済みの位置より前になる場合があります。パケット全体を後ろへ補正してから加算し、PCMを切り捨てません。補正量は接続ごとに保持し、時刻は推定として記録します。',
+    {T: 12.2, kind: 'warn', title: '新しい接続の最初の音声は確定位置の後ろへ置く',
+     body: '再開後の最初のPCMの時刻が、確定済みの位置より前になる場合があります。新しい接続のパケット全体を後ろへ補正してから加算し、PCMを切り捨てません。補正量は接続ごとに保持し、時刻は推定として記録します。同じ接続で遅れて届いたパケットは、ずらさず重なる分だけを捨てます。',
      ref: 'probes/windows-capture/endpoint_mixer.h · clock_rebased'},
     {T: 14,   kind: 'ok', title: '通常へ',
      body: '正常に3秒受信すると再取得の間隔が戻ります。共通ミキサーへのPC音声は、この間も途切れていません。',
