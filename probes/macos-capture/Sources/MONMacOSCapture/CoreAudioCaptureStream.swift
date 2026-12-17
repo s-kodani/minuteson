@@ -13,13 +13,37 @@ protocol CoreAudioCaptureDriver: AnyObject, Sendable {
   func stop() throws
   func detach() throws
   func afterAcceptedPCM(_ observation: @escaping @Sendable () -> Void)
+  /// IO が締め切りを過ぎたと HAL が通知した回数（kAudioDeviceProcessorOverload）。
+  var processorOverloads: Int { get }
   /// OS が示す再生の有無（監視が最後に読んだ値）。nil は不明。
   var playingOutput: Bool? { get }
 }
 extension CoreAudioCaptureDriver {
   var playingOutput: Bool? { nil }
+  var processorOverloads: Int { 0 }
   // Test drivers invoke sample synchronously and own no upstream queue.
   func afterAcceptedPCM(_ observation: @escaping @Sendable () -> Void) { observation() }
+}
+
+/// 配送待ち（IO の後ろで保存側へ渡す前の PCM）の上限。上限は共通の Rust のコアが決める
+/// （取得待ち 20 秒・16 MiB・4,096 パケット。Windows と同じ）。固定のパケット数ではなく、
+/// 時間とバイトで決める。`packets`・`bytes`・`nanoseconds` はテストが小さい値で上限の動作を確かめるための追加の制限。
+struct TapPendingLimits: Sendable {
+  var packets: Int?
+  var bytes: Int?
+  var nanoseconds: Int64?
+  static let core = TapPendingLimits()
+
+  func permits(
+    packets pending: Int, bytes: Int, nanoseconds: Int64, nextBytes: Int, nextNanoseconds: Int64
+  ) -> Bool {
+    if let limit = self.packets, pending >= limit { return false }
+    if let limit = self.bytes, bytes + nextBytes > limit { return false }
+    if let limit = self.nanoseconds, nanoseconds + nextNanoseconds > limit { return false }
+    return CaptureCore.permitsPending(
+      bytes: bytes, nanoseconds: nanoseconds, packets: pending,
+      nextBytes: nextBytes, nextNanoseconds: nextNanoseconds)
+  }
 }
 
 final class CoreAudioCaptureStream: SystemCaptureStream, @unchecked Sendable {
@@ -29,7 +53,8 @@ final class CoreAudioCaptureStream: SystemCaptureStream, @unchecked Sendable {
   let bundleIdentifier: String?
   private let driver: any CoreAudioCaptureDriver
   private let operationQueue = DispatchQueue(label: "app.mon.capture.tap-control")
-  private let deliveryQueue = DispatchQueue(label: "app.mon.capture.tap-delivery")
+  private let deliveryQueue = CaptureQueue.make(
+    label: "app.mon.capture.tap-delivery", qos: CaptureQueue.delivery)
   private var pendingPackets = 0
   private var pendingBytes = 0
   private var pendingNanoseconds: Int64 = 0
@@ -42,6 +67,7 @@ final class CoreAudioCaptureStream: SystemCaptureStream, @unchecked Sendable {
   private var failureReported = false
   private var drainsOnFailure = false
   private let mayContinue: @Sendable () -> Bool
+  private let limits: TapPendingLimits
   private let deliver: @Sendable (CoreAudioCaptureStream, CMSampleBuffer) -> Void
   private let ended: @Sendable (CoreAudioCaptureStream, Error) -> Void
 
@@ -49,6 +75,7 @@ final class CoreAudioCaptureStream: SystemCaptureStream, @unchecked Sendable {
     driver: any CoreAudioCaptureDriver, applicationName: String? = nil,
     bundleIdentifier: String? = nil,
     mayContinue: @escaping @Sendable () -> Bool = { true },
+    limits: TapPendingLimits = .core,
     deliver: @escaping @Sendable (CoreAudioCaptureStream, CMSampleBuffer) -> Void,
     ended: @escaping @Sendable (CoreAudioCaptureStream, Error) -> Void
   ) {
@@ -56,6 +83,7 @@ final class CoreAudioCaptureStream: SystemCaptureStream, @unchecked Sendable {
     self.applicationName = applicationName
     self.bundleIdentifier = bundleIdentifier
     self.mayContinue = mayContinue
+    self.limits = limits
     self.deliver = deliver
     self.ended = ended
   }
@@ -139,6 +167,7 @@ final class CoreAudioCaptureStream: SystemCaptureStream, @unchecked Sendable {
   private struct OwnedSample: @unchecked Sendable { let value: CMSampleBuffer }
 
   var playingOutput: Bool? { driver.playingOutput }
+  var processorOverloads: Int { driver.processorOverloads }
 
   func afterAcceptedPCM(_ observation: @escaping @Sendable () -> Void) {
     driver.afterAcceptedPCM { [self] in
@@ -178,9 +207,9 @@ final class CoreAudioCaptureStream: SystemCaptureStream, @unchecked Sendable {
     let duration = Self.durationNanoseconds(sample, frames: frames)
     let overflow = lock.withLock {
       guard acceptsSamples && !detached && !failureReported else { return false }
-      guard pendingPackets < 64,
-        CaptureCore.permitsPending(
-          bytes: pendingBytes, nanoseconds: pendingNanoseconds, packets: pendingPackets,
+      guard
+        limits.permits(
+          packets: pendingPackets, bytes: pendingBytes, nanoseconds: pendingNanoseconds,
           nextBytes: bytes, nextNanoseconds: duration)
       else { return true }
       pendingPackets += 1

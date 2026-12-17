@@ -50,14 +50,14 @@ struct SilenceFillDiagnostics: Encodable, Equatable {
 /// This is raw recovery evidence, NOT a successful acquisition closure or the
 /// final FLAC manifest. Never infer a missing tail or insert silence from it.
 final class RawRecordingSegments: @unchecked Sendable {
-  // Tests may inject storage faults; native defaults always write and fsync.
+  // Tests may inject storage faults; native defaults always write and sync (F_FULLFSYNC).
   // No command-line or application setting can disable durability.
   struct StorageIO: Sendable {
     var write: @Sendable (Data, Int32) throws -> Void = {
       try RawRecordingSegments.write($0, to: $1)
     }
     var synchronize: @Sendable (Int32) throws -> Void = {
-      guard fsync($0) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+      try DurableSync.sync($0)
     }
   }
   static let maximumSegments = CaptureCore.maximumSegments
@@ -143,7 +143,8 @@ final class RawRecordingSegments: @unchecked Sendable {
   private let storageIO: StorageIO
   private let maximumTotalClockSegments: Int
   private let commits: RawSegmentCommitWorker
-  private let queue = DispatchQueue(label: "app.mon.capture.raw-segments")
+  private let queue = CaptureQueue.make(
+    label: "app.mon.capture.raw-segments", qos: CaptureQueue.conversion)
   private let lock = NSLock()
   private let finishLock = NSLock()
   private var pendingBytes = 0

@@ -14,7 +14,8 @@ final class RawSegmentCommitWorker: @unchecked Sendable {
     let run: @Sendable () -> Void
   }
   private let condition = NSCondition()
-  private let queue = DispatchQueue(label: "app.mon.capture.segment-commits")
+  private let queue = CaptureQueue.make(
+    label: "app.mon.capture.segment-commits", qos: CaptureQueue.storage)
   private var jobs: [String: [Job]] = [:]
   private var counts: [String: Int] = [:]
   private var acquired: [String: Int64] = [:]

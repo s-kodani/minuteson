@@ -18,7 +18,7 @@ final class InputEventJournalFile {
       try InputEventJournalFile.write($0, to: $1)
     }
     var synchronize: @Sendable (Int32) throws -> Void = {
-      guard fsync($0) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+      try DurableSync.sync($0)
     }
     var replace: @Sendable (Int32, String, String) throws -> Void = { directory, source, target in
       guard renameat(directory, source, directory, target) == 0 else {

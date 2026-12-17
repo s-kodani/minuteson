@@ -12,7 +12,7 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
     @Sendable (SystemAudioRecorder, SystemAudioRecovery.Binding) async throws ->
     any SystemCaptureStream
   private let outputURL: URL
-  private let queue = DispatchQueue(label: "app.mon.capture.system")
+  private let queue = CaptureQueue.make(label: "app.mon.capture.system", qos: CaptureQueue.delivery)
   private let lock = NSLock()
   private let pcm: SystemPCMWriter
   private var inputRetry = CaptureInputRetry()
