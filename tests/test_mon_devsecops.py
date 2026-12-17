@@ -390,6 +390,38 @@ class DesktopWorkflowTests(unittest.TestCase):
                 event=event, full=True, workflow=workflow, seed_runtime_cache=True, source_ref=SHA)]
             self.assertNotIn(upload, names, (event, workflow))
 
+    def test_publish_finds_the_runtime_from_any_attempt_of_the_same_run(self):
+        """A re-run of failed jobs publishes under a later attempt than the one that built the runtime."""
+        import fnmatch
+        build = yaml.safe_load((release.ROOT / '.github/workflows/desktop-platform-build.yml').read_text(encoding='utf8'))
+        upload, = [step for step in build['jobs']['native']['steps']
+                   if step.get('name') == 'Upload the unsigned Windows runtime for same-run attestation']
+        self.assertEqual(upload['with']['name'], 'windows-runtime-cache-input-${{ github.run_attempt }}')
+        publisher = yaml.safe_load((release.ROOT / '.github/workflows/windows-runtime-cache.yml').read_text(encoding='utf8'))
+        steps = publisher['jobs']['publish']['steps']
+        download, = [step for step in steps if step.get('uses', '').startswith('actions/download-artifact@')]
+        pattern = download['with']['pattern']
+        # Not tied to the current attempt, and still limited to this workflow's own artifact names.
+        self.assertNotIn('run_attempt', pattern)
+        self.assertEqual(pattern, 'windows-runtime-cache-input-*')
+        for attempt in (1, 2, 3, 12):
+            self.assertTrue(fnmatch.fnmatch(upload['with']['name'].replace('${{ github.run_attempt }}', str(attempt)), pattern))
+        self.assertFalse(fnmatch.fnmatch('rust-tests-Windows', pattern))
+        # Attempts stay in separate directories, so the script can tell them apart and refuse a mix of keys.
+        self.assertNotIn('merge-multiple', download['with'])
+        self.assertNotIn('run-id', download['with'])
+        self.assertNotIn('github-token', download['with'])
+        script, = [step['run'] for step in steps if step.get('id') == 'runtime']
+        for required in ('^windows-runtime-package-v1-[0-9a-f]{64}$', '^windows-runtime-cache-input-[0-9]+$',
+                         '$keys.Count -ne 1', "throw 'Unexpected Windows runtime cache archive.'",
+                         "throw 'Unexpected Windows runtime cache artifact.'"):
+            self.assertIn(required, script)
+        # Only the one validated archive is staged for the attestation and the cache.
+        attest, = [step for step in steps if step.get('uses', '').startswith('actions/attest-build-provenance@')]
+        self.assertEqual(attest['with']['subject-path'], 'output/ci-windows-runtime/${{ steps.runtime.outputs.key }}.tar')
+        save, = [step for step in steps if step.get('uses', '').startswith('actions/cache/save@')]
+        self.assertEqual(save['with']['path'], 'output/ci-windows-runtime')
+
     def test_only_trusted_main_runs_publish_the_windows_runtime_cache(self):
         workflows = {path.name: yaml.safe_load(path.read_text(encoding='utf8'))
                      for path in (release.ROOT / '.github/workflows').glob('*.yml')}
