@@ -31,7 +31,7 @@ Windows・macOSの取得、時刻補正、共通Rustでの変換・統合、単�
 | --- | --- | --- |
 | マイク取得 | WASAPI、48 kHz・float・1 ch、取得と停止・COM解放を専用スレッドで所有 | 入力専用AUHAL、実デバイスのレート・チャンネル数。出力busは無効 |
 | PC音声取得 | PC全体は出力別のWASAPIループバックとEndpointMixer、アプリ指定はprocess loopback | 製品の通常起動は全体・アプリ指定ともCore Audio Taps。全体は自プロセス除外、指定時は確認したプロセスツリーに限定 |
-| 入力時計 | QPCを使い、2ミリ秒以内のずれは異常にしない。異常時は機器位置・サンプル数・到着時刻で推定するが、使えるQPCや到着時刻があれば取得の穴を穴のまま残し、QPCが続けて合えばQPCへ戻る。補正下限は自入力の変換末尾と共通WAVの混合出力済み末尾の最大値（遅れて届いたPCMを後ろへずらす補正は、WAVの合成では行わない） | CaptureClockDomainでOSのhost時刻をmach_continuous_timeへ橋渡し。CapturePCMAlignmentは、補正時に自入力の直前PCM末尾と変換出力末尾の最大値を下限にし、その制約が外れたら補正量を最大1000 ppmでOSの時刻へ戻す |
+| 入力時計 | QPCを使い、サンプル時計から2ミリ秒以内のずれはゆらぎとして無視し、サンプル数の続きの時刻を使う（ゆらぎを時間の伸縮として変換器へ渡さない）。異常時は機器位置・サンプル数・到着時刻で推定するが、使えるQPCや到着時刻があれば取得の穴を穴のまま残し、QPCが続けて合えばQPCへ戻る。補正下限は自入力の変換末尾と共通WAVの混合出力済み末尾の最大値（遅れて届いたPCMを後ろへずらす補正は、WAVの合成では行わない） | CaptureClockDomainでOSのhost時刻をmach_continuous_timeへ橋渡し。CapturePCMAlignmentは、補正時に自入力の直前PCM末尾と変換出力末尾の最大値を下限にし、その制約が外れたら補正量を最大1000 ppmでOSの時刻へ戻す |
 | 共通Rustへの接続 | C++のVoicePCM・WavInput・LiveWavからFFIを呼ぶ | SwiftのVoicePCM・LiveWavSessionから同じFFIを呼ぶ |
 | 同期保存 | LiveWav保存ワーカー、書込量確認、FlushFileBuffers。公開済みPCMはアプリ側でSHA-256照合 | LiveWavSessionとRawSegmentCommitWorker、fsync、読戻し照合 |
 
@@ -69,10 +69,10 @@ Windowsの入力時計は、次の値で判断します。値は合成テスト�
 
 | 値 | 意味 |
 |---|---|
-| 2ミリ秒 | QPCとサンプル時計のずれがこの範囲なら変換のゆらぎとして扱い、推定へ切り替えない |
+| 2ミリ秒 | QPCとサンプル時計のずれがこの範囲なら、QPCのゆらぎとして無視し、サンプル数の続きの時刻を使う。推定へも切り替えない |
 | 20ミリ秒 | QPCがサンプル時計よりこれ以上先にあれば穴の根拠にする（DATA_DISCONTINUITYが付いていれば2ミリ秒超で穴にする）。推定中にQPCがこの範囲で続けば、サンプル時計をQPCへ寄せ始める |
-| 1000ppm | サンプル時計をQPCへ寄せる速さの上限。1パケットの長さの1000分の1までしか伸縮せず、時刻に段差を作らない |
-| 100パケット | 推定中のQPCがサンプル時計と2ミリ秒以内で続けて100回合えばQPCへ戻す。寄せ始めるまでに20ミリ秒以内で続ける回数でもある |
+| 1000ppm | サンプル時計をQPCへ寄せる速さの上限。1パケットの長さの1000分の1までしか伸縮せず、時刻に段差を作らない。寄せる量は直近32パケットのずれの平均で決め、平均が0.5ミリ秒を超えたら寄せ始め、0.25ミリ秒以下で止める（ゆらぎは平均で打ち消され、寄せる量に混ざらない。時計の一定のずれ（例：100 ppm）は寄せて、2ミリ秒を超えて溜めない） |
+| 100パケット | 推定中、直近100パケットのずれの中央値が±2ミリ秒以内で、最小値（早く着いた側の下限）も−2ミリ秒以上ならQPCへ戻す。ゆらぎのある機器では、100回すべてが2ミリ秒以内に収まることは稀なので、一つひとつではなく中央値と下限で見る。寄せ始めるまでに20ミリ秒以内で続ける回数でもある |
 | 16秒（768,000フレーム） | 穴や無音を無音で埋めて変換器を続ける長さの上限。これを超える場合は変換器を終了して作り直す |
 | 5秒 | 配達が途絶えたままピークメーターが音を示し続けたときに、無音とみなして進めるまでの時間 |
 
@@ -86,7 +86,7 @@ Windowsの入力時計は、次の値で判断します。値は合成テスト�
 | `lateOverlapPackets`・`lateOverlapFrames` | 無音で進めた区間や確定済みの区間へ遅れて届いたPCMのうち、重なるため捨てたパケット数とフレーム数（入力レート）。残りは元の時刻で保存し、後ろへずらさない |
 | `recoveredNanoseconds`・`recoveredPackets` | 推定した時刻をOSの時刻へ寄せた合計（ナノ秒）と、寄せたパケット数。1パケットにつき最大1000 ppm |
 
-次の項目はWindowsだけが記録します。`holeCount`・`holeTotal100ns`（推定中に残した穴の数と合計）、`holesFromArrival`（到着時刻から見積もった穴の数）、`clockSlewMax100ns`（寄せた最大量）、`referenceSource`（直近のパケットの時刻を決めた根拠。`wasapi_qpc`・`device_position`・`sample_count`・`host_arrival`・`arrival_envelope`）、`requalifiedToRaw`（QPCへ戻した回数）、`converterRestarts`（変換器を作り直した回数）。`endpointAlignment`には、PC音声の出力機器の合成段階で捨てた分を`lateOverlapPackets`・`lateOverlapFrames`として別に数え、入力ごとの`lateOverlapPackets`・`lateOverlapFrames`はこの分とWAV合成段階で捨てた分（16 kHzのフレームを3倍して入力レートに換算）の合計です。
+次の項目はWindowsだけが記録します。`holeCount`・`holeTotal100ns`（推定中に残した穴の数と合計）、`holesFromArrival`（到着時刻から見積もった穴の数）、`clockSlewMax100ns`（寄せた最大量）、`referenceSource`（直近のパケットの時刻を決めた根拠。`wasapi_qpc`・`device_position`・`sample_count`・`host_arrival`・`arrival_envelope`）、`requalifiedToRaw`（QPCへ戻した回数）、`converterRestarts`（変換器を作り直した回数）、`rawOffsetSamples`・`rawOffsetMaxAbs100ns`・`rawOffsetMeanAbs100ns`・`rawOffsetBeyondTolerance`（QPCがサンプル数の続きの時刻からどれだけずれていたか。測ったパケット数、絶対値の最大と平均（100ナノ秒）、2ミリ秒を超えた数。穴・不連続・推定中のパケットは数えない。ゆらぎの大きさと、QPCへ頼れるかを実機の記録から調べるための数）。`endpointAlignment`には、PC音声の出力機器の合成段階で捨てた分を`lateOverlapPackets`・`lateOverlapFrames`として別に数え、入力ごとの`lateOverlapPackets`・`lateOverlapFrames`はこの分とWAV合成段階で捨てた分（16 kHzのフレームを3倍して入力レートに換算）の合計です。
 
 取り出し方は出し先が異なります。Windowsは録音ヘルパーの`capture-clock.json`の`microphone`・`system`それぞれの項目に記録します。macOSは録音の終了時に、入力ごとに標準エラーへ1行（`mon_capture_silence_fill: lane=<microphone|system> {JSON}`、キー順は固定、すべて0なら出さない）を出し、アプリが内部ログに残します。
 

@@ -164,10 +164,16 @@
    "expect": "1000"
   },
   {
-   "label": "推定からQPCへ戻すまでの連続パケット(100個)",
+   "label": "推定からQPCへ戻すか判断するパケット数(100個。中央値と最小値で見る)",
    "file": "probes/windows-capture/packet_clock.h",
    "pattern": "requalify_packets=([0-9]+);",
    "expect": "100"
+  },
+  {
+   "label": "QPCへ寄せる量を決めるずれの平均を取るパケット数(32個)",
+   "file": "probes/windows-capture/packet_clock.h",
+   "pattern": "offset_average_packets=([0-9]+);",
+   "expect": "32"
   },
   {
    "label": "変換器へ無音を流して続ける上限(16秒=768,000フレーム)",
@@ -430,7 +436,7 @@ details p { margin: 10px 0 0; color: var(--muted); max-width: 72ch; }
             <tr><td>共通ミキサー</td><td class="m">入力数で平均・片入力は音量維持</td><td><code>crates/mon-core/src/capture/wav.rs</code> · <code>LiveMixer</code></td></tr>
             <tr><td>確定の単位</td><td class="m">約4秒(64,000フレーム)。書込み→同期→確定記録→確定位置。Windowsはアプリ側でSHA-256照合、macOSは保存ワーカーが読戻し照合</td><td><code>wav.rs</code> · <code>live_wav.h</code></td></tr>
             <tr><td>WAVの書込み範囲</td><td class="m">録音世代の開始からの実経過+5秒まで。超える部分は書かず omittedCapture に記録</td><td><code>wav.rs</code> · <code>live_wav.h</code></td></tr>
-            <tr><td>QPC時計</td><td class="m">WASAPIが返すQPC時刻を使う。取得時刻より5秒超古いなど使えない時刻は推定へ切り替え。推定中も取得の穴は残し、QPCが2msの範囲で100パケット続けて合えばQPCへ戻る。サンプル時計の寄せは1000ppmまで。遅れて届いたPCMは時刻をずらさず、重なる分だけ捨てる</td><td><code>probes/windows-capture/packet_clock.h</code></td></tr>
+            <tr><td>QPC時計</td><td class="m">WASAPIが返すQPC時刻を使う。取得時刻より5秒超古いなど使えない時刻は推定へ切り替え。QPCのずれが2ms以内ならゆらぎとして無視し、サンプル数の続きの時刻を使う。推定中も取得の穴は残し、直近100パケットのずれの中央値が±2ms以内（最小値も−2ms以上）ならQPCへ戻る。サンプル時計の寄せは直近32パケットの平均で決め、1000ppmまで。遅れて届いたPCMは時刻をずらさず、重なる分だけ捨てる</td><td><code>probes/windows-capture/packet_clock.h</code></td></tr>
             <tr><td>再取得の間隔</td><td class="m">1・2・4・8・16・30秒、正常3秒で復帰</td><td><code>crates/mon-core/src/capture/input.rs</code></td></tr>
             <tr><td>回復用の記録</td><td class="m">wav-*.json · single-wav.json。登録と整理が完了した録音はwav-*.jsonを削除(部分救出・診断の不整合・整理せず残した中間WAVの分は保持)</td><td><code>crates/mon-storage/src/storage/recordings/wav/recovery.rs</code> · <code>receipts.rs</code> · <code>crates/mon-recording/src/recording_recovery.rs</code></td></tr>
           </tbody>
