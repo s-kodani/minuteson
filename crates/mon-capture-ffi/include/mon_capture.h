@@ -157,6 +157,20 @@ bool mon_voice_push(struct VoiceConverter *value,
                     void *context,
                     MonVoiceWrite write);
 
+/**
+ * Feeds `frames` input frames of digital silence for capture time
+ * `[start_ns, end_ns)` into the converter, keeping its filter state and clock
+ * continuous across a capture gap or a verified silent stretch. Output that
+ * only the silence determines is not passed to `write`; the caller records
+ * that time as missing or quiet. `frames` is at most 768000.
+ */
+bool mon_voice_push_silence(struct VoiceConverter *value,
+                            size_t frames,
+                            int64_t start_ns,
+                            int64_t end_ns,
+                            void *context,
+                            MonVoiceWrite write);
+
 bool mon_voice_finish(struct VoiceConverter *value, void *context, MonVoiceWrite write);
 
 ptrdiff_t mon_voice_caf_header(uint64_t frames, uint8_t *output, size_t capacity);

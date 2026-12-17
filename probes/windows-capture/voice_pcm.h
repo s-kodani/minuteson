@@ -27,6 +27,13 @@ class VoicePCM {
     Sink sink{write,{}};const auto ok=mon_voice_push(value_,pcm,count,start,end,&sink,Sink::callback);
     if(sink.error)std::rethrow_exception(sink.error);if(!ok)throw std::runtime_error("voice PCM conversion failed");
   }
+  // Digital silence for capture time [start,end): keeps the converter's filter
+  // state and clock continuous across a gap. Output that only the silence
+  // determines is not written; the caller treats that time as missing or quiet.
+  template<class Write> void push_silence(std::size_t frames,std::int64_t start,std::int64_t end,Write write){
+    Sink sink{write,{}};const auto ok=mon_voice_push_silence(value_,frames,start,end,&sink,Sink::callback);
+    if(sink.error)std::rethrow_exception(sink.error);if(!ok)throw std::runtime_error("voice PCM silence failed");
+  }
   template<class Write> void finish(Write write){
     Sink sink{write,{}};const auto ok=mon_voice_finish(value_,&sink,Sink::callback);
     if(sink.error)std::rethrow_exception(sink.error);if(!ok)throw std::runtime_error("voice PCM finalization failed");

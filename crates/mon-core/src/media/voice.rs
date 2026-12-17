@@ -15,6 +15,10 @@ pub fn frames(input: u64, rate: u32) -> Option<u64> {
         .checked_div(u64::from(rate))
 }
 
+/// Longest single silent run, in input frames (16 s at 48 kHz). Native callers
+/// fill longer capture gaps by finishing the converter and starting a new one.
+pub const MAX_SILENCE_FRAMES: usize = MAX_INPUT_FRAMES * 8;
+
 struct Span {
     // Rational source position in units of 1 / RATE input frames. After a
     // partial drain this anchor is the immutable emitted output boundary.
@@ -36,6 +40,11 @@ pub struct VoiceConverter {
     emitted: u64,
     spans: VecDeque<Span>,
     last_end: Option<i64>,
+    // Capture time at the end of the newest output the converter has passed
+    // over, whether it was written or dropped as silent fill.
+    boundary: Option<i64>,
+    // Input frame ranges `[first, end)` that carry real (not filled) samples.
+    real: VecDeque<(u64, u64)>,
     failed: bool,
     finished: bool,
 }
@@ -55,6 +64,8 @@ impl VoiceConverter {
             emitted: 0,
             spans: VecDeque::new(),
             last_end: None,
+            boundary: None,
+            real: VecDeque::new(),
             failed: false,
             finished: false,
         })
@@ -99,12 +110,77 @@ impl VoiceConverter {
             start,
             end,
         });
+        match self.real.back_mut() {
+            Some(range) if range.1 == first => range.1 = self.received,
+            _ => self.real.push_back((first, self.received)),
+        }
         for frame in input.chunks_exact(self.channels) {
             self.samples.push(
                 (frame.iter().map(|v| f64::from(*v)).sum::<f64>() / self.channels as f64) as f32,
             );
         }
         self.drain(false, write)
+    }
+
+    /// Feed `frames` input frames of digital silence covering capture time
+    /// `[start, end)`, so a capture gap or a verified silent stretch keeps the
+    /// converter's filter state and clock continuous instead of ending the
+    /// stream. Outputs the silence alone determines are not written: the caller
+    /// represents that time as missing or quiet. Real audio before the gap
+    /// still ends with its exact filter tail, and real audio after it starts
+    /// from the same filter state, as if the zeros had been captured.
+    pub fn push_silence(
+        &mut self,
+        frames: usize,
+        start: i64,
+        end: i64,
+        write: &mut impl FnMut(&[i16], i64, i64) -> Result<(), &'static str>,
+    ) -> Result<(), &'static str> {
+        if self.failed
+            || self.finished
+            || frames == 0
+            || frames > MAX_SILENCE_FRAMES
+            || start < 0
+            || end <= start
+        {
+            self.failed = true;
+            return Err("invalid voice PCM silence or converter state");
+        }
+        // Split proportionally so each push keeps within the input bound.
+        let mut done = 0usize;
+        while done < frames {
+            let count = (frames - done).min(MAX_INPUT_FRAMES);
+            let at = |frame: usize| {
+                start + ((end - start) as i128 * frame as i128 / frames as i128) as i64
+            };
+            let (from, to) = (at(done), at(done + count));
+            if to <= from {
+                self.failed = true;
+                return Err("voice PCM silence is shorter than one clock tick");
+            }
+            if let Some(previous) = self.spans.back_mut() {
+                if from <= previous.start || self.last_end.is_some_and(|n| from < n) {
+                    self.failed = true;
+                    return Err("voice PCM capture clock reversed");
+                }
+                previous.end = from;
+            }
+            let first = self.received;
+            self.received = self
+                .received
+                .checked_add(count as u64)
+                .ok_or("voice PCM frame overflow")?;
+            self.spans.push_back(Span {
+                first: u128::from(first) * u128::from(RATE),
+                last: self.received,
+                start: from,
+                end: to,
+            });
+            self.samples.resize(self.samples.len() + count, 0.0);
+            self.drain(false, write)?;
+            done += count;
+        }
+        Ok(())
     }
 
     pub fn finish(
@@ -150,6 +226,17 @@ impl VoiceConverter {
                 self.spans.pop_front();
                 continue;
             }
+            // Output determined only by filled silence is not written. It is
+            // still passed over, so the converter's clock stays continuous.
+            if !self.touches_real(base) {
+                if !pcm.is_empty() {
+                    self.emit(&pcm, packet_start, packet_end, write)?;
+                    pcm.clear();
+                }
+                self.boundary = Some(self.timestamp(position + u128::from(self.rate))?);
+                self.emitted += 1;
+                continue;
+            }
             if pcm.is_empty() {
                 packet_start = self.timestamp(position)?;
             }
@@ -188,17 +275,34 @@ impl VoiceConverter {
         if let Some(span) = self.spans.front_mut() {
             if position > span.first {
                 span.first = position;
-                span.start = self.last_end.ok_or("voice PCM output anchor missing")?;
+                span.start = self.boundary.ok_or("voice PCM output anchor missing")?;
             }
         }
         let next = (u128::from(self.emitted) * u128::from(self.rate) / u128::from(RATE)) as u64;
         let keep = next.saturating_sub(self.filter.half as u64);
+        while self.real.front().is_some_and(|range| range.1 <= keep) {
+            self.real.pop_front();
+        }
         let discard = keep
             .saturating_sub(self.first)
             .min(self.samples.len() as u64) as usize;
         self.samples.drain(..discard);
         self.first += discard as u64;
         Ok(())
+    }
+
+    /// Whether the filter support of the output at input position `base`
+    /// contains any real (not filled) input sample.
+    fn touches_real(&self, base: u64) -> bool {
+        let half = if self.rate == RATE {
+            0
+        } else {
+            self.filter.half as u64
+        };
+        let (low, high) = (base.saturating_sub(half), base + half + 2);
+        self.real
+            .iter()
+            .any(|&(first, end)| first < high && end > low)
     }
 
     fn timestamp(&self, position: u128) -> Result<i64, &'static str> {
@@ -230,6 +334,7 @@ impl VoiceConverter {
             return Err(error);
         }
         self.last_end = Some(end);
+        self.boundary = Some(end);
         Ok(())
     }
 }
@@ -398,6 +503,108 @@ mod tests {
             .unwrap();
         assert_eq!(preceding.1, 1_009_979_100);
         assert_eq!(following.0, 1_100_000_000);
+    }
+
+    // 16 kHz output index of a capture time on the test's own clock.
+    fn index_at(time: i64, origin: i64) -> usize {
+        ((time - origin) as i128 * 16_000 / 1_000_000_000) as usize
+    }
+
+    /// Converts signal, a silent gap and signal again; returns the written
+    /// output placed on its absolute 16 kHz positions (zeros where unwritten).
+    fn convert_with_gap(rate: u32, signal: &[f32], gap: usize, silent: bool) -> Vec<i16> {
+        let origin = 1_000_000_000_i64;
+        let at = |frame: usize| origin + (frame as i128 * 1_000_000_000 / i128::from(rate)) as i64;
+        let mut converter = VoiceConverter::new(rate, 1).unwrap();
+        let mut output =
+            vec![0i16; frames((signal.len() * 2 + gap) as u64, rate).unwrap() as usize + 4];
+        let mut previous_end = origin;
+        let mut write = |pcm: &[i16], start: i64, end: i64| {
+            assert!(start >= previous_end, "output clock went backwards");
+            let first = index_at(start, origin);
+            output[first..first + pcm.len()].copy_from_slice(pcm);
+            previous_end = end;
+            Ok(())
+        };
+        let mut position = 0;
+        for chunk in signal.chunks(479) {
+            converter
+                .push(chunk, at(position), at(position + chunk.len()), &mut write)
+                .unwrap();
+            position += chunk.len();
+        }
+        if silent {
+            converter
+                .push_silence(gap, at(position), at(position + gap), &mut write)
+                .unwrap();
+        } else {
+            converter
+                .push(
+                    &vec![0.0; gap],
+                    at(position),
+                    at(position + gap),
+                    &mut write,
+                )
+                .unwrap();
+        }
+        position += gap;
+        for chunk in signal.chunks(479) {
+            converter
+                .push(chunk, at(position), at(position + chunk.len()), &mut write)
+                .unwrap();
+            position += chunk.len();
+        }
+        converter.finish(&mut write).unwrap();
+        output
+    }
+
+    #[test]
+    fn filled_silence_keeps_the_converter_continuous_across_a_gap() {
+        // Output equals converting the same samples with real zeros in the gap:
+        // no restart, no halo flush, no step at either seam.
+        for rate in [16_000u32, 44_100, 48_000] {
+            let signal: Vec<f32> = (0..rate as usize)
+                .map(|n| (n as f32 * 2.0 * std::f32::consts::PI * 1000.0 / rate as f32).sin() * 0.5)
+                .collect();
+            for gap in [1usize, 479, rate as usize / 4, rate as usize * 2] {
+                let expected = convert_with_gap(rate, &signal, gap, false);
+                let filled = convert_with_gap(rate, &signal, gap, true);
+                assert_eq!(filled, expected, "rate={rate} gap={gap}");
+            }
+        }
+    }
+
+    #[test]
+    fn filled_silence_alone_writes_nothing_and_a_long_gap_stays_bounded() {
+        let mut converter = VoiceConverter::new(48_000, 1).unwrap();
+        let written = std::cell::Cell::new(0);
+        let mut write = |pcm: &[i16], _, _| {
+            written.set(written.get() + pcm.len());
+            Ok(())
+        };
+        converter
+            .push(&[0.25; 4800], 0, 100_000_000, &mut write)
+            .unwrap();
+        let after_signal = written.get();
+        // A 16 s silence pushed in several calls keeps no more than the filter
+        // support in memory and writes only what the real audio influenced.
+        let mut clock = 100_000_000_i64;
+        for _ in 0..16 {
+            converter
+                .push_silence(48_000, clock, clock + 1_000_000_000, &mut write)
+                .unwrap();
+            clock += 1_000_000_000;
+            assert!(converter.samples.len() < 4096 && converter.spans.len() <= 4);
+        }
+        assert!(
+            written.get() > after_signal
+                && written.get() <= 1600 + 2 * converter.filter.half as usize
+        );
+        assert!(converter.push_silence(0, 0, 1, &mut write).is_err());
+        let mut failing = VoiceConverter::new(48_000, 1).unwrap();
+        assert!(failing
+            .push_silence(MAX_SILENCE_FRAMES + 1, 0, 1_000_000_000, &mut write)
+            .is_err());
     }
 
     #[test]

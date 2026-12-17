@@ -1,8 +1,9 @@
 //! Read-only live telemetry. Neither connection nor telemetry proves saved audio.
 use serde::{Deserialize, Serialize};
 use std::fs::File;
-use std::io::Read;
+use std::io::{BufRead, Read};
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime};
 
 const LIMIT: u64 = 16 * 1024;
@@ -368,6 +369,180 @@ impl LevelReader {
             system: publication.system,
             waveform: publication.waveform,
         })
+    }
+}
+
+/// The longest accepted publication line, newline included. The helper never
+/// writes a longer one and the reader skips a longer one to its newline.
+pub const LINE_LIMIT: usize = LIMIT as usize;
+/// A published line is the same JSON object that `input-levels.json` held, so
+/// it starts with `{` whatever the writer's key order is. Any other line the
+/// helper prints (for example a final path) is ignored.
+const LINE_PREFIX: &[u8] = b"{";
+
+#[derive(Default)]
+struct FeedState {
+    previous: Option<(Publication, Instant)>,
+    // The last accepted waveform, kept across publications that carry none.
+    waveform: Option<Waveform>,
+    error: Option<String>,
+    ignored_lines: u64,
+    rejected_lines: u64,
+}
+
+/// Counts of lines the reader did not take as a publication.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FeedCounts {
+    /// Lines that are not publications (for example other helper output).
+    pub ignored: u64,
+    /// Publications that were malformed, oversized, out of order or foreign.
+    pub rejected: u64,
+}
+
+/// The newest live telemetry of one capture child, delivered as JSON lines on
+/// its standard output. Nothing here touches the disk: a publication is held
+/// in memory with the time this process received it, so its age never depends
+/// on a file replacement or on when a reader happened to poll.
+pub struct LevelFeed {
+    owner: String,
+    state: Mutex<FeedState>,
+}
+impl LevelFeed {
+    pub fn new(owner: &str) -> Result<Arc<Self>, String> {
+        if !valid_owner(owner) {
+            return Err("入力確認の録音IDが不正です".into());
+        }
+        Ok(Arc::new(Self {
+            owner: owner.into(),
+            state: Mutex::default(),
+        }))
+    }
+    fn state(&self) -> std::sync::MutexGuard<'_, FeedState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    /// Takes one line without its newline. A bad publication is recorded as the
+    /// current error, which the next valid publication clears; the previous
+    /// valid publication and the confirmed waveform are never replaced by it.
+    pub fn accept_line(&self, line: &[u8]) {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let mut state = self.state();
+        if !line.starts_with(LINE_PREFIX) {
+            state.ignored_lines += 1;
+            return;
+        }
+        match self.admit(&mut state, line) {
+            Ok(()) => state.error = None,
+            Err(message) => {
+                state.rejected_lines += 1;
+                state.error = Some(message);
+            }
+        }
+    }
+    fn admit(&self, state: &mut FeedState, line: &[u8]) -> Result<(), String> {
+        if line.len() >= LINE_LIMIT {
+            return Err("入力レベルの行が長すぎます".into());
+        }
+        let publication = parse(line, &self.owner)?;
+        if let Some((previous, _)) = &state.previous {
+            if publication.revision < previous.revision {
+                return Err("入力レベルの対象または版が逆行しました".into());
+            }
+            if publication.revision == previous.revision {
+                // A repeated line carries nothing new and must not refresh it.
+                return if &publication == previous {
+                    Ok(())
+                } else {
+                    Err("同じ入力レベルの版に異なる測定値があります".into())
+                };
+            }
+            if let (Some(next), Some(earlier)) = (&publication.waveform, &state.waveform) {
+                if !next.follows(earlier) {
+                    return Err("入力レベルの確定した波形が変更または逆行しました".into());
+                }
+            }
+        }
+        if publication.waveform.is_some() {
+            state.waveform.clone_from(&publication.waveform);
+        }
+        state.previous = Some((publication, Instant::now()));
+        Ok(())
+    }
+    /// The newest valid publication, aged from its arrival here, or the reason
+    /// the newest line was refused (or that none has arrived).
+    pub fn latest(&self) -> Result<InputLevels, String> {
+        let state = self.state();
+        if let Some(message) = &state.error {
+            return Err(message.clone());
+        }
+        let (publication, received) = state
+            .previous
+            .as_ref()
+            .ok_or("入力レベルはまだ届いていません")?;
+        let report_age_ms = u64::try_from(received.elapsed().as_millis().saturating_add(1))
+            .ok()
+            .filter(|v| *v <= SAFE)
+            .ok_or("入力レベルの時刻が範囲外です")?;
+        Ok(InputLevels {
+            schema_version: publication.schema_version,
+            owner_id: publication.owner_id.clone(),
+            revision: publication.revision,
+            report_age_ms,
+            microphone: publication.microphone.clone(),
+            system: publication.system.clone(),
+            waveform: publication.waveform.clone(),
+        })
+    }
+    pub fn counts(&self) -> FeedCounts {
+        let state = self.state();
+        FeedCounts {
+            ignored: state.ignored_lines,
+            rejected: state.rejected_lines,
+        }
+    }
+    /// Reads lines until the stream ends (the child exited or closed it). A line
+    /// beyond `LINE_LIMIT` is discarded up to its newline; an unterminated last
+    /// line is never a publication.
+    pub fn pump(&self, reader: impl Read) {
+        let mut reader = std::io::BufReader::with_capacity(8192, reader);
+        let mut line = Vec::new();
+        let mut oversized = false;
+        let mut publication = false;
+        loop {
+            let buffer = match reader.fill_buf() {
+                Ok([]) => return,
+                Ok(buffer) => buffer,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => return,
+            };
+            let newline = buffer.iter().position(|byte| *byte == b'\n');
+            let end = newline.unwrap_or(buffer.len());
+            if !oversized {
+                if line.len() + end >= LINE_LIMIT {
+                    // Only what looked like a publication is a rejected one.
+                    publication = line.iter().zip(LINE_PREFIX).all(|(a, b)| a == b);
+                    oversized = true;
+                    line.clear();
+                } else {
+                    line.extend_from_slice(&buffer[..end]);
+                }
+            }
+            reader.consume(end + usize::from(newline.is_some()));
+            if newline.is_some() {
+                if oversized {
+                    let mut state = self.state();
+                    if publication {
+                        state.rejected_lines += 1;
+                        state.error = Some("入力レベルの行が長すぎます".into());
+                    } else {
+                        state.ignored_lines += 1;
+                    }
+                } else {
+                    self.accept_line(&line);
+                }
+                line.clear();
+                oversized = false;
+            }
+        }
     }
 }
 
@@ -770,6 +945,178 @@ mod tests {
         let name = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
         assert!(LevelReader::default().read(&path, OWNER).is_err());
+    }
+    fn line(value: &Value) -> Vec<u8> {
+        let mut bytes = serde_json::to_vec(value).unwrap();
+        bytes.push(b'\n');
+        bytes
+    }
+    fn pumped(feed: &LevelFeed, bytes: &[u8]) {
+        feed.pump(bytes);
+    }
+    // A reader that hands out one byte at a time, as a slow pipe may.
+    struct Dribble<'a>(&'a [u8]);
+    impl Read for Dribble<'_> {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            let Some((first, rest)) = self.0.split_first() else {
+                return Ok(0);
+            };
+            buffer[0] = *first;
+            self.0 = rest;
+            Ok(1)
+        }
+    }
+    #[test]
+    fn feed_takes_publication_lines_and_ages_them_from_arrival() {
+        let feed = LevelFeed::new(OWNER).unwrap();
+        assert!(feed.latest().is_err(), "nothing has arrived yet");
+        pumped(&feed, &line(&report()));
+        let first = feed.latest().unwrap();
+        let sent = serde_json::to_value(&first).unwrap();
+        assert_eq!(sent["waveform"], report()["waveform"]);
+        assert_eq!(sent["revision"], 1);
+        assert!(first.report_age_ms >= 1 && first.report_age_ms < 1000);
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        // The same publication only grows older; reading never refreshes it.
+        assert!(feed.latest().unwrap().report_age_ms >= first.report_age_ms + 25);
+        let mut next = report();
+        next["revision"] = json!(2);
+        pumped(&feed, &line(&next));
+        assert_eq!(feed.latest().unwrap().revision, 2);
+        assert!(feed.latest().unwrap().report_age_ms < 25);
+        assert_eq!(feed.counts(), FeedCounts::default());
+    }
+    #[test]
+    fn feed_reads_lines_split_across_reads_and_ignores_an_unterminated_tail() {
+        let feed = LevelFeed::new(OWNER).unwrap();
+        let mut bytes = line(&report());
+        bytes.extend_from_slice(b"{\"schemaVersion\":2,\"ownerId\"");
+        feed.pump(Dribble(&bytes));
+        assert_eq!(feed.latest().unwrap().revision, 1);
+        assert_eq!(feed.counts(), FeedCounts::default());
+    }
+    #[test]
+    fn feed_ignores_other_output_and_reports_refused_publications() {
+        let feed = LevelFeed::new(OWNER).unwrap();
+        pumped(&feed, &line(&report()));
+        pumped(&feed, b"/Users/example/capture/manifest.json\n\nnot json\n");
+        assert_eq!(
+            feed.counts(),
+            FeedCounts {
+                ignored: 3,
+                rejected: 0
+            }
+        );
+        assert_eq!(
+            feed.latest().unwrap().revision,
+            1,
+            "other output is not an error"
+        );
+        // A malformed publication shows as the current error, then recovers.
+        pumped(&feed, b"{\"schemaVersion\":2,\"broken\n");
+        assert!(feed.latest().is_err());
+        let mut next = report();
+        next["revision"] = json!(2);
+        pumped(&feed, &line(&next));
+        assert_eq!(feed.latest().unwrap().revision, 2);
+        assert_eq!(feed.counts().rejected, 1);
+    }
+    #[test]
+    fn feed_rejects_foreign_reversed_and_contradictory_publications() {
+        let feed = LevelFeed::new(OWNER).unwrap();
+        let mut second = report();
+        second["revision"] = json!(5);
+        pumped(&feed, &line(&second));
+        let mut foreign = report();
+        foreign["ownerId"] = json!("735027d4-a03e-43d3-830a-21e767dfaf89");
+        foreign["revision"] = json!(6);
+        let mut reversed = report();
+        reversed["revision"] = json!(4);
+        let mut changed = second.clone();
+        changed["microphone"]["rms"] = json!(0.25);
+        for bad in [foreign, reversed, changed] {
+            pumped(&feed, &line(&bad));
+            assert!(feed.latest().is_err(), "{bad}");
+            pumped(&feed, &line(&second));
+            assert_eq!(
+                feed.latest().unwrap().revision,
+                5,
+                "an identical repeat clears it"
+            );
+        }
+        // The confirmed waveform never changes or goes back.
+        let mut rewritten = report();
+        rewritten["revision"] = json!(6);
+        rewritten["waveform"] = waveform(0, json!([999, 0, null]), json!([-1, 840, null]));
+        pumped(&feed, &line(&rewritten));
+        assert!(feed.latest().is_err());
+        assert_eq!(feed.counts().rejected, 4);
+    }
+    #[test]
+    fn feed_keeps_the_last_waveform_across_publications_without_one() {
+        let feed = LevelFeed::new(OWNER).unwrap();
+        pumped(&feed, &line(&report()));
+        let mut bare = report();
+        bare["revision"] = json!(2);
+        bare["waveform"] = Value::Null;
+        pumped(&feed, &line(&bare));
+        let mut later = report();
+        later["revision"] = json!(3);
+        later["waveform"] = waveform(1, json!([0, null]), json!([840, null]));
+        pumped(&feed, &line(&later));
+        assert_eq!(feed.latest().unwrap().revision, 3);
+        let mut contradicting = report();
+        contradicting["revision"] = json!(4);
+        contradicting["waveform"] = waveform(1, json!([5, null]), json!([840, null]));
+        pumped(&feed, &line(&contradicting));
+        assert!(feed.latest().is_err());
+    }
+    #[test]
+    fn feed_skips_an_oversized_line_to_its_newline_and_keeps_reading() {
+        let feed = LevelFeed::new(OWNER).unwrap();
+        let mut huge = br#"{"schemaVersion":2,"padding":""#.to_vec();
+        huge.resize(LINE_LIMIT * 3 + 17, b'x');
+        huge.extend_from_slice(b"\"}\n");
+        let mut bytes = line(&report());
+        bytes.extend_from_slice(&huge);
+        feed.pump(&bytes[..]);
+        assert!(
+            feed.latest().is_err(),
+            "the oversized publication is refused"
+        );
+        let mut next = report();
+        next["revision"] = json!(2);
+        pumped(&feed, &line(&next));
+        assert_eq!(feed.latest().unwrap().revision, 2);
+        // A long line of unrelated output is not an error at all.
+        let feed = LevelFeed::new(OWNER).unwrap();
+        let mut noise = vec![b'y'; LINE_LIMIT * 2];
+        noise.push(b'\n');
+        feed.pump(&noise[..]);
+        assert_eq!(
+            feed.counts(),
+            FeedCounts {
+                ignored: 1,
+                rejected: 0
+            }
+        );
+        assert!(LevelFeed::new("../outside").is_err());
+    }
+    #[test]
+    fn feed_line_limit_counts_the_newline() {
+        let feed = LevelFeed::new(OWNER).unwrap();
+        // Pad the JSON with trailing spaces: still valid, and exactly at the limit.
+        let mut value = report();
+        value["revision"] = json!(2);
+        let mut text = serde_json::to_string(&value).unwrap();
+        text.push_str(&" ".repeat(LINE_LIMIT - 1 - text.len()));
+        pumped(&feed, format!("{text}\n").as_bytes());
+        assert_eq!(feed.latest().unwrap().revision, 2);
+        value["revision"] = json!(3);
+        let mut text = serde_json::to_string(&value).unwrap();
+        text.push_str(&" ".repeat(LINE_LIMIT - text.len()));
+        pumped(&feed, format!("{text}\n").as_bytes());
+        assert!(feed.latest().is_err(), "one byte over is refused");
     }
     #[test]
     #[ignore = "requires Swift-generated PCM telemetry through make check-input-levels"]

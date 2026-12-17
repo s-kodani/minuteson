@@ -98,6 +98,40 @@ pub unsafe extern "C" fn mon_voice_push(
     }))
     .unwrap_or(false)
 }
+/// Feeds `frames` input frames of digital silence for capture time
+/// `[start_ns, end_ns)` into the converter, keeping its filter state and clock
+/// continuous across a capture gap or a verified silent stretch. Output that
+/// only the silence determines is not passed to `write`; the caller records
+/// that time as missing or quiet. `frames` is at most 768000.
+#[no_mangle]
+pub unsafe extern "C" fn mon_voice_push_silence(
+    value: *mut VoiceConverter,
+    frames: usize,
+    start_ns: i64,
+    end_ns: i64,
+    context: *mut std::ffi::c_void,
+    write: VoiceWrite,
+) -> bool {
+    catch_unwind(AssertUnwindSafe(|| {
+        let (Some(value), Some(write)) = (value.as_mut(), write) else {
+            return false;
+        };
+        let result = value.push_silence(frames, start_ns, end_ns, &mut |pcm, start, end| {
+            if write(context, pcm.as_ptr(), pcm.len(), start, end) {
+                Ok(())
+            } else {
+                Err("voice PCM sink failed")
+            }
+        });
+        if let Err(error) = result {
+            eprintln!(
+                "mon_voice_push_silence: {error}; start={start_ns}; end={end_ns}; frames={frames}"
+            );
+        }
+        result.is_ok()
+    }))
+    .unwrap_or(false)
+}
 #[no_mangle]
 pub unsafe extern "C" fn mon_voice_finish(
     value: *mut VoiceConverter,
@@ -927,4 +961,69 @@ pub unsafe extern "C" fn mon_capture_prefix_tip(
         bytes.len() as isize
     }))
     .unwrap_or(-1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    unsafe extern "C" fn collect(
+        context: *mut std::ffi::c_void,
+        pcm: *const i16,
+        count: usize,
+        _start: i64,
+        _end: i64,
+    ) -> bool {
+        (*(context as *mut Vec<i16>)).extend_from_slice(std::slice::from_raw_parts(pcm, count));
+        true
+    }
+
+    #[test]
+    fn push_silence_continues_the_converter_through_the_c_abi() {
+        unsafe {
+            let converter = mon_voice_new(48_000, 1);
+            let mut written = Vec::<i16>::new();
+            let context = &mut written as *mut Vec<i16> as *mut std::ffi::c_void;
+            let signal = [0.25f32; 4800];
+            assert!(mon_voice_push(
+                converter,
+                signal.as_ptr(),
+                signal.len(),
+                0,
+                100_000_000,
+                context,
+                Some(collect)
+            ));
+            assert!(mon_voice_push_silence(
+                converter,
+                48_000,
+                100_000_000,
+                1_100_000_000,
+                context,
+                Some(collect)
+            ));
+            assert!(mon_voice_push(
+                converter,
+                signal.as_ptr(),
+                signal.len(),
+                1_100_000_000,
+                1_200_000_000,
+                context,
+                Some(collect)
+            ));
+            assert!(mon_voice_finish(converter, context, Some(collect)));
+            // The second of silence is not written, only audio the real input
+            // determines: both bursts and the filter tails on either side.
+            assert!(written.len() > 3200 && written.len() < 3200 + 200);
+            assert!(!mon_voice_push_silence(
+                converter,
+                0,
+                0,
+                1,
+                context,
+                Some(collect)
+            ));
+            mon_voice_free(converter);
+        }
+    }
 }
