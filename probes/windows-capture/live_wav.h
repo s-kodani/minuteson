@@ -316,6 +316,14 @@ class LiveWav {
 
 // Per-input converter/clock; its normalized PCM is sent to the shared mixer.
 class WavInput {
+ public:
+  // Longest hole (48 kHz input frames, 16 s) that is bridged by feeding the
+  // converter silence. Same value as MAX_SILENCE_FRAMES in voice.rs, which
+  // bounds the work of one call. A longer hole is not worth bridging: the
+  // converter's memory of the audio before it (a fraction of a millisecond)
+  // no longer matters, so it is finished and restarted as before.
+  static constexpr std::size_t max_silence_fill_frames=768000;
+ private:
   fs::path path_;
   unsigned lane_;
   UINT32 channels_;
@@ -326,6 +334,9 @@ class WavInput {
   std::int64_t last_end_=0,received_end_=0;
   bool boundary_=false;
   bool storage_gap_=false;
+  // What the mixer discarded of this input (16 kHz frames), and how often the
+  // converter was fed silence or restarted instead of continuing.
+  std::uint64_t discarded_frames_=0,discarded_packets_=0,fills_=0,filled_frames_=0,restarts_=0;
   PacketClock clock_;
   std::string clock_error_;
   void converted(const std::int16_t* pcm,std::size_t count,std::int64_t start,std::int64_t end){
@@ -334,6 +345,7 @@ class WavInput {
     if(recording_){
       const auto outcome=recording_->push(lane_,epoch_,pcm,count,start,end,source_end);
       boundary_|=outcome.discarded!=0;
+      if(outcome.discarded){discarded_frames_+=outcome.discarded;++discarded_packets_;}
       count-=outcome.discarded;
       if(!count)return;
       start=outcome.kept_from_ns;
@@ -355,8 +367,43 @@ class WavInput {
   WavInput(fs::path path,unsigned lane,UINT32 channels,std::shared_ptr<LiveWav> recording={},std::size_t clock_capacity=PacketClock::recording_capacity):path_(std::move(path)),lane_(lane),channels_(channels),recording_(std::move(recording)),clock_(clock_capacity,16000){}
   std::shared_ptr<StoragePending> pending()const{return recording_?recording_->pending():nullptr;}
   unsigned lane_index()const{return lane_;}
+  // Feeds the converter `frames` of silence for [received_end_, through) so it
+  // continues across that time instead of being finished and restarted (which
+  // is what produced a step in the audio after every pause). The silence itself
+  // is never sent to the mixer: that time stays missing or quiet exactly as
+  // before. Returns false when the converter has to be restarted instead.
+  bool fill_to(std::int64_t through){
+    if(!converter_)return false;
+    if(through<=received_end_)return true;
+    const auto gap=through-received_end_;
+    // 16 s is the limit; refuse before the multiplication below could overflow.
+    if(gap>20000000000LL)return false;
+    const auto rounded=(gap*48000+500000000)/1000000000;
+    if(!rounded)return true;
+    if(static_cast<std::uint64_t>(rounded)>max_silence_fill_frames)return false;
+    converter_->push_silence(static_cast<std::size_t>(rounded),received_end_,through,
+      [&](auto samples,auto n,auto start,auto end){converted(samples,n,start,end);});
+    received_end_=through;++fills_;filled_frames_+=static_cast<std::uint64_t>(rounded);
+    return true;
+  }
+  // The input is idle until `through` (nothing waiting, verified or observed by
+  // the caller): carry the converter across it. A silence too long to bridge
+  // finishes the converter, as an idle input always did.
+  void fill_silence(std::int64_t through){if(!fill_to(through))drain_converter();}
+  bool bridge_hole(std::int64_t start_ns,bool same_stream){return same_stream&&start_ns>=received_end_&&fill_to(start_ns);}
+  std::uint64_t discarded_frames()const{return discarded_frames_;}
+  std::uint64_t discarded_packets()const{return discarded_packets_;}
+  std::uint64_t fills()const{return fills_;}
+  std::uint64_t filled_frames()const{return filled_frames_;}
+  std::uint64_t restarts()const{return restarts_;}
   void drain_converter(){if(converter_){converter_->finish([&](auto pcm,auto count,auto start,auto end){converted(pcm,count,start,end);});converter_.reset();}}
-  void append(const float* pcm,UINT32 count,std::uint64_t time,std::uint64_t end,bool boundary,std::uint64_t source_end){
+  // `same_stream`: this packet continues the native stream of the previous one,
+  // so a hole before it (`boundary`) is bridged with silence and the converter
+  // keeps its state. A new stream, or PCM that begins behind where silence was
+  // already fed (it arrived after its time was passed), restarts the converter;
+  // the mixer then trims what lies behind its frontier and keeps the rest at its
+  // own time.
+  void append(const float* pcm,UINT32 count,std::uint64_t time,std::uint64_t end,bool boundary,std::uint64_t source_end,bool same_stream=false){
     if(recording_&&!source_end){
       if(const auto credit=recording_->pending()->try_acquire(lane_,count))source_end=*credit;
       else{
@@ -368,7 +415,11 @@ class WavInput {
       }
     }
     boundary|=std::exchange(storage_gap_,false);
-    if(boundary){drain_converter();boundary_=true;++epoch_;}
+    const auto start_ns=static_cast<std::int64_t>(time*100);
+    if(boundary||(converter_&&start_ns<received_end_)){
+      if(bridge_hole(start_ns,same_stream)){boundary_=true;}
+      else{drain_converter();boundary_=true;++epoch_;++restarts_;}
+    }
     if(!converter_){converter_=std::make_unique<VoicePCM>(48000,channels_);source_base_=source_end>=count?source_end-count:0;converted_=0;}
     submitted_=source_end;
     received_end_=static_cast<std::int64_t>(end*100);

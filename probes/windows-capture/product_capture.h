@@ -341,7 +341,7 @@ class Lane {
       }
     }
     if(this->raw)this->raw->append(samples,count,clock.parts.back().last_end-std::uint64_t(count)*10000000/48000,packet.boundary||clock.parts.size()!=previous_maps||clock.stream_epoch!=converted_epoch,storage_end);
-    else if(wav)wav->append(samples,count,time,selected_end,packet.boundary||clock.parts.size()!=previous_maps||clock.stream_epoch!=converted_epoch,storage_end);
+    else if(wav)wav->append(samples,count,time,selected_end,packet.boundary||clock.parts.size()!=previous_maps||clock.stream_epoch!=converted_epoch,storage_end,clock.stream_epoch==converted_epoch);
     converted_epoch=clock.stream_epoch;
     if(!this->raw&&!wav)write_all(file.value,samples,std::size_t(count)*channels*4);frames+=count;++packets;rms=std::sqrt(sum/(double(count)*channels));peak=maximum;window_frames=count;measured=qpc();
     if(started)mon_capture_input_valid(&input_retry,GetTickCount64()*1000000ULL);
@@ -374,6 +374,17 @@ class Lane {
   }
   Json diagnostics(){return Json{{"observedPackets",observed},{"savedFrames",frames},{"discontinuityPackets",discontinuities},{"acquisitionQueuePeakFrames",std::max(peak_queued_frames,reader?reader->queue.peak():0ULL)},{"acquisitionQueueLimitFrames",PacketQueue::max_frames},{"equalTimestampPackets",clock.equal_timestamps},{"reversedTimestampPackets",clock.reversed_timestamps},{"timestampErrorPackets",clock.timestamp_errors},{"devicePositionFallbackPackets",clock.device_fallbacks},{"sampleCountFallbackPackets",clock.frame_fallbacks},{"estimatedPackets",clock.estimated_packets},{"wavFrontierRebases",clock.frontier_rebases},{"maxWavFrontierAdjustment100ns",clock.max_frontier_adjustment_ticks},
     {"hostClockRebases",clock.host_rebases},{"maxHostClockAdjustment100ns",clock.max_host_adjustment_ticks},
+    // Holes the capture clock kept, the largest correction toward the device's
+    // QPC (<= 1000 ppm of a packet), what decided the latest packet's time, and
+    // how often a distrusted QPC was trusted again.
+    {"holeCount",clock.hole_count},{"holeTotal100ns",clock.hole_ticks},{"holesFromArrival",clock.envelope_holes},
+    {"clockSlewMax100ns",clock.max_slew_ticks},{"slewedPackets",clock.slewed_packets},
+    {"referenceSource",clock.reference_source},{"requalifiedToRaw",clock.requalified_to_raw},
+    // Converter continuity: silence fed across holes and idle stretches instead of
+    // restarting it, restarts that were still needed, and PCM the mixer dropped
+    // because it arrived behind time that was already passed (16 kHz frames).
+    {"converterSilenceFills",wav?wav->fills():0},{"converterSilenceFilledFrames",wav?wav->filled_frames():0},{"converterRestarts",wav?wav->restarts():0},
+    {"mixerDiscardedFrames",wav?wav->discarded_frames():0},{"mixerDiscardedPackets",wav?wav->discarded_packets():0},
     {"timingEstimated",clock.estimated_packets!=0},{"firstAnomalies",anomalies},{"recentPackets",recent}};}
   void close(std::uint64_t wait_ms=PreparationSchedule::timeout_ms){stop_acquisition();
     const auto deadline=GetTickCount64()+wait_ms;

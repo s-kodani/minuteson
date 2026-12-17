@@ -520,6 +520,12 @@ static void repeated_microphone_gaps_and_reconnects_preserve_live_wav(){
   test.finish();
 }
 
+// Intent (changed with the capture clock that keeps holes): PC audio that comes
+// back after a gap on the same stream, with a flagged discontinuity and an
+// uncorrelated device counter, keeps the time its own QPC gives it. It used to be
+// shifted back onto the WAV frontier, which put it 2.4 s earlier than it was
+// played and made every later sample of the input early by the same amount.
+// The WAV content stays exact: no overlap, no lost PCM, only the gap is silent.
 static void repeated_same_stream_system_gaps_preserve_live_wav(){
   ReconnectWav test;std::uint64_t mic_time=ReconnectWav::origin;
   auto mic_tick=[&]{test.feed(test.mic,mic_time,mic_time+100000,mic_time);mic_time+=100000;test.flush(mic_time);};
@@ -532,12 +538,12 @@ static void repeated_same_stream_system_gaps_preserve_live_wav(){
     test.pc.reader->queue.observe(floor);test.idle(test.pc,floor);test.flush(mic_time);
     require(test.recording->mixed_through()==static_cast<std::int64_t>(floor*100),"system-gap test failed to emit its expected frontier");
     const auto raw=mic_time-100000;
-    test.feed(test.pc,raw,mic_time,floor,AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY,true);
+    test.feed(test.pc,raw,mic_time,raw,AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY,true);
     const auto& diagnostic=test.pc.recent.back();
-    require(diagnostic["streamEpoch"]==1&&diagnostic["reason"]=="device_position_uncorrelated"&&diagnostic["source"]=="sample_count","system recovery hid its same-generation clock fault");
-    require(diagnostic["correctionReason"]=="wav_frontier_rebased"&&diagnostic["beforeFrontierStart100ns"]==previous_end&&diagnostic["frontierAdjustment100ns"]==floor-previous_end,"system recovery lost its exact frontier adjustment");
-    require(test.mic.binding.state=="connected"&&test.pc.clock.frontier_rebases==cycle+1,"system delivery gap restarted the healthy microphone or repeated its correction");
-    previous_end=floor+100000;test.flush(mic_time);
+    require(diagnostic["streamEpoch"]==1&&diagnostic["reason"]=="capture_hole_retained"&&diagnostic["source"]=="wasapi_qpc","system recovery hid its same-generation clock fault or erased its hole");
+    require(diagnostic["correctionReason"]=="none"&&diagnostic["beforeFrontierStart100ns"]==raw&&diagnostic["frontierAdjustment100ns"]==0&&raw>floor&&previous_end<=floor,"system recovery shifted the resumed PCM instead of keeping its own time");
+    require(test.mic.binding.state=="connected"&&test.pc.clock.frontier_rebases==0&&test.pc.clock.hole_count==cycle+1,"system delivery gap restarted the healthy microphone or lost a hole");
+    previous_end=raw+100000;test.flush(mic_time);
   }
   test.finish();
 }

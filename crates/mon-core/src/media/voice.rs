@@ -291,18 +291,16 @@ impl VoiceConverter {
         Ok(())
     }
 
-    /// Whether the filter support of the output at input position `base`
-    /// contains any real (not filled) input sample.
+    /// Whether the output centred on input position `base` lies on real (not
+    /// filled) input. Its value still reads the filled zeros next to it, so it is
+    /// exactly what converting with real zeros would give there; outputs centred
+    /// on filled silence are the caller's gap or quiet, never audio, and are not
+    /// written (a filter tail beyond the last real sample would otherwise extend
+    /// the input's coverage by a fraction of a millisecond at every seam).
     fn touches_real(&self, base: u64) -> bool {
-        let half = if self.rate == RATE {
-            0
-        } else {
-            self.filter.half as u64
-        };
-        let (low, high) = (base.saturating_sub(half), base + half + 2);
         self.real
             .iter()
-            .any(|&(first, end)| first < high && end > low)
+            .any(|&(first, end)| first <= base && base < end)
     }
 
     fn timestamp(&self, position: u128) -> Result<i64, &'static str> {
@@ -507,7 +505,8 @@ mod tests {
 
     // 16 kHz output index of a capture time on the test's own clock.
     fn index_at(time: i64, origin: i64) -> usize {
-        ((time - origin) as i128 * 16_000 / 1_000_000_000) as usize
+        // Round: a packet that starts inside a seam has a start time truncated to the nanosecond.
+        (((time - origin) as i128 * 16_000 + 500_000_000) / 1_000_000_000) as usize
     }
 
     /// Converts signal, a silent gap and signal again; returns the written
@@ -567,9 +566,25 @@ mod tests {
                 .map(|n| (n as f32 * 2.0 * std::f32::consts::PI * 1000.0 / rate as f32).sin() * 0.5)
                 .collect();
             for gap in [1usize, 479, rate as usize / 4, rate as usize * 2] {
-                let expected = convert_with_gap(rate, &signal, gap, false);
+                let mut expected = convert_with_gap(rate, &signal, gap, false);
                 let filled = convert_with_gap(rate, &signal, gap, true);
-                assert_eq!(filled, expected, "rate={rate} gap={gap}");
+                // Only outputs centred on the silence are not written.
+                for (index, value) in expected.iter_mut().enumerate() {
+                    let centre = index as u64 * u64::from(rate) / 16_000;
+                    let real = centre < signal.len() as u64
+                        || (centre >= (signal.len() + gap) as u64
+                            && centre < (signal.len() * 2 + gap) as u64);
+                    if !real {
+                        *value = 0;
+                    }
+                }
+                let differing = filled.iter().zip(&expected).position(|(a, b)| a != b);
+                assert!(
+                    differing.is_none(),
+                    "rate={rate} gap={gap} first difference at output {differing:?}: {:?} vs {:?}",
+                    differing.map(|i| filled[i]),
+                    differing.map(|i| expected[i]),
+                );
             }
         }
     }
@@ -597,8 +612,7 @@ mod tests {
             assert!(converter.samples.len() < 4096 && converter.spans.len() <= 4);
         }
         assert!(
-            written.get() > after_signal
-                && written.get() <= 1600 + 2 * converter.filter.half as usize
+            written.get() > after_signal && written.get() <= 1600 + converter.filter.half as usize
         );
         assert!(converter.push_silence(0, 0, 1, &mut write).is_err());
         let mut failing = VoiceConverter::new(48_000, 1).unwrap();
