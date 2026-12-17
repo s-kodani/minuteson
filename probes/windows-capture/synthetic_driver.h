@@ -57,6 +57,11 @@ public:
     // Synthetic clocks advance independently of scheduler latency.
     packet.arrival=std::max(now,start+(index+1)*100000);
     if(options_.scenario=="endpoint-continuity"){
+      // This scenario counts every frame, so its arrivals follow the cadence alone.
+      // A control thread slower than twice the cadence would otherwise outrun the
+      // timeline by more than the host's stale limit and rebase the clock, which
+      // restarts the converter and adds a frame.
+      packet.arrival=start+(index+1)*100000;
       // The observed 127-frame phase and a delayed/batched host read. A wall
       // clock-only flush used to cut 127 frames out of every 480-frame packet.
       packet.time+=std::uint64_t(353)*10000000/48000;

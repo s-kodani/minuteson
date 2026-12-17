@@ -31,7 +31,12 @@ void advance_frontier(LiveWav& recording,Lane& lane,unsigned index,std::uint64_t
   // not from when the control thread appended it. PC audio is emitted a quarter
   // of a second after it was captured, so the append time would double that
   // delay and hold the recorder waveform back for a second after playback stops.
-  if(!lane.measured||static_cast<std::int64_t>(now)-through/100>7500000){
+  // A converter that has handed nothing over yet (a recording's first packets)
+  // has no normalized end. Count from the newest packet it holds instead, or an
+  // empty position would read as idle since the epoch and flush the converter
+  // after the first packet, restarting it with an extra output frame.
+  const auto waiting_from=std::max(through,lane.wav->received_through());
+  if(!lane.measured||static_cast<std::int64_t>(now)-waiting_from/100>7500000){
     if(auto frontier=lane.idle_frontier(idle_through)){
       lane.wav->drain_converter();through=std::max(through,static_cast<std::int64_t>(*frontier*100));idle=true;
     }
@@ -183,6 +188,7 @@ struct CaptureSession {
     PreparationSchedule selection_schedule;
     std::uint64_t next_status=0;
     QuietFrontier system_quiet;
+    std::uint64_t synthetic_arrival=0;
     std::string selection_error;
     while(true){
       if(commits)commits->check();
@@ -195,6 +201,7 @@ struct CaptureSession {
       }
       if(s.synthetic){
         const auto packet=synthetic.next(start,qpc());
+        synthetic_arrival=packet.arrival;
         if(packet.microphone_lost)mic.binding.lost("device_disconnected",s.scenario=="system-only");
         if(packet.microphone_connected)mic.binding.connected();
         if(packet.system_lost)system.binding.lost("application_unavailable",true);
@@ -307,7 +314,7 @@ struct CaptureSession {
       if(fs::exists(s.output/L"stop.request")||(s.synthetic?synthetic.finished():s.test&&start&&qpc()-start>=50000000ULL))break;
       if(s.synthetic||(!mic.queued()&&!system.queued()))Sleep(10);
     }
-    if(synthetic_endpoints){synthetic_mixer.flush(std::numeric_limits<std::uint64_t>::max(),qpc(),emit_synthetic);system.previous_alignment=synthetic_mixer.diagnostics();}
+    if(synthetic_endpoints){synthetic_mixer.flush(std::numeric_limits<std::uint64_t>::max(),synthetic_arrival,emit_synthetic);system.previous_alignment=synthetic_mixer.diagnostics();}
     if(selection_preparation)selection_preparation->cancel();
     // Stop both native owners before draining or waiting for any disk job.
     mic.stop_acquisition();system.stop_acquisition();
