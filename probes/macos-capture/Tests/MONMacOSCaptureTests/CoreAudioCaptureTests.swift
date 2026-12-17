@@ -51,6 +51,18 @@ private final class SilentTapDriver: CoreAudioCaptureDriver, @unchecked Sendable
   }
 }
 
+private final class Counter: @unchecked Sendable {
+  private let lock = NSLock()
+  private var count = 0
+  @discardableResult func increment() -> Int {
+    lock.withLock {
+      count += 1
+      return count
+    }
+  }
+  var value: Int { lock.withLock { count } }
+}
+
 final class CoreAudioCaptureTests: XCTestCase, @unchecked Sendable {
   func testTapQueueOverloadDrainsOnlyAcceptedSamplesBeforeReacquisition() async throws {
     let driver = SilentTapDriver()
@@ -61,8 +73,10 @@ final class CoreAudioCaptureTests: XCTestCase, @unchecked Sendable {
     defer { release.signal() }
     let samples = try (480..<551).map { try sample(frames: $0) }
     let first = try XCTUnwrap(samples.first)
+    // 製品の上限は時間・バイト（20 秒・16 MiB・4,096 パケット）。この試験は、上限に達したときの
+    // 動作（受理済みを排出してから取り直す）を小さな数で確かめるため、64 パケットに絞る。
     let original = source(
-      driver,
+      driver, limits: TapPendingLimits(packets: 64),
       deliver: { _, buffer in
         if buffer.numSamples == 480 {
           entered.signal()
@@ -235,11 +249,12 @@ final class CoreAudioCaptureTests: XCTestCase, @unchecked Sendable {
 
   private func source(
     _ driver: SilentTapDriver, state: TapTestState = TapTestState(),
+    limits: TapPendingLimits = .core,
     deliver: (@Sendable (CoreAudioCaptureStream, CMSampleBuffer) -> Void)? = nil,
     ended: (@Sendable (CoreAudioCaptureStream, Error) -> Void)? = nil
   ) -> CoreAudioCaptureStream {
     CoreAudioCaptureStream(
-      driver: driver, deliver: deliver ?? { _, _ in state.append("sample") },
+      driver: driver, limits: limits, deliver: deliver ?? { _, _ in state.append("sample") },
       ended: ended ?? { _, _ in state.append("ended") })
   }
 
@@ -548,5 +563,69 @@ final class CoreAudioCaptureTests: XCTestCase, @unchecked Sendable {
       XCTAssertTrue(message.contains("channels=2"))
       XCTAssertTrue(message.contains("hasData=true"))
     }
+  }
+
+  /// 配送待ちの上限を超えた PCM を境に取り直す（受理済みは排出）。上限は時間・バイトで決まる。
+  private func overloadBoundary(
+    limits: TapPendingLimits, frames: Int, count: Int
+  ) async throws -> (accepted: Int, overloaded: Bool) {
+    let driver = SilentTapDriver()
+    let entered = DispatchSemaphore(value: 0)
+    let release = DispatchSemaphore(value: 0)
+    let delivered = Counter()
+    let overloaded = Counter()
+    let stream = source(
+      driver, limits: limits,
+      deliver: { _, buffer in
+        if delivered.increment() == 1 {
+          entered.signal()
+          _ = release.wait(timeout: .now() + 5)
+        }
+      },
+      ended: { _, error in
+        if (error as? CaptureInputFault) == .acquisitionOverload { _ = overloaded.increment() }
+      })
+    try await stream.start()
+    let samples = try (0..<count).map { _ in try sample(frames: frames) }
+    driver.emit(samples[0])
+    XCTAssertEqual(entered.wait(timeout: .now() + 2), .success)
+    for buffer in samples.dropFirst() { driver.emit(buffer) }
+    release.signal()
+    // 受理済みの排出と取り直しの通知が落ち着くまで待つ。
+    var previous = (-1, -1)
+    for _ in 0..<40 {
+      try await Task.sleep(for: .milliseconds(100))
+      let now = (delivered.value, overloaded.value)
+      if now == previous { break }
+      previous = now
+    }
+    try? stream.detach()
+    return (delivered.value, overloaded.value > 0)
+  }
+
+  func testTapPendingLimitIsDecidedByTimeAndBytesNotByAPacketCount() async throws {
+    // 10 ms のパケット。時間の上限 100 ms なら、10 個まで受理して 11 個目で取り直す。
+    let byTime = try await overloadBoundary(
+      limits: TapPendingLimits(nanoseconds: 100_000_000), frames: 480, count: 30)
+    XCTAssertEqual(byTime.accepted, 10)
+    XCTAssertTrue(byTime.overloaded)
+    // 1 パケット 480 フレーム×2ch×4 バイト = 3840 バイト。上限 3840×7 なら 7 個まで。
+    let byBytes = try await overloadBoundary(
+      limits: TapPendingLimits(bytes: 3840 * 7), frames: 480, count: 30)
+    XCTAssertEqual(byBytes.accepted, 7)
+    XCTAssertTrue(byBytes.overloaded)
+  }
+
+  func testDefaultTapLimitsFollowTheSharedAcquisitionWindow() async throws {
+    XCTAssertEqual(CaptureCore.maximumPendingNanoseconds, 20_000_000_000)
+    XCTAssertEqual(CaptureCore.maximumPendingBytes, 16 * 1024 * 1024)
+    XCTAssertEqual(CaptureCore.maximumPendingPackets, 4096)
+    // 以前の固定 64 パケットでは取り直した負荷でも、20 秒ぶん（10 ms のパケット 2000 個）までは待てる。
+    let result = try await overloadBoundary(limits: .core, frames: 480, count: 2100)
+    XCTAssertEqual(result.accepted, 2000)
+    XCTAssertTrue(result.overloaded)
+    let below = try await overloadBoundary(limits: .core, frames: 480, count: 1999)
+    XCTAssertEqual(below.accepted, 1999)
+    XCTAssertFalse(below.overloaded)
   }
 }

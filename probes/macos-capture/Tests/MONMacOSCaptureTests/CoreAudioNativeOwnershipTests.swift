@@ -20,6 +20,30 @@ private final class SilentTapHAL: CoreAudioTapHAL, @unchecked Sendable {
     lock.withLock { catalog = rows }
   }
   var selectedObjects: [AudioObjectID] { lock.withLock { tapped } }
+  private var overloadBlock: (@Sendable () -> Void)?
+  private var overloadObserved: [AudioObjectID] = []
+  private var overloadRemoved = 0
+  func fireOverload(_ times: Int) {
+    let block = lock.withLock { overloadBlock }
+    for _ in 0..<times { block?() }
+  }
+  var overloadDevices: [AudioObjectID] { lock.withLock { overloadObserved } }
+  var overloadRemovals: Int { lock.withLock { overloadRemoved } }
+  func observeProcessorOverload(
+    _ device: AudioObjectID, queue: DispatchQueue, block: @escaping @Sendable () -> Void
+  ) throws -> ProcessorOverloadObservation? {
+    lock.withLock {
+      overloadBlock = block
+      overloadObserved.append(device)
+    }
+    return ProcessorOverloadObservation(device: device, queue: queue, listener: { _, _ in })
+  }
+  func removeProcessorOverloadObservation(_ observation: ProcessorOverloadObservation) {
+    lock.withLock {
+      overloadBlock = nil
+      overloadRemoved += 1
+    }
+  }
   private var outputRunning: Bool?
   private var queriedForOutput: [[AudioObjectID]] = []
   func setOutputRunning(_ value: Bool?) { lock.withLock { outputRunning = value } }
@@ -328,5 +352,26 @@ final class CoreAudioNativeOwnershipTests: XCTestCase, @unchecked Sendable {
       global.outputQueries.allSatisfy { $0 == [21, 22] }, "\(global.outputQueries)")
     try system.stop()
     try system.detach()
+  }
+
+  /// HAL の kAudioDeviceProcessorOverload の通知を数え（IO スレッドでは数えるだけ）、取得の停止で
+  /// 登録を解除する。通知を受ける対象は、タップを含む集約デバイス。
+  func testProcessorOverloadNotificationsAreCountedAndTheObserverIsRemoved() throws {
+    let hal = SilentTapHAL()
+    let driver = NativeCoreAudioCaptureDriver(scope: .system, hal: hal)
+    try driver.start(sample: { _ in }, failure: { _ in })
+    XCTAssertEqual(hal.overloadDevices, [41])
+    XCTAssertEqual(driver.processorOverloads, 0)
+    hal.fireOverload(3)
+    XCTAssertEqual(driver.processorOverloads, 3)
+    DispatchQueue.concurrentPerform(iterations: 8) { _ in hal.fireOverload(100) }
+    XCTAssertEqual(driver.processorOverloads, 803)
+    try driver.stop()
+    XCTAssertEqual(hal.overloadRemovals, 1)
+    XCTAssertEqual(driver.processorOverloads, 803, "the count stays readable after the stop")
+    try driver.detach()
+    // 取得の再開（新しい取得）で数え直す前提のため、停止後の通知は数えない。
+    hal.fireOverload(5)
+    XCTAssertEqual(driver.processorOverloads, 803)
   }
 }

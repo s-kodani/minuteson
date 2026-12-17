@@ -45,3 +45,13 @@ final class LevelLineCapture {
     }
   }
 }
+
+/// 保存先に使える、正規化済みで自分だけが読み書きできる一時ディレクトリ。
+func canonicalTemporaryDirectory() throws -> URL {
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(
+    at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+  let path = try XCTUnwrap(realpath(root.path, nil))
+  defer { free(path) }
+  return URL(fileURLWithPath: String(cString: path), isDirectory: true)
+}
