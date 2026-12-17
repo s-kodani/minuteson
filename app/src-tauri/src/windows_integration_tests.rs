@@ -964,22 +964,25 @@ fn windows_capture_stop_restores_current_audio_without_capture_history() {
         .arg("--until-stopped")
         .arg("--synthetic")
         .arg("--synthetic-clock-cases")
+        .stdout(std::process::Stdio::piped())
         .spawn()
         .unwrap();
+    // The helper publishes live levels as JSON lines on its standard output.
+    let levels = crate::input_levels::LevelFeed::new(&session.id).unwrap();
+    let pumping = {
+        let (feed, stdout) = (levels.clone(), child.stdout.take().unwrap());
+        std::thread::spawn(move || feed.pump(stdout))
+    };
     let start = Instant::now();
     loop {
-        if output.join("input-levels.json").is_file() && output.join("input-status.json").is_file()
-        {
+        if levels.latest().is_ok() && output.join("input-status.json").is_file() {
             break;
         }
         assert!(start.elapsed() < Duration::from_secs(10));
         assert!(child.try_wait().unwrap().is_none());
         std::thread::sleep(Duration::from_millis(25));
     }
-    let mut levels = crate::input_levels::LevelReader::default();
-    assert!(levels
-        .read(&output.canonicalize().unwrap(), &session.id)
-        .is_ok());
+    assert!(levels.latest().is_ok());
     let mut status =
         crate::input_status::StatusReader::pin(&output.canonicalize().unwrap()).unwrap();
     assert!(status.read(&session.id, Some("main")).unwrap().connected());
@@ -998,9 +1001,7 @@ fn windows_capture_stop_restores_current_audio_without_capture_history() {
     });
     let observing = Instant::now();
     while observing.elapsed() < Duration::from_millis(900) {
-        levels
-            .read(&output.canonicalize().unwrap(), &session.id)
-            .unwrap();
+        levels.latest().unwrap();
         assert!(status.read(&session.id, Some("main")).unwrap().connected());
         std::thread::sleep(Duration::from_millis(25));
     }
@@ -1014,6 +1015,9 @@ fn windows_capture_stop_restores_current_audio_without_capture_history() {
         std::thread::sleep(Duration::from_millis(25));
     }
     assert!(child.wait().unwrap().success());
+    pumping.join().unwrap();
+    assert_eq!(levels.counts().rejected, 0);
+    assert!(!output.join("input-levels.json").exists());
     let diagnostic_bytes = fs::read(output.join("capture-clock.json")).unwrap();
     let diagnostic: serde_json::Value = serde_json::from_slice(&diagnostic_bytes).unwrap();
     assert_eq!(diagnostic["state"], "saved");

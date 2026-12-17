@@ -18,10 +18,10 @@ const noSlots:readonly WaveformSlot[]=[];
 function Waveform({input,level,waveform,label}:{input:InputKind;level:VisibleLevel;waveform:WaveformView|null;label:string}){
   const history=useRef(new RecorderWaveformHistory()),head=useRef(new RecorderWaveformHead());
   const [slots,setSlots]=useState(noSlots);
-  // Each telemetry paint delivers new objects, so this also advances the time axis.
+  // Each telemetry paint delivers new objects; the time axis moves only when a publication arrives.
   useEffect(()=>{
     if(waveform)history.current.merge(waveform[input]);
-    const headMs=head.current.read(waveform?.headMs??null,performance.now(),Date.now());
+    const headMs=head.current.read(waveform?.headMs??null);
     setSlots(headMs===null?noSlots:history.current.slots(headMs));
   },[input,level,waveform]);
   // The right-most bin describes the input; without one the live level does.

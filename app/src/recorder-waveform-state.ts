@@ -34,18 +34,15 @@ export class RecorderWaveformHistory {
   }
 }
 
-// The recorder time to draw at each paint. While reads fail it keeps moving from
-// the last publication on this window's clocks (the wall clock also covers sleep),
-// so old bars scroll away from the right edge. A reversed clock drops only this
-// time mapping; the next publication rebuilds it.
+// The recorder time to draw at each paint: the newest publication's own time.
+// While publications stop (the recorder is starved, or reads fail) it stays where
+// it was instead of running on this window's clocks, so the bars hold still
+// rather than scrolling away from the right edge; the next publication moves it
+// straight to the present and fills the bins in between.
 export class RecorderWaveformHead {
-  private anchor:{headMs:number;mono:number;wall:number}|null=null;
-  private clock={mono:0,wall:0};
-  read(headMs:number|null,mono:number,wall:number):number|null{
-    if(headMs!==null)this.anchor={headMs,mono,wall};
-    else if(!(mono>=this.clock.mono&&wall>=this.clock.wall))this.anchor=null;
-    this.clock={mono,wall};
-    const anchor=this.anchor;
-    return anchor&&anchor.headMs+Math.max(mono-anchor.mono,wall-anchor.wall);
+  private headMs:number|null=null;
+  read(headMs:number|null):number|null{
+    if(headMs!==null)this.headMs=headMs;
+    return this.headMs;
   }
 }

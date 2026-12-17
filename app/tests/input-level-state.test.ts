@@ -96,16 +96,21 @@ test("impossible waveform shapes reject the whole publication",()=>{
 test("recorder time lagging behind the confirmed bins is not an error",()=>{
   assert.equal(checkedInputLevels({...report(),waveform:{...wave(),elapsedMs:0}},id).waveform?.elapsedMs,0);
 });
-test("the waveform head advances with publication age and local time",()=>{
+test("the waveform head is the publication's own recorder time and never runs on local time",()=>{
   const s=new InputLevelSession();s.reset(id);
   assert.equal(s.read(50).waveform,null);
   s.accept(report(),100);
-  assert.deepEqual(s.read(100).waveform,{headMs:5030,microphone:wave().microphone,system:wave().system});
-  assert.equal(s.read(600).waveform?.headMs,5530);
+  assert.deepEqual(s.read(100).waveform,{headMs:5000,microphone:wave().microphone,system:wave().system});
+  // A silent recorder: neither the passing time nor the growing age moves it.
+  assert.equal(s.read(600).waveform?.headMs,5000);
   // The native reader reports the same publication as older.
   s.accept({...report(),reportAgeMs:900},700);
-  assert.equal(s.read(700).waveform?.headMs,5900);
+  assert.equal(s.read(700).waveform?.headMs,5000);
+  assert.equal(s.read(60_000).waveform?.headMs,5000);
   assert.equal(s.read(650).waveform,null,"a reversed screen clock kept its time mapping");
-  s.reset(id);s.accept({...report(),revision:2,waveform:null},800);
+  s.reset(id);s.accept(report(),100);s.accept({...report(),revision:2,waveform:null},800);
   assert.equal(s.read(900).waveform,null);
+  // The next publication moves the head straight to the present.
+  s.reset(id);s.accept(report(),100);s.accept({...report(),revision:2,waveform:{...wave(),elapsedMs:65_000}},200);
+  assert.equal(s.read(300).waveform?.headMs,65_000);
 });

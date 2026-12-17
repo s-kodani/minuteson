@@ -1,9 +1,10 @@
 use crate::capture_scope::CaptureScope;
+use mon_media::input_levels::LevelFeed;
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 fn recording_command(
     binary: &Path,
@@ -34,7 +35,9 @@ fn recording_command(
         .arg("--parent-pid")
         .arg(parent_pid.to_string())
         .arg("--until-stopped")
-        .stdout(Stdio::null())
+        // The helper publishes live levels as JSON lines on stdout; spawn()
+        // owns the reader. Nothing else may use this stream.
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if let Some(uid) = microphone_uid {
         command.arg("--microphone-uid").arg(uid);
@@ -52,6 +55,8 @@ fn recording_command(
 
 pub struct SpawnedCapture {
     pub child: Child,
+    /// The newest live levels the helper published on its standard output.
+    pub levels: Arc<LevelFeed>,
     #[cfg(windows)]
     pub job: mon_native::windows_job::Job,
 }
@@ -62,7 +67,7 @@ pub fn spawn(
     microphone_uid: Option<&str>,
     scope: &CaptureScope,
     session_id: &str,
-    report_diagnostic: impl Fn(&str) + Send + 'static,
+    report_diagnostic: impl Fn(&str) + Send + Sync + 'static,
 ) -> Result<SpawnedCapture, String> {
     let mut command = recording_command(
         binary,
@@ -73,6 +78,8 @@ pub fn spawn(
         session_id,
     )?;
     command.arg("--generation-lease");
+    let levels = LevelFeed::new(session_id)?;
+    let report_diagnostic = Arc::new(report_diagnostic);
     #[cfg(windows)]
     let job = {
         use std::os::windows::process::CommandExt;
@@ -82,7 +89,29 @@ pub fn spawn(
         mon_native::windows_job::Job::new().map_err(|e| e.to_string())?
     };
     let mut child = command.spawn().map_err(|error| error.to_string())?;
+    if let Some(stdout) = child.stdout.take() {
+        let feed = levels.clone();
+        let report = report_diagnostic.clone();
+        let reader = std::thread::Builder::new()
+            .name("mon-capture-levels".into())
+            .spawn(move || {
+                feed.pump(stdout);
+                let counts = feed.counts();
+                if counts.rejected != 0 {
+                    report(&format!(
+                        "mon_capture_levels: rejected={} ignored={}",
+                        counts.rejected, counts.ignored
+                    ));
+                }
+            });
+        if let Err(error) = reader {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error.to_string());
+        }
+    }
     if let Some(stderr) = child.stderr.take() {
+        let report_diagnostic = report_diagnostic.clone();
         std::thread::spawn(move || {
             use std::io::BufRead;
             let mut input = std::io::BufReader::new(stderr);
@@ -116,6 +145,7 @@ pub fn spawn(
     }
     Ok(SpawnedCapture {
         child,
+        levels,
         #[cfg(windows)]
         job,
     })
