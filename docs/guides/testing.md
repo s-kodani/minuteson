@@ -89,6 +89,8 @@ python3 tools/mon_llama_runtime_check.py --metal --report output/rust-tests/llam
 
 macOSの準備には`python3 tools/mon_inference_runtime.py`、Windowsの準備には[Windowsビルド手順](build-windows.md)を使います。通常の検査はCPUを使い、Metalの追加検査はGPUへのレイヤー配置をログでも要求します。実マイク・利用中DB・会議音声は使用しません。固定資材の取得には数GiBのネットワーク・空き容量が必要です。`--models-dir`で同じIDの`.gguf`を渡す場合も容量とSHAを照合します。
 
+固定資材の取得（`tools/mon_windows_parity_assets.py`の`acquire`）は、名前の解決失敗・接続の切断・タイムアウト・HTTP 408/425/429/5xxに限り、5秒・15秒・45秒の待ちを置いて最大3回再試行します。再試行は最初からの取得で、失敗した試行の受信量も同じ予算と台帳に数えます。チェックサム・サイズ・予算超過、HTTPSでないURL、証明書の検証失敗、その他の4xxとローカルのI/O失敗は再試行しません。
+
 専用の`.cache/llama-runtime-check`へ取得するモデルデータはActionsのキャッシュと成果物へアップロードしません。2モデルの合計は約4.88 GiBで、初回取得と推論の時間を分けて確認します。同じ代表モデルの準備中は、同一archiveを開いたまま照合・展開を共有します。取り出す各ファイルのサイズ・SHA検査は省略せず、次のモデルではarchiveを再照合します。
 
 JSONには既存の`directSeconds`・`residentThreeRequestsSeconds`に加え、`preparationSeconds`、取得・照合・展開・直接実行・常駐実行の`phaseSeconds`、モデルごとの`totalSeconds`、検査全体の`runTotalSeconds`を記録します。取得には台帳更新などの小さな付随処理もあり、その時間は`acquisitionOverhead`です。`preparationSeconds`は準備全体の時間なので、内訳の`phaseSeconds`へ重ねて加算しません。途中失敗やtimeoutでも、それまでの結果、失敗した`stage`、終了状態を保存します。workerやcatalogを読めない初期段階の失敗は`choice: null`の記録となります。
