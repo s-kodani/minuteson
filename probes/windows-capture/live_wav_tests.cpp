@@ -1265,6 +1265,46 @@ static void slow_control_turns_do_not_fall_further_behind(){
   }
 }
 
+// A recording's first PC packets sit in the converter before it hands anything
+// over, so the input has no normalized end yet. That is not idleness since the
+// epoch: flushing the converter after the first packet restarts it and writes
+// one frame more than the same packets yield without the flush.
+static std::uint64_t pc_frames_after_first_packets(bool control_turn_after_first){
+  Directory directory;auto pending=std::make_shared<product::StoragePending>();
+  auto recording=std::make_shared<product::LiveWav>(directory.path,recording_owner,pending);
+  product::Lane pc(directory.path/L"system.wav",2);
+  pc.wav=std::make_unique<product::WavInput>(pc.path,1,2,recording);
+  product::PreparedInput ready;ready.matching_position_rate=true;ready.reader=std::make_unique<ManualWavReader>();
+  pc.adopt(std::move(ready));
+  product::QuietFrontier quiet;
+  constexpr std::uint64_t origin=100000000ULL;
+  // A first packet shorter than the converter's filter half-width, then 10 ms ones.
+  // Whole 16 kHz frames per packet differ, so a restart shows in the total.
+  constexpr std::uint32_t first_frames=31;
+  const std::vector<float> pcm(481*2,0.5f);
+  auto end=origin;
+  for(unsigned packet=0;packet<30;++packet){
+    const std::uint32_t count=packet==0?first_frames:packet==29?481:480;
+    const auto start=end;end=start+std::uint64_t(count)*10000000/48000;
+    pc.wav->append(pcm.data(),count,start,end,false,0);
+    pc.measured=end;
+    if(packet==0)require(pc.wav->normalized_through()==0,"the first packet already produced PCM");
+    // The queue is empty and its acquisition has seen the capture clock past the packet.
+    pc.reader->queue.observe(end);
+    if(control_turn_after_first&&packet==0)
+      product::advance_frontier(*recording,pc,1,end,end,quiet);
+  }
+  pc.wav->finish();
+  return pc.wav->frames;
+}
+
+static void first_pc_packets_are_not_flushed_as_idle_audio(){
+  const auto without=pc_frames_after_first_packets(false);
+  const auto with=pc_frames_after_first_packets(true);
+  require(without>0,"the control run produced no PC audio");
+  require(with==without,"a control turn after the first PC packet flushed and restarted the converter");
+}
+
 int wmain(int argc,wchar_t** argv){try{
   if(argc==3&&std::wstring_view(argv[1])==L"--pressure-fixtures"){
     const fs::path fixtures=argv[2];
@@ -1338,6 +1378,7 @@ int wmain(int argc,wchar_t** argv){try{
   extending_quiet_leaves_wav_and_receipts_unchanged();
   stalled_storage_does_not_hold_back_the_waveform();
   pc_silence_does_not_hold_the_waveform_past_the_display_delay();
+  first_pc_packets_are_not_flushed_as_idle_audio();
   slow_control_turns_do_not_fall_further_behind();
   pc_audio_discarded_for_its_clock_never_extends_quiet();
   pc_audio_behind_the_mixed_frontier_never_extends_quiet();

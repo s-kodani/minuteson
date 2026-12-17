@@ -323,7 +323,7 @@ class WavInput {
   std::unique_ptr<VoicePCM> converter_;
   Handle test_file_;
   std::uint64_t epoch_=0,submitted_=0,source_base_=0,converted_=0;
-  std::int64_t last_end_=0;
+  std::int64_t last_end_=0,received_end_=0;
   bool boundary_=false;
   bool storage_gap_=false;
   PacketClock clock_;
@@ -371,6 +371,7 @@ class WavInput {
     if(boundary){drain_converter();boundary_=true;++epoch_;}
     if(!converter_){converter_=std::make_unique<VoicePCM>(48000,channels_);source_base_=source_end>=count?source_end-count:0;converted_=0;}
     submitted_=source_end;
+    received_end_=static_cast<std::int64_t>(end*100);
     // Keep the PacketClock's measured 100 ns boundaries. Reconstructing an
     // exact frame-duration nanosecond end can extend a fractional 48 kHz
     // packet past the next mapped start when a boundary drains the converter.
@@ -379,6 +380,9 @@ class WavInput {
   }
   void finish(){drain_converter();if(test_file_.value!=INVALID_HANDLE_VALUE){auto h=VoicePCM::wave_header(frames);LARGE_INTEGER zero{};if(!SetFilePointerEx(test_file_.value,zero,nullptr,FILE_BEGIN))throw std::runtime_error("テストWAVの確定位置が不正です");write_all(test_file_.value,h.data(),h.size());if(!capture_flush(test_file_.value,"test_wav_sync"))throw std::runtime_error("テストWAVを同期できません");CloseHandle(test_file_.value);test_file_.value=INVALID_HANDLE_VALUE;}}
   std::int64_t normalized_through()const{return last_end_;}
+  // Where the newest packet handed to this input ends on the capture clock, even
+  // while the converter still holds it back (its first output comes after a halo).
+  std::int64_t received_through()const{return received_end_;}
   std::uint64_t minimum_start_100ns()const{
     const auto through=std::max(last_end_,recording_?recording_->mixed_through():std::int64_t(0));
     return static_cast<std::uint64_t>(through/100+(through%100!=0));

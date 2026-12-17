@@ -20,6 +20,10 @@ int main(){
     if(packet.system_connected){require(i==120);++system_connections;}
   }
   require(recovery.finished()&&mic_losses==1&&mic_connections==1&&system_losses==1&&system_connections==1);
+  // The strict frame-count scenario must not depend on how long the control thread took.
+  SyntheticDriver prompt({"endpoint-continuity"}),slow({"endpoint-continuity"});
+  for(std::uint64_t i=0;i<500;++i)
+    require(prompt.next(start,0).arrival==slow.next(start,start+600000000ULL).arrival);
   SyntheticDriver switches({"device-switch-stop"});
   unsigned losses=0,connections=0;
   for(std::uint64_t i=0;i<500;++i){
