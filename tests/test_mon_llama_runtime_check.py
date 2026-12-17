@@ -1,13 +1,17 @@
 import hashlib
 import io
+import http.client
 import json
 from pathlib import Path
 import stat
 import sys
 import subprocess
 import tarfile
+import socket
+import ssl
 import tempfile
 import unittest
+import urllib.error
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -92,14 +96,158 @@ class AcquisitionTimingTests(unittest.TestCase):
             response = Mock()
             response.__enter__ = Mock(return_value=response)
             response.__exit__ = Mock(return_value=False)
-            response.read.side_effect = [b'part', OSError('connection lost')]
+            response.read.side_effect = [b'part', OSError('disk failure')]
             with patch.object(assets.urllib.request, 'urlopen', return_value=response), \
                     patch.object(assets.time, 'monotonic', side_effect=[10.0, 12.0]), \
-                    self.assertRaisesRegex(OSError, 'connection lost'):
+                    self.assertRaisesRegex(OSError, 'disk failure'):
                 fetch.acquire('https://example.invalid/model', 20, '0' * 64)
             self.assertEqual(fetch.ledger['downloadedBytes'], 4)
             self.assertEqual(fetch.ledger['attempts'][0]['state'], 'failed')
             self.assertEqual(fetch.timings['downloadSeconds'], 2.0)
+
+
+class BrokenResponse(io.BytesIO):
+    """Delivers its bytes (honouring the read size), then loses the connection."""
+    def __init__(self, data, error):
+        super().__init__(data)
+        self.error = error
+
+    def read(self, size=-1):
+        data = super().read(size)
+        if not data:
+            raise self.error
+        return data
+
+
+def broken_response(data, error):
+    return BrokenResponse(data, error)
+
+
+class AcquisitionRetryTests(unittest.TestCase):
+    URL = 'https://example.invalid/model'
+    DATA = b'synthetic model'
+    DIGEST = hashlib.sha256(DATA).hexdigest()
+
+    def fetch(self, root, budget=1000, delays=(5, 15, 45)):
+        self.sleeps = []
+        return assets.Fetch(budget, base=root, retry_delays=delays, sleep=self.sleeps.append)
+
+    def test_each_transient_failure_is_retried_until_the_input_verifies(self):
+        failures = (
+            urllib.error.URLError(socket.gaierror(8, 'nodename nor servname provided, or not known')),
+            urllib.error.URLError(OSError(101, 'Network is unreachable')),
+            urllib.error.HTTPError(self.URL, 503, 'Service Unavailable', {}, None),
+            urllib.error.HTTPError(self.URL, 429, 'Too Many Requests', {}, None),
+            TimeoutError('timed out'),
+            ConnectionResetError('reset'),
+            http.client.RemoteDisconnected('closed'),
+        )
+        for failure in failures:
+            with self.subTest(failure=repr(failure)), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                fetch = self.fetch(root)
+                with patch.object(assets.urllib.request, 'urlopen',
+                                  side_effect=[failure, io.BytesIO(self.DATA)]) as opened:
+                    path = fetch.acquire(self.URL, len(self.DATA), self.DIGEST)
+                self.assertEqual(opened.call_count, 2)
+                self.assertEqual(self.sleeps, [5])
+                self.assertEqual(path.read_bytes(), self.DATA)
+                self.assertEqual([a['state'] for a in fetch.ledger['attempts']], ['failed', 'verified'])
+                self.assertFalse(path.with_suffix('.partial').exists())
+
+    def test_a_connection_lost_midway_restarts_from_empty_and_counts_every_byte(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            fetch = self.fetch(root)
+            dropped = broken_response(b'synthetic', http.client.IncompleteRead(b'', 6))
+            with patch.object(assets.urllib.request, 'urlopen', side_effect=[dropped, io.BytesIO(self.DATA)]):
+                path = fetch.acquire(self.URL, len(self.DATA), self.DIGEST)
+            self.assertEqual(path.read_bytes(), self.DATA)
+            self.assertEqual(fetch.ledger['downloadedBytes'], 9 + len(self.DATA))
+            saved = json.loads((root / 'download-ledger.json').read_text())
+            self.assertEqual(saved['downloadedBytes'], 9 + len(self.DATA))
+            self.assertEqual([a['receivedBytes'] for a in saved['attempts']], [9, len(self.DATA)])
+            self.assertEqual([a['state'] for a in saved['attempts']], ['failed', 'verified'])
+            self.assertFalse(list(root.rglob('*.pending')))
+
+    def test_retries_stop_at_the_limit_and_raise_the_last_error(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            fetch = self.fetch(Path(temporary))
+            error = urllib.error.URLError(socket.gaierror(8, 'nodename nor servname provided, or not known'))
+            with patch.object(assets.urllib.request, 'urlopen', side_effect=error) as opened, \
+                    self.assertRaises(urllib.error.URLError):
+                fetch.acquire(self.URL, len(self.DATA), self.DIGEST)
+            self.assertEqual(opened.call_count, 4)
+            self.assertEqual(self.sleeps, [5, 15, 45])
+            self.assertEqual([a['state'] for a in fetch.ledger['attempts']], ['failed'] * 4)
+
+    def test_failures_that_retrying_cannot_fix_are_raised_at_once(self):
+        permanent = (
+            urllib.error.HTTPError(self.URL, 404, 'Not Found', {}, None),
+            urllib.error.HTTPError(self.URL, 403, 'Forbidden', {}, None),
+            urllib.error.URLError(ssl.SSLCertVerificationError('certificate verify failed')),
+            ssl.SSLCertVerificationError('certificate verify failed'),
+            OSError(28, 'No space left on device'),
+            PermissionError('denied'),
+        )
+        for failure in permanent:
+            with self.subTest(failure=repr(failure)), tempfile.TemporaryDirectory() as temporary:
+                fetch = self.fetch(Path(temporary))
+                with patch.object(assets.urllib.request, 'urlopen', side_effect=failure) as opened, \
+                        self.assertRaises(type(failure)):
+                    fetch.acquire(self.URL, len(self.DATA), self.DIGEST)
+                self.assertEqual(opened.call_count, 1)
+                self.assertEqual(self.sleeps, [])
+
+    def test_checksum_size_and_budget_failures_are_never_retried(self):
+        cases = (
+            ('checksum', io.BytesIO(b'tampered bytes'), len(b'tampered bytes'), self.DIGEST, 1000, 'checksum mismatch'),
+            ('short', io.BytesIO(b'short'), len(self.DATA), self.DIGEST, 1000, 'checksum mismatch'),
+            ('oversize', io.BytesIO(self.DATA + b'extra'), len(self.DATA), self.DIGEST, 1000, 'expected size'),
+            ('budget', io.BytesIO(self.DATA), len(self.DATA), self.DIGEST, 4, 'budget exhausted'),
+        )
+        for name, body, size, digest, budget, message in cases:
+            with self.subTest(name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                fetch = self.fetch(root, budget)
+                with patch.object(assets.urllib.request, 'urlopen', return_value=body) as opened, \
+                        self.assertRaisesRegex(ValueError, message):
+                    fetch.acquire(self.URL, size, digest)
+                self.assertEqual(opened.call_count, 1)
+                self.assertEqual(self.sleeps, [])
+                self.assertFalse((root / 'assets' / digest).exists())
+                self.assertEqual(fetch.ledger['attempts'][0]['state'], 'failed')
+
+    def test_a_plain_http_url_is_rejected_before_any_request(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            fetch = self.fetch(Path(temporary))
+            with patch.object(assets.urllib.request, 'urlopen') as opened, self.assertRaisesRegex(ValueError, 'HTTPS'):
+                fetch.acquire('http://example.invalid/model', len(self.DATA), self.DIGEST)
+            opened.assert_not_called()
+            self.assertEqual(fetch.ledger['attempts'], [])
+
+    def test_retries_share_the_one_budget_and_stop_when_it_is_used_up(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            fetch = self.fetch(Path(temporary), budget=12)
+            responses = [broken_response(b'12345678', ConnectionResetError('reset')) for _ in range(2)]
+            with patch.object(assets.urllib.request, 'urlopen', side_effect=responses), \
+                    self.assertRaisesRegex(ValueError, 'budget exhausted'):
+                fetch.acquire(self.URL, len(self.DATA), self.DIGEST)
+            self.assertEqual(fetch.ledger['downloadedBytes'], 12)
+            self.assertEqual(self.sleeps, [5])
+
+    def test_a_verified_download_is_reused_without_a_request_or_wait(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            fetch = self.fetch(Path(temporary))
+            with patch.object(assets.urllib.request, 'urlopen', return_value=io.BytesIO(self.DATA)):
+                path = fetch.acquire(self.URL, len(self.DATA), self.DIGEST)
+            with patch.object(assets.urllib.request, 'urlopen', side_effect=AssertionError('unexpected network')):
+                self.assertEqual(fetch.acquire(self.URL, len(self.DATA), self.DIGEST), path)
+            self.assertEqual(self.sleeps, [])
+
+    def test_the_default_wait_is_bounded(self):
+        self.assertEqual(assets.RETRY_DELAYS, (5, 15, 45))
+        self.assertLessEqual(sum(assets.RETRY_DELAYS), 120)
 
 
 class NativeArchiveTests(unittest.TestCase):

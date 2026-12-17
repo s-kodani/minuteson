@@ -5,9 +5,14 @@ settings are opened. Hash-verified existing model bytes are reused in place.
 import argparse
 from contextlib import contextmanager
 import hashlib
+import http.client
 import json
 from pathlib import Path
+import socket
+import ssl
+import sys
 import tarfile
+import urllib.error
 import urllib.request
 import zipfile
 import time
@@ -18,6 +23,21 @@ LEDGER=BASE/'download-ledger.json'
 
 def sha(path):
     with path.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
+
+# Waits (seconds) before each retry of one input: three retries, 65 s at most.
+RETRY_DELAYS=(5,15,45)
+
+def transient(error):
+    """True only for failures that a later identical request can plausibly fix:
+    timeouts, dropped or refused connections, unresolved names and server-side
+    (5xx, 408, 425, 429) answers. Integrity, size, budget, URL-policy, TLS
+    certificate, other client-side HTTP and local I/O errors are never retried."""
+    if isinstance(error,urllib.error.HTTPError):return error.code in (408,425,429) or error.code>=500
+    # urlopen raises URLError only while connecting (name lookup, refused or
+    # unreachable network, TLS handshake); a bad certificate will not fix itself.
+    if isinstance(error,urllib.error.URLError):return not isinstance(error.reason,ssl.SSLCertVerificationError)
+    if isinstance(error,ssl.SSLCertVerificationError):return False
+    return isinstance(error,(socket.timeout,TimeoutError,ConnectionError,socket.gaierror,ssl.SSLError,http.client.IncompleteRead,http.client.RemoteDisconnected))
 
 def save(path,value):
     path.parent.mkdir(parents=True,exist_ok=True)
@@ -32,8 +52,9 @@ def save(path,value):
             time.sleep(0.02)
 
 class Fetch:
-    def __init__(self,budget,base=None):
+    def __init__(self,budget,base=None,retry_delays=RETRY_DELAYS,sleep=time.sleep):
         self.limit=budget
+        self.retry_delays=tuple(retry_delays);self.sleep=sleep
         self.timings = {'downloadSeconds': 0.0, 'verificationSeconds': 0.0}
         self.base=BASE if base is None else Path(base)
         self.ledger_path=LEDGER if base is None else self.base/'download-ledger.json'
@@ -60,6 +81,18 @@ class Fetch:
         for p in candidates:
             if p.is_file() and p.stat().st_size==size and self.verified_hash(p)==digest:return p
         target.parent.mkdir(parents=True,exist_ok=True)
+        # Every request is a separate ledger attempt: bytes of a failed try still
+        # count against the budget, and the partial file restarts from empty.
+        delays=iter(self.retry_delays)
+        while True:
+            try:return self.download(url,size,digest,target)
+            except Exception as error:
+                delay=next(delays,None)
+                if delay is None or not transient(error):raise
+                print('Transient network failure ('+type(error).__name__+': '+str(error)+'); retrying in',delay,'s',file=sys.stderr,flush=True)
+                self.sleep(delay)
+
+    def download(self,url,size,digest,target):
         pending=target.with_suffix('.partial')
         attempt=dict(url=url,expectedBytes=size,receivedBytes=0,state='running')
         self.ledger['attempts'].append(attempt);save(self.ledger_path,self.ledger)
