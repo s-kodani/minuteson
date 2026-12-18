@@ -55,6 +55,8 @@ final class MicrophoneRecorder: @unchecked Sendable {
   private let makeEngine: @Sendable () throws -> any MicrophoneCaptureEngine
   private let devices: @Sendable () throws -> CaptureInputDevices
   private let permission: @Sendable () -> AVAuthorizationStatus
+  /// 制御ループの heartbeat（`maintain`）が読む権限。開始時の確認とは別に、保持した値を使える。
+  private let heartbeatPermission: @Sendable () -> AVAuthorizationStatus
   private let requestPermission: @Sendable () async -> Bool
   private let rawSegments: RawRecordingSegments?
   private var recordingFinalizationAttempted = false
@@ -88,7 +90,8 @@ final class MicrophoneRecorder: @unchecked Sendable {
     },
     requestPermission: @escaping @Sendable () async -> Bool = {
       await AVCaptureDevice.requestAccess(for: .audio)
-    }
+    },
+    heartbeatPermission: (@Sendable () -> AVAuthorizationStatus)? = nil
   ) {
     self.outputURL = outputURL
     self.clock = clock
@@ -106,6 +109,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
     self.devices = devices
     self.permission = permission
     self.requestPermission = requestPermission
+    self.heartbeatPermission = heartbeatPermission ?? permission
     stats.clockCapacity = rawSegments == nil ? 1024 : CapturedClockMap.maximumTrackSegments
   }
 
@@ -842,7 +846,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
     // fail/verify contract; only an active production recording retries inputs.
     if lock.withLock({ recovery?.uid == nil }), mayContinue(), clock != nil, testWindow == nil,
       lock.withLock({ !stopped && !initialPreparationCancelled && !initialPreparationPending }),
-      permission() == .authorized
+      heartbeatPermission() == .authorized
     {
       // No device metadata was available at explicit start. Discovery may
       // recover, but this heartbeat must never request OS permission.
@@ -876,7 +880,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
       suspend("metadata_unavailable", unavailable: true)
       return
     }
-    guard report.microphonePermission == "authorized", permission() == .authorized else {
+    guard report.microphonePermission == "authorized", heartbeatPermission() == .authorized else {
       suspend("permission_unavailable", unavailable: true)
       return
     }
