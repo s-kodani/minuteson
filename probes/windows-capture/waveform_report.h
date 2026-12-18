@@ -33,12 +33,18 @@ inline Json system_level_with_quiet(Json level,const MonWaveformSnapshot* snapsh
 }
 // The complete input-levels publication (one line on stdout). Without a snapshot (the
 // five-second test, or before the mixer origin) there is no waveform or quiet.
+// `checkpoints` is the number of WAV checkpoints already published (single-wav.json
+// replaced); the app verifies new ones when it grows. It is omitted for a
+// recording that has no single WAV (the five-second test).
 inline Json input_levels_json(const std::string& owner,std::uint64_t revision,Json microphone,Json system,
-    bool system_connected,const std::optional<MonWaveformSnapshot>& snapshot,std::uint64_t now_ns) {
+    bool system_connected,const std::optional<MonWaveformSnapshot>& snapshot,std::uint64_t now_ns,
+    std::optional<std::uint32_t> checkpoints=std::nullopt) {
   const auto* bins=snapshot?&*snapshot:nullptr;
-  return Json{{"schemaVersion",2},{"ownerId",owner},{"revision",revision},{"microphone",std::move(microphone)},
+  Json line{{"schemaVersion",2},{"ownerId",owner},{"revision",revision},{"microphone",std::move(microphone)},
     {"system",system_level_with_quiet(std::move(system),bins,now_ns,system_connected)},
     {"waveform",bins?waveform_json(*bins,now_ns):Json(nullptr)}};
+  if(checkpoints)line["checkpoints"]=*checkpoints;
+  return line;
 }
 // A quiet advance covers everything since the previous frontier. It is claimed
 // only when that frontier already saw the same live connection generation, so

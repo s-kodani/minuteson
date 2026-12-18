@@ -8,10 +8,11 @@ async (page, capturePath=path=>`output/recorder-panel-ui/${path}`, detailUI) => 
   await page.setViewportSize({width:227,height:101});
   await page.goto("http://127.0.0.1:1420/?window=recorder");
   await page.waitForFunction(()=>!!window.closeFixture);
+  // The displays refresh every 250 ms (DISPLAY_INTERVAL_MS): each step advances one refresh, and expiry (1000 ms) is crossed by a refresh strictly after it.
   const report=async(microphone,system,waveform=null)=>{await page.evaluate(([microphone,system,waveform])=>{
     const f=window.closeFixture,track=peak=>typeof peak==="string"?{state:peak,windowFrames:null,ageMs:null,rms:null,peak:null}:{state:"measured",windowFrames:4800,ageMs:0,rms:peak/2,peak};
     f.inputLevels={schemaVersion:2,ownerId:f.recording.sessionId,revision:(f.inputLevels?.revision??0)+1,reportAgeMs:0,microphone:track(microphone),system:track(system),waveform};
-  },[microphone,system,waveform]);await page.clock.runFor(100);};
+  },[microphone,system,waveform]);await page.clock.runFor(250);};
   // Saved-audio bins ending at bin `last`, published at the recorder time where
   // `last` is the right-most slot (one second display delay).
   const saved=(last,microphone,system)=>({binMs:250,elapsedMs:(last+1)*250+1000,microphone:{firstBin:last+1-microphone.length,bins:microphone},system:{firstBin:last+1-system.length,bins:system}});
@@ -53,7 +54,7 @@ async (page, capturePath=path=>`output/recorder-panel-ui/${path}`, detailUI) => 
   check(!(await page.locator('.mini-shell').innerText()).match(/要対応|マイク|PC音声|録音中|未受信|確認不可/),"absent PC signal added unwanted text");
   check(await page.getByRole('img',{name:'マイク',exact:true}).count()===1&&await page.getByRole('img',{name:'PC音声',exact:true}).count()===1,"source icons lost accessible names");
   results.push("a missing PC signal stays blank without hiding its accessible icon");
-  await page.clock.runFor(1100);await states("stale","waiting");
+  await page.clock.runFor(1250);await states("stale","waiting");
   // Nothing is drawn that was not received: with no new publication the bars hold still instead of scrolling away on a local clock.
   check(await bars("microphone").count()===4&&await rightEdge("microphone")===254&&await rightEdge("system")===246,"expired telemetry erased prior bars or moved them without new data");
   check(await title("microphone")==="マイク：更新なし","expired telemetry was still described as input");
@@ -102,14 +103,14 @@ async (page, capturePath=path=>`output/recorder-panel-ui/${path}`, detailUI) => 
     await page.screenshot({path:capturePath(`mini-panel-quiet-${theme}.png`)});
   }
   results.push("PC audio without playback fills the whole window with flat bars in both themes");
-  await page.evaluate(()=>{window.closeFixture.failInputLevels=true;});await page.clock.runFor(100);await states("unavailable","unavailable");
+  await page.evaluate(()=>{window.closeFixture.failInputLevels=true;});await page.clock.runFor(250);await states("unavailable","unavailable");
   check(await bars("microphone").count()>0&&await bars("system").count()>0,"a failed level read cleared saved-audio history");
   const heldEdges=[await rightEdge("microphone"),await rightEdge("system")];
   await page.clock.runFor(2000);
   check(await rightEdge("microphone")===heldEdges[0]&&await rightEdge("system")===heldEdges[1],"failed level reads moved the bars on this window's clock");
   await page.evaluate(()=>{window.closeFixture.failInputLevels=false;});await page.clock.runFor(500);await states("measured","quiet");await lineCounts(64,64);
   results.push("failed reads hold the history still; the next publications move it to the present and fill the whole gap");
-  await page.evaluate(()=>{clearInterval(window.miniWaveformFixtureTimer);window.closeFixture.failInputLevels=true;});await page.clock.runFor(100);await states("unavailable","unavailable");
+  await page.evaluate(()=>{clearInterval(window.miniWaveformFixtureTimer);window.closeFixture.failInputLevels=true;});await page.clock.runFor(250);await states("unavailable","unavailable");
   // A lasting read failure draws nothing new: the last received bars stay as they were, however long it lasts.
   const heldCounts=[await bars("microphone").count(),await bars("system").count()];
   await page.clock.runFor(18000);
@@ -119,7 +120,7 @@ async (page, capturePath=path=>`output/recorder-panel-ui/${path}`, detailUI) => 
   await page.locator('.mini-stop').waitFor({state:"detached"});
   await page.clock.runFor(16);await states("unavailable","unavailable");
   const reads=await page.evaluate(()=>window.closeFixture.calls.filter(c=>c.command==="get_recording_levels").length);
-  await page.clock.runFor(250);
+  await page.clock.runFor(500);
   check(await page.evaluate(()=>window.closeFixture.calls.filter(c=>c.command==="get_recording_levels").length)===reads,"stopping kept polling audio");
   results.push("stopping clears signals and stops telemetry polling");
   return {passed:results.length,results,nativeRecording:false};

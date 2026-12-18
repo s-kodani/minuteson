@@ -16,6 +16,7 @@
 #include <cstring>
 #include <bcrypt.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
 #include <set>
@@ -142,6 +143,7 @@ Json microphone_selection_status(const std::string& owner,std::uint64_t revision
 PreparedInput prepare_input(bool microphone,const std::string& uid,DWORD selected_pid,const Json& identity,NativePreparation::Cancellation cancelled){
   PreparedInput result;
   std::shared_ptr<EndpointLifetime> lifetime;
+  std::function<ComPtr<IAudioClient>()> activate;
   auto current=[&]{
     if(cancelled())throw InputFailure(E_ABORT,"obsolete WASAPI preparation");
     if(lifetime)lifetime->require_current();
@@ -158,13 +160,14 @@ PreparedInput prepare_input(bool microphone,const std::string& uid,DWORD selecte
     lifetime=std::make_shared<EndpointLifetime>(e,wide(result.choice.uid));
     current();
     acquisition(e->GetDevice(wide(result.choice.uid).c_str(),&device),"get selected microphone");
-    acquisition(device->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,reinterpret_cast<void**>(result.client.GetAddressOf())),"activate WASAPI microphone");
+    activate=[device]{ComPtr<IAudioClient> client;acquisition(device->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,reinterpret_cast<void**>(client.GetAddressOf())),"activate WASAPI microphone");return client;};
   }else{
     if(selected_pid&&process_identity(selected_pid)!=identity)throw InputFailure(E_FAIL,"selected application identity changed");
     // Selected-app capture never falls back to global endpoint loopback.
     // The worker retains an unfinished native activation even after UI timeout.
-    result.client=activate_process_loopback(selected_pid,false,INFINITE);
+    activate=[selected_pid]{return activate_process_loopback(selected_pid,false,INFINITE);};
   }
+  result.client=activate();
   current();
   WAVEFORMATEX* mix=nullptr;
   result.matching_position_rate=SUCCEEDED(result.client->GetMixFormat(&mix))&&mix&&mix->nSamplesPerSec==48000;
@@ -173,8 +176,17 @@ PreparedInput prepare_input(bool microphone,const std::string& uid,DWORD selecte
   current();
   const UINT32 channels=microphone?1:2;
   WAVEFORMATEX format={};format.wFormatTag=WAVE_FORMAT_IEEE_FLOAT;format.nChannels=WORD(channels);format.nSamplesPerSec=48000;format.wBitsPerSample=32;format.nBlockAlign=WORD(channels*4);format.nAvgBytesPerSec=48000*format.nBlockAlign;
-  acquisition(result.client->Initialize(AUDCLNT_SHAREMODE_SHARED,AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM|AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY|(microphone?0:AUDCLNT_STREAMFLAGS_LOOPBACK),5000000,0,&format,nullptr),"initialize 48 kHz floating-point WASAPI");
-  current();result.reader=std::make_unique<AsyncCapture>(std::move(result.client),channels,microphone,result.choice.uid,lifetime);
+  const DWORD flags=AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM|AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY|(microphone?0:AUDCLNT_STREAMFLAGS_LOOPBACK);
+  // Event-driven when the endpoint allows it; otherwise start over on a new
+  // client and poll, as before.
+  Handle event(initialize_with_event(result.client.Get(),flags,5000000,&format));
+  if(!event.value){
+    result.client=activate();
+    acquisition(result.client->Initialize(AUDCLNT_SHAREMODE_SHARED,flags,5000000,0,&format,nullptr),"initialize 48 kHz floating-point WASAPI");
+  }
+  current();
+  const auto owned_event=event.value;event.value=nullptr;
+  result.reader=std::make_unique<AsyncCapture>(std::move(result.client),channels,microphone,result.choice.uid,lifetime,nullptr,owned_event);
   current();
   return result;
 }
@@ -216,7 +228,42 @@ class Lane {
   }
   std::uint64_t peak_queued_frames=0,discontinuities=0;
   std::string capture_clock_error;
-  Json recent=Json::array(),anomalies=Json::array();std::uint64_t observed=0;
+  // Per-packet diagnostics are plain records in a fixed ring; they become JSON
+  // only when capture-clock.json is written (every 10 s, on an anomaly report
+  // and at stop), so the capture path builds no JSON per packet.
+  struct PacketRecord {
+    std::uint64_t packet=0,stream_epoch=0,raw=0,position=0,arrival=0,packet_frames=0,minimum_start=0,before_frontier=0,start=0,end=0,
+      frontier_adjustment=0,host_adjustment=0,before_host_rebase=0,host_rebase_gap=0;
+    DWORD flags=0;
+    const char *correction="none",*source="",*reason="none";
+    UINT32 selected=0,skipped=0;
+    Json json(const PacketRecord* previous)const{
+      return Json{{"packet",packet},{"streamEpoch",stream_epoch},{"rawQpc100ns",raw},{"previousRawQpc100ns",previous?Json(previous->raw):Json(nullptr)},{"devicePositionFrames",position},{"previousDevicePositionFrames",previous?Json(previous->position):Json(nullptr)},{"previousMappedEnd100ns",previous?Json(previous->end):Json(nullptr)},{"flags",flags},{"arrivalQpc100ns",arrival},{"packetFrames",packet_frames},{"minimumMappedStart100ns",minimum_start},{"beforeFrontierStart100ns",before_frontier},{"mappedStart100ns",start},{"mappedEnd100ns",end},{"frontierAdjustment100ns",frontier_adjustment},{"correctionReason",correction},
+        {"hostClockAdjustment100ns",host_adjustment},{"beforeHostRebaseStart100ns",before_host_rebase},
+        {"hostRebaseGap100ns",host_rebase_gap},{"source",source},{"reason",reason},{"selectedFrames",selected},{"skippedFrames",skipped}};
+    }
+  };
+  static constexpr std::size_t recent_limit=32,anomaly_limit=16;
+  std::array<PacketRecord,recent_limit> recent_ring;std::size_t recent_count=0,recent_head=0;
+  // An anomaly keeps the record that preceded it, because the JSON form
+  // reports that neighbour's values as "previous*".
+  struct Anomaly {PacketRecord record;std::optional<PacketRecord> previous;};
+  std::vector<Anomaly> anomalies;
+  const PacketRecord* recent_at(std::size_t age)const{return age<recent_count?&recent_ring[(recent_head+recent_limit-1-age)%recent_limit]:nullptr;}
+  Json recent_json()const{
+    Json result=Json::array();
+    for(std::size_t index=0;index<recent_count;++index){
+      const auto age=recent_count-1-index;
+      result.push_back(recent_at(age)->json(recent_at(age+1)));
+    }
+    return result;
+  }
+  Json anomalies_json()const{
+    Json result=Json::array();
+    for(const auto& anomaly:anomalies)result.push_back(anomaly.record.json(anomaly.previous?&*anomaly.previous:nullptr));
+    return result;
+  }
+  std::uint64_t observed=0;
   AlignmentDiagnostics previous_alignment;
   AlignmentDiagnostics merged_alignment(){
     auto value=previous_alignment;if(reader)value.merge(reader->alignment_diagnostics());if(retiring_reader)value.merge(retiring_reader->alignment_diagnostics());
@@ -302,9 +349,6 @@ class Lane {
     const bool silent=(flags&AUDCLNT_BUFFERFLAGS_SILENT)!=0;
     require_input_pcm(samples,count,channels,silent);
     discontinuities+=(flags&AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY)!=0;
-    auto previous=recent.empty()?Json(nullptr):recent.back()["rawQpc100ns"];
-    auto previous_position=recent.empty()?Json(nullptr):recent.back()["devicePositionFrames"];
-    auto previous_end=recent.empty()?Json(nullptr):recent.back()["mappedEnd100ns"];
     const auto minimum_start=wav?wav->minimum_start_100ns():0;
     const auto packet=clock.observe(count,raw,position,flags,arrival,minimum_start,wav&&wav->pending());
     auto time=packet.start;const auto original_count=count;UINT32 skipped=0;
@@ -326,11 +370,16 @@ class Lane {
         count=UINT32(std::min<std::uint64_t>(count,(window_end-time)*48000/10000000));
       }
     }
-    Json entry={{"packet",++observed},{"streamEpoch",clock.stream_epoch},{"rawQpc100ns",raw},{"previousRawQpc100ns",previous},{"devicePositionFrames",position},{"previousDevicePositionFrames",previous_position},{"previousMappedEnd100ns",previous_end},{"flags",flags},{"arrivalQpc100ns",arrival},{"packetFrames",original_count},{"minimumMappedStart100ns",minimum_start},{"beforeFrontierStart100ns",packet.before_frontier},{"mappedStart100ns",packet.start},{"mappedEnd100ns",packet.end},{"frontierAdjustment100ns",packet.frontier_adjustment},{"correctionReason",packet.correction},
-      {"hostClockAdjustment100ns",packet.host_adjustment},{"beforeHostRebaseStart100ns",packet.before_host_rebase},
-      {"hostRebaseGap100ns",packet.host_rebase_gap},{"source",packet.source},{"reason",packet.reason},{"selectedFrames",count},{"skippedFrames",skipped}};
-    if(recent.size()==32)recent.erase(recent.begin());recent.push_back(entry);
-    if((std::string_view(packet.reason)!="none"||packet.frontier_adjustment!=0||packet.host_adjustment!=0)&&anomalies.size()<16)anomalies.push_back(entry);
+    PacketRecord entry;
+    entry.packet=++observed;entry.stream_epoch=clock.stream_epoch;entry.raw=raw;entry.position=position;entry.flags=flags;entry.arrival=arrival;
+    entry.packet_frames=original_count;entry.minimum_start=minimum_start;entry.before_frontier=packet.before_frontier;entry.start=packet.start;entry.end=packet.end;
+    entry.frontier_adjustment=packet.frontier_adjustment;entry.correction=packet.correction;entry.host_adjustment=packet.host_adjustment;
+    entry.before_host_rebase=packet.before_host_rebase;entry.host_rebase_gap=packet.host_rebase_gap;entry.source=packet.source;entry.reason=packet.reason;
+    entry.selected=count;entry.skipped=skipped;
+    const auto* previous_record=recent_at(0);
+    if((std::string_view(packet.reason)!="none"||packet.frontier_adjustment!=0||packet.host_adjustment!=0)&&anomalies.size()<anomaly_limit)
+      anomalies.push_back(Anomaly{entry,previous_record?std::optional<PacketRecord>(*previous_record):std::nullopt});
+    recent_ring[recent_head]=entry;recent_head=(recent_head+1)%recent_limit;if(recent_count<recent_limit)++recent_count;
     if(!count)return;if(!first)first=time;if(!this->raw&&!wav&&file.value==INVALID_HANDLE_VALUE)begin_file();
     std::vector<float> zeros;if(silent){zeros.assign(std::size_t(count)*channels,0);samples=zeros.data();}
     double sum=0,maximum=0;for(std::size_t i=0;i<std::size_t(count)*channels;++i){if(!std::isfinite(samples[i])||std::abs(samples[i])>16)throw std::runtime_error("invalid captured PCM amplitude");sum+=double(samples[i])*samples[i];maximum=std::max(maximum,double(std::abs(samples[i])));}
@@ -405,7 +454,7 @@ class Lane {
     {"lateOverlapPackets",(wav?wav->discarded_packets():0)+endpoint.late_overlap_packets},
     {"lateOverlapFrames",(wav?wav->discarded_frames()*3:0)+endpoint.late_overlap_frames},
     {"converterRestarts",wav?wav->restarts():0},
-    {"timingEstimated",clock.estimated_packets!=0},{"firstAnomalies",anomalies},{"recentPackets",recent}};}
+    {"timingEstimated",clock.estimated_packets!=0},{"firstAnomalies",anomalies_json()},{"recentPackets",recent_json()}};}
   void close(std::uint64_t wait_ms=PreparationSchedule::timeout_ms){stop_acquisition();
     const auto deadline=GetTickCount64()+wait_ms;
     while(retirement||(preparation&&!preparation->finished())){

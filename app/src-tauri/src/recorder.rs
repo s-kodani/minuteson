@@ -25,11 +25,24 @@ struct ActiveCapture {
     level_directory: PathBuf,
     levels: Arc<crate::input_levels::LevelFeed>,
     writes: Arc<Mutex<crate::recording_writes::WriteReader>>,
+    write_cache: Arc<crate::recording_writes::WriteCache>,
+    // The newest read of microphone-selection.status.json, shared by the windows.
+    selection_read: Arc<Mutex<Option<(Instant, MicrophoneSelectionStatus)>>>,
+    _feed_release: FeedRelease,
     input_status: Arc<Mutex<crate::input_status::StatusReader>>,
     selection_revision: u64,
     microphone_uid: Option<String>,
     #[cfg(windows)]
     _job: mon_native::windows_job::Job,
+}
+
+/// Ends everything that waits on a recording's live telemetry (the write
+/// verifier) when the recording is released, whichever path releases it.
+struct FeedRelease(Arc<crate::input_levels::LevelFeed>);
+impl Drop for FeedRelease {
+    fn drop(&mut self) {
+        self.0.close();
+    }
 }
 
 #[derive(Default)]
@@ -57,6 +70,8 @@ fn spawn_capture(
     meeting_id: &str,
 ) -> Result<ActiveCapture, String> {
     let writes = crate::recording_writes::WriteReader::pin(output)?;
+    let write_cache = writes.cache();
+    let writes = Arc::new(Mutex::new(writes));
     let input_status = crate::input_status::StatusReader::pin(output)?;
     let context = crate::internal_logs::Context {
         category: "recording".into(),
@@ -80,6 +95,17 @@ fn spawn_capture(
             )
         },
     )?;
+    let feed_release = FeedRelease(process.levels.clone());
+    // If the thread cannot start, the cache is never maintained and every
+    // request keeps doing the full check itself.
+    let _ = crate::recording_writes::spawn_verifier(
+        process.levels.clone(),
+        writes.clone(),
+        write_cache.clone(),
+        output.to_owned(),
+        session_id.to_owned(),
+        crate::recording_writes::SAFETY_NET,
+    );
     Ok(ActiveCapture {
         session_id: session_id.to_owned(),
         output: output.to_owned(),
@@ -87,7 +113,10 @@ fn spawn_capture(
         stop_operation_id: None,
         level_directory: output.to_owned(),
         levels: process.levels,
-        writes: Arc::new(Mutex::new(writes)),
+        writes,
+        write_cache,
+        selection_read: Arc::default(),
+        _feed_release: feed_release,
         input_status: Arc::new(Mutex::new(input_status)),
         selection_revision: 0,
         microphone_uid: microphone_uid.map(str::to_owned),
@@ -355,8 +384,30 @@ impl RecorderController {
     ) -> Result<crate::recording_writes::Snapshot, String> {
         app.state::<Storage>().require_data_writable()?;
         let controller = app.state::<Self>();
-        let (reader, child, directory) =
+        let (reader, child, directory, cache, levels) =
             controller.clone_write_owner(&app.state::<SessionStore>().snapshot(), session_id)?;
+        // The helper announces each published checkpoint, and a verifier checks
+        // it when it arrives: asking opens no file. A recording that does not
+        // announce them (or whose verifier could not start) is checked here.
+        if cache.maintained() && levels.checkpoints().is_some() {
+            controller.verify_write_owner(
+                &app.state::<SessionStore>().snapshot(),
+                session_id,
+                &reader,
+                &child,
+            )?;
+            let result = cache.snapshot(session_id)?;
+            app.state::<Storage>().require_data_writable()?;
+            controller.verify_write_owner(
+                &app.state::<SessionStore>().snapshot(),
+                session_id,
+                &reader,
+                &child,
+            )?;
+            return app
+                .state::<SessionStore>()
+                .with_active_owner(session_id, || Ok(result));
+        }
         let mut writes = reader
             .lock()
             .map_err(|_| "書込み確認のロックを取得できません")?;
@@ -388,6 +439,8 @@ impl RecorderController {
             Arc<Mutex<crate::recording_writes::WriteReader>>,
             Arc<Mutex<Child>>,
             PathBuf,
+            Arc<crate::recording_writes::WriteCache>,
+            Arc<crate::input_levels::LevelFeed>,
         ),
         String,
     > {
@@ -398,6 +451,8 @@ impl RecorderController {
             current.writes.clone(),
             current.child.clone(),
             current.level_directory.clone(),
+            current.write_cache.clone(),
+            current.levels.clone(),
         ))
     }
     fn verify_write_owner(
@@ -682,7 +737,7 @@ impl RecorderController {
         session_id: &str,
     ) -> Result<MicrophoneSelectionStatus, String> {
         let controller = app.state::<RecorderController>();
-        let (directory, child) = {
+        let (directory, child, shared) = {
             let active = controller
                 .0
                 .lock()
@@ -693,29 +748,51 @@ impl RecorderController {
                 &app.state::<SessionStore>().snapshot(),
                 session_id,
             )?;
-            (current.level_directory.clone(), current.child.clone())
+            (
+                current.level_directory.clone(),
+                current.child.clone(),
+                current.selection_read.clone(),
+            )
         };
-        let parent = crate::input_levels::open_capture_directory(&directory)?;
-        let file =
-            crate::input_levels::open_capture_file_at(&parent, "microphone-selection.status.json")?;
-        let metadata = mon_native::fs::metadata(&file).map_err(|error| error.to_string())?;
-        if !metadata.is_file() || metadata.len() > 4096 {
-            return Err("マイク選択状態のファイルが不正です".into());
-        }
-        #[cfg(unix)]
-        use std::os::unix::fs::MetadataExt;
-        if metadata.nlink() != 1 {
-            return Err("マイク選択状態のファイルの所有が不正です".into());
-        }
-        let mut bytes = Vec::new();
-        (&file)
-            .take(mon_native::process::Purpose::Capture.policy().stderr_bytes + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|error| error.to_string())?;
-        if bytes.len() as u64 != metadata.len() {
-            return Err("マイク選択状態が読込み中に変更されました".into());
-        }
-        let status = parse_microphone_selection_status(&bytes, session_id)?;
+        // Both windows ask about the same file: a read this young serves them both.
+        let mut shared = shared
+            .lock()
+            .map_err(|_| "マイク選択状態のロックを取得できません".to_string())?;
+        let status = match shared.as_ref().filter(|(at, status)| {
+            at.elapsed() < Duration::from_millis(mon_recording::input_status::SHARED_READ_MS)
+                && status.owner_id == session_id
+        }) {
+            Some((_, status)) => status.clone(),
+            None => {
+                let parent = crate::input_levels::open_capture_directory(&directory)?;
+                let file = crate::input_levels::open_capture_file_at(
+                    &parent,
+                    "microphone-selection.status.json",
+                )?;
+                let metadata =
+                    mon_native::fs::metadata(&file).map_err(|error| error.to_string())?;
+                if !metadata.is_file() || metadata.len() > 4096 {
+                    return Err("マイク選択状態のファイルが不正です".into());
+                }
+                #[cfg(unix)]
+                use std::os::unix::fs::MetadataExt;
+                if metadata.nlink() != 1 {
+                    return Err("マイク選択状態のファイルの所有が不正です".into());
+                }
+                let mut bytes = Vec::new();
+                (&file)
+                    .take(mon_native::process::Purpose::Capture.policy().stderr_bytes + 1)
+                    .read_to_end(&mut bytes)
+                    .map_err(|error| error.to_string())?;
+                if bytes.len() as u64 != metadata.len() {
+                    return Err("マイク選択状態が読込み中に変更されました".into());
+                }
+                let status = parse_microphone_selection_status(&bytes, session_id)?;
+                *shared = Some((Instant::now(), status.clone()));
+                status
+            }
+        };
+        drop(shared);
         let active = controller
             .0
             .lock()
@@ -1302,6 +1379,9 @@ mod tests {
         let reader = Arc::new(Mutex::new(
             crate::input_status::StatusReader::pin(&output).unwrap(),
         ));
+        let levels = crate::input_levels::LevelFeed::new(SESSION).unwrap();
+        let write_reader = crate::recording_writes::WriteReader::pin(&output).unwrap();
+        let write_cache = write_reader.cache();
         let controller = RecorderController(
             Mutex::new(Some(ActiveCapture {
                 session_id: SESSION.into(),
@@ -1309,10 +1389,11 @@ mod tests {
                 child: child.clone(),
                 stop_operation_id: None,
                 level_directory: output.clone(),
-                levels: crate::input_levels::LevelFeed::new(SESSION).unwrap(),
-                writes: Arc::new(Mutex::new(
-                    crate::recording_writes::WriteReader::pin(&output).unwrap(),
-                )),
+                levels: levels.clone(),
+                writes: Arc::new(Mutex::new(write_reader)),
+                write_cache,
+                selection_read: Arc::default(),
+                _feed_release: FeedRelease(levels),
                 input_status: reader.clone(),
                 selection_revision: 0,
                 microphone_uid: None,
@@ -1333,7 +1414,7 @@ mod tests {
         // These are the exact locks used by stop_target and child termination.
         assert!(controller.0.try_lock().is_ok());
         assert!(owned_child.try_lock().is_ok());
-        let (write_reader, write_child, write_path) =
+        let (write_reader, write_child, write_path, _, _) =
             controller.clone_write_owner(&snapshot, SESSION).unwrap();
         assert_eq!(write_path, output);
         let _busy_write_verification = write_reader.lock().unwrap();

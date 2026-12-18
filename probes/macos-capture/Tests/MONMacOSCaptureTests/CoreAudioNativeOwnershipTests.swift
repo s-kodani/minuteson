@@ -5,8 +5,39 @@ import XCTest
 
 @testable import MONMacOSCapture
 
-private final class SilentTapHAL: CoreAudioTapHAL, @unchecked Sendable {
+final class SilentTapHAL: CoreAudioTapHAL, @unchecked Sendable {
   private let lock = NSLock()
+  // 変更通知（HAL のプロパティリスナー）を使える HAL のふり。通知が無いときは従来の 250 ms ごとの確認。
+  private var notificationsSupported = false
+  private var changeBlock: (@Sendable () -> Void)?
+  private var changeQueue: DispatchQueue?
+  private var observationsCancelled = 0
+  private var processCalls = 0
+  func supportNotifications() { lock.withLock { notificationsSupported = true } }
+  /// 通知を 1 回送る（OS の通知と同じく、登録に使ったキューで届く）。
+  func fireChange() {
+    let (block, queue) = lock.withLock { (changeBlock, changeQueue) }
+    if let block, let queue { queue.async(execute: block) }
+  }
+  var hasObservation: Bool { lock.withLock { changeBlock != nil } }
+  var cancelledObservations: Int { lock.withLock { observationsCancelled } }
+  var processListReads: Int { lock.withLock { processCalls } }
+  func observeChanges(
+    aggregate: AudioObjectID, tap: AudioObjectID, queue: DispatchQueue,
+    block: @escaping @Sendable () -> Void
+  ) -> HALChangeObservation? {
+    guard lock.withLock({ notificationsSupported }) else { return nil }
+    lock.withLock {
+      changeBlock = block
+      changeQueue = queue
+    }
+    return HALChangeObservation { [weak self] in
+      self?.lock.withLock {
+        self?.changeBlock = nil
+        self?.observationsCancelled += 1
+      }
+    }
+  }
   private var failedPhase: String?
   private var events: [String] = []
   private var resources: Set<String> = []
@@ -69,7 +100,10 @@ private final class SilentTapHAL: CoreAudioTapHAL, @unchecked Sendable {
     }
   }
   func processes() throws -> [(pid: pid_t, objectID: AudioObjectID)] {
-    lock.withLock { catalog ?? [(123, 21), (456, 22)] }
+    lock.withLock {
+      processCalls += 1
+      return catalog ?? [(123, 21), (456, 22)]
+    }
   }
   func createTap(_ description: CATapDescription) throws -> AudioObjectID {
     try phase("tap")

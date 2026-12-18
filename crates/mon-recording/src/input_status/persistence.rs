@@ -40,6 +40,11 @@ struct Final {
     state: String,
 }
 
+impl Snapshot {
+    pub(super) fn owner_id(&self) -> &str {
+        &self.owner_id
+    }
+}
 impl Persistence {
     fn valid(&self) -> bool {
         (1..=SAFE).contains(&self.requested_revision)
@@ -62,7 +67,7 @@ struct Report {
     revision: u64,
     persistence: Persistence,
 }
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     schema_version: u8,

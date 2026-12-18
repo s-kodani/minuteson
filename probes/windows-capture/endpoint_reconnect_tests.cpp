@@ -100,7 +100,7 @@ class ReplugClient final : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::R
     return S_OK;
   }
   HRESULT STDMETHODCALLTYPE Reset()override{return E_NOTIMPL;}
-  HRESULT STDMETHODCALLTYPE SetEventHandle(HANDLE)override{return E_NOTIMPL;}
+  HRESULT STDMETHODCALLTYPE SetEventHandle(HANDLE)override{return S_OK;}
   HRESULT STDMETHODCALLTYPE GetService(REFIID iid,void** value)override{
     if(iid!=__uuidof(IAudioCaptureClient)){*value=nullptr;return E_NOINTERFACE;}
     owner_=GetCurrentThreadId();capture_->AddRef();*value=capture_.Get();return S_OK;
@@ -158,13 +158,33 @@ void enumeration_does_not_block_active_readers(){
   auto stats=std::make_shared<EndpointStats>();stats->block_enumeration=true;
   auto devices=Microsoft::WRL::Make<ReplugEnumerator>(stats);
   product::SystemCapture reader([devices]{ComPtr<IMMDeviceEnumerator> value;devices.As(&value);return value;});
-  wait_for([&]{return stats->packets.load()==1&&stats->enumerations.load()>1;},"independent enumeration did not start");
+  wait_for([&]{return stats->packets.load()==1&&devices->callback().Get()!=nullptr;},"render audio did not start");
+  // Device changes now arrive as notifications; one starts the blocked refresh.
+  devices->callback()->OnDeviceStateChanged(L"another-output",DEVICE_STATE_ACTIVE);
+  wait_for([&]{return stats->enumerations.load()>1;},"independent enumeration did not start");
   const auto before=stats->polls.load();
   wait_for([&]{return stats->polls.load()>before+50;},"device enumeration blocked acquisition buffer draining");
   stats->release_enumeration=true;reader.stop();
   require(!stats->live&&!stats->wrong_thread,"enumeration preparation leaked an acquisition owner");
 }
 
+// The output list is no longer polled: with no notification and no change the
+// enumerator is not asked again, while readers keep draining.
+void idle_outputs_are_not_reenumerated(){
+  auto stats=std::make_shared<EndpointStats>();auto devices=Microsoft::WRL::Make<ReplugEnumerator>(stats);
+  product::SystemCapture reader([devices]{ComPtr<IMMDeviceEnumerator> value;devices.As(&value);return value;});
+  wait_for([&]{return stats->packets.load()==1;},"initial render audio did not arrive");
+  // The resident query reads the list once itself; after that, only notifications.
+  wait_for([&]{return stats->enumerations.load()>=2;},"the output query did not read the device list");
+  Sleep(200);
+  const auto enumerations=stats->enumerations.load(),polls=stats->polls.load();
+  Sleep(2500);
+  require(stats->enumerations.load()==enumerations,"an idle recording kept re-enumerating render outputs");
+  require(stats->polls.load()>polls,"idle render capture stopped reading");
+  devices->callback()->OnDeviceStateChanged(L"another-output",DEVICE_STATE_ACTIVE);
+  wait_for([&]{return stats->enumerations.load()>enumerations;},"a device notification did not refresh the output list");
+  reader.stop();
+}
 void same_id_reconnection_releases_old_render_client(){
   auto stats=std::make_shared<EndpointStats>();auto devices=Microsoft::WRL::Make<ReplugEnumerator>(stats);
   product::SystemCapture reader([devices]{ComPtr<IMMDeviceEnumerator> value;devices.As(&value);return value;});
@@ -183,7 +203,7 @@ void same_id_reconnection_releases_old_render_client(){
   notifications->OnDefaultDeviceChanged(eRender,eConsole,ReplugDevice::id);
   notifications->OnPropertyValueChanged(ReplugDevice::id,PROPERTYKEY{});
   notifications->OnDeviceStateChanged(L"unrelated-microphone",DEVICE_STATE_ACTIVE);
-  wait_for([&]{return stats->enumerations.load()>enumerations+1;},"device refresh did not finish");
+  wait_for([&]{return stats->enumerations.load()>enumerations;},"device refresh did not finish");
   require(stats->opens==3,"selection or unrelated property changes restarted a healthy render stream");
   reader.stop();unsigned frames=0;while(auto packet=reader.queue.pop())frames+=packet->frames;
   require(frames>0&&stats->packets==3,"endpoint replacement lost received render audio");
@@ -292,7 +312,10 @@ void repeated_slow_endpoint_stops_keep_the_healthy_output(){
     const auto mixed_before=mixed_frames;
     // Observe the actual mixed frontier past the held source, instead of
     // assuming a fixed sleep produced a particular scheduling/clock outcome.
-    wait_for([&]{consume();return healthy->packets>peer_packets+50&&bluetooth->enumerations>enumerations+2&&mixed_through>bluetooth->stop_at+5000000;},"gated Stop prevented the healthy mixed frontier from progressing");
+    // Device changes arrive as notifications, so keep delivering them: each one
+    // must still be reconciled while the retired owner is stuck in Stop.
+    ULONGLONG poked=0;auto poke=[&]{const auto now=GetTickCount64();if(now-poked>=100){poked=now;notifications->OnDeviceStateChanged(L"unrelated-output",DEVICE_STATE_ACTIVE);}};
+    wait_for([&]{consume();poke();return healthy->packets>peer_packets+50&&bluetooth->enumerations>enumerations+2&&mixed_through>bluetooth->stop_at+5000000;},"gated Stop prevented the healthy mixed frontier from progressing");
     require(healthy->packets>peer_packets+50&&healthy->opens==1,"Bluetooth Stop stalled or reopened the healthy endpoint");
     require(bluetooth->enumerations>enumerations+2&&mixed_frames>mixed_before,"Bluetooth Stop blocked output reconciliation or healthy mixed PCM");
     require(bluetooth->opens==opens&&!bluetooth->overlaps,"Bluetooth endpoint reopened before actual native release");
@@ -337,7 +360,8 @@ void rapid_replug_discards_only_the_unadopted_opening(){
   notifications->OnDeviceStateChanged(ReplugDevice::id,DEVICE_STATE_ACTIVE);
   // At most one enumeration was already in flight. Two newly started
   // snapshots prove the controller processed revocation while Activate waits.
-  wait_for([&]{consume();return bluetooth->enumerations>enumerations+1&&healthy->packets>peer_packets+5;},"rapid replug did not reconcile the cancelled opening independently");
+  ULONGLONG poked=0;auto poke=[&]{const auto now=GetTickCount64();if(now-poked>=100){poked=now;notifications->OnDeviceStateChanged(L"unrelated-output",DEVICE_STATE_ACTIVE);}};
+  wait_for([&]{consume();poke();return bluetooth->enumerations>enumerations+1&&healthy->packets>peer_packets+5;},"rapid replug did not reconcile the cancelled opening independently");
   require(!bluetooth->opens,"same-ID factory overlapped its still-pending obsolete activation");
   bluetooth->release_open=true;
   wait_for([&]{consume();return normal_frames[1]>0;},"fresh generation did not adopt after the cancelled native factory closed");
@@ -573,6 +597,7 @@ int main(){
   try{
     product::CaptureApartment apartment;
     enumeration_does_not_block_active_readers();
+    idle_outputs_are_not_reenumerated();
     same_id_reconnection_releases_old_render_client();
     microphone_reconnection_revokes_old_native_generation();
     repeated_slow_endpoint_stops_keep_the_healthy_output();

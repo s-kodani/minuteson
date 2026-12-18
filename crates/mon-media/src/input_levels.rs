@@ -3,8 +3,8 @@ use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::{BufRead, Read};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 const LIMIT: u64 = 16 * 1024;
 const SAFE: u64 = 9_007_199_254_740_991;
@@ -194,6 +194,11 @@ struct Publication {
     microphone: Track,
     system: Track,
     waveform: Option<Waveform>,
+    /// WAV checkpoints the helper has already published (single-wav.json replaced).
+    /// Absent for a recording with no single WAV. Only the app's write
+    /// verification reads it; it is not part of what the screen receives.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    checkpoints: Option<u32>,
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -271,6 +276,12 @@ fn parse(bytes: &[u8], owner: &str) -> Result<Publication, String> {
     if report.waveform.as_ref().is_some_and(|w| !w.valid()) {
         return Err("入力レベルの波形が不正です".into());
     }
+    if report
+        .checkpoints
+        .is_some_and(|count| count > mon_core::capture::wav::MAX_CHECKPOINTS)
+    {
+        return Err("入力レベルの確定記録の数が範囲外です".into());
+    }
     Ok(report)
 }
 
@@ -290,6 +301,19 @@ struct FeedState {
     error: Option<String>,
     ignored_lines: u64,
     rejected_lines: u64,
+    /// The helper's output ended, or the recording was released.
+    closed: bool,
+}
+
+/// What a waiter on the announced checkpoint count learned.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CheckpointWait {
+    /// The count grew past what the waiter had seen, or appeared for the first time.
+    Advanced(u32),
+    /// Nothing new within the time asked.
+    Idle,
+    /// No more publications will come: the helper exited or the recording was released.
+    Closed,
 }
 
 /// Counts of lines the reader did not take as a publication.
@@ -308,6 +332,7 @@ pub struct FeedCounts {
 pub struct LevelFeed {
     owner: String,
     state: Mutex<FeedState>,
+    announced: Condvar,
 }
 impl LevelFeed {
     pub fn new(owner: &str) -> Result<Arc<Self>, String> {
@@ -317,6 +342,7 @@ impl LevelFeed {
         Ok(Arc::new(Self {
             owner: owner.into(),
             state: Mutex::default(),
+            announced: Condvar::new(),
         }))
     }
     fn state(&self) -> std::sync::MutexGuard<'_, FeedState> {
@@ -333,7 +359,10 @@ impl LevelFeed {
             return;
         }
         match self.admit(&mut state, line) {
-            Ok(()) => state.error = None,
+            Ok(()) => {
+                state.error = None;
+                self.announced.notify_all();
+            }
             Err(message) => {
                 state.rejected_lines += 1;
                 state.error = Some(message);
@@ -361,6 +390,15 @@ impl LevelFeed {
                 if !next.follows(earlier) {
                     return Err("入力レベルの確定した波形が変更または逆行しました".into());
                 }
+            }
+            // The count of published checkpoints only grows, and once a recording
+            // announces it every later line does: the format never changes midway.
+            match (previous.checkpoints, publication.checkpoints) {
+                (Some(_), None) => return Err("入力レベルの確定記録の数が消えました".into()),
+                (Some(earlier), Some(next)) if next < earlier => {
+                    return Err("入力レベルの確定記録の数が逆行しました".into())
+                }
+                _ => {}
             }
         }
         if publication.waveform.is_some() {
@@ -394,6 +432,49 @@ impl LevelFeed {
             waveform: publication.waveform.clone(),
         })
     }
+    /// Published WAV checkpoints announced by the newest valid publication, or
+    /// `None` for a recording that does not announce them.
+    pub fn checkpoints(&self) -> Option<u32> {
+        self.state()
+            .previous
+            .as_ref()
+            .and_then(|(publication, _)| publication.checkpoints)
+    }
+    /// Blocks until the announced checkpoint count exceeds `seen` (`None`: the
+    /// first announcement), the feed is closed, or `timeout` passes. A closed
+    /// feed answers at once, so a verifier never outlives its recording.
+    pub fn wait_checkpoints(&self, seen: Option<u32>, timeout: Duration) -> CheckpointWait {
+        let deadline = Instant::now() + timeout;
+        let mut state = self.state();
+        loop {
+            if state.closed {
+                return CheckpointWait::Closed;
+            }
+            let current = state
+                .previous
+                .as_ref()
+                .and_then(|(publication, _)| publication.checkpoints);
+            if let Some(count) = current {
+                if seen.is_none_or(|seen| count > seen) {
+                    return CheckpointWait::Advanced(count);
+                }
+            }
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                return CheckpointWait::Idle;
+            };
+            state = self
+                .announced
+                .wait_timeout(state, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+    }
+    /// No more publications will be read: wakes every waiter for good. Called when
+    /// the helper's output ends and when the recording is released.
+    pub fn close(&self) {
+        self.state().closed = true;
+        self.announced.notify_all();
+    }
     pub fn counts(&self) -> FeedCounts {
         let state = self.state();
         FeedCounts {
@@ -405,6 +486,10 @@ impl LevelFeed {
     /// beyond `LINE_LIMIT` is discarded up to its newline; an unterminated last
     /// line is never a publication.
     pub fn pump(&self, reader: impl Read) {
+        self.read_lines(reader);
+        self.close();
+    }
+    fn read_lines(&self, reader: impl Read) {
         let mut reader = std::io::BufReader::with_capacity(8192, reader);
         let mut line = Vec::new();
         let mut oversized = false;
@@ -930,5 +1015,115 @@ mod tests {
         let pumped = LevelFeed::new(OWNER).unwrap();
         pumped.pump(&bytes[..]);
         assert_eq!(pumped.latest().unwrap().microphone.peak, Some(0.5));
+    }
+
+    fn with_checkpoints(revision: u64, checkpoints: Option<u32>) -> Value {
+        let mut line = report();
+        line["revision"] = json!(revision);
+        if let Some(count) = checkpoints {
+            line["checkpoints"] = json!(count);
+        }
+        line
+    }
+    #[test]
+    fn checkpoints_are_optional_bounded_and_never_go_back() {
+        // Old helpers (and recordings without a single WAV) send no key.
+        let feed = LevelFeed::new(OWNER).unwrap();
+        deliver(&feed, &with_checkpoints(1, None)).unwrap();
+        assert_eq!(feed.checkpoints(), None);
+
+        let feed = LevelFeed::new(OWNER).unwrap();
+        for (revision, count) in [(1, 0), (2, 0), (3, 1), (4, 23)] {
+            deliver(&feed, &with_checkpoints(revision, Some(count))).unwrap();
+            assert_eq!(feed.checkpoints(), Some(count));
+        }
+        // The count is not part of what the screen receives.
+        let sent = serde_json::to_value(feed.latest().unwrap()).unwrap();
+        assert!(sent.get("checkpoints").is_none());
+        assert_eq!(sent["revision"], 4);
+        // A smaller count, a vanished key, and a count past the limit are refused,
+        // and the last good publication stays.
+        for bad in [
+            with_checkpoints(5, Some(22)),
+            with_checkpoints(5, None),
+            with_checkpoints(5, Some(mon_core::capture::wav::MAX_CHECKPOINTS + 1)),
+        ] {
+            assert!(deliver(&feed, &bad).is_err(), "{bad}");
+        }
+        deliver(&feed, &with_checkpoints(5, Some(24))).unwrap();
+        // A repeated revision must repeat the count as well.
+        assert!(deliver(&feed, &with_checkpoints(5, Some(25))).is_err());
+        assert_eq!(feed.checkpoints(), Some(24));
+        // A limit-sized count is valid.
+        let feed = LevelFeed::new(OWNER).unwrap();
+        deliver(
+            &feed,
+            &with_checkpoints(1, Some(mon_core::capture::wav::MAX_CHECKPOINTS)),
+        )
+        .unwrap();
+        // A non-integer count is not a count.
+        let mut fraction = with_checkpoints(2, Some(1));
+        fraction["checkpoints"] = json!(1.5);
+        assert!(!accepted(&fraction));
+        let mut negative = with_checkpoints(2, Some(1));
+        negative["checkpoints"] = json!(-1);
+        assert!(!accepted(&negative));
+    }
+    #[test]
+    fn checkpoint_waiters_wake_on_growth_and_on_close() {
+        let feed = LevelFeed::new(OWNER).unwrap();
+        // Nothing announced yet: the wait ends only by its timeout.
+        assert_eq!(
+            feed.wait_checkpoints(None, Duration::from_millis(30)),
+            CheckpointWait::Idle
+        );
+        let waiter = {
+            let feed = feed.clone();
+            std::thread::spawn(move || feed.wait_checkpoints(None, Duration::from_secs(10)))
+        };
+        std::thread::sleep(Duration::from_millis(50));
+        feed.accept_line(&serde_json::to_vec(&with_checkpoints(1, Some(0))).unwrap());
+        // The first announcement counts as news, even at zero.
+        assert_eq!(waiter.join().unwrap(), CheckpointWait::Advanced(0));
+        // The same count is not news; a larger one is.
+        assert_eq!(
+            feed.wait_checkpoints(Some(0), Duration::from_millis(30)),
+            CheckpointWait::Idle
+        );
+        let waiter = {
+            let feed = feed.clone();
+            std::thread::spawn(move || feed.wait_checkpoints(Some(0), Duration::from_secs(10)))
+        };
+        std::thread::sleep(Duration::from_millis(50));
+        let started = Instant::now();
+        feed.accept_line(&serde_json::to_vec(&with_checkpoints(2, Some(1))).unwrap());
+        assert_eq!(waiter.join().unwrap(), CheckpointWait::Advanced(1));
+        assert!(started.elapsed() < Duration::from_millis(500));
+        // Closing wakes a waiter at once, and keeps answering Closed.
+        let waiter = {
+            let feed = feed.clone();
+            std::thread::spawn(move || feed.wait_checkpoints(Some(1), Duration::from_secs(60)))
+        };
+        std::thread::sleep(Duration::from_millis(50));
+        let started = Instant::now();
+        feed.close();
+        assert_eq!(waiter.join().unwrap(), CheckpointWait::Closed);
+        assert!(started.elapsed() < Duration::from_millis(500));
+        assert_eq!(
+            feed.wait_checkpoints(None, Duration::from_secs(60)),
+            CheckpointWait::Closed
+        );
+    }
+    #[test]
+    fn the_end_of_the_helper_output_closes_the_feed() {
+        let feed = LevelFeed::new(OWNER).unwrap();
+        let mut line = serde_json::to_vec(&with_checkpoints(1, Some(3))).unwrap();
+        line.push(b'\n');
+        feed.pump(std::io::Cursor::new(line));
+        assert_eq!(feed.checkpoints(), Some(3));
+        assert_eq!(
+            feed.wait_checkpoints(Some(3), Duration::from_secs(60)),
+            CheckpointWait::Closed
+        );
     }
 }

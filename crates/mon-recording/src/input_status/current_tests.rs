@@ -164,16 +164,38 @@ fn current_telemetry_recovers_without_opening_or_writing_a_notice_ledger() {
     assert!(!interrupted.system_connected());
     assert!(reader.ledger.is_none());
     write(temp.path(), &publication(2));
+    // The reads below happen within SHARED_READ_MS of each other; this test is
+    // about current state, not about sharing, so each one reads the file.
+    reader.shared_telemetry = None;
     let resumed = reader.telemetry(OWNER).unwrap();
     assert!(resumed.connected() && resumed.system_connected());
     assert!(resumed.notices.is_empty());
     assert!(reader.ledger.is_none());
     assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 2);
     reader.previous.as_mut().unwrap().1 = 2000;
+    reader.shared_telemetry = None;
     let stale = reader.telemetry(OWNER).unwrap();
     assert!(!stale.connected() && !stale.system_connected());
     write(temp.path(), &publication(0));
+    reader.shared_telemetry = None;
     assert!(reader.telemetry(OWNER).is_err());
+}
+
+#[test]
+fn two_windows_asking_within_the_shared_window_read_the_file_once() {
+    let temp = mon_native::test_support::private_tempdir();
+    write(temp.path(), &publication(1));
+    let mut reader = StatusReader::pin(&temp.path().canonicalize().unwrap()).unwrap();
+    let first = reader.telemetry(OWNER).unwrap();
+    // A newer publication is invisible to the second window's immediate read,
+    // and visible to the next read after the shared window has passed.
+    write(temp.path(), &publication(2));
+    let second = reader.telemetry(OWNER).unwrap();
+    assert_eq!(second.revision, first.revision);
+    // Another owner is never answered from this owner's cache.
+    assert!(reader.telemetry("other-owner").is_err());
+    reader.shared_telemetry = None;
+    assert_ne!(reader.telemetry(OWNER).unwrap().revision, first.revision);
 }
 
 #[test]

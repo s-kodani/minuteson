@@ -928,6 +928,104 @@ fn windows_model_directory_keeps_existing_bytes_and_rejects_links_and_parent_rep
         b"original"
     );
 }
+// The helper announces each published WAV checkpoint on its levels line, and the
+// verifier checks it then: what a request sees follows the announcement within
+// the half second the old 100 ms polling allowed, and the helper's exit ends it.
+#[test]
+fn windows_helper_announces_checkpoints_and_the_verifier_follows_them() {
+    use std::sync::{Arc, Mutex};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let output = root.join("audio");
+    mon_native::fs::private_directories(&output, true).unwrap();
+    let session = Uuid::new_v4().to_string();
+    let mut child = Command::new(helper())
+        .args(["--capture-format", "wav-v1", "--backend", "wasapi"])
+        .arg("--output")
+        .arg(&output)
+        .args(["--mode", "system", "--parent-pid"])
+        .arg(std::process::id().to_string())
+        .arg("--input-level-owner")
+        .arg(&session)
+        .args(["--until-stopped", "--synthetic"])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let levels = crate::input_levels::LevelFeed::new(&session).unwrap();
+    let pumping = {
+        let (feed, stdout) = (levels.clone(), child.stdout.take().unwrap());
+        std::thread::spawn(move || feed.pump(stdout))
+    };
+    let reader = crate::recording_writes::WriteReader::pin(&output).unwrap();
+    let cache = reader.cache();
+    crate::recording_writes::spawn_verifier(
+        levels.clone(),
+        Arc::new(Mutex::new(reader)),
+        cache.clone(),
+        output.clone(),
+        session.clone(),
+        crate::recording_writes::SAFETY_NET,
+    )
+    .unwrap();
+    let start = Instant::now();
+    let (mut announced, mut verified_frames, mut slowest) = (None, 0, Duration::ZERO);
+    let mut announced_at = Instant::now();
+    // Each growth of the announced count must reach the cache soon after.
+    while child.try_wait().unwrap().is_none() && start.elapsed() < Duration::from_secs(60) {
+        let count = levels.checkpoints();
+        if count > announced {
+            announced = count;
+            announced_at = Instant::now();
+        }
+        let frames = cache
+            .snapshot(&session)
+            .ok()
+            .and_then(|snapshot| serde_json::to_value(snapshot).ok())
+            .and_then(|snapshot| snapshot["system"]["frames"].as_u64())
+            .unwrap_or(0);
+        if frames > verified_frames {
+            verified_frames = frames;
+            slowest = slowest.max(announced_at.elapsed());
+        }
+        if announced.is_some_and(|n| n >= 2)
+            && verified_frames > 0
+            && start.elapsed() > Duration::from_secs(3)
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(
+        announced.is_some(),
+        "the helper never announced its checkpoints"
+    );
+    assert!(verified_frames > 0, "no announced checkpoint was verified");
+    assert!(
+        slowest < Duration::from_millis(500),
+        "verification trailed its announcement by {slowest:?}"
+    );
+    fs::write(output.join("stop.request"), b"").unwrap();
+    while child.try_wait().unwrap().is_none() {
+        assert!(start.elapsed() < Duration::from_secs(60));
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    pumping.join().unwrap();
+    // The helper's output ended: the feed is closed and the verifier has stopped.
+    assert_eq!(
+        levels.wait_checkpoints(None, Duration::from_secs(60)),
+        crate::input_levels::CheckpointWait::Closed
+    );
+    let stopped = Instant::now();
+    while cache.maintained() {
+        assert!(
+            stopped.elapsed() < Duration::from_secs(2),
+            "verifier outlived the helper"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(levels.counts().rejected, 0);
+}
+
 #[test]
 fn windows_capture_stop_restores_current_audio_without_capture_history() {
     let temp = tempfile::tempdir().unwrap();

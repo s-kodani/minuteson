@@ -255,6 +255,10 @@ fn millis(duration: Duration) -> Result<u64, String> {
         .filter(|v| *v <= SAFE)
         .ok_or_else(|| "入力状態の時計が範囲外です".into())
 }
+/// Two windows (the main one and the mini panel) ask about the same recording.
+/// An answer this young is handed to the second one instead of reading the
+/// file again. Far shorter than FRESH_MS, so it never hides a stale status.
+pub const SHARED_READ_MS: u64 = 125;
 pub struct StatusReader {
     clock: clock::Clock,
     directory: File,
@@ -262,6 +266,8 @@ pub struct StatusReader {
     queue: queue::Queue,
     ledger: Option<queue::Ledger>,
     persistence: persistence::Reader,
+    shared_telemetry: Option<(Instant, Snapshot)>,
+    shared_persistence: Option<(Instant, persistence::Snapshot)>,
 }
 impl StatusReader {
     pub fn pin(directory: &Path) -> Result<Self, String> {
@@ -272,10 +278,20 @@ impl StatusReader {
             queue: Default::default(),
             ledger: None,
             persistence: Default::default(),
+            shared_telemetry: None,
+            shared_persistence: None,
         })
     }
     pub fn persistence(&mut self, owner: &str) -> Result<persistence::Snapshot, String> {
-        self.persistence.read(&self.directory, owner)
+        let window = Duration::from_millis(SHARED_READ_MS);
+        if let Some((at, shared)) = &self.shared_persistence {
+            if at.elapsed() < window && shared.owner_id() == owner {
+                return Ok(shared.clone());
+            }
+        }
+        let snapshot = self.persistence.read(&self.directory, owner)?;
+        self.shared_persistence = Some((Instant::now(), snapshot.clone()));
+        Ok(snapshot)
     }
     pub fn read(&mut self, owner: &str, target: Option<&str>) -> Result<Snapshot, String> {
         let (p, mut age_ms) = self.read_publication(owner)?;
@@ -284,8 +300,14 @@ impl StatusReader {
     /// Current connection state must not depend on notification storage or a
     /// WebView receiving/rendering an earlier interruption.
     pub fn telemetry(&mut self, owner: &str) -> Result<Snapshot, String> {
+        let window = Duration::from_millis(SHARED_READ_MS);
+        if let Some((at, shared)) = &self.shared_telemetry {
+            if at.elapsed() < window && shared.owner_id == owner {
+                return Ok(shared.clone());
+            }
+        }
         let (p, age_ms) = self.read_publication(owner)?;
-        Ok(Snapshot {
+        let snapshot = Snapshot {
             schema_version: 4,
             owner_id: p.owner_id,
             revision: p.revision,
@@ -296,7 +318,9 @@ impl StatusReader {
             notice_loss: Some(Default::default()),
             observed_at: self.clock.instant(),
             observed_wall: self.clock.wall(),
-        })
+        };
+        self.shared_telemetry = Some((Instant::now(), snapshot.clone()));
+        Ok(snapshot)
     }
     fn read_publication(&mut self, owner: &str) -> Result<(Publication, u64), String> {
         let started = self.clock.instant();

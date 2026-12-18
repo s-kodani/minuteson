@@ -179,9 +179,13 @@ struct InputLevelReport: Encodable {
   let microphone: InputLevelTrack
   let system: InputLevelTrack
   let waveform: WaveformReport?
+  /// 公開済みの WAV の確定記録の数（`single-wav.json` の `checkpoints` と同じ値）。確定記録と
+  /// `single-wav.json` を公開し終えた後の値で、減らない。アプリは増えたときだけ書込みを照合する。
+  /// 単一 WAV の録音（wav-v1）の行にだけ入れ、5 秒テストや CAF の録音では鍵を出さない。
+  var checkpoints: UInt32? = nil
 
   enum CodingKeys: String, CodingKey {
-    case schemaVersion, ownerId, revision, microphone, system, waveform
+    case schemaVersion, ownerId, revision, microphone, system, waveform, checkpoints
   }
   func encode(to encoder: Encoder) throws {
     var c = encoder.container(keyedBy: CodingKeys.self)
@@ -192,6 +196,7 @@ struct InputLevelReport: Encodable {
     try c.encode(system, forKey: .system)
     // 読み取り側は鍵を必須にするため、波形がなくても null を出す。
     try c.encode(waveform, forKey: .waveform)
+    try c.encodeIfPresent(checkpoints, forKey: .checkpoints)
   }
 
   static func validOwner(_ value: String) -> Bool {

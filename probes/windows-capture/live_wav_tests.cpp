@@ -143,6 +143,8 @@ static void storage_time_pressure_keeps_the_generation_open(const fs::path& fixt
   const auto gap=base+12000*step;
   require(!enqueue(0,gap)&&!enqueue(1,gap),"120 seconds of unconfirmed audio failed to limit admission");
   require(recording.status()["frames"]==64000,"unconfirmed storage appeared in the durable tip");
+  // Unconfirmed storage is not a published checkpoint, so it is not announced.
+  require(recording.published_checkpoints()==recording.status()["checkpoints"].get<std::uint32_t>(),"a checkpoint was announced before it was published");
   released=true;recording.wait();
   for(unsigned lane=0;lane<2;++lane){
     const auto resumed=enqueue(lane,gap+step);
@@ -398,6 +400,8 @@ static void unproven_stop_commits_the_accepted_tail(){
   feed(recording,pending,1);recording.preserve_prefix();recording.preserve_prefix();
   const auto tip=json(directory.path/L"single-wav.json");
   require(tip["frames"]==16000&&tip["checkpoints"]==1&&tip["producerClosed"]==false,"partial stop lost the short accepted tail or invented closure");
+  // The count announced to the app is the one already in single-wav.json.
+  require(recording.published_checkpoints()==tip["checkpoints"].get<std::uint32_t>(),"announced checkpoints differ from the published tip");
   const auto data=bytes(directory.path/L"recording.wav");
   require(data.size()==80+32000,"partial stop changed accepted WAV geometry");
   require(fs::exists(directory.path/L"wav-00000001.json"),"partial stop did not publish a durable receipt");
@@ -446,7 +450,7 @@ struct ReconnectWav {
     if(!index)packet.samples.assign(480,0.25f);
     lane.reader->queue.push(std::move(packet));lane.pump();position[index]+=480;
     lane.reader->queue.observe(mapped+packet_ticks);
-    require(lane.recent.back()["mappedStart100ns"]==mapped&&lane.recent.back()["mappedEnd100ns"]==mapped+packet_ticks,"reconnect changed an expected full-packet map");
+    require(lane.recent_json().back()["mappedStart100ns"]==mapped&&lane.recent_json().back()["mappedEnd100ns"]==mapped+packet_ticks,"reconnect changed an expected full-packet map");
     if(!keep)return;
     ++packets[index];
     const auto first=(mapped-origin)/625,last=first+160;
@@ -512,7 +516,7 @@ static void repeated_microphone_gaps_and_reconnects_preserve_live_wav(){
     require(test.recording->mixed_through()==static_cast<std::int64_t>(floor*100),"absent-input test failed to emit its expected frontier");
     test.bind(test.mic);
     test.feed(test.mic,first+200000,floor+100000,floor);
-    require(test.mic.recent.back()["reason"]=="stream_restart_behind_wav_frontier"&&test.mic.recent.back()["rawQpc100ns"]==first+200000,"new microphone generation lost its original stale clock diagnostic");
+    require(test.mic.recent_json().back()["reason"]=="stream_restart_behind_wav_frontier"&&test.mic.recent_json().back()["rawQpc100ns"]==first+200000,"new microphone generation lost its original stale clock diagnostic");
     test.feed(test.mic,first+300000,floor+200000,floor+100000);test.flush(pc_time);
     require(test.pc.binding.state=="connected"&&test.mic.clock.estimated_packets>0,"microphone reacquisition interrupted healthy PC audio or hid estimated timing");
     test.retire(test.mic);
@@ -539,7 +543,7 @@ static void repeated_same_stream_system_gaps_preserve_live_wav(){
     require(test.recording->mixed_through()==static_cast<std::int64_t>(floor*100),"system-gap test failed to emit its expected frontier");
     const auto raw=mic_time-100000;
     test.feed(test.pc,raw,mic_time,raw,AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY,true);
-    const auto& diagnostic=test.pc.recent.back();
+    const auto diagnostic=test.pc.recent_json().back();
     require(diagnostic["streamEpoch"]==1&&diagnostic["reason"]=="capture_hole_retained"&&diagnostic["source"]=="wasapi_qpc","system recovery hid its same-generation clock fault or erased its hole");
     require(diagnostic["correctionReason"]=="none"&&diagnostic["beforeFrontierStart100ns"]==raw&&diagnostic["frontierAdjustment100ns"]==0&&raw>floor&&previous_end<=floor,"system recovery shifted the resumed PCM instead of keeping its own time");
     require(test.mic.binding.state=="connected"&&test.pc.clock.frontier_rebases==0&&test.pc.clock.hole_count==cycle+1,"system delivery gap restarted the healthy microphone or lost a hole");
@@ -556,16 +560,28 @@ static void valid_late_qpc_keeps_its_original_timing(){
   const auto floor=mic_time-2500000,raw=ReconnectWav::origin+100000;
   test.pc.reader->queue.observe(floor);test.idle(test.pc,floor);test.flush(mic_time);
   test.feed(test.pc,raw,mic_time,raw,0,false,false);
-  const auto delayed=test.pc.recent.back();
+  const auto delayed=test.pc.recent_json().back();
   require(delayed["streamEpoch"]==1&&delayed["reason"]=="none"&&delayed["source"]=="wasapi_qpc","valid delayed QPC was misreported as a native clock fault");
   require(delayed["rawQpc100ns"]==raw&&delayed["mappedStart100ns"]==raw&&delayed["frontierAdjustment100ns"]==0,"valid-QPC packet was moved behind earlier PCM");
   for(unsigned packet=1;packet<=35;++packet){
     const auto next=floor+packet*100000;
     test.feed(test.pc,next,next+100000,next);test.flush(next+100000);
-    require(test.pc.recent.back()["reason"]=="none"&&test.pc.recent.back()["frontierAdjustment100ns"]==0,"normal packets reapplied a frontier correction");
+    require(test.pc.recent_json().back()["reason"]=="none"&&test.pc.recent_json().back()["frontierAdjustment100ns"]==0,"normal packets reapplied a frontier correction");
   }
   const auto diagnostic=test.pc.diagnostics();
   require(diagnostic["wavFrontierRebases"]==0&&diagnostic["timingEstimated"]==false,"valid-QPC timing must not be estimated");
+  // Packet diagnostics are kept as plain records and become JSON only here:
+  // the last 32 packets, in order, each naming the one before it.
+  const auto& recent=diagnostic["recentPackets"];
+  require(recent.size()==32&&diagnostic["observedPackets"].get<std::uint64_t>()>32,"recent packets are not a bounded window");
+  for(std::size_t index=0;index<recent.size();++index){
+    require(recent[index]["packet"].get<std::uint64_t>()==recent[recent.size()-1]["packet"].get<std::uint64_t>()-(recent.size()-1-index),"recent packets lost their order");
+    if(index)require(recent[index]["previousRawQpc100ns"]==recent[index-1]["rawQpc100ns"]&&recent[index]["previousDevicePositionFrames"]==recent[index-1]["devicePositionFrames"]
+      &&recent[index]["previousMappedEnd100ns"]==recent[index-1]["mappedEnd100ns"],"a recent packet did not report its predecessor");
+  }
+  for(const auto& key:{"packet","streamEpoch","rawQpc100ns","previousRawQpc100ns","devicePositionFrames","previousDevicePositionFrames","previousMappedEnd100ns","flags","arrivalQpc100ns","packetFrames","minimumMappedStart100ns","beforeFrontierStart100ns","mappedStart100ns","mappedEnd100ns","frontierAdjustment100ns","correctionReason","hostClockAdjustment100ns","beforeHostRebaseStart100ns","hostRebaseGap100ns","source","reason","selectedFrames","skippedFrames"})
+    require(recent[0].contains(key),"a packet diagnostic key disappeared");
+  require(recent[0].size()==23&&diagnostic["firstAnomalies"].size()<=16,"packet diagnostics gained keys or lost their bound");
   test.finish();
 }
 
@@ -959,7 +975,7 @@ static void pumped_pc_audio_after_quiet_leaves_no_gap(){
   product::CapturePacket packet;packet.frames=480;packet.time=QuietEdge::origin+1350*QuietEdge::ms;
   packet.arrival=packet.time+10*QuietEdge::ms;packet.samples.assign(960,0.5f);
   test.pc.reader->queue.push(std::move(packet));test.pc.pump();
-  require(test.pc.recent.back()["mappedStart100ns"]==QuietEdge::origin+1350*QuietEdge::ms,"resumed packet moved from its capture time");
+  require(test.pc.recent_json().back()["mappedStart100ns"]==QuietEdge::origin+1350*QuietEdge::ms,"resumed packet moved from its capture time");
   test.turn(2000);
   const auto snapshot=test.bins();
   require(snapshot.count==8&&snapshot.system[4]==-1&&snapshot.system[5]>0,"pumped PC audio after quiet left a gap");

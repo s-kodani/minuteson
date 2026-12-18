@@ -183,7 +183,7 @@ class CommittedHelperClassificationTests(unittest.TestCase):
                 self.assertEqual(suites.select_tests([rule["name"]], "quick", rules), [])
                 self.assertEqual(suites.select_tests([rule["name"]], "heavy", rules), [rule["name"]])
         names = self.helper_names()
-        self.assertEqual(len(names), 19)
+        self.assertEqual(len(names), 20)
         for name in ("windows_integration_tests::windows_resampled_packets_cross_wav_checkpoint_without_reversing_or_losing_pcm",
                      "capture_test::files::windows_five_second_synthetic_capture_validates_and_releases_audio",
                      "capture_test::journal::tests::windows_owned_five_second_helper_completes_with_inherited_lease"):

@@ -116,10 +116,10 @@
    "expect": "is_default||playing.value_or(already_open)"
   },
   {
-   "label": "出力機器の再確認(100ms)",
-   "file": "probes/windows-capture/system_capture.h",
-   "pattern": "next_check=now_ms\\+([0-9]+);",
-   "expect": "100"
+   "label": "開いていない出力の再生中の確認(500ms)",
+   "file": "probes/windows-capture/render_device_query.h",
+   "pattern": "idle_poll_ms=([0-9]+),",
+   "expect": "500"
   },
   {
    "label": "EndpointMixerのブロック・確定待ち・上限(10ms・250ms・100個)",
@@ -426,7 +426,7 @@ details p { margin: 10px 0 0; color: var(--muted); max-width: 72ch; }
         <table>
           <thead><tr><th>項目</th><th>値</th><th>実装</th></tr></thead>
           <tbody>
-            <tr><td>開く出力機器</td><td class="m">既定(一般・メディア)または再生中。100msごと+OS通知で再確認</td><td><code>probes/windows-capture/render_endpoints.h</code> · <code>system_capture.h</code> · <code>endpoint_changes.h</code></td></tr>
+            <tr><td>開く出力機器</td><td class="m">既定(一般・メディア)または再生中。OS通知で追従し、再生中は0.5秒ごとに確認</td><td><code>probes/windows-capture/render_endpoints.h</code> · <code>system_capture.h</code> · <code>endpoint_changes.h</code></td></tr>
             <tr><td>機器ごとの取得</td><td class="m">専用スレッド・専用の時計・専用の受信位置</td><td><code>system_capture.h</code>(Stream)· <code>packet_clock.h</code> · <code>async_capture.h</code></td></tr>
             <tr><td>EndpointMixer</td><td class="m">10msブロック(480フレーム)×最大100・250ms遅れて確定・750msで待ちを打切り。上限では最古ブロックを出力し、重なる遅着分だけ除く(endpointAlignmentに記録)</td><td><code>probes/windows-capture/endpoint_mixer.h</code></td></tr>
             <tr><td>機器間の合成</td><td class="m">加算して±1に制限。届いていない区間は無音で埋めない</td><td><code>endpoint_mixer.h</code> · <code>emit_first()</code></td></tr>
@@ -538,7 +538,7 @@ SCEN.normal = {
      body: '同じ時刻に取得できた入力の数で平均します。片方しかない区間はその音量のまま残し、半分には下げません。',
      ref: 'crates/mon-core/src/capture/wav.rs · LiveMixer'},
     {T: 6,   kind: 'info', title: '約4秒ごとに確定する',
-     body: '合成した音声を約4秒(64,000フレーム)の1ブロックにまとめ、書込みとディスク同期のあとに、SHA-256入りの確定記録と確定位置を公開します。Windowsの保存ワーカーは直後の読戻しをせず、アプリが公開された範囲をSHA-256で照合します(macOSは保存ワーカーが読戻し照合)。確定するまで、下のバーの未保存の音声は解放されません。',
+     body: '合成した音声を約4秒(64,000フレーム)の1ブロックにまとめ、書込みとディスク同期のあとに、SHA-256入りの確定記録と確定位置を公開します。Windowsの保存ワーカーは直後の読戻しをせず、確定の通知を受けたアプリが公開された範囲をSHA-256で照合します(macOSは保存ワーカーが読戻し照合)。確定するまで、下のバーの未保存の音声は解放されません。',
      ref: 'probes/windows-capture/live_wav.h · storage_pending.h'},
     {T: 38,  kind: 'info', title: '停止して末尾を確定する',
      body: 'マイクと全出力の停止を確認してから、変換器に残った末尾を排出し、最後のブロックを確定します。',
@@ -1035,7 +1035,7 @@ function currentPhase(S) {
     V.pipeTxt[d] = E('text', {x: p.x + 10, y: p.y + 34, class: 'bm'}, null, '');
   });
   // 開く条件
-  ['開く出力の条件', '既定の出力、または', '再生中の出力', '(100msごとに再確認)'].forEach((t, i) =>
+  ['開く出力の条件', '既定の出力、または', '再生中の出力', '(OS通知+0.5秒ごと)'].forEach((t, i) =>
     E('text', {x: 10, y: 486 + i * 14, class: i ? 'bs' : 'bm'}, null, t));
   // 機器間で共有する取得待ち
   E('text', {x: BOX.pipe[0].x, y: 486, class: 'bm'}, null, '機器間で共有する取得待ち');
