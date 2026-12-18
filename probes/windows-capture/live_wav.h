@@ -302,6 +302,8 @@ class LiveWav {
   void wait(){std::unique_lock lock(mutex_);changed_.wait(lock,[&]{return error_||(!working_&&jobs_.empty());});if(error_)std::rethrow_exception(error_);}
   void stop(){{std::lock_guard lock(mutex_);stopping_=true;changed_.notify_all();}if(worker_.joinable())worker_.join();}
   Json status(){std::lock_guard lock(mutex_);return Json::parse(tip(durable_,closed_));}
+  // Checkpoints whose receipt and single-wav.json are already replaced on disk.
+  std::uint32_t published_checkpoints(){std::lock_guard lock(mutex_);return durable_.checkpoints;}
   std::int64_t origin()const{return has_origin_?origin_:0;}
   // DSP-owned output includes the active checkpoint, not just durable IO.
   // A new capture generation must never map PCM behind this boundary.

@@ -271,8 +271,12 @@ struct Lane {
     epoch: u64,
     last_end: Option<i64>,
     through: i64,
-    filter: Option<((usize, i64), Filter)>,
+    /// 直近に使った時刻補正フィルターの表。先頭が最も新しい。キーは (サンプル数, 幅)。
+    filters: Vec<((usize, i64), Filter)>,
 }
+
+/// 入力の時計が揺れて補正の比が数通りを行き来しても、フィルターの表を作り直さずに済む数。
+const FILTER_CACHE: usize = 16;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RecordingInputIssue {
@@ -1063,14 +1067,19 @@ impl Lane {
             return Ok(Sample::Value(f64::from(span.samples[base])));
         }
         let key = (count, width);
-        if self.filter.as_ref().is_none_or(|(old, _)| *old != key) {
-            self.filter = Some((
-                key,
-                Filter::for_step(count as u128 * 1_000_000_000, denominator)
-                    .map_err(|_| "live WAV clock ratio unsupported")?,
-            ));
+        match self.filters.iter().position(|(old, _)| *old == key) {
+            Some(0) => {}
+            Some(found) => self.filters[..=found].rotate_right(1),
+            None => {
+                let filter = Filter::for_step(count as u128 * 1_000_000_000, denominator)
+                    .map_err(|_| "live WAV clock ratio unsupported")?;
+                if self.filters.len() >= FILTER_CACHE {
+                    self.filters.pop();
+                }
+                self.filters.insert(0, (key, filter));
+            }
         }
-        let filter = &self.filter.as_ref().unwrap().1;
+        let filter = &self.filters[0].1;
         let half = usize::try_from(filter.half).map_err(|_| "live WAV filter overflow")?;
         if half > MAX_HALO {
             return Err("live WAV filter capacity exceeded");
@@ -2334,5 +2343,66 @@ mod tests {
         let waveform = mixer.waveform();
         assert_eq!(waveform.microphone, [500; 4]);
         assert_eq!(waveform.system, [250; 4]);
+    }
+
+    /// 時計の揺れで補正の比が何通りも行き来しても、フィルターの表は作り直し分と同じ値を返し、
+    /// 表は上限を超えず、最近使っていないものから外れる。
+    #[test]
+    fn filter_cache_returns_the_same_samples_as_a_fresh_filter() {
+        let scale = u128::from(RATE);
+        // 160 サンプルのスパンで、幅だけが少しずつ違う（10 ms 前後の 20 通り）。
+        let widths: Vec<i64> = (0..20).map(|step| 10_000_000 + step * 700).collect();
+        let build = || {
+            let mut lane = Lane::default();
+            let mut start = 1_000_000_000i64;
+            for round in 0..60 {
+                for index in 0..widths.len() {
+                    let first = lane.received;
+                    // 同じ幅が離れた位置で何度も現れるように並べる。
+                    let width = widths[(index * 7 + round) % widths.len()];
+                    let samples: Vec<i16> = (0..160)
+                        .map(|n| (((first + n) * 37 % 4001) as i64 - 2000) as i16)
+                        .collect();
+                    lane.received += 160;
+                    lane.spans.push_back(Span {
+                        first,
+                        start,
+                        end: start + width,
+                        samples,
+                    });
+                    start += width;
+                }
+            }
+            lane
+        };
+        let mut cached = build();
+        let mut fresh = build();
+        let mut compared = 0;
+        let spans = cached.spans.len();
+        for index in (2..spans - 2).step_by(3) {
+            let (start, end) = (cached.spans[index].start, cached.spans[index].end);
+            for step in 0..8u128 {
+                let time = start as u128 * scale + (end - start) as u128 * scale * step / 8;
+                // 比較の側は、毎回フィルターを作り直す。
+                fresh.filters.clear();
+                let left = cached.sample(time, true);
+                let right = fresh.sample(time, true);
+                match (left, right) {
+                    (Ok(Sample::Value(left)), Ok(Sample::Value(right))) => {
+                        assert_eq!(left.to_bits(), right.to_bits(), "span {index} step {step}");
+                        compared += 1;
+                    }
+                    (Ok(Sample::Missing), Ok(Sample::Missing)) => {}
+                    (left, right) => panic!(
+                        "unexpected sample pair {:?} / {:?}",
+                        left.map(|_| ()),
+                        right.map(|_| ())
+                    ),
+                }
+                assert!(cached.filters.len() <= FILTER_CACHE);
+            }
+        }
+        assert!(compared > 100, "the filter path was not exercised");
+        assert_eq!(cached.filters.len(), FILTER_CACHE);
     }
 }

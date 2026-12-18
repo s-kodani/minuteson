@@ -11,7 +11,24 @@ struct MicrophoneFlow {
   void packet(std::uint64_t now){last_packet_at=now;received=true;}
   bool expired(std::uint64_t now)const{return now-last_packet_at>=timeout_ms;}
 };
+// Event-driven buffering: the audio engine signals the returned event once per
+// device period, so capture waits on it instead of sleeping and polling.
+// Shared mode needs a periodicity of 0. Returns nullptr when the client cannot
+// do it; the client is then unusable and the caller must activate a new one
+// and initialize that for polling (a capture that merely works is never lost).
+inline HANDLE initialize_with_event(IAudioClient* client,DWORD flags,REFERENCE_TIME duration,const WAVEFORMATEX* format){
+  Handle event(CreateEventW(nullptr,FALSE,FALSE,nullptr));
+  if(!event.value)return nullptr;
+  if(FAILED(client->Initialize(AUDCLNT_SHAREMODE_SHARED,flags|AUDCLNT_STREAMFLAGS_EVENTCALLBACK,duration,0,format,nullptr))||FAILED(client->SetEventHandle(event.value)))return nullptr;
+  const auto released=event.value;event.value=nullptr;return released;
+}
 class AsyncCapture final : public CaptureReader {
+  // Closed after the capture thread (and with it the client that signals it) is gone.
+  Handle event_;
+  HANDLE wake_;
+  // A silent loopback may deliver no events, and the microphone watchdog must
+  // still run: never wait longer than this for one.
+  static constexpr DWORD loopback_wait_ms=10,microphone_wait_ms=30;
   UINT32 channels_;
   std::atomic<bool> stopping_{false};
   std::thread thread_;
@@ -53,7 +70,10 @@ class AsyncCapture final : public CaptureReader {
     return received;
   }
  public:
-  AsyncCapture(ComPtr<IAudioClient> client,UINT32 channels,bool microphone=false,std::string uid={},std::shared_ptr<EndpointLifetime> lifetime={},std::shared_ptr<PacketIngressBudget> ingress={}):channels_(channels) {
+  // `event`: owned; set when the client was initialized for event callbacks
+  // (see initialize_with_event), otherwise the stream is polled. `wake`: not
+  // owned; signalled whenever packets were queued, for a consumer that waits.
+  AsyncCapture(ComPtr<IAudioClient> client,UINT32 channels,bool microphone=false,std::string uid={},std::shared_ptr<EndpointLifetime> lifetime={},std::shared_ptr<PacketIngressBudget> ingress={},HANDLE event=nullptr,HANDLE wake=nullptr):event_(event),wake_(wake),channels_(channels) {
     queue.set_lane(microphone?0:1);
     if(ingress)queue.attach_ingress(std::move(ingress));
     thread_=std::thread([this,client=std::move(client),microphone,uid=std::move(uid),lifetime=std::move(lifetime)]() mutable {
@@ -74,12 +94,13 @@ class AsyncCapture final : public CaptureReader {
           MicrophoneFlow flow(GetTickCount64());
           if(!microphone)startup(); // loopback can legitimately have no playback
           while(!stopping_.load(std::memory_order_acquire)){
-            if(drain(capture.Get(),lifetime.get())){flow.packet(GetTickCount64());if(microphone)startup();}
+            if(drain(capture.Get(),lifetime.get())){flow.packet(GetTickCount64());if(microphone)startup();if(wake_)SetEvent(wake_);}
             if(microphone&&flow.expired(GetTickCount64())){
               std::cerr<<"mon_capture_input: "+Json{{"event","no_packets"},{"uid",uid},{"receivedBefore",flow.received},{"elapsedMs",GetTickCount64()-flow.last_packet_at}}.dump()+"\n";
               throw InputFailure(HRESULT_FROM_WIN32(ERROR_TIMEOUT),flow.received?"microphone packet delivery stopped":"microphone Start succeeded without delivering packets");
             }
-            Sleep(1);
+            if(event_.value)WaitForSingleObject(event_.value,microphone?microphone_wait_ms:loopback_wait_ms);
+            else Sleep(1);
           }
           acquisition(client->Stop(),"stop WASAPI input");started=false;drain(capture.Get(),lifetime.get(),true);
         }catch(...){auto error=std::current_exception();queue.fail(error);if(started)client->Stop();startup(error);}
@@ -94,6 +115,6 @@ class AsyncCapture final : public CaptureReader {
     std::unique_lock lock(startup_mutex_);startup_changed_.wait(lock,[&]{return startup_finished_;});
     if(startup_error_){auto error=startup_error_;lock.unlock();if(thread_.joinable())thread_.join();std::rethrow_exception(error);}
   }
-  void stop() override{stopping_.store(true,std::memory_order_release);if(thread_.joinable())thread_.join();}
+  void stop() override{stopping_.store(true,std::memory_order_release);if(event_.value)SetEvent(event_.value);if(thread_.joinable())thread_.join();}
   ~AsyncCapture() override{stop();}
 };

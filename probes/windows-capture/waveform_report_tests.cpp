@@ -126,6 +126,20 @@ static void a_publication_without_a_snapshot_has_a_null_waveform_and_no_quiet(){
     "publication reported disconnected PC audio quiet");
 }
 
+// The published-checkpoint count is the only addition to the line; schemaVersion
+// stays 2 so an older reader still accepts the line. Without it (no single WAV)
+// the key is absent, never null.
+static void checkpoints_are_one_optional_key_of_the_publication(){
+  const auto base=product::input_levels_json("owner",7,measured(5000),waiting,true,std::nullopt,now);
+  for(const std::uint32_t count:{0u,1u,23u}){
+    auto line=product::input_levels_json("owner",7,measured(5000),waiting,true,std::nullopt,now,count);
+    require(line["schemaVersion"]==2&&line["checkpoints"]==count,"checkpoint count was not published");
+    line.erase("checkpoints");
+    require(line==base,"checkpoints changed another key of the publication");
+  }
+  require(!base.contains("checkpoints"),"a recording without a single WAV published a checkpoint count");
+}
+
 int main(){try{
   bins_are_published_with_gaps_as_null_and_quiet_only_for_pc_audio();
   elapsed_time_follows_the_mixer_origin_and_never_goes_negative();
@@ -133,6 +147,7 @@ int main(){try{
   pc_audio_is_quiet_only_without_packets_and_with_a_recent_quiet_frontier();
   quiet_needs_the_previous_frontier_in_the_same_live_connection();
   a_publication_without_a_snapshot_has_a_null_waveform_and_no_quiet();
+  checkpoints_are_one_optional_key_of_the_publication();
   std::cout<<"waveform report: publication form, elapsed time, bounded size and quiet conditions passed\n";
   return 0;
 }catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}}

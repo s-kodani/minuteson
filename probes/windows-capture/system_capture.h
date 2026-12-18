@@ -4,6 +4,7 @@
 // EXCLUDE_TARGET_PROCESS_TREE. System scope must read the render endpoints.
 // Application scope continues to use process loopback, without broadening it.
 #include "render_endpoints.h"
+#include "render_device_query.h"
 class SystemCapture final : public CaptureReader {
   struct Stream {
     std::unique_ptr<AsyncCapture> reader;
@@ -13,6 +14,8 @@ class SystemCapture final : public CaptureReader {
     // late delivery. Without a readable meter the old observation applies.
     ComPtr<IAudioMeterInformation> meter;
     std::optional<SilenceEvidence> silence;
+    // Device period (100 ns); the meter is read at most once per period.
+    std::uint64_t period=100000,metered_at=0;
     std::uint64_t admitted_sequence=0;
     ~Stream(){if(reader)reader->stop();}
   };
@@ -22,6 +25,9 @@ class SystemCapture final : public CaptureReader {
     std::unique_ptr<RetirementOperation> operation;
     bool queue_ended=false;
   };
+  // Signalled by every endpoint reader that queued packets, and by stop();
+  // the orchestrating thread waits on it instead of sleeping.
+  Handle wake_{CreateEventW(nullptr,FALSE,FALSE,nullptr)};
   std::atomic<bool> stopping_{false};
   // 0 while no output is open, otherwise since when at least one has been open.
   std::atomic<std::uint64_t> capturing_since_{0};
@@ -35,22 +41,7 @@ class SystemCapture final : public CaptureReader {
   std::atomic<std::uint64_t> silence_overrides_{0};
   void observe_alignment(const EndpointMixer& mixer){std::lock_guard lock(alignment_mutex_);alignment_=mixer.diagnostics();alignment_.playing_overrides=silence_overrides_.load(std::memory_order_relaxed);}
   void startup(std::exception_ptr error=nullptr){std::lock_guard lock(startup_mutex_);if(!startup_finished_){startup_error_=error;startup_finished_=true;startup_changed_.notify_all();}}
-  static std::optional<bool> playing(IMMDevice* device){
-    ComPtr<IAudioSessionManager2> manager;ComPtr<IAudioSessionEnumerator> sessions;
-    if(FAILED(device->Activate(__uuidof(IAudioSessionManager2),CLSCTX_ALL,nullptr,reinterpret_cast<void**>(manager.GetAddressOf())))||FAILED(manager->GetSessionEnumerator(&sessions)))return std::nullopt;
-    int count=0;if(FAILED(sessions->GetCount(&count))||count<0||count>4096)return std::nullopt;
-    bool unknown=false;
-    for(int i=0;i<count;++i){
-      ComPtr<IAudioSessionControl> session;ComPtr<IAudioSessionControl2> control;AudioSessionState state;DWORD pid=0;
-      if(FAILED(sessions->GetSession(i,&session))||FAILED(session->GetState(&state))){unknown=true;continue;}
-      if(state!=AudioSessionStateActive)continue;
-      if(FAILED(session.As(&control))){unknown=true;continue;}
-      const auto identity=control->GetProcessId(&pid);
-      if(FAILED(identity)){unknown=true;continue;}
-      if(render_session_uses_output(true,pid==GetCurrentProcessId(),identity!=S_OK))return true;
-    }
-    return unknown?std::nullopt:std::optional<bool>(false);
-  }
+  static std::optional<bool> playing(IMMDevice* device){ComPtr<IAudioSessionManager2> manager;return render_sessions_playing(manager,device);}
   template<class Known>
   static std::map<std::wstring,ComPtr<IMMDevice>> endpoints(IMMDeviceEnumerator* e,const Known& streams){
     ComPtr<IMMDeviceCollection> devices;acquisition(e->EnumAudioEndpoints(eRender,DEVICE_STATE_ACTIVE,&devices),"enumerate PC audio outputs");
@@ -65,10 +56,11 @@ class SystemCapture final : public CaptureReader {
     }
     return result;
   }
-  static std::unique_ptr<Stream> open(IMMDevice* device,std::shared_ptr<PacketIngressBudget> ingress){
+  static std::unique_ptr<Stream> open(IMMDevice* device,std::shared_ptr<PacketIngressBudget> ingress,HANDLE wake=nullptr){
     auto stream=std::make_unique<Stream>();
     ComPtr<IAudioClient> client;
-    acquisition(device->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,reinterpret_cast<void**>(client.GetAddressOf())),"activate PC audio output");
+    auto activate=[&]{ComPtr<IAudioClient> value;acquisition(device->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,reinterpret_cast<void**>(value.GetAddressOf())),"activate PC audio output");return value;};
+    client=activate();
     WAVEFORMATEX* mix=nullptr;
     const bool matching=SUCCEEDED(client->GetMixFormat(&mix))&&mix&&mix->nSamplesPerSec==48000;
     if(mix)CoTaskMemFree(mix);stream->clock.begin_stream(matching);
@@ -79,12 +71,18 @@ class SystemCapture final : public CaptureReader {
       if(SUCCEEDED(device->Activate(__uuidof(IAudioMeterInformation),CLSCTX_ALL,nullptr,reinterpret_cast<void**>(meter.GetAddressOf()))))stream->meter=std::move(meter);
       REFERENCE_TIME period=0,minimum=0;
       if(FAILED(client->GetDevicePeriod(&period,&minimum))||period<=0)period=100000;
-      stream->silence.emplace(qpc(),static_cast<std::uint64_t>(period));
+      stream->silence.emplace(qpc(),static_cast<std::uint64_t>(period));stream->period=std::max<std::uint64_t>(period,10000);
     }
-    acquisition(client->Initialize(AUDCLNT_SHAREMODE_SHARED,AUDCLNT_STREAMFLAGS_LOOPBACK|AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM|AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,5000000,0,&format,nullptr),"initialize PC audio output loopback");
+    const DWORD flags=AUDCLNT_STREAMFLAGS_LOOPBACK|AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM|AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+    Handle event(initialize_with_event(client.Get(),flags,5000000,&format));
+    if(!event.value){
+      client=activate();
+      acquisition(client->Initialize(AUDCLNT_SHAREMODE_SHARED,flags,5000000,0,&format,nullptr),"initialize PC audio output loopback");
+    }
     // Every endpoint keeps GetService, buffer calls, Stop and native release
     // on its own owner. One Bluetooth driver cannot stall a healthy peer.
-    stream->reader=std::make_unique<AsyncCapture>(std::move(client),2,false,std::string{},nullptr,std::move(ingress));
+    const auto owned_event=event.value;event.value=nullptr;
+    stream->reader=std::make_unique<AsyncCapture>(std::move(client),2,false,std::string{},nullptr,std::move(ingress),owned_event,wake);
     return stream;
   }
   bool drain(Stream& stream,EndpointMixer& mixer,unsigned budget=1){
@@ -118,9 +116,13 @@ class SystemCapture final : public CaptureReader {
         // AVRT handles require AvRevertMmThreadCharacteristics, not CloseHandle.
         struct Priority {HANDLE value;~Priority(){if(value)AvRevertMmThreadCharacteristics(value);}} priority_owner{priority_handle};
         if(priority_handle)AvSetMmThreadPriority(priority_handle,AVRT_PRIORITY_HIGH);
-        EndpointMixer mixer(true);auto next_check=GetTickCount64()+100;bool announced=false;
-        using Devices=std::map<std::wstring,ComPtr<IMMDevice>>;
-        using Enumeration=InputPreparation<Devices,CaptureApartment>;
+        // Output changes arrive as notifications (EndpointChanges). Without one,
+        // the only thing still to learn is whether a non-default output has
+        // started playing, which the query reads at its own slower cadence.
+        EndpointMixer mixer(true);auto next_check=GetTickCount64()+RenderDeviceCatalog::idle_poll_ms;bool announced=false,rescan_pending=false;
+        using Devices=RenderDevices;
+        RenderDeviceQuery query(device_enumerator);
+        using Enumeration=RenderDeviceQuery::Answer;
         using Opening=InputPreparation<std::unique_ptr<Stream>,CaptureApartment>;
         std::unique_ptr<Enumeration> enumeration;
         std::map<std::wstring,std::unique_ptr<Opening>> openings;
@@ -200,11 +202,25 @@ class SystemCapture final : public CaptureReader {
           mixer.flush(through,now,emit);
           if(observe)queue.observe(EndpointMixer::ticks_at(mixer.observed_through(through)));
         };
+        // A high-resolution periodic timer keeps the meter readings one device
+        // period apart even where the system timer runs at its default 15.6 ms.
+        Handle period_timer(CreateWaitableTimerExW(nullptr,nullptr,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,TIMER_ALL_ACCESS));
+        if(!period_timer.value)period_timer.value=CreateWaitableTimerExW(nullptr,nullptr,0,TIMER_ALL_ACCESS);
+        if(period_timer.value){LARGE_INTEGER first;first.QuadPart=-100000;SetWaitableTimer(period_timer.value,&first,10,nullptr,nullptr,FALSE);}
+        auto wait_for_work=[&]{
+          HANDLE handles[2]={wake_.value,period_timer.value};
+          const DWORD count=period_timer.value?2:1;
+          // Never longer than a device period without a turn: the meter, the
+          // idle frontier and stop all depend on it.
+          if(count==1||WaitForMultipleObjects(count,handles,FALSE,100)==WAIT_FAILED)Sleep(1);
+        };
         try{
           while(!stopping_.load(std::memory_order_acquire)){
             const auto now_ms=GetTickCount64();
-            if(changes->changed.exchange(false)||now_ms>=next_check){
-              auto revoked=changes->take();next_check=now_ms+100;
+            const bool notified=changes->changed.exchange(false);
+            if(notified||now_ms>=next_check){
+              auto revoked=changes->take();next_check=now_ms+RenderDeviceCatalog::idle_poll_ms;
+              rescan_pending|=notified||revoked.all||!revoked.endpoints.empty();
               // Revoke native lifetimes immediately. A preparation remains
               // owned until its cancellation really completes, while other
               // endpoints continue draining their acquisition buffers.
@@ -218,10 +234,7 @@ class SystemCapture final : public CaptureReader {
               }
               if(!enumeration){
                 std::set<std::wstring> known;for(const auto& [id,stream]:streams)known.insert(id);
-                enumeration=std::make_unique<Enumeration>([known=std::move(known),factory=device_enumerator](auto cancelled){
-                  auto devices=factory();auto result=endpoints(devices.Get(),known);
-                  if(cancelled())return Devices{};return result;
-                });
+                enumeration=query.ask(std::move(known),rescan_pending);rescan_pending=false;
               }
             }
             if(enumeration){
@@ -250,8 +263,8 @@ class SystemCapture final : public CaptureReader {
             bool backlog=poll_retirements(false);
             for(const auto& [id,device]:desired)if(!streams.count(id)&&!openings.count(id)&&!retirements.count(id)
                 &&now_ms*1000000ULL>=retries[id].retry_at&&streams.size()+openings.size()+retirements.size()<128){
-              openings.emplace(id,std::make_unique<Opening>([device,ingress,id](auto cancelled){
-                if(cancelled())return std::unique_ptr<Stream>{};auto stream=open(device.Get(),ingress);
+              openings.emplace(id,std::make_unique<Opening>([device,ingress,id,wake=wake_.value](auto cancelled){
+                if(cancelled())return std::unique_ptr<Stream>{};auto stream=open(device.Get(),ingress,wake);
                 if(cancelled())return std::unique_ptr<Stream>{};stream->cursor.endpoint_uid=utf8(id);return stream;
               }));
             }
@@ -277,6 +290,11 @@ class SystemCapture final : public CaptureReader {
               const auto now=qpc();std::uint64_t overrides=closed_overrides;
               for(auto& [id,stream]:streams){
                 if(!stream->meter||!stream->silence)continue;
+                // Once per device period is all the meter holds; waking for
+                // another reader's packets in between must not re-read it. Two
+                // readings may be up to a period and 2 ms apart without a gap.
+                if(stream->metered_at&&now-stream->metered_at<stream->period-SilenceEvidence::read_slack_ticks)continue;
+                stream->metered_at=now;
                 float peak=0;
                 const auto result=stream->meter->GetPeakValue(&peak);
                 stream->silence->read(now,SUCCEEDED(result)&&std::isfinite(peak)?std::optional<float>(peak):std::nullopt);
@@ -287,9 +305,10 @@ class SystemCapture final : public CaptureReader {
             // An empty observation follows every currently queued endpoint
             // packet. A timer must never overtake a backlog on another peer.
             flush_ready(!backlog);
-            // Round-robin packets keep endpoints fair, but sleeping with a
-            // backlog can make a 10 ms stream fall behind the Windows timer.
-            if(!backlog)Sleep(1);
+            // Round-robin packets keep endpoints fair, but waiting with a
+            // backlog can make a 10 ms stream fall behind. Otherwise sleep until
+            // a reader queues packets, or the next meter reading is due.
+            if(!backlog)wait_for_work();
           }
         }catch(...){remember_failure(std::current_exception());startup(failure);}
         // Cancellation is not native closure. Own every opening/enumeration
@@ -302,7 +321,7 @@ class SystemCapture final : public CaptureReader {
           try{flush_ready(false);}catch(...){remember_failure(std::current_exception());}
           if(enumeration&&enumeration->finished())enumeration.reset();
           for(auto it=openings.begin();it!=openings.end();)if(it->second->finished())it=openings.erase(it);else ++it;
-          if(!backlog)Sleep(1);
+          if(!backlog)wait_for_work();
         }
         try{mixer.flush(std::numeric_limits<std::uint64_t>::max(),qpc(),emit);}catch(...){remember_failure(std::current_exception());}
         observe_alignment(mixer);if(failure)std::rethrow_exception(failure);
@@ -315,7 +334,7 @@ class SystemCapture final : public CaptureReader {
     const auto since=capturing_since_.load(std::memory_order_acquire);
     return since?std::optional<std::uint64_t>(since):std::nullopt;
   }
-  void stop() override{stopping_.store(true,std::memory_order_release);if(thread_.joinable())thread_.join();}
+  void stop() override{stopping_.store(true,std::memory_order_release);if(wake_.value)SetEvent(wake_.value);if(thread_.joinable())thread_.join();}
   void discard() override{queue.discard_waiters();stop();}
   AlignmentDiagnostics alignment_diagnostics() override{std::lock_guard lock(alignment_mutex_);return alignment_;}
   ~SystemCapture() override{discard();}

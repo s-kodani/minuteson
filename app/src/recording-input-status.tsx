@@ -7,6 +7,7 @@ import "./recording-input-status.css";
 import {InputDiagnosticLog,type InputReadStage} from "./input-diagnostic-log";
 import {RecoverableRead,sharedClock,type RecoverableAnomaly} from "./recoverable-read.ts";
 import {advanceSharedRecordingClock} from "./recording-input-advance.ts";
+import {runWhileVisible} from "./page-visibility.ts";
 
 type View={owner:string|null;microphone:VisibleInput;system:VisibleInput};
 const unknown=()=>({microphone:{state:"unknown"} as VisibleInput,system:{state:"unknown"} as VisibleInput});
@@ -91,9 +92,16 @@ export function RecordingInputProvider({children,windowLabel}:{children:ReactNod
     // native status files are still read at the existing 500 ms cadence.
     const tick=()=>{advanceSharedRecordingClock(clock,statusPoll,journalPoll,mono,wall);paint();};
     const poll=()=>{statusPoll.poll();journalPoll.poll();};
-    tick();poll();
-    const painting=window.setInterval(tick,100),polling=window.setInterval(poll,500);
-    return()=>{disposed=true;window.clearInterval(painting);window.clearInterval(polling);statusPoll.dispose();journalPoll.dispose();diagnosticLog.dispose();};
+    // While the window is hidden nothing here runs; coming back reads once at once.
+    let started=false;
+    const stopWatching=runWhileVisible(()=>{
+      if(started){statusPoll.resume();journalPoll.resume();}
+      started=true;
+      tick();poll();
+      const painting=window.setInterval(tick,100),polling=window.setInterval(poll,500);
+      return()=>{window.clearInterval(painting);window.clearInterval(polling);};
+    });
+    return()=>{disposed=true;stopWatching();statusPoll.dispose();journalPoll.dispose();diagnosticLog.dispose();};
   },[owner,windowLabel]);
   return <Context.Provider value={view.owner===owner?view:{...empty(),owner}}>{children}</Context.Provider>;
 }

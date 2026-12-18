@@ -190,6 +190,12 @@ export class RecoverableRead<T=unknown>{
     }
   }
   tick(){this.advance();this.poll();}
+  // The reader was not being driven (its window was hidden): the quiet time is
+  // not a stall of the native side. Progress is judged again from now.
+  resume(){
+    this.lastProgress=this.hooks.mono();this.started=this.lastProgress;
+    this.completions=0;this.stallReported=false;
+  }
   poll(){
     if(this.disposed)return;
     if(this.flights.some(f=>f.generation===this.clockGen))return;

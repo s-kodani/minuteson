@@ -3,6 +3,7 @@ import {useEffect,useState} from "react";
 import {checkedMicrophoneSelectionStatus,microphoneFallbackMessage,type MicrophoneSelectionStatus} from "./microphone-selection-state";
 import {toasts} from "./toast";
 import {toastKey} from "./toast-state";
+import {runWhileVisible} from "./page-visibility";
 
 export function useRecordingMicrophoneSelection(owner:string|null):MicrophoneSelectionStatus|null{
   const [status,setStatus]=useState<MicrophoneSelectionStatus|null>(null);
@@ -29,8 +30,12 @@ export function useRecordingMicrophoneSelection(owner:string|null):MicrophoneSel
         if(!disposed&&performance.now()-lastSuccess>1000)setStatus(null);
       }finally{inFlight=false;}
     };
-    void poll();const timer=window.setInterval(()=>void poll(),500);
-    return()=>{disposed=true;window.clearInterval(timer);toasts.resolve(key);};
+    // A hidden window does not poll; coming back reads once at once.
+    const stopWatching=runWhileVisible(()=>{
+      void poll();const timer=window.setInterval(()=>void poll(),500);
+      return()=>window.clearInterval(timer);
+    });
+    return()=>{disposed=true;stopWatching();toasts.resolve(key);};
   },[owner]);
   return status?.ownerId===owner?status:null;
 }

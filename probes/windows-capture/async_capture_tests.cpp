@@ -9,12 +9,15 @@ class FakeClient final : public IAudioClient {
   std::atomic<ULONG> references_{1};
   IAudioCaptureClient* capture_;
  public:
+  // What initialize_with_event did to this client (see event_driven_capture_*).
+  DWORD initialize_flags=0;REFERENCE_TIME initialize_buffer=0,initialize_period=0;HANDLE event=nullptr;bool event_set_before_start=false;
+  HRESULT initialize_result=E_NOTIMPL,event_result=E_NOTIMPL;
   std::atomic<unsigned> starts{0},stops{0};DWORD service_thread=0,start_thread=0,stop_thread=0,service_release_thread=0;
   explicit FakeClient(IAudioCaptureClient* capture):capture_(capture){}
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID,void** value) override{*value=nullptr;return E_NOINTERFACE;}
   ULONG STDMETHODCALLTYPE AddRef() override{return ++references_;}
   ULONG STDMETHODCALLTYPE Release() override{auto n=--references_;if(n==1&&service_thread)service_release_thread=GetCurrentThreadId();if(!n)delete this;return n;}
-  HRESULT STDMETHODCALLTYPE Initialize(AUDCLNT_SHAREMODE,DWORD,REFERENCE_TIME,REFERENCE_TIME,const WAVEFORMATEX*,LPCGUID) override{return E_NOTIMPL;}
+  HRESULT STDMETHODCALLTYPE Initialize(AUDCLNT_SHAREMODE,DWORD flags,REFERENCE_TIME buffer,REFERENCE_TIME period,const WAVEFORMATEX*,LPCGUID) override{initialize_flags=flags;initialize_buffer=buffer;initialize_period=period;return initialize_result;}
   HRESULT STDMETHODCALLTYPE GetBufferSize(UINT32*) override{return E_NOTIMPL;}
   HRESULT STDMETHODCALLTYPE GetStreamLatency(REFERENCE_TIME*) override{return E_NOTIMPL;}
   HRESULT STDMETHODCALLTYPE GetCurrentPadding(UINT32*) override{return E_NOTIMPL;}
@@ -24,7 +27,7 @@ class FakeClient final : public IAudioClient {
   HRESULT STDMETHODCALLTYPE Start() override{start_thread=GetCurrentThreadId();++starts;return S_OK;}
   HRESULT STDMETHODCALLTYPE Stop() override{stop_thread=GetCurrentThreadId();++stops;return S_OK;}
   HRESULT STDMETHODCALLTYPE Reset() override{return E_NOTIMPL;}
-  HRESULT STDMETHODCALLTYPE SetEventHandle(HANDLE) override{return E_NOTIMPL;}
+  HRESULT STDMETHODCALLTYPE SetEventHandle(HANDLE handle) override{event=handle;event_set_before_start=!starts;return event_result;}
   HRESULT STDMETHODCALLTYPE GetService(REFIID iid,void** result) override{if(iid!=__uuidof(IAudioCaptureClient)){*result=nullptr;return E_NOINTERFACE;}service_thread=GetCurrentThreadId();capture_->AddRef();*result=capture_;return S_OK;}
 };
 class FakeCapture final : public IAudioCaptureClient {
@@ -80,6 +83,54 @@ void source_fault_preserves_both_recording_lanes(){
   mic.close();system.close();mic.raw->finish();system.raw->finish();commits->wait();
   require(mic.raw->stored_frames()==640&&system.raw->stored_frames()==320,"reacquisition lost valid PCM or included the rejected packet");
   const auto state=pending->snapshot();require(state.frames[0]==0&&state.frames[1]==0&&state.bytes==0&&state.jobs==0,"source fault leaked pending storage credits");
+}
+// Event-driven capture: shared mode needs a periodicity of 0 and the event set
+// before Start; a client that refuses is reported, not half-configured. The
+// capture thread must wake on the engine's event, not on its own timer.
+void event_driven_capture_waits_on_the_engine_event(){
+  WAVEFORMATEX format{};
+  {
+    ComPtr<IAudioCaptureClient> capture;auto* input=new FakeCapture(false);capture.Attach(input);
+    ComPtr<IAudioClient> client;auto* device=new FakeClient(input);client.Attach(device);
+    device->initialize_result=S_OK;device->event_result=S_OK;
+    const auto event=product::initialize_with_event(client.Get(),AUDCLNT_STREAMFLAGS_LOOPBACK,5000000,&format);
+    require(event&&device->event==event&&(device->initialize_flags&AUDCLNT_STREAMFLAGS_EVENTCALLBACK)&&(device->initialize_flags&AUDCLNT_STREAMFLAGS_LOOPBACK)
+      &&device->initialize_buffer==5000000&&device->initialize_period==0,"event-driven initialization changed the stream flags or buffer");
+    CloseHandle(event);
+  }
+  for(const auto failing:{0,1}){
+    ComPtr<IAudioCaptureClient> capture;auto* input=new FakeCapture(false);capture.Attach(input);
+    ComPtr<IAudioClient> client;auto* device=new FakeClient(input);client.Attach(device);
+    device->initialize_result=failing?S_OK:AUDCLNT_E_UNSUPPORTED_FORMAT;device->event_result=failing?E_FAIL:S_OK;
+    require(!product::initialize_with_event(client.Get(),0,5000000,&format),"a client that refused event callbacks was used for event capture");
+  }
+  ComPtr<IAudioCaptureClient> capture;auto* input=new FakeCapture(false);capture.Attach(input);input->packet_limit=0;
+  ComPtr<IAudioClient> client;auto* device=new FakeClient(input);client.Attach(device);
+  device->initialize_result=S_OK;device->event_result=S_OK;
+  HANDLE event=product::initialize_with_event(client.Get(),AUDCLNT_STREAMFLAGS_LOOPBACK,5000000,&format);
+  require(event&&device->event_set_before_start,"event handle was not set before Start");
+  HANDLE wake=CreateEventW(nullptr,FALSE,FALSE,nullptr);
+  {
+    product::AsyncCapture reader(client,2,false,{},nullptr,{},event,wake);
+    require(device->starts==1,"capture did not start");
+    // The fake engine makes one packet available and signals the event. Without
+    // the event the thread would only notice it at its 10 ms timeout.
+    std::vector<double> latency;
+    for(unsigned round=0;round<40;++round){
+      Sleep(20);
+      const auto before=product::qpc();
+      input->packet_limit=input->released+1;SetEvent(event);
+      require(WaitForSingleObject(wake,1000)==WAIT_OBJECT_0,"event did not signal the consumer");
+      latency.push_back(double(product::qpc()-before)/10000.0);
+      require(reader.queue.pop().has_value(),"event did not deliver the packet");
+    }
+    std::sort(latency.begin(),latency.end());
+    require(latency[latency.size()/2]<5.0,"capture is not waking on the engine's event");
+    // Stop wakes the wait at once instead of after its timeout.
+    const auto stopping=GetTickCount64();reader.stop();
+    require(GetTickCount64()-stopping<5,"stop waited for the event timeout");
+  }
+  CloseHandle(wake);
 }
 struct StopGate {
   std::mutex mutex;std::condition_variable changed;bool entered=false,open=false;
@@ -188,6 +239,7 @@ int main(){
   try {
     source_fault_preserves_both_recording_lanes();
     bluetooth_stop_wait_cannot_block_pc_audio_or_status();
+    event_driven_capture_waits_on_the_engine_event();
     stalled_microphone_retries_keep_backoff_and_accepted_audio();
     product::MicrophoneFlow flow(100);
     require(!flow.expired(3099)&&flow.expired(3100)&&!flow.received,"microphone first-packet deadline changed");

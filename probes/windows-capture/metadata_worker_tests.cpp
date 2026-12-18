@@ -14,13 +14,16 @@ namespace fs=std::filesystem;
 using Json=nlohmann::json;
 std::mutex gate;std::condition_variable entered;bool blocked=false,release=false;
 std::vector<std::pair<std::string,Json>> writes;
+// The worker thread appends while a test reads: both go through this lock.
+std::mutex writes_mutex;
+std::vector<std::pair<std::string,Json>> written(){std::lock_guard lock(writes_mutex);return writes;}
 void atomic_json(const fs::path& path,const Json& value,bool durable=true){
   if(path.filename()=="input-events.json") {
     std::unique_lock lock(gate);blocked=true;entered.notify_one();entered.wait(lock,[]{return release;});
     if(!durable)throw std::runtime_error("journal lost durability");
   } else if(durable&&path.filename()!="manifest.json")throw std::runtime_error("telemetry still forces disk flush");
   if(path.filename()=="manifest.json"&&!durable)throw std::runtime_error("manifest lost durability");
-  writes.emplace_back(path.filename().string(),value);
+  std::lock_guard lock(writes_mutex);writes.emplace_back(path.filename().string(),value);
 }
 #include "metadata_worker.h"
 }
@@ -50,7 +53,42 @@ int main(){try{
   std::this_thread::sleep_for(std::chrono::milliseconds(1300));heartbeat.finish();
   unsigned commits=0,diagnostics=0,bindings=0;
   for(const auto& [name,value]:writes){commits+=name=="input-events.json";diagnostics+=name=="input-journal-status.json";bindings+=name=="input-status.json";}
-  if(commits!=1||diagnostics<4||bindings!=1)throw std::runtime_error("journal heartbeat either stalled or freshened stale binding telemetry");
+  // The journal heartbeat is 500 ms (it was 250 ms): the first write, then one
+  // per half second. The app calls a status stale after 1000 ms.
+  if(commits!=1||diagnostics<3||diagnostics>4||bindings!=1)throw std::runtime_error("journal heartbeat either stalled or freshened stale binding telemetry");
+  // An unchanged status or selection report is not rewritten on every 250 ms
+  // publication: only on change, and otherwise on the heartbeat. A new revision
+  // alone is not a change, but each written file carries the latest revision.
+  writes.clear();
+  {
+    MetadataWorker quiet(fs::path("unused"),"owner");
+    const Json status={{"schemaVersion",3},{"state","connected"}};
+    auto at=std::chrono::steady_clock::now();
+    auto status_at=[&](std::uint64_t revision,Json value){value["revision"]=revision;return value;};
+    for(std::uint64_t turn=1;turn<=9;++turn){
+      quiet.publish(status_at(turn,status),false);
+      quiet.observe(L"microphone-selection.status.json",status_at(turn,Json{{"source","fixed"}}),std::chrono::milliseconds(1000));
+      std::this_thread::sleep_until(at+=std::chrono::milliseconds(250));
+    }
+    // A real change is written at once, not at the next heartbeat.
+    const auto before_change=written().size();
+    Json changed=status;changed["state"]="disconnected";
+    quiet.publish(status_at(10,changed),false);
+    quiet.observe(L"microphone-selection.status.json",status_at(10,Json{{"source","systemDefault"}}),std::chrono::milliseconds(1000));
+    const auto change_deadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(200);
+    auto saw=[&](const char* name,const char* key,const char* value){for(const auto& [file,content]:written())if(file==name&&content.contains(key)&&content[key]==value)return true;return false;};
+    while((!saw("input-status.json","state","disconnected")||!saw("microphone-selection.status.json","source","systemDefault"))&&std::chrono::steady_clock::now()<change_deadline)std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    if(written().size()<=before_change||!saw("input-status.json","state","disconnected")||!saw("microphone-selection.status.json","source","systemDefault"))throw std::runtime_error("a changed report waited for the heartbeat");
+    quiet.finish();
+  }
+  unsigned status_writes=0,selection_writes=0;std::uint64_t last_status_revision=0,last_selection_revision=0;bool revisions_advance=true;
+  for(const auto& [name,value]:written()){
+    if(name=="input-status.json"){++status_writes;revisions_advance&=value["revision"].get<std::uint64_t>()>last_status_revision;last_status_revision=value["revision"];}
+    if(name=="microphone-selection.status.json"){++selection_writes;revisions_advance&=value["revision"].get<std::uint64_t>()>last_selection_revision;last_selection_revision=value["revision"];}
+  }
+  // 9 identical publications over ~2.25 s: one first write, then about one per
+  // 500 ms (status) or per second (selection), plus the single change.
+  if(status_writes>7||selection_writes>5||status_writes<4||selection_writes<2||!revisions_advance)throw std::runtime_error("unchanged status files were rewritten on every publication, or their heartbeat stalled");
   std::cout<<"metadata worker: independent producer, delayed durable journal, coalesced observations, ordered transitions and final seal passed\n";
   return 0;
 }catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}}

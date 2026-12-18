@@ -183,7 +183,7 @@ struct CaptureSession {
     manifest["state"]=s.test&&!start?"starting":"recording";manifest["microphoneDeviceUID"]=selected.empty()?Json(nullptr):Json(selected);
     if(s.test&&start)manifest["captureTest"]=Json{{"ownerId",s.owner},{"durationSeconds",5},{"windowStartNs",start*100},{"windowEndNs",start*100+5000000000ULL},{"firstSavedCaptureNs",nullptr},{"completed",false}};
     metadata->manifest(manifest);
-    auto selection=[&]{auto value=microphone_selection_status(s.owner,revision,selection_revision,s.uid,selected,choice,!s.synthetic&&!mic.started);if(!value.is_null())metadata->observe(L"microphone-selection.status.json",std::move(value));};
+    auto selection=[&]{auto value=microphone_selection_status(s.owner,revision,selection_revision,s.uid,selected,choice,!s.synthetic&&!mic.started);if(!value.is_null())metadata->observe(L"microphone-selection.status.json",std::move(value),std::chrono::milliseconds(1000));};
     auto publish_status=[&](bool sealed){
       Json report={{"schemaVersion",3},{"ownerId",s.owner},{"revision",++revision},{"microphone",mic.binding.status()},{"system",system.binding.status()},{"microphoneHistory",mic.binding.history()},{"systemHistory",system.binding.history()}};
       metadata->publish(std::move(report),sealed);
@@ -191,14 +191,18 @@ struct CaptureSession {
     using SelectionPreparation=InputPreparation<MicrophoneChoice,CaptureApartment>;
     std::unique_ptr<SelectionPreparation> selection_preparation;
     PreparationSchedule selection_schedule;
-    std::uint64_t next_status=0;
+    std::uint64_t next_status=0,next_file_poll=0;
     QuietFrontier system_quiet;
     std::uint64_t synthetic_arrival=0;
     std::string selection_error;
     while(true){
       if(commits)commits->check();
       if(WaitForSingleObject(parent.value,0)!=WAIT_TIMEOUT)throw std::runtime_error("capture parent exited");
-      if(fs::exists(s.output/L"stop.request"))break;
+      // Stop and selection requests are files; look for them every 250 ms
+      // rather than on every 10 ms turn (a stop is noticed at most 250 ms later).
+      const auto poll_tick=GetTickCount64();
+      const bool poll_files=poll_tick>=next_file_poll;
+      if(poll_files){next_file_poll=poll_tick+250;if(fs::exists(s.output/L"stop.request"))break;}
       // The verified handle remains bound to the original process after exit,
       // even if Windows assigns its PID to a new process.
       if(!s.synthetic&&s.pid&&system.started&&!process_is_running(application_process.value)){
@@ -286,19 +290,22 @@ struct CaptureSession {
         // The waveform is copied from the mixer on this thread; its disk write
         // never waits behind durable metadata.
         telemetry->publish(input_levels_json(s.owner,revision,mic.level(),system.level(),
-          acquisition_live(system),live_wav?live_wav->waveform():std::nullopt,qpc()*100));
+          acquisition_live(system),live_wav?live_wav->waveform():std::nullopt,qpc()*100,
+          live_wav?std::optional<std::uint32_t>(live_wav->published_checkpoints()):std::nullopt));
         publish_status(false);selection();
       }
       auto request=s.output/L"microphone-selection.request";
       std::optional<Json> requested_selection;
       try{
-        if(fs::exists(request)){
-          auto bytes=selection_request(request);
-          if(!mon_capture_valid_selection(reinterpret_cast<const std::uint8_t*>(bytes.data()),bytes.size(),
-            reinterpret_cast<const std::uint8_t*>(s.owner.data()),s.owner.size()))throw std::runtime_error("invalid microphone selection policy");
-          requested_selection=Json::parse(bytes);
+        if(poll_files){
+          if(fs::exists(request)){
+            auto bytes=selection_request(request);
+            if(!mon_capture_valid_selection(reinterpret_cast<const std::uint8_t*>(bytes.data()),bytes.size(),
+              reinterpret_cast<const std::uint8_t*>(s.owner.data()),s.owner.size()))throw std::runtime_error("invalid microphone selection policy");
+            requested_selection=Json::parse(bytes);
+          }
+          selection_error.clear();
         }
-        selection_error.clear();
       }catch(const std::runtime_error& error){
         if(selection_error!=error.what()){
           selection_error=error.what();
@@ -316,7 +323,7 @@ struct CaptureSession {
           else{mic.binding.next_attempt=0;reconnect(mic,true);}publish_status(false);selection();
         }
       }
-      if(fs::exists(s.output/L"stop.request")||(s.synthetic?synthetic.finished():s.test&&start&&qpc()-start>=50000000ULL))break;
+      if(s.synthetic?synthetic.finished():s.test&&start&&qpc()-start>=50000000ULL)break;
       if(s.synthetic||(!mic.queued()&&!system.queued()))Sleep(10);
     }
     if(synthetic_endpoints){synthetic_mixer.flush(std::numeric_limits<std::uint64_t>::max(),synthetic_arrival,emit_synthetic);system.previous_alignment=synthetic_mixer.diagnostics();}
