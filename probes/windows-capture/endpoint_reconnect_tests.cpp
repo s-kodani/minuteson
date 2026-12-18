@@ -205,6 +205,11 @@ void same_id_reconnection_releases_old_render_client(){
   notifications->OnDeviceStateChanged(L"unrelated-microphone",DEVICE_STATE_ACTIVE);
   wait_for([&]{return stats->enumerations.load()>enumerations;},"device refresh did not finish");
   require(stats->opens==3,"selection or unrelated property changes restarted a healthy render stream");
+  // Each client delivers one packet, ten milliseconds after it was created, and a
+  // client stopped before then has delivered nothing. Wait for the third client's
+  // packet instead of stopping on the timing of the device refresh: only then can
+  // a missing packet be a loss.
+  wait_for([&]{return stats->packets==3;},"replacement render client did not deliver audio");
   reader.stop();unsigned frames=0;while(auto packet=reader.queue.pop())frames+=packet->frames;
   require(frames>0&&stats->packets==3,"endpoint replacement lost received render audio");
   require(stats->released==3&&!stats->live&&!stats->overlaps&&!stats->wrong_thread,"render clients were not released on their WASAPI owner");
