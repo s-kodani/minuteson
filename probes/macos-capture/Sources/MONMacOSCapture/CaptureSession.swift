@@ -137,6 +137,12 @@ enum CaptureSession {
     let systemParentPID = options.parentPID
     let systemControlled = options.stopOnFile
     let processFamily = options.applicationIdentity.map { CaptureProcessFamily(root: $0) }
+    // 音声パケットごとに stat と kill を呼ばない。制御ループが確認した結果を読む。
+    let stopMonitor = StopMonitor {
+      !systemControlled
+        || (!FileManager.default.fileExists(atPath: systemStopRequest.path)
+          && !parentHasExited(systemParentPID))
+    }
     let mic = MicrophoneRecorder(
       outputURL: options.output.appendingPathComponent("microphone." + trackExtension),
       clock: clock,
@@ -146,25 +152,22 @@ enum CaptureSession {
       levelsEnabled: options.inputLevelOwner != nil,
       testWindow: testWindow, inputEventObserver: inputEvents?.observer(.microphone),
       rawSegments: rawMic,
-      mayContinue: {
-        !systemControlled
-          || (!FileManager.default.fileExists(atPath: systemStopRequest.path)
-            && !parentHasExited(systemParentPID))
-      })
+      mayContinue: { stopMonitor.mayContinue() },
+      // 機器一覧と権限は、HAL の変更通知と 1 秒の heartbeat で更新する（100 ms ごとに TCC を読まない）。
+      devices: { try InputDeviceCatalog.shared.devices() },
+      heartbeatPermission: { InputDeviceCatalog.shared.permission() })
     let system = SystemAudioRecorder(
       outputURL: options.output.appendingPathComponent("system." + trackExtension), clock: clock,
       levelsEnabled: options.inputLevelOwner != nil, testWindow: testWindow,
       retries: options.recoversSystemAudio, backend: options.backend,
-      mayContinue: {
-        !systemControlled
-          || (!FileManager.default.fileExists(atPath: systemStopRequest.path)
-            && !parentHasExited(systemParentPID))
-      }, inputEventObserver: inputEvents?.observer(.system), rawSegments: rawSystem,
+      mayContinue: { stopMonitor.mayContinue() },
+      inputEventObserver: inputEvents?.observer(.system), rawSegments: rawSystem,
       processFamily: processFamily)
     let tap = CoreAudioTapRecorder(
       outputURL: options.output.appendingPathComponent("system." + trackExtension), clock: clock,
       levelsEnabled: options.inputLevelOwner != nil, rawSegments: rawSystem)
     var telemetry: CaptureTelemetryPublisher?
+    let journalPublisher = GatedPublisher<InputJournalPersistence>()
     defer { telemetry?.stop() }
     var manifest = Manifest(
       schemaVersion: options.writesWav ? 5 : 4,
@@ -257,20 +260,32 @@ enum CaptureSession {
           publishesStatus: options.publishesInputStatus,
           snapshots: { (mic.snapshot(), standalone ? tap.snapshot() : system.snapshot()) },
           journal: {
-            if let inputEvents { try? journalStatus?.publish(inputEvents.persistence()) }
-          }, waveform: { [liveWav] in liveWav?.waveformSnapshot() })
+            // 履歴の状態は、変化したときと heartbeat（500 ms）だけ書く。
+            if let inputEvents, let journalStatus {
+              journalPublisher.publish(inputEvents.persistence()) { try journalStatus.publish($0) }
+            }
+          }, waveform: { [liveWav] in liveWav?.waveformSnapshot() },
+          checkpoints: { [liveWav] in liveWav?.snapshot().checkpoints })
         telemetry?.start()
       }
       if options.stopOnFile {
         let stopRequest = options.output.appendingPathComponent("stop.request")
         let startedAt = ContinuousClock.now
+        // 以後の停止要求の確認は、この制御ループが 1 周ごとに行う。ループを出る（正常・例外）と、
+        // 開始・終了処理は呼び出しごとに直接確認する。
+        stopMonitor.controlLoopStarted()
+        defer { stopMonitor.controlLoopEnded() }
         while options.shouldContinueRecording(
           startedAt: startedAt, now: .now,
           stopRequested: FileManager.default.fileExists(atPath: stopRequest.path),
           parentExited: parentHasExited(options.parentPID)
             || (options.generationLease && options.parentPID != getppid()))
         {
+          stopMonitor.refresh()
           if let clock, let request = try clock.recoveryRequest() {
+            // 時計の回復中は待ちが長くなりうる。停止要求を直接確認する。
+            stopMonitor.controlLoopEnded()
+            defer { stopMonitor.controlLoopStarted() }
             let micQuiescence = try mic.suspendForClockRecovery(request)
             let systemQuiescence = try await system.suspendForClockRecovery(request)
             try clock.resume(

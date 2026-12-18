@@ -13,6 +13,8 @@ final class CaptureTelemetryPublisher: @unchecked Sendable {
   private var timer: DispatchSourceTimer?
   private var stopped = false
   private var revision: Int64 = 0
+  /// 状態ファイルは、変化したときと heartbeat（500 ms）だけ書く。レベル行は 100 ms ごとに出す。
+  private var statusGate = PublicationGate<InputStatusReport.Content>()
   private let output: URL
   private let levels: LevelLineWriter
   private let owner: String
@@ -21,12 +23,15 @@ final class CaptureTelemetryPublisher: @unchecked Sendable {
   private let journal: @Sendable () -> Void
   /// 合成処理が写し取り済みの波形区間。DSP の処理を待たずに返すこと。
   private let waveform: @Sendable () -> MonWaveformSnapshot?
+  /// 公開済みの WAV の確定記録の数。単一 WAV の録音でないときは nil（行に鍵を出さない）。
+  private let checkpoints: @Sendable () -> UInt32?
 
   init(
     output: URL, levels: LevelLineWriter, owner: String, publishesStatus: Bool,
     snapshots: @escaping @Sendable () -> (TrackStats, TrackStats),
     journal: @escaping @Sendable () -> Void = {},
-    waveform: @escaping @Sendable () -> MonWaveformSnapshot? = { nil }
+    waveform: @escaping @Sendable () -> MonWaveformSnapshot? = { nil },
+    checkpoints: @escaping @Sendable () -> UInt32? = { nil }
   ) {
     self.output = output
     self.levels = levels
@@ -35,6 +40,7 @@ final class CaptureTelemetryPublisher: @unchecked Sendable {
     self.snapshots = snapshots
     self.journal = journal
     self.waveform = waveform
+    self.checkpoints = checkpoints
     queue.setSpecific(key: key, value: 1)
   }
 
@@ -69,14 +75,19 @@ final class CaptureTelemetryPublisher: @unchecked Sendable {
     guard !stopped, revision < Int64(InputEventHistory.safe) else { return }
     revision += 1
     let (microphone, system) = snapshots()
+    let monotonic = DispatchTime.now().uptimeNanoseconds
     if publishesStatus, let status = microphone.microphoneRecovery,
       let history = microphone.inputEventHistory
     {
-      try? InputStatusReport(
+      let report = InputStatusReport(
         ownerId: owner, revision: revision, microphone: status,
         system: system.systemRecovery, microphoneHistory: history,
-        systemHistory: system.inputEventHistory
-      ).publish(to: output)
+        systemHistory: system.inputEventHistory)
+      if statusGate.shouldPublish(report.content, at: monotonic),
+        (try? report.publish(to: output)) != nil
+      {
+        statusGate.published(report.content, at: monotonic)
+      }
     }
     journal()
     let bins = waveform()
@@ -94,7 +105,8 @@ final class CaptureTelemetryPublisher: @unchecked Sendable {
         microphone: microphone.inputLevel.snapshot(at: now), system: systemLevel,
         waveform: now.flatMap { now in
           bins.flatMap { WaveformReport.make($0, nowNanoseconds: now) }
-        }
+        },
+        checkpoints: checkpoints()
       ))
   }
 }

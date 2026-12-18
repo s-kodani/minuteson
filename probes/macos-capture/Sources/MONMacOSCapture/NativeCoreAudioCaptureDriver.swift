@@ -77,11 +77,32 @@ protocol CoreAudioTapHAL: Sendable {
   func processesRunningOutput(_ processes: [AudioObjectID]) -> Bool?
   /// 既定の出力機器が、いずれかのプロセスで動作中か。読めなければ nil。
   func defaultOutputRunningSomewhere() -> Bool?
+  /// タップの状態の変化（プロセス一覧・各プロセスの出力 IO・集約機器の生存・タップの形式）を
+  /// `queue` へ通知する。nil は未対応で、呼び出し側は従来どおり 250 ms ごとに読む。
+  func observeChanges(
+    aggregate: AudioObjectID, tap: AudioObjectID, queue: DispatchQueue,
+    block: @escaping @Sendable () -> Void
+  ) -> HALChangeObservation?
   func start(_ device: AudioObjectID, io: AudioDeviceIOProcID) -> OSStatus
   func stop(_ device: AudioObjectID, io: AudioDeviceIOProcID) -> OSStatus
   func destroyIO(_ device: AudioObjectID, io: AudioDeviceIOProcID) throws
   func destroyAggregate(_ device: AudioObjectID) throws
   func destroyTap(_ tap: AudioObjectID) throws
+}
+
+/// HAL の変更通知の登録。`cancel()` は何度呼んでもよい。解除の後は通知が来ない（実行中の通知は
+/// 登録に使ったキューが直列のため、`queue.sync {}` で待てる）。
+final class HALChangeObservation: @unchecked Sendable {
+  private let lock = NSLock()
+  private var action: (@Sendable () -> Void)?
+  init(cancel: @escaping @Sendable () -> Void) { action = cancel }
+  func cancel() {
+    let run = lock.withLock { () -> (@Sendable () -> Void)? in
+      defer { action = nil }
+      return action
+    }
+    run?()
+  }
 }
 
 /// IO スレッドから数えるための、ロックを使わない回数。
@@ -102,6 +123,10 @@ extension CoreAudioTapHAL {
   // テスト用の HAL は再生の情報を持たない。
   func processesRunningOutput(_ processes: [AudioObjectID]) -> Bool? { nil }
   func defaultOutputRunningSomewhere() -> Bool? { nil }
+  func observeChanges(
+    aggregate: AudioObjectID, tap: AudioObjectID, queue: DispatchQueue,
+    block: @escaping @Sendable () -> Void
+  ) -> HALChangeObservation? { nil }
 }
 
 /// All lifecycle methods are serialized by CoreAudioCaptureStream. HAL blocks
@@ -113,6 +138,12 @@ final class NativeCoreAudioCaptureDriver: CoreAudioCaptureDriver, @unchecked Sen
     label: "app.mon.capture.tap-io", qos: CaptureQueue.delivery)
   private let monitorQueue = DispatchQueue(label: "app.mon.capture.tap-monitor")
   private var monitor: DispatchSourceTimer?
+  private var changeObservation: HALChangeObservation?
+  private var monitorActive = false
+  private var tickScheduled = false
+  /// 変更通知を使えるときの確認間隔（取りこぼしの保険）。使えないときは 250 ms ごと。
+  static let heartbeatWithNotifications: DispatchTimeInterval = .seconds(2)
+  static let pollingInterval: DispatchTimeInterval = .milliseconds(250)
   private var tap: AudioObjectID = AudioObjectID(kAudioObjectUnknown)
   private var aggregate: AudioObjectID = AudioObjectID(kAudioObjectUnknown)
   private var io: AudioDeviceIOProcID?
@@ -216,10 +247,8 @@ final class NativeCoreAudioCaptureDriver: CoreAudioCaptureDriver, @unchecked Sen
     let selected = description.processes
     let tapID = tap
     let aggregateID = aggregate
-    let timer = DispatchSource.makeTimerSource(queue: monitorQueue)
-    timer.schedule(deadline: .now() + .milliseconds(250), repeating: .milliseconds(250))
-    timer.setEventHandler { [weak self] in
-      guard let self else { return }
+    let tick: @Sendable () -> Void = { [weak self] in
+      guard let self, self.playbackLock.withLock({ self.monitorActive }) else { return }
       do {
         if case .application(let identity) = self.scope {
           try self.requireIdentity(identity)
@@ -246,6 +275,29 @@ final class NativeCoreAudioCaptureDriver: CoreAudioCaptureDriver, @unchecked Sen
       self.refreshPlayback(selected: selected)
       self.reportOverloads()
     }
+    playbackLock.withLock { monitorActive = true }
+    // プロセス一覧・出力 IO・集約機器・タップの形式の変化は HAL の通知で受ける。通知が来たら
+    // 50 ms まとめて 1 回だけ確認する。通知を使えないときは従来どおり 250 ms ごとに読む。
+    changeObservation = hal.observeChanges(
+      aggregate: aggregateID, tap: tapID, queue: monitorQueue,
+      block: { [weak self] in
+        guard let self else { return }
+        let first = self.playbackLock.withLock { () -> Bool in
+          guard self.monitorActive, !self.tickScheduled else { return false }
+          self.tickScheduled = true
+          return true
+        }
+        guard first else { return }
+        self.monitorQueue.asyncAfter(deadline: .now() + .milliseconds(50)) { [weak self] in
+          self?.playbackLock.withLock { self?.tickScheduled = false }
+          tick()
+        }
+      })
+    let interval =
+      changeObservation == nil ? Self.pollingInterval : Self.heartbeatWithNotifications
+    let timer = DispatchSource.makeTimerSource(queue: monitorQueue)
+    timer.schedule(deadline: .now() + .milliseconds(250), repeating: interval)
+    timer.setEventHandler(handler: tick)
     monitor = timer
     timer.resume()
   }
@@ -279,6 +331,9 @@ final class NativeCoreAudioCaptureDriver: CoreAudioCaptureDriver, @unchecked Sen
   }
 
   func stop() throws {
+    playbackLock.withLock { monitorActive = false }
+    changeObservation?.cancel()
+    changeObservation = nil
     monitor?.cancel()
     monitor = nil
     monitorQueue.sync {}
@@ -410,6 +465,14 @@ struct NativeCoreAudioTapHAL: CoreAudioTapHAL {
     _ = AudioObjectRemovePropertyListenerBlock(
       observation.device, &address, observation.queue, observation.listener)
   }
+  func observeChanges(
+    aggregate: AudioObjectID, tap: AudioObjectID, queue: DispatchQueue,
+    block: @escaping @Sendable () -> Void
+  ) -> HALChangeObservation? {
+    let observer = TapChangeObserver(queue: queue, block: block)
+    guard observer.start(aggregate: aggregate, tap: tap) else { return nil }
+    return HALChangeObservation { observer.cancel() }
+  }
   func createIO(
     _ device: AudioObjectID, queue: DispatchQueue,
     block: @escaping AudioDeviceIOBlock
@@ -487,5 +550,116 @@ struct NativeCoreAudioTapHAL: CoreAudioTapHAL {
       throw ProbeError.capture("tap UID is missing or exceeds capacity")
     }
     return result as String
+  }
+}
+
+/// タップの状態を読み取る側の変更通知（HAL のプロパティリスナー）。
+///
+/// - システム: プロセス一覧（`kAudioHardwarePropertyProcessObjectList`）。変わったら、各プロセスの
+///   `IsRunningOutput` のリスナーを付け直す。
+/// - 集約機器: `kAudioDevicePropertyDeviceIsAlive`。タップ: `kAudioTapPropertyFormat`。
+/// - 各プロセス: `kAudioProcessPropertyIsRunningOutput`。
+/// 通知は `queue`（直列）で届く。必須のリスナー（一覧・生存・形式）を付けられなければ失敗とし、
+/// 呼び出し側は従来の 250 ms ごとの読み取りを続ける。個々のプロセスのリスナーは付けられなくても
+/// 失敗にしない（heartbeat が補う）。
+final class TapChangeObserver: @unchecked Sendable {
+  private struct Registration {
+    let object: AudioObjectID
+    let selector: AudioObjectPropertySelector
+    let listener: AudioObjectPropertyListenerBlock
+  }
+  private let queue: DispatchQueue
+  private let block: @Sendable () -> Void
+  private let lock = NSLock()
+  private var fixed: [Registration] = []
+  private var processes: [AudioObjectID: Registration] = [:]
+  private var cancelled = false
+
+  init(queue: DispatchQueue, block: @escaping @Sendable () -> Void) {
+    self.queue = queue
+    self.block = block
+  }
+
+  private func add(
+    _ object: AudioObjectID, _ selector: AudioObjectPropertySelector,
+    _ handler: @escaping AudioObjectPropertyListenerBlock
+  ) -> Registration? {
+    var address = AudioObjectPropertyAddress(
+      mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
+      mElement: kAudioObjectPropertyElementMain)
+    guard AudioObjectAddPropertyListenerBlock(object, &address, queue, handler) == noErr else {
+      return nil
+    }
+    return Registration(object: object, selector: selector, listener: handler)
+  }
+
+  private func remove(_ registration: Registration) {
+    var address = AudioObjectPropertyAddress(
+      mSelector: registration.selector, mScope: kAudioObjectPropertyScopeGlobal,
+      mElement: kAudioObjectPropertyElementMain)
+    _ = AudioObjectRemovePropertyListenerBlock(
+      registration.object, &address, queue, registration.listener)
+  }
+
+  func start(aggregate: AudioObjectID, tap: AudioObjectID) -> Bool {
+    let notify: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+      guard let self, !self.lock.withLock({ self.cancelled }) else { return }
+      self.block()
+    }
+    let listChanged: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+      guard let self, !self.lock.withLock({ self.cancelled }) else { return }
+      self.syncProcesses(notify)
+      self.block()
+    }
+    let required = [
+      add(
+        AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList,
+        listChanged),
+      add(aggregate, kAudioDevicePropertyDeviceIsAlive, notify),
+      add(tap, kAudioTapPropertyFormat, notify),
+    ]
+    guard required.allSatisfy({ $0 != nil }) else {
+      required.compactMap { $0 }.forEach(remove)
+      return false
+    }
+    lock.withLock { fixed = required.compactMap { $0 } }
+    syncProcesses(notify)
+    return true
+  }
+
+  private func syncProcesses(_ notify: @escaping AudioObjectPropertyListenerBlock) {
+    guard let current = try? TapAudioProcesses.list() else { return }
+    let wanted = Set(current.map(\.objectID))
+    let stale = lock.withLock { () -> [Registration] in
+      guard !cancelled else { return [] }
+      let gone = processes.keys.filter { !wanted.contains($0) }
+      return gone.compactMap { processes.removeValue(forKey: $0) }
+    }
+    stale.forEach(remove)
+    for object in wanted {
+      let known = lock.withLock { cancelled || processes[object] != nil }
+      if known { continue }
+      guard let registration = add(object, kAudioProcessPropertyIsRunningOutput, notify) else {
+        continue
+      }
+      let keep = lock.withLock { () -> Bool in
+        guard !cancelled else { return false }
+        processes[object] = registration
+        return true
+      }
+      if !keep { remove(registration) }
+    }
+  }
+
+  func cancel() {
+    let all = lock.withLock { () -> [Registration] in
+      cancelled = true
+      defer {
+        fixed = []
+        processes = [:]
+      }
+      return fixed + Array(processes.values)
+    }
+    all.forEach(remove)
   }
 }
