@@ -18,14 +18,15 @@ const noSlots:readonly WaveformSlot[]=[];
 function Waveform({input,level,waveform,label}:{input:InputKind;level:VisibleLevel;waveform:WaveformView|null;label:string}){
   const history=useRef(new RecorderWaveformHistory()),head=useRef(new RecorderWaveformHead());
   const [slots,setSlots]=useState(noSlots);
-  // Each telemetry paint delivers new objects, so this also advances the time axis.
+  // Each telemetry paint delivers new objects; the time axis moves only when a publication arrives.
   useEffect(()=>{
     if(waveform)history.current.merge(waveform[input]);
-    const headMs=head.current.read(waveform?.headMs??null,performance.now(),Date.now());
+    const headMs=head.current.read(waveform?.headMs??null);
     setSlots(headMs===null?noSlots:history.current.slots(headMs));
   },[input,level,waveform]);
-  // The right-most bin describes the input; without one the live level does.
-  const right=slots.at(-1);
+  // The right-most bin describes the input while its publication is current. The bars hold
+  // still when updates stop, so an expired or failed read must not keep describing them as live input.
+  const right=level.state==="stale"||level.state==="unavailable"?undefined:slots.at(-1);
   const status=right==="quiet"||right===0?"無音":typeof right==="number"?"入力中"
     :level.state==="measured"?(level.peak===0?"無音":"入力中"):{quiet:"無音",waiting:"音声未受信",unavailable:"確認不可",stale:"更新なし"}[level.state];
   return <span className="mini-waveform" data-level-state={level.state} role="img" aria-label={`${label}の音声波形：${status}`} title={`${label}：${status}`}>

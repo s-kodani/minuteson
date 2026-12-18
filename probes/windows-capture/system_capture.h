@@ -9,6 +9,10 @@ class SystemCapture final : public CaptureReader {
     std::unique_ptr<AsyncCapture> reader;
     PacketClock clock;
     EndpointCursor cursor;
+    // The endpoint's peak meter says whether an idle stretch was silence or only
+    // late delivery. Without a readable meter the old observation applies.
+    ComPtr<IAudioMeterInformation> meter;
+    std::optional<SilenceEvidence> silence;
     std::uint64_t admitted_sequence=0;
     ~Stream(){if(reader)reader->stop();}
   };
@@ -28,7 +32,8 @@ class SystemCapture final : public CaptureReader {
   std::exception_ptr startup_error_;
   std::mutex alignment_mutex_;
   AlignmentDiagnostics alignment_;
-  void observe_alignment(const EndpointMixer& mixer){std::lock_guard lock(alignment_mutex_);alignment_=mixer.diagnostics();}
+  std::atomic<std::uint64_t> silence_overrides_{0};
+  void observe_alignment(const EndpointMixer& mixer){std::lock_guard lock(alignment_mutex_);alignment_=mixer.diagnostics();alignment_.playing_overrides=silence_overrides_.load(std::memory_order_relaxed);}
   void startup(std::exception_ptr error=nullptr){std::lock_guard lock(startup_mutex_);if(!startup_finished_){startup_error_=error;startup_finished_=true;startup_changed_.notify_all();}}
   static std::optional<bool> playing(IMMDevice* device){
     ComPtr<IAudioSessionManager2> manager;ComPtr<IAudioSessionEnumerator> sessions;
@@ -69,6 +74,13 @@ class SystemCapture final : public CaptureReader {
     if(mix)CoTaskMemFree(mix);stream->clock.begin_stream(matching);
     WAVEFORMATEX format{};format.wFormatTag=WAVE_FORMAT_IEEE_FLOAT;format.nChannels=2;format.nSamplesPerSec=48000;
     format.wBitsPerSample=32;format.nBlockAlign=8;format.nAvgBytesPerSec=384000;
+    {
+      ComPtr<IAudioMeterInformation> meter;
+      if(SUCCEEDED(device->Activate(__uuidof(IAudioMeterInformation),CLSCTX_ALL,nullptr,reinterpret_cast<void**>(meter.GetAddressOf()))))stream->meter=std::move(meter);
+      REFERENCE_TIME period=0,minimum=0;
+      if(FAILED(client->GetDevicePeriod(&period,&minimum))||period<=0)period=100000;
+      stream->silence.emplace(qpc(),static_cast<std::uint64_t>(period));
+    }
     acquisition(client->Initialize(AUDCLNT_SHAREMODE_SHARED,AUDCLNT_STREAMFLAGS_LOOPBACK|AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM|AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,5000000,0,&format,nullptr),"initialize PC audio output loopback");
     // Every endpoint keeps GetService, buffer calls, Stop and native release
     // on its own owner. One Bluetooth driver cannot stall a healthy peer.
@@ -86,6 +98,7 @@ class SystemCapture final : public CaptureReader {
       if(stream.clock.estimated_packets)flags|=AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR;
       const auto result=mixer.add(stream.cursor,first,packet->frames,packet->samples.data(),flags,packet->arrival,
         [&](CapturePacket mixed){queue.push_wait(std::move(mixed));});
+      if(stream.silence)stream.silence->delivered(mapped.end);
       if(result.adjusted||result.pressure||result.discarded)observe_alignment(mixer);
     }
     return stream.reader->queue.pending_frames()!=0;
@@ -114,6 +127,7 @@ class SystemCapture final : public CaptureReader {
         std::map<std::wstring,Retirement> retirements;
         std::map<std::wstring,MonCaptureInputRetry> retries;
         Devices desired=devices;
+        std::uint64_t closed_overrides=0;
         auto emit=[&](CapturePacket packet){queue.push_wait(std::move(packet));};
         auto failed=[&](const std::wstring& id,const InputFailure& error){
           mon_capture_input_fault(&retries[id],GetTickCount64()*1000000ULL);
@@ -121,6 +135,10 @@ class SystemCapture final : public CaptureReader {
         };
         auto retire=[&](auto iterator){
           auto id=iterator->first;Retirement retiring;retiring.stream=std::move(iterator->second);streams.erase(iterator);
+          if(retiring.stream->silence)closed_overrides+=retiring.stream->silence->overrides();
+          // Its last packets are the connection's tail: nothing follows them, so placing them
+          // after the passed time (instead of dropping them) cannot shift later audio.
+          retiring.stream->cursor.retiring=true;
           auto* source=retiring.stream->reader.get();
           retiring.operation=std::make_unique<RetirementOperation>([source](auto){source->stop();return true;});
           retirements.emplace(std::move(id),std::move(retiring));
@@ -169,7 +187,15 @@ class SystemCapture final : public CaptureReader {
             if(stream.reader->queue.pending_frames())through=std::min(through,stream.cursor.next.value_or(0));
             else through=stream.cursor.safe_through(now,through);
           };
-          for(auto& [id,stream]:streams)constrain(*stream);
+          // Idle is not silence: with nothing queued, an endpoint whose meter
+          // still reports sound is waited for (up to the 5 s override) instead of
+          // letting its late audio fall behind the published frontier.
+          auto verify=[&](Stream& stream){
+            if(!stream.silence||stream.reader->queue.pending_frames())return;
+            const auto allowed=stream.silence->allowed(now,EndpointMixer::ticks_at(through));
+            through=std::min(through,EndpointMixer::frame_at(allowed));
+          };
+          for(auto& [id,stream]:streams){constrain(*stream);verify(*stream);}
           for(auto& [id,retiring]:retirements)constrain(*retiring.stream);
           mixer.flush(through,now,emit);
           if(observe)queue.observe(EndpointMixer::ticks_at(mixer.observed_through(through)));
@@ -245,6 +271,19 @@ class SystemCapture final : public CaptureReader {
             }
             if(streams.empty()&&openings.empty()&&retirements.empty()&&!enumeration)throw InputFailure(AUDCLNT_E_DEVICE_INVALIDATED,"PC audio outputs are unavailable");
             for(auto it=retries.begin();it!=retries.end();)if(!desired.count(it->first)&&!streams.count(it->first)&&!openings.count(it->first)&&!retirements.count(it->first))it=retries.erase(it);else ++it;
+            // Read each open endpoint's meter at least once per device period; the
+            // evidence only counts silence it has observed without a gap.
+            {
+              const auto now=qpc();std::uint64_t overrides=closed_overrides;
+              for(auto& [id,stream]:streams){
+                if(!stream->meter||!stream->silence)continue;
+                float peak=0;
+                const auto result=stream->meter->GetPeakValue(&peak);
+                stream->silence->read(now,SUCCEEDED(result)&&std::isfinite(peak)?std::optional<float>(peak):std::nullopt);
+              }
+              for(auto& [id,stream]:streams)if(stream->silence)overrides+=stream->silence->overrides();
+              silence_overrides_.store(overrides,std::memory_order_relaxed);
+            }
             // An empty observation follows every currently queued endpoint
             // packet. A timer must never overtake a backlog on another peer.
             flush_ready(!backlog);

@@ -93,7 +93,8 @@ struct Run {
     directory: Option<Arc<files::TestDirectory>>,
     child: Option<Arc<Probe>>,
     ready: Option<files::Ready>,
-    levels: input_levels::LevelReader,
+    // The helper's live levels, read from its standard output once launched.
+    levels: Option<Arc<input_levels::LevelFeed>>,
     playback_tokens: Vec<String>,
 }
 impl Snapshot {
@@ -364,7 +365,7 @@ impl CaptureTests {
             directory: None,
             child: None,
             ready: None,
-            levels: Default::default(),
+            levels: None,
             playback_tokens: vec![],
         });
         Ok(snapshot)
@@ -471,12 +472,31 @@ impl CaptureTests {
         let mut launch = owned_command(binary, &directory, request)?;
         #[cfg(not(any(target_os = "macos", windows)))]
         let mut launch = command(binary, &directory.path, request)?;
+        // Only this launch reads the helper's standard output (its live levels);
+        // other callers of `command` leave it closed.
+        launch.stdout(Stdio::piped());
+        let feed = input_levels::LevelFeed::new(id)?;
         let spawned = launch.spawn().map_err(|e| e.to_string());
         // The command's pre_exec closure owns a duplicate. Release
         // it before any collector tests whether the helper exited.
         drop(launch);
-        let child = Arc::new(Probe(Mutex::new(spawned?)));
-        changed(self.update(id, |run| run.child = Some(child.clone()))?);
+        let mut spawned = spawned?;
+        if let Some(stdout) = spawned.stdout.take() {
+            let reader = feed.clone();
+            let started = std::thread::Builder::new()
+                .name("mon-capture-test-levels".into())
+                .spawn(move || reader.pump(stdout));
+            if let Err(error) = started {
+                let _ = spawned.kill();
+                let _ = spawned.wait();
+                return Err(error.to_string());
+            }
+        }
+        let child = Arc::new(Probe(Mutex::new(spawned)));
+        changed(self.update(id, |run| {
+            run.child = Some(child.clone());
+            run.levels = Some(feed.clone());
+        })?);
         Ok(Session { directory, child })
     }
     /// Wait for the helper to finish saving, then verify the private audio.
@@ -629,13 +649,17 @@ impl CaptureTests {
             return Err("入力確認のテストは停止しています".into());
         }
         let child = run.child.as_ref().ok_or("テスト入力の初期化待ちです")?;
-        let directory = run.directory.as_ref().ok_or("テストの保存先がありません")?;
+        if run.directory.is_none() {
+            return Err("テストの保存先がありません".into());
+        }
         if child.exited()?.is_some() {
             return Err("テストの取得プロセスは終了しました".into());
         }
         let report = run
             .levels
-            .read_file(directory.open("input-levels.json", 16 * 1024)?, id)?;
+            .as_ref()
+            .ok_or("テスト入力の初期化待ちです")?
+            .latest()?;
         if child.exited()?.is_some() || run.cancelled.load(Ordering::Acquire) {
             return Err("入力確認中にテストが停止しました".into());
         }

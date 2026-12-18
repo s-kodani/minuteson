@@ -520,6 +520,12 @@ static void repeated_microphone_gaps_and_reconnects_preserve_live_wav(){
   test.finish();
 }
 
+// Intent (changed with the capture clock that keeps holes): PC audio that comes
+// back after a gap on the same stream, with a flagged discontinuity and an
+// uncorrelated device counter, keeps the time its own QPC gives it. It used to be
+// shifted back onto the WAV frontier, which put it 2.4 s earlier than it was
+// played and made every later sample of the input early by the same amount.
+// The WAV content stays exact: no overlap, no lost PCM, only the gap is silent.
 static void repeated_same_stream_system_gaps_preserve_live_wav(){
   ReconnectWav test;std::uint64_t mic_time=ReconnectWav::origin;
   auto mic_tick=[&]{test.feed(test.mic,mic_time,mic_time+100000,mic_time);mic_time+=100000;test.flush(mic_time);};
@@ -532,12 +538,12 @@ static void repeated_same_stream_system_gaps_preserve_live_wav(){
     test.pc.reader->queue.observe(floor);test.idle(test.pc,floor);test.flush(mic_time);
     require(test.recording->mixed_through()==static_cast<std::int64_t>(floor*100),"system-gap test failed to emit its expected frontier");
     const auto raw=mic_time-100000;
-    test.feed(test.pc,raw,mic_time,floor,AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY,true);
+    test.feed(test.pc,raw,mic_time,raw,AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY,true);
     const auto& diagnostic=test.pc.recent.back();
-    require(diagnostic["streamEpoch"]==1&&diagnostic["reason"]=="device_position_uncorrelated"&&diagnostic["source"]=="sample_count","system recovery hid its same-generation clock fault");
-    require(diagnostic["correctionReason"]=="wav_frontier_rebased"&&diagnostic["beforeFrontierStart100ns"]==previous_end&&diagnostic["frontierAdjustment100ns"]==floor-previous_end,"system recovery lost its exact frontier adjustment");
-    require(test.mic.binding.state=="connected"&&test.pc.clock.frontier_rebases==cycle+1,"system delivery gap restarted the healthy microphone or repeated its correction");
-    previous_end=floor+100000;test.flush(mic_time);
+    require(diagnostic["streamEpoch"]==1&&diagnostic["reason"]=="capture_hole_retained"&&diagnostic["source"]=="wasapi_qpc","system recovery hid its same-generation clock fault or erased its hole");
+    require(diagnostic["correctionReason"]=="none"&&diagnostic["beforeFrontierStart100ns"]==raw&&diagnostic["frontierAdjustment100ns"]==0&&raw>floor&&previous_end<=floor,"system recovery shifted the resumed PCM instead of keeping its own time");
+    require(test.mic.binding.state=="connected"&&test.pc.clock.frontier_rebases==0&&test.pc.clock.hole_count==cycle+1,"system delivery gap restarted the healthy microphone or lost a hole");
+    previous_end=raw+100000;test.flush(mic_time);
   }
   test.finish();
 }
@@ -1305,6 +1311,325 @@ static void first_pc_packets_are_not_flushed_as_idle_audio(){
   require(with==without,"a control turn after the first PC packet flushed and restarted the converter");
 }
 
+// ---- Time stays true under load (click-position tests) -------------------------
+// Each input records a click every 100 ms: the microphone at 0 ms, PC audio at
+// 40 ms within every 100 ms. The saved recording.wav is read back and every
+// click's position is compared with where it was captured, so a shift of one
+// input against the other shows directly (the reported symptom was the
+// microphone ahead of PC audio, worse later in the meeting).
+struct ClickSession {
+  static constexpr std::uint64_t origin=100000000ULL,ms=10000,packet_ticks=100000;
+  Directory directory;
+  std::shared_ptr<product::StoragePending> pending=std::make_shared<product::StoragePending>();
+  std::shared_ptr<product::LiveWav> recording=std::make_shared<product::LiveWav>(directory.path,recording_owner,pending);
+  product::Lane mic{directory.path/L"microphone.wav",1},pc{directory.path/L"system.wav",2};
+  product::QuietFrontier quiet;
+  std::array<std::uint64_t,2> position{};
+  ClickSession(){
+    mic.wav=std::make_unique<product::WavInput>(mic.path,0,1,recording);
+    pc.wav=std::make_unique<product::WavInput>(pc.path,1,2,recording);
+    bind(mic);bind(pc);
+  }
+  void bind(product::Lane& lane){
+    product::PreparedInput prepared;prepared.matching_position_rate=true;prepared.reader=std::make_unique<ManualWavReader>();
+    lane.adopt(std::move(prepared));position[lane.channels==1?0:1]=0;
+  }
+  static std::uint64_t at(std::uint64_t milliseconds){return origin+milliseconds*ms;}
+  // One 10 ms packet captured at `capture` (QPC) and delivered at `arrival`.
+  void feed(product::Lane& lane,std::uint64_t capture,std::uint64_t arrival,DWORD flags=0,std::uint64_t raw=0,bool jump_position=false,bool quiet=false){
+    const unsigned index=lane.channels==1?0:1;
+    const auto offset=(capture-origin)/ms%100;
+    product::CapturePacket packet;packet.frames=480;packet.time=raw?raw:capture;packet.arrival=arrival;
+    if(jump_position)position[index]+=96000;
+    packet.position=position[index];packet.flags=flags;
+    packet.samples.assign(std::size_t(480)*lane.channels,0.0f);
+    if(!quiet&&offset==(index?40u:0u))for(UINT32 channel=0;channel<lane.channels;++channel)packet.samples[channel]=index?0.4f:0.8f;
+    lane.reader->queue.push(std::move(packet));lane.pump();position[index]+=480;
+    lane.reader->queue.observe(capture+packet_ticks);
+  }
+  void flush(std::uint64_t now){
+    recording->advance(0,mic.wav->normalized_through());recording->advance(1,pc.wav->normalized_through());recording->drain(static_cast<std::int64_t>(now*100));
+  }
+  // The frontier step with PC audio idle: `idle_through` is what the capture
+  // side vouches for (here: the meter's verdict).
+  void idle_pc(std::uint64_t now,std::uint64_t idle_through){
+    pc.reader->queue.observe(idle_through);
+    product::advance_frontier(*recording,pc,1,now,idle_through,quiet);
+    recording->advance(0,mic.wav->normalized_through());recording->drain(static_cast<std::int64_t>(now*100));
+  }
+  // A 10 ms packet of a sine (`frequency` Hz, 48 kHz, continuing from `first_frame`) of the
+  // microphone whose QPC is `raw`, captured around `capture` and delivered at `arrival`.
+  void feed_tone(std::uint64_t raw,std::uint64_t capture,std::uint64_t arrival,double frequency,std::uint64_t first_frame){
+    product::CapturePacket packet;packet.frames=480;packet.time=raw;packet.arrival=arrival;packet.position=position[0];
+    packet.samples.resize(480);
+    for(std::size_t i=0;i<480;++i)packet.samples[i]=float(0.5*std::sin(2*3.14159265358979323846*frequency*double(first_frame+i)/48000.0));
+    mic.reader->queue.push(std::move(packet));mic.pump();position[0]+=480;
+    mic.reader->queue.observe(capture+packet_ticks);
+  }
+  // The saved recording's samples (16 kHz).
+  std::vector<std::int16_t> saved_pcm(){
+    mic.close();pc.close();recording->finish();
+    const auto saved=bytes(directory.path/L"recording.wav");
+    std::vector<std::int16_t> pcm((saved.size()-80)/2);std::memcpy(pcm.data(),saved.data()+80,pcm.size()*2);
+    return pcm;
+  }
+  // Positions (ms from the recording's origin) of every click in the saved WAV.
+  std::vector<double> clicks(){
+    mic.close();pc.close();recording->finish();
+    const auto saved=bytes(directory.path/L"recording.wav");
+    const auto frames=(saved.size()-80)/2;
+    std::vector<std::int16_t> pcm(frames);std::memcpy(pcm.data(),saved.data()+80,frames*2);
+    std::vector<double> found;
+    for(std::size_t frame=0;frame<frames;++frame){
+      if(std::abs(int(pcm[frame]))<800)continue;
+      bool peak=true;
+      for(std::size_t other=frame>32?frame-32:0;other<std::min(frames,frame+33)&&peak;++other)
+        if(std::abs(int(pcm[other]))>std::abs(int(pcm[frame]))||(std::abs(int(pcm[other]))==std::abs(int(pcm[frame]))&&other<frame))peak=false;
+      if(peak)found.push_back(double(frame)/16.0);
+    }
+    return found;
+  }
+};
+// Every click must be one of the expected ones (within 5 ms), and every expected
+// click of PC audio in [from_ms, to_ms) must be there.
+static void require_clicks(const std::vector<double>& found,std::uint64_t from_ms,std::uint64_t to_ms,std::uint64_t pc_from_ms,const char* message){
+  auto close_to=[&](double position,std::uint64_t phase){
+    const double k=std::round((position-double(phase))/100.0);return std::abs(position-(k*100.0+double(phase)))<=5.0;
+  };
+  for(const auto position:found)
+    if(!close_to(position,0)&&!close_to(position,40))throw std::runtime_error(std::string(message)+": a click is off every expected position (shifted input)");
+  (void)from_ms;
+  for(std::uint64_t at=(pc_from_ms/100)*100+40;at<to_ms;at+=100){
+    if(at<pc_from_ms)continue;
+    bool present=false;for(const auto position:found)present|=std::abs(position-double(at))<=5.0;
+    if(!present){
+      std::string seen;for(const auto position:found)if(position>double(at)-400&&position<double(at)+3000)seen+=std::to_string(int(position))+" ";
+      throw std::runtime_error(std::string(message)+": PC click at "+std::to_string(at)+" ms is missing or displaced; nearby clicks: "+seen);
+    }
+  }
+}
+
+// Signal-to-noise ratio (dB) of 16000 samples (whole cycles of `frequency`) against the
+// best-fitting sine of that frequency.
+static double tone_snr_db(const std::vector<std::int16_t>& samples,std::size_t from,double frequency){
+  constexpr std::size_t count=16000;
+  const double pi=3.14159265358979323846;
+  double sine=0,cosine=0,mean=0;
+  for(std::size_t i=0;i<count;++i){
+    const double phase=2*pi*frequency*double(i)/16000.0,value=samples[from+i];
+    sine+=value*std::sin(phase);cosine+=value*std::cos(phase);mean+=value;
+  }
+  sine*=2.0/count;cosine*=2.0/count;mean/=count;
+  double signal=0,noise=0;
+  for(std::size_t i=0;i<count;++i){
+    const double phase=2*pi*frequency*double(i)/16000.0;
+    const double fit=sine*std::sin(phase)+cosine*std::cos(phase)+mean,value=samples[from+i];
+    signal+=fit*fit;noise+=(value-fit)*(value-fit);
+  }
+  return 10*std::log10(signal/std::max(noise,1e-9));
+}
+
+// Intent: the QPC of a converted packet jitters by a few hundred microseconds, and the
+// mix places the converter's output by the packets' start and end times, so a packet
+// that starts anywhere but at the previous end is heard as a stretch of the audio. A
+// packet within the 2 ms tolerance of the sample-count time must continue from it,
+// whichever side the QPC is on. The old rule continued only when the QPC was behind
+// and took the QPC when it was ahead: a 3 kHz tone came out at 18 dB signal-to-noise
+// at +-1 ms of jitter.
+static void jitter_within_the_tolerance_does_not_distort_a_tone(){
+  for(const double frequency:{1000.0,3000.0}){
+    double reference=0;
+    for(const std::int64_t jitter:{0,3000,10000}){
+      ClickSession session;
+      std::uint64_t random=0x9E3779B97F4A7C15ULL;
+      auto next=[&]{random^=random<<13;random^=random>>7;random^=random<<17;return random;};
+      constexpr std::uint64_t seconds=6;
+      for(std::uint64_t t=0;t<seconds*1000;t+=10){
+        const auto capture=ClickSession::at(t),now=capture+ClickSession::packet_ticks;
+        // The first packet defines where the clock starts, so it is exact; the others jitter
+        // around the line it sets. (A first packet that is itself off by a millisecond makes
+        // the clock follow the QPC for a second at up to 1000 ppm, which is not what is
+        // measured here.)
+        const auto raw=t&&jitter?std::uint64_t(std::int64_t(capture)+std::int64_t(next()%std::uint64_t(2*jitter+1))-jitter):capture;
+        session.feed_tone(raw,capture,now,frequency,t/10*480);
+        session.feed(session.pc,capture,now,0,0,false,true);
+        session.flush(now);
+      }
+      const auto pcm=session.saved_pcm();
+      double worst=1000;
+      for(std::size_t second=1;second+2<=seconds&&(second+1)*16000<=pcm.size();++second)
+        worst=std::min(worst,tone_snr_db(pcm,second*16000,frequency));
+      if(!jitter){reference=worst;require(reference>=60,"the reference tone is not clean");}
+      if(worst<60)throw std::runtime_error("jitter of +-"+std::to_string(jitter/10)+" us gave a "+std::to_string(int(frequency))+" Hz tone of "+std::to_string(worst)+" dB (without jitter "+std::to_string(reference)+" dB)");
+      require(session.mic.clock.estimated_packets==0,"jitter inside the tolerance made the clock estimated");
+    }
+  }
+}
+
+// Intent: PC audio that is delivered after the recording already moved past its
+// time (through advanced because the endpoint's meter said silence, or because
+// the 5 s override fired) is not shifted forward. The part behind the frontier
+// is discarded and counted; the rest stays at its capture time, and every later
+// PC click stays where it was played. It used to be moved to the frontier, and
+// the whole input stayed late by that amount from then on.
+static void late_pc_audio_behind_the_frontier_is_trimmed_and_later_clicks_stay(bool override_after_five_seconds){
+  ClickSession session;
+  const std::uint64_t stall_from=2000,resume_at=override_after_five_seconds?7200:2900,end_at=resume_at+3000;
+  product::SilenceEvidence evidence(ClickSession::at(0));
+  for(std::uint64_t t=0;t<resume_at;t+=10){
+    const auto capture=ClickSession::at(t),now=capture+ClickSession::packet_ticks;
+    session.feed(session.mic,capture,now);
+    if(t<stall_from){
+      session.feed(session.pc,capture,now);evidence.delivered(now);session.flush(now);continue;
+    }
+    // PC audio is withheld from the capture thread. The meter either reports
+    // silence (the frontier may follow it) or keeps reporting sound (it waits for
+    // the 5 s override).
+    evidence.read(now,override_after_five_seconds?0.4f:0.0f);
+    const auto proposed=now>2500000?now-2500000:0;
+    session.idle_pc(now,evidence.allowed(now,proposed));
+  }
+  if(override_after_five_seconds)require(evidence.overrides()==1,"the 5 s override was not used");
+  // The withheld packets arrive together, then PC audio is on time again.
+  const auto delivered=ClickSession::at(resume_at);
+  for(std::uint64_t t=stall_from;t<resume_at;t+=10)session.feed(session.pc,ClickSession::at(t),delivered);
+  session.flush(delivered);
+  for(std::uint64_t t=resume_at;t<end_at;t+=10){
+    const auto capture=ClickSession::at(t),now=capture+ClickSession::packet_ticks;
+    session.feed(session.mic,capture,now);session.feed(session.pc,capture,now);session.flush(now);
+  }
+  const auto diagnostics=session.pc.diagnostics();
+  require(session.pc.clock.frontier_rebases==0&&session.pc.clock.host_rebases==0,"late PC audio was moved to the frontier or to its arrival");
+  require(diagnostics["lateOverlapFrames"].get<std::uint64_t>()>0,"the overlap with the passed frontier was not discarded and counted");
+  const auto found=session.clicks();
+  require_clicks(found,0,end_at,resume_at+100,override_after_five_seconds?"5 s override":"verified silence");
+}
+
+// Intent: the same late delivery as above, but through the PC endpoint mixer that
+// sits in front of the PC lane in the product (endpoint clock -> EndpointMixer ->
+// lane). The mixer used to move a late packet of a running connection to its
+// published frontier and keep that offset for every later packet, which put all PC
+// audio after a stall later by the amount of the stall. Now the overlap with the
+// passed time is dropped and counted and later PC clicks stay at 0 +- 5 ms. The
+// three ways the frontier gets ahead of real delivery are covered: the meter reports
+// silence, the meter cannot be read (legacy observation), and the 5 s override.
+enum class FrontierBasis {verified_silence,meter_unreadable,five_second_override};
+static void late_pc_audio_through_the_endpoint_mixer_is_trimmed_and_later_clicks_stay(FrontierBasis basis){
+  ClickSession session;
+  product::PacketClock endpoint_clock(product::PacketClock::recording_capacity);
+  product::EndpointMixer mixer(true);
+  product::EndpointCursor cursor;
+  product::SilenceEvidence evidence(ClickSession::at(0));
+  std::uint64_t pc_position=0;
+  auto emit=[&](product::CapturePacket mixed){session.pc.reader->queue.push(std::move(mixed));};
+  // One 10 ms PC packet captured at `capture` and delivered at `arrival`, as
+  // SystemCapture::drain hands it to the endpoint mixer.
+  auto deliver=[&](std::uint64_t capture,std::uint64_t arrival){
+    product::CapturePacket packet;packet.frames=480;packet.time=capture;packet.arrival=arrival;packet.position=pc_position;
+    packet.samples.assign(std::size_t(480)*2,0.0f);
+    if((capture-ClickSession::origin)/ClickSession::ms%100==40)for(unsigned channel=0;channel<2;++channel)packet.samples[channel]=0.4f;
+    DWORD flags=0;
+    const auto mapped=endpoint_clock.observe(480,packet.time,packet.position,flags,arrival);
+    if(mapped.boundary)flags|=AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY;
+    mixer.add(cursor,product::EndpointMixer::frame_at(mapped.start),480,packet.samples.data(),flags,arrival,emit);
+    evidence.delivered(mapped.end);pc_position+=480;
+    session.pc.pump();
+  };
+  // SystemCapture::flush_ready: the mixer follows the clock a latency behind, limited
+  // by the connection's own queue and by what the meter vouches for.
+  auto flush_ready=[&](std::uint64_t now){
+    const auto frame=product::EndpointMixer::frame_at(now);
+    auto through=frame>product::EndpointMixer::latency_frames?frame-product::EndpointMixer::latency_frames:0;
+    through=cursor.safe_through(now,through);
+    through=std::min(through,product::EndpointMixer::frame_at(evidence.allowed(now,product::EndpointMixer::ticks_at(through))));
+    mixer.flush(through,now,emit);
+    const auto observed=product::EndpointMixer::ticks_at(mixer.observed_through(through));
+    session.pc.reader->queue.observe(observed);session.pc.pump();
+    return observed;
+  };
+  const std::uint64_t stall_from=2000,resume_at=basis==FrontierBasis::five_second_override?7200:2900,end_at=resume_at+3000;
+  for(std::uint64_t t=0;t<resume_at;t+=10){
+    const auto capture=ClickSession::at(t),now=capture+ClickSession::packet_ticks;
+    session.feed(session.mic,capture,now);
+    if(t<stall_from)deliver(capture,now);
+    else if(basis!=FrontierBasis::meter_unreadable)evidence.read(now,basis==FrontierBasis::five_second_override?0.4f:0.0f);
+    const auto observed=flush_ready(now);
+    if(t>=stall_from)session.idle_pc(now,observed);else session.flush(now);
+  }
+  if(basis==FrontierBasis::five_second_override)require(evidence.overrides()==1,"the 5 s override was not used");
+  // The withheld packets reach the mixer together, then PC audio is on time again.
+  const auto delivered_at=ClickSession::at(resume_at);
+  for(std::uint64_t t=stall_from;t<resume_at;t+=10)deliver(ClickSession::at(t),delivered_at);
+  flush_ready(delivered_at);session.flush(delivered_at);
+  for(std::uint64_t t=resume_at;t<end_at;t+=10){
+    const auto capture=ClickSession::at(t),now=capture+ClickSession::packet_ticks;
+    session.feed(session.mic,capture,now);deliver(capture,now);flush_ready(now);session.flush(now);
+  }
+  // Stopping flushes what the mixer still holds back for alignment.
+  mixer.flush(std::numeric_limits<std::uint64_t>::max(),ClickSession::at(end_at),emit);
+  session.pc.reader->queue.observe(ClickSession::at(end_at));session.pc.pump();session.flush(ClickSession::at(end_at));
+  const auto& alignment=mixer.diagnostics();
+  require(alignment.late_overlap_frames>0&&alignment.late_overlap_packets>0,"the late overlap was not discarded and counted by the mixer");
+  require(alignment.retimed_packets==0&&alignment.clock_adjustment_frames==0,"late PC audio was moved to the mixer's frontier");
+  require_clicks(session.clicks(),0,end_at,resume_at+100,"late PC audio through the endpoint mixer");
+}
+
+// Intent: a hole in capture (a flagged discontinuity with the device's QPC ahead
+// of the samples) is kept as a hole for both inputs, even after an earlier
+// anomaly put the clock into estimated mode. The old clock latched estimated mode
+// and closed the hole with the sample count, so the input that had the hole was
+// early by its length for the rest of the recording.
+static void a_capture_hole_keeps_both_inputs_in_step(bool earlier_anomaly){
+  ClickSession session;
+  const std::uint64_t hole_from=3000,hole_to=hole_from+2000,end_at=9000;
+  for(std::uint64_t t=0;t<end_at;t+=10){
+    const auto capture=ClickSession::at(t),now=capture+ClickSession::packet_ticks;
+    if(t>=hole_from&&t<hole_to){                                // 2 s of nothing captured by the microphone
+      session.feed(session.pc,capture,now);session.flush(now);continue;
+    }
+    DWORD flags=0;
+    if(earlier_anomaly&&t==hole_from-10)flags=AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR;    // estimated mode when the hole comes
+    if(t==hole_to)flags=AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY;
+    session.feed(session.mic,capture,now,flags,0,t==hole_to);
+    session.feed(session.pc,capture,now);
+    session.flush(now);
+  }
+  const auto found=session.clicks();
+  require_clicks(found,0,end_at,100,earlier_anomaly?"hole after an anomaly":"hole");
+  // The microphone's clicks after the hole are where they were captured.
+  for(std::uint64_t at=hole_to;at<end_at-100;at+=100){
+    bool present=false;for(const auto position:found)present|=std::abs(position-double(at))<=5.0;
+    require(present,"a microphone click after the capture hole is displaced");
+  }
+  // With a usable QPC the hole is simply the QPC's time; after a fault the clock
+  // was estimated and had to keep the hole on purpose.
+  require(earlier_anomaly?session.mic.clock.hole_count==1&&session.mic.clock.estimated_packets>0
+    :session.mic.clock.estimated_packets==0,"the capture hole was not kept");
+  require(session.mic.wav->gap_fills()==1&&session.mic.wav->fills()==0&&session.mic.wav->restarts()==1,"the microphone converter was restarted for a hole in the same stream");
+}
+
+// Intent: PC audio idle for seconds (the meter verified silence) no longer ends
+// the converter: it is carried across with silence, so resuming is not a restart.
+static void a_verified_silent_stretch_does_not_restart_the_converter(){
+  ClickSession session;
+  const std::uint64_t stall_from=1000,resume_at=6000,end_at=8000;
+  product::SilenceEvidence evidence(ClickSession::at(0));
+  for(std::uint64_t t=0;t<resume_at;t+=10){
+    const auto capture=ClickSession::at(t),now=capture+ClickSession::packet_ticks;
+    session.feed(session.mic,capture,now);
+    if(t<stall_from){session.feed(session.pc,capture,now);evidence.delivered(now);session.flush(now);continue;}
+    evidence.read(now,0.0f);
+    session.idle_pc(now,evidence.allowed(now,now>2500000?now-2500000:0));
+  }
+  const auto restarts_before=session.pc.wav->restarts();
+  for(std::uint64_t t=resume_at;t<end_at;t+=10){
+    const auto capture=ClickSession::at(t),now=capture+ClickSession::packet_ticks;
+    session.feed(session.mic,capture,now);session.feed(session.pc,capture,now);session.flush(now);
+  }
+  require(session.pc.wav->fills()>0&&session.pc.wav->restarts()==restarts_before,"resuming PC audio after verified silence restarted the converter");
+  require_clicks(session.clicks(),0,end_at,resume_at+100,"verified silence");
+}
+
 int wmain(int argc,wchar_t** argv){try{
   if(argc==3&&std::wstring_view(argv[1])==L"--pressure-fixtures"){
     const fs::path fixtures=argv[2];
@@ -1379,6 +1704,14 @@ int wmain(int argc,wchar_t** argv){try{
   stalled_storage_does_not_hold_back_the_waveform();
   pc_silence_does_not_hold_the_waveform_past_the_display_delay();
   first_pc_packets_are_not_flushed_as_idle_audio();
+  jitter_within_the_tolerance_does_not_distort_a_tone();
+  late_pc_audio_behind_the_frontier_is_trimmed_and_later_clicks_stay(false);
+  late_pc_audio_behind_the_frontier_is_trimmed_and_later_clicks_stay(true);
+  for(const auto basis:{FrontierBasis::verified_silence,FrontierBasis::meter_unreadable,FrontierBasis::five_second_override})
+    late_pc_audio_through_the_endpoint_mixer_is_trimmed_and_later_clicks_stay(basis);
+  a_capture_hole_keeps_both_inputs_in_step(false);
+  a_capture_hole_keeps_both_inputs_in_step(true);
+  a_verified_silent_stretch_does_not_restart_the_converter();
   slow_control_turns_do_not_fall_further_behind();
   pc_audio_discarded_for_its_clock_never_extends_quiet();
   pc_audio_behind_the_mixed_frontier_never_extends_quiet();

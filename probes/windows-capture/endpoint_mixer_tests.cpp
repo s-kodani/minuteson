@@ -185,7 +185,21 @@ int main(){
     require(!ingress.observed_through(preceding->sequence),"frontier overtook buffered PCM after native flush");
     const auto remaining=ingress.pop();require(remaining&&remaining->frames==353&&remaining->position==first+480
       &&ingress.observed_through(remaining->sequence)==EndpointMixer::ticks_at(timer),"ordered frontier lost buffered PCM");
-    const auto recovered=observed.add(observed_source,first+353,480,a.data(),0,100000000,admit);
+    // Intent: PC audio of the same, still running connection that arrives after its
+    // time was passed is not moved forward. The overlap with the passed time is
+    // dropped and counted, so no later packet of the connection inherits a shift.
+    const auto replay=observed.add(observed_source,first+353,480,a.data(),0,100000000,admit);
+    observed.flush(timer+480,100000000,admit);
+    require(replay.accepted==0&&replay.discarded==480&&!replay.adjusted&&!ingress.pop()&&observed.pending_blocks()==0,
+      "late PCM of a running connection was moved to the frontier instead of trimmed");
+    require(observed.diagnostics().late_overlap_packets==1&&observed.diagnostics().late_overlap_frames==480
+      &&observed.diagnostics().retimed_packets==0&&observed.diagnostics().clock_adjustment_frames==0
+      &&observed.diagnostics().losses.size()==1&&std::string_view(observed.diagnostics().losses[0].reason)=="late_overlap",
+      "the late overlap was not counted");
+    // A new connection of the endpoint (a reconnection) has no position yet. Its
+    // clock is placed once after the published frontier and all its PCM is kept.
+    EndpointCursor observed_reconnected;
+    const auto recovered=observed.add(observed_reconnected,first+353,480,a.data(),0,100000000,admit);
     observed.flush(timer+480,100000000,admit);
     const auto recovered_packet=ingress.pop();
     require(recovered.accepted==480&&recovered.adjusted&&recovered_packet
@@ -194,11 +208,11 @@ int main(){
       "late live acquisition entered the published frontier or lost received PCM");
     for(float sample:recovered_packet->samples)require(sample==0.25f,"late live PCM waveform changed");
     const auto& recovered_diagnostics=observed.diagnostics();
-    require(recovered_diagnostics.retimed_frames==480&&recovered_diagnostics.losses.size()==1
-      &&recovered_diagnostics.losses[0].first==first+353
-      &&recovered_diagnostics.losses[0].mapped_first==timer
-      &&recovered_diagnostics.losses[0].frames==480
-      &&std::string_view(recovered_diagnostics.losses[0].reason)=="clock_rebased",
+    require(recovered_diagnostics.retimed_frames==480&&recovered_diagnostics.losses.size()==2
+      &&recovered_diagnostics.losses[1].first==first+353
+      &&recovered_diagnostics.losses[1].mapped_first==timer
+      &&recovered_diagnostics.losses[1].frames==480
+      &&std::string_view(recovered_diagnostics.losses[1].reason)=="clock_rebased",
       "late live acquisition lost its original and corrected clock evidence");
 
     // Repeated Bluetooth generations may reuse an old QPC origin after an
@@ -261,11 +275,24 @@ int main(){
       idle.flush(through,arrival,emit);
     }
     require(idle.pending_blocks()<=EndpointMixer::max_blocks,"idle peer stranded an active output");
-    require(idle.add(peer,first+480,480,a.data(),0,EndpointMixer::ticks_at(first+120*480),emit).accepted==480,"returning peer PCM lost");
+    // Intent: the peer's running connection delivers after the others moved on. What
+    // lies behind the published frontier is dropped and counted (not shifted to the
+    // frontier); a reconnected peer (new cursor) still has all its PCM kept, with its
+    // clock placed once.
+    const auto returned=idle.add(peer,first+480,480,a.data(),0,EndpointMixer::ticks_at(first+120*480),emit);
+    require(returned.accepted==0&&returned.discarded==480&&!returned.adjusted,"returning peer PCM was moved instead of trimmed");
+    require(idle.diagnostics().late_overlap_frames==480&&idle.diagnostics().retimed_packets==0,"returning peer overlap was not counted");
+    EndpointCursor reconnected_peer;
+    require(idle.add(reconnected_peer,first+480,480,a.data(),0,EndpointMixer::ticks_at(first+120*480),emit).accepted==480,"reconnected peer PCM lost");
     idle.flush(std::numeric_limits<std::uint64_t>::max(),200000000,emit);
     double signal=0;for(const auto& p:output)for(float sample:p.samples)signal+=sample;
-    require(signal==480*2*0.25*2,"returning endpoint's signal energy was discarded");
-    require(idle.diagnostics().retimed_packets==1,"returning clock did not rebase once");
+    require(signal==480*2*0.25*2,"reconnected endpoint's signal energy was discarded");
+    require(idle.diagnostics().retimed_packets==1,"reconnected clock did not rebase once");
+    // Intent: the tail of a connection that is being closed has no later packets, so
+    // it keeps its PCM (placed after the passed time) rather than being dropped.
+    peer.retiring=true;
+    const auto tail=idle.add(peer,first+960,480,a.data(),0,EndpointMixer::ticks_at(first+121*480),emit);
+    require(tail.accepted==480&&tail.adjusted&&tail.discarded==0,"the tail of a closing connection was dropped");
 
     for(std::uint64_t frame:{0ULL,1ULL,479ULL,480ULL,480001ULL,480000000000ULL})
       require(EndpointMixer::frame_at(EndpointMixer::ticks_at(frame))==frame,"QPC conversion lost sample position");

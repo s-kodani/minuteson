@@ -3,6 +3,7 @@ import CoreAudio
 import CoreMedia
 import Darwin
 import Foundation
+import Synchronization
 
 /// Explicit inclusive/exclusive scope. An empty application selection must
 /// never be interpreted as permission to acquire global output.
@@ -65,6 +66,17 @@ protocol CoreAudioTapHAL: Sendable {
     _ device: AudioObjectID, queue: DispatchQueue,
     block: @escaping AudioDeviceIOBlock
   ) throws -> AudioDeviceIOProcID
+  /// IO が締め切りを過ぎたときの通知（kAudioDeviceProcessorOverload）を受け取る。通知は
+  /// HAL の IO スレッドから同期で呼ばれるため、`block` は短く保つ。解除は `remove` を呼ぶ。
+  func observeProcessorOverload(
+    _ device: AudioObjectID, queue: DispatchQueue, block: @escaping @Sendable () -> Void
+  ) throws -> ProcessorOverloadObservation?
+  func removeProcessorOverloadObservation(_ observation: ProcessorOverloadObservation)
+  /// OS が示す「再生しているか」。`processes` のどれかが出力の IO を動かしているか。
+  /// 読めなければ nil。IO の外（制御側の監視）だけで呼ぶ。
+  func processesRunningOutput(_ processes: [AudioObjectID]) -> Bool?
+  /// 既定の出力機器が、いずれかのプロセスで動作中か。読めなければ nil。
+  func defaultOutputRunningSomewhere() -> Bool?
   func start(_ device: AudioObjectID, io: AudioDeviceIOProcID) -> OSStatus
   func stop(_ device: AudioObjectID, io: AudioDeviceIOProcID) -> OSStatus
   func destroyIO(_ device: AudioObjectID, io: AudioDeviceIOProcID) throws
@@ -72,12 +84,33 @@ protocol CoreAudioTapHAL: Sendable {
   func destroyTap(_ tap: AudioObjectID) throws
 }
 
+/// IO スレッドから数えるための、ロックを使わない回数。
+final class OverloadCounter: Sendable { let value = Atomic<Int>(0) }
+
+/// 登録したリスナーの解除に使う。
+struct ProcessorOverloadObservation: @unchecked Sendable {
+  let device: AudioObjectID
+  let queue: DispatchQueue
+  let listener: AudioObjectPropertyListenerBlock
+}
+
+extension CoreAudioTapHAL {
+  func observeProcessorOverload(
+    _ device: AudioObjectID, queue: DispatchQueue, block: @escaping @Sendable () -> Void
+  ) throws -> ProcessorOverloadObservation? { nil }
+  func removeProcessorOverloadObservation(_ observation: ProcessorOverloadObservation) {}
+  // テスト用の HAL は再生の情報を持たない。
+  func processesRunningOutput(_ processes: [AudioObjectID]) -> Bool? { nil }
+  func defaultOutputRunningSomewhere() -> Bool? { nil }
+}
+
 /// All lifecycle methods are serialized by CoreAudioCaptureStream. HAL blocks
 /// copy borrowed bytes on a separate synchronous callback queue before return.
 final class NativeCoreAudioCaptureDriver: CoreAudioCaptureDriver, @unchecked Sendable {
   private let scope: CoreAudioTapScope
   private let hal: any CoreAudioTapHAL
-  private let ioQueue = DispatchQueue(label: "app.mon.capture.tap-io")
+  private let ioQueue = CaptureQueue.make(
+    label: "app.mon.capture.tap-io", qos: CaptureQueue.delivery)
   private let monitorQueue = DispatchQueue(label: "app.mon.capture.tap-monitor")
   private var monitor: DispatchSourceTimer?
   private var tap: AudioObjectID = AudioObjectID(kAudioObjectUnknown)
@@ -90,6 +123,21 @@ final class NativeCoreAudioCaptureDriver: CoreAudioCaptureDriver, @unchecked Sen
   private let requireIdentity: @Sendable (CaptureApplicationIdentity) throws -> Void
   private let mayContinue: @Sendable () -> Bool
   private let processFamily: CaptureProcessFamily?
+  private let playbackLock = NSLock()
+  private var playback: Bool?
+  // IO スレッドからの通知は数を数えるだけにする（記録・出力は監視側で行う）。
+  private let overloadQueue = CaptureQueue.make(
+    label: "app.mon.capture.tap-overload", qos: CaptureQueue.delivery)
+  private let overloadCount = OverloadCounter()
+  private var overloadObservation: ProcessorOverloadObservation?
+  private var reportedOverloads = 0
+
+  /// HAL が「IO の周期が締め切りを過ぎた」と通知した回数。負荷で配送が遅れた目安になる。
+  var processorOverloads: Int { overloadCount.value.load(ordering: .relaxed) }
+
+  /// 250 ms ごとの監視が読んだ「再生しているか」の最新値。IO・配達のキューは待たない。
+  /// 読めない間は nil（呼び出し側は無音の確証に使わない）。
+  var playingOutput: Bool? { playbackLock.withLock { playback } }
 
   init(
     scope: CoreAudioTapScope, hal: any CoreAudioTapHAL = NativeCoreAudioTapHAL(),
@@ -152,6 +200,10 @@ final class NativeCoreAudioCaptureDriver: CoreAudioCaptureDriver, @unchecked Sen
       try requireIdentity(identity)
       try requireObjects(description.processes, pid: identity.pid, family: family)
     }
+    // 過負荷の通知は診断だけに使う。登録に失敗しても録音は妨げない。
+    overloadObservation = try? hal.observeProcessorOverload(
+      aggregate, queue: overloadQueue,
+      block: { [overloadCount] in _ = overloadCount.value.add(1, ordering: .relaxed) })
     guard mayContinue() else {
       throw ProbeError.capture("tap acquisition cancelled before native IO start")
     }
@@ -191,15 +243,52 @@ final class NativeCoreAudioCaptureDriver: CoreAudioCaptureDriver, @unchecked Sen
           throw ProbeError.capture("tap device disconnected or audio format changed")
         }
       } catch { failure(error) }
+      self.refreshPlayback(selected: selected)
+      self.reportOverloads()
     }
     monitor = timer
     timer.resume()
+  }
+
+  /// kAudioProcessPropertyIsRunningOutput は、そのプロセスが出力ストリームの IO を動かしている
+  /// （0=動かしていない、1=動かしている）ことだけを示す。実際に無音かは示さないため、
+  /// 録音側は「再生している」を無音の確証にせず、待つ根拠にだけ使う。
+  /// アプリ指定では選んだ対象、PC 全体では自プロセス以外の全プロセスを見る。
+  /// どれも読めない場合は既定の出力機器の kAudioDevicePropertyDeviceIsRunningSomewhere で代える。
+  private func refreshPlayback(selected: [AudioObjectID]) {
+    var value: Bool?
+    switch scope {
+    case .application:
+      value = hal.processesRunningOutput(selected)
+    case .system:
+      if let objects = try? hal.processes() {
+        let others = objects.filter { $0.pid != getpid() }.map(\.objectID)
+        value = hal.processesRunningOutput(others)
+      }
+      if value == nil { value = hal.defaultOutputRunningSomewhere() }
+    }
+    playbackLock.withLock { playback = value }
+  }
+
+  /// 回数が増えていたら、累計を標準エラーへ 1 行出す（監視の周期ごとに多くても 1 行）。
+  private func reportOverloads() {
+    let count = processorOverloads
+    guard count > reportedOverloads else { return }
+    reportedOverloads = count
+    FileHandle.standardError.write(Data("mon_capture_tap_overload: count=\(count)\n".utf8))
   }
 
   func stop() throws {
     monitor?.cancel()
     monitor = nil
     monitorQueue.sync {}
+    if let observation = overloadObservation {
+      hal.removeProcessorOverloadObservation(observation)
+      overloadObservation = nil
+      overloadQueue.sync {}
+    }
+    reportOverloads()
+    playbackLock.withLock { playback = nil }
     if let io {
       if running || startAttempted {
         let status = hal.stop(aggregate, io: io)
@@ -302,6 +391,25 @@ struct NativeCoreAudioTapHAL: CoreAudioTapHAL {
   func alive(_ device: AudioObjectID) throws -> UInt32 {
     try value(device, kAudioDevicePropertyDeviceIsAlive)
   }
+  func observeProcessorOverload(
+    _ device: AudioObjectID, queue: DispatchQueue, block: @escaping @Sendable () -> Void
+  ) throws -> ProcessorOverloadObservation? {
+    var address = AudioObjectPropertyAddress(
+      mSelector: kAudioDeviceProcessorOverload,
+      mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    let listener: AudioObjectPropertyListenerBlock = { _, _ in block() }
+    try checked(
+      AudioObjectAddPropertyListenerBlock(device, &address, queue, listener),
+      "observe tap processor overload")
+    return ProcessorOverloadObservation(device: device, queue: queue, listener: listener)
+  }
+  func removeProcessorOverloadObservation(_ observation: ProcessorOverloadObservation) {
+    var address = AudioObjectPropertyAddress(
+      mSelector: kAudioDeviceProcessorOverload,
+      mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    _ = AudioObjectRemovePropertyListenerBlock(
+      observation.device, &address, observation.queue, observation.listener)
+  }
   func createIO(
     _ device: AudioObjectID, queue: DispatchQueue,
     block: @escaping AudioDeviceIOBlock
@@ -311,6 +419,26 @@ struct NativeCoreAudioTapHAL: CoreAudioTapHAL {
       AudioDeviceCreateIOProcIDWithBlock(&io, device, queue, block), "create tap IO callback")
     guard let io else { throw ProbeError.capture("created tap IO callback is missing") }
     return io
+  }
+  func processesRunningOutput(_ processes: [AudioObjectID]) -> Bool? {
+    var read = false
+    for object in processes {
+      guard let running: UInt32 = try? value(object, kAudioProcessPropertyIsRunningOutput) else {
+        continue
+      }
+      read = true
+      if running != 0 { return true }
+    }
+    return read || processes.isEmpty ? false : nil
+  }
+  func defaultOutputRunningSomewhere() -> Bool? {
+    guard
+      let device: AudioObjectID = try? value(
+        AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice),
+      device != kAudioObjectUnknown,
+      let running: UInt32 = try? value(device, kAudioDevicePropertyDeviceIsRunningSomewhere)
+    else { return nil }
+    return running != 0
   }
   func start(_ device: AudioObjectID, io: AudioDeviceIOProcID) -> OSStatus {
     AudioDeviceStart(device, io)

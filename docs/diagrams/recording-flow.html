@@ -146,6 +146,66 @@
    "expect": "5*10000000ULL"
   },
   {
+   "label": "QPCとサンプル時計のずれを許す範囲(2ms)",
+   "file": "probes/windows-capture/packet_clock.h",
+   "pattern": "jitter_tolerance_ticks=([0-9]+);",
+   "expect": "20000"
+  },
+  {
+   "label": "QPCが先にあれば穴の根拠にする幅(20ms)",
+   "file": "probes/windows-capture/packet_clock.h",
+   "pattern": "hole_evidence_ticks=([0-9]+);",
+   "expect": "200000"
+  },
+  {
+   "label": "サンプル時計をQPCへ寄せる速さの上限(1000ppm)",
+   "file": "probes/windows-capture/packet_clock.h",
+   "pattern": "max_slew_ppm=([0-9]+);",
+   "expect": "1000"
+  },
+  {
+   "label": "推定からQPCへ戻すか判断するパケット数(100個。中央値と最小値で見る)",
+   "file": "probes/windows-capture/packet_clock.h",
+   "pattern": "requalify_packets=([0-9]+);",
+   "expect": "100"
+  },
+  {
+   "label": "QPCへ寄せる量を決めるずれの平均を取るパケット数(32個)",
+   "file": "probes/windows-capture/packet_clock.h",
+   "pattern": "offset_average_packets=([0-9]+);",
+   "expect": "32"
+  },
+  {
+   "label": "変換器へ無音を流して続ける上限(16秒=768,000フレーム)",
+   "file": "probes/windows-capture/live_wav.h",
+   "pattern": "max_silence_fill_frames=([0-9]+);",
+   "expect": "768000"
+  },
+  {
+   "label": "変換器の無音の上限(Rust側も768,000フレーム=入力上限の8倍)",
+   "file": "crates/mon-core/src/media/voice.rs",
+   "pattern": "pub const MAX_SILENCE_FRAMES: usize = ([^;]+);",
+   "expect": "MAX_INPUT_FRAMES * 8"
+  },
+  {
+   "label": "メーターが音を示す間の配達途絶を無音とみなすまで(5秒)",
+   "file": "probes/windows-capture/silence_evidence.h",
+   "pattern": "override_ticks=([0-9]+);",
+   "expect": "50000000"
+  },
+  {
+   "label": "入力レベルの1行の上限(16KiB)",
+   "file": "probes/windows-capture/telemetry_writer.h",
+   "pattern": "max_line_bytes=([0-9]+);",
+   "expect": "16384"
+  },
+  {
+   "label": "同じ接続の遅れたパケットは重なる分だけ捨てて数える(late_overlap)",
+   "file": "probes/windows-capture/endpoint_mixer.h",
+   "pattern": "\"(late_overlap)\"",
+   "expect": "late_overlap"
+  },
+  {
    "label": "書込み前の空き容量確認(16MiB)",
    "file": "probes/windows-capture/live_wav.h",
    "pattern": "available\\.QuadPart<([0-9A-Z*]+)\\)",
@@ -376,7 +436,7 @@ details p { margin: 10px 0 0; color: var(--muted); max-width: 72ch; }
             <tr><td>共通ミキサー</td><td class="m">入力数で平均・片入力は音量維持</td><td><code>crates/mon-core/src/capture/wav.rs</code> · <code>LiveMixer</code></td></tr>
             <tr><td>確定の単位</td><td class="m">約4秒(64,000フレーム)。書込み→同期→確定記録→確定位置。Windowsはアプリ側でSHA-256照合、macOSは保存ワーカーが読戻し照合</td><td><code>wav.rs</code> · <code>live_wav.h</code></td></tr>
             <tr><td>WAVの書込み範囲</td><td class="m">録音世代の開始からの実経過+5秒まで。超える部分は書かず omittedCapture に記録</td><td><code>wav.rs</code> · <code>live_wav.h</code></td></tr>
-            <tr><td>QPC時計</td><td class="m">WASAPIが返すQPC時刻を使う。取得時刻より5秒超古いなど使えない時刻は推定へ切り替え</td><td><code>probes/windows-capture/packet_clock.h</code></td></tr>
+            <tr><td>QPC時計</td><td class="m">WASAPIが返すQPC時刻を使う。取得時刻より5秒超古いなど使えない時刻は推定へ切り替え。QPCのずれが2ms以内ならゆらぎとして無視し、サンプル数の続きの時刻を使う。推定中も取得の穴は残し、直近100パケットのずれの中央値が±2ms以内（最小値も−2ms以上）ならQPCへ戻る。サンプル時計の寄せは直近32パケットの平均で決め、1000ppmまで。遅れて届いたPCMは時刻をずらさず、重なる分だけ捨てる</td><td><code>probes/windows-capture/packet_clock.h</code></td></tr>
             <tr><td>再取得の間隔</td><td class="m">1・2・4・8・16・30秒、正常3秒で復帰</td><td><code>crates/mon-core/src/capture/input.rs</code></td></tr>
             <tr><td>回復用の記録</td><td class="m">wav-*.json · single-wav.json。登録と整理が完了した録音はwav-*.jsonを削除(部分救出・診断の不整合・整理せず残した中間WAVの分は保持)</td><td><code>crates/mon-storage/src/storage/recordings/wav/recovery.rs</code> · <code>receipts.rs</code> · <code>crates/mon-recording/src/recording_recovery.rs</code></td></tr>
           </tbody>
@@ -564,7 +624,7 @@ SCEN.input = {
       S.micLate = true; S.gap.b = S.T;
       addLog(S, 'ok', 'マイク: 新しい接続世代で最初のPCMを受信。取得を再開');
     }},
-    {T: 13.6, fn: S => addLog(S, 'warn', '時計補正: 受信PCMの時刻が合成済みの位置より前。パケット全体を後ろへ補正(切り捨てない)・推定として記録')},
+    {T: 13.6, fn: S => addLog(S, 'warn', '遅れて届いたPCM: 合成済みの位置と重なる分だけ捨てて数え、残りは元の時刻で保存')},
     {T: 15.5, fn: S => {
       const l = S.lane[0]; l.st = 'run'; l.failures = 0; l.label = '取得中';
       addLog(S, 'ok', 'マイク: 正常PCMを3秒受信。再取得の間隔を1秒へ戻した');
@@ -584,9 +644,9 @@ SCEN.input = {
     {T: 12.5, kind: 'info', title: '新しい接続世代で再開する',
      body: '初期化を終え、最初のPCMを受信してから取得を再開します。この時点では待ち時間をまだ戻しません。',
      ref: 'docs/spec/recording.md'},
-    {T: 13.6, kind: 'warn', title: '遅れて届いた音声はずらして保存する',
-     body: '再開後の音声の時刻が、合成済みの位置より前になることがあります。PCMを切り捨てず、パケット全体を後ろへ補正して保存し、時刻は推定として記録します。',
-     ref: 'probes/windows-capture/endpoint_mixer.h · clock_rebased'},
+    {T: 13.6, kind: 'warn', title: '遅れて届いた音声はずらさず、重なる分だけ捨てる',
+     body: '再開後の音声の時刻が、合成済みの位置より前になることがあります。時刻はずらさず、合成済みの位置と重なる分だけを捨てて数え、残りは元の時刻で保存します。後から届いた1つのパケットが、以後の音声の時刻を動かすことはありません。',
+     ref: 'crates/mon-core/src/capture/wav.rs'},
     {T: 15.5, kind: 'ok', title: '間隔が戻り、通常へ',
      body: '正常なPCMを3秒受信すると再取得の間隔が1秒に戻ります。マイクの未取得範囲は記録に残り、欠けた音声を補うことはしません。',
      ref: 'crates/mon-core/src/capture/input.rs'}
@@ -651,8 +711,8 @@ SCEN.device = {
     {T: 10.9, kind: 'info', title: '新しい接続世代で再開する',
      body: '最初のPCMを受信できた時点で、Bは新しい時計と新しい位置で加算に加わります。',
      ref: 'probes/windows-capture/system_capture.h'},
-    {T: 12.2, kind: 'warn', title: '遅れて届いた音声はずらして加算する',
-     body: '再開後のPCMの時刻が、確定済みの位置より前になる場合があります。パケット全体を後ろへ補正してから加算し、PCMを切り捨てません。補正量は接続ごとに保持し、時刻は推定として記録します。',
+    {T: 12.2, kind: 'warn', title: '新しい接続の最初の音声は確定位置の後ろへ置く',
+     body: '再開後の最初のPCMの時刻が、確定済みの位置より前になる場合があります。新しい接続のパケット全体を後ろへ補正してから加算し、PCMを切り捨てません。補正量は接続ごとに保持し、時刻は推定として記録します。同じ接続で遅れて届いたパケットは、ずらさず重なる分だけを捨てます。',
      ref: 'probes/windows-capture/endpoint_mixer.h · clock_rebased'},
     {T: 14,   kind: 'ok', title: '通常へ',
      body: '正常に3秒受信すると再取得の間隔が戻ります。共通ミキサーへのPC音声は、この間も途切れていません。',

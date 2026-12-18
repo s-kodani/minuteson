@@ -12,7 +12,7 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
     @Sendable (SystemAudioRecorder, SystemAudioRecovery.Binding) async throws ->
     any SystemCaptureStream
   private let outputURL: URL
-  private let queue = DispatchQueue(label: "app.mon.capture.system")
+  private let queue = CaptureQueue.make(label: "app.mon.capture.system", qos: CaptureQueue.delivery)
   private let lock = NSLock()
   private let pcm: SystemPCMWriter
   private var inputRetry = CaptureInputRetry()
@@ -574,9 +574,12 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
         let connected = source != nil && status?.state == "connected"
         let epoch = status?.sourceEpoch ?? 0
         // 合成処理は直前の位置からの範囲を無音にする。両端で同じ取得が接続中の場合だけ
-        // 指定し、準備中・切断中に止まっていた範囲は空白のままにする。
+        // 無音の候補とし、準備中・切断中に止まっていた範囲は空白のままにする。
+        // OS が再生中と示している間は、配達の遅れかもしれないため進めずに待つ。
         let quiet = connected && self.frontierWasConnected(epoch: epoch)
-        if self.rawSegments?.observeUnreceived(at: now, quiet: quiet) == true {
+        let evidence: UnreceivedEvidence =
+          !quiet ? .absent : (source?.playingOutput == true ? .playing : .silent)
+        if self.rawSegments?.observeUnreceived(at: now, evidence: evidence) == true {
           self.frontierConnection = (connected, epoch)
         }
       }

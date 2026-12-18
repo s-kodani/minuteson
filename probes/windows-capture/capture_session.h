@@ -38,7 +38,11 @@ void advance_frontier(LiveWav& recording,Lane& lane,unsigned index,std::uint64_t
   const auto waiting_from=std::max(through,lane.wav->received_through());
   if(!lane.measured||static_cast<std::int64_t>(now)-waiting_from/100>7500000){
     if(auto frontier=lane.idle_frontier(idle_through)){
-      lane.wav->drain_converter();through=std::max(through,static_cast<std::int64_t>(*frontier*100));idle=true;
+      // Carry the converter across the idle stretch with silence instead of
+      // finishing it: a restart after every pause is a step in the audio.
+      const auto idle_ns=static_cast<std::int64_t>(*frontier*100);
+      lane.wav->fill_silence(idle_ns);
+      through=std::max({through,lane.wav->normalized_through(),idle_ns});idle=true;
     }
   }
   bool quiet=false;
@@ -108,7 +112,8 @@ struct CaptureSession {
     if(s.test)manifest["captureTest"]=Json{{"ownerId",s.owner},{"durationSeconds",5},{"windowStartNs",nullptr},{"windowEndNs",nullptr},{"firstSavedCaptureNs",nullptr},{"completed",false}};
     atomic_json(s.output/L"manifest.json",manifest);
     metadata=std::make_unique<MetadataWorker>(s.output,s.owner);
-    telemetry=std::make_unique<TelemetryWriter>(s.output);
+    // Levels leave on the helper's stdout pipe, never through a replaced file.
+    telemetry=std::make_unique<TelemetryWriter>(GetStdHandle(STD_OUTPUT_HANDLE));
     diagnostics("starting",nullptr);
     if(s.synthetic_startup_delay_ms)Sleep(s.synthetic_startup_delay_ms);
     Handle parent(OpenProcess(SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION,FALSE,s.parent));if(!parent.value)throw std::runtime_error("capture parent unavailable");
@@ -280,7 +285,7 @@ struct CaptureSession {
         next_status=GetTickCount64()+250;++revision;
         // The waveform is copied from the mixer on this thread; its disk write
         // never waits behind durable metadata.
-        telemetry->publish(L"input-levels.json",input_levels_json(s.owner,revision,mic.level(),system.level(),
+        telemetry->publish(input_levels_json(s.owner,revision,mic.level(),system.level(),
           acquisition_live(system),live_wav?live_wav->waveform():std::nullopt,qpc()*100));
         publish_status(false);selection();
       }

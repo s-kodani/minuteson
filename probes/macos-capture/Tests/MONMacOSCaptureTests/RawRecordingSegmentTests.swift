@@ -135,8 +135,11 @@ final class RawRecordingSegmentTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(stats.clockAlignment?.clockAdjustments, 1)
         XCTAssertEqual(stats.clockAlignment?.retimedPackets, 20)
         XCTAssertEqual(stats.clockAlignment?.correctionNanoseconds, 4_500_000_000)
+        // 最初の補正の後の 19 個は、パケットごとに 1000 ppm（250 ms の 250 µs）だけ OS の時刻へ戻す。
+        XCTAssertEqual(stats.clockAlignment?.recoveredPackets, 19)
+        XCTAssertEqual(stats.clockAlignment?.recoveredNanoseconds, 19 * 250_000)
         try stats.finishClock(originNanoseconds: origin)
-        XCTAssertEqual(stats.clockSegments?.last?.timelineEndUs, 10_000_000)
+        XCTAssertEqual(stats.clockSegments?.last?.timelineEndUs, 10_000_000 - 19 * 250)
         var saved: Int64 = 0
         for sequence in 1...raw.snapshot().sealedSegments {
           let path = root.appendingPathComponent(String(format: "raw-%@-%08d.caf", lane, sequence))
@@ -277,10 +280,13 @@ final class RawRecordingSegmentTests: XCTestCase, @unchecked Sendable {
     try saved.finalizeStoppedClock(clock, microphoneClosure: micClosed, systemClosure: pcClosed)
     XCTAssertEqual(saved.timingEstimated, true)
     XCTAssertEqual(saved.system.frames, 32_000)
-    XCTAssertEqual(saved.system.clockSegments?.last?.timelineEndUs, 2_000_000)
-    XCTAssertEqual(saved.captureEnd?.endUs, 2_000_000)
+    // 補正の後の 3 パケットは、1000 ppm（250 ms の 250 µs）ずつ OS の時刻へ戻す。
+    let recovered: Int64 = 3 * 250
+    XCTAssertEqual(saved.system.clockSegments?.last?.timelineEndUs, 2_000_000 - recovered)
+    XCTAssertEqual(saved.captureEnd?.endUs, 2_000_000 - recovered)
     XCTAssertEqual(saved.observedCaptureEnd?.endUs, 1_500_000)
-    XCTAssertGreaterThanOrEqual(saved.captureClock!.uncertaintyNs, 2_001_000_000)
+    XCTAssertGreaterThanOrEqual(
+      saved.captureClock!.uncertaintyNs, (2_001_000_000 - recovered * 1000))
     let json = try XCTUnwrap(
       JSONSerialization.jsonObject(with: saved.encodedData()) as? [String: Any])
     XCTAssertEqual(json["timingEstimated"] as? Bool, true)

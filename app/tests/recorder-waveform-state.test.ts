@@ -93,22 +93,21 @@ test("unchanged slots keep the same array so repaints can be skipped",()=>{
   assert.notEqual(history.slots(headFor(11)),first);
 });
 
-test("the time axis keeps moving from the last estimate while reads fail",()=>{
+test("the time axis holds still while publications stop and jumps to the present when they resume",()=>{
   const head=new RecorderWaveformHead();
-  assert.equal(head.read(5000,100,100_000),5000);
-  assert.equal(head.read(null,600,100_500),5500);
-  // Sleep pauses performance.now() but not the wall clock.
-  assert.equal(head.read(null,600,103_000),8000);
-  assert.equal(head.read(4900,700,103_100),4900,"a new publication replaces the estimate");
+  assert.equal(head.read(null),null,"nothing has been published yet");
+  assert.equal(head.read(5000),5000);
+  // Reads fail or the recorder is starved: no estimate runs on this window's clocks.
+  for(let i=0;i<100;i++)assert.equal(head.read(null),5000);
+  assert.equal(head.read(23_000),23_000,"a new publication moves it straight to the present");
 });
 
-test("a reversed screen clock drops only the time mapping until the next publication",()=>{
-  for(const [mono,wall] of [[1999,102_000],[2000,101_999],[Number.NaN,102_000]]){
-    const head=new RecorderWaveformHead();
-    head.read(5000,100,100_000);
-    assert.equal(head.read(null,2000,102_000),7000);
-    assert.equal(head.read(null,mono,wall),null);
-    assert.equal(head.read(null,3000,103_000),null);
-    assert.equal(head.read(7000,3100,103_100),7000);
-  }
+test("a stopped time axis keeps the bars where they were and the resumed one fills the missed bins",()=>{
+  const history=new RecorderWaveformHistory(),head=new RecorderWaveformHead();
+  history.merge(lane(10,300));
+  const before=history.slots(head.read(headFor(10))!);
+  assert.equal(history.slots(head.read(null)!),before,"nothing repaints while publications are missing");
+  history.merge({firstBin:11,bins:[400,500,600,700]});
+  const after=history.slots(head.read(headFor(14))!);
+  assert.deepEqual(after.slice(-4),[.4,.5,.6,.7]);
 });

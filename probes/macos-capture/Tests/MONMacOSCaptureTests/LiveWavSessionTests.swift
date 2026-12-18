@@ -507,6 +507,8 @@ final class LiveWavSessionTests: XCTestCase {
     try writer.closeLane("system")
     try writer.finish()
     let last = try verifiedLastCheckpoint(root, writer: writer, frames: 480)
+    // 欠落した 10 ms は、変換器を作り直さず無音を流して埋める。無音の位置を中心とする出力は
+    // 渡されないため、欠落の範囲はちょうど [160, 320] のまま。
     XCTAssertEqual(last["missingRanges"] as? [[Int]], [[160, 320]])
     XCTAssertEqual(last["coverageFrames"] as? [Int], [320, 0])
   }

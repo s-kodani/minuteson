@@ -1,9 +1,10 @@
 //! Read-only live telemetry. Neither connection nor telemetry proves saved audio.
 use serde::{Deserialize, Serialize};
 use std::fs::File;
-use std::io::Read;
+use std::io::{BufRead, Read};
 use std::path::Path;
-use std::time::{Instant, SystemTime};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 const LIMIT: u64 = 16 * 1024;
 const SAFE: u64 = 9_007_199_254_740_991;
@@ -59,8 +60,7 @@ pub fn open_capture_file_at_optional(parent: &File, name: &str) -> Result<Option
     use std::os::fd::{AsRawFd, FromRawFd};
     if !matches!(
         name,
-        "input-levels.json"
-            | "input-status.json"
+        "input-status.json"
             | "input-journal-status.json"
             | "microphone-selection.status.json"
             | "input-events.json"
@@ -103,8 +103,7 @@ pub fn open_capture_file_at(parent: &File, name: &str) -> Result<File, String> {
 pub fn open_capture_file_at_optional(parent: &File, name: &str) -> Result<Option<File>, String> {
     if !matches!(
         name,
-        "input-levels.json"
-            | "input-status.json"
+        "input-status.json"
             | "input-journal-status.json"
             | "microphone-selection.status.json"
             | "input-events.json"
@@ -123,9 +122,6 @@ pub fn open_capture_file_at_optional(parent: &File, name: &str) -> Result<Option
         Err(e) => Err(e.to_string()),
         Ok(_) => crate::windows_files::read(&path, true).map(Some),
     }
-}
-fn open_capture_file(directory: &Path, name: &str) -> Result<File, String> {
-    open_capture_file_at(&open_capture_directory(directory)?, name)
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -278,96 +274,177 @@ fn parse(bytes: &[u8], owner: &str) -> Result<Publication, String> {
     Ok(report)
 }
 
+/// The longest accepted publication line, newline included. The helper never
+/// writes a longer one and the reader skips a longer one to its newline.
+pub const LINE_LIMIT: usize = LIMIT as usize;
+/// A published line is one JSON object, so it starts with `{` whatever the
+/// writer's key order is. Any other line the
+/// helper prints (for example a final path) is ignored.
+const LINE_PREFIX: &[u8] = b"{";
+
 #[derive(Default)]
-pub struct LevelReader {
-    previous: Option<(Publication, u64, Instant)>,
+struct FeedState {
+    previous: Option<(Publication, Instant)>,
     // The last accepted waveform, kept across publications that carry none.
     waveform: Option<Waveform>,
+    error: Option<String>,
+    ignored_lines: u64,
+    rejected_lines: u64,
 }
-impl LevelReader {
-    pub fn read(&mut self, directory: &Path, owner: &str) -> Result<InputLevels, String> {
-        // directory is the exact canonical output pinned during child admission.
-        if directory.canonicalize().map_err(|e| e.to_string())? != directory {
-            return Err("録音の入力確認先が変更されました".into());
+
+/// Counts of lines the reader did not take as a publication.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FeedCounts {
+    /// Lines that are not publications (for example other helper output).
+    pub ignored: u64,
+    /// Publications that were malformed, oversized, out of order or foreign.
+    pub rejected: u64,
+}
+
+/// The newest live telemetry of one capture child, delivered as JSON lines on
+/// its standard output. Nothing here touches the disk: a publication is held
+/// in memory with the time this process received it, so its age never depends
+/// on a file replacement or on when a reader happened to poll.
+pub struct LevelFeed {
+    owner: String,
+    state: Mutex<FeedState>,
+}
+impl LevelFeed {
+    pub fn new(owner: &str) -> Result<Arc<Self>, String> {
+        if !valid_owner(owner) {
+            return Err("入力確認の録音IDが不正です".into());
         }
-        // Traverse through directory descriptors, not path-following opens: a
-        // parent swapped to a symlink between checks cannot redirect this read.
-        let file = open_capture_file(directory, "input-levels.json")?;
-        self.read_file(file, owner)
+        Ok(Arc::new(Self {
+            owner: owner.into(),
+            state: Mutex::default(),
+        }))
     }
-    // A private capture test already owns a pinned directory descriptor. Use
-    // its descriptor-relative open instead of resolving that path a second time.
-    pub fn read_file(&mut self, file: File, owner: &str) -> Result<InputLevels, String> {
-        let metadata = crate::native_fs::metadata(&file).map_err(|e| e.to_string())?;
-        if !metadata.is_file() || metadata.len() > LIMIT {
-            return Err("入力レベルのファイル形式または容量が不正です".into());
+    fn state(&self) -> std::sync::MutexGuard<'_, FeedState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    /// Takes one line without its newline. A bad publication is recorded as the
+    /// current error, which the next valid publication clears; the previous
+    /// valid publication and the confirmed waveform are never replaced by it.
+    pub fn accept_line(&self, line: &[u8]) {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let mut state = self.state();
+        if !line.starts_with(LINE_PREFIX) {
+            state.ignored_lines += 1;
+            return;
         }
-        let modified = metadata.modified().map_err(|e| e.to_string())?;
-        let started = Instant::now();
-        let age = SystemTime::now()
-            .duration_since(modified)
-            .map_err(|_| "入力レベルの記録時刻が逆行しました")?;
-        let mut bytes = Vec::new();
-        (&file)
-            .take(LIMIT + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|e| e.to_string())?;
-        let after = crate::native_fs::metadata(&file).map_err(|e| e.to_string())?;
-        if metadata.len() != after.len()
-            || modified != after.modified().map_err(|e| e.to_string())?
-        {
-            return Err("入力レベルが読込み中に変更されました".into());
+        match self.admit(&mut state, line) {
+            Ok(()) => state.error = None,
+            Err(message) => {
+                state.rejected_lines += 1;
+                state.error = Some(message);
+            }
         }
-        #[cfg(unix)]
-        use std::os::unix::fs::MetadataExt;
-        if metadata.nlink() != 1 || metadata.dev() != after.dev() || metadata.ino() != after.ino() {
-            return Err("入力レベルの実体が不正です".into());
+    }
+    fn admit(&self, state: &mut FeedState, line: &[u8]) -> Result<(), String> {
+        if line.len() >= LINE_LIMIT {
+            return Err("入力レベルの行が長すぎます".into());
         }
-        let publication = parse(&bytes, owner)?;
-        let millis = |duration: std::time::Duration| -> Result<u64, String> {
-            u64::try_from(duration.as_millis().saturating_add(1))
-                .ok()
-                .filter(|v| *v <= SAFE)
-                .ok_or_else(|| "入力レベルの時刻が範囲外です".into())
-        };
-        let mut report_age_ms = millis(age)?.saturating_add(millis(started.elapsed())?);
-        if let Some((previous, first_age, first_read)) = &self.previous {
-            if publication.owner_id != previous.owner_id || publication.revision < previous.revision
-            {
+        let publication = parse(line, &self.owner)?;
+        if let Some((previous, _)) = &state.previous {
+            if publication.revision < previous.revision {
                 return Err("入力レベルの対象または版が逆行しました".into());
             }
             if publication.revision == previous.revision {
-                if &publication != previous {
-                    return Err("同じ入力レベルの版に異なる測定値があります".into());
-                }
-                report_age_ms =
-                    report_age_ms.max(first_age.saturating_add(millis(first_read.elapsed())?));
-            } else {
-                if let (Some(next), Some(earlier)) = (&publication.waveform, &self.waveform) {
-                    if !next.follows(earlier) {
-                        return Err("入力レベルの確定した波形が変更または逆行しました".into());
-                    }
-                }
-                self.previous = Some((publication.clone(), report_age_ms, Instant::now()));
+                // A repeated line carries nothing new and must not refresh it.
+                return if &publication == previous {
+                    Ok(())
+                } else {
+                    Err("同じ入力レベルの版に異なる測定値があります".into())
+                };
             }
-        } else {
-            self.previous = Some((publication.clone(), report_age_ms, Instant::now()));
-        }
-        if report_age_ms > SAFE {
-            return Err("入力レベルの時刻が範囲外です".into());
+            if let (Some(next), Some(earlier)) = (&publication.waveform, &state.waveform) {
+                if !next.follows(earlier) {
+                    return Err("入力レベルの確定した波形が変更または逆行しました".into());
+                }
+            }
         }
         if publication.waveform.is_some() {
-            self.waveform.clone_from(&publication.waveform);
+            state.waveform.clone_from(&publication.waveform);
         }
+        state.previous = Some((publication, Instant::now()));
+        Ok(())
+    }
+    /// The newest valid publication, aged from its arrival here, or the reason
+    /// the newest line was refused (or that none has arrived).
+    pub fn latest(&self) -> Result<InputLevels, String> {
+        let state = self.state();
+        if let Some(message) = &state.error {
+            return Err(message.clone());
+        }
+        let (publication, received) = state
+            .previous
+            .as_ref()
+            .ok_or("入力レベルはまだ届いていません")?;
+        let report_age_ms = u64::try_from(received.elapsed().as_millis().saturating_add(1))
+            .ok()
+            .filter(|v| *v <= SAFE)
+            .ok_or("入力レベルの時刻が範囲外です")?;
         Ok(InputLevels {
             schema_version: publication.schema_version,
-            owner_id: publication.owner_id,
+            owner_id: publication.owner_id.clone(),
             revision: publication.revision,
             report_age_ms,
-            microphone: publication.microphone,
-            system: publication.system,
-            waveform: publication.waveform,
+            microphone: publication.microphone.clone(),
+            system: publication.system.clone(),
+            waveform: publication.waveform.clone(),
         })
+    }
+    pub fn counts(&self) -> FeedCounts {
+        let state = self.state();
+        FeedCounts {
+            ignored: state.ignored_lines,
+            rejected: state.rejected_lines,
+        }
+    }
+    /// Reads lines until the stream ends (the child exited or closed it). A line
+    /// beyond `LINE_LIMIT` is discarded up to its newline; an unterminated last
+    /// line is never a publication.
+    pub fn pump(&self, reader: impl Read) {
+        let mut reader = std::io::BufReader::with_capacity(8192, reader);
+        let mut line = Vec::new();
+        let mut oversized = false;
+        let mut publication = false;
+        loop {
+            let buffer = match reader.fill_buf() {
+                Ok([]) => return,
+                Ok(buffer) => buffer,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => return,
+            };
+            let newline = buffer.iter().position(|byte| *byte == b'\n');
+            let end = newline.unwrap_or(buffer.len());
+            if !oversized {
+                if line.len() + end >= LINE_LIMIT {
+                    // Only what looked like a publication is a rejected one.
+                    publication = line.iter().zip(LINE_PREFIX).all(|(a, b)| a == b);
+                    oversized = true;
+                    line.clear();
+                } else {
+                    line.extend_from_slice(&buffer[..end]);
+                }
+            }
+            reader.consume(end + usize::from(newline.is_some()));
+            if newline.is_some() {
+                if oversized {
+                    let mut state = self.state();
+                    if publication {
+                        state.rejected_lines += 1;
+                        state.error = Some("入力レベルの行が長すぎます".into());
+                    } else {
+                        state.ignored_lines += 1;
+                    }
+                } else {
+                    self.accept_line(&line);
+                }
+                line.clear();
+                oversized = false;
+            }
+        }
     }
 }
 
@@ -375,8 +452,6 @@ impl LevelReader {
 mod tests {
     use super::*;
     use serde_json::{json, Value};
-    use std::fs;
-    use std::fs::OpenOptions;
     const OWNER: &str = "735027d4-a03e-43d3-830a-21e767dfaf88";
     fn report() -> Value {
         json!({"schemaVersion":2,"ownerId":OWNER,"revision":1,
@@ -397,17 +472,10 @@ mod tests {
     fn accepted(value: &Value) -> bool {
         parse(&serde_json::to_vec(value).unwrap(), OWNER).is_ok()
     }
-    fn directory() -> (tempfile::TempDir, std::path::PathBuf) {
-        let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().canonicalize().unwrap();
-        (temp, path)
-    }
-    fn write(path: &Path, value: &Value) {
-        fs::write(
-            path.join("input-levels.json"),
-            serde_json::to_vec(value).unwrap(),
-        )
-        .unwrap();
+    // What the app does with one line of helper output: feed it, then read the newest.
+    fn deliver(feed: &LevelFeed, value: &Value) -> Result<InputLevels, String> {
+        feed.accept_line(&serde_json::to_vec(value).unwrap());
+        feed.latest()
     }
     #[test]
     fn both_tracks_keep_exact_received_amplitude_and_unknown_nulls() {
@@ -480,17 +548,14 @@ mod tests {
     }
     #[test]
     fn waveform_v2_is_read_exactly() {
-        let (_temp, path) = directory();
-        write(&path, &report());
-        let read = LevelReader::default().read(&path, OWNER).unwrap();
+        let read = deliver(&LevelFeed::new(OWNER).unwrap(), &report()).unwrap();
         let sent = serde_json::to_value(read).unwrap();
         assert_eq!(sent["schemaVersion"], 2);
         assert_eq!(sent["waveform"], report()["waveform"]);
 
         let mut absent = report();
         absent["waveform"] = Value::Null;
-        write(&path, &absent);
-        let read = LevelReader::default().read(&path, OWNER).unwrap();
+        let read = deliver(&LevelFeed::new(OWNER).unwrap(), &absent).unwrap();
         let sent = serde_json::to_value(read).unwrap();
         assert_eq!(sent.get("waveform"), Some(&Value::Null));
 
@@ -508,9 +573,7 @@ mod tests {
     fn quiet_track_is_system_only_with_nulls() {
         let mut r = report();
         r["system"] = quiet();
-        let (_temp, path) = directory();
-        write(&path, &r);
-        let read = LevelReader::default().read(&path, OWNER).unwrap();
+        let read = deliver(&LevelFeed::new(OWNER).unwrap(), &r).unwrap();
         assert_eq!(serde_json::to_value(read).unwrap()["system"], quiet());
 
         let mut microphone = report();
@@ -625,14 +688,12 @@ mod tests {
     }
     #[test]
     fn bins_never_change_or_go_back_across_revisions() {
-        let (_temp, path) = directory();
-        let mut reader = LevelReader::default();
-        let mut read = |revision: u64, bins: Value| {
+        let feed = LevelFeed::new(OWNER).unwrap();
+        let read = |revision: u64, bins: Value| {
             let mut r = report();
             r["revision"] = json!(revision);
             r["waveform"] = bins;
-            write(&path, &r);
-            reader.read(&path, OWNER).map(|_| ())
+            deliver(&feed, &r).map(|_| ())
         };
         let first = || waveform(10, json!([312, 0, null]), json!([-1, 840, null]));
         read(1, Value::Null).unwrap();
@@ -665,111 +726,177 @@ mod tests {
         read(8, waveform(500, json!([null, 3]), json!([null, -1]))).unwrap();
         assert!(read(9, moved()).is_err());
     }
+    fn line(value: &Value) -> Vec<u8> {
+        let mut bytes = serde_json::to_vec(value).unwrap();
+        bytes.push(b'\n');
+        bytes
+    }
+    fn pumped(feed: &LevelFeed, bytes: &[u8]) {
+        feed.pump(bytes);
+    }
+    // A reader that hands out one byte at a time, as a slow pipe may.
+    struct Dribble<'a>(&'a [u8]);
+    impl Read for Dribble<'_> {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            let Some((first, rest)) = self.0.split_first() else {
+                return Ok(0);
+            };
+            buffer[0] = *first;
+            self.0 = rest;
+            Ok(1)
+        }
+    }
     #[test]
-    fn polling_same_publication_and_rewriting_its_mtime_never_refreshes_it() {
-        let (_temp, path) = directory();
-        write(&path, &report());
-        let mut reader = LevelReader::default();
-        let first = reader.read(&path, OWNER).unwrap();
-        // Advance the retained heartbeat's monotonic age, independently of
-        // scheduler delays and filesystem timestamp resolution.
-        reader.previous.as_mut().unwrap().2 -= std::time::Duration::from_millis(30);
-        write(&path, &report());
-        let second = reader.read(&path, OWNER).unwrap();
-        assert_eq!(first.revision, second.revision);
-        assert!(second.report_age_ms >= first.report_age_ms + 25);
+    fn feed_takes_publication_lines_and_ages_them_from_arrival() {
+        let feed = LevelFeed::new(OWNER).unwrap();
+        assert!(feed.latest().is_err(), "nothing has arrived yet");
+        pumped(&feed, &line(&report()));
+        let first = feed.latest().unwrap();
+        let sent = serde_json::to_value(&first).unwrap();
+        assert_eq!(sent["waveform"], report()["waveform"]);
+        assert_eq!(sent["revision"], 1);
+        assert!(first.report_age_ms >= 1 && first.report_age_ms < 1000);
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        // The same publication only grows older; reading never refreshes it.
+        assert!(feed.latest().unwrap().report_age_ms >= first.report_age_ms + 25);
         let mut next = report();
         next["revision"] = json!(2);
-        write(&path, &next);
-        assert_eq!(reader.read(&path, OWNER).unwrap().revision, 2);
-        write(&path, &report());
-        assert!(reader.read(&path, OWNER).is_err());
+        pumped(&feed, &line(&next));
+        assert_eq!(feed.latest().unwrap().revision, 2);
+        assert!(feed.latest().unwrap().report_age_ms < 25);
+        assert_eq!(feed.counts(), FeedCounts::default());
     }
     #[test]
-    fn contradictory_same_revision_and_future_publication_time_are_rejected() {
-        let (_temp, path) = directory();
-        write(&path, &report());
-        let mut reader = LevelReader::default();
-        reader.read(&path, OWNER).unwrap();
-        let mut changed = report();
-        changed["microphone"]["peak"] = json!(1);
-        write(&path, &changed);
-        assert!(reader.read(&path, OWNER).is_err());
-        write(&path, &report());
-        let file = OpenOptions::new()
-            .write(true)
-            .open(path.join("input-levels.json"))
-            .unwrap();
-        file.set_times(
-            std::fs::FileTimes::new()
-                .set_modified(SystemTime::now() + std::time::Duration::from_secs(3600)),
-        )
-        .unwrap();
-        assert!(reader.read(&path, OWNER).is_err());
+    fn feed_reads_lines_split_across_reads_and_ignores_an_unterminated_tail() {
+        let feed = LevelFeed::new(OWNER).unwrap();
+        let mut bytes = line(&report());
+        bytes.extend_from_slice(b"{\"schemaVersion\":2,\"ownerId\"");
+        feed.pump(Dribble(&bytes));
+        assert_eq!(feed.latest().unwrap().revision, 1);
+        assert_eq!(feed.counts(), FeedCounts::default());
     }
     #[test]
-    fn missing_directory_and_oversized_or_in_place_changed_payload_fail_closed() {
-        let (_temp, path) = directory();
-        let mut reader = LevelReader::default();
-        assert!(reader.read(&path, OWNER).is_err());
-        fs::create_dir(path.join("input-levels.json")).unwrap();
-        assert!(reader.read(&path, OWNER).is_err());
-        fs::remove_dir(path.join("input-levels.json")).unwrap();
-        fs::write(
-            path.join("input-levels.json"),
-            vec![b' '; LIMIT as usize + 1],
-        )
-        .unwrap();
-        assert!(reader.read(&path, OWNER).is_err());
-        fs::write(path.join("input-levels.json"), b"{invalid}").unwrap();
-        assert!(reader.read(&path, OWNER).is_err());
+    fn feed_ignores_other_output_and_reports_refused_publications() {
+        let feed = LevelFeed::new(OWNER).unwrap();
+        pumped(&feed, &line(&report()));
+        pumped(&feed, b"/Users/example/capture/manifest.json\n\nnot json\n");
+        assert_eq!(
+            feed.counts(),
+            FeedCounts {
+                ignored: 3,
+                rejected: 0
+            }
+        );
+        assert_eq!(
+            feed.latest().unwrap().revision,
+            1,
+            "other output is not an error"
+        );
+        // A malformed publication shows as the current error, then recovers.
+        pumped(&feed, b"{\"schemaVersion\":2,\"broken\n");
+        assert!(feed.latest().is_err());
+        let mut next = report();
+        next["revision"] = json!(2);
+        pumped(&feed, &line(&next));
+        assert_eq!(feed.latest().unwrap().revision, 2);
+        assert_eq!(feed.counts().rejected, 1);
     }
     #[test]
-    fn symlink_file_parent_and_hard_link_never_supply_telemetry() {
-        use mon_native::test_support::symlink;
-        let (temp, path) = directory();
-        let real = path.join("real");
-        fs::create_dir(&real).unwrap();
-        write(&real, &report());
-        let link = path.join("link");
-        if !symlink(&real, &link) {
-            return;
+    fn feed_rejects_foreign_reversed_and_contradictory_publications() {
+        let feed = LevelFeed::new(OWNER).unwrap();
+        let mut second = report();
+        second["revision"] = json!(5);
+        pumped(&feed, &line(&second));
+        let mut foreign = report();
+        foreign["ownerId"] = json!("735027d4-a03e-43d3-830a-21e767dfaf89");
+        foreign["revision"] = json!(6);
+        let mut reversed = report();
+        reversed["revision"] = json!(4);
+        let mut changed = second.clone();
+        changed["microphone"]["rms"] = json!(0.25);
+        for bad in [foreign, reversed, changed] {
+            pumped(&feed, &line(&bad));
+            assert!(feed.latest().is_err(), "{bad}");
+            pumped(&feed, &line(&second));
+            assert_eq!(
+                feed.latest().unwrap().revision,
+                5,
+                "an identical repeat clears it"
+            );
         }
-        let mut reader = LevelReader::default();
-        assert!(reader.read(&link, OWNER).is_err());
-        assert!(open_capture_file(&link, "input-levels.json").is_err());
-        if symlink(
-            real.join("input-levels.json"),
-            path.join("input-levels.json"),
-        ) {
-            assert!(reader.read(&path, OWNER).is_err());
-            fs::remove_file(path.join("input-levels.json")).unwrap();
-        }
-        fs::hard_link(
-            real.join("input-levels.json"),
-            path.join("input-levels.json"),
-        )
-        .unwrap();
-        assert!(reader.read(&path, OWNER).is_err());
-        drop(temp);
+        // The confirmed waveform never changes or goes back.
+        let mut rewritten = report();
+        rewritten["revision"] = json!(6);
+        rewritten["waveform"] = waveform(0, json!([999, 0, null]), json!([-1, 840, null]));
+        pumped(&feed, &line(&rewritten));
+        assert!(feed.latest().is_err());
+        assert_eq!(feed.counts().rejected, 4);
     }
     #[test]
-    fn hard_link_added_after_opening_never_supplies_telemetry() {
-        let (_temp, path) = directory();
-        write(&path, &report());
-        let file = open_capture_file(&path, "input-levels.json").unwrap();
-        fs::hard_link(path.join("input-levels.json"), path.join("alias")).unwrap();
-        assert!(LevelReader::default().read_file(file, OWNER).is_err());
+    fn feed_keeps_the_last_waveform_across_publications_without_one() {
+        let feed = LevelFeed::new(OWNER).unwrap();
+        pumped(&feed, &line(&report()));
+        let mut bare = report();
+        bare["revision"] = json!(2);
+        bare["waveform"] = Value::Null;
+        pumped(&feed, &line(&bare));
+        let mut later = report();
+        later["revision"] = json!(3);
+        later["waveform"] = waveform(1, json!([0, null]), json!([840, null]));
+        pumped(&feed, &line(&later));
+        assert_eq!(feed.latest().unwrap().revision, 3);
+        let mut contradicting = report();
+        contradicting["revision"] = json!(4);
+        contradicting["waveform"] = waveform(1, json!([5, null]), json!([840, null]));
+        pumped(&feed, &line(&contradicting));
+        assert!(feed.latest().is_err());
     }
-    #[cfg(unix)]
     #[test]
-    fn fifo_is_rejected_without_blocking_for_a_writer() {
-        use std::os::unix::ffi::OsStrExt;
-        let (_temp, path) = directory();
-        let fifo = path.join("input-levels.json");
-        let name = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
-        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
-        assert!(LevelReader::default().read(&path, OWNER).is_err());
+    fn feed_skips_an_oversized_line_to_its_newline_and_keeps_reading() {
+        let feed = LevelFeed::new(OWNER).unwrap();
+        let mut huge = br#"{"schemaVersion":2,"padding":""#.to_vec();
+        huge.resize(LINE_LIMIT * 3 + 17, b'x');
+        huge.extend_from_slice(b"\"}\n");
+        let mut bytes = line(&report());
+        bytes.extend_from_slice(&huge);
+        feed.pump(&bytes[..]);
+        assert!(
+            feed.latest().is_err(),
+            "the oversized publication is refused"
+        );
+        let mut next = report();
+        next["revision"] = json!(2);
+        pumped(&feed, &line(&next));
+        assert_eq!(feed.latest().unwrap().revision, 2);
+        // A long line of unrelated output is not an error at all.
+        let feed = LevelFeed::new(OWNER).unwrap();
+        let mut noise = vec![b'y'; LINE_LIMIT * 2];
+        noise.push(b'\n');
+        feed.pump(&noise[..]);
+        assert_eq!(
+            feed.counts(),
+            FeedCounts {
+                ignored: 1,
+                rejected: 0
+            }
+        );
+        assert!(LevelFeed::new("../outside").is_err());
+    }
+    #[test]
+    fn feed_line_limit_counts_the_newline() {
+        let feed = LevelFeed::new(OWNER).unwrap();
+        // Pad the JSON with trailing spaces: still valid, and exactly at the limit.
+        let mut value = report();
+        value["revision"] = json!(2);
+        let mut text = serde_json::to_string(&value).unwrap();
+        text.push_str(&" ".repeat(LINE_LIMIT - 1 - text.len()));
+        pumped(&feed, format!("{text}\n").as_bytes());
+        assert_eq!(feed.latest().unwrap().revision, 2);
+        value["revision"] = json!(3);
+        let mut text = serde_json::to_string(&value).unwrap();
+        text.push_str(&" ".repeat(LINE_LIMIT - text.len()));
+        pumped(&feed, format!("{text}\n").as_bytes());
+        assert!(feed.latest().is_err(), "one byte over is refused");
     }
     #[test]
     #[ignore = "requires Swift-generated PCM telemetry through make check-input-levels"]
@@ -778,7 +905,16 @@ mod tests {
             std::path::PathBuf::from(std::env::var("MON_INPUT_LEVEL_FIXTURE_DIR").unwrap())
                 .canonicalize()
                 .unwrap();
-        let r = LevelReader::default().read(&directory, OWNER).unwrap();
+        // The helper writes one JSON line to its stdout. Hand exactly that line
+        // to the feed, as the app does with the helper's output.
+        let bytes = std::fs::read(directory.join("input-levels.line")).unwrap();
+        assert_eq!(bytes.last(), Some(&b'\n'), "a line ends with a newline");
+        assert_eq!(bytes.iter().filter(|b| **b == b'\n').count(), 1);
+        assert!(bytes.len() < LINE_LIMIT, "newline included");
+        let feed = LevelFeed::new(OWNER).unwrap();
+        feed.accept_line(&bytes[..bytes.len() - 1]);
+        assert_eq!(feed.counts(), FeedCounts::default());
+        let r = feed.latest().unwrap();
         assert_eq!(r.schema_version, 2);
         assert_eq!(r.waveform, None);
         assert_eq!(r.microphone.state, "measured");
@@ -790,5 +926,9 @@ mod tests {
         assert_eq!(r.system.rms, Some(0.0));
         assert_eq!(r.system.peak, Some(0.0));
         assert!(!directory.join("microphone.caf").exists());
+        // The same bytes through `pump` are taken as the same publication.
+        let pumped = LevelFeed::new(OWNER).unwrap();
+        pumped.pump(&bytes[..]);
+        assert_eq!(pumped.latest().unwrap().microphone.peak, Some(0.5));
     }
 }

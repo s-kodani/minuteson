@@ -48,7 +48,8 @@ final class LiveWavSession: @unchecked Sendable {
   private let recordingStarted: Int64?
   private let commits: RawSegmentCommitWorker
   private let directory: Int32
-  private let dsp = DispatchQueue(label: "app.mon.capture.wav-dsp")
+  private let dsp = CaptureQueue.make(
+    label: "app.mon.capture.wav-dsp", qos: CaptureQueue.conversion)
   private let lock = NSLock()
   private let mixer: OpaquePointer
   private var descriptor: Int32 = -1
@@ -307,7 +308,7 @@ final class LiveWavSession: @unchecked Sendable {
       if emittedFrames == 0 { return }
       try requireFile()
       try Self.write(try VoicePCM.wavHeader(frames: Int64(emittedFrames)), to: descriptor, at: 0)
-      guard fsync(descriptor) == 0 else { throw POSIXError(.EIO) }
+      try DurableSync.sync(descriptor)
       if persistent {
         let data = try prefixTip(closed: true)
         try tip?.replace(data)
@@ -522,7 +523,7 @@ final class LiveWavSession: @unchecked Sendable {
         try requireFile()
         try Self.write(data, to: descriptor, at: 80 + first * 2)
         if persistent {
-          guard fsync(descriptor) == 0 else { throw POSIXError(.EIO) }
+          try DurableSync.sync(descriptor)
           let actual = try Self.read(descriptor, at: 80 + first * 2, count: data.count)
           guard actual == data else { throw ProbeError.capture("WAV saved PCM differs from input") }
           let sequence = snapshot().checkpoints + 1
@@ -559,7 +560,8 @@ final class LiveWavSession: @unchecked Sendable {
           guard entryFD >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
           defer { close(entryFD) }
           try Self.write(entry, to: entryFD, at: 0)
-          guard fsync(entryFD) == 0, fsync(directory) == 0 else { throw POSIXError(.EIO) }
+          try DurableSync.sync(entryFD)
+          try DurableSync.sync(directory)
           let tipData = Data(bytes.prefix(count))
           try tip?.replace(tipData)
           let value = try JSONDecoder().decode(SingleWavStatus.self, from: tipData)
@@ -593,7 +595,8 @@ final class LiveWavSession: @unchecked Sendable {
       throw ProbeError.capture("WAV destination already exists or is unavailable")
     }
     try Self.write(try VoicePCM.wavHeader(frames: 0), to: descriptor, at: 0)
-    guard fsync(descriptor) == 0, fsync(directory) == 0 else { throw POSIXError(.EIO) }
+    try DurableSync.sync(descriptor)
+    try DurableSync.sync(directory)
   }
 
   private func requireFile() throws {

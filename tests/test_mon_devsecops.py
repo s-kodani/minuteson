@@ -407,12 +407,12 @@ class DesktopWorkflowTests(unittest.TestCase):
         for attempt in (1, 2, 3, 12):
             self.assertTrue(fnmatch.fnmatch(upload['with']['name'].replace('${{ github.run_attempt }}', str(attempt)), pattern))
         self.assertFalse(fnmatch.fnmatch('rust-tests-Windows', pattern))
-        # Attempts stay in separate directories, so the script can tell them apart and refuse a mix of keys.
+        # Several attempts stay in separate directories, so the script can tell them apart and refuse a mix of keys.
         self.assertNotIn('merge-multiple', download['with'])
         self.assertNotIn('run-id', download['with'])
         self.assertNotIn('github-token', download['with'])
         script, = [step['run'] for step in steps if step.get('id') == 'runtime']
-        for required in ('^windows-runtime-package-v1-[0-9a-f]{64}$', '^windows-runtime-cache-input-[0-9]+$',
+        for required in ('^windows-runtime-package-v1-[0-9a-f]{64}$', '^windows-runtime-cache-input-([0-9]+)$',
                          '$keys.Count -ne 1', "throw 'Unexpected Windows runtime cache archive.'",
                          "throw 'Unexpected Windows runtime cache artifact.'"):
             self.assertIn(required, script)
@@ -421,6 +421,53 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.assertEqual(attest['with']['subject-path'], 'output/ci-windows-runtime/${{ steps.runtime.outputs.key }}.tar')
         save, = [step for step in steps if step.get('uses', '').startswith('actions/cache/save@')]
         self.assertEqual(save['with']['path'], 'output/ci-windows-runtime')
+
+    @unittest.skipUnless(shutil.which('pwsh') or shutil.which('powershell'), 'PowerShell is not installed')
+    def test_publish_script_accepts_the_layouts_download_artifact_produces(self):
+        """A lone artifact is extracted into the path itself; several get one directory each (#436)."""
+        publisher = yaml.safe_load((release.ROOT / '.github/workflows/windows-runtime-cache.yml').read_text(encoding='utf8'))
+        script, = [step['run'] for step in publisher['jobs']['publish']['steps'] if step.get('id') == 'runtime']
+        shell = shutil.which('pwsh') or shutil.which('powershell')
+        key_a, key_b = 'windows-runtime-package-v1-' + 'a' * 64, 'windows-runtime-package-v1-' + 'b' * 64
+
+        def run(layout):
+            with tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                for relative, content in layout.items():
+                    path = root / 'output/ci-windows-runtime-inputs' / relative
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(content, encoding='utf8')
+                (root / 'step.ps1').write_text(script, encoding='utf8')
+                output = root / 'github-output'
+                output.write_text('', encoding='utf8')
+                result = subprocess.run([shell, '-NoProfile', '-NonInteractive', '-File', str(root / 'step.ps1')],
+                                        cwd=root, capture_output=True, timeout=60,
+                                        env={**os.environ, 'GITHUB_OUTPUT': str(output)})
+                staged = root / 'output/ci-windows-runtime'
+                copied = {path.name: path.read_text(encoding='utf8') for path in staged.iterdir()} if staged.exists() else {}
+                # Windows PowerShell 5.1 appends UTF-16; pwsh (the runner's shell) appends UTF-8.
+                raw = output.read_bytes()
+                written = raw.decode('utf-16') if raw.startswith(b'\xff\xfe') else raw.decode('utf8')
+                return result.returncode, written.strip(), copied
+
+        # The usual case: one attempt built and uploaded the runtime.
+        self.assertEqual(run({f'{key_a}.tar': 'one'}), (0, f'key={key_a}', {f'{key_a}.tar': 'one'}))
+        # Re-runs of failed jobs: the newest attempt's archive of the same key is used (numeric, not text, order).
+        self.assertEqual(run({f'windows-runtime-cache-input-2/{key_a}.tar': 'two',
+                              f'windows-runtime-cache-input-10/{key_a}.tar': 'ten'}),
+                         (0, f'key={key_a}', {f'{key_a}.tar': 'ten'}))
+        # Nothing was built in this run: nothing to publish.
+        self.assertEqual(run({}), (0, '', {}))
+        for refused in ({'windows-runtime-cache-input-1/' + f'{key_a}.tar': '1', 'windows-runtime-cache-input-2/' + f'{key_b}.tar': '2'},
+                        {f'{key_a}.tar': '1', f'other-{key_a}.tar': '2'},
+                        {f'{key_a}.tar': '1', f'windows-runtime-cache-input-2/{key_a}.tar': '2'},
+                        {f'windows-runtime-cache-input-1/{key_a}.tar': '1', f'windows-runtime-cache-input-1/{key_b}.tar': '2'},
+                        {f'something-else/{key_a}.tar': '1'},
+                        {f'{key_a}.zip': '1'},
+                        {'not-a-runtime.tar': '1'}):
+            code, written, copied = run(refused)
+            self.assertNotEqual(code, 0, refused)
+            self.assertEqual((written, copied), ('', {}), refused)
 
     def test_only_trusted_main_runs_publish_the_windows_runtime_cache(self):
         workflows = {path.name: yaml.safe_load(path.read_text(encoding='utf8'))

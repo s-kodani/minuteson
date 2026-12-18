@@ -14,9 +14,12 @@ protocol SystemCaptureStream: AnyObject, Sendable {
   func requestStop(_ completion: @escaping @Sendable (Error?) -> Void)
   func detach() throws
   func afterAcceptedPCM(_ observation: @escaping @Sendable () -> Void)
+  /// OS が示す「出力が再生中か」。取得方式が持たない場合は nil（不明）。
+  var playingOutput: Bool? { get }
 }
 
 extension SystemCaptureStream {
+  var playingOutput: Bool? { nil }
   var synchronizationClock: CMClock? { native?.synchronizationClock }
   // Controlled sources deliver synchronously; queued native sources override.
   func afterAcceptedPCM(_ observation: @escaping @Sendable () -> Void) { observation() }

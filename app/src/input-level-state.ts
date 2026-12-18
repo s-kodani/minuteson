@@ -9,6 +9,8 @@ export type LevelTrack =
 // 0..1000 is the peak amplitude, -1 is quiet PC audio and null saved no audio.
 export type WaveformLane={firstBin:number;bins:readonly (number|null)[]};
 export type WaveformReport={binMs:250;elapsedMs:number;microphone:WaveformLane;system:WaveformLane};
+// headMs is the recorder time of the publication itself: it never advances with
+// the age of the publication or with this window's clock.
 export type WaveformView={headMs:number;microphone:WaveformLane;system:WaveformLane};
 export interface InputLevels {schemaVersion:2;ownerId:string;revision:number;reportAgeMs:number;microphone:LevelTrack;system:LevelTrack;waveform:WaveformReport|null}
 export type VisibleLevel = {state:"waiting"|"unavailable"|"stale"|"quiet"} | {state:"measured";rms:number;peak:number;rmsDbFS:number|null;peakDbFS:number|null;clipping:boolean};
@@ -109,6 +111,6 @@ export class InputLevelSession {
     const age=Math.max(this.snapshot.reportAgeMs+now-this.receivedAt,this.reportedAge+now-(this.reportedAt??this.receivedAt));
     const wave=this.snapshot.waveform;
     return {microphone:visibleLevel(this.snapshot.microphone,age,0),system:visibleLevel(this.snapshot.system,age,0),
-      waveform:wave&&{headMs:wave.elapsedMs+age,microphone:wave.microphone,system:wave.system}};
+      waveform:wave&&{headMs:wave.elapsedMs,microphone:wave.microphone,system:wave.system}};
   }
 }

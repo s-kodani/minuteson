@@ -23,7 +23,7 @@ struct ActiveCapture {
     child: Arc<Mutex<Child>>,
     stop_operation_id: Option<String>,
     level_directory: PathBuf,
-    levels: crate::input_levels::LevelReader,
+    levels: Arc<crate::input_levels::LevelFeed>,
     writes: Arc<Mutex<crate::recording_writes::WriteReader>>,
     input_status: Arc<Mutex<crate::input_status::StatusReader>>,
     selection_revision: u64,
@@ -86,7 +86,7 @@ fn spawn_capture(
         child: Arc::new(Mutex::new(process.child)),
         stop_operation_id: None,
         level_directory: output.to_owned(),
-        levels: Default::default(),
+        levels: process.levels,
         writes: Arc::new(Mutex::new(writes)),
         input_status: Arc::new(Mutex::new(input_status)),
         selection_revision: 0,
@@ -443,7 +443,7 @@ impl RecorderController {
         if child.try_wait().map_err(|e| e.to_string())?.is_some() {
             return Err("入力確認の録音プロセスは終了しました".into());
         }
-        let levels = current.levels.read(&current.level_directory, session_id)?;
+        let levels = current.levels.latest()?;
         require_level_session(
             &current.session_id,
             &app.state::<SessionStore>().snapshot(),
@@ -1309,7 +1309,7 @@ mod tests {
                 child: child.clone(),
                 stop_operation_id: None,
                 level_directory: output.clone(),
-                levels: Default::default(),
+                levels: crate::input_levels::LevelFeed::new(SESSION).unwrap(),
                 writes: Arc::new(Mutex::new(
                     crate::recording_writes::WriteReader::pin(&output).unwrap(),
                 )),
