@@ -9,7 +9,6 @@ use super::*;
 pub(super) struct Intent {
     pub id: String,
     pub phase: String,
-    pub completion_job_id: Option<String>,
 }
 
 /// 話者分離のジョブと、その反映に対応する後続の意図との関係。
@@ -45,13 +44,12 @@ pub(super) fn diarization_link(connection: &Connection, job: &JobSnapshot) -> Re
     }
     let intent = connection
         .query_row(
-            "SELECT id,phase,completion_job_id FROM post_analysis_intents WHERE meeting_id=?1 AND created_at>=?2 ORDER BY created_at DESC,rowid DESC LIMIT 1",
+            "SELECT id,phase FROM post_analysis_intents WHERE meeting_id=?1 AND created_at>=?2 ORDER BY created_at DESC,rowid DESC LIMIT 1",
             params![job.meeting_id, job.created_at],
             |row| {
                 Ok(Intent {
                     id: row.get(0)?,
                     phase: row.get(1)?,
-                    completion_job_id: row.get(2)?,
                 })
             },
         )
