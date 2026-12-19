@@ -93,6 +93,10 @@ async page => {
   await launch(1);
   await percent(16);
   await state("cancelled", 0);
-  await inactive(/議事録生成を取り消しました/);
+  // 取り消しは通知しない。進捗の表示だけが消える。
+  await rows.waitFor({ state: "detached" });
+  await common.waitFor({ state: "detached" });
+  await page.clock.runFor(500);
+  check(await page.locator(".toast-host").getByText(/議事録生成を取り消しました/).count() === 0, "議事録生成の取り消しを通知しました");
   return { passed: 7, checks: ["1単位の全工程と最終保存99%", "複数単位と統合の繰り返し", "B・KB・MBの出力量更新とWindows／macOS設定での旧イベント", "一時停止・再開・中断", "古いイベントを拒否", "失敗と取消", "上部とジョブ一覧に同じ操作を1件表示"] };
 }

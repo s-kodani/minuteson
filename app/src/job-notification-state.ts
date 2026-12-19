@@ -7,7 +7,11 @@ export interface NotificationJob extends AnalysisJob {
   analysisOperation?:{id:string;startedAtMs:number}|null;
   kind: JobKind; meetingId: string; meetingTitle: string; operationId: string; inputHash: string;
   createdAt: number; updatedAt: number;
+  /** 自動の声の照合・話者補完が続く、元の話者分離のジョブ。通知は話者分離へ束ねる。 */
+  followUpOf?: string | null;
 }
+/** 話者分離の反映後に続く自動の声の照合・話者補完の状態。 */
+export type JobFollowUp = "pending" | "completed" | "failed";
 export interface JobNotice {
   job: NotificationJob; topic: "result" | "issue"; message: string;
   level: ToastLevel; important: boolean; eventId: string;
@@ -18,6 +22,12 @@ export const jobFailureDetail = (code: string | null) => code === "transcription
   : code === "transcription_quality_failed"
   ? "ヒントなしで認識しても反復が残ったため停止しました。異常な区間は保存結果へ採用していません。"
   : code ?? "会議を開いて再開状態を確認してください。";
+/** 通知で使う処理の名前。自動の話者補完・声の照合は、続く元の話者分離の通知に束ねる。 */
+export const noticeName = (job: NotificationJob) => job.followUpOf ? jobName("diarization") : jobName(job.kind);
+/** 話者分離へ束ねた後続処理の失敗・中断に添える、どの処理かを示す見出し。 */
+export const followUpLabel = (job: NotificationJob) => job.followUpOf ? `${jobName(job.kind)}：` : "";
+/** 経過（受付・一時停止・再開・取り消し・開始）を通知しない処理。成功・失敗・中断だけを通知する。 */
+const quiet = (job: NotificationJob) => !!job.followUpOf || ["transcription", "diarization", "minutes_generation"].includes(job.kind);
 export const jobGroup = (job: NotificationJob) => JSON.stringify([job.meetingId, job.kind]);
 const active = new Set(["queued", "running", "pausing", "paused", "interrupted"]);
 const states = new Set([...active, "succeeded", "failed", "cancelled"]);
@@ -25,7 +35,7 @@ const output = (job: NotificationJob) => job.outputAnalysisId;
 const identity = (job: NotificationJob) => JSON.stringify([job.meetingId, job.kind, job.operationId, job.inputHash, job.specHash, job.createdAt, job.attempt, job.retryOfJobId]);
 const transition = (job: NotificationJob) => JSON.stringify([job.state, job.pauseReason, job.errorCode, output(job)]);
 const notice = (job: NotificationJob, message: string, level: ToastLevel = "info", topic: JobNotice["topic"] = "result"): JobNotice => ({
-  job, message: `「${job.meetingTitle}」の${jobName(job.kind)}${message}`, level, topic,
+  job, message: `「${job.meetingTitle}」の${noticeName(job)}${message}`, level, topic,
   important: topic === "issue", eventId: JSON.stringify([job.id, job.updatedAt, transition(job)]),
 });
 export type VerifiedJobPublication = "candidate" | "committed" | "markdown" | "superseded" | "voice" | "completion";
@@ -50,6 +60,17 @@ export function verifiedJobOutput(job: NotificationJob, value: unknown): Verifie
   if (plain ? job.kind !== "minutes_generation" || job.outputAnalysisId !== null
     || job.completedUnits < 1 || job.totalUnits !== job.completedUnits : !output(job)) throw Error("ジョブと保存結果の形式が一致しません。成功通知を保留しています。");
   return proof.publicationState as VerifiedJobPublication;
+}
+
+/** 話者分離の保存結果に添えられた、後続処理の状態。話者分離以外には付かない。 */
+export function verifiedFollowUp(job: NotificationJob, value: unknown): JobFollowUp | null {
+  const state = (value as { followUp?: unknown } | null)?.followUp;
+  if (job.kind !== "diarization") {
+    if (state !== undefined && state !== null) throw Error("話者分離以外のジョブに後続処理の状態があります。");
+    return null;
+  }
+  if (state !== "pending" && state !== "completed" && state !== "failed") throw Error("話者分離の後続処理の状態を確認できません。成功通知を保留しています。");
+  return state;
 }
 
 export function assertNotificationJobs(value: unknown): asserts value is NotificationJob[] {
@@ -104,8 +125,10 @@ export class JobNotificationTracker {
       const isNewWork = !!before || job.createdAt >= this.startedAt;
       this.seen.set(job.id, structuredClone(job));
       if (!this.ready || !changed || !isNewWork) continue;
-      if (job.state === "succeeded") this.pending.set(job.id, structuredClone(job));
+      // 自動の後続処理の成功は、話者分離の完了通知に束ねる。
+      if (job.state === "succeeded") { if (!job.followUpOf) this.pending.set(job.id, structuredClone(job)); }
       else if (this.attention.has(job.id)) events.push(notice(job, job.state === "failed" ? "に失敗しました。状態を確認してください" : "が中断しています。再開の確認が必要です", job.state === "failed" ? "error" : "warning", "issue"));
+      else if (quiet(job)) continue;
       else if (job.state === "cancelled") events.push(notice(job, "を取り消しました。現在版は保持しています"));
       else if (job.state === "paused") events.push(notice(job, job.pauseReason === "recording" ? "を録音・取り込み優先で一時停止しました" : "を一時停止しました"));
       else if (job.state === "queued") events.push(notice(job, before && ["paused", "interrupted"].includes(before.state) ? "の再開を受け付けました" : "を受け付けました。完了は後で通知します"));
@@ -115,7 +138,8 @@ export class JobNotificationTracker {
     const issueGroups = new Set(issues.map(jobGroup));
     return { jobs, events, issues, pending: [...this.pending.values()], healthyGroups: [...latest.keys()].filter(group => !issueGroups.has(group)) };
   }
-  confirmOutput(job: NotificationJob, publication: VerifiedJobPublication) {
+  /** `followUp` は話者分離だけ。後続の自動処理が続く間は成功通知を保留のまま残し、失敗なら成功通知を出さずに捨てる。 */
+  confirmOutput(job: NotificationJob, publication: VerifiedJobPublication, followUp: JobFollowUp | null = null) {
     const pending = this.pending.get(job.id), current = this.seen.get(job.id);
     if (!pending || !current || transition(current) !== transition(job) || identity(current) !== identity(job)) return null;
     if(publication==="completion") {
@@ -128,6 +152,12 @@ export class JobNotificationTracker {
     }
     const plain=publication==="markdown"||publication==="superseded";
     if (plain ? job.kind!=="minutes_generation"||job.outputAnalysisId!==null||job.completedUnits<1||job.totalUnits!==job.completedUnits : !output(job)) throw Error("保存結果の版・形式が不正です。成功通知を保留しています。");
+    if(job.kind==="diarization") {
+      if(followUp===null)throw Error("話者分離の後続処理の状態がありません。成功通知を保留しています。");
+      if(followUp==="pending")return null;
+      this.pending.delete(job.id);
+      return followUp==="completed" ? notice(job,"が完了しました","success") : null;
+    }
     this.pending.delete(job.id);
     if(publication==="superseded")return null; // Later human edits are current.
     if(publication==="markdown") {

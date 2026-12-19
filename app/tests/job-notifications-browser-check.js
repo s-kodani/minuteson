@@ -10,10 +10,14 @@ async page => {
   const activateNotice=async control=>{await control.waitFor({state:"visible"});await control.focus();await control.press("Enter");};
   const calls=command=>page.evaluate(command=>window.monBrowserFixture.calls.filter(c=>c.command===command).length,command);
   const boot=async()=>{await page.reload();await page.getByRole("button",{name:"通知一覧",exact:true}).waitFor();await page.waitForFunction(()=>window.monBrowserFixture.calls.some(c=>c.command==="get_analysis_notification_jobs"));};
-  const start=async(patch={})=>{await page.evaluate(async patch=>{const f=window.monBrowserFixture;f.notificationJobs=[f.makeNotificationJob(patch)];await f.emitNotification();},patch);await status("受け付けました").waitFor();};
+  // Admission of transcription, speaker separation and minutes is not announced. Manual voice work still is.
+  const start=async(patch={},announced=false)=>{const before=await calls("get_analysis_notification_jobs");await page.evaluate(async patch=>{const f=window.monBrowserFixture;f.notificationJobs=[f.makeNotificationJob(patch)];await f.emitNotification();},patch);
+    await page.waitForFunction(n=>window.monBrowserFixture.calls.filter(c=>c.command==="get_analysis_notification_jobs").length>n,before);
+    if(announced)await status("受け付けました").waitFor();else check(await host().locator(".toast-card").count()===0,"admission was announced");};
   const update=async patch=>{const before=await calls("get_analysis_notification_jobs");await page.evaluate(async patch=>{const f=window.monBrowserFixture;Object.assign(f.notificationJobs[0],{updatedAt:Date.now()},patch);await f.emitNotification();},patch);await page.waitForFunction(n=>window.monBrowserFixture.calls.filter(c=>c.command==="get_analysis_notification_jobs").length>n,before);};
   const dismiss=async()=>{
     const cards=host().locator('[data-sonner-toast]:not([data-removed=true]) .toast-card');
+    if(await cards.count()===0)return;
     await cards.first().getByRole("button",{name:/通知を閉じる$/}).waitFor({state:"visible"});
     // Dismiss by stable identity: removing a card shifts nth-based locators,
     // while Sonner may retain the removed card during its exit animation.
@@ -97,19 +101,60 @@ async page => {
   await page.clock.resume();
   results.push("a missing job event is recovered within three seconds and announces completion after output verification");
 
-  await boot();await start();await dismiss();await update({state:"pausing"});
+  for(const kind of ["transcription","diarization","minutes_generation"]){
+    await boot();await start({kind});await update({state:"running"});await update({state:"pausing"});
+    await update({state:"paused",pauseReason:"recording"});await update({state:"queued",pauseReason:null});
+    await update({state:"paused",pauseReason:"user"});await update({state:"cancelled",pauseReason:null});
+    await page.clock.runFor(500);
+    check(await host().locator(".toast-card").count()===0,kind+" progress, pause, resume or cancellation was announced");
+    await openHistory();check(await history().locator(".toast-card").count()===0,kind+" progress entered history");await closeHistory();await noWork();
+    results.push(kind+" admission, pause, resume and cancellation stay silent");
+  }
+  await boot();await start({kind:"voice_matching"},true);await dismiss();await update({state:"pausing"});
   check(await status("一時停止しました").count()===0,"pause request treated as checkpoint");
   await update({state:"paused",pauseReason:"recording"});await status("録音・取り込み優先").waitFor();await dismiss();
   await update({state:"cancelled",pauseReason:null});await status("取り消しました。現在版は保持").waitFor();await noWork();
-  results.push("pause request, completed checkpoint and cancellation remain distinct");
+  results.push("manual voice matching keeps its admission, checkpoint pause and cancellation notices");
 
   for(const kind of ["diarization","minutes_generation"]){
     await boot();await start({kind,meetingId:"meeting-1",meetingTitle:"会議B"});await dismiss();
     await page.evaluate(kind=>window.monBrowserFixture.notificationPublication=kind==="minutes_generation"?"markdown":"committed",kind);
     await update({state:"succeeded",completedUnits:2,totalUnits:2,outputAnalysisId:kind==="diarization"?"diar-output":null});
-    await status(kind==="diarization"?"話者分離の結果を保存しました":"議事録を保存しました").waitFor();await noWork();
+    await status(kind==="diarization"?"話者分離が完了しました":"議事録を保存しました").waitFor();await noWork();
     results.push(kind+" verifies its own meeting and output format");
   }
+
+  // Speaker separation is announced once, after the automatic completion and matching that follow it.
+  const followUps=state=>page.evaluate(async state=>{const f=window.monBrowserFixture,diar=f.notificationJobs.find(job=>job.id==="diar-job"),stamp={running:1,succeeded:2,failed:3}[state];
+    const work=(id,kind,offset,hash)=>f.makeNotificationJob({id,kind,meetingId:"meeting-1",meetingTitle:"会議B",followUpOf:"diar-job",operationId:"op-"+id,state,totalUnits:1,completedUnits:state==="succeeded"?1:0,errorCode:state==="failed"?"engine_failed":null,createdAt:diar.createdAt+offset,updatedAt:diar.updatedAt+offset+stamp,specHash:hash.repeat(64),inputHash:hash.repeat(64)});
+    f.notificationJobs=[work("matching-job","voice_matching",2,"d"),work("completion-job","speaker_completion",1,"e"),diar];await f.emitNotification();},state);
+  const nothingShown=async message=>{await page.clock.runFor(500);check(await host().locator(".toast-card").count()===0,message);};
+  await boot();await start({id:"diar-job",kind:"diarization",meetingId:"meeting-1",meetingTitle:"会議B"});
+  await page.evaluate(()=>{const f=window.monBrowserFixture;f.notificationPublication="committed";f.notificationFollowUp="pending";});
+  await update({state:"succeeded",completedUnits:2,totalUnits:2,outputAnalysisId:"diar-output"});
+  await page.waitForFunction(()=>window.monBrowserFixture.calls.some(c=>c.command==="get_analysis_notification_output"));
+  await nothingShown("speaker separation was announced before its automatic follow-up finished");
+  await followUps("running");await nothingShown("automatic follow-up start was announced");
+  await followUps("succeeded");await nothingShown("automatic follow-up success was announced by itself");
+  await page.evaluate(async()=>{window.monBrowserFixture.notificationFollowUp="completed";await window.monBrowserFixture.emitNotification();});
+  await status("話者分離が完了しました").waitFor();
+  check(await host().locator(".toast-card").count()===1&&await host().getByText(/話者補完|声の照合/).count()===0,"follow-up work was announced separately");
+  await page.evaluate(()=>window.monBrowserFixture.emitNotification());await page.clock.runFor(500);
+  check(await host().locator(".toast-card").count()===1,"speaker separation completion was repeated");await noWork();
+  results.push("speaker separation notifies once after its automatic completion and matching finish");
+
+  await boot();await start({id:"diar-job",kind:"diarization",meetingId:"meeting-1",meetingTitle:"会議B"});
+  await page.evaluate(()=>{const f=window.monBrowserFixture;f.notificationPublication="committed";f.notificationFollowUp="pending";});
+  await update({state:"succeeded",completedUnits:2,totalUnits:2,outputAnalysisId:"diar-output"});
+  await followUps("failed");
+  await page.evaluate(async()=>{window.monBrowserFixture.notificationFollowUp="failed";await window.monBrowserFixture.emitNotification();});
+  await alert("話者分離：失敗。 話者補完：engine_failed").waitFor();
+  check(await host().getByText("話者分離が完了しました").count()===0,"failed follow-up still announced success");
+  await openHistory();
+  for(const label of ["話者補完","声の照合"])check(await history().locator(".toast-card").filter({hasText:`「会議B」の話者分離：失敗。 ${label}：engine_failed`}).count()===1,label+" failure is not reported under speaker separation");
+  check(await history().locator(".toast-card").filter({hasText:"完了しました"}).count()===0,"failed follow-up kept a success in history");
+  await closeHistory();
+  results.push("a failed automatic follow-up reports the error under speaker separation without a success notice");
 
   await boot();await start({kind:"minutes_generation"});await dismiss();
   await page.evaluate(()=>{const f=window.monBrowserFixture;f.notificationPublication="markdown";f.notificationWarnings=[];});
@@ -135,7 +180,9 @@ async page => {
   await boot();await page.getByRole("button",{name:"会議A",exact:true}).click();
   await page.getByRole("button",{name:"00:00:00の発言を編集",exact:true}).click();
   const field=page.getByRole("textbox",{name:"00:00:00の発言",exact:true});await field.fill("通知で失われない本文");
-  await page.evaluate(()=>window.monBrowserFixture.failSave=true);await start({meetingId:"meeting-1",meetingTitle:"会議B"});
+  await page.evaluate(()=>window.monBrowserFixture.failSave=true);
+  await page.evaluate(async()=>{const f=window.monBrowserFixture;f.notificationJobs=[f.makeNotificationJob({meetingId:"meeting-1",meetingTitle:"会議B",state:"failed",errorCode:"engine_failed"})];await f.emitNotification();});
+  await alert("engine_failed").waitFor();
   await activateNotice(host().getByRole("button",{name:"会議を開く",exact:true}));
   // Saving and guarded navigation can publish two errors and replace the
   // front card. Wait for the exact result, then use the notification shortcut
