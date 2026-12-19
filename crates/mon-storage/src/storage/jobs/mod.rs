@@ -5,6 +5,7 @@ use super::*;
 use rusqlite::TransactionBehavior;
 use serde_json::Value;
 
+mod follow_up;
 mod notification_output;
 mod store;
 
@@ -31,6 +32,8 @@ pub struct NotificationJob {
     pub job: JobSnapshot,
     pub meeting_title: String,
     pub analysis_operation: Option<AnalysisOperation>,
+    /// 自動の話者補完・声の照合が続く、元の話者分離のジョブ。通知を話者分離へ束ねるために使う。
+    pub follow_up_of: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -47,6 +50,9 @@ pub struct NotificationOutput {
     pub content_hash: String,
     pub publication_state: String,
     pub warnings: Vec<String>,
+    /// 話者分離だけ。反映後の自動の声の照合・話者補完の状態（`pending`・`completed`・`failed`）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub follow_up: Option<String>,
 }
 
 impl Storage {
@@ -404,6 +410,7 @@ impl Storage {
                     job: job_from_row(row)?,
                     meeting_title: row.get(17)?,
                     analysis_operation: None,
+                    follow_up_of: None,
                 })
             })
             .map_err(|error| error.to_string())?;
@@ -434,6 +441,7 @@ impl Storage {
                      WHERE r.id=j.input_analysis_id AND r.meeting_id=j.meeting_id AND c.meeting_id=j.meeting_id AND c.kind='speaker_completion' AND c.state='succeeded'
                      AND json_extract(c.parameters_json,'$.automaticAnalysisProgress')=1 AND c.input_analysis_id=d.output_analysis_id)))) LIMIT 1",
                 params![job.job.id,job.job.meeting_id],|r|Ok(AnalysisOperation{id:r.get(0)?,started_at_ms:r.get(1)?})).optional().map_err(|e|e.to_string())?;
+            job.follow_up_of = follow_up::follow_up_of(&connection, &job.job)?;
             self.job_store.decorate_execution_progress(&mut job.job);
         }
         Ok(jobs)
