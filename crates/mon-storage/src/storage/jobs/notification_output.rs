@@ -164,11 +164,8 @@ impl<'a> NotificationCheck<'a> {
         } else {
             vec![]
         };
-        let mut warnings = warnings;
         let follow_up = if job.kind == JobKind::Diarization {
-            let (state, details) = follow_up(transaction, &job)?;
-            warnings.extend(details);
-            Some(state.to_owned())
+            Some(follow_up(transaction, &job)?.to_owned())
         } else {
             None
         };
@@ -183,40 +180,15 @@ impl<'a> NotificationCheck<'a> {
 }
 
 /// 話者分離の完了を、反映後に続く自動の声の照合・話者補完の終わりまで待つための状態。
-/// 後続が終わった時点で、補完の要確認の内容も返す。
+/// 補完の要確認は会議の画面で確かめるので、完了の通知には添えない。
 fn follow_up(
     transaction: &rusqlite::Transaction<'_>,
     job: &JobSnapshot,
-) -> Result<(&'static str, Vec<String>), String> {
-    let intent = match diarization_link(transaction, job)? {
-        Link::NotPublished => return Ok(("pending", vec![])),
-        Link::Stopped => return Ok(("failed", vec![])),
-        Link::None => return Ok(("completed", vec![])),
-        Link::Intent(intent) => intent,
-    };
-    let state = follow_up_state(&intent.phase)?;
-    if state != "completed" {
-        return Ok((state, vec![]));
+) -> Result<&'static str, String> {
+    match diarization_link(transaction, job)? {
+        Link::NotPublished => Ok("pending"),
+        Link::Stopped => Ok("failed"),
+        Link::None => Ok("completed"),
+        Link::Intent(intent) => follow_up_state(&intent.phase),
     }
-    let Some(completion) = intent.completion_job_id.as_deref() else {
-        return Ok((state, vec![]));
-    };
-    let saved = load_job(transaction, completion)?.ok_or("話者補完のジョブがありません")?;
-    if saved.state != "succeeded" {
-        return Ok((state, vec![]));
-    }
-    let (_, checkpoint) = read_fixed_input(transaction, completion)?;
-    let details = mon_core::job::notification::speaker_completion::notification_summary(
-        &saved,
-        checkpoint.as_ref(),
-        |job, id| {
-            super::super::speaker_completion::verify_notification_output(transaction, job, id)
-        },
-    )?;
-    // 補完の件数だけの報告は通知に出さない。低信頼で要確認の補完があるときだけ、内容を添える。
-    let review = checkpoint
-        .as_ref()
-        .and_then(|c| c["needsReviewCount"].as_u64())
-        .is_some_and(|n| n > 0);
-    Ok((state, if review { details } else { vec![] }))
 }

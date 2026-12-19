@@ -171,11 +171,12 @@ async page => {
   await boot();await start({kind:"diarization",meetingId:"meeting-1",meetingTitle:"会議B"});await dismiss();
   await page.evaluate(()=>{const f=window.monBrowserFixture;f.notificationPublication="committed";f.notificationWarnings=["認識できない区間があります"];});
   await update({state:"succeeded",completedUnits:2,totalUnits:2,outputAnalysisId:"diar-output"});
-  const warning=host().locator(".toast-warning").filter({hasText:"話者分離：完了・要確認あり。認識できない区間があります"});
-  await warning.waitFor();
+  const done=host().locator(".toast-success").filter({hasText:"「会議B」の話者分離が完了しました"});
+  await done.waitFor();
+  check(await host().locator(".toast-warning").count()===0&&await host().getByText("要確認").count()===0,"speaker separation completion showed review details");
   await page.evaluate(()=>window.monBrowserFixture.emitNotification());
-  check(await warning.count()===1&&await calls("get_analysis_notification_output")===1,"review warning duplicated on refresh");
-  results.push("verified output with review warnings displays one warning and no duplicate notice");
+  check(await done.count()===1&&await calls("get_analysis_notification_output")===1,"completion duplicated on refresh");
+  results.push("speaker separation with review details displays one ordinary completion and no duplicate notice");
 
   await boot();await page.getByRole("button",{name:"会議A",exact:true}).click();
   await page.getByRole("button",{name:"00:00:00の発言を編集",exact:true}).click();

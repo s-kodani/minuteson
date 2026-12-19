@@ -156,9 +156,8 @@ export function JobNotifications({ locked, onOpen }: { locked: boolean; onOpen: 
                 const warnings = (proof as { warnings?: string[] }).warnings ?? [];
                 const event = tracker.confirmOutput(job, publication, verifiedFollowUp(job, proof));
                 if(event && job.kind==="speaker_completion") event.message += `。${(proof as {warnings:string[]}).warnings.join("。")}`;
-                if(event && ["transcription","diarization"].includes(job.kind)) {
-                  if(warnings.length){event.message=`「${job.meetingTitle}」の${jobName(job.kind)}：完了・要確認あり。${warnings.join("。")} `;event.level="warning";event.important=true;}
-                }
+                // 話者分離の完了は、要確認の発言があっても通常の完了通知にする。要確認は会議の画面で確かめる。
+                if(event && job.kind==="transcription" && warnings.length){event.message=`「${job.meetingTitle}」の${jobName(job.kind)}：完了・要確認あり。${warnings.join("。")} `;event.level="warning";event.important=true;}
                 if (event) publish([event]);
               } catch (cause) { proofError ||= `「${job.meetingTitle}」の${jobName(job.kind)}の保存結果を確認できません: ${String(cause)}`; }
             }

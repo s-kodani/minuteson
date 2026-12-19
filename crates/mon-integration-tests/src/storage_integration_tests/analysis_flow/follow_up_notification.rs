@@ -161,7 +161,7 @@ fn follow_up_jobs_point_to_their_diarization_job_only_through_the_intent() {
     );
 }
 
-/// 話者補完まで終えた話者分離の通知に添える要確認の内容。
+/// 話者補完まで終えた話者分離の通知が返す要確認の内容。
 fn warnings_after_completion(needs_review: u64) -> Vec<String> {
     let root = tempfile::tempdir().unwrap();
     let (s, m) = fixture(root.path());
@@ -202,16 +202,10 @@ fn warnings_after_completion(needs_review: u64) -> Vec<String> {
 }
 
 #[test]
-fn completed_diarization_adds_the_completion_review_details_only_when_something_needs_review() {
+fn completed_diarization_does_not_add_the_completion_review_details() {
+    // 要確認の補完があっても、話者分離の完了は通常の完了として通知する。
     assert_eq!(warnings_after_completion(0), Vec::<String>::new());
-    assert_eq!(
-        warnings_after_completion(2),
-        [
-            "0件を補完、3件を見送りました",
-            "うち2件は低信頼のため要確認です",
-            "閾値未達：3件"
-        ]
-    );
+    assert_eq!(warnings_after_completion(2), Vec::<String>::new());
 }
 
 #[test]
