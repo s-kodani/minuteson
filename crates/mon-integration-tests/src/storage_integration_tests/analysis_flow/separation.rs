@@ -5,7 +5,7 @@ use mon_storage::test_support::diarization::copy_system_track;
 use mon_storage::test_support::speaker_completion::ManualSpeaker;
 
 /// 手で設定した話者を保存する。
-fn assign(
+pub(super) fn assign(
     s: &Storage,
     meeting: &str,
     speaker: Option<&str>,

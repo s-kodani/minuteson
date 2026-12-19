@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ToastNotice, toasts } from "./toast";
 import { toastKey } from "./toast-state";
-import { JobNotificationTracker, jobFailureDetail, jobGroup, jobName, verifiedJobOutput, type JobNotice, type NotificationJob } from "./job-notification-state";
+import { JobNotificationTracker, followUpLabel, jobFailureDetail, jobGroup, jobName, noticeName, verifiedFollowUp, verifiedJobOutput, type JobNotice, type NotificationJob } from "./job-notification-state";
 import { usePublishJobReadStatus, usePublishProgress } from "./operation-progress";
 import { observeMinutesRuntime, reconcileMinutesRuntime, type MinutesRuntimeState } from "./minutes-runtime-state";
 import { acceptDiarizationRuntime, diarizationRuntimeProgress, type DiarizationRuntime } from "./diarization-runtime-state";
@@ -154,7 +154,7 @@ export function JobNotifications({ locked, onOpen }: { locked: boolean; onOpen: 
                 if (disposed) return;
                 const publication = verifiedJobOutput(job, proof);
                 const warnings = (proof as { warnings?: string[] }).warnings ?? [];
-                const event = tracker.confirmOutput(job, publication);
+                const event = tracker.confirmOutput(job, publication, verifiedFollowUp(job, proof));
                 if(event && job.kind==="speaker_completion") event.message += `。${(proof as {warnings:string[]}).warnings.join("。")}`;
                 if(event && ["transcription","diarization"].includes(job.kind)) {
                   if(warnings.length){event.message=`「${job.meetingTitle}」の${jobName(job.kind)}：完了・要確認あり。${warnings.join("。")} `;event.level="warning";event.important=true;}
@@ -220,6 +220,6 @@ function JobIssue({job,locked,onOpen,historical}:{job:NotificationJob;locked:boo
   useEffect(()=>()=>toasts.resolve(toastKey("analysis-issues",job.id)),[job.id]);
   return <ToastNotice scope="analysis-issues" type={job.id} level={job.state==="failed"?"error":"warning"} important historyOnly={historical} meetingId={job.meetingId}
     eventId={JSON.stringify([job.id,job.updatedAt,job.state,job.errorCode])}
-    message={`「${job.meetingTitle}」の${jobName(job.kind)}：${job.state==="failed"?"失敗":"中断"}。 ${jobFailureDetail(job.errorCode)}`}
+    message={`「${job.meetingTitle}」の${noticeName(job)}：${job.state==="failed"?"失敗":"中断"}。 ${followUpLabel(job)}${jobFailureDetail(job.errorCode)}`}
     action={{kind:"open",label:"会議を開く",disabled:locked,run:()=>onOpen(job.meetingId)}}/>;
 }

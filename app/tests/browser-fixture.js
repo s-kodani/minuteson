@@ -30,7 +30,7 @@ const diarEngine = { executablePath: "", segmentationModelPath: "", embeddingMod
 const fixture = window.monBrowserFixture = { calls: [], failSave: false, failPlayback: false, failPreferences: false, failAdopt: false, failRetry: false, persistenceDelayMs: 0, draft: null,
   showToast: input => toasts.show(input),
   notifications: () => toasts.getSnapshot().map(({key,id,message})=>({key,id,message})),
-  notificationJobs: [], notificationWarnings: [], notificationProofMode: "valid", notificationReadFail: false, notificationProofReads: [],
+  notificationJobs: [], notificationWarnings: [], notificationFollowUp: "completed", notificationProofMode: "valid", notificationReadFail: false, notificationProofReads: [],
   deletedAudioMeetingIds: JSON.parse(sessionStorage.getItem("MON_DELETED_AUDIO_FIXTURE") ?? "[]"),
   unknownAudioMeetingIds: [],
   lostRetryResponse: false,
@@ -174,7 +174,7 @@ mockIPC(async (command, args) => {
     if (fixture.notificationProofMode === "delay") await new Promise(resolve => { fixture.releaseNotificationProof = resolve; });
     const job = fixture.notificationJobs.find(job => job.id === args.jobId);
     if (!job || job.state !== "succeeded") throw Error("模擬通知対象の成功ジョブがありません");
-    return { job: { ...structuredClone(job), ...(fixture.notificationProofMode === "foreign" ? { meetingId: meetings[1].id } : {}) }, contentHash: "c".repeat(64), publicationState: fixture.notificationProofMode === "hidden" ? "internal_snapshot" : fixture.notificationPublication ?? "candidate", warnings: structuredClone(fixture.notificationWarnings) };
+    return { job: { ...structuredClone(job), ...(fixture.notificationProofMode === "foreign" ? { meetingId: meetings[1].id } : {}) }, contentHash: "c".repeat(64), publicationState: fixture.notificationProofMode === "hidden" ? "internal_snapshot" : fixture.notificationPublication ?? "candidate", warnings: structuredClone(fixture.notificationWarnings), ...(job.kind === "diarization" ? { followUp: fixture.notificationFollowUp } : {}) };
   }
   if (command === "get_ui_preferences" && fixture.uiReadFail) throw Error("模擬表示設定読込失敗");
   if (command === "get_ui_preferences" && fixture.uiPreferences) return structuredClone(fixture.uiPreferences);

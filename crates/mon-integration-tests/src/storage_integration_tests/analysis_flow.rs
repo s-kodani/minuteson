@@ -13,6 +13,7 @@ use mon_storage::test_support::{
 use mon_test_worker::Step;
 use std::path::Path;
 use uuid::Uuid;
+mod follow_up_notification;
 mod legacy;
 pub(super) mod regeneration;
 mod separation;

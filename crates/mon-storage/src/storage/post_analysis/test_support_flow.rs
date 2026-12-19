@@ -196,3 +196,16 @@ pub fn delete_intents(storage: &Storage, meeting: &str) {
 pub fn advance_followup(storage: &Storage, intent: &Intent) -> Result<(), String> {
     storage.advance_followup(intent)
 }
+
+/// 実行中の補完のジョブを、公開の経路を通さずに成功にする。通知の読み取りだけを確かめるために使う。
+pub fn mark_job_succeeded(storage: &Storage, job: &str) {
+    storage
+        .connection
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE processing_jobs SET state='succeeded' WHERE id=?1 AND state='running'",
+            [job],
+        )
+        .unwrap();
+}
