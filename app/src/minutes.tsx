@@ -23,6 +23,7 @@ import type { ConfirmationOptions } from "./confirmation-state";
 import { minutesAdmissions, type MinutesAdmissionJob } from "./minutes-generation-admission";
 import { readMeetingBodyForReview } from "./meeting-body-review";
 import type { MeetingBodyReview } from "./generated/contracts";
+import { useStableState } from "./stable-state";
 
 type Job = MinutesAdmissionJob;
 
@@ -37,26 +38,26 @@ export function MinutesPanel({ meetingId, meetingTitle, sourceEpoch, recordingAc
     if (!documentWritable.current) throw Error("議事録の保存状態を確認できません。入力を保持しています。");
     return invoke<MarkdownDocument>("save_minutes_markdown", { request });
   }));
-  const [documentState, setDocumentState] = useState(() => controller.snapshot());
+  const [documentState, setDocumentState] = useStableState(() => controller.snapshot());
   const [exporter] = useState(() => new MarkdownExportController(meetingId,
     request => invoke<MarkdownExportRecord|null>("export_plain_minutes_markdown", { request }),
     request => invoke<MarkdownExportStatus>("get_plain_minutes_export_status", { request })));
   const [exportState, setExportState] = useState(() => exporter.snapshot());
   const [exportedEvent, setExportedEvent] = useState("");
   const exportOpener = useRef<HTMLButtonElement|null>(null), returnExportFocus = useRef(false);
-  const [source, setSource] = useState<MinutesSource | null>(null);
-  const [storedAudioSummary, setAudioSummary] = useState<MeetingAudioSummary | null>(null);
+  const [source, setSource] = useStableState<MinutesSource | null>(null);
+  const [storedAudioSummary, setAudioSummary] = useStableState<MeetingAudioSummary | null>(null);
   const audio = useMeetingAudio(meetingId);
   const canInspectSource = audio?.canInspectSource ?? true;
   const sourceAvailable = useRef(canInspectSource); sourceAvailable.current = canInspectSource;
   const audioSummary = canInspectSource ? storedAudioSummary : null;
-  const [settings, setSettings] = useState<MinutesPreferences | null>(null);
-  const [listedJobs, setJobs] = useState<Job[]>([]);
-  const [loaded, setLoaded] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState("");
-  const [bodyError, setBodyError] = useState("");
-  const [review, setReview] = useState<MeetingBodyReview | null>(null);
-  const [sourceError, setSourceError] = useState(""), [settingsError, setSettingsError] = useState(""), [jobsError, setJobsError] = useState("");
-  const [externalChange, setExternalChange] = useState(false);
+  const [settings, setSettings] = useStableState<MinutesPreferences | null>(null);
+  const [listedJobs, setJobs] = useStableState<Job[]>([]);
+  const [loaded, setLoaded] = useStableState(false), [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const [bodyError, setBodyError] = useStableState("");
+  const [review, setReview] = useStableState<MeetingBodyReview | null>(null);
+  const [sourceError, setSourceError] = useStableState(""), [settingsError, setSettingsError] = useStableState(""), [jobsError, setJobsError] = useStableState("");
+  const [externalChange, setExternalChange] = useStableState(false);
   const [actionsHost, setActionsHost] = useState<HTMLDivElement | null>(null);
   const alive = useRef(true), running = useRef(false);
   const refreshRef = useRef<() => Promise<void>>(async () => {});

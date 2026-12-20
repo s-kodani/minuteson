@@ -22,6 +22,7 @@ import { OperationProgressBar, usePublishProgress } from "./operation-progress";
 import { importProgress } from "./operation-progress-state";
 import { backgroundReadFailure } from "./background-read-failure";
 import { assertCloseImport } from "./application-close";
+import { useStableState } from "./stable-state";
 
 const IMPORT_FORMATS = "WAV・MP3・AAC/ALAC M4A・FLACを選択、または1件ドロップ";
 /** 「音声を取り込む」。取り込める形式は、マウスを乗せたときとキーボードで移ったときの吹き出しで見せる。 */
@@ -90,7 +91,7 @@ export function AudioImportPanel({locked,recordingActive,visible,overlayHost,mod
   const confirm = useActionConfirmation(locked || recordingActive);
   const [snapshot,setSnapshot]=useState<ImportSnapshot|null>(null);
   const [open,setOpen]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
-  const [readStatus,setReadStatus]=useState("");
+  const [readStatus,setReadStatus]=useStableState("");
   const [readFailure]=useState(()=>backgroundReadFailure("audio_import_status"));
   const [title,setTitle]=useState("");
   const [hover,setHover]=useState(false);

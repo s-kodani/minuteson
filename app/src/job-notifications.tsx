@@ -11,14 +11,14 @@ import { jobProgress } from "./operation-progress-state";
 import { minutesAdmissions, minutesProgressId } from "./minutes-generation-admission";
 import { transcriptionAdmissions, type AnalysisPreparation } from "./transcription-admission";
 import { browserRecoveryFocus } from "./snapshot-browser";
-import { keepSame } from "./same-data";
+import { useStableState } from "./stable-state";
 
 /** One main-window owner, independent of the selected meeting or workspace.
  * Events invalidate authoritative reads; no event can publish a success. */
 export function JobNotifications({ locked, onOpen }: { locked: boolean; onOpen: (meetingId: string) => Promise<void> }) {
   const localPreparations=useSyncExternalStore(transcriptionAdmissions.subscribe,transcriptionAdmissions.getSnapshot);
-  const [nativePreparations,setNativePreparations]=useState<AnalysisPreparation[]>([]);
-  const [progressJobs, setProgressJobs] = useState<NotificationJob[]>([]);
+  const [nativePreparations,setNativePreparations]=useStableState<AnalysisPreparation[]>([]);
+  const [progressJobs, setProgressJobs] = useStableState<NotificationJob[]>([]);
   const preparations=new Map(localPreparations.map(p=>[p.meetingId,p]));
   for(const p of nativePreparations) {
     const local=preparations.get(p.meetingId);
@@ -47,7 +47,7 @@ export function JobNotifications({ locked, onOpen }: { locked: boolean; onOpen: 
           return p;
         });
         transcriptionAdmissions.observePreparations(accepted,readStartedAt);
-        setNativePreparations(previous=>keepSame(previous,accepted));
+        setNativePreparations(accepted);
       }
     }catch{/* The authoritative job read reports connectivity errors. */}finally{reading=false;}};
     void refresh();const timer=window.setInterval(()=>void refresh(),1000);
@@ -75,12 +75,12 @@ export function JobNotifications({ locked, onOpen }: { locked: boolean; onOpen: 
     completed: null, total: null, detail: "受付結果を確認しています。ほかの画面も操作できます。",
   }));
   const [tracker] = useState(() => new JobNotificationTracker(Date.now()));
-  const [notices, setNotices] = useState(new Map<string, JobNotice | null>());
-  const [issues, setIssues] = useState<NotificationJob[]>([]);
-  const [jobReadError, setJobReadError] = useState<string | null>(null);
+  const [notices, setNotices] = useStableState(new Map<string, JobNotice | null>());
+  const [issues, setIssues] = useStableState<NotificationJob[]>([]);
+  const [jobReadError, setJobReadError] = useStableState<string | null>(null);
   usePublishJobReadStatus(jobReadError);
-  const [runtime, setRuntime] = useState(new Map<string, MinutesRuntimeState>());
-  const [diarizationRuntime, setDiarizationRuntime] = useState(new Map<string, DiarizationRuntime>());
+  const [runtime, setRuntime] = useStableState(new Map<string, MinutesRuntimeState>());
+  const [diarizationRuntime, setDiarizationRuntime] = useStableState(new Map<string, DiarizationRuntime>());
   const retried = new Set(progressJobs.map(job => job.retryOfJobId));
   const acceptedJobs = admissions.flatMap(item => item.job ? [{ ...item.job, meetingTitle: item.meetingTitle, analysisOperation: null }] : []);
   usePublishProgress("analysis-jobs", [...preparing, ...[...progressJobs, ...acceptedJobs].filter(job => !retried.has(job.id)).map(job => {
@@ -92,8 +92,8 @@ export function JobNotifications({ locked, onOpen }: { locked: boolean; onOpen: 
     const startedAtMs = job.analysisOperation ? transcriptionAdmissions.flowStarts.get(job.analysisOperation.id) ?? job.analysisOperation.startedAtMs : progress.startedAtMs;
     return diarizationRuntimeProgress(job, { ...progress, startedAtMs }, diarizationRuntime.get(job.id));
   })]);
-  const [workerError, setWorkerError] = useState("");
-  const [reading, setReading] = useState(false);
+  const [workerError, setWorkerError] = useStableState("");
+  const [reading, setReading] = useStableState(false);
   const guard = useRef({ locked, onOpen }); guard.current = { locked, onOpen };
   const refreshRef = useRef<() => Promise<void>>(async () => {});
   const open = async (id: string) => { if (!guard.current.locked) await guard.current.onOpen(id); };
@@ -110,7 +110,7 @@ export function JobNotifications({ locked, onOpen }: { locked: boolean; onOpen: 
         // dismissed toast alone never removes the retained cause below.
         for (const [key, value] of next) if (value && (groups && !groups.has(jobGroup(value.job)) || value.topic === "issue" && issueGroups && !issueGroups.has(jobGroup(value.job)))) next.set(key, null);
         for (const event of events) next.set(JSON.stringify([jobGroup(event.job), event.topic]), event);
-        return keepSame(prior, next);
+        return next;
       });
     };
     // 「読み込み中」は解析ワーカーの通知のボタンにしか使わない。通知がないときは state を更新しない。
@@ -128,7 +128,7 @@ export function JobNotifications({ locked, onOpen }: { locked: boolean; onOpen: 
             if (disposed) return;
             const state = tracker.ingest(rows);
             transcriptionAdmissions.observe(rows as NotificationJob[]);
-            setProgressJobs(previous => keepSame(previous, state.jobs));
+            setProgressJobs(state.jobs);
             setRuntime(prior => {
               const next = new Map(prior);
               for (const job of state.jobs) if (job.kind === "minutes_generation") {
@@ -140,11 +140,11 @@ export function JobNotifications({ locked, onOpen }: { locked: boolean; onOpen: 
                 if (next.size <= 128) break;
                 next.delete(id);
               }
-              return keepSame(prior, next);
+              return next;
             });
-            setDiarizationRuntime(prior => keepSame(prior, new Map([...prior].filter(([id, value]) => state.jobs.some(job => job.id === id && job.state === "running" && job.attempt === value.attempt && job.specHash === value.specHash && job.completedUnits <= value.unitIndex)))));
+            setDiarizationRuntime(prior => new Map([...prior].filter(([id, value]) => state.jobs.some(job => job.id === id && job.state === "running" && job.attempt === value.attempt && job.specHash === value.specHash && job.completedUnits <= value.unitIndex))));
             setJobReadError("");
-            setIssues(previous => keepSame(previous, state.issues));
+            setIssues(state.issues);
             const groups = new Set((rows as NotificationJob[]).map(jobGroup));
             publish(state.events, groups, new Set(state.issues.map(jobGroup)));
             let proofError = "";

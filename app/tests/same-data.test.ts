@@ -1,12 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { keepSame, sameData, unchanged } from "../src/same-data.ts";
+import { sameData, unchanged } from "../src/same-data.ts";
 
 const listing = () => ({ items: [{ operationId: "a", state: "completed", errorCode: null as string | null }], deletingMeetingIds: ["m1"], writeBlocked: false, restartRequired: false, reason: null as string | null });
 
-test("separately decoded replies with the same content keep the previous reference", () => {
-  const previous = listing();
-  assert.equal(keepSame(previous, listing()), previous);
+test("separately decoded replies with the same content are the same data", () => {
+  assert.equal(sameData(listing(), listing()), true);
   assert.equal(sameData({ a: 1, b: 2 }, { b: 2, a: 1 }), true);
   assert.equal(sameData(new Map([["a", { n: 1 }], ["b", { n: 2 }]]), new Map([["b", { n: 2 }], ["a", { n: 1 }]])), true);
   assert.equal(sameData(NaN, NaN), true);
@@ -28,7 +27,6 @@ test("every change is reported, including nested, added and removed values", () 
     const previous = listing(), next = listing();
     change(next);
     assert.equal(sameData(previous, next), false);
-    assert.equal(keepSame(previous, next), next);
   }
 });
 

@@ -5,10 +5,11 @@ import { listen } from "@tauri-apps/api/event";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { acceptRecordingDecision, recordingDecisionVisible, type RecordingDecision } from "./recording-confirmation-state";
 import { useRecorderOperationPublisher } from "./recorder-operation-notices";
+import { useStableState } from "./stable-state";
 
 export function useRecordingConfirmation(origin: "main" | "recorder" | null) {
-  const [snapshot, setSnapshot] = useState<RecordingDecision | null>(null), [connected,setConnected]=useState(false), [error,setError]=useState("");
-  const [readError,setReadError]=useState("");
+  const [snapshot, setSnapshot] = useStableState<RecordingDecision | null>(null), [connected,setConnected]=useStableState(false), [error,setError]=useStableState("");
+  const [readError,setReadError]=useStableState("");
   const [requestResolved,setRequestResolved]=useState(false);
   const current=useRef<RecordingDecision|null>(null), mounted=useRef(true), requesting=useRef(false), deciding=useRef(false), sent=useRef<string|null>(null), opener=useRef<HTMLElement|null>(null);
   const [requestBusy,setRequestBusy]=useState(false), [decisionBusy,setDecisionBusy]=useState(false);

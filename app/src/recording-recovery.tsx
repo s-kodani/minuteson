@@ -6,6 +6,7 @@ import { usePublishJobReadStatus } from "./operation-progress";
 import { IssueNotice, ToastNotice } from "./toast";
 import type { RecoverySnapshot as Snapshot } from "./recording-recovery-state";
 import type { RecordingSnapshot } from "./session";
+import { useStableState } from "./stable-state";
 
 export function RecordingRecoveryNotifications({ snapshot, recording, recordingError }: { snapshot: Snapshot | null; recording: RecordingSnapshot | null; recordingError?: string | null }) {
   const fallback = recording && !snapshot?.items.some(item => item.sessionId === recording.sessionId) ? recording.errorMessage || recordingError : null;
@@ -39,8 +40,8 @@ export function RecordingSaveRetry({snapshot, meetingId, locked}: {snapshot: Sna
 
 export function useRecordingRecovery() {
   const latest = useRef<RecoverySnapshot | null>(null);
-  const [snapshot, setSnapshot] = useState<RecoverySnapshot | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [snapshot, setSnapshot] = useStableState<RecoverySnapshot | null>(null);
+  const [error, setError] = useStableState<string | null>(null);
   usePublishJobReadStatus(error, "recording-recovery");
   useEffect(() => {
     if (!isTauri()) return;

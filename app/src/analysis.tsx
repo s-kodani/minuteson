@@ -16,6 +16,7 @@ import type { Analysis } from "./transcript-state";
 import { transcriptionAdmissions } from "./transcription-admission";
 import { LoadingOverlay } from "./loading-overlay";
 import { errorMessage } from "./app-error";
+import { useStableState } from "./stable-state";
 
 type Step = "文字起こし" | "話者分離";
 type MeetingRead = <T>(step: "get_meeting" | "list_meetings", work: () => Promise<T>) => Promise<T>;
@@ -33,10 +34,10 @@ export function AnalysisPanel({ meetingId, meetingTitle, hasTranscript = false, 
   onOpenModels?: () => void | Promise<void>;
   actionsHost?: HTMLElement | null;
 }) {
-  const [flow, setFlow] = useState<AnalysisFlow | null>(null);
+  const [flow, setFlow] = useStableState<AnalysisFlow | null>(null);
   const [error, setError] = useState<{ label: Step; message: string } | null>(null), [busy, setBusy] = useState(false);
-  const [refreshError, setRefreshError] = useState("");
-  const [flowHistoryOnly, setFlowHistoryOnly] = useState(true);
+  const [refreshError, setRefreshError] = useStableState("");
+  const [flowHistoryOnly, setFlowHistoryOnly] = useStableState(true);
   const completed = useRef<string | null>(null), running = useRef(false);
   const regeneration = useRef<RegenerationRequest | null>(null);
   const separation = useRef<SeparationRequest | null>(null);
