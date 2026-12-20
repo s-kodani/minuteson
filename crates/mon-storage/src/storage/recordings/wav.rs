@@ -434,6 +434,7 @@ impl Storage {
         if let Some(selection) = &selection {
             relative.push(&selection.relative);
         }
+        let incomplete = selection.as_ref().is_some_and(|value| value.incomplete);
         let base = self.managed_path(&relative)?;
         let directory = Directory::open(&base)?;
         let source = recovery::inspect(
@@ -698,7 +699,7 @@ impl Storage {
             "captureClock":if started.is_some() {source_document.map(|value|value["captureClock"].clone()).unwrap_or_default()}else{serde_json::Value::Null},
             "captureEnd":if normal {source_document.map(|value|value["captureEnd"].clone()).unwrap_or_default()}else{serde_json::Value::Null},
             "wavPublication":{"schemaVersion":1,"policy":"meeting_live_wav_interval_gain_v1","frames":tip.frames,"sha256":hash,"missingRanges":source.missing,"acquisitionEndKnown":normal},
-            "wavRecovery":{"schemaVersion":1,"inputHash":key,"partial":source.truncated,"diagnosticsKnown":source.diagnostics_known,"metadataIssues":metadata_issues,"failure":source.fault}});
+            "wavRecovery":{"schemaVersion":1,"inputHash":key,"partial":source.truncated,"incomplete":incomplete,"diagnosticsKnown":source.diagnostics_known,"metadataIssues":metadata_issues,"failure":source.fault}});
         if !source.omissions.is_empty() {
             document["wavPublication"]["omittedCaptureRanges"] =
                 serde_json::json!(source.omissions);

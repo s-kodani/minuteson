@@ -737,7 +737,7 @@ SCEN.storage = {
     }},
     {T: 17.6,  fn: S => addLog(S, 'bad', '取得を停止。音声を捨てて続けず、確定済みの音声を保持')},
     {T: 19,    fn: S => addLog(S, 'warn', '書込み不能のため追加の書出しはなし。manifestはstate=failed、ヘルパーは終了')},
-    {T: 23,    fn: S => { S.recLabel = '回復: 記録を照合'; addLog(S, 'info', 'アプリが回復を開始。single-wav-owner.json・wav-*.json と recording.wav を照合'); }},
+    {T: 23,    fn: S => { S.recLabel = '回復: 記録を照合'; addLog(S, 'info', 'アプリはヘルパーを起動し直す(録音は停止まで続く)。停止後に wav-*.json と recording.wav を照合'); }},
     {T: 24,    fn: S => addLog(S, 'info', 'ブロックごとにフレーム範囲・SHA-256・直前記録とのつながりを検証')},
     {T: 30.5,  fn: S => addLog(S, 'warn', 'ブロック#4: 確定記録なし。ここで打ち切り、未確定の末尾は採用しない')},
     {T: 33,    fn: S => { S.finStart[0] = S.T; S.recLabel = 'ヘッダー確定'; addLog(S, 'info', '検証できた範囲でWAVヘッダーを確定'); }},
@@ -758,14 +758,14 @@ SCEN.storage = {
     {T: 17.6,  kind: 'bad', title: '取得を止め、確定済みを残す',
      body: '書込みの失敗で保存ワーカーが止まり、録音ヘルパーは全入力を止めて終了します。メモリ上の未確定の音声は、書込み先が使えないため残せません。確定済みのブロックはそのまま保持します。',
      ref: 'probes/windows-capture/live_wav.h · capture_session.h'},
-    {T: 23,    kind: 'info', title: '回復: 記録とWAVを照合する',
-     body: '録音プロセスの終了後、アプリが所有・連番・フレーム範囲・PCMのSHA-256を、recording.wav と照らして検証します。',
+    {T: 23,    kind: 'info', title: '起動し直し、停止後に照合する',
+     body: 'アプリは録音中のままヘルパーを起動し直します(すぐに1回、1・2・4・8秒後、以降30秒ごと)。書込みを確認できない状態が約15秒続くと、録音中の画面に警告を出します。図は停止後の照合を示します。アプリが所有・連番・フレーム範囲・PCMのSHA-256を、recording.wav と照らして検証します。',
      ref: 'crates/mon-storage/src/storage/recordings/wav/recovery.rs'},
     {T: 30.5,  kind: 'warn', title: '連続して検証できた範囲だけ採用する',
      body: '確定記録のない末尾は読み飛ばし、取得終了時刻も推測しません。検証できた連続範囲でWAVを確定します。',
      ref: 'docs/spec/recording.md'},
     {T: 39,    kind: 'warn', title: '一部だけ保存して登録する',
-     body: '音声の一部だけを救出した場合は保存済みとして扱い、保存できなかった部分があることを同じセッションの通知・履歴に1件で伝えます。この場合は元の音声と確定記録を削除せずに保持します。',
+     body: '音声の一部だけを救出した場合と、ヘルパーが停止の指示の前に終了した録音は、保存済みとして扱い、保存できなかった部分があることを同じセッションの通知・履歴に1件で伝えます。一部だけを救出した場合は、確定記録を削除せずに保持します。',
      ref: 'docs/spec/recording.md'}
   ]
 };

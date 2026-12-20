@@ -1,42 +1,64 @@
-// Product UI, synthetic IPC only. This does not start a native recorder.
+// Product recording UI, synthetic command boundary; no native capture or files.
 async (page, _capturePath, detailUI) => {
   const results=[],check=(ok,message)=>{if(!ok)throw Error(message);};
   await detailUI.routeFixture(page.context(), "application-close-browser-fixture.js");
-  const panel=()=>page.getByRole("region",{name:"録音の書込み",exact:true});
-  const states=(a,b)=>page.waitForFunction(([a,b])=>{const t=document.querySelectorAll('[data-write-state]');return t.length===2&&t[0].dataset.writeState===a&&t[1].dataset.writeState===b;},[a,b]);
+  const workspace=()=>page.getByRole("region",{name:"録音状態",exact:true});
+  const message="音声を保存できていない可能性があります。保存先の空き容量と接続を確認してください。";
+  const alert=()=>workspace().locator(".recording-write-warning");
+  const notified=()=>page.evaluate(()=>window.closeFixture.notificationHistory().some(n=>/保存できていない|書込み/u.test(n.message)));
   const count=()=>page.evaluate(()=>window.closeFixture.calls.filter(c=>c.command==="get_recording_writes").length);
-  const set=async(a,b)=>page.evaluate(([a,b])=>{const f=window.closeFixture,t=x=>typeof x==="string"?{state:x,frames:null,ageMs:null}:{state:"written",frames:x,ageMs:0};f.writes={schemaVersion:1,ownerId:f.recording.sessionId,revision:(f.writes?.revision??0)+1,microphone:t(a),system:t(b)};},[a,b]);
+  // Each track is a state without evidence, or the age of its newest write.
+  const set=async(a,b)=>page.evaluate(([a,b])=>{const f=window.closeFixture,t=x=>typeof x==="string"?{state:x,frames:null,ageMs:null}:{state:"written",frames:64000,ageMs:x};f.writes={schemaVersion:1,ownerId:f.recording.sessionId,revision:1,microphone:t(a),system:t(b)};},[a,b]);
+  const raised=async()=>{await page.clock.runFor(20000);await alert().waitFor();};
+  const cleared=async()=>{await page.clock.runFor(3500);await alert().waitFor({state:"detached"});};
+  const quiet=async message=>{await page.clock.runFor(20000);check(await alert().count()===0,message);};
   try{
     await page.goto("http://127.0.0.1:1420/");await page.waitForFunction(()=>!!window.closeFixture);await page.getByRole("button",{name:"新しい録音",exact:true}).click();
     await page.locator("#recording-title").waitFor();check(await count()===0,"preparation requested write evidence");
     await page.getByRole("button",{name:"録音を開始",exact:true}).click();const dialog=page.getByRole("dialog",{name:"選択した会議の録音を開始しますか？",exact:true});await dialog.getByRole("button",{name:"録音を開始する",exact:true}).click();await dialog.waitFor({state:"hidden"});
-    await panel().waitFor();await states("unavailable","unavailable");check(!(await panel().innerText()).includes("この端末に保存中"),"missing writes claimed storage");
-    results.push("preparation never reads recording files; accepted session with unknown files never claims saving");
-    await page.evaluate(()=>window.closeFixture.recordChanged({phase:"recording",microphoneConnected:true,systemAudioConnected:true}));await set("waiting","waiting");await states("waiting","waiting");
-    check(!(await panel().innerText()).includes("この端末に保存中"),"connection fabricated write progress");results.push("connected inputs without file PCM remain separate waiting writes");
-    await set(480,"waiting");await states("written","waiting");check(!(await panel().innerText()).includes("この端末に保存中"),"one input claimed both saved");results.push("one written track is explicit and cannot claim both inputs are saving");
-    await set(960,960);await states("written","written");check((await panel().innerText()).includes("この端末に保存中"),"two fresh writes did not reach saving status");
-    await page.clock.runFor(4000);await states("written","written");results.push("four-second segment cadence does not falsely expire verified writing");
-    await page.clock.runFor(2200);await states("stale","stale");check(!(await panel().innerText()).includes("この端末に保存中"),"unchanged polling freshened write");results.push("both fresh segment writes show saving and unchanged evidence expires after six seconds");
-    await page.evaluate(()=>{const f=window.closeFixture;f.writes.revision++;});await page.clock.runFor(650);await states("stale","stale");results.push("a new RPC revision or touched metadata without additional frames cannot freshen storage");
-    await set(1440,1440);await states("written","written");await page.evaluate(()=>window.closeFixture.failWrites=true);await states("unavailable","unavailable");
-    await page.evaluate(()=>window.closeFixture.failWrites=false);await set(1920,1920);await states("written","written");results.push("failed reads clear saved claims and later verified growth can recover");
-    await page.evaluate(()=>window.closeFixture.holdWrites=true);await page.waitForFunction(()=>window.closeFixture.pendingWrites.length===1);const held=await count();await page.clock.runFor(6500);await states("stale","stale");check(await count()===held,"hung write read overlapped another poll");
-    await page.evaluate(()=>window.closeFixture.recordChanged({sessionId:crypto.randomUUID()}));await states("unavailable","unavailable");
-    await page.evaluate(()=>{const f=window.closeFixture;f.holdWrites=false;f.pendingWrites.splice(0).forEach(resolve=>resolve());});await set(480,480);await states("written","written");results.push("a hung read does not overlap and a late prior-session result cannot replace the current owner");
-    const valid=await page.evaluate(()=>window.closeFixture.recording.sessionId);await page.evaluate(()=>window.closeFixture.recordChanged({sessionId:"invalid-owner"}));await states("unavailable","unavailable");const invalid=await count();await page.clock.runFor(650);check(await count()===invalid&&await panel().isVisible(),"invalid owner crashed UI or read audio");
-    await page.evaluate(id=>window.closeFixture.recordChanged({sessionId:id}),valid);await set(960,960);await states("written","written");results.push("invalid owners fail closed without filesystem reads or crashing the recorder UI");
-    await page.evaluate(()=>window.closeFixture.holdWrites=true);await page.waitForFunction(()=>window.closeFixture.pendingWrites.length===1);await page.evaluate(()=>window.closeFixture.recordChanged({phase:"stopping"}));await states("unavailable","unavailable");const stopped=await count();
-    await page.evaluate(()=>{const f=window.closeFixture;f.holdWrites=false;f.pendingWrites.splice(0).forEach(resolve=>resolve());});await page.clock.runFor(650);check(await count()===stopped,"stop retained write polling");results.push("stopping clears the write claim and a late read cannot resurrect saving");
-    await page.evaluate(()=>window.closeFixture.recordChanged({phase:"recording"}));await set(1440,1440);await page.evaluate(()=>window.closeFixture.refreshWrites=true);
-    for(const [width,theme] of [[1280,"light"],[960,"dark"],[360,"dark"]]){
-      await page.setViewportSize({width,height:900});await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);await states("written","written");await panel().scrollIntoViewIfNeeded();
-      check(await panel().evaluate(e=>e.scrollWidth<=e.clientWidth+1&&document.documentElement.scrollWidth<=innerWidth+1),`write display overflow ${width}`);
-      await page.screenshot({path:`recording-writes-${width}-${theme}.png`,fullPage:true});results.push(`write evidence fits ${width}px ${theme}`);
+    await quiet("a recording that is still preparing reported a save problem");check(await count()===0,"preparing requested write evidence");
+    results.push("nothing is read or reported before the recording starts");
+
+    await set(1200,1200);await page.evaluate(()=>window.closeFixture.recordChanged({phase:"recording",microphoneConnected:true,systemAudioConnected:true}));
+    await workspace().getByRole("heading",{name:"入力と保存の状態",exact:true}).waitFor();
+    check((await workspace().locator(".recording-input-table thead th").allInnerTexts()).join("/")==="入力/接続/入力レベル","input table columns changed");
+    const text=await workspace().innerText();
+    for(const removed of ["書込み","この端末に保存中","録音後の解析","録音終了後に実行"])check(!text.includes(removed),`recording screen still shows ${removed}`);
+    await quiet("healthy writes reported a save problem");const reads=await count();check(reads>3&&reads<12,`writes were read ${reads} times in 20 seconds`);
+    results.push("healthy recording shows neither write state nor the analysis row, and no warning");
+
+    await page.evaluate(()=>window.closeFixture.failWrites=true);await page.clock.runFor(10000);check(await alert().count()===0,"a short gap was reported");
+    await raised();check(await alert().innerText()===message&&!await notified(),"the warning text changed or a notification was raised");results.push("writes that stay unconfirmed show one line under the input table, without a notification");
+    await page.evaluate(()=>window.closeFixture.failWrites=false);await cleared();results.push("the warning closes once a write is confirmed again");
+
+    for(const [a,b] of [["unavailable","unavailable"],["waiting","waiting"],[20000,20000]]){
+      await set(a,b);await raised();await set(1200,1200);await cleared();
     }
-    await panel().getByRole("button",{name:"録音の書込みの説明を開く",exact:true}).click();
-    const help=page.getByRole("dialog",{name:"録音の書込み",exact:true});
-    check((await help.innerText()).includes("停止後に確認")&&(await help.innerText()).includes("電源断"),"write evidence claimed finalization or power-loss durability");results.push("current file writing is distinct from recording finalization and power-loss durability");
+    results.push("unverifiable, never written and stale audio are each reported");
+    await set("unavailable",1200);await quiet("one saving input was reported as a save problem");results.push("one input still being saved is not reported");
+
+    await page.evaluate(()=>window.closeFixture.holdWrites=true);await page.clock.runFor(3500);
+    const held=await count();await raised();check(await count()===held,"a hung read overlapped another read");
+    await set(1200,1200);await page.evaluate(()=>{const f=window.closeFixture;f.holdWrites=false;f.pendingWrites.splice(0).forEach(resolve=>resolve());});await cleared();
+    results.push("a hung read is reported without overlapping another read");
+
+    await set("unavailable","unavailable");
+    await page.evaluate(()=>{Object.defineProperty(document,"visibilityState",{configurable:true,get:()=>"hidden"});document.dispatchEvent(new Event("visibilitychange"));});
+    const hidden=await count();await page.clock.runFor(60000);check(await count()===hidden&&await alert().count()===0,"a hidden window kept reading or counted hidden time");
+    await page.evaluate(()=>{delete document.visibilityState;document.dispatchEvent(new Event("visibilitychange"));});
+    await page.clock.runFor(9000);check(await alert().count()===0,"hidden time counted toward the warning");await raised();
+    results.push("hidden windows do not read, and the hidden time is not counted");
+
+    await page.evaluate(()=>window.closeFixture.recordChanged({phase:"stopping"}));await cleared();const stopped=await count();
+    await page.clock.runFor(8000);check(await count()===stopped,"stop retained write reads");results.push("stopping removes the warning and ends the reads");
+
+    await page.evaluate(()=>window.closeFixture.recordChanged({phase:"recording"}));await raised();
+    for(const [width,theme] of [[1280,"light"],[960,"dark"],[360,"dark"]]){
+      await page.setViewportSize({width,height:900});await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+      await workspace().locator(".recording-input-table").scrollIntoViewIfNeeded();
+      check(await workspace().evaluate(e=>e.scrollWidth<=e.clientWidth+1&&document.documentElement.scrollWidth<=innerWidth+1),`recording screen overflow ${width}`);
+      await alert().waitFor();await page.screenshot({path:`recording-writes-${width}-${theme}.png`,fullPage:true});results.push(`recording screen fits ${width}px ${theme}`);
+    }
     return {passed:results.length,results};
   }catch(cause){throw Error(`after ${results.length} cases: ${cause}; body=${await page.locator("body").innerText()}`, { cause });}finally{await page.context().unrouteAll();}
 }

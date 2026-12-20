@@ -125,10 +125,10 @@ async (page, _capturePath, detailUI) => {
     results.push("quiet PC audio fits both themes at wide and narrow widths");
     // These explanations live in the production help popovers.
     await page.setViewportSize({width:1280,height:900});
-    for(const [label,text] of [["録音の入力状態","保存の成功を示すものではありません"],["録音の書込み","入力レベルや接続状態だけでは保存中と表示しません"]]){
-      await panel().getByRole("button",{name:`${label}の説明を開く`,exact:true}).click();
-      const help=page.getByRole("dialog",{name:label,exact:true});await help.waitFor();
-      check((await help.innerText()).includes(text),"telemetry claimed saved audio");
+    {
+      await panel().getByRole("button",{name:"録音の入力状態の説明を開く",exact:true}).click();
+      const help=page.getByRole("dialog",{name:"録音の入力状態",exact:true});await help.waitFor();
+      check((await help.innerText()).includes("保存の成功を示すものではありません"),"telemetry claimed saved audio");
       await page.keyboard.press("Escape");await help.waitFor({state:"hidden"});
     }
     results.push("input evidence is explicitly separate from durable CAF writing and saving success");

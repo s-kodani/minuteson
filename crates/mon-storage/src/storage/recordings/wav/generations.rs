@@ -1,5 +1,5 @@
 use super::*;
-use crate::storage::recording_generations::{Ledger, SOURCES};
+use crate::storage::recording_generations::{End, Ledger, SOURCES};
 use mon_core::capture::wav::{WavOmission, WavPrefix, WavReceipt};
 
 const BLOCK_FRAMES: u64 = 64_000;
@@ -17,6 +17,8 @@ struct Source {
 pub(super) struct Selection {
     pub(super) relative: std::path::PathBuf,
     pub(super) retired: Vec<crate::storage::audio_publication::cleanup::RetiredAudio>,
+    /// 停止の指示なしに終わった世代や、確認できない区間がある。音声が欠けている可能性がある。
+    pub(super) incomplete: bool,
     _leases: Vec<File>,
 }
 
@@ -38,6 +40,11 @@ pub(super) fn assemble(
     let mut diagnostics = Vec::new();
     let mut clock = None;
     let generation_count = ledger.generations.len();
+    // 利用者が停止する前に補助プロセスが終わると、次の世代が始まるまでの音声はない。
+    let mut incomplete = ledger
+        .generations
+        .iter()
+        .any(|generation| matches!(generation.ended, Some(End::Exited | End::LaunchFailed)));
     for generation in ledger.generations {
         if cancelled() {
             return Err("録音の確定を中断しました".into());
@@ -59,18 +66,21 @@ pub(super) fn assemble(
         let audio = match recovery::inspect_for_assembly(storage, &directory, owner, cancelled) {
             Ok(audio) => audio,
             Err(error) if !cancelled() => {
+                incomplete = true;
                 diagnostics
                     .push(serde_json::json!({"generation":generation.number,"failure":error}));
                 continue;
             }
             Err(error) => return Err(error),
         };
+        incomplete |= audio.truncated;
         let manifest =
             recovery::document(&directory, "manifest.json")?.and_then(|(value, _, _)| value);
         if generation_count == 1 {
             return Ok(Some(Selection {
                 relative: Path::new(SOURCES).join(generation.leaf()),
                 retired: Vec::new(),
+                incomplete,
                 _leases: leases,
             }));
         }
@@ -187,6 +197,7 @@ pub(super) fn assemble(
         return Ok(Some(Selection {
             relative: leaf.into(),
             retired,
+            incomplete,
             _leases: leases,
         }));
     }
@@ -251,6 +262,7 @@ pub(super) fn assemble(
     Ok(Some(Selection {
         relative: leaf.into(),
         retired,
+        incomplete,
         _leases: leases,
     }))
 }
@@ -731,5 +743,55 @@ mod tests {
         ]
         .concat();
         assert_eq!(audio.pcm_hash, mon_core::hash::sha256_hex(expected));
+    }
+
+    /// 補助プロセスが起動し直した録音は、停止後の保存で欠落の可能性を知らせる。
+    #[test]
+    fn a_restarted_or_exited_helper_leaves_a_partial_save_warning() {
+        #[derive(Clone, Copy, Debug)]
+        enum Later {
+            Audio,
+            Empty,
+            Corrupt,
+            LaunchFailed,
+            NotRestarted,
+            None,
+        }
+        for later in [
+            Later::Audio,
+            Later::Empty,
+            Later::Corrupt,
+            Later::LaunchFailed,
+            Later::NotRestarted,
+            Later::None,
+        ] {
+            let (_root, storage, session, path) = super::super::tests::fixture(true);
+            let first = generations::allocate(&path, &session.id).unwrap();
+            let base = Directory::open(&path).unwrap();
+            let ledger = Ledger::read(&base, &session.id).unwrap().unwrap();
+            let origin = ledger.generations[0].started_ns.unwrap_or(1_000_000_000) as i64;
+            write_generation(&first, &session.id, origin, 1200, None);
+            let stopped = matches!(later, Later::None);
+            generations::finish(&path, &session.id, stopped, true).unwrap();
+            if !matches!(later, Later::NotRestarted | Later::None) {
+                let second = generations::allocate(&path, &session.id).unwrap();
+                if matches!(later, Later::Audio | Later::Corrupt) {
+                    write_generation(&second, &session.id, origin + 2_000_000, 3200, None);
+                }
+                if matches!(later, Later::Corrupt) {
+                    let file = second.join("recording.wav");
+                    let mut bytes = std::fs::read(&file).unwrap();
+                    bytes[80] ^= 0xff;
+                    std::fs::write(&file, bytes).unwrap();
+                }
+                let launched = !matches!(later, Later::LaunchFailed);
+                generations::finish(&path, &session.id, launched, launched).unwrap();
+            }
+            storage
+                .finalize_available_recording(&session.id, &|| false)
+                .unwrap();
+            let warning = storage.recording_save_warning(&session.id).unwrap();
+            assert_eq!(warning.is_some(), !stopped, "{later:?}: {warning:?}");
+        }
     }
 }
