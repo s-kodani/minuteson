@@ -9,6 +9,7 @@ import { toasts } from "./toast";
 import { toastKey } from "./toast-state";
 import { backgroundReadFailure } from "./background-read-failure";
 import { useStableState } from "./stable-state";
+import { createPublicationLane } from "./publication-lane";
 
 /** Publication is coordinated even when another meeting is open. A changed
  * draft asks for consent and keeps the completed result available on cancel.
@@ -18,9 +19,10 @@ export function useAnalysisPublication(locked: boolean, saveThenAct: (action: ()
   const confirm = useActionConfirmation(false);
   const live = useRef({ locked, saveThenAct, confirm }); live.current = { locked, saveThenAct, confirm };
   const request = useRef<(flow: AnalysisFlow) => Promise<void>>(async () => {});
+  const wake = useRef<() => Promise<void>>(async () => {});
   useEffect(() => {
     if (!isTauri()) return;
-    let disposed = false, running = false;
+    let disposed = false;
     const readFailure = backgroundReadFailure("transcription_publication");
     const handled = new Set<string>();
     const failures = new Map<string, { flowId: string; message: string }>();
@@ -53,14 +55,8 @@ export function useAnalysisPublication(locked: boolean, saveThenAct: (action: ()
         toasts.show({ key, meetingId: flow.meetingId, level: "error", message });
       }
     };
-    request.current = async flow => {
-      if (disposed || running || live.current.locked || confirmations.getSnapshot()) return;
-      running = true;
-      try { await publish(flow); } finally { running = false; }
-    };
-    const refresh = async () => {
-      if (disposed || running || live.current.locked || confirmations.getSnapshot()) return;
-      running = true;
+    const read = async () => {
+      if (disposed || live.current.locked || confirmations.getSnapshot()) return;
       try {
         const flows = await invoke<AnalysisFlow[]>("get_ready_analysis_flows");
         if (disposed) return;
@@ -89,13 +85,26 @@ export function useAnalysisPublication(locked: boolean, saveThenAct: (action: ()
           setReadStatus("反映待ちの文字起こしを確認できません。自動で再確認しています。");
         }
       }
-      finally { running = false; }
+    };
+    const lane = createPublicationLane(read);
+    const refresh = lane.refresh;
+    wake.current = refresh;
+    request.current = async flow => {
+      if (disposed || live.current.locked || confirmations.getSnapshot()) return;
+      await lane.exclusive(() => publish(flow));
     };
     for (const event of ["analysis-flow-changed", "analysis-job-changed"]) {
       void listen(event, () => { void refresh(); }).then(stop => { if (disposed) stop(); else stops.push(stop); }).catch(() => { /* Periodic reads still run. */ });
     }
     void refresh(); const timer = window.setInterval(() => void refresh(), 3000);
-    return () => { disposed = true; request.current = async () => {}; stops.forEach(stop => stop()); window.clearInterval(timer); };
+    return () => { disposed = true; request.current = async () => {}; wake.current = async () => {}; stops.forEach(stop => stop()); window.clearInterval(timer); };
   }, []);
+  // 画面の操作の禁止中は反映を見送る。解けたときは定期照会を待たずに読む。
+  const wasLocked = useRef(locked);
+  useEffect(() => {
+    const released = wasLocked.current && !locked;
+    wasLocked.current = locked;
+    if (released) void wake.current();
+  }, [locked]);
   return { readStatus, replace: (flow: AnalysisFlow) => request.current(flow) };
 }
