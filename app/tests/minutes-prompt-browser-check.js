@@ -2,7 +2,6 @@
 async page => {
   const panel = page.getByRole("region", {name:"議事録生成プロンプト",exact:true});
   const extract = panel.getByRole("textbox", {name:"作成用プロンプト",exact:true});
-  const merge = panel.getByRole("textbox", {name:"統合用プロンプト",exact:true});
   const check = (value, message) => { if (!value) throw Error(message); };
   const results = [];
   const saved = () => panel.getByRole("status").filter({hasText:"保存済み"}).waitFor();
@@ -17,17 +16,18 @@ async page => {
   await page.getByRole("button",{name:"前の画面へ戻る",exact:true}).click(); await saved();
   results.push("standalone prompt navigation, breadcrumb and back; editor absent from settings");
   check(await extract.inputValue()==="既定の作成用プロンプト", "default extract absent");
-  await extract.fill("表形式で自由にまとめる"); await merge.fill("表を統合する"); await saved();
+  check(await panel.getByRole("textbox").count()===1 && !(await panel.innerText()).includes("統合用プロンプト"), "merge prompt is still offered to the user");
+  await extract.fill("表形式で自由にまとめる"); await saved();
   check((await payload()).extractPrompt==="表形式で自由にまとめる", "extract not saved");
-  check((await payload()).mergePrompt==="表を統合する", "merge not saved");
+  check(!("mergePrompt" in await payload()), "merge prompt was saved");
   await panel.getByRole("button", {name:"作成用プロンプトをデフォルトに戻す",exact:true}).click(); await saved();
-  check(await extract.inputValue()==="既定の作成用プロンプト" && await merge.inputValue()==="表を統合する", "reset changed another field");
-  results.push("independent prompt editing, autosave and reset");
+  check(await extract.inputValue()==="既定の作成用プロンプト", "reset did not restore the default");
+  results.push("single creation prompt editing, autosave and reset");
 
   await extract.fill(" ");
   const fieldError = panel.getByText("作成用プロンプトを入力してください。", { exact: true });
   await fieldError.waitFor();
-  check(await extract.getAttribute("aria-invalid")==="true" && await merge.getAttribute("aria-invalid")==="false", "prompt error marked the wrong field");
+  check(await extract.getAttribute("aria-invalid")==="true", "prompt error did not mark the field");
   check(await page.evaluate(async()=>{
     const {toasts}=await import('/src/toast.tsx');
     return !toasts.getHistorySnapshot().some(notice=>notice.message.startsWith("議事録プロンプト設定:"));
@@ -96,7 +96,7 @@ async page => {
   await page.locator(".sidebar").getByRole("button",{name:"プロンプト",exact:true}).click(); await saved();
   await page.screenshot({path:"output/playwright/minutes-prompt-screen.png",fullPage:true,animations:"disabled"});
   await page.setViewportSize({width:360,height:740});
-  check(await extract.isVisible() && await merge.isVisible(), "prompt editor unavailable on narrow screen");
+  check(await extract.isVisible(), "prompt editor unavailable on narrow screen");
   check(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth), "prompt screen overflows narrow viewport");
   results.push("narrow prompt screen remains usable without horizontal overflow");
   return results;

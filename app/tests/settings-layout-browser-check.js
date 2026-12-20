@@ -19,7 +19,7 @@ async page => {
   await nav.getByRole('button', { name: 'プロンプト', exact: true }).click();
   await page.getByRole('button', { name: 'プロンプトの説明を開く', exact: true }).click();
   const help=page.getByRole('dialog', { name: 'プロンプト', exact: true });
-  await help.getByText('議事録の作成・統合に使うプロンプトを管理します。', { exact: true }).waitFor();
+  await help.getByText('議事録の作成に使うプロンプトを管理します。', { exact: true }).waitFor();
   await page.keyboard.press('Escape');await help.waitFor({state:'hidden'});
   await page.getByRole('region', { name: '議事録生成プロンプト', exact: true }).waitFor();
   const workspace = page.locator('main.content');

@@ -498,7 +498,6 @@ fn citation_generation_saves_links_and_warning_after_a_completed_checkpoint_resu
             let settings = storage.minutes_prompt_preferences().unwrap();
             let mut prompts = settings.payload;
             prompts.extract_prompt = "CUSTOM_CITATION_EXTRACT 表にしてください。".into();
-            prompts.merge_prompt = "CUSTOM_CITATION_MERGE 一つにまとめてください。".into();
             storage
                 .save_minutes_prompt_preferences(settings.lock_version, prompts)
                 .unwrap();
@@ -1226,20 +1225,24 @@ fn concise_summary_replays_after_final_checkpoint_and_never_caps_human_markdown(
 
 #[test]
 fn custom_prompts_are_frozen_for_admission_replay_resume_and_new_generation() {
-    use mon_storage::test_support::database::MinutesPromptPreferences;
     for long in [false, true] {
         let root = tempfile::tempdir().unwrap();
         let storage = Storage::open(root.path().into()).unwrap();
-        let custom = |suffix: &str| MinutesPromptPreferences {
-            schema_version: 1,
-            extract_prompt: format!("CUSTOM_EXTRACT_{suffix}"),
-            merge_prompt: format!("CUSTOM_MERGE_{suffix}"),
+        let base = storage.minutes_prompt_preferences().unwrap().payload;
+        let custom = |suffix: &str| {
+            let mut prompts = base.clone();
+            prompts.extract_prompt = format!("CUSTOM_EXTRACT_{suffix}");
+            prompts
         };
         storage
             .save_minutes_prompt_preferences(0, custom("A"))
             .unwrap();
         let req = request(&storage, long);
-        let engine = engine(root.path(), "custom");
+        // 統合の指示には作成用プロンプトも入る。2件の下書きを1回で読める枠にする。
+        let engine = LlamaConfig {
+            context_tokens: 10240,
+            ..engine(root.path(), "custom")
+        };
         let job =
             markdown_job::enqueue_synthetic_custom(&storage, req.clone(), engine.clone(), None)
                 .unwrap();
@@ -1252,6 +1255,12 @@ fn custom_prompts_are_frozen_for_admission_replay_resume_and_new_generation() {
             spec.parameters["generation"]["promptSnapshot"]["settingsLockVersion"],
             1
         );
+        // 統合の指示は、内部の指示に作成用プロンプトを続けた全文を固定する。
+        let merge = spec.parameters["generation"]["promptSnapshot"]["preferences"]["mergePrompt"]
+            .as_str()
+            .unwrap();
+        assert!(merge.starts_with("これは、長い会議を分けて作った議事録の下書き（drafts）を"));
+        assert!(merge.ends_with("【議事録作成の指示】\n\nCUSTOM_EXTRACT_A"));
         storage
             .save_minutes_prompt_preferences(1, custom("B"))
             .unwrap();
@@ -1302,7 +1311,7 @@ fn custom_prompts_are_frozen_for_admission_replay_resume_and_new_generation() {
         assert!(systems.contains("CUSTOM_EXTRACT_A"));
         assert!(!systems.contains("CUSTOM_EXTRACT_B"));
         if long {
-            assert!(systems.contains("CUSTOM_MERGE_A"));
+            assert!(systems.contains("【議事録作成の指示】\\n\\nCUSTOM_EXTRACT_A"));
         }
         let mut new_req = req.clone();
         new_req.operation_id = Uuid::new_v4().to_string();
@@ -1362,12 +1371,13 @@ fn custom_prompt_read_errors_and_oversized_instructions_never_enqueue() {
     let req = request(&storage, false);
     let engine = engine(root.path(), "custom");
     let mut prompts = storage.minutes_prompt_preferences().unwrap().payload;
-    prompts.merge_prompt = "あ".repeat(5000);
+    // 作成には収まり、内部の指示を加えた統合には収まらない長さ。
+    prompts.extract_prompt = "x".repeat(4600);
     storage.save_minutes_prompt_preferences(0, prompts).unwrap();
     assert!(
         markdown_job::enqueue_synthetic_custom(&storage, req.clone(), engine.clone(), None)
             .unwrap_err()
-            .contains("統合用プロンプトが長すぎ")
+            .contains("作成用プロンプトが長すぎ")
     );
     assert!(storage.list_jobs(&req.meeting_id).unwrap().is_empty());
     database::corrupt_minutes_prompt_preferences(&storage);
@@ -1382,7 +1392,6 @@ fn custom_retry_keeps_original_prompts_and_durable_output() {
     let storage = Storage::open(root.path().into()).unwrap();
     let mut prompts = storage.minutes_prompt_preferences().unwrap().payload;
     prompts.extract_prompt = "CUSTOM_EXTRACT_ORIGINAL".into();
-    prompts.merge_prompt = "CUSTOM_MERGE_ORIGINAL".into();
     storage
         .save_minutes_prompt_preferences(0, prompts.clone())
         .unwrap();
