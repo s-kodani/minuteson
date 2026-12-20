@@ -39,6 +39,14 @@ async(page,capturePath)=>{
     if(width<=760){await drawer.getByRole('button',{name:'話者一覧を閉じる',exact:true}).click();await drawer.waitFor({state:'hidden'});}
   }
   results.push('wide speaker panel and narrow modal drawer fit both themes without horizontal overflow');
+  // 名前がある話者が既定の名前と同じ文字を入れたときは、その文字を名前として保存する。
+  await page.setViewportSize({width:1280,height:800});
+  await editor.getByRole('button',{name:'失敗しても保持する名前を編集',exact:true}).click();await input.fill('話者A');
+  const [field,button]=[await input.boundingBox(),await name.getByRole('button',{name:'保存',exact:true}).boundingBox()];
+  check(Math.abs(field.y-button.y)<=1&&field.x+field.width<=button.x,'save is not on the right of the name field');
+  await name.getByRole('button',{name:'保存',exact:true}).click();await name.waitFor({state:'hidden'});
+  check(await page.evaluate(()=>window.monBrowserFixture.draft.payload.speaker_names.find(n=>n.speaker_id==='speaker-a')?.display_name)==='話者A','a named speaker could not take the default text as a name');
+  results.push('a named speaker saves the default text literally, with save beside the field');
   check(await page.getByRole('button',{name:/一括割り当て|編集を開始/}).count()===0,'retired bulk tools remain');
   results.push('speaker controls retain individual editing and restored merge without bulk assignment');
   return {passed:results.length,results};

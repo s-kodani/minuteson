@@ -89,7 +89,8 @@ button:disabled { opacity:.5; }
 .speaker-card + .speaker-card { margin-top:12px; }
 .speaker-card > .heading-with-info { flex-basis:100%; min-height:32px; }
 .speaker-card h3 { margin:0; font-size:14px; }
-.speaker-card > .transcript-actions { flex-basis:100%; margin:0; }
+.speaker-card > input { flex:1; }
+.speaker-card > .transcript-actions { flex:none; margin:0; }
 .speaker-name-dialog input { padding:10px 12px; border:1px solid var(--input-border); border-radius:8px; }
 .speaker-name-dialog .transcript-actions { justify-content:flex-end; }
 /* 使えない「声を登録」の代わりに見出しへ戻るため、枠はキーボードで操作したときだけ出す。 */

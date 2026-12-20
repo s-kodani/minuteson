@@ -20,7 +20,7 @@ import { playingRows, playbackTimeline } from "./playback-follow";
 import { usePlaybackHighlights } from "./playback-highlights";
 import { useTranscriptTrackKinds } from "./transcript-track-kinds-hook";
 import { overlayOpen } from "./keyboard";
-import { canonicalPayload, projectTranscript, filterUtterances, speakerUtteranceCounts, activeSpeakers, addSpeaker, assignSpeakers, mergeSpeaker, splitUtterance, splitPosition, textPieces, type Analysis, type DraftPayload, type RecognitionReviewRange, type Utterance } from "./transcript-state";
+import { canonicalPayload, projectTranscript, filterUtterances, speakerUtteranceCounts, activeSpeakers, addSpeaker, assignSpeakers, mergeSpeaker, splitUtterance, splitPosition, textPieces, type Analysis, type DraftPayload, type RecognitionReviewRange, type Speaker, type Utterance } from "./transcript-state";
 import { retainedTextRows } from "./transcript-edit-session";
 import { stopAllPlayback } from "./playback-barrier";
 import { hasConsolidationCandidate } from "./transcript-groups";
@@ -34,6 +34,15 @@ export interface Draft {
   id: string; meetingId: string; baseAnalysisId: string; payload: DraftPayload;
   lockVersion: number; contentHash: string; updatedAt: number;
 }
+
+// 表示名がない話者の欄には、既定の名前（label）を入れて開く。
+const nameFieldValue = (speaker: Speaker) => speaker.displayName || speaker.label;
+// 既定の名前のままの欄は未入力と同じに扱う。名前にすると、登録した声の名前が自動で付かなくなる。
+const enteredName = (speaker: Speaker | undefined, value: string) => {
+  const name = value.trim();
+  return speaker && !speaker.displayName && name === speaker.label ? "" : name;
+};
+
 export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = false, navigationLocked = false, visible = true, actionsHost, onAnalysisLoaded, onConsolidated }: {
   actionsHost?: HTMLElement | null;
   meetingId: string; sourceEpoch?: number; meetingTitle?: string; writeProtected?: boolean; navigationLocked?: boolean; playbackHost?: HTMLElement | null; visible?: boolean; onAnalysisLoaded?: (present: boolean, readOnly: boolean) => void; onConsolidated?: () => Promise<void>;
@@ -159,7 +168,7 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
       if (!row) throw Error("編集した発言が見つかりません。入力を保持しています。");
       return { utterance_id: id, effective_text: text, speaker_ids: row.speakerIds };
     })],
-    speaker_names: name ? [...payload.speaker_names.filter(item => item.speaker_id !== name.id), { speaker_id: name.id, display_name: name.value.trim() || null }] : payload.speaker_names,
+    speaker_names: name ? [...payload.speaker_names.filter(item => item.speaker_id !== name.id), { speaker_id: name.id, display_name: enteredName(projectTranscript(analysis!, payload).speakers.find(speaker => speaker.id === name.id), name.value) || null }] : payload.speaker_names,
   }));
   const saveInputs = async (inputs: Record<string, string>, name: typeof nameEditor, retry = false, keepName = false) => {
     const focusedRow = document.activeElement?.closest<HTMLElement>("[data-utterance-id]");
@@ -314,7 +323,7 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
   } };
   const openName = (id: string, opener: HTMLElement) => {
     const speaker = speakers.find(item => item.id === id); if (!speaker || !editable) return;
-    const value = speaker.displayName ?? "";
+    const value = nameFieldValue(speaker);
     nameOpener.current = opener; voice.reopen(); setNameEditor({ id, value, initial: value });
   };
   const saveAssignment = async (retry = false) => {
@@ -468,7 +477,7 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
     if (analysisError || draftError) { setNameEditor(null); return; }
     if (disabled) return;
     if (!editingSpeaker) { setNameEditor(null); return; }
-    const value = editingSpeaker.displayName ?? "";
+    const value = nameFieldValue(editingSpeaker);
     if (value !== nameEditor.value) setNameEditor({ id: nameEditor.id, value, initial: value });
   }, [nameEditor, editingSpeaker, disabled, analysisError, draftError]);
   const rowActions = useRef<TranscriptRowActions>(null!);
@@ -565,7 +574,7 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
         <input id={nameFieldId} autoFocus value={nameEditor?.value ?? ""} maxLength={200} disabled={disabled} onChange={event => setNameEditor(current => current && { ...current, value: event.target.value })} />
         <div className="transcript-actions"><button type="button" disabled={disabled || !!snapshot.error} onClick={() => { if (nameRef.current) void run(() => saveInputs({}, { ...nameRef.current! })); }}>保存</button>{snapshot.error && <button type="button" disabled={disabled} onClick={() => void retry()}>保存を再試行</button>}</div>
       </div>
-      {editingSpeaker && <SpeakerVoiceSection voice={voice} speaker={editingSpeaker} personName={nameEditor?.value.trim() ?? ""} />}
+      {editingSpeaker && <SpeakerVoiceSection voice={voice} speaker={editingSpeaker} personName={enteredName(editingSpeaker, nameEditor?.value ?? "")} />}
     </CommonModal>
     {voice.dialog}
     <CommonModal open={visible && adding} blocked={disabled || !!snapshot.error} onDismiss={() => setAdding(false)} restoreTarget={() => addOpener.current} className="speaker-add-dialog" aria-label="新しい話者">
