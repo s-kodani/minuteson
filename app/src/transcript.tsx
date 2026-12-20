@@ -3,7 +3,7 @@ import { SpeakerStructureDialog, type SpeakerStructureEdit } from "./speaker-str
 import { SpeakerVoiceSection, useSpeakerVoice } from "./voice";
 import { listen } from "@tauri-apps/api/event";
 import { invoke, isTauri } from "./ipc.ts";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CommonModal } from "./common-modal";
 import { IconButton } from "./action-icon";
@@ -16,8 +16,8 @@ import { TranscriptScrollRegion } from "./transcript-scroll-region";
 import { WorkspacePanel } from "./workspace-panel";
 import { TranscriptSplit } from "./transcript-split";
 import { useMeetingAudio } from "./meeting-audio";
-import { playingRows, playbackTimeline } from "./playback-follow";
-import { usePlaybackHighlights } from "./playback-highlights";
+import { jumpTargetRow, playbackTimeline } from "./playback-follow";
+import { useFollowSwitch, usePlaybackHighlights } from "./playback-highlights";
 import { useTranscriptTrackKinds } from "./transcript-track-kinds-hook";
 import { overlayOpen } from "./keyboard";
 import { canonicalPayload, projectTranscript, filterUtterances, speakerUtteranceCounts, activeSpeakers, addSpeaker, assignSpeakers, mergeSpeaker, splitUtterance, splitPosition, textPieces, type Analysis, type DraftPayload, type RecognitionReviewRange, type Speaker, type Utterance } from "./transcript-state";
@@ -117,14 +117,15 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
   const consolidationOperation=useRef<{key:string;id:string}|null>(null);
   const [consolidationRetry,setConsolidationRetry]=useState(0),[consolidationError,setConsolidationError]=useState("");
   const tracks = useTranscriptTrackKinds(meetingId, analysis?.id ?? null);
-  const timeline=useSyncExternalStore(playbackTimeline.subscribe,playbackTimeline.snapshot);
-  const positionRows=playingRows(view?.utterances??[],timeline?{...timeline,playing:true}:null,meetingId,analysis?.id??null,tracks.kinds);
-  const jumpRow=view?.utterances[positionRows[0]];
+  const following=useFollowSwitch(meetingId);
   const jumpToPlayback=()=>{
-    if(!view||!jumpRow)return;
-    const hidden=!filtered.some(row=>row.id===jumpRow.id);
+    if(!view)return;
+    const target=view.utterances[jumpTargetRow(view.utterances,playbackTimeline.snapshot(),meetingId,analysis?.id??null,tracks.kinds)];
+    if(!target)return;
+    following.current=true;
+    const hidden=!filtered.some(row=>row.id===target.id);
     if(hidden){setQuery("");setSpeakerFilter("");}
-    setJumpRequest({id:jumpRow.id});
+    setJumpRequest({id:target.id});
   };
   const playingIds = usePlaybackHighlights({ meetingId, analysisId: analysis?.id ?? null, rows: shown,
     active: visible && !navigationLocked, trackKinds: tracks.kinds });
@@ -316,7 +317,7 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
       {analysis && <div className="transcript-search"><label><span className="sr-only">発言を検索</span><input type="search" placeholder="発言を検索" disabled={viewDisabled} value={query} onChange={event => setQuery(event.target.value)} maxLength={1000} /></label></div>}
       <IconButton label="文字起こしをコピー" icon="copy" disabled={viewDisabled || copyBusy || (!review?.text && !view?.utterances.length)} onClick={() => void copyTranscript()} />
     </div>
-    {analysis && <button type="button" className="small-secondary" disabled={!jumpRow || viewDisabled || !visible} onClick={jumpToPlayback}>再生位置へ移動</button>}
+    {analysis && <button type="button" className="small-secondary" disabled={viewDisabled || !visible} onClick={jumpToPlayback}>再生位置へ移動</button>}
   </>;
   const openText = (utterance: Utterance) => { if (editable) setTexts(current => Object.hasOwn(current, utterance.id) ? current : { ...current, [utterance.id]: utterance.effectiveText }); };
   const cancelText = (id: string) => { if (!viewDisabled && !snapshot.error && !snapshot.dirty) {
@@ -537,6 +538,7 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
       </>, speakerMount)}
         {view && shown.length > 0 ? <TranscriptScrollRegion view={view} rows={shown} filterKey={JSON.stringify([speakerFilter, query])}
           disabled={viewDisabled} visible={visible} retainedIds={retainedIds} jumpRequest={jumpRequest}
+          followIds={playingIds} following={following}
           onJumpHandled={() => setJumpRequest(null)} renderRows={placements =>
           <TranscriptRows rows={shown} placements={placements} texts={texts} playingIds={playingIds} meetingId={meetingId} speakers={speakers}
             colorKeys={view?.speakerColorKeys} separated={separated}
