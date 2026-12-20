@@ -2486,6 +2486,7 @@ dependencies = [
  "tray-icon 0.28.0",
  "url",
  "uuid",
+ "webview2-com",
  "windows",
  "windows-sys 0.61.2",
 ]

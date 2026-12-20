@@ -1,0 +1,143 @@
+//! 実物の HWND と WebView2 で、画面が隠れる経路と出る経路を順にたどる。
+//! アプリの準備、保存先、録音は使わない。Common Controls の指定は
+//! `recorder_panel::native_tests` が同じテストの実行ファイルに付けている。
+use super::*;
+use crate::recorder_panel::PanelVisibility;
+use crate::recording_confirmation::StopDecisionStore;
+use crate::session::SessionStore;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+use tauri::{WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    ShowWindow, ShowWindowAsync, SW_MINIMIZE, SW_RESTORE,
+};
+
+#[allow(deprecated)]
+fn pump(app: &mut tauri::App, duration: Duration) {
+    let until = Instant::now() + duration;
+    while Instant::now() < until {
+        app.run_iteration(|_, _| {});
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn wait_for<T>(app: &mut tauri::App, receiver: &mpsc::Receiver<T>) -> T {
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Ok(value) = receiver.try_recv() {
+            return value;
+        }
+        assert!(Instant::now() < until, "WebView did not answer");
+        pump(app, Duration::from_millis(10));
+    }
+}
+
+fn view_visible(app: &mut tauri::App, window: &WebviewWindow) -> bool {
+    let (sender, receiver) = mpsc::channel();
+    window
+        .with_webview(move |webview| sender.send(webview.controller().visible()).unwrap())
+        .unwrap();
+    wait_for(app, &receiver).expect("IsVisible is unreadable")
+}
+
+fn page_state(app: &mut tauri::App, window: &WebviewWindow) -> String {
+    let (sender, receiver) = mpsc::channel();
+    window
+        .eval_with_callback("document.visibilityState", move |value| {
+            let _ = sender.send(value);
+        })
+        .unwrap();
+    wait_for(app, &receiver)
+}
+
+#[track_caller]
+fn expect(app: &mut tauri::App, window: &WebviewWindow, visible: bool, path: &str) {
+    pump(app, Duration::from_millis(400));
+    assert_eq!(view_visible(app, window), visible, "IsVisible after {path}");
+    let state = if visible { "\"visible\"" } else { "\"hidden\"" };
+    assert_eq!(page_state(app, window), state, "page after {path}");
+    eprintln!("{path}: IsVisible={visible}, visibilityState={state}");
+}
+
+#[test]
+#[ignore = "opens isolated native test windows; run explicitly on a Windows desktop"]
+fn every_way_of_hiding_and_showing_the_main_window_reaches_the_webview() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut context = tauri::generate_context!();
+    context.config_mut().app.windows.clear();
+    let mut app = tauri::Builder::default()
+        .any_thread()
+        .manage(PanelVisibility::default())
+        .manage(SessionStore::default())
+        .manage(StopDecisionStore::default())
+        .build(context)
+        .unwrap();
+    let handle = app.handle().clone();
+    let main = WebviewWindowBuilder::new(
+        &app,
+        "main",
+        WebviewUrl::External("about:blank".parse().unwrap()),
+    )
+    .title("MON isolated visibility test")
+    .data_directory(temp.path().join("webview"))
+    .inner_size(400.0, 300.0)
+    .build()
+    .unwrap();
+    pump(&mut app, Duration::from_millis(1000));
+    let hwnd = main.hwnd().unwrap().0 as usize;
+    install(&handle);
+    expect(&mut app, &main, true, "install");
+
+    main.hide().unwrap();
+    expect(&mut app, &main, false, "hide");
+    crate::residency::restore(&handle).unwrap();
+    expect(&mut app, &main, true, "restore from the tray");
+
+    main.minimize().unwrap();
+    expect(&mut app, &main, false, "minimize");
+    main.unminimize().unwrap();
+    expect(&mut app, &main, true, "unminimize");
+
+    unsafe { ShowWindow(hwnd as HWND, SW_MINIMIZE) };
+    expect(&mut app, &main, false, "minimize from the taskbar");
+    unsafe { ShowWindow(hwnd as HWND, SW_RESTORE) };
+    expect(&mut app, &main, true, "restore from the taskbar");
+
+    main.minimize().unwrap();
+    expect(&mut app, &main, false, "minimize before the second launch");
+    crate::residency::restore(&handle).unwrap();
+    expect(&mut app, &main, true, "second launch");
+
+    // 見張りのプロセスが使うのと同じ復帰。
+    main.hide().unwrap();
+    expect(&mut app, &main, false, "hide before the supervisor");
+    let probe = crate::residency::Probe {
+        main: hwnd as u64,
+        ..Default::default()
+    };
+    let pid = std::process::id();
+    std::thread::spawn(move || crate::residency::windows::restore(pid, &probe))
+        .join()
+        .unwrap();
+    expect(&mut app, &main, true, "supervisor restore");
+
+    // 切り替えを取りこぼした場合の保険。
+    let (sender, receiver) = mpsc::channel();
+    main.with_webview(move |webview| {
+        webview.controller().set_visible(false).unwrap();
+        sender.send(()).unwrap();
+    })
+    .unwrap();
+    wait_for(&mut app, &receiver);
+    assert!(!view_visible(&mut app, &main));
+    recover(&handle);
+    expect(&mut app, &main, true, "periodic recovery");
+
+    main.hide().unwrap();
+    unsafe { ShowWindowAsync(hwnd as HWND, SW_RESTORE) };
+    expect(&mut app, &main, true, "queued restore right after hiding");
+
+    main.destroy().unwrap();
+    pump(&mut app, Duration::from_millis(200));
+    app.cleanup_before_exit();
+}
