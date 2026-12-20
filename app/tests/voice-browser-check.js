@@ -73,9 +73,26 @@ async(page,capturePath)=>{
   const [left,right]=[await dismiss.boundingBox(),await register.boundingBox()];
   check(Math.abs(left.y-right.y)<=1&&left.x+left.width<=right.x,'dismiss and register are not on one row');
   await dismiss.click();await speakerDialog.getByText('対応を解除済み',{exact:true}).waitFor();
-  await page.waitForFunction(()=>document.querySelector('.speaker-name-dialog input')?.value==='');
+  await page.waitForFunction(()=>document.querySelector('.speaker-name-dialog input')?.value==='話者A');
   check(await dismiss.count()===0,'a dismissed match can be dismissed again');
   results.push('confirmed identity can be detached without training the registry');
+
+  // 名前が未設定の話者の欄には既定の名前が入る。そのままでは、名前にも登録する人物名にもしない。
+  const storedName=()=>page.evaluate(()=>window.monBrowserFixture.draft.payload.speaker_names.find(n=>n.speaker_id==='speaker-a')?.display_name);
+  const personName=dialog.getByRole('textbox',{name:'人物名',exact:true});
+  const untouched=await saves();
+  await register.click();await dialog.waitFor();
+  check(await personName.inputValue()==='','enrollment took over the default name');
+  check(await saves()===untouched,'a voice operation saved the untouched default name');
+  await page.keyboard.press('Escape');await dialog.waitFor({state:'hidden'});
+  await input.fill(' 話者A ');await register.click();await dialog.waitFor();
+  check(await personName.inputValue()===''&&await storedName()===null,'a padded default name was treated as a name');
+  await page.keyboard.press('Escape');await dialog.waitFor({state:'hidden'});
+  await speakerDialog.getByRole('button',{name:'保存',exact:true}).click();await speakerDialog.waitFor({state:'hidden'});
+  check(await storedName()===null,'saving the default name set a name');
+  await row('話者A').click();await dismiss.waitFor({state:'hidden'});
+  check(await input.inputValue()==='話者A','reopening an unnamed speaker lost the default name');
+  results.push('the default name is prefilled but is neither saved as a name nor taken into enrollment');
 
   await input.fill('入力途中の名前');await register.click();await dialog.waitFor();
   check(await dialog.getByRole('textbox',{name:'人物名',exact:true}).inputValue()==='入力途中の名前','enrollment lost the typed name');
