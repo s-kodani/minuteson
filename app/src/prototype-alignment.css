@@ -710,8 +710,8 @@ button:disabled { opacity:.5; }
 /* VAD follows the model-settings form metrics and the shared theme/actions. */
 .vad-settings { display:grid; gap:16px; margin-block:20px; min-width:0; }
 .vad-settings>p { margin:0; color:var(--muted); font-size:13px; line-height:1.5; }
-.vad-settings .vad-enabled { display:flex; align-items:center; gap:8px; margin:0; font-size:13px; }
-.vad-enabled input { flex:none; margin:0; }
+.vad-settings .vad-enabled,.minutes-prompt-settings .prompt-citations { display:flex; align-items:center; gap:8px; margin:0; font-size:13px; }
+.vad-enabled input,.prompt-citations input { flex:none; margin:0; }
 .vad-settings .settings-disclosure { margin-top:0; min-width:0; }
 .vad-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; margin:0; padding:0; border:0; min-width:0; }
 .vad-fields>label { display:grid; align-content:start; gap:8px; margin:0; min-width:0; font-size:13px; }

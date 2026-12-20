@@ -71,6 +71,7 @@ export function MinutesPromptSettings({ visible, locked }: { visible: boolean; l
   const error = !composing && state.payload ? promptValidation(state.payload) : "";
   const fieldId = `${id}-extractPrompt`;
   const label = "作成用プロンプト";
+  const citationsLabel = "根拠となる発言の引用を付ける";
   return <section hidden={!visible} className="status-card minutes-prompt-settings" aria-label="議事録生成プロンプト">
     <div className="heading-with-info"><h2>議事録生成プロンプト</h2><InfoPopover label="議事録生成プロンプト">すべての会議・モデルで共通の設定です。編集内容は自動保存され、次の新規生成から使われます。音声の根拠にはアプリ共通の引用IDを使い、保存時に音声リンクへ変換します。</InfoPopover></div>
     <div>
@@ -85,6 +86,7 @@ export function MinutesPromptSettings({ visible, locked }: { visible: boolean; l
       </div>
       <button type="button" className="small-secondary" aria-label={`${label}をデフォルトに戻す`} disabled={disabled || state.saving || composing || state.payload?.extractPrompt === state.draft?.defaults.extractPrompt} onClick={() => void reset()}>デフォルトに戻す</button>
     </div>
+    <div className="heading-with-info"><label className="prompt-citations"><input type="checkbox" checked={state.payload?.citations ?? true} disabled={disabled} onChange={event => { const citations = event.target.checked; queue.edit(value => ({ ...value, citations })); }} />{citationsLabel}</label><InfoPopover label={citationsLabel}>議事録の段落や箇条書きに、根拠の発言を再生できるリンクを付けます。</InfoPopover></div>
     <div className="analysis-actions">
       <span role="status">{loading ? "読込中…" : state.saving ? "保存中…" : state.dirty ? "未保存" : state.draft ? "保存済み" : ""}</span>
       {state.error && <button type="button" disabled={disabled || state.saving || composing || invalid} onClick={() => void queue.retry().catch(() => {})}>保存を再試行</button>}

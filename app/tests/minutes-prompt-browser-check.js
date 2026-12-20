@@ -24,6 +24,26 @@ async page => {
   check(await extract.inputValue()==="既定の作成用プロンプト", "reset did not restore the default");
   results.push("single creation prompt editing, autosave and reset");
 
+  const citations = panel.getByRole("checkbox", {name:"根拠となる発言の引用を付ける",exact:true});
+  check(await citations.isChecked() && await citations.isEnabled(), "citations are not on by default");
+  const top = async locator => (await locator.boundingBox()).y;
+  check(await top(panel.getByRole("button", {name:"作成用プロンプトをデフォルトに戻す",exact:true})) < await top(citations)
+    && await top(citations) < await top(panel.getByRole("status")), "citation checkbox is not between reset and the save status");
+  await citations.uncheck(); await saved();
+  check((await payload()).citations===false, "unchecking was not autosaved");
+  check((await payload()).extractPrompt==="既定の作成用プロンプト", "citation choice changed the prompt");
+  await extract.fill("引用なしで使う指示"); await saved();
+  await panel.getByRole("button", {name:"作成用プロンプトをデフォルトに戻す",exact:true}).click(); await saved();
+  check((await payload()).citations===false && !await citations.isChecked(), "reset changed the citation choice");
+  await citations.check(); await saved();
+  check((await payload()).citations===true, "checking was not autosaved");
+  await panel.getByRole("button", {name:"根拠となる発言の引用を付けるの説明を開く",exact:true}).click();
+  const help = page.getByRole("dialog", {name:"根拠となる発言の引用を付ける",exact:true});
+  await help.waitFor();
+  check((await help.innerText()).includes("議事録の段落や箇条書きに、根拠の発言を再生できるリンクを付けます。"), "citation explanation absent");
+  await page.keyboard.press("Escape"); await help.waitFor({state:"hidden"});
+  results.push("citation checkbox defaults on, autosaves both ways and survives prompt reset");
+
   await extract.fill(" ");
   const fieldError = panel.getByText("作成用プロンプトを入力してください。", { exact: true });
   await fieldError.waitFor();
@@ -69,6 +89,8 @@ async page => {
   check(await extract.inputValue()==="競合しても保持する入力", "conflict discarded draft");
   await panel.getByRole("button",{name:"議事録プロンプト設定を再読込",exact:true}).click();
   const dialog=page.getByRole("dialog",{name:"プロンプト入力の破棄を確認",exact:true});
+  await dialog.waitFor();
+  check(await page.locator(".minutes-prompt-settings input[type=checkbox]").isDisabled(), "citation checkbox stayed enabled while confirming");
   await dialog.getByRole("button",{name:"入力を破棄して再読込する",exact:true}).click();await saved();
   check(await extract.inputValue()==="別の画面の更新", "reload did not read conflict winner");
   results.push("conflict blocks overwrite and supports explicit reload");

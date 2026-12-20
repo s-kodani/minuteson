@@ -181,6 +181,25 @@ fn model(kind: &str, args: &[String]) -> Checked<String> {
             }
             Ok(markdown(&text))
         }
+        "no_citations" => {
+            let system = system_text()?;
+            check!(starts_with_creation(
+                &system,
+                has("drafts"),
+                "CUSTOM_CITATION_EXTRACT"
+            ));
+            check!(!system.contains("citationId") && !system.contains("引用"));
+            check!(!system.contains("{{A") && !system.contains("[[A"));
+            check!(system.contains("partial=true") && system.contains("speakers"));
+            check!(utterances
+                .iter()
+                .all(|u| u.get("citationId").is_none() && u.get("audioLink").is_none()));
+            check!(!has("sourceLinks") && !has("sourceCitationIds"));
+            check!(!dumped.contains("{{A") && !dumped.contains("[[A"));
+            Ok(markdown(
+                "# 点検会議\n\n確認しました。{{A1}}[[A2]]\n\n- 実施します。{{A9999}}",
+            ))
+        }
         "custom" => {
             let system = system_text()?;
             check!(starts_with_creation(

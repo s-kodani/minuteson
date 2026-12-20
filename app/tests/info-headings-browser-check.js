@@ -39,6 +39,7 @@ async (page, capturePath) => {
     if (screen === "プロンプト") {
       await visit("議事録生成プロンプト", "次の新規生成");
       await visit("作成用プロンプト", "文字起こしから");
+      await visit("根拠となる発言の引用を付ける", "再生できるリンク");
       check(await page.getByRole("textbox", { name: "作成用プロンプト", exact: true }).count() === 1, "prompt label association lost");
     }
   }

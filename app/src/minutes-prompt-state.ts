@@ -3,6 +3,7 @@ import type { VersionedDraft } from "./draft-save.ts";
 export interface MinutesPromptPreferences {
   schemaVersion: 1;
   extractPrompt: string;
+  citations: boolean;
 }
 export interface MinutesPromptSnapshot extends VersionedDraft<MinutesPromptPreferences> {
   defaults: MinutesPromptPreferences;

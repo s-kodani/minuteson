@@ -5,8 +5,8 @@ use std::sync::atomic::Ordering;
 const KEY: &str = "minutes_prompt_preferences";
 const MAX_VERSION: i64 = 9_007_199_254_740_991;
 pub(crate) const MAX_PROMPT_BYTES: usize = 16 * 1024;
-// 固定する統合の指示には、作成用プロンプトの前に内部の指示が付く。
-const MAX_FROZEN_MERGE_BYTES: usize = MAX_PROMPT_BYTES + 4 * 1024;
+// 固定する作成・統合の指示には、作成用プロンプトの前後に内部の指示が付く。
+const MAX_FROZEN_BYTES: usize = MAX_PROMPT_BYTES + 4 * 1024;
 
 fn usable(text: &str, max_bytes: usize) -> bool {
     !text.trim().is_empty() && !text.contains('\0') && text.len() <= max_bytes
@@ -17,12 +17,15 @@ fn usable(text: &str, max_bytes: usize) -> bool {
 pub struct MinutesPromptPreferences {
     pub schema_version: u8,
     pub extract_prompt: String,
+    /// 根拠となる発言の引用を議事録に付ける。
+    pub citations: bool,
 }
 impl Default for MinutesPromptPreferences {
     fn default() -> Self {
         Self {
             schema_version: 1,
-            extract_prompt: mon_core::job::minutes::CITATION_SYSTEM.to_string(),
+            extract_prompt: mon_core::job::minutes::DEFAULT_CREATION_PROMPT.into(),
+            citations: true,
         }
     }
 }
@@ -49,18 +52,31 @@ struct Stored {
     extract_prompt: String,
     #[serde(default, rename = "mergePrompt")]
     _merge_prompt: serde::de::IgnoredAny,
+    #[serde(default = "citations_by_default")]
+    citations: bool,
+}
+fn citations_by_default() -> bool {
+    true
 }
 impl From<Stored> for MinutesPromptPreferences {
     fn from(stored: Stored) -> Self {
+        // 以前の既定のまま保存していた文は、今の既定として扱う。編集した文は変えない。
+        let extract_prompt = if stored.extract_prompt == *mon_core::job::minutes::CITATION_SYSTEM {
+            mon_core::job::minutes::DEFAULT_CREATION_PROMPT.into()
+        } else {
+            stored.extract_prompt
+        };
         Self {
             schema_version: stored.schema_version,
-            extract_prompt: stored.extract_prompt,
+            extract_prompt,
+            citations: stored.citations,
         }
     }
 }
 
-/// ジョブに固定する指示文。`merge_prompt`は固定した時点の全文で、以前の版のジョブでは
-/// 利用者が編集した統合用の指示文。再開・再試行はこの全文をそのまま使う。
+/// ジョブに固定する指示文。固定した時点の全文で、再開・再試行はこの全文をそのまま使う。
+/// 引用を付けるかはジョブの指示文の版と合わせて固定する。版が内部の指示を含まない
+/// 以前のジョブでは、`merge_prompt`が利用者の編集した統合用の指示文の場合がある。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct FrozenMinutesPrompts {
@@ -69,17 +85,30 @@ pub struct FrozenMinutesPrompts {
     pub merge_prompt: String,
 }
 impl FrozenMinutesPrompts {
-    pub fn compose(extract_prompt: &str) -> Self {
+    /// 作成と統合の指示に、内部の指示を付けた全文を固定する。
+    pub fn compose(creation: &str, citations: bool) -> Self {
+        use mon_core::job::minutes::{merge_system_with, with_internal_instructions};
         Self {
             schema_version: 1,
-            extract_prompt: extract_prompt.into(),
-            merge_prompt: mon_core::job::minutes::merge_system_with(extract_prompt),
+            extract_prompt: with_internal_instructions(creation, citations),
+            merge_prompt: with_internal_instructions(
+                &merge_system_with(creation, citations),
+                citations,
+            ),
+        }
+    }
+    /// 内部の指示を実行時に付ける版の固定。
+    pub fn compose_for_appended_instructions(creation: &str) -> Self {
+        Self {
+            schema_version: 1,
+            extract_prompt: creation.into(),
+            merge_prompt: mon_core::job::minutes::merge_system_with(creation, true),
         }
     }
     pub fn validate(&self) -> Result<(), String> {
         if self.schema_version != 1
-            || !usable(&self.extract_prompt, MAX_PROMPT_BYTES)
-            || !usable(&self.merge_prompt, MAX_FROZEN_MERGE_BYTES)
+            || !usable(&self.extract_prompt, MAX_FROZEN_BYTES)
+            || !usable(&self.merge_prompt, MAX_FROZEN_BYTES)
         {
             return Err("議事録プロンプトの固定条件が不正です".into());
         }
@@ -259,21 +288,96 @@ mod tests {
             .unwrap();
         assert_eq!(
             stored,
-            r#"{"schemaVersion":1,"extractPrompt":"新しい作成用"}"#
+            r#"{"schemaVersion":1,"extractPrompt":"新しい作成用","citations":true}"#
+        );
+    }
+
+    fn store(storage: &Storage, payload: serde_json::Value) {
+        let json = payload.to_string();
+        storage
+            .connection
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT OR REPLACE INTO app_settings(key,value_json,content_hash,lock_version,updated_at) VALUES(?1,?2,?3,2,0)",
+                params![KEY, json, mon_core::hash::sha256_hex(json.as_bytes())],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn a_saved_copy_of_the_previous_default_becomes_the_new_default_and_edits_stay() {
+        use mon_core::job::minutes::{CITATION_SYSTEM, DEFAULT_CREATION_PROMPT};
+        let root = tempfile::tempdir().unwrap();
+        let storage = Storage::open(root.path().into()).unwrap();
+        let initial = storage.minutes_prompt_preferences().unwrap();
+        assert_eq!(initial.lock_version, 0);
+        assert_eq!(initial.payload.extract_prompt, DEFAULT_CREATION_PROMPT);
+        assert!(initial.payload.citations);
+
+        store(
+            &storage,
+            serde_json::json!({"schemaVersion": 1, "extractPrompt": *CITATION_SYSTEM}),
+        );
+        let loaded = storage.minutes_prompt_preferences().unwrap();
+        assert_eq!(loaded.lock_version, 2);
+        assert_eq!(loaded.payload, initial.payload);
+
+        let edited = format!("{}\n表にしてください。", *CITATION_SYSTEM);
+        store(
+            &storage,
+            serde_json::json!({"schemaVersion": 1, "extractPrompt": edited, "citations": false}),
+        );
+        let loaded = storage.minutes_prompt_preferences().unwrap().payload;
+        assert_eq!(loaded.extract_prompt, edited);
+        assert!(!loaded.citations);
+    }
+
+    #[test]
+    fn the_citation_choice_is_saved_and_missing_values_read_as_on() {
+        let root = tempfile::tempdir().unwrap();
+        let storage = Storage::open(root.path().into()).unwrap();
+        store(
+            &storage,
+            serde_json::json!({"schemaVersion": 1, "extractPrompt": "以前の作成用"}),
+        );
+        let mut payload = storage.minutes_prompt_preferences().unwrap().payload;
+        assert!(payload.citations);
+        payload.citations = false;
+        let saved = storage.save_minutes_prompt_preferences(2, payload).unwrap();
+        assert_eq!(saved.lock_version, 3);
+        assert!(
+            !storage
+                .minutes_prompt_preferences()
+                .unwrap()
+                .payload
+                .citations
         );
     }
 
     #[test]
-    fn frozen_prompts_compose_the_merge_instruction_and_accept_older_snapshots() {
+    fn frozen_prompts_compose_the_internal_instructions_and_accept_older_snapshots() {
+        use mon_core::job::minutes::{merge_system_with, with_internal_instructions};
         let longest = "a".repeat(MAX_PROMPT_BYTES);
-        let frozen = FrozenMinutesPrompts::compose(&longest);
-        assert_eq!(
-            frozen.merge_prompt,
-            format!("{}\n\n{longest}", mon_core::job::minutes::MERGE_INSTRUCTION)
-        );
-        frozen.validate().unwrap();
+        for citations in [true, false] {
+            let frozen = FrozenMinutesPrompts::compose(&longest, citations);
+            assert_eq!(
+                frozen.extract_prompt,
+                with_internal_instructions(&longest, citations)
+            );
+            assert_eq!(
+                frozen.merge_prompt,
+                with_internal_instructions(&merge_system_with(&longest, citations), citations)
+            );
+            frozen.validate().unwrap();
+        }
+        // 内部の指示を後から付ける版は、作成用をそのまま固定する。
+        let older = FrozenMinutesPrompts::compose_for_appended_instructions(&longest);
+        assert_eq!(older.extract_prompt, longest);
+        assert_eq!(older.merge_prompt, merge_system_with(&longest, true));
+        older.validate().unwrap();
         assert!(
-            FrozenMinutesPrompts::compose(&"a".repeat(MAX_PROMPT_BYTES + 1))
+            FrozenMinutesPrompts::compose(&"a".repeat(MAX_PROMPT_BYTES + 4 * 1024), true)
                 .validate()
                 .is_err()
         );

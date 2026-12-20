@@ -519,7 +519,7 @@ fn citation_generation_saves_links_and_warning_after_a_completed_checkpoint_resu
         let (spec, _) = storage.fixed_job_input(&job.id).unwrap();
         assert_eq!(
             spec.parameters["generation"]["promptVersion"],
-            "citationIdsV7"
+            "citationIdsV8"
         );
         assert_eq!(job.total_units.unwrap() > 1, warnings);
         claim(&storage, &job);
@@ -572,6 +572,79 @@ fn citation_generation_saves_links_and_warning_after_a_completed_checkpoint_resu
         assert_eq!(proof.publication_state, "markdown");
         // Missing citations are kept in the checkpoint and not reported to the user.
         assert!(proof.warnings.is_empty());
+    }
+}
+
+#[test]
+fn generation_without_citations_sends_no_ids_and_saves_a_document_without_markers() {
+    for long in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let storage = Storage::open(root.path().into()).unwrap();
+        let req = request(&storage, long);
+        let mut prompts = storage.minutes_prompt_preferences().unwrap().payload;
+        // 引用の指示を書き残していても、マーカーは保存しない。
+        prompts.extract_prompt = "CUSTOM_CITATION_EXTRACT 表にしてください。".into();
+        prompts.citations = false;
+        storage
+            .save_minutes_prompt_preferences(0, prompts.clone())
+            .unwrap();
+        let job = markdown_job::enqueue_synthetic_citations(
+            &storage,
+            req.clone(),
+            engine(root.path(), "no_citations"),
+            None,
+        )
+        .unwrap();
+        let (spec, _) = storage.fixed_job_input(&job.id).unwrap();
+        assert_eq!(
+            spec.parameters["generation"]["promptVersion"],
+            "noCitationsV8"
+        );
+        assert_eq!(job.total_units.unwrap() > 1, long);
+        // 開始後に設定を変えても、このジョブは固定した選択のまま。
+        prompts.citations = true;
+        storage.save_minutes_prompt_preferences(1, prompts).unwrap();
+        claim(&storage, &job);
+        let result = process(
+            &storage,
+            &job.id,
+            &mon_storage::storage::test_support::never_cancelled,
+            &|j| {
+                if j.state == "running" && Some(j.completed_units) == j.total_units {
+                    storage.request_job_pause(&job.id, "user").unwrap();
+                }
+            },
+        )
+        .unwrap();
+        assert!(result.is_none());
+        let model_calls = calls(root.path());
+        drop(storage);
+
+        let storage = Storage::open(root.path().into()).unwrap();
+        storage.resume_job(&job.id).unwrap();
+        claim(&storage, &job);
+        assert!(process(
+            &storage,
+            &job.id,
+            &mon_storage::storage::test_support::never_cancelled,
+            &|_| {}
+        )
+        .unwrap()
+        .is_some());
+        assert_eq!(calls(root.path()), model_calls);
+        let saved = storage
+            .get_minutes_markdown(&req.meeting_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            saved.markdown,
+            "# 点検会議\n\n確認しました。\n\n- 実施します。"
+        );
+        assert!(storage
+            .notification_output(&job.id)
+            .unwrap()
+            .warnings
+            .is_empty());
     }
 }
 
