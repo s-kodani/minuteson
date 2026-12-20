@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 
 test("analysis polling resolves read failures without hiding action or native flow errors",()=>{
   const panel=readFileSync(new URL("../src/analysis.tsx",import.meta.url),"utf8");
-  assert.match(panel,/\[refreshError, setRefreshError\] = useState\(""\)/);
+  assert.match(panel,/\[refreshError, setRefreshError\] = useStableState\(""\)/);
   assert.match(panel,/observeInvalidations\(\{/);
   assert.match(panel,/setRefreshError\(""\);/);
   assert.match(panel,/error: cause => \{ if \(!disposed\) setRefreshError\(String\(cause\)\); \}/);

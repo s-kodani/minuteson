@@ -11,13 +11,14 @@ import { jobProgress } from "./operation-progress-state";
 import { minutesAdmissions, minutesProgressId } from "./minutes-generation-admission";
 import { transcriptionAdmissions, type AnalysisPreparation } from "./transcription-admission";
 import { browserRecoveryFocus } from "./snapshot-browser";
+import { useStableState } from "./stable-state";
 
 /** One main-window owner, independent of the selected meeting or workspace.
  * Events invalidate authoritative reads; no event can publish a success. */
 export function JobNotifications({ locked, onOpen }: { locked: boolean; onOpen: (meetingId: string) => Promise<void> }) {
   const localPreparations=useSyncExternalStore(transcriptionAdmissions.subscribe,transcriptionAdmissions.getSnapshot);
-  const [nativePreparations,setNativePreparations]=useState<AnalysisPreparation[]>([]);
-  const [progressJobs, setProgressJobs] = useState<NotificationJob[]>([]);
+  const [nativePreparations,setNativePreparations]=useStableState<AnalysisPreparation[]>([]);
+  const [progressJobs, setProgressJobs] = useStableState<NotificationJob[]>([]);
   const preparations=new Map(localPreparations.map(p=>[p.meetingId,p]));
   for(const p of nativePreparations) {
     const local=preparations.get(p.meetingId);
@@ -74,12 +75,12 @@ export function JobNotifications({ locked, onOpen }: { locked: boolean; onOpen: 
     completed: null, total: null, detail: "受付結果を確認しています。ほかの画面も操作できます。",
   }));
   const [tracker] = useState(() => new JobNotificationTracker(Date.now()));
-  const [notices, setNotices] = useState(new Map<string, JobNotice | null>());
-  const [issues, setIssues] = useState<NotificationJob[]>([]);
-  const [jobReadError, setJobReadError] = useState<string | null>(null);
+  const [notices, setNotices] = useStableState(new Map<string, JobNotice | null>());
+  const [issues, setIssues] = useStableState<NotificationJob[]>([]);
+  const [jobReadError, setJobReadError] = useStableState<string | null>(null);
   usePublishJobReadStatus(jobReadError);
-  const [runtime, setRuntime] = useState(new Map<string, MinutesRuntimeState>());
-  const [diarizationRuntime, setDiarizationRuntime] = useState(new Map<string, DiarizationRuntime>());
+  const [runtime, setRuntime] = useStableState(new Map<string, MinutesRuntimeState>());
+  const [diarizationRuntime, setDiarizationRuntime] = useStableState(new Map<string, DiarizationRuntime>());
   const retried = new Set(progressJobs.map(job => job.retryOfJobId));
   const acceptedJobs = admissions.flatMap(item => item.job ? [{ ...item.job, meetingTitle: item.meetingTitle, analysisOperation: null }] : []);
   usePublishProgress("analysis-jobs", [...preparing, ...[...progressJobs, ...acceptedJobs].filter(job => !retried.has(job.id)).map(job => {
@@ -91,8 +92,8 @@ export function JobNotifications({ locked, onOpen }: { locked: boolean; onOpen: 
     const startedAtMs = job.analysisOperation ? transcriptionAdmissions.flowStarts.get(job.analysisOperation.id) ?? job.analysisOperation.startedAtMs : progress.startedAtMs;
     return diarizationRuntimeProgress(job, { ...progress, startedAtMs }, diarizationRuntime.get(job.id));
   })]);
-  const [workerError, setWorkerError] = useState("");
-  const [reading, setReading] = useState(false);
+  const [workerError, setWorkerError] = useStableState("");
+  const [reading, setReading] = useStableState(false);
   const guard = useRef({ locked, onOpen }); guard.current = { locked, onOpen };
   const refreshRef = useRef<() => Promise<void>>(async () => {});
   const open = async (id: string) => { if (!guard.current.locked) await guard.current.onOpen(id); };
@@ -112,10 +113,13 @@ export function JobNotifications({ locked, onOpen }: { locked: boolean; onOpen: 
         return next;
       });
     };
+    // 「読み込み中」は解析ワーカーの通知のボタンにしか使わない。通知がないときは state を更新しない。
+    let readingNow = false, workerFailed = false;
+    const markReading = (value: boolean) => { readingNow = value; if (workerFailed) setReading(value); };
     const refresh = (): Promise<void> => {
       if (disposed) return Promise.resolve();
       if (inFlight) { again = true; return inFlight; }
-      setReading(true);
+      markReading(true);
       inFlight = (async () => {
         do {
           again = false;
@@ -164,7 +168,7 @@ export function JobNotifications({ locked, onOpen }: { locked: boolean; onOpen: 
             if (!disposed) setJobReadError(proofError);
           } catch (cause) { if (!disposed) setJobReadError(String(cause)); }
         } while (again && !disposed);
-      })().finally(() => { inFlight = null; if (!disposed) setReading(false); });
+      })().finally(() => { inFlight = null; if (!disposed) markReading(false); });
       return inFlight;
     };
     refreshRef.current = refresh;
@@ -199,7 +203,7 @@ export function JobNotifications({ locked, onOpen }: { locked: boolean; onOpen: 
       });
     }).then(stop => { if (disposed) stop(); else stops.push(stop); }).catch(() => {});
     void listen<unknown>("analysis-worker-error", event => {
-      if (!disposed) { setWorkerError(typeof event.payload === "string" && event.payload ? event.payload : "解析ワーカーから異常の通知がありました。再起動後にジョブ状態を確認してください。"); void refresh(); }
+      if (!disposed) { workerFailed = true; setReading(readingNow); setWorkerError(typeof event.payload === "string" && event.payload ? event.payload : "解析ワーカーから異常の通知がありました。再起動後にジョブ状態を確認してください。"); void refresh(); }
     }).then(stop => { if (disposed) stop(); else { stops.push(stop); void refresh(); } }).catch(() => {});
     return () => { disposed = true; window.clearInterval(timer); stops.forEach(stop => stop()); refreshRef.current = async () => {}; };
   }, [tracker]);

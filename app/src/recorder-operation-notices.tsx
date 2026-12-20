@@ -3,11 +3,12 @@ import { listen } from "@tauri-apps/api/event";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { ToastNotice } from "./toast";
 import { emptyOperations, mergeOperations, operationNames, relayOperation, type OperationSnapshot, type OperationSource } from "./recorder-operation-state";
+import { useStableState } from "./stable-state";
 
 const bridge = { read: () => invoke("get_recorder_operation_notices"), publish: (source: OperationSource, expectedRevision: number, message: string | null) => invoke("publish_recorder_operation_notice", { source, expectedRevision, message }) };
 const Context = createContext<{ snapshot: OperationSnapshot; error: string; refresh: () => Promise<void>; accept: (value: unknown) => void } | null>(null);
 export function RecorderOperationProvider({ children }: { children: ReactNode }) {
-  const [snapshot, setSnapshot] = useState(emptyOperations), [error, setError] = useState("");
+  const [snapshot, setSnapshot] = useStableState(emptyOperations), [error, setError] = useStableState("");
   const current = useRef(snapshot), read = useRef<() => Promise<void>>(async () => {});
   const accept = (value: unknown) => { const next = mergeOperations(current.current, value); current.current = next; setSnapshot(next); };
   const acceptRef = useRef(accept); acceptRef.current = accept;

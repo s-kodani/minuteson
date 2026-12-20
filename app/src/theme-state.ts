@@ -1,3 +1,5 @@
+import { unchanged } from "./same-data.ts";
+
 export type ThemePreference = "system" | "light" | "dark";
 export type ResolvedTheme = "light" | "dark";
 export type ColorTheme = "monochrome" | "purple";
@@ -33,7 +35,7 @@ export class ThemeController {
   constructor(bridge: ThemeBridge) { this.bridge = bridge; }
   getSnapshot = (): ThemeState => this.value;
   subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => this.listeners.delete(listener); };
-  private update(patch: Partial<ThemeState>) { this.value = { ...this.value, ...patch }; for (const listener of this.listeners) listener(); }
+  private update(patch: Partial<ThemeState>) { if (unchanged(this.value, patch)) return; this.value = { ...this.value, ...patch }; for (const listener of this.listeners) listener(); }
   private notify(message: string, level: ThemeNotice["level"]) { this.update({ notice: { id: ++this.noticeId, message, level } }); }
   clearNotice = (id: number) => { if (this.value.notice?.id === id) this.update({ notice: null }); };
   private requestedMatches(payload: UiPreferencesPayload) {

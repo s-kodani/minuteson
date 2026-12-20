@@ -1,12 +1,13 @@
 import {invoke,isTauri} from "./ipc.ts";
-import {useEffect,useState} from "react";
+import {useEffect} from "react";
 import {checkedMicrophoneSelectionStatus,microphoneFallbackMessage,type MicrophoneSelectionStatus} from "./microphone-selection-state";
 import {toasts} from "./toast";
 import {toastKey} from "./toast-state";
 import {runWhileVisible} from "./page-visibility";
+import { useStableState } from "./stable-state";
 
 export function useRecordingMicrophoneSelection(owner:string|null):MicrophoneSelectionStatus|null{
-  const [status,setStatus]=useState<MicrophoneSelectionStatus|null>(null);
+  const [status,setStatus]=useStableState<MicrophoneSelectionStatus|null>(null);
   useEffect(()=>{
     setStatus(null);
     if(!owner||!isTauri())return;

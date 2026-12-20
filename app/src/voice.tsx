@@ -14,12 +14,13 @@ import type {AnalysisJob} from "./analysis-state";
 import "./voice.css";
 import {OperationProgressBar} from "./operation-progress";
 import {jobProgress} from "./operation-progress-state";
+import { useStableState } from "./stable-state";
 
 type VoiceJob=AnalysisJob&{operationId:string};
 export function VoicePanel({meetingId,speakers,revision,locked,beforeOperation,onChanged,onPlay}:{meetingId:string;speakers:Speaker[];revision:string;locked:boolean;beforeOperation:()=>Promise<void>;onChanged:()=>Promise<void>;onPlay:(window:VoiceWindow)=>Promise<void>}){
-  const [open,setOpen]=useState(false),[context,setContext]=useState<VoiceContext|null>(null),[error,setError]=useState(""),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
+  const [open,setOpen]=useState(false),[context,setContext]=useState<VoiceContext|null>(null),[error,setError]=useStableState(""),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
   const [enrolling,setEnrolling]=useState<string|null>(null),[name,setName]=useState(""),[person,setPerson]=useState("");
-  const [jobs,setJobs]=useState<VoiceJob[]>([]);
+  const [jobs,setJobs]=useStableState<VoiceJob[]>([]);
   const [selected,setSelected]=useState<string[]>([]),[page,setPage]=useState(0),[needsReview,setNeedsReview]=useState(false),[refreshing,setRefreshing]=useState(false);
   const selection=useRef(selected);selection.current=selected;
   const enrollingRef=useRef(enrolling);enrollingRef.current=enrolling;

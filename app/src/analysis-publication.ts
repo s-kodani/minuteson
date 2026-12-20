@@ -1,6 +1,6 @@
 import { invoke, isTauri } from "./ipc.ts";
 import { listen } from "@tauri-apps/api/event";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import type { AnalysisFlow } from "./analysis-flow-state";
 import { SavedEditsCancelled } from "./confirmed-action";
 import { confirmations, useActionConfirmation } from "./confirmation-service";
@@ -8,12 +8,13 @@ import { publishWithReplacementConfirmation, type Publication } from "./transcri
 import { toasts } from "./toast";
 import { toastKey } from "./toast-state";
 import { backgroundReadFailure } from "./background-read-failure";
+import { useStableState } from "./stable-state";
 
 /** Publication is coordinated even when another meeting is open. A changed
  * draft asks for consent and keeps the completed result available on cancel.
  */
 export function useAnalysisPublication(locked: boolean, saveThenAct: (action: () => Promise<void>) => Promise<void | "cancelled">) {
-  const [readStatus, setReadStatus] = useState("");
+  const [readStatus, setReadStatus] = useStableState("");
   const confirm = useActionConfirmation(false);
   const live = useRef({ locked, saveThenAct, confirm }); live.current = { locked, saveThenAct, confirm };
   const request = useRef<(flow: AnalysisFlow) => Promise<void>>(async () => {});

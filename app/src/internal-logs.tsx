@@ -6,6 +6,7 @@ import { invoke, isTauri } from "./ipc.ts";
 import { copyLogText, logCategories, logElapsed, logStates, mergeLogEntries, type InternalLogEntry, type InternalLogFilter, type InternalLogPage } from "./internal-logs-state";
 import { IconButton } from "./action-icon";
 import "./internal-logs.css";
+import { useStableState } from "./stable-state";
 
 type Mode = "initial" | "newer" | "older";
 const levels: Record<string, string> = { info: "情報", warn: "警告", error: "エラー", raw: "生ログ" };
@@ -37,12 +38,12 @@ export const InternalLogs = memo(function InternalLogs() {
   const [kind, setKind] = useState<"process" | "engine">("process");
   const [category, setCategory] = useState(""), [level, setLevel] = useState(""), [relatedId, setRelatedId] = useState(""), [text, setText] = useState("");
   const [from, setFrom] = useState(""), [to, setTo] = useState("");
-  const [entries, setEntries] = useState<InternalLogEntry[]>([]);
+  const [entries, setEntries] = useStableState<InternalLogEntry[]>([]);
   const [paused, setPaused] = useState(false), [following, setFollowing] = useState(true);
-  const [loading, setLoading] = useState(true), [error, setError] = useState(""), [copyStatus, setCopyStatus] = useState<{message:string;level:"success"|"error";eventId:string}|null>(null);
-  const [pageStatus, setPageStatus] = useState<InternalLogPage["status"] | null>(null);
-  const [hasOlder, setHasOlder] = useState(false), [gap, setGap] = useState(false), [trimmed, setTrimmed] = useState(false);
-  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [loading, setLoading] = useStableState(true), [error, setError] = useStableState(""), [copyStatus, setCopyStatus] = useState<{message:string;level:"success"|"error";eventId:string}|null>(null);
+  const [pageStatus, setPageStatus] = useStableState<InternalLogPage["status"] | null>(null);
+  const [hasOlder, setHasOlder] = useStableState(false), [gap, setGap] = useStableState(false), [trimmed, setTrimmed] = useStableState(false);
+  const [loadingOlder, setLoadingOlder] = useStableState(false);
   const pausedRef = useRef(paused), followingRef = useRef(following), scroll = useRef<HTMLDivElement>(null);
   const failedMode = useRef<Mode | null>(null);
   const topArmed = useRef(true);
