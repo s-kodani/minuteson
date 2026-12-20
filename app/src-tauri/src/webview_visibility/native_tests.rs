@@ -177,11 +177,12 @@ fn every_way_of_hiding_and_showing_the_main_window_reaches_the_webview() {
     expect(&mut app, &main, true, "supervisor restore");
 
     // 隠れたままなら目標が下がり、戻すと通常になる。ページのスクリプトは動き続ける。
+    // 1 回目は見張りの復帰の直後。外からの表示は tao の記録に残らないので、製品の収納の関数を使う。
     for minimize in [false, true] {
         if minimize {
             main.minimize().unwrap();
         } else {
-            main.hide().unwrap();
+            crate::residency::hide_main(&main).unwrap();
         }
         pump(&mut app, Duration::from_millis(u64::from(LOW_AFTER_MS) * 3));
         assert!(
