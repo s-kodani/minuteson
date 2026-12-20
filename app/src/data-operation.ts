@@ -2,11 +2,12 @@ import { invoke, isTauri } from "./ipc.ts";
 import { listen } from "@tauri-apps/api/event";
 import { observeSnapshots } from "./snapshot-resource";
 import { browserFocus, browserSchedule } from "./snapshot-browser";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { assertDataJobs, type DataJob, assertDataAvailability, acceptDataSnapshot, checkedStorageWriteState, type DataAvailability, type DataSnapshot, type StorageWriteState } from "./data-operation-state";
 import { assertDeletionListing, type DeletionListing } from "./deletion-state";
 import { assertModelBodyDeletionListing, type ModelBodyDeletionListing } from "./model-deletion-operation-state";
 import { assertAudioDeletionListing, type AudioDeletionListing } from "./audio-deletion-operation-state";
+import { keepSame } from "./same-data";
 
 async function readDeletionList<T>(supported: boolean, command: string, validate: (value: T) => void) {
   if (!supported) return { listing: null, error: "" };
@@ -30,7 +31,7 @@ export function useDataOperation() {
     const epoch = ++writeRead.current;
     try {
       const value = checkedStorageWriteState(await invoke("get_storage_write_state"));
-      if (epoch === writeRead.current) { setWriteState(value); setWriteStateError(""); }
+      if (epoch === writeRead.current) { setWriteState(previous => keepSame(previous, value)); setWriteStateError(""); }
     } catch (cause) {
       if (epoch === writeRead.current) { setWriteState(null); setWriteStateError(String(cause)); }
     }
@@ -40,7 +41,7 @@ export function useDataOperation() {
   const jobsRead = useRef(0);
   const refreshJobs = async () => {
     const generation = ++jobsRead.current;
-    try { const rows: unknown = await invoke("list_data_jobs"); assertDataJobs(rows); if (generation === jobsRead.current) { setJobs(rows); setJobsError(""); } }
+    try { const rows: unknown = await invoke("list_data_jobs"); assertDataJobs(rows); if (generation === jobsRead.current) { setJobs(previous => keepSame(previous, rows)); setJobsError(""); } }
     catch (cause) { if (generation === jobsRead.current) setJobsError(String(cause)); }
   };
   const dismissJob = async (token: string) => { jobsRead.current++; await invoke("dismiss_data_job", { token }); await refreshJobs(); };
@@ -73,14 +74,14 @@ export function useDataOperation() {
       const audioSupported = Object.hasOwn(next, "audioDeletionPreview");
       const currentRead = () => epoch === readEpoch.current && current.current?.revision === next.revision;
       const fetchList = <T,>(key: keyof typeof listingErrors, enabled: boolean, command: string,
-        validate: (value: T) => void, setListing: (listing: T | null) => void) => {
+        validate: (value: T) => void, setListing: Dispatch<SetStateAction<T | null>>) => {
         const pending = pendingLists.current;
         if (pending.has(key)) return;
         pending.add(key);
         void readDeletionList<T>(enabled, command, validate).then(result => {
           if (pending !== pendingLists.current || current.current?.revision !== next.revision) return;
-          setListing(result.listing);
-          setListingErrors(previous => ({ ...previous, [key]: result.error }));
+          setListing(previous => keepSame(previous, result.listing));
+          setListingErrors(previous => keepSame(previous, { ...previous, [key]: result.error }));
         }).finally(() => { pending.delete(key); });
       };
       if (currentRead()) {
@@ -91,7 +92,7 @@ export function useDataOperation() {
       }
       const value = await invoke<DataAvailability>("get_data_operation_availability");
       assertDataAvailability(value);
-      if (currentRead()) { setAvailability(value); setConnected(true); setError(""); }
+      if (currentRead()) { setAvailability(previous => keepSame(previous, value)); setConnected(true); setError(""); }
     } catch (cause) {
       if (epoch === readEpoch.current) { setAvailability(null); setConnected(false); setError(String(cause)); }
       throw cause;

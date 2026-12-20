@@ -27,8 +27,9 @@ export class Admissions {
     if(changed)this.publish();
   }
   observe(rows:{meetingId:string;createdAt?:number;kind:string;operationId?:string;analysisOperation?:{id:string}|null}[]){
-    for(const p of this.items.values())if(rows.some(j=>j.meetingId===p.meetingId&&j.kind===(p.kind??"transcription")&&(j.analysisOperation?.id===p.operationId || j.operationId===`flow:${p.operationId}:${p.kind??"transcription"}`)))this.items.delete(p.meetingId);
-    this.publish();
+    let changed=false;
+    for(const p of this.items.values())if(rows.some(j=>j.meetingId===p.meetingId&&j.kind===(p.kind??"transcription")&&(j.analysisOperation?.id===p.operationId || j.operationId===`flow:${p.operationId}:${p.kind??"transcription"}`))){this.items.delete(p.meetingId);changed=true;}
+    if(changed)this.publish();
   }
 }
 export const transcriptionAdmissions=new Admissions();

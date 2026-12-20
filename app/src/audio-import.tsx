@@ -16,6 +16,7 @@ import { useEffect,useId,useLayoutEffect,useRef,useState,type PointerEvent as Re
 import { createPortal } from "react-dom";
 import "./audio-import.css";
 import { acceptImport,bytesLabel,canStartImport,droppedAudio,importLabel,type ImportSnapshot } from "./import-state";
+import { sameData } from "./same-data";
 import { formatElapsed } from "./session";
 import { OperationProgressBar, usePublishProgress } from "./operation-progress";
 import { importProgress } from "./operation-progress-state";
@@ -97,6 +98,7 @@ export function AudioImportPanel({locked,recordingActive,visible,overlayHost,mod
   const ownDialog=useRef<HTMLDialogElement>(null),dialog=scope?.dialog??ownDialog,opener=useRef<HTMLElement|null>(null);
   const snapshotRef=useRef(snapshot),selectRef=useRef<(path:string|null)=>Promise<void>>(async()=>{});
   const inputSource = useRef({ token: null as string | null, ready: false });
+  const accepted=useRef(0);
   const delivered=useRef<string|null>(null),mounted=useRef(true), selecting=useRef(false);
   const [openFailed,setOpenFailed]=useState(false);
   const lastProgress = importProgress(snapshot);
@@ -107,7 +109,9 @@ export function AudioImportPanel({locked,recordingActive,visible,overlayHost,mod
   const accept=(next:ImportSnapshot)=>{
     const value=acceptImport(snapshotRef.current,next);
     if (value !== next) return;
-    snapshotRef.current=value; setSnapshot(value);
+    accepted.current++;
+    // 同じ内容の照会結果では参照を保ち、再描画しない。
+    if (!sameData(snapshotRef.current, value)) { snapshotRef.current=value; setSnapshot(value); }
     const source = inputSource.current;
     const newInspection = value.phase === "inspecting" && source.token !== value.token;
     const newSelection = value.phase === "ready" && (source.token !== value.token || !source.ready);
@@ -134,12 +138,12 @@ export function AudioImportPanel({locked,recordingActive,visible,overlayHost,mod
     };
     const observation = observeSnapshots<ImportSnapshot>({
       read: async () => {
-        const prior = snapshotRef.current;
+        const prior = accepted.current;
         try {
           const value = await invoke<ImportSnapshot>("get_audio_import");
           if (!disposed) acceptObserved(value);
         } catch (cause) {
-          if (prior === snapshotRef.current) throw cause;
+          if (prior === accepted.current) throw cause;
         }
       },
       subscribe: read => listen<ImportSnapshot>("audio-import-changed", event => read(event.payload)),

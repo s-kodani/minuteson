@@ -10,6 +10,8 @@ import { displayNativePathsInText } from "./native-path";
 
 // Sonner shows new events; the menu retains their history separately.
 export const toasts = new ToastController();
+// 配列を描画のたびに作ると、sonner が keydown の監視を毎回張り直す。
+const noHotkey: string[] = [];
 const labels: Record<ToastLevel, string> = { success: "成功", info: "情報", warning: "注意", error: "エラー" };
 const icons: Record<ToastLevel, string> = { success: "✓", info: "ⓘ", warning: "⚠", error: "!" };
 
@@ -241,7 +243,7 @@ export function ToastHost({ docked = false }: { docked?: boolean }) {
     onFocusCapture={() => { setFocused(true); pauseStack("focus", true); }}
     onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) { setFocused(false); pauseStack("focus", false); } }}>
     <Toaster id={notificationPresenterId} position="top-right" visibleToasts={3} gap={12}
-      expand={focused} hotkey={[]}
+      expand={focused} hotkey={noHotkey}
       customAriaLabel="通知（Option + Tで移動）" className="mon-notification-stack"
       offset={{ top: `${top}px`, right: "16px" }} mobileOffset={{ top: `${top}px`, right: "16px" }}
       style={{ "--width": "min(380px, calc(100vw - 96px))" } as CSSProperties} />

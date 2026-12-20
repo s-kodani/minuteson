@@ -1,3 +1,4 @@
+import {unchanged} from "./same-data.ts";
 import {checkedCaptureTest,checkedCaptureTestRequest,reconcileCaptureTest,type CaptureTestRequest,type CaptureTestSnapshot} from "./capture-test-state.ts";
 export interface CaptureTestBridge{
   read():Promise<unknown|null>;start(request:CaptureTestRequest):Promise<unknown>;
@@ -15,7 +16,7 @@ export class CaptureTestClient{
   constructor(bridge:CaptureTestBridge){this.bridge=bridge;}
   getSnapshot=()=>this.view;
   subscribe=(listener:()=>void)=>{this.listeners.add(listener);return()=>{this.listeners.delete(listener);};};
-  private change(patch:Partial<CaptureTestView>){this.view={...this.view,...patch};for(const listener of this.listeners)listener();}
+  private change(patch:Partial<CaptureTestView>){if(unchanged(this.view,patch))return;this.view={...this.view,...patch};for(const listener of this.listeners)listener();}
   private accept(value:unknown):CaptureTestSnapshot{
     const expected=this.view.pending??this.view.snapshot;
     const next=expected?reconcileCaptureTest(this.view.snapshot,value,expected):checkedCaptureTest(value);

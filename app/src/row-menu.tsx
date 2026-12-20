@@ -63,8 +63,9 @@ export function RowMenu({ label, disabled, onOpenChange, children }: { label: st
     };
   }, [open, disabled]);
   useLayoutEffect(() => {
-    const menu = popup.current;
-    if (open && menu?.matches(":popover-open") && [menu, document.body].includes(document.activeElement as HTMLElement)) {
+    const menu = popup.current, active = document.activeElement as HTMLElement;
+    // 無効になった項目からのフォーカス移動は描画の後なので、次の描画を待たずにここで移す。
+    if (open && menu?.matches(":popover-open") && ([menu, document.body].includes(active) || menu.contains(active) && active.matches(":disabled"))) {
       menu.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
     }
   });

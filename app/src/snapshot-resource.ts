@@ -1,3 +1,5 @@
+import { sameData } from "./same-data.ts";
+
 export interface SnapshotResourceState<T> {
   snapshot: T | null;
   connected: boolean;
@@ -39,6 +41,8 @@ export class SnapshotResource<T> {
     };
   };
   private publish(state: SnapshotResourceState<T>) {
+    // 同じ内容の照会結果では参照を保ち、購読側を再描画させない。
+    if (sameData(this.state, state)) return;
     this.state = state;
     this.listeners.forEach(listener => listener());
   }

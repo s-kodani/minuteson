@@ -23,12 +23,15 @@ export function checkedOperations(input: unknown): OperationSnapshot {
 }
 export function mergeOperations(prior: OperationSnapshot, value: unknown): OperationSnapshot {
   const next = checkedOperations(value);
-  return { schemaVersion: 1, entries: prior.entries.map((old, index) => {
+  const entries = prior.entries.map((old, index) => {
     const entry = next.entries[index];
     if (entry.revision < old.revision) return old;
-    if (entry.revision === old.revision && JSON.stringify(old) !== JSON.stringify(entry)) throw Error("同じ版の録音操作通知が矛盾しています");
-    return entry;
-  }) };
+    if (entry.revision > old.revision) return entry;
+    if (JSON.stringify(old) !== JSON.stringify(entry)) throw Error("同じ版の録音操作通知が矛盾しています");
+    return old;
+  });
+  // 何も変わらない照会では前の参照を返し、画面を再描画させない。
+  return entries.every((entry, index) => entry === prior.entries[index]) ? prior : { schemaVersion: 1, entries };
 }
 export interface OperationBridge {
   read: () => Promise<unknown>;

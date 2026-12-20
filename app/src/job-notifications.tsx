@@ -11,6 +11,7 @@ import { jobProgress } from "./operation-progress-state";
 import { minutesAdmissions, minutesProgressId } from "./minutes-generation-admission";
 import { transcriptionAdmissions, type AnalysisPreparation } from "./transcription-admission";
 import { browserRecoveryFocus } from "./snapshot-browser";
+import { keepSame } from "./same-data";
 
 /** One main-window owner, independent of the selected meeting or workspace.
  * Events invalidate authoritative reads; no event can publish a success. */
@@ -46,7 +47,7 @@ export function JobNotifications({ locked, onOpen }: { locked: boolean; onOpen: 
           return p;
         });
         transcriptionAdmissions.observePreparations(accepted,readStartedAt);
-        setNativePreparations(accepted);
+        setNativePreparations(previous=>keepSame(previous,accepted));
       }
     }catch{/* The authoritative job read reports connectivity errors. */}finally{reading=false;}};
     void refresh();const timer=window.setInterval(()=>void refresh(),1000);
@@ -109,13 +110,16 @@ export function JobNotifications({ locked, onOpen }: { locked: boolean; onOpen: 
         // dismissed toast alone never removes the retained cause below.
         for (const [key, value] of next) if (value && (groups && !groups.has(jobGroup(value.job)) || value.topic === "issue" && issueGroups && !issueGroups.has(jobGroup(value.job)))) next.set(key, null);
         for (const event of events) next.set(JSON.stringify([jobGroup(event.job), event.topic]), event);
-        return next;
+        return keepSame(prior, next);
       });
     };
+    // 「読み込み中」は解析ワーカーの通知のボタンにしか使わない。通知がないときは state を更新しない。
+    let readingNow = false, workerFailed = false;
+    const markReading = (value: boolean) => { readingNow = value; if (workerFailed) setReading(value); };
     const refresh = (): Promise<void> => {
       if (disposed) return Promise.resolve();
       if (inFlight) { again = true; return inFlight; }
-      setReading(true);
+      markReading(true);
       inFlight = (async () => {
         do {
           again = false;
@@ -124,7 +128,7 @@ export function JobNotifications({ locked, onOpen }: { locked: boolean; onOpen: 
             if (disposed) return;
             const state = tracker.ingest(rows);
             transcriptionAdmissions.observe(rows as NotificationJob[]);
-            setProgressJobs(state.jobs);
+            setProgressJobs(previous => keepSame(previous, state.jobs));
             setRuntime(prior => {
               const next = new Map(prior);
               for (const job of state.jobs) if (job.kind === "minutes_generation") {
@@ -136,11 +140,11 @@ export function JobNotifications({ locked, onOpen }: { locked: boolean; onOpen: 
                 if (next.size <= 128) break;
                 next.delete(id);
               }
-              return next;
+              return keepSame(prior, next);
             });
-            setDiarizationRuntime(prior => new Map([...prior].filter(([id, value]) => state.jobs.some(job => job.id === id && job.state === "running" && job.attempt === value.attempt && job.specHash === value.specHash && job.completedUnits <= value.unitIndex))));
+            setDiarizationRuntime(prior => keepSame(prior, new Map([...prior].filter(([id, value]) => state.jobs.some(job => job.id === id && job.state === "running" && job.attempt === value.attempt && job.specHash === value.specHash && job.completedUnits <= value.unitIndex)))));
             setJobReadError("");
-            setIssues(state.issues);
+            setIssues(previous => keepSame(previous, state.issues));
             const groups = new Set((rows as NotificationJob[]).map(jobGroup));
             publish(state.events, groups, new Set(state.issues.map(jobGroup)));
             let proofError = "";
@@ -164,7 +168,7 @@ export function JobNotifications({ locked, onOpen }: { locked: boolean; onOpen: 
             if (!disposed) setJobReadError(proofError);
           } catch (cause) { if (!disposed) setJobReadError(String(cause)); }
         } while (again && !disposed);
-      })().finally(() => { inFlight = null; if (!disposed) setReading(false); });
+      })().finally(() => { inFlight = null; if (!disposed) markReading(false); });
       return inFlight;
     };
     refreshRef.current = refresh;
@@ -199,7 +203,7 @@ export function JobNotifications({ locked, onOpen }: { locked: boolean; onOpen: 
       });
     }).then(stop => { if (disposed) stop(); else stops.push(stop); }).catch(() => {});
     void listen<unknown>("analysis-worker-error", event => {
-      if (!disposed) { setWorkerError(typeof event.payload === "string" && event.payload ? event.payload : "解析ワーカーから異常の通知がありました。再起動後にジョブ状態を確認してください。"); void refresh(); }
+      if (!disposed) { workerFailed = true; setReading(readingNow); setWorkerError(typeof event.payload === "string" && event.payload ? event.payload : "解析ワーカーから異常の通知がありました。再起動後にジョブ状態を確認してください。"); void refresh(); }
     }).then(stop => { if (disposed) stop(); else { stops.push(stop); void refresh(); } }).catch(() => {});
     return () => { disposed = true; window.clearInterval(timer); stops.forEach(stop => stop()); refreshRef.current = async () => {}; };
   }, [tracker]);
