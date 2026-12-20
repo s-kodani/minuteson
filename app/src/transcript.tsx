@@ -446,6 +446,22 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
     },
   });
   const editingSpeaker = speakers.find(speaker => speaker.id === nameEditor?.id);
+  const speakerEditorOpen = !!nameEditor;
+  // 登録モーダルを閉じて見出しへ戻ったときの枠は、キーボードで操作したときだけ出す。
+  // WebKit は、マウスで閉じた後にスクリプトで戻したフォーカスも :focus-visible にするため、最後の操作を覚える。
+  useEffect(() => {
+    if (!speakerEditorOpen) return;
+    const root = document.documentElement;
+    const pointer = () => { root.dataset.speakerEditorInput = "pointer"; };
+    const key = (event: KeyboardEvent) => { if (!["Shift", "Control", "Alt", "Meta"].includes(event.key)) root.dataset.speakerEditorInput = "keyboard"; };
+    document.addEventListener("pointerdown", pointer, true);
+    document.addEventListener("keydown", key, true);
+    return () => {
+      document.removeEventListener("pointerdown", pointer, true);
+      document.removeEventListener("keydown", key, true);
+      delete root.dataset.speakerEditorInput;
+    };
+  }, [speakerEditorOpen]);
   // 話者のモーダルを開いたまま読み直したとき：名前を入力欄へ反映し、続けられないときは閉じる。
   useEffect(() => {
     if (!nameEditor || nameEditor.value !== nameEditor.initial) return;

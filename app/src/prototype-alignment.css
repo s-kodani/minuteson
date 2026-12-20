@@ -93,7 +93,7 @@ button:disabled { opacity:.5; }
 .speaker-name-dialog input { padding:10px 12px; border:1px solid var(--input-border); border-radius:8px; }
 .speaker-name-dialog .transcript-actions { justify-content:flex-end; }
 /* 使えない「声を登録」の代わりに見出しへ戻るため、枠はキーボードで操作したときだけ出す。 */
-.speaker-name-dialog h2:focus:not(:focus-visible) { outline:none; }
+.speaker-name-dialog h2:focus:not(:focus-visible), :root[data-speaker-editor-input=pointer] .speaker-name-dialog h2:focus { outline:none; }
 .transcript-body-edit { display:block; width:100%; padding:0; margin:0; border:0; border-radius:4px; background:transparent; color:var(--text); font:inherit; line-height:inherit; text-align:left; white-space:pre-wrap; user-select:text; }
 .transcript-body-edit:disabled { opacity:1; cursor:text; background:transparent; color:var(--text); }
 .transcript-body-edit:hover:not(:disabled) { background:var(--background); }
