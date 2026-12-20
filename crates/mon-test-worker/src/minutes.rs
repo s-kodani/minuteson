@@ -102,6 +102,17 @@ fn text_of(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_owned()
 }
 
+/// An extraction gets the creation prompt. A merge gets the product's merge
+/// instruction first and then the same creation prompt.
+fn starts_with_creation(system: &str, merge: bool, creation: &str) -> bool {
+    if merge {
+        system.starts_with("これは、長い会議を分けて作った議事録の下書き（drafts）を")
+            && system.contains(&format!("【議事録作成の指示】\n\n{creation}"))
+    } else {
+        system.starts_with(creation)
+    }
+}
+
 fn model(kind: &str, args: &[String]) -> Checked<String> {
     let base = Path::new(arg(args, "--model")?)
         .parent()
@@ -140,11 +151,11 @@ fn model(kind: &str, args: &[String]) -> Checked<String> {
             check!(system.contains("citationId") && system.contains("sourceCitationIds"));
             check!(system.contains("[[A2]]") && system.contains("{{A2}}"));
             if kind == "citation_warnings" {
-                check!(system.starts_with(if has("drafts") {
-                    "CUSTOM_CITATION_MERGE"
-                } else {
+                check!(starts_with_creation(
+                    &system,
+                    has("drafts"),
                     "CUSTOM_CITATION_EXTRACT"
-                }));
+                ));
             }
             let marker = |id: &str| format!("[[{id}]]");
             let ids = if has("utterances") {
@@ -170,13 +181,32 @@ fn model(kind: &str, args: &[String]) -> Checked<String> {
             }
             Ok(markdown(&text))
         }
+        "no_citations" => {
+            let system = system_text()?;
+            check!(starts_with_creation(
+                &system,
+                has("drafts"),
+                "CUSTOM_CITATION_EXTRACT"
+            ));
+            check!(!system.contains("citationId") && !system.contains("引用"));
+            check!(!system.contains("{{A") && !system.contains("[[A"));
+            check!(system.contains("partial=true") && system.contains("speakers"));
+            check!(utterances
+                .iter()
+                .all(|u| u.get("citationId").is_none() && u.get("audioLink").is_none()));
+            check!(!has("sourceLinks") && !has("sourceCitationIds"));
+            check!(!dumped.contains("{{A") && !dumped.contains("[[A"));
+            Ok(markdown(
+                "# 点検会議\n\n確認しました。{{A1}}[[A2]]\n\n- 実施します。{{A9999}}",
+            ))
+        }
         "custom" => {
             let system = system_text()?;
-            check!(system.starts_with(if has("drafts") {
-                "CUSTOM_MERGE_"
-            } else {
+            check!(starts_with_creation(
+                &system,
+                has("drafts"),
                 "CUSTOM_EXTRACT_"
-            }));
+            ));
             check!(!system.contains("簡潔") && !system.contains("500文字"));
             append(
                 &base.join("systems"),

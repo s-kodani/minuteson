@@ -32,8 +32,8 @@ test("speaker labels keep only the mock avatar background in dark mode", () => {
   assert.match(css,/\.speaker-label>span:not\(\.speaker-avatar\) \{ min-width:0; overflow-wrap:anywhere;/);
 });
 
-test("speaker heading leaves explicit space before the all-utterances filter", () => {
-  assert.match(source("prototype-alignment.css"), /\.speaker-heading \{[^}]*margin-bottom:16px;/);
+test("speaker tools leave explicit space before the all-utterances filter and wrap instead of squeezing", () => {
+  assert.match(source("prototype-alignment.css"), /\.speaker-tools \{[^}]*flex-wrap:wrap;[^}]*margin-bottom:12px;/);
 });
 
 

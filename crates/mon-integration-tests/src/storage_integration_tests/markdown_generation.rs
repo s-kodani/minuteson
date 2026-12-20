@@ -498,7 +498,6 @@ fn citation_generation_saves_links_and_warning_after_a_completed_checkpoint_resu
             let settings = storage.minutes_prompt_preferences().unwrap();
             let mut prompts = settings.payload;
             prompts.extract_prompt = "CUSTOM_CITATION_EXTRACT 表にしてください。".into();
-            prompts.merge_prompt = "CUSTOM_CITATION_MERGE 一つにまとめてください。".into();
             storage
                 .save_minutes_prompt_preferences(settings.lock_version, prompts)
                 .unwrap();
@@ -520,7 +519,7 @@ fn citation_generation_saves_links_and_warning_after_a_completed_checkpoint_resu
         let (spec, _) = storage.fixed_job_input(&job.id).unwrap();
         assert_eq!(
             spec.parameters["generation"]["promptVersion"],
-            "citationIdsV7"
+            "citationIdsV8"
         );
         assert_eq!(job.total_units.unwrap() > 1, warnings);
         claim(&storage, &job);
@@ -573,6 +572,79 @@ fn citation_generation_saves_links_and_warning_after_a_completed_checkpoint_resu
         assert_eq!(proof.publication_state, "markdown");
         // Missing citations are kept in the checkpoint and not reported to the user.
         assert!(proof.warnings.is_empty());
+    }
+}
+
+#[test]
+fn generation_without_citations_sends_no_ids_and_saves_a_document_without_markers() {
+    for long in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let storage = Storage::open(root.path().into()).unwrap();
+        let req = request(&storage, long);
+        let mut prompts = storage.minutes_prompt_preferences().unwrap().payload;
+        // 引用の指示を書き残していても、マーカーは保存しない。
+        prompts.extract_prompt = "CUSTOM_CITATION_EXTRACT 表にしてください。".into();
+        prompts.citations = false;
+        storage
+            .save_minutes_prompt_preferences(0, prompts.clone())
+            .unwrap();
+        let job = markdown_job::enqueue_synthetic_citations(
+            &storage,
+            req.clone(),
+            engine(root.path(), "no_citations"),
+            None,
+        )
+        .unwrap();
+        let (spec, _) = storage.fixed_job_input(&job.id).unwrap();
+        assert_eq!(
+            spec.parameters["generation"]["promptVersion"],
+            "noCitationsV8"
+        );
+        assert_eq!(job.total_units.unwrap() > 1, long);
+        // 開始後に設定を変えても、このジョブは固定した選択のまま。
+        prompts.citations = true;
+        storage.save_minutes_prompt_preferences(1, prompts).unwrap();
+        claim(&storage, &job);
+        let result = process(
+            &storage,
+            &job.id,
+            &mon_storage::storage::test_support::never_cancelled,
+            &|j| {
+                if j.state == "running" && Some(j.completed_units) == j.total_units {
+                    storage.request_job_pause(&job.id, "user").unwrap();
+                }
+            },
+        )
+        .unwrap();
+        assert!(result.is_none());
+        let model_calls = calls(root.path());
+        drop(storage);
+
+        let storage = Storage::open(root.path().into()).unwrap();
+        storage.resume_job(&job.id).unwrap();
+        claim(&storage, &job);
+        assert!(process(
+            &storage,
+            &job.id,
+            &mon_storage::storage::test_support::never_cancelled,
+            &|_| {}
+        )
+        .unwrap()
+        .is_some());
+        assert_eq!(calls(root.path()), model_calls);
+        let saved = storage
+            .get_minutes_markdown(&req.meeting_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            saved.markdown,
+            "# 点検会議\n\n確認しました。\n\n- 実施します。"
+        );
+        assert!(storage
+            .notification_output(&job.id)
+            .unwrap()
+            .warnings
+            .is_empty());
     }
 }
 
@@ -1226,20 +1298,24 @@ fn concise_summary_replays_after_final_checkpoint_and_never_caps_human_markdown(
 
 #[test]
 fn custom_prompts_are_frozen_for_admission_replay_resume_and_new_generation() {
-    use mon_storage::test_support::database::MinutesPromptPreferences;
     for long in [false, true] {
         let root = tempfile::tempdir().unwrap();
         let storage = Storage::open(root.path().into()).unwrap();
-        let custom = |suffix: &str| MinutesPromptPreferences {
-            schema_version: 1,
-            extract_prompt: format!("CUSTOM_EXTRACT_{suffix}"),
-            merge_prompt: format!("CUSTOM_MERGE_{suffix}"),
+        let base = storage.minutes_prompt_preferences().unwrap().payload;
+        let custom = |suffix: &str| {
+            let mut prompts = base.clone();
+            prompts.extract_prompt = format!("CUSTOM_EXTRACT_{suffix}");
+            prompts
         };
         storage
             .save_minutes_prompt_preferences(0, custom("A"))
             .unwrap();
         let req = request(&storage, long);
-        let engine = engine(root.path(), "custom");
+        // 統合の指示には作成用プロンプトも入る。2件の下書きを1回で読める枠にする。
+        let engine = LlamaConfig {
+            context_tokens: 10240,
+            ..engine(root.path(), "custom")
+        };
         let job =
             markdown_job::enqueue_synthetic_custom(&storage, req.clone(), engine.clone(), None)
                 .unwrap();
@@ -1252,6 +1328,12 @@ fn custom_prompts_are_frozen_for_admission_replay_resume_and_new_generation() {
             spec.parameters["generation"]["promptSnapshot"]["settingsLockVersion"],
             1
         );
+        // 統合の指示は、内部の指示に作成用プロンプトを続けた全文を固定する。
+        let merge = spec.parameters["generation"]["promptSnapshot"]["preferences"]["mergePrompt"]
+            .as_str()
+            .unwrap();
+        assert!(merge.starts_with("これは、長い会議を分けて作った議事録の下書き（drafts）を"));
+        assert!(merge.ends_with("【議事録作成の指示】\n\nCUSTOM_EXTRACT_A"));
         storage
             .save_minutes_prompt_preferences(1, custom("B"))
             .unwrap();
@@ -1302,7 +1384,7 @@ fn custom_prompts_are_frozen_for_admission_replay_resume_and_new_generation() {
         assert!(systems.contains("CUSTOM_EXTRACT_A"));
         assert!(!systems.contains("CUSTOM_EXTRACT_B"));
         if long {
-            assert!(systems.contains("CUSTOM_MERGE_A"));
+            assert!(systems.contains("【議事録作成の指示】\\n\\nCUSTOM_EXTRACT_A"));
         }
         let mut new_req = req.clone();
         new_req.operation_id = Uuid::new_v4().to_string();
@@ -1362,12 +1444,13 @@ fn custom_prompt_read_errors_and_oversized_instructions_never_enqueue() {
     let req = request(&storage, false);
     let engine = engine(root.path(), "custom");
     let mut prompts = storage.minutes_prompt_preferences().unwrap().payload;
-    prompts.merge_prompt = "あ".repeat(5000);
+    // 作成には収まり、内部の指示を加えた統合には収まらない長さ。
+    prompts.extract_prompt = "x".repeat(4600);
     storage.save_minutes_prompt_preferences(0, prompts).unwrap();
     assert!(
         markdown_job::enqueue_synthetic_custom(&storage, req.clone(), engine.clone(), None)
             .unwrap_err()
-            .contains("統合用プロンプトが長すぎ")
+            .contains("作成用プロンプトが長すぎ")
     );
     assert!(storage.list_jobs(&req.meeting_id).unwrap().is_empty());
     database::corrupt_minutes_prompt_preferences(&storage);
@@ -1382,7 +1465,6 @@ fn custom_retry_keeps_original_prompts_and_durable_output() {
     let storage = Storage::open(root.path().into()).unwrap();
     let mut prompts = storage.minutes_prompt_preferences().unwrap().payload;
     prompts.extract_prompt = "CUSTOM_EXTRACT_ORIGINAL".into();
-    prompts.merge_prompt = "CUSTOM_MERGE_ORIGINAL".into();
     storage
         .save_minutes_prompt_preferences(0, prompts.clone())
         .unwrap();

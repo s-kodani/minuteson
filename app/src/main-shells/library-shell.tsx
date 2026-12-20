@@ -49,7 +49,7 @@ export function LibraryPanels({
     {(openedSettings || settingsVisible) && <DeferredPanel visible={settingsVisible}>
       <ModelInspectionPanel {...model} visible={settingsVisible} locked={locked} />
     </DeferredPanel>}
-    {promptsVisible && <div className="page-heading heading-with-info"><h1>プロンプト</h1><InfoPopover label="プロンプト">議事録の作成・統合に使うプロンプトを管理します。</InfoPopover></div>}
+    {promptsVisible && <div className="page-heading heading-with-info"><h1>プロンプト</h1><InfoPopover label="プロンプト">議事録の作成に使うプロンプトを管理します。</InfoPopover></div>}
     {(openedPrompts || promptsVisible) && <DeferredPanel visible={promptsVisible}>
       <MinutesPromptSettings visible={promptsVisible} locked={locked} />
     </DeferredPanel>}

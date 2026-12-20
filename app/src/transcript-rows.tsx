@@ -1,14 +1,28 @@
-import { memo, type RefObject } from "react";
+import { memo, type ReactNode, type RefObject } from "react";
 import { IconButton } from "./action-icon";
 import { SpeakerLabels } from "./speaker-label";
 import { IdentificationBadge } from "./speaker-identification";
 import { appShortcut, overlayOpen } from "./keyboard";
 import { shouldOpenTranscriptBody, shouldOpenTranscriptBodyFromKey } from "./transcript-body-activation";
-import type { Speaker, Utterance } from "./transcript-state";
+import { searchHighlights, type Speaker, type Utterance } from "./transcript-state";
 
 export function timeLabel(microseconds: number): string {
   const seconds = Math.floor(microseconds / 1_000_000);
   return [Math.floor(seconds / 3600), Math.floor(seconds % 3600 / 60), seconds % 60].map(value => String(value).padStart(2, "0")).join(":");
+}
+
+// 検索語に当たる部分を <mark> で囲む。文字そのものは変えないので、選択とコピーは本文のまま。
+function highlighted(text: string, term: string): ReactNode {
+  const ranges = searchHighlights(text, term);
+  if (!ranges.length) return text;
+  const parts: ReactNode[] = [];
+  let done = 0;
+  for (const [start, end] of ranges) {
+    parts.push(text.slice(done, start), <mark key={start}>{text.slice(start, end)}</mark>);
+    done = end;
+  }
+  parts.push(text.slice(done));
+  return parts;
 }
 
 // The editor owns the current lock, audio owner and draft. Memoized rows call
@@ -27,12 +41,15 @@ type SharedProps = {
   separated?: boolean;
   meetingId: string; speakers: readonly Speaker[]; canPlay: boolean; editable: boolean;
   saveFailed: boolean; dirty: boolean; actions: RefObject<TranscriptRowActions>;
+  /** 本文で強調する検索語（searchTerm の形）。 */
+  searchTerm: string;
 };
 
-const TranscriptRow = memo(function TranscriptRow({ utterance, text, playing, meetingId, speakers, colorKeys, separated = true, canPlay, editable, saveFailed, dirty, actions }: SharedProps & {
+const TranscriptRow = memo(function TranscriptRow({ utterance, text, playing, meetingId, speakers, colorKeys, separated = true, canPlay, editable, saveFailed, dirty, actions, searchTerm }: SharedProps & {
   utterance: Utterance; text: string | undefined; playing: boolean;
 }) {
   const label = timeLabel(utterance.startUs);
+  const content = text === undefined ? highlighted(utterance.effectiveText, searchTerm) : null;
   return <article data-utterance-id={utterance.id} className={`utterance-row${playing ? " utterance-playing" : ""}`}
     aria-current={playing ? "true" : undefined} tabIndex={0} aria-label={`${label}の発言行`} aria-keyshortcuts="Space"
     onKeyDown={event => {
@@ -54,7 +71,7 @@ const TranscriptRow = memo(function TranscriptRow({ utterance, text, playing, me
         <button type="button" className="small-secondary" disabled={saveFailed || dirty} onClick={() => actions.current.cancelText(utterance.id)}>キャンセル</button></div>
     </div> : <div className="utterance-text">{editable ? <span role="button" className="transcript-body-edit" aria-label={label + "の発言を編集"} tabIndex={0}
       onKeyDown={event => { if (shouldOpenTranscriptBodyFromKey(event.nativeEvent)) { event.preventDefault(); actions.current.openText(utterance); } }}
-      onClick={event => { const body = event.currentTarget; if (shouldOpenTranscriptBody(event.detail, body.ownerDocument.getSelection(), node => body.contains(node))) actions.current.openText(utterance); }}>{utterance.effectiveText}</span> : <span>{utterance.effectiveText}</span>}</div>}
+      onClick={event => { const body = event.currentTarget; if (shouldOpenTranscriptBody(event.detail, body.ownerDocument.getSelection(), node => body.contains(node))) actions.current.openText(utterance); }}>{content}</span> : <span>{content}</span>}</div>}
     <div className="utterance-edit-tools options-modal">
       <IconButton className="options-modal-trigger" label={label + (separated || utterance.speakerIds.length ? "の話者を変更" : "の話者を設定")} icon="more" aria-haspopup="dialog" disabled={!editable || saveFailed}
         onClick={event => actions.current.assign(utterance, event.currentTarget)} />

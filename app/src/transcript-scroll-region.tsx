@@ -1,5 +1,6 @@
-import { Component, createRef, type KeyboardEvent, type ReactNode } from "react";
+import { Component, createRef, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject, type WheelEvent } from "react";
 import { flushSync } from "react-dom";
+import { overlayOpen } from "./keyboard";
 import type { TranscriptRowPlacement } from "./transcript-rows";
 import type { Analysis, Utterance } from "./transcript-state";
 
@@ -9,6 +10,10 @@ interface Props {
   retainedIds: readonly string[];
   jumpRequest: { id: string } | null;
   onJumpHandled: () => void;
+  /** 再生中の発言。変わったときに、一覧の外にあれば送る。 */
+  followIds: ReadonlySet<string>;
+  /** 手で一覧を動かすと false にする。 */
+  following: RefObject<boolean>;
   renderRows: (placements?: readonly TranscriptRowPlacement[]) => ReactNode;
 }
 
@@ -17,6 +22,7 @@ interface Anchor { index: number; offset: number }
 const VIRTUALIZE_THRESHOLD = 200;
 const ESTIMATED_ROW_HEIGHT = 144;
 const OVERSCAN_PX = 640;
+const SCROLL_KEYS = ["ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"];
 
 function virtualizationThreshold() {
   // 開発サーバー上のブラウザ検証で、短いリストにも仮想化を適用する。
@@ -108,7 +114,7 @@ export class TranscriptScrollRegion extends Component<Props, State, Anchor | nul
 
   componentDidMount() {
     this.observeRows();
-    this.applyJump();
+    if (!this.applyJump()) this.follow();
   }
 
   componentWillUnmount() {
@@ -175,6 +181,7 @@ export class TranscriptScrollRegion extends Component<Props, State, Anchor | nul
       else if (this.state.layout) list.scrollTop = this.origin() + this.state.layout.offset(anchor.index) - anchor.offset;
     }
     if (anchor || previousState.layout !== this.state.layout) this.syncViewport();
+    if (previous.followIds !== this.props.followIds) this.follow();
   }
 
   private origin() {
@@ -241,12 +248,15 @@ export class TranscriptScrollRegion extends Component<Props, State, Anchor | nul
     } else this.syncViewport();
   };
 
-  private reveal(index: number, focus?: "first" | "last") {
+  private reveal(index: number, focus?: "first" | "last", listOnly = false) {
     const list = this.list.current, { layout } = this.state;
     if (!list?.clientHeight) return;
     const finish = () => {
       const row = this.rowAt(index);
-      row?.scrollIntoView({ block: focus ? "nearest" : "center", behavior: "auto" });
+      // 自動の追従は一覧だけを送り、外側の画面は動かさない。
+      if (row && listOnly) list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top
+        - Math.max(0, (list.clientHeight - row.getBoundingClientRect().height) / 2);
+      else row?.scrollIntoView({ block: focus ? "nearest" : "center", behavior: "auto" });
       if (row && focus) {
         const target = focus === "last" ? tabStops(row).at(-1) : row;
         target?.focus({ preventScroll: true });
@@ -269,8 +279,42 @@ export class TranscriptScrollRegion extends Component<Props, State, Anchor | nul
     return true;
   }
 
+  private follow() {
+    const list = this.list.current, { followIds, following, rows, visible } = this.props;
+    if (!following.current || !followIds.size || !visible || !list?.clientHeight) return;
+    // 編集中の欄や開いている操作の画面の下では、一覧を動かさない。
+    if (overlayOpen() || list.contains(document.activeElement) && document.activeElement?.matches("input, textarea, select")) return;
+    const box = list.getBoundingClientRect();
+    let first: number | undefined;
+    for (const id of followIds) {
+      const index = this.state.layout?.positions.get(id) ?? rows.findIndex(row => row.id === id);
+      if (index < 0) continue;
+      first ??= index;
+      const row = this.rowAt(index)?.getBoundingClientRect();
+      // 一覧より高い行は、一覧を埋めていれば見えているとみなす。
+      if (row && (row.top >= box.top - 1 && row.bottom <= box.bottom + 1 || row.top <= box.top && row.bottom >= box.bottom)) return;
+    }
+    if (first !== undefined) this.reveal(first, undefined, true);
+  }
+
+  // 手の操作は scroll ではなく入力で判定する。アプリが送るスクロールや位置の補正と取り違えない。
+  private stopFollowing = () => { this.props.following.current = false; };
+
+  private handleWheel = (event: WheelEvent<HTMLDivElement>) => {
+    const list = event.currentTarget;
+    if (!event.ctrlKey && (event.deltaY < 0 && list.scrollTop > 0
+      || event.deltaY > 0 && list.scrollTop + list.clientHeight < list.scrollHeight - 1)) this.stopFollowing();
+  };
+
+  // 対象が一覧そのものならスクロールバーの操作。中ボタンは自動スクロール。
+  private handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.target === event.currentTarget || event.button === 1) this.stopFollowing();
+  };
+
   private handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const { layout } = this.state;
+    if (event.key === "Tab" || event.key === " " && event.target === event.currentTarget
+      || SCROLL_KEYS.includes(event.key) && !(event.target as Element).matches("input, textarea, select")) this.stopFollowing();
     if (!layout || event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
     const row = rowElement(event.target);
     const index = row ? layout.positions.get(row.dataset.utteranceId!) : undefined;
@@ -323,6 +367,7 @@ export class TranscriptScrollRegion extends Component<Props, State, Anchor | nul
       <div ref={this.list} className="utterance-list" role="region" aria-label="発言本文" tabIndex={0}
         style={layout ? { overflowAnchor: "none" } : undefined}
         onScroll={this.syncViewport} onKeyDown={this.handleKeyDown}
+        onWheel={this.handleWheel} onTouchMove={this.stopFollowing} onPointerDown={this.handlePointerDown}
         onFocusCapture={event => this.updateFocusedRow(event.target)}
         onBlurCapture={event => this.updateFocusedRow(event.relatedTarget)}>
         <div ref={this.content} role="list" style={layout

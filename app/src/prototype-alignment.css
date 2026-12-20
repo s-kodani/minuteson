@@ -70,9 +70,8 @@ button:disabled { opacity:.5; }
 .meeting-detail-status { padding:18px 28px 12px; background:var(--surface); max-height:20dvh; }
 .meeting-detail-status h1 { margin:0; font-size:24px; font-weight:650; line-height:1.4; overflow-wrap:anywhere; }
 .meeting-detail-status .lead { margin:6px 0 0; font-size:13px; color:var(--muted); }
-.speaker-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:16px; }
-.speaker-heading h3 { margin:0; }
-.speaker-heading button { padding:2px 9px; min-height:28px; }
+.speaker-tools { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:12px; }
+.speaker-tools .icon-button { margin-left:auto; }
 .speaker-panel-body .speaker-name-editor { padding:0; border:0; border-radius:0; }
 .speaker-panel-body .speaker-filters { display:grid; gap:4px; }
 .speaker-filters .speaker-filter { display:flex; width:100%; justify-content:space-between; }
@@ -244,7 +243,7 @@ button:disabled { opacity:.5; }
 .meeting-playback-content { flex:1; min-width:0; }
 .meeting-playback-dock .playback-owner { font-size:11px; }
 .meeting-playback-dock:has(.audio-player) .playback-owner { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
-.meeting-playback-dock .audio-player { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:6px 12px; margin:0; background:transparent; }
+.meeting-playback-dock .audio-player { display:grid; grid-template-columns:minmax(0,1fr); align-items:center; gap:6px 12px; margin:0; background:transparent; }
 .meeting-playback-dock .playback-empty,:root .meeting-playback-dock .audio-controls>button.playback-close { display:none; }
 .meeting-playback-dock .audio-controls { flex:1 1 320px; flex-wrap:nowrap; gap:8px; }
 .meeting-playback-dock .audio-controls>input[type=range] { flex:1; min-width:60px; width:100%; margin:0; }
@@ -252,7 +251,6 @@ button:disabled { opacity:.5; }
 .meeting-playback-dock .audio-controls>span { white-space:nowrap; font-variant-numeric:tabular-nums; }
 .meeting-playback-dock .audio-controls>label { font-size:0; flex:none; flex-wrap:nowrap; }
 .meeting-playback-dock .audio-controls select { font-size:12px; }
-.meeting-playback-dock .audio-player>.heading-with-info { font-size:11px; }
 .meeting-playback-dock .meeting-audio-actions { flex:none; align-items:center; align-self:start; margin:0; gap:8px; }
 .meeting-playback-dock .meeting-audio-actions>button { min-height:32px; padding:4px 8px; }
 .meeting-audio-settings { width:auto; }
@@ -264,7 +262,7 @@ button:disabled { opacity:.5; }
 /* The same two-column reading surface as the mock, even at 960px. */
 .content.meeting-detail-content { --tab-header-padding-top:24px; --tab-content-padding-inline:32px; position:relative; padding:0; gap:0; overflow:visible; }
 /* The main window renders this heading before the transcript bundle loads. */
-.transcript-primary-heading { padding:var(--tab-header-padding-top) var(--tab-content-padding-inline) 8px; }
+.transcript-primary-heading { justify-content:flex-start; padding:var(--tab-header-padding-top) var(--tab-content-padding-inline) 8px; }
 .transcript-primary-heading > h2 { flex:none; margin:0; }
 /* Historical warnings expand in the workspace, never in a tiny scrollbox.
    Keep a usable editor viewport below them, reachable through workspace scroll. */
@@ -305,7 +303,6 @@ button:disabled { opacity:.5; }
   .transcript-main { padding-block:16px; }
   .meeting-playback-dock { flex-wrap:wrap; }
   .meeting-playback-dock .audio-controls { flex-wrap:wrap; }
-  .meeting-playback-dock .audio-player { grid-template-columns:minmax(0,1fr); }
 }
 .mini-shell { padding:14px 16px; border-radius:12px; border-color:var(--border); }
 .mini-top strong { font-size:13px; font-weight:650; }
@@ -699,7 +696,6 @@ button:disabled { opacity:.5; }
 .speaker-assignment-dialog legend { margin-bottom:12px; padding:0; font-size:13px; }
 .speaker-assignment-dialog .transcript-actions { justify-content:flex-end; }
 
-.speaker-merge-trigger { margin:0 0 12px; }
 .speaker-structure-dialog > .common-modal-body:not([hidden]) { display:grid; gap:16px; min-width:0; }
 .speaker-structure-dialog .common-modal-body > :is(h2,p,.transcript-actions) { margin:0; }
 .speaker-structure-dialog h2 { font-size:19px; }
@@ -714,8 +710,8 @@ button:disabled { opacity:.5; }
 /* VAD follows the model-settings form metrics and the shared theme/actions. */
 .vad-settings { display:grid; gap:16px; margin-block:20px; min-width:0; }
 .vad-settings>p { margin:0; color:var(--muted); font-size:13px; line-height:1.5; }
-.vad-settings .vad-enabled { display:flex; align-items:center; gap:8px; margin:0; font-size:13px; }
-.vad-enabled input { flex:none; margin:0; }
+.vad-settings .vad-enabled,.minutes-prompt-settings .prompt-citations { display:flex; align-items:center; gap:8px; margin:0; font-size:13px; }
+.vad-enabled input,.prompt-citations input { flex:none; margin:0; }
 .vad-settings .settings-disclosure { margin-top:0; min-width:0; }
 .vad-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; margin:0; padding:0; border:0; min-width:0; }
 .vad-fields>label { display:grid; align-content:start; gap:8px; margin:0; min-width:0; font-size:13px; }

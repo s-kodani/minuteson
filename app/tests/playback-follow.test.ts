@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { playingRows, playbackTimeline, type PlaybackTimeline } from "../src/playback-follow.ts";
+import { jumpTargetRow, playingRows, playbackTimeline, type PlaybackTimeline } from "../src/playback-follow.ts";
 
 const emphasizedRow=(...args:Parameters<typeof playingRows>)=>playingRows(...args)[0]??null;
 const timeline:PlaybackTimeline={owner:"a",session:"a:1",meetingId:"m",analysisId:"analysis",utteranceId:"u",scope:"utterance",timeUs:1000000,playing:true,trackKind:"mic"};
@@ -66,4 +66,28 @@ test('canonical mixed playback requires a known track and actual speech at the c
   assert.deepEqual(playingRows(rows,{...full,...patch},'m','analysis',tracks),[]);
  }
  assert.deepEqual(playingRows(rows,full,'m','analysis',null),[]);
+});
+
+const speech=[{id:"first",trackId:"native-mic-id",startUs:1000000,endUs:2000000},{id:"second",trackId:"native-system-id",startUs:3000000,endUs:4000000},{id:"third",trackId:"native-mic-id",startUs:6000000,endUs:7000000}];
+const meeting:PlaybackTimeline={...timeline,scope:"meeting",analysisId:null,utteranceId:null,trackKind:"mixed"};
+const target=(value:PlaybackTimeline|null,rows=speech)=>jumpTargetRow(rows,value,"m","analysis",tracks);
+test("jump targets the utterance at the position, even while paused",()=>{
+  for(const playing of [true,false])assert.equal(target({...meeting,playing,timeUs:3500000}),1);
+  assert.equal(target({...meeting,timeUs:3000000}),1);
+});
+test("jump falls back to the previous utterance between utterances and after the last one",()=>{
+  assert.equal(target({...meeting,timeUs:2500000}),0);
+  assert.equal(target({...meeting,timeUs:5000000,playing:false}),1);
+  assert.equal(target({...meeting,timeUs:4000000}),1);
+  assert.equal(target({...meeting,timeUs:9000000}),2);
+});
+test("jump goes to the first utterance before it or without a usable position",()=>{
+  assert.equal(target({...meeting,timeUs:500000}),0);
+  for(const value of [null,{...meeting,meetingId:"other",timeUs:6500000},{...meeting,trackKind:"foreign",timeUs:6500000},{...meeting,timeUs:NaN},
+    {...timeline,analysisId:"frozen-minutes",timeUs:6500000}])assert.equal(target(value),0);
+  assert.equal(target(null,[]),-1);
+});
+test("an utterance replay that reached its end stays on that utterance, not the adjacent one",()=>{
+  const adjacent=[{id:"u",startUs:0,endUs:1000000},{id:"next",startUs:1000000,endUs:2000000}];
+  assert.equal(target({...timeline,timeUs:1000000,playing:false},adjacent),0);
 });

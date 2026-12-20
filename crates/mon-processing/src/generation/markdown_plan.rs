@@ -100,7 +100,7 @@ pub(super) fn extract_prompt_with_version(
         let mut value=json!({"start":start,"end":end,"speakers":names,"text":text,"partial":s.first_byte!=0||s.end_byte!=utterance.effective_text.len()});
         if version.uses_citations() {
             value["citationId"] = json!(format!("A{}", s.utterance_index + 1));
-        } else {
+        } else if version.uses_audio_links() {
             if utterance.end_us <= utterance.start_us {
                 return Err("議事録入力の再生区間が不正です".into());
             }
@@ -394,7 +394,7 @@ impl Batch {
                     next.carried_ids.insert(citation.id);
                 }
             }
-        } else {
+        } else if version.uses_audio_links() {
             for link in markdown::format::fragment_links(text, first, end)? {
                 if !next.source_links.contains(&link) {
                     next.source_links.push(link);

@@ -48,3 +48,50 @@ test("voice completion receipts bind the exact job specification without fabrica
   assert.throws(()=>verifiedJobOutput(job,{...proof,contentHash:"c".repeat(64)}),/完了記録/);
   const tracker=new JobNotificationTracker(0);tracker.ingest([queued]);assert.equal(tracker.ingest([job]).pending.length,1);assert.match(tracker.confirmOutput(job,"voice")!.message,/声の登録/);
 });
+
+const eres="1a331345".padEnd(64,"0"),titan="ad4a1802".padEnd(64,"0"),otherTitan="bbbbbbbb".padEnd(64,"0");
+const librarySample=(id:string,modelHash:string,modelName:string|null)=>({id,modelHash,modelName,extractorVersion:"v",sourceMeetingId:null,sourceAvailable:false,audioAvailable:true,audioStorageState:"ready" as const,startUs:0,endUs:2e6,createdAt:0});
+const libraryPeople=[
+  {id:"a",name:"田中",version:1,samples:[librarySample("a1",titan,"NVIDIA TitaNet small"),librarySample("a2",eres,"3D-Speaker ERes2Net base"),librarySample("a3",titan,"NVIDIA TitaNet small")]},
+  {id:"b",name:"佐藤",version:1,samples:[librarySample("b1",eres,"3D-Speaker ERes2Net base")]},
+  {id:"c",name:"鈴木",version:1,samples:[]},
+];
+
+test("voice model choices list only the models of registered samples, once each, ordered by name",async()=>{
+  const {voiceModelOptions}=await import("../src/voice-state.ts");
+  assert.deepEqual(voiceModelOptions(libraryPeople),[
+    {modelHash:eres,label:"3D-Speaker ERes2Net base"},
+    {modelHash:titan,label:"NVIDIA TitaNet small"},
+  ]);
+  assert.deepEqual(voiceModelOptions([...libraryPeople].reverse()),voiceModelOptions(libraryPeople));
+  assert.deepEqual(voiceModelOptions([libraryPeople[2]]),[]);
+});
+
+test("voice model choices distinguish different models that share a display name",async()=>{
+  const {voiceModelOptions}=await import("../src/voice-state.ts");
+  const people=[{...libraryPeople[0],samples:[librarySample("x",otherTitan,"NVIDIA TitaNet small"),librarySample("y",titan,"NVIDIA TitaNet small"),librarySample("z",eres,"3D-Speaker ERes2Net base"),librarySample("u",otherTitan.replace("bbbbbbbb","cccccccc"),null)]}];
+  assert.deepEqual(voiceModelOptions(people).map(o=>o.label),[
+    "3D-Speaker ERes2Net base",
+    "NVIDIA TitaNet small（ad4a1802）",
+    "NVIDIA TitaNet small（bbbbbbbb）",
+    "モデル名不明（モデルID cccccccc）",
+  ]);
+});
+
+test("filtering by model keeps matching people and samples with their original numbers",async()=>{
+  const {filterVoicePeople}=await import("../src/voice-state.ts");
+  const view=(modelHash:string)=>filterVoicePeople(libraryPeople,modelHash).map(v=>[v.person.id,v.samples.map(s=>[s.sample.id,s.number])]);
+  assert.deepEqual(view(""),[["a",[["a1",1],["a2",2],["a3",3]]],["b",[["b1",1]]],["c",[]]]);
+  assert.deepEqual(view(eres),[["a",[["a2",2]]],["b",[["b1",1]]]]);
+  assert.deepEqual(view(titan),[["a",[["a1",1],["a3",3]]]]);
+  assert.deepEqual(view(otherTitan),[]);
+  assert.equal(filterVoicePeople(libraryPeople,titan)[0].person,libraryPeople[0],"the person row keeps whole-person values");
+});
+
+test("a selected model returns to all models once it has no registered sample",async()=>{
+  const {keepVoiceModel}=await import("../src/voice-state.ts");
+  assert.equal(keepVoiceModel(libraryPeople,titan),titan);
+  assert.equal(keepVoiceModel(libraryPeople.slice(1),titan),"");
+  assert.equal(keepVoiceModel([],eres),"");
+  assert.equal(keepVoiceModel(libraryPeople,""),"");
+});

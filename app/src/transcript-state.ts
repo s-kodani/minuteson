@@ -183,9 +183,41 @@ export function speakerUtteranceCounts(utterances: readonly Pick<Utterance, "spe
   for (const u of utterances) { const id = mainSpeakerKey(u); counts.set(id, (counts.get(id) ?? 0) + 1); }
   return counts;
 }
+/** 発言の検索に使う形の検索語。絞り込みと強調で同じものを使う。空なら検索していない。 */
+export function searchTerm(query: string): string { return query.trim().toLocaleLowerCase(); }
+/** 本文の中で検索語に当たる範囲（元の本文の位置）。左から順に探し、重なる範囲は作らない。 */
+export function searchHighlights(text: string, term: string): [number, number][] {
+  if (!term) return [];
+  const lower = text.toLocaleLowerCase();
+  // 小文字にすると長さが変わる文字（"İ" など）があるときは、小文字の位置を元の位置へ戻す表を使う。
+  let origin: number[] | null = null;
+  if (lower.length !== text.length) {
+    origin = [];
+    let at = 0;
+    for (const char of text) {
+      for (let count = char.toLocaleLowerCase().length; count > 0; count--) origin.push(at);
+      at += char.length;
+    }
+    // 位置を対応づけられない場合は、ずれた場所を囲まないように強調しない。
+    if (origin.length !== lower.length) return [];
+  }
+  const ranges: [number, number][] = [];
+  for (let found = lower.indexOf(term); found >= 0; found = lower.indexOf(term, found + term.length)) {
+    let start = found, end = found + term.length;
+    if (origin) {
+      // 1文字を小文字にした途中に当たる場合は、その文字全体を囲む。
+      let next = end;
+      while (next < lower.length && origin[next] === origin[end - 1]) next++;
+      start = origin[found];
+      end = next < lower.length ? origin[next] : text.length;
+    }
+    if (!ranges.length || start >= ranges[ranges.length - 1][1]) ranges.push([start, end]);
+  }
+  return ranges;
+}
 export function filterUtterances(view:Analysis,speakerId:string,query:string):Utterance[] {
-  const text=query.trim().toLocaleLowerCase();
-  return view.utterances.filter(u=>(speakerId===""||mainSpeakerKey(u)===speakerId)&&(!text||u.effectiveText.toLocaleLowerCase().includes(text)));
+  const term=searchTerm(query);
+  return view.utterances.filter(u=>(speakerId===""||mainSpeakerKey(u)===speakerId)&&(!term||u.effectiveText.toLocaleLowerCase().includes(term)));
 }
 export function assignSpeakers(base: Analysis, payload: DraftPayload, selected: string[], speakerIds: string[]): DraftPayload {
   const view = projectTranscript(base,payload);

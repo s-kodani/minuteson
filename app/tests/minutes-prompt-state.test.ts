@@ -2,13 +2,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DraftSaveQueue } from "../src/draft-save.ts";
 import { promptValidation, resetPrompt, type MinutesPromptSnapshot } from "../src/minutes-prompt-state.ts";
-const defaults = { schemaVersion: 1 as const, extractPrompt: "既定の作成", mergePrompt: "既定の統合" };
+const defaults = { schemaVersion: 1 as const, extractPrompt: "既定の作成", citations: true };
 
-test("prompts accept arbitrary instructions, measure UTF-8 bytes, and reset one field", () => {
+test("prompts accept arbitrary instructions, measure UTF-8 bytes, and reset to the default", () => {
   assert.equal(promptValidation({ ...defaults, extractPrompt: "表形式で自由に出力" }), "");
   for (const extractPrompt of [" ", "a\0b", "あ".repeat(5462)]) assert.ok(promptValidation({ ...defaults, extractPrompt }));
   assert.equal(promptValidation({ ...defaults, extractPrompt: "a".repeat(16384) }), "");
-  assert.deepEqual(resetPrompt({ ...defaults, extractPrompt: "変更", mergePrompt: "変更した統合" }, defaults, "extractPrompt"), { ...defaults, mergePrompt: "変更した統合" });
+  assert.deepEqual(resetPrompt({ ...defaults, extractPrompt: "変更" }, defaults), defaults);
+  // 「デフォルトに戻す」はプロンプトの文だけを戻し、引用の選択は変えない。
+  assert.deepEqual(resetPrompt({ ...defaults, extractPrompt: "変更", citations: false }, defaults), { ...defaults, citations: false });
 });
 
 test("lost prompt save responses recover without discarding later edits or overwriting conflicts", async () => {

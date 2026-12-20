@@ -2,7 +2,6 @@
 async page => {
   const panel = page.getByRole("region", {name:"議事録生成プロンプト",exact:true});
   const extract = panel.getByRole("textbox", {name:"作成用プロンプト",exact:true});
-  const merge = panel.getByRole("textbox", {name:"統合用プロンプト",exact:true});
   const check = (value, message) => { if (!value) throw Error(message); };
   const results = [];
   const saved = () => panel.getByRole("status").filter({hasText:"保存済み"}).waitFor();
@@ -17,17 +16,60 @@ async page => {
   await page.getByRole("button",{name:"前の画面へ戻る",exact:true}).click(); await saved();
   results.push("standalone prompt navigation, breadcrumb and back; editor absent from settings");
   check(await extract.inputValue()==="既定の作成用プロンプト", "default extract absent");
-  await extract.fill("表形式で自由にまとめる"); await merge.fill("表を統合する"); await saved();
+  // 「デフォルトに戻す」は入力欄の上、右端。幅が足りない場合は見出しの次の行に送る。
+  const resetPlaced = async sameLine => {
+    const [button, field, title, about] = await Promise.all([
+      panel.getByRole("button", {name:"作成用プロンプトをデフォルトに戻す",exact:true}),
+      extract,
+      panel.getByText("作成用プロンプト", {exact:true}).first(),
+      panel.getByRole("button", {name:"作成用プロンプトの説明を開く",exact:true}),
+    ].map(locator => locator.boundingBox()));
+    const middle = box => box.y + box.height / 2;
+    check(button.y + button.height <= field.y, "reset is not above the textarea");
+    check(Math.abs(button.x + button.width - (field.x + field.width)) <= 1, "reset is not at the textarea's right edge");
+    check(Math.abs(middle(title) - middle(about)) <= 1.5, "prompt title and its help are apart");
+    if (sameLine) check(Math.abs(middle(button) - middle(title)) <= 1.5, "reset is not centered on the title line");
+    else check(button.y >= about.y + about.height - 1, "wrapped reset overlaps the title line");
+  };
+  await resetPlaced(true);
+  await panel.getByRole("button", {name:"議事録生成プロンプトの説明を開く",exact:true}).click();
+  const about = page.getByRole("dialog", {name:"議事録生成プロンプト",exact:true});
+  await about.waitFor();
+  const aboutText = await about.innerText();
+  check(aboutText.includes("すべての会議・モデルで共通の設定です。編集内容は自動保存され、次の新規生成から使われます。") && !aboutText.includes("引用"), "page explanation still describes citations");
+  await page.keyboard.press("Escape"); await about.waitFor({state:"hidden"});
+  check(await panel.getByRole("textbox").count()===1 && !(await panel.innerText()).includes("統合用プロンプト"), "merge prompt is still offered to the user");
+  await extract.fill("表形式で自由にまとめる"); await saved();
   check((await payload()).extractPrompt==="表形式で自由にまとめる", "extract not saved");
-  check((await payload()).mergePrompt==="表を統合する", "merge not saved");
+  check(!("mergePrompt" in await payload()), "merge prompt was saved");
   await panel.getByRole("button", {name:"作成用プロンプトをデフォルトに戻す",exact:true}).click(); await saved();
-  check(await extract.inputValue()==="既定の作成用プロンプト" && await merge.inputValue()==="表を統合する", "reset changed another field");
-  results.push("independent prompt editing, autosave and reset");
+  check(await extract.inputValue()==="既定の作成用プロンプト", "reset did not restore the default");
+  results.push("single creation prompt editing, autosave and reset");
+
+  const citations = panel.getByRole("checkbox", {name:"根拠となる発言の引用を付ける",exact:true});
+  check(await citations.isChecked() && await citations.isEnabled(), "citations are not on by default");
+  const top = async locator => (await locator.boundingBox()).y;
+  check(await top(extract) < await top(citations)
+    && await top(citations) < await top(panel.getByRole("status")), "citation checkbox is not between the textarea and the save status");
+  await citations.uncheck(); await saved();
+  check((await payload()).citations===false, "unchecking was not autosaved");
+  check((await payload()).extractPrompt==="既定の作成用プロンプト", "citation choice changed the prompt");
+  await extract.fill("引用なしで使う指示"); await saved();
+  await panel.getByRole("button", {name:"作成用プロンプトをデフォルトに戻す",exact:true}).click(); await saved();
+  check((await payload()).citations===false && !await citations.isChecked(), "reset changed the citation choice");
+  await citations.check(); await saved();
+  check((await payload()).citations===true, "checking was not autosaved");
+  await panel.getByRole("button", {name:"根拠となる発言の引用を付けるの説明を開く",exact:true}).click();
+  const help = page.getByRole("dialog", {name:"根拠となる発言の引用を付ける",exact:true});
+  await help.waitFor();
+  check((await help.innerText()).includes("議事録の段落や箇条書きに、根拠の発言を再生できるリンクを付けます。"), "citation explanation absent");
+  await page.keyboard.press("Escape"); await help.waitFor({state:"hidden"});
+  results.push("citation checkbox defaults on, autosaves both ways and survives prompt reset");
 
   await extract.fill(" ");
   const fieldError = panel.getByText("作成用プロンプトを入力してください。", { exact: true });
   await fieldError.waitFor();
-  check(await extract.getAttribute("aria-invalid")==="true" && await merge.getAttribute("aria-invalid")==="false", "prompt error marked the wrong field");
+  check(await extract.getAttribute("aria-invalid")==="true", "prompt error did not mark the field");
   check(await page.evaluate(async()=>{
     const {toasts}=await import('/src/toast.tsx');
     return !toasts.getHistorySnapshot().some(notice=>notice.message.startsWith("議事録プロンプト設定:"));
@@ -69,6 +111,8 @@ async page => {
   check(await extract.inputValue()==="競合しても保持する入力", "conflict discarded draft");
   await panel.getByRole("button",{name:"議事録プロンプト設定を再読込",exact:true}).click();
   const dialog=page.getByRole("dialog",{name:"プロンプト入力の破棄を確認",exact:true});
+  await dialog.waitFor();
+  check(await page.locator(".minutes-prompt-settings input[type=checkbox]").isDisabled(), "citation checkbox stayed enabled while confirming");
   await dialog.getByRole("button",{name:"入力を破棄して再読込する",exact:true}).click();await saved();
   check(await extract.inputValue()==="別の画面の更新", "reload did not read conflict winner");
   results.push("conflict blocks overwrite and supports explicit reload");
@@ -95,8 +139,14 @@ async page => {
   results.push("meeting detail to prompts hides meeting content and player; back restores selected meeting");
   await page.locator(".sidebar").getByRole("button",{name:"プロンプト",exact:true}).click(); await saved();
   await page.screenshot({path:"output/playwright/minutes-prompt-screen.png",fullPage:true,animations:"disabled"});
+  await resetPlaced(true);
+  await page.setViewportSize({width:960,height:700});
+  await resetPlaced(true);
+  await page.setViewportSize({width:390,height:844});
+  await resetPlaced(false);
   await page.setViewportSize({width:360,height:740});
-  check(await extract.isVisible() && await merge.isVisible(), "prompt editor unavailable on narrow screen");
+  await resetPlaced(false);
+  check(await extract.isVisible(), "prompt editor unavailable on narrow screen");
   check(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth), "prompt screen overflows narrow viewport");
   results.push("narrow prompt screen remains usable without horizontal overflow");
   return results;

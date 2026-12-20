@@ -45,7 +45,7 @@ fixture.publishPlaybackTimeline=value=>playbackTimeline.publish(value);
 fixture.releasePlaybackTimeline=owner=>playbackTimeline.release(owner);
 fixture.beginTranscriptionAdmission=(meeting,title,operation)=>transcriptionAdmissions.begin(meeting,title,operation);
 fixture.endTranscriptionAdmission=meeting=>transcriptionAdmissions.end(meeting);
-const promptDefaults = {schemaVersion:1,extractPrompt:"既定の作成用プロンプト",mergePrompt:"既定の統合用プロンプト"};
+const promptDefaults = {schemaVersion:1,extractPrompt:"既定の作成用プロンプト",citations:true};
 fixture.promptPreferences = {id:"minutes_prompt_preferences",lockVersion:0,payload:structuredClone(promptDefaults),defaults:promptDefaults};
 fixture.failPromptSave = false;
 fixture.losePromptResponse = false;

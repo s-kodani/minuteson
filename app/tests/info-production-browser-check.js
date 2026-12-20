@@ -33,7 +33,7 @@ async (page,capturePath)=>{
   } finally {
     allowModule();
   }
-  await visit("プロンプト","議事録の作成・統合");
+  await visit("プロンプト","議事録の作成に使う");
   results.push("prompt help opens and restores focus at 360px");
   await page.setViewportSize({width:1200,height:900});
   await page.locator('.sidebar').getByRole("button",{name:"設定",exact:true}).click();

@@ -19,6 +19,7 @@ async page=>{
   stage="first-interval";
   await link().click();await player().getByRole("button",{name:"一時停止",exact:true}).waitFor();
   check(await page.locator('.meeting-playback-dock .audio-player').count()===1,"interval created duplicate/outside dock player");
+  check(await player().locator(".info-trigger,.heading-with-info").count()===0&&!(await player().innerText()).includes("会議音声"),"interval bar shows a source name or help");
   check(Math.abs(await page.locator('.meeting-playback-dock').evaluate(el=>el.getBoundingClientRect().height)-dockHeight)<=1,"interval notification changed dock height");
   check(await page.evaluate(()=>{const r=window.__mon.intervalCalls.find(c=>c.cmd==="prepare_meeting_playback").args.request;return r.meetingId==="m1"&&r.startReference.startUs===1000001&&r.startReference.endUs===3999999&&r.startReference.expectedDurationUs===60000000&&r.mode==="mixed";}),"native request rounded or changed interval/mode");
   await player().getByRole("button",{name:"一時停止",exact:true}).click();

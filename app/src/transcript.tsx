@@ -3,7 +3,7 @@ import { SpeakerStructureDialog, type SpeakerStructureEdit } from "./speaker-str
 import { SpeakerVoiceSection, useSpeakerVoice } from "./voice";
 import { listen } from "@tauri-apps/api/event";
 import { invoke, isTauri } from "./ipc.ts";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CommonModal } from "./common-modal";
 import { IconButton } from "./action-icon";
@@ -16,11 +16,11 @@ import { TranscriptScrollRegion } from "./transcript-scroll-region";
 import { WorkspacePanel } from "./workspace-panel";
 import { TranscriptSplit } from "./transcript-split";
 import { useMeetingAudio } from "./meeting-audio";
-import { playingRows, playbackTimeline } from "./playback-follow";
-import { usePlaybackHighlights } from "./playback-highlights";
+import { jumpTargetRow, playbackTimeline } from "./playback-follow";
+import { useFollowSwitch, usePlaybackHighlights } from "./playback-highlights";
 import { useTranscriptTrackKinds } from "./transcript-track-kinds-hook";
 import { overlayOpen } from "./keyboard";
-import { canonicalPayload, projectTranscript, filterUtterances, speakerUtteranceCounts, activeSpeakers, addSpeaker, assignSpeakers, mergeSpeaker, splitUtterance, splitPosition, textPieces, type Analysis, type DraftPayload, type RecognitionReviewRange, type Speaker, type Utterance } from "./transcript-state";
+import { canonicalPayload, projectTranscript, filterUtterances, searchTerm, speakerUtteranceCounts, activeSpeakers, addSpeaker, assignSpeakers, mergeSpeaker, splitUtterance, splitPosition, textPieces, type Analysis, type DraftPayload, type RecognitionReviewRange, type Speaker, type Utterance } from "./transcript-state";
 import { retainedTextRows } from "./transcript-edit-session";
 import { stopAllPlayback } from "./playback-barrier";
 import { hasConsolidationCandidate } from "./transcript-groups";
@@ -43,8 +43,9 @@ const enteredName = (speaker: Speaker | undefined, value: string) => {
   return speaker && !speaker.displayName && name === speaker.label ? "" : name;
 };
 
-export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = false, navigationLocked = false, visible = true, actionsHost, onAnalysisLoaded, onConsolidated }: {
+export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = false, navigationLocked = false, visible = true, actionsHost, countHost, onAnalysisLoaded, onConsolidated }: {
   actionsHost?: HTMLElement | null;
+  countHost?: HTMLElement | null;
   meetingId: string; sourceEpoch?: number; meetingTitle?: string; writeProtected?: boolean; navigationLocked?: boolean; playbackHost?: HTMLElement | null; visible?: boolean; onAnalysisLoaded?: (present: boolean, readOnly: boolean) => void; onConsolidated?: () => Promise<void>;
 }) {
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
@@ -116,14 +117,15 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
   const consolidationOperation=useRef<{key:string;id:string}|null>(null);
   const [consolidationRetry,setConsolidationRetry]=useState(0),[consolidationError,setConsolidationError]=useState("");
   const tracks = useTranscriptTrackKinds(meetingId, analysis?.id ?? null);
-  const timeline=useSyncExternalStore(playbackTimeline.subscribe,playbackTimeline.snapshot);
-  const positionRows=playingRows(view?.utterances??[],timeline?{...timeline,playing:true}:null,meetingId,analysis?.id??null,tracks.kinds);
-  const jumpRow=view?.utterances[positionRows[0]];
+  const following=useFollowSwitch(meetingId);
   const jumpToPlayback=()=>{
-    if(!view||!jumpRow)return;
-    const hidden=!filtered.some(row=>row.id===jumpRow.id);
+    if(!view)return;
+    const target=view.utterances[jumpTargetRow(view.utterances,playbackTimeline.snapshot(),meetingId,analysis?.id??null,tracks.kinds)];
+    if(!target)return;
+    following.current=true;
+    const hidden=!filtered.some(row=>row.id===target.id);
     if(hidden){setQuery("");setSpeakerFilter("");}
-    setJumpRequest({id:jumpRow.id});
+    setJumpRequest({id:target.id});
   };
   const playingIds = usePlaybackHighlights({ meetingId, analysisId: analysis?.id ?? null, rows: shown,
     active: visible && !navigationLocked, trackKinds: tracks.kinds });
@@ -289,31 +291,33 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
     }
   }, [visible, meetingId, analysisId, rangeCount, unavailableCount, unknownCount]);
   const editorActions = <>
-    {analysis && <div className="transcript-search"><label><span className="sr-only">発言を検索</span><input type="search" placeholder="発言を検索" disabled={viewDisabled} value={query} onChange={event => setQuery(event.target.value)} maxLength={1000} /></label><span>{filtered.length} / {view?.utterances.length ?? 0} 発言</span></div>}
-    {analysis && (draftError || reviewRanges.length > 0) && <InfoPopover label="文字起こしの注意事項"
-      triggerLabel="文字起こしの注意事項を開く" triggerIcon="warning" popupClassName="transcript-warning-popup" lazy>
-      {draftError && <div className="transcript-draft-warning">
-        <p>編集中の内容を読み込めなかったため、確定本文を閲覧専用で表示しています。文字起こしを再読込してください。</p>
-        <button type="button" className="small-secondary" disabled={viewDisabled} onClick={() => void reloadVoice()}>文字起こしを再読込</button>
-      </div>}
-      {!!reviewRanges.length && <>
-        {!analysis.utterances.length && <p>文字起こしできた発言がありません。該当区間の音声を確認してください。</p>}
-        <ul className="transcript-warning-ranges">{reviewRanges.map((range, index) => {
-          const time = `${timeLabel(range.startUs)}–${timeLabel(range.endUs)}`;
-          return <li key={`${range.trackId}:${range.startUs}:${index}`}>
-            <button type="button" className="utterance-stamp" aria-label={time + "の音声を再生"}
-              disabled={viewDisabled || audio?.locked} onClick={() => {
-                if (audio && reviewDuration !== null) void audio.playReference({kind:"interval",startUs:range.startUs,endUs:range.endUs,expectedDurationUs:reviewDuration});
-              }}>{time}</button>
-            <p>{range.reason === "repetition_in_whole_input"
-              ? "同じ発言が繰り返し文字起こしされた可能性があります。音声を聞き、必要に応じて発言を修正してください。"
-              : "この区間は文字起こしできませんでした。音声を聞いて内容を確認してください。"}</p>
-          </li>;
-        })}</ul>
-      </>}
-    </InfoPopover>}
-    <IconButton label="文字起こしをコピー" icon="copy" disabled={viewDisabled || copyBusy || (!review?.text && !view?.utterances.length)} onClick={() => void copyTranscript()} />
-    {analysis && <button type="button" className="small-secondary" disabled={!jumpRow || viewDisabled || !visible} onClick={jumpToPlayback}>再生位置へ移動</button>}
+    <div className="transcript-find-actions">
+      {analysis && (draftError || reviewRanges.length > 0) && <InfoPopover label="文字起こしの注意事項"
+        triggerLabel="文字起こしの注意事項を開く" triggerIcon="warning" popupClassName="transcript-warning-popup" lazy>
+        {draftError && <div className="transcript-draft-warning">
+          <p>編集中の内容を読み込めなかったため、確定本文を閲覧専用で表示しています。文字起こしを再読込してください。</p>
+          <button type="button" className="small-secondary" disabled={viewDisabled} onClick={() => void reloadVoice()}>文字起こしを再読込</button>
+        </div>}
+        {!!reviewRanges.length && <>
+          {!analysis.utterances.length && <p>文字起こしできた発言がありません。該当区間の音声を確認してください。</p>}
+          <ul className="transcript-warning-ranges">{reviewRanges.map((range, index) => {
+            const time = `${timeLabel(range.startUs)}–${timeLabel(range.endUs)}`;
+            return <li key={`${range.trackId}:${range.startUs}:${index}`}>
+              <button type="button" className="utterance-stamp" aria-label={time + "の音声を再生"}
+                disabled={viewDisabled || audio?.locked} onClick={() => {
+                  if (audio && reviewDuration !== null) void audio.playReference({kind:"interval",startUs:range.startUs,endUs:range.endUs,expectedDurationUs:reviewDuration});
+                }}>{time}</button>
+              <p>{range.reason === "repetition_in_whole_input"
+                ? "同じ発言が繰り返し文字起こしされた可能性があります。音声を聞き、必要に応じて発言を修正してください。"
+                : "この区間は文字起こしできませんでした。音声を聞いて内容を確認してください。"}</p>
+            </li>;
+          })}</ul>
+        </>}
+      </InfoPopover>}
+      {analysis && <div className="transcript-search"><label><span className="sr-only">発言を検索</span><input type="search" placeholder="発言を検索" disabled={viewDisabled} value={query} onChange={event => setQuery(event.target.value)} maxLength={1000} /></label></div>}
+      <IconButton label="文字起こしをコピー" icon="copy" disabled={viewDisabled || copyBusy || (!review?.text && !view?.utterances.length)} onClick={() => void copyTranscript()} />
+    </div>
+    {analysis && <button type="button" className="small-secondary" disabled={viewDisabled || !visible} onClick={jumpToPlayback}>再生位置へ移動</button>}
   </>;
   const openText = (utterance: Utterance) => { if (editable) setTexts(current => Object.hasOwn(current, utterance.id) ? current : { ...current, [utterance.id]: utterance.effectiveText }); };
   const cancelText = (id: string) => { if (!viewDisabled && !snapshot.error && !snapshot.dirty) {
@@ -500,6 +504,7 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
     },
   };
   return <section className="transcript-card" aria-label="文字起こし編集" onCompositionStartCapture={() => { composingInput.current = true; }} onCompositionEndCapture={() => { composingInput.current = false; }}>
+    {analysis && countHost && createPortal(<span className="transcript-count">{filtered.length} / {view?.utterances.length ?? 0} 発言</span>, countHost)}
     {actionsHost ? createPortal(editorActions, actionsHost) : <div className="transcript-actions">{editorActions}</div>}
     <ToastNotice scope={meetingId} type="transcript-copy" message={copyStatus?.message} level={copyStatus?.level} eventId={copyStatus?.eventId} />
     {loading && <p className="transcript-state" role="status">文字起こしを読み込んでいます。</p>}
@@ -512,10 +517,12 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
     {review && <pre className="transcript-state transcript-review-text" aria-label="確認用の文字起こし本文" tabIndex={0}>{review.text}</pre>}
     {analysis && <TranscriptSplit active={visible} speakers={separated ? <WorkspacePanel content={speakerMount} label="話者一覧" active={visible} query="(max-width: 760px)" /> : null}>
       {separated && createPortal(<>
-        <div className="speaker-heading"><h3>話者</h3><IconButton label="話者を追加" icon="plus" disabled={!editable || speakers.length >= 100} onClick={event => { addOpener.current = event.currentTarget; setNewName(""); setAdding(true); }} /></div>
-        <button type="button" className="small-secondary speaker-merge-trigger" disabled={!editable||!!snapshot.error||speakers.length<2} onClick={event=>{
-          structureOpener.current=event.currentTarget;setError("");setStructureEditor({kind:"merge",analysisId:analysis.id,sourceId:speakers[0]?.id??"",targetId:speakers[1]?.id??"",choices:speakers.map(s=>({...s})),affected:view?.utterances.filter(u=>u.speakerIds.includes(speakers[0]?.id)).length??0});
-        }}>話者を統合</button>
+        <div className="speaker-tools">
+          <button type="button" className="small-secondary" disabled={!editable||!!snapshot.error||speakers.length<2} onClick={event=>{
+            structureOpener.current=event.currentTarget;setError("");setStructureEditor({kind:"merge",analysisId:analysis.id,sourceId:speakers[0]?.id??"",targetId:speakers[1]?.id??"",choices:speakers.map(s=>({...s})),affected:view?.utterances.filter(u=>u.speakerIds.includes(speakers[0]?.id)).length??0});
+          }}>話者を統合</button>
+          <IconButton label="話者を追加" icon="plus" disabled={!editable || speakers.length >= 100} onClick={event => { addOpener.current = event.currentTarget; setNewName(""); setAdding(true); }} />
+        </div>
         <div className="speaker-filters" aria-label="話者一覧から絞り込み">
           <button type="button" className="speaker-filter" aria-pressed={!speakerFilter} onClick={() => setSpeakerFilter("")}>すべての発言 <span>{view?.utterances.length ?? 0}</span></button>
           {!!speakerCounts.get("unknown") && <button type="button" className="speaker-filter" aria-pressed={speakerFilter === "unknown"} onClick={() => setSpeakerFilter("unknown")}>話者不明の発言 <span>{speakerCounts.get("unknown")}</span></button>}
@@ -531,9 +538,10 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
       </>, speakerMount)}
         {view && shown.length > 0 ? <TranscriptScrollRegion view={view} rows={shown} filterKey={JSON.stringify([speakerFilter, query])}
           disabled={viewDisabled} visible={visible} retainedIds={retainedIds} jumpRequest={jumpRequest}
+          followIds={playingIds} following={following}
           onJumpHandled={() => setJumpRequest(null)} renderRows={placements =>
           <TranscriptRows rows={shown} placements={placements} texts={texts} playingIds={playingIds} meetingId={meetingId} speakers={speakers}
-            colorKeys={view?.speakerColorKeys} separated={separated}
+            colorKeys={view?.speakerColorKeys} separated={separated} searchTerm={searchTerm(query)}
             canPlay={!!audio?.canPlay} editable={rowsEditable} saveFailed={!!snapshot.error} dirty={snapshot.dirty} actions={rowActions} />} />
           : <p className="transcript-empty-results">条件に一致する発言はありません。</p>}
     </TranscriptSplit>}

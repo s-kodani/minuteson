@@ -45,6 +45,52 @@ async (page, capturePath = path => path) => {
   await page.waitForFunction(()=>document.activeElement?.getAttribute("aria-label")==="00:00:00の発言を編集");
   check(await body().evaluate(e=>e===document.activeElement) && await body().innerText()==="個別に修正した本文","Escape lost focus or changed saved text");
   results.push("one utterance edits and saves without opening an options screen");
+  // 検索語に当たった語の強調。
+  const row=page.locator('[data-utterance-id="speech-a"]');
+  const marks=()=>row.locator("mark").allTextContents();
+  const allMarks=page.locator(".utterance-list mark");
+  const sentence="点検日の点検は Pump と PUMP";
+  await body().click(); await editor().fill(sentence); await save().click(); await editor().waitFor({state:"hidden"});
+  check(await allMarks.count()===0,"text is highlighted without a search");
+  await search.fill("点検");
+  check(JSON.stringify(await marks())==='["点検","点検"]',"not every occurrence is highlighted");
+  await search.fill("  pUmP ");
+  check(JSON.stringify(await marks())==='["Pump","PUMP"]',"highlight does not ignore case and surrounding spaces");
+  check(await body().innerText()===sentence,"highlight changed the displayed text");
+  check(await row.locator(".utterance-meta mark").count()===0,"speaker name or time is highlighted");
+  await search.fill("田中"); check(await allMarks.count()===0,"speaker name is searched");
+  await search.fill("点検");
+  for (const colorScheme of ["light","dark"]) {
+    await page.emulateMedia({colorScheme});
+    await page.waitForFunction(theme=>document.documentElement.dataset.theme===theme,colorScheme);
+    const style=await row.locator("mark").first().evaluate(mark=>{
+      const {color,backgroundColor,paddingLeft,paddingRight}=getComputedStyle(mark);
+      const luminance=value=>value.match(/[\d.]+/g).slice(0,3).map(channel=>channel/255)
+        .map(c=>c<=0.04045?c/12.92:((c+0.055)/1.055)**2.4).reduce((sum,c,i)=>sum+c*[0.2126,0.7152,0.0722][i],0);
+      const [high,low]=[luminance(color),luminance(backgroundColor)].sort((a,b)=>b-a);
+      return {backgroundColor,color,ratio:(high+0.05)/(low+0.05),padding:paddingLeft+paddingRight};
+    });
+    check(style.backgroundColor===(colorScheme==="light"?"rgb(253, 230, 138)":"rgb(133, 77, 14)"),`unexpected ${colorScheme} highlight ${style.backgroundColor}`);
+    check(style.ratio>=4.5,`${colorScheme} highlight contrast is ${style.ratio}`);
+    check(style.padding==="0px0px","highlight padding moves the text");
+  }
+  await page.emulateMedia({colorScheme:null});
+  // 選択範囲は本文のまま。本文を選択している間のクリックでは、編集を開かない。
+  check(await body().evaluate(element=>{
+    const selection=getSelection(); selection.selectAllChildren(element);
+    const text=selection.toString();
+    element.dispatchEvent(new MouseEvent("click",{bubbles:true,detail:1}));
+    selection.removeAllRanges();
+    return text;
+  })===sentence && await editor().count()===0,"highlight broke selection or opened the editor during selection");
+  await row.locator("mark").first().click(); await editor().waitFor();
+  check(await row.locator("mark").count()===0 && await editor().inputValue()===sentence,"editor keeps highlight or changed the text");
+  await page.keyboard.press("Escape"); await editor().waitFor({state:"hidden"});
+  check(JSON.stringify(await marks())==='["点検","点検"]',"highlight did not return after cancel");
+  await body().focus(); await page.keyboard.press("Enter"); await editor().fill("点検を終えた"); await save().click(); await editor().waitFor({state:"hidden"});
+  check(JSON.stringify(await marks())==='["点検"]',"highlight did not return after save");
+  await search.fill(""); check(await allMarks.count()===0,"highlight remains after clearing the search");
+  results.push("search hits are highlighted outside the editor without changing editing, selection or names");
   await page.getByRole("button",{name:"田中を編集",exact:true}).click();
   const name=page.getByRole("dialog",{name:"話者の編集",exact:true});
   await name.getByRole("textbox").fill("山田"); await name.getByRole("button",{name:"保存",exact:true}).click();await name.waitFor({state:"hidden"});
