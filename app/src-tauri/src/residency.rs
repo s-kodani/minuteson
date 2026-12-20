@@ -107,6 +107,8 @@ pub(crate) fn initialize(app: &tauri::AppHandle) {
                     {
                         tray::refresh(&app);
                     }
+                    #[cfg(windows)]
+                    crate::webview_visibility::reconcile(&app);
                     *app.state::<Residency>()
                         .cached
                         .lock()
@@ -327,13 +329,30 @@ pub(crate) fn hide_main_to_background(
             set_error(window.app_handle(), error.clone());
             return Err(error);
         }
-        window.hide().map_err(|e| e.to_string())?;
+        hide_main(&window)?;
         let _ = crate::recorder_panel::synchronize(window.app_handle());
         Ok(())
     })();
     result.map_err(|message| {
         mon_contracts::AppError::from_command("hide_main_to_background", message)
     })
+}
+/// メイン画面を隠す。tao は自分の記録との差分がなければ何もしない。見張りのプロセスが
+/// `ShowWindowAsync` で出した画面は記録が「非表示」のままなので、実際のウィンドウも隠す。
+pub(crate) fn hide_main(window: &WebviewWindow) -> Result<(), String> {
+    window.hide().map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    {
+        let hwnd = window.hwnd().map_err(|e| e.to_string())?.0;
+        // SAFETY: 自分のプロセスのメイン画面を隠す。すでに隠れていれば何も起きない。
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(
+                hwnd,
+                windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE,
+            )
+        };
+    }
+    Ok(())
 }
 pub(crate) fn restore(app: &tauri::AppHandle) -> Result<(), String> {
     let main = app

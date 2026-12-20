@@ -20,6 +20,11 @@ async function readDeletionList<T>(supported: boolean, command: string, validate
 
 export function useDataOperation() {
   const current = useRef<DataSnapshot | null>(null);
+  const listeners = useRef(new Set<() => void>());
+  const subscribe = (listener: () => void) => {
+    listeners.current.add(listener);
+    return () => { listeners.current.delete(listener); };
+  };
   const [snapshot, setSnapshot] = useStableState<DataSnapshot | null>(null);
   const [connected, setConnected] = useStableState(!isTauri());
   const [availability, setAvailability] = useStableState<DataAvailability | null>(null);
@@ -61,6 +66,7 @@ export function useDataOperation() {
     // Availability from before selection cannot authorize its next phase.
     if (value.revision !== current.current?.revision) setAvailability(null);
     current.current = value; setSnapshot(value);
+    listeners.current.forEach(listener => listener());
   };
   const refresh = async () => {
     const epoch = ++readEpoch.current;
@@ -111,6 +117,6 @@ export function useDataOperation() {
     });
     return () => { observation.stop(); ++readEpoch.current; ++writeRead.current; ++jobsRead.current; pendingLists.current = new Set(); };
   }, []);
-  return { jobs, jobsError, dismissJob, snapshot, connected, availability, deletionListing, deletionSupported, modelDeletionListing, modelDeletionSupported, audioDeletionListing, audioDeletionSupported, listingErrors, writeState, writeStateError, refreshWriteState, error, accept, refresh, getSnapshot: () => current.current };
+  return { jobs, jobsError, dismissJob, snapshot, connected, availability, deletionListing, deletionSupported, modelDeletionListing, modelDeletionSupported, audioDeletionListing, audioDeletionSupported, listingErrors, writeState, writeStateError, refreshWriteState, error, accept, refresh, subscribe, getSnapshot: () => current.current };
 }
 export type DataOperation = ReturnType<typeof useDataOperation>;

@@ -14,12 +14,14 @@ type Mode = "ok" | "unregistered" | "refuse" | "refuse-start" | "fail" | "attent
 const notStarted = (kind: "deletion" | "audio_deletion") => ({ code: kind === "audio_deletion" ? "audio_deletion_not_started" : "meeting_deletion_not_started", message: "確認の直前に対象会議の処理が始まりました", operationId: null, retryDisposition: "not_started" });
 const notStartedMessage = "確認の直前に対象会議の処理が始まりました";
 
-/** 最小の模擬ネイティブ。時間は sleep が進める。 */
+/** 最小の模擬ネイティブ。処理の結果は、製品と同じく後から状態の通知で届く。 */
 function harness(kind: "deletion" | "audio_deletion", modes: Record<string, Mode> = {}) {
   let snapshot = idle, revision = 1, counter = 100;
   const calls: string[] = [], order: string[] = [];
-  const queue: (() => void)[] = [];
+  const listeners = new Set<() => void>();
+  const notify = () => { for (const listener of [...listeners]) listener(); };
   const change = (patch: Partial<DataSnapshot>) => { snapshot = { ...snapshot, ...patch, revision: ++revision }; };
+  const later = (patch: Partial<DataSnapshot>) => setImmediate(() => { change(patch); notify(); });
   const audio = kind === "audio_deletion";
   const makePreview = (meetingId: string, mode: Mode): DeletionPreview | AudioDeletionPreview => audio
     ? { confirmationId: uuid(++counter), operationId: uuid(++counter), meetingId, sourceOperationId: null, reconfirmationSourceKind: null, phase: "review", pending: false, executeAllowed: true, resumeReason: null, keepAllowed: false, reconfirmationAllowed: false, includeUnregisteredRecorded: null, pathCount: 2, processedFiles: 0, audioFiles: 1, audioBytes: 4, missingAudioFiles: 0, changedAudioFiles: 0, unregisteredAudioFiles: mode === "unregistered" ? 1 : 0, unclassifiedFiles: 1, retained: { analysisRevisions: 1, utterances: 1, minutesRevisions: 1, drafts: 1, jobs: 0, externalExportRecords: 0 }, tracks: [], priorDeletionCompleted: false }
@@ -32,7 +34,7 @@ function harness(kind: "deletion" | "audio_deletion", modes: Record<string, Mode
       if (mode === "refuse") throw notStarted(kind);
       const preview = makePreview(args.meetingId!, mode);
       change({ ...idle, kind, token: uuid(++counter), phase: "verifying", busy: true });
-      queue.push(() => change(audio ? { phase: "ready", busy: false, retryAllowed: true, audioDeletionPreview: preview as AudioDeletionPreview } : { phase: "ready", busy: false, retryAllowed: true, deletionPreview: preview as DeletionPreview }));
+      later(audio ? { phase: "ready", busy: false, retryAllowed: true, audioDeletionPreview: preview as AudioDeletionPreview } : { phase: "ready", busy: false, retryAllowed: true, deletionPreview: preview as DeletionPreview });
       return snapshot;
     }
     if (command === "cancel_data_operation") { change({ phase: "cancelled", busy: false, retryAllowed: false, deletionPreview: null, audioDeletionPreview: null }); return snapshot; }
@@ -43,24 +45,24 @@ function harness(kind: "deletion" | "audio_deletion", modes: Record<string, Mode
       if (mode === "unknown") throw new Error("通信が切れました");
       if (mode === "refuse-start") throw notStarted(kind);
       change({ phase: "deleting", busy: true, retryAllowed: false });
-      queue.push(() => {
+      setImmediate(() => {
         if (mode === "fail") change({ phase: "failed", busy: false, retryAllowed: true, errorMessage: "ファイルを削除できませんでした。" });
         else if (mode === "attention") change(audio ? { phase: "attention", busy: false, attentionRequired: true, errorMessage: "途中で止まりました", audioDeletionPreview: { ...p, phase: "files", pending: true, executeAllowed: false, processedFiles: 1, includeUnregisteredRecorded: false } as AudioDeletionPreview } : { phase: "attention", busy: false, attentionRequired: true, errorMessage: "途中で止まりました", deletionPreview: { ...p, phase: "files", pending: true, executeAllowed: false, processedPaths: 1 } as DeletionPreview });
         else if (audio) change({ phase: "completed", busy: false, retryAllowed: false, restartRequired: mode === "restart", audioDeletionPreview: { ...(p as AudioDeletionPreview), phase: "completed", pending: false, executeAllowed: false, processedFiles: 1, includeUnregisteredRecorded: false }, audioDeletionReceipt: { operationId: p.operationId, meetingId: p.meetingId, audioDeleted: true, retained: false, historyRetained: true, restartRequired: mode === "restart" } });
         else change({ phase: "completed", busy: false, retryAllowed: false, restartRequired: mode === "restart", deletionPreview: { ...(p as DeletionPreview), phase: "completed", pending: false, executeAllowed: false, keepAllowed: false, processedPaths: 3, rowPhaseCommitted: true }, deletionReceipt: { operationId: p.operationId, meetingId: p.meetingId, deleted: true, retained: false, restartRequired: mode === "restart" } });
+        notify();
       });
       return snapshot;
     }
     throw Error(`unexpected ${command}`);
   };
   const context: BulkContext = {
-    operation: { getSnapshot: () => snapshot, accept: next => { snapshot = next; } },
+    operation: { getSnapshot: () => snapshot, accept: next => { snapshot = next; notify(); }, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } },
     exchange: new DeletionExchange(audio ? "audio_deletion_not_started" : "meeting_deletion_not_started"),
     spec: audio ? audioBulkSpec : meetingBulkSpec,
     afterCompleted: (_snapshot, id) => { order.push(`done:${id}`); },
-    sleep: async () => { queue.shift()?.(); },
   };
-  return { context, calls, order, native };
+  return { context, calls, order, native, waiting: () => listeners.size };
 }
 
 async function withNative<T>(native: (command: string, args: never) => Promise<unknown>, run: () => Promise<T>): Promise<T> {
@@ -166,6 +168,16 @@ for (const kind of ["deletion", "audio_deletion"] as const) {
     assert.match(result.stoppedReason ?? "", /再起動/);
   });
 }
+
+test("a batch advances on state notifications alone, so a hidden window's throttled timers cannot stall it", async t => {
+  const h = harness("deletion");
+  // 隠れた画面の setTimeout は 1 分に 1 回まで間引かれる。ここでは一度も呼ばれないことを確かめる。
+  const timers = t.mock.method(globalThis, "setTimeout");
+  const result = await run(h);
+  assert.deepEqual(ids(result.succeeded), ids(targets));
+  assert.equal(timers.mock.callCount(), 0);
+  assert.equal(h.waiting(), 0, "a finished wait must stop listening");
+});
 
 test("a stopped batch explains why the rest did not start", () => {
   const result: BulkRunResult = { succeeded: [], failures: [], notStarted: [targets[0]], stoppedReason: "理由" };

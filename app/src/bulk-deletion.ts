@@ -38,27 +38,39 @@ export interface BulkSpec {
 }
 
 export interface BulkContext {
-  operation: { getSnapshot: () => DataSnapshot | null; accept: (snapshot: DataSnapshot) => void };
+  operation: {
+    getSnapshot: () => DataSnapshot | null;
+    accept: (snapshot: DataSnapshot) => void;
+    /** スナップショットを受け付けるたびに呼ぶ。戻り値で購読をやめる。 */
+    subscribe: (listener: () => void) => () => void;
+  };
   exchange: DeletionExchange;
   spec: BulkSpec;
   /** 1件が完了した直後に呼ぶ。完了の受領は次の確認に置き換わる前に、画面側の後処理（一覧の再読込など）へ渡す。 */
   afterCompleted?: (snapshot: DataSnapshot, id: string) => Promise<void> | void;
-  /** テストで差し替える。 */
-  sleep?: (ms: number) => Promise<void>;
 }
 
 /** 利用者に見せる理由。Error の種別名（「Error: 」）は付けない。 */
 const reasonText = (cause: unknown) => cause instanceof Error ? cause.message : errorMessage(cause);
-const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
-
-/** 条件を満たすスナップショットが現れるまで待つ。処理中の会議は最後まで待つ。 */
-async function waitFor(context: BulkContext, test: (snapshot: DataSnapshot) => boolean): Promise<DataSnapshot> {
-  const sleep = context.sleep ?? pause;
-  for (;;) {
+/** 条件を満たすスナップショットが現れるまで待つ。処理中の会議は最後まで待つ。
+ * タイマーでは待たない。隠れた画面のタイマーは 1 分に 1 回まで間引かれるため、
+ * 状態の通知を受けるたびに確かめる。 */
+function waitFor(context: BulkContext, test: (snapshot: DataSnapshot) => boolean): Promise<DataSnapshot> {
+  const matched = () => {
     const now = context.operation.getSnapshot();
-    if (now && test(now)) return now;
-    await sleep(40);
-  }
+    return now && test(now) ? now : null;
+  };
+  return new Promise(resolve => {
+    const first = matched();
+    if (first) return resolve(first);
+    // subscribe は登録だけを行い、その場では listener を呼ばない。
+    const stop = context.operation.subscribe(() => {
+      const now = matched();
+      if (!now) return;
+      stop();
+      resolve(now);
+    });
+  });
 }
 
 /** 1件の削除。確認 → 受付 → 完了の順を、1件ずつの削除と同じ呼び出しで進める。 */

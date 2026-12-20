@@ -75,6 +75,8 @@ mod transcription;
 mod voice;
 #[cfg(any(unix, windows))]
 mod wav_receipt_maintenance;
+#[cfg(windows)]
+mod webview_visibility;
 #[cfg(target_os = "windows")]
 mod window_chrome;
 mod window_environment;
@@ -295,6 +297,9 @@ pub fn run() {
             );
             app.manage(logs);
             startup_window::initialize(app.handle());
+            // 起動に失敗した画面も収納できるので、以降の確認より先に付ける。
+            #[cfg(windows)]
+            webview_visibility::install(app.handle());
             residency::initialize(app.handle());
             internal_logs::phase("application", None, None, "starting", None);
             #[cfg(target_os = "windows")]
