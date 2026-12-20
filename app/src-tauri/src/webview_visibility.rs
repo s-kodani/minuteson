@@ -109,6 +109,9 @@ fn on_screen(window: HWND) -> bool {
 }
 
 fn report(state: &str, error: Option<&str>) {
+    // テストには内部ログの保存先がないので、実機テストを --nocapture で追えるように出す。
+    #[cfg(test)]
+    eprintln!("{CATEGORY}: {state} {}", error.unwrap_or_default());
     crate::internal_logs::phase(CATEGORY, None, None, state, error);
 }
 

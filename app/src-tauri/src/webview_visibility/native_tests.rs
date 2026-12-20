@@ -9,16 +9,37 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use tauri::{WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    ShowWindow, ShowWindowAsync, SW_MINIMIZE, SW_RESTORE,
+    DispatchMessageW, PeekMessageW, ShowWindow, ShowWindowAsync, MSG, PM_REMOVE, SW_MINIMIZE,
+    SW_RESTORE, WM_TIMER,
 };
 
 const LOW_AFTER_MS: u32 = 1500;
+
+/// `run_iteration` は内部の `WM_PAINT` を処理した時点で戻る。`WM_PAINT` は `WM_TIMER` より
+/// 先に取り出されるので、これだけで回すとタイマーが一度も届かない。
+fn dispatch_timers() {
+    let mut message: MSG = unsafe { std::mem::zeroed() };
+    // SAFETY: このスレッドのウィンドウに届くタイマーだけを取り出して配る。
+    while unsafe {
+        PeekMessageW(
+            &mut message,
+            std::ptr::null_mut(),
+            WM_TIMER,
+            WM_TIMER,
+            PM_REMOVE,
+        )
+    } != 0
+    {
+        unsafe { DispatchMessageW(&message) };
+    }
+}
 
 #[allow(deprecated)]
 fn pump(app: &mut tauri::App, duration: Duration) {
     let until = Instant::now() + duration;
     while Instant::now() < until {
         app.run_iteration(|_, _| {});
+        dispatch_timers();
         std::thread::sleep(Duration::from_millis(5));
     }
 }
@@ -50,6 +71,25 @@ fn view_is_low(app: &mut tauri::App, window: &WebviewWindow) -> bool {
     wait_for(app, &receiver)
         .expect("MemoryUsageTargetLevel is unreadable")
         .expect("this WebView2 runtime has no memory target")
+}
+
+/// 目標が下がらなかったときに、どこで止まったかが分かる情報。
+fn describe(app: &mut tauri::App, window: &WebviewWindow) -> String {
+    let (sender, receiver) = mpsc::channel();
+    window
+        .with_webview(move |webview| {
+            let view = webview.controller();
+            sender
+                .send(format!(
+                    "visible={:?} low={:?} playing={:?}",
+                    view.visible(),
+                    view.low_memory(),
+                    view.playing_audio()
+                ))
+                .unwrap()
+        })
+        .unwrap();
+    wait_for(app, &receiver)
 }
 
 fn page_state(app: &mut tauri::App, window: &WebviewWindow) -> String {
@@ -144,7 +184,11 @@ fn every_way_of_hiding_and_showing_the_main_window_reaches_the_webview() {
             main.hide().unwrap();
         }
         pump(&mut app, Duration::from_millis(u64::from(LOW_AFTER_MS) * 3));
-        assert!(view_is_low(&mut app, &main), "not lowered while hidden");
+        assert!(
+            view_is_low(&mut app, &main),
+            "not lowered while hidden: {}",
+            describe(&mut app, &main)
+        );
         assert_eq!(page_state(&mut app, &main), "\"hidden\"");
         crate::residency::restore(&handle).unwrap();
         expect(&mut app, &main, true, "restore from a lowered view");
@@ -164,7 +208,11 @@ fn every_way_of_hiding_and_showing_the_main_window_reaches_the_webview() {
     reconcile(&handle);
     expect(&mut app, &main, false, "periodic check of a hidden window");
     pump(&mut app, Duration::from_millis(u64::from(LOW_AFTER_MS) * 3));
-    assert!(view_is_low(&mut app, &main), "not lowered after the check");
+    assert!(
+        view_is_low(&mut app, &main),
+        "not lowered after the check: {}",
+        describe(&mut app, &main)
+    );
     crate::residency::restore(&handle).unwrap();
     expect(&mut app, &main, true, "restore after the check");
 
