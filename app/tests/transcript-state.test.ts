@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { addSpeaker, assignSpeakers, canonicalPayload, mergeSpeaker, projectTranscript, activeSpeakers, type Analysis, type DraftPayload } from "../src/transcript-state.ts";
-import { filterUtterances, speakerUtteranceCounts, splitPosition, splitUtterance, textPieces } from "../src/transcript-state.ts";
+import { filterUtterances, searchHighlights, searchTerm, speakerUtteranceCounts, splitPosition, splitUtterance, textPieces } from "../src/transcript-state.ts";
 const base:Analysis={id:"base",meetingId:"m",contentHash:"h",speakers:["a","b","c"].map(id=>({id,label:id,displayName:null})),utterances:[
   {id:"u",startUs:0,endUs:10,recognizedText:"原文",effectiveText:"原文",attributionState:"overlap",speakerIds:["a","b"]},
   {id:"v",startUs:10,endUs:20,recognizedText:"未確認",effectiveText:"未確認",attributionState:"unknown",speakerIds:[]},
@@ -162,4 +162,33 @@ test("a draft keeps the main speaker first: merged speakers add up and manual ch
   assert.deepEqual(projectTranscript(b,unrelated).utterances[0].speakerIds,["x","y"]);
   // 下書きに触れていない発言は、保存済みの並びのまま。
   assert.deepEqual(projectTranscript(b,{...empty(),utterances:[{utterance_id:"v",effective_text:"未確認",speaker_ids:[]}]}).utterances[0].speakerIds,["c","a","b"]);
+});
+const marked=(text:string,query:string)=>searchHighlights(text,searchTerm(query)).map(([start,end])=>text.slice(start,end));
+test("search highlights every occurrence, ignoring case and surrounding spaces, without overlaps",()=>{
+  assert.deepEqual(searchHighlights("Pump と PUMP と pump",searchTerm("  pUmP ")),[[0,4],[7,11],[14,18]]);
+  assert.deepEqual(marked("Pump と PUMP と pump","pump"),["Pump","PUMP","pump"]);
+  assert.deepEqual(searchHighlights("aaaaa",searchTerm("aa")),[[0,2],[2,4]]);
+  assert.deepEqual(searchHighlights("本文",searchTerm("")),[]);
+  assert.deepEqual(searchHighlights("本文 ",searchTerm("   ")),[]);
+  assert.deepEqual(searchHighlights("本文",searchTerm("別")),[]);
+  assert.deepEqual(searchHighlights("次の点検日は来週。点検します。",searchTerm("点検")),[[2,4],[9,11]]);
+  assert.deepEqual(marked("👨‍👩‍👧の点検😀点検","点検"),["点検","点検"]);
+});
+test("search highlights stay on the original characters when lowercasing changes the length",()=>{
+  // "İ" は小文字にすると2文字分になる。後ろの当たりがずれないこと。
+  assert.equal("İ".toLocaleLowerCase("en").length,2);
+  assert.deepEqual(marked("İİ Pump の点検 İstanbul","pump"),["Pump"]);
+  assert.deepEqual(marked("İİ Pump の点検 İstanbul","点検"),["点検"]);
+  assert.deepEqual(marked("İstanbul","İst"),["İst"]);
+  // 1文字の途中に当たる場合は、その文字全体を1回だけ囲む。
+  assert.deepEqual(marked("xİx","i"),["İ"]);
+  assert.deepEqual(marked("İi","i"),["İ","i"]);
+});
+test("highlighting and filtering follow the same matching rule",()=>{
+  const b=structuredClone(base);
+  b.utterances[0].effectiveText="İ の Report";b.utterances[1].effectiveText="報告 REPORT";
+  for(const query of [""," report ","報告","İ","i","ない"]){
+    const hits=b.utterances.filter(u=>searchHighlights(u.effectiveText,searchTerm(query)).length>0).map(u=>u.id);
+    assert.deepEqual(filterUtterances(b,"",query).map(u=>u.id),searchTerm(query)?hits:["u","v"],query);
+  }
 });

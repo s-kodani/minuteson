@@ -20,7 +20,7 @@ import { jumpTargetRow, playbackTimeline } from "./playback-follow";
 import { useFollowSwitch, usePlaybackHighlights } from "./playback-highlights";
 import { useTranscriptTrackKinds } from "./transcript-track-kinds-hook";
 import { overlayOpen } from "./keyboard";
-import { canonicalPayload, projectTranscript, filterUtterances, speakerUtteranceCounts, activeSpeakers, addSpeaker, assignSpeakers, mergeSpeaker, splitUtterance, splitPosition, textPieces, type Analysis, type DraftPayload, type RecognitionReviewRange, type Speaker, type Utterance } from "./transcript-state";
+import { canonicalPayload, projectTranscript, filterUtterances, searchTerm, speakerUtteranceCounts, activeSpeakers, addSpeaker, assignSpeakers, mergeSpeaker, splitUtterance, splitPosition, textPieces, type Analysis, type DraftPayload, type RecognitionReviewRange, type Speaker, type Utterance } from "./transcript-state";
 import { retainedTextRows } from "./transcript-edit-session";
 import { stopAllPlayback } from "./playback-barrier";
 import { hasConsolidationCandidate } from "./transcript-groups";
@@ -541,7 +541,7 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
           followIds={playingIds} following={following}
           onJumpHandled={() => setJumpRequest(null)} renderRows={placements =>
           <TranscriptRows rows={shown} placements={placements} texts={texts} playingIds={playingIds} meetingId={meetingId} speakers={speakers}
-            colorKeys={view?.speakerColorKeys} separated={separated}
+            colorKeys={view?.speakerColorKeys} separated={separated} searchTerm={searchTerm(query)}
             canPlay={!!audio?.canPlay} editable={rowsEditable} saveFailed={!!snapshot.error} dirty={snapshot.dirty} actions={rowActions} />} />
           : <p className="transcript-empty-results">条件に一致する発言はありません。</p>}
     </TranscriptSplit>}
