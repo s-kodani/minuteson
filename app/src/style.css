@@ -512,6 +512,9 @@ select:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
 .minutes-prompt-settings { margin-top: 20px; }
 .minutes-prompt-settings .prompt-label textarea { min-height: 220px; line-height: 1.6; }
 .minutes-prompt-settings > div { margin-top: 18px; }
+/* 「デフォルトに戻す」は見出しの行の右端。幅が足りなければ次の行へ送り、右端を保つ。 */
+.minutes-prompt-settings .prompt-title-row { flex-wrap: wrap; }
+.minutes-prompt-settings .prompt-title-row > .small-secondary { margin-left: auto; }
 .minutes-prompt-settings p { color: var(--muted); font-size: 13px; line-height: 1.7; }
 
 .common-operation-progress .progress-jobs-link { min-height:24px; padding:0; border:0; background:transparent; font-weight:500; text-align:left; }

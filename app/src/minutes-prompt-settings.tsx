@@ -75,7 +75,9 @@ export function MinutesPromptSettings({ visible, locked }: { visible: boolean; l
   return <section hidden={!visible} className="status-card minutes-prompt-settings" aria-label="議事録生成プロンプト">
     <div className="heading-with-info"><h2>議事録生成プロンプト</h2><InfoPopover label="議事録生成プロンプト">すべての会議・モデルで共通の設定です。編集内容は自動保存され、次の新規生成から使われます。</InfoPopover></div>
     <div>
-      <div className="heading-with-info"><label htmlFor={fieldId} className="prompt-label">{label}</label><InfoPopover label={label}>文字起こしから議事録を作成するときに使います。</InfoPopover></div>
+      <div className="heading-with-info prompt-title-row"><label htmlFor={fieldId} className="prompt-label">{label}</label><InfoPopover label={label}>文字起こしから議事録を作成するときに使います。</InfoPopover>
+        <button type="button" className="small-secondary" aria-label={`${label}をデフォルトに戻す`} disabled={disabled || state.saving || composing || state.payload?.extractPrompt === state.draft?.defaults.extractPrompt} onClick={() => void reset()}>デフォルトに戻す</button>
+      </div>
       <div className="prompt-label"><textarea id={fieldId} aria-invalid={!!error} aria-describedby={error ? `${fieldId}-error` : undefined} value={state.payload?.extractPrompt ?? ""} disabled={disabled} rows={10}
         onCompositionStart={() => {
           if (!composition.current) { let finish!: () => void; const done = new Promise<void>(resolve => { finish = resolve; }); composition.current = { done, finish }; }
@@ -84,7 +86,6 @@ export function MinutesPromptSettings({ visible, locked }: { visible: boolean; l
         onChange={event => { const text = event.target.value; queue.edit(value => ({ ...value, extractPrompt: text })); }} />
         {error && <small className="settings-field-error" id={`${fieldId}-error`}>{error}</small>}
       </div>
-      <button type="button" className="small-secondary" aria-label={`${label}をデフォルトに戻す`} disabled={disabled || state.saving || composing || state.payload?.extractPrompt === state.draft?.defaults.extractPrompt} onClick={() => void reset()}>デフォルトに戻す</button>
     </div>
     <div className="heading-with-info"><label className="prompt-citations"><input type="checkbox" checked={state.payload?.citations ?? true} disabled={disabled} onChange={event => { const citations = event.target.checked; queue.edit(value => ({ ...value, citations })); }} />{citationsLabel}</label><InfoPopover label={citationsLabel}>議事録の段落や箇条書きに、根拠の発言を再生できるリンクを付けます。</InfoPopover></div>
     <div className="analysis-actions">
