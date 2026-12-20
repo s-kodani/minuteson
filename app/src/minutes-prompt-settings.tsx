@@ -73,7 +73,7 @@ export function MinutesPromptSettings({ visible, locked }: { visible: boolean; l
   const label = "作成用プロンプト";
   const citationsLabel = "根拠となる発言の引用を付ける";
   return <section hidden={!visible} className="status-card minutes-prompt-settings" aria-label="議事録生成プロンプト">
-    <div className="heading-with-info"><h2>議事録生成プロンプト</h2><InfoPopover label="議事録生成プロンプト">すべての会議・モデルで共通の設定です。編集内容は自動保存され、次の新規生成から使われます。音声の根拠にはアプリ共通の引用IDを使い、保存時に音声リンクへ変換します。</InfoPopover></div>
+    <div className="heading-with-info"><h2>議事録生成プロンプト</h2><InfoPopover label="議事録生成プロンプト">すべての会議・モデルで共通の設定です。編集内容は自動保存され、次の新規生成から使われます。</InfoPopover></div>
     <div>
       <div className="heading-with-info"><label htmlFor={fieldId} className="prompt-label">{label}</label><InfoPopover label={label}>文字起こしから議事録を作成するときに使います。</InfoPopover></div>
       <div className="prompt-label"><textarea id={fieldId} aria-invalid={!!error} aria-describedby={error ? `${fieldId}-error` : undefined} value={state.payload?.extractPrompt ?? ""} disabled={disabled} rows={10}

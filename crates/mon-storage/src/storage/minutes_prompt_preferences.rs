@@ -60,12 +60,14 @@ fn citations_by_default() -> bool {
 }
 impl From<Stored> for MinutesPromptPreferences {
     fn from(stored: Stored) -> Self {
-        // 以前の既定のまま保存していた文は、今の既定として扱う。編集した文は変えない。
-        let extract_prompt = if stored.extract_prompt == *mon_core::job::minutes::CITATION_SYSTEM {
-            mon_core::job::minutes::DEFAULT_CREATION_PROMPT.into()
-        } else {
-            stored.extract_prompt
-        };
+        // 過去の版の既定のまま保存していた文は、今の既定として扱う。編集した文は変えない。
+        use mon_core::job::minutes::{previous_default_creation_prompts, DEFAULT_CREATION_PROMPT};
+        let extract_prompt =
+            if previous_default_creation_prompts().contains(&stored.extract_prompt.as_str()) {
+                DEFAULT_CREATION_PROMPT.into()
+            } else {
+                stored.extract_prompt
+            };
         Self {
             schema_version: stored.schema_version,
             extract_prompt,
@@ -306,8 +308,8 @@ mod tests {
     }
 
     #[test]
-    fn a_saved_copy_of_the_previous_default_becomes_the_new_default_and_edits_stay() {
-        use mon_core::job::minutes::{CITATION_SYSTEM, DEFAULT_CREATION_PROMPT};
+    fn a_saved_copy_of_any_past_default_becomes_the_new_default_and_edits_stay() {
+        use mon_core::job::minutes::{previous_default_creation_prompts, DEFAULT_CREATION_PROMPT};
         let root = tempfile::tempdir().unwrap();
         let storage = Storage::open(root.path().into()).unwrap();
         let initial = storage.minutes_prompt_preferences().unwrap();
@@ -315,22 +317,25 @@ mod tests {
         assert_eq!(initial.payload.extract_prompt, DEFAULT_CREATION_PROMPT);
         assert!(initial.payload.citations);
 
-        store(
-            &storage,
-            serde_json::json!({"schemaVersion": 1, "extractPrompt": *CITATION_SYSTEM}),
-        );
-        let loaded = storage.minutes_prompt_preferences().unwrap();
-        assert_eq!(loaded.lock_version, 2);
-        assert_eq!(loaded.payload, initial.payload);
+        for previous in previous_default_creation_prompts() {
+            // 以前の版は統合用の指示文も保存した。
+            store(
+                &storage,
+                serde_json::json!({"schemaVersion": 1, "extractPrompt": previous, "mergePrompt": "以前の統合用"}),
+            );
+            let loaded = storage.minutes_prompt_preferences().unwrap();
+            assert_eq!(loaded.lock_version, 2);
+            assert_eq!(loaded.payload, initial.payload, "{previous}");
 
-        let edited = format!("{}\n表にしてください。", *CITATION_SYSTEM);
-        store(
-            &storage,
-            serde_json::json!({"schemaVersion": 1, "extractPrompt": edited, "citations": false}),
-        );
-        let loaded = storage.minutes_prompt_preferences().unwrap().payload;
-        assert_eq!(loaded.extract_prompt, edited);
-        assert!(!loaded.citations);
+            let edited = format!("{previous}\n表にしてください。");
+            store(
+                &storage,
+                serde_json::json!({"schemaVersion": 1, "extractPrompt": edited, "citations": false}),
+            );
+            let loaded = storage.minutes_prompt_preferences().unwrap().payload;
+            assert_eq!(loaded.extract_prompt, edited);
+            assert!(!loaded.citations);
+        }
     }
 
     #[test]

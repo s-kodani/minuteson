@@ -16,6 +16,12 @@ async page => {
   await page.getByRole("button",{name:"前の画面へ戻る",exact:true}).click(); await saved();
   results.push("standalone prompt navigation, breadcrumb and back; editor absent from settings");
   check(await extract.inputValue()==="既定の作成用プロンプト", "default extract absent");
+  await panel.getByRole("button", {name:"議事録生成プロンプトの説明を開く",exact:true}).click();
+  const about = page.getByRole("dialog", {name:"議事録生成プロンプト",exact:true});
+  await about.waitFor();
+  const aboutText = await about.innerText();
+  check(aboutText.includes("すべての会議・モデルで共通の設定です。編集内容は自動保存され、次の新規生成から使われます。") && !aboutText.includes("引用"), "page explanation still describes citations");
+  await page.keyboard.press("Escape"); await about.waitFor({state:"hidden"});
   check(await panel.getByRole("textbox").count()===1 && !(await panel.innerText()).includes("統合用プロンプト"), "merge prompt is still offered to the user");
   await extract.fill("表形式で自由にまとめる"); await saved();
   check((await payload()).extractPrompt==="表形式で自由にまとめる", "extract not saved");
