@@ -2,6 +2,22 @@ export interface VoiceSample { id:string;modelHash:string;modelName:string|null;
 export const voiceModelName=(sample:Pick<VoiceSample,"modelHash"|"modelName">)=>sample.modelName?.trim()||`モデル名不明（モデルID ${sample.modelHash.slice(0,8)}）`;
 export const voicePersonModels=(person:Pick<VoicePerson,"samples">)=>[...new Set(person.samples.map(voiceModelName))].join(" / ")||"登録モデルなし";
 export interface VoicePerson {id:string;name:string;version:number;samples:VoiceSample[]}
+export interface VoiceModelOption {modelHash:string;label:string}
+/** ボイス一覧の絞り込みの選択肢。登録済みの声のモデルを modelHash で区別し、表示名が重なるときだけモデルIDを添える。 */
+export function voiceModelOptions(people:VoicePerson[]):VoiceModelOption[]{
+  const names=new Map<string,string>();
+  for(const sample of people.flatMap(p=>p.samples))names.set(sample.modelHash,voiceModelName(sample));
+  const all=[...names];
+  return all.map(([modelHash,name])=>({modelHash,label:all.filter(([,other])=>other===name).length>1?`${name}（${modelHash.slice(0,8)}）`:name}))
+    .sort((a,b)=>a.label.localeCompare(b.label,"ja")||a.modelHash.localeCompare(b.modelHash));
+}
+/** modelHash が空ならすべて。区間の番号は、絞り込む前の番号のまま返す。 */
+export function filterVoicePeople(people:VoicePerson[],modelHash:string){
+  const views=people.map(person=>({person,samples:person.samples.map((sample,index)=>({sample,number:index+1})).filter(({sample})=>!modelHash||sample.modelHash===modelHash)}));
+  return modelHash?views.filter(view=>view.samples.length):views;
+}
+/** 選んだモデルの声がなくなったら「すべてのモデル」（空）に戻す。 */
+export const keepVoiceModel=(people:VoicePerson[],modelHash:string)=>people.some(p=>p.samples.some(s=>s.modelHash===modelHash))?modelHash:"";
 export interface VoiceMatch {id:string;speakerId:string;personId:string|null;nameSnapshot:string;state:"candidate"|"automatic"|"confirmed"|"dismissed";similarity:number|null;modelHash:string}
 export interface VoiceWindow {speakerId:string;trackId:string;startUs:number;endUs:number}
 export interface VoiceCandidate extends VoiceWindow {utteranceId:string;text:string}
