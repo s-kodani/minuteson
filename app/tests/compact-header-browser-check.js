@@ -234,12 +234,15 @@ async (page, capturePath, detailUI) => {
   // 発言の検索欄。
   const search = page.getByRole("searchbox", { name: "発言を検索", exact: true });
   const copy = page.getByRole("button", { name: "文字起こしをコピー", exact: true });
-  const count = page.locator(".transcript-search > span");
+  const count = page.locator(".transcript-primary-heading .transcript-count");
+  const titleHeading = page.getByRole("heading", { name: "発言一覧", exact: true });
+  const besideTitle = (total, title) => sameRow(total, title) && total.x >= title.right && total.x - title.right <= 16;
   for (const width of [1280, 960]) {
     await page.setViewportSize({ width, height: 640 });
-    const field = await box(search), button = await box(copy), total = await box(count), title = await box(page.locator(".transcript-primary-heading h2"));
-    check(sameRow(field, button) && sameRow(field, title) && sameRow(total, button), `${width}: search is not on the action row`);
-    check(field.right <= total.x && total.right <= button.x, `${width}: search and count are not left of copy`);
+    const field = await box(search), button = await box(copy), total = await box(count), title = await box(titleHeading);
+    check(sameRow(field, button) && sameRow(field, title), `${width}: search is not on the action row`);
+    check(besideTitle(total, title) && total.right < field.x, `${width}: count is not beside the heading`);
+    check(field.right <= button.x && button.x - field.right <= 9, `${width}: search is not immediately left of copy`);
     check(field.height === button.height, `${width}: search ${field.height}px does not match the button ${button.height}px`);
   }
   check(await page.locator(".transcript-main input[type=search]").count() === 0, "a second search row remains");
@@ -248,9 +251,11 @@ async (page, capturePath, detailUI) => {
   await search.fill("");
   await page.setViewportSize({ width: 390, height: 844 });
   const field = await box(search), button = await box(copy), separate = await box(page.getByRole("button", { name: "話者分離を実行", exact: true }));
-  check(field.bottom <= button.y && field.height === button.height && separate.right <= 390, "narrow search does not take its own row above the buttons");
+  check(sameRow(field, button) && field.right <= button.x && button.x - field.right <= 9 && field.height === button.height, "narrow search left the copy button");
+  check(field.bottom <= separate.y && separate.right <= 390, "narrow actions are not below the search row");
+  check(besideTitle(await box(count), await box(titleHeading)), "narrow count left the heading");
   check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "transcript actions overflow at 390px");
-  results.push("search and count sit left of copy at the button height, and take their own row at 390px");
+  results.push("count sits beside the heading, search sits left of copy at the button height, and both stay on one row at 390px");
 
   // 話者のモーダルの「声」。
   await open();

@@ -28,9 +28,30 @@ async (page, capturePath) => {
   await setRanges(ranges);
   await warning.waitFor();
   await waitForReviewLog(2, 0, 0);
-  check(await warning.evaluate(button => button.closest(".info-shell").nextElementSibling.getAttribute("aria-label") === "文字起こしをコピー"),
-    "warning button does not immediately precede copy");
-  check(await search.evaluate(input => !!input.closest(".transcript-primary-heading") && input.closest(".transcript-search").previousElementSibling === null
+  check(await warning.evaluate(button => {
+    const field = button.closest(".info-shell").nextElementSibling;
+    return !!field?.querySelector("input[type=search]") && field.nextElementSibling?.getAttribute("aria-label") === "文字起こしをコピー";
+  }), "warning, search and copy are not adjacent in that order");
+  // 幅が狭くても、⚠・検索・コピーは1行に並び、件数は見出しの横に残る。
+  const box = locator => locator.evaluate(element => { const r = element.getBoundingClientRect(); return { x: r.x, right: r.right, middle: r.y + r.height / 2 }; });
+  for (const width of [1280, 960, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    const [icon, field, copy, title, total] = await Promise.all([warning, search,
+      page.getByRole("button", { name: "文字起こしをコピー", exact: true }),
+      page.getByRole("heading", { name: "発言一覧", exact: true }),
+      page.locator(".transcript-primary-heading .transcript-count")].map(box));
+    check([icon, copy].every(item => Math.abs(item.middle - field.middle) <= 2) && icon.right <= field.x && field.right <= copy.x,
+      `${width}: warning, search and copy are not on one row in order`);
+    check(Math.abs(total.middle - title.middle) <= 2 && total.x >= title.right && total.x - title.right <= 16,
+      `${width}: count is not beside the heading`);
+    // アプリの最小幅（960px）までは、注意事項があっても操作が1行に収まる。
+    if (width >= 960) {
+      const last = await box(page.getByRole("button", { name: "話者分離を実行", exact: true }));
+      check(Math.abs(last.middle - field.middle) <= 2, `${width}: header actions wrapped to a second row`);
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+  check(await search.evaluate(input => !!input.closest(".transcript-primary-heading")
     && !!document.querySelector(".transcript-main").firstElementChild.querySelector(".utterance-list")),
     "the search field left the heading row or content appeared above the utterances");
   check(!await popup.isVisible(), "warning popup starts open");

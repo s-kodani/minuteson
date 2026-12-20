@@ -43,8 +43,9 @@ const enteredName = (speaker: Speaker | undefined, value: string) => {
   return speaker && !speaker.displayName && name === speaker.label ? "" : name;
 };
 
-export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = false, navigationLocked = false, visible = true, actionsHost, onAnalysisLoaded, onConsolidated }: {
+export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = false, navigationLocked = false, visible = true, actionsHost, countHost, onAnalysisLoaded, onConsolidated }: {
   actionsHost?: HTMLElement | null;
+  countHost?: HTMLElement | null;
   meetingId: string; sourceEpoch?: number; meetingTitle?: string; writeProtected?: boolean; navigationLocked?: boolean; playbackHost?: HTMLElement | null; visible?: boolean; onAnalysisLoaded?: (present: boolean, readOnly: boolean) => void; onConsolidated?: () => Promise<void>;
 }) {
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
@@ -289,30 +290,32 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
     }
   }, [visible, meetingId, analysisId, rangeCount, unavailableCount, unknownCount]);
   const editorActions = <>
-    {analysis && <div className="transcript-search"><label><span className="sr-only">発言を検索</span><input type="search" placeholder="発言を検索" disabled={viewDisabled} value={query} onChange={event => setQuery(event.target.value)} maxLength={1000} /></label><span>{filtered.length} / {view?.utterances.length ?? 0} 発言</span></div>}
-    {analysis && (draftError || reviewRanges.length > 0) && <InfoPopover label="文字起こしの注意事項"
-      triggerLabel="文字起こしの注意事項を開く" triggerIcon="warning" popupClassName="transcript-warning-popup" lazy>
-      {draftError && <div className="transcript-draft-warning">
-        <p>編集中の内容を読み込めなかったため、確定本文を閲覧専用で表示しています。文字起こしを再読込してください。</p>
-        <button type="button" className="small-secondary" disabled={viewDisabled} onClick={() => void reloadVoice()}>文字起こしを再読込</button>
-      </div>}
-      {!!reviewRanges.length && <>
-        {!analysis.utterances.length && <p>文字起こしできた発言がありません。該当区間の音声を確認してください。</p>}
-        <ul className="transcript-warning-ranges">{reviewRanges.map((range, index) => {
-          const time = `${timeLabel(range.startUs)}–${timeLabel(range.endUs)}`;
-          return <li key={`${range.trackId}:${range.startUs}:${index}`}>
-            <button type="button" className="utterance-stamp" aria-label={time + "の音声を再生"}
-              disabled={viewDisabled || audio?.locked} onClick={() => {
-                if (audio && reviewDuration !== null) void audio.playReference({kind:"interval",startUs:range.startUs,endUs:range.endUs,expectedDurationUs:reviewDuration});
-              }}>{time}</button>
-            <p>{range.reason === "repetition_in_whole_input"
-              ? "同じ発言が繰り返し文字起こしされた可能性があります。音声を聞き、必要に応じて発言を修正してください。"
-              : "この区間は文字起こしできませんでした。音声を聞いて内容を確認してください。"}</p>
-          </li>;
-        })}</ul>
-      </>}
-    </InfoPopover>}
-    <IconButton label="文字起こしをコピー" icon="copy" disabled={viewDisabled || copyBusy || (!review?.text && !view?.utterances.length)} onClick={() => void copyTranscript()} />
+    <div className="transcript-find-actions">
+      {analysis && (draftError || reviewRanges.length > 0) && <InfoPopover label="文字起こしの注意事項"
+        triggerLabel="文字起こしの注意事項を開く" triggerIcon="warning" popupClassName="transcript-warning-popup" lazy>
+        {draftError && <div className="transcript-draft-warning">
+          <p>編集中の内容を読み込めなかったため、確定本文を閲覧専用で表示しています。文字起こしを再読込してください。</p>
+          <button type="button" className="small-secondary" disabled={viewDisabled} onClick={() => void reloadVoice()}>文字起こしを再読込</button>
+        </div>}
+        {!!reviewRanges.length && <>
+          {!analysis.utterances.length && <p>文字起こしできた発言がありません。該当区間の音声を確認してください。</p>}
+          <ul className="transcript-warning-ranges">{reviewRanges.map((range, index) => {
+            const time = `${timeLabel(range.startUs)}–${timeLabel(range.endUs)}`;
+            return <li key={`${range.trackId}:${range.startUs}:${index}`}>
+              <button type="button" className="utterance-stamp" aria-label={time + "の音声を再生"}
+                disabled={viewDisabled || audio?.locked} onClick={() => {
+                  if (audio && reviewDuration !== null) void audio.playReference({kind:"interval",startUs:range.startUs,endUs:range.endUs,expectedDurationUs:reviewDuration});
+                }}>{time}</button>
+              <p>{range.reason === "repetition_in_whole_input"
+                ? "同じ発言が繰り返し文字起こしされた可能性があります。音声を聞き、必要に応じて発言を修正してください。"
+                : "この区間は文字起こしできませんでした。音声を聞いて内容を確認してください。"}</p>
+            </li>;
+          })}</ul>
+        </>}
+      </InfoPopover>}
+      {analysis && <div className="transcript-search"><label><span className="sr-only">発言を検索</span><input type="search" placeholder="発言を検索" disabled={viewDisabled} value={query} onChange={event => setQuery(event.target.value)} maxLength={1000} /></label></div>}
+      <IconButton label="文字起こしをコピー" icon="copy" disabled={viewDisabled || copyBusy || (!review?.text && !view?.utterances.length)} onClick={() => void copyTranscript()} />
+    </div>
     {analysis && <button type="button" className="small-secondary" disabled={!jumpRow || viewDisabled || !visible} onClick={jumpToPlayback}>再生位置へ移動</button>}
   </>;
   const openText = (utterance: Utterance) => { if (editable) setTexts(current => Object.hasOwn(current, utterance.id) ? current : { ...current, [utterance.id]: utterance.effectiveText }); };
@@ -500,6 +503,7 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
     },
   };
   return <section className="transcript-card" aria-label="文字起こし編集" onCompositionStartCapture={() => { composingInput.current = true; }} onCompositionEndCapture={() => { composingInput.current = false; }}>
+    {analysis && countHost && createPortal(<span className="transcript-count">{filtered.length} / {view?.utterances.length ?? 0} 発言</span>, countHost)}
     {actionsHost ? createPortal(editorActions, actionsHost) : <div className="transcript-actions">{editorActions}</div>}
     <ToastNotice scope={meetingId} type="transcript-copy" message={copyStatus?.message} level={copyStatus?.level} eventId={copyStatus?.eventId} />
     {loading && <p className="transcript-state" role="status">文字起こしを読み込んでいます。</p>}

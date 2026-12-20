@@ -41,6 +41,7 @@ export function MeetingEditorShell({
 }: MeetingEditorShellProps) {
   const [transcriptActionsHost, setTranscriptActionsHost] = useState<HTMLDivElement | null>(null);
   const [transcriptEditorActionsHost, setTranscriptEditorActionsHost] = useState<HTMLDivElement | null>(null);
+  const [transcriptCountHost, setTranscriptCountHost] = useState<HTMLDivElement | null>(null);
   const showingTranscript = activeTab === "transcript";
 
   return <>
@@ -55,12 +56,13 @@ export function MeetingEditorShell({
     {meeting && <div className="workspace-tab-panel" id="meeting-panel-transcript" role="tabpanel" aria-labelledby="meeting-tab-transcript" hidden={!showingTranscript}>
       <div className="card-head transcript-primary-heading">
         <h2>{analysis.hasTranscript ? "発言一覧" : "文字起こし"}</h2>
+        <div ref={setTranscriptCountHost} className="transcript-count-host" />
         <div className="plain-minutes-primary-actions transcript-primary-actions">
           <div ref={setTranscriptEditorActionsHost} className="transcript-editor-actions" />
           <div ref={setTranscriptActionsHost} className="transcript-generation-host" />
         </div>
       </div>
-      <DeferredPanel><TranscriptEditor actionsHost={transcriptEditorActionsHost} key={meeting.id}
+      <DeferredPanel><TranscriptEditor actionsHost={transcriptEditorActionsHost} countHost={transcriptCountHost} key={meeting.id}
         sourceEpoch={analysis.epoch} meetingId={meeting.id} meetingTitle={meeting.title}
         writeProtected={locks.editing} navigationLocked={locks.navigation} playbackHost={playbackHost} visible={showingTranscript}
         onAnalysisLoaded={(present, readOnly) => analysis.loaded(meeting.id, present, readOnly)}

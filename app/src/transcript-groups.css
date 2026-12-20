@@ -29,14 +29,18 @@
   font-family: inherit;
 }
 
-/* 発言の検索欄と発言数は、操作のボタンと同じ行のコピーの左に置く。高さはボタン（32px）にそろえる。 */
-.transcript-search { display:flex; flex:1 1 240px; align-items:center; gap:8px; min-width:0; max-width:380px; }
+/* 発言の検索欄は、操作のボタンと同じ行のコピーのすぐ左に置く。高さはボタン（32px）にそろえる。 */
+.transcript-find-actions { display:contents; }
+.transcript-search { display:flex; flex:1 1 160px; align-items:center; min-width:0; max-width:380px; }
 .transcript-search > label { flex:1; min-width:0; }
 .transcript-search input { -webkit-appearance:textfield; appearance:textfield; display:block; width:100%; min-width:0; height:32px; padding:0 10px; border:1px solid var(--input-border); border-radius:8px; background:var(--surface); color:var(--text); font:inherit; font-size:12px; font-weight:400; }
-.transcript-search > span { flex:none; color:var(--muted); font-size:12px; font-weight:400; font-variant-numeric:tabular-nums; white-space:nowrap; }
-/* 狭い幅では検索欄が1行を使い、ボタンは次の行に右寄せで並べる。 */
+/* 発言数は見出しの右横に置く。 */
+.transcript-count-host { display:contents; }
+.transcript-count { flex:none; color:var(--muted); font-size:12px; font-weight:400; font-variant-numeric:tabular-nums; white-space:nowrap; }
+/* 狭い幅では注意事項・検索欄・コピーで1行を使い、ほかのボタンは次の行に右寄せで並べる。 */
 @media(max-width:760px) {
   .transcript-primary-heading:has(.transcript-search) { flex-wrap:wrap; gap:8px; }
   .transcript-primary-heading:has(.transcript-search) .transcript-primary-actions { flex:1 0 100%; }
-  .transcript-search { flex:1 0 100%; max-width:none; }
+  .transcript-find-actions:has(.transcript-search) { display:flex; flex:1 0 100%; align-items:center; gap:8px; min-width:0; }
+  .transcript-search { flex:1; max-width:none; }
 }
