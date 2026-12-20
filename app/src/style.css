@@ -260,7 +260,6 @@ select:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
 .workspace-panel-side-host,.workspace-panel-drawer-host { display:flex; min-height:0; flex:1; }
 .workspace-panel-side-host[hidden],.workspace-drawer-trigger[hidden] { display:none; }
 .workspace-panel-body { min-width:0; flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; padding:2px 8px 8px 2px; }
-.speaker-panel-body h3 { margin:0 0 12px; font-size:14px; }
 .speaker-panel-body .speaker-grid { display:grid; grid-template-columns:minmax(0,1fr); margin:12px 0; gap:12px; }
 .speaker-panel-body .speaker-name-editor { border:1px solid var(--border); border-radius:8px; padding:8px; min-width:0; }
 .speaker-panel-body .speaker-grid input { width:100%; min-width:0; }

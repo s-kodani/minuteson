@@ -512,10 +512,12 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
     {review && <pre className="transcript-state transcript-review-text" aria-label="確認用の文字起こし本文" tabIndex={0}>{review.text}</pre>}
     {analysis && <TranscriptSplit active={visible} speakers={separated ? <WorkspacePanel content={speakerMount} label="話者一覧" active={visible} query="(max-width: 760px)" /> : null}>
       {separated && createPortal(<>
-        <div className="speaker-heading"><h3>話者</h3><IconButton label="話者を追加" icon="plus" disabled={!editable || speakers.length >= 100} onClick={event => { addOpener.current = event.currentTarget; setNewName(""); setAdding(true); }} /></div>
-        <button type="button" className="small-secondary speaker-merge-trigger" disabled={!editable||!!snapshot.error||speakers.length<2} onClick={event=>{
-          structureOpener.current=event.currentTarget;setError("");setStructureEditor({kind:"merge",analysisId:analysis.id,sourceId:speakers[0]?.id??"",targetId:speakers[1]?.id??"",choices:speakers.map(s=>({...s})),affected:view?.utterances.filter(u=>u.speakerIds.includes(speakers[0]?.id)).length??0});
-        }}>話者を統合</button>
+        <div className="speaker-tools">
+          <button type="button" className="small-secondary" disabled={!editable||!!snapshot.error||speakers.length<2} onClick={event=>{
+            structureOpener.current=event.currentTarget;setError("");setStructureEditor({kind:"merge",analysisId:analysis.id,sourceId:speakers[0]?.id??"",targetId:speakers[1]?.id??"",choices:speakers.map(s=>({...s})),affected:view?.utterances.filter(u=>u.speakerIds.includes(speakers[0]?.id)).length??0});
+          }}>話者を統合</button>
+          <IconButton label="話者を追加" icon="plus" disabled={!editable || speakers.length >= 100} onClick={event => { addOpener.current = event.currentTarget; setNewName(""); setAdding(true); }} />
+        </div>
         <div className="speaker-filters" aria-label="話者一覧から絞り込み">
           <button type="button" className="speaker-filter" aria-pressed={!speakerFilter} onClick={() => setSpeakerFilter("")}>すべての発言 <span>{view?.utterances.length ?? 0}</span></button>
           {!!speakerCounts.get("unknown") && <button type="button" className="speaker-filter" aria-pressed={speakerFilter === "unknown"} onClick={() => setSpeakerFilter("unknown")}>話者不明の発言 <span>{speakerCounts.get("unknown")}</span></button>}

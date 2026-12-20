@@ -70,9 +70,8 @@ button:disabled { opacity:.5; }
 .meeting-detail-status { padding:18px 28px 12px; background:var(--surface); max-height:20dvh; }
 .meeting-detail-status h1 { margin:0; font-size:24px; font-weight:650; line-height:1.4; overflow-wrap:anywhere; }
 .meeting-detail-status .lead { margin:6px 0 0; font-size:13px; color:var(--muted); }
-.speaker-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:16px; }
-.speaker-heading h3 { margin:0; }
-.speaker-heading button { padding:2px 9px; min-height:28px; }
+.speaker-tools { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:12px; }
+.speaker-tools .icon-button { margin-left:auto; }
 .speaker-panel-body .speaker-name-editor { padding:0; border:0; border-radius:0; }
 .speaker-panel-body .speaker-filters { display:grid; gap:4px; }
 .speaker-filters .speaker-filter { display:flex; width:100%; justify-content:space-between; }
@@ -699,7 +698,6 @@ button:disabled { opacity:.5; }
 .speaker-assignment-dialog legend { margin-bottom:12px; padding:0; font-size:13px; }
 .speaker-assignment-dialog .transcript-actions { justify-content:flex-end; }
 
-.speaker-merge-trigger { margin:0 0 12px; }
 .speaker-structure-dialog > .common-modal-body:not([hidden]) { display:grid; gap:16px; min-width:0; }
 .speaker-structure-dialog .common-modal-body > :is(h2,p,.transcript-actions) { margin:0; }
 .speaker-structure-dialog h2 { font-size:19px; }

@@ -35,12 +35,26 @@ async(page,capturePath)=>{
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     const drawer=page.getByRole('dialog',{name:'話者一覧',exact:true});
     if(width<=760){if(!await drawer.isVisible())await page.getByRole('button',{name:'話者一覧を開く',exact:true}).click();await drawer.waitFor();check(await drawer.getByRole('button',{name:'失敗しても保持する名前を編集',exact:true}).isVisible(),'narrow drawer lost speaker controls');}
+    const panel=width<=760?drawer:page.getByRole('complementary',{name:'話者一覧',exact:true});
+    check(await panel.getByRole('heading').count()===0,'speaker list shows a heading again');
+    const [merge,add]=[await panel.getByRole('button',{name:'話者を統合',exact:true}).boundingBox(),await panel.getByRole('button',{name:'話者を追加',exact:true}).boundingBox()];
+    const all=await panel.getByRole('button',{name:/^すべての発言/}).boundingBox();
+    check(Math.abs(merge.y-add.y)<=1&&merge.x+merge.width<=add.x,'add speaker is not on the right of merge');
+    check(Math.abs(merge.x-all.x)<=1&&Math.abs(add.x+add.width-all.x-all.width)<=1,'merge and add speaker are not at both ends of the list');
     check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'speaker layout overflows horizontally');await page.screenshot({path:capturePath(`speakers-${width}-${theme}.png`)});
     if(width<=760){await drawer.getByRole('button',{name:'話者一覧を閉じる',exact:true}).click();await drawer.waitFor({state:'hidden'});}
   }
-  results.push('wide speaker panel and narrow modal drawer fit both themes without horizontal overflow');
-  // 名前がある話者が既定の名前と同じ文字を入れたときは、その文字を名前として保存する。
+  results.push('wide speaker panel and narrow modal drawer keep merge and add speaker at both ends, without a heading or horizontal overflow');
+  // 話者一覧を最小の幅にしたときは、ボタンを縮めずに追加だけを次の行の右端へ下げる。
   await page.setViewportSize({width:1280,height:800});
+  await page.waitForFunction(()=>document.querySelector('.workspace-panel-shell')?.dataset.narrow==='false');
+  const divider=page.getByRole('separator',{name:'話者一覧の幅',exact:true}),side=page.getByRole('complementary',{name:'話者一覧',exact:true});
+  await divider.press('Home');
+  const [merge,add,all]=[await side.getByRole('button',{name:'話者を統合',exact:true}).boundingBox(),await side.getByRole('button',{name:'話者を追加',exact:true}).boundingBox(),await side.getByRole('button',{name:/^すべての発言/}).boundingBox()];
+  check(merge.height===add.height&&add.y>=merge.y+merge.height&&Math.abs(add.x+add.width-all.x-all.width)<=1,'narrow speaker list squeezes merge or misplaces add speaker');
+  await divider.dblclick();
+  results.push('the minimum-width speaker list keeps button sizes and wraps add speaker to the right end');
+  // 名前がある話者が既定の名前と同じ文字を入れたときは、その文字を名前として保存する。
   await editor.getByRole('button',{name:'失敗しても保持する名前を編集',exact:true}).click();await input.fill('話者A');
   const [field,button]=[await input.boundingBox(),await name.getByRole('button',{name:'保存',exact:true}).boundingBox()];
   check(Math.abs(field.y-button.y)<=1&&field.x+field.width<=button.x,'save is not on the right of the name field');
