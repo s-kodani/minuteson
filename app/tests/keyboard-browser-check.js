@@ -131,13 +131,6 @@ async (page, capturePath, detailUI) => {
   await dialogName.press("Escape"); await dialog.waitFor({ state: "hidden" });
   check((await calls("undo_transcript_edit")).length === undoCount + 3, "modal Undo invoked transcript history");
   results.push("modal controls take priority over workspace N/F/Z; Escape closes the dialog without stopping recording");
-  const infoButton = player.getByRole("button", { name: "会議全体の音声再生の説明を開く", exact: true });
-  await infoButton.click(); const popover = page.getByRole("dialog", { name: "会議全体の音声再生", exact: true }); await popover.waitFor();
-  const closeInfo = popover.getByRole("button", { name: "会議全体の音声再生の説明を閉じる", exact: true });
-  await closeInfo.press("Meta+n"); await closeInfo.press("Control+f"); check(await popover.isVisible() && await focused(closeInfo), "workspace navigation escaped info popup");
-  check(await keyEvent(closeInfo, { key: "Escape", isComposing: true }) && await popover.isVisible(), "IME Escape dismissed popup");
-  await closeInfo.press("Escape"); await popover.waitFor({ state: "hidden" }); check(await focused(infoButton), "info Escape did not restore trigger focus");
-  results.push("open info popovers block workspace shortcuts; non-composing Escape restores trigger focus");
   for (const theme of ["light", "dark"]) {
     await page.getByRole("banner").getByRole("combobox", { name: "表示テーマ", exact: true }).selectOption(theme);
     await row.focus(); check(await row.evaluate(e => Number.parseFloat(getComputedStyle(e).outlineWidth) >= 2), "row focus ring is smaller than 2px");

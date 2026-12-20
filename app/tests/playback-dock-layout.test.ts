@@ -30,7 +30,7 @@ test("the shared surface hides idle controls while any same-meeting audio owner 
 test("dock settings align with the first controls row rather than the whole multi-line player", () => {
   const css=source("prototype-alignment.css");
   assert.match(css,/\.meeting-playback-dock \{ display:grid; grid-template-columns:minmax\(0,1fr\) auto; align-items:start;/);
-  assert.match(css,/\.meeting-playback-dock \.audio-player \{ display:grid; grid-template-columns:minmax\(0,1fr\) auto; align-items:center;/);
+  assert.match(css,/\.meeting-playback-dock \.audio-player \{ display:grid; grid-template-columns:minmax\(0,1fr\); align-items:center;/);
   assert.match(css,/\.meeting-playback-dock \.meeting-audio-actions \{[^}]*align-self:start;/);
   assert.match(css,/\.meeting-audio-settings \{ width:auto; \}/);
   assert.match(css,/:root \.meeting-playback-dock \.audio-controls>button\.playback-close \{ display:none; \}/);

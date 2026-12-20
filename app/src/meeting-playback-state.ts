@@ -30,10 +30,6 @@ export function preferredMeetingPlaybackMode(modes: readonly MeetingPlaybackMode
   return modes.includes("mixed") ? "mixed" : null;
 }
 
-export function meetingPlaybackLabel(mode: MeetingPlaybackMode): string {
-  return mode === "mixed" ? "会議音声" : "会議音声";
-}
-
 // This contract is distinct from a version-scoped utterance/evidence range.
 // A mode change must not silently clamp the position into a changed recording.
 export function validateMeetingPlayback(info: PlaybackInfo, mode: MeetingPlaybackMode, restore: MeetingPlaybackRestore): void {

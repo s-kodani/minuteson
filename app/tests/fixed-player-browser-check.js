@@ -7,6 +7,8 @@ async(page,capturePath,detailUI)=>{
   const player=()=>dock.getByRole('group',{name:'会議全体の音声再生',exact:true});
   const open=async()=>{await nav.getByRole('button',{name:'会議一覧',exact:true}).click();await page.locator('.meeting-name').first().click();await row.waitFor();};
   const boot=async()=>{await page.reload();await page.waitForFunction(()=>!!window.monBrowserFixture);await open();};
+  // 再生バーは右端の名前と(i)を出さず、空いた幅は操作列が使う。読み上げ用の名前は player() の指定で確かめる。
+  const unlabelled=()=>player().evaluate(e=>!e.querySelector('.info-trigger,.heading-with-info')&&!/会議音声|マイク音声|PC音声/.test(e.textContent)&&Math.abs(e.querySelector('.audio-controls').getBoundingClientRect().width-e.getBoundingClientRect().width)<1);
   const calls=c=>page.evaluate(c=>window.monBrowserFixture.calls.filter(x=>x.command===c).length,c);
   const play=async()=>{await row.getByRole('button',{name:'音声を再生',exact:true}).click();await player().getByRole('button',{name:'一時停止',exact:true}).waitFor();};
   const pause=async()=>{await player().getByRole('button',{name:'一時停止',exact:true}).click();await player().getByRole('button',{name:'再生',exact:true}).waitFor();};
@@ -14,9 +16,11 @@ async(page,capturePath,detailUI)=>{
   check(!await dock.isVisible(),'unselected meeting exposes a player');await open();
   check(await dock.isVisible()&&await calls('prepare_meeting_playback')===0&&await player().getByRole('button',{name:'再生',exact:true}).isVisible(),'idle selection prepares or plays audio');
   results.push('selecting a meeting shows its dock without automatically preparing or playing audio');
+  check(await unlabelled(),'idle bar shows a source name or help, or leaves its space unused');
   await play();check((await row.getAttribute('class')).includes('utterance-playing'),'playing row is not emphasized');await pause();
   check(await player().evaluate(e=>!e.closest('.content')&&!e.closest('.transcript-card'))&&!(await dock.innerText()).includes('同期未検証'),'player scrolls with body or includes an extra status row');
   results.push('utterance playback uses the shared dock and keeps alignment information out of its height');
+  check(await unlabelled(),'utterance playback shows a source name or help, or leaves its space unused');
   check(await page.evaluate(async()=>{const {toasts}=await import('/src/toast.tsx');return [...toasts.getSnapshot(),...toasts.getHistorySnapshot()].every(t=>!t.key.includes('playback-alignment')&&!t.message.includes('同期未検証'));}),'utterance playback published an unwanted synchronization toast or history entry');results.push('utterance playback emits no synchronization toast or notification history entry');
   const fullSlider=player().getByRole('slider',{name:'会議全体の再生位置',exact:true});
   check(await fullSlider.getAttribute('max')==='57600000','utterance clipped the full timeline');
@@ -30,8 +34,9 @@ async(page,capturePath,detailUI)=>{
     await editor.locator('.utterance-list').evaluate(e=>e.scrollTop=e.scrollHeight);
     check(await player().evaluate(e=>e===window.monBrowserFixture.playerNode),'resize or scrolling remounted player');
     check(await dock.evaluate(e=>{const r=e.getBoundingClientRect();return r.bottom<=innerHeight+1&&e.scrollWidth<=e.clientWidth+1&&document.documentElement.scrollWidth<=innerWidth;}),'dock overlaps or horizontally overflows');
+    check(await unlabelled(),`bar at ${width}px shows a source name or help, or leaves its space unused`);
   }
-  check(await calls('prepare_meeting_playback')===prepared,'resize prepared another token');results.push('desktop and narrow layouts retain the same visible full-meeting player and token');
+  check(await calls('prepare_meeting_playback')===prepared,'resize prepared another token');results.push('desktop and narrow layouts retain the same visible full-meeting player and token');results.push('the named bar group shows no source name or help button, idle, playing and at every width');
   const slider=()=>player().getByRole('slider',{name:'会議全体の再生位置',exact:true});
   await slider().fill('144000');await player().getByRole('combobox',{name:'速度',exact:true}).selectOption('1.5');
   for(const theme of ['light','dark']){await detailUI.applyPlaybackTheme(theme);check(await slider().inputValue()==='144000'&&await player().getByRole('combobox',{name:'速度',exact:true}).inputValue()==='1.5','theme reset playback state');await page.screenshot({path:capturePath(`fixed-${theme}.png`)});}

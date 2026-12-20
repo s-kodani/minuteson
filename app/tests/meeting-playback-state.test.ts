@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { meetingPlaybackModes, meetingPlaybackLabel, meetingPlaybackStart, preferredMeetingPlaybackMode, validateMeetingPlayback, type MeetingPlaybackStartReference } from "../src/meeting-playback-state.ts";
+import { meetingPlaybackModes, meetingPlaybackStart, preferredMeetingPlaybackMode, validateMeetingPlayback, type MeetingPlaybackStartReference } from "../src/meeting-playback-state.ts";
 import { playbackStartFrame, type PlaybackInfo } from "../src/playback.ts";
 
 const info: PlaybackInfo = { token:"meeting", sampleRate:16000, channels:1, totalFrames:57600000, startUs:0, endUs:3600000000, trackKind:"mixed", alignment:"unverified" };
@@ -11,7 +11,6 @@ test("all audio-bearing meetings expose only the canonical mixed source",()=>{
   assert.deepEqual(meetingPlaybackModes(null),[]);
   assert.equal(preferredMeetingPlaybackMode(["mixed"]),"mixed");
   assert.equal(preferredMeetingPlaybackMode([]),null);
-  assert.equal(meetingPlaybackLabel("mixed"),"会議音声");
 });
 
 test("meeting playback uses complete native timeline and accepts end-position paused restore", () => {

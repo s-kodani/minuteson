@@ -28,6 +28,7 @@ async (page,capturePath) => {
   await tanaka.getByRole('button',{name:'田中の登録区間1を再生',exact:true}).click();
   const player=tanaka.getByRole('group',{name:'登録した声の再生',exact:true});
   await player.getByRole('button',{name:'一時停止',exact:true}).waitFor();
+  check(await player.locator('.info-trigger,.heading-with-info').count()===0&&!(await player.innerText()).includes('登録した声の音声区間'),'voice bar shows a source name or help');
   check(await page.evaluate(()=>{
     const f=window.monBrowserFixture,c=f.calls.find(c=>c.command==='prepare_voice_sample_playback'),info=Object.values(f.meetingAudio.sessions)[0];
     return c.args.sampleId==='voice-a'&&Object.keys(c.args).sort().join(',')==='preparationId,sampleId'&&info.startUs===1_500_000&&info.endUs===4_500_000&&info.trackKind==='processed';
