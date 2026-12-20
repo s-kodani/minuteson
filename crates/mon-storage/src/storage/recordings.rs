@@ -209,7 +209,9 @@ impl Storage {
         };
         let document: serde_json::Value =
             serde_json::from_str(&source).map_err(|error| error.to_string())?;
+        // `incomplete` は警告だけに使う。確定記録の整理は `partial` で決める。
         Ok((document["wavRecovery"]["partial"] == true
+            || document["wavRecovery"]["incomplete"] == true
             || document["partialRecovery"]["truncated"] == true)
             .then(|| {
                 "録音の一部だけを保存しました。確認できなかった部分の元データは保持しています。"

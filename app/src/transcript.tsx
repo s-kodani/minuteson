@@ -1,9 +1,9 @@
 import { transcriptCopyText, writeTranscriptClipboard } from "./transcript-copy";
 import { SpeakerStructureDialog, type SpeakerStructureEdit } from "./speaker-structure-dialog";
-import { VoicePanel } from "./voice";
+import { SpeakerVoiceSection, useSpeakerVoice } from "./voice";
 import { listen } from "@tauri-apps/api/event";
 import { invoke, isTauri } from "./ipc.ts";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { CommonModal } from "./common-modal";
 import { IconButton } from "./action-icon";
@@ -68,8 +68,10 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
   const analysisLoaded = useRef(onAnalysisLoaded); analysisLoaded.current = onAnalysisLoaded;
   const [texts, setTexts] = useState<Record<string, string>>({});
   const textRef = useRef(texts); textRef.current = texts;
-  const [nameEditor, setNameEditor] = useState<{ id: string; value: string } | null>(null);
+  // initial は開いたときか保存したときの名前。変えていない間は、声の操作などで変わった名前を読み込み直す。
+  const [nameEditor, setNameEditor] = useState<{ id: string; value: string; initial: string } | null>(null);
   const nameRef = useRef(nameEditor); nameRef.current = nameEditor;
+  const nameFieldId = useId();
   // added は、保存するまで下書きに書かない新しい話者。newName は入力中の名前。
   const [assignmentEditor, setAssignmentEditor] = useState<{ utteranceId:string; analysisId:string; startUs:number; speakerIds:string[]; added:{ id:string; name:string }[]; newName:string } | null>(null);
   const assignmentRef = useRef(assignmentEditor); assignmentRef.current = assignmentEditor;
@@ -81,7 +83,7 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
   const addingRef = useRef(false); addingRef.current = adding;
   const newNameRef = useRef(newName); newNameRef.current = newName;
   const nameOpener = useRef<HTMLElement | null>(null), addOpener = useRef<HTMLElement | null>(null);
-  const mounted = useRef(true), running = useRef(false), barrier = useRef(async () => {});
+  const mounted = useRef(true), running = useRef(false), barrier = useRef(async (_keepName = false) => {});
   const bodyFocus = useRef<HTMLElement | null>(null);
   const [jumpRequest,setJumpRequest]=useState<{id:string}|null>(null);
   const [speakerMount] = useState(() => { const node = document.createElement("div"); node.className = "workspace-panel-body speaker-panel-body"; return node; });
@@ -159,25 +161,27 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
     })],
     speaker_names: name ? [...payload.speaker_names.filter(item => item.speaker_id !== name.id), { speaker_id: name.id, display_name: name.value.trim() || null }] : payload.speaker_names,
   }));
-  const saveInputs = async (inputs: Record<string, string>, name: typeof nameEditor, retry = false) => {
+  const saveInputs = async (inputs: Record<string, string>, name: typeof nameEditor, retry = false, keepName = false) => {
     const focusedRow = document.activeElement?.closest<HTMLElement>("[data-utterance-id]");
     const returnFocus = focusedRow && Object.hasOwn(inputs, focusedRow.dataset.utteranceId ?? "") ? focusedRow : null;
     await ensureDraft(); stage(inputs, name); await (retry ? queue.retry() : queue.flush());
     if (!mounted.current) return;
     bodyFocus.current = returnFocus ?? null;
     setTexts(current => Object.fromEntries(Object.entries(current).filter(([id, value]) => inputs[id] !== value)));
-    if (name && nameRef.current?.id === name.id && nameRef.current.value === name.value) setNameEditor(null);
+    if (name && nameRef.current?.id === name.id && nameRef.current.value === name.value) setNameEditor(keepName ? { ...name, initial: name.value } : null);
   };
-  barrier.current = async () => {
+  // keepName は話者のモーダルの中の操作：入力中の名前は保存し、モーダルは閉じない。
+  barrier.current = async (keepName = false) => {
     if (running.current) throw new TranscriptOperationBusy("文字起こしを保存中です。完了後に操作してください。");
     if (structureRef.current) throw Error("分割・統合を保存するか、閉じてから操作してください。");
     if (assignmentRef.current) throw Error("話者の変更を保存するか、閉じてから操作してください。");
     if (addingRef.current) throw Error("話者の作成を保存するか、閉じてから操作してください。");
-    const inputs = { ...textRef.current }, name = nameRef.current && { ...nameRef.current };
+    const inputs = { ...textRef.current }, editing = nameRef.current;
+    const name = editing && (!keepName || editing.value !== editing.initial) ? { ...editing } : null;
     if (!sourceWritable.current && (Object.keys(inputs).length || name || queue.snapshot().dirty)) throw Error("文字起こしの下書きの保存状態を確認できません。入力を保持しています。");
     if (!Object.keys(inputs).length && !name) { await queue.flush(); return; }
     running.current = true; setBusy(true);
-    try { await saveInputs(inputs, name); } finally { running.current = false; if (mounted.current) setBusy(false); }
+    try { await saveInputs(inputs, name, false, keepName); } finally { running.current = false; if (mounted.current) setBusy(false); }
   };
   useEffect(() => {
     mounted.current = true;
@@ -310,7 +314,8 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
   } };
   const openName = (id: string, opener: HTMLElement) => {
     const speaker = speakers.find(item => item.id === id); if (!speaker || !editable) return;
-    nameOpener.current = opener; setNameEditor({ id, value: speaker.displayName ?? "" });
+    const value = speaker.displayName ?? "";
+    nameOpener.current = opener; voice.reopen(); setNameEditor({ id, value, initial: value });
   };
   const saveAssignment = async (retry = false) => {
     const editing = assignmentRef.current;
@@ -374,16 +379,17 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
     }));
     return()=>{disposed=true;for(const subscription of subscriptions)void subscription.then(unlisten=>unlisten());};
   },[meetingId]);
+  const nameDirty = !!nameEditor && nameEditor.value !== nameEditor.initial;
   useEffect(()=>{
     // Keep incoming heads pending while there is an unfinished local edit.
     if(!isTauri()||refreshKey===appliedRefresh.current||busy||(!visible&&appliedRefresh.current!==null)||running.current
-      ||snapshot.dirty||snapshot.saving||snapshot.error||Object.keys(texts).length||nameEditor||adding||assignmentEditor||structureEditor)return;
+      ||snapshot.dirty||snapshot.saving||snapshot.error||Object.keys(texts).length||nameDirty||adding||assignmentEditor||structureEditor)return;
     let disposed=false;
     const current=queue.snapshot();
     const canApply = () => {
       const latest=queue.snapshot();
       return !disposed&&mounted.current&&!running.current&&latest.draft===current.draft&&latest.payload===current.payload
-        &&!latest.dirty&&!latest.saving&&!latest.error&&!Object.keys(textRef.current).length&&!nameRef.current&&!addingRef.current&&!assignmentRef.current&&!structureRef.current;
+        &&!latest.dirty&&!latest.saving&&!latest.error&&!Object.keys(textRef.current).length&&!(nameRef.current&&nameRef.current.value!==nameRef.current.initial)&&!addingRef.current&&!assignmentRef.current&&!structureRef.current;
     };
     sourceWritable.current=false; setReadOnly(true);
     // Start both reads together. Only the editing gate waits for the draft.
@@ -428,6 +434,43 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
     })();
     return()=>{disposed=true;};
   },[refreshKey,meetingId,queue,busy,visible,snapshot.draft,snapshot.payload,snapshot.dirty,snapshot.saving,snapshot.error,texts,nameEditor,adding,assignmentEditor,structureEditor]);
+  const voice = useSpeakerVoice({
+    meetingId, visible, locked: disabled || !!snapshot.error || !visible,
+    revision: analysis && separated ? `${analysis.id}:${analysis.contentHash}:${snapshot.draft?.contentHash??""}:${transcriptRefresh}` : null,
+    beforeOperation: () => barrier.current(true), onChanged: reloadVoice,
+    onPlay: async window => {
+      if(!audio?.canPlay||audio.locked||audio.durationUs===null||!analysis)throw Error("登録元の音声を再生できません。");
+      const mode="mixed" as const;
+      if(!audio.modes.includes("mixed"))throw Error("登録元の音声トラックを確認できません。");
+      await audio.start(analysis.id,`voice-preview:${window.trackId}:${window.startUs}`,{meetingId,mode,startUs:window.startUs,endUs:window.endUs,expectedDurationUs:audio.durationUs});
+    },
+  });
+  const editingSpeaker = speakers.find(speaker => speaker.id === nameEditor?.id);
+  const speakerEditorOpen = !!nameEditor;
+  // 登録モーダルを閉じて見出しへ戻ったときの枠は、キーボードで操作したときだけ出す。
+  // WebKit は、マウスで閉じた後にスクリプトで戻したフォーカスも :focus-visible にするため、最後の操作を覚える。
+  useEffect(() => {
+    if (!speakerEditorOpen) return;
+    const root = document.documentElement;
+    const pointer = () => { root.dataset.speakerEditorInput = "pointer"; };
+    const key = (event: KeyboardEvent) => { if (!["Shift", "Control", "Alt", "Meta"].includes(event.key)) root.dataset.speakerEditorInput = "keyboard"; };
+    document.addEventListener("pointerdown", pointer, true);
+    document.addEventListener("keydown", key, true);
+    return () => {
+      document.removeEventListener("pointerdown", pointer, true);
+      document.removeEventListener("keydown", key, true);
+      delete root.dataset.speakerEditorInput;
+    };
+  }, [speakerEditorOpen]);
+  // 話者のモーダルを開いたまま読み直したとき：名前を入力欄へ反映し、続けられないときは閉じる。
+  useEffect(() => {
+    if (!nameEditor || nameEditor.value !== nameEditor.initial) return;
+    if (analysisError || draftError) { setNameEditor(null); return; }
+    if (disabled) return;
+    if (!editingSpeaker) { setNameEditor(null); return; }
+    const value = editingSpeaker.displayName ?? "";
+    if (value !== nameEditor.value) setNameEditor({ id: nameEditor.id, value, initial: value });
+  }, [nameEditor, editingSpeaker, disabled, analysisError, draftError]);
   const rowActions = useRef<TranscriptRowActions>(null!);
   rowActions.current = {
     play: (utterance, toggle) => {
@@ -470,17 +513,12 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
         </div>
         <div className="speaker-grid">{speakers.map(speaker => {
           const name = speaker.displayName || speaker.label;
+          const candidate = voice.hasCandidate(speaker.id) ? "speaker-candidate-" + speaker.id : undefined;
           return <div key={speaker.id} className="speaker-list-row" data-selected={speakerFilter === speaker.id} role="group" aria-label={name}>
-            <button type="button" className="speaker-name-button" aria-label={name + "の名前を変更"} aria-haspopup="dialog" disabled={!editable} onClick={event => openName(speaker.id, event.currentTarget)}><SpeakerLabel meetingId={meetingId} speakerId={speaker.id} colorKey={view?.speakerColorKeys?.[speaker.id]} name={name} /></button>
+            <button type="button" className="speaker-name-button" aria-label={name + "を編集"} aria-describedby={candidate} aria-haspopup="dialog" disabled={!editable} onClick={event => openName(speaker.id, event.currentTarget)}><SpeakerLabel meetingId={meetingId} speakerId={speaker.id} colorKey={view?.speakerColorKeys?.[speaker.id]} name={name} />{candidate && <span id={candidate} className="speaker-candidate-dot" role="img" aria-label="照合の候補があります" title="照合の候補があります" />}</button>
             <button type="button" className="speaker-count-filter" aria-label={name + "の発言で絞り込み"} aria-pressed={speakerFilter === speaker.id} onClick={() => setSpeakerFilter(speaker.id)}>{speakerCounts.get(speaker.id) ?? 0}発言</button>
           </div>;
         })}</div>
-        <VoicePanel meetingId={meetingId} speakers={speakers} revision={`${analysis.id}:${analysis.contentHash}:${snapshot.draft?.contentHash??""}`} locked={disabled||!!snapshot.error||!visible} beforeOperation={()=>barrier.current()} onChanged={reloadVoice} onPlay={async window=>{
-          if(!audio?.canPlay||audio.locked||audio.durationUs===null||!analysis)throw Error("登録元の音声を再生できません。");
-          const mode="mixed" as const;
-          if(!audio.modes.includes("mixed"))throw Error("登録元の音声トラックを確認できません。");
-          await audio.start(analysis.id,`voice-preview:${window.trackId}:${window.startUs}`,{meetingId,mode,startUs:window.startUs,endUs:window.endUs,expectedDurationUs:audio.durationUs});
-        }} />
       </>, speakerMount)}
         {view && shown.length > 0 ? <TranscriptScrollRegion view={view} rows={shown} filterKey={JSON.stringify([speakerFilter, query])}
           disabled={viewDisabled} visible={visible} retainedIds={retainedIds} jumpRequest={jumpRequest}
@@ -520,11 +558,16 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
         structureOpener.current=event.currentTarget;setError("");setStructureEditor({kind:"split",analysisId:analysis.id,utterance:{...selected,effectiveText:textRef.current[selected.id]??selected.effectiveText,speakerIds:assignmentEditor.speakerIds.filter(id=>speakers.some(s=>s.id===id))},seconds:((selected.endUs-selected.startUs)/2_000_000).toFixed(6),offset:Math.floor(textPieces(textRef.current[selected.id]??selected.effectiveText).length/2),first:"keep",second:"keep"});
       }}>発言を手動分割</button><button type="button" disabled={disabled || !!snapshot.error} onClick={() => void run(() => saveAssignment())}>保存</button>{snapshot.error && <button type="button" disabled={disabled} onClick={() => void run(() => saveAssignment(true))}>保存を再試行</button>}</div>
     </CommonModal>
-    <CommonModal open={visible && !!nameEditor} blocked={disabled || !!snapshot.error} onDismiss={() => setNameEditor(null)} restoreTarget={() => nameOpener.current} className="speaker-name-editor speaker-name-dialog" aria-label="話者名を変更">
-      <h2>話者名を変更</h2><label>表示名<input autoFocus value={nameEditor?.value ?? ""} maxLength={200} disabled={disabled} onChange={event => setNameEditor(current => current && { ...current, value: event.target.value })} /></label>
-
-      <div className="transcript-actions"><button type="button" disabled={disabled || !!snapshot.error} onClick={() => { if (nameRef.current) void run(() => saveInputs({}, { ...nameRef.current! })); }}>保存</button>{snapshot.error && <button type="button" disabled={disabled} onClick={() => void retry()}>保存を再試行</button>}</div>
+    <CommonModal nested open={visible && !!nameEditor} blocked={disabled || !!snapshot.error || voice.busy} onDismiss={() => setNameEditor(null)} restoreTarget={() => nameOpener.current} className="speaker-name-editor speaker-name-dialog" aria-label="話者の編集">
+      <h2>話者の編集</h2>
+      <div className="speaker-card">
+        <div className="heading-with-info"><h3><label htmlFor={nameFieldId}>表示名</label></h3></div>
+        <input id={nameFieldId} autoFocus value={nameEditor?.value ?? ""} maxLength={200} disabled={disabled} onChange={event => setNameEditor(current => current && { ...current, value: event.target.value })} />
+        <div className="transcript-actions"><button type="button" disabled={disabled || !!snapshot.error} onClick={() => { if (nameRef.current) void run(() => saveInputs({}, { ...nameRef.current! })); }}>保存</button>{snapshot.error && <button type="button" disabled={disabled} onClick={() => void retry()}>保存を再試行</button>}</div>
+      </div>
+      {editingSpeaker && <SpeakerVoiceSection voice={voice} speaker={editingSpeaker} personName={nameEditor?.value.trim() ?? ""} />}
     </CommonModal>
+    {voice.dialog}
     <CommonModal open={visible && adding} blocked={disabled || !!snapshot.error} onDismiss={() => setAdding(false)} restoreTarget={() => addOpener.current} className="speaker-add-dialog" aria-label="新しい話者">
       <h3>新しい話者</h3><label>表示名<input autoFocus value={newName} maxLength={200} disabled={disabled} onChange={event => setNewName(event.target.value)} /></label>
 

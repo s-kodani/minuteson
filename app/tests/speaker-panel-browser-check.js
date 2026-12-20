@@ -22,19 +22,19 @@ async(page,capturePath)=>{
   }
   check(await body.locator('[data-utterance-id]').last().getAttribute('data-utterance-id')==='speech-69','final utterance is not in sequence');
   results.push('speaker unknown and text filters combine correctly and all 70 rows remain available without pagination');
-  await editor.getByRole('button',{name:'田中の名前を変更',exact:true}).click();
-  const name=page.getByRole('dialog',{name:'話者名を変更',exact:true}),input=name.getByRole('textbox',{name:'表示名',exact:true});await input.waitFor();
-  await input.fill('未確定の話者名');check(await count()===0,'typing a name automatically saves');await page.keyboard.press('Escape');await name.waitFor({state:'hidden'});check(await editor.getByRole('button',{name:'田中の名前を変更',exact:true}).count()===1,'cancelling changed the label');
-  await editor.getByRole('button',{name:'田中の名前を変更',exact:true}).click();await input.fill('確認済みの名前');await name.getByRole('button',{name:'保存',exact:true}).click();await name.waitFor({state:'hidden'});check(await count()===1&&await editor.getByRole('button',{name:'確認済みの名前の名前を変更',exact:true}).count()===1,'explicit name save was lost or duplicated');
+  await editor.getByRole('button',{name:'田中を編集',exact:true}).click();
+  const name=page.getByRole('dialog',{name:'話者の編集',exact:true}),input=name.getByRole('textbox',{name:'表示名',exact:true});await input.waitFor();
+  await input.fill('未確定の話者名');check(await count()===0,'typing a name automatically saves');await page.keyboard.press('Escape');await name.waitFor({state:'hidden'});check(await editor.getByRole('button',{name:'田中を編集',exact:true}).count()===1,'cancelling changed the label');
+  await editor.getByRole('button',{name:'田中を編集',exact:true}).click();await input.fill('確認済みの名前');await name.getByRole('button',{name:'保存',exact:true}).click();await name.waitFor({state:'hidden'});check(await count()===1&&await editor.getByRole('button',{name:'確認済みの名前を編集',exact:true}).count()===1,'explicit name save was lost or duplicated');
   results.push('name labels open a plain modal; typing/cancel does not save; one explicit save updates the same speaker');
-  await editor.getByRole('button',{name:'確認済みの名前の名前を変更',exact:true}).click();await input.fill('失敗しても保持する名前');await page.evaluate(()=>window.monBrowserFixture.failSave=true);await name.getByRole('button',{name:'保存',exact:true}).click();await name.getByRole('button',{name:'保存を再試行',exact:true}).waitFor();check(await input.inputValue()==='失敗しても保持する名前','failed save discarded input');await page.evaluate(()=>window.monBrowserFixture.failSave=false);await name.getByRole('button',{name:'保存を再試行',exact:true}).click();await name.waitFor({state:'hidden'});
+  await editor.getByRole('button',{name:'確認済みの名前を編集',exact:true}).click();await input.fill('失敗しても保持する名前');await page.evaluate(()=>window.monBrowserFixture.failSave=true);await name.getByRole('button',{name:'保存',exact:true}).click();await name.getByRole('button',{name:'保存を再試行',exact:true}).waitFor();check(await input.inputValue()==='失敗しても保持する名前','failed save discarded input');await page.evaluate(()=>window.monBrowserFixture.failSave=false);await name.getByRole('button',{name:'保存を再試行',exact:true}).click();await name.waitFor({state:'hidden'});
   results.push('failed name saving retains input and explicit retry resolves the same edit');
   for(const [width,theme]of [[1280,'light'],[900,'dark'],[760,'light'],[360,'dark']]){
     await page.setViewportSize({width,height:800});await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
     await page.waitForFunction(()=>document.querySelector('.workspace-panel-shell')?.dataset.narrow===String(matchMedia('(max-width: 760px)').matches));
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     const drawer=page.getByRole('dialog',{name:'話者一覧',exact:true});
-    if(width<=760){if(!await drawer.isVisible())await page.getByRole('button',{name:'話者一覧を開く',exact:true}).click();await drawer.waitFor();check(await drawer.getByRole('button',{name:'失敗しても保持する名前の名前を変更',exact:true}).isVisible(),'narrow drawer lost speaker controls');}
+    if(width<=760){if(!await drawer.isVisible())await page.getByRole('button',{name:'話者一覧を開く',exact:true}).click();await drawer.waitFor();check(await drawer.getByRole('button',{name:'失敗しても保持する名前を編集',exact:true}).isVisible(),'narrow drawer lost speaker controls');}
     check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'speaker layout overflows horizontally');await page.screenshot({path:capturePath(`speakers-${width}-${theme}.png`)});
     if(width<=760){await drawer.getByRole('button',{name:'話者一覧を閉じる',exact:true}).click();await drawer.waitFor({state:'hidden'});}
   }

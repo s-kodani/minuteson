@@ -54,8 +54,8 @@ async (page, capturePath = path => path) => {
   results.push('editing started during a read invalidates the stale response and preserves pending refresh');
 
   await boot();
-  await page.getByRole('button', { name: '田中の名前を変更', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: '話者名を変更', exact: true });
+  await page.getByRole('button', { name: '田中を編集', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '話者の編集', exact: true });
   await dialog.getByRole('textbox', { name: '表示名', exact: true }).fill('未確定の名前');
   await publish('voice-identity-changed');
   check(await dialog.getByRole('textbox', { name: '表示名', exact: true }).inputValue() === '未確定の名前', 'refresh discarded the name editor');
@@ -63,7 +63,7 @@ async (page, capturePath = path => path) => {
   results.push('unconfirmed speaker name is protected and pending refresh resumes after closing');
 
   await boot();
-  await page.getByRole('button', { name: '田中の名前を変更', exact: true }).click();
+  await page.getByRole('button', { name: '田中を編集', exact: true }).click();
   await dialog.getByRole('textbox', { name: '表示名', exact: true }).fill('保存済みの名前');
   await dialog.getByRole('button', { name: '保存', exact: true }).click();
   await dialog.waitFor({ state: 'hidden' });
@@ -72,7 +72,7 @@ async (page, capturePath = path => path) => {
     f.draft.payload.speaker_names[0].display_name = '照合後の名前'; f.draft.lockVersion++;
     await f.emitTranscriptChange('voice-identity-changed');
   });
-  await page.getByRole('button', { name: '照合後の名前の名前を変更', exact: true }).waitFor();
+  await page.getByRole('button', { name: '照合後の名前を編集', exact: true }).waitFor();
   results.push('voice changes on the same revision still reload the matching saved draft');
 
   await page.evaluate(async () => {

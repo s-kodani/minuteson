@@ -5,7 +5,7 @@ import type {RecordingPreparation} from "./recording-preparation-state";
 import {InfoPopover} from "./info-popover";
 import "./recording-workspace.css";
 import {InputLevelMeter,useRecordingLevels} from "./input-levels";
-import {RecordingWriteStatus,RecordingWriteValue,useRecordingWrites} from "./recording-write-status";
+import {useRecordingWriteProblem} from "./recording-write-status";
 import {RecordingInputStatus} from "./recording-input-status";
 import {overlayOpen} from "./keyboard";
 
@@ -37,7 +37,7 @@ export function RecordingWorkspace({preparation,title,snapshot,owner,locked,canS
   const active=owns&&!["idle","error"].includes(phase);
   const telemetryOwner=owns&&["preparing","recording"].includes(phase)?snapshot.sessionId:null;
   const levels=useRecordingLevels(telemetryOwner,"main");
-  const writes=useRecordingWrites(telemetryOwner);
+  const saveProblem=useRecordingWriteProblem(phase==="recording"?telemetryOwner:null);
   return <section className="recording-workspace" data-recording-active={active} aria-label="録音状態" tabIndex={-1}>
     <div className="recording-workspace-heading">
       {active?<><div className="recording-workspace-identity"><span className="recording-phase" role="status"><span className={`status-dot ${phase==="recording"?"live":""}`} aria-hidden="true"/>{phaseText}</span><h1 className="recording-workspace-title" title={title}>{title}</h1></div><div className="clock" aria-label="録音経過時間">{formatElapsed(snapshot.elapsedMs)}</div></>:<><div className="heading-with-info"><h1>新しい録音</h1><InfoPopover label="新しい録音">録音とAIモデルの準備は別です。モデル未準備でも録音できます。音声保存後の解析にはモデルの準備が必要です。</InfoPopover></div><span className="state-pill" role="status">{phaseText}</span></>}
@@ -47,10 +47,9 @@ export function RecordingWorkspace({preparation,title,snapshot,owner,locked,canS
       {activeMicrophone}
       <section className="recording-input-overview" aria-label="入力と保存の状態">
         <div className="heading-with-info"><h3>入力と保存の状態</h3><InfoPopover label="録音の入力状態">接続状態は同じマイク・同じPC音声の取得対象についての最新報告です。未対応の取得方式では接続を推測しません。入力レベルは受信音声の測定値で、状態・測定値の更新が1秒を超えて止まると現在の値として表示しません。接続・復帰や入力レベルは保存の成功を示すものではありません。</InfoPopover></div>
-        <table className="recording-input-table"><thead><tr><th scope="col">入力</th><th scope="col">接続</th><th scope="col">入力レベル</th><th scope="col">書込み</th></tr></thead><tbody>{(["microphone","system"] as const).map(input=><tr key={input}><th scope="row"><span className="recording-source"><ActionIcon name={input==="microphone"?"microphone":"monitor"}/>{input==="microphone"?"マイク":"PCの音声"}</span></th><td data-label="接続"><RecordingInputStatus input={input} owner={telemetryOwner} showPrefix={false}/></td><td data-label="入力レベル"><InputLevelMeter label={input==="microphone"?"マイク":"PCの音声"} level={levels[input]}/></td><td data-label="書込み"><RecordingWriteValue value={writes[input]}/></td></tr>)}</tbody></table>
-        <RecordingWriteStatus view={writes}/>
+        <table className="recording-input-table"><thead><tr><th scope="col">入力</th><th scope="col">接続</th><th scope="col">入力レベル</th></tr></thead><tbody>{(["microphone","system"] as const).map(input=><tr key={input}><th scope="row"><span className="recording-source"><ActionIcon name={input==="microphone"?"microphone":"monitor"}/>{input==="microphone"?"マイク":"PCの音声"}</span></th><td data-label="接続"><RecordingInputStatus input={input} owner={telemetryOwner} showPrefix={false}/></td><td data-label="入力レベル"><InputLevelMeter label={input==="microphone"?"マイク":"PCの音声"} level={levels[input]}/></td></tr>)}</tbody></table>
+        {saveProblem&&<p className="recording-write-warning" role="alert">音声を保存できていない可能性があります。保存先の空き容量と接続を確認してください。</p>}
       </section>
-      <div className="recording-analysis-summary"><div className="heading-with-info"><h3>録音後の解析</h3><InfoPopover label="録音後の解析" details={<p>音声の保存が完了してから文字起こしを進めます。話者分離は、会議詳細の「話者分離を実行」で行います。準備済みモデルがない場合も音声を保持し、モデル準備後に解析できます。</p>}>解析は録音の保存完了後に行います。</InfoPopover></div><span>録音終了後に実行</span></div>
     </>:<>
       {inputs}
       <div className="recording-preparation-options">

@@ -1,6 +1,5 @@
 export type WriteTrack={state:"written";frames:number;ageMs:number}|{state:"waiting"|"unavailable";frames:null;ageMs:null};
 export type WriteSnapshot={schemaVersion:1;ownerId:string;revision:number;microphone:WriteTrack;system:WriteTrack};
-export type VisibleWrite={state:"written";frames:number;ageMs:number}|{state:"waiting"|"unavailable"|"stale"};
 const integer=(value:unknown,min=0)=>typeof value==="number"&&Number.isSafeInteger(value)&&value>=min;
 const owner=(value:unknown)=>typeof value==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(value);
 function record(value:unknown,keys:string[]){
@@ -21,36 +20,27 @@ export function checkedWrites(value:unknown,expectedOwner:string):WriteSnapshot{
   if(r.schemaVersion!==1||!owner(r.ownerId)||r.ownerId!==expectedOwner||!integer(r.revision,1))throw Error("書込み確認する録音が一致しません。");
   return {schemaVersion:1,ownerId:r.ownerId as string,revision:r.revision as number,microphone:track(r.microphone),system:track(r.system)};
 }
-const clock=(value:number)=>Number.isFinite(value)&&value>=0&&value<=Number.MAX_SAFE_INTEGER;
-type Evidence={frames:number;age:number;at:number};
-export class WriteSession{
-  private owner:string|null=null;private snapshot:WriteSnapshot|null=null;private lastAccept:number|null=null;private lastRead:number|null=null;private invalid=false;
-  private evidence:{microphone:Evidence|null;system:Evidence|null}={microphone:null,system:null};
-  reset(value:string|null){if(value!==null&&!owner(value))throw Error("書込み確認の録音IDが不正です。");this.owner=value;this.snapshot=null;this.lastAccept=null;this.lastRead=null;this.invalid=false;this.evidence={microphone:null,system:null};}
-  accept(value:unknown,at:number){
-    if(!this.owner||this.invalid||!clock(at)||this.lastAccept!==null&&at<this.lastAccept)throw Error("書込み確認の時計または対象が不正です。");
-    const next=checkedWrites(value,this.owner),prior=this.snapshot;
-    if(prior&&next.revision<prior.revision)return false;
-    if(prior&&next.revision===prior.revision){if(JSON.stringify(next)!==JSON.stringify(prior))throw Error("同じ書込み確認の版に異なる状態があります。");return false;}
-    const evidence={...this.evidence};
-    for(const name of ["microphone","system"] as const){
-      const t=next[name],old=evidence[name];if(t.state!=="written")continue;
-      if(old&&t.frames<old.frames)throw Error("保存済みフレーム数が逆行しました。");
-      // A fresh RPC revision or a metadata touch alone is not another write.
-      evidence[name]={frames:t.frames,age:old&&t.frames===old.frames?Math.max(t.ageMs,old.age+at-old.at):t.ageMs,at};
-    }
-    this.evidence=evidence;this.snapshot=next;this.lastAccept=at;return true;
-  }
-  read(at:number):{microphone:VisibleWrite;system:VisibleWrite}{
-    if(!clock(at)||this.lastRead!==null&&at<this.lastRead||this.lastAccept!==null&&at<this.lastAccept)this.invalid=true;
-    this.lastRead=at;
-    const visible=(name:"microphone"|"system"):VisibleWrite=>{
-      if(this.invalid||!this.snapshot)return {state:"unavailable"};
-      const t=this.snapshot[name],e=this.evidence[name];if(t.state!=="written")return {state:t.state};
-      if(!e)return {state:"unavailable"};const age=e.age+at-e.at;
-      // A durable segment normally advances every four seconds.
-      return age>6000?{state:"stale"}:{state:"written",frames:t.frames,ageMs:age};
-    };
-    return {microphone:visible("microphone"),system:visible("system")};
+/** A checkpoint is written about every four seconds. */
+const FRESH_WRITE_MS=6000;
+/** How long writes may stay unconfirmed before the user is told. */
+export const WRITE_ALERT_MS=15000;
+/** Often enough to clear the warning soon after writing recovers. */
+export const WRITE_READ_MS=3000;
+/** A longer pause between looks (hidden window, sleep) is not counted. */
+const UNOBSERVED_MS=8000;
+/** One input is enough: an input that is disconnected gets no new audio while
+ * the recording is still being saved. */
+export const confirmsWrite=(value:WriteSnapshot)=>[value.microphone,value.system].some(t=>t.state==="written"&&t.ageMs<=FRESH_WRITE_MS);
+/** Each response is judged on its own: a restarted recording helper counts its
+ * revisions and frames from the start again. */
+export class WriteWatch{
+  private since:number;private seen:number;private problem=false;
+  constructor(at:number){this.since=at;this.seen=at;}
+  confirm(at:number){this.since=at;this.problem=false;}
+  tick(at:number){
+    if(at-this.seen>UNOBSERVED_MS)this.since=at;
+    this.seen=at;
+    if(at-this.since>=WRITE_ALERT_MS)this.problem=true;
+    return this.problem;
   }
 }

@@ -76,7 +76,7 @@ async (page, capturePath) => {
   await page.getByRole('button', { name: '話者一覧を開く', exact: true }).click();
   const drawer = page.getByRole('dialog', { name: '話者一覧', exact: true });
   await drawer.waitFor();
-  check(await drawer.getByRole('button', { name: '田中の名前を変更', exact: true }).isVisible(), 'narrow speaker controls lost');
+  check(await drawer.getByRole('button', { name: '田中を編集', exact: true }).isVisible(), 'narrow speaker controls lost');
   await drawer.getByRole('button', { name: '話者一覧を閉じる', exact: true }).press('Enter');
   await drawer.waitFor({ state: 'hidden' });
   await page.setViewportSize({ width: 1280, height: 900 });

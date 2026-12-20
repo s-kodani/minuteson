@@ -5,7 +5,6 @@ const context:VoiceContext={supported:true,analysisId:"a",workingHash:"b".repeat
 test("enrollment explicitly binds the selected speaker, person and current editor/registry",()=>{
   assert.deepEqual(voiceStartRequest("m",context,"s",null," 田中 ","op"),{meetingId:"m",operationId:"op",analysisId:"a",workingHash:context.workingHash,bookHash:context.bookHash,speakerId:"s",personId:null,personName:"田中"});
   assert.equal(voiceStartRequest("m",context,"s","p","ignored","op").personName,null);
-  assert.equal(voiceStartRequest("m",context,null,null,"ignored","op").speakerId,null);
 });
 test("voice library preserves names for both embedding models when adding a sample to an existing person",async()=>{
   const {voicePersonModels}=await import("../src/voice-state.ts");
@@ -33,7 +32,6 @@ test("manual registration binds only selected candidates without using matching 
   const request=voiceStartRequest("m",c,"manual",null,"田中","op",[keys[0]]);
   assert.deepEqual(request.selectedWindows,[{speakerId:"manual",trackId:"t",startUs:20e6,endUs:25e6}]);
   assert.equal(Object.hasOwn(request.selectedWindows![0],"text"),false);
-  assert.equal(Object.hasOwn(voiceStartRequest("m",c,null,null,"","op"),"selectedWindows"),false);
   for(const selected of [[],[keys[0],keys[0]],[...keys,voiceWindowKey(candidates[1])],["stale"]]){
     assert.throws(()=>selectedVoiceWindows(candidates,"manual",selected));
   }

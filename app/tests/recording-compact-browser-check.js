@@ -104,7 +104,7 @@ async (page, _capturePath, detailUI) => {
     f.inputStatus={schemaVersion:4,ownerId:owner,revision:1,reportAgeMs:0,microphone:{state:'connected',sourceEpoch:1,interruptions:0,reason:null},system:{state:'connected',sourceEpoch:1,interruptions:0,reason:null},notices:[],noticeLoss:{microphone:0,system:0}};
     return f.recordChanged({phase:'recording',elapsedMs:1122000});
   });
-  await workspace().getByText('この端末に保存中',{exact:true}).waitFor();
+  await page.waitForFunction(()=>document.querySelectorAll('.recording-input-status[data-input-state="connected"]').length===2);
   check(await page.getByRole('button',{name:'録音を終了',exact:true}).count()===1,'duplicate end action');
   check(await workspace().getByRole('button',{name:'録音を開始',exact:true}).count()===0,'disabled start retained in recording');
   check(await page.locator('.header-timer').count()===0&&await workspace().getByRole('meter').count()===2,'duplicate timer or missing meters');

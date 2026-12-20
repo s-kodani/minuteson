@@ -2,7 +2,7 @@
 import {emit} from "@tauri-apps/api/event";
 await import("./browser-fixture.js");
 const data=window.monBrowserFixture;
-const state=window.monVoiceFixture={people:[],matches:[],requests:[],loseResponse:false,failStart:false,supported:true,failPeople:false,failSample:false,holdSample:false,pendingSamples:[],corruptSample:null,contextRevision:0,candidates:[{speakerId:"speaker-a",trackId:"microphone",startUs:0,endUs:15e6,utteranceId:"utterance-a",text:"登録用の発言"}]};
+const state=window.monVoiceFixture={people:[],matches:[],requests:[],loseResponse:false,failStart:false,supported:true,failPeople:false,failSample:false,failContext:false,holdSample:false,pendingSamples:[],corruptSample:null,contextRevision:0,candidates:[{speakerId:"speaker-a",trackId:"microphone",startUs:0,endUs:15e6,utteranceId:"utterance-a",text:"登録用の発言"}]};
 state.emitChange=()=>emit("voice-identity-changed","meeting-0");
 const bridge=window.__TAURI_INTERNALS__,original=bridge.invoke.bind(bridge);
 const copy=v=>structuredClone(v);
@@ -30,12 +30,13 @@ bridge.invoke=async(command,args={})=>{
   }
   if(command==="get_voice_context"){
     data.calls.push({command,args:copy(args)});
+    if(state.failContext)throw Error("合成の声の情報の取得失敗");
     return {supported:state.supported,analysisId:analysis.id,workingHash:state.contextRevision.toString(16).padStart(64,"d"),bookHash:"e".repeat(64),people:copy(state.people),matches:copy(state.matches),windows:[{speakerId:"speaker-a",trackId:"microphone",startUs:0,endUs:15e6}],registrationCandidates:copy(state.candidates)};
   }
   if(command==="start_voice_job"){
     if(state.failStart)return {state:"rejected",message:"合成の登録失敗"};
     let job=data.jobs.find(j=>j.operationId===args.request.operationId);
-    if(!job){state.requests.push(copy(args.request));job={id:crypto.randomUUID(),meetingId:"meeting-0",meetingTitle:"会議A",kind:args.request.speakerId?"voice_registration":"voice_matching",state:"queued",operationId:args.request.operationId,inputHash:"a".repeat(64),specHash:"b".repeat(64),completedUnits:0,totalUnits:1,errorCode:null,outputAnalysisId:null,pauseReason:null,retryOfJobId:null,attempt:1,createdAt:Date.now()};data.jobs.push(job);}
+    if(!job){state.requests.push(copy(args.request));job={id:crypto.randomUUID(),meetingId:"meeting-0",meetingTitle:"会議A",kind:"voice_registration",state:"queued",operationId:args.request.operationId,inputHash:"a".repeat(64),specHash:"b".repeat(64),completedUnits:0,totalUnits:1,errorCode:null,outputAnalysisId:null,pauseReason:null,retryOfJobId:null,attempt:1,createdAt:Date.now()};data.jobs.push(job);}
     if(state.loseResponse){state.loseResponse=false;throw Error("合成の受付応答欠落");}return {state:"accepted",job:copy(job)};
   }
   if(command==="retry_voice_audio_storage") {
@@ -57,10 +58,12 @@ bridge.invoke=async(command,args={})=>{
   }
   return original(command,args);
 };
-state.complete=()=>{
-  const job=data.jobs.find(j=>j.state==="queued"&&(j.kind==="voice_registration"||j.kind==="voice_matching"));
+// 画面は定期照会をしないので、本番と同じく処理の終了と人物の変化をイベントで知らせる。
+state.complete=async()=>{
+  const job=data.jobs.find(j=>j.state==="queued"&&j.kind==="voice_registration");
   if(!job)throw Error("no voice job");
-  if(job.kind==="voice_registration")state.people.push({id:"person-a",name:state.requests.at(-1).personName??"登録者",version:1,samples:[{id:"sample-a",modelHash:"a".repeat(64),extractorVersion:"test",sourceMeetingId:"meeting-0",sourceAvailable:true,audioAvailable:true,audioStorageState:"ready",startUs:0,endUs:15e6,createdAt:0}]});
-  else state.matches=[{id:"match-a",speakerId:"speaker-a",personId:"person-a",nameSnapshot:state.people[0].name,state:"candidate",similarity:0.98,modelHash:"a".repeat(64)}];
+  state.people.push({id:"person-a",name:state.requests.at(-1).personName??"登録者",version:1,samples:[{id:"sample-a",modelHash:"a".repeat(64),extractorVersion:"test",sourceMeetingId:"meeting-0",sourceAvailable:true,audioAvailable:true,audioStorageState:"ready",startUs:0,endUs:15e6,createdAt:0}]});
   job.state="succeeded";job.completedUnits=1;
+  await emit("analysis-job-changed",copy(job));
+  await state.emitChange();
 };

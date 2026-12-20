@@ -1,15 +1,15 @@
-.voice-panel,.voice-settings {margin-block:12px;padding:12px;border:1px solid var(--border,#ccc);border-radius:10px;min-width:0}
-.voice-panel summary,.voice-settings summary {cursor:pointer;font-weight:600}
-.voice-panel p,.voice-settings p {font-size:.85rem;line-height:1.6}
-.voice-speaker,.voice-person {display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding-block:10px;border-bottom:1px solid var(--border,#ccc)}
-.voice-speaker strong,.voice-person strong {flex:1 0 100%;overflow-wrap:anywhere}
-.voice-speaker select,.voice-panel select,.voice-panel input {max-width:100%;min-width:0}
-.voice-speaker span,.voice-note,.voice-sample {font-size:.8rem}
-.voice-sample,.voice-job {display:flex;flex-wrap:wrap;align-items:center;gap:8px;width:100%;padding-block:6px}
+.voice-settings {margin-block:12px;padding:12px;border:1px solid var(--border,#ccc);border-radius:10px;min-width:0}
+.voice-settings summary {cursor:pointer;font-weight:600}
+.voice-settings p {font-size:.85rem;line-height:1.6}
+.voice-person {display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding-block:10px;border-bottom:1px solid var(--border,#ccc)}
+.voice-person strong {flex:1 0 100%;overflow-wrap:anywhere}
+.speaker-voice select {max-width:100%;min-width:0}
+.speaker-voice-match,.voice-note,.voice-sample {font-size:.8rem}
+.voice-sample {display:flex;flex-wrap:wrap;align-items:center;gap:8px;width:100%;padding-block:6px}
 .voice-sample > span {flex:1;overflow-wrap:anywhere}
 .voice-person-models {flex:1 0 100%;overflow-wrap:anywhere;color:var(--muted);font-size:12px;line-height:1.7}
 .voice-sample .voice-sample-model {display:block;color:var(--text);margin-block:4px;font-size:12px;line-height:1.6}
-.voice-panel [role=alert],.voice-settings [role=alert] {overflow-wrap:anywhere}
+.voice-settings [role=alert] {overflow-wrap:anywhere}
 
 .common-modal.voice-dialog > .common-modal-body:not([hidden]) {
   display:grid;
@@ -31,6 +31,8 @@
   max-width:100%;
 }
 .voice-dialog > .common-modal-body > p { line-height:1.7; overflow-wrap:anywhere; }
+/* 登録モーダルの段落は本文より小さくする。 */
+.voice-enrollment-dialog p { font-size:.85rem; line-height:1.6; }
 .voice-enrollment-windows { display:grid; gap:12px; min-width:0; max-height:min(42vh,420px); overflow-y:auto; padding:2px; scrollbar-gutter:stable; }
 .voice-enrollment-window {
   display:grid;
@@ -71,18 +73,9 @@
 .voice-sample-player .audio-controls > label { flex:none; flex-wrap:nowrap; }
 .voice-library [role=alert] { overflow-wrap:anywhere; }
 @media(max-width:600px) { .voice-library .voice-person { padding:16px; } }
-.voice-job > .operation-progress {flex-basis:100%;min-width:0}
 
-/* 見出しは1行：開閉の summary と i を同じ位置に重ね、i だけが操作を受ける。 */
-.voice-panel-head { display:grid; align-items:center; margin-block:-5px; }
-.voice-panel-body:not([hidden]) { margin-block-start:13px; }
-.voice-panel-head > * { grid-area:1 / 1; min-width:0; }
-.voice-panel-info { display:flex; align-items:center; gap:2px; pointer-events:none; }
-.voice-panel-info-spacer { display:list-item; min-width:0; list-style:disclosure-closed inside; visibility:hidden; font-weight:600; }
-/* 狭いパネルでは見出しの文字を折り返し、i は右に残す。summary と見えない文字の折り返し位置をそろえる。 */
-.voice-panel-head summary { padding-inline-end:30px; }
-.voice-panel-info-spacer::after { content:attr(data-text); }
-.voice-panel-info > .info-shell { pointer-events:auto; }
-.voice-panel .voice-panel-info .info-trigger { width:28px; min-width:28px; height:28px; min-height:28px; }
-/* 既定の話者パネル幅（216px）でも見出しが折り返さないように、横の余白へ広げる（引き出し表示では不要）。 */
-.workspace-panel-side-content > .speaker-panel-body .voice-panel { margin-inline:-14px; padding-inline:8px; }
+/* 話者のモーダルの「声」のカードの中身。 */
+.speaker-voice-match { display:flex; flex-wrap:wrap; align-items:center; gap:8px; flex-basis:100%; min-width:0; overflow-wrap:anywhere; }
+/* 照合の候補がある話者の印。点は小さく、乗せられる範囲は広げる。 */
+.speaker-candidate-dot { display:inline-flex; align-items:center; justify-content:center; width:16px; height:16px; margin-left:2px; vertical-align:middle; }
+.speaker-candidate-dot::after { content:""; width:7px; height:7px; border-radius:50%; background:var(--primary); }

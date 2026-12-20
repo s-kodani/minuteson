@@ -55,8 +55,8 @@ async (page, _capturePath, detailUI) => {
   await page.getByRole("navigation",{name:"メインナビゲーション",exact:true}).getByRole("button",{name:"会議一覧",exact:true}).click();
   await openMeeting();await verify("reopening the editor obtains the same persisted keys");
   for(const theme of ["light","dark"]){await detailUI.applyPlaybackTheme(theme);await verify(`${theme} theme retains palette indexes`);}
-  await page.getByRole("button",{name:"田中の名前を変更",exact:true}).click();
-  const rename=page.getByRole("dialog",{name:"話者名を変更",exact:true});
+  await page.getByRole("button",{name:"田中を編集",exact:true}).click();
+  const rename=page.getByRole("dialog",{name:"話者の編集",exact:true});
   await rename.getByRole("textbox",{name:"表示名",exact:true}).fill("佐藤");
   await rename.getByRole("button",{name:"保存",exact:true}).click();await rename.waitFor({state:"hidden"});
   await verify("renaming to another speaker's display name does not change hues");
