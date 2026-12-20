@@ -450,6 +450,7 @@ mockIPC(async (command, args) => {
     case "get_current_minutes": return null;
     case "get_minutes_draft": return null;
     case "get_minutes_exports": return [];
+    case "get_voice_context": return { supported: true, analysisId: fixture.currentId ?? "analysis", workingHash: "d".repeat(64), bookHash: "e".repeat(64), people: [], matches: [], windows: [], registrationCandidates: [] };
     default: throw new Error(`Unexpected fixture command: ${command}`);
   }
 }, { shouldMockEvents: true });

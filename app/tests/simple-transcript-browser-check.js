@@ -45,10 +45,10 @@ async (page, capturePath = path => path) => {
   await page.waitForFunction(()=>document.activeElement?.getAttribute("aria-label")==="00:00:00の発言を編集");
   check(await body().evaluate(e=>e===document.activeElement) && await body().innerText()==="個別に修正した本文","Escape lost focus or changed saved text");
   results.push("one utterance edits and saves without opening an options screen");
-  await page.getByRole("button",{name:"田中の名前を変更",exact:true}).click();
-  const name=page.getByRole("dialog",{name:"話者名を変更",exact:true});
+  await page.getByRole("button",{name:"田中を編集",exact:true}).click();
+  const name=page.getByRole("dialog",{name:"話者の編集",exact:true});
   await name.getByRole("textbox").fill("山田"); await name.getByRole("button",{name:"保存",exact:true}).click();await name.waitFor({state:"hidden"});
-  check(await page.getByRole("button",{name:"山田の名前を変更",exact:true}).count()===1,"speaker name not reflected");
+  check(await page.getByRole("button",{name:"山田を編集",exact:true}).count()===1,"speaker name not reflected");
   results.push("speaker label opens a small rename modal and saves");
   await page.getByRole("button",{name:"00:00:00の話者を変更",exact:true}).click();
   const assignment=page.getByRole("dialog",{name:"00:00:00の話者を変更",exact:true});

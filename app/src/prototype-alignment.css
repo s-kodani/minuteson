@@ -84,9 +84,16 @@ button:disabled { opacity:.5; }
 .speaker-count-filter { flex:none; min-height:32px; padding:4px; font-size:13px; font-weight:500; background:transparent; color:var(--muted); }
 .speaker-count-filter[aria-pressed=true] { color:var(--primary-strong); }
 .speaker-name-dialog { width:min(420px,calc(100vw - 32px)); max-width:420px; padding:24px; }
-.speaker-name-dialog label { display:grid; gap:8px; font-size:13px; }
+/* 表示名と声のカード。枠と余白は録音前の入力確認のカード、見出し行の高さは (i) のある見出しに合わせる。 */
+.speaker-card { display:flex; flex-wrap:wrap; align-items:center; gap:8px; min-width:0; padding:16px; border:1px solid var(--border); border-radius:12px; }
+.speaker-card + .speaker-card { margin-top:12px; }
+.speaker-card > .heading-with-info { flex-basis:100%; min-height:32px; }
+.speaker-card h3 { margin:0; font-size:14px; }
+.speaker-card > .transcript-actions { flex-basis:100%; margin:0; }
 .speaker-name-dialog input { padding:10px 12px; border:1px solid var(--input-border); border-radius:8px; }
 .speaker-name-dialog .transcript-actions { justify-content:flex-end; }
+/* 使えない「声を登録」の代わりに見出しへ戻るため、枠はキーボードで操作したときだけ出す。 */
+.speaker-name-dialog h2:focus:not(:focus-visible) { outline:none; }
 .transcript-body-edit { display:block; width:100%; padding:0; margin:0; border:0; border-radius:4px; background:transparent; color:var(--text); font:inherit; line-height:inherit; text-align:left; white-space:pre-wrap; user-select:text; }
 .transcript-body-edit:disabled { opacity:1; cursor:text; background:transparent; color:var(--text); }
 .transcript-body-edit:hover:not(:disabled) { background:var(--background); }

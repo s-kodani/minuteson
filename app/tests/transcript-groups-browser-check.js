@@ -102,7 +102,7 @@ async (page,capturePath) => {
   await merge.waitFor({state:'hidden'});
   await page.waitForFunction(()=>window.monBrowserFixture.consolidationHistory.length===2&&document.querySelectorAll('[data-utterance-id]').length===1);
   await waitUntilEditable();
-  check(await editor.getByRole('button',{name:'田中の名前を変更',exact:true}).count()===0&&await editor.getByRole('button',{name:'佐藤の名前を変更',exact:true}).count()===1,'persisting turns resurrected the merged source speaker');
+  check(await editor.getByRole('button',{name:'田中を編集',exact:true}).count()===0&&await editor.getByRole('button',{name:'佐藤を編集',exact:true}).count()===1,'persisting turns resurrected the merged source speaker');
   results.push('a saved speaker merge can combine adjacent turns without resurrecting the source speaker');
 
   await body.getByRole('button',{name:'00:00:00の話者を変更',exact:true}).click();

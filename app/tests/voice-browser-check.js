@@ -2,36 +2,127 @@ async(page,capturePath)=>{
   const results=[],check=(v,m)=>{if(!v)throw Error(m);};
   await page.getByRole('button',{name:'会議A',exact:true}).click();
   const editor=page.getByRole('region',{name:'文字起こし編集',exact:true});await editor.getByRole('region',{name:'発言本文',exact:true}).waitFor();
-  await page.getByText('声の登録・照合',{exact:true}).click();
-  const panel=page.locator('.voice-panel');await panel.getByRole('button',{name:'声を登録',exact:true}).first().waitFor();
-  check(await panel.getByRole('button',{name:'声を登録',exact:true}).nth(1).isDisabled(),'mixed/absent speech is eligible');
-  await panel.getByRole('button',{name:'声を登録',exact:true}).first().click();
-  const dialog=page.getByRole('dialog',{name:'声を人物として登録',exact:true});await dialog.waitFor();await dialog.getByRole('textbox',{name:'人物名',exact:true}).fill('登録した田中');
-  check(await page.evaluate(()=>window.monVoiceFixture.requests.length)===0,'typing registers a voice');
+  const row=name=>page.getByRole('button',{name:`${name}を編集`,exact:true});
+  const speakerDialog=page.getByRole('dialog',{name:'話者の編集',exact:true}),input=speakerDialog.getByRole('textbox',{name:'表示名',exact:true});
+  const register=speakerDialog.getByRole('button',{name:'声を登録',exact:true}),dismiss=speakerDialog.getByRole('button',{name:'対応を解除',exact:true});
+  const dialog=page.getByRole('dialog',{name:'声を人物として登録',exact:true});
+  const dot=editor.getByRole('img',{name:'照合の候補があります',exact:true});
+  const reads=()=>page.evaluate(()=>window.monBrowserFixture.calls.filter(c=>c.command==='get_voice_context').length);
+  const requests=()=>page.evaluate(()=>window.monVoiceFixture.requests.length);
+  const match=state=>page.evaluate(state=>{const f=window.monVoiceFixture;f.matches=[{id:'match-a',speakerId:'speaker-a',personId:'person-a',nameSnapshot:'登録した田中',state,similarity:0.98,modelHash:'a'.repeat(64)}];f.contextRevision++;return f.emitChange();},state);
+  const close=async()=>{await page.keyboard.press('Escape');await speakerDialog.waitFor({state:'hidden'});};
+  await page.waitForFunction(()=>window.monBrowserFixture.calls.some(c=>c.command==='get_voice_context'));
+  check(await page.getByText('声の登録・照合',{exact:true}).count()===0&&await page.getByRole('button',{name:'登録した声と照合',exact:true}).count()===0,'the retired voice panel remains');
+  check(await dot.count()===0,'a speaker without a candidate is marked');
+  await page.clock.runFor(2000);const idle=await reads();await page.clock.runFor(10000);
+  check(await reads()===idle,'voice context is polled while idle');
+  results.push('the speaker list has no voice panel, no mark without a candidate and no periodic voice reads');
+
+  // 何も開いていない間の読み込み失敗は通知しない。話者のモーダルを開くと分かる。
+  const failed=page.getByText('合成の声の情報の取得失敗');
+  const beforeFailure=await reads();
+  await page.evaluate(()=>{window.monVoiceFixture.failContext=true;return window.monVoiceFixture.emitChange();});
+  await page.waitForFunction(count=>window.monBrowserFixture.calls.filter(c=>c.command==='get_voice_context').length>count,beforeFailure);
+  await page.clock.runFor(1000);
+  check(await failed.count()===0,'a background voice read failure is notified while no voice view is open');
+  await row('田中').click();await failed.first().waitFor();await close();
+  await page.evaluate(()=>{window.monVoiceFixture.failContext=false;return window.monVoiceFixture.emitChange();});
+  results.push('background voice read failures stay quiet until the speaker modal is opened');
+
+  await row('佐藤').click();
+  await speakerDialog.getByText('登録できる1秒以上の単独音声がありません。',{exact:true}).waitFor();
+  check(await register.isDisabled(),'mixed/absent speech is eligible');await close();
+  await row('田中').click();await register.click();await dialog.waitFor();await dialog.getByRole('textbox',{name:'人物名',exact:true}).fill('登録した田中');
+  check(await requests()===0,'typing registers a voice');
   await dialog.getByRole('button',{name:'候補1の登録区間を再生して確認',exact:true}).click();
   await page.waitForFunction(()=>window.monBrowserFixture.calls.some(c=>c.command==='prepare_markdown_interval_playback'));
   check(await page.evaluate(()=>{const r=window.monBrowserFixture.calls.find(c=>c.command==='prepare_markdown_interval_playback').args.request;return r.mode==='mixed'&&r.startUs===0&&r.endUs===15000000;}),'voice preview mixes a different track or plays outside the selected interval');
   await page.evaluate(()=>window.monVoiceFixture.failStart=true);await dialog.getByRole('button',{name:'声を登録',exact:true}).click();await dialog.getByRole('alert').waitFor();check(await dialog.getByRole('textbox',{name:'人物名',exact:true}).isEnabled(),'definitive rejection locks enrollment inputs');
-  await page.evaluate(()=>{window.monVoiceFixture.failStart=false;window.monVoiceFixture.loseResponse=true;});await dialog.getByRole('button',{name:'声を登録',exact:true}).click();await dialog.getByRole('button',{name:'同じ登録を再送して確認',exact:true}).waitFor();
-  await dialog.getByRole('button',{name:'同じ登録を再送して確認',exact:true}).click();await dialog.waitFor({state:'hidden'});
-  check(await page.evaluate(()=>window.monVoiceFixture.requests.length)===1,'lost reply creates duplicate enrollment');
-  results.push('explicit registration retains the same operation after a lost reply and excludes mixed speech');
-  await page.evaluate(()=>window.monVoiceFixture.complete());await panel.getByRole('button',{name:'登録した声と照合',exact:true}).waitFor();await page.waitForFunction(()=>!document.querySelector('.voice-panel button')?.disabled);
-  await panel.getByRole('button',{name:'登録した声と照合',exact:true}).click();await page.waitForFunction(()=>window.monVoiceFixture.requests.length===2);await page.evaluate(()=>window.monVoiceFixture.complete());
-  await panel.getByText('候補：登録した田中',{exact:true}).waitFor();check(await editor.getByRole('button',{name:'田中の名前を変更',exact:true}).count()===1,'uncalibrated matching overwrites a name');
-  await panel.getByRole('button',{name:'名前を適用',exact:true}).click();await editor.getByRole('button',{name:'登録した田中の名前を変更',exact:true}).waitFor();
-  results.push('uncalibrated match is a candidate until explicit confirmation saves the name');
-  await editor.getByRole('button',{name:'登録した田中の名前を変更',exact:true}).click();
-  const nameDialog=page.getByRole('dialog',{name:'話者名を変更',exact:true});await nameDialog.getByRole('textbox',{name:'表示名',exact:true}).fill('まだ確定していない名前');
-  const saveCount=await page.evaluate(()=>window.monBrowserFixture.calls.filter(c=>c.command==='save_transcript_draft').length);
+  await page.evaluate(()=>{window.monVoiceFixture.failStart=false;window.monVoiceFixture.loseResponse=true;});await dialog.getByRole('button',{name:'声を登録',exact:true}).click();await dialog.getByRole('button',{name:'登録できたか確認',exact:true}).waitFor();
+  await page.keyboard.press('Escape');await dialog.waitFor({state:'hidden'});check(await speakerDialog.isVisible(),'closing enrollment does not return to the speaker modal');await close();
+  await row('田中').click();await speakerDialog.getByRole('button',{name:'登録できたか確認',exact:true}).click();
+  await speakerDialog.getByText('声の処理中です。完了後に登録できます。',{exact:true}).waitFor();
+  check(await requests()===1&&await register.isDisabled(),'lost reply creates duplicate enrollment');await close();
+  await page.evaluate(()=>window.monVoiceFixture.complete());
+  await row('田中').click();await page.waitForFunction(()=>![...document.querySelectorAll('.speaker-voice button')].find(b=>b.textContent==='声を登録')?.disabled);await close();
+  results.push('explicit registration keeps one operation after a lost reply, also after the modals close');
+
+  await match('candidate');await dot.waitFor();
+  check(await row('田中').evaluate(node=>document.getElementById(node.getAttribute('aria-describedby'))?.getAttribute('aria-label'))==='照合の候補があります','the mark is not announced with the name');
+  check(await dot.getAttribute('title')==='照合の候補があります','the mark has no tooltip');
+  for(const state of ['automatic','confirmed','dismissed']){await match(state);await dot.waitFor({state:'hidden'});}
+  await match('candidate');await dot.waitFor();
+  await row('田中').click();await speakerDialog.getByText('候補：登録した田中',{exact:true}).waitFor();
+  check(await input.inputValue()==='田中','uncalibrated matching overwrites a name');
+  await speakerDialog.getByRole('button',{name:'名前を適用',exact:true}).click();
+  await speakerDialog.getByText('確認済み：登録した田中',{exact:true}).waitFor();
+  await page.waitForFunction(()=>document.querySelector('.speaker-name-dialog input')?.value==='登録した田中');
+  check(await dot.count()===0,'a confirmed match is still marked');await close();await row('登録した田中').waitFor();
+  results.push('only a candidate is marked, and applying it updates the name while the modal stays open');
+
+  await row('登録した田中').click();await input.fill('まだ確定していない名前');
+  const saves=()=>page.evaluate(()=>window.monBrowserFixture.calls.filter(c=>c.command==='save_transcript_draft').length);
+  const saveCount=await saves();
   await page.evaluate(()=>window.monVoiceFixture.emitChange());
-  check(await page.evaluate(()=>window.monBrowserFixture.calls.filter(c=>c.command==='save_transcript_draft').length)===saveCount,'background result saved an unconfirmed name');
-  check(await nameDialog.getByRole('textbox',{name:'表示名',exact:true}).inputValue()==='まだ確定していない名前','background result lost pending name');await page.keyboard.press('Escape');await nameDialog.waitFor({state:'hidden'});
+  check(await saves()===saveCount,'background result saved an unconfirmed name');
+  check(await input.inputValue()==='まだ確定していない名前','background result lost pending name');await close();
   results.push('background voice results preserve pending text and never confirm an unfinished name');
-  await panel.getByRole('button',{name:'対応を解除',exact:true}).click();await panel.getByText('対応を解除済み',{exact:true}).waitFor();
+
+  await row('登録した田中').click();await dismiss.waitFor();
+  await page.waitForFunction(()=>![...document.querySelectorAll('.speaker-voice button')].some(b=>b.disabled));
+  const [left,right]=[await dismiss.boundingBox(),await register.boundingBox()];
+  check(Math.abs(left.y-right.y)<=1&&left.x+left.width<=right.x,'dismiss and register are not on one row');
+  await dismiss.click();await speakerDialog.getByText('対応を解除済み',{exact:true}).waitFor();
+  await page.waitForFunction(()=>document.querySelector('.speaker-name-dialog input')?.value==='');
+  check(await dismiss.count()===0,'a dismissed match can be dismissed again');
   results.push('confirmed identity can be detached without training the registry');
-  for(const width of [1280,390]){await page.setViewportSize({width,height:900});if(width<760){await page.getByRole('button',{name:'話者一覧を開く',exact:true}).click();await page.getByRole('dialog',{name:'話者一覧',exact:true}).waitFor();await panel.getByRole('button',{name:'声を登録',exact:true}).first().click();await dialog.waitFor();check(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth),'enrollment dialog overflows narrow screen');await page.screenshot({path:capturePath('voice-enrollment-narrow.png')});await page.keyboard.press('Escape');await dialog.waitFor({state:'hidden'});}check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'voice controls overflow');await page.screenshot({path:capturePath(`voice-${width}.png`)});if(width<760)await page.getByRole('button',{name:'話者一覧を閉じる',exact:true}).click();}
-  results.push('voice panel fits desktop and narrow speaker drawer');
+
+  await input.fill('入力途中の名前');await register.click();await dialog.waitFor();
+  check(await dialog.getByRole('textbox',{name:'人物名',exact:true}).inputValue()==='入力途中の名前','enrollment lost the typed name');
+  check(await page.evaluate(()=>window.monBrowserFixture.draft.payload.speaker_names.some(n=>n.display_name==='入力途中の名前')),'typed name was not saved before the voice operation');
+  await page.keyboard.press('Escape');await dialog.waitFor({state:'hidden'});check(await input.inputValue()==='入力途中の名前','returning from enrollment lost the name');await close();
+  results.push('voice operations save the typed name first and keep the speaker modal open');
+
+  // 戻り先の「声を登録」が使えないときは見出しへ戻る。その枠はキーボードで操作したときだけ出す。
+  const candidates=await page.evaluate(()=>window.monVoiceFixture.candidates);
+  const setCandidates=list=>page.evaluate(list=>{const f=window.monVoiceFixture;f.candidates=list;f.contextRevision++;return f.emitChange();},list);
+  const heading=speakerDialog.getByRole('heading',{name:'話者の編集',exact:true});
+  for(const operation of ['mouse','keyboard']){
+    await setCandidates(candidates);await row('入力途中の名前').click();
+    await page.waitForFunction(()=>[...document.querySelectorAll('.speaker-voice button')].find(b=>b.textContent==='声を登録')?.disabled===false);
+    if(operation==='mouse')await register.click();else{await register.focus();await page.keyboard.press('Enter');}
+    await dialog.waitFor();await setCandidates([]);await dialog.getByText('登録できる1秒以上の単独音声がありません。',{exact:true}).waitFor();
+    if(operation==='mouse')await dialog.getByRole('button',{name:'確認をキャンセル',exact:true}).click();else await page.keyboard.press('Escape');
+    await dialog.waitFor({state:'hidden'});
+    await page.waitForFunction(()=>document.activeElement?.textContent==='話者の編集');
+    const outline=await heading.evaluate(element=>getComputedStyle(element).outlineStyle);
+    check(operation==='mouse'?outline==='none':outline!=='none',`${operation}: heading outline after returning is ${outline}`);
+    await close();
+  }
+  await setCandidates(candidates);
+  results.push('the heading that receives focus back shows its outline only for keyboard operation');
+
+  for(const width of [1280,390]){
+    await page.setViewportSize({width,height:900});
+    const narrow=width<760,drawer=page.getByRole('dialog',{name:'話者一覧',exact:true});
+    // 横の一覧にフォーカスがあると、狭くしたときに引き出しが開いたままになる。
+    if(narrow){await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));if(!await drawer.isVisible())await page.getByRole('button',{name:'話者一覧を開く',exact:true}).click();await drawer.waitFor();}
+    await row('入力途中の名前').click();await speakerDialog.waitFor();
+    check(await speakerDialog.evaluate(el=>el.scrollWidth<=el.clientWidth),'speaker modal overflows');await page.screenshot({path:capturePath(`voice-${width}.png`)});
+    await register.click();await dialog.waitFor();check(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth),'enrollment dialog overflows');
+    const ratio=await dialog.locator('.common-modal-body > p').first().evaluate(el=>parseFloat(getComputedStyle(el).fontSize)/parseFloat(getComputedStyle(document.documentElement).fontSize));check(Math.abs(ratio-0.85)<0.01,'enrollment text size changed: '+ratio);
+    await page.screenshot({path:capturePath(`voice-enrollment-${width}.png`)});
+    await page.keyboard.press('Escape');await dialog.waitFor({state:'hidden'});await close();
+    check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'voice controls overflow');
+    if(narrow)await page.getByRole('button',{name:'話者一覧を閉じる',exact:true}).click();
+  }
+  results.push('speaker modal and enrollment open on desktop and over the narrow speaker drawer');
+  await page.setViewportSize({width:1280,height:900});
+  await page.evaluate(()=>{window.monVoiceFixture.supported=false;});
+  await row('入力途中の名前').click();await speakerDialog.getByRole('heading',{name:'声',exact:true}).waitFor({state:'hidden'});
+  check(await register.count()===0,'unsupported OS still offers voice registration');await close();
+  await page.evaluate(()=>{window.monVoiceFixture.supported=true;});
+  results.push('the voice section is hidden where voices are unsupported');
   await page.setViewportSize({width:1280,height:900});await page.locator('.sidebar').getByRole('button',{name:'ボイス一覧',exact:true}).click();
   const settings=page.getByRole('region',{name:'ボイス一覧',exact:true});await settings.getByText('登録した田中',{exact:true}).waitFor();
   await settings.getByRole('button',{name:'名前を変更',exact:true}).click();const rename=page.getByRole('dialog',{name:'登録した人物名を変更',exact:true});await rename.getByRole('textbox',{name:'人物名',exact:true}).fill('台帳の名前');await rename.getByRole('button',{name:'保存',exact:true}).click();await rename.waitFor({state:'hidden'});await settings.getByText('台帳の名前',{exact:true}).waitFor();

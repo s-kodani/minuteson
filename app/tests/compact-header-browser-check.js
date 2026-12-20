@@ -252,39 +252,23 @@ async (page, capturePath, detailUI) => {
   check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "transcript actions overflow at 390px");
   results.push("search and count sit left of copy at the button height, and take their own row at 390px");
 
-  // 声の登録・照合。
+  // 話者のモーダルの「声」。
   await open();
   await openMeeting();
-  const panel = page.locator(".voice-panel"), summary = panel.locator("summary"), details = panel.locator("details");
-  const info = page.getByRole("button", { name: "声の登録・照合の説明を開く", exact: true });
-  const close = page.getByRole("button", { name: "声の登録・照合の説明を閉じる", exact: true });
-  const isOpen = () => details.evaluate(element => element.open);
-  await summary.scrollIntoViewIfNeeded();
-  const line = await summary.evaluate(element => parseFloat(getComputedStyle(element).lineHeight) || parseFloat(getComputedStyle(element).fontSize) * 1.6);
-  const head = await box(summary), icon = await box(info);
-  check(head.height < line * 2 && sameRow(head, icon) && icon.right <= (await box(panel)).right, `heading is not one row at the default width: ${JSON.stringify({ head, icon, line })}`);
+  check(await page.getByText("声の登録・照合", { exact: true }).count() === 0, "the retired voice panel remains");
+  await page.getByRole("button", { name: "田中を編集", exact: true }).click();
+  const speakerDialog = page.getByRole("dialog", { name: "話者の編集", exact: true });
+  const voice = speakerDialog.getByRole("heading", { name: "声", exact: true });
+  const info = page.getByRole("button", { name: "声の説明を開く", exact: true });
+  const close = page.getByRole("button", { name: "声の説明を閉じる", exact: true });
+  check(sameRow(await box(voice), await box(info)), "voice heading and its info button are not on one row");
   await info.click();
   await close.waitFor();
-  check(!await isOpen(), "info click opened the panel");
   await close.click();
-  const body = panel.locator(".voice-panel-body");
-  check(await summary.getAttribute("aria-controls") === await body.getAttribute("id") && await body.getAttribute("aria-labelledby") === await summary.getAttribute("id"), "summary and body are not related");
-  await summary.click({ position: { x: 8, y: 8 } });
-  await panel.getByRole("button", { name: "登録した声と照合", exact: true }).waitFor();
-  check(await panel.getByRole("heading", { name: "声の登録・照合", exact: true }).count() === 0, "the second heading remains");
-  await info.click();
-  await close.waitFor();
-  check(await isOpen(), "info click closed the panel");
-  await close.click();
-  await summary.focus();
-  await page.keyboard.press(tabKey);
-  check(await info.evaluate(element => element === document.activeElement), "Tab does not move from the heading to its info button");
-  const divider = page.getByRole("separator").first();
-  await divider.focus();
-  await page.keyboard.press("Home");
-  const narrowIcon = await box(info), narrowPanel = await box(panel);
-  check(narrowIcon.right <= narrowPanel.right && narrowIcon.x >= narrowPanel.x, "info leaves the panel at the minimum width");
-  results.push("voice heading is a single row whose info button never toggles the panel");
+  check(await speakerDialog.isVisible(), "closing the info popover closed the speaker modal");
+  await page.keyboard.press("Escape");
+  await speakerDialog.waitFor({ state: "hidden" });
+  results.push("the voice heading in the speaker modal keeps its info button on the same row");
 
   await page.screenshot({ path: capturePath("compact-header.png") });
   return { passed: results.length, results };
