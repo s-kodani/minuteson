@@ -213,17 +213,47 @@ fn a_show_queued_from_outside_the_window_thread_brings_the_view_back() {
 }
 
 #[test]
-fn the_periodic_check_brings_back_a_lost_view_and_never_hides_one() {
+fn the_periodic_check_matches_the_view_to_the_window_in_both_directions() {
     let (window, view) = fixture();
     view.visible.set(false);
-    unsafe { recover_window(window.0) };
+    unsafe { reconcile_window(window.0) };
     assert!(view.visible.get(), "a window on screen must not stay blank");
     window.show(SW_HIDE);
-    unsafe { recover_window(window.0) };
+    unsafe { reconcile_window(window.0) };
     assert!(!view.visible.get(), "a hidden window stays hidden");
     view.visible.set(true);
-    unsafe { recover_window(window.0) };
-    assert!(view.visible.get());
+    unsafe { reconcile_window(window.0) };
+    assert!(!view.visible.get(), "a hidden window must not stay visible");
+}
+
+#[test]
+fn a_minimize_without_notification_is_hidden_and_then_lowered_by_the_periodic_check() {
+    let (window, view) = fixture_after(SHORT);
+    // スタイルを直接変えると、位置の通知なしに最小化された状態になる。
+    unsafe {
+        let style = GetWindowLongPtrW(window.0, GWL_STYLE);
+        SetWindowLongPtrW(window.0, GWL_STYLE, style | WS_MINIMIZE as isize);
+    }
+    assert_ne!(unsafe { IsIconic(window.0) }, 0);
+    assert!(view.visible.get(), "the window procedure heard nothing");
+    pump_for(SHORT * 2);
+    assert!(!view.asked(Low(true)), "no delay was started");
+
+    unsafe { reconcile_window(window.0) };
+    assert!(!view.visible.get());
+    pump_until("lowered", || view.low.get());
+}
+
+#[test]
+fn the_periodic_check_does_not_restart_the_delay() {
+    let (window, view) = fixture_after(Duration::from_millis(400));
+    window.show(SW_HIDE);
+    let started = Instant::now();
+    while !view.low.get() {
+        assert!(started.elapsed() < Duration::from_secs(5), "never lowered");
+        unsafe { reconcile_window(window.0) };
+        pump_for(Duration::from_millis(50));
+    }
 }
 
 #[test]
@@ -341,12 +371,12 @@ fn every_way_back_returns_to_normal_before_showing_the_view() {
     view.visible.set(false);
     view.low.set(true);
     view.requests.borrow_mut().clear();
-    unsafe { recover_window(window.0) };
+    unsafe { reconcile_window(window.0) };
     expect_restored("periodic check");
 
     // 表示のまま目標だけが下がっていても、通常へ戻す。
     view.low.set(true);
-    unsafe { recover_window(window.0) };
+    unsafe { reconcile_window(window.0) };
     assert!(!view.low.get());
 }
 

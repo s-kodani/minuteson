@@ -220,18 +220,17 @@ unsafe fn attach(window: HWND, view: Rc<dyn View>, low_after_ms: u32) -> Result<
     Ok(())
 }
 
-/// 切り替えのメッセージを取りこぼしても、画面にあるウィンドウが空白のままにならないようにする。
-/// 表示へ戻す向きにだけ働く。
-unsafe fn recover_window(window: HWND) {
+/// 切り替えのメッセージが届かなかった分を、今の状態に合わせる。画面にあるのに空白のままになる
+/// ことと、画面にないのに表示のままになることの両方を直す。並行してウィンドウを操作していると、
+/// Windows は位置の通知を送らずに最小化することがある。
+unsafe fn reconcile_window(window: HWND) {
     let mut data = 0;
     // SAFETY: 同じスレッドで登録した自分の登録だけを読む。
-    if unsafe { GetWindowSubclass(window, Some(procedure), SUBCLASS_ID, &mut data) } != 0
-        && on_screen(window)
-    {
+    if unsafe { GetWindowSubclass(window, Some(procedure), SUBCLASS_ID, &mut data) } != 0 {
         // SAFETY: 登録されている間、`data` は有効な `Box<Rc<Watch>>`。
         let watch = unsafe { (*(data as *const Rc<Watch>)).clone() };
         // SAFETY: 呼び出し元と同じスレッド。
-        unsafe { update(window, &watch, true) };
+        unsafe { update(window, &watch, on_screen(window)) };
     }
 }
 
@@ -313,9 +312,9 @@ fn install_after(app: &AppHandle, low_after_ms: u32) {
 }
 
 /// UI スレッドの定期処理から呼ぶ。
-pub(crate) fn recover(app: &AppHandle) {
+pub(crate) fn reconcile(app: &AppHandle) {
     if let Ok((_, window)) = main_window(app) {
         // SAFETY: 呼び出し元は UI スレッド。
-        unsafe { recover_window(window) };
+        unsafe { reconcile_window(window) };
     }
 }

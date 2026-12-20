@@ -108,7 +108,7 @@ pub(crate) fn initialize(app: &tauri::AppHandle) {
                         tray::refresh(&app);
                     }
                     #[cfg(windows)]
-                    crate::webview_visibility::recover(&app);
+                    crate::webview_visibility::reconcile(&app);
                     *app.state::<Residency>()
                         .cached
                         .lock()

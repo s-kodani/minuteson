@@ -150,7 +150,25 @@ fn every_way_of_hiding_and_showing_the_main_window_reaches_the_webview() {
         expect(&mut app, &main, true, "restore from a lowered view");
     }
 
-    // 切り替えを取りこぼした場合の保険。
+    // 切り替えを取りこぼした場合の保険。画面にないのに表示のままなら、隠して目標も下げる。
+    main.hide().unwrap();
+    pump(&mut app, Duration::from_millis(200));
+    let (sender, receiver) = mpsc::channel();
+    main.with_webview(move |webview| {
+        webview.controller().set_visible(true).unwrap();
+        sender.send(()).unwrap();
+    })
+    .unwrap();
+    wait_for(&mut app, &receiver);
+    assert!(view_visible(&mut app, &main));
+    reconcile(&handle);
+    expect(&mut app, &main, false, "periodic check of a hidden window");
+    pump(&mut app, Duration::from_millis(u64::from(LOW_AFTER_MS) * 3));
+    assert!(view_is_low(&mut app, &main), "not lowered after the check");
+    crate::residency::restore(&handle).unwrap();
+    expect(&mut app, &main, true, "restore after the check");
+
+    // 画面にあるのに非表示なら、戻す。
     let (sender, receiver) = mpsc::channel();
     main.with_webview(move |webview| {
         webview.controller().set_low_memory(true).unwrap();
@@ -160,8 +178,8 @@ fn every_way_of_hiding_and_showing_the_main_window_reaches_the_webview() {
     .unwrap();
     wait_for(&mut app, &receiver);
     assert!(!view_visible(&mut app, &main));
-    recover(&handle);
-    expect(&mut app, &main, true, "periodic recovery");
+    reconcile(&handle);
+    expect(&mut app, &main, true, "periodic check of a shown window");
 
     main.hide().unwrap();
     unsafe { ShowWindowAsync(hwnd as HWND, SW_RESTORE) };
