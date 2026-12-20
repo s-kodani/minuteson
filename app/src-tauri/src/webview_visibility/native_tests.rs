@@ -12,6 +12,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     ShowWindow, ShowWindowAsync, SW_MINIMIZE, SW_RESTORE,
 };
 
+const LOW_AFTER_MS: u32 = 1500;
+
 #[allow(deprecated)]
 fn pump(app: &mut tauri::App, duration: Duration) {
     let until = Instant::now() + duration;
@@ -40,6 +42,16 @@ fn view_visible(app: &mut tauri::App, window: &WebviewWindow) -> bool {
     wait_for(app, &receiver).expect("IsVisible is unreadable")
 }
 
+fn view_is_low(app: &mut tauri::App, window: &WebviewWindow) -> bool {
+    let (sender, receiver) = mpsc::channel();
+    window
+        .with_webview(move |webview| sender.send(webview.controller().low_memory()).unwrap())
+        .unwrap();
+    wait_for(app, &receiver)
+        .expect("MemoryUsageTargetLevel is unreadable")
+        .expect("this WebView2 runtime has no memory target")
+}
+
 fn page_state(app: &mut tauri::App, window: &WebviewWindow) -> String {
     let (sender, receiver) = mpsc::channel();
     window
@@ -56,6 +68,8 @@ fn expect(app: &mut tauri::App, window: &WebviewWindow, visible: bool, path: &st
     assert_eq!(view_visible(app, window), visible, "IsVisible after {path}");
     let state = if visible { "\"visible\"" } else { "\"hidden\"" };
     assert_eq!(page_state(app, window), state, "page after {path}");
+    // 表示中と、隠れた直後は通常。
+    assert!(!view_is_low(app, window), "memory target after {path}");
     eprintln!("{path}: IsVisible={visible}, visibilityState={state}");
 }
 
@@ -85,7 +99,8 @@ fn every_way_of_hiding_and_showing_the_main_window_reaches_the_webview() {
     .unwrap();
     pump(&mut app, Duration::from_millis(1000));
     let hwnd = main.hwnd().unwrap().0 as usize;
-    install(&handle);
+    // 製品の 60 秒は待てないので、短くして付ける。
+    install_after(&handle, LOW_AFTER_MS);
     expect(&mut app, &main, true, "install");
 
     main.hide().unwrap();
@@ -121,9 +136,24 @@ fn every_way_of_hiding_and_showing_the_main_window_reaches_the_webview() {
         .unwrap();
     expect(&mut app, &main, true, "supervisor restore");
 
+    // 隠れたままなら目標が下がり、戻すと通常になる。ページのスクリプトは動き続ける。
+    for minimize in [false, true] {
+        if minimize {
+            main.minimize().unwrap();
+        } else {
+            main.hide().unwrap();
+        }
+        pump(&mut app, Duration::from_millis(u64::from(LOW_AFTER_MS) * 3));
+        assert!(view_is_low(&mut app, &main), "not lowered while hidden");
+        assert_eq!(page_state(&mut app, &main), "\"hidden\"");
+        crate::residency::restore(&handle).unwrap();
+        expect(&mut app, &main, true, "restore from a lowered view");
+    }
+
     // 切り替えを取りこぼした場合の保険。
     let (sender, receiver) = mpsc::channel();
     main.with_webview(move |webview| {
+        webview.controller().set_low_memory(true).unwrap();
         webview.controller().set_visible(false).unwrap();
         sender.send(()).unwrap();
     })
