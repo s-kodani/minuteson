@@ -48,13 +48,17 @@ bridge.invoke=async(command,args={})=>{
     if(args.sampleId)p.samples=p.samples.filter(s=>s.id!==args.sampleId);else if(args.name)p.name=args.name;else state.people=state.people.filter(q=>q.id!==p.id);p.version++;return;
   }
   if(command==="decide_voice_match"){
-    const match=state.matches.find(m=>m.speakerId===args.speakerId);
+    data.calls.push({command,args:copy(args)});
+    let match=state.matches.find(m=>m.speakerId===args.speakerId);
     const person=state.people.find(p=>p.id===args.personId);
     if(args.personId&&!person)throw Error("人物登録がありません");
+    if(!match&&!person)throw Error("照合結果がありません");
+    // 本番と同じく、照合結果のない解析の話者は確認済みの対応として記録する。手動で追加した話者は名前だけ。
+    if(!match&&!args.speakerId.startsWith("manual:"))state.matches.push(match={id:crypto.randomUUID(),speakerId:args.speakerId,personId:person.id,nameSnapshot:person.name,state:"confirmed",similarity:null,modelHash:"0".repeat(64)});
     let draft=await original("get_transcript_draft",{meetingId:"meeting-0"});if(!draft)draft=await original("begin_transcript_draft",{meetingId:"meeting-0",analysisId:analysis.id});
     draft.payload.speaker_names=draft.payload.speaker_names.filter(n=>n.speaker_id!==args.speakerId);draft.payload.speaker_names.push({speaker_id:args.speakerId,display_name:person?.name??null});
     await original("save_transcript_draft",{draftId:draft.id,expectedLockVersion:draft.lockVersion,payload:draft.payload});
-    Object.assign(match,{state:person?"confirmed":"dismissed",personId:person?.id??null,nameSnapshot:person?.name??match.nameSnapshot});return;
+    if(match)Object.assign(match,{state:person?"confirmed":"dismissed",personId:person?.id??null,nameSnapshot:person?.name??match.nameSnapshot});return;
   }
   return original(command,args);
 };

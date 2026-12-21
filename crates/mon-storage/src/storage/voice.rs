@@ -939,8 +939,13 @@ impl Storage {
         }
         let existing = matches(&tx, analysis)?
             .into_iter()
-            .find(|m| m.speaker_id == speaker)
-            .ok_or("照合結果がありません")?;
+            .find(|m| m.speaker_id == speaker);
+        let Some(existing) = existing else {
+            // 照合結果のない話者にも、登録した人物を選んで名前を適用できる。
+            // 声の特徴量は使わないので、登録した声は変えない。
+            let person = person.ok_or("照合結果がありません")?;
+            return link_person_manually(tx, meeting, analysis, speaker, &person);
+        };
         if let Some(person) = person {
             let name = people(&tx)?
                 .into_iter()
@@ -971,6 +976,44 @@ impl Storage {
         }
         tx.commit().map_err(|e| e.to_string())
     }
+}
+/// 手動の対応は声の照合に基づかないので、照合に使ったモデルはない。列の制約のため0を入れる。
+const MANUAL_LINK_MODEL_HASH: &str =
+    "0000000000000000000000000000000000000000000000000000000000000000";
+const MANUAL_LINK_POLICY: &str = "manual_link_v1";
+
+/// 照合結果のない話者を、登録した人物に結び付けて名前を適用する。
+/// 解析の話者は確認済みの対応として記録し、後の照合で上書きされない。
+/// 下書きだけにある話者（手動で追加した話者）は解析の行がないので、名前だけを適用する。
+fn link_person_manually(
+    tx: Transaction<'_>,
+    meeting: &str,
+    analysis: &str,
+    speaker: &str,
+    person: &str,
+) -> Result<(), String> {
+    let name = people(&tx)?
+        .into_iter()
+        .find(|p| p.id == person)
+        .ok_or("人物登録がありません")?
+        .name;
+    apply_names(
+        &tx,
+        meeting,
+        analysis,
+        &[(speaker.to_string(), Some(name.clone()))],
+    )?;
+    let persisted: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM speakers WHERE analysis_revision_id=?1 AND id=?2)",
+            params![analysis, speaker],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if persisted {
+        tx.execute("INSERT INTO voice_matches(id,meeting_id,analysis_revision_id,speaker_id,person_id,name_snapshot,state,similarity,model_hash,policy_version,created_at) VALUES(?1,?2,?3,?4,?5,?6,'confirmed',NULL,?7,?8,?9)",params![Uuid::new_v4().to_string(),meeting,analysis,speaker,person,name,MANUAL_LINK_MODEL_HASH,MANUAL_LINK_POLICY,now_ms()?]).map_err(|e|e.to_string())?;
+    }
+    tx.commit().map_err(|e| e.to_string())
 }
 pub(super) fn valid_name(name: &str) -> Result<String, String> {
     let name = name.trim();

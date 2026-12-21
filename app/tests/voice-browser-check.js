@@ -41,7 +41,8 @@ async(page,capturePath)=>{
 
   await row('佐藤').click();
   await speakerDialog.getByText('登録できる1秒以上の単独音声がありません。',{exact:true}).waitFor();
-  check(await register.isDisabled(),'mixed/absent speech is eligible');await close();
+  check(await register.isDisabled(),'mixed/absent speech is eligible');
+  check(await speakerDialog.getByRole('combobox').count()===0&&await speakerDialog.getByRole('button',{name:'名前を適用',exact:true}).count()===0,'a person select is offered with no registered person');await close();
   await row('田中').click();await register.click();await dialog.waitFor();await dialog.getByRole('textbox',{name:'人物名',exact:true}).fill('登録した田中');
   check(await requests()===0,'typing registers a voice');
   await dialog.getByRole('button',{name:'候補1の登録区間を再生して確認',exact:true}).click();
@@ -90,6 +91,7 @@ async(page,capturePath)=>{
   await dismiss.click();await speakerDialog.getByText('対応を解除済み',{exact:true}).waitFor();
   await page.waitForFunction(()=>document.querySelector('.speaker-name-dialog input')?.value==='話者A');
   check(await dismiss.count()===0,'a dismissed match can be dismissed again');
+  check(await speakerDialog.getByRole('combobox').inputValue()===''&&await speakerDialog.getByRole('button',{name:'名前を適用',exact:true}).isDisabled()&&await register.isVisible(),'a dismissed speaker cannot choose a person again');
   results.push('confirmed identity can be detached without training the registry');
 
   // 名前が未設定の話者の欄には既定の名前が入る。そのままでは、名前にも登録する人物名にもしない。
@@ -158,6 +160,18 @@ async(page,capturePath)=>{
   check(await register.count()===0&&await add.count()===0,'unsupported OS still offers voice registration');await close();
   await page.evaluate(()=>{window.monVoiceFixture.supported=true;});
   results.push('the voice section is hidden where voices are unsupported');
+  // 照合結果のない話者でも、登録した人物を選んで名前を適用できる。声は登録しない。
+  await row('佐藤').click();const other=speakerDialog.getByRole('combobox',{name:'佐藤に対応する人物',exact:true});await other.waitFor();
+  const apply=speakerDialog.getByRole('button',{name:'名前を適用',exact:true});
+  check(await other.inputValue()===''&&await apply.isDisabled()&&await speakerDialog.locator('.speaker-voice-match > span').count()===0&&await dismiss.count()===0,'an unmatched speaker shows a result or can apply without a person');
+  await page.waitForFunction(()=>![...document.querySelectorAll('.speaker-voice select')].some(e=>e.disabled));
+  await other.selectOption('person-a');await add.waitFor();check(await apply.isEnabled(),'choosing a person does not enable applying the name');
+  const voiceRequests=await requests();await apply.click();
+  await speakerDialog.getByText('確認済み：登録した田中',{exact:true}).waitFor();
+  await page.waitForFunction(()=>document.querySelector('.speaker-name-dialog input')?.value==='登録した田中');
+  check(await page.evaluate(()=>window.monBrowserFixture.calls.filter(c=>c.command==='decide_voice_match').at(-1).args.personId)==='person-a'&&await requests()===voiceRequests,'manual linking sent the wrong person or registered a voice');
+  await dismiss.waitFor();await close();
+  results.push('an unmatched speaker can be linked to a registered person and gets the name without registering a voice');
   await page.setViewportSize({width:1280,height:900});await page.locator('.sidebar').getByRole('button',{name:'ボイス一覧',exact:true}).click();
   const settings=page.getByRole('region',{name:'ボイス一覧',exact:true});await settings.getByText('登録した田中',{exact:true}).waitFor();
   await settings.getByRole('button',{name:'名前を変更',exact:true}).click();const rename=page.getByRole('dialog',{name:'登録した人物名を変更',exact:true});await rename.getByRole('textbox',{name:'人物名',exact:true}).fill('台帳の名前');await rename.getByRole('button',{name:'保存',exact:true}).click();await rename.waitFor({state:'hidden'});await settings.getByText('台帳の名前',{exact:true}).waitFor();
