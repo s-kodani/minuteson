@@ -332,6 +332,122 @@ fn uncalibrated_match_is_a_candidate_and_manual_confirmation_uses_draft_history(
     );
 }
 #[test]
+fn speaker_without_a_match_can_be_linked_to_a_registered_person_by_hand() {
+    let (_root, s, m, speaker) = fixture();
+    let person = seed_person(&s, &m);
+    let samples = s.voice_people().unwrap()[0].samples.len();
+    let context = s.voice_context(&m).unwrap();
+    assert!(context.matches.is_empty());
+    // 人物を選ばない解除は、照合結果がなければ従来どおり失敗する。
+    assert!(s
+        .decide_voice_match(
+            &m,
+            &context.analysis_id,
+            &speaker,
+            None,
+            &context.working_hash
+        )
+        .is_err());
+    s.decide_voice_match(
+        &m,
+        &context.analysis_id,
+        &speaker,
+        Some(person.clone()),
+        &context.working_hash,
+    )
+    .unwrap();
+    let context = s.voice_context(&m).unwrap();
+    let linked = &context.matches[0];
+    assert_eq!(
+        (
+            linked.speaker_id.as_str(),
+            linked.person_id.as_deref(),
+            linked.state.as_str(),
+            linked.similarity
+        ),
+        (speaker.as_str(), Some(person.as_str()), "confirmed", None)
+    );
+    let name = |s: &Storage| {
+        s.load_transcript_draft(&m)
+            .unwrap()
+            .unwrap()
+            .payload
+            .speaker_names
+            .into_iter()
+            .find(|n| n.speaker_id == speaker)
+            .and_then(|n| n.display_name)
+    };
+    assert_eq!(name(&s).as_deref(), Some("田中"));
+    assert_eq!(
+        s.voice_people().unwrap()[0].samples.len(),
+        samples,
+        "a manual link must never train the registry"
+    );
+    // 解除すると名前も戻り、もう一度選び直せる。
+    s.decide_voice_match(
+        &m,
+        &context.analysis_id,
+        &speaker,
+        None,
+        &context.working_hash,
+    )
+    .unwrap();
+    assert!(name(&s).is_none());
+    let context = s.voice_context(&m).unwrap();
+    assert_eq!(context.matches[0].state, "dismissed");
+    s.decide_voice_match(
+        &m,
+        &context.analysis_id,
+        &speaker,
+        Some(person.clone()),
+        &context.working_hash,
+    )
+    .unwrap();
+    assert_eq!(s.voice_context(&m).unwrap().matches[0].state, "confirmed");
+    assert_eq!(name(&s).as_deref(), Some("田中"));
+}
+#[test]
+fn speaker_added_only_in_the_draft_gets_the_person_name_without_a_link() {
+    let (_root, s, m, _) = fixture();
+    let person = seed_person(&s, &m);
+    let analysis = s.load_current_analysis(&m).unwrap().unwrap().id;
+    let draft = match s.load_transcript_draft(&m).unwrap() {
+        Some(d) => d,
+        None => s.create_transcript_draft(&m, &analysis).unwrap(),
+    };
+    let mut payload = draft.payload.clone();
+    let added = format!("manual:{}", Uuid::new_v4());
+    payload.manual_speakers.push(
+        mon_storage::test_support::speaker_completion::ManualSpeaker {
+            id: added.clone(),
+            label: "手動話者".into(),
+        },
+    );
+    s.save_transcript_draft(&draft.id, draft.lock_version, payload)
+        .unwrap();
+    let context = s.voice_context(&m).unwrap();
+    s.decide_voice_match(
+        &m,
+        &context.analysis_id,
+        &added,
+        Some(person),
+        &context.working_hash,
+    )
+    .unwrap();
+    assert!(s.voice_context(&m).unwrap().matches.is_empty());
+    assert_eq!(
+        s.load_transcript_draft(&m)
+            .unwrap()
+            .unwrap()
+            .payload
+            .speaker_names
+            .iter()
+            .find(|n| n.speaker_id == added)
+            .and_then(|n| n.display_name.as_deref()),
+        Some("田中")
+    );
+}
+#[test]
 fn model_mismatch_unknown_voice_and_registry_changes_cannot_silently_apply_names() {
     let (_root, s, m, speaker) = fixture();
     let person = seed_person(&s, &m);

@@ -77,7 +77,7 @@ export function useSpeakerVoice({meetingId,revision,visible,locked,beforeOperati
     if(job.operationId!==request.operationId||job.kind!=="voice_registration")throw Error("声の処理の受付結果が一致しません。「登録できたか確認」を押してください。");
     pending.current=null;setEnrolling(null);await refresh();
   };
-  const enroll=(speakerId:string,personName:string,target:HTMLElement)=>{opener.current=target;void run(async()=>{const fresh=await prepare();setPerson("");setName(personName);setSelected(initialVoiceSelection(fresh.registrationCandidates.filter(w=>w.speakerId===speakerId)));setPage(0);setNeedsReview(false);setEnrolling(speakerId);});};
+  const enroll=(speakerId:string,personName:string,target:HTMLElement,personId:string|null=null)=>{opener.current=target;void run(async()=>{const fresh=await prepare();setPerson(personId&&fresh.people.some(p=>p.id===personId)?personId:"");setName(personName);setSelected(initialVoiceSelection(fresh.registrationCandidates.filter(w=>w.speakerId===speakerId)));setPage(0);setNeedsReview(false);setEnrolling(speakerId);});};
   const choosePerson=(matchId:string,personId:string)=>setContext(c=>c&&({...c,matches:c.matches.map(m=>m.id===matchId?{...m,personId}:m)}));
   const decide=(speakerId:string,personId:string|null)=>void run(async()=>{await beforeOperation();const fresh=await refresh();await invoke("decide_voice_match",{meetingId,analysisId:fresh.analysisId,speakerId,personId,expectedWorkingHash:fresh.workingHash});await onChanged();await refresh();});
   const resend=()=>void run(()=>start(pending.current!.speakerId!));
@@ -118,17 +118,31 @@ export function useSpeakerVoice({meetingId,revision,visible,locked,beforeOperati
 
 export function SpeakerVoiceSection({voice,speaker,personName}:{voice:ReturnType<typeof useSpeakerVoice>;speaker:Speaker;personName:string}){
   const {context,busy,disabled,locked,refreshing,running,pending}=voice;
-  if(context&&!context.supported)return null;
   const match=context?.matches.find(m=>m.speakerId===speaker.id);
+  // 照合結果がない・対応を解除した話者は、画面の中だけで人物を選ぶ。照合結果が変わったら選び直す。
+  const linkKey=`${speaker.id}:${match?.id??""}:${match?.state??""}`;
+  const [picked,setPicked]=useState({key:"",personId:""});
+  if(context&&!context.supported)return null;
+  const people=context?.people??[];
+  const linked=!!match&&match.state!=="dismissed";
+  const selected=linked?match.personId??"":picked.key===linkKey&&people.some(p=>p.id===picked.personId)?picked.personId:"";
+  // 登録した人物がいなければ選択欄は出さない。照合結果がある話者は、これまでどおり出す。
+  const choosable=linked||people.length>0;
   const eligible=!!context?.registrationCandidates?.some(w=>w.speakerId===speaker.id);
+  // 人物を選んでいるときは、その人物に声を追加する。
+  const chosen=selected||null;
+  const choose=(personId:string)=>{if(linked)voice.choosePerson(match.id,personId);else setPicked({key:linkKey,personId});};
   return <section className="speaker-card speaker-voice" aria-label="声">
     <div className="heading-with-info"><h3>声</h3><InfoPopover lazy label="声"><p>会議の声を人物として登録すると、以降の解析で照合します。名前の変更だけでは声を登録しません。</p><p>モデルによっては、照合した名前を確定せず候補として表示します。</p></InfoPopover></div>
-    {match&&<div className="speaker-voice-match"><span>{voiceMatchLabel(match.state)}{match.state!=="dismissed"?`：${match.nameSnapshot}`:""}</span>
-      {match.state!=="dismissed"&&<><select aria-label={`${speaker.displayName||speaker.label}に対応する人物`} disabled={disabled} value={match.personId??""} onChange={event=>voice.choosePerson(match.id,event.target.value)}><option value="">人物を選択</option>{context?.people.map(p=><option key={p.id} value={p.id}>{p.name}（{p.id.slice(0,6)}）</option>)}</select>
-      <button type="button" className="small-secondary" disabled={disabled||!match.personId} onClick={()=>voice.decide(speaker.id,match.personId)}>名前を適用</button></>}
+    {/* 照合の結果を選択欄の上に出し、操作のボタンは選択欄の下に1行で並べる。 */}
+    {(match||choosable)&&<div className="speaker-voice-match">{match&&<span>{voiceMatchLabel(match.state)}{linked?`：${match.nameSnapshot}`:""}</span>}
+      {choosable&&<select aria-label={`${speaker.displayName||speaker.label}に対応する人物`} disabled={disabled} value={selected} onChange={event=>choose(event.target.value)}><option value="">人物を選択</option>{people.map(p=><option key={p.id} value={p.id}>{p.name}（{p.id.slice(0,6)}）</option>)}</select>}
     </div>}
-    {match&&match.state!=="dismissed"&&<button type="button" className="small-secondary" disabled={disabled} onClick={()=>voice.decide(speaker.id,null)}>対応を解除</button>}
-    <button type="button" className="small-secondary" aria-describedby="speaker-voice-reason" disabled={disabled||running||pending||!eligible} onClick={event=>voice.enroll(speaker.id,personName,event.currentTarget)}>声を登録</button>
+    <div className="speaker-voice-actions">
+      {choosable&&<button type="button" disabled={disabled||!chosen} onClick={()=>voice.decide(speaker.id,chosen)}>名前を適用</button>}
+      {linked&&<button type="button" className="stop-button" disabled={disabled} onClick={()=>voice.decide(speaker.id,null)}>対応を解除</button>}
+      <button type="button" className="small-secondary" aria-describedby="speaker-voice-reason" disabled={disabled||running||pending||!eligible} onClick={event=>voice.enroll(speaker.id,personName,event.currentTarget,chosen)}>{chosen?"声を追加":"声を登録"}</button>
+    </div>
     <small id="speaker-voice-reason" className="voice-registration-reason">{running?"声の処理中です。完了後に登録できます。":pending?"受付結果を確認してください。":refreshing?"登録候補を確認中です。":!context?"登録候補を取得できません。話者の編集を開き直してください。":!eligible?"登録できる1秒以上の単独音声がありません。":locked?"編集中の操作を完了し、保存状態を確認してください。":busy?"操作の完了をお待ちください。":""}</small>
     {pending&&<button type="button" className="small-secondary" disabled={disabled} onClick={voice.resend}>登録できたか確認</button>}
     <ErrorNotice scope="voice" type="VoicePanel-operation" active={!!(voice.error)}>{voice.error}</ErrorNotice>
