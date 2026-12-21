@@ -78,7 +78,12 @@
 @media(max-width:600px) { .voice-library .voice-person { padding:16px; } }
 
 /* 話者のモーダルの「声」のカードの中身。 */
-.speaker-voice-match { display:flex; flex-wrap:wrap; align-items:center; gap:8px; flex-basis:100%; min-width:0; overflow-wrap:anywhere; }
+/* 照合の結果の表記は選択欄の上。ボタンは選択欄の下に1行で並べる。 */
+.speaker-voice-match { display:grid; gap:8px; flex-basis:100%; min-width:0; overflow-wrap:anywhere; }
+.speaker-voice-match > select { width:100%; }
+.speaker-voice-actions { display:flex; flex-wrap:wrap; gap:8px; flex-basis:100%; min-width:0; }
+/* 狭い画面でも3つのボタンが1行に収まるよう、左右の余白だけ詰める。 */
+@media (max-width:480px) { .speaker-voice-actions { gap:6px; } .speaker-voice-actions > button { padding-inline:8px; } }
 /* 照合の候補がある話者の印。点は小さく、乗せられる範囲は広げる。 */
 .speaker-candidate-dot { display:inline-flex; align-items:center; justify-content:center; width:16px; height:16px; margin-left:2px; vertical-align:middle; }
 .speaker-candidate-dot::after { content:""; width:7px; height:7px; border-radius:50%; background:var(--primary); }

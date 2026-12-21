@@ -4,13 +4,23 @@ async(page,capturePath)=>{
   const editor=page.getByRole('region',{name:'文字起こし編集',exact:true});await editor.getByRole('region',{name:'発言本文',exact:true}).waitFor();
   const row=name=>page.getByRole('button',{name:`${name}を編集`,exact:true});
   const speakerDialog=page.getByRole('dialog',{name:'話者の編集',exact:true}),input=speakerDialog.getByRole('textbox',{name:'表示名',exact:true});
-  const register=speakerDialog.getByRole('button',{name:'声を登録',exact:true}),dismiss=speakerDialog.getByRole('button',{name:'対応を解除',exact:true});
+  const register=speakerDialog.getByRole('button',{name:'声を登録',exact:true}),add=speakerDialog.getByRole('button',{name:'声を追加',exact:true}),dismiss=speakerDialog.getByRole('button',{name:'対応を解除',exact:true});
   const dialog=page.getByRole('dialog',{name:'声を人物として登録',exact:true});
   const dot=editor.getByRole('img',{name:'照合の候補があります',exact:true});
   const reads=()=>page.evaluate(()=>window.monBrowserFixture.calls.filter(c=>c.command==='get_voice_context').length);
   const requests=()=>page.evaluate(()=>window.monVoiceFixture.requests.length);
   const match=state=>page.evaluate(state=>{const f=window.monVoiceFixture;f.matches=[{id:'match-a',speakerId:'speaker-a',personId:'person-a',nameSnapshot:'登録した田中',state,similarity:0.98,modelHash:'a'.repeat(64)}];f.contextRevision++;return f.emitChange();},state);
   const close=async()=>{await page.keyboard.press('Escape');await speakerDialog.waitFor({state:'hidden'});};
+  // 照合の結果の表記は選択欄の上、3つのボタンは選択欄の下に1行。名前を適用は黒地、対応を解除は赤地。
+  const matchLayout=async label=>{
+    const box=locator=>locator.boundingBox();
+    const [text,select]=[await box(speakerDialog.locator('.speaker-voice-match > span')),await box(speakerDialog.locator('.speaker-voice-match > select'))];
+    const [apply,detach,enroll]=await Promise.all(['名前を適用','対応を解除','声を追加'].map(name=>box(speakerDialog.getByRole('button',{name,exact:true}))));
+    check(text.y+text.height<=select.y,`${label}: the match label is not above the select`);
+    check([apply,detach,enroll].every(b=>b.y>=select.y+select.height&&Math.abs(b.y-apply.y)<=1)&&apply.x+apply.width<=detach.x&&detach.x+detach.width<=enroll.x,`${label}: the voice buttons are not on one row below the select`);
+    const colors=await page.evaluate(()=>{const css=getComputedStyle(document.documentElement),button=name=>[...document.querySelectorAll('.speaker-voice-actions button')].find(b=>b.textContent===name),bg=name=>getComputedStyle(button(name)).backgroundColor,probe=value=>{const e=document.createElement('i');e.style.color=value;document.body.append(e);const c=getComputedStyle(e).color;e.remove();return c;};return {apply:bg('名前を適用'),primary:probe(css.getPropertyValue('--primary')),detach:bg('対応を解除'),danger:probe(css.getPropertyValue('--danger-button'))};});
+    check(colors.apply===colors.primary&&colors.detach===colors.danger,`${label}: button colors ${JSON.stringify(colors)}`);
+  };
   await page.waitForFunction(()=>window.monBrowserFixture.calls.some(c=>c.command==='get_voice_context'));
   check(await page.getByText('声の登録・照合',{exact:true}).count()===0&&await page.getByRole('button',{name:'登録した声と照合',exact:true}).count()===0,'the retired voice panel remains');
   check(await dot.count()===0,'a speaker without a candidate is marked');
@@ -53,6 +63,11 @@ async(page,capturePath)=>{
   for(const state of ['automatic','confirmed','dismissed']){await match(state);await dot.waitFor({state:'hidden'});}
   await match('candidate');await dot.waitFor();
   await row('田中').click();await speakerDialog.getByText('候補：登録した田中',{exact:true}).waitFor();
+  await matchLayout('candidate');
+  // 人物を選んでいないときは新しい人物として登録し、選んでいるときはその人物に声を追加する。
+  const person=speakerDialog.getByRole('combobox',{name:'田中に対応する人物',exact:true});
+  await person.selectOption('');await register.waitFor();check(await add.count()===0,'enrollment without a chosen person is labelled as adding');
+  await person.selectOption('person-a');await add.waitFor();check(await register.count()===0,'enrollment for a chosen person is labelled as registering');
   check(await input.inputValue()==='田中','uncalibrated matching overwrites a name');
   await speakerDialog.getByRole('button',{name:'名前を適用',exact:true}).click();
   await speakerDialog.getByText('確認済み：登録した田中',{exact:true}).waitFor();
@@ -70,7 +85,7 @@ async(page,capturePath)=>{
 
   await row('登録した田中').click();await dismiss.waitFor();
   await page.waitForFunction(()=>![...document.querySelectorAll('.speaker-voice button')].some(b=>b.disabled));
-  const [left,right]=[await dismiss.boundingBox(),await register.boundingBox()];
+  const [left,right]=[await dismiss.boundingBox(),await add.boundingBox()];
   check(Math.abs(left.y-right.y)<=1&&left.x+left.width<=right.x,'dismiss and register are not on one row');
   await dismiss.click();await speakerDialog.getByText('対応を解除済み',{exact:true}).waitFor();
   await page.waitForFunction(()=>document.querySelector('.speaker-name-dialog input')?.value==='話者A');
@@ -119,25 +134,28 @@ async(page,capturePath)=>{
   await setCandidates(candidates);
   results.push('the heading that receives focus back shows its outline only for keyboard operation');
 
+  await match('automatic');
   for(const width of [1280,390]){
     await page.setViewportSize({width,height:900});
     const narrow=width<760,drawer=page.getByRole('dialog',{name:'話者一覧',exact:true});
     // 横の一覧にフォーカスがあると、狭くしたときに引き出しが開いたままになる。
     if(narrow){await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));if(!await drawer.isVisible())await page.getByRole('button',{name:'話者一覧を開く',exact:true}).click();await drawer.waitFor();}
-    await row('入力途中の名前').click();await speakerDialog.waitFor();
+    await row('入力途中の名前').click();await speakerDialog.getByText('自動識別：登録した田中',{exact:true}).waitFor();
+    await page.waitForFunction(()=>![...document.querySelectorAll('.speaker-voice button')].some(b=>b.disabled));await matchLayout(`automatic at ${width}px`);
     check(await speakerDialog.evaluate(el=>el.scrollWidth<=el.clientWidth),'speaker modal overflows');await page.screenshot({path:capturePath(`voice-${width}.png`)});
-    await register.click();await dialog.waitFor();check(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth),'enrollment dialog overflows');
+    await add.click();await dialog.waitFor();check(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth),'enrollment dialog overflows');
+    check(await dialog.getByRole('combobox',{name:'登録先',exact:true}).inputValue()==='person-a','adding a voice does not preselect the chosen person');
     const ratio=await dialog.locator('.common-modal-body > p').first().evaluate(el=>parseFloat(getComputedStyle(el).fontSize)/parseFloat(getComputedStyle(document.documentElement).fontSize));check(Math.abs(ratio-0.85)<0.01,'enrollment text size changed: '+ratio);
     await page.screenshot({path:capturePath(`voice-enrollment-${width}.png`)});
     await page.keyboard.press('Escape');await dialog.waitFor({state:'hidden'});await close();
     check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'voice controls overflow');
     if(narrow)await page.getByRole('button',{name:'話者一覧を閉じる',exact:true}).click();
   }
-  results.push('speaker modal and enrollment open on desktop and over the narrow speaker drawer');
+  results.push('speaker modal and enrollment open on desktop and over the narrow speaker drawer, with the match label above the select and the voice buttons on one row below it');
   await page.setViewportSize({width:1280,height:900});
   await page.evaluate(()=>{window.monVoiceFixture.supported=false;});
   await row('入力途中の名前').click();await speakerDialog.getByRole('heading',{name:'声',exact:true}).waitFor({state:'hidden'});
-  check(await register.count()===0,'unsupported OS still offers voice registration');await close();
+  check(await register.count()===0&&await add.count()===0,'unsupported OS still offers voice registration');await close();
   await page.evaluate(()=>{window.monVoiceFixture.supported=true;});
   results.push('the voice section is hidden where voices are unsupported');
   await page.setViewportSize({width:1280,height:900});await page.locator('.sidebar').getByRole('button',{name:'ボイス一覧',exact:true}).click();
