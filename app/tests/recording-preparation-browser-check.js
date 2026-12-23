@@ -24,7 +24,8 @@ async (page,capturePath,detailUI)=>{
   try {
   await boot();
   for(const [label,text] of [["新しい録音","モデル未準備でも録音できます"],["録音の会議名","日時から仮の会議名"],["録音するマイク","自動では会議アプリ"],["録音前の入力確認","毎回のテストは必須ではありません"]]){
-    await workspace().getByRole("button",{name:`${label}の説明を開く`,exact:true}).click();
+    // The screen's own help sits beside its name in the common header.
+    await (label==="新しい録音"?page.locator(".topbar"):workspace()).getByRole("button",{name:`${label}の説明を開く`,exact:true}).click();
     const help=page.getByRole("dialog",{name:label,exact:true});await help.waitFor();
     check((await help.innerText()).includes(text),`${label}: explanation missing`);
     await page.keyboard.press("Escape");await help.waitFor({state:"hidden"});
@@ -127,7 +128,7 @@ async (page,capturePath,detailUI)=>{
     check(Math.abs(bounds.left-bounds.parentLeft)<1&&Math.abs(bounds.right-bounds.parentRight)<1&&!bounds.overflow&&!bounds.pageOverflow,`preparation does not fill shared content width: ${JSON.stringify(bounds)}`);
     await start().scrollIntoViewIfNeeded();check(await start().isVisible(),"primary start hidden behind workspace tools");
     await page.screenshot({path:`recording-preparation-${theme}-${width}.png`});
-    await workspace().getByRole("heading",{name:"新しい録音",exact:true}).scrollIntoViewIfNeeded();
+    await page.locator(".content").evaluate(e=>{e.scrollTop=0;});
     await page.screenshot({path:`recording-preparation-${theme}-${width}-top.png`});
   }
   results.push("preparation fills shared content width and primary start fits both themes at 1280/960/360px without nested tools clipping");

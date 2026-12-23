@@ -9,7 +9,7 @@ async page => {
   await page.reload(); await page.locator(".sidebar").getByRole("button",{name:"プロンプト",exact:true}).click(); await saved();
   check(await page.getByRole("heading",{name:"プロンプト",exact:true}).isVisible(), "prompt page heading absent");
   check(await page.locator('.sidebar button[aria-current="page"]').getAttribute("aria-label")==="プロンプト", "prompt navigation not selected");
-  check(await page.getByRole("navigation",{name:"画面の移動"}).locator('[aria-current="page"]').innerText()==="プロンプト", "prompt breadcrumb absent");
+  check(await page.locator(".topbar-title h1").innerText()==="プロンプト", "prompt header title absent");
   check(!await page.getByRole("region",{name:"保存済み会議",exact:true}).isVisible(), "meeting list leaked into prompts");
   await page.locator(".sidebar").getByRole("button",{name:"設定",exact:true}).click();
   check(!await panel.isVisible(), "prompt editor still visible in settings");

@@ -109,6 +109,8 @@ async (page,capturePath,detailUI)=>{
   const heading=await meta.locator("time").boundingBox(),inline=await meta.locator(".meeting-tags-inline").boundingBox();
   check(inline.x>=heading.x+heading.width-1&&Math.abs((inline.y+inline.height/2)-(heading.y+heading.height/2))<heading.height,"tags are not to the right of the created-at text");
   check((await names(meta)).join()==="プロジェクトA,定例","detail tags mismatch");
+  // The tag + button's hit area reaches 8px past it; the meta row must still fit without scrolling.
+  check(await page.locator(".meeting-detail-status").evaluate(el=>el.scrollHeight<=el.clientHeight),"detail tag row scrolls");
   const add=page.getByRole("button",{name:"タグを追加",exact:true});
   await add.click();
   const popover=page.getByRole("dialog",{name:"タグを追加",exact:true});
@@ -174,7 +176,7 @@ async (page,capturePath,detailUI)=>{
   const hover=title=>row(title).locator("td").nth(2).hover();
   const rest=async()=>{await page.mouse.move(1200,10);await page.evaluate(()=>document.activeElement?.blur());};
   const announced=page.locator(".meetings-card > p.sr-only[role=status]");
-  const openedDetail=()=>page.locator(".topbar-title").count();
+  const openedDetail=()=>page.locator(".meeting-detail-status").count();
   const waitFocus=locator=>locator.evaluate(element=>new Promise((resolve,reject)=>{let left=100;const poll=()=>element===document.activeElement?resolve():--left?setTimeout(poll,20):reject(Error("focus did not arrive: "+document.activeElement?.outerHTML.slice(0,120)));poll();}));
 
   // macOS の WebKit は、素の Tab ではボタンに移らない。

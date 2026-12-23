@@ -22,6 +22,11 @@ async (page,capturePath)=>{
   check(await ring.getAttribute("data-spinning")==="true" && await ring.getAttribute("data-value")===null,"pending minutes preparation shows a dash instead of a spinner");
   check(await ring.locator(".progress-ring-arc").count()===1,"pending minutes preparation has no progress ring arc");
   check(await ring.locator("svg").evaluate(e=>getComputedStyle(e).animationName)==="progress-ring-spin","pending minutes preparation ring does not rotate");
+  await page.evaluate(async()=>{const {toasts}=await import("/src/toast.tsx");toasts.show({key:"progress-align",level:"info",message:"位置の確認"});});
+  const card=page.locator(".toast-host .toast-card").filter({hasText:"位置の確認"});await card.waitFor();
+  await page.waitForFunction(()=>{const c=[...document.querySelectorAll(".toast-host .toast-card")].find(e=>e.textContent.includes("位置の確認"));return c&&c.closest("[data-sonner-toast]")?.dataset.mounted==="true";});
+  const edges=await card.evaluate(e=>({toast:e.getBoundingClientRect().right,progress:document.querySelector(".common-operation-progress").getBoundingClientRect().right}));
+  check(Math.abs(edges.toast-edges.progress)<=1,`notification right edge is not aligned with the progress panel: ${JSON.stringify(edges)}`);
   await page.screenshot({path:capturePath("minutes-progress-toast.png")});
   await page.evaluate(()=>window.__mon.startRelease());
   await page.waitForFunction(()=>!document.querySelector(".meeting-detail-status")?.innerText.includes("操作を実行中"));

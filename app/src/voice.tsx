@@ -1,5 +1,6 @@
 import { ErrorNotice } from "./toast";
 import { InfoPopover } from "./info-popover";
+import { ScreenInfo } from "./screen-info";
 import {invoke,isTauri} from "./ipc.ts";
 import {listen} from "@tauri-apps/api/event";
 import {IconButton} from "./action-icon";
@@ -174,7 +175,8 @@ export function VoicePeopleSettings({locked=false,standalone=false}:{locked?:boo
   };
   const shown=filterVoicePeople(people,model);
   const chooseModel=(next:string)=>{if(audio.selected&&!filterVoicePeople(people,next).some(v=>v.samples.some(s=>s.sample.id===audio.selected)))audio.clear();setModel(next);};
-  const help=<InfoPopover label={standalone?"ボイス一覧":"登録した話者"}><p>声を登録した人物と、登録に使った音声を確認できます。</p><p>登録区間の音声と声の特徴量はこの端末内に保存し、バックアップにも含めます。元の会議や会議音声を削除しても登録音声は残ります。削除しても過去の会議に付けた名前は残ります。異なるモデルで登録した声は照合に使いません。モデル変更後は、会議から声を追加登録してください。</p></InfoPopover>;
+  const helpBody=<><p>声を登録した人物と、登録に使った音声を確認できます。</p><p>登録区間の音声と声の特徴量はこの端末内に保存し、バックアップにも含めます。元の会議や会議音声を削除しても登録音声は残ります。削除しても過去の会議に付けた名前は残ります。異なるモデルで登録した声は照合に使いません。モデル変更後は、会議から声を追加登録してください。</p></>;
+  const help=<InfoPopover label="登録した話者">{helpBody}</InfoPopover>;
   const content=<>
     <div className="voice-library-actions"><label>モデル<select value={model} disabled={locked||busy} onChange={e=>chooseModel(e.target.value)}><option value="">すべてのモデル</option>{voiceModelOptions(people).map(o=><option value={o.modelHash} key={o.modelHash}>{o.label}</option>)}</select></label><span>{loaded?`${shown.length}人` : busy?"読み込み中…":""}</span><IconButton label="ボイス一覧を再読込" icon="refresh" disabled={locked||busy} onClick={()=>void run(async()=>{})}/></div>
     {cleanupPending&&<div className="voice-audio-recovery" role="status"><p>登録音声の削除が完了していません。</p><button className="small-secondary" disabled={locked||busy} onClick={()=>void run(async()=>{await invoke<void>("retry_voice_audio_storage");})}>再試行</button></div>}
@@ -193,7 +195,7 @@ export function VoicePeopleSettings({locked=false,standalone=false}:{locked?:boo
     <ErrorNotice scope="voice" type="VoicePeopleSettings-operation" active={!!(error)}>{error}</ErrorNotice>
   </>;
   return <section className={standalone?"voice-library":"voice-settings"} aria-label={standalone?"ボイス一覧":undefined}>
-    {standalone?<><div className="page-heading heading-with-info"><h1>ボイス一覧</h1>{help}</div>{content}</>:<details onToggle={e=>{setOpen(e.currentTarget.open);if(!e.currentTarget.open)audio.clear();}}><summary>登録した話者</summary>{open&&<><div className="heading-with-info"><h3>登録した話者</h3>{help}</div>{content}</>}</details>}
+    {standalone?<><ScreenInfo label="ボイス一覧">{helpBody}</ScreenInfo>{content}</>:<details onToggle={e=>{setOpen(e.currentTarget.open);if(!e.currentTarget.open)audio.clear();}}><summary>登録した話者</summary>{open&&<><div className="heading-with-info"><h3>登録した話者</h3>{help}</div>{content}</>}</details>}
     <CommonModal className="voice-dialog" open={!!editing} blocked={locked||busy} onDismiss={()=>setEditing(null)} restoreTarget={()=>opener.current} aria-label="登録した人物名を変更"><h2>人物名を変更</h2><label>人物名<input maxLength={200} value={name} onChange={e=>setName(e.target.value)} /></label><p>過去の会議に保存した名前は変わりません。</p><button disabled={locked||busy||!name.trim()} onClick={()=>void run(async()=>{await manage(editing!,name,null);setEditing(null);})}>保存</button><ErrorNotice scope="voice" type="VoicePeopleSettings-operation" active={!!(error)}>{error}</ErrorNotice></CommonModal>
     <CommonModal className="voice-dialog" open={!!deleting} blocked={locked||busy} onDismiss={()=>setDeleting(null)} restoreTarget={()=>opener.current} aria-label="人物と声を削除"><h2>「{deleting?.name}」の登録を削除</h2><p>登録した声をすべて削除します。今後の照合には使われません。</p><button disabled={locked||busy} onClick={()=>void run(async()=>{await manage(deleting!,null,null);setDeleting(null);})}>人物と声を削除</button><ErrorNotice scope="voice" type="VoicePeopleSettings-operation" active={!!(error)}>{error}</ErrorNotice></CommonModal>
   </section>;

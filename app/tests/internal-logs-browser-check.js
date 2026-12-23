@@ -71,7 +71,7 @@ async (page, capturePath, detailUI) => {
     await setTheme("dark");
     await page.screenshot({ path: capturePath("engine-logs-dark.png") });
     const logHelp = page.getByRole("dialog", { name: "内部ログ", exact: true });
-    await logs.getByRole("button", { name: "内部ログの説明を開く", exact: true }).click();
+    await page.locator(".topbar").getByRole("button", { name: "内部ログの説明を開く", exact: true }).click();
     await logHelp.getByText(/stderrは必ずしもエラーではありません/).waitFor();
     await page.screenshot({ path: capturePath("engine-logs-help-dark.png") });
     await page.keyboard.press("Escape");
@@ -170,7 +170,7 @@ async (page, capturePath, detailUI) => {
     await editor.getByRole("button", { name: "保存を再試行", exact: true }).click();
     await input.waitFor({ state: "hidden" });
     await page.getByRole("button", { name: "内部ログ", exact: true }).click();
-    await logs.getByRole("heading", { name: "内部ログ", exact: true }).waitFor();
+    await logs.waitFor(); await page.locator(".topbar-title h1").filter({ hasText: /^内部ログ$/ }).waitFor();
     results.push("filter disclosure, keyboard, retained values and narrow layout", "sidebar navigation", "raw details, copy and inert markup", "text, ID and level filtering", "fetch failure retains rows", "storage loss notices", "stale filter replies", "date/category filters", "unsaved edit protection");
   };
 

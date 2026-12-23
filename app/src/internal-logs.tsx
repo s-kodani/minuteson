@@ -1,6 +1,7 @@
 import { ErrorNotice, ToastNotice } from "./toast";
 import { displayNativePathsInText } from "./native-path";
 import { InfoPopover } from "./info-popover";
+import { ScreenInfo } from "./screen-info";
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "./ipc.ts";
 import { copyLogText, logCategories, logElapsed, logStates, mergeLogEntries, type InternalLogEntry, type InternalLogFilter, type InternalLogPage } from "./internal-logs-state";
@@ -165,14 +166,11 @@ export const InternalLogs = memo(function InternalLogs() {
     catch { setCopyStatus({message:"コピーできませんでした。もう一度お試しください。",level:"error",eventId:crypto.randomUUID()}); }
   };
   return <section className="internal-logs" aria-label="内部ログ">
-    <div className="page-heading heading-with-info">
-      <h1>内部ログ</h1>
-      <InfoPopover label="内部ログ">
-        <p>処理の経過とエンジンの出力を確認できます。</p>
-        <p>最大30日・合計200 MiBまで保存し、上限を超えると古いログから削除します。会議の削除後もログは保持期限まで残ります。</p>
-        <p>エンジンの診断出力をそのまま表示します。会議本文やローカルパスが含まれる場合があります。stderrは必ずしもエラーではありません。</p>
-      </InfoPopover>
-    </div>
+    <ScreenInfo label="内部ログ">
+      <p>処理の経過とエンジンの出力を確認できます。</p>
+      <p>最大30日・合計200 MiBまで保存し、上限を超えると古いログから削除します。会議の削除後もログは保持期限まで残ります。</p>
+      <p>エンジンの診断出力をそのまま表示します。会議本文やローカルパスが含まれる場合があります。stderrは必ずしもエラーではありません。</p>
+    </ScreenInfo>
     <div className="internal-logs-controls">
     <div className="internal-logs-tabs" role="tablist" aria-label="ログの種類">
       {(["process", "engine"] as const).map(tab => <button key={tab} type="button" role="tab" id={`${tabsId}-${tab}`} aria-controls={`${tabsId}-panel`} aria-selected={kind === tab} tabIndex={kind === tab ? 0 : -1} onClick={() => setKind(tab)} onKeyDown={event => {

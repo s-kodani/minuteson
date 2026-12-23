@@ -13,7 +13,7 @@ async page => {
   const number=()=>count().getByRole('textbox',{name:'11人以上の場合は入力',exact:true});
   const isAuto=()=>tile('自動').isChecked();
   const panel=()=>page.getByRole('tabpanel',{name:'文字起こし',exact:true});
-  const redo=async name=>{await panel().getByRole('button',{name:'解析をやり直す',exact:true}).click();await page.getByRole('menuitem',{name,exact:true}).click();};
+  const redo=async name=>{await panel().getByRole('button',{name:'解析の実行',exact:true}).click();await page.getByRole('menuitem',{name,exact:true}).click();};
   const generate=async()=>{
     await redo('話者分離を実行');
     await dialog('話者分離をやり直す').waitFor();await count().waitFor();

@@ -226,7 +226,7 @@ export function AnalysisPanel({ meetingId, meetingTitle, hasTranscript = false, 
   const actions = <>
       {!hasTranscript && (!flow || ["configuration", "attention"].includes(flow.stage) && !flow.replacementRequested) && <button type="button" title={sourceReason} disabled={locked || busy || recordingActive || !recorded || audioDeleted !== false} onClick={() => void regenerate(true)}>文字起こしを生成</button>}
       {hasTranscript
-        ? <span className="analysis-redo" title={sourceReason}><RowMenu label="解析をやり直す" text="解析をやり直す" disabled={redoDisabled}>
+        ? <span className="analysis-redo" title={sourceReason}><RowMenu label="解析の実行" text="解析の実行" disabled={redoDisabled}>
           <button type="button" role="menuitem" disabled={redoDisabled} onClick={() => void regenerate()}>文字起こしを再生成</button>
           <button type="button" role="menuitem" disabled={redoDisabled} onClick={() => void separate()}>話者分離を実行</button>
         </RowMenu></span>

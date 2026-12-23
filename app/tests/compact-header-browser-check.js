@@ -42,27 +42,26 @@ async (page, capturePath, detailUI) => {
   const openMeeting = async () => {
     await page.getByRole("button", { name: "会議A", exact: true }).click();
     await page.getByRole("searchbox", { name: "発言を検索", exact: true }).waitFor();
-    await page.getByRole("button", { name: "解析をやり直す", exact: true }).waitFor();
+    await page.getByRole("button", { name: "解析の実行", exact: true }).waitFor();
     await settle();
   };
 
   // 会議一覧の見出しの行。
   const importButton = page.getByRole("button", { name: "音声を取り込む", exact: true });
   const select = page.getByRole("button", { name: "選択", exact: true });
-  const heading = page.getByRole("heading", { name: "会議一覧", exact: true });
   const tip = page.getByRole("tooltip");
   await open();
   for (const width of [1280, 960]) {
     await page.setViewportSize({ width, height: 640 });
-    const title = await box(heading), imported = await box(importButton), selected = await box(select), table = await box(page.locator(".meeting-table-frame"));
-    check(sameRow(title, imported) && sameRow(title, selected), `${width}: heading and actions are not on one row`);
-    check(imported.right < selected.x && Math.abs(selected.right - table.right) <= 1, `${width}: actions are not at the end of the heading row`);
+    const field = await box(page.locator(".meeting-search")), imported = await box(importButton), selected = await box(select), table = await box(page.locator(".meeting-table-frame"));
+    check(sameRow(field, imported) && sameRow(field, selected), `${width}: search and actions are not on one row`);
+    check(field.right < imported.x && imported.right < selected.x && Math.abs(selected.right - table.right) <= 1, `${width}: actions are not at the end of the search row`);
   }
   check(await page.getByRole("button", { name: "再読込", exact: true }).count() === 0, "the reload button remains");
   check(!await tip.isVisible() && await page.getByText(formats, { exact: true }).isVisible() === false, "format description is always shown");
   check(await importButton.getAttribute("aria-describedby") === await page.locator(".import-tip").getAttribute("id"), "import button is not described by the formats");
   check(await page.getByRole("button", { name: /取り込める.*説明/ }).count() === 0, "an extra info button was added");
-  results.push("list heading holds import and select at 1280 and 960, without a reload button or a permanent description");
+  results.push("the search row holds import and select at 1280 and 960, without a reload button or a permanent description");
 
   // 吹き出し：マウス、キーボード、Esc、ショートカット、画面の端、無効なとき、ドラッグ中。
   await importButton.hover();
@@ -250,7 +249,7 @@ async (page, capturePath, detailUI) => {
   check(await count.textContent() === "1 / 2 発言", "count does not follow the search");
   await search.fill("");
   await page.setViewportSize({ width: 390, height: 844 });
-  const field = await box(search), button = await box(copy), separate = await box(page.getByRole("button", { name: "解析をやり直す", exact: true }));
+  const field = await box(search), button = await box(copy), separate = await box(page.getByRole("button", { name: "解析の実行", exact: true }));
   check(sameRow(field, button) && field.right <= button.x && button.x - field.right <= 9 && field.height === button.height, "narrow search left the copy button");
   check(field.bottom <= separate.y && separate.right <= 390, "narrow actions are not below the search row");
   check(besideTitle(await box(count), await box(titleHeading)), "narrow count left the heading");

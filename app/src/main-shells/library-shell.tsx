@@ -1,6 +1,5 @@
 import { lazy, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { InfoPopover } from "../info-popover";
 import { isTauri } from "../ipc";
 import { JobList } from "../job-list";
 import { formatMeetingDuration } from "../meeting-duration";
@@ -8,6 +7,7 @@ import { BulkBar, BulkCheckbox, BulkDialog, BulkSelectAll, BulkToggle, useMeetin
 import { MeetingTagsInline, TagFilterBar, TagList } from "../meeting-tags";
 import type { TagCount } from "../meeting-tags-state";
 import { RowMenu } from "../row-menu";
+import { ScreenInfo } from "../screen-info";
 import { SettingsFooter } from "../settings-footer";
 import { ThemeSettingsPanel } from "../theme";
 import { IssueNotice } from "../toast";
@@ -19,8 +19,6 @@ const InternalLogs = lazy(() => import("../internal-logs").then(module => ({ def
 const ModelInspectionPanel = lazy(() => import("../model-inspection").then(module => ({ default: module.ModelInspectionPanel })));
 
 export interface LibraryPanelsProps {
-  showMeetingList: boolean;
-  headingHosts: { import: (node: HTMLDivElement | null) => void; select: (node: HTMLDivElement | null) => void };
   settingsVisible: boolean;
   promptsVisible: boolean;
   settingsReady: boolean;
@@ -32,7 +30,7 @@ export interface LibraryPanelsProps {
 
 // 共通の削除ダイアログより前の位置に固定し、モデル設定とプロンプトは初回表示後もマウントを維持する。
 export function LibraryPanels({
-  showMeetingList, headingHosts, settingsVisible, promptsVisible, settingsReady, locked, audioImport, model, dataSave,
+  settingsVisible, promptsVisible, settingsReady, locked, audioImport, model, dataSave,
 }: LibraryPanelsProps) {
   const [openedSettings, setOpenedSettings] = useState(false);
   const [openedPrompts, setOpenedPrompts] = useState(false);
@@ -42,14 +40,13 @@ export function LibraryPanels({
   }, [settingsVisible, promptsVisible]);
 
   return <>
-    {showMeetingList && <div className="page-heading meeting-list-heading"><h1>会議一覧</h1><div className="meeting-list-heading-actions"><div ref={headingHosts.import} /><div ref={headingHosts.select} /></div></div>}
     {audioImport}
-    {settingsVisible && <div className="page-heading heading-with-info"><h1>設定</h1><InfoPopover label="設定">録音環境、ローカルAI、表示を管理します。</InfoPopover></div>}
+    {settingsVisible && <ScreenInfo label="設定">録音環境、ローカルAI、表示を管理します。</ScreenInfo>}
     {settingsVisible && <ThemeSettingsPanel locked={locked} />}
     {(openedSettings || settingsVisible) && <DeferredPanel visible={settingsVisible}>
       <ModelInspectionPanel {...model} visible={settingsVisible} locked={locked} />
     </DeferredPanel>}
-    {promptsVisible && <div className="page-heading heading-with-info"><h1>プロンプト</h1><InfoPopover label="プロンプト">議事録の作成に使うプロンプトを管理します。</InfoPopover></div>}
+    {promptsVisible && <ScreenInfo label="プロンプト">議事録の作成に使うプロンプトを管理します。</ScreenInfo>}
     {(openedPrompts || promptsVisible) && <DeferredPanel visible={promptsVisible}>
       <MinutesPromptSettings visible={promptsVisible} locked={locked} />
     </DeferredPanel>}
@@ -99,6 +96,8 @@ interface LibraryMeetingListProps {
   };
   bulk: MeetingBulkActions;
   selectHost: HTMLDivElement | null;
+  /** Where the audio import and selection buttons mount, beside the search box. */
+  actionHosts: { import: (node: HTMLDivElement | null) => void; select: (node: HTMLDivElement | null) => void };
 }
 
 export type LibraryShellProps =
@@ -123,14 +122,14 @@ export function LibraryShell(props: LibraryShellProps) {
   }
 }
 
-function LibraryMeetingList({ hidden, locked, meetingError, restoredOnly, tagsLocked, tagFilter, search, list, actions, bulk: bulkActions, selectHost }: LibraryMeetingListProps) {
+function LibraryMeetingList({ hidden, locked, meetingError, restoredOnly, tagsLocked, tagFilter, search, list, actions, bulk: bulkActions, selectHost, actionHosts }: LibraryMeetingListProps) {
   const bulk = useMeetingBulkSelection({ actions: bulkActions, visibleIds: list.rows.map(row => row.id) });
   const selecting = bulk.selecting;
   const section = useRef<HTMLElement>(null);
   const tagRemoval = useRowTagRemoval(section, hidden, list.rows);
   return <section ref={section} className="meetings-card" aria-label="保存済み会議" hidden={hidden}>
     <p className="sr-only" role="status">{tagRemoval.notice}</p>
-    <div className="card-head"><input type="search" className="meeting-search" aria-label="会議名を検索" placeholder="会議名を検索" value={search.query} onChange={event => search.update(event.target.value)} /></div>
+    <div className="card-head meeting-search-row"><input type="search" className="meeting-search" aria-label="会議名を検索" placeholder="会議名を検索" value={search.query} onChange={event => search.update(event.target.value)} /><div className="meeting-list-heading-actions"><div ref={actionHosts.import} /><div ref={actionHosts.select} /></div></div>
     {!hidden && selectHost && (list.rows.length > 0 || selecting) && createPortal(<BulkToggle bulk={bulk} disabled={!isTauri() || (locked && !selecting)} />, selectHost)}
     <TagFilterBar tags={tagFilter.tags} selected={tagFilter.selected} shown={list.rows.length} locked={locked} onToggle={tagFilter.toggle} onClear={tagFilter.clear} />
     {selecting && <BulkBar bulk={bulk} disabled={locked} />}
