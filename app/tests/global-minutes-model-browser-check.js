@@ -9,7 +9,8 @@ async (page, capturePath) => {
     await page.getByRole("tab", { name: "議事録", exact: true }).click();
     await panel().getByRole("button", { name: "議事録を編集", exact: true }).waitFor();
   };
-  const generate = () => panel().getByRole("button", { name: "議事録を生成", exact: true }).click();
+  // 通知は右上に重なるので、利用者と同じく閉じてから押す。
+  const generate = async () => { await page.evaluate(async()=>{const {toasts}=await import('/src/toast.tsx');for(const notice of toasts.getSnapshot())toasts.dismiss(notice.key,notice.id);}); await panel().getByRole("button", { name: "議事録を生成", exact: true }).click(); };
   const dismiss = () => dialog().locator(":scope > .common-modal-dismiss-row > [data-dialog-cancel]").click();
   const configure = async modelPath => page.evaluate(modelPath => {
     const data = window.__mon;

@@ -7,7 +7,7 @@ async (page,capturePath)=>{
   const button=page.getByRole("button",{name:"議事録を生成",exact:true});await button.waitFor();
   await page.evaluate(()=>{window.__mon.startMode="held";window.__mon.pref.payload.standard.modelPath="/synthetic/global.gguf";window.__mon.emitPlain("model-profile-changed");});
   await page.evaluate(()=>document.fonts.ready);
-  const header=page.locator(".meeting-detail-status"),title=header.locator(".meeting-title-row"),height=await title.evaluate(e=>e.getBoundingClientRect().height);
+  const header=page.locator(".meeting-detail-status"),title=page.locator(".topbar-title"),height=await title.evaluate(e=>e.getBoundingClientRect().height);
   await button.click();
   await page.waitForFunction(()=>document.querySelector('.minutes-card button[aria-label="議事録を生成"]')?.disabled || [...document.querySelectorAll('.minutes-card button')].some(b=>b.textContent==="議事録を生成" && b.disabled));
   check(await page.locator('.toast-host .toast-body p').filter({hasText:/操作を実行中|編集の保存を確認中/}).count()===0,"routine operation progress toast remains");

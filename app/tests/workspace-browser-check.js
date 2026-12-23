@@ -12,25 +12,26 @@ async (page, _capturePath, detailUI) => {
   const recording = header.getByLabel("共通録音状態", { exact: true });
   const nav = page.getByRole("navigation", { name: "メインナビゲーション", exact: true });
   const open = () => header.getByRole("button", { name: "録音画面へ", exact: true });
-  const headerTop = await page.evaluate(() => navigator.platform.includes("Win") ? 32 : 0);
+  const titlebar = await page.evaluate(() => navigator.platform.includes("Win") ? 32 : 0);
   await nav.getByRole("button", { name: "設定", exact: true }).waitFor();
   await page.waitForFunction(() => !document.querySelector('.nav-item[aria-label="設定"]')?.disabled);
   const bounds = async () => page.evaluate(() => {
-    const h = document.querySelector(".topbar").getBoundingClientRect(), m = document.querySelector(".content").getBoundingClientRect(), n = document.querySelector(".sidebar").getBoundingClientRect();
-    return { headerTop: h.top, headerBottom: h.bottom, mainTop: m.top, mainBottom: m.bottom, navWidth: n.width, height: innerHeight, width: innerWidth, pageWidth: document.documentElement.scrollWidth, pageHeight: document.documentElement.scrollHeight, scroll: document.querySelector(".content").scrollTop, pageScroll: scrollY };
+    const column = document.querySelector(".main-column"), h = document.querySelector(".topbar").getBoundingClientRect(), m = document.querySelector(".content").getBoundingClientRect(), n = document.querySelector(".sidebar").getBoundingClientRect();
+    // ヘッダーは本文のパネルの枠線の内側の上端に置く。
+    return { headerTop: h.top, panelTop: column.getBoundingClientRect().top + column.clientTop, headerBottom: h.bottom, mainTop: m.top, mainBottom: m.bottom, navWidth: n.width, height: innerHeight, width: innerWidth, pageWidth: document.documentElement.scrollWidth, pageHeight: document.documentElement.scrollHeight, scroll: document.querySelector(".content").scrollTop, pageScroll: scrollY };
   });
   for (const width of [1280, 1200, 1120, 1119, 960]) {
     await page.setViewportSize({ width, height: 640 });
     await workspace.evaluate(e => { e.scrollTop = e.scrollHeight; });
     const b = await bounds();
     check(b.navWidth === (width >= 1280 ? 220 : 64), `navigation width mismatch: ${JSON.stringify(b)}`);
-    check(b.headerTop === headerTop && b.mainTop === b.headerBottom && b.mainBottom <= b.height + 1 && b.pageHeight <= b.height + 1 && b.pageWidth <= width && b.scroll > 0 && b.pageScroll === 0, `workspace obscures header or scrolls the page: ${JSON.stringify(b)}`);
+    check(b.headerTop === b.panelTop && b.headerTop > titlebar && b.mainTop === b.headerBottom && b.mainBottom <= b.height + 1 && b.pageHeight <= b.height + 1 && b.pageWidth <= width && b.scroll > 0 && b.pageScroll === 0, `workspace obscures header or scrolls the page: ${JSON.stringify(b)}`);
     check(await nav.getByRole("button", { name: "設定", exact: true }).getAttribute("title") === "設定", "collapsed navigation lost its name or tooltip");
   }
   results.push("1280/1200/1120/1119/960px reserve the header and navigation outside the body scrollport, with accessible collapsed navigation");
   await workspace.focus(); await workspace.press("Home"); await workspace.press("PageDown");
   await page.waitForFunction(() => document.querySelector(".content").scrollTop > 100);
-  check((await bounds()).headerTop === headerTop && (await bounds()).pageScroll === 0, "keyboard scroll hid the header");
+  check((await bounds()).headerTop === (await bounds()).panelTop && (await bounds()).pageScroll === 0, "keyboard scroll hid the header");
   results.push("keyboard PageDown scrolls the focused workspace without moving the header");
 
   const session = { revision: 5, phase: "recording", elapsedMs: 8341000, microphoneConnected: true, systemAudioConnected: true, meetingId: "meeting-1", sessionId: "synthetic-header-session", errorMessage: null };
@@ -57,7 +58,8 @@ async (page, _capturePath, detailUI) => {
     check(!(await recording.innerText()).includes("録音中"), `${phase} was labelled recording`);
   }
   await update({ ...session, revision: ++session.revision, phase: "idle", sessionId: null, meetingId: null }); await open().waitFor({ state: "hidden" });
-  check((await recording.innerText()).includes("待機中"), "idle header retained active recording");
+  // 待機中は状態を出さない。
+  await recording.waitFor({ state: "detached" });
   results.push("preparation/stopping/saving retain their exact phases and idle removes the recording link");
 
   await update({ ...session, revision: ++session.revision });
@@ -69,7 +71,7 @@ async (page, _capturePath, detailUI) => {
   await text.evaluate(e => { window.monBrowserFixture.headerEditNode = e; }); await open().click();
   // The save error can cover the navigation notice in the collapsed toast stack.
   await editor.getByRole("button", { name: "保存を再試行", exact: true }).waitFor();
-  check(await text.inputValue() === "未保存の点検日を保持します。" && await text.evaluate(e => e === window.monBrowserFixture.headerEditNode) && await page.locator(".meeting-title-row h1").innerText() === "会議A", "failed flush discarded input or navigated to another meeting");
+  check(await text.inputValue() === "未保存の点検日を保持します。" && await text.evaluate(e => e === window.monBrowserFixture.headerEditNode) && await page.locator(".topbar-title h1").innerText() === "会議A", "failed flush discarded input or navigated to another meeting");
   results.push("the recording link waits for edited content; failed saving preserves the mounted input and current meeting");
   await page.evaluate(() => { window.monBrowserFixture.failSave = false; });
   await editor.getByRole("button", { name: "保存を再試行", exact: true }).click();
@@ -90,7 +92,7 @@ async (page, _capturePath, detailUI) => {
     delete fixture.releaseTranscriptSave;
   });
   await page.getByRole("alert").filter({ hasText: "録音の対象が変更" }).waitFor();
-  check(await page.locator(".meeting-title-row h1").innerText() === "会議A" && await editor.getByRole("button",{name:"00:00:00の発言を編集",exact:true}).innerText() === "遅い保存中も点検日を保持します。", "changed recording was adopted or acknowledged text was lost after a delayed flush");
+  check(await page.locator(".topbar-title h1").innerText() === "会議A" && await editor.getByRole("button",{name:"00:00:00の発言を編集",exact:true}).innerText() === "遅い保存中も点検日を保持します。", "changed recording was adopted or acknowledged text was lost after a delayed flush");
   results.push("a recording session changed during edit flushing refuses the old navigation target without losing input");
   await page.setViewportSize({ width: 960, height: 640 });
   for (const theme of ["light", "dark"]) {
@@ -98,7 +100,7 @@ async (page, _capturePath, detailUI) => {
     await page.waitForFunction(t => document.documentElement.dataset.theme === t, theme);
     await workspace.evaluate(e => { e.scrollTop = e.scrollHeight; });
     await page.screenshot({ path: `workspace-header-${theme}-960.png` });
-    check((await bounds()).headerTop === headerTop && await open().isVisible(), `${theme} hid the header at the end of content`);
+    check((await bounds()).headerTop === (await bounds()).panelTop && await open().isVisible(), `${theme} hid the header at the end of content`);
   }
   const changes = await page.evaluate(() => window.monBrowserFixture.calls.filter(c => /^(start_recording|stop_recording|request_recording_confirmation|decide_recording_confirmation|finish_main_close)$/u.test(c.command)));
   check(changes.length === 0, "header navigation changed recording or closed the app");

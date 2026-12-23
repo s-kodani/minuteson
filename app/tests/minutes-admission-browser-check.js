@@ -11,6 +11,8 @@ async page => {
   };
   const dialog = page.locator("dialog[open]");
   const start = async () => {
+    // Toasts sit at the top right of the main panel, over 議事録を生成 in the minutes tab.
+    await page.evaluate(async () => { const { toasts } = await import("/src/toast.tsx"); for (const notice of toasts.getSnapshot()) toasts.dismiss(notice.key, notice.id); });
     await panel().getByRole("button", { name: "議事録を生成", exact: true }).click();
     await dialog.getByRole("button", { name: "議事録を再生成", exact: true }).click();
     await dialog.waitFor({ state: "hidden" });

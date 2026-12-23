@@ -41,7 +41,7 @@ async (page, _capturePath, detailUI) => {
   await page.getByRole("tab", { name: "文字起こし", exact: true }).waitFor();
   await page.getByRole("button", { name: "設定", exact: true }).click(); await back().click();
   await page.getByRole("tab", { name: "文字起こし", exact: true }).waitFor();
-  check(await page.locator(".meeting-detail-status h1").count() === 1, "settings back did not return to the selected meeting");
+  check(await page.locator(".topbar-title h1").count() === 1, "settings back did not return to the selected meeting");
   await back().click(); await page.locator(".meeting-table").waitFor();
   check(await page.locator('.toast-card [role="alert"]').count() === 0, "navigation left an operation error visible");
   results.push("meeting/settings/list navigation returns to the selected meeting and then its list without an operation error");

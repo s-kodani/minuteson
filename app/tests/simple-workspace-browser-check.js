@@ -2,7 +2,7 @@
 async (page,capturePath)=>{
   const results=[],check=(ok,message)=>{if(!ok)throw Error(message);};
   await page.getByRole("button",{name:"会議A",exact:true}).click();
-  const title=page.locator(".meeting-title-row h1"),edit=page.getByRole("button",{name:"会議名を変更",exact:true});
+  const title=page.locator(".topbar-title h1"),edit=page.getByRole("button",{name:"会議名を変更",exact:true});
   await edit.waitFor();
   const gear=page.locator(".settings-nav-glyph svg");check(await gear.evaluate(e=>{const r=e.getBoundingClientRect();return r.width===28&&r.height===28;}),"settings gear is not 28px");
   results.push("settings gear has consistent 28px geometry");

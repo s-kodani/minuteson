@@ -1,4 +1,5 @@
 import { createPortal } from "react-dom";
+import { RowMenu } from "./row-menu";
 import { IconButton } from "./action-icon";
 import { invoke, isTauri } from "./ipc.ts";
 import { subscribeInvalidations } from "./native-snapshots";
@@ -221,11 +222,16 @@ export function AnalysisPanel({ meetingId, meetingTitle, hasTranscript = false, 
       });
     }, true);
   };
+  const redoDisabled = locked || busy || recordingActive || !recorded || pending || audioDeleted !== false;
   const actions = <>
       {!hasTranscript && (!flow || ["configuration", "attention"].includes(flow.stage) && !flow.replacementRequested) && <button type="button" title={sourceReason} disabled={locked || busy || recordingActive || !recorded || audioDeleted !== false} onClick={() => void regenerate(true)}>文字起こしを生成</button>}
-      {(hasTranscript || flow?.stage === "review" || flow?.replacementRequested || regeneration.current) && <button type="button" title={sourceReason} disabled={locked || busy || recordingActive || !recorded || pending || audioDeleted !== false} onClick={() => void regenerate()}>文字起こしを再生成</button>}
+      {hasTranscript
+        ? <span className="analysis-redo" title={sourceReason}><RowMenu label="解析をやり直す" text="解析をやり直す" disabled={redoDisabled}>
+          <button type="button" role="menuitem" disabled={redoDisabled} onClick={() => void regenerate()}>文字起こしを再生成</button>
+          <button type="button" role="menuitem" disabled={redoDisabled} onClick={() => void separate()}>話者分離を実行</button>
+        </RowMenu></span>
+        : (flow?.stage === "review" || flow?.replacementRequested || regeneration.current) && <button type="button" title={sourceReason} disabled={redoDisabled} onClick={() => void regenerate()}>文字起こしを再生成</button>}
       {flow?.replacementReady && <button type="button" disabled={locked || busy || recordingActive} onClick={() => void onReplaceGenerated(flow)}>生成結果に置き換える</button>}
-      {hasTranscript && <button type="button" title={sourceReason} disabled={locked || busy || recordingActive || !recorded || pending || audioDeleted !== false} onClick={() => void separate()}>話者分離を実行</button>}
       {pending && active && ["queued", "running", "pausing", "paused", "interrupted"].includes(active.state) && <div className="analysis-actions">
         {["queued", "running"].includes(active.state) && <IconButton label={`${jobName}を一時停止`} icon="pause" disabled={locked || busy} onClick={() => jobAction("pause_analysis_job")} />}
         {["paused", "interrupted"].includes(active.state) && <button type="button" title={sourceReason} disabled={locked || busy || recordingActive || audioDeleted !== false} onClick={() => jobAction("resume_analysis_job")}>{jobName}を再開</button>}

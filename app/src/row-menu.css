@@ -7,3 +7,5 @@
 .audio-deletion-menu-item button:disabled { pointer-events:none; }
 .meeting-row-menu-note { margin:6px 4px 2px; padding:8px 6px 2px; border-top:1px solid var(--border); color:var(--muted); font-size:11px; line-height:1.6; overflow-wrap:anywhere; }
 .meeting-row-menu [role=status] { display:block; padding:8px 10px; font-size:12px; }
+.row-menu-text-trigger { display:inline-flex; align-items:center; gap:6px; white-space:nowrap; }
+.row-menu-text-trigger svg { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }

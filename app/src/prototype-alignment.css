@@ -21,12 +21,11 @@ button:disabled { opacity:.5; }
 .nav-item.selected { font-weight:650; }
 .nav-glyph { display:inline; width:20px; text-align:center; font-size:19px; }
 .new-recording-nav { display:flex; align-items:center; justify-content:center; gap:8px; margin-bottom:12px; font-size:15px; }
-.sidebar .nav-item:last-child { margin-top:auto; }
+.sidebar .nav-bottom { margin-top:auto; }
 .sidebar-foot { padding:17px 12px; }
 .topbar { min-height:64px; padding:10px 28px; font-size:13px; font-weight:500; }
 .screen-navigation { display:flex; align-items:center; gap:8px; min-width:0; }
-.screen-navigation>span[aria-current] { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.screen-navigation .breadcrumb-button { padding:0; border:0; background:transparent; color:var(--muted); font:inherit; white-space:nowrap; }
+.screen-navigation>.topbar-screen-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .screen-navigation>.icon-button { flex:none; }
 /* Only visible retained notices consume space; portal toasts leave no blank row. */
 .recorder-operation-notifications { flex:none; min-width:0; --recorder-notice-gutter:28px; }
@@ -68,7 +67,6 @@ button:disabled { opacity:.5; }
 .draft-meeting-tools[hidden] { display:none; }
 .meeting-detail-status>strong { font-size:22px; font-weight:650; }
 .meeting-detail-status { padding:18px 28px 12px; background:var(--surface); max-height:20dvh; }
-.meeting-detail-status h1 { margin:0; font-size:24px; font-weight:650; line-height:1.4; overflow-wrap:anywhere; }
 .meeting-detail-status .lead { margin:6px 0 0; font-size:13px; color:var(--muted); }
 .speaker-tools { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:12px; }
 .speaker-tools .icon-button { margin-left:auto; }
@@ -176,13 +174,10 @@ button:disabled { opacity:.5; }
 }
 @media(max-width:760px) {
   .meeting-detail-status { padding:16px; }
-  .meeting-detail-status h1 { font-size:20px; }
 }
 .meeting-detail-content>.meetings-card:not([hidden]),.meeting-detail-content>.meeting-analysis-tools:not([hidden]) { flex:none; max-height:20dvh; overflow:auto; }
 .meeting-detail-navigation { flex:none; display:flex; align-items:center; flex-wrap:wrap; gap:8px 16px; padding:0 28px; border-bottom:1px solid var(--border); background:var(--surface); }
 .meeting-detail-navigation>.meeting-detail-tabs { flex:1 1 162px; min-width:0; border:0; padding:0; }
-.meeting-detail-actions { display:flex; align-items:center; margin-left:auto; padding-block:8px; min-width:0; }
-.meeting-detail-actions>.options-modal-trigger { --action-height:32px; --action-font-size:12px; --action-line-height:18px; }
 .meeting-detail-tabs { gap:26px; padding-inline:28px; }
 .meeting-detail-tabs [role=tab] { padding:7px 3px; border-bottom-width:2px; font-size:15px; font-weight:500; }
 .meeting-detail-tabs [aria-selected=true] { font-weight:650; }
@@ -674,20 +669,21 @@ button:disabled { opacity:.5; }
 @media(max-width:600px) { .model-license-actions>button { flex:1; } }
 .import-dialog fieldset { grid-template-columns:minmax(0,1fr); }
 @media(max-width:600px) { .model-selection-row { flex-wrap:wrap; } .model-selection-row>label { flex-basis:100%; } }
-/* Keep the primary title and its edit affordance together without extra UI. */
-.meeting-title-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.meeting-title-row h1 { min-width: 0; margin: 0; }
-/* 編集ボタンは会議名の文字の高さ（24px）にそろえ、当たり判定は見た目の外へ広げて32pxを保つ。 */
-:root .meeting-title-row button.icon-button { flex: none; width: 24px; height: 24px; min-width: 24px; min-height: 24px; border-radius: 6px; }
-.meeting-title-row .icon-button .action-icon { width: 14px; height: 14px; }
-.meeting-title-row .icon-button::after { content: ""; position: absolute; inset: -5px; }
+/* 会議名と変更ボタンは、戻るボタンの右に並べる。 */
+.topbar-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.topbar-title h1 { min-width: 0; margin: 0; font-size: 20px; font-weight: 650; line-height: 28px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 編集ボタンは会議名の文字の高さ（28px）にそろえ、当たり判定は見た目の外へ広げて32px以上を保つ。 */
+:root .topbar-title button.icon-button { flex: none; width: 28px; height: 28px; min-width: 28px; min-height: 28px; border-color: transparent; background: transparent; border-radius: 6px; }
+.topbar-title .icon-button .action-icon { width: 16px; height: 16px; }
+.topbar-title .icon-button::after { content: ""; position: absolute; inset: -4px; }
 .meeting-rename-dialog { width: min(480px, calc(100vw - 32px)); }
 .meeting-rename-dialog form { display: grid; gap: 20px; }
 .meeting-rename-dialog label { display: grid; gap: 8px; }
 .meeting-rename-dialog input { width: 100%; min-width: 0; }
 .meeting-rename-dialog .dialog-actions { display: flex; justify-content: flex-end; gap: 12px; }
-.settings-nav-glyph { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 28px; height: 28px; }
-.settings-nav-glyph .action-icon { width: 28px; height: 28px; }
+/* 歯車は28pxのまま、ほかの項目と同じ20pxの枠に中央をそろえ、文字の位置をそろえる。 */
+.settings-nav-glyph { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 20px; width: 20px; height: 28px; }
+.settings-nav-glyph .action-icon { flex: none; width: 28px; height: 28px; }
 
 .speaker-assignment-dialog > .common-modal-body:not([hidden]) { display:grid; gap:16px; min-width:0; }
 .speaker-assignment-dialog .common-modal-body > :is(h2,p,.transcript-actions) { margin:0; }
@@ -769,3 +765,49 @@ button:disabled { opacity:.5; }
 .meeting-list-heading { display:flex; align-items:center; flex-wrap:wrap; gap:8px 16px; }
 .meeting-list-heading > h1 { flex:none; }
 .meeting-list-heading-actions { display:flex; align-items:center; flex-wrap:wrap; justify-content:flex-end; gap:8px; margin-inline-start:auto; }
+
+/* ---- 左メニューと本文を2枚のパネルにする ---- */
+:root { --shell-canvas:var(--raised); }
+:root[data-theme="dark"] { --shell-canvas:color-mix(in srgb, var(--background) 65%, #000); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme]) { --shell-canvas:color-mix(in srgb, var(--background) 65%, #000); } }
+/* 左メニューの幅（220px・アイコンだけのときは64px）は変えず、周りの余白だけを足す。 */
+.app-layout { --shell-gap:12px; --nav-width:220px; grid-template-columns:calc(var(--nav-width) + var(--shell-gap)) minmax(0,1fr); background:var(--shell-canvas); }
+.app-layout>.sidebar { margin:var(--shell-gap) 0 var(--shell-gap) var(--shell-gap); padding:20px 12px 12px; border:1px solid var(--border); border-radius:16px; }
+.app-layout>.sidebar .brand { padding:0 10px 24px; }
+.app-layout>.main-column { margin:var(--shell-gap); border:1px solid var(--border); border-radius:16px; overflow:hidden; background:var(--background); box-shadow:0 1px 2px #0000000a, 0 8px 28px #0000000d; }
+@media(max-width:1279px) {
+  .app-layout { --shell-gap:10px; --nav-width:64px; }
+  .app-layout>.sidebar { padding:16px 6px 10px; border-radius:14px; }
+  .app-layout>.sidebar .brand { padding:0 0 20px; }
+  .app-layout>.main-column { border-radius:14px; }
+}
+@media(max-width:760px) {
+  .app-layout { --shell-gap:6px; }
+  .app-layout>.sidebar,.app-layout>.main-column { border-radius:12px; }
+}
+/* 高さの小さい画面では余白を詰め、録音の準備などをスクロールなしで収める。 */
+@media(max-height:760px) {
+  .app-layout { --shell-gap:6px; }
+  .app-layout .content:has(>.recording-workspace) { padding-block:10px; }
+}
+/* 話者一覧などの引き出しは、左メニューのパネルの右から出す。 */
+.app-layout .workspace-drawer:not(.workspace-drawer-right) { left:calc(var(--nav-width) + var(--shell-gap)); width:min(360px,calc(100vw - var(--nav-width) - var(--shell-gap) - 16px)); }
+.sidebar button.nav-item:not(.selected) { color:var(--secondary-text); }
+.sidebar button.nav-item:not(.selected) .nav-glyph { opacity:.75; }
+.sidebar button.nav-item.selected { color:var(--text); font-weight:700; }
+/* ---- 会議詳細の情報の行 ---- */
+.meeting-detail-status { padding:8px 28px 2px; }
+.meeting-detail-meta { gap:6px 16px; font-size:13px; color:var(--muted); }
+.meeting-detail-meta>:is(time,span) { white-space:nowrap; }
+.meeting-detail-tabs button { min-height:44px; }
+/* ---- 発言一覧 ---- */
+.utterance-row { padding-block:12px; }
+.utterance-row .utterance-stamp { color:var(--secondary-text); font-weight:500; }
+.utterance-row.utterance-playing { border-left:0; background:var(--raised); }
+:root .speaker-tools .small-secondary,:root .speaker-tools button.icon-button { min-height:32px; height:32px; }
+:root .speaker-tools button.icon-button { width:32px; min-width:32px; }
+.speaker-list-row[data-silent]:not([data-selected=true]) { opacity:.55; }
+/* ---- 再生バー ---- */
+:root .audio-controls>button.playback-toggle { width:36px; height:36px; min-height:36px; padding:0; border:0; border-radius:50%; background:var(--text); color:var(--surface); }
+.audio-controls>button.playback-toggle+button { border-color:transparent; background:transparent; }
+.audio-controls>span { color:var(--secondary-text); font-variant-numeric:tabular-nums; }

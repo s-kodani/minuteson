@@ -46,11 +46,12 @@ async (page, _capturePath, { applyPlaybackTheme }) => {
     };
     await f.emitNotification();
   });
-  const regen=page.locator(".transcript-generation-host button").filter({hasText:"文字起こしを再生成"});
+  const regen=page.locator(".transcript-generation-host").getByRole("button",{name:"解析をやり直す",exact:true});
   await regen.waitFor();
   await page.evaluate(async()=>{const f=window.monBrowserFixture;f.holdOldRead=true;await f.emitNotification();});
   await page.waitForFunction(()=>!!window.monBrowserFixture.releaseOldRead);
   await regen.click();
+  await page.getByRole("menuitem",{name:"文字起こしを再生成",exact:true}).click();
   const confirmation=page.getByRole("dialog",{name:"文字起こしを再生成",exact:true});
   await confirmation.getByRole("button",{name:"文字起こしを再生成",exact:true}).click();
   await confirmation.waitFor({state:"hidden"});
@@ -126,6 +127,7 @@ async (page, _capturePath, { applyPlaybackTheme }) => {
 
   await page.evaluate(()=>{window.monBrowserFixture.failAction=true;});
   await regen.click();
+  await page.getByRole("menuitem",{name:"文字起こしを再生成",exact:true}).click();
   const action=page.getByRole("alert").filter({hasText:"模擬再生成操作失敗"});
   await action.waitFor();
   await page.waitForFunction(()=>{
@@ -147,10 +149,13 @@ async (page, _capturePath, { applyPlaybackTheme }) => {
     f.analysisFlow={...f.analysisFlow,stage:'attention',errorMessage:'模擬話者分離の失敗',transcriptionJob:null,diarizationJob:{id:'failed-separation',kind:'diarization',state:'failed'}};
     await f.emitNotification();
   });
-  const rerun=page.locator('.transcript-generation-host').getByRole('button',{name:'話者分離を実行',exact:true});
-  await page.waitForFunction(()=>[...document.querySelectorAll('.transcript-generation-host button')].some(b=>b.textContent==='話者分離を実行'&&!b.disabled));
+  const redo=page.locator('.transcript-generation-host').getByRole('button',{name:'解析をやり直す',exact:true});
+  await page.waitForFunction(()=>[...document.querySelectorAll('.transcript-generation-host button')].some(b=>b.textContent==='解析をやり直す'&&!b.disabled));
+  await redo.click();
+  const rerun=page.getByRole('menuitem',{name:'話者分離を実行',exact:true});
   check(await rerun.isEnabled()&&await page.getByRole('button',{name:'話者分離を再開',exact:true}).count()===0,'failed separation cannot be run again');
   check(await page.evaluate(()=>window.monBrowserFixture.calls.filter(c=>c.command==='regenerate_transcription').length)===1,'failed separation reran transcription');
+  await page.keyboard.press('Escape');
   results.push('failed speaker separation keeps the transcript and offers to run separation again');
   await page.evaluate(async()=>{
     const f=window.monBrowserFixture, invoke=window.__TAURI_INTERNALS__.invoke;

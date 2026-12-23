@@ -22,7 +22,7 @@ async page => {
     const badge = job.querySelector('.job-nav-count');
     return {
       rail:rect(element), scrollWidth:element.scrollWidth, clientWidth:element.clientWidth,
-      icons:[...element.querySelectorAll('.nav-item')].map(button => ({ button:rect(button), icon:rect(button.querySelector('svg')) })),
+      icons:[...element.querySelectorAll('.nav-item')].map(button => ({ button:rect(button), icon:rect(button.querySelector('svg')), groupStart:button.matches('.nav-bottom') })),
       job:rect(job.querySelector('svg')), badge:badge ? rect(badge) : null,
     };
   });
@@ -42,7 +42,9 @@ async page => {
       }
       if (width < 1280) {
         const gap = current.icons[1].icon.y-current.icons[0].icon.y;
+        // 下に寄せた項目（内部ログ）の前だけ間隔が変わる。ほかは同じ間隔で並ぶ。
         for (let index = 2; index < current.icons.length-1; index++) {
+          if (current.icons[index].groupStart) continue;
           check(Math.abs(current.icons[index].icon.y-current.icons[index-1].icon.y-gap) <= 1, `${width}px menu spacing changed`);
         }
         check(current.badge.left < current.job.right && current.badge.right > current.job.left && current.badge.top < current.job.bottom && current.badge.bottom > current.job.top, 'badge does not overlap the job icon');

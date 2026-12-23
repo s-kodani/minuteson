@@ -4,7 +4,8 @@ import { topOpenModal } from "./modal-state";
 import "./row-menu.css";
 
 let activeClose: (() => void) | null = null;
-export function RowMenu({ label, disabled, onOpenChange, children }: { label: string; disabled?: boolean; onOpenChange?: (open: boolean) => void; children: ReactNode }) {
+/** `text` を渡すと「…」の代わりに文字と下向きの矢印のボタンで開く。 */
+export function RowMenu({ label, text, disabled, onOpenChange, children }: { label: string; text?: string; disabled?: boolean; onOpenChange?: (open: boolean) => void; children: ReactNode }) {
   const id = useId(), trigger = useRef<HTMLButtonElement>(null), popup = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const openChange = useRef(onOpenChange);
@@ -70,7 +71,9 @@ export function RowMenu({ label, disabled, onOpenChange, children }: { label: st
     }
   });
   return <div className="meeting-row-actions">
-    <IconButton ref={trigger} icon="more" label={label} className="small-secondary" disabled={disabled} aria-haspopup="menu" aria-expanded={open} aria-controls={id} onClick={() => open ? close(true) : setOpen(true)} />
+    {text
+      ? <button ref={trigger} type="button" className="small-secondary row-menu-text-trigger" disabled={disabled} aria-haspopup="menu" aria-expanded={open} aria-controls={id} onClick={() => open ? close(true) : setOpen(true)}>{text}<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg></button>
+      : <IconButton ref={trigger} icon="more" label={label} className="small-secondary" disabled={disabled} aria-haspopup="menu" aria-expanded={open} aria-controls={id} onClick={() => open ? close(true) : setOpen(true)} />}
     <div ref={popup} id={id} popover="manual" role="menu" tabIndex={-1} aria-label={label} className="meeting-row-menu" onMouseDownCapture={event => {
       const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>("button") : null;
       if (event.button !== 0 || !button || button.disabled || !event.currentTarget.contains(button)) return;

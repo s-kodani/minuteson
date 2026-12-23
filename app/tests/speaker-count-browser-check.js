@@ -13,8 +13,9 @@ async page => {
   const number=()=>count().getByRole('textbox',{name:'11人以上の場合は入力',exact:true});
   const isAuto=()=>tile('自動').isChecked();
   const panel=()=>page.getByRole('tabpanel',{name:'文字起こし',exact:true});
+  const redo=async name=>{await panel().getByRole('button',{name:'解析をやり直す',exact:true}).click();await page.getByRole('menuitem',{name,exact:true}).click();};
   const generate=async()=>{
-    await panel().getByRole('button',{name:'話者分離を実行',exact:true}).click();
+    await redo('話者分離を実行');
     await dialog('話者分離をやり直す').waitFor();await count().waitFor();
   };
   const accept=async()=>{
@@ -40,7 +41,7 @@ async page => {
   results.push('a lost acknowledgement keeps one frozen request with its count');
 
   for(const [initial,label] of [[false,'文字起こしを再生成'],[true,'文字起こしを生成']]){
-    await boot(initial);await panel().getByRole('button',{name:label,exact:true}).click();await dialog(label).waitFor();
+    await boot(initial);await (initial?panel().getByRole('button',{name:label,exact:true}).click():redo(label));await dialog(label).waitFor();
     check(await count().count()===0,'transcription confirmation still asks for a speaker count');
     await dialog(label).getByRole('button',{name:label,exact:true}).click();
     await page.waitForFunction(()=>!!window.monBrowserFixture.regenerationRequest);
@@ -98,7 +99,7 @@ async page => {
   // 人数を指定できないモデルでは、人数の欄を出さずに自動で実行する。
   await boot();
   await page.evaluate(()=>{window.monBrowserFixture.diarizationPreferences.payload.standard.backend='nemo-speech-diarization';});
-  await panel().getByRole('button',{name:'話者分離を実行',exact:true}).click();
+  await redo('話者分離を実行');
   await dialog('話者分離をやり直す').waitFor();
   check(await count().count()===0&&await go().isEnabled(),'a model that decides the speaker count still asks for one');
   await page.screenshot({path:'output/playwright/speaker-count-unavailable.png'});

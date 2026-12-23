@@ -4,7 +4,11 @@ async page => {
   const header = page.getByLabel("共通録音状態");
   const button = (tab, name) => page.getByRole("tabpanel", { name: tab, exact: true })
     .getByRole("button", { name, exact: true });
-  const selectTab = name => page.getByRole("tab", { name, exact: true }).click();
+  // 開始直後に広がる進行中の処理は、利用者と同じく外を押して閉じてからタブを押す。
+  const selectTab = async name => {
+    if (await page.locator('.common-operation-progress[data-expanded="true"]').count()) await page.locator(".brand").click();
+    await page.getByRole("tab", { name, exact: true }).click();
+  };
   const results = [];
   for (const resume of [false, true]) {
     await page.reload();
@@ -21,10 +25,11 @@ async page => {
       }
     }, resume);
     await page.getByRole("button", { name: "会議A", exact: true }).click();
-    const transcriptAction = button("文字起こし", resume ? "生成を再開" : "文字起こしを再生成");
+    const transcriptAction = button("文字起こし", resume ? "生成を再開" : "解析をやり直す");
     const minutesAction = button("議事録", resume ? "生成を再開" : "議事録を生成");
     const checkControls = async (label, enabled) => {
-      await header.getByText(new RegExp(`^${label}`)).waitFor();
+      // 待機中は状態を出さない。
+      if (label === "待機中") await header.waitFor({ state: "detached" }); else await header.getByText(new RegExp(`^${label}`)).waitFor();
       for (const [tab, action] of [["文字起こし", transcriptAction], ["議事録", minutesAction]]) {
         await selectTab(tab);
         await action.waitFor();

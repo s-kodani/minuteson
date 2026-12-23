@@ -132,10 +132,12 @@ export class TranscriptScrollRegion extends Component<Props, State, Anchor | nul
       || !list.getClientRects().length) return null;
 
     const top = list.getBoundingClientRect().top;
+    // 上端の余白（scroll-padding）にわずかに残る行は読んでいる行とみなさない。
+    const edge = top + (parseFloat(getComputedStyle(list).scrollPaddingTop) || 0);
     let low = 0, high = children.length;
     while (low < high) {
       const middle = (low + high) >>> 1;
-      if (children[middle].getBoundingClientRect().bottom <= top) low = middle + 1;
+      if (children[middle].getBoundingClientRect().bottom <= edge) low = middle + 1;
       else high = middle;
     }
     const element = children[Math.min(low, children.length - 1)];

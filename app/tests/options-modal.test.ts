@@ -42,7 +42,8 @@ test("plain minutes use direct controls without an operations dialog", () => {
 test("meeting management is available only in detail, never as a list footer", () => {
   const view=source("main.tsx");
   const editor=source("main-shells/meeting-editor-shell.tsx");
-  assert.match(editor,/<div className="meeting-detail-actions"><RowMenu label="会議の操作"/);
+  assert.match(view,/\{detail && <RowMenu label="会議の操作"/);
+  assert.doesNotMatch(editor,/RowMenu/);
   const library=source("main-shells/library-shell.tsx");
   assert.doesNotMatch(view + library,/renderMeetingTools\(null, null\)|landing-tools/);
   assert.match(library,/<RowMenu label=\{`\$\{row.title\}の操作`\}/);

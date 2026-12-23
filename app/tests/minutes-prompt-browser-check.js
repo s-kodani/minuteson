@@ -128,14 +128,14 @@ async page => {
   await page.locator(".sidebar").getByRole("button",{name:"会議一覧",exact:true}).click();
   await page.locator(".meeting-name").first().click();
   await page.getByRole("tab",{name:"文字起こし",exact:true}).waitFor();
-  const meetingTitle = await page.locator(".meeting-detail-status h1").innerText();
+  const meetingTitle = await page.locator(".topbar-title h1").innerText();
   await page.locator(".sidebar").getByRole("button",{name:"プロンプト",exact:true}).click(); await saved();
   check(await page.getByRole("tab",{name:"文字起こし",exact:true}).count()===0, "meeting details leaked into prompts");
   check(!await page.getByRole("region",{name:"会議の共通音声プレーヤー",exact:true}).isVisible(), "meeting audio leaked into prompts");
   check(await page.locator(".meeting-name").count()===0, "meeting list rendered behind prompt editor");
   await page.getByRole("button",{name:"前の画面へ戻る",exact:true}).click();
   await page.getByRole("tab",{name:"文字起こし",exact:true}).waitFor();
-  check(await page.locator(".meeting-detail-status h1").innerText()===meetingTitle, "back lost selected meeting");
+  check(await page.locator(".topbar-title h1").innerText()===meetingTitle, "back lost selected meeting");
   results.push("meeting detail to prompts hides meeting content and player; back restores selected meeting");
   await page.locator(".sidebar").getByRole("button",{name:"プロンプト",exact:true}).click(); await saved();
   await page.screenshot({path:"output/playwright/minutes-prompt-screen.png",fullPage:true,animations:"disabled"});

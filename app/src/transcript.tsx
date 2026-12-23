@@ -530,7 +530,7 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
         <div className="speaker-grid">{speakers.map(speaker => {
           const name = speaker.displayName || speaker.label;
           const candidate = voice.hasCandidate(speaker.id) ? "speaker-candidate-" + speaker.id : undefined;
-          return <div key={speaker.id} className="speaker-list-row" data-selected={speakerFilter === speaker.id} role="group" aria-label={name}>
+          return <div key={speaker.id} className="speaker-list-row" data-selected={speakerFilter === speaker.id} data-silent={!speakerCounts.get(speaker.id) || undefined} role="group" aria-label={name}>
             <button type="button" className="speaker-name-button" aria-label={name + "を編集"} aria-describedby={candidate} aria-haspopup="dialog" disabled={!editable} onClick={event => openName(speaker.id, event.currentTarget)}><SpeakerLabel meetingId={meetingId} speakerId={speaker.id} colorKey={view?.speakerColorKeys?.[speaker.id]} name={name} />{candidate && <span id={candidate} className="speaker-candidate-dot" role="img" aria-label="照合の候補があります" title="照合の候補があります" />}</button>
             <button type="button" className="speaker-count-filter" aria-label={name + "の発言で絞り込み"} aria-pressed={speakerFilter === speaker.id} onClick={() => setSpeakerFilter(speaker.id)}>{speakerCounts.get(speaker.id) ?? 0}発言</button>
           </div>;

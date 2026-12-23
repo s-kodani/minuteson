@@ -90,7 +90,7 @@ async (page, capturePath = path => path, detailUI) => {
   const jobsNav=page.getByRole("button",{name:"ジョブ一覧",exact:true});check(await jobsNav.isEnabled(),"accepted stop blocked navigation");await jobsNav.click();
   await page.evaluate(()=>window.recordingFixture.phase("saving"));check(!await dialog().isVisible()&&(await state()).decision.phase==="stopping","saving was mistaken for complete or blocked navigation");
   await page.evaluate(()=>window.recordingFixture.finish(false));await dialog().waitFor({state:"hidden"});
-  await page.getByLabel("共通録音状態",{exact:true}).getByText("待機中",{exact:true}).waitFor();
+  await page.getByLabel("共通録音状態",{exact:true}).waitFor({state:"detached"});
   results.push("simultaneous requests share one decision; double-click stops once; accepted stopping and saving release navigation while Escape cannot cancel saving");
 
   await reset();await page.evaluate(()=>window.recordingFixture.configure({lostStop:true}));await mainStop().click();check((await state()).calls.some(c=>c.command==="request_recording_confirmation"&&c.label==="main"&&c.args.anchor?.width>0),"main stop did not pass its popup anchor");await end().click();
@@ -110,7 +110,7 @@ async (page, capturePath = path => path, detailUI) => {
   await modal.evaluate(()=>window.dispatchEvent(new Event("focus")));await dialog().waitFor();await end().click();
   await page.evaluate(()=>window.recordingFixture.finish(false));
   await Promise.all([page,mini,modal].map(p=>p.evaluate(()=>window.dispatchEvent(new Event("focus")))));
-  await dialog().waitFor({state:"hidden"});await page.getByLabel("共通録音状態",{exact:true}).getByText("待機中",{exact:true}).waitFor();
+  await dialog().waitFor({state:"hidden"});await page.getByLabel("共通録音状態",{exact:true}).waitFor({state:"detached"});
   results.push("missed confirmation events recover by canonical focus reads, not fabricated completion");
 
   await reset();await page.evaluate(()=>window.recordingFixture.phase("preparing"));await mini.getByRole("button",{name:"中止",exact:true}).click();await modal.getByRole("heading",{name:"録音準備を中止しますか？",exact:true}).waitFor();await page.evaluate(()=>window.recordingFixture.configure({transitionAtStop:true}));await modal.getByRole("button",{name:"録音準備を中止する",exact:true}).click();
