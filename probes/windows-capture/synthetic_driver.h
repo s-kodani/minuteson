@@ -20,6 +20,11 @@ struct SyntheticPacket {
 class SyntheticDriver {
   SyntheticOptions options_;
   std::uint64_t packets_=0;
+  // The clock cases skip 960 device frames (20 ms at 48 kHz) before packet 7.
+  // A device that lost them delivers every later packet that much later; the
+  // clock keeps a device-position gap only when the arrivals leave room for it.
+  std::uint64_t skipped_ticks(std::uint64_t index)const{return options_.cases&&index>=7?200000:0;}
+  std::uint64_t cadence(std::uint64_t start,std::uint64_t index)const{return start+(index+1)*100000+skipped_ticks(index);}
 public:
   explicit SyntheticDriver(SyntheticOptions options):options_(std::move(options)){}
   bool finished()const{return packets_>=500;}
@@ -28,7 +33,7 @@ public:
   // tick or more, not 100 ms / 10), and the capture timeline of a resampled or
   // overlapping scenario ends earlier than the cadence. Waits that compare the
   // wall clock with the timeline would then see a live input as silent.
-  std::uint64_t nominal_arrival(std::uint64_t start)const{return start+packets_*100000;}
+  std::uint64_t nominal_arrival(std::uint64_t start)const{return packets_?cadence(start,packets_-1):start;}
   SyntheticPacket next(std::uint64_t start,std::uint64_t now){
     const auto index=packets_++;
     SyntheticPacket packet;
@@ -59,7 +64,7 @@ public:
       if(index>=7)packet.position+=960;
     }
     // Synthetic clocks advance independently of scheduler latency.
-    packet.arrival=std::max(now,start+(index+1)*100000);
+    packet.arrival=std::max(now,cadence(start,index));
     if(options_.scenario=="endpoint-continuity"){
       // This scenario counts every frame, so its arrivals follow the cadence alone.
       // A control thread slower than twice the cadence would otherwise outrun the

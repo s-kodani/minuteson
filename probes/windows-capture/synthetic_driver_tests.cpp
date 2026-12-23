@@ -1,4 +1,5 @@
 #include "synthetic_driver.h"
+#include "packet_clock.h"
 #include <stdexcept>
 
 void require(bool condition){if(!condition)throw std::runtime_error("synthetic driver contract differs");}
@@ -42,6 +43,22 @@ int main(){
     if(i==3)require(packet.time==0&&(packet.flags&4));
     if(i==4)require(packet.position==0&&(packet.flags&1));
     if(i==7)require(packet.position==2400);
+  }
+  // The skipped 20 ms must reach the clock as a gap (70-90 ms) however fast the
+  // control thread turns: ahead of the cadence (now=0), or one default Windows
+  // timer tick (15.625 ms) per turn. It used to depend on the turns (#460).
+  for(const std::uint64_t turn:{std::uint64_t(0),std::uint64_t(156250)}){
+    SyntheticDriver driver({"",false,true});
+    product::PacketClock clock;
+    std::uint64_t frame=0;
+    for(unsigned i=0;i<8;++i){
+      const auto packet=driver.next(start,turn?start+(i+1)*turn:0);
+      if(!turn)require(driver.nominal_arrival(start)==packet.arrival);
+      const auto mapped=clock.observe(packet.frames,packet.time,packet.position,packet.flags,packet.arrival);
+      clock.append(frame,packet.frames,mapped.start,mapped.boundary);frame+=packet.frames;
+    }
+    const auto& parts=clock.parts;
+    require(parts.size()>=2&&parts.back().start==start+900000&&parts[parts.size()-2].last_end==start+700000);
   }
   SyntheticDriver resampling({"",false,false,true});
   resampling.next(start,0);const auto resampled=resampling.next(start,0);
