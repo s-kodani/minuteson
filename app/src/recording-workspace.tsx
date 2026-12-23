@@ -3,6 +3,7 @@ import {useLayoutEffect,useRef,type ReactNode} from "react";
 import {formatElapsed,type RecordingSnapshot} from "./session";
 import type {RecordingPreparation} from "./recording-preparation-state";
 import {InfoPopover} from "./info-popover";
+import {ScreenInfo} from "./screen-info";
 import "./recording-workspace.css";
 import {InputLevelMeter,useRecordingLevels} from "./input-levels";
 import {useRecordingWriteProblem} from "./recording-write-status";
@@ -40,7 +41,7 @@ export function RecordingWorkspace({preparation,title,snapshot,owner,locked,canS
   const saveProblem=useRecordingWriteProblem(phase==="recording"?telemetryOwner:null);
   return <section className="recording-workspace" data-recording-active={active} aria-label="録音状態" tabIndex={-1}>
     <div className="recording-workspace-heading">
-      {active?<><div className="recording-workspace-identity"><span className="recording-phase" role="status"><span className={`status-dot ${phase==="recording"?"live":""}`} aria-hidden="true"/>{phaseText}</span><h1 className="recording-workspace-title" title={title}>{title}</h1></div><div className="clock" aria-label="録音経過時間">{formatElapsed(snapshot.elapsedMs)}</div></>:<><div className="heading-with-info"><h1>新しい録音</h1><InfoPopover label="新しい録音">録音とAIモデルの準備は別です。モデル未準備でも録音できます。音声保存後の解析にはモデルの準備が必要です。</InfoPopover></div><span className="state-pill" role="status">{phaseText}</span></>}
+      {active?<><div className="recording-workspace-identity"><span className="recording-phase" role="status"><span className={`status-dot ${phase==="recording"?"live":""}`} aria-hidden="true"/>{phaseText}</span><h1 className="recording-workspace-title" title={title}>{title}</h1></div><div className="clock" aria-label="録音経過時間">{formatElapsed(snapshot.elapsedMs)}</div></>:<><ScreenInfo label="新しい録音">録音とAIモデルの準備は別です。モデル未準備でも録音できます。音声保存後の解析にはモデルの準備が必要です。</ScreenInfo><span className="state-pill" role="status">{phaseText}</span></>}
     </div>
     {preparation?<div className="recording-title-field"><div className="heading-with-info"><label htmlFor="recording-title">会議名</label><InfoPopover label="録音の会議名">日時から仮の会議名を入れています。変更せずに開始できます。開始の確認前には会議や音声を保存しません。</InfoPopover></div><input ref={titleField} id="recording-title" value={preparation.title} disabled={locked||preparation.submitted} onChange={e=>onTitle(e.target.value)} maxLength={400}/></div>:!active&&<h2 className="recording-workspace-title" title={title}>{title}</h2>}
     {active?<>

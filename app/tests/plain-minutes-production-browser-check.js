@@ -318,7 +318,7 @@ async (page,capturePath) => {
   await affected.getByRole("button",{name:"議事録UI確認",exact:true}).waitFor();
   for (const width of [1360, 640]) {
     await page.setViewportSize({ width, height: 900 });
-    check(await noticeBounds(".content > .workspace-warning", ".content .page-heading"), `list notice does not align with the heading at ${width}px`);
+    check(await noticeBounds(".content > .workspace-warning", ".content .meeting-search-row"), `list notice does not align with the search row at ${width}px`);
     check(await noticeBounds(".content > .workspace-warning", ".content .meeting-table-frame"), `list notice does not align with the meeting table at ${width}px`);
   }
   await page.setViewportSize({ width: 1360, height: 900 });

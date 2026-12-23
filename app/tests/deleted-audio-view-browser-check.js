@@ -5,7 +5,7 @@ async page => {
   await page.reload();
   await page.waitForFunction(() => !!window.monBrowserFixture);
   const sidebar = page.locator('.sidebar');
-  const regenerate = () => page.locator('.transcript-generation-host').getByRole('button', { name:'解析をやり直す', exact:true });
+  const regenerate = () => page.locator('.transcript-generation-host').getByRole('button', { name:'解析の実行', exact:true });
   const play = () => page.locator('.meeting-playback-dock').getByRole('button', { name:'再生', exact:true });
   const summaries = () => page.evaluate(() => window.monBrowserFixture.calls.filter(call => call.command === 'get_meeting_audio_summary' && call.args.meetingId === 'meeting-0').length);
   const update = async (deleted, unknown = false) => {

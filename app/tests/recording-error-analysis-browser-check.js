@@ -25,7 +25,7 @@ async page => {
       }
     }, resume);
     await page.getByRole("button", { name: "会議A", exact: true }).click();
-    const transcriptAction = button("文字起こし", resume ? "生成を再開" : "解析をやり直す");
+    const transcriptAction = button("文字起こし", resume ? "生成を再開" : "解析の実行");
     const minutesAction = button("議事録", resume ? "生成を再開" : "議事録を生成");
     const checkControls = async (label, enabled) => {
       // 待機中は状態を出さない。

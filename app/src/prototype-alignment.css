@@ -24,8 +24,7 @@ button:disabled { opacity:.5; }
 .sidebar .nav-bottom { margin-top:auto; }
 .sidebar-foot { padding:17px 12px; }
 .topbar { min-height:64px; padding:10px 28px; font-size:13px; font-weight:500; }
-.screen-navigation { display:flex; align-items:center; gap:8px; min-width:0; }
-.screen-navigation>.topbar-screen-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.screen-navigation { display:flex; align-items:center; gap:16px; min-width:0; }
 .screen-navigation>.icon-button { flex:none; }
 /* Only visible retained notices consume space; portal toasts leave no blank row. */
 .recorder-operation-notifications { flex:none; min-width:0; --recorder-notice-gutter:28px; }
@@ -202,7 +201,7 @@ button:disabled { opacity:.5; }
 /* Sonner's fixed stack never adds a row to the header or a toast scrollport. */
 .toast-host { display:contents; position:static; width:auto; padding:0; }
 .toast-host>section { display:contents; }
-.toast-host .mon-notification-stack { z-index:30; pointer-events:auto; width:var(--width); left:auto; right:16px; }
+.toast-host .mon-notification-stack { z-index:30; pointer-events:auto; width:var(--width); left:auto; right:var(--mon-toast-right,16px); }
 .mon-notification-stack [data-sonner-toast] { width:100%; }
 .mon-notification-stack [data-sonner-toast][data-expanded=false][data-front=false] { pointer-events:none; }
 .mon-notification-stack [data-sonner-toast][data-expanded=false][data-front=false] .toast-card>* { visibility:hidden; }
@@ -671,6 +670,8 @@ button:disabled { opacity:.5; }
 @media(max-width:600px) { .model-selection-row { flex-wrap:wrap; } .model-selection-row>label { flex-basis:100%; } }
 /* 会議名と変更ボタンは、戻るボタンの右に並べる。 */
 .topbar-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.topbar-screen-info { display:inline-flex; flex:none; }
+.topbar-screen-info:empty { display:none; }
 .topbar-title h1 { min-width: 0; margin: 0; font-size: 20px; font-weight: 650; line-height: 28px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 編集ボタンは会議名の文字の高さ（28px）にそろえ、当たり判定は見た目の外へ広げて32px以上を保つ。 */
 :root .topbar-title button.icon-button { flex: none; width: 28px; height: 28px; min-width: 28px; min-height: 28px; border-color: transparent; background: transparent; border-radius: 6px; }
@@ -738,7 +739,6 @@ button:disabled { opacity:.5; }
 @media(max-width:700px) { .model-inventory-actions { width:100%; } }
 
 /* Compact help headings replace inline explanatory paragraphs. */
-.page-heading { margin-bottom:20px; }
 .heading-with-info > :is(h1,h2,h3,h4) { margin:0; min-width:0; overflow-wrap:anywhere; }
 .heading-with-info > .info-trigger, .heading-with-info > .info-shell { flex:none; }
 .heading-with-info > label { margin:0; min-width:0; }
@@ -762,9 +762,14 @@ button:disabled { opacity:.5; }
 .speaker-assignment-new input { min-width:0; font:inherit; padding:8px; border:1px solid var(--input-border); border-radius:8px; background:var(--surface); color:var(--text); }
 
 /* 会議一覧：「音声を取り込む」と「選択」は見出しの行の右端に置く。狭い幅ではボタンごと次の行へ折り返す。 */
-.meeting-list-heading { display:flex; align-items:center; flex-wrap:wrap; gap:8px 16px; }
-.meeting-list-heading > h1 { flex:none; }
 .meeting-list-heading-actions { display:flex; align-items:center; flex-wrap:wrap; justify-content:flex-end; gap:8px; margin-inline-start:auto; }
+/* 会議一覧：検索欄の右に「音声を取り込む」「選択」を並べる。狭いときはボタンを次の行の右に送る。 */
+.meetings-card > .meeting-search-row { display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; }
+.meetings-card > .meeting-search-row > .meeting-search { flex:1 1 240px; width:auto; }
+.meeting-search-row > .meeting-list-heading-actions:not(:has(button)) { display:none; }
+/* 見出しがないので、上にお知らせがないときは本文の余白だけにする。 */
+.content > .meetings-card { margin-top:0; }
+.content > :not(dialog, [hidden]) ~ .meetings-card { margin-top:18px; }
 
 /* ---- 左メニューと本文を2枚のパネルにする ---- */
 :root { --shell-canvas:var(--raised); }
@@ -796,7 +801,8 @@ button:disabled { opacity:.5; }
 .sidebar button.nav-item:not(.selected) .nav-glyph { opacity:.75; }
 .sidebar button.nav-item.selected { color:var(--text); font-weight:700; }
 /* ---- 会議詳細の情報の行 ---- */
-.meeting-detail-status { padding:8px 28px 2px; }
+/* 8px below: the tag + button's hit area (inset -8px) and focus ring must fit, or the row scrolls. */
+.meeting-detail-status { padding:8px 28px; }
 .meeting-detail-meta { gap:6px 16px; font-size:13px; color:var(--muted); }
 .meeting-detail-meta>:is(time,span) { white-space:nowrap; }
 .meeting-detail-tabs button { min-height:44px; }

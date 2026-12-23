@@ -124,6 +124,7 @@ export function ToastHost({ docked = false }: { docked?: boolean }) {
   const notices = useSyncExternalStore(toasts.subscribe, toasts.getSnapshot);
   const [focused, setFocused] = useState(false);
   const [top, setTop] = useState(76);
+  const [right, setRight] = useState(16);
   const measured = useRef({ width: 0, height: 116 });
   const presented = useRef(new Set<string>()), reading = useRef({ hover: false, focus: false });
   const content = useRef(new Map<string, string>());
@@ -180,9 +181,14 @@ export function ToastHost({ docked = false }: { docked?: boolean }) {
   useEffect(() => {
     const fit = () => {
       const headerBottom = anchor.current?.closest('.topbar')?.getBoundingClientRect().bottom ?? 64;
-      const progressBottom = anchor.current?.closest('.main-column')?.querySelector('.common-operation-progress')?.getBoundingClientRect().bottom ?? 0;
+      const progress = anchor.current?.closest('.main-column')?.querySelector('.common-operation-progress')?.getBoundingClientRect();
+      const progressBottom = progress?.bottom ?? 0;
       const top = Math.ceil(Math.max(headerBottom, progressBottom)) + 12;
       setTop(top);
+      // Share the progress panel's right edge: centred on the bell, 44px wide (style.css), so 22px past the bell's centre.
+      const bell = anchor.current?.closest('.topbar')?.querySelector('.header-notification-button')?.getBoundingClientRect();
+      const edge = progress ? progress.right : bell ? bell.left + bell.width / 2 + 22 : innerWidth - 16;
+      setRight(Math.max(0, Math.round(innerWidth - edge)));
       const player = document.querySelector<HTMLElement>('.meeting-playback-dock:not([hidden]), .toast-fixture-player');
       const bottom = Math.min(innerHeight - 12, player?.getBoundingClientRect().top ? player.getBoundingClientRect().top - 12 : innerHeight - 12);
       // Retain the largest measurement at this width. Otherwise evicting a tall
@@ -245,7 +251,7 @@ export function ToastHost({ docked = false }: { docked?: boolean }) {
     <Toaster id={notificationPresenterId} position="top-right" visibleToasts={3} gap={12}
       expand={focused} hotkey={noHotkey}
       customAriaLabel="通知（Option + Tで移動）" className="mon-notification-stack"
-      offset={{ top: `${top}px`, right: "16px" }} mobileOffset={{ top: `${top}px`, right: "16px" }}
-      style={{ "--width": "min(380px, calc(100vw - 96px))" } as CSSProperties} />
+      offset={{ top: `${top}px`, right: `${right}px` }} mobileOffset={{ top: `${top}px`, right: `${right}px` }}
+      style={{ "--width": "min(380px, calc(100vw - 96px))", "--mon-toast-right": `${right}px` } as CSSProperties} />
   </aside>, container)}</>;
 }

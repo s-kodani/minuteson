@@ -16,10 +16,10 @@ async page => {
       }
     }, separated);
     await page.getByRole("button", { name: "会議A", exact: true }).click();
-    await page.getByRole("button", { name: "解析をやり直す", exact: true }).waitFor();
+    await page.getByRole("button", { name: "解析の実行", exact: true }).waitFor();
   };
   const panel = () => page.getByRole("tabpanel", { name: "文字起こし", exact: true });
-  const redoTrigger = () => page.getByRole("button", { name: "解析をやり直す", exact: true });
+  const redoTrigger = () => page.getByRole("button", { name: "解析の実行", exact: true });
   const redoItem = async name => { await redoTrigger().click(); await page.getByRole("menuitem", { name, exact: true }).click(); };
   const separate = () => ({ click: () => redoItem("話者分離を実行"), isDisabled: () => redoTrigger().isDisabled() });
   const saves = () => page.evaluate(() => window.monBrowserFixture.calls.filter(c => c.command === "save_transcript_draft").length);

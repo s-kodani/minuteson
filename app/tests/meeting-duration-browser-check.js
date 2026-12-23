@@ -54,7 +54,8 @@ async (page, _capturePath, detailUI) => {
     results.push(`${width}px: minimum table width and readable name column`);
     // 枠はキーボードで焦点を当て、矢印キーでスクロールできる。
     check(await frame.getAttribute("tabindex") === "0" && await frame.getAttribute("role") === "region" && !!await frame.getAttribute("aria-label"), `${width}px: frame is not a labelled focusable region`);
-    await page.getByRole("searchbox", { name: "会議名を検索", exact: true }).focus();
+    // The import and select buttons follow the search box on the same row.
+    await page.locator(".meeting-search-row button").last().focus();
     await page.keyboard.press("Tab");
     check(await frame.evaluate(el => document.activeElement === el), `${width}px: Tab does not reach the scrollable frame`);
     // The loop ends as soon as the frame reaches its right edge. The bound only stops a frame that

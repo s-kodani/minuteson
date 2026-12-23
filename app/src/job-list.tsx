@@ -1,4 +1,4 @@
-import { InfoPopover } from "./info-popover";
+import { ScreenInfo } from "./screen-info";
 import { OperationProgressBar, useJobReadStatus, useProgressItems } from "./operation-progress";
 import { operationName, operationStatus, orderedProgress } from "./operation-progress-state";
 import { dataJobProgress } from "./operation-progress-state";
@@ -23,7 +23,7 @@ export function JobList({ locked, onOpenMeeting, onOpenModels, data, onOpenData,
   const run = async (action: () => Promise<unknown>) => { setError(""); try { await action(); } catch (cause) { setError(String(cause)); } };
   const ended = data?.jobs.filter(job => job.snapshot.phase === "attention") ?? [];
   return <section className="job-list" aria-label="バックグラウンドのジョブ一覧">
-    <div className="page-heading heading-with-info"><h1>ジョブ一覧</h1><InfoPopover label="ジョブ一覧">処理中・待機中の作業と、過去90日間の処理結果を確認できます。履歴はアプリを終了しても保持します。</InfoPopover></div>
+    <ScreenInfo label="ジョブ一覧">処理中・待機中の作業と、過去90日間の処理結果を確認できます。履歴はアプリを終了しても保持します。</ScreenInfo>
     <div className="job-list-tabs" role="tablist" aria-label="ジョブの表示">{(["active", "history"] as const).map(tab => <button type="button" key={tab} role="tab" id={`job-${tab}-tab`} aria-controls={`job-${tab}-panel`} aria-selected={view === tab} tabIndex={view === tab ? 0 : -1} onClick={() => setView(tab)} onKeyDown={event => {
       if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
       event.preventDefault();

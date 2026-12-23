@@ -46,7 +46,7 @@ async (page, capturePath) => {
       `${width}: count is not beside the heading`);
     // アプリの最小幅（960px）までは、注意事項があっても操作が1行に収まる。
     if (width >= 960) {
-      const last = await box(page.getByRole("button", { name: "解析をやり直す", exact: true }));
+      const last = await box(page.getByRole("button", { name: "解析の実行", exact: true }));
       check(Math.abs(last.middle - field.middle) <= 2, `${width}: header actions wrapped to a second row`);
     }
   }

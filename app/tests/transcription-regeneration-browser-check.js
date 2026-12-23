@@ -4,7 +4,7 @@ async page => {
   await page.getByRole("button",{name:"会議A",exact:true}).click();
   const edit=()=>page.getByRole("button",{name:"00:00:00の発言を編集",exact:true});
   const editor=()=>page.getByRole("textbox",{name:"00:00:00の発言",exact:true});
-  const regen=()=>page.locator(".transcript-generation-host").getByRole("button",{name:"解析をやり直す",exact:true});
+  const regen=()=>page.locator(".transcript-generation-host").getByRole("button",{name:"解析の実行",exact:true});
   const openRegen=async()=>{await regen().click();await page.getByRole("menuitem",{name:"文字起こしを再生成",exact:true}).click();};
   const dismissNotices=()=>page.evaluate(async()=>{const {toasts}=await import('/src/toast.tsx');for(const notice of toasts.getSnapshot())toasts.dismiss(notice.key,notice.id);});
   const start=async()=>{await dismissNotices();await openRegen();await page.getByRole("heading",{name:"文字起こしを再生成",exact:true}).waitFor();};

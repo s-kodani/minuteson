@@ -14,11 +14,11 @@ async(page)=>{
     for(const size of [{width:1200,height:900},{width:960,height:640}]){
       await page.setViewportSize(size);
       await banner.waitFor();
-      const shown=await workspace.boundingBox(),heading=await page.locator(".page-heading").boundingBox();
+      const shown=await workspace.boundingBox(),heading=await page.locator(".meetings-card").boundingBox();
       await page.evaluate(()=>window.appUpdateFixture.publish({state:"no_update",updateAvailable:false}));
       await banner.waitFor({state:"hidden"});
       sameRect(shown,await workspace.boundingBox(),`${platform}: banner reserves workspace area`);
-      sameRect(heading,await page.locator(".page-heading").boundingBox(),`${platform}: banner shifts page content`);
+      sameRect(heading,await page.locator(".meetings-card").boundingBox(),`${platform}: banner shifts page content`);
       await page.evaluate(status=>window.appUpdateFixture.publish(status),status);
       await banner.waitFor();
       sameRect(shown,await workspace.boundingBox(),`${platform}: showing banner resizes workspace`);
