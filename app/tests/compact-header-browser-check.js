@@ -42,7 +42,7 @@ async (page, capturePath, detailUI) => {
   const openMeeting = async () => {
     await page.getByRole("button", { name: "会議A", exact: true }).click();
     await page.getByRole("searchbox", { name: "発言を検索", exact: true }).waitFor();
-    await page.getByRole("button", { name: "話者分離を実行", exact: true }).waitFor();
+    await page.getByRole("button", { name: "解析をやり直す", exact: true }).waitFor();
     await settle();
   };
 
@@ -220,7 +220,7 @@ async (page, capturePath, detailUI) => {
   await openMeeting();
   const edit = page.getByRole("button", { name: "会議名を変更", exact: true });
   const editBox = await box(edit);
-  const titleSize = await page.locator(".meeting-detail-status h1").evaluate(element => parseFloat(getComputedStyle(element).fontSize));
+  const titleSize = await page.locator(".topbar-title h1").evaluate(element => parseFloat(getComputedStyle(element).lineHeight));
   check(editBox.width === titleSize && editBox.height === titleSize, `edit button ${editBox.width}x${editBox.height} does not match the title ${titleSize}`);
   for (const [dx, dy] of [[-15, 0], [15, 0], [0, -15], [0, 15]]) {
     check(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest("button")?.getAttribute("aria-label") === "会議名を変更", [editBox.x + editBox.width / 2 + dx, editBox.middle + dy]), `edit hit area is smaller than 32px at ${dx},${dy}`);
@@ -250,7 +250,7 @@ async (page, capturePath, detailUI) => {
   check(await count.textContent() === "1 / 2 発言", "count does not follow the search");
   await search.fill("");
   await page.setViewportSize({ width: 390, height: 844 });
-  const field = await box(search), button = await box(copy), separate = await box(page.getByRole("button", { name: "話者分離を実行", exact: true }));
+  const field = await box(search), button = await box(copy), separate = await box(page.getByRole("button", { name: "解析をやり直す", exact: true }));
   check(sameRow(field, button) && field.right <= button.x && button.x - field.right <= 9 && field.height === button.height, "narrow search left the copy button");
   check(field.bottom <= separate.y && separate.right <= 390, "narrow actions are not below the search row");
   check(besideTitle(await box(count), await box(titleHeading)), "narrow count left the heading");

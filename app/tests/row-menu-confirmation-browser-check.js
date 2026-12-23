@@ -26,7 +26,7 @@ async (page, capturePath, detailUI) => {
   await detailTrigger.click();await detailMenu.getByRole("menuitem",{name:"既存会議の音声だけを削除",exact:true}).click();await modal.waitFor();
   await modal.getByRole("button",{name:"削除",exact:true}).click();
   await page.waitForFunction(()=>window.audioDeletionFixture.deleted===1);await modal.waitFor({state:"hidden"});
-  check(await page.getByRole("tab",{name:"文字起こし",exact:true}).isVisible()&&await page.locator(".meeting-title-row h1").innerText()==="既存会議","audio deletion left the meeting detail");
+  check(await page.getByRole("tab",{name:"文字起こし",exact:true}).isVisible()&&await page.locator(".topbar-title h1").innerText()==="既存会議","audio deletion left the meeting detail");
   check(await page.evaluate(()=>window.dataFixture.calls.filter(c=>c.command==="start_data_operation").length)===1,"audio deletion sent duplicate requests");
   results.push("detail audio deletion preserves the meeting detail after cancellation and confirmed deletion");
   return { passed: results.length, results };

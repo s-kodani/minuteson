@@ -118,7 +118,7 @@ async page => {
     await page.setViewportSize({ width, height }); await show({ key: "geometry", level: "error", message: "保存に失敗しました。" });
     for (const theme of ["light", "dark"]) {
       await page.evaluate(t => { document.documentElement.dataset.theme = t; document.querySelector(".content").scrollTop = 600; }, theme);
-      await page.waitForFunction(() => { const card = document.querySelector('.toast-card'), r = card?.getBoundingClientRect(); return r && r.top >= 76 && card.closest('[data-sonner-toast]').dataset.mounted === 'true'; });
+      await page.waitForFunction(() => { const card = document.querySelector('.toast-card'), r = card?.getBoundingClientRect(); return r && r.top >= document.querySelector('.topbar').getBoundingClientRect().bottom && card.closest('[data-sonner-toast]').dataset.mounted === 'true'; });
       const geometry = await host.locator('.toast-card').evaluate(e => { const r = e.getBoundingClientRect(), h = document.querySelector(".topbar").getBoundingClientRect(), p = document.querySelector(".toast-fixture-player").getBoundingClientRect(); return { x: r.x, right: r.right, y: r.y, bottom: r.bottom, headerBottom: h.bottom, playerTop: p.top, scroll: document.querySelector(".content").scrollTop, width: e.scrollWidth, clientWidth: e.clientWidth }; });
       check(geometry.x >= 64 && geometry.right <= width && geometry.y >= geometry.headerBottom && geometry.bottom <= geometry.playerTop && geometry.width <= geometry.clientWidth + 1 && geometry.scroll > 0, `notification overlaps fixed UI or overflows: ${JSON.stringify(geometry)}`);
       await page.screenshot({ path: `toast-${theme}-${width}.png` });

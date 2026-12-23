@@ -131,7 +131,7 @@ async (page,capturePath,detailUI)=>{
     await page.screenshot({path:`recording-preparation-${theme}-${width}-top.png`});
   }
   results.push("preparation fills shared content width and primary start fits both themes at 1280/960/360px without nested tools clipping");
-  await page.locator(".screen-navigation").getByRole("button",{name:"会議一覧",exact:true}).click();
+  await page.locator(".sidebar").getByRole("button",{name:"会議一覧",exact:true}).click();
   check(await page.locator('.nav-item[aria-current="page"]').getAttribute("aria-label")==="会議一覧"&&await count("start_recording")===0,"back did not return to list or began capture");
   results.push("back returns to meeting list without creating an unused draft or capture");
   return {passed:results.length,results};

@@ -4,9 +4,10 @@ async page => {
   await page.getByRole("button",{name:"会議A",exact:true}).click();
   const edit=()=>page.getByRole("button",{name:"00:00:00の発言を編集",exact:true});
   const editor=()=>page.getByRole("textbox",{name:"00:00:00の発言",exact:true});
-  const regen=()=>page.locator(".transcript-generation-host button").filter({hasText:"文字起こしを再生成"});
+  const regen=()=>page.locator(".transcript-generation-host").getByRole("button",{name:"解析をやり直す",exact:true});
+  const openRegen=async()=>{await regen().click();await page.getByRole("menuitem",{name:"文字起こしを再生成",exact:true}).click();};
   const dismissNotices=()=>page.evaluate(async()=>{const {toasts}=await import('/src/toast.tsx');for(const notice of toasts.getSnapshot())toasts.dismiss(notice.key,notice.id);});
-  const start=async()=>{await dismissNotices();await regen().click();await page.getByRole("heading",{name:"文字起こしを再生成",exact:true}).waitFor();};
+  const start=async()=>{await dismissNotices();await openRegen();await page.getByRole("heading",{name:"文字起こしを再生成",exact:true}).waitFor();};
   await regen().waitFor();
   check(await page.getByRole("tabpanel",{name:"文字起こし",exact:true}).getByRole("button",{name:"文字起こしを生成",exact:true}).count()===0,"existing text was treated as an initial transcription");
 
@@ -94,7 +95,7 @@ async page => {
   check(await page.getByRole("alert").filter({hasText:"模擬再生成受付応答喪失"}).count()===1,"admission failure was duplicated");
 
   await page.evaluate(()=>{window.monBrowserFixture.regenerationReadFail=false;});
-  await dismissNotices();await regen().click();
+  await dismissNotices();await openRegen();
   await page.waitForFunction(()=>!document.querySelector('.nav-item[aria-label="設定"]')?.disabled);
   check(await page.evaluate(()=>window.monBrowserFixture.calls.filter(c=>c.command==="regenerate_transcription").length)===unknownBefore+1,"unreadable acceptance minted or resent generation");
   results.push("unknown acceptance retains the original request; recovered readback proves acceptance without a second start");

@@ -16,10 +16,12 @@ async page => {
       }
     }, separated);
     await page.getByRole("button", { name: "会議A", exact: true }).click();
-    await page.getByRole("button", { name: "話者分離を実行", exact: true }).waitFor();
+    await page.getByRole("button", { name: "解析をやり直す", exact: true }).waitFor();
   };
   const panel = () => page.getByRole("tabpanel", { name: "文字起こし", exact: true });
-  const separate = () => page.getByRole("button", { name: "話者分離を実行", exact: true });
+  const redoTrigger = () => page.getByRole("button", { name: "解析をやり直す", exact: true });
+  const redoItem = async name => { await redoTrigger().click(); await page.getByRole("menuitem", { name, exact: true }).click(); };
+  const separate = () => ({ click: () => redoItem("話者分離を実行"), isDisabled: () => redoTrigger().isDisabled() });
   const saves = () => page.evaluate(() => window.monBrowserFixture.calls.filter(c => c.command === "save_transcript_draft").length);
   const dialog = name => page.getByRole("dialog", { name, exact: true });
 
@@ -74,7 +76,7 @@ async page => {
   check(await page.evaluate(() => window.monBrowserFixture.copiedText) === "[00:00:00] 佐藤：次の点検日は来週です。\n[00:00:20] はい、確認します。", "copy added an unknown speaker");
   results.push("copy names only the speakers set by hand");
 
-  await page.getByRole("button", { name: "文字起こしを再生成", exact: true }).click();
+  await redoItem("文字起こしを再生成");
   let regeneration = dialog("文字起こしを再生成");
   check(!(await regeneration.textContent()).includes("割り当て直します"), "unseparated regeneration promised reassignment");
   check(await regeneration.getByRole("radiogroup").count() === 0, "regeneration still asks for a speaker count");
@@ -145,7 +147,7 @@ async page => {
   check((await redo.textContent()).includes("話者名は新しい話者に引き継ぎません"), "replacement effect is not explained");
   await page.keyboard.press("Escape");
   await redo.waitFor({ state: "hidden" });
-  await page.getByRole("button", { name: "文字起こしを再生成", exact: true }).click();
+  await redoItem("文字起こしを再生成");
   regeneration = dialog("文字起こしを再生成");
   check((await regeneration.textContent()).includes("保存済みの話者の区間と名前で割り当て直します"), "separated regeneration hides reassignment");
   results.push("separated meetings keep the speaker list and confirm replacement");

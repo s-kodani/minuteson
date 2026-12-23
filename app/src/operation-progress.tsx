@@ -94,7 +94,9 @@ function FloatingOperationProgress({ progress, count, onOpenJobs }: { progress: 
     const bell = header.querySelector<HTMLElement>(".header-notification-button");
     const measure = () => {
       const gap = parseFloat(getComputedStyle(card).getPropertyValue("--floating-progress-gap")) || 12;
-      const columnBounds = column.getBoundingClientRect();
+      // 位置の基準は本文のパネルの枠線の内側。
+      const outer = column.getBoundingClientRect();
+      const columnBounds = { top: outer.top + column.clientTop, right: outer.left + column.clientLeft + column.clientWidth, width: column.clientWidth };
       card.style.top = `${header.getBoundingClientRect().bottom - columnBounds.top + gap}px`;
       card.style.setProperty("--floating-progress-column-width", `${columnBounds.width}px`);
       if (bell) {

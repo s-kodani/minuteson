@@ -6,7 +6,8 @@ async (page,capturePath) => {
   const dialog=()=>page.locator("dialog[open]");
   const meetings=()=>page.locator(".sidebar").getByRole("button",{name:"会議一覧",exact:true});
   const open=async()=>{await page.getByRole("button",{name:"議事録UI確認",exact:true}).click();await page.getByRole("tab",{name:"議事録",exact:true}).click();await panel().getByRole("button",{name:"議事録を編集",exact:true}).waitFor();};
-  const generate=()=>panel().getByRole("button",{name:"議事録を生成",exact:true}).click();
+  // 通知は右上に重なるので、利用者と同じく閉じてから押す。
+  const generate=async()=>{await page.evaluate(async()=>{const {toasts}=await import('/src/toast.tsx');for(const notice of toasts.getSnapshot())toasts.dismiss(notice.key,notice.id);});await panel().getByRole("button",{name:"議事録を生成",exact:true}).click();};
   const dismiss=async()=>{await dialog().locator(":scope > .common-modal-dismiss-row > [data-dialog-cancel]").click();};
   await page.setViewportSize({width:1280,height:820});
   await page.getByRole("button",{name:"議事録UI確認",exact:true}).click();

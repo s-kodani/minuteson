@@ -1,9 +1,7 @@
 import { lazy, useState, type ComponentProps, type FormEvent, type ReactNode, type RefObject } from "react";
-import { IconButton } from "../action-icon";
 import { CommonModal } from "../common-modal";
 import { MeetingTagsInline } from "../meeting-tags";
 import type { TagCount } from "../meeting-tags-state";
-import { RowMenu } from "../row-menu";
 import type { useSavedNavigation } from "../saved-navigation";
 import { IssueNotice } from "../toast";
 import { DeferredPanel } from "./deferred-panel";
@@ -77,24 +75,35 @@ export function MeetingEditorShell({
 }
 
 export interface MeetingEditorHeaderProps {
-  meeting: { id: string; title: string; createdAt: number };
+  meeting: { id: string; createdAt: number };
+  durationUs: number | null;
   meetingError: string;
   activeTab: DetailTab;
   navigationLocked: boolean;
   onSwitchTab: (tab: DetailTab) => void;
-  rename: { opener: RefObject<HTMLButtonElement | null>; locked: boolean; open: () => void };
-  menu: { content: ReactNode; onOpenChange: (open: boolean) => void };
   tags: { attached: readonly string[]; registry: readonly TagCount[]; locked: boolean };
 }
 
-export function MeetingEditorHeader({ meeting, meetingError, activeTab, navigationLocked, onSwitchTab, rename, menu, tags }: MeetingEditorHeaderProps) {
+const createdFormat = new Intl.DateTimeFormat("ja-JP", { year: "numeric", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit" });
+
+/** 会議詳細の情報の行の長さ。1分未満は秒、1時間未満は分、それ以上は時間と分で表す（端数は切り捨て）。 */
+export function meetingLengthText(durationUs: number | null): string | null {
+  if (durationUs == null || !Number.isSafeInteger(durationUs) || durationUs < 0) return null;
+  const seconds = Math.floor(durationUs / 1_000_000), minutes = Math.floor(seconds / 60), hours = Math.floor(minutes / 60);
+  if (minutes < 1) return `${seconds}秒`;
+  if (hours < 1) return `${minutes}分`;
+  return minutes % 60 ? `${hours}時間${minutes % 60}分` : `${hours}時間`;
+}
+
+export function MeetingEditorHeader({ meeting, durationUs, meetingError, activeTab, navigationLocked, onSwitchTab, tags }: MeetingEditorHeaderProps) {
+  const length = meetingLengthText(durationUs);
   return <>
     <div className="meeting-detail-status">
-      <div><div className="meeting-title-row">
-        <h1 title={meeting.title}>{meeting.title}</h1>
-        <IconButton ref={rename.opener} label="会議名を変更" icon="edit" disabled={rename.locked} onClick={rename.open} />
-      </div><div className="lead meeting-detail-meta"><p>作成 {new Date(meeting.createdAt).toLocaleString("ja-JP")}</p>
-        <MeetingTagsInline meetingId={meeting.id} attached={tags.attached} registry={tags.registry} locked={tags.locked} /></div></div>
+      <div className="meeting-detail-meta">
+        <time dateTime={new Date(meeting.createdAt).toISOString()}>{createdFormat.format(meeting.createdAt)}</time>
+        {length && <span>{length}</span>}
+        <MeetingTagsInline meetingId={meeting.id} attached={tags.attached} registry={tags.registry} locked={tags.locked} />
+      </div>
       <IssueNotice scope="main" type="meeting-operation" label="会議の操作" message={meetingError} />
     </div>
     <div className="meeting-detail-navigation">
@@ -107,7 +116,6 @@ export function MeetingEditorHeader({ meeting, meetingError, activeTab, navigati
             if (target) { event.preventDefault(); document.getElementById(`meeting-tab-${target}`)?.focus(); }
           }}>{tab === "transcript" ? "文字起こし" : "議事録"}</button>)}
       </div>
-      <div className="meeting-detail-actions"><RowMenu label="会議の操作" key={meeting.id} disabled={navigationLocked} onOpenChange={menu.onOpenChange}>{menu.content}</RowMenu></div>
     </div>
   </>;
 }

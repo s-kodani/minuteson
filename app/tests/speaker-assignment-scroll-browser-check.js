@@ -34,15 +34,18 @@ async page => {
       list.scrollTop+=e.getBoundingClientRect().top-list.getBoundingClientRect().top+1;
     });
     if(virtual)await paint();
-    const anchor=await list.evaluate((list,scenario)=>{
-      const top=list.getBoundingClientRect().top;
+    // 上端の余白（scroll-padding）にわずかに残る行は、読んでいる行とみなさない。
+    const measureAnchor=()=>list.evaluate((list,scenario)=>{
+      const top=list.getBoundingClientRect().top,edge=top+(parseFloat(getComputedStyle(list).scrollPaddingTop)||0);
       const rows=[...list.querySelectorAll(".utterance-row")];
-      const index=rows.findIndex(row=>row.getBoundingClientRect().bottom>top);
+      const index=rows.findIndex(row=>row.getBoundingClientRect().bottom>edge);
       const row=rows[index+(scenario==="filtered-top"?1:0)];
       return {label:row.getAttribute("aria-label"),offset:row.getBoundingClientRect().top-top,scroll:list.scrollTop};
     },scenario);
-    check(anchor.scroll>1000,"fixture did not scroll into the meeting");
+    check((await measureAnchor()).scroll>1000,"fixture did not scroll into the meeting");
     await row.locator(".options-modal-trigger").click();
+    // 操作ボタンを押すと、上端の余白に合わせて一覧がわずかに動くことがある。開いた後の位置を基準にする。
+    const anchor=await measureAnchor();
     const dialog=page.getByRole("dialog",{name:/の発言の話者を変更|の話者を変更/});
     await dialog.getByRole("checkbox",{name:"田中",exact:true}).uncheck();
     if(!scenario.includes("uncheck"))await dialog.getByRole("checkbox",{name:"佐藤",exact:true}).check();

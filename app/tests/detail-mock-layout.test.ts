@@ -12,13 +12,13 @@ test("meeting title precedes tabs and all fixed chrome participates in dock sizi
   assert.match(main, /heading\?\.getBoundingClientRect\(\)\.height/);
   assert.match(main, /querySelectorAll<HTMLElement>\("\.meeting-detail-status,\.meeting-detail-navigation"\)/);
 });
-test("meeting actions align with tabs in normal flow and wrapped navigation is measured", () => {
+test("meeting actions sit in the header beside notifications and wrapped navigation is measured", () => {
   const main=source("main.tsx"), css=source("prototype-alignment.css");
-  assert.match(source("main-shells/meeting-editor-shell.tsx"),/className="meeting-detail-actions"><RowMenu/);
+  assert.match(main,/\{detail && <RowMenu label="会議の操作"[^\n]*<NotificationPopover/);
+  assert.doesNotMatch(source("main-shells/meeting-editor-shell.tsx"),/RowMenu|meeting-detail-actions/);
   assert.match(main,/navigation\?\.getBoundingClientRect\(\)\.height/);
   assert.match(css,/\.meeting-detail-navigation \{[^}]*align-items:center; flex-wrap:wrap; gap:8px 16px;/);
   assert.match(css,/\.meeting-detail-navigation>\.meeting-detail-tabs \{ flex:1 1 162px;/);
-  assert.match(css,/\.meeting-detail-actions \{ display:flex; align-items:center;/);
   assert.match(css,/\.meeting-workspace-tools \{ position:static; \}/);
   assert.doesNotMatch(css,/\.meeting-workspace-tools \{[^}]*position:absolute/);
 });

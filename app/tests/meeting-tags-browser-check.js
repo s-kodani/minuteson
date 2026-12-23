@@ -103,10 +103,10 @@ async (page,capturePath,detailUI)=>{
 
   // 会議詳細：作成日時の右に、タグ・「×」・「＋」。
   await page.locator(".meeting-name").filter({hasText:"定例会議"}).click();
-  await page.locator(".meeting-title-row h1").waitFor();
+  await page.locator(".topbar-title h1").waitFor();
   const meta=page.locator(".meeting-detail-meta");
-  check((await meta.innerText()).includes("作成"),"detail created-at line missing");
-  const heading=await meta.locator("p").boundingBox(),inline=await meta.locator(".meeting-tags-inline").boundingBox();
+  check(/\d+年\d+月\d+日 \d{2}:\d{2}/.test(await meta.locator("time").innerText()),"detail created-at line missing");
+  const heading=await meta.locator("time").boundingBox(),inline=await meta.locator(".meeting-tags-inline").boundingBox();
   check(inline.x>=heading.x+heading.width-1&&Math.abs((inline.y+inline.height/2)-(heading.y+heading.height/2))<heading.height,"tags are not to the right of the created-at text");
   check((await names(meta)).join()==="プロジェクトA,定例","detail tags mismatch");
   const add=page.getByRole("button",{name:"タグを追加",exact:true});
@@ -125,7 +125,7 @@ async (page,capturePath,detailUI)=>{
   await popover.waitFor({state:"hidden"});
   check(await page.evaluate(()=>document.activeElement?.getAttribute("aria-label"))==="タグを追加","Escape must return focus to the plus button");
   await add.click();await popover.waitFor();
-  await page.locator(".meeting-title-row h1").click();
+  await page.locator(".topbar-title h1").click();
   await popover.waitFor({state:"hidden"});
   await meta.getByRole("button",{name:"タグ「詳細で作る」を外す",exact:true}).focus();
   await page.keyboard.press("Enter");
@@ -174,7 +174,7 @@ async (page,capturePath,detailUI)=>{
   const hover=title=>row(title).locator("td").nth(2).hover();
   const rest=async()=>{await page.mouse.move(1200,10);await page.evaluate(()=>document.activeElement?.blur());};
   const announced=page.locator(".meetings-card > p.sr-only[role=status]");
-  const openedDetail=()=>page.locator(".meeting-title-row").count();
+  const openedDetail=()=>page.locator(".topbar-title").count();
   const waitFocus=locator=>locator.evaluate(element=>new Promise((resolve,reject)=>{let left=100;const poll=()=>element===document.activeElement?resolve():--left?setTimeout(poll,20):reject(Error("focus did not arrive: "+document.activeElement?.outerHTML.slice(0,120)));poll();}));
 
   // macOS の WebKit は、素の Tab ではボタンに移らない。
