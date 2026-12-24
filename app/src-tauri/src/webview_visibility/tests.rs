@@ -23,6 +23,8 @@ struct Fake {
     playing: Cell<bool>,
     audio_readable: Cell<bool>,
     requests: RefCell<Vec<Request>>,
+    /// 外から出された画面の記録をそろえる処理が呼ばれた回数。
+    aligned: Cell<u32>,
 }
 impl Fake {
     fn asked(&self, request: Request) -> bool {
@@ -126,8 +128,16 @@ fn fixture_after(delay: Duration) -> (Window, Rc<Fake>) {
         playing: Cell::new(false),
         audio_readable: Cell::new(true),
         requests: RefCell::new(Vec::new()),
+        aligned: Cell::new(0),
     });
-    unsafe { attach(hwnd, view.clone(), delay.as_millis() as u32) }.unwrap();
+    // 弱い参照にして、ウィンドウが壊れたときに表示先が解放されることを妨げない。
+    let counted = Rc::downgrade(&view);
+    let align = Rc::new(move || {
+        if let Some(view) = counted.upgrade() {
+            view.aligned.set(view.aligned.get() + 1);
+        }
+    });
+    unsafe { attach(hwnd, view.clone(), delay.as_millis() as u32, align) }.unwrap();
     (window, view)
 }
 
@@ -210,6 +220,63 @@ fn a_show_queued_from_outside_the_window_thread_brings_the_view_back() {
     .unwrap();
     pump();
     assert!(view.visible.get());
+}
+
+#[test]
+fn the_record_is_aligned_once_each_time_a_hidden_window_comes_back() {
+    let (window, view) = fixture();
+    assert_eq!(view.aligned.get(), 0, "attaching is not a comeback");
+    // 隠れる、最小化する、動かす、大きさを変える、のどれでも呼ばない。
+    for command in [SW_HIDE, SW_SHOWMINNOACTIVE] {
+        window.show(command);
+        assert_eq!(view.aligned.get(), 0, "ShowWindow({command})");
+    }
+    for (command, expected) in [
+        (SW_SHOWNOACTIVATE, 1),
+        (SW_SHOWMINNOACTIVE, 1),
+        (SW_RESTORE, 2),
+        (SW_HIDE, 2),
+        (SW_SHOWNOACTIVATE, 3),
+    ] {
+        window.show(command);
+        assert_eq!(view.aligned.get(), expected, "ShowWindow({command})");
+    }
+    // 画面にある間の位置や大きさの変更では、呼び直さない。そろえる処理が起こす通知も同じ。
+    for (x, width) in [(-19000, 300), (-19000, 320), (-18000, 340)] {
+        unsafe {
+            SetWindowPos(
+                window.0,
+                std::ptr::null_mut(),
+                x,
+                -20000,
+                width,
+                200,
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            )
+        };
+        pump();
+    }
+    unsafe { reconcile_window(window.0) };
+    assert_eq!(
+        view.aligned.get(),
+        3,
+        "moving or resizing is not a comeback"
+    );
+}
+
+#[test]
+fn a_show_queued_from_outside_aligns_the_record_after_the_message_is_handled() {
+    let (window, view) = fixture();
+    window.show(SW_HIDE);
+    let hwnd = window.0 as usize;
+    std::thread::spawn(move || unsafe {
+        ShowWindowAsync(hwnd as HWND, SW_SHOWNOACTIVATE);
+    })
+    .join()
+    .unwrap();
+    assert_eq!(view.aligned.get(), 0);
+    pump();
+    assert_eq!(view.aligned.get(), 1);
 }
 
 #[test]
