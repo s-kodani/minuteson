@@ -22,6 +22,90 @@ fn windows_five_second_clock_anomalies_validate_and_release_audio() {
     windows_synthetic_capture_case("--synthetic-clock-cases");
 }
 
+/// 5秒のまねの音声のテストが保存フレーム数の不足で失敗したとき、その原因を次の実行で
+/// 切り分けられるように、ヘルパーの保存結果の要点を文字列にする（#409）。
+/// 500 パケットに届く前に止まったのか（observedPackets が少ない）、届いたが窓の外に
+/// 出て捨てられたのか（observedPackets が 500 で savedFrames が足りない）、
+/// 時計が張り替わったのか（hostClockRebases・anomalies）、ヘルパー自身の遅さ
+/// （経過時間）を見分けられる。期待値の判定には使わない。
+#[cfg(all(test, windows))]
+pub(super) fn helper_report(
+    directory: &TestDirectory,
+    elapsed: std::time::Duration,
+    exit: &str,
+    stderr: &str,
+) -> String {
+    use serde_json::Value;
+    // パケット1件の要点だけ。全項目は capture-clock.json にあるが、失敗の文面は短く保つ。
+    fn summary(value: &Value) -> String {
+        [
+            "packet",
+            "reason",
+            "source",
+            "arrivalQpc100ns",
+            "rawQpc100ns",
+            "mappedStart100ns",
+            "mappedEnd100ns",
+            "selectedFrames",
+            "skippedFrames",
+            "frontierAdjustment100ns",
+            "hostClockAdjustment100ns",
+        ]
+        .iter()
+        .map(|key| format!("{key}={}", value[*key]))
+        .collect::<Vec<_>>()
+        .join(" ")
+    }
+    let read = |name: &str| -> Value {
+        directory
+            .open(name, 512 * 1024)
+            .and_then(|file| serde_json::from_reader(file).map_err(|e| e.to_string()))
+            .unwrap_or_else(|e| Value::String(format!("読めません: {e}")))
+    };
+    let manifest = read("manifest.json");
+    let clock = read("capture-clock.json");
+    let mut report = format!(
+        "\nヘルパーの診断（#409）: 起動から確認まで {} ms、終了 {exit}、stderr {stderr:?}\n\
+         manifest: state={} captureEnd={} captureTest={}\ncapture-clock: state={} error={}\n",
+        elapsed.as_millis(),
+        manifest["state"],
+        manifest["captureEnd"],
+        manifest["captureTest"],
+        clock["state"],
+        clock["error"],
+    );
+    for lane in ["microphone", "system"] {
+        let (track, diagnostic) = (&manifest[lane], &clock[lane]);
+        report += &format!(
+            "{lane}: frames={} callbackCount={} observedPackets={} savedFrames={} \
+             hostClockRebases={} maxHostClockAdjustment100ns={} wavFrontierRebases={} \
+             estimatedPackets={} holeCount={} converterRestarts={} referenceSource={}\n",
+            track["frames"],
+            track["callbackCount"],
+            diagnostic["observedPackets"],
+            diagnostic["savedFrames"],
+            diagnostic["hostClockRebases"],
+            diagnostic["maxHostClockAdjustment100ns"],
+            diagnostic["wavFrontierRebases"],
+            diagnostic["estimatedPackets"],
+            diagnostic["holeCount"],
+            diagnostic["converterRestarts"],
+            diagnostic["referenceSource"],
+        );
+        if let Some(events) = diagnostic["firstAnomalies"].as_array() {
+            for event in events.iter().take(3) {
+                report += &format!("  anomaly: {}\n", summary(event));
+            }
+        }
+        if let Some(recent) = diagnostic["recentPackets"].as_array() {
+            for item in recent.iter().rev().take(2).rev() {
+                report += &format!("  recent: {}\n", summary(item));
+            }
+        }
+    }
+    report
+}
+
 #[cfg(all(test, windows))]
 fn windows_synthetic_capture_case(scenario: &str) {
     let directory = TestDirectory::new().unwrap();
@@ -40,6 +124,7 @@ fn windows_synthetic_capture_case(scenario: &str) {
     };
     let binary = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../probes/windows-capture/build/Release/mon-windows-capture.exe");
+    let spawned = std::time::Instant::now();
     let child = super::command(&binary, &directory.path, &request)
         .unwrap()
         .arg("--synthetic")
@@ -106,7 +191,17 @@ fn windows_synthetic_capture_case(scenario: &str) {
                 .unwrap();
         for lane in ["microphone", "system"] {
             assert_eq!(raw[lane]["clockBoundaryAdjustments"], 0);
-            assert_eq!(raw[lane]["frames"], 80_000);
+            assert_eq!(
+                raw[lane]["frames"],
+                80_000,
+                "{lane} の保存フレーム数が不足しています{}",
+                helper_report(
+                    &directory,
+                    spawned.elapsed(),
+                    &format!("{:?}", child.exited()),
+                    &child.failure_detail().unwrap_or_default(),
+                )
+            );
             assert_eq!(diagnostic[lane]["savedFrames"], 240_000);
             assert_eq!(diagnostic[lane]["estimatedPackets"], 499);
             assert_eq!(

@@ -374,19 +374,32 @@ mod tests {
         .unwrap();
         let mut command = crate::capture_test::with_lease(command, &directory).unwrap();
         command.arg("--synthetic").stderr(Stdio::piped());
+        let spawned = std::time::Instant::now();
         let child = command.spawn().unwrap();
         drop(command);
         let output = child.wait_with_output().unwrap();
+        let elapsed = spawned.elapsed();
         assert!(
             output.status.success(),
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
+        // 保存フレーム数が足りないときだけ、ヘルパーの保存結果の要点を失敗に添える（#409）。
+        let report = || {
+            crate::capture_test::files::helper_report(
+                &directory,
+                elapsed,
+                &format!("{:?}", output.status),
+                &String::from_utf8_lossy(&output.stderr),
+            )
+        };
         let audio = crate::capture_test::files::verify(&directory, &request, &|| false).unwrap();
         let system = &audio.system.as_ref().unwrap().info;
         assert_eq!(
             (system.frames, system.sample_rate, system.channels),
-            (80_000, 16_000, 1)
+            (80_000, 16_000, 1),
+            "system の保存フレーム数が不足しています{}",
+            report()
         );
         if scenario == "system-only" {
             assert!(audio.microphone.is_none());
@@ -399,7 +412,9 @@ mod tests {
                     .playback(&directory, "system", &|| false)
                     .unwrap()
                     .total_frames(),
-                80_000
+                80_000,
+                "system の再生フレーム数が不足しています{}",
+                report()
             );
         } else {
             let microphone = &audio.microphone.as_ref().unwrap().info;
@@ -409,7 +424,9 @@ mod tests {
                     microphone.sample_rate,
                     microphone.channels
                 ),
-                (80_000, 16_000, 1)
+                (80_000, 16_000, 1),
+                "microphone の保存フレーム数が不足しています{}",
+                report()
             );
         }
         directory.cleanup().unwrap();
