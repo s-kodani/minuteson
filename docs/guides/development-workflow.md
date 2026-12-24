@@ -62,17 +62,25 @@ Rust 1.100系では、Windowsの録音ヘルパーがRustの静的ライブラ�
 2. `.github/workflows/`で`dtolnay/rust-toolchain`を使う箇所の`toolchain`を同じ版へ揃え、入力を受け取るActionの固定コミットを確認します。`rust-toolchain.toml`はワークフローの指定より優先されるため、片方だけを変えると指定と実際の版が食い違います。[設定の一致を確かめるテスト](../../tests/test_mon_rust_toolchain.py)で検出できます。
 3. この節の固定版と互換性の記述を更新します。
 
-## 静的解析（clippy・ESLint・ruff）
+## 静的解析（clippy・ESLint・ruff・swift format）
 
-Rust・TypeScript・Pythonに、各言語の標準の静的解析を入れています。警告はすべて失敗として扱います。警告を残したままマージしません。
+Rust・TypeScript・Python・Swiftに、各言語の標準の静的解析を入れています。警告はすべて失敗として扱います。警告を残したままマージしません。
 
 | 言語 | ツール | 版の固定 | 設定 | 手元での実行 | CIでの実行 |
 | --- | --- | --- | --- | --- | --- |
 | Rust | clippy | [`rust-toolchain.toml`](../../rust-toolchain.toml)の`components`（Rustの版と同じ） | [`Cargo.toml`](../../Cargo.toml)の`[workspace.lints.clippy]` | `make lint-rust` | `native`ジョブの`Rust lint (clippy)`と`Rust lint (clippy, product build)`（WindowsとmacOSの両方） |
 | TypeScript | ESLint（`@eslint/js`と`typescript-eslint`の推奨設定） | [`app/package.json`](../../app/package.json)の`devDependencies`（範囲指定なし）と`package-lock.json` | [`app/eslint.config.mjs`](../../app/eslint.config.mjs) | `make lint-app`（`npm --prefix app run lint`） | `browser`ジョブの`Frontend lint, tests and build` |
 | Python | ruff | [`tools/requirements-lint.txt`](../../tools/requirements-lint.txt)（版とハッシュ） | [`ruff.toml`](../../ruff.toml) | `make lint-python` | `python`ジョブの`Python lint (ruff)` |
+| Swift（macOSの録音ヘルパー） | `swift format lint --strict`（Xcode同梱の`swift-format`） | CIの`macos-15`が選ぶXcodeの版（Swift 6.2以上の最初のもの）。手元はインストール済みのXcode | 既定の規則（設定ファイルなし） | `make lint`の最後の行（`cd probes/macos-capture && swift format lint --strict -r Sources Tests Package.swift`） | `native`ジョブのmacOSの`macOS Swift compiler and capture regression tests`ステップ（ビルドの前） |
 
-`make lint`は3つをまとめて実行します。
+`make lint`は、上の4つに加えて、次の2つを実行します。
+
+| 検査 | 手元での実行 | CIでの実行 |
+| --- | --- | --- |
+| `plutil -lint`（`probes/macos-capture`の`Info.plist`と`PrivacyInfo.xcprivacy`） | `make lint`の`plutil -lint`の2行 | `native`ジョブのmacOSの`macOS Swift compiler and capture regression tests`ステップ（`swift format`の前に実行） |
+| `python3 tools/mon_eval.py validate`（評価の設定） | `make lint`の`mon_eval.py validate`の行 | `python`ジョブの`Evaluation configuration validation`（ruffの後）。警告（機器・データセットが未用意など）は失敗にせず、エラーだけが失敗です |
+
+Swiftの整形とplistの検査は、`native`ジョブの実行条件に従います。Swiftやplistを含む`probes/`・`crates/`・`app/src-tauri/`の変更は`native`が動く対象で、`CI gate`が`native`の成功を必須にしているため、指摘があるとPRのCIが失敗します。`updater`だけの実行（更新の検証ツールのみの変更）では、Swiftのステップごと動きません。`plutil`はmacOSにしかないため、Linuxのジョブには入れていません。ビルドの前に動かすので、指摘があればビルドとテストを待たずに失敗します。
 
 Rustの[`clippy.toml`](../../clippy.toml)は、ファイルのChangeTime（`ctime`）を読む関数を`disallowed-methods`で禁止します。ChangeTimeは内容を変えない操作でも進むため、変更の判定に使いません（[判定の方針](../spec/storage.md)）。ChangeTimeだけを進めたファイルを作るテスト用の道具（`mon-native`の`change_time`）のように、どうしても必要な箇所だけ、理由を添えた局所の`allow`にします。
 
@@ -91,6 +99,11 @@ npm --prefix app run lint
 # Python: ハッシュを照合して導入します（仮想環境を推奨）。
 python3 -m pip install -r tools/requirements-lint.txt
 ruff check tools tests
+
+# Swift・plist・評価設定（macOS。Xcode の swift-format を使います）。
+cd probes/macos-capture && swift format lint --strict -r Sources Tests Package.swift && cd ../..
+plutil -lint probes/macos-capture/Info.plist probes/macos-capture/PrivacyInfo.xcprivacy
+python3 tools/mon_eval.py validate
 ```
 
 警告が出たら、コードを直します。直せない例外は、規則ごと外さずに、理由を添えた局所の除外にします。
@@ -101,6 +114,7 @@ ruff check tools tests
 - **Rustの除外の書き方**：`allow`は、その項目に付けます。WindowsとmacOSでは`cfg`が異なるため、片方のOSだけで出る警告があります。**警告を消すために、`cfg(test)`・`test-support`・OS別のコードを削除しません。** 別の構成で使われているimportやコードは、理由を添えた`#[allow(...)]`か、`#[cfg_attr(windows, allow(...))]`のように片方のOSだけの除外にします。試験用（`test`・`test-support`）でだけ使う項目は、製品の構成では未使用になります。`#[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]`のように、製品の構成だけの除外にします。型の幅がOSで違う値（例：`libc::S_IFMT`）のキャストは、一方で不要に見えても残して、`#[allow(clippy::unnecessary_cast)]`で除外します。`mon-capture-ffi`だけは、`missing_safety_doc`を対象外にしています。関数ごとの`# Safety`を足すと、生成するCヘッダー`include/mon_capture.h`と、それを使うSwiftの入力が変わるためです。
 - **TypeScript**：`@eslint/js`と`typescript-eslint`の`recommended`です。次の調整だけを加えています。テストは`any`を許し、`tests/**/*.js`のブラウザー用の断片は式文として評価されるため`no-unused-expressions`を外します。`src/**`は入力検証で制御文字を拒否する正規表現があるため`no-control-regex`を外します。先頭が`_`の未使用の変数・引数は、`tsc`の`noUnusedParameters`と同じく意図した無視とします。
 - **Python**：`E4`・`E7`・`E9`・`F`（従来の既定）と、flake8-bugbearの`B`です。1行に複数の文を書く`E701`・`E702`（このリポジトリの書き方）と、`zip`の`strict`を求める`B905`は対象外です。`sys.path`を調整してからimportするテストは、`ruff.toml`の`per-file-ignores`で`E402`をファイル単位で外しています。構文エラーも`E9`で検出するため、`python3 -m compileall`は使いません。
+- **Swift**：`swift-format`の既定の規則で、`--strict`により指摘（警告）をすべて失敗にします。設定ファイル（`.swift-format`）は置いていません。`swift-format`はXcodeに同梱され、版を単独では固定できません。CIでは`macos-15`のランナーが選ぶXcode（Swift 6.2以上の最初のもの）の版、手元ではインストール済みのXcodeの版で動くため、Xcodeの版が変わると指摘が増減することがあります。その場合は、版の差による指摘を直してから、ランナーのXcodeの更新を取り込みます。
 
 ### 版の更新
 
