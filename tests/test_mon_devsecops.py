@@ -309,6 +309,32 @@ class DesktopWorkflowTests(unittest.TestCase):
             self.assertRegex(manifest["devDependencies"][name], r"^\d+\.\d+\.\d+$", name)
         self.assertEqual(manifest["scripts"]["lint"], "eslint .")
 
+    def test_make_lint_remainder_runs_in_ci_before_the_swift_build(self):
+        # make lint の Rust・ESLint・ruff 以外の3つ（Swift の整形・plist・評価設定）も CI で実行する。
+        python_steps = self.workflow["jobs"]["python"]["steps"]
+        names = [step.get("name") for step in python_steps]
+        evaluation = next(step for step in python_steps if step.get("name") == "Evaluation configuration validation")
+        self.assertEqual(evaluation["run"], "python tools/mon_eval.py validate")
+        self.assertLess(names.index("Python lint (ruff)"), names.index("Evaluation configuration validation"))
+        for native_scope in ("desktop", "capture"):
+            with self.subTest(native_scope=native_scope):
+                lines = [line.strip() for step in self.native_steps(operating_system="macOS", native_scope=native_scope)
+                         if step.get("name") == "macOS Swift compiler and capture regression tests"
+                         for line in step["run"].splitlines()]
+                commands = ["swift format lint --strict -r Sources Tests Package.swift",
+                            "plutil -lint probes/macos-capture/Info.plist",
+                            "plutil -lint probes/macos-capture/PrivacyInfo.xcprivacy"]
+                for command in commands:
+                    line = next((line for line in lines if command in line), None)
+                    self.assertIsNotNone(line, command)
+                    # 指摘があればビルド・テストを待たずに失敗する。
+                    self.assertLess(lines.index(line), lines.index("sh probes/macos-capture/build-core.sh"), command)
+                self.assertIn("(cd probes/macos-capture && " + commands[0] + ")", lines)
+        updater = [step.get("name") for step in self.native_steps(operating_system="macOS", native_scope="updater")]
+        self.assertNotIn("macOS Swift compiler and capture regression tests", updater)
+        # 検査の実行条件は native の判定（probes/ の変更は native）に任せ、gate の必須条件は native のまま。
+        self.assertIn("native", self.workflow["jobs"]["gate"]["needs"])
+
     def test_native_cache_is_exact_and_only_successful_trusted_main_jobs_save(self):
         context = {"github.ref": "refs/heads/main", "github.workflow": "Desktop platform validation",
                    "github.event_name": "push", "inputs.source_ref": "", "github.sha": SHA}
