@@ -252,20 +252,26 @@ function MainWindow() {
     startConfirm, withSavedEdits: saveEdits, recordingDecision, navigationLocked, setPreparation, setSelectedMeeting, setRenameTitle, setScreen, refreshMeetings,
   });
   const goBack = async () => {
-    const target = history.previous, from = history.current;
-    if (!target || navigationLocked) return;
+    const from = history.current;
+    if (!history.previous || navigationLocked) return;
     await navigate(async () => {
-      const route = target.value;
-      const owner = route.meeting?.id ?? (route.preparation?.submitted ? route.preparation.id : null);
-      const meeting = owner ? await invoke<Meeting | null>("get_meeting", { id: owner }) : route.meeting;
-      if (owner && meeting?.id !== owner) throw Error("戻る先の会議がありません。会議一覧から選び直してください。");
-      if (history.current?.key !== from?.key || !history.restore(target)) throw Error("画面が変更されています。戻る操作をやり直してください。");
-      // Refresh persisted data, but retain local preparation fields. Returning
-      // never creates a meeting, starts capture or replays settings operations.
-      setSelectedMeeting(meeting); setRenameTitle(meeting?.title ?? "");
-      setPreparation(owner ? null : route.preparation); setRestoredFilter(route.filter);
+      for (let target = history.previous; target; target = history.previous) {
+        const route = target.value;
+        const owner = route.meeting?.id ?? (route.preparation?.submitted ? route.preparation.id : null);
+        const meeting = owner ? await invoke<Meeting | null>("get_meeting", { id: owner }) : route.meeting;
+        if (history.current?.key !== from?.key) throw Error("画面が変更されています。戻る操作をやり直してください。");
+        // The meeting of that screen was deleted: drop it and return further back.
+        if (owner && meeting?.id !== owner) { history.drop(target); continue; }
+        if (!history.restore(target)) throw Error("画面が変更されています。戻る操作をやり直してください。");
+        // Refresh persisted data, but retain local preparation fields. Returning
+        // never creates a meeting, starts capture or replays settings operations.
+        setSelectedMeeting(meeting); setRenameTitle(meeting?.title ?? "");
+        setPreparation(owner ? null : route.preparation); setRestoredFilter(route.filter);
 
-      setScreen(route.screen);
+        setScreen(route.screen);
+        break;
+      }
+      // Nothing left to return to hides the back button.
       updateHistory(value => value + 1);
     });
   };

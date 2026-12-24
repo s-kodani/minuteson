@@ -16,4 +16,9 @@ export class ScreenHistory<T> {
     if (this.previous !== target) return false;
     this.entries.pop(); this.current = target; return true;
   }
+  /** Removes a return target that can no longer be shown (its meeting was deleted). */
+  drop(target: { key: string; value: T }) {
+    if (this.previous !== target) return false;
+    this.entries.pop(); return true;
+  }
 }
