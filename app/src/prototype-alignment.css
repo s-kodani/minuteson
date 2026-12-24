@@ -811,6 +811,8 @@ button:disabled { opacity:.5; }
 .utterance-row .utterance-stamp { color:var(--secondary-text); font-weight:500; }
 .utterance-row.utterance-playing { border-left:0; background:var(--raised); }
 :root .speaker-tools .small-secondary,:root .speaker-tools button.icon-button { min-height:32px; height:32px; }
+/* 高さを 32px に固定したので、上下の余白を外して文字を縦の中央に置く。 */
+:root .speaker-tools .small-secondary { padding-block:0; }
 :root .speaker-tools button.icon-button { width:32px; min-width:32px; }
 .speaker-list-row[data-silent]:not([data-selected=true]) { opacity:.55; }
 /* ---- 再生バー ---- */
