@@ -79,7 +79,7 @@ export function assertAudioDeletionPage(page: AudioDeletionPage, p: AudioDeletio
       || e.relativePath.includes("\\") || e.relativePath.split("/").some(x => !x || x === "." || x === "..")
       || (e.assetId !== null && !id(e.assetId)) || !["registered_audio", "producer_audio_leftover", "analysis_pcm", "historical_audio", "retain", "unclassified"].includes(e.disposition)
       || typeof e.present !== "boolean" || typeof e.changed !== "boolean" || (!e.present && !e.assetId)
-      || (e.present ? !count(e.bytes) || typeof e.sha256 !== "string" || !/^[0-9a-f]{64}$/u.test(e.sha256) : e.bytes !== null || e.sha256 !== null || e.changed)
+      || (e.present ? !count(e.bytes) || (e.sha256 !== null && (typeof e.sha256 !== "string" || !/^[0-9a-f]{64}$/u.test(e.sha256))) : e.bytes !== null || e.sha256 !== null || e.changed)
       || (e.changed && !e.assetId) || (e.disposition === "registered_audio" && !e.assetId)
       || (["producer_audio_leftover", "analysis_pcm", "historical_audio", "unclassified"].includes(e.disposition) && e.assetId !== null)) fail();
     const current = new TextEncoder().encode(e.relativePath);

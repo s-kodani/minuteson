@@ -184,6 +184,36 @@ impl Fixture {
             .preview(&uuid::Uuid::new_v4().to_string())
             .unwrap()
     }
+    /// 計測用：登録済みの音声を、指定の大きさの WAV に差し替える。DB の大きさと
+    /// ハッシュも合わせるので、登録内容と実体は一致したままになる。
+    pub fn resize_audio(&self, bytes: u64) {
+        use std::io::Write;
+        let mut wave = crate::audio::wave::header(16000).unwrap();
+        let mut file = std::fs::File::create(&self.path).unwrap();
+        let block: Vec<u8> = (0..1_048_576u32)
+            .map(|n| (n.wrapping_mul(31)) as u8)
+            .collect();
+        let mut remaining = bytes.saturating_sub(wave.len() as u64);
+        file.write_all(&wave).unwrap();
+        wave.clear();
+        while remaining > 0 {
+            let n = remaining.min(block.len() as u64) as usize;
+            file.write_all(&block[..n]).unwrap();
+            remaining -= n as u64;
+        }
+        file.sync_all().unwrap();
+        drop(file);
+        let (size, hash) = crate::storage::hash_file(&self.path).unwrap();
+        self.storage
+            .connection
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE file_assets SET size_bytes=?2,content_hash=?3 WHERE id=?1",
+                params![self.asset, size, hash],
+            )
+            .unwrap();
+    }
     pub fn documents(&self) {
         // Analysis admission requires a committed canonical WAV. Keep this
         // deletion fixture's one audio asset and its identity, but replace the
@@ -639,6 +669,49 @@ fn audio_only_census_distinguishes_missing_and_changed_audio_and_keeps_the_origi
         )
         .unwrap();
     assert_eq!(state, "ready");
+}
+
+#[test]
+fn audio_only_census_reads_no_content_and_checks_registered_audio_by_size_and_metadata() {
+    let f = Fixture::new();
+    let retained = f.file("notes.json", Some("application/json"));
+    let _measure = crate::operation_observation::Scope::enter("test", |_| {});
+    let census = f.census();
+    // 消す音声も残すファイルも、中身は読まない。
+    assert_eq!(crate::operation_observation::measurements(), (0, 0));
+    let preview = census.preview(&uuid::Uuid::new_v4().to_string()).unwrap();
+    assert!(preview
+        .entries
+        .iter()
+        .all(|entry| entry.present && entry.sha256.is_none() && !entry.changed));
+    // 大きさが同じで中身だけが違う登録音声は、変更とは判定しない。
+    let modified = std::fs::metadata(&f.path).unwrap().modified().unwrap();
+    std::fs::write(&f.path, b"PRIVATE AUDIO BODX").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&f.path)
+        .unwrap()
+        .set_modified(modified + std::time::Duration::from_secs(2))
+        .unwrap();
+    assert_eq!(f.preview().changed_audio_files, 0);
+    // 大きさが違えば変更と判定する。
+    std::fs::write(&f.path, b"PRIVATE AUDIO").unwrap();
+    assert_eq!(f.preview().changed_audio_files, 1);
+    // 確認の後で更新日時が変わった音声と、残すファイルは、確認と一致しなくなる。
+    assert!(census
+        .verify(&f.storage, &crate::storage::test_support::never_cancelled)
+        .is_err());
+    let census = f.census();
+    let modified = std::fs::metadata(&retained).unwrap().modified().unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&retained)
+        .unwrap()
+        .set_modified(modified + std::time::Duration::from_secs(2))
+        .unwrap();
+    assert!(census
+        .verify(&f.storage, &crate::storage::test_support::never_cancelled)
+        .is_err());
 }
 
 #[test]

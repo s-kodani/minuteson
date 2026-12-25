@@ -290,9 +290,7 @@ impl Prepared {
                     .checked_add(proof.size)
                     .ok_or("削除対象容量が範囲外です")?;
                 if let Some(asset) = &e.registered {
-                    if asset.size as u64 != proof.size
-                        || e.sha256.as_deref() != Some(asset.sha256.as_str())
-                    {
+                    if super::files::registered_differs(asset, proof.size, e.sha256.as_deref()) {
                         preview.changed_count += 1;
                     }
                 } else {

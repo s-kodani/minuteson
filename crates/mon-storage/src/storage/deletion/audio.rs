@@ -232,8 +232,11 @@ impl Snapshot {
                     sha256: entry.sha256.clone(),
                     changed: entry.registered.as_ref().is_some_and(|asset| {
                         entry.proof.as_ref().is_some_and(|proof| {
-                            u64::try_from(asset.size).ok() != Some(proof.size)
-                                || entry.sha256.as_deref() != Some(asset.sha256.as_str())
+                            super::files::registered_differs(
+                                asset,
+                                proof.size,
+                                entry.sha256.as_deref(),
+                            )
                         })
                     }),
                 })
@@ -522,8 +525,7 @@ impl Census {
             let disposition = disposition(entry, &records)?;
             let changed = entry.registered.as_ref().is_some_and(|asset| {
                 entry.proof.as_ref().is_some_and(|proof| {
-                    u64::try_from(asset.size).ok() != Some(proof.size)
-                        || entry.sha256.as_deref() != Some(asset.sha256.as_str())
+                    super::files::registered_differs(asset, proof.size, entry.sha256.as_deref())
                 })
             });
             entries.push(Entry {
