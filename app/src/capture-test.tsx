@@ -8,6 +8,8 @@ import {CaptureTestAudio} from "./capture-test-audio";
 import type {CaptureScope} from "./capture-scope-state";
 import type {ConfirmationOutcome} from "./confirmation-state";
 import {stopCaptureTestPlayback} from "./playback-barrier";
+import {observeSnapshots} from "./snapshot-resource";
+import {browserFocus,browserSchedule} from "./snapshot-browser";
 
 export function useCaptureTest(){
   const [client]=useState(()=>new CaptureTestClient({
@@ -18,9 +20,14 @@ export function useCaptureTest(){
   const view=useSyncExternalStore(client.subscribe,client.getSnapshot);
   useEffect(()=>{
     if(!isTauri())return;
-    void client.poll().catch(()=>{});
-    const timer=window.setInterval(()=>{void client.poll().catch(()=>{});},500);
-    return()=>window.clearInterval(timer);
+    // 変化の合図は持たない。起動時とフォーカスが戻ったときに読み、確認が要る間だけ読み続ける。
+    const observation=observeSnapshots<unknown>({
+      read:()=>client.poll(),subscribe:async()=>()=>{},accept:()=>{},
+      error:()=>{}, // 読み取りの失敗は client が状態に残す。
+      unsettled:()=>client.needsPolling(),intervalMs:500,recoveryOnly:true,invalidations:true,schedule:browserSchedule,focus:browserFocus,
+    });
+    const unsubscribe=client.subscribe(()=>observation.settle());
+    return()=>{unsubscribe();observation.stop();};
   },[client]);
   return {client,...view,blocked:client.blocked(),finish:()=>client.finish(stopCaptureTestPlayback)};
 }
