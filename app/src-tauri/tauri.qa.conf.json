@@ -13,7 +13,8 @@
         "minWidth": 960,
         "minHeight": 640,
         "center": true,
-        "visible": false
+        "visible": false,
+        "backgroundThrottling": "throttle"
       },
       {
         "label": "recorder",
