@@ -54,5 +54,17 @@ async (page, _capturePath, detailUI) => {
     await page.keyboard.press("Escape"); await menu.waitFor({ state: "hidden" });
   }
   results.push("wide and narrow popups remain inside the viewport without clipping");
+  await page.setViewportSize({ width: 1280, height: 640 });
+  await trigger.click(); await menu.getByRole("menuitem", { name: "開く", exact: true }).click();
+  await page.getByRole("tab", { name: "文字起こし", exact: true }).waitFor();
+  const deletedId = await page.evaluate(() => window.closeFixture.calls.filter(call => call.command === "get_meeting").at(-1).args.id);
+  await page.getByRole("button", { name: "会議一覧", exact: true }).click(); await page.getByRole("heading", { name: "会議一覧", exact: true }).waitFor();
+  // The meeting is deleted while the list is shown; back must skip its screen instead of failing.
+  await page.evaluate(id => { const meetings = window.dataFixture.meetings; meetings.splice(meetings.findIndex(meeting => meeting.id === id), 1); }, deletedId);
+  await back().click(); await page.locator(".meeting-table").waitFor();
+  await page.waitForFunction(() => !document.querySelector('[aria-label="前の画面へ戻る"]'));
+  check(await page.locator('.toast-card [role="alert"]').count() === 0, "back to a deleted meeting showed an operation error");
+  check(await page.getByRole("tab", { name: "文字起こし", exact: true }).count() === 0, "back opened a deleted meeting");
+  results.push("back skips the screen of a meeting deleted meanwhile and returns to the list without an error");
   return { passed: results.length, results };
 }

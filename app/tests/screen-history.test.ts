@@ -18,3 +18,13 @@ test("history is bounded and distinguishes separate meeting screens", () => {
   while (h.previous) { assert.equal(h.restore(h.previous), true); returns++; }
   assert.equal(returns, 32); assert.equal(h.current!.value, 7);
 });
+test("a screen that can no longer be shown is dropped and back moves past it", () => {
+  // 削除した会議の画面は、戻り先から外して、その前の画面へ戻れる。
+  const h = new ScreenHistory<string>();
+  h.visit("list", "list"); h.visit("overview:a", "a"); h.visit("meetings", "list-again");
+  const deleted = h.previous!;
+  assert.equal(h.drop(deleted), true);
+  assert.equal(h.current!.key, "meetings"); assert.equal(h.previous!.key, "list");
+  assert.equal(h.drop(deleted), false);
+  assert.equal(h.restore(h.previous!), true); assert.equal(h.previous, undefined);
+});
