@@ -83,7 +83,7 @@ final class PublicationGateTests: XCTestCase {
     clock.value = PublicationGate<Int>.heartbeatNanoseconds
     publisher.publish(1) { written.append($0) }
     XCTAssertEqual(written.values, [1, 1])
-    // アプリは更新時刻からの年齢が 1,000 ms（FRESH_MS）を超えると接続を確認できないとする。
+    // アプリは更新時刻からの年齢が 5,000 ms（FRESH_MS）を超えると接続を確認できないとする。
     XCTAssertLessThanOrEqual(PublicationGate<Int>.heartbeatNanoseconds, 500_000_000)
   }
 

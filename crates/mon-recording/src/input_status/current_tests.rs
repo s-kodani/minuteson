@@ -94,11 +94,11 @@ fn current_reader_keeps_publication_age_and_rejects_revision_rewrite() {
     assert_eq!(first.schema_version, 4);
     assert!(first.connected());
     assert!(first.notices.is_empty());
-    reader.previous.as_mut().unwrap().1 = 2000;
+    reader.previous.as_mut().unwrap().1 = FRESH_MS + 1000;
     write(temp.path(), &publication(0));
     let stale = reader.read(OWNER, Some("recorder")).unwrap();
     assert!(!stale.connected());
-    assert!(stale.report_age_ms >= 2000);
+    assert!(stale.report_age_ms >= FRESH_MS + 1000);
     assert!(stale.notices.is_empty());
     let mut altered = publication(0);
     altered["microphone"]["reason"] = json!("unknown");
@@ -172,7 +172,7 @@ fn current_telemetry_recovers_without_opening_or_writing_a_notice_ledger() {
     assert!(resumed.notices.is_empty());
     assert!(reader.ledger.is_none());
     assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 2);
-    reader.previous.as_mut().unwrap().1 = 2000;
+    reader.previous.as_mut().unwrap().1 = FRESH_MS + 1000;
     reader.shared_telemetry = None;
     let stale = reader.telemetry(OWNER).unwrap();
     assert!(!stale.connected() && !stale.system_connected());

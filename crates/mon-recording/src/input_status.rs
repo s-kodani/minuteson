@@ -17,7 +17,12 @@ pub mod queue;
 use history::History;
 const LIMIT: u64 = 64 * 1024;
 const SAFE: u64 = 9_007_199_254_740_991;
-pub const FRESH_MS: u64 = 1000;
+/// 録音ヘルパーの報告がこの時間（ms）途切れるまでは、最後に受け取った状態を現在の
+/// 状態として扱う。画面の「状態の更新を確認できません」・接続の判定・通知の受付は、
+/// すべてこの値で古さを決める（画面側は `app/src/recording-input-state.ts` の
+/// `INPUT_FRESH_MS`）。ヘルパーは変化のときと 500 ms ごとの heartbeat だけ書き、
+/// 画面は 500 ms ごとに読むため、1 秒では正常でも超える瞬間があった。
+pub const FRESH_MS: u64 = 5000;
 pub fn notice_window_visible(visible: Option<bool>, minimized: Option<bool>) -> bool {
     visible == Some(true) && minimized == Some(false)
 }

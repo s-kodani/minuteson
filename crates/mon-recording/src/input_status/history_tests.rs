@@ -264,7 +264,7 @@ fn overlapping_suffix_remains_immutable_and_stale_history_cannot_freshen_current
     assert!(reader.read(OWNER, None).is_err());
     write(temp.path(), &publication(66));
     reader.read(OWNER, None).unwrap();
-    reader.previous.as_mut().unwrap().1 = 2000;
+    reader.previous.as_mut().unwrap().1 = super::FRESH_MS + 1000;
     write(temp.path(), &publication(66));
     let stale = reader.read(OWNER, Some("main")).unwrap();
     assert!(!stale.connected());

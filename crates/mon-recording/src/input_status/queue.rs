@@ -477,7 +477,12 @@ mod tests {
         assert_eq!(missed.loss().microphone, 136);
         assert_eq!(missed.lanes[0].pending.len(), 64);
         assert!(missed
-            .observe(&publication(200), 1001, Some("main"), now)
+            .observe(
+                &publication(200),
+                super::super::FRESH_MS + 1,
+                Some("main"),
+                now
+            )
             .is_empty());
         assert_eq!(missed.loss().system, 136);
     }
@@ -530,7 +535,8 @@ mod tests {
             .unwrap();
         assert_eq!(first.schema_version, 2);
         let mut stale = snap.clone();
-        stale.observed_at = reader.clock.instant() - Duration::from_secs(2);
+        stale.observed_at =
+            reader.clock.instant() - Duration::from_millis(super::super::FRESH_MS + 1000);
         assert!(reader
             .queued_action(&stale, id, A, "main", true, 1, Action::Render, None)
             .is_err());
