@@ -926,3 +926,45 @@ fn audio_controller_malformed_and_oversized_records_remain_visible_without_autho
             .is_err());
     }
 }
+
+/// 音声だけの削除の所要時間を測る（`cargo test -p mon-data-operations --release
+/// audio_deletion_timing -- --ignored --nocapture`）。確認（review）と実行
+/// （publish）を別に測り、1時間（約 115MB）と 3時間（約 345MB）の会議に相当する
+/// 音声で、各 `MON_AUDIO_DELETION_RUNS` 回（既定 3）繰り返して中央値を出す。
+#[test]
+#[ignore = "計測用。時間がかかるので通常の検査では実行しない"]
+fn audio_deletion_timing() {
+    let runs: usize = std::env::var("MON_AUDIO_DELETION_RUNS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(3);
+    let median = |mut v: Vec<f64>| {
+        v.sort_by(|a, b| a.total_cmp(b));
+        v[v.len() / 2]
+    };
+    for (label, megabytes) in [("1時間", 115u64), ("3時間", 345)] {
+        let (mut review, mut publish) = (Vec::new(), Vec::new());
+        for _ in 0..runs {
+            let f = Fixture::new();
+            f.audio.documents();
+            f.audio.resize_audio(megabytes * 1_000_000);
+            f.audio.file("notes.json", Some("application/json"));
+            let started = std::time::Instant::now();
+            let s = f.ready();
+            review.push(started.elapsed().as_secs_f64());
+            let started = std::time::Instant::now();
+            let done = f.run(&s, Action::Publish);
+            publish.push(started.elapsed().as_secs_f64());
+            assert_eq!(done.phase, "completed", "{:?}", done.error_message);
+            assert!(!f.audio.path.exists());
+        }
+        let total: Vec<f64> = review.iter().zip(&publish).map(|(a, b)| a + b).collect();
+        println!(
+            "TIMING {label} {megabytes}MB runs={runs} review={:.3}s publish={:.3}s total={:.3}s (all totals {:?})",
+            median(review),
+            median(publish),
+            median(total.clone()),
+            total
+        );
+    }
+}

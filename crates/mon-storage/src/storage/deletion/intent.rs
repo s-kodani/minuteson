@@ -79,6 +79,16 @@ fn paths_hash(rows: &[PathRow]) -> Result<String, String> {
     }
     Ok(mon_core::hash::sha256_output_hex(digest.finalize()))
 }
+/// 中身を読まずに観測したファイルの `content_hash` 列に入れる印。この列は、ファイルの
+/// 行では空にできない。中身の SHA-256 ではなく、ID・大きさ・更新日時から作る。
+fn metadata_mark(proof: &Proof) -> Result<String, String> {
+    let mut proof = proof.clone();
+    proof.drop_retired();
+    let mut digest = Sha256::new();
+    digest.update(b"mon-delete-metadata-mark-v1\0");
+    digest.update(serde_json::to_vec(&proof).map_err(|e| e.to_string())?);
+    Ok(mon_core::hash::sha256_output_hex(digest.finalize()))
+}
 impl PathRow {
     fn from_entry(entry: &Entry) -> Result<Self, String> {
         let (size, content_hash) = if entry.directory {
@@ -86,7 +96,10 @@ impl PathRow {
         } else if let Some(proof) = &entry.proof {
             (
                 Some(i64::try_from(proof.size).map_err(|_| "ファイル容量が範囲外です")?),
-                entry.sha256.clone(),
+                match &entry.sha256 {
+                    Some(sha256) => Some(sha256.clone()),
+                    None => Some(metadata_mark(proof)?),
+                },
             )
         } else {
             let asset = entry
@@ -211,10 +224,10 @@ impl PathRow {
         Ok(Entry {
             path: self.path.clone(),
             directory,
-            sha256: if observed.proof.is_some() {
-                self.content_hash.clone()
-            } else {
-                None
+            sha256: match &observed.proof {
+                Some(proof) if self.content_hash.as_deref() == Some(&metadata_mark(proof)?) => None,
+                Some(_) => self.content_hash.clone(),
+                None => None,
             },
             proof: observed.proof,
             registered: observed.registered,

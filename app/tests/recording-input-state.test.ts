@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {checkedInputStatus,RecordingInputSession,inputLabel,type InputNotice} from "../src/recording-input-state.ts";
+import {checkedInputStatus,INPUT_FRESH_MS,RecordingInputSession,inputLabel,type InputNotice} from "../src/recording-input-state.ts";
 import {InputLevelClock} from "../src/input-level-state.ts";
 
 const owner="735027d4-a03e-43d3-830a-21e767dfaf88";
@@ -29,8 +29,19 @@ test("historical queue notices require exact event identity, delivery and bounde
 });
 test("heartbeat freshness does not prove audio samples or save confirmation",()=>{
   const s=new RecordingInputSession();s.reset(owner);s.accept(report(),100);
-  assert.equal(s.read(1100).microphone.state,"connected");assert.equal(s.read(1101).microphone.state,"stale");
-  s.reset(owner);s.accept(report(),0);s.accept({...report(),revision:2},800);assert.equal(s.read(1001).microphone.state,"connected");assert.equal(s.read(1801).microphone.state,"stale");
+  assert.equal(s.read(100+INPUT_FRESH_MS).microphone.state,"connected");assert.equal(s.read(101+INPUT_FRESH_MS).microphone.state,"stale");
+  s.reset(owner);s.accept(report(),0);s.accept({...report(),revision:2},800);assert.equal(s.read(1001).microphone.state,"connected");assert.equal(s.read(800+INPUT_FRESH_MS).microphone.state,"connected");assert.equal(s.read(801+INPUT_FRESH_MS).microphone.state,"stale");
+});
+test("a status update that is late by about a second keeps the last reported state; only a 5 s gap is stale",()=>{
+  // The helper writes every 500 ms and the screen reads every 500 ms, so a healthy read can see a 1.2 s old file.
+  const s=new RecordingInputSession();s.reset(owner);s.accept(report(),0);
+  assert.equal(s.read(1200).microphone.state,"connected");assert.equal(s.read(1200).system.state,"connected");
+  s.accept({...report(),revision:2},1500);assert.equal(s.read(2700).microphone.state,"connected");
+  assert.equal(s.read(5500).microphone.state,"connected");
+  assert.equal(s.read(6501).microphone.state,"stale");assert.equal(s.read(6501).system.state,"stale");assert.deepEqual(s.read(6501).notices,[]);
+  // A reported change is shown at once, not after a stale wait.
+  s.reset(owner);s.accept(report(),0);s.accept({...issue(),revision:2},100);assert.equal(s.read(100).microphone.state,"disconnected");
+
 });
 test("source generations and queue loss cannot reverse",()=>{
   const s=new RecordingInputSession();s.reset(owner);s.accept(report(),0);s.accept(issue(),1);
@@ -57,7 +68,7 @@ test("paired input status remains independent and explicit",()=>{
 });
 test("sleep-related clock changes make both inputs stale without an audio claim",()=>{
   const clock=new InputLevelClock(100,100000),s=new RecordingInputSession();s.reset(owner);s.accept(report(),clock.read(100,100000));
-  assert.equal(s.read(clock.read(101,101100)).microphone.state,"stale");
+  assert.equal(s.read(clock.read(101,101100)).microphone.state,"connected");assert.equal(s.read(clock.read(102,100100+INPUT_FRESH_MS)).microphone.state,"stale");
 });
 
 test("invalid audio data is a recoverable reason for both independent inputs",()=>{

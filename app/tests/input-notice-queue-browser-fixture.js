@@ -33,7 +33,7 @@ export function queuedProjection(f) {
 export async function queuedAction(f, command, args) {
   const action = command.split("_")[0];
   if (f.queueHold[action]) await new Promise(resolve => f.queueReplies.push({ action, resolve }));
-  if (f.failInputStatus || f.inputStatus?.reportAgeMs > 1000 || f.recording.sessionId !== args.sessionId || !["preparing", "recording"].includes(f.recording.phase) || !valid(args.recipientId)) throw Error("模擬通知所有・鮮度変更");
+  if (f.failInputStatus || f.inputStatus?.reportAgeMs > 5000 || f.recording.sessionId !== args.sessionId || !["preparing", "recording"].includes(f.recording.phase) || !valid(args.recipientId)) throw Error("模擬通知所有・鮮度変更");
   const q = f.queueState, closed = q.closed[args.noticeId];
   if (action !== "receive" && closed?.recipientId === args.recipientId && closed.target === target() && closed.delivery.generation === args.generation) return clone(closed);
   const lane = Object.values(q.lanes).find(lane => lane[0]?.id === args.noticeId), head = lane?.[0];

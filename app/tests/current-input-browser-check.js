@@ -30,7 +30,21 @@ async (page, _capturePath, detailUI) => {
     check(await page.evaluate(()=>window.closeFixture.notificationHistory().length===0),"route changes created input notifications");
     check(await page.evaluate(()=>window.closeFixture.calls.every(c=>!["receive_recording_input_notice","render_recording_input_notice","close_recording_input_notice"].includes(c.command))),"main status still depends on notification delivery");
     results.push("repeated route changes restore connected status without input notifications or delivery IO");
-    await page.evaluate(()=>window.closeFixture.refreshInputStatus=false);await states("stale","stale");results.push("frozen paired report expires both live statuses");
+    // The helper writes every 500 ms and the screen reads every 500 ms, so a short gap is normal. A gap of about
+    // 1.2 s keeps the last reported state; only a gap of more than 5 s says the update cannot be confirmed.
+    const inputs=page.locator('[data-input-kind="microphone"], [data-input-kind="system"]');
+    const label=kind=>page.locator(`[data-input-kind="${kind}"]`).innerText();
+    await page.evaluate(()=>{window.closeFixture.refreshInputStatus=false;window.inputStaleFrom=Date.now();});
+    await page.waitForFunction(()=>Date.now()-window.inputStaleFrom>=1200);
+    await page.screenshot({path:"input-status-gap-1200ms.png"});
+    check(await page.evaluate(()=>document.querySelector('[data-input-kind="microphone"]').dataset.inputState==="connected"&&document.querySelector('[data-input-kind="system"]').dataset.inputState==="connected"),"a status update gap of about 1.2 s showed stale");
+    check((await label("microphone")).includes("接続済み")&&(await label("system")).includes("接続済み")&&!(await inputs.allInnerTexts()).join("").includes("状態の更新を確認できません"),"a short gap changed the connection label");
+    results.push("a status update gap of about 1.2 s keeps showing the last connected state");
+    await page.waitForFunction(()=>Date.now()-window.inputStaleFrom>=5500);
+    await page.screenshot({path:"input-status-gap-5500ms.png"});
+    await states("stale","stale");
+    check((await label("microphone")).includes("状態の更新を確認できません")&&(await label("system")).includes("状態の更新を確認できません"),"a gap of more than 5 s did not show the stale label");
+    results.push("a status update gap of more than 5 s expires both live statuses");
     await page.goto("http://127.0.0.1:1420/?window=recorder");await page.waitForFunction(()=>!!window.closeFixture);await page.setViewportSize({width:227,height:101});
     await page.evaluate(()=>{window.closeFixture.refreshInputStatus=true;return window.closeFixture.recordChanged({phase:"recording",sessionId:crypto.randomUUID(),meetingId:crypto.randomUUID()});});
     await set(binding("disconnected",1,1,"device_disconnected"),binding("disconnected",1,1,"stream_stopped"));await states("disconnected","disconnected");

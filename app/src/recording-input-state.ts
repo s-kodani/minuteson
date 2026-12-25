@@ -6,6 +6,8 @@ export type InputNotice={id:string;input:InputKind;target:"main"|"recorder";kind
 export type NoticeLoss={microphone:number;system:number};
 export type InputStatus={schemaVersion:4;ownerId:string;revision:number;reportAgeMs:number;microphone:MicrophoneStatus;system:MicrophoneStatus|null;notices:InputNotice[];noticeLoss:NoticeLoss};
 export type InputNoticeReceipt={schemaVersion:2;ownerId:string;noticeId:string;target:"main"|"recorder";recipientId:string;delivery:NoticeDelivery};
+/** 状態の更新がこの時間（ms）途切れたときだけ、画面は「状態の更新を確認できません」にする。ネイティブの `FRESH_MS` と同じ値。 */
+export const INPUT_FRESH_MS=5000;
 export type VisibleInput={state:"unknown"|"stale"}|MicrophoneStatus;
 const owner=(v:unknown)=>typeof v==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(v);
 export const validInputOwner=owner;
@@ -90,7 +92,7 @@ export class RecordingInputSession{
   read(at:number):{microphone:VisibleInput;system:VisibleInput;notices:InputNotice[]}{
     if(!time(at)||at<this.lastRead||at<this.at)this.invalid=true;this.lastRead=at;
     if(this.invalid||!this.snapshot)return {microphone:{state:"unknown"},system:{state:"unknown"},notices:[]};
-    if(Math.max(this.age+at-this.at,this.firstAge+at-this.firstAt)>1000)return {microphone:{state:"stale"},system:{state:"stale"},notices:[]};
+    if(Math.max(this.age+at-this.at,this.firstAge+at-this.firstAt)>INPUT_FRESH_MS)return {microphone:{state:"stale"},system:{state:"stale"},notices:[]};
     return {microphone:this.snapshot.microphone,system:this.snapshot.system??{state:"unknown"},notices:this.snapshot.notices.map(n=>({...n,delivery:{...n.delivery,leaseAgeMs:n.delivery.leaseAgeMs===null?null:Math.min(Number.MAX_SAFE_INTEGER,n.delivery.leaseAgeMs+at-this.at)}}))};
   }
 }

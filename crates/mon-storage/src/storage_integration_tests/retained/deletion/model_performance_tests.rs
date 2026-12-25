@@ -124,18 +124,29 @@ fn meeting_and_audio_review_release_database_during_payload_reads_and_detect_cha
         let _measure = crate::operation_observation::Scope::enter("test", |_| {});
         let capture = |change: bool| {
             let changed = Cell::new(false);
+            // 音声だけの削除はファイルの中身を読まないので、読み取りの計測は増えない。
+            // 代わりに、DB の読み取りを終えて、ファイルの検査に移った後を見る。
+            let metadata_read = Cell::new(false);
             let check = || {
-                if crate::operation_observation::measurements().1 > 0 {
-                    if let Ok(db) = f.storage.connection.try_lock() {
-                        observed.set(true);
-                        if change && !changed.replace(true) {
-                            db.execute(
-                                "UPDATE meetings SET title='changed during review' WHERE id=?1",
-                                [&meeting],
-                            )
-                            .unwrap();
+                match f.storage.connection.try_lock() {
+                    Ok(db) => {
+                        let reading = if audio_only {
+                            metadata_read.get()
+                        } else {
+                            crate::operation_observation::measurements().1 > 0
+                        };
+                        if reading {
+                            observed.set(true);
+                            if change && !changed.replace(true) {
+                                db.execute(
+                                    "UPDATE meetings SET title='changed during review' WHERE id=?1",
+                                    [&meeting],
+                                )
+                                .unwrap();
+                            }
                         }
                     }
+                    Err(_) => metadata_read.set(true),
                 }
                 false
             };

@@ -12,7 +12,7 @@ fn publication(sequence: u64) -> Publication {
     super::super::tests::publication(sequence)
 }
 // 実時計の鮮度判定は、公開ファイルの更新時刻からの経過に、台帳を開いて
-// fsync するまでの時間を足して 1 秒（FRESH_MS）を超えると通知を返さない。
+// fsync するまでの時間を足して 5 秒（FRESH_MS）を超えると通知を返さない。
 // ディスクが遅い環境ではこのテストの意図と関係なく通知が消えるので、
 // 台帳のテストは時計を公開ファイルの更新時刻に固定する。経過時間を
 // 使って鮮度を確かめるテストは、時計を明示して進める。
@@ -417,6 +417,7 @@ fn lock_links_and_nonempty_lock_are_rejected_without_adopting_a_writer() {
 
 #[test]
 fn persistence_latency_cannot_freshen_connection_or_delivery_offer() {
+    use crate::input_status::FRESH_MS;
     use std::time::{Duration, SystemTime};
     let (temp, mut reader) = fixture(2);
     reader.read(OWNER, Some("main")).unwrap();
@@ -430,11 +431,12 @@ fn persistence_latency_cannot_freshen_connection_or_delivery_offer() {
         .open(&path)
         .unwrap()
         .set_times(
-            fs::FileTimes::new().set_modified(SystemTime::now() - Duration::from_millis(800)),
+            fs::FileTimes::new()
+                .set_modified(SystemTime::now() - Duration::from_millis(FRESH_MS - 200)),
         )
         .unwrap();
     let snapshot = reader.read(OWNER, Some("main")).unwrap();
-    assert!(snapshot.report_age_ms >= 1100);
+    assert!(snapshot.report_age_ms >= FRESH_MS + 100);
     assert!(!snapshot.connected());
     assert!(!snapshot.system_connected());
     assert!(snapshot.notices.is_empty());

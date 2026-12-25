@@ -1,5 +1,6 @@
 //! Operation-local content proofs. Windows pins deny writes but allow our
 //! journaled rename/unlink; other platforms always perform the complete hash.
+//! `proof` is the cheap form: identity, size and modification time only.
 use super::fs::{Directory, Proof};
 use crate::storage::deletion::fs::NativeProof as _;
 use sha2::{Digest, Sha256};
@@ -30,6 +31,23 @@ pub(crate) fn release_pins() {
             entries.clear();
         }
     });
+}
+/// 中身を読まずに、ファイルの ID（device・inode、Windows のファイル ID）・大きさ・
+/// 更新日時だけを記録する。音声だけの削除は、この記録が確認のときと同じかで照合する。
+pub(super) fn proof(
+    dir: &Directory,
+    leaf: &str,
+    check: &impl Fn() -> bool,
+) -> Result<Proof, String> {
+    cancel(check)?;
+    let file = dir.regular(leaf)?;
+    let before = Proof::read(&crate::native_fs::metadata(&file).map_err(|e| e.to_string())?)?;
+    before.validate(false)?;
+    dir.verify_file(leaf, &file)?;
+    if Proof::read(&crate::native_fs::metadata(&file).map_err(|e| e.to_string())?)? != before {
+        return Err("検査中にファイルが変更されました".into());
+    }
+    Ok(before)
 }
 pub(super) fn hash(
     dir: &Directory,

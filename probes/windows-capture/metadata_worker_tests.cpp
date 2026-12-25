@@ -54,7 +54,7 @@ int main(){try{
   unsigned commits=0,diagnostics=0,bindings=0;
   for(const auto& [name,value]:writes){commits+=name=="input-events.json";diagnostics+=name=="input-journal-status.json";bindings+=name=="input-status.json";}
   // The journal heartbeat is 500 ms (it was 250 ms): the first write, then one
-  // per half second. The app calls a status stale after 1000 ms.
+  // per half second. The app calls a status stale after 5000 ms (FRESH_MS).
   if(commits!=1||diagnostics<3||diagnostics>4||bindings!=1)throw std::runtime_error("journal heartbeat either stalled or freshened stale binding telemetry");
   // An unchanged status or selection report is not rewritten on every 250 ms
   // publication: only on change, and otherwise on the heartbeat. A new revision

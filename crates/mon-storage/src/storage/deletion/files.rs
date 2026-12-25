@@ -386,6 +386,12 @@ pub(super) struct Summary {
     pub unknown: usize,
     pub bytes: u64,
 }
+/// 登録内容と実体が違うか。中身を読んだときだけ SHA-256 も比べ、読んでいない
+/// （音声だけの削除の）観測は大きさだけで判定する。
+pub(super) fn registered_differs(registered: &Registered, size: u64, sha256: Option<&str>) -> bool {
+    u64::try_from(registered.size).ok() != Some(size)
+        || sha256.is_some_and(|sha256| sha256 != registered.sha256)
+}
 fn unit(s: &str) -> bool {
     let Some(rest) = s.strip_prefix("unit-") else {
         return false;
@@ -405,6 +411,7 @@ fn walk(
     check: &impl Fn() -> bool,
     reserved: Option<&str>,
     long_audio: Option<&LongAudioPaths>,
+    read_content: bool,
 ) -> Result<(), String> {
     cancel(check)?;
     if depth > MAX_DEPTH
@@ -451,9 +458,17 @@ fn walk(
                 check,
                 reserved,
                 long_audio,
+                read_content,
             )?;
         } else {
-            let (before, sha256) = super::verification::hash(dir, name, check)?;
+            // 音声だけの削除は中身を読まない。消す音声も残すファイルも、ID・大きさ・
+            // 更新日時で確かめる。
+            let (before, sha256) = if read_content {
+                let (proof, sha256) = super::verification::hash(dir, name, check)?;
+                (proof, Some(sha256))
+            } else {
+                (super::verification::proof(dir, name, check)?, None)
+            };
             let file = dir.regular(name)?;
             entries.insert(
                 child_path.clone(),
@@ -461,7 +476,7 @@ fn walk(
                     path: child_path.clone(),
                     directory: false,
                     proof: Some(before),
-                    sha256: Some(sha256),
+                    sha256,
                     registered: records.assets.get(&child_path).cloned(),
                     stage_hint: {
                         let hint = records.flac_files.hint(&child_path, &file)?;
@@ -485,6 +500,7 @@ fn inventory(
     reserved: Option<&str>,
     reservation_roots: &[String],
     long_audio: Option<&LongAudioPaths>,
+    read_content: bool,
 ) -> Result<Vec<Entry>, String> {
     if reservation_roots.len() > MAX_RESERVATION_ROOTS
         || reservation_roots.iter().any(|p| !valid_reservation_root(p))
@@ -505,6 +521,7 @@ fn inventory(
                 check,
                 reserved,
                 long_audio,
+                read_content,
             )?;
         }
         // Never enumerate siblings. Only canonical, exact plan-derived names
@@ -524,6 +541,7 @@ fn inventory(
                     check,
                     reserved,
                     long_audio,
+                    read_content,
                 )?;
             }
         }
@@ -651,6 +669,7 @@ impl Census {
             reserved,
             reservation_roots,
             None,
+            true,
         )?;
         if inventory(
             directory,
@@ -660,6 +679,7 @@ impl Census {
             reserved,
             reservation_roots,
             None,
+            true,
         )? != entries
         {
             return Err("削除済み範囲の再確認中に対象が変更されました".into());
@@ -815,7 +835,7 @@ impl Census {
         reserved: Option<&str>,
         roots: &[String],
         long: Option<&LongAudioPaths>,
-        inspect_flac: bool,
+        audio_only: bool,
         allow_restart: bool,
         capture_scope: &impl Fn(&Connection) -> Result<Scope, String>,
     ) -> Result<Self, String> {
@@ -835,7 +855,7 @@ impl Census {
         };
         let (scope, mut records) = metadata()?;
         let (root, database) = storage.managed_anchor.identity()?;
-        if inspect_flac {
+        if audio_only {
             records.flac_files = crate::storage::recordings::flac::inspect_workspaces(
                 storage,
                 meeting,
@@ -844,11 +864,32 @@ impl Census {
             )?;
         }
         let directory = storage.managed_anchor.directory_ref()?;
-        let entries = inventory(directory, meeting, &records, check, reserved, roots, long)?;
-        if inventory(directory, meeting, &records, check, reserved, roots, long)? != entries {
+        // 音声だけの削除は、FLAC の所有を確かめ、ファイルの中身は読まない。
+        let read_content = !audio_only;
+        let entries = inventory(
+            directory,
+            meeting,
+            &records,
+            check,
+            reserved,
+            roots,
+            long,
+            read_content,
+        )?;
+        if inventory(
+            directory,
+            meeting,
+            &records,
+            check,
+            reserved,
+            roots,
+            long,
+            read_content,
+        )? != entries
+        {
             return Err("検査中に削除対象が変更されました".into());
         }
-        if inspect_flac
+        if audio_only
             && crate::storage::recordings::flac::inspect_workspaces(
                 storage,
                 meeting,
@@ -1009,7 +1050,7 @@ impl Census {
         reserved: Option<&str>,
         reservation_roots: &[String],
         long_audio: Option<&LongAudioPaths>,
-        inspect_flac: bool,
+        audio_only: bool,
         capture_scope: &impl Fn() -> Result<Scope, String>,
     ) -> Result<Self, String> {
         storage.require_preserved_voice_audio(db, meeting)?;
@@ -1028,7 +1069,7 @@ impl Census {
         let (root, database) = storage.managed_anchor.identity()?;
         let scope = capture_scope()?;
         let mut records = Records::read(db, meeting)?;
-        if inspect_flac {
+        if audio_only {
             records.flac_files = crate::storage::recordings::flac::inspect_workspaces(
                 storage,
                 meeting,
@@ -1039,6 +1080,8 @@ impl Census {
         // Enumerate through the startup descriptor, never reopen a path and
         // temporarily treat its replacement as the original root.
         let root_directory = storage.managed_anchor.directory_ref()?;
+        // 音声だけの削除は、FLAC の所有を確かめ、ファイルの中身は読まない。
+        let read_content = !audio_only;
         let entries = inventory(
             root_directory,
             meeting,
@@ -1047,8 +1090,9 @@ impl Census {
             reserved,
             reservation_roots,
             long_audio,
+            read_content,
         )?;
-        let changed_workspaces = inspect_flac
+        let changed_workspaces = audio_only
             && crate::storage::recordings::flac::inspect_workspaces(
                 storage,
                 meeting,
@@ -1063,6 +1107,7 @@ impl Census {
             reserved,
             reservation_roots,
             long_audio,
+            read_content,
         )? != entries
             || changed_workspaces
             || capture_scope()? != scope
@@ -1151,9 +1196,7 @@ impl Census {
                     .checked_add(proof.size)
                     .ok_or("削除対象容量が範囲外です")?;
                 if let Some(registered) = &entry.registered {
-                    if u64::try_from(registered.size).ok() != Some(proof.size)
-                        || entry.sha256.as_deref() != Some(registered.sha256.as_str())
-                    {
+                    if registered_differs(registered, proof.size, entry.sha256.as_deref()) {
                         result.changed += 1;
                     }
                 } else if entry.stage_hint.is_some() {
