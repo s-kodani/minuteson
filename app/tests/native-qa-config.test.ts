@@ -26,6 +26,14 @@ test("QA does not override storage paths, security, permissions, helpers or sign
   assert.equal(macos.bundle.resources["../../probes/macos-capture/.build/MONCaptureProbe.app"], "MONCaptureProbe.app");
   assert.equal(macos.bundle.macOS.minimumSystemVersion, "15.0");
 });
+test("macOS keeps the main window's scripts running while it is hidden or minimized (#443)", () => {
+  // WKWebView suspends a hidden or minimized page after about four minutes by
+  // default. Analysis publication and bulk deletion run in this page.
+  for (const config of [production, qa]) {
+    const main = config.app.windows.find((window: { label: string }) => window.label === "main");
+    assert.equal(main.backgroundThrottling, "throttle");
+  }
+});
 test("QA script builds with the QA flavor without launching or invoking CI", () => {
   assert.equal(pkg.scripts["tauri:qa:build"], "tauri build --config src-tauri/tauri.qa.conf.json");
   assert.equal(pkg.scripts.tauri, "tauri");
