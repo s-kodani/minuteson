@@ -5,6 +5,10 @@
 //! 見張りのプロセスは外から `ShowWindowAsync` で画面を出すため、呼び出し元に足す方式では漏れる。
 //! 漏れると画面が出ないので、迷う場合と失敗した場合は「表示」に倒す。
 //!
+//! 外から出された画面は、tao の表示と最小化の記録が古いままになる。記録が古いと、最小化・最大化・
+//! 常に手前などの表示指定を変えたとき、tao が記録に合わせて画面を隠す。そこで、画面に出た切り替わりを
+//! 見つけたら、実際の状態を変えずに記録だけをそろえる（`align_record`）。
+//!
 //! 隠れた状態が続いたら、メモリの目標を LOW にする。WebView2 は手放せるメモリを手放し、
 //! スクリプトは動き続ける。`TrySuspend` は、隠れている間の処理も止まるので使わない。
 use std::{cell::Cell, rc::Rc};
@@ -176,11 +180,20 @@ struct Watch {
     low_after_ms: u32,
     /// メモリの目標を下げるタイマーが動いているか。
     waiting: Cell<bool>,
+    /// 直前に見た、画面にあるか。隠れていた画面が出た切り替わりを見つけるのに使う。
+    shown: Cell<bool>,
+    /// 隠れていた画面が出たときに呼ぶ。呼び出し中にウィンドウを操作してよいように、後で実行する。
+    align: Rc<dyn Fn()>,
 }
 
 /// 表示を合わせ、隠れた時点からタイマーを数える。
 unsafe fn update(window: HWND, watch: &Watch, visible: bool) {
     apply(&*watch.view, visible);
+    // 切り替わりのときだけ呼ぶ。そろえる処理が位置の通知を起こしても、画面にある間は繰り返さない。
+    let now = on_screen(window);
+    if !watch.shown.replace(now) && now {
+        (watch.align)();
+    }
     let hidden = !on_screen(window) && watch.view.visible() == Some(false);
     // 隠れたままのメッセージでは、数え直さない。
     if hidden == watch.waiting.get() {
@@ -205,11 +218,18 @@ unsafe fn update(window: HWND, watch: &Watch, visible: bool) {
 }
 
 /// ウィンドウと同じスレッドで呼ぶ。`view` はウィンドウが壊れるまで保持する。
-unsafe fn attach(window: HWND, view: Rc<dyn View>, low_after_ms: u32) -> Result<(), String> {
+unsafe fn attach(
+    window: HWND,
+    view: Rc<dyn View>,
+    low_after_ms: u32,
+    align: Rc<dyn Fn()>,
+) -> Result<(), String> {
     let watch = Rc::new(Watch {
         view,
         low_after_ms,
         waiting: Cell::new(false),
+        shown: Cell::new(on_screen(window)),
+        align,
     });
     let data = Box::into_raw(Box::new(watch.clone()));
     // SAFETY: `data` は WM_NCDESTROY でだけ解放する。
@@ -297,17 +317,52 @@ pub(crate) fn install(app: &AppHandle) {
 }
 
 fn install_after(app: &AppHandle, low_after_ms: u32) {
+    let handle = app.clone();
     let result = main_window(app).and_then(|(main, window)| {
         let window = window as usize;
         main.with_webview(move |webview| {
             // SAFETY: `with_webview` はウィンドウを持つ UI スレッドで実行される。
-            if let Err(error) =
-                unsafe { attach(window as HWND, Rc::new(webview.controller()), low_after_ms) }
-            {
+            let align: Rc<dyn Fn()> = Rc::new(move || {
+                let app = handle.clone();
+                let _ = handle.run_on_main_thread(move || align_record(&app));
+            });
+            if let Err(error) = unsafe {
+                attach(
+                    window as HWND,
+                    Rc::new(webview.controller()),
+                    low_after_ms,
+                    align,
+                )
+            } {
                 report("failed", Some(&error));
             }
         })
         .map_err(|error| error.to_string())
+    });
+    if let Err(error) = result {
+        report("failed", Some(&error));
+    }
+}
+
+/// 外から出された画面について、tao の記録を実際の状態にそろえる。見張りのプロセスは
+/// `ShowWindowAsync` で出すので、記録が「非表示」や「最小化」のまま残る。その状態で表示指定を
+/// 変えると、tao は記録に合わせて画面を隠す。
+///
+/// 実際の状態は変えない。画面にあって最小化されていないときだけ、`show` と `unminimize` を呼ぶ。
+/// tao は `unminimize` で記録を `IsIconic` の結果に置き換えるだけで、最大化は解かない。
+/// 位置、大きさ、最大化、常に手前、フォーカスは動かさない。UI スレッドで呼ぶ。
+fn align_record(app: &AppHandle) {
+    let Ok((main, window)) = main_window(app) else {
+        return;
+    };
+    // 実行までの間に、また隠された場合は何もしない。
+    if !on_screen(window) {
+        return;
+    }
+    let result = crate::recorder_panel::with_main_restore(app, || {
+        main.show()
+            .and_then(|_| main.unminimize())
+            .map_err(|error| error.to_string())
     });
     if let Err(error) = result {
         report("failed", Some(&error));
