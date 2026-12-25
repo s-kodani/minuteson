@@ -6,7 +6,7 @@
 class MetadataWorker {
   // Non-durable status files are rewritten when their content changes, and
   // otherwise only as a heartbeat. The app judges freshness from the file's
-  // mtime (FRESH_MS = 1000), so a heartbeat must stay well inside that.
+  // mtime (FRESH_MS = 5000), so a heartbeat must stay well inside that.
   static constexpr auto status_heartbeat=std::chrono::milliseconds(500);
   // The producer publishes every 250 ms; accept a report that arrives slightly
   // before its heartbeat is due rather than waiting a whole extra period.

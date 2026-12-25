@@ -60,7 +60,8 @@ async (page, capturePath=path=>`output/recorder-panel-ui/${path}`, detailUI) => 
   check(await title("microphone")==="マイク：更新なし","expired telemetry was still described as input");
   results.push("expired telemetry keeps prior bars where they were; they do not scroll without new data");
   await page.evaluate(()=>{window.closeFixture.refreshInputStatus=false;});
-  await page.clock.runFor(1500);
+  // The connection status keeps its last value until the update has been missing for 5 s (the waveform's own expiry is 1 s).
+  await page.clock.runFor(5500);
   await page.waitForFunction(()=>document.querySelector('.mini-input-indicator')?.dataset.inputState==="stale");
   await report(.64,"quiet",saved(30,[640],[-1]));await states("measured","quiet");
   await page.waitForFunction(()=>document.querySelector('[data-source="microphone"] .mini-waveform line:last-of-type')?.getAttribute("x2")==="254");

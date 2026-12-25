@@ -4,11 +4,11 @@ import Foundation
 /// ときと、一定時間ごとの heartbeat だけにする。
 ///
 /// 以前は 100 ms ごとに毎回、原子的な置換（作成・書込み・fsync・rename）をしていた。
-/// アプリは「状態の年齢」（ファイルの更新時刻からの経過）が `FRESH_MS`（1 秒）を超えると接続を
-/// 確認できないものとして扱うため、heartbeat はそれより十分短い 500 ms にする。変化は
+/// アプリは「状態の年齢」（ファイルの更新時刻からの経過）が `FRESH_MS`（5 秒）を超えるまで最後の
+/// 状態を表示し続けるため、heartbeat はそれより十分短い 500 ms にする。変化は
 /// 次の 100 ms の周期で必ず書く（変化の取りこぼしと、速い切断→復帰の履歴は、内容に含まれる）。
 struct PublicationGate<Value: Equatable> {
-  /// heartbeat の間隔。アプリの `FRESH_MS`（1,000 ms）より短くする。
+  /// heartbeat の間隔。アプリの `FRESH_MS`（5,000 ms）より十分短くする。
   static var heartbeatNanoseconds: UInt64 { 500_000_000 }
 
   private var last: (value: Value, at: UInt64)?

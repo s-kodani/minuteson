@@ -14,7 +14,7 @@ const create=()=>new RecordingInputQueue(owner,a,"main");
 test("historical interruption is not current binding and fresh metadata cannot refresh capture evidence",()=>{
   const r=report();assert.deepEqual(checkedInputStatus(r,owner),r);
   const s=new RecordingInputSession();s.reset(owner);s.accept(r,0);assert.equal(s.read(0).microphone.state,"connected");assert.equal(s.read(0).notices[0].kind,"interrupted");
-  assert.deepEqual(s.loss(),{microphone:0,system:0});assert.deepEqual(s.read(1001).notices,[]);
+  assert.deepEqual(s.loss(),{microphone:0,system:0});assert.equal(s.read(1001).notices.length,1);assert.deepEqual(s.read(5001).notices,[]);
 });
 test("queued projection requires closed delivery fields, actual history and bounded loss",()=>{
   const r=report(),base=n();for(const bad of [{...r,noticeLoss:{microphone:3,system:0}},{...r,noticeLoss:undefined},{...r,notices:[{...base,delivery:undefined}]},
