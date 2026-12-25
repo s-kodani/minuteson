@@ -557,18 +557,25 @@ fn verify_observation(
     if current.scope() != scope {
         return Err("音声削除の保持範囲が変更されています".into());
     }
+    // 中身（SHA-256）では照合しない。以前のバージョンが保存した確認には、中身の
+    // SHA-256 が残っていることがあるので、両側で外してから比べる。
+    let without_content = |e: &Entry| {
+        let mut e = e.clone();
+        e.sha256 = None;
+        (e.path.clone(), e)
+    };
     let actual: BTreeMap<_, _> = current
         .manifest()
         .entries
         .iter()
-        .map(|e| (e.path.clone(), e.clone()))
+        .map(without_content)
         .collect();
     let mut expected: BTreeMap<_, _> = r
         .plan
         .manifest
         .entries
         .iter()
-        .map(|e| (e.path.clone(), e.clone()))
+        .map(without_content)
         .collect();
     let mut touched = BTreeSet::new();
     for (index, target) in r.targets.iter().enumerate() {
@@ -732,13 +739,13 @@ fn parent(storage: &Storage, r: &Receipt, path: &str) -> Result<Directory, Strin
 fn inspect(
     dir: &Directory,
     name: &str,
-    target: &Entry,
     proof: &Proof,
     check: &impl Fn() -> bool,
 ) -> Result<(), String> {
     super::super::cancel(check)?;
-    let (actual, sha256) = crate::storage::deletion::verification::hash(dir, name, check)?;
-    if actual != *proof || target.sha256.as_deref() != Some(sha256.as_str()) {
+    // 中身は読まない。確認のときに記録した ID・大きさ・更新日時と同じかだけを確かめる。
+    let actual = crate::storage::deletion::verification::proof(dir, name, check)?;
+    if actual != *proof {
         return Err("音声内容・容量・実体が確認と一致しません".into());
     }
     Ok(())
@@ -841,9 +848,6 @@ fn run_inner(
     mon_core::observation::stage("deleting_files", Some(r.targets.len() as u64), "paths");
     mon_core::observation::advance(r.progress.next as u64);
     while let Some(target) = r.targets.get(r.progress.next).cloned() {
-        if target.directory {
-            crate::storage::deletion::verification::release_pins();
-        }
         active(lease, check)?;
         verify_unlocked(storage, &r, &cancelled)?;
         if let Some(before) = &target.proof {
@@ -851,7 +855,7 @@ fn run_inner(
             let name = target.path.rsplit('/').next().unwrap();
             let reserved = r.reserved(r.progress.next);
             if r.progress.pending.is_none() {
-                inspect(&dir, name, &target, before, &cancelled)?;
+                inspect(&dir, name, before, &cancelled)?;
                 let mut next = r.progress.clone();
                 next.pending = Some(Pending {
                     before: before.clone(),
@@ -866,7 +870,7 @@ fn run_inner(
                     event("beforeAudioRename");
                     active(lease, check)?;
                     verify_unlocked(storage, &r, &cancelled)?;
-                    inspect(&dir, name, &target, &pending.before, &cancelled)?;
+                    inspect(&dir, name, &pending.before, &cancelled)?;
                     check_unlocked(storage, &r, &cancelled)?;
                     active(lease, check)?;
                     dir.rename_exclusive(name, &reserved)?;
@@ -881,7 +885,7 @@ fn run_inner(
                 if !staged.matches_after_rename(&pending.before) {
                     return Err("移動した音声実体が一致しません。削除せず保持します".into());
                 }
-                inspect(&dir, &reserved, &target, &staged, &cancelled)?;
+                inspect(&dir, &reserved, &staged, &cancelled)?;
                 let mut next = r.progress.clone();
                 next.pending.as_mut().unwrap().staged = Some(staged);
                 save_unlocked(storage, &mut r, next, lease, check)?;
@@ -899,7 +903,7 @@ fn run_inner(
                 .as_ref()
                 .unwrap();
             if dir.optional_kind(&reserved)?.is_some() {
-                inspect(&dir, &reserved, &target, staged, &cancelled)?;
+                inspect(&dir, &reserved, staged, &cancelled)?;
                 check_unlocked(storage, &r, &cancelled)?;
                 active(lease, check)?;
                 dir.unlink_staged(&reserved, false, staged)?;

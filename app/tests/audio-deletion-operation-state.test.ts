@@ -98,7 +98,9 @@ test("audio page requires the same confirmation and safe paths, not external rem
   const entry = { relativePath: `meetings/${id(4)}/audio/track.caf`, assetId: id(7), disposition: "registered_audio" as const, present: true, bytes: 4, sha256: "b".repeat(64), changed: false };
   const page = { confirmationId: id(2), offset: 0, total: 2, nextOffset: null, entries: [entry, { ...entry, relativePath: `meetings/${id(4)}/unknown`, assetId: null, disposition: "unclassified" as const }] };
   assert.doesNotThrow(() => assertAudioDeletionPage(page, p, 0));
-  for (const change of [{ relativePath: `meetings/${id(6)}/audio/track.caf` }, { relativePath: `meetings/${id(4)}/../outside` }, { relativePath: `meetings/${id(4)}//outside` }, { sha256: null }, { assetId: null }, { present: false }, { bytes: -1 }]) assert.throws(() => assertAudioDeletionPage({ ...page, entries: [{ ...entry, ...change }, page.entries[1]] } as never, p, 0));
+  for (const change of [{ relativePath: `meetings/${id(6)}/audio/track.caf` }, { relativePath: `meetings/${id(4)}/../outside` }, { relativePath: `meetings/${id(4)}//outside` }, { sha256: "not-a-hash" }, { assetId: null }, { present: false }, { bytes: -1 }]) assert.throws(() => assertAudioDeletionPage({ ...page, entries: [{ ...entry, ...change }, page.entries[1]] } as never, p, 0));
+  // 音声だけの削除は中身を読まないので、存在するファイルでも sha256 は null になる。
+  assertAudioDeletionPage({ ...page, entries: [{ ...entry, sha256: null }, page.entries[1]] } as never, p, 0);
   assert.throws(() => assertAudioDeletionPage({ ...page, confirmationId: id(6) }, p, 0));
   assert.throws(() => assertAudioDeletionPage({ ...page, entries: page.entries.toReversed() }, p, 0));
 });
