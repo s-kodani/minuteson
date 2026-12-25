@@ -209,7 +209,7 @@ mockIPC(async (command, args) => {
       if(["lost","lostUnreadable"].includes(fixture.uiMode)) throw Error("模擬表示設定の応答喪失");
       return structuredClone(fixture.uiPreferences);
     }
-    case "get_audio_import": return { revision: 0, phase: "idle", busy: false, recordingBlocked: false, token: null, saved: null, errorMessage: null };
+    case "get_audio_import": return { revision: 0, phase: "idle", busy: false, recordingBlocked: false, token: null, fileName: null, info: null, sourceBytes: null, requiredBytes: null, availableBytes: null, completed: 0, progress: null, saved: null, errorMessage: null };
     case "get_model_placements": return structuredClone(fixture.modelPlacements ?? []);
     case "get_model_profiles": return structuredClone(fixture.modelProfiles ?? ["standard", "high_accuracy"].map(name => ({ name, id: null, profileVersion: 0, components: [], configurationComplete: false })));
     case "get_meeting_audio_summary": {

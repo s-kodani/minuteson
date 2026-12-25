@@ -23,6 +23,8 @@ export class CaptureTestClient{
     this.change({snapshot:next,pending:null,connected:true,error:""});return next;
   }
   blocked(){return !this.view.connected||this.view.commandBusy||this.view.finishing||!!this.view.pending||!!this.view.snapshot?.busy;}
+  // テストはこの画面からしか始まらない。状態が確定し、進行も後片付けもなければ読み直さなくてよい。
+  needsPolling(){return !this.view.connected||!!this.view.pending||!!this.view.snapshot?.busy||!!this.view.snapshot?.cleanupPending;}
   // The workspace, modal and shutdown share one owned release. In particular,
   // closing during a delayed start waits for its receipt or fences its ID.
   finish(stopPlayback:(runId:string)=>Promise<void>,timeoutMs=100_000,pause=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms))):Promise<void>{

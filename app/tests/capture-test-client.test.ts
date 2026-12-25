@@ -178,3 +178,16 @@ test("concurrent same-owner cancellations and discards cannot both pass a shared
     assert.equal(f.calls.filter(c=>c===operation).length,1);receipt.resolve();await first;await rejected;
   }
 });
+test("polling is needed only while the state is unconfirmed, running or awaiting cleanup",async()=>{
+  const f=fixture();
+  assert.equal(f.client.needsPolling(),true,"起動直後は接続を確認できていない");
+  await f.client.refresh();assert.equal(f.client.needsPolling(),false,"テストがない");
+  const receipt=deferred<CaptureTestSnapshot>();f.bridge.start=async()=>receipt.promise;
+  const start=f.client.start(request());assert.equal(f.client.needsPolling(),true,"受付の確認待ち");
+  receipt.resolve(snapshot());await start;assert.equal(f.client.needsPolling(),true,"進行中");
+  f.set(snapshot("ready",4));await f.client.refresh();assert.equal(f.client.needsPolling(),false,"検証まで終わった");
+  f.bridge.read=async()=>{throw Error("lost");};await assert.rejects(f.client.refresh());
+  assert.equal(f.client.needsPolling(),true,"読み取りに失敗した");
+  const cleanup=fixture();cleanup.set({...snapshot("error",4),cleanupPending:true,errorMessage:"回収が未完了"});await cleanup.client.refresh();
+  assert.equal(cleanup.client.needsPolling(),true,"一時音声の後片付け待ち");
+});

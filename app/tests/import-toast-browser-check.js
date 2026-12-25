@@ -20,7 +20,10 @@ async page => {
   check(await calls("start_audio_import") === 1 && await calls("get_meeting") === before + 1 && await page.evaluate(id => window.monImportFixture.calls.filter(c => c.command === "get_meeting").at(-1).args.id === id, saved.meetingId), "open action used another saved meeting or repeated import");
   results.push("selection is not saving; confirmed import notifies audio-only success and opens the exact saved meeting without another import");
   await host.getByRole("button", { name: "成功通知を閉じる", exact: true }).click();
+  // 定期読み取りはないため、ウィンドウへ戻る操作で保存済みの状態を読み直させる。
+  const reads = await calls("get_audio_import"); await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await page.clock.runFor(1200);
+  check(await calls("get_audio_import") > reads, "returning to the window did not read the import state");
   check(await host.locator(".toast-success").count() === 0 && await calls("start_audio_import") === 1 && await page.evaluate(id => window.monImportFixture.import.saved.id === id, saved.id), "poll or dismissal resurrected notification, altered receipt or repeated admission");
   results.push("dismissal preserves receipt and polling neither resurrects the result nor repeats import");
 
@@ -70,7 +73,8 @@ async page => {
   };
   await startWaiting();
   const readStatus = modal.getByText("音声の取り込み状況を確認できません。自動で再確認しています。", { exact: true });
-  await page.evaluate(() => { window.monImportFixture.failStatus = true; });
+  // 取り込み中の読み取りは、ウィンドウへ戻る操作などで起きる。失敗した後は成功するまで確認を続ける。
+  await page.evaluate(() => { window.monImportFixture.failStatus = true; window.dispatchEvent(new Event("focus")); });
   await page.waitForFunction(() => window.monImportFixture.calls.some(call => call.args?.source === "audio_import_status"));
   check(await readStatus.count() === 0, "a single failed poll interrupted import");
   await readStatus.waitFor({ timeout: 12000 });
