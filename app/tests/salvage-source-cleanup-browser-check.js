@@ -111,6 +111,7 @@ async (page, capturePath) => {
   await close();
   await patch({ status: available });
   await page.evaluate(() => { window.dataFixture.blocker = "録音・音声保存中"; });
+  await page.evaluate(()=>window.__TAURI_INTERNALS__.invoke("plugin:event|emit",{event:"data-state-changed",payload:null}));
   await open();
   await history().getByText(/現在は元データを削除できません/).waitFor();
   check(await initial().isDisabled() && await count() === 4, "global maintenance conflict made history inaccessible or admitted deletion");
@@ -119,6 +120,7 @@ async (page, capturePath) => {
 
   await close();
   await page.evaluate(() => { window.dataFixture.blocker = null; });
+  await page.evaluate(()=>window.__TAURI_INTERNALS__.invoke("plugin:event|emit",{event:"data-state-changed",payload:null}));
   await page.getByRole("button", { name: "バックアップを作成", exact: true }).waitFor();
   await page.waitForFunction(() => [...document.querySelectorAll("main button")].some(button => button.textContent === "バックアップを作成" && !button.disabled));
   await page.setViewportSize({ width: 1440, height: 1000 });

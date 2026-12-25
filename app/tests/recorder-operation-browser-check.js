@@ -24,6 +24,10 @@ async (page, capturePath = path => path, detailUI) => {
     else if (command === "get_ui_preferences") { if (failTheme && label === "recorder") error = "合成表示設定の読込失敗"; else value = { id: "ui_preferences", lockVersion: 1, payload: { schemaVersion: 1, theme: "dark", colorTheme:"monochrome" } }; }
     else if (command === "open_main_window") { if (failOpen) error = failure; else value = null; }
     else error = `Unexpected operation fixture command: ${command}`;
+    // 実アプリと同じく、通知の変更は全ウィンドウへ知らせる。
+    if (["publish_recorder_operation_notice", "dismiss_recorder_operation_notice"].includes(command) && value !== undefined) {
+      await Promise.all(context.pages().map(target => target.evaluate(() => window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event: "recorder-operation-notices-changed", payload: null })).catch(() => {})));
+    }
     await route.fulfill({ contentType: "application/json", body: JSON.stringify(error ? { error } : { value }) });
   });
   await detailUI.routeFixture(context, "recorder-operation-browser-fixture.js");

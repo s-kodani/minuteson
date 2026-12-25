@@ -276,8 +276,10 @@ async (page,capturePath,detailUI)=>{
   check(await page.locator(".meeting-table .tag-add-button, .meeting-table .tag-remove").count()===0&&(await names(row("定例会議"))).length===2,"selection mode must show read-only tags");
   await page.getByRole("button",{name:"選択をやめる",exact:true}).click();
   await page.evaluate(()=>{window.monBrowserFixture.writeState={readOnly:true,reasons:[],salvageAvailable:false};});
+  await page.evaluate(()=>window.__TAURI_INTERNALS__.invoke("plugin:event|emit",{event:"data-state-changed",payload:null}));
   await page.waitForFunction(()=>[...document.querySelectorAll(".meeting-table .tag-add-button, .meeting-table .tag-remove")].every(element=>element.disabled));
   await page.evaluate(()=>{window.monBrowserFixture.writeState=null;});
+  await page.evaluate(()=>window.__TAURI_INTERNALS__.invoke("plugin:event|emit",{event:"data-state-changed",payload:null}));
   await page.waitForFunction(()=>[...document.querySelectorAll(".meeting-table .tag-add-button, .meeting-table .tag-remove")].every(element=>!element.disabled));
   // 画面の下端の行では、入力欄を行の上に開き、編集中の行（会議名とタグ）を隠さない。
   await page.setViewportSize({width:1280,height:700});

@@ -92,14 +92,14 @@ async page => {
     Object.assign(f.notificationJobs[0],{state:"succeeded",updatedAt:Date.now(),completedUnits:2,outputAnalysisId:"missed-event"});
   });
   check(await calls("get_analysis_notification_output")===0,"eventless completion received an early output read");
-  await page.clock.runFor(3000);
-  check(await calls("get_analysis_notification_output")===1,"periodic read missed completion within three seconds");
+  await page.clock.runFor(30000);
+  check(await calls("get_analysis_notification_output")===1,"periodic read missed completion within thirty seconds");
   check(await status("処理が完了しました").count()===0,"unverified polled output announced completion");
   await page.evaluate(()=>window.monBrowserFixture.releaseNotificationProof());
   await page.clock.runFor(100);
   await status("処理が完了しました").waitFor();
   await page.clock.resume();
-  results.push("a missing job event is recovered within three seconds and announces completion after output verification");
+  results.push("a missing job event is recovered within thirty seconds and announces completion after output verification");
 
   for(const kind of ["transcription","diarization","minutes_generation"]){
     await boot();await start({kind});await update({state:"running"});await update({state:"pausing"});

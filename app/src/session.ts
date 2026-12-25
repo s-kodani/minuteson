@@ -38,7 +38,7 @@ const recordingResource = new SnapshotResource<RecordingSnapshot>({
     }
     return current && current.revision > value.revision ? current : value;
   },
-  intervalMs: 1000, eventIntervalMs: 5000, revision: snapshot => snapshot.revision,
+  intervalMs: 1000, eventIntervalMs: 30000, revision: snapshot => snapshot.revision,
   schedule: browserSchedule, focus: browserRecoveryFocus,
 });
 const unavailableSubscription = () => () => {};

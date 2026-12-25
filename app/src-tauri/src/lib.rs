@@ -12,6 +12,7 @@ mod bootstrap;
 mod capture_inputs;
 mod capture_scope;
 mod capture_test;
+mod change_events;
 mod command_roles;
 mod credits;
 mod data_controller;
@@ -324,6 +325,7 @@ pub fn run() {
                 }
             };
             job_history::initialize(app.handle(), root.join("job-history"));
+            change_events::watch_runtime(app.handle());
             #[cfg(any(target_os = "macos", windows))]
             {
                 let admission = app
@@ -391,6 +393,10 @@ pub fn run() {
                 }
             }
             let storage = app.state::<Storage>();
+            if let Err(error) = change_events::watch_storage(app.handle()) {
+                storage.startup_diagnostic(None, "analysis", &error);
+                internal_logs::report_error("application", &error);
+            }
             #[cfg(target_os = "windows")]
             if let Some(message) = process_management_error {
                 storage.startup_diagnostic(None, "external_processes", &message);

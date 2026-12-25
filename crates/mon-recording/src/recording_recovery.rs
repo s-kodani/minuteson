@@ -5,7 +5,7 @@ use mon_storage::storage::Storage;
 use serde::{Deserialize, Serialize};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc, Mutex,
+    Arc, Mutex, OnceLock,
 };
 
 pub use mon_storage::recording_recovery::Item;
@@ -33,10 +33,14 @@ impl Default for Snapshot {
         }
     }
 }
+type Released = Box<dyn Fn(Snapshot) + Send + Sync>;
+
 #[derive(Default)]
 struct State {
     snapshot: Mutex<Snapshot>,
     reserved: AtomicBool,
+    /// 通知先は状態を持ち替えないため、パニックを越えて参照してよい。
+    released: std::panic::AssertUnwindSafe<OnceLock<Released>>,
 }
 
 #[derive(Default)]
@@ -61,10 +65,19 @@ impl Drop for Reservation {
         // owned its reservation. Publish a newer version once it truly ends.
         if snapshot.phase == "completed" {
             snapshot.revision += 1;
+            let released = snapshot.clone();
+            drop(snapshot);
+            if let Some(notify) = self.0.released.get() {
+                notify(released);
+            }
         }
     }
 }
 impl Recovery {
+    /// 保存の予約が終わって状態が「完了」に変わったことの通知先を、起動時に1回だけ登録する。
+    pub fn on_release(&self, notify: impl Fn(Snapshot) + Send + Sync + 'static) {
+        let _ = self.0.released.set(Box::new(notify));
+    }
     pub fn reserve(&self) -> Result<Reservation, String> {
         self.0
             .reserved
@@ -400,6 +413,23 @@ mod tests {
         assert_eq!(recovery.startup_progress(), Some(progress));
         recovery.update(|snapshot| snapshot.origin = "retry".into());
         assert!(recovery.startup_progress().is_none());
+    }
+
+    #[test]
+    fn releasing_a_finished_reservation_notifies_with_the_completed_state() {
+        let recovery = Recovery::default();
+        let (send, receive) = std::sync::mpsc::channel();
+        recovery.on_release(move |snapshot| {
+            let _ = send.send((snapshot.phase, snapshot.revision));
+        });
+        // 何も終えていない予約の解放は、状態が変わらないので知らせない。
+        drop(recovery.reserve().unwrap());
+        assert!(receive.try_recv().is_err());
+        let reservation = recovery.reserve().unwrap();
+        recovery.update(|snapshot| snapshot.phase = "completed".into());
+        assert_eq!(recovery.snapshot().phase, "running");
+        drop(reservation);
+        assert_eq!(receive.try_recv(), Ok(("completed".into(), 2)));
     }
 
     #[cfg(target_os = "macos")]

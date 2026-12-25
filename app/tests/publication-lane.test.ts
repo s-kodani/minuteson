@@ -53,7 +53,7 @@ test("a failed read does not leave the lane closed", async () => {
 });
 test("the background publication reads again when the screen stops being locked", () => {
   const source = readFileSync(new URL("../src/analysis-publication.ts", import.meta.url), "utf8");
-  assert.match(source, /createPublicationLane\(read\)/);
+  assert.match(source, /createPublicationLane\(async \(\) => \{ await read\(\); settle\(\); \}\)/);
   assert.match(source, /const released = wasLocked\.current && !locked;/);
   assert.match(source, /if \(released\) void wake\.current\(\);/);
 });

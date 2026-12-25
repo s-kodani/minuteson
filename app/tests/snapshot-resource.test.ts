@@ -182,3 +182,87 @@ test("event readers release a delayed subscription and ignore failures after unm
   g.resource.stop(); g.reads[0].reject(Error("late failure")); await flush();
   assert.deepEqual(g.errors, []); assert.equal(g.timers.size, 0);
 });
+
+function invalidationFixture(options: { settledIntervalMs?: number; unsettled?: () => boolean } = {}) {
+  const reads: ReturnType<typeof deferred<number>>[] = [], subscriptions: ReturnType<typeof deferred<() => void>>[] = [];
+  const timers = new Map<() => void, number>(), errors: string[] = [], values: number[] = [];
+  let notify!: () => void, focus!: () => void;
+  const resource = observeSnapshots<number>({
+    read: () => { const value = deferred<number>(); reads.push(value); return value.promise; },
+    subscribe: next => { notify = () => next(0); const value = deferred<() => void>(); subscriptions.push(value); return value.promise; },
+    accept: value => { values.push(value); }, error: (cause, source) => { errors.push(`${source}: ${String(cause)}`); },
+    intervalMs: 1000, recoveryOnly: true, invalidations: true, ...options,
+    schedule: (next, ms) => { timers.set(next, ms); return () => { timers.delete(next); }; },
+    focus: next => { focus = next; return () => {}; },
+  });
+  return { resource, reads, subscriptions, timers, errors, values,
+    notify: () => notify(), focus: () => focus(), intervals: () => [...timers.values()],
+    tick: () => [...timers.keys()].forEach(run => run()),
+    subscribed: (index = 0) => subscriptions[index].resolve(() => {}),
+  };
+}
+test("an invalidation reads again without a timer and is not lost during a read", async () => {
+  const f = invalidationFixture(); f.subscribed(); await f.resource.ready;
+  assert.equal(f.reads.length, 1);
+  f.notify(); f.notify(); f.focus(); assert.equal(f.reads.length, 1);
+  f.reads[0].resolve(1); await flush();
+  assert.equal(f.reads.length, 2);
+  f.reads[1].resolve(2); await flush();
+  assert.equal(f.reads.length, 2);
+  assert.equal(f.timers.size, 0);
+  f.notify(); assert.equal(f.reads.length, 3);
+  f.reads[2].resolve(3); await flush();
+  assert.deepEqual(f.values, [1, 2, 3]); assert.equal(f.timers.size, 0); f.resource.stop();
+});
+test("a manual refresh during a read waits for a read that began after it", async () => {
+  const f = invalidationFixture(); f.subscribed(); await f.resource.ready;
+  let done = false;
+  void f.resource.refresh().then(() => { done = true; });
+  f.reads[0].resolve(1); await flush();
+  assert.equal(done, false);
+  f.reads[1].resolve(2); await flush(); await flush();
+  assert.equal(done, true); f.resource.stop();
+});
+test("a failed read is retried on the timer and the timer stops after it recovers", async () => {
+  const f = invalidationFixture(); f.subscribed(); await f.resource.ready;
+  f.reads[0].reject(Error("offline")); await flush();
+  assert.deepEqual(f.intervals(), [1000]);
+  f.tick(); f.tick(); assert.equal(f.reads.length, 2);
+  f.reads[1].resolve(1); await flush();
+  assert.equal(f.timers.size, 0); assert.equal(f.reads.length, 2); f.resource.stop();
+});
+test("a failed registration is retried on the timer until events arrive, without repeating the error", async () => {
+  const f = invalidationFixture(); f.subscriptions[0].reject(Error("unavailable")); await f.resource.ready;
+  f.reads[0].resolve(1); await flush();
+  assert.deepEqual(f.intervals(), [1000]);
+  f.tick(); await flush();
+  assert.equal(f.subscriptions.length, 2); f.subscriptions[1].reject(Error("unavailable")); await flush();
+  f.reads[1].resolve(2); await flush();
+  assert.deepEqual(f.errors, ["subscription: Error: unavailable"]);
+  f.tick(); await flush(); f.subscribed(2); await flush();
+  f.reads[2].resolve(3); await flush();
+  f.reads[3].resolve(4); await flush();
+  assert.equal(f.timers.size, 0); f.resource.stop();
+});
+test("unsettled evidence keeps the timer until it is resolved", async () => {
+  let unsettled = true;
+  const f = invalidationFixture({ unsettled: () => unsettled }); f.subscribed(); await f.resource.ready;
+  f.reads[0].resolve(1); await flush();
+  assert.deepEqual(f.intervals(), [1000]);
+  unsettled = false; f.tick(); f.reads[1].resolve(2); await flush();
+  assert.equal(f.timers.size, 0);
+  // 読み取りの後に分かった失敗と回復も反映する。
+  unsettled = true; f.resource.settle(); assert.deepEqual(f.intervals(), [1000]);
+  unsettled = false; f.resource.settle(); assert.equal(f.timers.size, 0); f.resource.stop();
+});
+test("a settled reader with a heartbeat interval slows down and returns to the short interval on failure", async () => {
+  const f = invalidationFixture({ settledIntervalMs: 30_000 }); f.subscribed(); await f.resource.ready;
+  assert.equal(f.timers.size, 0);
+  f.reads[0].resolve(1); await flush();
+  assert.deepEqual(f.intervals(), [30_000]);
+  f.tick(); assert.equal(f.reads.length, 2);
+  f.reads[1].reject(Error("offline")); await flush();
+  assert.deepEqual(f.intervals(), [1000]);
+  f.tick(); f.reads[2].resolve(2); await flush();
+  assert.deepEqual(f.intervals(), [30_000]); f.resource.stop(); assert.equal(f.timers.size, 0);
+});

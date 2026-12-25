@@ -10,7 +10,9 @@ import { acceptDiarizationRuntime, diarizationRuntimeProgress, type DiarizationR
 import { jobProgress } from "./operation-progress-state";
 import { minutesAdmissions, minutesProgressId } from "./minutes-generation-admission";
 import { transcriptionAdmissions, type AnalysisPreparation } from "./transcription-admission";
-import { browserRecoveryFocus } from "./snapshot-browser";
+import { browserRecoveryFocus, browserSchedule } from "./snapshot-browser";
+import { observeSnapshots } from "./snapshot-resource";
+import { subscribeInvalidations } from "./native-snapshots";
 import { useStableState } from "./stable-state";
 
 /** One main-window owner, independent of the selected meeting or workspace.
@@ -32,11 +34,17 @@ export function JobNotifications({ locked, onOpen }: { locked: boolean; onOpen: 
   })));
   useEffect(()=>{
     if(!isTauri())return;
-    let stopped=false,reading=false;
     const latest=new Map<string,AnalysisPreparation>();
-    const refresh=async()=>{if(stopped||reading)return;reading=true;const readStartedAt=Date.now();try {
-      const rows=await invoke<AnalysisPreparation[]>("get_analysis_preparations");
-      if(!stopped && Array.isArray(rows)){
+    const observation=observeSnapshots<unknown>({
+      read:async()=>{
+        const readStartedAt=Date.now();
+        const rows=await invoke<AnalysisPreparation[]>("get_analysis_preparations");
+        if(!Array.isArray(rows))throw Error("解析の準備状況を確認できません。");
+        return {rows,readStartedAt};
+      },
+      subscribe:changed=>listen("analysis-preparation-changed",()=>changed(null)),
+      accept:value=>{
+        const {rows,readStartedAt}=value as {rows:AnalysisPreparation[];readStartedAt:number};
         const accepted=rows.map(p=>{
           const prior=latest.get(p.meetingId);
           if(prior && (p.startedAtMs<prior.startedAtMs || p.operationId===prior.operationId && p.sequence<prior.sequence))return prior;
@@ -48,10 +56,13 @@ export function JobNotifications({ locked, onOpen }: { locked: boolean; onOpen: 
         });
         transcriptionAdmissions.observePreparations(accepted,readStartedAt);
         setNativePreparations(accepted);
-      }
-    }catch{/* The authoritative job read reports connectivity errors. */}finally{reading=false;}};
-    void refresh();const timer=window.setInterval(()=>void refresh(),1000);
-    return()=>{stopped=true;window.clearInterval(timer);};
+      },
+      error:()=>{}, // The authoritative job read reports connectivity errors.
+      intervalMs:1000,recoveryOnly:true,invalidations:true,schedule:browserSchedule,focus:browserRecoveryFocus,
+    });
+    // この画面の受付は、受付後の読み取りに現れないと確認できた時点で表示を終える。
+    const unsubscribe=transcriptionAdmissions.subscribe(()=>{if(transcriptionAdmissions.getSnapshot().some(p=>p.acceptedAtMs!==undefined))void observation.refresh();});
+    return()=>{unsubscribe();observation.stop();};
   },[]);
   const admissionSnapshot = useSyncExternalStore(minutesAdmissions.subscribe, minutesAdmissions.getSnapshot);
   const hasListedJob = (item: { meetingId: string; operationId: string }) =>
@@ -100,7 +111,7 @@ export function JobNotifications({ locked, onOpen }: { locked: boolean; onOpen: 
 
   useEffect(() => {
     if (!isTauri()) return;
-    let disposed = false, inFlight: Promise<void> | null = null, again = false;
+    let disposed = false, proofPending = false;
     const stops: (() => void)[] = [];
     const publish = (events: JobNotice[], groups?: Set<string>, issueGroups?: Set<string>) => {
       if (disposed) return;
@@ -116,68 +127,64 @@ export function JobNotifications({ locked, onOpen }: { locked: boolean; onOpen: 
     // 「読み込み中」は解析ワーカーの通知のボタンにしか使わない。通知がないときは state を更新しない。
     let readingNow = false, workerFailed = false;
     const markReading = (value: boolean) => { readingNow = value; if (workerFailed) setReading(value); };
-    const refresh = (): Promise<void> => {
-      if (disposed) return Promise.resolve();
-      if (inFlight) { again = true; return inFlight; }
+    const read = async (): Promise<void> => {
       markReading(true);
-      inFlight = (async () => {
-        do {
-          again = false;
+      try {
+        const rows = await invoke<unknown>("get_analysis_notification_jobs", { watchedJobIds: tracker.watchedIds() });
+        if (disposed) return;
+        const state = tracker.ingest(rows);
+        transcriptionAdmissions.observe(rows as NotificationJob[]);
+        setProgressJobs(state.jobs);
+        setRuntime(prior => {
+          const next = new Map(prior);
+          for (const job of state.jobs) if (job.kind === "minutes_generation") {
+            const value = reconcileMinutesRuntime(next.get(job.id), job);
+            if (value) next.set(job.id, value); else next.delete(job.id);
+          }
+          // 一覧より先に届く実行イベントも保持し、メモリ使用量に上限を設ける。
+          for (const [id] of next) {
+            if (next.size <= 128) break;
+            next.delete(id);
+          }
+          return next;
+        });
+        setDiarizationRuntime(prior => new Map([...prior].filter(([id, value]) => state.jobs.some(job => job.id === id && job.state === "running" && job.attempt === value.attempt && job.specHash === value.specHash && job.completedUnits <= value.unitIndex))));
+        setJobReadError("");
+        setIssues(state.issues);
+        const groups = new Set((rows as NotificationJob[]).map(jobGroup));
+        publish(state.events, groups, new Set(state.issues.map(jobGroup)));
+        let proofError = "";
+        // Bound work to one exact-output read at a time, including when a
+        // large queue completes during another view. Each proof is checked
+        // against its own job; failure does not suppress other meetings.
+        for (const job of state.pending) {
+          if (disposed) return;
           try {
-            const rows = await invoke<unknown>("get_analysis_notification_jobs", { watchedJobIds: tracker.watchedIds() });
+            const proof = await invoke<unknown>("get_analysis_notification_output", { jobId: job.id });
             if (disposed) return;
-            const state = tracker.ingest(rows);
-            transcriptionAdmissions.observe(rows as NotificationJob[]);
-            setProgressJobs(state.jobs);
-            setRuntime(prior => {
-              const next = new Map(prior);
-              for (const job of state.jobs) if (job.kind === "minutes_generation") {
-                const value = reconcileMinutesRuntime(next.get(job.id), job);
-                if (value) next.set(job.id, value); else next.delete(job.id);
-              }
-              // 一覧より先に届く実行イベントも保持し、メモリ使用量に上限を設ける。
-              for (const [id] of next) {
-                if (next.size <= 128) break;
-                next.delete(id);
-              }
-              return next;
-            });
-            setDiarizationRuntime(prior => new Map([...prior].filter(([id, value]) => state.jobs.some(job => job.id === id && job.state === "running" && job.attempt === value.attempt && job.specHash === value.specHash && job.completedUnits <= value.unitIndex))));
-            setJobReadError("");
-            setIssues(state.issues);
-            const groups = new Set((rows as NotificationJob[]).map(jobGroup));
-            publish(state.events, groups, new Set(state.issues.map(jobGroup)));
-            let proofError = "";
-            // Bound work to one exact-output read at a time, including when a
-            // large queue completes during another view. Each proof is checked
-            // against its own job; failure does not suppress other meetings.
-            for (const job of state.pending) {
-              if (disposed) return;
-              try {
-                const proof = await invoke<unknown>("get_analysis_notification_output", { jobId: job.id });
-                if (disposed) return;
-                const publication = verifiedJobOutput(job, proof);
-                const warnings = (proof as { warnings?: string[] }).warnings ?? [];
-                const event = tracker.confirmOutput(job, publication, verifiedFollowUp(job, proof));
-                if(event && job.kind==="speaker_completion") event.message += `。${(proof as {warnings:string[]}).warnings.join("。")}`;
-                // 話者分離の完了は、要確認の発言があっても通常の完了通知にする。要確認は会議の画面で確かめる。
-                if(event && job.kind==="transcription" && warnings.length){event.message=`「${job.meetingTitle}」の${jobName(job.kind)}：完了・要確認あり。${warnings.join("。")} `;event.level="warning";event.important=true;}
-                if (event) publish([event]);
-              } catch (cause) { proofError ||= `「${job.meetingTitle}」の${jobName(job.kind)}の保存結果を確認できません: ${String(cause)}`; }
-            }
-            if (!disposed) setJobReadError(proofError);
-          } catch (cause) { if (!disposed) setJobReadError(String(cause)); }
-        } while (again && !disposed);
-      })().finally(() => { inFlight = null; if (!disposed) markReading(false); });
-      return inFlight;
+            const publication = verifiedJobOutput(job, proof);
+            const warnings = (proof as { warnings?: string[] }).warnings ?? [];
+            const event = tracker.confirmOutput(job, publication, verifiedFollowUp(job, proof));
+            if(event && job.kind==="speaker_completion") event.message += `。${(proof as {warnings:string[]}).warnings.join("。")}`;
+            // 話者分離の完了は、要確認の発言があっても通常の完了通知にする。要確認は会議の画面で確かめる。
+            if(event && job.kind==="transcription" && warnings.length){event.message=`「${job.meetingTitle}」の${jobName(job.kind)}：完了・要確認あり。${warnings.join("。")} `;event.level="warning";event.important=true;}
+            if (event) publish([event]);
+          } catch (cause) { proofError ||= `「${job.meetingTitle}」の${jobName(job.kind)}の保存結果を確認できません: ${String(cause)}`; }
+        }
+        if (!disposed) setJobReadError(proofError);
+        proofPending = !!proofError;
+      } finally { if (!disposed) markReading(false); }
     };
+    const observation = observeSnapshots<unknown>({
+      read,
+      subscribe: changed => subscribeInvalidations(["analysis-job-changed", "analysis-version-changed", "meetings-changed", "analysis-records-changed"], () => changed(null)),
+      accept: () => {},
+      error: cause => setJobReadError(String(cause)),
+      unsettled: () => proofPending,
+      intervalMs: 3000, settledIntervalMs: 30000, recoveryOnly: true, invalidations: true, schedule: browserSchedule, focus: browserRecoveryFocus,
+    });
+    const refresh = async () => { await observation.refresh(); };
     refreshRef.current = refresh;
-    void refresh();
-    const timer = window.setInterval(() => { void refresh(); }, 3000);
-    stops.push(browserRecoveryFocus(() => { void refresh(); }));
-    for (const event of ["analysis-job-changed", "analysis-version-changed", "meetings-changed"]) {
-      void listen(event, () => { void refresh(); }).then(stop => { if (disposed) stop(); else { stops.push(stop); void refresh(); } }).catch(() => { /* Periodic reads continue without event hints. */ });
-    }
     void listen<unknown>("minutes-runtime-progress", event => {
       if (disposed) return;
       setRuntime(prior => {
@@ -205,7 +212,7 @@ export function JobNotifications({ locked, onOpen }: { locked: boolean; onOpen: 
     void listen<unknown>("analysis-worker-error", event => {
       if (!disposed) { workerFailed = true; setReading(readingNow); setWorkerError(typeof event.payload === "string" && event.payload ? event.payload : "解析ワーカーから異常の通知がありました。再起動後にジョブ状態を確認してください。"); void refresh(); }
     }).then(stop => { if (disposed) stop(); else { stops.push(stop); void refresh(); } }).catch(() => {});
-    return () => { disposed = true; window.clearInterval(timer); stops.forEach(stop => stop()); refreshRef.current = async () => {}; };
+    return () => { disposed = true; observation.stop(); stops.forEach(stop => stop()); refreshRef.current = async () => {}; };
   }, [tracker]);
 
   const retryRead = async () => { if (!guard.current.locked) await refreshRef.current(); };

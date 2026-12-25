@@ -84,7 +84,9 @@ async(page,capturePath)=>{
     await mini.goto("http://127.0.0.1:1420/?window=recorder");await mini.waitForFunction(()=>document.documentElement.dataset.theme==="dark");
     check(await mini.evaluate(()=>{const p=window.themeFixture.stored().payload;return p.schemaVersion===1&&Object.keys(p).sort().join(',')==="colorTheme,schemaVersion,theme"&&document.documentElement.dataset.colorTheme==="monochrome";}),"mini adopted wrong color/preferences");
     await color().selectOption("purple");await mini.waitForFunction(()=>document.documentElement.dataset.colorTheme==="purple");
-    await page.evaluate(()=>window.themeFixture.suppressEvents=true);await select().selectOption("light");await waitTheme("light");await mini.waitForFunction(()=>document.documentElement.dataset.theme==="light");
+    await page.evaluate(()=>window.themeFixture.suppressEvents=true);await select().selectOption("light");await waitTheme("light");
+    // 合図を逃したミニパネルは、戻ってきたときに読み直す。
+    await mini.evaluate(()=>window.dispatchEvent(new Event("focus")));await mini.waitForFunction(()=>document.documentElement.dataset.theme==="light");
     check(await mini.evaluate(()=>window.themeFixture.calls.filter(c=>c.command==="save_ui_preferences").length)===0,"mini wrote preferences");
   }finally{await mini.close();}
   results.push("separate synthetic mini panel reads both settings and follows confirmed changes without writes");
@@ -102,7 +104,9 @@ async(page,capturePath)=>{
   const unknown=await count();await page.evaluate(()=>window.themeFixture.readFail=false);
   await waitTheme("dark");check(await count()===unknown,"authoritative polling resaved unknown commit");
   results.push("lost and unknown acknowledgements recover by readback, without duplicate writes");
-  await page.evaluate(async()=>{window.themeFixture.mode="success";window.audioDeletionFixture.blocked=true;await window.dataFixture.changed({});});
+  await page.evaluate(async()=>{window.themeFixture.mode="success";window.audioDeletionFixture.blocked=true;await window.dataFixture.changed({});
+    // 実アプリは書込停止を受付の変化として知らせる。
+    await window.__TAURI_INTERNALS__.invoke("plugin:event|emit",{event:"data-state-changed",payload:null});});
   await page.waitForFunction(()=>document.querySelector('.theme-choice select')?.disabled);check(await select().isDisabled(),"maintenance write fence ignored");
   results.push("data maintenance disables the sole theme writer while retaining confirmed colors");
   return {passed:results.length,results};

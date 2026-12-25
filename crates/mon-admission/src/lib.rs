@@ -6,11 +6,12 @@ use mon_core::operation::{self, Active, Decision, Kind, Request, Scope};
 use mon_storage::storage::{meeting_access::MeetingWork, JobSnapshot, Storage};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Condvar, Mutex,
+    Condvar,
 };
 use std::time::{Duration, Instant};
 
 pub mod data_maintenance;
+mod gate;
 pub mod model_cleanup;
 pub mod model_preparation;
 #[cfg(feature = "test-support")]
@@ -138,7 +139,7 @@ pub enum RecordingRefusal {
 
 #[derive(Default)]
 pub struct Admission {
-    state: std::sync::Arc<Mutex<State>>,
+    state: std::sync::Arc<gate::Gate>,
     idle: std::sync::Arc<Condvar>,
     shutdown: std::sync::Arc<AtomicBool>,
     model_cleanup_disabled: AtomicBool,
@@ -147,6 +148,13 @@ pub struct Admission {
 
 /// The single background worker. The caller owns its thread.
 impl Admission {
+    /// Registers, once at startup, who learns that a screen's admission view
+    /// (blocker, model cleanup, meeting deletion, restart) may have changed.
+    /// It runs after the gate is released and must not block.
+    pub fn on_change(&self, notify: impl Fn() + Send + Sync + 'static) {
+        self.state.on_change(notify);
+    }
+
     /// Records a wake request. `true` means the caller must start the worker,
     /// which now owns the lane until `finish_worker`.
     pub fn request_worker(&self) -> Result<bool, String> {
@@ -328,11 +336,13 @@ impl Admission {
             }
             self.request_shutdown(&state, true);
         }
+        self.state.changed();
         let result = self.wait_idle_inner(Duration::from_secs(15), &|| false, true, false);
         if result.is_err() {
             // The app remains open on timeout. Jobs stay explicitly paused;
             // clear the exit gate so their eventual stop can be inspected/retried.
             self.shutdown.store(false, Ordering::SeqCst);
+            self.state.changed();
         }
         result
     }
@@ -358,6 +368,8 @@ impl Admission {
             return Err("録音・解析・保存などの処理が完了してから更新してください".into());
         }
         self.shutdown.store(true, Ordering::SeqCst);
+        drop(state);
+        self.state.changed();
         Ok(())
     }
     pub fn begin_exit(&self) -> Result<(), String> {
@@ -397,6 +409,8 @@ impl Admission {
             return Err("書き出し・録音開始・終了処理が進行中です".into());
         }
         self.request_shutdown(&state, cancel_work);
+        drop(state);
+        self.state.changed();
         Ok(())
     }
 
@@ -418,6 +432,7 @@ impl Admission {
 
     pub fn abort_shutdown(&self) {
         self.shutdown.store(false, Ordering::SeqCst);
+        self.state.changed();
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -458,11 +473,9 @@ impl Admission {
             let remaining = timeout
                 .checked_sub(started.elapsed())
                 .ok_or("解析・モデル準備・データ操作の安全な停止を待っています。完了後に再試行してください")?;
-            state = self
-                .idle
-                .wait_timeout(state, remaining.min(Duration::from_millis(100)))
-                .map_err(|_| "解析の停止待ちに失敗しました")?
-                .0;
+            state = state
+                .wait_timeout(&self.idle, remaining.min(Duration::from_millis(100)))
+                .map_err(|_| "解析の停止待ちに失敗しました")?;
         }
         if cancelled() {
             return Err("解析停止の待機を取り消しました".into());

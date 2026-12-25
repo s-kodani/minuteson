@@ -89,12 +89,9 @@ impl ModelPreparationLease<'_> {
             if !state.busy {
                 break;
             }
-            state = self
-                .owner
-                .idle
-                .wait_timeout(state, Duration::from_millis(100))
-                .map_err(|_| "AI処理の完了待ちに失敗しました")?
-                .0;
+            state = state
+                .wait_timeout(&self.owner.idle, Duration::from_millis(100))
+                .map_err(|_| "AI処理の完了待ちに失敗しました")?;
         }
         if was_busy {
             waiting(false);
@@ -130,12 +127,9 @@ impl ModelPreparationLease<'_> {
         paused(true);
         state = self.owner.state.lock().unwrap_or_else(|e| e.into_inner());
         while state.recording_intent && !cancelled() && !self.cancelled() {
-            state = self
-                .owner
-                .idle
-                .wait_timeout(state, Duration::from_millis(100))
-                .unwrap_or_else(|e| e.into_inner())
-                .0;
+            state = state
+                .wait_timeout(&self.owner.idle, Duration::from_millis(100))
+                .unwrap_or_else(|e| e.into_inner());
         }
         let stopped = cancelled() || self.cancelled();
         if !stopped {

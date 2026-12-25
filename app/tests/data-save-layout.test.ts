@@ -16,15 +16,19 @@ test("backup and restore notices describe current saved documents without remove
 });
 test("removing manual status refresh preserves automatic verification and uncertain-operation recovery", () => {
   const operation = readFileSync(new URL("../src/data-operation.ts", import.meta.url), "utf8");
-  assert.match(operation, /observeSnapshots<DataSnapshot>/);
-  assert.match(operation, /intervalMs: 1000, schedule: browserSchedule, focus: browserFocus/);
+  assert.match(operation, /observeSnapshots<unknown>/);
+  assert.match(operation, /unsettled: \(\) => failures\.current\.size > 0/);
+  assert.match(operation, /intervalMs: 1000, recoveryOnly: true, invalidations: true, schedule: browserSchedule, focus: browserFocus/);
   assert.match(panel, /同じ操作の結果を確認/);
   assert.doesNotMatch(panel, /会議保存先を変更|未完了移動を確認/);
 });
 test("data availability must be read for the current snapshot revision before its next phase", () => {
   const operation = readFileSync(new URL("../src/data-operation.ts", import.meta.url), "utf8");
-  assert.match(operation, /if \(value.revision !== current.current\?\.revision\) setAvailability\(null\)/);
-  assert.match(operation, /epoch === readEpoch.current && current.current\?\.revision === next.revision/);
+  // 進み具合以外が変わった状態では、以前の受付可否を使わない。
+  assert.match(operation, /const stateKey = [^\n]+revision: 0, progress: null/);
+  assert.match(operation, /const changed = stateKey\(value\) !== stateKey\(current\.current\);/);
+  assert.match(operation, /if \(changed\) setAvailability\(null\)/);
+  assert.match(operation, /epoch === readEpoch\.current && stateKey\(current\.current\) === key/);
   assert.match(operation, /invoke<DataAvailability>\("get_data_operation_availability"\)/);
 });
 test("historical acquisition notifications no longer run background delivery from the main window", () => {
