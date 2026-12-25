@@ -28,13 +28,13 @@ async page => {
 
   await snapshot(9, false);
   before = await reads();
-  await page.clock.runFor(4999);
-  check(await reads() === before, "5秒より早く定期照会した");
+  await page.clock.runFor(29999);
+  check(await reads() === before, "30秒より早く定期照会した");
   await page.clock.runFor(1);
-  check(await reads() === before + 1, "無通知が5秒続いても照会されなかった");
+  check(await reads() === before + 1, "無通知が30秒続いても照会されなかった");
   await snapshot(10);
   check(await reads() === before + 1, "無通知時の照会が最新の revision を採用していない");
-  results.push("無通知が5秒続くと最新の録音状態を取り直す");
+  results.push("無通知が30秒続くと最新の録音状態を取り直す");
 
   before = await reads();
   await page.evaluate(() => window.monBrowserFixture.emitWindowFocus());

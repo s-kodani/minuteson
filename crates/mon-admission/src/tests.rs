@@ -1070,3 +1070,59 @@ fn detached_runtime_task_retains_data_admission_after_its_receiver_is_dropped() 
     controller.abort_shutdown();
     assert!(controller.begin_export().is_ok());
 }
+
+#[test]
+fn changes_that_screens_can_see_notify_after_the_gate_is_released() {
+    let admission = Arc::new(Admission::default());
+    let (send, receive) = std::sync::mpsc::channel();
+    let observed = Arc::downgrade(&admission);
+    admission.on_change(move || {
+        // 通知の中から受付可否を読める（ロックを持ったまま呼ぶと戻らない）。
+        if let Some(admission) = observed.upgrade() {
+            let _ = send.send(admission.data_operation_blocker_kind().unwrap());
+        }
+    });
+    let worker = admission.clone();
+    let done = std::thread::spawn(move || {
+        worker.reserve_recording_for_test();
+        worker.release_recording();
+        assert!(worker.request_worker().unwrap());
+        // 変化のない操作は知らせない。
+        assert!(!worker.request_worker().unwrap());
+        worker.worker_blocked();
+        drop(worker.begin_notice_storage().unwrap());
+        worker.finish_worker();
+        worker.finish_worker();
+        // 解放はリースの drop で起きる。
+        drop(
+            worker
+                .begin_data_maintenance(false, false, &|| false)
+                .unwrap(),
+        );
+        worker.require_storage_restart();
+    });
+    let next = || receive.recv_timeout(Duration::from_secs(5));
+    assert_eq!(next(), Ok(Some(Kind::Recording)));
+    assert_eq!(next(), Ok(None));
+    assert_eq!(next(), Ok(Some(Kind::Worker)));
+    assert_eq!(next(), Ok(None));
+    assert_eq!(next(), Ok(Some(Kind::GlobalMaintenance)));
+    assert_eq!(next(), Ok(None));
+    assert_eq!(next(), Ok(Some(Kind::Restart)));
+    done.join().unwrap();
+    assert!(receive.try_recv().is_err());
+}
+
+#[test]
+fn starting_and_aborting_an_exit_notify() {
+    let admission = Admission::default();
+    let (send, receive) = std::sync::mpsc::channel();
+    admission.on_change(move || {
+        let _ = send.send(());
+    });
+    admission.begin_exit().unwrap();
+    assert_eq!(receive.try_recv(), Ok(()));
+    admission.abort_shutdown();
+    assert_eq!(receive.try_recv(), Ok(()));
+    assert!(receive.try_recv().is_err());
+}

@@ -22,6 +22,7 @@ async (page, capturePath, { approveModelLicense }) => {
     await page.waitForFunction(() => window.modelDownloadFixture.active.size === 1);
 
     await page.evaluate(() => { window.operationProgressFixture.writeStateFailure = true; });
+    await page.evaluate(()=>window.__TAURI_INTERNALS__.invoke("plugin:event|emit",{event:"data-state-changed",payload:null}));
     const checkingStorage = page.getByText("保存先の書き込み可否を再確認しています。会議を閲覧できます。", { exact: true });
     await checkingStorage.waitFor();
     await assertContinues();

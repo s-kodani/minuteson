@@ -6,8 +6,13 @@ async (page, capturePath) => {
   const check = (value, message) => { if (!value) throw Error(message); };
   const set = values => page.evaluate(v => Object.assign(window.dataFixture, v), values);
   const calls = command => page.evaluate(c => window.dataFixture.calls.filter(x => x.command === c), command);
+  // イベントを出さない変化は、ウィンドウに戻ったときに読み直す。
+  const returnToWindow = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  // 受付可否を変える疑似状態は、実アプリと同じく知らせる。
+  const stateChanged = () => page.evaluate(() => window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event: "data-state-changed", payload: null }));
   const poll = async () => {
     const before = (await calls("get_data_operation")).length;
+    await returnToWindow();
     await page.waitForFunction(n => window.dataFixture.calls.filter(c => c.command === "get_data_operation").length > n, before);
   };
   const openSettings = () => page.getByRole("button", { name: "設定", exact: true }).click();
@@ -22,6 +27,12 @@ async (page, capturePath) => {
   const done = async () => {
     await page.waitForFunction(() => window.dataFixture.snapshot.phase === "completed");
     await notifications().getByRole("status").filter({ hasText: /バックアップを作成しました|会議 2 件を追加復元しました/u }).waitFor();
+  };
+  // イベントを逃した結果は、ウィンドウに戻ったときに読み直して反映する。
+  const missedDone = async () => {
+    await page.waitForFunction(() => window.dataFixture.snapshot.phase === "completed");
+    await returnToWindow();
+    await done();
   };
   const confirm = () => page.getByRole("dialog").getByRole("button", { name: "追加して復元", exact: true }).click();
   const ready = async () => { await page.getByRole("dialog").waitFor(); await page.getByRole("heading", { name: "バックアップから追加復元", exact: true }).waitFor(); };
@@ -98,7 +109,7 @@ async (page, capturePath) => {
     await page.setViewportSize({ width, height: 1000 });
     await page.screenshot({ path: capturePath(`deleted-audio-restore-confirm-${width}.png`) });
   }
-  await set({ mode: "lost", suppressEvents: true }); await confirm(); await done();
+  await set({ mode: "lost", suppressEvents: true }); await confirm(); await missedDone();
   const restoredWarning = region().getByRole("alert").filter({ hasText: "保存済み文書と音声の欠落情報を復元しました" });
   await restoredWarning.waitFor();
   check((await restoredWarning.innerText()).includes("音声資産 4 件"), "published history-only receipt lost counts");
@@ -185,9 +196,9 @@ async (page, capturePath) => {
     results.push(mode === "cancelRace" ? "commit/cancel race: commit remains successful" : "cancel publication: wait for cleanup, preserve existing");
   }
 
-  await boot(); await choose("restore"); await ready(); await set({ mode: "lost", suppressEvents: true }); await confirm(); await done();
+  await boot(); await choose("restore"); await ready(); await set({ mode: "lost", suppressEvents: true }); await confirm(); await missedDone();
   check((await calls("start_data_operation")).length === 1 && await page.evaluate(() => window.dataFixture.published) === 1, "lost reply caused another publication");
-  results.push("lost reply + missing events: polling recovers without new admission");
+  results.push("lost reply + missing events: returning to the window recovers without new admission");
 
   await boot(); await choose("restore"); await ready(); await set({ mode: "lostNoCommit" }); await confirm();
   await notifications().getByRole("alert").filter({ hasText: "受付結果を確定できません" }).waitFor();
@@ -216,17 +227,19 @@ async (page, capturePath) => {
   check((await calls("start_data_operation")).length === 1 && !await region().getByText("バックアップを作成しました。", { exact: true }).count(), "attention result was re-published or labelled successful");
   results.push("uncertain backup publication: manual verification, no automatic overwrite or success");
 
-  await boot(); await set({ selectLost: true, suppressEvents: true }); await choose("restore"); await ready();
+  await boot(); await set({ selectLost: true, suppressEvents: true }); await choose("restore");
+  await page.waitForFunction(() => window.dataFixture.snapshot.phase === "ready");
+  await returnToWindow(); await ready();
   check((await calls("select_data_operation")).length === 1 && (await calls("start_data_operation")).length === 0, "lost selection auto-selected or published");
-  await confirm(); await done();
+  await confirm(); await missedDone();
   check((await calls("start_data_operation")).length === 1, "recovered selection not exactly once");
-  results.push("lost selection reply: read-only polling recovers review, explicit publication only");
+  results.push("lost selection reply: read-only recovery on return, explicit publication only");
 
-  await boot(); await set({ blocker: "AI処理中" });
+  await boot(); await set({ blocker: "AI処理中" }); await stateChanged();
   await page.waitForFunction(() => [...document.querySelectorAll('.data-save button')].some(b => b.textContent === "バックアップを作成" && b.disabled));
   check(await region().getByRole("button", { name: "バックアップを作成", exact: true }).isDisabled(), "active AI allowed data selection");
   check((await region().innerText()).includes("停止・完了後"), "stop/wait guidance missing");
-  await set({ blocker: null, failRead: true });
+  await set({ blocker: null, failRead: true }); await stateChanged();
   await page.waitForFunction(() => document.querySelector('section[aria-label="登録した声の自動適用"] input')?.matches(":disabled"));
   check(await page.getByRole("region", { name: "登録した声の自動適用", exact: true }).getByRole("spinbutton", { name: "類似度の下限", exact: true }).isDisabled(), "failed state read did not lock writes");
   await set({ failRead: false });

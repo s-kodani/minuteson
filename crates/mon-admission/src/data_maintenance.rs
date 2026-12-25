@@ -6,7 +6,7 @@ use mon_storage::storage::deletion;
 use std::sync::Arc;
 
 pub struct DataMaintenanceLease {
-    state: Arc<Mutex<State>>,
+    state: Arc<gate::Gate>,
     idle: Arc<Condvar>,
     shutdown: Arc<AtomicBool>,
     cancel: Arc<AtomicBool>,
@@ -20,7 +20,7 @@ enum MaintenanceScope {
 }
 
 pub struct ExportAdmissionLease {
-    state: Arc<Mutex<State>>,
+    state: Arc<gate::Gate>,
     owner: Arc<AtomicBool>,
 }
 pub(super) struct NoticeWriter {
@@ -31,7 +31,7 @@ pub(super) struct NoticeWriter {
     housekeeping: bool,
 }
 pub struct NoticeStorageLease {
-    state: Arc<Mutex<State>>,
+    state: Arc<gate::Gate>,
     shutdown: Arc<AtomicBool>,
     idle: Arc<Condvar>,
     cancel: Arc<AtomicBool>,
@@ -250,11 +250,9 @@ impl Admission {
                     "通知履歴の処理が終わらないため、データ操作を開始できませんでした".into(),
                 );
             }
-            state = self
-                .idle
-                .wait_timeout(state, Duration::from_millis(25))
-                .map_err(|_| "通知履歴の停止待ちを確認できません")?
-                .0;
+            state = state
+                .wait_timeout(&self.idle, Duration::from_millis(25))
+                .map_err(|_| "通知履歴の停止待ちを確認できません")?;
         }
         if cancelled() || lease.cancelled() {
             drop(state);
@@ -356,11 +354,9 @@ impl Admission {
                 drop(state);
                 return Err("通知履歴の処理が終わらないため、削除を開始できませんでした".into());
             }
-            state = self
-                .idle
-                .wait_timeout(state, Duration::from_millis(25))
-                .map_err(|_| "通知履歴の停止待ちを確認できません")?
-                .0;
+            state = state
+                .wait_timeout(&self.idle, Duration::from_millis(25))
+                .map_err(|_| "通知履歴の停止待ちを確認できません")?;
         }
         drop(state);
         if cancelled() || lease.cancelled() {

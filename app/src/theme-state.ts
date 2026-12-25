@@ -81,6 +81,11 @@ export class ThemeController {
     })();
     return this.reading;
   };
+  /** 変更の合図を受けた読み直し。読み取り中なら、その後にもう一度読む。 */
+  reload = async (): Promise<void> => {
+    if (this.reading) await this.reading;
+    await this.refresh();
+  };
   change = async (theme: ThemePreference): Promise<void> => {
     if (!isTheme(theme)) throw Error("テーマが不正です");
     await this.saveChanges({ theme });
