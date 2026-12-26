@@ -1,14 +1,10 @@
 .voice-settings {margin-block:12px;padding:12px;border:1px solid var(--border,#ccc);border-radius:10px;min-width:0}
 .voice-settings summary {cursor:pointer;font-weight:600}
 .voice-settings p {font-size:.85rem;line-height:1.6}
-.voice-person {display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding-block:10px;border-bottom:1px solid var(--border,#ccc)}
-.voice-person strong {flex:1 0 100%;overflow-wrap:anywhere}
 .speaker-voice select {max-width:100%;min-width:0}
 .speaker-voice-match,.voice-note,.voice-sample {font-size:.8rem}
 .voice-sample {display:flex;flex-wrap:wrap;align-items:center;gap:8px;width:100%;padding-block:6px}
 .voice-sample > span {flex:1;overflow-wrap:anywhere}
-.voice-person-models {flex:1 0 100%;overflow-wrap:anywhere;color:var(--muted);font-size:12px;line-height:1.7}
-.voice-sample .voice-sample-model {display:block;color:var(--text);margin-block:4px;font-size:12px;line-height:1.6}
 .voice-settings [role=alert] {overflow-wrap:anywhere}
 
 .common-modal.voice-dialog > .common-modal-body:not([hidden]) {
@@ -65,9 +61,21 @@
 .voice-library-actions > label { display:grid; gap:6px; font-size:12px; min-width:140px; max-width:100%; }
 .voice-library-actions > button { margin-inline-start:auto; }
 .voice-library-actions > span { color:var(--muted); font-size:13px; line-height:40px; white-space:nowrap; }
-.voice-library .voice-person { margin-block:16px; padding:20px; border:1px solid var(--border); border-radius:12px; background:var(--surface); gap:12px; }
+/* 1人を1行で並べる。長い名前とモデル名は省略し、全文は title で示す。 */
+.voice-people { border:1px solid var(--border); border-radius:12px; background:var(--surface); }
+.voice-person { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.6fr) auto auto; align-items:center; gap:8px; padding:7px 12px 7px 16px; }
+.voice-person + .voice-person { border-top:1px solid var(--border); }
+.voice-person-name { display:flex; align-items:center; gap:4px; min-width:0; }
+.voice-person-name > strong,.voice-person-models { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.voice-person-models { color:var(--muted); font-size:12px; line-height:20px; }
+:root .voice-person button.icon-button,:root .voice-sample > button.icon-button { width:32px; min-width:32px; height:32px; min-height:32px; padding:5px; }
+:root .voice-person-name > button.icon-button { border-color:transparent; background:transparent; }
+.voice-person .action-icon,.voice-sample > button .action-icon { width:16px; height:16px; }
+.common-modal.voice-samples-dialog { width:min(640px,calc(100vw - 32px)); max-width:640px; }
+.voice-samples-dialog .voice-samples-summary { color:var(--muted); font-size:12px; }
+.voice-samples-dialog .voice-sample { padding-block:12px; border-top:1px solid var(--border); }
 .voice-sample > span { flex:1 1 240px; }
-.voice-sample small { display:block; margin-top:6px; color:var(--muted); line-height:1.6; }
+.voice-sample small { display:block; margin-top:4px; font-size:12px; color:var(--muted); line-height:1.6; }
 .voice-sample-player { flex-basis:100%; min-width:0; }
 .voice-sample-player .audio-player { margin:8px 0 0; }
 .voice-sample-player .audio-controls { flex-wrap:wrap; }
@@ -75,7 +83,7 @@
 .voice-sample-player .audio-controls > span { flex:none; white-space:nowrap; font-variant-numeric:tabular-nums; }
 .voice-sample-player .audio-controls > label { flex:none; flex-wrap:nowrap; }
 .voice-library [role=alert] { overflow-wrap:anywhere; }
-@media(max-width:600px) { .voice-library .voice-person { padding:16px; } }
+@media(max-width:600px) { .voice-person { grid-template-columns:minmax(0,1fr) auto auto; } .voice-person-models { grid-row:2; grid-column:1 / -1; } }
 
 /* 話者のモーダルの「声」のカードの中身。 */
 /* 照合の結果の表記は選択欄の上。ボタンは選択欄の下に1行で並べる。 */

@@ -175,7 +175,9 @@ async(page,capturePath)=>{
   await page.setViewportSize({width:1280,height:900});await page.locator('.sidebar').getByRole('button',{name:'ボイス一覧',exact:true}).click();
   const settings=page.getByRole('region',{name:'ボイス一覧',exact:true});await settings.getByText('登録した田中',{exact:true}).waitFor();
   await settings.getByRole('button',{name:'名前を変更',exact:true}).click();const rename=page.getByRole('dialog',{name:'登録した人物名を変更',exact:true});await rename.getByRole('textbox',{name:'人物名',exact:true}).fill('台帳の名前');await rename.getByRole('button',{name:'保存',exact:true}).click();await rename.waitFor({state:'hidden'});await settings.getByText('台帳の名前',{exact:true}).waitFor();
-  await settings.getByRole('button',{name:'この声を削除',exact:true}).click();await settings.getByText(/0区間/).waitFor();
+  await settings.getByRole('button',{name:'登録音声の一覧',exact:true}).click();const samples=page.getByRole('dialog',{name:'登録音声の一覧',exact:true});
+  await samples.getByRole('button',{name:'登録区間1の声を削除',exact:true}).click();await page.getByRole('dialog',{name:'この声を削除',exact:true}).getByRole('button',{name:'この声を削除',exact:true}).click();await samples.getByText('登録音声はありません。',{exact:true}).waitFor();check((await samples.innerText()).includes('0区間'),'the detail kept the deleted sample');
+  await samples.getByRole('button',{name:'登録音声の一覧を閉じる',exact:true}).click();await samples.waitFor({state:'hidden'});await settings.getByText('登録モデルなし',{exact:true}).waitFor();
   await settings.getByRole('button',{name:'人物と声を削除',exact:true}).click();const deletion=page.getByRole('dialog',{name:'人物と声を削除',exact:true});await deletion.getByRole('button',{name:'人物と声を削除',exact:true}).click();await deletion.waitFor({state:'hidden'});await settings.getByText('登録した話者はいません。',{exact:true}).waitFor();
   results.push('voice library rename, sample deletion and confirmed person deletion persist');
   return {passed:results.length,results};

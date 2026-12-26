@@ -95,9 +95,12 @@ async(page,capturePath)=>{
   results.push("history has filtered paginated persisted results, details, empty state and recoverable read errors");
   await nav.getByRole("button",{name:"ボイス一覧",exact:true}).click();
   const voice=page.getByRole("region",{name:"田中 太郎",exact:true});await voice.waitFor();
-  check((await voice.innerText()).includes("人物ID 9b3b937d"),"person identity label missing");
   check((await voice.locator('.voice-person-models').innerText()).includes("3D-Speaker ERes2Net base / モデル名不明"),"person summary lost model identity");
-  check(await voice.locator('.voice-sample-model').count()===2,"sample model labels missing");
+  await voice.getByRole("button",{name:"登録音声の一覧",exact:true}).click();
+  const samples=page.getByRole("dialog",{name:"登録音声の一覧",exact:true});await samples.waitFor();
+  check((await samples.innerText()).includes("人物ID 9b3b937d"),"person identity label missing");
+  check(await samples.locator('.voice-sample-model').count()===2,"sample model labels missing");
+  await samples.getByRole("button",{name:"登録音声の一覧を閉じる",exact:true}).click();await samples.waitFor({state:"hidden"});
   await page.screenshot({path:capturePath("voice-model-names.png")});
   for(const width of [900,760]){await page.setViewportSize({width,height:1000});check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"voice model names overflow");}
   results.push("voice library distinguishes person IDs and per-sample registered model names including unknown models");
