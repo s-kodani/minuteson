@@ -1,10 +1,23 @@
 //! Operation-local content proofs. Windows pins deny writes but allow our
 //! journaled rename/unlink; other platforms always perform the complete hash.
 //! `proof` is the cheap form: identity, size and modification time only.
+//! The database checks of one audio deletion are kept here as well, and reused
+//! only while the database has not changed.
+use super::fence::Stamp;
 use super::fs::{Directory, Proof};
 use crate::storage::deletion::fs::NativeProof as _;
+use crate::storage::Storage;
+use rusqlite::Connection;
 use sha2::{Digest, Sha256};
-use std::{cell::RefCell, collections::VecDeque, fs::File, io::Read};
+use std::{
+    any::Any,
+    cell::RefCell,
+    collections::{HashMap, VecDeque},
+    fs::File,
+    io::Read,
+    marker::PhantomData,
+    rc::Rc,
+};
 
 struct Entry {
     proof: Proof,
@@ -12,6 +25,7 @@ struct Entry {
     _pin: File,
 }
 thread_local! { static CACHE: RefCell<Option<VecDeque<Entry>>> = const { RefCell::new(None) }; }
+thread_local! { static DATABASE: RefCell<Option<DatabaseChecks>> = const { RefCell::new(None) }; }
 pub struct Scope(Option<VecDeque<Entry>>);
 impl Scope {
     pub fn enter() -> Self {
@@ -24,6 +38,81 @@ impl Drop for Scope {
             c.replace(self.0.take());
         });
     }
+}
+
+struct DatabaseChecks {
+    connection: usize,
+    stamp: Option<Stamp>,
+    results: HashMap<String, Rc<dyn Any>>,
+}
+/// 音声の削除は、DB 全体の同じ検査を数十回繰り返す。この値がある間は、DB が変わって
+/// いなければ直前の結果を使う。対象は `storage` の接続だけに限る。借用している間は閉じ
+/// られないので、別の DB の接続を同じものと取り違えない。
+pub(super) struct DatabaseScope<'a>(Option<DatabaseChecks>, PhantomData<&'a Storage>);
+impl<'a> DatabaseScope<'a> {
+    pub(super) fn enter(storage: &'a Storage) -> Self {
+        let checks = DatabaseChecks {
+            connection: storage.deletion_fence.connection(),
+            stamp: None,
+            results: HashMap::new(),
+        };
+        Self(DATABASE.with(|c| c.replace(Some(checks))), PhantomData)
+    }
+}
+impl Drop for DatabaseScope<'_> {
+    fn drop(&mut self) {
+        DATABASE.with(|c| {
+            c.replace(self.0.take());
+        });
+    }
+}
+/// `check` の結果を返す。DB が前回から変わっていなければ、同じ `key` の結果を使う。
+/// `DatabaseScope` の外と、失敗した検査では使い回さない。
+///
+/// 変更番号を記録するのは、書き込みが確定しているときだけにする。取り消し（ROLLBACK）は
+/// 変更番号を戻さないので、途中の状態を記録すると、取り消した後に同じ番号で使ってしまう。
+/// トランザクションの中でも番号が記録と同じなら、まだ何も書いておらず、確定した状態と等しい。
+pub(super) fn unchanged<T: Clone + 'static>(
+    db: &Connection,
+    key: impl FnOnce() -> String,
+    check: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    let connection = super::fence::connection_identity(db);
+    if DATABASE.with(|c| c.borrow().as_ref().map(|checks| checks.connection)) != Some(connection) {
+        return check();
+    }
+    // 検査の前に読む。検査中に外から変更されたら、次回は必ず検査し直す。
+    let stamp = Stamp::read(db)?;
+    let committed = db.is_autocommit();
+    let key = key();
+    let found = DATABASE.with(|c| {
+        let mut checks = c.borrow_mut();
+        let checks = checks.as_mut()?;
+        if checks.stamp.as_ref() != Some(&stamp) {
+            if !committed {
+                return None;
+            }
+            checks.results.clear();
+            checks.stamp = Some(stamp.clone());
+        }
+        checks
+            .results
+            .get(&key)
+            .and_then(|value| value.downcast_ref::<T>())
+            .cloned()
+    });
+    if let Some(value) = found {
+        return Ok(value);
+    }
+    let value = check()?;
+    DATABASE.with(|c| {
+        if let Some(checks) = c.borrow_mut().as_mut() {
+            if checks.stamp.as_ref() == Some(&stamp) {
+                checks.results.insert(key, Rc::new(value.clone()));
+            }
+        }
+    });
+    Ok(value)
 }
 pub(crate) fn release_pins() {
     CACHE.with(|c| {
@@ -120,5 +209,83 @@ fn cancel(check: &impl Fn() -> bool) -> Result<(), String> {
         Err("ファイル検査を停止しました".into())
     } else {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    /// 検査した回数を返す。使い回したときは増えない。
+    struct Counter(Cell<u32>);
+    impl Counter {
+        fn after(&self, db: &Connection) -> u32 {
+            unchanged(
+                db,
+                || "test".into(),
+                || {
+                    self.0.set(self.0.get() + 1);
+                    Ok(())
+                },
+            )
+            .unwrap();
+            self.0.get()
+        }
+    }
+    fn store() -> (tempfile::TempDir, Storage) {
+        let base = tempfile::tempdir().unwrap();
+        let storage = Storage::open(base.path().join("data")).unwrap();
+        storage.create_meeting("会議").unwrap();
+        (base, storage)
+    }
+    const WRITE: &str = "UPDATE meetings SET title=title||'x'";
+
+    #[test]
+    fn a_check_is_reused_only_until_the_database_changes() {
+        let (_base, storage) = store();
+        let _scope = DatabaseScope::enter(&storage);
+        let db = storage.connection.lock().unwrap();
+        let count = Counter(Cell::new(0));
+        assert_eq!((count.after(&db), count.after(&db)), (1, 1));
+        db.execute_batch(WRITE).unwrap();
+        assert_eq!((count.after(&db), count.after(&db)), (2, 2));
+        db.execute_batch("CREATE TEMP TABLE reuse_probe(value)")
+            .unwrap();
+        assert_eq!((count.after(&db), count.after(&db)), (3, 3));
+        // DB は排他で開くので、ほかの接続は書き込めない。
+        let other = Connection::open(storage.root().join("meetings.sqlite3")).unwrap();
+        assert!(other.execute_batch(WRITE).is_err());
+        assert_eq!(count.after(&db), 3);
+    }
+
+    #[test]
+    fn a_transaction_reuses_only_the_committed_state() {
+        let (_base, storage) = store();
+        let _scope = DatabaseScope::enter(&storage);
+        let db = storage.connection.lock().unwrap();
+        let count = Counter(Cell::new(0));
+        assert_eq!(count.after(&db), 1);
+        db.execute_batch("BEGIN IMMEDIATE").unwrap();
+        assert_eq!(count.after(&db), 1);
+        db.execute_batch(WRITE).unwrap();
+        assert_eq!((count.after(&db), count.after(&db)), (2, 3));
+        db.execute_batch("ROLLBACK").unwrap();
+        assert_eq!((count.after(&db), count.after(&db)), (4, 4));
+    }
+
+    #[test]
+    fn a_failure_another_connection_and_the_outside_are_never_reused() {
+        let (_base, storage) = store();
+        let db = storage.connection.lock().unwrap();
+        let count = Counter(Cell::new(0));
+        assert_eq!((count.after(&db), count.after(&db)), (1, 2));
+        let _scope = DatabaseScope::enter(&storage);
+        let failed: Result<(), String> =
+            unchanged(&db, || "test".into(), || Err("失敗".to_owned()));
+        assert!(failed.is_err());
+        assert_eq!((count.after(&db), count.after(&db)), (3, 3));
+        let other = Connection::open_in_memory().unwrap();
+        assert_eq!((count.after(&other), count.after(&other)), (4, 5));
     }
 }
