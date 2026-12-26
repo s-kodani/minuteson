@@ -9,6 +9,10 @@ async (page,capturePath) => {
   const openDetail=async person=>{await person.getByRole('button',{name:'登録音声の一覧',exact:true}).click();await detail.waitFor();};
   const closeDetail=async()=>{await detail.getByRole('button',{name:'登録音声の一覧を閉じる',exact:true}).click();await detail.waitFor({state:'hidden'});};
   const sample=number=>detail.getByRole('button',{name:`登録区間${number}を再生`,exact:true});
+  // 声の削除は、モーダルの中の確認画面で確定してから行う。
+  const removal=page.getByRole('dialog',{name:'この声を削除',exact:true});
+  const askRemoval=async number=>{await detail.getByRole('button',{name:`登録区間${number}の声を削除`,exact:true}).click();await removal.waitFor();};
+  const removeSample=async number=>{await askRemoval(number);await removal.getByRole('button',{name:'この声を削除',exact:true}).click();await detail.waitFor();};
   const player=detail.getByRole('group',{name:'登録した声の再生',exact:true});
   const released=()=>page.waitForFunction(()=>Object.keys(window.monBrowserFixture.meetingAudio.sessions).length===0);
   await nav.getByRole('button',{name:'ボイス一覧',exact:true}).click();
@@ -94,13 +98,18 @@ async (page,capturePath) => {
   await openDetail(renamed);
   await sample(1).click();
   await player.getByRole('button',{name:'一時停止',exact:true}).waitFor();
-  await detail.getByRole('button',{name:'登録区間1の声を削除',exact:true}).click();
+  await askRemoval(1);
+  check((await removal.innerText()).includes('対象: 「登録者の田中」の登録区間1'),'the confirmation does not name the voice');
+  await removal.getByRole('button',{name:'確認をキャンセル',exact:true}).click();await detail.waitFor();
+  check((await detail.innerText()).includes('2区間')&&await page.evaluate(()=>window.monVoiceFixture.people.find(p=>p.id==='person-a').samples.length)===2,'cancelling the confirmation deleted the voice');
+  check(await detail.getByRole('button',{name:'登録区間1の声を削除',exact:true}).evaluate(el=>el===document.activeElement),'cancelling the confirmation lost the focus');
+  await removeSample(1);
   await page.waitForFunction(()=>Object.keys(window.monBrowserFixture.meetingAudio.sessions).length===0);
   await detail.getByText('人物ID person-a · 1区間',{exact:true}).waitFor();
   check(await player.count()===0,'deleting a sample kept its player');
   check(await sample(1).isDisabled(),'deleted sample was replaced with another playable range');
   await closeDetail();
-  results.push('person renaming persists and deleting the playing sample stops audio before removing it');
+  results.push('person renaming persists and deleting the playing sample needs a confirmation and stops audio before removing it');
 
   for(const width of [1280,390]){
     await page.setViewportSize({width,height:900});
@@ -190,12 +199,12 @@ async (page,capturePath) => {
   check(await models.inputValue()==='','the model selection survived leaving the library');
   await models.selectOption({label:'NVIDIA TitaNet small'});
   await openDetail(takahashi);
-  await detail.getByRole('button',{name:'登録区間1の声を削除',exact:true}).click();
+  await removeSample(1);
   await sample(2).waitFor();
   await page.waitForFunction(()=>window.monVoiceFixture.people[0].samples.length===2);
   await count('1人');
   check(await models.inputValue()!=='','deleting one of several samples reset the model selection');
-  await detail.getByRole('button',{name:'登録区間2の声を削除',exact:true}).click();
+  await removeSample(2);
   await count('3人');
   await closeDetail();
   check(await models.inputValue()===''&&await models.locator('option').count()===2,'deleting the last sample of a model kept it selected');
