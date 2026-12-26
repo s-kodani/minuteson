@@ -28,7 +28,7 @@ tempfile = { version = "3", optional = true }
 mon-native = { path = "../mon-native" }
 mon-media = { path = "../mon-media" }
 chrono = "0.4"
-rusqlite = { version = "0.43", features = ["bundled", "backup", "hooks"] }
+rusqlite = { version = "0.44", features = ["bundled", "backup", "hooks"] }
 sha2 = "0.11"
 uuid = { version = "1", features = ["v4"] }
 
