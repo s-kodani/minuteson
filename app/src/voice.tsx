@@ -156,9 +156,11 @@ export function VoicePeopleSettings({locked=false,standalone=false}:{locked?:boo
   const [cleanupPending,setCleanupPending]=useState(false);
   // 絞り込みのモデル。空は「すべてのモデル」。保存せず、画面を離れると戻る。
   const [model,setModel]=useState("");
+  // 登録音声の一覧を開いている人物。
+  const [detailId,setDetailId]=useState<string|null>(null);
   const audio=useTranscriptAudio("voice-library",locked,{inline:true,scope:"voice"});
   useEffect(()=>{active.current=true;return()=>{active.current=false;};},[]);
-  const load=async()=>{const [next,audioState]=await Promise.all([invoke<VoicePerson[]>("get_voice_people"),invoke<{cleanupPending:boolean}>("get_voice_audio_storage_state")]);if(!audioState||typeof audioState.cleanupPending!=="boolean")throw Error("登録音声の保存状態を確認できません。");if(active.current){if(audio.selected&&!next.some(p=>p.samples.some(s=>s.id===audio.selected&&s.audioAvailable)))audio.clear();setPeople(next);setModel(current=>keepVoiceModel(next,current));setCleanupPending(audioState.cleanupPending);setLoaded(true);}};
+  const load=async()=>{const [next,audioState]=await Promise.all([invoke<VoicePerson[]>("get_voice_people"),invoke<{cleanupPending:boolean}>("get_voice_audio_storage_state")]);if(!audioState||typeof audioState.cleanupPending!=="boolean")throw Error("登録音声の保存状態を確認できません。");if(active.current){if(audio.selected&&!next.some(p=>p.samples.some(s=>s.id===audio.selected&&s.audioAvailable)))audio.clear();setPeople(next);setModel(current=>keepVoiceModel(next,current));setDetailId(current=>next.some(p=>p.id===current)?current:null);setCleanupPending(audioState.cleanupPending);setLoaded(true);}};
   const run=async(action:()=>Promise<void>)=>{if(locked||inFlight.current)return;inFlight.current=true;setBusy(true);setError("");try{await flushPendingEdits();try{await action();}finally{await load();}}catch(c){if(active.current)setError(String(c));}finally{inFlight.current=false;if(active.current)setBusy(false);}};
   const refresh=useRef(()=>run(async()=>{}));refresh.current=()=>run(async()=>{});
   useEffect(()=>{
@@ -174,28 +176,38 @@ export function VoicePeopleSettings({locked=false,standalone=false}:{locked?:boo
     if(receipt?.audioCleanupPending){setCleanupPending(true);setError(`登録は削除しましたが、音声ファイルの削除が完了していません。${receipt.audioCleanupError??""}`);}
   };
   const shown=filterVoicePeople(people,model);
-  const chooseModel=(next:string)=>{if(audio.selected&&!filterVoicePeople(people,next).some(v=>v.samples.some(s=>s.sample.id===audio.selected)))audio.clear();setModel(next);};
+  // 一覧と同じ絞り込みと番号。声をすべて削除した人物も、閉じるまで表示する。
+  const detail=people.find(p=>p.id===detailId),detailSamples=detail?filterVoicePeople([detail],model)[0]?.samples??[]:[];
+  const closeDetail=()=>{audio.clear();setDetailId(null);};
   const helpBody=<><p>声を登録した人物と、登録に使った音声を確認できます。</p><p>登録区間の音声と声の特徴量はこの端末内に保存し、バックアップにも含めます。元の会議や会議音声を削除しても登録音声は残ります。削除しても過去の会議に付けた名前は残ります。異なるモデルで登録した声は照合に使いません。モデル変更後は、会議から声を追加登録してください。</p></>;
   const help=<InfoPopover label="登録した話者">{helpBody}</InfoPopover>;
   const content=<>
-    <div className="voice-library-actions"><label>モデル<select value={model} disabled={locked||busy} onChange={e=>chooseModel(e.target.value)}><option value="">すべてのモデル</option>{voiceModelOptions(people).map(o=><option value={o.modelHash} key={o.modelHash}>{o.label}</option>)}</select></label><span>{loaded?`${shown.length}人` : busy?"読み込み中…":""}</span><IconButton label="ボイス一覧を再読込" icon="refresh" disabled={locked||busy} onClick={()=>void run(async()=>{})}/></div>
+    <div className="voice-library-actions"><label>モデル<select value={model} disabled={locked||busy} onChange={e=>setModel(e.target.value)}><option value="">すべてのモデル</option>{voiceModelOptions(people).map(o=><option value={o.modelHash} key={o.modelHash}>{o.label}</option>)}</select></label><span>{loaded?`${shown.length}人` : busy?"読み込み中…":""}</span><IconButton label="ボイス一覧を再読込" icon="refresh" disabled={locked||busy} onClick={()=>void run(async()=>{})}/></div>
     {cleanupPending&&<div className="voice-audio-recovery" role="status"><p>登録音声の削除が完了していません。</p><button className="small-secondary" disabled={locked||busy} onClick={()=>void run(async()=>{await invoke<void>("retry_voice_audio_storage");})}>再試行</button></div>}
     {loaded&&!people.length&&!error&&<p>登録した話者はいません。</p>}
     {!!people.length&&!shown.length&&<p>このモデルで登録した声はありません。</p>}
-    {shown.map(({person:p,samples})=><section className="voice-person" key={p.id} aria-label={p.name}><strong>{p.name}</strong><small className="voice-person-models">人物ID {p.id.slice(0,8)} · {p.samples.length}区間<br/>{p.samples.length?`登録モデル ${voicePersonModels(p)}`:"登録モデルなし"}</small>
-      <button className="small-secondary" disabled={locked||busy} onClick={e=>{opener.current=e.currentTarget;setEditing(p);setName(p.name);}}>名前を変更</button>
-      <button className="small-secondary" disabled={locked||busy} onClick={e=>{opener.current=e.currentTarget;setDeleting(p);}}>人物と声を削除</button>
-      {samples.map(({sample:s,number})=><div className="voice-sample" key={s.id}>
-        <span>登録区間 {number} · {s.startUs/1e6}秒〜{s.endUs/1e6}秒<small className="voice-sample-model">{s.modelName?`モデル ${voiceModelName(s)}（${s.modelHash.slice(0,8)}）`:voiceModelName(s)}</small><small>{s.audioStorageState==="ready"?"登録音声は保存済みです。元の会議を削除しても再生できます。":"登録元の音声がないため再生できません。"}</small></span>
-        <button className="small-secondary" disabled={locked||busy||!s.audioAvailable} aria-label={`${p.name}の登録区間${number}を再生`} onClick={()=>void audio.start("",s.id,{voiceSampleId:s.id,expectedStartUs:s.startUs,expectedEndUs:s.endUs})}>登録音声を再生</button>
-        <button className="small-secondary" disabled={locked||busy} onClick={()=>void run(()=>manage(p,null,s.id))}>この声を削除</button>
-        {audio.selected===s.id&&<div className="voice-sample-player">{audio.controls}</div>}
-      </div>)}
-    </section>)}
+    {!!shown.length&&<div className="voice-people">{shown.map(({person:p})=><section className="voice-person" key={p.id} aria-label={p.name}>
+      <span className="voice-person-name"><strong title={p.name}>{p.name}</strong><IconButton label="名前を変更" icon="edit" disabled={locked||busy} onClick={e=>{opener.current=e.currentTarget;setEditing(p);setName(p.name);}}/></span>
+      <small className="voice-person-models" title={voicePersonModels(p)}>{p.samples.length?`登録モデル ${voicePersonModels(p)}`:"登録モデルなし"}</small>
+      <IconButton label="登録音声の一覧" icon="list" disabled={locked||busy} onClick={e=>{opener.current=e.currentTarget;setDetailId(p.id);}}/>
+      <IconButton label="人物と声を削除" icon="trash" disabled={locked||busy} onClick={e=>{opener.current=e.currentTarget;setDeleting(p);}}/>
+    </section>)}</div>}
     <ErrorNotice scope="voice" type="VoicePeopleSettings-operation" active={!!(error)}>{error}</ErrorNotice>
   </>;
   return <section className={standalone?"voice-library":"voice-settings"} aria-label={standalone?"ボイス一覧":undefined}>
     {standalone?<><ScreenInfo label="ボイス一覧">{helpBody}</ScreenInfo>{content}</>:<details onToggle={e=>{setOpen(e.currentTarget.open);if(!e.currentTarget.open)audio.clear();}}><summary>登録した話者</summary>{open&&<><div className="heading-with-info"><h3>登録した話者</h3>{help}</div>{content}</>}</details>}
+    <CommonModal className="voice-dialog voice-samples-dialog" open={!!detail} blocked={locked||busy} onDismiss={closeDetail} dismissLabel="閉じる" dismissText="登録音声の一覧を閉じる" restoreTarget={()=>opener.current} aria-label="登録音声の一覧">
+      <h2>「{detail?.name}」の登録音声</h2>
+      <p className="voice-samples-summary">人物ID {detail?.id.slice(0,8)} · {detail?.samples.length}区間</p>
+      {!detailSamples.length&&<p>登録音声はありません。</p>}
+      {!!detailSamples.length&&<div>{detailSamples.map(({sample:s,number})=><div className="voice-sample" key={s.id}>
+        <span>登録区間 {number} · {s.startUs/1e6}秒〜{s.endUs/1e6}秒<small className="voice-sample-model">{s.modelName?`モデル ${voiceModelName(s)}（${s.modelHash.slice(0,8)}）`:voiceModelName(s)}</small>{s.audioStorageState!=="ready"&&<small>登録元の音声がないため再生できません。</small>}</span>
+        <IconButton label={`登録区間${number}を再生`} icon="play" disabled={locked||busy||!s.audioAvailable} onClick={()=>void audio.start("",s.id,{voiceSampleId:s.id,expectedStartUs:s.startUs,expectedEndUs:s.endUs})}/>
+        <IconButton label={`登録区間${number}の声を削除`} icon="trash" disabled={locked||busy} onClick={()=>void run(()=>manage(detail!,null,s.id))}/>
+        {audio.selected===s.id&&<div className="voice-sample-player">{audio.controls}</div>}
+      </div>)}</div>}
+      <ErrorNotice scope="voice" type="VoicePeopleSettings-operation" active={!!(error)}>{error}</ErrorNotice>
+    </CommonModal>
     <CommonModal className="voice-dialog" open={!!editing} blocked={locked||busy} onDismiss={()=>setEditing(null)} restoreTarget={()=>opener.current} aria-label="登録した人物名を変更"><h2>人物名を変更</h2><label>人物名<input maxLength={200} value={name} onChange={e=>setName(e.target.value)} /></label><p>過去の会議に保存した名前は変わりません。</p><button disabled={locked||busy||!name.trim()} onClick={()=>void run(async()=>{await manage(editing!,name,null);setEditing(null);})}>保存</button><ErrorNotice scope="voice" type="VoicePeopleSettings-operation" active={!!(error)}>{error}</ErrorNotice></CommonModal>
     <CommonModal className="voice-dialog" open={!!deleting} blocked={locked||busy} onDismiss={()=>setDeleting(null)} restoreTarget={()=>opener.current} aria-label="人物と声を削除"><h2>「{deleting?.name}」の登録を削除</h2><p>登録した声をすべて削除します。今後の照合には使われません。</p><button disabled={locked||busy} onClick={()=>void run(async()=>{await manage(deleting!,null,null);setDeleting(null);})}>人物と声を削除</button><ErrorNotice scope="voice" type="VoicePeopleSettings-operation" active={!!(error)}>{error}</ErrorNotice></CommonModal>
   </section>;
