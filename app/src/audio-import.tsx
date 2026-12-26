@@ -99,7 +99,7 @@ export function AudioImportPanel({locked,recordingActive,visible,overlayHost,mod
   const ownDialog=useRef<HTMLDialogElement>(null),dialog=scope?.dialog??ownDialog,opener=useRef<HTMLElement|null>(null);
   const snapshotRef=useRef(snapshot),selectRef=useRef<(path:string|null)=>Promise<void>>(async()=>{});
   const inputSource = useRef({ token: null as string | null, ready: false });
-  const accepted=useRef(0);
+  const observationRef=useRef<{refresh:()=>Promise<unknown>}|null>(null);
   const delivered=useRef<string|null>(null),mounted=useRef(true), selecting=useRef(false);
   const [openFailed,setOpenFailed]=useState(false);
   const lastProgress = importProgress(snapshot);
@@ -110,7 +110,6 @@ export function AudioImportPanel({locked,recordingActive,visible,overlayHost,mod
   const accept=(next:ImportSnapshot)=>{
     const value=acceptImport(snapshotRef.current,next);
     if (value !== next) return;
-    accepted.current++;
     // 同じ内容の照会結果では参照を保ち、再描画しない。
     if (!sameData(snapshotRef.current, value)) { snapshotRef.current=value; setSnapshot(value); }
     const source = inputSource.current;
@@ -137,24 +136,18 @@ export function AudioImportPanel({locked,recordingActive,visible,overlayHost,mod
       assertCloseImport(value);
       accept(value);
     };
+    // 通知の登録と読み取りが成功している間は、定期的には読まない。
     const observation = observeSnapshots<ImportSnapshot>({
-      read: async () => {
-        const prior = accepted.current;
-        try {
-          const value = await invoke<ImportSnapshot>("get_audio_import");
-          if (!disposed) acceptObserved(value);
-        } catch (cause) {
-          if (prior === accepted.current) throw cause;
-        }
-      },
+      read: () => invoke<ImportSnapshot>("get_audio_import"),
       subscribe: read => listen<ImportSnapshot>("audio-import-changed", event => read(event.payload)),
       accept: value => { acceptObserved(value); eventFailure.recovered(); },
       error: (cause, source) => {
         if (source !== "read") { eventFailure.failed(cause); return; }
         if (readFailure.failed(cause)) setReadStatus("音声の取り込み状況を確認できません。自動で再確認しています。");
       },
-      intervalMs: 1000, schedule: browserSchedule, focus: browserFocus,
+      intervalMs: 1000, recoveryOnly: true, schedule: browserSchedule, focus: browserFocus,
     });
+    observationRef.current = observation;
     void getCurrentWebview().onDragDropEvent(event=>{
       if(disposed)return;
       setHover(event.payload.type==="enter"||event.payload.type==="over");
@@ -163,7 +156,7 @@ export function AudioImportPanel({locked,recordingActive,visible,overlayHost,mod
       }
     }).then(stop=>{if(disposed)stop();else stops.push(stop);}).catch(cause=>setError(`音声ドロップを接続できません: ${String(cause)}`));
     // Catch missed events and lost RPC responses using revisioned native state.
-    return ()=>{disposed=true;mounted.current=false;window.removeEventListener("blur",clearHover);observation.stop();stops.forEach(stop=>stop());};
+    return ()=>{disposed=true;mounted.current=false;observationRef.current=null;window.removeEventListener("blur",clearHover);observation.stop();stops.forEach(stop=>stop());};
   },[]);
   useEffect(()=>{
     const id=snapshot?.saved?.meetingId;
@@ -177,6 +170,8 @@ export function AudioImportPanel({locked,recordingActive,visible,overlayHost,mod
     catch(cause){if(mounted.current){setOpenFailed(true);setError(`音声は保存済みですが会議を開けません: ${String(cause)}`);}}
     finally{if(mounted.current)setBusy(false);}
   };
+  // 受付の応答が失われると、通知も届かなかった場合に画面が古いまま残るため、読み直して確かめる。
+  const verifyOnFailure=(reply:Promise<ImportSnapshot>)=>reply.catch(cause=>{void observationRef.current?.refresh();throw cause;});
   const select=async(path:string|null)=>{
     if (modelCleanupActive) return;
     if(selecting.current||busy||snapshotRef.current?.busy||locked||recordingActive||snapshotRef.current?.recordingBlocked){setError("録音・取り込み・保存中は音声を選べません。");return;}
@@ -189,7 +184,7 @@ export function AudioImportPanel({locked,recordingActive,visible,overlayHost,mod
         if (!open) opener.current=sourceOpener;
         setError("");setOpenFailed(false);setOpen(true);setBusy(true);
         try {
-          const value = await invoke<ImportSnapshot>("select_audio_import", { path });
+          const value = await verifyOnFailure(invoke<ImportSnapshot>("select_audio_import", { path }));
           accept(value);
           const current = snapshotRef.current;
           if (current?.phase === "idle") setOpen(false);
@@ -206,7 +201,7 @@ export function AudioImportPanel({locked,recordingActive,visible,overlayHost,mod
   selectRef.current=select;
   const cancelNative=async(s:ImportSnapshot)=>{
     setBusy(true);setError("");
-    try{accept(await invoke<ImportSnapshot>("cancel_audio_import",{token:s.token}));}finally{setBusy(false);}
+    try{accept(await verifyOnFailure(invoke<ImportSnapshot>("cancel_audio_import",{token:s.token})));}finally{setBusy(false);}
   };
   const cancel=async()=>{
     const s=snapshotRef.current;if(!s?.token)return true;
@@ -223,7 +218,7 @@ export function AudioImportPanel({locked,recordingActive,visible,overlayHost,mod
   const start=async()=>{
     if(modelCleanupActive||!canStartImport(snapshot,title,recordingActive)||!snapshot?.token)return;
     await withSavedEdits(async()=>{setBusy(true);setError("");try{
-      accept(await invoke<ImportSnapshot>("start_audio_import",{request:{token:snapshot.token,title:title.trim()}}));
+      accept(await verifyOnFailure(invoke<ImportSnapshot>("start_audio_import",{request:{token:snapshot.token,title:title.trim()}})));
     }catch(cause){setError(String(cause));}finally{setBusy(false);}});
   };
   const disabled=busy||locked||confirm.pending||!!snapshot?.busy||recordingActive||!!snapshot?.recordingBlocked;

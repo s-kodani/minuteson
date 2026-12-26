@@ -258,6 +258,24 @@ pub(super) fn verify_history_schema_hash(db: &Connection, hash: &str) -> Result<
     Ok(())
 }
 fn inspect_schema(db: &Connection) -> Result<&'static KnownSchema, String> {
+    // 接続の設定は変更番号に表れないので、毎回確かめる。
+    require_protection(db)?;
+    // DB 全体の検査は、1回の音声の削除の中で DB が変わっていない間は繰り返さない。
+    super::verification::unchanged(db, || "schema".into(), || inspect_database(db))
+}
+fn require_protection(db: &Connection) -> Result<(), String> {
+    if !db
+        .query_row("PRAGMA foreign_keys", [], |r| r.get::<_, bool>(0))
+        .map_err(|e| e.to_string())?
+        || !db
+            .db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER)
+            .map_err(|e| e.to_string())?
+    {
+        return Err("削除対象の参照保護が有効ではありません".into());
+    }
+    Ok(())
+}
+fn inspect_database(db: &Connection) -> Result<&'static KnownSchema, String> {
     #[cfg(any(unix, windows))]
     super::startup::verify_temp_schema(db)?;
     #[cfg(not(any(unix, windows)))]
@@ -284,15 +302,6 @@ fn inspect_schema(db: &Connection) -> Result<&'static KnownSchema, String> {
     actual.retain(|(_, name, _, _)| !crate::storage::salvage_schema::owns_object(name));
     if actual != expected.objects {
         return Err("削除対象DBの構造・保護制約が既知の形式と一致しません".into());
-    }
-    if !db
-        .query_row("PRAGMA foreign_keys", [], |r| r.get::<_, bool>(0))
-        .map_err(|e| e.to_string())?
-        || !db
-            .db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER)
-            .map_err(|e| e.to_string())?
-    {
-        return Err("削除対象の参照保護が有効ではありません".into());
     }
     if db
         .prepare("PRAGMA foreign_key_check")
@@ -606,6 +615,21 @@ impl Scope {
         Self::capture_inner(db, meeting, omitted_operation, check, false)
     }
     fn capture_inner(
+        db: &Connection,
+        meeting: &str,
+        omitted_operation: &str,
+        check: &impl Fn() -> bool,
+        require_stopped: bool,
+    ) -> Result<Self, String> {
+        cancel(check)?;
+        require_protection(db)?;
+        super::verification::unchanged(
+            db,
+            || format!("scope {meeting} {omitted_operation} {require_stopped}"),
+            || Self::capture_database(db, meeting, omitted_operation, check, require_stopped),
+        )
+    }
+    fn capture_database(
         db: &Connection,
         meeting: &str,
         omitted_operation: &str,

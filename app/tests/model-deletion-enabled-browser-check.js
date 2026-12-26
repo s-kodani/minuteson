@@ -8,6 +8,8 @@ async (page, baseUrl="http://127.0.0.1:1420")=>{
   };
   const button=()=>page.getByRole("button",{name:/削除確認用の合成モデル.*をローカルから削除/});
   const assertNoAvailabilityRetry=async()=>{if(await page.getByRole("button",{name:"削除できる状態か再確認",exact:true}).count())throw Error("removed availability retry button is still present");};
+  // 疑似状態の変化は、実アプリと同じく受付の変化として知らせる。
+  const stateChanged=()=>page.evaluate(()=>window.__TAURI_INTERNALS__.invoke("plugin:event|emit",{event:"data-state-changed",payload:null}));
   const boot=async(query="")=>{await page.goto(`${baseUrl}/tests/model-deletion-enabled-browser.html?resident=windows${query}`);await button().waitFor();await page.waitForFunction(()=>!document.querySelector(".deletion-trigger")?.disabled);};
   await boot();
   await button().click();
@@ -21,14 +23,17 @@ async (page, baseUrl="http://127.0.0.1:1420")=>{
   results.push("cancelling directory confirmation restores the trigger without deleting or restarting");
   await boot();
   await page.evaluate(()=>window.modelAdmissionFixture.failListing=true);
+  await stateChanged();
   await page.waitForFunction(()=>document.querySelector(".deletion-trigger").disabled);
   await page.getByText(/削除の状態を確認できません.*合成モデル削除状態の取得失敗/).waitFor();
   await assertNoAvailabilityRetry();
   await page.evaluate(()=>window.modelAdmissionFixture.failListing=false);
   await page.waitForFunction(()=>!document.querySelector(".deletion-trigger").disabled);
   results.push("a failed listing is explained without a retry button and verified polling restores admission automatically");
-  await page.evaluate(()=>window.modelAdmissionFixture.modelOnly=true);
-  await page.waitForFunction(()=>window.modelAdmissionFixture.calls.filter(c=>c.command==="get_model_deletion_items").length>2);
+  await page.evaluate(()=>{window.modelAdmissionFixture.modelOnly=true;window.dataFixture.snapshot={...window.dataFixture.snapshot,revision:window.dataFixture.snapshot.revision+1};});
+  const listed=await page.evaluate(()=>window.modelAdmissionFixture.calls.filter(c=>c.command==="get_model_deletion_items").length);
+  await stateChanged();
+  await page.waitForFunction(listed=>window.modelAdmissionFixture.calls.filter(c=>c.command==="get_model_deletion_items").length>listed,listed);
   await page.waitForFunction(()=>!document.querySelector(".deletion-trigger").disabled);
   await button().click();
   await expand(); await page.getByRole("region",{name:"進行中の処理",exact:true}).getByText("モデルの削除対象を確認中",{exact:true}).waitFor();
@@ -57,11 +62,13 @@ async (page, baseUrl="http://127.0.0.1:1420")=>{
   results.push("notification maintenance does not block the independent model deletion lane");
   for(const reason of ["AI処理中","モデル準備中","録音・音声保存中","保存先切替中"]){
     await page.evaluate(reason=>{window.modelAdmissionFixture.availability={available:false,reason:"録音通知履歴の確認・更新中",reasonCode:"operation_active",deletionAvailable:false,deletionReason:reason,deletionReasonCode:"operation_active"};},reason);
+    await stateChanged();
     await page.waitForFunction(()=>document.querySelector(".deletion-trigger").disabled);
     await page.getByText(`${reason}のため削除できません。`,{exact:true}).waitFor();
     await assertNoAvailabilityRetry();
   }
   await page.evaluate(()=>{window.modelAdmissionFixture.availability={available:true,reason:null,reasonCode:null,deletionAvailable:true,deletionReason:null,deletionReasonCode:null};});
+  await stateChanged();
   await page.waitForFunction(()=>!document.querySelector(".deletion-trigger").disabled);
   await page.evaluate(()=>{window.modelAdmissionFixture.recordingActive=true;window.modelAdmissionFixture.render();});
   await page.waitForFunction(()=>document.querySelector(".deletion-trigger").disabled);
@@ -69,6 +76,7 @@ async (page, baseUrl="http://127.0.0.1:1420")=>{
   results.push("AI, model preparation, recording and exclusive blockers retain their actual reasons");
   await boot();
   await page.evaluate(()=>{window.modelAdmissionFixture.pendingModel=true;});
+  await stateChanged();
   const pending=page.getByRole("button",{name:"残りの削除を確認",exact:true});
   await pending.waitFor();
   if(!await button().isDisabled()||!await pending.isEnabled())throw Error("the read-only fence also blocked the model's own confirmed recovery lane");
@@ -91,6 +99,7 @@ async (page, baseUrl="http://127.0.0.1:1420")=>{
   if(!await recovery.getByRole("button",{name:"削除",exact:true}).isEnabled())throw Error("verified pending confirmation could not proceed");
   await recovery.getByRole("button",{name:"キャンセル",exact:true}).click();
   await page.evaluate(()=>{window.modelAdmissionFixture.reviewAllowed=false;});
+  await stateChanged();
   await page.getByText(/別の未完了保守操作を先に確認してください/).waitFor();
   if(await pending.count())throw Error("an unrelated protection still offered the model review");
   results.push("only the verified pending model deletion remains reviewable while ordinary writes are held");

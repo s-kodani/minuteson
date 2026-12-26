@@ -1,5 +1,5 @@
 import { invoke, isTauri } from "./ipc.ts";
-import { listen } from "@tauri-apps/api/event";
+import { subscribeDataState } from "./data-operation-events";
 import { observeSnapshots } from "./snapshot-resource";
 import { browserFocus, browserSchedule } from "./snapshot-browser";
 import { useEffect, useRef } from "react";
@@ -18,6 +18,9 @@ async function readDeletionList<T>(supported: boolean, command: string, validate
   } catch (cause) { return { listing: null, error: String(cause) }; }
 }
 
+/** 進み具合以外が同じなら、読み直す対象は変わらない。 */
+const stateKey = (value: DataSnapshot | null) => value && JSON.stringify({ ...value, revision: 0, progress: null });
+
 export function useDataOperation() {
   const current = useRef<DataSnapshot | null>(null);
   const listeners = useRef(new Set<() => void>());
@@ -32,13 +35,20 @@ export function useDataOperation() {
   const [writeState, setWriteState] = useStableState<StorageWriteState | null>(null);
   const [writeStateError, setWriteStateError] = useStableState("");
   const writeRead = useRef(0);
+  // 読み取りに失敗した対象が残る間は、合図を待たずに確認を続ける。
+  const failures = useRef(new Set<string>());
+  const observationRef = useRef<{ settle: () => void; refresh: () => Promise<unknown> } | null>(null);
+  const mark = (key: string, failed: boolean) => {
+    if (failed) failures.current.add(key); else failures.current.delete(key);
+    observationRef.current?.settle();
+  };
   const refreshWriteState = async () => {
     const epoch = ++writeRead.current;
     try {
       const value = checkedStorageWriteState(await invoke("get_storage_write_state"));
-      if (epoch === writeRead.current) { setWriteState(value); setWriteStateError(""); }
+      if (epoch === writeRead.current) { setWriteState(value); setWriteStateError(""); mark("write", false); }
     } catch (cause) {
-      if (epoch === writeRead.current) { setWriteState(null); setWriteStateError(String(cause)); }
+      if (epoch === writeRead.current) { setWriteState(null); setWriteStateError(String(cause)); mark("write", true); }
     }
   };
   const [jobs, setJobs] = useStableState<DataJob[]>([]);
@@ -46,8 +56,8 @@ export function useDataOperation() {
   const jobsRead = useRef(0);
   const refreshJobs = async () => {
     const generation = ++jobsRead.current;
-    try { const rows: unknown = await invoke("list_data_jobs"); assertDataJobs(rows); if (generation === jobsRead.current) { setJobs(rows); setJobsError(""); } }
-    catch (cause) { if (generation === jobsRead.current) setJobsError(String(cause)); }
+    try { const rows: unknown = await invoke("list_data_jobs"); assertDataJobs(rows); if (generation === jobsRead.current) { setJobs(rows); setJobsError(""); mark("jobs", false); } }
+    catch (cause) { if (generation === jobsRead.current) { setJobsError(String(cause)); mark("jobs", true); } }
   };
   const dismissJob = async (token: string) => { jobsRead.current++; await invoke("dismiss_data_job", { token }); await refreshJobs(); };
 
@@ -58,37 +68,51 @@ export function useDataOperation() {
   const [audioDeletionListing, setAudioDeletionListing] = useStableState<AudioDeletionListing | null>(null);
   const [audioDeletionSupported, setAudioDeletionSupported] = useStableState(false);
   const [listingErrors, setListingErrors] = useStableState({ meetings: "", models: "", audio: "" });
-  const pendingLists = useRef(new Set<string>());
+  // 読み取り中に次の読み直しが来た一覧は、終わってからもう一度読む。
+  const pendingLists = useRef(new Map<string, (() => void) | null>());
   const readEpoch = useRef(0);
-  const accept = (next: DataSnapshot) => {
+  const apply = (next: DataSnapshot) => {
     const value = acceptDataSnapshot(current.current, next);
+    const changed = stateKey(value) !== stateKey(current.current);
     // A ready event can precede release of the worker's admission lease.
     // Availability from before selection cannot authorize its next phase.
-    if (value.revision !== current.current?.revision) setAvailability(null);
+    if (changed) setAvailability(null);
     current.current = value; setSnapshot(value);
     listeners.current.forEach(listener => listener());
+    return changed;
   };
-  const refresh = async () => {
+  // コマンドの応答で状態が変わったら、受付可否と一覧も読み直す。
+  const accept = (next: DataSnapshot) => { if (apply(next)) void observationRef.current?.refresh(); };
+  const readAll = async () => {
     const epoch = ++readEpoch.current;
     void refreshWriteState();
     void refreshJobs();
     try {
       const next = await invoke<DataSnapshot>("get_data_operation");
-      accept(next);
+      apply(next);
       const supported = Object.hasOwn(next, "deletionPreview");
       const modelSupported = Object.hasOwn(next, "modelDeletionPreview");
       const audioSupported = Object.hasOwn(next, "audioDeletionPreview");
-      const currentRead = () => epoch === readEpoch.current && current.current?.revision === next.revision;
-      const fetchList = <T,>(key: keyof typeof listingErrors, enabled: boolean, command: string,
+      const key = stateKey(next);
+      const currentRead = () => epoch === readEpoch.current && stateKey(current.current) === key;
+      const fetchList = <T,>(list: keyof typeof listingErrors, enabled: boolean, command: string,
         validate: (value: T) => void, setListing: (listing: T | null) => void) => {
         const pending = pendingLists.current;
-        if (pending.has(key)) return;
-        pending.add(key);
+        if (pending.has(list)) {
+          pending.set(list, () => fetchList(list, enabled, command, validate, setListing));
+          return;
+        }
+        pending.set(list, null);
         void readDeletionList<T>(enabled, command, validate).then(result => {
-          if (pending !== pendingLists.current || current.current?.revision !== next.revision) return;
+          if (pending !== pendingLists.current || stateKey(current.current) !== key) return;
           setListing(result.listing);
-          setListingErrors(previous => ({ ...previous, [key]: result.error }));
-        }).finally(() => { pending.delete(key); });
+          setListingErrors(previous => ({ ...previous, [list]: result.error }));
+          mark(list, !!result.error);
+        }).finally(() => {
+          const again = pending.get(list);
+          pending.delete(list);
+          if (pending === pendingLists.current) again?.();
+        });
       };
       if (currentRead()) {
         setDeletionSupported(supported); setModelDeletionSupported(modelSupported); setAudioDeletionSupported(audioSupported);
@@ -104,18 +128,37 @@ export function useDataOperation() {
       throw cause;
     }
   };
-  const refreshRef = useRef(refresh);
-  refreshRef.current = refresh;
+  const refresh = async () => {
+    try { await readAll(); mark("state", false); }
+    catch (cause) { mark("state", true); throw cause; }
+  };
+  const disconnect = (cause: unknown) => { setConnected(false); setAvailability(null); setError(String(cause)); };
+  const receive = (next: DataSnapshot, changed: () => void) => {
+    try {
+      // 進み具合だけの合図は、一覧の進み具合を読み直せば足りる。
+      if (!apply(next)) { void refreshJobs(); return; }
+      ++readEpoch.current;
+    } catch (cause) { disconnect(cause); }
+    changed();
+  };
+  const live = useRef({ refresh, receive });
+  live.current = { refresh, receive };
   useEffect(() => {
     if (!isTauri()) return;
-    const observation = observeSnapshots<DataSnapshot>({
-      read: () => refreshRef.current(),
-      subscribe: acceptEvent => listen<DataSnapshot>("data-operation-changed", event => acceptEvent(event.payload)),
-      accept: value => { readEpoch.current++; accept(value); },
-      error: cause => { setConnected(false); setAvailability(null); setError(String(cause)); },
-      intervalMs: 1000, schedule: browserSchedule, focus: browserFocus,
+    let disposed = false;
+    const observation = observeSnapshots<unknown>({
+      read: () => live.current.refresh(),
+      subscribe: changed => subscribeDataState(
+        payload => { if (!disposed) live.current.receive(payload, () => changed(null)); },
+        () => changed(null),
+      ),
+      accept: () => {},
+      error: disconnect,
+      unsettled: () => failures.current.size > 0,
+      intervalMs: 1000, recoveryOnly: true, invalidations: true, schedule: browserSchedule, focus: browserFocus,
     });
-    return () => { observation.stop(); ++readEpoch.current; ++writeRead.current; ++jobsRead.current; pendingLists.current = new Set(); };
+    observationRef.current = observation;
+    return () => { disposed = true; observationRef.current = null; observation.stop(); ++readEpoch.current; ++writeRead.current; ++jobsRead.current; pendingLists.current = new Map(); failures.current.clear(); };
   }, []);
   return { jobs, jobsError, dismissJob, snapshot, connected, availability, deletionListing, deletionSupported, modelDeletionListing, modelDeletionSupported, audioDeletionListing, audioDeletionSupported, listingErrors, writeState, writeStateError, refreshWriteState, error, accept, refresh, subscribe, getSnapshot: () => current.current };
 }

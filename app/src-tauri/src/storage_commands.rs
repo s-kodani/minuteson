@@ -64,7 +64,7 @@ pub(crate) fn save_ui_preferences(
             .state::<Storage>()
             .save_ui_preferences(expected_lock_version, payload)?;
         // A hint only: every window reloads Storage. A missed event is covered by
-        // periodic reads; event failure must not hide an already committed setting.
+        // the read on focus; event failure must not hide an already committed setting.
         let _ = window
             .app_handle()
             .emit("ui-preferences-changed", saved.lock_version);

@@ -13,6 +13,8 @@ async page => {
   const starts = () => page.evaluate(() => window.dataFixture.calls.filter(c => c.command === 'start_data_operation').length);
   const finish = async () => {
     await page.evaluate(() => { window.dataFixture.blocker = null; });
+    // 実アプリは受付の解放を知らせる。
+    await page.evaluate(()=>window.__TAURI_INTERNALS__.invoke("plugin:event|emit",{event:"data-state-changed",payload:null}));
     await page.waitForFunction(() => window.dataFixture.snapshot.phase === 'completed');
     check(await starts() === 1, 'backup did not publish exactly once after verified admission release');
   };

@@ -108,9 +108,12 @@ async (page, capturePath) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   results.push("popup stays within the narrow viewport");
 
+  // 先に古い注意事項を消す。残ったままだと、消える前のボタンを押してしまい、開いた表示が一緒に消える。
+  await setRanges([]);
+  await warning.waitFor({ state: "hidden" });
   await page.evaluate(() => {
     window.monBrowserFixture.failDraftRead = true;
-    return window.monBrowserFixture.setRecognitionReview([]);
+    return window.monBrowserFixture.emitTranscriptChange();
   });
   await warning.waitFor();
   await warning.press("Enter");

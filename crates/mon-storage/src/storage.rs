@@ -59,6 +59,7 @@ mod preferences;
 mod publication_files;
 #[cfg(any(target_os = "macos", windows))]
 pub mod read_cache;
+mod record_watch;
 pub mod recording_generations;
 mod recording_preparation;
 pub mod recordings;

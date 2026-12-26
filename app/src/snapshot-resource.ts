@@ -136,8 +136,23 @@ export class SnapshotResource<T> {
   }
 }
 
-/** Shared non-React event/poll/focus lifecycle for domain readers with side reads. */
-export function observeSnapshots<T>(options: {
+export interface EventObservation<T> {
+  read: () => Promise<T>;
+  subscribe: (accept: (value: T) => void) => Promise<() => void>;
+  accept: (value: T) => void;
+  error: (cause: unknown, source: "read" | "event" | "subscription") => void;
+  intervalMs: number;
+  invalidations?: boolean;
+  /** 正常なときも続ける遅い確認の間隔。指定がなければタイマーを持たない。 */
+  settledIntervalMs?: number;
+  /** 読み取りは成功したが未確認のものが残る間は true。`intervalMs` で確認を続ける。 */
+  unsettled?: () => boolean;
+  schedule: SnapshotTransport<T>["schedule"];
+  focus: SnapshotTransport<T>["focus"];
+}
+
+interface PollingObservation<T> {
+  read: () => Promise<unknown>;
   subscribe: (accept: (value: T) => void) => Promise<() => void>;
   accept: (value: T) => void;
   error: (cause: unknown, source: "read" | "event" | "subscription") => void;
@@ -145,7 +160,14 @@ export function observeSnapshots<T>(options: {
   invalidations?: boolean;
   schedule: SnapshotTransport<T>["schedule"];
   focus: SnapshotTransport<T>["focus"];
-} & ({ recoveryOnly: true; read: () => Promise<T> } | { recoveryOnly?: false; read: () => Promise<unknown> })) {
+}
+
+/** Shared non-React event/poll/focus lifecycle for domain readers with side reads. */
+export function observeSnapshots<T>(options: EventObservation<T> & { recoveryOnly: true }): ReturnType<typeof observeEventSnapshots<T>>;
+export function observeSnapshots<T>(options: PollingObservation<T> & { recoveryOnly?: false }): {
+  refresh: () => Promise<unknown>; accept: (value: T) => void; ready: Promise<void>; stop: () => void;
+};
+export function observeSnapshots<T>(options: (EventObservation<T> & { recoveryOnly: true }) | (PollingObservation<T> & { recoveryOnly?: false })) {
   if (options.recoveryOnly) return observeEventSnapshots(options);
   let disposed = false, pending: Promise<unknown> | null = null, evidence = 0, again = false;
   const stops: (() => void)[] = [];
@@ -182,33 +204,40 @@ export function observeSnapshots<T>(options: {
   return { refresh, accept, ready: stopPromise, stop: () => { disposed = true; stops.splice(0).forEach(stop => stop()); } };
 }
 
-/** Healthy subscriptions need no timer. Only failed verification or subscription
- * registration enables polling; focus can retry registration without a loop. */
-function observeEventSnapshots<T>(options: {
-  read: () => Promise<T>;
-  subscribe: (accept: (value: T) => void) => Promise<() => void>;
-  accept: (value: T) => void;
-  error: (cause: unknown, source: "read" | "event" | "subscription") => void;
-  intervalMs: number;
-  schedule: SnapshotTransport<T>["schedule"];
-  focus: SnapshotTransport<T>["focus"];
-}) {
-  let disposed = false, subscribed = false;
+/** Healthy subscriptions need no timer (or only the slow `settledIntervalMs`
+ * one). Failed verification, a failed subscription registration and unresolved
+ * evidence use `intervalMs` until they settle. With `invalidations`, an event is
+ * only a signal to read, and one that arrives during a read is never lost. */
+function observeEventSnapshots<T>(options: EventObservation<T>) {
+  let disposed = false, subscribed = false, failed = false, queued = false;
   let evidence = 0, failure = 0, subscription = 0;
   let pending: Promise<unknown> | null = null, subscribing: Promise<void> | null = null;
-  let stopEvents: (() => void) | null = null, stopPoll: (() => void) | null = null;
+  let stopEvents: (() => void) | null = null, stopPoll: (() => void) | null = null, delay: number | undefined;
   const accept = (value: T) => { if (!disposed) { options.accept(value); evidence++; } };
+  const schedule = (next: number | undefined) => {
+    if (next === delay) return;
+    stopPoll?.(); stopPoll = null; delay = next;
+    if (next !== undefined) stopPoll = options.schedule(() => {
+      // 登録に失敗したままではタイマーを止められないため、登録もやり直す。
+      if (!subscribed) void subscribe(true);
+      if (!pending) void refresh();
+    }, next);
+  };
+  const settle = () => {
+    if (disposed) return;
+    schedule(failed || options.unsettled?.() ? options.intervalMs : subscribed ? options.settledIntervalMs : delay);
+  };
   const recover = (cause: unknown, source: "read" | "event" | "subscription") => {
     if (disposed) return;
-    failure++;
+    failure++; failed = true;
     options.error(cause, source);
-    stopPoll ??= options.schedule(() => { void refresh(); }, options.intervalMs);
+    settle();
   };
   const refresh = (): Promise<unknown> => {
     if (disposed) return Promise.resolve();
-    if (pending) return pending;
+    if (pending) { queued ||= !!options.invalidations; return pending; }
     const readEvidence = evidence, readFailure = failure, readSubscription = subscription;
-    let verifyAgain = false;
+    queued = false;
     pending = (async () => {
       try {
         const value = await options.read();
@@ -216,27 +245,31 @@ function observeEventSnapshots<T>(options: {
         // A reply begun before failed event validation or a new subscription
         // cannot re-enable controls before the replacement verification.
         if (readFailure !== failure || readSubscription !== subscription) {
-          verifyAgain = subscribed;
+          queued ||= subscribed;
           return;
         }
         accept(value);
-        if (subscribed) {
-          stopPoll?.(); stopPoll = null;
-        }
+        if (subscribed) failed = false;
+        settle();
       } catch (cause) {
         if (!disposed && readEvidence === evidence) recover(cause, "read");
       }
     })().finally(() => {
       pending = null;
-      if (verifyAgain && !disposed) void refresh();
+      if (!queued || disposed) return;
+      const next = refresh();
+      // 合図で読む対象では、呼び出し元も合図より後の読み取りの完了まで待つ。
+      return options.invalidations ? next : undefined;
     });
     return pending;
   };
-  const subscribe = (): Promise<void> => {
+  /** `retry` は定期の登録し直し。同じ失敗は知らせ直さない。 */
+  const subscribe = (retry = false): Promise<void> => {
     if (disposed || subscribed) return Promise.resolve();
     if (subscribing) return subscribing;
     subscribing = options.subscribe(value => {
       if (disposed) return;
+      if (options.invalidations) { void refresh(); return; }
       try { accept(value); }
       catch (cause) { recover(cause, "event"); void refresh(); }
     }).then(stop => {
@@ -244,6 +277,7 @@ function observeEventSnapshots<T>(options: {
       stopEvents = stop; subscribed = true; subscription++;
       void refresh();
     }).catch(cause => {
+      if (retry) return;
       recover(cause, "subscription"); void refresh();
     }).finally(() => { subscribing = null; });
     return subscribing;
@@ -253,7 +287,7 @@ function observeEventSnapshots<T>(options: {
     else void subscribe();
   });
   const ready = subscribe();
-  return { refresh, accept, ready, stop: () => {
+  return { refresh, accept, ready, settle, stop: () => {
     if (disposed) return;
     disposed = true; stopPoll?.(); stopEvents?.(); stopFocus();
     stopPoll = null; stopEvents = null;

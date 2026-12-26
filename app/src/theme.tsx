@@ -4,6 +4,8 @@ import { createContext, useContext, useEffect, useId, useState, useSyncExternalS
 import { isTheme, isColorTheme, resolveTheme, ThemeController } from "./theme-state";
 import { InfoPopover } from "./info-popover";
 import { ToastNotice } from "./toast";
+import { browserFocus, browserSchedule } from "./snapshot-browser";
+import { observeSnapshots } from "./snapshot-resource";
 
 const Context = createContext<ThemeController | null>(null);
 export function ThemeProvider({ children }: { children: ReactNode }) {
@@ -27,14 +29,17 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, [theme, colorTheme]);
   useEffect(() => {
     if (!isTauri()) return;
-    let disposed = false;
-    let unlisten: (() => void) | undefined;
-    void listen("ui-preferences-changed", () => { if (!disposed) void controller.refresh(); }).then(stop => { if (disposed) stop(); else unlisten = stop; }).catch(() => { /* periodic reads cover missed hints */ });
-    void controller.refresh();
-    const timer = window.setInterval(() => { if (!disposed) void controller.refresh(); }, 2500);
-    const focus = () => { if (!disposed) void controller.refresh(); };
-    window.addEventListener("focus", focus);
-    return () => { disposed = true; window.clearInterval(timer); window.removeEventListener("focus", focus); unlisten?.(); };
+    // 読み取りの失敗は controller の状態に残るため、結果が未確認の間は読み直しを続ける。
+    const observation = observeSnapshots<unknown>({
+      read: () => controller.reload(),
+      subscribe: changed => listen("ui-preferences-changed", () => changed(null)),
+      accept: () => {},
+      error: () => {},
+      unsettled: () => { const { snapshot, uncertain } = controller.getSnapshot(); return !snapshot || uncertain; },
+      intervalMs: 2500, recoveryOnly: true, invalidations: true, schedule: browserSchedule, focus: browserFocus,
+    });
+    const unsubscribe = controller.subscribe(() => observation.settle());
+    return () => { unsubscribe(); observation.stop(); };
   }, [controller]);
   return <Context.Provider value={controller}>{children}</Context.Provider>;
 }

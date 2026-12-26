@@ -45,7 +45,7 @@ async (page, capturePath = path => path, detailUI) => {
   const notifyQuit=backend.decision.quitAfterSave&&backend.decision.phase==="completed"&&!backend.quitNotified;
   if(notifyQuit)backend.quitNotified=true;
   const frozen=structuredClone(backend);
-  if(!name.startsWith("get_")&&name!=="fixture-read"&&!frozen.suppressEvents){await Promise.all(context.pages().map(p=>p.evaluate(async s=>{if(!window.recordingFixture)return;await window.__TAURI_INTERNALS__.invoke("plugin:event|emit",{event:"recording-confirmation-changed",payload:s.decision});await window.__TAURI_INTERNALS__.invoke("plugin:event|emit",{event:"session-changed",payload:s.recording});},frozen).catch(()=>{})));}
+  if(!name.startsWith("get_")&&name!=="fixture-read"&&!frozen.suppressEvents){await Promise.all(context.pages().map(p=>p.evaluate(async s=>{if(!window.recordingFixture)return;await window.__TAURI_INTERNALS__.invoke("plugin:event|emit",{event:"recording-confirmation-changed",payload:s.decision});await window.__TAURI_INTERNALS__.invoke("plugin:event|emit",{event:"session-changed",payload:s.recording});await window.__TAURI_INTERNALS__.invoke("plugin:event|emit",{event:"recorder-operation-notices-changed",payload:null});},frozen).catch(()=>{})));}
   if(notifyQuit)await page.evaluate(id=>window.__TAURI_INTERNALS__.invoke("plugin:event|emit",{event:"main-close-requested",payload:{quit:true,afterRecording:id}}),frozen.decision.id);
   await route.fulfill({contentType:"application/json",body:JSON.stringify(error?{error}:{value})});
  });
