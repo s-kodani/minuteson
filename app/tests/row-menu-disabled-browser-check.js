@@ -3,6 +3,7 @@ async (page, capturePath, detailUI) => {
   const check = (ok, message) => { if (!ok) throw Error(message); };
   await page.emulateMedia({ colorScheme: "dark" });
   await page.evaluate(() => { const f=window.dataFixture; f.blocker = "AI処理中"; f.meetingBlockers = {[f.meetings[0].id]:[{kind:"job",reason:"AI処理中のため削除できません。",jobId:"synthetic-job"}]}; });
+  await page.evaluate(()=>window.__TAURI_INTERNALS__.invoke("plugin:event|emit",{event:"data-state-changed",payload:null}));
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
   await detailUI.openMeetingRow();
   const menu = page.getByRole("menu", { name: "既存会議の操作", exact: true });
@@ -22,6 +23,7 @@ async (page, capturePath, detailUI) => {
   await page.keyboard.press("End");
   check(await menu.getByRole("menuitem", { name: "削除可否を再確認", exact: true }).evaluate(e => e === document.activeElement), "keyboard did not skip disabled items");
   await page.evaluate(() => { window.dataFixture.blocker = null; window.dataFixture.meetingBlockers = {}; });
+  await page.evaluate(()=>window.__TAURI_INTERNALS__.invoke("plugin:event|emit",{event:"data-state-changed",payload:null}));
   await page.waitForFunction(() => !document.querySelector('[role="menuitem"][aria-label="既存会議を削除"]').disabled);
   await audio.and(page.locator(":enabled")).waitFor();
   await menu.locator(".meeting-row-menu-note").waitFor({ state: "detached" });

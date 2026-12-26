@@ -54,7 +54,14 @@ fn shared_history_five_second_timeout_and_unwind_keep_files_protected() {
         value
     };
     assert!(c
-        .begin_data_maintenance_with_elapsed(false, false, &|| false, false, true, &clock)
+        .begin_data_maintenance_with_elapsed(
+            false,
+            false,
+            &|| false,
+            false,
+            data_maintenance::Wait::Notices,
+            &clock
+        )
         .err()
         .unwrap()
         .contains("通知履歴の処理が終わらないため"));
@@ -1069,4 +1076,112 @@ fn detached_runtime_task_retains_data_admission_after_its_receiver_is_dropped() 
     assert!(!controller.data_maintenance_held_for_test());
     controller.abort_shutdown();
     assert!(controller.begin_export().is_ok());
+}
+
+#[test]
+fn changes_that_screens_can_see_notify_after_the_gate_is_released() {
+    let admission = Arc::new(Admission::default());
+    let (send, receive) = std::sync::mpsc::channel();
+    let observed = Arc::downgrade(&admission);
+    admission.on_change(move || {
+        // 通知の中から受付可否を読める（ロックを持ったまま呼ぶと戻らない）。
+        if let Some(admission) = observed.upgrade() {
+            let _ = send.send(admission.data_operation_blocker_kind().unwrap());
+        }
+    });
+    let worker = admission.clone();
+    let done = std::thread::spawn(move || {
+        worker.reserve_recording_for_test();
+        worker.release_recording();
+        assert!(worker.request_worker().unwrap());
+        // 変化のない操作は知らせない。
+        assert!(!worker.request_worker().unwrap());
+        worker.worker_blocked();
+        drop(worker.begin_notice_storage().unwrap());
+        worker.finish_worker();
+        worker.finish_worker();
+        // 解放はリースの drop で起きる。
+        drop(
+            worker
+                .begin_data_maintenance(false, false, &|| false)
+                .unwrap(),
+        );
+        worker.require_storage_restart();
+    });
+    let next = || receive.recv_timeout(Duration::from_secs(5));
+    assert_eq!(next(), Ok(Some(Kind::Recording)));
+    assert_eq!(next(), Ok(None));
+    assert_eq!(next(), Ok(Some(Kind::Worker)));
+    assert_eq!(next(), Ok(None));
+    assert_eq!(next(), Ok(Some(Kind::GlobalMaintenance)));
+    assert_eq!(next(), Ok(None));
+    assert_eq!(next(), Ok(Some(Kind::Restart)));
+    done.join().unwrap();
+    assert!(receive.try_recv().is_err());
+}
+
+#[test]
+fn starting_and_aborting_an_exit_notify() {
+    let admission = Admission::default();
+    let (send, receive) = std::sync::mpsc::channel();
+    admission.on_change(move || {
+        let _ = send.send(());
+    });
+    admission.begin_exit().unwrap();
+    assert_eq!(receive.try_recv(), Ok(()));
+    admission.abort_shutdown();
+    assert_eq!(receive.try_recv(), Ok(()));
+    assert!(receive.try_recv().is_err());
+}
+
+#[test]
+fn audio_deletion_waits_for_the_end_of_the_operation_before_it() {
+    let c = std::sync::Arc::new(Admission::default());
+    let start = || {
+        let c = c.clone();
+        std::thread::spawn(move || c.begin_deletion_wait(false, false, &|| false).map(drop))
+    };
+    // 残っている解析の確認。
+    assert!(c.request_worker().unwrap());
+    let next = start();
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(!next.is_finished());
+    c.finish_worker();
+    next.join().unwrap().unwrap();
+    // 直前の削除の後始末。
+    let before = c.begin_deletion_wait(false, false, &|| false).unwrap();
+    let next = start();
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(!next.is_finished());
+    drop(before);
+    next.join().unwrap().unwrap();
+}
+
+#[test]
+fn audio_deletion_refuses_work_that_does_not_end() {
+    let c = Admission::default();
+    let refused = |wait, recording| {
+        let calls = std::cell::Cell::new(0);
+        let error = c
+            .begin_data_maintenance_with_elapsed(recording, false, &|| false, false, wait, &|_| {
+                calls.set(calls.get() + 1);
+                Duration::from_secs(calls.get())
+            })
+            .err()
+            .unwrap();
+        (error.contains("音声を削除できません"), calls.get())
+    };
+    assert!(c.request_worker().unwrap());
+    // 2秒待っても終わらなければ、音声の削除の言葉で断る。
+    assert_eq!(
+        refused(data_maintenance::Wait::AudioDeletion, false),
+        (true, 2)
+    );
+    // 録音中は待たない。バックアップなど、ほかの操作も今までどおり待たない。
+    assert_eq!(
+        refused(data_maintenance::Wait::AudioDeletion, true),
+        (true, 0)
+    );
+    assert_eq!(refused(data_maintenance::Wait::Notices, false), (false, 0));
+    c.finish_worker();
 }

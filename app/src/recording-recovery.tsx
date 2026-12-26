@@ -7,6 +7,8 @@ import { IssueNotice, ToastNotice } from "./toast";
 import type { RecoverySnapshot as Snapshot } from "./recording-recovery-state";
 import type { RecordingSnapshot } from "./session";
 import { useStableState } from "./stable-state";
+import { browserRecoveryFocus, browserSchedule } from "./snapshot-browser";
+import { observeSnapshots } from "./snapshot-resource";
 
 export function RecordingRecoveryNotifications({ snapshot, recording, recordingError }: { snapshot: Snapshot | null; recording: RecordingSnapshot | null; recordingError?: string | null }) {
   const fallback = recording && !snapshot?.items.some(item => item.sessionId === recording.sessionId) ? recording.errorMessage || recordingError : null;
@@ -45,31 +47,14 @@ export function useRecordingRecovery() {
   usePublishJobReadStatus(error, "recording-recovery");
   useEffect(() => {
     if (!isTauri()) return;
-    let disposed = false, reading = false, again = false;
-    let stop: (() => void) | undefined;
-    const refresh = async () => {
-      if (disposed) return;
-      if (reading) { again = true; return; }
-      reading = true;
-      try {
-        do {
-          again = false;
-          try {
-            const next = acceptRecovery(latest.current, await invoke("get_recording_recovery"));
-            if (!disposed) { latest.current = next; setSnapshot(next); setError(""); }
-          } catch (cause) { if (!disposed) setError(String(cause)); }
-        } while (again && !disposed);
-      } finally { reading = false; }
-    };
-    void listen("recording-recovery-changed", () => void refresh()).then(unlisten => {
-      if (disposed) unlisten(); else { stop = unlisten; void refresh(); }
-    }).catch(() => void refresh());
-    void refresh();
-    const timer = window.setInterval(() => void refresh(), 1000);
-    window.addEventListener("focus", refresh);
-    const visible = () => { if (document.visibilityState === "visible") void refresh(); };
-    document.addEventListener("visibilitychange", visible);
-    return () => { disposed = true; stop?.(); window.clearInterval(timer); window.removeEventListener("focus", refresh); document.removeEventListener("visibilitychange", visible); };
+    const observation = observeSnapshots<unknown>({
+      read: () => invoke("get_recording_recovery"),
+      subscribe: changed => listen("recording-recovery-changed", () => changed(null)),
+      accept: value => { const next = acceptRecovery(latest.current, value); latest.current = next; setSnapshot(next); setError(""); },
+      error: cause => setError(String(cause)),
+      intervalMs: 1000, recoveryOnly: true, invalidations: true, schedule: browserSchedule, focus: browserRecoveryFocus,
+    });
+    return observation.stop;
   }, []);
   return {snapshot, error};
 }

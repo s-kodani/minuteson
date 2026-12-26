@@ -14,7 +14,7 @@ const r=window.recordingRecoveryFixture={snapshot:JSON.parse(sessionStorage.getI
   notificationHistory:()=>toasts.getHistorySnapshot(),
   recordChanged:async patch=>{r.recording={...r.recording,...patch,revision:r.recording.revision+1};await emit("session-changed",structuredClone(r.recording));},
   change:async patch=>{r.snapshot={...r.snapshot,...patch,revision:r.snapshot.revision+1};sessionStorage.setItem("recovery-fixture",JSON.stringify(r.snapshot));await emit("recording-recovery-changed",null);},
-  finish:async()=>{for(const m of f.meetings)m.lifecycle="recorded";r.snapshot={...r.snapshot,revision:r.snapshot.revision+1,phase:"completed",items:r.snapshot.items.map(i=>({...i,phase:"succeeded"}))};sessionStorage.setItem("recovery-fixture",JSON.stringify(r.snapshot));},
+  finish:async()=>{for(const m of f.meetings)m.lifecycle="recorded";r.snapshot={...r.snapshot,revision:r.snapshot.revision+1,phase:"completed",items:r.snapshot.items.map(i=>({...i,phase:"succeeded"}))};sessionStorage.setItem("recovery-fixture",JSON.stringify(r.snapshot));await emit("recording-recovery-changed",null);},
 };
 mockIPC(async(command,args)=>{
   r.calls.push(command);

@@ -5,8 +5,21 @@ use mon_core::operation::{MaintenanceAdmission, NoticeAdmission, NoticeLease};
 use mon_storage::storage::deletion;
 use std::sync::Arc;
 
+/// What a reservation of the whole store waits for before it refuses.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Wait {
+    Nothing,
+    /// Notification history that is being read or written.
+    Notices,
+    /// Also the end of the data operation before it, and of the short look for
+    /// analysis jobs that every operation starts when it ends.
+    AudioDeletion,
+}
+/// 直前の操作の後始末と、残っている解析の確認は、ふつう数十ミリ秒で終わる。
+const SETTLE: Duration = Duration::from_secs(2);
+
 pub struct DataMaintenanceLease {
-    state: Arc<Mutex<State>>,
+    state: Arc<gate::Gate>,
     idle: Arc<Condvar>,
     shutdown: Arc<AtomicBool>,
     cancel: Arc<AtomicBool>,
@@ -20,7 +33,7 @@ enum MaintenanceScope {
 }
 
 pub struct ExportAdmissionLease {
-    state: Arc<Mutex<State>>,
+    state: Arc<gate::Gate>,
     owner: Arc<AtomicBool>,
 }
 pub(super) struct NoticeWriter {
@@ -31,7 +44,7 @@ pub(super) struct NoticeWriter {
     housekeeping: bool,
 }
 pub struct NoticeStorageLease {
-    state: Arc<Mutex<State>>,
+    state: Arc<gate::Gate>,
     shutdown: Arc<AtomicBool>,
     idle: Arc<Condvar>,
     cancel: Arc<AtomicBool>,
@@ -142,10 +155,16 @@ impl Admission {
         recording_active: bool,
         import_blocked: bool,
     ) -> Result<DataMaintenanceLease, String> {
-        self.begin_data_maintenance_inner(recording_active, import_blocked, &|| false, true, true)
-            .map_err(|_| {
-                "録音・取り込み・モデル処理などが終了するまで、データを初期化できません".to_owned()
-            })
+        self.begin_data_maintenance_inner(
+            recording_active,
+            import_blocked,
+            &|| false,
+            true,
+            Wait::Notices,
+        )
+        .map_err(|_| {
+            "録音・取り込み・モデル処理などが終了するまで、データを初期化できません".to_owned()
+        })
     }
 
     pub fn begin_data_maintenance(
@@ -154,7 +173,13 @@ impl Admission {
         import_blocked: bool,
         cancelled: &impl Fn() -> bool,
     ) -> Result<DataMaintenanceLease, String> {
-        self.begin_data_maintenance_inner(recording_active, import_blocked, cancelled, false, false)
+        self.begin_data_maintenance_inner(
+            recording_active,
+            import_blocked,
+            cancelled,
+            false,
+            Wait::Nothing,
+        )
     }
 
     pub fn begin_data_maintenance_wait(
@@ -163,7 +188,13 @@ impl Admission {
         import_blocked: bool,
         cancelled: &impl Fn() -> bool,
     ) -> Result<DataMaintenanceLease, String> {
-        self.begin_data_maintenance_inner(recording_active, import_blocked, cancelled, false, true)
+        self.begin_data_maintenance_inner(
+            recording_active,
+            import_blocked,
+            cancelled,
+            false,
+            Wait::Notices,
+        )
     }
 
     pub fn begin_deletion_wait(
@@ -172,7 +203,13 @@ impl Admission {
         import_blocked: bool,
         cancelled: &impl Fn() -> bool,
     ) -> Result<DataMaintenanceLease, String> {
-        self.begin_data_maintenance_inner(recording_active, import_blocked, cancelled, false, true)
+        self.begin_data_maintenance_inner(
+            recording_active,
+            import_blocked,
+            cancelled,
+            false,
+            Wait::AudioDeletion,
+        )
     }
 
     pub fn meeting_deletion_blocker(&self) -> Result<Option<String>, String> {
@@ -250,11 +287,9 @@ impl Admission {
                     "通知履歴の処理が終わらないため、データ操作を開始できませんでした".into(),
                 );
             }
-            state = self
-                .idle
-                .wait_timeout(state, Duration::from_millis(25))
-                .map_err(|_| "通知履歴の停止待ちを確認できません")?
-                .0;
+            state = state
+                .wait_timeout(&self.idle, Duration::from_millis(25))
+                .map_err(|_| "通知履歴の停止待ちを確認できません")?;
         }
         if cancelled() || lease.cancelled() {
             drop(state);
@@ -292,7 +327,7 @@ impl Admission {
             import_blocked,
             cancelled,
             storage.deletion_resume_restart_required(),
-            true,
+            Wait::Notices,
         )
     }
 
@@ -302,14 +337,14 @@ impl Admission {
         import_blocked: bool,
         cancelled: &impl Fn() -> bool,
         deletion_resume: bool,
-        wait_notices: bool,
+        wait: Wait,
     ) -> Result<DataMaintenanceLease, String> {
         self.begin_data_maintenance_with_elapsed(
             recording_active,
             import_blocked,
             cancelled,
             deletion_resume,
-            wait_notices,
+            wait,
             &|started: Instant| started.elapsed(),
         )
     }
@@ -320,7 +355,7 @@ impl Admission {
         import_blocked: bool,
         cancelled: &impl Fn() -> bool,
         deletion_resume: bool,
-        wait_notices: bool,
+        wait: Wait,
         elapsed: &impl Fn(Instant) -> Duration,
     ) -> Result<DataMaintenanceLease, String> {
         let mut state = self
@@ -329,15 +364,32 @@ impl Admission {
             .map_err(|_| "解析ロックを取得できません")?;
         let mut request = Request::new(Kind::GlobalMaintenance, Scope::Global);
         request.resume_after_restart = deletion_resume;
-        request.drain_notices = wait_notices;
-        if cancelled()
-            || recording_active
-            || import_blocked
-            || !state
+        request.drain_notices = wait != Wait::Nothing;
+        let started = Instant::now();
+        loop {
+            let blocker = state
                 .admission(request, self.shutdown.load(Ordering::SeqCst))
-                .can_reserve()
-        {
-            return Err("AI処理・録音・取り込み・モデル準備・書き出し・終了処理が停止してからバックアップ／復元してください".into());
+                .blocker();
+            let refused = cancelled() || recording_active || import_blocked;
+            if !refused && blocker.is_none() {
+                break;
+            }
+            // 後始末と確認だけなら、終わるのを待つ。録音などが動いているときは待たない。
+            let settling = matches!(
+                blocker,
+                Some(Kind::GlobalMaintenance | Kind::MeetingDeletion | Kind::Worker)
+            );
+            if refused || wait != Wait::AudioDeletion || !settling || elapsed(started) >= SETTLE {
+                return Err(if wait == Wait::AudioDeletion {
+                    "AI処理・録音・取り込みなどが動いているため、音声を削除できません。終わってから、もう一度削除してください"
+                } else {
+                    "AI処理・録音・取り込み・モデル準備・書き出し・終了処理が停止してからバックアップ／復元してください"
+                }
+                .into());
+            }
+            state = state
+                .wait_timeout(&self.idle, Duration::from_millis(25))
+                .map_err(|_| "解析ロックを取得できません")?;
         }
         let cancel = Arc::new(AtomicBool::new(false));
         state.data_maintenance = Some(cancel.clone());
@@ -356,11 +408,9 @@ impl Admission {
                 drop(state);
                 return Err("通知履歴の処理が終わらないため、削除を開始できませんでした".into());
             }
-            state = self
-                .idle
-                .wait_timeout(state, Duration::from_millis(25))
-                .map_err(|_| "通知履歴の停止待ちを確認できません")?
-                .0;
+            state = state
+                .wait_timeout(&self.idle, Duration::from_millis(25))
+                .map_err(|_| "通知履歴の停止待ちを確認できません")?;
         }
         drop(state);
         if cancelled() || lease.cancelled() {
@@ -384,7 +434,7 @@ impl Admission {
             import_blocked,
             cancelled,
             storage.deletion_resume_restart_required(),
-            true,
+            Wait::AudioDeletion,
         )
     }
 

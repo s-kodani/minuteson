@@ -4,6 +4,8 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { ToastNotice } from "./toast";
 import { emptyOperations, mergeOperations, operationNames, relayOperation, type OperationSnapshot, type OperationSource } from "./recorder-operation-state";
 import { useStableState } from "./stable-state";
+import { browserFocus, browserSchedule } from "./snapshot-browser";
+import { observeSnapshots } from "./snapshot-resource";
 
 const bridge = { read: () => invoke("get_recorder_operation_notices"), publish: (source: OperationSource, expectedRevision: number, message: string | null) => invoke("publish_recorder_operation_notice", { source, expectedRevision, message }) };
 const Context = createContext<{ snapshot: OperationSnapshot; error: string; refresh: () => Promise<void>; accept: (value: unknown) => void } | null>(null);
@@ -14,18 +16,15 @@ export function RecorderOperationProvider({ children }: { children: ReactNode })
   const acceptRef = useRef(accept); acceptRef.current = accept;
   useEffect(() => {
     if (!isTauri()) return;
-    let disposed = false, running: Promise<void> | null = null, again = false, stop: (() => void) | undefined;
-    const refresh = (): Promise<void> => {
-      if (disposed) return Promise.resolve();
-      if (running) { again = true; return running; }
-      running = (async () => {
-        do { again = false; try { const value = await bridge.read(); if (!disposed) { acceptRef.current(value); setError(""); } } catch (cause) { if (!disposed) setError(String(cause)); } } while (again && !disposed);
-      })().finally(() => { running = null; }); return running;
-    };
-    read.current = refresh; void refresh();
-    const timer = window.setInterval(() => void refresh(), 1000);
-    void listen("recorder-operation-notices-changed", () => void refresh()).then(value => { if (disposed) value(); else { stop = value; void refresh(); } }).catch(cause => { if (!disposed) setError(String(cause)); });
-    return () => { disposed = true; read.current = async () => {}; clearInterval(timer); stop?.(); };
+    const observation = observeSnapshots<unknown>({
+      read: () => bridge.read(),
+      subscribe: changed => listen("recorder-operation-notices-changed", () => changed(null)),
+      accept: value => { acceptRef.current(value); setError(""); },
+      error: cause => setError(String(cause)),
+      intervalMs: 1000, recoveryOnly: true, invalidations: true, schedule: browserSchedule, focus: browserFocus,
+    });
+    read.current = async () => { await observation.refresh(); };
+    return () => { read.current = async () => {}; observation.stop(); };
   }, []);
   return <Context.Provider value={{ snapshot, error, accept, refresh: () => read.current() }}>{children}</Context.Provider>;
 }

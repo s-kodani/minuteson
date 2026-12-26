@@ -28,6 +28,7 @@ async (page, capturePath) => {
   await page.keyboard.press("Escape");
   results.push("native deletion blocks active work only and opens the recovered meeting's save in Jobs");
   await page.evaluate(()=>{window.recordingRecoveryFixture.fail=true;});
+  await page.evaluate(()=>window.__TAURI_INTERNALS__.invoke("plugin:event|emit",{event:"recording-recovery-changed",payload:null}));
   await page.clock.runFor(1200);
   check(await page.locator(".toast-card").filter({hasText:"保存状態を確認できません"}).count()===0,"automatic recovery read notified");
   await page.getByRole("row").filter({hasText:"回復中の会議"}).getByRole("cell",{name:/録音を保存中/}).waitFor();
@@ -45,11 +46,12 @@ async (page, capturePath) => {
   check(await page.evaluate(()=>window.recordingRecoveryFixture.notificationHistory().filter(n=>n.level==="success"&&n.eventId?.startsWith("recording_save:")).every(n=>n.message==="録音を保存完了しました。")),"save completion notification differs from the required wording");
   check(await page.getByText("録音を回復し、保存を完了しました。",{exact:true}).count()===0,"legacy recovery completion wording remains");
   await page.evaluate(()=>{window.recordingRecoveryFixture.stale=true;});
+  await page.evaluate(()=>window.__TAURI_INTERNALS__.invoke("plugin:event|emit",{event:"recording-recovery-changed",payload:null}));
   await page.clock.runFor(1200);
   check(await common().count()===0,"stale reply revived recovery");
   await page.getByRole("button",{name:"会議一覧",exact:true}).first().click();
-  check(await page.getByRole("cell",{name:"録音済み",exact:true}).count()===2,"missed events left stale meeting rows");
-  results.push("silent completion is reconciled by polling, including meeting rows; stale replies cannot revive progress");
+  check(await page.getByRole("cell",{name:"録音済み",exact:true}).count()===2,"completion left stale meeting rows");
+  results.push("completion is reconciled from its notice, including meeting rows; stale replies cannot revive progress");
   await page.evaluate(async()=>{const r=window.recordingRecoveryFixture;r.stale=false;window.dataFixture.meetings[0].lifecycle="recording";await r.change({phase:"completed",items:[{...r.snapshot.items[0],phase:"failed",error:"合成manifest検証失敗"}]});});
   await page.getByText(/音声を保存できませんでした。/).first().waitFor();
   await page.reload();

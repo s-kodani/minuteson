@@ -129,17 +129,33 @@ pub(in crate::storage) fn audio_pending(db: &Connection, meeting: &str) -> Resul
 // mutex; local writes (including TEMP), DDL, and other connections invalidate it.
 #[derive(Default)]
 pub(in crate::storage) struct AudioPendingScopes {
-    stamp: Option<AudioScopeStamp>,
+    stamp: Option<Stamp>,
     meetings: std::collections::HashSet<Vec<u8>>,
 }
 
-#[derive(PartialEq, Eq)]
-struct AudioScopeStamp {
+/// Equal stamps mean the database did not change in between. Local writes
+/// (including TEMP), DDL and other connections all change it.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct Stamp {
     connection: usize,
     changes: u64,
     data: i64,
     main_schema: i64,
     temp_schema: i64,
+}
+impl Stamp {
+    pub(super) fn read(db: &Connection) -> Result<Self, String> {
+        (|| -> Result<_, rusqlite::Error> {
+            Ok(Self {
+                connection: connection_identity(db),
+                changes: db.total_changes(),
+                data: db.query_row("PRAGMA main.data_version", [], |r| r.get(0))?,
+                main_schema: db.query_row("PRAGMA main.schema_version", [], |r| r.get(0))?,
+                temp_schema: db.query_row("PRAGMA temp.schema_version", [], |r| r.get(0))?,
+            })
+        })()
+        .map_err(|error| error.to_string())
+    }
 }
 
 impl AudioPendingScopes {
@@ -150,19 +166,7 @@ impl AudioPendingScopes {
     ) -> Result<bool, String> {
         // A rollback does not undo total_changes. Do not reuse a snapshot of
         // uncommitted changes, even when a caller later rolls those changes back.
-        let stamp = db
-            .is_autocommit()
-            .then(|| -> Result<_, rusqlite::Error> {
-                Ok(AudioScopeStamp {
-                    connection: connection_identity(db),
-                    changes: db.total_changes(),
-                    data: db.query_row("PRAGMA main.data_version", [], |r| r.get(0))?,
-                    main_schema: db.query_row("PRAGMA main.schema_version", [], |r| r.get(0))?,
-                    temp_schema: db.query_row("PRAGMA temp.schema_version", [], |r| r.get(0))?,
-                })
-            })
-            .transpose()
-            .map_err(|error| error.to_string())?;
+        let stamp = db.is_autocommit().then(|| Stamp::read(db)).transpose()?;
         if stamp.is_none() || self.stamp != stamp {
             let pending = predicate(db)?;
             let mut query = db
@@ -341,6 +345,9 @@ impl Fence {
         }
         Ok(result)
     }
+    pub(super) fn connection(&self) -> usize {
+        self.connection_identity
+    }
     pub(in crate::storage) fn blocked(&self) -> bool {
         (self.pending.load(Ordering::Acquire) && !self.scoped.load(Ordering::Acquire))
             || self.startup_deferred
@@ -459,7 +466,7 @@ fn scoped_authorizer(context: AuthContext<'_>) -> Authorization {
     }
 }
 
-fn connection_identity(db: &Connection) -> usize {
+pub(super) fn connection_identity(db: &Connection) -> usize {
     // SAFETY: only compare the live SQLite handle's address; never dereference
     // it or call SQLite through it. Moving Connection does not change its handle.
     // Storage retains this Connection for the lifetime of its Fence.

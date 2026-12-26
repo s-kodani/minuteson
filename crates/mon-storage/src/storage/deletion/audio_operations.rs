@@ -4,7 +4,7 @@ use super::{
     intent::{self, reconfirmation, removal},
     Census, Entry, Retained, Snapshot, Track,
 };
-use crate::storage::Storage;
+use crate::storage::{deletion::verification, Storage};
 use mon_core::operation::MaintenanceAdmission;
 use rusqlite::{params, OptionalExtension};
 use serde::Serialize;
@@ -379,6 +379,7 @@ impl Prepared {
         check: &impl Fn() -> bool,
     ) -> Result<Self, String> {
         active(lease, check)?;
+        let _checks = verification::DatabaseScope::enter(storage);
         authorize_review(storage, None)?;
         let prior: Option<String> = {
             let db = storage
@@ -409,6 +410,7 @@ impl Prepared {
         check: &impl Fn() -> bool,
     ) -> Result<Self, String> {
         active(lease, check)?;
+        let _checks = verification::DatabaseScope::enter(storage);
         Self::build(
             storage,
             operation.into(),
@@ -456,6 +458,7 @@ impl Prepared {
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
         active(lease, check)?;
+        let _checks = verification::DatabaseScope::enter(storage);
         let target =
             match &self.target {
                 Target::Fresh(_) => {
@@ -531,6 +534,7 @@ impl Prepared {
         progress: &impl Fn(&str),
     ) -> Result<Receipt, String> {
         active(lease, check)?;
+        let _checks = verification::DatabaseScope::enter(storage);
         self.confirmation(confirmation)?;
         if !self.preview.execute_allowed {
             return Err(self
