@@ -181,8 +181,9 @@ export function VoicePeopleSettings({locked=false,standalone=false}:{locked?:boo
   // 一覧と同じ絞り込みと番号。声をすべて削除した人物も、閉じるまで表示する。
   const detail=people.find(p=>p.id===detailId),detailSamples=detail?filterVoicePeople([detail],model)[0]?.samples??[]:[];
   const closeDetail=()=>{audio.clear();setDetailId(null);};
-  const removeSample=async(p:VoicePerson,sampleId:string,number:number)=>{
-    const outcome=await confirm({title:"この声を削除",target:`「${p.name}」の登録区間${number}`,message:"この区間の登録音声を削除します。今後の照合には使われません。人物の登録は残ります。",confirmLabel:"この声を削除",action:async()=>{}});
+  const removeSample=async(p:VoicePerson,sampleId:string,number:number,button:HTMLElement)=>{
+    // WebKit はクリックでボタンにフォーカスを移さないため、戻り先を明示する。
+    const outcome=await confirm({opener:button,title:"この声を削除",target:`「${p.name}」の登録区間${number}`,message:"この区間の登録音声を削除します。今後の照合には使われません。人物の登録は残ります。",confirmLabel:"この声を削除",action:async()=>{}});
     if(outcome==="completed")await run(()=>manage(p,null,sampleId));
   };
   const helpBody=<><p>声を登録した人物と、登録に使った音声を確認できます。</p><p>登録区間の音声と声の特徴量はこの端末内に保存し、バックアップにも含めます。元の会議や会議音声を削除しても登録音声は残ります。削除しても過去の会議に付けた名前は残ります。異なるモデルで登録した声は照合に使いません。モデル変更後は、会議から声を追加登録してください。</p></>;
@@ -209,7 +210,7 @@ export function VoicePeopleSettings({locked=false,standalone=false}:{locked?:boo
       {!!detailSamples.length&&<div>{detailSamples.map(({sample:s,number})=><div className="voice-sample" key={s.id}>
         <span>登録区間 {number} · {s.startUs/1e6}秒〜{s.endUs/1e6}秒<small className="voice-sample-model">{s.modelName?`モデル ${voiceModelName(s)}（${s.modelHash.slice(0,8)}）`:voiceModelName(s)}</small>{s.audioStorageState!=="ready"&&<small>登録元の音声がないため再生できません。</small>}</span>
         <IconButton label={`登録区間${number}を再生`} icon="play" disabled={locked||busy||!s.audioAvailable} onClick={()=>void audio.start("",s.id,{voiceSampleId:s.id,expectedStartUs:s.startUs,expectedEndUs:s.endUs})}/>
-        <IconButton label={`登録区間${number}の声を削除`} icon="trash" disabled={locked||busy} onClick={()=>void removeSample(detail!,s.id,number)}/>
+        <IconButton label={`登録区間${number}の声を削除`} icon="trash" disabled={locked||busy} onClick={e=>void removeSample(detail!,s.id,number,e.currentTarget)}/>
         {audio.selected===s.id&&<div className="voice-sample-player">{audio.controls}</div>}
       </div>)}</div>}
       <ErrorNotice scope="voice" type="VoicePeopleSettings-operation" active={!!(error)}>{error}</ErrorNotice>
