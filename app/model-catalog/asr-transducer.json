@@ -600,8 +600,8 @@
           {
             "relativePath": "notices/haas-conversion-NOTICE.txt",
             "role": "notice",
-            "expectedSize": 1034,
-            "expectedHash": "d46c909f8e167274a4b58cad083e2d1005fd4f35cd15124147b5ddbc0dd30412"
+            "expectedSize": 1072,
+            "expectedHash": "3cbcfb7478c8f039b5e6de9f134d61c50786b1c5404271813a5a61596d38f694"
           },
           {
             "relativePath": "notices/silero-MIT.txt",
@@ -620,19 +620,19 @@
       "sources": [
         {
           "relativePath": "models/encoder.int8.onnx",
-          "url": "https://github.com/s-kodani/minuteson/releases/download/model-haas-ja-v1.5-int8-r1/encoder.int8.onnx"
+          "url": "https://github.com/s-kodani/minuteson/releases/download/model-haas-ja-v1.5-int8/encoder.int8.onnx"
         },
         {
           "relativePath": "models/decoder.onnx",
-          "url": "https://github.com/s-kodani/minuteson/releases/download/model-haas-ja-v1.5-int8-r1/decoder.onnx"
+          "url": "https://github.com/s-kodani/minuteson/releases/download/model-haas-ja-v1.5-int8/decoder.onnx"
         },
         {
           "relativePath": "models/joiner.onnx",
-          "url": "https://github.com/s-kodani/minuteson/releases/download/model-haas-ja-v1.5-int8-r1/joiner.onnx"
+          "url": "https://github.com/s-kodani/minuteson/releases/download/model-haas-ja-v1.5-int8/joiner.onnx"
         },
         {
           "relativePath": "models/tokens.txt",
-          "url": "https://github.com/s-kodani/minuteson/releases/download/model-haas-ja-v1.5-int8-r1/tokens.txt"
+          "url": "https://github.com/s-kodani/minuteson/releases/download/model-haas-ja-v1.5-int8/tokens.txt"
         },
         {
           "relativePath": "models/silero_vad.onnx",
@@ -676,7 +676,7 @@
         },
         {
           "relativePath": "notices/haas-conversion-NOTICE.txt",
-          "url": "https://github.com/s-kodani/minuteson/releases/download/model-haas-ja-v1.5-int8-r1/NOTICE.txt"
+          "url": "https://github.com/s-kodani/minuteson/releases/download/model-haas-ja-v1.5-int8/NOTICE.txt"
         },
         {
           "relativePath": "notices/silero-MIT.txt",

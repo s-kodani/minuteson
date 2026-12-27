@@ -154,7 +154,7 @@ ASRは共通の`AsrAdapter`へ登録し、選択・準備・取消・チェッ�
 
 - 既存バックエンドへのモデル追加は`model-definitions.json`に固定出典・容量・SHAを定義し、`python3 tools/mon_model_catalog.py`でプラットフォームカタログを再生成します。
 - モデルや sherpa-onnx の版を変えるときは、`model-definitions.json`（取得元・容量・SHA）、`model-license-policy.json`と通知、連続VADの認定ハッシュ（`reazon_continuous.rs`の定数）を一緒に更新し、実モデルで再検証します。SenseVoice Smallの版（2024-07-17→2025-09-09）もこの手順で変えます。
-- Haas-ja-v1.5のファイルを作り直すときは、配布済みのReleaseのファイルを差し替えず、新しいタグ（`-r2`など）で公開して、定義・通知・認定ハッシュを更新します。差し替えると、容量・SHAの照合で取得できなくなります。
+- Haas-ja-v1.5のファイルを作り直すときは、配布済みのReleaseのファイルを差し替えず、新しいタグ（末尾に`-rev2`など）で公開して、定義・通知・認定ハッシュを更新します。差し替えると、容量・SHAの照合で取得できなくなります。
 - 新バックエンドはID・revision・worker・必須スロット・GPU/VAD能力・入力上限・辞書方式を宣言し、入力検証・推論・共通Segmentへの変換を実装します。
 - モデルの役割・全構成を検査します。モデル本体は`asr`、付属資材は`asr_asset`、実行依存は`runtime_library`を使います。推論は常駐ワーカーが行うため、`executable`は定義しません。
 - 登録した表記は、どのモデルでも復号時のヒントに使いません。Apple Silicon の macOS と Windows x64 では、確認済みのモデル（ReazonSpeechの軽量版、SenseVoice Small、Haas-ja-v1.5）・Silero VAD・CPU ランタイムで連続 VAD を使い、1回の復号は最大15秒です。従来方式（version 4）は最大30秒の復号区間を使います。

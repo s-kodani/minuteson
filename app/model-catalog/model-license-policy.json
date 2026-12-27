@@ -311,10 +311,10 @@
     },
     {
       "name": "haas-conversion-NOTICE.txt",
-      "file": "d46c909f8e167274a4b58cad083e2d1005fd4f35cd15124147b5ddbc0dd30412.txt",
-      "bytes": 1034,
-      "sha256": "d46c909f8e167274a4b58cad083e2d1005fd4f35cd15124147b5ddbc0dd30412",
-      "sourceUrl": "https://github.com/s-kodani/minuteson/releases/download/model-haas-ja-v1.5-int8-r1/NOTICE.txt"
+      "file": "3cbcfb7478c8f039b5e6de9f134d61c50786b1c5404271813a5a61596d38f694.txt",
+      "bytes": 1072,
+      "sha256": "3cbcfb7478c8f039b5e6de9f134d61c50786b1c5404271813a5a61596d38f694",
+      "sourceUrl": "https://github.com/s-kodani/minuteson/releases/download/model-haas-ja-v1.5-int8/NOTICE.txt"
     }
   ],
   "models": [
@@ -840,8 +840,8 @@
         },
         {
           "name": "haas-conversion-NOTICE.txt",
-          "sha256": "d46c909f8e167274a4b58cad083e2d1005fd4f35cd15124147b5ddbc0dd30412",
-          "sourceUrl": "https://github.com/s-kodani/minuteson/releases/download/model-haas-ja-v1.5-int8-r1/NOTICE.txt"
+          "sha256": "3cbcfb7478c8f039b5e6de9f134d61c50786b1c5404271813a5a61596d38f694",
+          "sourceUrl": "https://github.com/s-kodani/minuteson/releases/download/model-haas-ja-v1.5-int8/NOTICE.txt"
         },
         {
           "name": "silero-MIT.txt",
