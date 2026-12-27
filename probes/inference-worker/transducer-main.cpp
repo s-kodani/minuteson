@@ -6,6 +6,7 @@
 #include "pcm-input.hpp"
 #include "sherpa-api.hpp"
 #include "sense-voice-text.hpp"
+#include "byte-pieces.hpp"
 #ifdef _WIN32
 // worker.hpp maps the POSIX descriptor API; this file closes a C++ stream.
 #undef close
@@ -17,6 +18,9 @@ static std::string model_key;
 // SenseVoice Small has one model file and detects the language itself; the
 // transducer needs encoder, decoder and joiner. The rest of the path is shared.
 static bool sense_voice = false;
+// Haas-ja-v1.5 is a transducer in the NeMo layout: 128 mel bins, and tokens that
+// can be single bytes of a character.
+static bool nemo = false;
 
 // ReazonSpeech writes its first token at the start of its input, however late
 // the speech begins, and conditions every later token on it. When the input
@@ -25,7 +29,7 @@ static bool sense_voice = false;
 // ja; 114 when the same speech is decoded with silence before it). A recognition
 // therefore gets silence in front of and behind its input, and the token times
 // are shifted back, so recordings and utterance times do not change. A model
-// without this property (SenseVoice) sets both to 0 where it is created in prepare().
+// without this property (SenseVoice, Haas) sets both to 0 where it is created in prepare().
 // transducer-test-library.cpp stamps its tokens for the same lead.
 struct InputPadding { int lead, tail; };
 static InputPadding input_padding{2*16000, 16000/2};
@@ -39,8 +43,10 @@ static void prepare(const std::map<std::string,std::string> &o, float vad_buffer
     if (!recognizer) {
         SherpaOnnxOfflineRecognizerConfig c{};
         sense_voice=o.count("--sense-voice-itn")!=0;
-        // Only ReazonSpeech gets the silence (#397). SenseVoice decodes its input as it is.
-        input_padding=sense_voice?InputPadding{0,0}:InputPadding{2*16000,16000/2};
+        nemo=o.count("--transducer-model-type")!=0;
+        if (nemo && o.at("--transducer-model-type")!="nemo_transducer") throw std::runtime_error("unsupported transducer model type");
+        // Only ReazonSpeech gets the silence (#397). The others decode their input as it is.
+        input_padding=sense_voice||nemo?InputPadding{0,0}:InputPadding{2*16000,16000/2};
         if (sense_voice) {
             c.model_config.sense_voice.model=o.at("--model").c_str();
             c.model_config.sense_voice.language=o.at("--sense-voice-language").c_str();
@@ -49,12 +55,13 @@ static void prepare(const std::map<std::string,std::string> &o, float vad_buffer
             c.model_config.transducer.encoder=o.at("--model").c_str();
             c.model_config.transducer.decoder=o.at("--decoder").c_str();
             c.model_config.transducer.joiner=o.at("--joiner").c_str();
-            c.model_config.modeling_unit="cjkchar";
+            if (nemo) c.model_config.model_type="nemo_transducer";
+            else c.model_config.modeling_unit="cjkchar";
         }
         c.model_config.tokens=o.at("--tokens").c_str();
         c.model_config.provider="cpu";
         c.model_config.num_threads=std::stoi(o.at("--threads"));
-        c.feat_config.sample_rate=16000; c.feat_config.feature_dim=80;
+        c.feat_config.sample_rate=16000; c.feat_config.feature_dim=nemo?128:80;
         c.decoding_method="greedy_search";
         c.max_active_paths=4;
         recognizer=API(SherpaOnnxCreateOfflineRecognizer)(&c);
@@ -100,20 +107,29 @@ static void decode(const float *samples, int a, int b,
         throw std::runtime_error("missing ASR timestamps or token");
     // Times in the padded input. A token in the silence before the speech starts at
     // the segment start; one in the silence after it is clamped to the segment end below.
-    const auto time_of=[&](int i){return std::max(0.0,double(result->timestamps[i])-double(lead)/16000);};
+    std::vector<TimedPiece> pieces;
+    pieces.reserve(size_t(result->count));
+    for (int i=0;i<result->count;++i) pieces.push_back({std::max(0.0,double(result->timestamps[i])-double(lead)/16000),result->tokens_arr[i]});
+    if (nemo) {
+        // The bytes of one character become one piece, so no segment can end within it.
+        pieces=join_byte_pieces(pieces);
+        // The model can end within a character. Such bytes become U+FFFD, as in its own tokenizer.
+        for (auto &piece:pieces) piece.text=mon_json::parse(mon_json(piece.text).dump(-1,' ',false,mon_json::error_handler_t::replace)).get<std::string>();
+    }
+    const int count=int(pieces.size());
+    const auto time_of=[&](int i){return pieces[size_t(i)].time;};
     int group_start=a; std::string text;
-    for (int i=0;i<result->count;++i) {
-        if (!result->timestamps || !result->tokens_arr || !std::isfinite(result->timestamps[i])) throw std::runtime_error("missing ASR timestamps");
+    for (int i=0;i<count;++i) {
         const int start=std::clamp(a+int(std::llround(time_of(i)*16000)),a,b-1);
-        const int stop=i+1<result->count?std::clamp(a+int(std::llround(time_of(i+1)*16000)),start+1,b):b;
-        const std::string token=result->tokens_arr[i];
+        const int stop=i+1<count?std::clamp(a+int(std::llround(time_of(i+1)*16000)),start+1,b):b;
+        const std::string &token=pieces[size_t(i)].text;
         if (text.empty())group_start=start;
         text+=token;
         if(tokens) tokens->push_back({{"startUs",int64_t(start)*1000000/16000},{"text",token}});
-        const bool cut=split && i+1<result->count &&
+        const bool cut=split && i+1<count &&
             (stop-group_start>=10*16000 || time_of(i+1)-time_of(i)>=0.5);
-        if (i+1==result->count || cut) {
-            if (sense_voice) text=clean_sense_voice_text(text);
+        if (i+1==count || cut) {
+            if (sense_voice || nemo) text=clean_sense_voice_text(text);
             if (!text.empty()) segments.push_back({{"startUs",int64_t(group_start)*1000000/16000},{"endUs",int64_t(stop)*1000000/16000},{"text",text}});
             text.clear();
         }
@@ -167,7 +183,7 @@ static mon_json transcribe(const std::map<std::string,std::string> &o) {
     mon_json models={{"model",o.at("--model")}};
     for (auto slot:{"decoder","joiner","library","tokens"})
         if (!sense_voice || std::string(slot)=="library" || std::string(slot)=="tokens") models[slot]=o.at(std::string("--")+slot);
-    mon_json output={{"schemaVersion",1},{"backendId",sense_voice?"sherpa-onnx-sense-voice":"sherpa-onnx-transducer"},{"models",models},
+    mon_json output={{"schemaVersion",1},{"backendId",sense_voice?"sherpa-onnx-sense-voice":nemo?"sherpa-onnx-nemo-transducer":"sherpa-onnx-transducer"},{"models",models},
         {"durationUs",int64_t(pcm.size())*1000000/16000},{"segments",segments},{"tokens",result_tokens}};
     return output;
 }

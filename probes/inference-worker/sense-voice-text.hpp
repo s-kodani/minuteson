@@ -1,7 +1,8 @@
 #pragma once
-// Text clean-up of SenseVoice results. SenseVoice with ITN (inverse text
+// Text clean-up of SenseVoice and Haas results. SenseVoice with ITN (inverse text
 // normalization) writes punctuation and spaces between words and sentences, also
-// inside Japanese; the transcript must not have them.
+// inside Japanese, and Haas starts its text with a space; the transcript must not
+// have them.
 #include <cstdint>
 #include <string>
 

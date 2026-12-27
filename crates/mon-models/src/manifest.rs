@@ -9,6 +9,7 @@ pub const MANIFEST: &str = "mon-model.json";
 const MAX_NOTICES: usize = 32;
 pub const TRANSDUCER: &str = "sherpa-onnx-transducer";
 pub const SENSE_VOICE: &str = "sherpa-onnx-sense-voice";
+pub const NEMO_TRANSDUCER: &str = "sherpa-onnx-nemo-transducer";
 pub const TRANSDUCER_SLOTS: &[&str] = &["decoder", "joiner", "library", "tokens"];
 pub const SENSE_VOICE_SLOTS: &[&str] = &["library", "tokens"];
 
@@ -156,7 +157,7 @@ fn validate_backend(manifest: &PackageManifest) -> Result<(), String> {
         .as_ref()
         .ok_or("ASRバックエンドがありません")?;
     let slots = match backend.id.as_str() {
-        TRANSDUCER => TRANSDUCER_SLOTS,
+        TRANSDUCER | NEMO_TRANSDUCER => TRANSDUCER_SLOTS,
         SENSE_VOICE => SENSE_VOICE_SLOTS,
         _ => return Err("未対応の文字起こしバックエンドです".into()),
     };

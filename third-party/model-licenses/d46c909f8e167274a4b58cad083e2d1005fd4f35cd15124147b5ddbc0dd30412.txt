@@ -1,0 +1,21 @@
+Haas-ja-v1.5 for sherpa-onnx (INT8), revision 1
+
+The files encoder.int8.onnx, decoder.onnx, joiner.onnx and tokens.txt are a
+modified version of Haas-ja-v1.5 by Third Intelligence, licensed under the
+Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0).
+The modified files are distributed under the same license.
+
+Original model
+  https://huggingface.co/third-intelligence/Haas-ja-v1.5
+  revision 47249ad0723ee1c8863f5c992325f7e83c69c6d0
+
+Changes made for MinutesOn (https://github.com/s-kodani/minuteson)
+  - converted from the NeMo format to ONNX, with the metadata that
+    sherpa-onnx 1.13.8 reads
+  - encoder: MatMul and pointwise convolution weights quantized to 8 bits
+  - decoder and joiner: unchanged 32-bit weights
+  - only the "verbatim" output style is included; the "intended" style, the
+    speaker network (focus mode) and the custom vocabulary are left out
+
+The conversion script is tools/mon_haas_onnx.py in the MinutesOn repository.
+Third Intelligence has not reviewed or endorsed this version.

@@ -505,5 +505,188 @@
         }
       ]
     }
+  },
+  {
+    "id": "haas-ja-v15-int8",
+    "label": "Haas-ja-v1.5",
+    "description": "日本語専用・CPU動作。Encoder INT8・Decoder/Joiner FP32。",
+    "recipe": {
+      "schemaVersion": 4,
+      "manifest": {
+        "schemaVersion": 1,
+        "engine": "asr",
+        "engineVersion": "v1.13.8",
+        "modelName": "Haas-ja-v1.5",
+        "modelVersion": "47249ad0723ee1c8863f5c992325f7e83c69c6d0",
+        "quantization": "int8-fp32",
+        "licenseRef": "Haas-ja-v1.5・sherpa-onnx（Apache-2.0） ; ONNX Runtime・Silero VAD・nlohmann-json（MIT） ; ライセンス本文と公式のモデルカードはモデルと一緒に保存されます。",
+        "backend": {
+          "id": "sherpa-onnx-nemo-transducer",
+          "files": {
+            "decoder": "models/decoder.onnx",
+            "joiner": "models/joiner.onnx",
+            "tokens": "models/tokens.txt",
+            "library": "lib/libsherpa-onnx-c-api.dylib"
+          }
+        },
+        "target": "macos_aarch64",
+        "files": [
+          {
+            "relativePath": "models/encoder.int8.onnx",
+            "role": "asr",
+            "expectedSize": 655551938,
+            "expectedHash": "1f086f52410f2e092adfa050ad37ed7c41e89e66dd2d8c82766bf4e65bc9a943"
+          },
+          {
+            "relativePath": "models/decoder.onnx",
+            "role": "asr_asset",
+            "expectedSize": 15644896,
+            "expectedHash": "3aa81854a68fc5f1080847b867bb0be7debf8e9000f5cf72a50c0a64138b5966"
+          },
+          {
+            "relativePath": "models/joiner.onnx",
+            "role": "asr_asset",
+            "expectedSize": 12158277,
+            "expectedHash": "08d88d2e9904e2e9ed6108452c6c80abdbbb6569d0642158b47f96fb75fdb927"
+          },
+          {
+            "relativePath": "models/tokens.txt",
+            "role": "asr_asset",
+            "expectedSize": 28704,
+            "expectedHash": "ec78b13c5d9f156cf0d5fdbd6b5aec5785680f319c92630c11d5d11b14b83a84"
+          },
+          {
+            "relativePath": "models/silero_vad.onnx",
+            "role": "vad",
+            "expectedSize": 643854,
+            "expectedHash": "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"
+          },
+          {
+            "relativePath": "lib/libonnxruntime.dylib",
+            "role": "runtime_library",
+            "expectedSize": 28775120,
+            "expectedHash": "3567d114f7299d559993e536d605a6f46d7bc9d2542004accc80ee9bf5457f0b"
+          },
+          {
+            "relativePath": "lib/libsherpa-onnx-c-api.dylib",
+            "role": "runtime_library",
+            "expectedSize": 2999920,
+            "expectedHash": "ae729669633008692c670d4e4c942db7ea5bdc38abc2f479516062d48849e9d1"
+          },
+          {
+            "relativePath": "notices/sherpa-Apache-2.0.txt",
+            "role": "notice",
+            "expectedSize": 11358,
+            "expectedHash": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+          },
+          {
+            "relativePath": "notices/onnxruntime-MIT.txt",
+            "role": "notice",
+            "expectedSize": 1073,
+            "expectedHash": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c"
+          },
+          {
+            "relativePath": "notices/onnxruntime-ThirdPartyNotices.txt",
+            "role": "notice",
+            "expectedSize": 325054,
+            "expectedHash": "0e07b95f3a8d6230037707c5c4a2b554d12c4cb67369669ac255635528ffcee2"
+          },
+          {
+            "relativePath": "notices/haas-model-card.md",
+            "role": "notice",
+            "expectedSize": 17488,
+            "expectedHash": "00fe30ac5b940158f2631914734415f0472b860a950e481d56abd6593dbd6d25"
+          },
+          {
+            "relativePath": "notices/haas-conversion-NOTICE.txt",
+            "role": "notice",
+            "expectedSize": 1034,
+            "expectedHash": "d46c909f8e167274a4b58cad083e2d1005fd4f35cd15124147b5ddbc0dd30412"
+          },
+          {
+            "relativePath": "notices/silero-MIT.txt",
+            "role": "notice",
+            "expectedSize": 1075,
+            "expectedHash": "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b"
+          },
+          {
+            "relativePath": "notices/nlohmann-MIT.txt",
+            "role": "notice",
+            "expectedSize": 2011,
+            "expectedHash": "7233e8200b31f6e3d28f5c2df0e00b3734ccef458ac167ca85140db26b352be8"
+          }
+        ]
+      },
+      "sources": [
+        {
+          "relativePath": "models/encoder.int8.onnx",
+          "url": "https://github.com/s-kodani/minuteson/releases/download/model-haas-ja-v1.5-int8-r1/encoder.int8.onnx"
+        },
+        {
+          "relativePath": "models/decoder.onnx",
+          "url": "https://github.com/s-kodani/minuteson/releases/download/model-haas-ja-v1.5-int8-r1/decoder.onnx"
+        },
+        {
+          "relativePath": "models/joiner.onnx",
+          "url": "https://github.com/s-kodani/minuteson/releases/download/model-haas-ja-v1.5-int8-r1/joiner.onnx"
+        },
+        {
+          "relativePath": "models/tokens.txt",
+          "url": "https://github.com/s-kodani/minuteson/releases/download/model-haas-ja-v1.5-int8-r1/tokens.txt"
+        },
+        {
+          "relativePath": "models/silero_vad.onnx",
+          "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx"
+        },
+        {
+          "relativePath": "lib/libonnxruntime.dylib",
+          "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-v1.13.8-osx-arm64-shared-no-tts.tar.bz2",
+          "archive": {
+            "format": "tar",
+            "expectedSize": 18252168,
+            "expectedHash": "91b96512c4fa1960f8a9ed5360a6c8dda53a4b5015d0590244f14086a234557a",
+            "memberPath": "sherpa-onnx-v1.13.8-osx-arm64-shared-no-tts/lib/libonnxruntime.dylib"
+          }
+        },
+        {
+          "relativePath": "lib/libsherpa-onnx-c-api.dylib",
+          "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-v1.13.8-osx-arm64-shared-no-tts.tar.bz2",
+          "archive": {
+            "format": "tar",
+            "expectedSize": 18252168,
+            "expectedHash": "91b96512c4fa1960f8a9ed5360a6c8dda53a4b5015d0590244f14086a234557a",
+            "memberPath": "sherpa-onnx-v1.13.8-osx-arm64-shared-no-tts/lib/libsherpa-onnx-c-api.dylib"
+          }
+        },
+        {
+          "relativePath": "notices/sherpa-Apache-2.0.txt",
+          "url": "https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/11afbd009a7f8c08f4bcf2fc1b265d0df4670fbf/LICENSE"
+        },
+        {
+          "relativePath": "notices/onnxruntime-MIT.txt",
+          "url": "https://raw.githubusercontent.com/microsoft/onnxruntime/33ca9628233dc8f002435e868d4c2e9f82766ca1/LICENSE"
+        },
+        {
+          "relativePath": "notices/onnxruntime-ThirdPartyNotices.txt",
+          "url": "https://raw.githubusercontent.com/microsoft/onnxruntime/33ca9628233dc8f002435e868d4c2e9f82766ca1/ThirdPartyNotices.txt"
+        },
+        {
+          "relativePath": "notices/haas-model-card.md",
+          "url": "https://huggingface.co/third-intelligence/Haas-ja-v1.5/resolve/47249ad0723ee1c8863f5c992325f7e83c69c6d0/README.md"
+        },
+        {
+          "relativePath": "notices/haas-conversion-NOTICE.txt",
+          "url": "https://github.com/s-kodani/minuteson/releases/download/model-haas-ja-v1.5-int8-r1/NOTICE.txt"
+        },
+        {
+          "relativePath": "notices/silero-MIT.txt",
+          "url": "https://raw.githubusercontent.com/snakers4/silero-vad/caddb3b7ce1dee88a14d5621a0e9a8fdeb2c2c48/LICENSE"
+        },
+        {
+          "relativePath": "notices/nlohmann-MIT.txt",
+          "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/8642541b255bfb5dc39cd351a178be09013a55d6/vendor/nlohmann/json.hpp"
+        }
+      ]
+    }
   }
 ]

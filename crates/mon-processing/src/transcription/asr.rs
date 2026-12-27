@@ -10,7 +10,7 @@ pub use mon_contracts::BackendManifest;
 use mon_models::engine::asr::BuiltIn;
 pub use mon_models::engine::asr::{engine, BackendBinding, BackendPreferences, Descriptor};
 pub use mon_models::engine::asr::{AsrConfig, Segment};
-pub use mon_models::manifest::{SENSE_VOICE, TRANSDUCER};
+pub use mon_models::manifest::{NEMO_TRANSDUCER, SENSE_VOICE, TRANSDUCER};
 
 pub trait AsrAdapter: Sync {
     fn descriptor(&self) -> Descriptor;
@@ -34,10 +34,16 @@ pub trait AsrAdapter: Sync {
 }
 struct TransducerAdapter;
 struct SenseVoiceAdapter;
+struct NemoTransducerAdapter;
 static TRANSDUCER_ADAPTER: TransducerAdapter = TransducerAdapter;
 static SENSE_VOICE_ADAPTER: SenseVoiceAdapter = SenseVoiceAdapter;
-pub fn registry() -> [&'static dyn AsrAdapter; 2] {
-    [&TRANSDUCER_ADAPTER, &SENSE_VOICE_ADAPTER]
+static NEMO_TRANSDUCER_ADAPTER: NemoTransducerAdapter = NemoTransducerAdapter;
+pub fn registry() -> [&'static dyn AsrAdapter; 3] {
+    [
+        &TRANSDUCER_ADAPTER,
+        &SENSE_VOICE_ADAPTER,
+        &NEMO_TRANSDUCER_ADAPTER,
+    ]
 }
 fn lookup<'a>(
     adapters: impl IntoIterator<Item = &'a dyn AsrAdapter>,
@@ -101,6 +107,27 @@ impl AsrAdapter for SenseVoiceAdapter {
     }
 }
 
+impl AsrAdapter for NemoTransducerAdapter {
+    fn descriptor(&self) -> Descriptor {
+        BuiltIn::NemoTransducer.descriptor()
+    }
+    fn validate(&self, config: &AsrConfig) -> Result<(), String> {
+        BuiltIn::NemoTransducer.validate(config)
+    }
+    fn recognize(
+        &self,
+        c: &AsrConfig,
+        d: &Path,
+        t: i64,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<Vec<Segment>>, String> {
+        super::transducer::run(c, d, t, &|| cancelled())
+    }
+    fn parse_result(&self, b: &[u8], c: &AsrConfig, t: i64) -> Result<Vec<Segment>, String> {
+        super::transducer::parse(b, c, t)
+    }
+}
+
 pub use mon_models::engine::asr::worker_binary;
 
 #[cfg(test)]
@@ -137,7 +164,7 @@ mod tests {
 
     #[test]
     fn asr_adapters_share_a_validated_segment_contract() {
-        for id in [TRANSDUCER, SENSE_VOICE] {
+        for id in [TRANSDUCER, SENSE_VOICE, NEMO_TRANSDUCER] {
             let c = config(id);
             let a = adapter(&c).unwrap();
             a.prepare(&c).unwrap();
@@ -162,10 +189,10 @@ mod tests {
                     text: "確認します".into()
                 }]
             );
-            value["models"][if id == TRANSDUCER {
-                "decoder"
-            } else {
+            value["models"][if id == SENSE_VOICE {
                 "tokens"
+            } else {
+                "decoder"
             }] = json!("/different");
             assert!(a
                 .parse_result(&serde_json::to_vec(&value).unwrap(), &c, 1_000_000)
@@ -176,6 +203,33 @@ mod tests {
         legacy.backend = None;
         assert!(adapter(&legacy).is_err());
         assert!(legacy.validate_settings().is_err());
+    }
+    #[test]
+    fn each_backend_tells_the_shared_worker_which_model_layout_to_load() {
+        for (id, expected) in [
+            (TRANSDUCER, vec![]),
+            (
+                SENSE_VOICE,
+                vec!["--sense-voice-language", "auto", "--sense-voice-itn", "1"],
+            ),
+            (
+                NEMO_TRANSDUCER,
+                vec!["--transducer-model-type", "nemo_transducer"],
+            ),
+        ] {
+            let mut c = config(id);
+            c.vad_model = Some(proof("vad"));
+            let mut command = std::process::Command::new("worker");
+            super::super::transducer::engine_args(&mut command, &c).unwrap();
+            let arguments: Vec<_> = command.get_args().map(|a| a.to_str().unwrap()).collect();
+            // The layout arguments stand between the files and the VAD settings.
+            let end = arguments
+                .iter()
+                .position(|a| *a == "--vad-enabled")
+                .unwrap();
+            let files = 4 + 2 * c.backend.as_ref().unwrap().files.len();
+            assert_eq!(arguments[files..end], expected[..], "{id}");
+        }
     }
     #[test]
     fn asr_test_adapter_registers_without_scheduler_or_ui_branches() {

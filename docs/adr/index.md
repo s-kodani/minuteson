@@ -23,5 +23,6 @@
 - [ADR 0018 話者分離を操作したときだけ行う](0018-on-demand-speaker-separation.md) — 保存後の自動処理は文字起こしだけにし、話者分離は別の工程にする。DB を schema 45、バックアップを format 11 へ上げる。
 - [ADR 0019 Nemotron の話者分離を専用ヘルパーで実行する](0019-nemotron-diarization-helper.md) — 話者分離に Nemotron 3 Diarization を追加して【おすすめ】にし、C API を別プロセスから呼ぶ。
 - [ADR 0020 モデルの構成から起動しない実行ファイルを外す](0020-models-without-check-only-programs.md) — モデルは重み・通知・読み込むライブラリで構成し、実行ファイルを持つ保存済みの構成も使い続ける。DB を schema 46、バックアップを format 12 へ上げる。
+- [ADR 0021 自分で変換した文字起こしモデルを配布する](0021-self-converted-asr-model.md) — Haas-ja-v1.5 を sherpa-onnx で動く ONNX（INT8）へ変換し、このリポジトリのモデル用の Release から配布する。
 
 [ドキュメント目次へ戻る](../index.md)

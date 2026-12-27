@@ -14,6 +14,7 @@ import mon_windows_runtime as windows_runtime
 
 NEMO_ID = 'nemo-speech-031-nemotron3-diar-q8-titanet-small'
 SENSEVOICE_ID = 'sensevoice-small-2024-07-17-int8'
+HAAS_ID = 'haas-ja-v15-int8'
 GEMMA_E2B_ID = 'llama-b11960-gemma4-e2b-it-q4km'
 
 
@@ -63,7 +64,7 @@ class ModelCatalogTests(unittest.TestCase):
             generated = catalog.compile_target('macos_aarch64', group)
             self.assertEqual(generated, json.loads((catalog.CATALOG / name).read_text(encoding='utf8')))
             # Adding a choice leaves every earlier recipe exactly as it was.
-            self.assertEqual(canonical_hash([c for c in generated if c['id'] not in (NEMO_ID, SENSEVOICE_ID, GEMMA_E2B_ID)]), golden)
+            self.assertEqual(canonical_hash([c for c in generated if c['id'] not in (NEMO_ID, SENSEVOICE_ID, HAAS_ID, GEMMA_E2B_ID)]), golden)
 
     def test_optional_titanet_binds_both_platforms_without_changing_existing_recipes(self):
         identity = 'sherpa-1138-pyannote3-int8-titanet-small'
