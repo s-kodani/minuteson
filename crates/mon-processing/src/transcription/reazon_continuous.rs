@@ -29,7 +29,9 @@ use std::{
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_LINE: u64 = 1024 * 1024;
 const MAX_UTTERANCES: usize = 100_000;
-const DECODE_SECONDS: u64 = 15;
+// The longest audio of one utterance. All supported models are made for up to 30 s; an
+// utterance that may not reach 10 s would split sentences. Jobs saved by older versions have 15.
+const DECODE_SECONDS: std::ops::RangeInclusive<u64> = 10..=30;
 const SILERO_SHA: &str = "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6";
 const CAPABILITY: &str = "continuous_vad_v1";
 
@@ -156,6 +158,29 @@ fn required_vad(engine: &AsrConfig) -> Result<VadOptions, String> {
     Ok(vad)
 }
 
+/// The setting for the longest speech, within what the models support. Settings saved by
+/// older versions can be from 1 to 120 s.
+fn decode_seconds(vad: &VadOptions) -> u64 {
+    u64::from(vad.max_speech_duration_s).clamp(*DECODE_SECONDS.start(), *DECODE_SECONDS.end())
+}
+
+#[cfg(test)]
+#[test]
+fn the_longest_speech_setting_is_the_decoder_limit() {
+    for id in [asr::TRANSDUCER, asr::SENSE_VOICE, asr::NEMO_TRANSDUCER] {
+        let vad = asr::find(id).unwrap().descriptor().default_vad;
+        assert_eq!(decode_seconds(&vad), 30, "{id}");
+    }
+    for (saved, used) in [(1, 10), (10, 10), (20, 20), (30, 30), (120, 30)] {
+        let vad = VadOptions {
+            max_speech_duration_s: saved,
+            ..Default::default()
+        };
+        assert_eq!(decode_seconds(&vad), used);
+    }
+    assert!(DECODE_SECONDS.contains(&15));
+}
+
 #[cfg(all(test, windows, target_arch = "x86_64"))]
 #[test]
 fn windows_continuous_vad_requires_the_certified_model_and_runtime() {
@@ -235,12 +260,12 @@ pub(super) fn parameters(
     resident_runtime: Snapshot,
     optimization_version: Option<u32>,
 ) -> Result<serde_json::Value, String> {
-    required_vad(&engine)?;
+    let vad = required_vad(&engine)?;
     runs(&source, &known_input)?;
     serde_json::to_value(Parameters {
         schema_version: CONTINUOUS_TRANSCRIPTION,
         mode: REAZON_CONTINUOUS_MODE.into(),
-        decode_seconds: DECODE_SECONDS,
+        decode_seconds: decode_seconds(&vad),
         source,
         known_input,
         engine,
@@ -297,7 +322,7 @@ pub(super) fn run(context: &JobContext<'_>, spec: JobSpec) -> Result<Option<Stri
         } = parameters;
         let package = managed::read(&spec.profile_snapshot)?;
         if !certified(&engine, &resident_runtime, package.as_ref())
-            || decode_seconds != DECODE_SECONDS
+            || !DECODE_SECONDS.contains(&decode_seconds)
             || spec.input_hash != source.manifest_hash
             || spec.total_units.is_some()
             || snapshot.completed_units != 0

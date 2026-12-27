@@ -29,9 +29,12 @@
   }),'editing added a VAD error to notification history');
   await reset.click();
   await fieldError.waitFor({state:'hidden'});
-  await field('最大発話区間（秒）').fill('1');
-  await field('最小発話時間（ms）').fill('2000');
-  check(await apply.isDisabled(),'contradictory durations accepted');
+  check(await field('最大発話区間（秒）').inputValue()==='30','wrong longest speech default');
+  for(const seconds of ['9','31']){
+    await field('最大発話区間（秒）').fill(seconds);
+    check(await apply.isDisabled(),`longest speech of ${seconds} s accepted`);
+    await panel.getByText('10～30秒の範囲で、1秒刻みで入力してください。',{exact:true}).waitFor();
+  }
   await reset.click();
   await field('発話判定の閾値').fill('0.75');
   await field('最小発話時間（ms）').fill('450');

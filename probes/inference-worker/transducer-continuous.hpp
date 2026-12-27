@@ -9,6 +9,11 @@ constexpr uint64_t hop = 512;
 constexpr uint64_t max_input = ((INT32_MAX - rate) / hop) * hop;
 constexpr uint64_t max_output = 64 * 1024 * 1024;
 constexpr uint64_t max_record = 1024 * 1024;
+// The longest input that the models are made for, with the silence that the worker adds.
+constexpr uint64_t model_seconds = 30;
+// Sound between two utterances that is no longer than this goes to the later one. The VAD
+// can take quiet speech for a pause, and what lies between its segments is not recognized.
+constexpr uint64_t max_join = rate / 2;
 
 struct Run { uint64_t first, end; };
 
@@ -80,8 +85,8 @@ public:
     Scan(Stage &stage, uint64_t limit, uint64_t pad,
          uint64_t lookahead, uint64_t minimum_speech)
         : stage(stage), limit(limit), pad(pad), lookahead(lookahead),
-          preroll(2*(hop+lookahead)+minimum_speech), history(limit+preroll+2*pad+2*hop) {
-        if (limit <= preroll+2*pad+hop) throw std::runtime_error("invalid ASR decoder limit");
+          preroll(2*(hop+lookahead)+minimum_speech), history(limit+preroll+2*pad+max_join+2*hop) {
+        if (limit <= preroll+2*pad+max_join+hop) throw std::runtime_error("invalid ASR decoder limit");
         pcm.reserve(limit);
     }
 
@@ -92,6 +97,8 @@ public:
         uint64_t fed = 0, tail = 0, owned_end = 0, core_end = 0;
         uint64_t detected_at = 0, forced_end = 0;
         unsigned quiet = 0;
+        double loudness = 0;  // energy of the utterance so far, over `heard` hops
+        uint64_t heard = 0;
         bool active = false;
         const auto drain = [&](bool flush, bool eof) {
             while (!API(SherpaOnnxVoiceActivityDetectorEmpty)(vad)) {
@@ -117,7 +124,8 @@ public:
                 core_end = end;
                 forced_end = flush && !eof ? end : 0;
                 if (start >= length) continue; // 末尾で VAD だけに渡したゼロ補完
-                const auto first = std::max(owned_end,start > pad ? start-pad : 0);
+                auto first = std::max(owned_end,start > pad ? start-pad : 0);
+                if (owned_end && first-owned_end <= max_join) first = owned_end;
                 // 次の区間が開始位置を早戻しできる範囲を避けて後パッドを取る。
                 // 強制端には後パッドを付けない。
                 const auto safe_end = eof ? length : std::max(end, tail > preroll ? tail-preroll : 0);
@@ -157,6 +165,8 @@ public:
                 if (!active) {
                     const auto earliest = tail > preroll ? tail-preroll : 0;
                     detected_at = std::max(core_end,earliest);
+                    loudness = 0;
+                    heard = 0;
                 }
                 // v5 の先読み分を除き、VAD が判定した hop の音量を使う。
                 float energy = 0;
@@ -164,16 +174,25 @@ public:
                     const auto sample = history[i % history.size()];
                     energy += sample*sample;
                 }
-                quiet = energy <= hop*0.0001f ? quiet+1 : 0;
-                const auto budget = limit-2*pad;
+                loudness += energy;
+                ++heard;
+                // A pause is 13 dB below the utterance, so it is found in quiet recordings too.
+                quiet = energy*20 <= loudness/heard ? quiet+1 : 0;
+                const auto budget = limit-2*pad-max_join;
                 const auto age = tail-detected_at;
                 const bool at_limit = age+hop > budget;
-                const bool near_limit = age+2*rate >= budget;
-                if (at_limit || (near_limit && quiet >= 3)) {
+                // Near the limit, end the utterance at a pause for breath (0.25 s). A stop
+                // consonant is as quiet for 0.1 s, and a cut there splits a word: the model
+                // then completes it on both sides. That is only for the last 2 s.
+                const bool breath = age+budget/3 >= budget && quiet >= 8;
+                const bool last_chance = age+2*rate >= budget && quiet >= 3;
+                if (at_limit || breath || last_chance) {
                     API(SherpaOnnxVoiceActivityDetectorFlush)(vad);
                     if (!drain(true,false)) return false;
                     detected_at = tail;
                     quiet = 0;
+                    loudness = 0;
+                    heard = 0;
                 }
                 active = true;
             } else if (!detected) {
@@ -205,7 +224,7 @@ static int transcribe_continuous(const std::map<std::string,std::string> &option
     const auto lookahead = std::stoull(options.at("--vad-lookahead"));
     const double padding = std::stod(options.at("--vad-pad"));
     const double minimum = std::stod(options.at("--vad-min-speech"));
-    if ((seconds != 15 && seconds != 20 && seconds != 30) ||
+    if (seconds < 10 || seconds > model_seconds ||
         (lookahead != 0 && lookahead != 64) ||
         !(padding >= 0 && padding <= 5) || !(minimum >= 0 && minimum <= 5))
         throw std::runtime_error("invalid continuous ASR options");
@@ -214,12 +233,17 @@ static int transcribe_continuous(const std::map<std::string,std::string> &option
     const auto runs = read_runs(options.at("--runs"),wave.frames);
     Stage stage(options);
     if (stage.cancelled()) return 4;
-    prepare(options,static_cast<float>(seconds+4));
+    // sherpa-onnx takes 0.1 s of quiet for the end of an utterance that is longer than its
+    // own maximum. The limit here replaces it, so keep that maximum out of reach.
+    auto detector = options;
+    detector["--vad-max-speech"] = std::to_string(2*model_seconds);
+    prepare(detector,static_cast<float>(seconds+4));
     if (std::string(API(SherpaOnnxGetGitSha1)()) != "11afbd00")
         throw std::runtime_error("unsupported continuous VAD runtime");
     stage.append({{"type","started"},{"capability",capability},
                   {"attemptId",options.at("--attempt-id")}});
-    Scan scan(stage,seconds*rate,uint64_t(padding*rate),lookahead,uint64_t(minimum*rate));
+    const auto added = uint64_t(input_padding.lead+input_padding.tail);
+    Scan scan(stage,std::min(seconds*rate,model_seconds*rate-added),uint64_t(padding*rate),lookahead,uint64_t(minimum*rate));
     for (const auto &run : runs) {
         if (!scan.run(wave,run)) return 4;
     }

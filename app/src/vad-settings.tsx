@@ -6,20 +6,23 @@ const fields = [
   { key: "thresholdMilli", label: "発話判定の閾値", unit: "", scale: 1000, min: 0.01, max: 0.99, step: 0.01, help: "高くすると雑音を除外しやすくなりますが、小声も除外されやすくなります。" },
   { key: "minSpeechDurationMs", label: "最小発話時間", unit: "ms", scale: 1, min: 1, max: 5000, step: 1, help: "これより短い発話は除外します。長くすると短い相づちも除外されやすくなります。" },
   { key: "minSilenceDurationMs", label: "区切りとする最小無音時間", unit: "ms", scale: 1, min: 1, max: 5000, step: 1, help: "この長さの無音を発話の区切りとして扱います。" },
-  { key: "maxSpeechDurationS", label: "最大発話区間", unit: "秒", scale: 1, min: 1, max: 120, step: 1, help: "長い発話区間を分割する目安です。" },
+  { key: "maxSpeechDurationS", label: "最大発話区間", unit: "秒", scale: 1, min: 10, max: 30, step: 1, help: "一度に認識する発話の長さの上限です。これより長く続く発話は、上限の手前の息継ぎなど、静かなところで分けます。" },
   { key: "speechPadMs", label: "発話前後の余白", unit: "ms", scale: 1, min: 0, max: 1000, step: 1, help: "発話の前後に余白を付け、語頭や語尾の欠落を抑えます。" },
   { key: "samplesOverlapMs", label: "区間の重なり", unit: "秒", scale: 1000, min: 0, max: 1, step: 0.01, help: "隣り合う発話区間をつなぐ際の重なりです。" },
 ] as const;
 type Field = typeof fields[number]["key"];
+const longest = fields.find(f => f.key === "maxSpeechDurationS")!;
+// Older versions saved values outside the range; the nearest one in it is what takes effect.
+const inRange = (v: VadOptions) => ({ ...v, maxSpeechDurationS: Math.min(longest.max, Math.max(longest.min, v.maxSpeechDurationS)) });
 const draftFor = (v: VadOptions) => Object.fromEntries(fields.map(f => [f.key, f.scale === 1000 ? (v[f.key] / f.scale).toFixed(2) : String(v[f.key])]));
 export function VadSettings({ value, available, disabled, onApply, overlapAvailable = true, defaults = defaultVadOptions }: {
   overlapAvailable?: boolean; defaults?: VadOptions;
   value: VadOptions; available: boolean; disabled: boolean; onApply: (options: VadOptions) => void;
 }) {
-  const [draft, setDraft] = useState(() => draftFor(value)), [enabled, setEnabled] = useState(value.enabled);
+  const [draft, setDraft] = useState(() => draftFor(inRange(value))), [enabled, setEnabled] = useState(value.enabled);
   const [touched, setTouched] = useState(false);
   const id = useId();
-  useEffect(() => { setDraft(draftFor(value)); setEnabled(value.enabled); setTouched(false); }, [value]);
+  useEffect(() => { setDraft(draftFor(inRange(value))); setEnabled(value.enabled); setTouched(false); }, [value]);
   const errors: Partial<Record<Field, string>> = {};
   const numbers: Partial<Record<Field, number>> = {};
   for (const field of fields) {
@@ -34,12 +37,8 @@ export function VadSettings({ value, available, disabled, onApply, overlapAvaila
       numbers[field.key] = Math.round(n * field.scale);
     }
   }
-  if (numbers.minSpeechDurationMs !== undefined && numbers.maxSpeechDurationS !== undefined
-    && numbers.minSpeechDurationMs > numbers.maxSpeechDurationS * 1000) {
-    errors.minSpeechDurationMs = "最小発話時間は最大発話区間以下にしてください。";
-  }
   const options = Object.keys(errors).length ? null : checkedVadOptions({ enabled, ...numbers });
-  const changed = options !== null && !sameVadOptions(options, value);
+  const changed = options !== null && !sameVadOptions(options, inRange(value));
   return <section className="vad-settings" aria-label="発話区間検知（VAD）">
     <div className="heading-with-info"><label className="vad-enabled"><input type="checkbox" checked={enabled} disabled={disabled || !available} onChange={e => { setEnabled(e.target.checked); setTouched(true); }} />発話区間検知（VAD）</label><InfoPopover label="発話区間検知（VAD）">無音や雑音を除外して文字起こしします。短い発話や小声が除外される場合があります。変更は次に開始する処理から適用します。</InfoPopover></div>
     {!available && <p>モデル選択欄の「VADを追加して使用」から導入できます。</p>}
