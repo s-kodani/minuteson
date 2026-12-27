@@ -159,4 +159,7 @@ python tools/mon_asr_eval.py score --reference <set>.json --hypothesis <out>.jso
 - エンコーダーの点ごとの畳み込み（カーネル幅1の Conv）をそのまま量子化すると、x64 では約3倍遅い。同じ計算の MatMul に書き換えてから量子化する。
 - 前後に無音を足さないほうが正確（ReazonSpeech とは逆）。
 - 1秒前後の短い区間では、結果が空になることがある（小音量で312区間のうち42区間）。多くは ReazonSpeech が「あっ」「はい」などを誤って出す区間だったが、1語を落とした可能性のある区間が1つあった。
-- 未測定：実際の会議、相づち、英語の多い会議、macOS、性能の低い PC。
+- 配布したファイルと製品のワーカーで同じ音声を測ると、Windows は CER 4.09%・最大メモリ 1,168 MiB、macOS（M1 Max）は CER 4.04%・最大メモリ 1,584 MiB。
+- 処理時間（約29分の音声、4 スレッド）は、Windows で 23.2 秒（ReazonSpeech 軽量版は 21.6 秒、+7%）、macOS で 31.7 秒（同 24.3 秒、+31%）。8 スレッドにしても速くならない。
+- GPU：Windows に同梱の ONNX Runtime は CPU だけに対応する。macOS の CoreML では、ReazonSpeech 軽量版が約3倍遅くなり、このモデルは読み込みのエラーになった。
+- 未測定：相づち、英語の多い会議、性能の低い PC。
