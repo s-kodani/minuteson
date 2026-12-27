@@ -11,18 +11,19 @@ const fields = [
   { key: "samplesOverlapMs", label: "区間の重なり", unit: "秒", scale: 1000, min: 0, max: 1, step: 0.01, help: "隣り合う発話区間をつなぐ際の重なりです。" },
 ] as const;
 type Field = typeof fields[number]["key"];
-const longest = fields.find(f => f.key === "maxSpeechDurationS")!;
-// Older versions saved values outside the range; the nearest one in it is what takes effect.
-const inRange = (v: VadOptions) => ({ ...v, maxSpeechDurationS: Math.min(longest.max, Math.max(longest.min, v.maxSpeechDurationS)) });
+// The model's default is also the longest speech that it recognizes well. Older versions saved
+// values outside the range; the nearest one in it is what takes effect.
+const inRange = (v: VadOptions, longest: number) => ({ ...v, maxSpeechDurationS: Math.min(longest, Math.max(10, v.maxSpeechDurationS)) });
 const draftFor = (v: VadOptions) => Object.fromEntries(fields.map(f => [f.key, f.scale === 1000 ? (v[f.key] / f.scale).toFixed(2) : String(v[f.key])]));
 export function VadSettings({ value, available, disabled, onApply, overlapAvailable = true, defaults = defaultVadOptions }: {
   overlapAvailable?: boolean; defaults?: VadOptions;
   value: VadOptions; available: boolean; disabled: boolean; onApply: (options: VadOptions) => void;
 }) {
-  const [draft, setDraft] = useState(() => draftFor(inRange(value))), [enabled, setEnabled] = useState(value.enabled);
+  const longest = defaults.maxSpeechDurationS, maxOf = (f: typeof fields[number]) => f.key === "maxSpeechDurationS" ? longest : f.max;
+  const [draft, setDraft] = useState(() => draftFor(inRange(value, longest))), [enabled, setEnabled] = useState(value.enabled);
   const [touched, setTouched] = useState(false);
   const id = useId();
-  useEffect(() => { setDraft(draftFor(inRange(value))); setEnabled(value.enabled); setTouched(false); }, [value]);
+  useEffect(() => { setDraft(draftFor(inRange(value, longest))); setEnabled(value.enabled); setTouched(false); }, [value, longest]);
   const errors: Partial<Record<Field, string>> = {};
   const numbers: Partial<Record<Field, number>> = {};
   for (const field of fields) {
@@ -31,14 +32,14 @@ export function VadSettings({ value, available, disabled, onApply, overlapAvaila
       continue;
     }
     const raw = draft[field.key], n = Number(raw);
-    if (!raw.trim() || !Number.isFinite(n) || n < field.min || n > field.max || Math.abs(n / field.step - Math.round(n / field.step)) > 1e-6) {
-      errors[field.key] = `${field.min}～${field.max}${field.unit}の範囲で、${field.step}${field.unit}刻みで入力してください。`;
+    if (!raw.trim() || !Number.isFinite(n) || n < field.min || n > maxOf(field) || Math.abs(n / field.step - Math.round(n / field.step)) > 1e-6) {
+      errors[field.key] = `${field.min}～${maxOf(field)}${field.unit}の範囲で、${field.step}${field.unit}刻みで入力してください。`;
     } else {
       numbers[field.key] = Math.round(n * field.scale);
     }
   }
   const options = Object.keys(errors).length ? null : checkedVadOptions({ enabled, ...numbers });
-  const changed = options !== null && !sameVadOptions(options, inRange(value));
+  const changed = options !== null && !sameVadOptions(options, inRange(value, longest));
   return <section className="vad-settings" aria-label="発話区間検知（VAD）">
     <div className="heading-with-info"><label className="vad-enabled"><input type="checkbox" checked={enabled} disabled={disabled || !available} onChange={e => { setEnabled(e.target.checked); setTouched(true); }} />発話区間検知（VAD）</label><InfoPopover label="発話区間検知（VAD）">無音や雑音を除外して文字起こしします。短い発話や小声が除外される場合があります。変更は次に開始する処理から適用します。</InfoPopover></div>
     {!available && <p>モデル選択欄の「VADを追加して使用」から導入できます。</p>}
@@ -49,7 +50,7 @@ export function VadSettings({ value, available, disabled, onApply, overlapAvaila
             const error = touched && errors[f.key];
             return <div className="info-field" key={f.key}>
               <div className="heading-with-info"><label htmlFor={fieldId}>{f.label}{f.unit && `（${f.unit}）`}</label><InfoPopover label={f.label}>{f.help}</InfoPopover></div>
-              <input id={fieldId} type="number" disabled={disabled || !available || !enabled} min={f.min} max={f.max} step={f.step} value={draft[f.key]} aria-describedby={error ? `${fieldId}-help ${fieldId}-error` : `${fieldId}-help`} aria-invalid={!!error} onChange={e => { setDraft(d => ({ ...d, [f.key]: e.target.value })); setTouched(true); }} />
+              <input id={fieldId} type="number" disabled={disabled || !available || !enabled} min={f.min} max={maxOf(f)} step={f.step} value={draft[f.key]} aria-describedby={error ? `${fieldId}-help ${fieldId}-error` : `${fieldId}-help`} aria-invalid={!!error} onChange={e => { setDraft(d => ({ ...d, [f.key]: e.target.value })); setTouched(true); }} />
               <span className="sr-only" id={`${fieldId}-help`}>{f.help}</span>
               {error && <small id={`${fieldId}-error`} className="settings-field-error">{error}</small>}
             </div>;

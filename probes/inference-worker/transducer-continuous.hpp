@@ -10,6 +10,7 @@ constexpr uint64_t max_input = ((INT32_MAX - rate) / hop) * hop;
 constexpr uint64_t max_output = 64 * 1024 * 1024;
 constexpr uint64_t max_record = 1024 * 1024;
 // The longest input that the models are made for, with the silence that the worker adds.
+// The app asks for less where a model leaves out text of long speech.
 constexpr uint64_t model_seconds = 30;
 // Sound between two utterances that is no longer than this goes to the later one. The VAD
 // can take quiet speech for a pause, and what lies between its segments is not recognized.

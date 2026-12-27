@@ -125,6 +125,8 @@ pub struct Descriptor {
     pub supports_gpu: bool,
     pub supports_vad: bool,
     pub supports_vad_overlap: bool,
+    /// Its longest speech is also the most that the setting can be: longer speech in one
+    /// piece makes the model worse.
     pub default_vad: super::vad::VadOptions,
     pub max_input_seconds: u32,
 }
@@ -135,6 +137,17 @@ pub enum BuiltIn {
     SenseVoice,
     NemoTransducer,
 }
+
+/// For the models that recognize 30 s of speech as well as a short utterance.
+const LONG_SPEECH_VAD: super::vad::VadOptions = super::vad::VadOptions {
+    enabled: true,
+    threshold_milli: 500,
+    min_speech_duration_ms: 250,
+    min_silence_duration_ms: 500,
+    max_speech_duration_s: 30,
+    speech_pad_ms: 200,
+    samples_overlap_ms: 0,
+};
 
 impl BuiltIn {
     pub const ALL: [Self; 3] = [Self::Transducer, Self::SenseVoice, Self::NemoTransducer];
@@ -169,12 +182,10 @@ impl BuiltIn {
                 supports_vad: true,
                 supports_vad_overlap: false,
                 default_vad: super::vad::VadOptions {
-                    threshold_milli: 500,
-                    min_speech_duration_ms: 250,
-                    min_silence_duration_ms: 500,
-                    speech_pad_ms: 200,
-                    samples_overlap_ms: 0,
-                    ..Default::default()
+                    // Its guide says up to 30 s, but it leaves out whole sentences of
+                    // speech that is longer than about 15 s.
+                    max_speech_duration_s: 15,
+                    ..LONG_SPEECH_VAD
                 },
                 max_input_seconds: 30,
             },
@@ -182,12 +193,14 @@ impl BuiltIn {
             // recognizer differs (one model file, language detected by the model).
             Self::SenseVoice => Descriptor {
                 id: SENSE_VOICE,
+                default_vad: LONG_SPEECH_VAD,
                 slots: SENSE_VOICE_SLOTS,
                 ..Self::Transducer.descriptor()
             },
             // The same files as the transducer in the NeMo layout (Haas).
             Self::NemoTransducer => Descriptor {
                 id: NEMO_TRANSDUCER,
+                default_vad: LONG_SPEECH_VAD,
                 ..Self::Transducer.descriptor()
             },
         }

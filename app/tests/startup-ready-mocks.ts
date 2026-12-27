@@ -12,7 +12,8 @@ export const mockIPC: typeof nativeMockIPC = (callback, options) => nativeMockIP
   if (command === "list_job_history" && !(window as Window & {lifecycleFixture?:unknown}).lifecycleFixture) return cleanup?.history ?? {items:[],nextCursor:null,storageError:null};
   if (command === "get_window_environment") return { schemaVersion: 1, productName: "MinutesOn", role: getCurrentWindow().label, platform: new URLSearchParams(location.search).get("resident") ?? (navigator.platform.startsWith("Win") ? "windows" : "macos"), capabilities: { voiceIdentity: true } };
   if (command === "get_voice_audio_storage_state" && !(window as Window & {monVoiceFixture?:unknown}).monVoiceFixture) return {cleanupPending:false};
-  if (command === "get_asr_backends") return [{ id: "whisper.cpp", supportsVadOverlap: true, defaultVad: structuredClone(defaultVadOptions) }];
+  if (command === "get_asr_backends") return [{ id: "whisper.cpp", supportsVadOverlap: true, defaultVad: structuredClone(defaultVadOptions) },
+    { id: "sherpa-onnx-transducer", supportsVadOverlap: true, defaultVad: { ...defaultVadOptions, maxSpeechDurationS: 15 } }];
   if (command === "get_diarization_backends") return [
     { id: "sherpa-onnx", maxRequestedSpeakers: 50, maxDetectedSpeakers: 100, usesClusterThreshold: true },
     { id: "nemo-speech-diarization", maxRequestedSpeakers: null, maxDetectedSpeakers: 8, usesClusterThreshold: false },

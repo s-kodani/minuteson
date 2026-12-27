@@ -157,6 +157,6 @@ ASRは共通の`AsrAdapter`へ登録し、選択・準備・取消・チェッ�
 - Haas-ja-v1.5のファイルを作り直すときは、配布済みのReleaseのファイルを差し替えず、新しいタグ（末尾に`-rev2`など）で公開して、定義・通知・認定ハッシュを更新します。差し替えると、容量・SHAの照合で取得できなくなります。
 - 新バックエンドはID・revision・worker・必須スロット・GPU/VAD能力・入力上限・辞書方式を宣言し、入力検証・推論・共通Segmentへの変換を実装します。
 - モデルの役割・全構成を検査します。モデル本体は`asr`、付属資材は`asr_asset`、実行依存は`runtime_library`を使います。推論は常駐ワーカーが行うため、`executable`は定義しません。
-- 登録した表記は、どのモデルでも復号時のヒントに使いません。Apple Silicon の macOS と Windows x64 では、確認済みのモデル（ReazonSpeechの軽量版、SenseVoice Small、Haas-ja-v1.5）・Silero VAD・CPU ランタイムで連続 VAD を使い、1回の復号は最大30秒です（VAD 設定の「最大発話区間（秒）」で10秒まで短くできます）。従来方式（version 4）は最大30秒の復号区間を使います。
+- 登録した表記は、どのモデルでも復号時のヒントに使いません。Apple Silicon の macOS と Windows x64 では、確認済みのモデル（ReazonSpeechの軽量版、SenseVoice Small、Haas-ja-v1.5）・Silero VAD・CPU ランタイムで連続 VAD を使い、1回の復号は、ReazonSpeech が最大15秒、ほかのモデルが最大30秒です（VAD 設定の「最大発話区間（秒）」で10秒まで短くできます）。モデルを追加するときは、長さを固定した入力で文の抜けを確かめてから、`default_vad`の最大発話区間に上限を設定します。従来方式（version 4）は最大30秒の復号区間を使います。
 
 確認手順は[テスト運用](../guides/testing.md)を参照してください。
