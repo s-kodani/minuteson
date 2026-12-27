@@ -1,3 +1,40 @@
 {
-  "exceptions": []
+  "exceptions": [
+    {
+      "tool": "osv",
+      "id": "CVE-2026-155920",
+      "target": "GIT:ggml-org/llama.cpp@03813c56e47f6cd7a9b9bc2ad8edcebed88ce342",
+      "reason": "Owner s-kodani explicitly accepted this temporary exception on 2026-12-27. The flaw is in deserialize_tensor() of the ggml-rpc server and is triggered by requests sent to that server. MinutesOn never enables GGML_RPC (default OFF) and ships no RPC server: the 1.3.11 macOS worker and the Windows runtime were checked for its code. The worker starts with fixed arguments and a cleared environment. No fixed upstream version exists (ggml-org/llama.cpp PRs 34105 and 35110 are open). Update llama.cpp and remove this exception once a fix is released.",
+      "owner": "s-kodani",
+      "created": "2026-12-27",
+      "expires": "2027-01-26"
+    },
+    {
+      "tool": "osv",
+      "id": "CVE-2026-155920",
+      "target": "GIT:ggml-org/llama.cpp@b12658",
+      "reason": "Owner s-kodani explicitly accepted this temporary exception on 2026-12-27. The flaw is in deserialize_tensor() of the ggml-rpc server and is triggered by requests sent to that server. MinutesOn never enables GGML_RPC (default OFF) and ships no RPC server: the 1.3.11 macOS worker and the Windows runtime were checked for its code. The worker starts with fixed arguments and a cleared environment. No fixed upstream version exists (ggml-org/llama.cpp PRs 34105 and 35110 are open). Update llama.cpp and remove this exception once a fix is released.",
+      "owner": "s-kodani",
+      "created": "2026-12-27",
+      "expires": "2027-01-26"
+    },
+    {
+      "tool": "osv",
+      "id": "CVE-2026-158483",
+      "target": "GIT:ggml-org/llama.cpp@03813c56e47f6cd7a9b9bc2ad8edcebed88ce342",
+      "reason": "Owner s-kodani explicitly accepted this temporary exception on 2026-12-27. The flaw is in deserialize_tensor() of the ggml-rpc server and is triggered by requests sent to that server. MinutesOn never enables GGML_RPC (default OFF) and ships no RPC server: the 1.3.11 macOS worker and the Windows runtime were checked for its code. The worker starts with fixed arguments and a cleared environment. No fixed upstream version exists (ggml-org/llama.cpp PRs 34105 and 35110 are open). Update llama.cpp and remove this exception once a fix is released.",
+      "owner": "s-kodani",
+      "created": "2026-12-27",
+      "expires": "2027-01-26"
+    },
+    {
+      "tool": "osv",
+      "id": "CVE-2026-158483",
+      "target": "GIT:ggml-org/llama.cpp@b12658",
+      "reason": "Owner s-kodani explicitly accepted this temporary exception on 2026-12-27. The flaw is in deserialize_tensor() of the ggml-rpc server and is triggered by requests sent to that server. MinutesOn never enables GGML_RPC (default OFF) and ships no RPC server: the 1.3.11 macOS worker and the Windows runtime were checked for its code. The worker starts with fixed arguments and a cleared environment. No fixed upstream version exists (ggml-org/llama.cpp PRs 34105 and 35110 are open). Update llama.cpp and remove this exception once a fix is released.",
+      "owner": "s-kodani",
+      "created": "2026-12-27",
+      "expires": "2027-01-26"
+    }
+  ]
 }
