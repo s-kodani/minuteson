@@ -29,7 +29,9 @@ use std::{
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_LINE: u64 = 1024 * 1024;
 const MAX_UTTERANCES: usize = 100_000;
-const DECODE_SECONDS: u64 = 15;
+// The longest audio of one utterance that the worker accepts. The most for a model is its
+// default. Jobs saved by older versions have 15.
+const DECODE_SECONDS: std::ops::RangeInclusive<u64> = 10..=30;
 const SILERO_SHA: &str = "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6";
 const CAPABILITY: &str = "continuous_vad_v1";
 
@@ -156,6 +158,33 @@ fn required_vad(engine: &AsrConfig) -> Result<VadOptions, String> {
     Ok(vad)
 }
 
+/// The setting for the longest speech, up to the default of the model. Settings saved by
+/// older versions can be from 1 to 120 s.
+fn decode_seconds(vad: &VadOptions, default: &VadOptions) -> u64 {
+    let seconds = vad.max_speech_duration_s.min(default.max_speech_duration_s);
+    u64::from(seconds).max(*DECODE_SECONDS.start())
+}
+
+#[cfg(test)]
+#[test]
+fn the_longest_speech_setting_is_the_decoder_limit() {
+    for (id, longest) in [
+        (asr::TRANSDUCER, 15),
+        (asr::SENSE_VOICE, 30),
+        (asr::NEMO_TRANSDUCER, 30),
+    ] {
+        let default = asr::find(id).unwrap().descriptor().default_vad;
+        for (saved, used) in [(1, 10), (10, 10), (12, 12), (30, longest), (120, longest)] {
+            let vad = VadOptions {
+                max_speech_duration_s: saved,
+                ..Default::default()
+            };
+            assert_eq!(decode_seconds(&vad, &default), used, "{id}");
+            assert!(DECODE_SECONDS.contains(&used));
+        }
+    }
+}
+
 #[cfg(all(test, windows, target_arch = "x86_64"))]
 #[test]
 fn windows_continuous_vad_requires_the_certified_model_and_runtime() {
@@ -235,12 +264,12 @@ pub(super) fn parameters(
     resident_runtime: Snapshot,
     optimization_version: Option<u32>,
 ) -> Result<serde_json::Value, String> {
-    required_vad(&engine)?;
+    let vad = required_vad(&engine)?;
     runs(&source, &known_input)?;
     serde_json::to_value(Parameters {
         schema_version: CONTINUOUS_TRANSCRIPTION,
         mode: REAZON_CONTINUOUS_MODE.into(),
-        decode_seconds: DECODE_SECONDS,
+        decode_seconds: decode_seconds(&vad, &asr::adapter(&engine)?.descriptor().default_vad),
         source,
         known_input,
         engine,
@@ -297,7 +326,7 @@ pub(super) fn run(context: &JobContext<'_>, spec: JobSpec) -> Result<Option<Stri
         } = parameters;
         let package = managed::read(&spec.profile_snapshot)?;
         if !certified(&engine, &resident_runtime, package.as_ref())
-            || decode_seconds != DECODE_SECONDS
+            || !DECODE_SECONDS.contains(&decode_seconds)
             || spec.input_hash != source.manifest_hash
             || spec.total_units.is_some()
             || snapshot.completed_units != 0

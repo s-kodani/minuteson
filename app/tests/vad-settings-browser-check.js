@@ -29,9 +29,13 @@
   }),'editing added a VAD error to notification history');
   await reset.click();
   await fieldError.waitFor({state:'hidden'});
-  await field('最大発話区間（秒）').fill('1');
-  await field('最小発話時間（ms）').fill('2000');
-  check(await apply.isDisabled(),'contradictory durations accepted');
+  // The saved 30 s is more than this model takes: the screen shows what takes effect.
+  check(await field('最大発話区間（秒）').inputValue()==='15','the longest speech is not limited to that of the model');
+  for(const seconds of ['9','16']){
+    await field('最大発話区間（秒）').fill(seconds);
+    check(await apply.isDisabled(),`longest speech of ${seconds} s accepted`);
+    await panel.getByText('10～15秒の範囲で、1秒刻みで入力してください。',{exact:true}).waitFor();
+  }
   await reset.click();
   await field('発話判定の閾値').fill('0.75');
   await field('最小発話時間（ms）').fill('450');
@@ -66,6 +70,7 @@
   await page.evaluate(()=>window.modelDownloadFixture.setVisible(false)); await panel.waitFor({state:'hidden'});
   await page.evaluate(()=>window.modelDownloadFixture.setVisible(true)); await panel.waitFor();
   check(await toggle.isChecked(),'reopening or switching model lost enabled state');
+  check(await field('最大発話区間（秒）').getAttribute('max')==='30','the longest speech does not follow the model');
   for(const width of [1280,390])for(const theme of ['light','dark']){
     await page.setViewportSize({width,height:1000});
     await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);

@@ -3,16 +3,25 @@
 // segments, each recognized as the same token sequence. With the SenseVoice
 // configuration, the first segment is recognized as text with ITN spaces and the
 // second as nothing but spaces. With the NeMo configuration, the text has byte pieces.
+// Audio that is not all zeros is cut by its loudness instead of the two fixed segments.
 #include "c-api.h"
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <vector>
 
 namespace {
 struct Speech { int32_t first, end; };
-// Separated by 1.5 s, and each short enough for the 15 s decoder limit.
+// Separated by 1.5 s, and each short enough for the decoder limit.
 constexpr Speech speech[] = {{1600, 14 * 16000}, {15 * 16000 + 8000, 29 * 16000}};
 int32_t fed = 0, popped = 0, ready = 0;
+
+// Speech starts with sound and ends after 0.5 s without it, like the default settings.
+constexpr int32_t min_silence = 8000;
+bool by_loudness = false, talking = false;
+int32_t talk_first = 0, talk_end = 0;
+std::vector<Speech> heard;
+int32_t segments() { return by_loudness ? static_cast<int32_t>(heard.size()) : ready; }
 
 // "a" is stamped at the start long before the next token, "d" follows a pause of
 // 0.8 s, and the tokens from "d" on run for more than 10 s without a pause. Like
@@ -88,19 +97,36 @@ const SherpaOnnxVoiceActivityDetector *SherpaOnnxCreateVoiceActivityDetector(con
     return handle<SherpaOnnxVoiceActivityDetector>();
 }
 void SherpaOnnxDestroyVoiceActivityDetector(const SherpaOnnxVoiceActivityDetector *) {}
-void SherpaOnnxVoiceActivityDetectorReset(const SherpaOnnxVoiceActivityDetector *) { fed = popped = ready = 0; }
-void SherpaOnnxVoiceActivityDetectorAcceptWaveform(const SherpaOnnxVoiceActivityDetector *, const float *, int32_t n) {
+void SherpaOnnxVoiceActivityDetectorReset(const SherpaOnnxVoiceActivityDetector *) {
+    fed = popped = ready = 0;
+    by_loudness = talking = false;
+    heard.clear();
+}
+void SherpaOnnxVoiceActivityDetectorAcceptWaveform(const SherpaOnnxVoiceActivityDetector *, const float *samples, int32_t n) {
+    const bool sound = std::any_of(samples, samples + n, [](float sample) { return sample != 0; });
+    if (sound && !talking) talk_first = fed;
     fed += n;
+    if (sound) {
+        by_loudness = talking = true;
+        talk_end = fed;
+    } else if (talking && fed - talk_end >= min_silence) {
+        heard.push_back({talk_first, talk_end});
+        talking = false;
+    }
     // Like the real detector, report a segment shortly after its speech ends.
     while (ready < 2 && fed >= speech[ready].end + 16000) ++ready;
 }
-int32_t SherpaOnnxVoiceActivityDetectorDetected(const SherpaOnnxVoiceActivityDetector *) { return 0; }
-void SherpaOnnxVoiceActivityDetectorFlush(const SherpaOnnxVoiceActivityDetector *) {}
-int32_t SherpaOnnxVoiceActivityDetectorEmpty(const SherpaOnnxVoiceActivityDetector *) { return popped >= ready; }
+int32_t SherpaOnnxVoiceActivityDetectorDetected(const SherpaOnnxVoiceActivityDetector *) { return talking; }
+void SherpaOnnxVoiceActivityDetectorFlush(const SherpaOnnxVoiceActivityDetector *) {
+    if (talking) heard.push_back({talk_first, fed});
+    talking = false;
+}
+int32_t SherpaOnnxVoiceActivityDetectorEmpty(const SherpaOnnxVoiceActivityDetector *) { return popped >= segments(); }
 const SherpaOnnxSpeechSegment *SherpaOnnxVoiceActivityDetectorFront(const SherpaOnnxVoiceActivityDetector *) {
     auto *segment = new SherpaOnnxSpeechSegment{};
-    segment->start = speech[popped].first;
-    segment->n = speech[popped].end - speech[popped].first;
+    const Speech &next = by_loudness ? heard[popped] : speech[popped];
+    segment->start = next.first;
+    segment->n = next.end - next.first;
     return segment;
 }
 void SherpaOnnxVoiceActivityDetectorPop(const SherpaOnnxVoiceActivityDetector *) { ++popped; }

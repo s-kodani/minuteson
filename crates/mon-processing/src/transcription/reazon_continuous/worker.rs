@@ -595,7 +595,7 @@ printf '{"type":"finished","frames":16000,"utterances":1,"emptyAfterCut":1}\n' >
                 stage.path(),
                 &[(0, frames)],
                 attempt,
-                DECODE_SECONDS,
+                *DECODE_SECONDS.end(),
                 &|| cancel.get(),
                 |input, utterances| {
                     if progress.is_none() {
@@ -679,7 +679,7 @@ printf '{"type":"finished","frames":16000,"utterances":1,"emptyAfterCut":1}\n' >
                 stage.path(),
                 &[(0, frames)],
                 attempt,
-                DECODE_SECONDS,
+                15, // short enough to cut the fixtures
                 &|| false,
                 |_, _| Ok(()),
             )
@@ -712,7 +712,10 @@ printf '{"type":"finished","frames":16000,"utterances":1,"emptyAfterCut":1}\n' >
                         ..
                     }
                 ));
-                assert_eq!(utterances, [(0, 204_288), (252_384, 272_000)]);
+                let [(0, cut), (next, 272_000)] = utterances[..] else {
+                    panic!("{utterances:?}");
+                };
+                assert!(cut <= 15 * RATE && next > cut + RATE / 2, "{utterances:?}");
             } else {
                 assert!(utterances.len() > 2);
                 assert!(utterances.windows(2).all(|pair| pair[0].1 == pair[1].0));

@@ -44,7 +44,7 @@
 
 - スレッド 4（解析ジョブの既定）
 - Silero VAD：しきい値 0.5、最短発話 0.25 秒、最短無音 0.5 秒、最長 30 秒、前後の余白 0.2 秒
-- 連続 VAD の復号上限 15 秒、先読み 0
+- 連続 VAD の復号上限：ReazonSpeech は `--decode-seconds 15`、SenseVoice Small と Haas-ja-v1.5 は 30（1.3.12 までは全モデル 15 秒）、先読み 0
 - 区間ごとに1つの発言として認識する
 
 `tools/mon_asr_eval.py run` はこの引数でワーカーを起動し、`staged.jsonl` の発言を採点する。

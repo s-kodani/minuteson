@@ -1,4 +1,5 @@
 """How the transducer worker cuts utterances, with fake inference; no model or user data."""
+import array
 import json
 from pathlib import Path
 import subprocess
@@ -35,12 +36,12 @@ def run(worker, library, directory, *arguments, kind="reazon"):
     assert result.returncode == 0, f"worker failed ({result.returncode}): {result.stderr}"
 
 
-def continuous(worker, library, directory, audio, kind="reazon"):
+def continuous(worker, library, directory, audio, kind="reazon", frames=FRAMES, seconds=30):
     """Returns the utterances of each speech segment on the continuous VAD path."""
     runs, output = directory / "runs.json", directory / "staged.jsonl"
-    runs.write_text(json.dumps([[0, FRAMES]]), encoding="utf-8")
+    runs.write_text(json.dumps([[0, frames]]), encoding="utf-8")
     run(worker, library, directory, "--mon-continuous-vad-v1", 1, "--vad-lookahead", 0,
-        "--decode-seconds", 15, "--attempt-id", "test", "--cancel", directory / "cancel",
+        "--decode-seconds", seconds, "--attempt-id", "test", "--cancel", directory / "cancel",
         "--runs", runs, "--output", output, "--file", audio, kind=kind)
     records = [json.loads(line) for line in output.read_text(encoding="utf-8").splitlines()]
     return [record for record in records if record["type"] == "utterance"]
@@ -71,6 +72,56 @@ def times_stay_inside(result):
     assert len(ends) == 2 and ends[0] < ends[1], ends
 
 
+def cuts(worker, library, directory, *parts, **options):
+    """Speaks and pauses for the given seconds in turn, and returns where the utterances are."""
+    # About -50 dBFS: a pause is quiet compared with the speech, not on a fixed scale.
+    samples = array.array("h")
+    for index, seconds in enumerate(parts):
+        level = 0 if index % 2 else 100
+        samples.extend(level if i % 2 else -level for i in range(round(seconds * RATE)))
+    audio = directory / "speech.wav"
+    with wave.open(str(audio), "wb") as target:
+        target.setnchannels(1)
+        target.setsampwidth(2)
+        target.setframerate(RATE)
+        target.writeframes(samples.tobytes())
+    records = continuous(worker, library, directory, audio, frames=len(samples), **options)
+    spans = [(record["first"] / RATE, record["end"] / RATE) for record in records]
+    assert spans[0][0] == 0 and abs(spans[-1][1] - sum(parts)) < 0.001, spans
+    return spans
+
+
+def long_speech(worker, library, directory):
+    """Speech that is longer than the limit is cut at a pause, and nothing is lost or repeated."""
+    def check(*parts, **options):
+        spans = cuts(worker, library, directory, *parts, **options)
+        limit = options.get("seconds", 30)
+        assert all(end - first <= limit for first, end in spans), spans
+        assert all(a[1] == b[0] for a, b in zip(spans, spans[1:])), spans
+        return [end for _, end in spans[:-1]]
+
+    # A pause for breath in the last third of the limit, but not one long before it.
+    cut, = check(8, 0.3, 13.7, 0.3, 17, kind="nemo")
+    assert 22 < cut < 22.3, cut
+    # 0.12 s is a stop consonant and stays inside its word. In the last 2 s it is the best there is.
+    cut, = check(22, 0.12, 5.88, 0.15, 8, kind="nemo")
+    assert 28 < cut <= 28.15, cut
+    # Without any pause, the limit is where the utterance ends.
+    cut, = check(40, kind="nemo")
+    assert 28 < cut <= 30, cut
+    # ReazonSpeech gets 2.5 s of silence around its input, which counts towards the 30 s.
+    cut, = check(40)
+    assert 25.5 < cut <= 27.5, cut
+    # The setting is the limit.
+    first, second = check(8, 0.3, 8, 0.3, 5, kind="nemo", seconds=10)
+    assert 8 < first < 8.3 and 16.3 < second < 16.6, (first, second)
+
+    # Between two utterances, a short rest goes to the later one and a long silence to neither.
+    spans = cuts(worker, library, directory, 3, 0.8, 3, 2, 3, kind="nemo")
+    assert len(spans) == 3 and spans[1][0] == spans[0][1], spans
+    assert spans[2][0] - spans[1][1] > 1.5, spans
+
+
 def main(worker, library):
     with tempfile.TemporaryDirectory() as temporary:
         directory = Path(temporary).resolve()
@@ -87,6 +138,8 @@ def main(worker, library):
             # One utterance for the whole speech segment, with the text unchanged.
             length = (record["end"] - record["first"]) * 1_000_000 // RATE
             assert record["segments"] == [{"startUs": 0, "endUs": length, "text": TEXT}], record["segments"]
+
+        long_speech(worker, library, directory)
 
         # The window path still cuts at a gap of 0.5 s between tokens and after 10 s.
         output = windowed(worker, library, directory, audio)

@@ -560,7 +560,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--lang", choices=("ja", "en"), required=True)
     run.add_argument("--out", required=True)
     run.add_argument("--threads", type=int, default=4, help="the analysis job default")
-    run.add_argument("--decode-seconds", type=int, default=15)
+    run.add_argument("--decode-seconds", type=int, default=30)
     run.add_argument("--english-normalizer", choices=("basic", "whisper"), default="basic")
     run.add_argument("--no-score", action="store_true", help="measure time and memory only")
     run.add_argument("engine_args", nargs=argparse.REMAINDER, help="after `--`: the model arguments of the worker")
