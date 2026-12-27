@@ -547,7 +547,7 @@ mod tests {
             .iter()
             .any(|entry| entry.name == "sherpa-onnx（文字起こし）"));
         // The speech recognition models are listed on every target.
-        for name in ["SenseVoice", "ReazonSpeech"] {
+        for name in ["SenseVoice", "ReazonSpeech", "Haas-ja-v1.5"] {
             assert!(result.models.iter().any(|entry| entry.name.contains(name)));
         }
     }

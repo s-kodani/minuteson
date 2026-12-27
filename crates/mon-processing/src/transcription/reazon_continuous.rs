@@ -60,6 +60,21 @@ const SENSE_VOICE_ASSET_SHAS: &[(&str, &str)] = &[(
     "tokens",
     "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc",
 )];
+const HAAS_MODEL_SHA: &str = "1f086f52410f2e092adfa050ad37ed7c41e89e66dd2d8c82766bf4e65bc9a943";
+const HAAS_ASSET_SHAS: &[(&str, &str)] = &[
+    (
+        "decoder",
+        "3aa81854a68fc5f1080847b867bb0be7debf8e9000f5cf72a50c0a64138b5966",
+    ),
+    (
+        "joiner",
+        "08d88d2e9904e2e9ed6108452c6c80abdbbb6569d0642158b47f96fb75fdb927",
+    ),
+    (
+        "tokens",
+        "ec78b13c5d9f156cf0d5fdbd6b5aec5785680f319c92630c11d5d11b14b83a84",
+    ),
+];
 
 pub(super) fn certified(
     engine: &AsrConfig,
@@ -99,6 +114,7 @@ pub(super) fn certified(
     let (model, assets): (&str, &[(&str, &str)]) = match backend.id.as_str() {
         asr::TRANSDUCER => (REAZON_MODEL_SHA, REAZON_ASSET_SHAS),
         asr::SENSE_VOICE => (SENSE_VOICE_MODEL_SHA, SENSE_VOICE_ASSET_SHAS),
+        asr::NEMO_TRANSDUCER => (HAAS_MODEL_SHA, HAAS_ASSET_SHAS),
         _ => return false,
     };
     library_matches
@@ -119,6 +135,7 @@ pub(super) fn certified(
 pub(super) fn model_name(engine: &AsrConfig) -> &'static str {
     match engine.backend.as_ref().map(|backend| backend.id.as_str()) {
         Some(asr::SENSE_VOICE) => "SenseVoice Small",
+        Some(asr::NEMO_TRANSDUCER) => "Haas-ja-v1.5",
         _ => "ReazonSpeech",
     }
 }
@@ -173,6 +190,16 @@ fn windows_continuous_vad_requires_the_certified_model_and_runtime() {
 
     let (fp32_package, fp32_engine) = managed::asr_test_fixture(1, Target::WindowsX86_64);
     assert!(!certified(&fp32_engine, &runtime, Some(&fp32_package)));
+
+    // Haas-ja-v1.5 is certified on its own hashes, not on those of the other transducer.
+    let (haas_package, haas_engine) = managed::asr_test_fixture(3, Target::WindowsX86_64);
+    assert!(certified(&haas_engine, &runtime, Some(&haas_package)));
+    let mut changed = haas_engine.clone();
+    changed.backend.as_mut().unwrap().id = asr::TRANSDUCER.into();
+    assert!(!certified(&changed, &runtime, Some(&haas_package)));
+    let mut changed = haas_engine.clone();
+    changed.model.sha256 = engine.model.sha256.clone();
+    assert!(!certified(&changed, &runtime, Some(&haas_package)));
 
     // SenseVoice Small runs through the same worker and is certified on its own hashes.
     let (voice_package, voice_engine) = managed::asr_test_fixture(2, Target::WindowsX86_64);

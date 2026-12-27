@@ -1,5 +1,7 @@
 //! Built-in adapters' frozen inputs and metadata.
-use crate::manifest::{SENSE_VOICE, SENSE_VOICE_SLOTS, TRANSDUCER, TRANSDUCER_SLOTS};
+use crate::manifest::{
+    NEMO_TRANSDUCER, SENSE_VOICE, SENSE_VOICE_SLOTS, TRANSDUCER, TRANSDUCER_SLOTS,
+};
 use mon_contracts::Engine;
 use mon_native::file_verification::Fingerprint;
 use serde::{Deserialize, Serialize};
@@ -131,15 +133,17 @@ pub struct Descriptor {
 pub enum BuiltIn {
     Transducer,
     SenseVoice,
+    NemoTransducer,
 }
 
 impl BuiltIn {
-    pub const ALL: [Self; 2] = [Self::Transducer, Self::SenseVoice];
+    pub const ALL: [Self; 3] = [Self::Transducer, Self::SenseVoice, Self::NemoTransducer];
 
     fn lookup(id: &str) -> Result<Self, String> {
         match id {
             TRANSDUCER => Ok(Self::Transducer),
             SENSE_VOICE => Ok(Self::SenseVoice),
+            NEMO_TRANSDUCER => Ok(Self::NemoTransducer),
             _ => Err("未対応の文字起こしバックエンドです".into()),
         }
     }
@@ -181,12 +185,17 @@ impl BuiltIn {
                 slots: SENSE_VOICE_SLOTS,
                 ..Self::Transducer.descriptor()
             },
+            // The same files as the transducer in the NeMo layout (Haas).
+            Self::NemoTransducer => Descriptor {
+                id: NEMO_TRANSDUCER,
+                ..Self::Transducer.descriptor()
+            },
         }
     }
 
     pub fn validate(self, config: &AsrConfig) -> Result<(), String> {
         match self {
-            Self::Transducer => validate_transducer(config),
+            Self::Transducer | Self::NemoTransducer => validate_transducer(config),
             Self::SenseVoice => validate_sense_voice(config),
         }
     }

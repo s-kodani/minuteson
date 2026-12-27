@@ -20,6 +20,15 @@ else()
 endif()
 add_test(NAME sense_voice_text COMMAND mon_sense_voice_text_test)
 
+add_executable(mon_byte_pieces_test byte-pieces-test.cpp)
+target_compile_features(mon_byte_pieces_test PRIVATE cxx_std_17)
+if(MSVC)
+  target_compile_options(mon_byte_pieces_test PRIVATE /UNDEBUG)
+else()
+  target_compile_options(mon_byte_pieces_test PRIVATE -UNDEBUG)
+endif()
+add_test(NAME byte_pieces COMMAND mon_byte_pieces_test)
+
 # Reuse the pinned nlohmann header already acquired for the production workers.
 # Tests never fetch dependencies or require model weights.
 set(MON_JSON_INCLUDE_DIR "" CACHE PATH "Directory containing the pinned json.hpp")

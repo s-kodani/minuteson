@@ -212,6 +212,9 @@ pub(super) fn engine_args(c: &mut std::process::Command, config: &AsrConfig) -> 
             .arg("--sense-voice-itn")
             .arg("1");
     }
+    if backend.id == asr::NEMO_TRANSDUCER {
+        c.arg("--transducer-model-type").arg("nemo_transducer");
+    }
     let vad = config.vad_options.unwrap_or_default();
     if vad.enabled && config.vad_model.is_none() {
         return Err("VADモデルがありません".into());

@@ -44,8 +44,8 @@ test("all official standalone notices have exact embedded bytes and require no t
       references++;
     });
   }
-  assert.equal(unique.size, 18);
-  assert.equal(references, 49);
+  assert.equal(unique.size, 20);
+  assert.equal(references, 56);
   const nemo = licensePolicy.notices.find(notice => notice.name === "NeMo-Apache-2.0.txt");
   assert.ok(nemo);
   assert.ok(unique.has(JSON.stringify([nemo.sourceUrl, nemo.bytes, nemo.sha256])));
@@ -58,7 +58,7 @@ test("ReazonSpeech still counts weights and its runtime archive while excluding 
       .reduce((total, file) => total + file.expectedSize, 0);
     const archiveBytes = 18_252_168;
     assert.deepEqual(downloadByteTotals(recipe), { downloadBytes: modelBytes + archiveBytes, archiveBytes });
-    assert.equal(recipe.manifest.files.filter(file => file.role === "notice").length, option.id.startsWith("sensevoice-") ? 7 : 6);
+    assert.equal(recipe.manifest.files.filter(file => file.role === "notice").length, option.id.startsWith("reazonspeech-") ? 6 : 7);
   }
 });
 

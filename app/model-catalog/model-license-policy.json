@@ -301,6 +301,20 @@
       "bytes": 11952,
       "sha256": "6add90487ea3d685b6604ad0932b565fc5cf7e9daaf8aebc674de49da4560958",
       "sourceUrl": "https://huggingface.co/FunAudioLLM/SenseVoiceSmall/resolve/3847d57b6bdf2dd8875cb1508d2af43d80a16bf7/README.md"
+    },
+    {
+      "name": "haas-model-card.md",
+      "file": "00fe30ac5b940158f2631914734415f0472b860a950e481d56abd6593dbd6d25.txt",
+      "bytes": 17488,
+      "sha256": "00fe30ac5b940158f2631914734415f0472b860a950e481d56abd6593dbd6d25",
+      "sourceUrl": "https://huggingface.co/third-intelligence/Haas-ja-v1.5/resolve/47249ad0723ee1c8863f5c992325f7e83c69c6d0/README.md"
+    },
+    {
+      "name": "haas-conversion-NOTICE.txt",
+      "file": "3cbcfb7478c8f039b5e6de9f134d61c50786b1c5404271813a5a61596d38f694.txt",
+      "bytes": 1072,
+      "sha256": "3cbcfb7478c8f039b5e6de9f134d61c50786b1c5404271813a5a61596d38f694",
+      "sourceUrl": "https://github.com/s-kodani/minuteson/releases/download/model-haas-ja-v1.5-int8/NOTICE.txt"
     }
   ],
   "models": [
@@ -758,6 +772,76 @@
           "name": "onnxruntime-ThirdPartyNotices.txt",
           "sha256": "0e07b95f3a8d6230037707c5c4a2b554d12c4cb67369669ac255635528ffcee2",
           "sourceUrl": "https://raw.githubusercontent.com/microsoft/onnxruntime/33ca9628233dc8f002435e868d4c2e9f82766ca1/ThirdPartyNotices.txt"
+        },
+        {
+          "name": "silero-MIT.txt",
+          "sha256": "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b",
+          "sourceUrl": "https://raw.githubusercontent.com/snakers4/silero-vad/caddb3b7ce1dee88a14d5621a0e9a8fdeb2c2c48/LICENSE"
+        }
+      ]
+    },
+    {
+      "id": "haas-ja-v15-int8",
+      "engine": "asr",
+      "modelFiles": [
+        {
+          "role": "asr",
+          "size": 655551938,
+          "sha256": "1f086f52410f2e092adfa050ad37ed7c41e89e66dd2d8c82766bf4e65bc9a943"
+        },
+        {
+          "role": "asr_asset",
+          "size": 15644896,
+          "sha256": "3aa81854a68fc5f1080847b867bb0be7debf8e9000f5cf72a50c0a64138b5966"
+        },
+        {
+          "role": "asr_asset",
+          "size": 12158277,
+          "sha256": "08d88d2e9904e2e9ed6108452c6c80abdbbb6569d0642158b47f96fb75fdb927"
+        },
+        {
+          "role": "asr_asset",
+          "size": 28704,
+          "sha256": "ec78b13c5d9f156cf0d5fdbd6b5aec5785680f319c92630c11d5d11b14b83a84"
+        },
+        {
+          "role": "vad",
+          "size": 643854,
+          "sha256": "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"
+        }
+      ],
+      "licenseNames": [
+        "モデル: Apache-2.0",
+        "VAD: MIT",
+        "実行エンジン: Apache-2.0 / MIT"
+      ],
+      "summary": "Haas-ja-v1.5のモデルカードはApache-2.0を宣言しています。配布するファイルは、公式モデルを変換・量子化したものです。Silero VADはMIT、sherpa-onnxはApache-2.0、ONNX Runtimeとnlohmann/jsonはMITおよび同梱の第三者条件に従います。",
+      "restrictions": [],
+      "requiredNotices": [
+        {
+          "name": "sherpa-Apache-2.0.txt",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "sourceUrl": "https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/11afbd009a7f8c08f4bcf2fc1b265d0df4670fbf/LICENSE"
+        },
+        {
+          "name": "onnxruntime-MIT.txt",
+          "sha256": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c",
+          "sourceUrl": "https://raw.githubusercontent.com/microsoft/onnxruntime/33ca9628233dc8f002435e868d4c2e9f82766ca1/LICENSE"
+        },
+        {
+          "name": "onnxruntime-ThirdPartyNotices.txt",
+          "sha256": "0e07b95f3a8d6230037707c5c4a2b554d12c4cb67369669ac255635528ffcee2",
+          "sourceUrl": "https://raw.githubusercontent.com/microsoft/onnxruntime/33ca9628233dc8f002435e868d4c2e9f82766ca1/ThirdPartyNotices.txt"
+        },
+        {
+          "name": "haas-model-card.md",
+          "sha256": "00fe30ac5b940158f2631914734415f0472b860a950e481d56abd6593dbd6d25",
+          "sourceUrl": "https://huggingface.co/third-intelligence/Haas-ja-v1.5/resolve/47249ad0723ee1c8863f5c992325f7e83c69c6d0/README.md"
+        },
+        {
+          "name": "haas-conversion-NOTICE.txt",
+          "sha256": "3cbcfb7478c8f039b5e6de9f134d61c50786b1c5404271813a5a61596d38f694",
+          "sourceUrl": "https://github.com/s-kodani/minuteson/releases/download/model-haas-ja-v1.5-int8/NOTICE.txt"
         },
         {
           "name": "silero-MIT.txt",

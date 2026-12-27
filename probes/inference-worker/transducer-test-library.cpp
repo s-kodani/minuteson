@@ -2,7 +2,7 @@
 // transducer worker. It needs no model and returns synthetic data: two speech
 // segments, each recognized as the same token sequence. With the SenseVoice
 // configuration, the first segment is recognized as text with ITN spaces and the
-// second as nothing but spaces.
+// second as nothing but spaces. With the NeMo configuration, the text has byte pieces.
 #include "c-api.h"
 #include <cstdint>
 #include <string>
@@ -42,6 +42,12 @@ std::vector<float> sense_times = {0.1f, 0.3f, 0.5f, 0.7f, 0.9f, 1.1f, 1.3f, 1.5f
 std::vector<const char *> sense_tokens = {" ", "\xe4\xbb\x8a", " \xe6\x97\xa5", "\xe3\x81\xaf", " ", "\xe6\x99\xb4\xe3\x82\x8c", "\xe3\x80\x82", " ", "Hello", " world", " ", "\xe3\x80\x80"};
 std::vector<float> blank_times = {0.1f, 0.4f};
 std::vector<const char *> blank_tokens = {" ", "\xe3\x80\x80"};
+// What the NeMo model of the configuration returns: a leading space, and a character
+// in three byte pieces with a pause of more than 0.5 s inside it. The last character
+// has no last byte.
+bool nemo = false;
+std::vector<float> nemo_times = {0.1f, 0.2f, 0.3f, 0.4f, 1.2f, 1.3f, 1.4f, 1.5f};
+std::vector<const char *> nemo_tokens = {" ", "\xe4\xbb\x8a", "<0xE5>", "<0x8F>", "<0xB1>", "\xe3\x80\x82", "<0xE5>", "<0x8F>"};
 int placeholder = 0;
 template <typename T> const T *handle() { return reinterpret_cast<const T *>(&placeholder); }
 }
@@ -53,6 +59,9 @@ const SherpaOnnxOfflineRecognizer *SherpaOnnxCreateOfflineRecognizer(const Sherp
     const auto &model = config->model_config.sense_voice;
     sense_voice = model.model != nullptr && model.language != nullptr && std::string(model.language) == "auto" &&
                   model.use_itn == 1 && config->model_config.transducer.encoder == nullptr;
+    const char *type = config->model_config.model_type;
+    nemo = type != nullptr && std::string(type) == "nemo_transducer" && config->feat_config.feature_dim == 128 &&
+           config->model_config.modeling_unit == nullptr && config->model_config.transducer.encoder != nullptr;
     return handle<SherpaOnnxOfflineRecognizer>();
 }
 void SherpaOnnxDestroyOfflineRecognizer(const SherpaOnnxOfflineRecognizer *) {}
@@ -66,8 +75,8 @@ const SherpaOnnxOfflineRecognizerResult *SherpaOnnxGetOfflineStreamResult(const 
     fill_tokens();
     auto *result = new SherpaOnnxOfflineRecognizerResult{};
     const bool blank = sense_voice && decoded++ % 2 == 1;
-    auto &t = sense_voice ? (blank ? blank_times : sense_times) : times;
-    auto &k = sense_voice ? (blank ? blank_tokens : sense_tokens) : tokens;
+    auto &t = nemo ? nemo_times : sense_voice ? (blank ? blank_times : sense_times) : times;
+    auto &k = nemo ? nemo_tokens : sense_voice ? (blank ? blank_tokens : sense_tokens) : tokens;
     result->count = static_cast<int32_t>(t.size());
     result->timestamps = t.data();
     result->tokens_arr = k.data();

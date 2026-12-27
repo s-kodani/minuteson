@@ -490,7 +490,10 @@ pub fn enqueue_cancellable(
     }
     if let Err(error) = engine.verify(cancelled) {
         if engine.backend.as_ref().is_some_and(|backend| {
-            matches!(backend.id.as_str(), asr::TRANSDUCER | asr::SENSE_VOICE)
+            matches!(
+                backend.id.as_str(),
+                asr::TRANSDUCER | asr::SENSE_VOICE | asr::NEMO_TRANSDUCER
+            )
         }) && engine.vad_options.unwrap_or_default().enabled
             && engine
                 .vad_model

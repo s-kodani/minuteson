@@ -1207,14 +1207,14 @@ fn windows_capture_stop_restores_current_audio_without_capture_history() {
 fn windows_bundled_model_catalog_is_complete_and_target_bound() {
     let root = crate::windows_runtime::resources().unwrap();
     let options = crate::model_official_catalog::options_windows(&root).unwrap();
-    assert_eq!(options.len(), 13);
+    assert_eq!(options.len(), 14);
     if let Some(path) = std::env::var_os("MON_WINDOWS_MODEL_OPTIONS") {
         // Feed the exact IPC shape and Rust digests to the production TS reader.
         fs::write(path, serde_json::to_vec(&options).unwrap()).unwrap();
     }
     let bytes = crate::windows_runtime::catalog(&root).unwrap();
     let choices: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(choices.len(), 13);
+    assert_eq!(choices.len(), 14);
     let mut engines = std::collections::BTreeMap::new();
     for choice in choices {
         let recipe =
@@ -1228,7 +1228,9 @@ fn windows_bundled_model_catalog_is_complete_and_target_bound() {
         if recipe.manifest.engine == crate::model_inspection::Engine::Asr {
             assert!(matches!(
                 recipe.manifest.backend.as_ref().unwrap().id.as_str(),
-                crate::transcription::asr::TRANSDUCER | crate::transcription::asr::SENSE_VOICE
+                crate::transcription::asr::TRANSDUCER
+                    | crate::transcription::asr::SENSE_VOICE
+                    | crate::transcription::asr::NEMO_TRANSDUCER
             ));
         }
         *engines
@@ -1242,7 +1244,7 @@ fn windows_bundled_model_catalog_is_complete_and_target_bound() {
     }
     assert_eq!(
         engines,
-        [("asr", 3), ("llama.cpp", 6), ("sherpa-onnx", 4)]
+        [("asr", 4), ("llama.cpp", 6), ("sherpa-onnx", 4)]
             .into_iter()
             .map(|(engine, count)| (engine.to_owned(), count))
             .collect()
@@ -1280,6 +1282,7 @@ fn windows_real_models_download_place_check_and_apply() {
         vec![
             "windows-reazonspeech-k2-v2-int8-fp32",
             "windows-sensevoice-small-2024-07-17-int8",
+            "windows-haas-ja-v15-int8",
             "windows-sherpa-1138-pyannote3-eres2net-base",
             "windows-sherpa-1138-pyannote3-int8-titanet-small",
             "windows-llama-b11533-qwen3-4b-q4km",

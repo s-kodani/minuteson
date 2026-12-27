@@ -171,9 +171,9 @@ fn previous_llama_runtime_packages_keep_offline_terms_by_weight_identity() {
 fn preserved_notice_bytes_and_sources_are_checked_and_complete() {
     let registry = registry().unwrap();
     // Includes both previous ERes2Net weight identities for installed packages.
-    assert_eq!(registry.models.len(), 15);
+    assert_eq!(registry.models.len(), 16);
     // NeMo-Speech.cpp ships different notice bytes in its Windows and macOS archives.
-    assert_eq!(registry.notices.len(), 43);
+    assert_eq!(registry.notices.len(), 45);
     for record in &registry.notices {
         let bytes = assets::embedded(&record.sha256).unwrap();
         let text = verify_notice(record, bytes).unwrap();

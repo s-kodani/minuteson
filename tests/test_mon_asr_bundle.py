@@ -29,7 +29,7 @@ class AsrBundleTests(unittest.TestCase):
             choices=json.loads((root/'catalog.json').read_text(encoding='utf8'))
             self.assertEqual([choice['id'] for choice in choices[1:]], [
                 'windows-reazonspeech-k2-v2-int8-fp32', 'windows-reazonspeech-k2-v2-fp32',
-                'windows-sensevoice-small-2024-07-17-int8',
+                'windows-sensevoice-small-2024-07-17-int8', 'windows-haas-ja-v15-int8',
             ])
             # Recognition runs in the resident worker, so nothing is added to the archive.
             self.assertEqual((root/'runtime.tar').read_bytes(),archived)
@@ -59,6 +59,11 @@ class AsrBundleTests(unittest.TestCase):
                     self.assertEqual(sorted(manifest['backend']['files']), ['library', 'tokens'])
                     self.assertEqual(choice['label'], 'SenseVoice Small')
                     self.assertEqual(choice['description'], '多言語（日本語・英語・中国語・韓国語・広東語）・CPU動作。INT8。')
+                elif 'haas' in choice['id']:
+                    self.assertEqual(manifest['backend']['id'], 'sherpa-onnx-nemo-transducer')
+                    self.assertEqual(manifest['modelVersion'], '47249ad0723ee1c8863f5c992325f7e83c69c6d0')
+                    self.assertEqual(sorted(manifest['backend']['files']), ['decoder', 'joiner', 'library', 'tokens'])
+                    self.assertEqual(choice['label'], 'Haas-ja-v1.5')
                 else:
                     self.assertEqual(manifest['backend']['id'], 'sherpa-onnx-transducer')
                     self.assertEqual(manifest['modelVersion'], '291488c8151be24d7da4bf7af26e533fad96e407')
