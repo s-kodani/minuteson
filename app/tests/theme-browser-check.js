@@ -86,6 +86,7 @@ async(page,capturePath)=>{
     await color().selectOption("purple");await mini.waitForFunction(()=>document.documentElement.dataset.colorTheme==="purple");
     await page.evaluate(()=>window.themeFixture.suppressEvents=true);await select().selectOption("light");await waitTheme("light");
     // 合図を逃したミニパネルは、戻ってきたときに読み直す。
+    await mini.waitForFunction(()=>window.themeFixture.stored().payload.theme==="light");
     await mini.evaluate(()=>window.dispatchEvent(new Event("focus")));await mini.waitForFunction(()=>document.documentElement.dataset.theme==="light");
     check(await mini.evaluate(()=>window.themeFixture.calls.filter(c=>c.command==="save_ui_preferences").length)===0,"mini wrote preferences");
   }finally{await mini.close();}
