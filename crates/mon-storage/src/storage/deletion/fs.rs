@@ -765,6 +765,8 @@ impl RootAnchor {
         Ok(anchor)
     }
     pub(in crate::storage) fn verify(&self) -> Result<(), String> {
+        #[cfg(test)]
+        super::ROOT_VERIFICATIONS.set(super::ROOT_VERIFICATIONS.get() + 1);
         self.root.verify_file(self.database_name, &self.database)?;
         if Identity::read(&self.database.metadata().map_err(|e| e.to_string())?)?
             != self.database_identity

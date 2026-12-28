@@ -123,6 +123,7 @@ export const browserSuites = [
   ["plain-minutes-production", "plain-minutes-production-browser-fixture.js", "plain-minutes-production-browser-check.js"],
   ["meeting-diagnostic-status", "plain-minutes-production-browser-fixture.js", "meeting-diagnostic-status-browser-check.js"],
   ["meeting-duration", "plain-minutes-production-browser-fixture.js", "meeting-duration-browser-check.js"],
+  ["meeting-list-load", "plain-minutes-production-browser-fixture.js", "meeting-list-load-browser-check.js"],
   ["plain-minutes-close", "plain-minutes-production-browser-fixture.js", "plain-minutes-close-browser-check.js"],
   ["global-minutes-model", "plain-minutes-production-browser-fixture.js", "global-minutes-model-browser-check.js"],
   ["minutes-progress-toast", "plain-minutes-production-browser-fixture.js", "minutes-progress-toast-browser-check.js"],

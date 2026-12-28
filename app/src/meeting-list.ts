@@ -8,6 +8,9 @@ type ListStatus = "loading" | "ready" | "failed";
 /** 画面やウィンドウに戻る操作が続いても、この間は読み直しを重ねない。 */
 const REVALIDATE_INTERVAL_MS = 1000;
 
+/** 読み直しても内容が同じなら前の値を返し、画面全体を描き直さない。 */
+const keepSame = <T,>(next: T) => (previous: T): T => JSON.stringify(previous) === JSON.stringify(next) ? previous : next;
+
 export function useMeetingList() {
   const [meetings, setMeetings] = useState<CaptureMeeting[]>([]);
   const [status, setStatus] = useState<ListStatus>(() => isTauri() ? "loading" : "ready");
@@ -25,12 +28,12 @@ export function useMeetingList() {
     void refreshMeetingTags();
     void invoke<{ items: MeetingDiagnostic[] }>("get_meeting_list_diagnostics").then(value => {
       if (!value || !Array.isArray(value.items) || value.items.some(item => !item || (item.meetingId !== null && typeof item.meetingId !== "string") || typeof item.reason !== "string" || !item.reason || typeof item.message !== "string" || !item.message)) throw Error("会議の診断を確認できません。");
-      if (epoch === read.current) { setDiagnostics(value.items); setDiagnosticError(""); }
+      if (epoch === read.current) { setDiagnostics(keepSame(value.items)); setDiagnosticError(""); }
     }).catch(cause => { if (epoch === read.current) setDiagnosticError(String(cause)); });
     try {
       const rows = await readRows();
       if (!Array.isArray(rows)) throw Error("会議一覧の形式を確認できません。");
-      if (epoch === read.current) { setMeetings(rows); setStatus("ready"); setError(""); }
+      if (epoch === read.current) { setMeetings(keepSame(rows)); setStatus("ready"); setError(""); }
     } catch (cause) {
       if (epoch === read.current) { setStatus("failed"); setError(String(cause)); }
     } finally {

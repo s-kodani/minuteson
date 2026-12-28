@@ -192,7 +192,7 @@ function MainWindow() {
       if (request !== originRequest.current) return;
       if (!Array.isArray(ids) || ids.some(id => typeof id !== "string")) throw Error("復元された会議の一覧を確認できません。");
       originReadFailure.recovered();
-      setRestoredIds(ids);
+      setRestoredIds(previous => previous.join("\n") === ids.join("\n") ? previous : ids);
     } catch (cause) {
       if (request === originRequest.current) originReadFailure.failed(cause);
     }

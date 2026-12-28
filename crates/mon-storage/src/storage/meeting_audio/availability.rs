@@ -27,6 +27,16 @@ pub(in crate::storage) enum Observation {
     Changed,
 }
 
+/// 音声ファイルの確かめ方。
+#[derive(Clone, Copy)]
+pub(in crate::storage) enum Check {
+    /// 会議を開く・再生する前の確認。保存先から親フォルダーまで、実体の差し替えを照合する。
+    Strict,
+    /// 一覧で全会議を確かめるとき。ファイルを1回開き、種類・リンク・サイズだけを見る。
+    /// 保存先の照合は、呼び出し側が一覧につき1回だけ行う。
+    Listed,
+}
+
 impl Issue {
     pub(in crate::storage) fn reason(&self) -> &'static str {
         match self {
@@ -112,21 +122,27 @@ impl Source {
     }
 
     pub(in crate::storage) fn inspect(&self, storage: &Storage) -> Result<Observation, String> {
-        self.inspect_with_scopes(storage, &mut AudioPendingScopes::default())
+        self.inspect_observed(
+            storage,
+            &mut AudioPendingScopes::default(),
+            Check::Strict,
+            || {},
+        )
     }
 
-    pub(in crate::storage) fn inspect_with_scopes(
+    pub(in crate::storage) fn inspect_listed(
         &self,
         storage: &Storage,
         pending: &mut AudioPendingScopes,
     ) -> Result<Observation, String> {
-        self.inspect_observed(storage, pending, || {})
+        self.inspect_observed(storage, pending, Check::Listed, || {})
     }
 
     fn inspect_observed(
         &self,
         storage: &Storage,
         pending: &mut AudioPendingScopes,
+        check: Check,
         observed: impl FnOnce(),
     ) -> Result<Observation, String> {
         // Reserve/delete admission takes this same lock. Keep only one
@@ -141,7 +157,7 @@ impl Source {
         if !self.current(&db, pending)? {
             return Ok(Observation::Changed);
         }
-        let result = self.inspect_file(storage, observed);
+        let result = self.inspect_file(storage, check, observed);
         if !self.current(&db, pending)? {
             return Ok(Observation::Changed);
         }
@@ -151,13 +167,22 @@ impl Source {
         })
     }
 
-    fn inspect_file(&self, storage: &Storage, observed: impl FnOnce()) -> Result<(), Issue> {
-        let check = || -> Result<_, String> {
+    fn inspect_file(
+        &self,
+        storage: &Storage,
+        check: Check,
+        observed: impl FnOnce(),
+    ) -> Result<(), Issue> {
+        let inspect = || -> Result<_, String> {
             let relative = Path::new(&self.relative);
             if self.size < 0 || !relative.starts_with(Path::new("meetings").join(&self.meeting)) {
                 return Err("会議音声の保存記録・管理領域が不正です".into());
             }
-            let Some(file) = storage.managed_anchor.readable_file(relative)? else {
+            let opened = match check {
+                Check::Strict => storage.managed_anchor.readable_file(relative)?,
+                Check::Listed => open_listed(&storage.root, relative)?,
+            };
+            let Some(file) = opened else {
                 return Ok(false);
             };
             observed();
@@ -166,12 +191,57 @@ impl Source {
             }
             Ok(true)
         };
-        match check() {
+        match inspect() {
             Ok(true) => Ok(()),
             Ok(false) => Err(Issue::Missing),
             Err(error) => Err(Issue::Unreadable(error)),
         }
     }
+}
+
+/// 一覧用に、リンクをたどらず音声ファイルを1回だけ開く。ないときだけ `None`。
+fn open_listed(root: &Path, relative: &Path) -> Result<Option<std::fs::File>, String> {
+    if !relative
+        .components()
+        .all(|part| matches!(part, Component::Normal(_)))
+    {
+        return Err("管理領域から外れるパスです".into());
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_FLAG_OPEN_REPARSE_POINT。ほかの処理の読み書き・削除は妨げない。
+        options.share_mode(7).custom_flags(0x00200000);
+    }
+    let file = match options.open(crate::native_fs::join(root, relative)) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    };
+    #[cfg(unix)]
+    let links = {
+        use std::os::unix::fs::MetadataExt;
+        file.metadata().map_err(|error| error.to_string())?.nlink()
+    };
+    // 再解析ポイント（リンク）は、ここでエラーになる。
+    #[cfg(windows)]
+    let links = crate::windows_files::identity(&file)?.2;
+    if links != 1
+        || !file
+            .metadata()
+            .map_err(|error| error.to_string())?
+            .is_file()
+    {
+        return Err("管理対象は共有リンクのない通常ファイルに限ります".into());
+    }
+    Ok(Some(file))
 }
 
 impl Storage {
