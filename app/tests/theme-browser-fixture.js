@@ -7,17 +7,23 @@ const { audioDeletionIPC } = await import("./audio-deletion-browser-fixture.js")
 mockWindows(new URLSearchParams(location.search).get("window") === "recorder" ? "recorder" : "main");
 const key = "MON_THEME_BROWSER_FIXTURE";
 const initial = { id: "ui_preferences", payload: { schemaVersion: 1, theme: "system", colorTheme: "monochrome" }, lockVersion: 0 };
-const stored = () => JSON.parse(localStorage.getItem(key) || JSON.stringify(initial));
+// WebKit はページごとにプロセスが分かれ、localStorage の反映が BroadcastChannel の合図より遅れることがある。
+// 実アプリの読み取りは合図より古い値を返さないので、合図と一緒に受け取った新しい値を優先する。
+let received = null;
+const stored = () => {
+  const saved = JSON.parse(localStorage.getItem(key) || JSON.stringify(initial));
+  return received && received.lockVersion > saved.lockVersion ? structuredClone(received) : saved;
+};
 const source = await audioDeletionIPC("get_current_analysis", { meetingId: window.dataFixture.meetings[0].id });
 let minutes = {meetingId:source.meetingId,markdown:"# テーマ確認用の議事録\n\n保存済みの点検日メモです。\n",contentHash:"b".repeat(64),lockVersion:1,operationId:crypto.randomUUID(),updatedAt:1791160000000};
 // 実アプリのイベントは全ウィンドウへ届く。別ページのミニパネルにも配る。
 const windows = new BroadcastChannel(key);
-windows.onmessage = event => void emit("ui-preferences-changed", event.data);
+windows.onmessage = event => { received = event.data; void emit("ui-preferences-changed", received.lockVersion); };
 const f = window.themeFixture = { calls: [], mode: "success", readFail: false, suppressEvents: false, releaseSave: null,
   minutesSaveDelay: false, releaseMinutesSave: null, savedMinutes: () => structuredClone(minutes),
-  stored, reset: () => localStorage.removeItem(key),
+  stored, reset: () => { received = null; localStorage.removeItem(key); },
   emitHint: value => emit("ui-preferences-changed", value),
-  setStored: async value => { localStorage.setItem(key, JSON.stringify(value)); if (f.suppressEvents) return; windows.postMessage(value.lockVersion); await emit("ui-preferences-changed", value.lockVersion); },
+  setStored: async value => { localStorage.setItem(key, JSON.stringify(value)); if (f.suppressEvents) return; windows.postMessage(value); await emit("ui-preferences-changed", value.lockVersion); },
 };
 mockIPC(async (command, args) => {
   if (["get_ui_preferences", "save_ui_preferences", "get_minutes_markdown", "save_minutes_markdown", "prepare_utterance_playback", "read_playback_chunk", "close_playback"].includes(command)) f.calls.push({ command, args: structuredClone(args) });
