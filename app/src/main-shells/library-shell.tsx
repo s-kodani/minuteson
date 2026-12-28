@@ -1,4 +1,4 @@
-import { lazy, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
+import { lazy, memo, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { isTauri } from "../ipc";
 import { JobList } from "../job-list";
@@ -140,7 +140,7 @@ function LibraryMeetingList({ hidden, locked, meetingError, restoredOnly, tagsLo
     <IssueNotice scope="main" type="meeting-list" label="会議一覧" message={list.error} />
     {list.status === "ready" && list.diagnosticError && <p className="meeting-list-notice" role="status">会議の利用状態を取得できませんでした。再読込してください。<button type="button" className="small-secondary" disabled={!isTauri() || locked} onClick={actions.reload}>再読込</button></p>}
     {list.diagnostics.map(item => <p key={`${item.reason}:${item.message}`} className="meeting-list-notice" role="status">{item.message}</p>)}
-    {list.rows.length === 0 ? list.status === "ready" && <p className="empty-meetings">{search.query || tagFilter.selected.length ? "条件に合う会議はありません。" : restoredOnly ? "対象の復元会議は現在の一覧にありません。" : "保存済み会議はありません。"}</p> : <div className="meeting-table-frame" role="region" aria-label="会議一覧の表（横にスクロールできます）" tabIndex={0} data-selecting={selecting || undefined}>
+    <VisibleOnly hidden={hidden} render={() => list.rows.length === 0 ? list.status === "ready" && <p className="empty-meetings">{search.query || tagFilter.selected.length ? "条件に合う会議はありません。" : restoredOnly ? "対象の復元会議は現在の一覧にありません。" : "保存済み会議はありません。"}</p> : <div className="meeting-table-frame" role="region" aria-label="会議一覧の表（横にスクロールできます）" tabIndex={0} data-selecting={selecting || undefined}>
       <table className="meeting-table"><thead><tr>
           {selecting ? <th scope="col" colSpan={2} className="bulk-head"><BulkSelectAll bulk={bulk} /></th> : <th scope="col">会議名</th>}
           <th scope="col">時間</th><th scope="col">作成日時</th><th scope="col">状態</th>{!selecting && <th scope="col"><span className="sr-only">操作</span></th>}</tr></thead>
@@ -163,10 +163,16 @@ function LibraryMeetingList({ hidden, locked, meetingError, restoredOnly, tagsLo
           </tr>;
         })}</tbody>
       </table>
-    </div>}
+    </div>} />
     <BulkDialog bulk={bulk} />
   </section>;
 }
+
+/** 会議の詳細などで一覧が見えない間は、会議の数だけある行を描き直さない。描いた行は残すので、
+ * 一覧へ戻ったときのスクロール位置は変わらない。見えないまま始まったら、見えるまで行を作らない。 */
+const VisibleOnly = memo(function VisibleOnly({ hidden, render }: { hidden: boolean; render: () => ReactNode }) {
+  return hidden ? null : render();
+}, (_previous, next) => next.hidden);
 
 /** 行の「×」で外した結果の読み上げとフォーカス。絞り込みで行が消えると行の部品もなくなるので、一覧で扱う。 */
 function useRowTagRemoval(section: RefObject<HTMLElement | null>, hidden: boolean, rows: readonly MeetingRow[]) {

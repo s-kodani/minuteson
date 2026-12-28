@@ -60,6 +60,16 @@ mod intent_tests;
 #[cfg_attr(not(test), allow(dead_code))]
 mod tests;
 
+#[cfg(all(test, any(unix, windows)))]
+thread_local! {
+    static ROOT_VERIFICATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+/// このスレッドで `RootAnchor::verify` を呼んだ回数。一覧が会議の数だけ繰り返さないことを試験する。
+#[cfg(all(test, any(unix, windows)))]
+pub(in crate::storage) fn root_verifications() -> usize {
+    ROOT_VERIFICATIONS.get()
+}
+
 /// Reset workspaces use the same handle-bound, no-link traversal as deletion.
 #[cfg(any(target_os = "macos", windows))]
 pub fn remove_reset_workspace(

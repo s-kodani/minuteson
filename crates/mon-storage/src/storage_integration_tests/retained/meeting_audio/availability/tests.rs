@@ -40,7 +40,7 @@ fn list_audio_scope_queries_do_not_multiply_meetings_by_completed_history() {
         Arc,
     };
 
-    fn manifest_reads(storage: &Storage) -> usize {
+    fn manifest_reads(storage: &Storage, read: impl Fn(&Storage)) -> usize {
         let count = Arc::new(AtomicUsize::new(0));
         let observed = count.clone();
         with_test_database(storage, |db| {
@@ -58,10 +58,7 @@ fn list_audio_scope_queries_do_not_multiply_meetings_by_completed_history() {
             }))
             .unwrap();
         });
-        assert!(!diagnostics(storage).iter().any(|item| matches!(
-            item["reason"].as_str(),
-            Some("audio_missing" | "audio_unreadable")
-        )));
+        read(storage);
         with_test_database(storage, |db| {
             db.authorizer(None::<fn(rusqlite::hooks::AuthContext<'_>) -> Authorization>)
                 .unwrap();
@@ -69,15 +66,38 @@ fn list_audio_scope_queries_do_not_multiply_meetings_by_completed_history() {
         count.load(Ordering::Relaxed)
     }
 
+    // 一覧の2つの読み取り（診断と「時間」の列）は、どちらも会議の数だけ履歴を調べ直さない。
+    let checked = |storage: &Storage| {
+        assert!(!diagnostics(storage).iter().any(|item| matches!(
+            item["reason"].as_str(),
+            Some("audio_missing" | "audio_unreadable")
+        )));
+    };
+    let listed = |storage: &Storage| {
+        assert!(storage
+            .list_meeting_items()
+            .unwrap()
+            .iter()
+            .all(|item| item.audio_duration_us.is_some()));
+    };
+    let reads = |storage: &Storage| {
+        (
+            manifest_reads(storage, checked),
+            manifest_reads(storage, listed),
+        )
+    };
     let temp = tempfile::tempdir().unwrap();
     let storage = Storage::open(temp.path().join("data")).unwrap();
     backup::archive::tests::meeting(&storage, "scope-query-first");
-    let one = manifest_reads(&storage);
-    assert!(one > 0, "the observer must see real deletion-scope SQL");
+    let one = reads(&storage);
+    assert!(
+        one.0 > 0 && one.1 > 0,
+        "the observer must see real deletion-scope SQL"
+    );
     for index in 0..3 {
         backup::archive::tests::meeting(&storage, &format!("scope-query-{index}"));
     }
-    assert_eq!(manifest_reads(&storage), one);
+    assert_eq!(reads(&storage), one);
     with_test_database(&storage, |db| {
         // The list must not reinterpret completed model/audio history per
         // current meeting. Startup receipt verification is a separate boundary.
@@ -85,7 +105,7 @@ fn list_audio_scope_queries_do_not_multiply_meetings_by_completed_history() {
             insert_scope(db, None, r#"{"subtype":"modelDeletion"}"#, "completed");
         }
     });
-    assert_eq!(manifest_reads(&storage), one);
+    assert_eq!(reads(&storage), one);
     with_test_database(&storage, |db| {
         insert_scope(
             db,
@@ -95,10 +115,59 @@ fn list_audio_scope_queries_do_not_multiply_meetings_by_completed_history() {
         );
     });
     assert_eq!(
-        manifest_reads(&storage),
+        reads(&storage),
         one,
         "an unrelated pending deletion must not restore per-meeting history scans"
     );
+}
+
+/// 削除用の厳重な確認（保存先・DB・親フォルダーの実体の照合）は、一覧の会議の数だけ繰り返さない。
+#[test]
+fn list_diagnostics_verify_the_managed_root_once_however_many_meetings_exist() {
+    let temp = tempfile::tempdir().unwrap();
+    let storage = Storage::open(temp.path().join("data")).unwrap();
+    let verifications = || {
+        let before = crate::storage::deletion::root_verifications();
+        assert!(diagnostics(&storage).is_empty());
+        crate::storage::deletion::root_verifications() - before
+    };
+    backup::archive::tests::meeting(&storage, "verify-once-first");
+    assert_eq!(verifications(), 1);
+    for index in 0..3 {
+        backup::archive::tests::meeting(&storage, &format!("verify-once-{index}"));
+    }
+    assert_eq!(verifications(), 1);
+}
+
+/// 一覧の「時間」は、削除の記録がある会議だけを `require_source` と同じ厳密さで確かめる。
+#[test]
+fn listed_durations_agree_with_the_strict_source_check_for_claimed_meetings() {
+    let temp = tempfile::tempdir().unwrap();
+    let storage = Storage::open(temp.path().join("data")).unwrap();
+    let plain = backup::archive::tests::meeting(&storage, "claim-none");
+    let by_column = backup::archive::tests::meeting(&storage, "claim-column");
+    let by_manifest = backup::archive::tests::meeting(&storage, "claim-manifest");
+    let by_completed = backup::archive::tests::meeting(&storage, "claim-completed");
+    let conflicting = backup::archive::tests::meeting(&storage, "claim-conflicting");
+    with_test_database(&storage, |db| {
+        insert_scope(db, Some(&by_column), "{}", "attention");
+        let claim = serde_json::json!({ "meetingId": by_manifest }).to_string();
+        insert_scope(db, None, &claim, "attention");
+        // 裏付けのない完了の記録は、削除済みとも利用可能とも扱わない。
+        let claim = serde_json::json!({ "meeting": by_completed }).to_string();
+        insert_scope(db, None, &claim, "completed");
+        // 2つの項目が別の会議を指す記録は、どちらの会議も取りこぼさない。
+        let claim = serde_json::json!({ "meetingId": "other", "meeting": conflicting }).to_string();
+        insert_scope(db, None, &claim, "completed");
+    });
+    for item in storage.list_meeting_items().unwrap() {
+        let id = &item.meeting.id;
+        let strict = with_test_database(&storage, |db| {
+            crate::storage::deletion::audio::require_source(db, id).is_ok()
+        });
+        assert_eq!(item.audio_duration_us.is_some(), strict, "{id}");
+        assert_eq!(strict, *id == plain, "{id}");
+    }
 }
 
 #[test]
@@ -586,6 +655,14 @@ fn an_audio_snapshot_is_not_current_after_a_new_reservation_or_availability_chan
 #[cfg(windows)]
 #[test]
 fn an_availability_probe_releases_its_handles_before_a_deletion_can_reserve() {
+    // 一覧用の軽い確認も、ファイルを開いている間は削除の予約と重ならない。
+    for check in [Check::Strict, Check::Listed] {
+        probe_releases_its_handles_before_a_deletion_can_reserve(check);
+    }
+}
+
+#[cfg(all(test, windows))]
+fn probe_releases_its_handles_before_a_deletion_can_reserve(check: Check) {
     use std::sync::{mpsc, Arc};
     use std::time::Duration;
     let temp = tempfile::tempdir().unwrap();
@@ -598,10 +675,15 @@ fn an_availability_probe_releases_its_handles_before_a_deletion_can_reserve() {
     let (release_tx, release_rx) = mpsc::sync_channel(0);
     let inspected = storage.clone();
     let reader = std::thread::spawn(move || {
-        source.inspect_observed(&inspected, &mut AudioPendingScopes::default(), || {
-            ready_tx.send(()).unwrap();
-            release_rx.recv_timeout(Duration::from_secs(10)).unwrap();
-        })
+        source.inspect_observed(
+            &inspected,
+            &mut AudioPendingScopes::default(),
+            check,
+            || {
+                ready_tx.send(()).unwrap();
+                release_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            },
+        )
     });
     ready_rx.recv_timeout(Duration::from_secs(10)).unwrap();
     // The probe's leaf handle is live here. Reservation uses this same lock,

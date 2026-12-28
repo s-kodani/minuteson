@@ -123,6 +123,47 @@ pub(in crate::storage) fn require_source(db: &Connection, meeting: &str) -> Resu
     Ok(())
 }
 
+/// 音声の削除の記録（状態を問わない）が指す会議の識別子。一覧で1回だけ読む。
+/// ここにない会議には、`require_source` が調べる削除の記録がない。
+pub(in crate::storage) struct Claimed(std::collections::HashSet<Vec<u8>>);
+
+impl Claimed {
+    pub(in crate::storage) fn read(db: &Connection) -> Result<Self, String> {
+        // `fence::audio_pending` と `completion::deleted` が会議を探す項目をすべて含める。
+        let mut query = db
+            .prepare(&format!(
+                "SELECT meeting_id,{},CASE WHEN length(CAST(target_manifest_json AS BLOB))<=65536
+                 AND json_valid(target_manifest_json) THEN json_extract(target_manifest_json,'$.meeting') END
+                 FROM maintenance_operations WHERE kind='delete_assets'",
+                super::fence::MANIFEST_AUDIO_MEETING
+            ))
+            .map_err(|error| error.to_string())?;
+        let mut rows = query.query([]).map_err(|error| error.to_string())?;
+        let mut meetings = std::collections::HashSet::new();
+        while let Some(row) = rows.next().map_err(|error| error.to_string())? {
+            for index in 0..3 {
+                // 壊れた UTF-8 も SQLite の比較と同じくバイト列のまま扱う。
+                if let rusqlite::types::ValueRef::Text(value) =
+                    row.get_ref(index).map_err(|error| error.to_string())?
+                {
+                    meetings.insert(value.to_vec());
+                }
+            }
+        }
+        Ok(Self(meetings))
+    }
+
+    /// 一覧用の `require_source`。削除の記録がある会議だけを、同じ厳密さで確かめる。
+    pub(in crate::storage) fn source_usable(&self, db: &Connection, meeting: &str) -> bool {
+        if self.0.contains(meeting.as_bytes()) {
+            return require_source(db, meeting).is_ok();
+        }
+        super::super::salvage_schema::meeting(db, meeting).is_ok_and(|record| {
+            record.is_none_or(|record| record.audio_unavailable.is_none() && !record.audio_deleted)
+        })
+    }
+}
+
 pub(in crate::storage) fn source_deleted(db: &Connection, meeting: &str) -> Result<bool, String> {
     if super::super::salvage_schema::meeting(db, meeting)?
         .is_some_and(|record| record.audio_deleted)

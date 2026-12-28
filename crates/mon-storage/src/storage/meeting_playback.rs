@@ -81,13 +81,16 @@ impl Storage {
             .lock()
             .map_err(|_| "DBロックを取得できません")?;
         let durations = super::meeting_audio::stored_durations(&db)?;
+        // 削除の記録を読めないときは、どの会議の音声も使えるとはみなさない。
+        let claimed = super::deletion::audio::Claimed::read(&db).ok();
         Ok(meetings
             .into_iter()
             .map(|meeting| {
-                let audio_duration_us = durations
-                    .get(&meeting.id)
-                    .copied()
-                    .filter(|_| super::deletion::audio::require_source(&db, &meeting.id).is_ok());
+                let audio_duration_us = durations.get(&meeting.id).copied().filter(|_| {
+                    claimed
+                        .as_ref()
+                        .is_some_and(|claimed| claimed.source_usable(&db, &meeting.id))
+                });
                 MeetingListItem {
                     meeting,
                     audio_duration_us,

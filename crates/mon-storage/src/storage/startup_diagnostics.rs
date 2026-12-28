@@ -101,6 +101,13 @@ impl Storage {
             .map_err(|_| "DBロックを取得できません")?;
         protected_diagnostics(&db, &mut items)?;
         let sources = super::meeting_audio::availability::Source::ready(&db)?;
+        // 保存先とDBの実体は一覧につき1回だけ照合し、会議ごとには音声ファイルだけを見る。
+        // 照合で開くハンドルが削除と重ならないよう、DBのロックの中で行う。
+        let root = if sources.is_empty() {
+            Ok(())
+        } else {
+            self.managed_anchor.verify()
+        };
         drop(db);
         let protected = items
             .iter()
@@ -134,8 +141,13 @@ impl Storage {
                     continue;
                 }
             };
-            if let super::meeting_audio::availability::Observation::Unavailable(issue) =
-                source.inspect_with_scopes(self, &mut pending_audio)?
+            let observation = match &root {
+                Ok(()) => source.inspect_listed(self, &mut pending_audio)?,
+                Err(error) => super::meeting_audio::availability::Observation::Unavailable(
+                    super::meeting_audio::availability::Issue::Unreadable(error.clone()),
+                ),
+            };
+            if let super::meeting_audio::availability::Observation::Unavailable(issue) = observation
             {
                 audio_issues.push(diagnostic(
                     Some(&source.meeting),

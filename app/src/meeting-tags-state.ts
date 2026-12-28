@@ -55,6 +55,8 @@ const listeners = new Set<() => void>();
 let readEpoch = 0;
 
 function publish(next: MeetingTagsSnapshot) {
+  // 一覧を読み直すたびに呼ばれる。内容が同じなら画面へ知らせない。
+  if (JSON.stringify(next) === JSON.stringify(snapshot)) return;
   snapshot = next;
   for (const listener of listeners) listener();
 }

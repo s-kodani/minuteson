@@ -8,6 +8,10 @@ let activeClose: (() => void) | null = null;
 export function RowMenu({ label, text, disabled, onOpenChange, children }: { label: string; text?: string; disabled?: boolean; onOpenChange?: (open: boolean) => void; children: ReactNode }) {
   const id = useId(), trigger = useRef<HTMLButtonElement>(null), popup = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+  // 一覧では行の数だけメニューがあるので、一度も開いていないメニューの中身は作らない。
+  // 閉じた後は残し、項目からのフォーカスの戻り先や、項目が持つ状態を変えない。
+  const [opened, setOpened] = useState(false);
+  if (open && !opened) setOpened(true);
   const openChange = useRef(onOpenChange);
   openChange.current = onOpenChange;
   const close = (restore = false) => {
@@ -84,7 +88,7 @@ export function RowMenu({ label, text, disabled, onOpenChange, children }: { lab
     }} onClick={event => {
       const button = event.target instanceof Element ? event.target.closest("button") : null;
       if (button && !button.disabled && !button.hasAttribute("data-row-menu-keep-open")) close();
-    }} data-row-menu-trigger={id}>{children}</div>
+    }} data-row-menu-trigger={id}>{(open || opened) && children}</div>
   </div>;
 }
 /** A confirmation returns to the stable ellipsis, not its now-hidden item. */
