@@ -39,7 +39,7 @@ const downloads = new Map<string, DownloadReceipt>();
 const automaticMergeChoices = [{value:500,label:"従来（分けやすい）"},{value:900,label:"ややまとめる"},{value:1100,label:"まとめる"},{value:1300,label:"強くまとめる"},{value:1500,label:"さらに強くまとめる"}];
 const engines = [{ engine: "asr", label: "文字起こし" }, { engine: "sherpa-onnx", label: "話者分離" }, { engine: "llama.cpp", label: "議事録生成" }];
 const recommendedModelIds = new Set([
-  "reazonspeech-k2-v2-fp32",
+  "haas-ja-v15-int8",
   "nemo-speech-031-nemotron3-diar-q8-titanet-small",
   "llama-b11960-gemma4-e4b-it-q4km",
 ]);

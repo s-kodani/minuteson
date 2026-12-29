@@ -6,7 +6,7 @@
     ["議事録生成", ["llama-b11533-qwen3-8b-q4km", "llama-b11533-qwen3-4b-q4km", "llama-b11533-qwen35-4b-q4km", "llama-b11533-qwen35-9b-q4km", "llama-b11960-gemma4-e4b-it-q4km", "llama-b11960-gemma4-e2b-it-q4km"]],
   ];
   const recommended = {
-    "reazonspeech-k2-v2-fp32": "ReazonSpeech-k2-v2（FP32）",
+    "haas-ja-v15-int8": "Haas-ja-v1.5",
     "nemo-speech-031-nemotron3-diar-q8-titanet-small": "Nemotron 3 Diarization + TitaNet small",
     "llama-b11960-gemma4-e4b-it-q4km": "Gemma 4 E4B IT · Q4_K_M",
   };
