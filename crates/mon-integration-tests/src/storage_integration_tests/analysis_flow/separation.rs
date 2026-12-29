@@ -56,31 +56,47 @@ fn names(s: &Storage, meeting: &str) -> Vec<String> {
         .collect()
 }
 
+/// 古い文字起こしの中身が残っているときと、消した後の両方で確かめる。
+fn with_and_without_old_contents(check: impl Fn(&dyn Fn(&Storage))) {
+    check(&|_| {});
+    check(&|s| {
+        assert!(super::superseded::clean(s) > 0);
+    });
+}
+
 #[test]
 fn manual_speaker_on_an_unseparated_meeting_survives_separation_and_rerun() {
-    let root = tempfile::tempdir().unwrap();
-    let (s, m) = fixture(root.path());
-    transcribe_meeting(&s, &m);
-    assign(&s, &m, Some("佐藤"), None);
-    // 手で設定しただけの会議は、話者分離を反映していない。
-    assert!(!separated(&s, &m));
-    separate_meeting(&s, &m);
-    assert_eq!(names(&s, &m), ["佐藤"]);
-    assert!(separated(&s, &m));
-    separate_meeting(&s, &m);
-    assert_eq!(names(&s, &m), ["佐藤"]);
+    with_and_without_old_contents(|clean| {
+        let root = tempfile::tempdir().unwrap();
+        let (s, m) = fixture(root.path());
+        transcribe_meeting(&s, &m);
+        assign(&s, &m, Some("佐藤"), None);
+        // 手で設定しただけの会議は、話者分離を反映していない。
+        assert!(!separated(&s, &m));
+        separate_meeting(&s, &m);
+        clean(&s);
+        assert_eq!(names(&s, &m), ["佐藤"]);
+        assert!(separated(&s, &m));
+        separate_meeting(&s, &m);
+        clean(&s);
+        assert_eq!(names(&s, &m), ["佐藤"]);
+    });
 }
 
 #[test]
 fn explicit_unknown_stays_unknown_when_separation_runs_again() {
-    let root = tempfile::tempdir().unwrap();
-    let (s, m) = fixture(root.path());
-    transcribe_meeting(&s, &m);
-    separate_meeting(&s, &m);
-    assert_eq!(names(&s, &m), ["話者1"]);
-    assign(&s, &m, None, None);
-    separate_meeting(&s, &m);
-    assert!(names(&s, &m).is_empty());
+    with_and_without_old_contents(|clean| {
+        let root = tempfile::tempdir().unwrap();
+        let (s, m) = fixture(root.path());
+        transcribe_meeting(&s, &m);
+        separate_meeting(&s, &m);
+        clean(&s);
+        assert_eq!(names(&s, &m), ["話者1"]);
+        assign(&s, &m, None, None);
+        separate_meeting(&s, &m);
+        clean(&s);
+        assert!(names(&s, &m).is_empty());
+    });
 }
 
 #[test]
@@ -122,44 +138,47 @@ fn text_edits_saved_while_separating_receive_the_detected_speakers() {
 
 #[test]
 fn regeneration_reassigns_saved_speakers_without_running_diarization() {
-    let root = tempfile::tempdir().unwrap();
-    let (s, m) = fixture(root.path());
-    transcribe_meeting(&s, &m);
-    separate_meeting(&s, &m);
-    let before = s.load_current_analysis(&m).unwrap().unwrap();
-    let draft = s.create_transcript_draft(&m, &before.id).unwrap();
-    let mut payload = draft.payload.clone();
-    payload.speaker_names.push(SpeakerNameEdit {
-        speaker_id: before.speakers[0].id.clone(),
-        display_name: Some("鈴木".into()),
-    });
-    s.save_transcript_draft(&draft.id, draft.lock_version, payload)
-        .unwrap();
-    let request = Request {
-        meeting_id: m.clone(),
-        operation_id: Uuid::new_v4().to_string(),
-        expected: s.regeneration_admission(&m).unwrap(),
-    };
-    analysis_flow::regenerate(&s, &request, &never()).unwrap();
-    advance(&s);
-    transcribe(&s);
-    advance(&s);
-    publish(&s, &s.ready_analysis_flows().unwrap()[0])
-        .unwrap()
-        .published_for_test()
-        .unwrap();
-    let view = s.load_current_analysis(&m).unwrap().unwrap();
-    assert_ne!(view.id, before.id);
-    assert_eq!(names(&s, &m), ["鈴木"]);
-    assert!(separated(&s, &m));
-    assert_eq!(
-        s.list_jobs(&m)
+    with_and_without_old_contents(|clean| {
+        let root = tempfile::tempdir().unwrap();
+        let (s, m) = fixture(root.path());
+        transcribe_meeting(&s, &m);
+        separate_meeting(&s, &m);
+        clean(&s);
+        let before = s.load_current_analysis(&m).unwrap().unwrap();
+        let draft = s.create_transcript_draft(&m, &before.id).unwrap();
+        let mut payload = draft.payload.clone();
+        payload.speaker_names.push(SpeakerNameEdit {
+            speaker_id: before.speakers[0].id.clone(),
+            display_name: Some("鈴木".into()),
+        });
+        s.save_transcript_draft(&draft.id, draft.lock_version, payload)
+            .unwrap();
+        let request = Request {
+            meeting_id: m.clone(),
+            operation_id: Uuid::new_v4().to_string(),
+            expected: s.regeneration_admission(&m).unwrap(),
+        };
+        analysis_flow::regenerate(&s, &request, &never()).unwrap();
+        advance(&s);
+        transcribe(&s);
+        advance(&s);
+        publish(&s, &s.ready_analysis_flows().unwrap()[0])
             .unwrap()
-            .iter()
-            .filter(|j| j.kind == "diarization")
-            .count(),
-        1
-    );
+            .published_for_test()
+            .unwrap();
+        let view = s.load_current_analysis(&m).unwrap().unwrap();
+        assert_ne!(view.id, before.id);
+        assert_eq!(names(&s, &m), ["鈴木"]);
+        assert!(separated(&s, &m));
+        assert_eq!(
+            s.list_jobs(&m)
+                .unwrap()
+                .iter()
+                .filter(|j| j.kind == "diarization")
+                .count(),
+            1
+        );
+    });
 }
 
 /// 発言の本文と、その話者のラベルか名前。
@@ -208,43 +227,47 @@ fn two_speaker_fixture(root: &Path) -> (Storage, String) {
 
 #[test]
 fn an_utterance_is_split_where_the_speaker_changes_and_stays_split_after_regeneration() {
-    let root = tempfile::tempdir().unwrap();
-    let (s, m) = two_speaker_fixture(root.path());
-    let text = transcribe_meeting(&s, &m);
-    // 時刻のない文字起こし（以前の版の会議）は、1つの発言のまま2人を付ける。
-    let whole = s.load_current_analysis(&m).unwrap().unwrap();
-    assert_eq!(whole.utterances.len(), 1);
-    let flow = run_separation(&s, &m, None);
-    publish(&s, &flow).unwrap().published_for_test().unwrap();
-    assert_eq!(lines(&s, &m), [line("点検日です", &["話者1", "話者2"])]);
+    with_and_without_old_contents(|clean| {
+        let root = tempfile::tempdir().unwrap();
+        let (s, m) = two_speaker_fixture(root.path());
+        let text = transcribe_meeting(&s, &m);
+        // 時刻のない文字起こし（以前の版の会議）は、1つの発言のまま2人を付ける。
+        let whole = s.load_current_analysis(&m).unwrap().unwrap();
+        assert_eq!(whole.utterances.len(), 1);
+        let flow = run_separation(&s, &m, None);
+        publish(&s, &flow).unwrap().published_for_test().unwrap();
+        clean(&s);
+        assert_eq!(lines(&s, &m), [line("点検日です", &["話者1", "話者2"])]);
 
-    // 時刻のある文字起こしは、話者の交代で分ける。
-    let regenerate = || {
-        let request = Request {
-            meeting_id: m.clone(),
-            operation_id: Uuid::new_v4().to_string(),
-            expected: s.regeneration_admission(&m).unwrap(),
+        // 時刻のある文字起こしは、話者の交代で分ける。
+        let regenerate = || {
+            let request = Request {
+                meeting_id: m.clone(),
+                operation_id: Uuid::new_v4().to_string(),
+                expected: s.regeneration_admission(&m).unwrap(),
+            };
+            analysis_flow::regenerate(&s, &request, &never()).unwrap();
+            advance(&s);
+            let output = transcribe(&s);
+            database::set_char_times(&s, &output);
+            advance(&s);
+            publish(&s, &s.ready_analysis_flows().unwrap()[0])
+                .unwrap()
+                .published_for_test()
+                .unwrap();
         };
-        analysis_flow::regenerate(&s, &request, &never()).unwrap();
-        advance(&s);
-        let output = transcribe(&s);
-        database::set_char_times(&s, &output);
-        advance(&s);
-        publish(&s, &s.ready_analysis_flows().unwrap()[0])
-            .unwrap()
-            .published_for_test()
-            .unwrap();
-    };
-    let split = [line("点検日", &["話者1"]), line("です", &["話者2"])];
-    // 再生成は、保存済みの話者の区間で分ける。
-    regenerate();
-    assert_ne!(s.load_current_analysis(&m).unwrap().unwrap().id, text);
-    assert_eq!(lines(&s, &m), split);
-    // 話者分離のやり直しでも、分けた発言の話者は1人ずつ。
-    separate_meeting(&s, &m);
-    assert_eq!(lines(&s, &m), split);
-    let view = s.load_current_analysis(&m).unwrap().unwrap();
-    assert_eq!(view.utterances[0].end_us, view.utterances[1].start_us);
+        let split = [line("点検日", &["話者1"]), line("です", &["話者2"])];
+        // 再生成は、保存済みの話者の区間で分ける。
+        regenerate();
+        clean(&s);
+        assert_ne!(s.load_current_analysis(&m).unwrap().unwrap().id, text);
+        assert_eq!(lines(&s, &m), split);
+        // 話者分離のやり直しでも、分けた発言の話者は1人ずつ。
+        separate_meeting(&s, &m);
+        assert_eq!(lines(&s, &m), split);
+        let view = s.load_current_analysis(&m).unwrap().unwrap();
+        assert_eq!(view.utterances[0].end_us, view.utterances[1].start_us);
+    });
 }
 
 #[test]

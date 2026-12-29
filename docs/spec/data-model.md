@@ -96,6 +96,7 @@ erDiagram
     meetings ||..o{ analysis_revisions : "meeting_id"
     analysis_revisions ||..o{ speakers : "analysis_revision_id"
     analysis_revisions ||..o{ utterances : "analysis_revision_id"
+    analysis_revisions ||..o| analysis_content_removals : "analysis_id"
     utterances ||--o{ utterance_speakers : "utterance_id"
     speakers ||--o{ utterance_speakers : "speaker_id"
     meetings ||..o{ working_drafts : "meeting_id"
@@ -125,6 +126,12 @@ erDiagram
         TEXT effective_text
         BLOB char_times
     }
+    analysis_content_removals {
+        TEXT analysis_id PK,FK
+        INTEGER speakers_separated
+        TEXT manual_lineages_json
+        INTEGER removed_at
+    }
     utterance_speakers {
         TEXT utterance_id PK,FK
         TEXT speaker_id PK,FK
@@ -147,7 +154,7 @@ erDiagram
     }
 ```
 
-解析版は発言と話者を保持し、`utterance_speakers`で一つの発言に複数話者を割り当てます。会議の`current_analysis_id`が現在版を指し、手動編集中の内容は`working_drafts`に会議ごとに1件保存します。発言は元のトラックも参照します。
+解析版は発言と話者を保持し、`utterance_speakers`で一つの発言に複数話者を割り当てます。会議の`current_analysis_id`が現在版を指し、手動編集中の内容は`working_drafts`に会議ごとに1件保存します。発言は元のトラックも参照します。最新ではなくなった解析版は中身を消し、`analysis_content_removals`に記録します（[最新の文字起こしだけを残す](storage.md#最新の文字起こしだけを残す)）。
 
 現在の議事録の正本は会議ごとに最大1件の`minutes_markdown`です。[議事録仕様](minutes.md)を参照してください。
 

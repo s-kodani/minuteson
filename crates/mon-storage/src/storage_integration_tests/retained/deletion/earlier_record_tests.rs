@@ -426,7 +426,7 @@ fn update_from_schema_44(storage: &mut Storage) {
     {
         let db = rusqlite::Connection::open(root.join("meetings.sqlite3")).unwrap();
         let layout = schema_47::current_layout(&db).unwrap();
-        schema_47::drop_char_times(&db);
+        schema_47::drop_schema_47(&db);
         db.execute_batch("PRAGMA legacy_alter_table=ON").unwrap();
         schema_45::replace_flow_table(&db, &schema_44::current_sql(layout), layout).unwrap();
         db.execute(

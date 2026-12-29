@@ -201,6 +201,15 @@ impl AnalysisController {
                     if controller.wake_pending() == Some(true) {
                         continue;
                     }
+                    // 待っている処理がないときだけ、最新ではない文字起こしの中身を消す。
+                    // 新しい処理が入ったら途中でやめ、次に空いたときに続ける。
+                    let stopping = || stopping() || controller.wake_pending() == Some(true);
+                    if let Err(error) = app
+                        .state::<Storage>()
+                        .remove_superseded_transcripts(&stopping)
+                    {
+                        crate::internal_logs::report_error("superseded_transcripts", &error);
+                    }
                     return;
                 }
                 Err(error) => {

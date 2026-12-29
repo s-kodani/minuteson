@@ -791,6 +791,9 @@ pub(super) fn read_snapshot(
     input_hash: &str,
 ) -> Result<MinutesInput, String> {
     let (hash,source,source_hash,draft,working,title,created_at,started_at,config): (String,String,String,Option<String>,String,String,i64,Option<i64>,String) = tx.query_row("SELECT a.content_hash,s.source_analysis_id,s.source_content_hash,s.source_draft_json,s.working_content_hash,s.meeting_title,s.meeting_created_at,s.meeting_started_at_utc_ms,a.config_json FROM analysis_input_snapshots s JOIN analysis_revisions a ON a.id = s.analysis_id AND a.meeting_id = s.meeting_id WHERE a.id = ?1 AND a.meeting_id = ?2 AND a.publication_state = 'internal_snapshot'", params![id,meeting_id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?))).optional().map_err(|e| e.to_string())?.ok_or("議事録の固定入力スナップショットがありません")?;
+    if super::superseded_transcripts::removed(tx, id)? {
+        return Err("この処理で使った文字起こしは、新しい文字起こしに置き換わったため残っていません。もう一度実行してください".into());
+    }
     if hash != input_hash || super::revisions::analysis_content_hash(tx, id)? != hash {
         return Err("生成入力スナップショットが変更されています".into());
     }

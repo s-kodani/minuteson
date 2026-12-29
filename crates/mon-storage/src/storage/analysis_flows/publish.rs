@@ -16,6 +16,7 @@ pub(in crate::storage) fn speakers_separated(
         "SELECT EXISTS(SELECT 1 FROM analysis_revisions a
          WHERE a.meeting_id=?1 AND a.publication_state='committed' AND (
            COALESCE(json_extract(a.config_json,'$.diarization'),'pending')!='pending'
+           OR EXISTS(SELECT 1 FROM analysis_content_removals r WHERE r.analysis_id=a.id AND r.speakers_separated=1)
            OR EXISTS(SELECT 1 FROM speaker_segments s WHERE s.analysis_revision_id=a.id)
            OR EXISTS(SELECT 1 FROM utterance_speakers u
                      WHERE u.analysis_revision_id=a.id AND u.assignment_source='inferred')))",

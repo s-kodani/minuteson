@@ -732,7 +732,9 @@ pub(in crate::storage) fn verify_notification_output(
             |r| r.get(0),
         )
         .map_err(|e| e.to_string())?;
-    if stored != super::revisions::analysis_content_hash(tx, id)? {
+    if !super::superseded_transcripts::removed(tx, id)?
+        && stored != super::revisions::analysis_content_hash(tx, id)?
+    {
         return Err("話者補完の保存版の内容が変わっています".into());
     }
     Ok(())

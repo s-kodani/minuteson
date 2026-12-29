@@ -565,9 +565,10 @@ fn closed_scope(
             if child == "salvage_meetings" && parent == "meetings" && action == "CASCADE" {
                 continue;
             }
-            // 解析リビジョンに従属する診断は同じ範囲の行として自動削除する。
+            // 解析リビジョンに従属する診断と、中身を消した記録は同じ範囲の行として自動削除する。
             // 削除v1の既存マニフェストはそのまま照合できる。
-            if child == crate::storage::schema_41::TABLE
+            if (child == crate::storage::schema_41::TABLE
+                || child == crate::storage::schema_47::REMOVALS_TABLE)
                 && parent == "analysis_revisions"
                 && action == "CASCADE"
             {
