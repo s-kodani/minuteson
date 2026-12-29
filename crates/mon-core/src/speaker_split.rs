@@ -40,12 +40,26 @@ fn closing(c: char) -> bool {
     )
 }
 
+fn ends_sentence(c: char) -> bool {
+    matches!(c, '。' | '！' | '？' | '!' | '?' | '.')
+}
+
+/// 話者の交代。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Change {
+    /// 前の話者が話し終えた時刻と、次の話者が話し始めた時刻の中間。
+    at_us: i64,
+    /// 2人が重なって話した範囲（次の話者の開始から前の話者の終了まで）。
+    overlap: Option<(i64, i64)>,
+}
+
 /// 発言の範囲 `[start_us, end_us)` で話者が交代する時刻を求める。
 ///
 /// 1人だけが話している時間をつないで話者の順番を作り、[`MIN_TURN_US`] 未満の話者を除く。
-/// 交代の時刻は、前の話者が1人で話し終えた時刻と次の話者が1人で話し始めた時刻の中間。
+/// 交代の時刻は、前の話者が話し終えた時刻と次の話者が話し始めた時刻の中間。この2人の
+/// 区間だけで決め、同時に話している3人目の区間では動かさない。
 /// ほかの人の話に重なっただけの話者では分けない。
-fn changes<K: Ord + Clone>(turns: &[(K, i64, i64)], start_us: i64, end_us: i64) -> Vec<i64> {
+fn changes<K: Ord + Clone>(turns: &[(K, i64, i64)], start_us: i64, end_us: i64) -> Vec<Change> {
     let clipped: Vec<_> = turns
         .iter()
         .map(|(speaker, start, end)| (speaker, *start.max(&start_us), *end.min(&end_us)))
@@ -89,7 +103,22 @@ fn changes<K: Ord + Clone>(turns: &[(K, i64, i64)], start_us: i64, end_us: i64) 
         .collect();
     long.windows(2)
         .filter(|pair| pair[0].0 != pair[1].0)
-        .map(|pair| pair[0].2 + (pair[1].1 - pair[0].2) / 2)
+        .map(|pair| {
+            // 前の話者が1人で話し終えてから、次の話者が1人で話し始めるまでの間を見る。
+            let ((previous, _, from), (next, to, _)) = (pair[0], pair[1]);
+            let near: Vec<_> = clipped
+                .iter()
+                .filter(|(_, start, end)| *start <= to && *end >= from)
+                .collect();
+            let ended = near.iter().filter(|turn| turn.0 == previous);
+            let ended = ended.map(|turn| turn.2.min(to)).max().unwrap_or(from);
+            let began = near.iter().filter(|turn| turn.0 == next);
+            let began = began.map(|turn| turn.1.max(from)).min().unwrap_or(to);
+            Change {
+                at_us: ended + (began - ended) / 2,
+                overlap: (began < ended).then_some((began, ended)),
+            }
+        })
         .collect()
 }
 
@@ -110,6 +139,9 @@ const SNAP_LETTERS: usize = 6;
 const SNAP_US: i64 = 300_000;
 
 /// 話者の交代 `turns`（話者・開始・終了）で発言を分ける。分けないときは空を返す。
+///
+/// 2人が重なって話している間は、どの文字がどちらの言葉かを時刻だけでは決められない。
+/// 重なりの中に文の終わりがあれば、そこで分ける。
 pub fn split<K: Ord + Clone>(
     text: &str,
     times: &CharTimes,
@@ -141,8 +173,35 @@ pub fn split<K: Ord + Clone>(
             && word_edge(letters[at].1)
     };
     let (offset, snap) = correction(times.source());
+    // 重なりの中にある文の終わりのうち、中間に最も近い位置と、次の文が始まる時刻。
+    let sentence_end = |change: &Change| {
+        let (began, ended) = change.overlap?;
+        (1..count)
+            .filter(|&at| {
+                let (_, next, spaced) = letters[at];
+                let last = letters[..at]
+                    .iter()
+                    .rev()
+                    .map(|letter| letter.1)
+                    .take_while(|c| closing(*c))
+                    .find(|c| ends_sentence(*c));
+                // 数字や略語の中の「.」は文の終わりではない。
+                !closing(next) && last.is_some_and(|c| c != '.' || spaced)
+            })
+            // 文の終わりから次の文の始まりまでの間が、重なりにかかっていればよい。
+            .filter(|&at| times_us[at] - offset >= began && times_us[at - 1] - offset <= ended)
+            .map(|at| (at, (times_us[at] - offset).min(ended)))
+            .min_by_key(|(_, time)| (time - change.at_us).abs())
+    };
     let mut cuts: Vec<(usize, i64)> = Vec::new();
     for change in changes(turns, start_us, end_us) {
+        if let Some((at, time)) = sentence_end(&change) {
+            if at > cuts.last().map_or(0, |cut| cut.0) {
+                cuts.push((at, time));
+            }
+            continue;
+        }
+        let change = change.at_us;
         let target = change + offset;
         let mut at = times_us.partition_point(|time| *time < target);
         if snap && at > 0 && at < count {
@@ -237,7 +296,10 @@ mod tests {
 
     #[test]
     fn brief_and_overlapped_speakers_do_not_split() {
-        let changes = |turns: &[(&str, i64, i64)]| changes(turns, 0, 10 * S);
+        let changes = |turns: &[(&str, i64, i64)]| -> Vec<i64> {
+            let changes = changes(turns, 0, 10 * S);
+            changes.iter().map(|change| change.at_us).collect()
+        };
         // 0.9秒の相づち。1.0秒なら前後で分ける。
         assert!(changes(&[
             ("a", 0, 4 * S),
@@ -265,9 +327,101 @@ mod tests {
             ]),
             [4_500_000]
         );
+        // 3人目が次の話者に重なっていても、交代する2人の区間だけで決める。
+        assert_eq!(
+            changes(&[
+                ("a", 0, 2_200_000),
+                ("b", 2 * S, 6 * S),
+                ("c", 2_100_000, 3_500_000)
+            ]),
+            [2_100_000]
+        );
+        // 3人目が前の話者に重なっているとき。
+        assert_eq!(
+            changes(&[
+                ("a", 0, 4 * S),
+                ("c", 2 * S, 4 * S),
+                ("b", 4_400_000, 8 * S)
+            ]),
+            [4_200_000]
+        );
         // 同じ話者の区間が分かれていても、交代ではない。
         assert!(changes(&[("a", 0, 4 * S), ("a", 5 * S, 10 * S)]).is_empty());
         assert!(changes(&[]).is_empty());
+    }
+
+    #[test]
+    fn overlapping_speakers_are_split_at_the_end_of_a_sentence() {
+        let overlap = [("a", 0, 6 * S), ("b", 3 * S, 9 * S)];
+        let split_at = |source, text: &str, turns: &[(&str, i64, i64)]| {
+            let parts = split(text, &even(source, text, S / 2), turns, 0, 9 * S);
+            let parts = parts
+                .iter()
+                .map(|p| (text[p.text.clone()].to_owned(), p.end_us));
+            parts.collect::<Vec<_>>()
+        };
+        let expect = |parts: &[(&str, i64)]| -> Vec<(String, i64)> {
+            parts
+                .iter()
+                .map(|(text, end)| ((*text).to_owned(), *end))
+                .collect()
+        };
+        // 重なりは3～6秒。中間の4.5秒ではなく、文の終わりで分け、時刻もそこに合わせる。
+        assert_eq!(
+            split_at(
+                TimeSource::SenseVoice,
+                "いただいて。あ、いえありがとう",
+                &overlap
+            ),
+            expect(&[("いただいて。", 3 * S), ("あ、いえありがとう", 9 * S)])
+        );
+        assert_eq!(
+            split_at(
+                TimeSource::Haas,
+                "いただいてた。あ、いえありがとう",
+                &overlap
+            ),
+            expect(&[("いただいてた。", 3_400_000), ("あ、いえありがとう", 9 * S)])
+        );
+        // 文の終わりが2つあれば、中間に近いほう。閉じ括弧は前に残す。
+        assert_eq!(
+            split_at(
+                TimeSource::SenseVoice,
+                "「いただいて。」はい。ありがとう",
+                &overlap
+            ),
+            expect(&[("「いただいて。」", 4 * S), ("はい。ありがとう", 9 * S)])
+        );
+        // 文の終わりが重なりの中にあれば、次の文が重なりの後に始まってもよい。
+        assert_eq!(
+            split_at(
+                TimeSource::SenseVoice,
+                "ではありがとう。あ、ごめんなさい",
+                &[("a", 0, 3_800_000), ("b", 1_500_000, 9 * S)]
+            ),
+            expect(&[("ではありがとう。", 3_800_000), ("あ、ごめんなさい", 9 * S)])
+        );
+        // 重なりの外の文の終わり、読点、数字の中の点では動かさない。
+        for text in [
+            "はい。いただいて、ありがとうござ",
+            "あいうえおか3.5かきくけこさし",
+        ] {
+            assert_eq!(
+                split_at(TimeSource::SenseVoice, text, &overlap)[0].1,
+                4_500_000
+            );
+        }
+        // 重なっていなければ、間の中間のまま。
+        let gap = [("a", 0, 3 * S), ("b", 6 * S, 9 * S)];
+        assert_eq!(
+            split_at(
+                TimeSource::SenseVoice,
+                "いただいて。あ、いえありがとう",
+                &gap
+            )[0]
+            .1,
+            4_500_000
+        );
     }
 
     #[test]

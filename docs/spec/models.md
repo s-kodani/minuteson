@@ -101,7 +101,7 @@ FunAudioLLMのSenseVoice Smallを、sherpa-onnxの常駐ワーカーでCPU実行
 
 ### Haas-ja-v1.5
 
-Third IntelligenceのHaas-ja-v1.5を、sherpa-onnxの常駐ワーカーでCPU実行する日本語専用の文字起こしモデルです。Windows x64とmacOS Apple Siliconで同じ機能を提供します。
+Third IntelligenceのHaas-ja-v1.5を、sherpa-onnxの常駐ワーカーでCPU実行する日本語専用の文字起こしモデルです。Windows x64とmacOS Apple Siliconで同じ機能を提供します。日本語の公開データの比較で誤り率がReazonSpeechの軽量版とSenseVoice Smallの約半分だったため、モデル準備画面で【おすすめ】と表示します。おすすめは選択肢の表示だけに使い、使用中のモデルは自動で変えません。英語の会議には、ほかのモデルを選びます。
 
 | 項目 | 内容 |
 | --- | --- |
