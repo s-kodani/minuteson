@@ -139,7 +139,15 @@ impl<'a> NotificationCheck<'a> {
             .output_analysis_id
             .as_deref()
             .ok_or("保存結果の解析版がありません")?;
-        let computed = crate::storage::revisions::analysis_content_hash(transaction, id)?;
+        // 新しい文字起こしに置き換わって中身を消した結果は、保存した値だけを使う。
+        let computed = if crate::storage::superseded_transcripts::removed(transaction, id)? {
+            None
+        } else {
+            Some(crate::storage::revisions::analysis_content_hash(
+                transaction,
+                id,
+            )?)
+        };
         let (content_hash, publication_state): (String, String) = transaction
             .query_row(
                 "SELECT content_hash, publication_state FROM analysis_revisions WHERE id=?1 AND meeting_id=?2 AND publication_state IN ('candidate','committed')",
@@ -149,7 +157,7 @@ impl<'a> NotificationCheck<'a> {
             .optional()
             .map_err(|e| e.to_string())?
             .ok_or("ジョブと保存結果の会議または公開状態が一致しません")?;
-        if !valid_hash(&content_hash) || content_hash != computed {
+        if !valid_hash(&content_hash) || computed.is_some_and(|computed| computed != content_hash) {
             return Err("保存結果の内容が変更されています。成功通知を保留します".into());
         }
         let count: i64 = transaction.query_row(

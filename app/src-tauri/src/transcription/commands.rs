@@ -146,7 +146,12 @@ pub(crate) async fn consolidate_transcript(
     let result: Result<storage::transcript_consolidation::Reply, String> = async move {
         let app = minutes_app(&window)?;
         tauri::async_runtime::spawn_blocking(move || {
-            app.state::<Storage>().consolidate_transcript(&request)
+            let result = app.state::<Storage>().consolidate_transcript(&request);
+            // 置き換わった文字起こしの中身を、裏で消す。
+            if result.as_ref().is_ok_and(|reply| reply.changed) {
+                let _ = AnalysisController::kick(&app);
+            }
+            result
         })
         .await
         .map_err(|e| e.to_string())?

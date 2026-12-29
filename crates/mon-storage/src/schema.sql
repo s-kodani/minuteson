@@ -2,6 +2,13 @@
 
 CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, checksum TEXT NOT NULL, applied_at INTEGER NOT NULL);
 
+CREATE TABLE analysis_content_removals (
+    analysis_id TEXT PRIMARY KEY NOT NULL REFERENCES analysis_revisions(id) ON DELETE CASCADE,
+    speakers_separated INTEGER NOT NULL CHECK(speakers_separated IN (0,1)),
+    manual_lineages_json TEXT NOT NULL CHECK(json_valid(manual_lineages_json)),
+    removed_at INTEGER NOT NULL
+);
+
 CREATE TABLE analysis_flows (
     id TEXT PRIMARY KEY,
     meeting_id TEXT NOT NULL UNIQUE REFERENCES meetings(id),

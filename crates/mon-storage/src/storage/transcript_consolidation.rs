@@ -358,7 +358,9 @@ impl Storage {
                 .map(serde_json::from_value::<Provenance>)
                 .transpose()
                 .map_err(|e| e.to_string())?;
-            if parent.as_deref() == Some(request.analysis_id.as_str())
+            // 元の文字起こしの中身を消した後は、話者の対応を返せない。
+            if !super::superseded_transcripts::removed(&tx, &request.analysis_id)?
+                && parent.as_deref() == Some(request.analysis_id.as_str())
                 && hash.as_deref() == Some(request.expected_content_hash.as_str())
                 && receipt.is_some_and(|p| {
                     p.operation_id == request.operation_id

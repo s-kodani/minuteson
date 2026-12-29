@@ -167,13 +167,15 @@ impl Storage {
         let lineages = lineage_map(&tx, "utterances", &source.id)?;
         let mut manual_lineages =
             super::speaker_assignment_update::manual_lineages(&tx, &source.id)?;
+        let fixed_lineages = super::superseded_transcripts::fixed_manual_lineages(&tx, &source.id)?;
         let edits: HashMap<_, _> = payload
             .utterances
             .iter()
             .map(|e| (&e.utterance_id, e))
             .collect();
         for utterance in &source.utterances {
-            let manual: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM utterance_speakers WHERE utterance_id=?1 AND analysis_revision_id=?2 AND assignment_source='manual') OR EXISTS(SELECT 1 FROM processing_jobs j JOIN diarization_manual_assignments d ON d.analysis_id=j.input_analysis_id JOIN utterances u ON u.id=d.utterance_id AND u.analysis_revision_id=d.analysis_id WHERE j.output_analysis_id=?2 AND j.kind='diarization' AND u.lineage_id=?3)",params![utterance.id,source.id,lineages[&utterance.id]],|r|r.get(0)).map_err(|e|e.to_string())?;
+            let manual: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM utterance_speakers WHERE utterance_id=?1 AND analysis_revision_id=?2 AND assignment_source='manual')",params![utterance.id,source.id],|r|r.get(0)).map_err(|e|e.to_string())?;
+            let manual = manual || fixed_lineages.contains(&lineages[&utterance.id]);
             // A text-only edit of an unknown ASR speaker does not prevent its
             // first inference. Changing an assignment (including to unknown)
             // does, and remains explicit through subsequent reanalyses.

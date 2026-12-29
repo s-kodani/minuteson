@@ -131,7 +131,7 @@ fn first_placement_schema39_and_41_validation_keeps_original_census_and_bytes() 
             "PRAGMA journal_mode=DELETE; PRAGMA foreign_keys=ON; DROP TRIGGER current_job_format; DROP TABLE meeting_tags; DROP TABLE tags;",
         )
         .unwrap();
-        crate::storage::schema_47::drop_char_times(&db);
+        crate::storage::schema_47::drop_schema_47(&db);
         db.execute_batch("PRAGMA legacy_alter_table=ON").unwrap();
         crate::storage::schema_45::replace_flow_table(&db, &sql, layout).unwrap();
         db.execute_batch("PRAGMA legacy_alter_table=OFF").unwrap();

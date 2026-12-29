@@ -279,3 +279,24 @@ pub fn set_char_times(storage: &Storage, analysis: &str) {
         db.execute_batch(&trigger).unwrap();
     });
 }
+
+/// 解析版のIDと、その中身（発言・話者・区間・手の割り当て・声の照合結果）の行数。
+#[cfg(any(unix, windows))]
+pub fn analysis_contents(storage: &Storage) -> Vec<(String, i64)> {
+    with_test_database(storage, |db| {
+        db.prepare(
+            "SELECT a.id,
+               (SELECT COUNT(*) FROM utterances WHERE analysis_revision_id=a.id)
+               +(SELECT COUNT(*) FROM speakers WHERE analysis_revision_id=a.id)
+               +(SELECT COUNT(*) FROM speaker_segments WHERE analysis_revision_id=a.id)
+               +(SELECT COUNT(*) FROM diarization_manual_assignments WHERE analysis_id=a.id)
+               +(SELECT COUNT(*) FROM voice_matches WHERE analysis_revision_id=a.id)
+             FROM analysis_revisions a ORDER BY a.rowid",
+        )
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+    })
+}

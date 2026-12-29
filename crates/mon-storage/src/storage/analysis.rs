@@ -336,7 +336,7 @@ impl Storage {
             .transaction_with_behavior(TransactionBehavior::Deferred)
             .map_err(|e| e.to_string())?;
         let head: Option<(String, String)> = transaction.query_row(
-            "SELECT a.id, a.content_hash FROM meetings m JOIN analysis_revisions a ON a.meeting_id = m.id WHERE m.id = ?1 AND ((?2 IS NULL AND a.id = m.current_analysis_id AND a.publication_state = 'committed') OR (?2 = a.id AND (a.publication_state = 'candidate' OR (a.publication_state = 'committed' AND a.id = m.current_analysis_id))))",
+            "SELECT a.id, a.content_hash FROM meetings m JOIN analysis_revisions a ON a.meeting_id = m.id WHERE m.id = ?1 AND ((?2 IS NULL AND a.id = m.current_analysis_id AND a.publication_state = 'committed') OR (?2 = a.id AND ((a.publication_state = 'candidate' AND NOT EXISTS(SELECT 1 FROM analysis_content_removals r WHERE r.analysis_id=a.id)) OR (a.publication_state = 'committed' AND a.id = m.current_analysis_id))))",
             params![meeting_id, revision_id], |row| Ok((row.get(0)?, row.get(1)?)),
         ).optional().map_err(|e| e.to_string())?;
         let Some((id, content_hash)) = head else {

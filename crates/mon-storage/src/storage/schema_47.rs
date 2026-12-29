@@ -1,11 +1,26 @@
-//! 現行の会議DB形式（schema 47）を判定する。発言に文字ごとの時刻の列を足す。
+//! 現行の会議DB形式（schema 47）を判定する。発言に文字ごとの時刻の列と、中身を消した
+//! 解析版の記録の表を足す。
 //!
 //! 時刻は、話者分離で発言を話者の交代の位置で分けるために使う（[`super::speaker_split`]）。
+//! 記録は、最新ではない文字起こしの中身を消すために使う（[`super::superseded_transcripts`]）。
 use super::{schema_40::Layout, schema_46, *};
 
 pub(super) const PREVIOUS_VERSION: usize = schema_46::SCHEMA_VERSION;
 /// `ALTER TABLE` が書く形のまま `schema.sql` に置く。移行したDBと新しいDBの定義が一致する。
 pub(super) const CHAR_TIMES_COLUMN: &str = ", char_times BLOB";
+/// 中身を消した解析版の記録の表。会議の削除では、解析版の行と一緒に消える。
+pub(super) const REMOVALS_TABLE: &str = "analysis_content_removals";
+const REMOVALS_BEGIN: &str = "CREATE TABLE analysis_content_removals (";
+const REMOVALS_END: &str = "\n);\n\n";
+
+/// schema 47 で足した表の定義だけ。
+pub(super) fn removals_sql() -> &'static str {
+    let sql = canonical_schema_sql();
+    let start = sql.find(REMOVALS_BEGIN).expect("記録の表の開始位置");
+    let end =
+        sql[start..].find(REMOVALS_END).expect("記録の表の終了位置") + start + REMOVALS_END.len();
+    &sql[start..end]
+}
 
 pub(super) fn checksum_for(layout: Layout) -> String {
     match layout {
@@ -73,8 +88,9 @@ pub(super) fn migrate(db: &mut Connection) -> Result<(), Box<dyn Error>> {
     let layout = schema_46::verify_46(&tx)?;
     // 保存済みの発言は書き換えない。時刻のない発言（NULL）は、話者分離で分けない。
     tx.execute_batch(&format!(
-        "ALTER TABLE utterances ADD COLUMN {}",
-        CHAR_TIMES_COLUMN.trim_start_matches(", ")
+        "ALTER TABLE utterances ADD COLUMN {};\n{}",
+        CHAR_TIMES_COLUMN.trim_start_matches(", "),
+        layout.with_line_endings(removals_sql())
     ))?;
     let updated = tx.execute(
         "UPDATE schema_migrations SET version=?1, checksum=?2, applied_at=?3 WHERE version=?4",
@@ -93,11 +109,14 @@ pub(super) fn migrate(db: &mut Connection) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// 試験用のDBを、以前の版の発言の表へ戻す。
+/// 試験用のDBを、schema 46 の定義へ戻す。
 #[cfg(test)]
-pub(super) fn drop_char_times(db: &Connection) {
-    db.execute_batch("ALTER TABLE utterances DROP COLUMN char_times")
-        .unwrap();
+pub(super) fn drop_schema_47(db: &Connection) {
+    db.execute_batch(
+        "ALTER TABLE utterances DROP COLUMN char_times;
+         DROP TABLE analysis_content_removals;",
+    )
+    .unwrap();
 }
 
 #[cfg(test)]
@@ -181,7 +200,7 @@ mod tests {
             assert!(schema_46::current_layout(&db).is_err());
             assert!(schema_46::verify_startup(&db).is_err());
             // 試験用に戻したDBは、以前の版の定義と一致する。
-            drop_char_times(&db);
+            drop_schema_47(&db);
             schema_41::verify_objects(&db, &schema_46::current_sql(layout)).unwrap();
         }
     }

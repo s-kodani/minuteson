@@ -86,6 +86,7 @@ pub(super) fn tables(db: &Connection) -> Result<Vec<Table>, String> {
                 "restore_identity_maps",
                 "maintenance_operations",
                 "maintenance_paths",
+                "analysis_content_removals",
                 "model_compatibility_checks",
                 "tags",
                 "meeting_tags",

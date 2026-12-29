@@ -536,6 +536,10 @@ fn validate_database_contents(
             check_cancelled(cancelled)?;
             let id: String = row.get(0).map_err(|e| e.to_string())?;
             let expected: String = row.get(1).map_err(|e| e.to_string())?;
+            // 最新ではない文字起こしは、中身を消した記録があれば照合しない。
+            if super::superseded_transcripts::removed(&tx, &id)? {
+                continue;
+            }
             let actual = super::revisions::analysis_content_hash(&tx, &id)?;
             if expected != actual {
                 return Err(format!("{kind}版の内容ハッシュが一致しません"));

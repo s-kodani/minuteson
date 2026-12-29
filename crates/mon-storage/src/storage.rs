@@ -72,6 +72,7 @@ pub mod speaker_completion;
 pub mod speaker_shares;
 mod speaker_split;
 pub mod startup_diagnostics;
+mod superseded_transcripts;
 #[cfg(all(test, target_os = "macos"))]
 #[path = "storage_integration_tests/swift_capture.rs"]
 mod swift_capture;

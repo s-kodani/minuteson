@@ -50,5 +50,5 @@ sources:
 ## 参照元
 
 - [話者の交代で発言を分ける](../spec/analysis.md#話者の交代で発言を分ける)
-- [schema 47 への移行](../spec/storage.md#schema-47-への移行文字ごとの時刻)
+- [schema 47 への移行](../spec/storage.md#schema-47-への移行文字ごとの時刻と中身を消した記録)
 - [ADR 0018 話者分離を操作したときだけ行う](0018-on-demand-speaker-separation.md)

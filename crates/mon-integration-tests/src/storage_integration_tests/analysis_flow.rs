@@ -17,6 +17,7 @@ mod follow_up_notification;
 mod legacy;
 pub(super) mod regeneration;
 mod separation;
+mod superseded;
 
 pub(super) fn fixture(root: &Path) -> (Storage, String) {
     let (s, m) = pending_fixture(root);
