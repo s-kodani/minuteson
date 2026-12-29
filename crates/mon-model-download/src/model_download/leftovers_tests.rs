@@ -51,7 +51,7 @@ fn only_the_copy_of_an_archive_carried_by_the_app_is_removed() {
     let intent = std::fs::read_to_string(directory.join(INTENT)).unwrap();
     std::fs::write(
         directory.join(INTENT),
-        intent.replace(ARCHIVE_URL, crate::model_download_recipe::BUNDLED_WINDOWS),
+        intent.replace(ARCHIVE_URL, mon_models::recipe::BUNDLED_WINDOWS),
     )
     .unwrap();
     assert_eq!(leftovers::remove(&root, &never).unwrap(), 1);
