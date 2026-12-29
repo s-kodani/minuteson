@@ -306,6 +306,8 @@ export function ModelInspectionPanel({ locked, recordingActive, refreshEpoch = 0
               break;
             }
             if (receipt?.operationId === recorded.operationId) break;
+            // An interrupted download is never resumed, and the app removes it when idle.
+            if (recorded.state === "incomplete") continue;
             const read = await assertDownloadReadback(await invoke("read_model_download", { token: crypto.randomUUID(), downloadId: recorded.operationId, expectedRecipeHash: option.review.recipeHash }), recorded.operationId, option.review.recipeHash);
             if (read.state === "complete" && read.receipt) {
               receipt = read.receipt; downloads.set(option.review.recipeHash, receipt); break;
@@ -395,8 +397,9 @@ export function ModelInspectionPanel({ locked, recordingActive, refreshEpoch = 0
       const catalog = assertDownloadCatalog(await invoke("get_model_download_catalog", { token: crypto.randomUUID() }));
       if (!catalog.supported) throw Error("この端末ではモデルの取得状態を確認できません。");
       // Failure before the private staging directory was created has no result
-      // to read. A present but malformed directory remains an error, not absent.
-      if (catalog.entries.some(item => item.operationId === value.token)) {
+      // to read, and an interrupted download is removed when the app is idle.
+      // A present but malformed directory remains an error, not absent.
+      if (catalog.entries.some(item => item.operationId === value.token && item.state !== "incomplete")) {
         const result = await assertDownloadReadback(await invoke("read_model_download", { token: crypto.randomUUID(), downloadId: value.token, expectedRecipeHash: value.option.review.recipeHash }), value.token, value.option.review.recipeHash);
         if (result.state === "complete" && result.receipt) downloads.set(value.option.review.recipeHash, result.receipt);
       }

@@ -15,7 +15,9 @@ mod installation;
 pub use installation::prepare_installed;
 #[cfg(windows)]
 pub use installation::windows_runtime_resources;
-pub use installation::{prepare, prepare_job, resolve, Snapshot};
+pub use installation::{
+    prepare, prepare_job, remove_unused, remove_unused_from, resolve, Snapshot,
+};
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 #[cfg(test)]

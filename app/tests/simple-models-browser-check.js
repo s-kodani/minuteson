@@ -129,10 +129,10 @@
   results.push("reopening settings automatically reconciles an uncertain operation without duplicating its download");
 
   await page.reload(); await select.waitFor(); await select.selectOption("official:synthetic-catalog");
-  await page.evaluate(async () => { const f = window.modelDownloadFixture, id = await f.seed(); f.operations.get(id).state = "incomplete"; });
+  await page.evaluate(async () => { const f = window.modelDownloadFixture, id = await f.seed(); f.operations.get(id).state = "incomplete"; f.readMissing = true; });
   await start(); await page.waitForFunction(() => window.modelDownloadFixture.profiles[0].components.length === 1);
-  check(await count("start_model_download") === 1 && await count("cancel_model_inspection") === 1 && await count("read_model_download") === 1, "persisted incomplete staging blocked explicit retry or escaped verification");
-  results.push("previous incomplete staging is fenced and verified, not adopted, before a fresh explicit download");
+  check(await count("start_model_download") === 1 && await count("cancel_model_inspection") === 1 && await count("read_model_download") === 0, "persisted incomplete staging blocked explicit retry, escaped its fence or was read after its removal");
+  results.push("previous incomplete staging is fenced and never read or adopted before a fresh explicit download");
 
   await page.reload(); await select.waitFor(); await select.selectOption("official:synthetic-catalog");
   await page.evaluate(() => { window.modelDownloadFixture.mode = "applyLost"; });

@@ -9,13 +9,13 @@ const BIN: &[u8] = b"synthetic diarization runtime";
 const EMBEDDING: &[u8] = b"synthetic shared embedding";
 const NORMAL: &[u8] = b"synthetic normal segmentation";
 const INT8: &[u8] = b"synthetic INT8 segmentation";
-const ARCHIVE_URL: &str = "https://fixture.invalid/shared-segmentation.tar";
+pub(super) const ARCHIVE_URL: &str = "https://fixture.invalid/shared-segmentation.tar";
 
 fn hash(bytes: &[u8]) -> String {
     mon_core::hash::sha256_hex(bytes)
 }
 
-fn archive() -> Vec<u8> {
+pub(super) fn archive() -> Vec<u8> {
     let mut result = Vec::new();
     for (name, bytes) in [("model.onnx", NORMAL), ("model.int8.onnx", INT8)] {
         let mut header = [0_u8; 512];
@@ -39,7 +39,7 @@ fn archive() -> Vec<u8> {
     result
 }
 
-fn recipe(int8: bool, archive: &[u8]) -> Recipe {
+pub(super) fn recipe(int8: bool, archive: &[u8]) -> Recipe {
     let segmentation = if int8 { INT8 } else { NORMAL };
     let files = [
         ("models/segmentation.onnx", Role::Segmentation, segmentation),
@@ -99,7 +99,7 @@ fn recipe(int8: bool, archive: &[u8]) -> Recipe {
     }
 }
 
-fn acquire(
+pub(super) fn acquire(
     root: &Path,
     operation: &str,
     recipe: &Recipe,
