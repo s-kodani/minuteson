@@ -1,6 +1,7 @@
 //! Persist continuous turns as ordinary utterances in a new immutable revision.
 use super::analysis::AnalysisUtterance;
 use super::*;
+use mon_core::speaker_split::word_edge;
 use rusqlite::{Transaction, TransactionBehavior};
 use std::collections::HashMap;
 
@@ -59,13 +60,6 @@ pub(in crate::storage) struct Provenance {
     pub source_draft: Option<DraftStamp>,
 }
 
-fn word_edge(c: char) -> bool {
-    c.is_numeric()
-        || c.is_alphabetic()
-            && matches!(c as u32,
-        0x41..=0x7a | 0xc0..=0x2af | 0x1e00..=0x1eff | 0xa720..=0xa7ff |
-        0xab30..=0xab6f | 0xff21..=0xff5a | 0x10780..=0x107bf | 0x1df00..=0x1dfff)
-}
 fn separator(a: &str, b: &str) -> &'static str {
     if a.chars().next_back().is_some_and(word_edge) && b.chars().next().is_some_and(word_edge) {
         " "
@@ -180,7 +174,7 @@ pub(super) fn consolidate_copied_rows(
         serde_json::from_value(config["manualAssignmentLineages"].clone())
             .map_err(|e| e.to_string())?;
     let mut mark_manual = tx.prepare("UPDATE utterance_speakers SET assignment_source='manual' WHERE utterance_id=?1 AND analysis_revision_id=?2 AND EXISTS(SELECT 1 FROM utterance_speakers WHERE analysis_revision_id=?2 AND utterance_id IN (SELECT value FROM json_each(?3)) AND assignment_source='manual')").map_err(|e| e.to_string())?;
-    let mut merge_utterance = tx.prepare("UPDATE utterances SET lineage_id=?1,start_us=?2,end_us=?3,recognized_text=?4,effective_text=?5,confidence=NULL WHERE id=?6 AND analysis_revision_id=?7").map_err(|e| e.to_string())?;
+    let mut merge_utterance = tx.prepare("UPDATE utterances SET lineage_id=?1,start_us=?2,end_us=?3,recognized_text=?4,effective_text=?5,confidence=NULL,char_times=?8 WHERE id=?6 AND analysis_revision_id=?7").map_err(|e| e.to_string())?;
     let mut delete_assignments = tx
         .prepare("DELETE FROM utterance_speakers WHERE utterance_id=?1 AND analysis_revision_id=?2")
         .map_err(|e| e.to_string())?;
@@ -189,6 +183,9 @@ pub(super) fn consolidate_copied_rows(
         .map_err(|e| e.to_string())?;
     let mut find_copy = tx
         .prepare("SELECT id FROM utterances WHERE analysis_revision_id=?1 AND lineage_id=?2")
+        .map_err(|e| e.to_string())?;
+    let mut read_times = tx
+        .prepare("SELECT start_us,recognized_text,char_times FROM utterances WHERE id=?1 AND analysis_revision_id=?2")
         .map_err(|e| e.to_string())?;
     for group in groups {
         let originals = group
@@ -208,6 +205,16 @@ pub(super) fn consolidate_copied_rows(
                     .map_err(|e| e.to_string())
             })
             .collect::<Result<Vec<_>, _>>()?;
+        let times = targets
+            .iter()
+            .map(|target| {
+                read_times
+                    .query_row(params![target, id], |r| {
+                        Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                    })
+                    .map_err(|e| e.to_string())
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         let lineage = Uuid::new_v4().to_string();
         mark_manual
             .execute(params![
@@ -224,7 +231,8 @@ pub(super) fn consolidate_copied_rows(
                 joined(group, true),
                 joined(group, false),
                 targets[0],
-                id
+                id,
+                super::speaker_split::joined(&times)
             ])
             .map_err(|e| e.to_string())?;
         for removed in &targets[1..] {
@@ -508,6 +516,7 @@ pub(super) mod tests {
                             text: "本日は".into(),
                             speaker_keys: vec!["a".into()],
                             confidence: None,
+                            char_times: None,
                         },
                         UtteranceInput {
                             track_id: "track".into(),
@@ -516,6 +525,7 @@ pub(super) mod tests {
                             text: "点検日です。".into(),
                             speaker_keys: vec!["a".into()],
                             confidence: None,
+                            char_times: None,
                         },
                         UtteranceInput {
                             track_id: "track".into(),
@@ -524,6 +534,7 @@ pub(super) mod tests {
                             text: "承知しました。".into(),
                             speaker_keys: vec!["b".into()],
                             confidence: None,
+                            char_times: None,
                         },
                     ],
                 },

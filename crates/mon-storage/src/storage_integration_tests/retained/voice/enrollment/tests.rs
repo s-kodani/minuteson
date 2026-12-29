@@ -109,6 +109,7 @@ fn enrollment_respects_duration_coverage_gaps_unknown_and_overlapping_audio() {
                     end_us: 1_000_000,
                     text: "候補".into(),
                     confidence: None,
+                    char_times: None,
                 }],
             },
         )

@@ -535,6 +535,7 @@ impl<F: Fn() -> bool> Inspection<'_, F> {
             matches: Vec::new(),
             salvage: Some(record),
             tags: Vec::new(),
+            char_times: BTreeMap::new(),
         });
         Ok(())
     }

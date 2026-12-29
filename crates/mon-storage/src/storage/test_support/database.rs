@@ -239,3 +239,43 @@ pub fn edit_retained_meeting(storage: &Storage, other: &str) {
         .unwrap();
     });
 }
+
+/// 解析版の発言に、発言の長さへ均等に並べた文字ごとの時刻を付ける。
+/// 試験用の文字起こしのワーカーは時刻を返さない。
+#[cfg(any(unix, windows))]
+pub fn set_char_times(storage: &Storage, analysis: &str) {
+    use mon_core::char_times::{CharTimes, TimeSource};
+    with_test_database(storage, |db| {
+        let trigger: String = db
+            .query_row(
+                "SELECT sql FROM sqlite_schema WHERE name='utterances_frozen_update'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        db.execute_batch("DROP TRIGGER utterances_frozen_update")
+            .unwrap();
+        let rows: Vec<(String, String, i64)> = db
+            .prepare("SELECT id,recognized_text,end_us-start_us FROM utterances WHERE analysis_revision_id=?1")
+            .unwrap()
+            .query_map([analysis], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        for (id, text, length) in rows {
+            let letters: Vec<_> = text.chars().map(String::from).collect();
+            let step = length / letters.len() as i64;
+            let tokens = letters
+                .iter()
+                .enumerate()
+                .map(|(index, letter)| (index as i64 * step, letter.as_str()));
+            let times = CharTimes::from_tokens(TimeSource::SenseVoice, &text, tokens).unwrap();
+            db.execute(
+                "UPDATE utterances SET char_times=?1 WHERE id=?2",
+                params![times.encode(), id],
+            )
+            .unwrap();
+        }
+        db.execute_batch(&trigger).unwrap();
+    });
+}

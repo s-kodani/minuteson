@@ -500,7 +500,7 @@ CREATE TABLE utterances (
     recognized_text TEXT NOT NULL,
     effective_text TEXT NOT NULL,
     attribution_state TEXT NOT NULL CHECK (attribution_state IN ('assigned', 'overlap', 'unknown')),
-    confidence REAL CHECK (confidence IS NULL OR confidence BETWEEN 0 AND 1),
+    confidence REAL CHECK (confidence IS NULL OR confidence BETWEEN 0 AND 1), char_times BLOB,
     UNIQUE (analysis_revision_id, id),
     UNIQUE (analysis_revision_id, lineage_id),
     UNIQUE (analysis_revision_id, sequence),

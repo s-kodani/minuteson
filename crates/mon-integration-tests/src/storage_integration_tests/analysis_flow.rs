@@ -24,6 +24,10 @@ pub(super) fn fixture(root: &Path) -> (Storage, String) {
     (s, m)
 }
 fn pending_fixture(root: &Path) -> (Storage, String) {
+    pending_fixture_with_turns(root, "0.000 -- 4.000 speaker_00\n")
+}
+/// `turns` は、話者分離の試験用のワーカーが返す話者の区間。
+fn pending_fixture_with_turns(root: &Path, turns: &str) -> (Storage, String) {
     let (s, m, w) = pending_recording(root, 4);
     let mut p = AnalysisPreferences::default();
     p.standard.executable_path = w.executable.as_ref().unwrap().path.to_str().unwrap().into();
@@ -52,12 +56,7 @@ fn pending_fixture(root: &Path) -> (Storage, String) {
     let cli = mon_test_worker::install(
         root,
         "sherpa-cli",
-        &[
-            fail.clone(),
-            Step::Stdout {
-                text: "0.000 -- 4.000 speaker_00\n".into(),
-            },
-        ],
+        &[fail.clone(), Step::Stdout { text: turns.into() }],
     );
     let seg = root.join("seg.onnx");
     let emb = root.join("emb.onnx");
@@ -85,10 +84,7 @@ fn pending_fixture(root: &Path) -> (Storage, String) {
         min_duration_off_ms: 0,
         backend: None,
     };
-    let output = format!(
-        "{}\nStarted\n0.000 -- 4.000 speaker_00\n",
-        engine.expected_header(None)
-    );
+    let output = format!("{}\nStarted\n{turns}", engine.expected_header(None));
     // The header echoes the speaker count that the product passes.
     mon_test_worker::set_steps(
         &cli,

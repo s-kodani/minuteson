@@ -1,5 +1,6 @@
 use super::*;
 use crate::{local_engine::Fingerprint, transcription::asr::Segment};
+use mon_core::char_times::{CharTimes, TimeSource};
 use uuid::Uuid;
 
 const POLICY: mon_native::process::Policy = mon_native::process::Purpose::Inference.policy();
@@ -21,6 +22,9 @@ enum Record {
         first: u64,
         end: u64,
         segments: Vec<Segment>,
+        /// 発話の開始からの、語ごとの時刻。
+        #[serde(default)]
+        tokens: Vec<Token>,
     },
     Progress {
         frames: u64,
@@ -33,12 +37,20 @@ enum Record {
     },
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Token {
+    start_us: i64,
+    text: String,
+}
+
 pub(super) struct Output {
-    pub(super) segments: Vec<Segment>,
+    pub(super) segments: Vec<(Segment, Option<CharTimes>)>,
 }
 
 struct Staged<'a> {
     attempt: Attempt,
+    times: TimeSource,
     ranges: &'a [(u64, u64)],
     cap: u64,
     count: u64,
@@ -81,6 +93,7 @@ impl Staged<'_> {
                 first,
                 end,
                 segments,
+                tokens,
             } => {
                 while self
                     .ranges
@@ -105,6 +118,7 @@ impl Staged<'_> {
                 let offset = (first * 1_000_000 / RATE) as i64;
                 let limit = (end * 1_000_000 / RATE) as i64 - offset;
                 let mut previous = 0;
+                let single = segments.len() == 1;
                 for mut segment in segments {
                     if segment.start_us < previous
                         || segment.end_us <= segment.start_us
@@ -115,9 +129,21 @@ impl Staged<'_> {
                         return Err("連続 VAD の発話内の時刻または本文が不正です".into());
                     }
                     previous = segment.end_us;
+                    // 時刻は発言の開始からにする。本文と合わなければ、時刻なしで保存する。
+                    let times = single
+                        .then(|| {
+                            CharTimes::from_tokens(
+                                self.times,
+                                &segment.text,
+                                tokens
+                                    .iter()
+                                    .map(|t| (t.start_us - segment.start_us, t.text.as_str())),
+                            )
+                        })
+                        .flatten();
                     segment.start_us += offset;
                     segment.end_us += offset;
-                    output.segments.push(segment);
+                    output.segments.push((segment, times));
                 }
                 self.count += 1;
                 self.last_end = end;
@@ -217,6 +243,7 @@ pub(super) fn run(
     let mut read_bytes = 0;
     let mut staged = Staged {
         attempt,
+        times: super::time_source(engine),
         ranges,
         cap: seconds * RATE,
         count: 0,
@@ -342,6 +369,7 @@ mod tests {
         let id = attempt.id;
         let mut staged = Staged {
             attempt,
+            times: TimeSource::ReazonSpeech,
             ranges: &[(0, 1000), (2000, 3000)],
             cap: 1000,
             count: 0,
@@ -368,7 +396,8 @@ mod tests {
                         index: 0,
                         first,
                         end,
-                        segments: vec![]
+                        segments: vec![],
+                        tokens: vec![]
                     },
                     progress
                 )
@@ -381,6 +410,7 @@ mod tests {
                     first: 0,
                     end: 512,
                     segments: vec![],
+                    tokens: vec![],
                 },
                 progress,
             )
@@ -391,6 +421,7 @@ mod tests {
                 first: 511,
                 end: 550,
                 segments: vec![],
+                tokens: vec![],
             },
             Record::Progress {
                 frames: 512,
@@ -441,6 +472,48 @@ mod tests {
                 progress
             )
             .is_err());
+    }
+
+    #[test]
+    fn transcription_continuous_utterances_keep_the_time_of_each_character() {
+        let attempt = Attempt::new(
+            Mode::ReazonSpeechContinuousVad,
+            NonZeroU64::new(48_000).unwrap(),
+            NonZeroU64::new(MAX_BYTES).unwrap(),
+        );
+        let id = attempt.id;
+        let mut staged = Staged {
+            attempt,
+            times: TimeSource::Haas,
+            ranges: &[(0, 48_000)],
+            cap: 16_000,
+            count: 0,
+            last_end: 0,
+            last_progress: 0,
+            run: 0,
+            output: None,
+            finished: None,
+        };
+        let started =
+            format!(r#"{{"type":"started","capability":"{CAPABILITY}","attemptId":"{id}"}}"#);
+        for line in [
+            started.as_str(),
+            // 語の時刻は発話の開始から。本文は0.1秒から始まる。
+            r#"{"type":"utterance","index":0,"first":0,"end":16000,"segments":[{"startUs":100000,"endUs":1000000,"text":"今日は"}],"tokens":[{"startUs":100000,"text":" 今日"},{"startUs":500000,"text":"は"}]}"#,
+            // 語をつないだ文字が本文と違う・時刻のない以前の形は、時刻なしで受け取る。
+            r#"{"type":"utterance","index":1,"first":16000,"end":32000,"segments":[{"startUs":0,"endUs":1000000,"text":"晴れ"}],"tokens":[{"startUs":0,"text":"雨"}]}"#,
+            r#"{"type":"utterance","index":2,"first":32000,"end":48000,"segments":[{"startUs":0,"endUs":1000000,"text":"晴れ"}]}"#,
+        ] {
+            staged
+                .read(serde_json::from_str(line).unwrap(), &mut |_, _| Ok(()))
+                .unwrap();
+        }
+        let segments = staged.output.unwrap().segments;
+        let times = segments[0].1.as_ref().unwrap();
+        assert_eq!(times.source(), TimeSource::Haas);
+        assert_eq!(times.offsets_us().collect::<Vec<_>>(), [0, 0, 400_000]);
+        assert_eq!(segments[1].0.start_us, 1_000_000);
+        assert!(segments[1].1.is_none() && segments[2].1.is_none());
     }
 
     #[cfg(target_os = "macos")]
@@ -620,7 +693,7 @@ printf '{"type":"finished","frames":16000,"utterances":1,"emptyAfterCut":1}\n' >
                 assert!(output
                     .segments
                     .windows(2)
-                    .all(|pair| pair[0].end_us <= pair[1].start_us));
+                    .all(|pair| pair[0].0.end_us <= pair[1].0.start_us));
             }
         }
     }
@@ -688,7 +761,7 @@ printf '{"type":"finished","frames":16000,"utterances":1,"emptyAfterCut":1}\n' >
             assert!(result
                 .segments
                 .windows(2)
-                .all(|pair| pair[0].end_us <= pair[1].start_us));
+                .all(|pair| pair[0].0.end_us <= pair[1].0.start_us));
             let staged = std::fs::read_to_string(stage.path().join("staged.jsonl")).unwrap();
             let utterances = staged
                 .lines()

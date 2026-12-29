@@ -130,6 +130,7 @@ fn a_materialized_corrected_speaker_registers_and_keeps_a_confirmed_match() {
                     end_us: 1_000_000,
                     text: "修正済みの発言".into(),
                     confidence: None,
+                    char_times: None,
                 }],
             },
         )

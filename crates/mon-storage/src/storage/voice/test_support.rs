@@ -30,6 +30,7 @@ pub fn fixture() -> (tempfile::TempDir, Storage, String, String) {
             text: "登録用の発言".into(),
             speaker_keys: vec!["voice-a".into()],
             confidence: None,
+            char_times: None,
         }],
     };
     let id = s.create_analysis_candidate(&m, input).unwrap();

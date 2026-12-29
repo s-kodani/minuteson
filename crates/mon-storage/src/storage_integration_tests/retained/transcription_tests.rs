@@ -77,6 +77,7 @@ pub fn transcription_continuous_publication_is_atomic_and_does_not_resume_staged
         text: "欠損と重なる出力".into(),
         speaker_keys: vec![],
         confidence: None,
+        char_times: None,
     });
     assert!(storage
         .finish_transcription_candidate(&meeting, &job.id, 0, invalid)

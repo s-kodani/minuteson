@@ -1,10 +1,12 @@
-//! 現行の会議DB形式（schema 46）を判定する。表の定義は schema 45 と同じで、形式版だけを上げる。
+//! 会議DB形式（schema 46）を判定する。表の定義は schema 45 と同じで、形式版だけを上げる。
 //!
 //! schema 46 は、モデルの実行ファイルを持たない設定とジョブの固定条件を保存する。実行ファイルを
 //! 必須とする旧アプリは、このDBを非対応の形式として開かず、データを書き換えない。
 use super::{schema_40::Layout, schema_45, *};
 
 pub(super) const PREVIOUS_VERSION: usize = schema_45::SCHEMA_VERSION;
+/// この版の会議DB形式。現行は schema_47 が受け持つ。
+pub(super) const SCHEMA_VERSION: usize = 46;
 
 pub(super) fn current_sql(layout: Layout) -> String {
     schema_45::current_sql(layout)
@@ -20,6 +22,13 @@ pub(super) fn current_layout(db: &Connection) -> Result<Layout, Box<dyn Error>> 
         }
     }
     Err(schema_40::UnsupportedSchema(format!("非対応の会議DB形式です。元のデータを保持しています（記録された形式版: {version}、対応形式版: {SCHEMA_VERSION}）")).into())
+}
+
+/// 検証済みの schema 46 の会議DB。schema 47 への移行元と、旧DBの読み取りに使う。
+pub(super) fn verify_46(db: &Connection) -> Result<Layout, Box<dyn Error>> {
+    let layout = current_layout(db)?;
+    schema_41::verify_objects(db, &current_sql(layout))?;
+    Ok(layout)
 }
 
 pub(super) fn verify_startup(db: &Connection) -> Result<(), Box<dyn Error>> {
@@ -177,18 +186,5 @@ mod tests {
             assert!(schema_45::current_layout(&db).is_err());
             assert!(schema_45::verify_startup(&db).is_err());
         }
-    }
-
-    #[test]
-    fn fresh_databases_are_schema_46_and_newer_ones_are_refused() {
-        let mut fresh = Connection::open_in_memory().unwrap();
-        initialize_database(&mut fresh).unwrap();
-        assert_eq!(current_layout(&fresh).unwrap(), Layout::Lf);
-        fresh
-            .execute("UPDATE schema_migrations SET version=47", [])
-            .unwrap();
-        let error = migrate(&mut fresh).unwrap_err().to_string();
-        assert!(!error.is_empty());
-        assert!(verify_startup(&fresh).is_err());
     }
 }

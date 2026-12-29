@@ -660,7 +660,7 @@ pub(super) fn copy_snapshot_with_update(
         })
         .collect();
     let mut insert_split = tx.prepare("INSERT INTO utterances (id,meeting_id,analysis_revision_id,track_id,lineage_id,sequence,start_us,end_us,recognized_text,effective_text,attribution_state,confidence) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,NULL)").map_err(|e| e.to_string())?;
-    let mut copy_utterance = tx.prepare("INSERT INTO utterances (id,meeting_id,analysis_revision_id,track_id,lineage_id,sequence,start_us,end_us,recognized_text,effective_text,attribution_state,confidence) SELECT ?1,meeting_id,?2,track_id,lineage_id,?7,start_us,end_us,recognized_text,?3,?4,confidence FROM utterances WHERE id = ?5 AND analysis_revision_id = ?6").map_err(|e| e.to_string())?;
+    let mut copy_utterance = tx.prepare("INSERT INTO utterances (id,meeting_id,analysis_revision_id,track_id,lineage_id,sequence,start_us,end_us,recognized_text,effective_text,attribution_state,confidence,char_times) SELECT ?1,meeting_id,?2,track_id,lineage_id,?7,start_us,end_us,recognized_text,?3,?4,confidence,char_times FROM utterances WHERE id = ?5 AND analysis_revision_id = ?6").map_err(|e| e.to_string())?;
     let mut insert_manual_assignment = tx.prepare("INSERT INTO utterance_speakers (utterance_id,speaker_id,analysis_revision_id,role,assignment_source) VALUES (?1,?2,?3,?4,'manual')").map_err(|e| e.to_string())?;
     let mut copy_assignment = tx.prepare("INSERT INTO utterance_speakers (utterance_id,speaker_id,analysis_revision_id,role,assignment_source) SELECT ?1,?2,?3,role,assignment_source FROM utterance_speakers WHERE utterance_id = ?4 AND speaker_id = ?5 AND analysis_revision_id = ?6").map_err(|e| e.to_string())?;
     for (sequence, utterance) in source.utterances.iter().enumerate() {

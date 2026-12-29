@@ -14,6 +14,7 @@ use crate::{
         AnalysisInput, ExecutionProgress, JobSpec, KnownInput, RecordedAudioPlan, UtteranceInput,
     },
 };
+use mon_core::char_times::TimeSource;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
@@ -139,6 +140,15 @@ pub(super) fn model_name(engine: &AsrConfig) -> &'static str {
         Some(asr::SENSE_VOICE) => "SenseVoice Small",
         Some(asr::NEMO_TRANSDUCER) => "Haas-ja-v1.5",
         _ => "ReazonSpeech",
+    }
+}
+
+/// The model whose character times are saved. Each model is late or early by its own amount.
+fn time_source(engine: &AsrConfig) -> TimeSource {
+    match engine.backend.as_ref().map(|backend| backend.id.as_str()) {
+        Some(asr::SENSE_VOICE) => TimeSource::SenseVoice,
+        Some(asr::NEMO_TRANSDUCER) => TimeSource::Haas,
+        _ => TimeSource::ReazonSpeech,
     }
 }
 
@@ -438,13 +448,14 @@ pub(super) fn run(context: &JobContext<'_>, spec: JobSpec) -> Result<Option<Stri
                 utterances: output
                     .segments
                     .into_iter()
-                    .map(|segment| UtteranceInput {
+                    .map(|(segment, char_times)| UtteranceInput {
                         track_id: track.id.clone(),
                         start_us: segment.start_us,
                         end_us: segment.end_us,
                         text: segment.text,
                         speaker_keys: vec![],
                         confidence: None,
+                        char_times,
                     })
                     .collect(),
             },

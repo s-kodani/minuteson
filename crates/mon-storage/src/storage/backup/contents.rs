@@ -2,6 +2,7 @@
 //! The same constructor builds a trusted source image and the remapped restore.
 use super::*;
 use crate::storage::analysis::AnalysisView;
+use mon_core::char_times::CharTimes;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Seek};
@@ -81,6 +82,9 @@ pub(in crate::storage) struct MeetingContents {
     // format 10 から。format 8・9 の内容には無く、タグなしとして復元する。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(in crate::storage) tags: Vec<String>,
+    // format 13 から。発言IDごとの、文字ごとの時刻（base64）。時刻のない発言は含めない。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(in crate::storage) char_times: BTreeMap<String, String>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -296,6 +300,11 @@ impl Contents {
                     }
                 }
             }
+            let char_times = transcript
+                .as_ref()
+                .map(|t| read_char_times(db, t))
+                .transpose()?
+                .unwrap_or_default();
             let markdown =
                 super::super::minutes_markdown::read(db, &meeting.id)?.map(|m| m.markdown);
             let tags = super::super::meeting_tags::names_of(db, &meeting.id)?;
@@ -316,6 +325,7 @@ impl Contents {
                 track,
                 salvage,
                 tags,
+                char_times,
             });
         }
         mon_core::observation::report("collecting_meetings", total, total, "meetings");
@@ -746,12 +756,31 @@ impl Contents {
                     }
                     tx.execute("INSERT INTO speaker_segments(id,meeting_id,analysis_revision_id,track_id,speaker_id,start_us,end_us,overlap_group_id,confidence) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",params![get("speaker_segments",&s.id)?,mid,analysis,track,s.speaker.as_deref().map(|s|get("speakers",s)).transpose()?,s.start,s.end,s.overlap.as_deref().map(|g|get("overlap_group",g)).transpose()?,s.confidence]).map_err(err)?;
                 }
+                if m.char_times
+                    .keys()
+                    .any(|id| !utterance_ids.contains(id.as_str()))
+                {
+                    return Err("文字ごとの時刻に対応する発言がありません".into());
+                }
                 for (position, u) in t.utterances.iter().enumerate() {
                     let uid = get("utterances", &u.id)?;
                     if u.speaker_ids.iter().any(|s| !speakers.contains(s.as_str())) {
                         return Err("発言の話者参照が不正です".into());
                     }
-                    tx.execute("INSERT INTO utterances(id,meeting_id,analysis_revision_id,track_id,lineage_id,sequence,start_us,end_us,recognized_text,effective_text,attribution_state) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",params![uid,mid,analysis,track,get("utterance_lineage",&u.id)?,position as i64,u.start_us,u.end_us,u.recognized_text,u.effective_text,u.attribution_state]).map_err(err)?;
+                    let times = m
+                        .char_times
+                        .get(&u.id)
+                        .map(|encoded| {
+                            base64::engine::general_purpose::STANDARD
+                                .decode(encoded)
+                                .ok()
+                                .filter(|times| {
+                                    CharTimes::decode(times, &u.recognized_text).is_some()
+                                })
+                                .ok_or("発言の文字ごとの時刻が不正です")
+                        })
+                        .transpose()?;
+                    tx.execute("INSERT INTO utterances(id,meeting_id,analysis_revision_id,track_id,lineage_id,sequence,start_us,end_us,recognized_text,effective_text,attribution_state,char_times) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",params![uid,mid,analysis,track,get("utterance_lineage",&u.id)?,position as i64,u.start_us,u.end_us,u.recognized_text,u.effective_text,u.attribution_state,times]).map_err(err)?;
                     if u.speaker_ids.iter().collect::<BTreeSet<_>>().len() != u.speaker_ids.len() {
                         return Err("発言の話者が重複しています".into());
                     }
@@ -790,6 +819,39 @@ impl Contents {
         mon_core::observation::report("building_meetings", total, total, "meetings");
         Ok(())
     }
+}
+
+/// 文字ごとの時刻。本文に合わない値は、時刻のない発言として扱う。
+fn read_char_times(
+    db: &Connection,
+    transcript: &AnalysisView,
+) -> Result<BTreeMap<String, String>, String> {
+    use base64::Engine;
+    let texts: BTreeMap<_, _> = transcript
+        .utterances
+        .iter()
+        .map(|u| (u.id.as_str(), u.recognized_text.as_str()))
+        .collect();
+    let mut query = db
+        .prepare("SELECT id,char_times FROM utterances WHERE analysis_revision_id=?1 AND char_times IS NOT NULL")
+        .map_err(err)?;
+    let rows = query
+        .query_map([&transcript.id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+        })
+        .map_err(err)?;
+    let mut result = BTreeMap::new();
+    for row in rows {
+        let (id, times) = row.map_err(err)?;
+        if texts
+            .get(id.as_str())
+            .is_some_and(|text| CharTimes::decode(&times, text).is_some())
+        {
+            let encoded = base64::engine::general_purpose::STANDARD.encode(&times);
+            result.insert(id, encoded);
+        }
+    }
+    Ok(result)
 }
 
 fn insert_asset(

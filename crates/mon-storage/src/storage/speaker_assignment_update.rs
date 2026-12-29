@@ -425,6 +425,7 @@ mod tests {
                             text: "本日は".into(),
                             speaker_keys: vec![],
                             confidence: None,
+                            char_times: None,
                         },
                         UtteranceInput {
                             track_id: "track".into(),
@@ -433,6 +434,7 @@ mod tests {
                             text: "点検日です。".into(),
                             speaker_keys: vec![],
                             confidence: None,
+                            char_times: None,
                         },
                         UtteranceInput {
                             track_id: "track".into(),
@@ -441,6 +443,7 @@ mod tests {
                             text: "承知しました。".into(),
                             speaker_keys: vec!["b".into()],
                             confidence: None,
+                            char_times: None,
                         },
                     ],
                 },

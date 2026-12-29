@@ -337,6 +337,7 @@ fn fixture(storage: &Storage) -> (MinutesJobRequest, AnalysisView, TranscriptDra
             text: "未確認の発言".into(),
             speaker_keys: vec!["b".into()],
             confidence: None,
+            char_times: None,
         });
     let id = storage
         .create_analysis_candidate(&meeting.id, input)

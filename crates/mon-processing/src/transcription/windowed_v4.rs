@@ -283,6 +283,7 @@ impl Unit {
             text: segment.text,
             speaker_keys: vec![],
             confidence: None,
+            char_times: None,
         })
     }
 }

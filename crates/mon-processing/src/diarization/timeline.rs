@@ -1,6 +1,6 @@
 //! Keep temporal overlap distinct from multiple sequential speakers inside
-//! one ASR span. No word alignment is available here, so text is never split
-//! or assigned to a guessed new boundary.
+//! one ASR span. The text is not split here: that happens when the result is
+//! saved, where the times of the characters are (`mon_core::speaker_split`).
 use super::sherpa::{Segment, MAX_SPEAKERS};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
