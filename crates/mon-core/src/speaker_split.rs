@@ -43,7 +43,8 @@ fn closing(c: char) -> bool {
 /// 発言の範囲 `[start_us, end_us)` で話者が交代する時刻を求める。
 ///
 /// 1人だけが話している時間をつないで話者の順番を作り、[`MIN_TURN_US`] 未満の話者を除く。
-/// 交代の時刻は、前の話者が1人で話し終えた時刻と次の話者が1人で話し始めた時刻の中間。
+/// 交代の時刻は、前の話者が話し終えた時刻と次の話者が話し始めた時刻の中間。この2人の
+/// 区間だけで決め、同時に話している3人目の区間では動かさない。
 /// ほかの人の話に重なっただけの話者では分けない。
 fn changes<K: Ord + Clone>(turns: &[(K, i64, i64)], start_us: i64, end_us: i64) -> Vec<i64> {
     let clipped: Vec<_> = turns
@@ -89,7 +90,19 @@ fn changes<K: Ord + Clone>(turns: &[(K, i64, i64)], start_us: i64, end_us: i64) 
         .collect();
     long.windows(2)
         .filter(|pair| pair[0].0 != pair[1].0)
-        .map(|pair| pair[0].2 + (pair[1].1 - pair[0].2) / 2)
+        .map(|pair| {
+            // 前の話者が1人で話し終えてから、次の話者が1人で話し始めるまでの間を見る。
+            let ((previous, _, from), (next, to, _)) = (pair[0], pair[1]);
+            let near: Vec<_> = clipped
+                .iter()
+                .filter(|(_, start, end)| *start <= to && *end >= from)
+                .collect();
+            let ended = near.iter().filter(|turn| turn.0 == previous);
+            let ended = ended.map(|turn| turn.2.min(to)).max().unwrap_or(from);
+            let began = near.iter().filter(|turn| turn.0 == next);
+            let began = began.map(|turn| turn.1.max(from)).min().unwrap_or(to);
+            ended + (began - ended) / 2
+        })
         .collect()
 }
 
@@ -264,6 +277,24 @@ mod tests {
                 ("b", 5 * S, 10 * S)
             ]),
             [4_500_000]
+        );
+        // 3人目が次の話者に重なっていても、交代する2人の区間だけで決める。
+        assert_eq!(
+            changes(&[
+                ("a", 0, 2_200_000),
+                ("b", 2 * S, 6 * S),
+                ("c", 2_100_000, 3_500_000)
+            ]),
+            [2_100_000]
+        );
+        // 3人目が前の話者に重なっているとき。
+        assert_eq!(
+            changes(&[
+                ("a", 0, 4 * S),
+                ("c", 2 * S, 4 * S),
+                ("b", 4_400_000, 8 * S)
+            ]),
+            [4_200_000]
         );
         // 同じ話者の区間が分かれていても、交代ではない。
         assert!(changes(&[("a", 0, 4 * S), ("a", 5 * S, 10 * S)]).is_empty());
