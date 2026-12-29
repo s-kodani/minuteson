@@ -30,7 +30,7 @@ fn only_the_latest_transcript_keeps_its_contents() {
     assert!(kept(&s).len() > 1);
 
     assert_eq!(clean(&s), revisions - 1);
-    assert_eq!(kept(&s), [current.analysis.id.clone()]);
+    assert_eq!(kept(&s), std::slice::from_ref(&current.analysis.id));
     // 解析版の行は残り、最新の文字起こしは変わらない。
     assert_eq!(analysis_contents(&s).len(), revisions);
     let after = s.load_current_analysis_presentation(&m).unwrap().unwrap();
