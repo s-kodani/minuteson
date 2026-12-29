@@ -201,15 +201,12 @@ impl AnalysisController {
                     if controller.wake_pending() == Some(true) {
                         continue;
                     }
-                    // 待っている処理がないときだけ、最新ではない文字起こしの中身を消す。
+                    // 待っている処理がないときだけ、もう読まない古いデータを消す。
+                    // モデルの準備はこのワーカーと同時に動かないので、取得中のファイルには触れない。
                     // 新しい処理が入ったら途中でやめ、次に空いたときに続ける。
                     let stopping = || stopping() || controller.wake_pending() == Some(true);
-                    if let Err(error) = app
-                        .state::<Storage>()
-                        .remove_superseded_transcripts(&stopping)
-                    {
-                        crate::internal_logs::report_error("superseded_transcripts", &error);
-                    }
+                    let storage = app.state::<Storage>();
+                    remove_old_data(app, &storage, &stopping);
                     return;
                 }
                 Err(error) => {
@@ -291,6 +288,35 @@ impl AnalysisController {
         app.state::<Self>()
             .shutdown_and_wait(&app.state::<Storage>(), true)
     }
+}
+
+fn remove_old_data(app: &AppHandle, storage: &Storage, stopping: &impl Fn() -> bool) {
+    let report = |category, result: Result<usize, String>| {
+        if let Err(error) = result {
+            crate::internal_logs::report_error(category, &error);
+        }
+    };
+    report(
+        "superseded_transcripts",
+        storage.remove_superseded_transcripts(stopping),
+    );
+    report(
+        "finished_job_files",
+        storage.remove_finished_job_files(stopping),
+    );
+    report(
+        "download_leftovers",
+        app.path()
+            .app_data_dir()
+            .map_err(|e| e.to_string())
+            .and_then(|root| {
+                crate::model_download::leftovers::remove(&root.join("model-downloads"), stopping)
+            }),
+    );
+    report(
+        "unused_workers",
+        crate::local_engine::resident::remove_unused(storage, stopping),
+    );
 }
 
 fn emit(app: &AppHandle, job: JobSnapshot) {

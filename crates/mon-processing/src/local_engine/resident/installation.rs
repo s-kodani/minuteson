@@ -1,5 +1,6 @@
 //! Path-free, immutable worker identity. Runtime bytes stay outside meeting
-//! backups and are retained by content hash across app upgrades.
+//! backups and are retained by content hash across app upgrades, as long as a
+//! job that can still run needs them.
 use super::*;
 use mon_models::engine::asr::BuiltIn;
 #[cfg(all(unix, any(test, feature = "test-support")))]
@@ -133,6 +134,55 @@ fn prepare_bundled(root: &Path, engine: &str, bundle: &Path) -> Result<Snapshot,
         .ok_or("推論ランタイムがありません")?;
     snapshot.resolve_from(root, || Ok(bundle.join(snapshot.bundled_path())))?;
     Ok(snapshot)
+}
+
+/// Removes the workers of earlier app versions that no job can still need, and
+/// returns how many folders went. The workers of this app always stay.
+pub fn remove_unused(
+    storage: &crate::storage::Storage,
+    stopping: &impl Fn() -> bool,
+) -> Result<usize, String> {
+    if !storage.root().join("inference-runtimes").is_dir() {
+        return Ok(0);
+    }
+    remove_unused_from(storage, &resources()?, stopping)
+}
+
+/// `remove_unused` with the folder of the workers that the app carries.
+pub fn remove_unused_from(
+    storage: &crate::storage::Storage,
+    bundle: &Path,
+    stopping: &impl Fn() -> bool,
+) -> Result<usize, String> {
+    let bytes = std::fs::read(bundle.join("runtime-index.json")).map_err(|e| e.to_string())?;
+    let current: Vec<Snapshot> = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    let mut required = storage.required_worker_folders()?;
+    for snapshot in &current {
+        required.extend(snapshot.directory_names()?);
+    }
+    let cache = storage.root().join("inference-runtimes");
+    let mut count = 0;
+    let mut failure = None;
+    for entry in std::fs::read_dir(cache).map_err(|e| e.to_string())? {
+        if stopping() {
+            break;
+        }
+        let entry = entry.map_err(|e| e.to_string())?;
+        // A link is not a directory here, so nothing outside is followed.
+        if !entry.file_type().map_err(|e| e.to_string())?.is_dir()
+            || !entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| mon_core::hash::is_sha256_hex(name) && !required.contains(name))
+        {
+            continue;
+        }
+        match std::fs::remove_dir_all(entry.path()) {
+            Ok(()) => count += 1,
+            Err(error) => failure = Some(error.to_string()),
+        }
+    }
+    failure.map_or(Ok(count), Err)
 }
 
 #[cfg(any(test, feature = "test-support"))]

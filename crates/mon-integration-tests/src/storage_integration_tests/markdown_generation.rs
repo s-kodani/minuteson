@@ -224,6 +224,11 @@ fn unknown_selected_model_is_rejected_before_enqueuing_or_running_an_engine() {
     assert!(error.contains("minutes_model_limits_unknown"));
     assert!(!root.path().join("calls").exists());
 }
+fn remove_job_files(storage: &Storage) -> usize {
+    storage
+        .remove_finished_job_files(&mon_storage::storage::test_support::never_cancelled)
+        .unwrap()
+}
 pub(crate) fn calls(root: &Path) -> usize {
     std::fs::read_to_string(root.join("calls"))
         .unwrap_or_default()
@@ -268,6 +273,18 @@ fn markdown_worker_publishes_exact_model_text_directly_and_reopen_keeps_it_witho
     let proof = storage.notification_output(&job.id).unwrap();
     assert_eq!(proof.content_hash, document.content_hash);
     assert_eq!(proof.publication_state, "markdown");
+    // 入力の本文を含むジョブのファイルは消え、議事録は残る。
+    let files = root.path().join("meetings").join(&req.meeting_id);
+    let files = files.join("analysis").join(&job.id);
+    let unit = std::fs::read_dir(&files).unwrap().next().unwrap();
+    assert!(unit.unwrap().path().join("prompt.txt").exists());
+    assert_eq!(remove_job_files(&storage), 1);
+    assert!(!files.exists());
+    assert_eq!(database::registered_files(&storage, "analysis"), 0);
+    assert_eq!(
+        storage.get_minutes_markdown(&req.meeting_id).unwrap(),
+        Some(document.clone())
+    );
     let human = save(
         &storage,
         &req.meeting_id,
@@ -818,9 +835,12 @@ fn markdown_terminal_retry_reuses_verified_units_without_publishing_on_failure_o
             expected_spec_hash: source.spec_hash.clone(),
         };
         assert!(retry("not-a-uuid".into()).enqueue(&storage).is_err());
+        // 再試行は、終わった単位のファイルを使う。
+        assert_eq!(remove_job_files(&storage), 0);
         let op = Uuid::new_v4().to_string();
         let next = retry(op.clone()).enqueue(&storage).unwrap();
         assert_eq!(retry(op).enqueue(&storage).unwrap(), next);
+        assert_eq!(remove_job_files(&storage), 0);
         let input = storage.load_minutes_input(&source.id).unwrap();
         drop(storage);
         let storage = Storage::open(root.path().into()).unwrap();
@@ -845,6 +865,8 @@ fn markdown_terminal_retry_reuses_verified_units_without_publishing_on_failure_o
             .unwrap();
         assert_eq!(document.operation_id, next.operation_id);
         assert_eq!(document.lock_version, human.lock_version + 1);
+        assert!(remove_job_files(&storage) > 0);
+        assert_eq!(database::registered_files(&storage, "analysis"), 0);
         assert_eq!(storage.get_job(&source.id).unwrap(), source);
         assert_eq!(
             storage

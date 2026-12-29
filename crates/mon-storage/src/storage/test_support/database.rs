@@ -300,3 +300,16 @@ pub fn analysis_contents(storage: &Storage) -> Vec<(String, i64)> {
         .unwrap()
     })
 }
+
+/// 会議のフォルダー直下の `folder` にある、登録済みのファイルの数。
+#[cfg(any(unix, windows))]
+pub fn registered_files(storage: &Storage, folder: &str) -> i64 {
+    with_test_database(storage, |db| {
+        db.query_row(
+            "SELECT COUNT(*) FROM file_assets WHERE relative_path LIKE 'meetings/%/'||?1||'/%'",
+            [folder],
+            |row| row.get(0),
+        )
+        .unwrap()
+    })
+}

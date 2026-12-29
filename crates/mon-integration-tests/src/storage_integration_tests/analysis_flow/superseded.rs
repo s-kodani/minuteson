@@ -2,7 +2,9 @@
 use super::separation::assign;
 use super::*;
 use mon_storage::test_support::{
-    backup::with_prepared_restore, database::analysis_contents, diarization::foreign_key_error,
+    backup::with_prepared_restore,
+    database::{self, analysis_contents},
+    diarization::foreign_key_error,
 };
 
 /// 解析の処理を待つジョブがなくなったときと同じ順に、後続の処理を進めてから整理する。
@@ -73,6 +75,7 @@ fn contents_stay_while_processing_is_unfinished_or_can_be_retried() {
     assert_eq!(clean(&s), 0);
     publish(&s, &flow).unwrap().published_for_test().unwrap();
     assert!(clean(&s) > 0);
+    assert!(remove_files(&s) > 0);
 
     // 失敗した話者分離の入力は、次に成功するまで残す。
     std::fs::write(root.path().join("fail-diarization"), b"fail").unwrap();
@@ -116,6 +119,7 @@ fn a_cleaned_meeting_can_be_backed_up_restored_and_deleted() {
     transcribe_meeting(&s, &m);
     separate_meeting(&s, &m);
     assert!(clean(&s) > 0);
+    assert!(remove_files(&s) > 0);
     let output = tempfile::tempdir().unwrap();
     let path = output.path().join("cleaned.monbackup");
     s.create_backup_archive(&path, &never()).unwrap();
@@ -147,4 +151,141 @@ fn a_cleaned_meeting_can_be_backed_up_restored_and_deleted() {
         .unwrap();
     assert!(done.deleted);
     assert!(analysis_contents(&s).is_empty());
+}
+
+/// 認識のジョブのファイルが残っているジョブ。
+fn jobs_with_files(s: &Storage, meeting: &str) -> Vec<String> {
+    let root = s.root().join("meetings").join(meeting).join("analysis");
+    s.list_jobs(meeting)
+        .unwrap()
+        .into_iter()
+        .map(|job| job.id)
+        .filter(|id| root.join(id).exists())
+        .collect()
+}
+fn remove_files(s: &Storage) -> usize {
+    s.drain_post_analysis(&never()).unwrap();
+    s.remove_finished_job_files(&never()).unwrap()
+}
+
+#[test]
+fn files_of_finished_recognition_are_removed_with_their_registrations() {
+    let root = tempfile::tempdir().unwrap();
+    let (s, m) = fixture(root.path());
+    transcribe_meeting(&s, &m);
+    let flow = run_separation(&s, &m, None);
+    // 反映を待つ間は、どのジョブのファイルも残す。
+    assert_eq!(remove_files(&s), 0);
+    assert_eq!(jobs_with_files(&s, &m).len(), 2);
+    publish(&s, &flow).unwrap().published_for_test().unwrap();
+    let view = s.load_current_analysis(&m).unwrap().unwrap();
+    assert!(database::registered_files(&s, "analysis") > 0);
+
+    assert_eq!(remove_files(&s), 2);
+    assert!(jobs_with_files(&s, &m).is_empty());
+    assert_eq!(database::registered_files(&s, "analysis"), 0);
+    assert_eq!(s.load_current_analysis(&m).unwrap().unwrap(), view);
+    assert_eq!(remove_files(&s), 0);
+    // 会議の音声は残り、話者分離と文字起こしをやり直せる。
+    separate_meeting(&s, &m);
+    assert_eq!(remove_files(&s), 1);
+}
+
+#[test]
+fn files_of_a_failed_job_stay_until_a_later_one_succeeds() {
+    let root = tempfile::tempdir().unwrap();
+    let (s, m) = fixture(root.path());
+    transcribe_meeting(&s, &m);
+    assert_eq!(remove_files(&s), 1);
+    std::fs::write(root.path().join("fail-diarization"), b"fail").unwrap();
+    analysis_flow::separate(&s, &separation_request(&s, &m, None), &never()).unwrap();
+    advance(&s);
+    let job = s.acquire_local_inference_job().unwrap().unwrap();
+    assert!(diarization::process(&s, &job.id, &never(), &|_| {}).is_err());
+    s.finish_job(&job.id, 0, "failed", Some("diarization_failed"))
+        .unwrap();
+    advance(&s);
+    assert_eq!(remove_files(&s), 0);
+    assert_eq!(jobs_with_files(&s, &m), [job.id]);
+    std::fs::remove_file(root.path().join("fail-diarization")).unwrap();
+    separate_meeting(&s, &m);
+    assert_eq!(remove_files(&s), 2);
+    assert!(jobs_with_files(&s, &m).is_empty());
+}
+
+#[test]
+fn registrations_left_by_an_interrupted_removal_are_cleared() {
+    let root = tempfile::tempdir().unwrap();
+    let (s, m) = fixture(root.path());
+    transcribe_meeting(&s, &m);
+    // ファイルを消した後、確定する前に終了した状態。
+    std::fs::remove_dir_all(s.root().join("meetings").join(&m).join("analysis")).unwrap();
+    assert!(database::registered_files(&s, "analysis") > 0);
+    assert_eq!(remove_files(&s), 1);
+    assert_eq!(database::registered_files(&s, "analysis"), 0);
+}
+
+#[test]
+fn worker_programs_stay_while_this_app_or_an_unfinished_job_needs_them() {
+    use mon_processing::local_engine::resident::{remove_unused_from, Snapshot};
+    let root = tempfile::tempdir().unwrap();
+    let (s, m) = fixture(root.path());
+    transcribe_meeting(&s, &m);
+    let programs = s.root().join("inference-runtimes");
+    let folders = || {
+        std::fs::read_dir(&programs)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    // 処理に固定したワーカーは、いまのアプリには含まれない以前の版として扱う。
+    let used = folders();
+    assert!(!used.is_empty());
+    let current = Snapshot {
+        protocol: 1,
+        engine: "sherpa".into(),
+        name: format!("mon-sherpa-worker{}", std::env::consts::EXE_SUFFIX),
+        bytes: 1,
+        sha256: "c".repeat(64),
+        gpu: None,
+        continuous_vad: false,
+        whisper_whole_input: None,
+        windows_continuous_vad_libraries: None,
+        libraries: Default::default(),
+    };
+    let bundle = tempfile::tempdir().unwrap();
+    std::fs::write(
+        bundle.path().join("runtime-index.json"),
+        serde_json::to_vec(&[&current]).unwrap(),
+    )
+    .unwrap();
+    let old = "a".repeat(64);
+    for name in [&old, &current.sha256, "other"] {
+        std::fs::create_dir(programs.join(name)).unwrap();
+        std::fs::write(programs.join(name).join("worker"), b"synthetic").unwrap();
+    }
+    let remove = || remove_unused_from(&s, bundle.path(), &never()).unwrap();
+
+    std::fs::write(root.path().join("fail-diarization"), b"fail").unwrap();
+    analysis_flow::separate(&s, &separation_request(&s, &m, None), &never()).unwrap();
+    advance(&s);
+    // 待機中の処理が使うものは残し、どの処理も使わない以前の版だけを消す。
+    assert_eq!(remove(), 1);
+    assert!(!programs.join(&old).exists());
+    assert!(folders().is_superset(&used));
+    let job = s.acquire_local_inference_job().unwrap().unwrap();
+    assert!(diarization::process(&s, &job.id, &never(), &|_| {}).is_err());
+    s.finish_job(&job.id, 0, "failed", Some("diarization_failed"))
+        .unwrap();
+    advance(&s);
+    // 失敗した処理は再試行できる。
+    assert_eq!(remove(), 0);
+    std::fs::remove_file(root.path().join("fail-diarization")).unwrap();
+    separate_meeting(&s, &m);
+    s.drain_post_analysis(&never()).unwrap();
+    assert_eq!(remove(), used.len());
+    assert_eq!(
+        folders(),
+        [current.sha256.clone(), "other".to_owned()].into()
+    );
 }

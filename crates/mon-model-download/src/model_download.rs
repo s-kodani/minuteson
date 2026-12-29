@@ -7,6 +7,7 @@ use crate::model_download_recipe::{RecipeExt, RecipeReviewExt};
 mod archive;
 mod archive_reuse;
 pub mod catalog;
+pub mod leftovers;
 mod placement;
 mod reuse;
 mod transfer;
@@ -700,6 +701,10 @@ mod embedded_notice_tests;
 #[cfg(test)]
 #[path = "model_download/archive_reuse_tests.rs"]
 mod archive_reuse_tests;
+
+#[cfg(test)]
+#[path = "model_download/leftovers_tests.rs"]
+mod leftovers_tests;
 
 #[cfg(test)]
 #[path = "model_download/installed_weights_tests.rs"]

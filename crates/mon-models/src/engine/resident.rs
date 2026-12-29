@@ -234,6 +234,14 @@ impl Snapshot {
         }
         mon_core::hash::sha256_hex(files.as_bytes())
     }
+    /// The folders under `inference-runtimes` that a job with this worker uses.
+    pub fn directory_names(&self) -> Result<Vec<String>, String> {
+        let mut names = vec![self.directory_name()];
+        if self.gpu.is_some() {
+            names.push(self.accelerated()?.directory_name());
+        }
+        Ok(names)
+    }
     /// Installs the worker under `root` unless it is already there, from the
     /// executable that `source` names and the libraries beside it.
     pub fn resolve_from(
