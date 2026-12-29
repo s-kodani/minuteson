@@ -188,8 +188,9 @@ pub fn split<K: Ord + Clone>(
                 // 数字や略語の中の「.」は文の終わりではない。
                 !closing(next) && last.is_some_and(|c| c != '.' || spaced)
             })
-            .map(|at| (at, times_us[at] - offset))
-            .filter(|(_, time)| (began..=ended).contains(time))
+            // 文の終わりから次の文の始まりまでの間が、重なりにかかっていればよい。
+            .filter(|&at| times_us[at] - offset >= began && times_us[at - 1] - offset <= ended)
+            .map(|at| (at, (times_us[at] - offset).min(ended)))
             .min_by_key(|(_, time)| (time - change.at_us).abs())
     };
     let mut cuts: Vec<(usize, i64)> = Vec::new();
@@ -390,6 +391,15 @@ mod tests {
                 &overlap
             ),
             expect(&[("「いただいて。」", 4 * S), ("はい。ありがとう", 9 * S)])
+        );
+        // 文の終わりが重なりの中にあれば、次の文が重なりの後に始まってもよい。
+        assert_eq!(
+            split_at(
+                TimeSource::SenseVoice,
+                "ではありがとう。あ、ごめんなさい",
+                &[("a", 0, 3_800_000), ("b", 1_500_000, 9 * S)]
+            ),
+            expect(&[("ではありがとう。", 3_800_000), ("あ、ごめんなさい", 9 * S)])
         );
         // 重なりの外の文の終わり、読点、数字の中の点では動かさない。
         for text in [
