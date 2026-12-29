@@ -498,6 +498,7 @@ fn validate_manifest(m: &Manifest) -> Result<(), String> {
             | (9, 43)
             | (10, 44)
             | (11, 45)
+            | (12, 46)
             | (crate::current_formats::BACKUP, SCHEMA_VERSION)
     ) {
         return Err(
@@ -666,6 +667,10 @@ pub(crate) fn read(
         // タグは format 10 から。それ以前の内容に紛れ込んだタグは受け入れない。
         if manifest.format_version < 10 && !meeting.tags.is_empty() {
             return Err("このバックアップ形式にはタグを含められません".into());
+        }
+        // 文字ごとの時刻は format 13 から。
+        if manifest.format_version < 13 && !meeting.char_times.is_empty() {
+            return Err("このバックアップ形式には文字ごとの時刻を含められません".into());
         }
         super::super::meeting_tags::verify_names(&meeting.tags)?;
     }

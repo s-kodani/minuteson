@@ -66,7 +66,7 @@ fn meeting_source(storage: &Storage, operation: &str, mixed: bool) -> String {
         audio_manifest_hash:manifest_hash,
         profile_snapshot:json!({"model":{"path":"/Users/source-machine/models/model.gguf","size":7,"sha256":"b".repeat(64)}}),
         config:json!({"executable":{"path":"C:\\Users\\source-machine\\llama.exe","size":9,"sha256":"c".repeat(64)}}),
-        speakers:vec![],segments:vec![],utterances:vec![UtteranceInput {track_id:track,start_us:0,end_us:1_000_000,text:"点検日を確認する。発言に含まれる /Users/fictional はそのまま保持。".into(),speaker_keys:vec![],confidence:None}],
+        speakers:vec![],segments:vec![],utterances:vec![UtteranceInput {track_id:track,start_us:0,end_us:1_000_000,text:"点検日を確認する。発言に含まれる /Users/fictional はそのまま保持。".into(),speaker_keys:vec![],confidence:None, char_times: None }],
     }).unwrap();
     let version = storage
         .get_meeting(&saved.meeting_id)
@@ -189,7 +189,7 @@ fn format8_schemas_39_through_42_portable_contents_restore_then_export_as_curren
 }
 
 #[test]
-fn format10_and_11_archives_restore_with_tags_and_other_pairs_are_refused() {
+fn format10_to_12_archives_restore_with_tags_and_other_pairs_are_refused() {
     let root = tempfile::tempdir().unwrap();
     let source = Storage::open(root.path().into()).unwrap();
     let meeting_id = meeting(&source, "earlier-format");
@@ -197,10 +197,10 @@ fn format10_and_11_archives_restore_with_tags_and_other_pairs_are_refused() {
     let out = tempfile::tempdir().unwrap();
     let (current, _) = write(&source, out.path());
     let archive = verified(&current, out.path());
-    assert_eq!(archive.manifest.format_version, 12);
-    assert_eq!(archive.manifest.schema_version, 46);
+    assert_eq!(archive.manifest.format_version, 13);
+    assert_eq!(archive.manifest.schema_version, 47);
     // 11/45 は、実行ファイルのないモデルを扱う前のアプリが書き出した組。
-    for (format, schema) in [(10, 44), (11, 45)] {
+    for (format, schema) in [(10, 44), (11, 45), (12, 46)] {
         let mut old = archive.manifest.clone();
         old.format_version = format;
         old.schema_version = schema;
@@ -219,7 +219,15 @@ fn format10_and_11_archives_restore_with_tags_and_other_pairs_are_refused() {
         );
         verify_database_schema(&target.connection.lock().unwrap()).unwrap();
     }
-    for (format, schema) in [(10, 45), (11, 44), (11, 46), (12, 45), (13, 46)] {
+    for (format, schema) in [
+        (10, 45),
+        (11, 44),
+        (11, 46),
+        (12, 45),
+        (12, 47),
+        (13, 46),
+        (14, 47),
+    ] {
         let mut manifest = archive.manifest.clone();
         manifest.format_version = format;
         manifest.schema_version = schema;
@@ -453,7 +461,7 @@ fn tags_round_trip_through_backup_and_merge_into_existing_spellings_without_orph
     let out = tempfile::tempdir().unwrap();
     let (path, _) = write(&source, out.path());
     let archive = verified(&path, out.path());
-    assert_eq!(archive.manifest.format_version, 12);
+    assert_eq!(archive.manifest.format_version, 13);
     let contents: Value = serde_json::from_slice(&payloads(&archive)[0]).unwrap();
     assert_eq!(contents["meetings"][0]["tags"], json!(["QBR", "定例"]));
 
@@ -495,6 +503,58 @@ fn tags_round_trip_through_backup_and_merge_into_existing_spellings_without_orph
         .filter(|m| m["tags"].is_array())
         .count();
     assert_eq!(tagged, 2);
+}
+
+#[test]
+fn character_times_round_trip_and_damaged_or_misplaced_ones_are_rejected() {
+    let root = tempfile::tempdir().unwrap();
+    let source = Storage::open(root.path().into()).unwrap();
+    let meeting_id = meeting(&source, "timed-meeting");
+    let current = source.load_current_analysis(&meeting_id).unwrap().unwrap();
+    let times = |storage: &Storage| -> Option<Vec<u8>> {
+        storage
+            .connection
+            .lock()
+            .unwrap()
+            .query_row("SELECT char_times FROM utterances", [], |r| r.get(0))
+            .unwrap()
+    };
+    let out = tempfile::tempdir().unwrap();
+    // 時刻のない会議の内容は、以前の形のまま。
+    let (path, _) = write(&source, out.path());
+    let contents: Value =
+        serde_json::from_slice(&payloads(&verified(&path, out.path()))[0]).unwrap();
+    assert!(contents["meetings"][0].get("charTimes").is_none());
+
+    crate::storage::test_support::database::set_char_times(&source, &current.id);
+    let timed = out.path().join("timed");
+    std::fs::create_dir(&timed).unwrap();
+    let (path, _) = write(&source, &timed);
+    let target_root = tempfile::tempdir().unwrap();
+    let target = Storage::open(target_root.path().into()).unwrap();
+    assert_eq!(restore_into(&target, &path).unwrap().len(), 1);
+    assert!(times(&source).is_some());
+    assert_eq!(times(&target), times(&source));
+
+    let archive = verified(&path, out.path());
+    let id = &current.utterances[0].id;
+    let encoded = serde_json::from_slice::<Value>(&payloads(&archive)[0]).unwrap()["meetings"][0]
+        ["charTimes"][id]
+        .clone();
+    for (name, version, value) in [
+        ("old", (12, 46), json!({ id: encoded })),
+        ("other", (13, 47), json!({ "missing": encoded })),
+        ("text", (13, 47), json!({ id: "?" })),
+        ("short", (13, 47), json!({ id: "AQIA" })),
+    ] {
+        let bad = repack(&archive, out.path(), name, version, |contents| {
+            contents["meetings"][0]["charTimes"] = value;
+        });
+        let error = read(&mut File::open(bad).unwrap(), out.path(), &|| false)
+            .err()
+            .unwrap();
+        assert!(error.contains("文字ごとの時刻"), "{name}: {error}");
+    }
 }
 
 #[test]

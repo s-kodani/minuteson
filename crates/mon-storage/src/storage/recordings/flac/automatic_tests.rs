@@ -89,6 +89,7 @@ fn automatically_recovered_prefix_can_publish_analysis_without_claiming_normal_s
             text: "復旧した音声の文字起こし".into(),
             speaker_keys: vec![],
             confidence: None,
+            char_times: None,
         }],
     };
     let mut wrong_hash = input.clone();

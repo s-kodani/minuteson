@@ -99,6 +99,7 @@ pub fn fixture(
                         text: "参照A".into(),
                         speaker_keys: vec!["a".into()],
                         confidence: None,
+                        char_times: None,
                     },
                     UtteranceInput {
                         track_id: "track".into(),
@@ -107,6 +108,7 @@ pub fn fixture(
                         text: "未検出".into(),
                         speaker_keys: vec![],
                         confidence: None,
+                        char_times: None,
                     },
                     UtteranceInput {
                         track_id: "track".into(),
@@ -115,6 +117,7 @@ pub fn fixture(
                         text: "参照B".into(),
                         speaker_keys: vec!["b".into()],
                         confidence: None,
+                        char_times: None,
                     },
                 ],
             },

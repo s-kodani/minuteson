@@ -44,7 +44,20 @@ def continuous(worker, library, directory, audio, kind="reazon", frames=FRAMES, 
         "--decode-seconds", seconds, "--attempt-id", "test", "--cancel", directory / "cancel",
         "--runs", runs, "--output", output, "--file", audio, kind=kind)
     records = [json.loads(line) for line in output.read_text(encoding="utf-8").splitlines()]
-    return [record for record in records if record["type"] == "utterance"]
+    utterances = [record for record in records if record["type"] == "utterance"]
+    for record in utterances:
+        tokens_match(record)
+    return utterances
+
+
+def tokens_match(record):
+    """The times of the tokens belong to the text of the utterance, in order and inside it."""
+    def letters(items):
+        return "".join("".join(item["text"] for item in items).split())
+    tokens, length = record["tokens"], (record["end"] - record["first"]) * 1_000_000 // RATE
+    assert letters(tokens) == letters(record["segments"]), record
+    starts = [token["startUs"] for token in tokens]
+    assert starts == sorted(starts) and all(0 <= start <= length for start in starts), record
 
 
 def windowed(worker, library, directory, audio, kind="reazon"):

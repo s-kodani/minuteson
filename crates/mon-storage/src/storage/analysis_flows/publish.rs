@@ -254,6 +254,7 @@ pub(super) fn reassign_saved_speakers(
             let assigned = overlapping(tx, &mapped, &track, start, end)?;
             assign(tx, id, &utterance, &assigned, "inferred")?;
         }
+        super::super::speaker_split::apply(tx, id, &BTreeSet::new())?;
         save_config(tx, id, config(tx, id)?)
     };
     let id = copy_snapshot_with_update(
@@ -367,6 +368,7 @@ pub(super) fn merge_separated_speakers(
             assign(tx, id, &utterance, &assigned, "inferred")?;
             replaced.insert(lineage);
         }
+        super::super::speaker_split::apply(tx, id, &manual)?;
         // 使われなくなった以前の自動の話者と、統合した元の話者を外す。人が追加した話者は残す。
         let merged: BTreeSet<_> = payload
             .speaker_merges

@@ -216,6 +216,7 @@ pub(super) fn fixture(
             vec![]
         },
         confidence: Some(0.8),
+        char_times: None,
     })
     .collect();
     utterances.sort_by(|a, b| (a.start_us, &a.track_id).cmp(&(b.start_us, &b.track_id)));
@@ -836,6 +837,7 @@ fn a_changed_current_head_does_not_reparent_or_silently_adopt_the_old_input_resu
                         text: u.recognized_text.clone(),
                         speaker_keys: vec![],
                         confidence: None,
+                        char_times: None,
                     })
                     .collect(),
             },

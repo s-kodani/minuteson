@@ -14,9 +14,9 @@ const PREVIOUS_FLOW_CHECKS: &str =
     CHECK(stage != 'review' OR diarization_job_id IS NOT NULL)
 ";
 
-/// 現行の定義の解析工程の制約を、schema 44 のものへ戻したもの。
+/// schema 45 の定義の解析工程の制約を、schema 44 のものへ戻したもの。
 pub(super) fn schema_44_sql() -> String {
-    let sql = canonical_schema_sql();
+    let sql = super::schema_45::schema_45_sql();
     assert!(sql.contains(CURRENT_FLOW_CHECKS), "解析工程の制約の位置");
     sql.replacen(CURRENT_FLOW_CHECKS, PREVIOUS_FLOW_CHECKS, 1)
 }

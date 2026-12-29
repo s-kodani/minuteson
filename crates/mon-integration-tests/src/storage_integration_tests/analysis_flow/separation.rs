@@ -1,6 +1,7 @@
 //! 「話者分離を実行」の反映。手の割り当てと処理中の編集を保護する。
 use super::*;
 use mon_storage::storage::analysis_flows::regeneration::Request;
+use mon_storage::test_support::database;
 use mon_storage::test_support::diarization::copy_system_track;
 use mon_storage::test_support::speaker_completion::ManualSpeaker;
 
@@ -159,6 +160,128 @@ fn regeneration_reassigns_saved_speakers_without_running_diarization() {
             .count(),
         1
     );
+}
+
+/// 発言の本文と、その話者のラベルか名前。
+fn lines(s: &Storage, meeting: &str) -> Vec<(String, Vec<String>)> {
+    let view = s.load_current_analysis(meeting).unwrap().unwrap();
+    view.utterances
+        .iter()
+        .map(|u| {
+            let speakers = u.speaker_ids.iter().map(|id| {
+                let speaker = view.speakers.iter().find(|s| &s.id == id).unwrap();
+                speaker
+                    .display_name
+                    .clone()
+                    .unwrap_or_else(|| speaker.label.clone())
+            });
+            (u.effective_text.clone(), speakers.collect())
+        })
+        .collect()
+}
+fn line(text: &str, speakers: &[&str]) -> (String, Vec<String>) {
+    (
+        text.into(),
+        speakers.iter().map(|s| s.to_string()).collect(),
+    )
+}
+
+/// 話者1が0〜2秒、話者2が2〜4秒に話し、文字起こしは4秒で1つの発言になる会議。
+fn two_speaker_fixture(root: &Path) -> (Storage, String) {
+    let turns = "0.000 -- 2.000 speaker_00\n2.000 -- 4.000 speaker_01\n";
+    let (s, m) = pending_fixture_with_turns(root, turns);
+    let preferences = s.analysis_preferences().unwrap().payload;
+    let worker = Path::new(&preferences.standard.executable_path);
+    let mut steps = mon_test_worker::steps(worker);
+    for step in &mut steps {
+        if let Step::WriteFile { text, .. } = step {
+            *text = text.replace(
+                r#""startUs":2500000,"endUs":3000000"#,
+                r#""startUs":0,"endUs":4000000"#,
+            );
+        }
+    }
+    mon_test_worker::set_steps(worker, &steps);
+    publish_single_wav(&s, &m).unwrap();
+    (s, m)
+}
+
+#[test]
+fn an_utterance_is_split_where_the_speaker_changes_and_stays_split_after_regeneration() {
+    let root = tempfile::tempdir().unwrap();
+    let (s, m) = two_speaker_fixture(root.path());
+    let text = transcribe_meeting(&s, &m);
+    // 時刻のない文字起こし（以前の版の会議）は、1つの発言のまま2人を付ける。
+    let whole = s.load_current_analysis(&m).unwrap().unwrap();
+    assert_eq!(whole.utterances.len(), 1);
+    let flow = run_separation(&s, &m, None);
+    publish(&s, &flow).unwrap().published_for_test().unwrap();
+    assert_eq!(lines(&s, &m), [line("点検日です", &["話者1", "話者2"])]);
+
+    // 時刻のある文字起こしは、話者の交代で分ける。
+    let regenerate = || {
+        let request = Request {
+            meeting_id: m.clone(),
+            operation_id: Uuid::new_v4().to_string(),
+            expected: s.regeneration_admission(&m).unwrap(),
+        };
+        analysis_flow::regenerate(&s, &request, &never()).unwrap();
+        advance(&s);
+        let output = transcribe(&s);
+        database::set_char_times(&s, &output);
+        advance(&s);
+        publish(&s, &s.ready_analysis_flows().unwrap()[0])
+            .unwrap()
+            .published_for_test()
+            .unwrap();
+    };
+    let split = [line("点検日", &["話者1"]), line("です", &["話者2"])];
+    // 再生成は、保存済みの話者の区間で分ける。
+    regenerate();
+    assert_ne!(s.load_current_analysis(&m).unwrap().unwrap().id, text);
+    assert_eq!(lines(&s, &m), split);
+    // 話者分離のやり直しでも、分けた発言の話者は1人ずつ。
+    separate_meeting(&s, &m);
+    assert_eq!(lines(&s, &m), split);
+    let view = s.load_current_analysis(&m).unwrap().unwrap();
+    assert_eq!(view.utterances[0].end_us, view.utterances[1].start_us);
+}
+
+#[test]
+fn separation_splits_unedited_utterances_and_keeps_edits_saved_meanwhile_whole() {
+    for edited in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let (s, m) = two_speaker_fixture(root.path());
+        let text = transcribe_meeting(&s, &m);
+        database::set_char_times(&s, &text);
+        let flow = run_separation(&s, &m, None);
+        // 処理中の編集。`edited` でないときは本文を変えず、最新の本文へ反映する経路だけを通す。
+        let base = s.load_current_analysis(&m).unwrap().unwrap();
+        let draft = s.create_transcript_draft(&m, &base.id).unwrap();
+        let mut payload = draft.payload.clone();
+        payload.utterances = vec![UtteranceEdit {
+            utterance_id: base.utterances[0].id.clone(),
+            effective_text: if edited {
+                "直した本文"
+            } else {
+                "点検日です"
+            }
+            .into(),
+            speaker_ids: vec![],
+        }];
+        s.save_transcript_draft(&draft.id, draft.lock_version, payload)
+            .unwrap();
+        publish(&s, &flow).unwrap().published_for_test().unwrap();
+        if edited {
+            // 同じ長さを話した2人の並びは決まらない。
+            let mut whole = lines(&s, &m);
+            whole[0].1.sort();
+            assert_eq!(whole, [line("直した本文", &["話者1", "話者2"])]);
+        } else {
+            let split = [line("点検日", &["話者1"]), line("です", &["話者2"])];
+            assert_eq!(lines(&s, &m), split);
+        }
+    }
 }
 
 #[test]

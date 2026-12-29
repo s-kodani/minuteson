@@ -135,12 +135,13 @@ public:
                     throw std::runtime_error("continuous ASR PCM span exceeded its limit");
                 pcm.clear();
                 for (auto i = first; i < last; ++i) pcm.push_back(history[i % history.size()]);
-                auto segments = mon_json::array();
+                auto segments = mon_json::array(), tokens = mon_json::array();
                 // One utterance per VAD segment: it ends at a silence or at the decoder limit.
-                decode(pcm.data(),0,static_cast<int>(pcm.size()),segments,nullptr,false);
+                decode(pcm.data(),0,static_cast<int>(pcm.size()),segments,&tokens,false);
                 if (stage.cancelled()) return false;
                 stage.append({{"type","utterance"},{"index",finalized},{"first",run.first+first},
-                              {"end",run.first+last},{"segments",std::move(segments)}});
+                              {"end",run.first+last},{"segments",std::move(segments)},
+                              {"tokens",std::move(tokens)}});
                 owned_end = last;
                 ++finalized;
             }

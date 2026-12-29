@@ -563,6 +563,7 @@ fn build_candidate(
             text: original.recognized_text.clone(),
             speaker_keys,
             confidence: None,
+            char_times: None,
         });
     }
     let (engine, effective) = engine_record(parameters, result);

@@ -64,6 +64,7 @@ fn current_acoustic_segments_preserve_voice_windows_overlap_and_unknown_speakers
                     text: "Aの発言区間にBと重複区間も含まれる".into(),
                     speaker_keys: vec!["a".into()],
                     confidence: None,
+                    char_times: None,
                 }],
             },
         )
@@ -173,6 +174,7 @@ fn speaker_assignment_update_round_trip_keeps_current_assignments_without_histor
                         text: "Hello".into(),
                         speaker_keys: vec![],
                         confidence: None,
+                        char_times: None,
                     },
                     UtteranceInput {
                         track_id: track,
@@ -181,6 +183,7 @@ fn speaker_assignment_update_round_trip_keeps_current_assignments_without_histor
                         text: "world".into(),
                         speaker_keys: vec![],
                         confidence: None,
+                        char_times: None,
                     },
                 ],
             },

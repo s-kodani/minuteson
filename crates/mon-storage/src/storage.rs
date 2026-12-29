@@ -70,6 +70,7 @@ mod salvage_schema;
 pub(crate) mod speaker_assignment_update;
 pub mod speaker_completion;
 pub mod speaker_shares;
+mod speaker_split;
 pub mod startup_diagnostics;
 #[cfg(all(test, target_os = "macos"))]
 #[path = "storage_integration_tests/swift_capture.rs"]
@@ -119,7 +120,7 @@ pub(crate) use revisions::CommittedAnalysis;
 pub use transcription::{RecordedAudioPlan, TrackPlan};
 pub use ui_preferences::{UiPreferences, UiPreferencesSnapshot};
 
-pub(crate) const SCHEMA_VERSION: usize = 46;
+pub(crate) const SCHEMA_VERSION: usize = 47;
 mod schema_40;
 mod schema_41;
 mod schema_42;
@@ -127,6 +128,7 @@ pub mod schema_43;
 mod schema_44;
 mod schema_45;
 mod schema_46;
+mod schema_47;
 const SCHEMA_SQL: &str = include_str!("schema.sql");
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1248,7 +1250,7 @@ fn empty_or_current_database(connection: &Connection) -> Result<bool, Box<dyn Er
         |row| row.get(0),
     )?;
     if !empty {
-        schema_46::verify_startup(connection)?;
+        schema_47::verify_startup(connection)?;
     }
     Ok(empty)
 }
@@ -1262,7 +1264,7 @@ fn initialize_database_with_guidance(
     guidance: bool,
 ) -> Result<(), Box<dyn Error>> {
     if !empty_or_current_database(connection)? {
-        schema_46::migrate(connection)?;
+        schema_47::migrate(connection)?;
         return salvage_schema::migrate(connection);
     }
     let transaction =
@@ -1294,7 +1296,7 @@ fn schema_checksum() -> &'static str {
 }
 
 pub(crate) fn verify_database_schema(connection: &Connection) -> Result<(), Box<dyn Error>> {
-    schema_46::current_layout(connection).map(|_| ())
+    schema_47::current_layout(connection).map(|_| ())
 }
 
 fn hash_file(path: &Path) -> Result<(i64, String), String> {

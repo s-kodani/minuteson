@@ -49,6 +49,7 @@ pub(in crate::storage) fn fixture(storage: &Storage) -> (String, String, String)
                     text: "発言".into(),
                     speaker_keys: vec![],
                     confidence: None,
+                    char_times: None,
                 }],
             },
         )

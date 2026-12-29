@@ -31,6 +31,9 @@ pub struct UtteranceInput {
     pub text: String,
     pub speaker_keys: Vec<String>,
     pub confidence: Option<f64>,
+    /// 文字ごとの時刻。話者の交代で発言を分けるために保存する。
+    #[serde(skip)]
+    pub char_times: Option<mon_core::char_times::CharTimes>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -772,16 +775,18 @@ impl Storage {
             let recognized = original.map_or(utterance.text.trim(), |u| u.recognized_text.as_str());
             // Diarization does not replace the ASR recognition confidence.
             // Its own speaker intervals carry only native values (or NULL).
-            let confidence =
-                if let Some(original) = original {
-                    transaction.query_row(
-                    "SELECT confidence FROM utterances WHERE id=?1 AND analysis_revision_id=?2",
-                    params![original.id, fixed_source.as_ref().unwrap().analysis.id],
-                    |r| r.get::<_, Option<f64>>(0),
-                ).map_err(|e|e.to_string())?
-                } else {
-                    utterance.confidence
-                };
+            let (confidence, char_times) = if let Some(original) = original {
+                transaction
+                    .query_row(
+                        "SELECT confidence,char_times FROM utterances WHERE id=?1 AND analysis_revision_id=?2",
+                        params![original.id, fixed_source.as_ref().unwrap().analysis.id],
+                        |r| Ok((r.get::<_, Option<f64>>(0)?, r.get::<_, Option<Vec<u8>>>(1)?)),
+                    )
+                    .map_err(|e| e.to_string())?
+            } else {
+                let times = utterance.char_times.as_ref().map(|times| times.encode());
+                (utterance.confidence, times)
+            };
             let assignment_source = if original.is_some_and(|u| {
                 fixed_source
                     .as_ref()
@@ -799,8 +804,8 @@ impl Storage {
                 _ => "overlap",
             };
             transaction.execute(
-                "INSERT INTO utterances (id, meeting_id, analysis_revision_id, track_id, lineage_id, sequence, start_us, end_us, recognized_text, effective_text, attribution_state, confidence) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-                params![utterance_id, meeting_id, id, utterance.track_id, lineage, sequence as i64, utterance.start_us, utterance.end_us, recognized, effective, attribution, confidence],
+                "INSERT INTO utterances (id, meeting_id, analysis_revision_id, track_id, lineage_id, sequence, start_us, end_us, recognized_text, effective_text, attribution_state, confidence, char_times) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                params![utterance_id, meeting_id, id, utterance.track_id, lineage, sequence as i64, utterance.start_us, utterance.end_us, recognized, effective, attribution, confidence, char_times],
             ).map_err(|e| e.to_string())?;
             for (index, key) in utterance.speaker_keys.iter().enumerate() {
                 transaction.execute(
@@ -808,6 +813,14 @@ impl Storage {
                     params![utterance_id, speaker_ids[key], id, if index == 0 { "primary" } else { "overlap" }, assignment_source],
                 ).map_err(|e| e.to_string())?;
             }
+        }
+        if let Some(source) = &fixed_source {
+            let manual = source
+                .manual_utterances
+                .iter()
+                .map(|id| source.utterance_lineages[id].clone())
+                .collect();
+            super::speaker_split::apply(&transaction, &id, &manual)?;
         }
         let content_hash = super::revisions::analysis_content_hash(&transaction, &id)?;
         transaction
@@ -924,6 +937,7 @@ pub mod tests {
                 text: " 発言です ".into(),
                 speaker_keys: vec!["a".into(), "b".into()],
                 confidence: None,
+                char_times: None,
             }],
         }
     }
