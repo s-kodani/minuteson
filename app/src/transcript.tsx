@@ -447,9 +447,16 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
     })();
     return()=>{disposed=true;};
   },[refreshKey,meetingId,queue,busy,visible,snapshot.draft,snapshot.payload,snapshot.dirty,snapshot.saving,snapshot.error,texts,nameEditor,adding,assignmentEditor,structureEditor]);
+  // 声の情報は本文を使わないので、保存済みの下書きのうち話者に関わる部分だけを版に含める。
+  // 登録候補に出す本文は、話者の編集を開くときと声の操作の前に読み直す。
+  const savedSpeakers = useMemo(() => {
+    if (!analysis) return "";
+    const saved = projectTranscript(analysis, snapshot.draft?.baseAnalysisId === analysis.id ? snapshot.draft.payload : null);
+    return JSON.stringify([saved.utterances.map(row => [row.id, [...row.speakerIds].sort()]), saved.speakers.map(speaker => [speaker.id, speaker.displayName])]);
+  }, [analysis, snapshot.draft]);
   const voice = useSpeakerVoice({
     meetingId, visible, locked: disabled || !!snapshot.error || !visible,
-    revision: analysis && separated ? `${analysis.id}:${analysis.contentHash}:${snapshot.draft?.contentHash??""}:${transcriptRefresh}` : null,
+    revision: analysis && separated ? `${analysis.id}:${analysis.contentHash}:${savedSpeakers}:${transcriptRefresh}` : null,
     beforeOperation: () => barrier.current(true), onChanged: reloadVoice,
     onPlay: async window => {
       if(!audio?.canPlay||audio.locked||audio.durationUs===null||!analysis)throw Error("登録元の音声を再生できません。");

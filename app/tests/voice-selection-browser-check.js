@@ -63,6 +63,21 @@ async(page,capturePath)=>{
   await page.waitForFunction(count=>window.monBrowserFixture.calls.filter(c=>c.command==='get_voice_context').length>count,before);
   await row('確認用の田中').click();await enabled();await close();
   results.push('saving transcript edits rereads candidates for the next speaker modal');
+  // 本文だけの保存では、声の情報も処理の一覧も読み直さない。編集後の本文は、話者の編集を開くときに読み直して出す。
+  const commandCount=command=>page.evaluate(command=>window.monBrowserFixture.calls.filter(c=>c.command===command).length,command);
+  await page.clock.runFor(1000);const beforeText=[await reads(),await commandCount('get_analysis_jobs'),await commandCount('save_transcript_draft')];
+  await page.getByRole('button',{name:'00:00:00の発言を編集',exact:true}).click();
+  const body=page.getByRole('textbox',{name:'00:00:00の発言',exact:true});
+  await body.fill('編集後の本文です。');await body.press('Control+Enter');await body.waitFor({state:'hidden'});
+  await page.evaluate(()=>{window.monVoiceFixture.candidates.find(c=>c.speakerId==='speaker-a').text='編集後の本文です。';window.monVoiceFixture.contextRevision++;});
+  await page.clock.runFor(1000);
+  check(await commandCount('save_transcript_draft')===beforeText[2]+1,'the text edit was not saved');
+  check(await reads()===beforeText[0],`a text-only save reread the voice context ${await reads()-beforeText[0]} time(s)`);
+  check(await commandCount('get_analysis_jobs')===beforeText[1],`a text-only save reread the jobs ${await commandCount('get_analysis_jobs')-beforeText[1]} time(s)`);
+  await row('確認用の田中').click();await enabled();await register.click();await dialog.waitFor();
+  await dialog.getByText('編集後の本文です。',{exact:true}).waitFor();
+  await page.keyboard.press('Escape');await dialog.waitFor({state:'hidden'});await close();
+  results.push('a text-only save does not reread voices, and the next speaker modal shows the edited text');
   for(const width of [1280,390]){
     await page.setViewportSize({width,height:900});
     if(width<760){await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));const drawer=page.getByRole('dialog',{name:'話者一覧',exact:true});if(!await drawer.isVisible())await page.getByRole('button',{name:'話者一覧を開く',exact:true}).click();await drawer.waitFor();}
