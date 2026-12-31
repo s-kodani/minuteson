@@ -33,6 +33,7 @@ export const browserSuites = [
   ["speaker-structure", "browser-fixture.js", "speaker-structure-browser-check.js"],
   ["transcription-regeneration", "browser-fixture.js", "transcription-regeneration-browser-check.js"],
   ["idle-reads", "browser-fixture.js", "idle-reads-browser-check.js"],
+  ["meeting-list-reads", "browser-fixture.js", "meeting-list-reads-browser-check.js"],
   ["meeting-open-reads", "browser-fixture.js", "meeting-open-reads-browser-check.js"],
   ["analysis-refresh-errors", "browser-fixture.js", "analysis-refresh-errors-browser-check.js"],
   ["model-management", "model-management-browser-fixture.tsx", "model-management-browser-check.js"],

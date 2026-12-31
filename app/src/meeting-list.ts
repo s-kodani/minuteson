@@ -43,9 +43,9 @@ export function useMeetingList() {
     }
   }, []);
   /** 画面やウィンドウに戻ったときの読み直し。読み込み中や直後は重ねず、読み始めたら true。
-   * 保存の直後の読み直しは、必ず読む `refresh` を使う。 */
+   * 最初の読み取りは、起動時の呼び出し元が行う。保存の直後の読み直しは、必ず読む `refresh` を使う。 */
   const revalidate = useCallback(() => {
-    if (!isTauri() || reading.current > 0 || performance.now() - readAt.current < REVALIDATE_INTERVAL_MS) return false;
+    if (!isTauri() || read.current === 0 || reading.current > 0 || performance.now() - readAt.current < REVALIDATE_INTERVAL_MS) return false;
     void refresh();
     return true;
   }, [refresh]);

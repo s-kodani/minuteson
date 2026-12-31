@@ -203,6 +203,15 @@ function MainWindow() {
   const [transcriptMeeting, setTranscriptMeeting] = useState<string | null>(null);
   const [verifiedTranscript, setVerifiedTranscript] = useState<string | null>(null);
   const priorPhase = useRef<string | null>(null);
+  const recordingMeeting = useRef<string | null>(null);
+  // 録音の保存は、回復の通知、回復の状態、録音の段階が続けて知らせる。一覧は最初の合図で1回読む。
+  const listedSaves = useRef(new Map<string, number>());
+  const listSaved = (meetingIds: readonly string[]) => {
+    const now = performance.now();
+    if (!meetingIds.some(id => now - (listedSaves.current.get(id) ?? -Infinity) >= 1000)) return;
+    meetingIds.forEach(id => listedSaves.current.set(id, now));
+    void refreshMeetings();
+  };
   const [deletionMenuMeeting, setDeletionMenuMeeting] = useState<string | null>(null);
   const trackDeletionMenu = (id: string, open: boolean) => {
     setDeletionMenuMeeting(current => open ? id : current === id ? null : current);
@@ -280,7 +289,6 @@ function MainWindow() {
   useWorkspaceClose({ platform, closing, starting, navigating, setClosingBusy, setMeetingError, captureTest, meetings, closeConfirm, withSavedEdits, recordingDecision });
   useEffect(() => {
     if (!isTauri()) return;
-    void refreshMeetings();
     void loadOrigins();
     void invoke<boolean>("capture_available").then(setCaptureAvailable).catch(() => setCaptureAvailable(false));
     return () => { originRequest.current++; };
@@ -295,10 +303,10 @@ function MainWindow() {
     const reread = () => { void refreshMeetings(); void reloadSelected().catch(report); };
     void on("background-cleanup-finished", reread).catch(report);
     void on<string[]>("recordings-recovered", ids => {
-      void refreshMeetings();
+      listSaved(ids);
       if (ids.some(id => id === selected.current?.id)) void reloadSelected().catch(report);
-    // Also refresh after subscribing in case recovery finished before the listener existed.
-    }).then(() => { if (active) reread(); }).catch(report);
+    // 起動時の一覧は、登録してから読む。登録の前に終わった回復も、この読み取りに含まれる。
+    }).then(() => { if (active) reread(); }).catch(error => { report(error); if (active) reread(); });
     // 会議を開いている間などに、裏で一覧の中身が変わる操作。一覧へ戻るときに1回だけ読み直す。
     // 文字起こし・話者分離の反映と話者の補完、音声の取り込みの終了、処理の失敗の診断。
     void on("analysis-version-changed", markMeetingsStale).catch(report);
@@ -309,8 +317,11 @@ function MainWindow() {
   }, []);
   const recoveredSessions = JSON.stringify(recovery.snapshot?.items.filter(item => item.phase === "succeeded").map(item => item.sessionId).sort() ?? []);
   // Polling reconciles completion even if recordings-recovered was missed.
+  const seenRecoveries = useRef(new Set<string>());
   useEffect(() => {
-    if (isTauri() && recoveredSessions !== "[]") void refreshMeetings();
+    const added = recovery.snapshot?.items.filter(item => item.phase === "succeeded" && !seenRecoveries.current.has(item.sessionId)) ?? [];
+    added.forEach(item => seenRecoveries.current.add(item.sessionId));
+    if (isTauri() && added.length) listSaved(added.map(item => item.meetingId));
   }, [recoveredSessions]);
   useEffect(() => {
     if (isTauri() && recovery.snapshot?.items.some(item => item.meetingId === selectedMeeting?.id && item.phase === "succeeded")) {
@@ -319,8 +330,11 @@ function MainWindow() {
   }, [recoveredSessions, selectedMeeting?.id]);
   useEffect(() => {
     const phase = state.kind === "ready" ? state.snapshot.phase : null;
+    if (state.kind === "ready" && state.snapshot.meetingId) recordingMeeting.current = state.snapshot.meetingId;
     if (priorPhase.current && priorPhase.current !== phase && (phase === "idle" || phase === "error") && isTauri()) {
-      void refreshMeetings();
+      // 保存に失敗した停止は回復の合図がないので、必ず読む。
+      if (phase === "idle" && recordingMeeting.current) listSaved([recordingMeeting.current]);
+      else void refreshMeetings();
       void reloadSelected().then(meeting => {
         if(phase==="idle"&&meeting?.lifecycle==="recorded"&&root.current.screen==="recording")setScreen("overview");
       }).catch((error: unknown) => setMeetingError(String(error)));
