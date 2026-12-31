@@ -1,8 +1,10 @@
 //! Content hashes kept on disk for files that are not rewritten after they are
 //! written. A recorded file is not read again while its size, modification time
-//! and identity stay the same. Which files those are, and where their record is
-//! kept, is decided by the rule that a higher layer registers; without one,
-//! every file is read.
+//! and identity stay the same. Only the hash that the file is declared to have is
+//! recorded and reused, so a file with other content, or one read that went
+//! wrong, is read again the next time. Which files those are, what they are
+//! declared to have and where their record is kept is decided by the rule that a
+//! higher layer registers; without one, every file is read.
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
@@ -22,6 +24,8 @@ pub struct Target {
     pub record: PathBuf,
     /// Name of the file inside the record.
     pub name: String,
+    /// The hash that the file is declared to have.
+    pub sha256: String,
 }
 /// Decides from a path alone whether a file is recorded.
 pub type Rule = fn(&Path) -> Option<Target>;
@@ -69,36 +73,26 @@ fn same_file(saved: &str, current: &str) -> bool {
 pub(super) fn lookup(path: &Path, stamp: &str) -> Option<String> {
     let target = target(path)?;
     let saved = read(&target.record)?.files.remove(&target.name)?;
-    (same_file(&saved.stamp, stamp) && mon_core::hash::is_sha256_hex(&saved.sha256))
-        .then_some(saved.sha256)
+    (same_file(&saved.stamp, stamp) && saved.sha256 == target.sha256).then_some(saved.sha256)
 }
 /// Keeps what was just read. A record that cannot be written only costs
 /// another read, so it does not fail the operation.
 pub(super) fn save(path: &Path, stamp: &str, sha256: &str) {
-    if let Some(target) = target(path) {
-        let _ = write(target, stamp, sha256);
+    if let Some(target) = target(path).filter(|target| target.sha256 == sha256) {
+        let _ = write(target, stamp);
     }
 }
-fn write(target: Target, stamp: &str, sha256: &str) -> io::Result<()> {
+fn write(target: Target, stamp: &str) -> io::Result<()> {
     let mut record = read(&target.record).unwrap_or_else(|| Record {
         schema_version: VERSION,
         subject: target.subject,
         files: BTreeMap::new(),
     });
-    // Other content than recorded is a changed file: keep the recorded hash,
-    // so that the file is read again, and rejected, until it is restored.
-    if record
-        .files
-        .get(&target.name)
-        .is_some_and(|saved| saved.sha256 != sha256 && mon_core::hash::is_sha256_hex(&saved.sha256))
-    {
-        return Ok(());
-    }
     record.files.insert(
         target.name,
         Saved {
             stamp: stamp.into(),
-            sha256: sha256.into(),
+            sha256: target.sha256,
         },
     );
     let folder = target.record.parent().ok_or(io::ErrorKind::InvalidInput)?;
@@ -160,6 +154,7 @@ mod tests {
                 .join("records")
                 .join(format!("{folder}.json")),
             name: path.strip_prefix(subject).ok()?.to_str()?.into(),
+            sha256: ORIGINAL.into(),
         })
     }
     fn recorded(subject: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {

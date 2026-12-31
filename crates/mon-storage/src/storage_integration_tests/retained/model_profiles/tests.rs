@@ -64,6 +64,8 @@ struct Package {
     record: PlacementRecord,
     _source: tempfile::TempDir,
 }
+const CONTENT: &[u8] = b"synthetic fixture only, not real model weights";
+
 struct Fixture {
     storage: Storage,
     meeting: String,
@@ -71,7 +73,8 @@ struct Fixture {
     packages: Vec<Package>,
     /// The backend of the next speech recognition package: SenseVoice instead of the transducer.
     sense_voice: bool,
-    /// The next package keeps its weights in `models/`, as distributed packages do.
+    /// The next package keeps its weights in `models/` and declares their hashes,
+    /// as distributed packages do.
     weights_in_models: bool,
     // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
     root: tempfile::TempDir,
@@ -231,7 +234,7 @@ impl Fixture {
         for (name, _) in &roles {
             let file = source.path().join(placed(name));
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-            std::fs::write(file, b"synthetic fixture only, not real model weights").unwrap();
+            std::fs::write(file, CONTENT).unwrap();
         }
         let body: Vec<Step> = if fail {
             vec![Step::Exit { code: 42 }]
@@ -330,11 +333,16 @@ impl Fixture {
             expected_size: None,
             expected_hash: None,
         }];
-        files.extend(roles.into_iter().map(|(path, role)| PackageFile {
-            relative_path: placed(path),
-            role,
-            expected_size: None,
-            expected_hash: None,
+        files.extend(roles.into_iter().map(|(path, role)| {
+            let relative_path = placed(path);
+            PackageFile {
+                expected_hash: relative_path
+                    .starts_with("models/")
+                    .then(|| mon_core::hash::sha256_hex(CONTENT)),
+                relative_path,
+                role,
+                expected_size: None,
+            }
         }));
         let manifest = PackageManifest {
             backend: if sense_voice {
