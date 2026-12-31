@@ -4,6 +4,8 @@ use super::super::super::restore_ids::RestoreIds;
 use super::super::super::*;
 #[cfg(any(test, feature = "test-support"))]
 use super::super::FixedData;
+use crate::native_fs::Metadata;
+use std::collections::BTreeMap;
 
 pub(in crate::storage::backup) struct SealedWorkspace {
     database: Connection,
@@ -13,6 +15,8 @@ pub(in crate::storage::backup) struct SealedWorkspace {
     batch_id: String,
     archive_id: String,
     required_bytes: u64,
+    // 保存先の相対パスごとの、置く元の音声。
+    sources: BTreeMap<String, Source>,
 }
 
 fn schema(db: &Connection) -> Result<Vec<(String, String, String)>, String> {
@@ -55,25 +59,30 @@ fn regular(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn asset_path(root: &Path, id: &str, meeting: &str, relative: &str) -> Result<PathBuf, String> {
-    if !uuid(id) || !uuid(meeting) || relative != format!("meetings/{meeting}/restored/{id}") {
-        return Err("復元管理ファイルの会議・パスが不正です".into());
-    }
-    let mut directory = root.to_path_buf();
-    for component in ["meetings", meeting, "restored"] {
-        directory.push(component);
-        if !crate::native_fs::symlink_metadata(&directory)
-            .map_err(|e| format!("復元親フォルダー {}: {e}", directory.display()))?
-            .is_dir()
-            || directory.canonicalize().map_err(|e| e.to_string())? != directory
-        {
-            return Err("復元管理ファイルの親パスが変更されています".into());
-        }
-    }
-    Ok(crate::native_fs::join(root, relative))
+/// 展開して照合した音声。作業領域へは複製せず、確認用の展開先から直接置く。
+pub(in crate::storage::backup) struct Source {
+    pub path: PathBuf,
+    pub stamp: Metadata,
+    pub size: u64,
+    pub hash: String,
 }
 
-fn verify_assets(db: &Connection, root: &Path, check: &impl Fn() -> bool) -> Result<u64, String> {
+// 中身は読み直さない。展開時からサイズ・更新日時・ファイルIDが変わっていないことを確かめる。
+// 中身は、保存先に置いた後の読み戻しで照合する。
+fn verify_source(source: Option<&Source>, size: u64, hash: &str) -> Result<bool, String> {
+    let Some(source) = source else {
+        return Ok(false);
+    };
+    regular(&source.path)?;
+    let now = crate::native_fs::symlink_metadata(&source.path).map_err(|e| e.to_string())?;
+    Ok(source.size == size && source.hash == hash && same_file(&source.stamp, &now))
+}
+
+fn verify_assets(
+    db: &Connection,
+    sources: &BTreeMap<String, Source>,
+    check: &impl Fn() -> bool,
+) -> Result<u64, String> {
     let mut total = 0_u64;
     let mut query=db.prepare("SELECT id,meeting_id,relative_path,state,size_bytes,content_hash FROM file_assets ORDER BY id").map_err(|e|e.to_string())?;
     let mut rows = query.query([]).map_err(|e| e.to_string())?;
@@ -93,30 +102,14 @@ fn verify_assets(db: &Connection, root: &Path, check: &impl Fn() -> bool) -> Res
         {
             return Err("復元管理ファイルの登録情報が不正です".into());
         }
-        if state == "missing" {
-            // An omitted asset can have no directory at all. Never follow a
-            // substituted parent/leaf even when testing its absence.
-            let mut path = root.to_path_buf();
-            for component in Path::new(&relative).components() {
-                path.push(component);
-                match crate::native_fs::symlink_metadata(&path) {
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
-                    Err(e) => return Err(e.to_string()),
-                    Ok(info)
-                        if info.is_dir() && path != crate::native_fs::join(root, &relative) => {}
-                    Ok(_) => return Err("除外されたPCM・ログの保存先に追加物があります".into()),
-                }
-            }
-        } else if state == "ready" {
-            let path = asset_path(root, &id, &meeting, &relative)?;
-            regular(&path)?;
-            if digest_file(&path, check)? != (size as u64, hash) {
+        if state == "ready" {
+            if !verify_source(sources.get(&relative), size as u64, &hash)? {
                 return Err("復元管理ファイルのSHA・容量が一致しません".into());
             }
             total = total
                 .checked_add(size as u64)
                 .ok_or("復元管理ファイル容量が範囲外です")?;
-        } else {
+        } else if state != "missing" {
             return Err("復元管理ファイルに未完了・破損・削除待ちの状態があります".into());
         }
     }
@@ -132,11 +125,11 @@ fn verify_assets(db: &Connection, root: &Path, check: &impl Fn() -> bool) -> Res
         if crate::storage::voice::audio::relative(&person, &asset.id)? != asset.relative_path {
             return Err("復元登録音声の所属が不正です".into());
         }
-        let (dir, leaf) = crate::storage::voice::audio::file(root, &asset.relative_path, false)?;
-        regular(&dir.path.join(&leaf))?;
-        if digest_file(&dir.path.join(&leaf), check)?
-            != (asset.size_bytes as u64, asset.content_hash)
-        {
+        if !verify_source(
+            sources.get(&asset.relative_path),
+            asset.size_bytes as u64,
+            &asset.content_hash,
+        )? {
             return Err("復元登録音声のSHA・容量が一致しません".into());
         }
         total = total
@@ -146,62 +139,15 @@ fn verify_assets(db: &Connection, root: &Path, check: &impl Fn() -> bool) -> Res
     Ok(total)
 }
 
-fn inventory(
-    db: &Connection,
-    root: &Path,
-    dir: &Path,
-    depth: usize,
-    check: &impl Fn() -> bool,
-) -> Result<(), String> {
-    for item in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
+// 作業領域に作るのはDBだけ。
+fn inventory(root: &Path, check: &impl Fn() -> bool) -> Result<(), String> {
+    for item in std::fs::read_dir(root).map_err(|e| e.to_string())? {
         check_cancelled(check)?;
         let item = item.map_err(|e| e.to_string())?;
-        let path = item.path();
-        let kind = item.file_type().map_err(|e| e.to_string())?;
-        let relative = path
-            .strip_prefix(root)
-            .map_err(|e| e.to_string())?
-            .to_str()
-            .ok_or("復元ファイル名が不正です")?
-            .replace('\\', "/");
-        if kind.is_file() {
-            if relative != "fixed.sqlite3" {
-                let known:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM file_assets WHERE relative_path=?1 AND state='ready') OR EXISTS(SELECT 1 FROM voice_sample_audio WHERE relative_path=?1 AND state='ready')",params![relative],|r|r.get(0)).map_err(|e|e.to_string())?;
-                if !known {
-                    return Err("復元専用領域に未登録ファイルがあります".into());
-                }
-            }
-        } else if kind.is_dir() {
-            let allowed = match depth {
-                0 => relative == "meetings" || relative == "voices",
-                1 => {
-                    let meeting = item
-                        .file_name()
-                        .to_str()
-                        .map(str::to_owned)
-                        .ok_or("復元会議フォルダー名が不正です")?;
-                    if relative.starts_with("voices/") {
-                        uuid(&meeting) && db.query_row("SELECT EXISTS(SELECT 1 FROM voice_samples s JOIN voice_sample_audio a ON a.id=s.id WHERE s.person_id=?1 AND a.state='ready')",[&meeting],|r|r.get::<_,bool>(0)).map_err(|e|e.to_string())?
-                    } else {
-                        uuid(&meeting)
-                            && db
-                                .query_row(
-                                    "SELECT EXISTS(SELECT 1 FROM meetings WHERE id=?1)",
-                                    params![meeting],
-                                    |r| r.get::<_, bool>(0),
-                                )
-                                .map_err(|e| e.to_string())?
-                    }
-                }
-                2 => item.file_name() == "restored",
-                _ => false,
-            };
-            if !allowed || path.canonicalize().map_err(|e| e.to_string())? != path {
-                return Err("復元専用領域に未対応のフォルダーがあります".into());
-            }
-            inventory(db, root, &path, depth + 1, check)?;
-        } else {
-            return Err("復元専用領域にリンクまたは特殊ファイルがあります".into());
+        if item.file_name() != "fixed.sqlite3"
+            || !item.file_type().map_err(|e| e.to_string())?.is_file()
+        {
+            return Err("復元専用領域に未登録ファイルがあります".into());
         }
     }
     Ok(())
@@ -250,59 +196,29 @@ impl SealedWorkspace {
             database.execute("INSERT INTO restore_provenance(id,meeting_id,domain,entity_key,source_archive,source_scope,source_key,restore_batch,restored_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",params![Uuid::new_v4().to_string(),meeting,m.domain,m.target,ids.archive_id,m.scope,m.source,ids.batch_id,now_ms()?]).map_err(|e|e.to_string())?;
             Ok(())
         })?;
-        let total = ids
-            .source()
-            .manifest
-            .entries
-            .iter()
-            .filter(|e| e.asset_id.is_some())
-            .try_fold(0u64, |n, e| {
-                n.checked_add(e.size).ok_or("復元音声容量が範囲外です")
-            })?;
-        mon_core::observation::stage("copying_restore", Some(total), "bytes");
-        for entry in ids
-            .source()
-            .manifest
-            .entries
-            .iter()
-            .filter(|e| e.asset_id.is_some())
-        {
+        let mut sources = BTreeMap::new();
+        for entry in &ids.source().manifest.entries {
             check_cancelled(check)?;
-            let old = entry
-                .asset_id
-                .as_deref()
-                .ok_or("管理ファイルのIDがありません")?;
-            let meeting = entry.meeting_id.as_deref().unwrap_or("");
-            let path = paths(meeting, old)?;
-            let target = crate::native_fs::join(stage.path(), &path);
-            scratch::directories(target.parent().ok_or("復元先がありません")?)?;
-            copy_asset_observed(
-                &ids.source().owned_asset_path(old)?,
-                &target,
-                &FileAsset {
-                    id: old.into(),
-                    meeting_id: meeting.into(),
-                    relative_path: path,
-                    media_type: String::new(),
-                    size_bytes: i64::try_from(entry.size).map_err(|_| "音声容量が範囲外です")?,
-                    content_hash: entry.sha256.clone(),
-                    state: "ready".into(),
+            let Some(old) = entry.asset_id.as_deref() else {
+                continue;
+            };
+            let relative = paths(entry.meeting_id.as_deref().unwrap_or(""), old)?;
+            let (path, stamp) = ids.source().owned_asset(old)?;
+            sources.insert(
+                relative,
+                Source {
+                    path,
+                    stamp,
+                    size: entry.size,
+                    hash: entry.sha256.clone(),
                 },
-                check,
-            )?;
+            );
         }
-        mon_core::observation::report("copying_restore", total, total, "bytes");
         mon_core::observation::stage("checking_restore", None, "bytes");
-        for entry in &ids.source().manifest.omitted_assets {
-            let target =
-                crate::native_fs::join(stage.path(), &paths(&entry.meeting_id, &entry.asset_id)?);
-            scratch::directories(target.parent().ok_or("復元先がありません")?)?;
-        }
         portable::validate_scopes(&database)?;
         super::super::super::ledger::validate_provenance(&database, check)?;
-        let owned = stage.path().canonicalize().map_err(|e| e.to_string())?;
-        let bytes = verify_assets(&database, &owned, check)?;
-        inventory(&database, &owned, &owned, 0, check)?;
+        let bytes = verify_assets(&database, &sources, check)?;
+        inventory(stage.path(), check)?;
         database.close().map_err(|(_, e)| e.to_string())?;
         let proof = digest_file(&image, check)?;
         let database = read_only(&image)?;
@@ -319,6 +235,7 @@ impl SealedWorkspace {
             batch_id: ids.batch_id.clone(),
             archive_id: ids.archive_id.clone(),
             required_bytes,
+            sources,
         };
         result.verify(check)?;
         Ok(result)
@@ -359,8 +276,8 @@ impl SealedWorkspace {
         if digest_file(&image, check)? != self.database_proof {
             return Err("検証済み復元DBが変更されています".into());
         }
-        verify_assets(&self.database, &owned, check)?;
-        inventory(&self.database, &owned, &owned, 0, check)?;
+        verify_assets(&self.database, &self.sources, check)?;
+        inventory(&owned, check)?;
         if digest_file(&image, check)? != self.database_proof {
             return Err("復元再検査中にDBが変更されています".into());
         }
@@ -369,6 +286,16 @@ impl SealedWorkspace {
 
     pub(in crate::storage::backup) fn required_bytes(&self) -> u64 {
         self.required_bytes
+    }
+
+    pub(in crate::storage::backup) fn source(&self, relative: &str) -> Result<&Source, String> {
+        self.sources
+            .get(relative)
+            .ok_or_else(|| "検査済み管理ファイルがありません".into())
+    }
+
+    pub(in crate::storage::backup) fn audio_bytes(&self) -> u64 {
+        self.sources.values().map(|source| source.size).sum()
     }
 
     pub(in crate::storage::backup) fn connection(&self) -> &Connection {

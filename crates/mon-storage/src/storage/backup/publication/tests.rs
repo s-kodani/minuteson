@@ -559,7 +559,8 @@ fn sealed_workspace_rejects_late_links_and_access_for_other_users() {
             |r| r.get(0),
         )
         .unwrap();
-    let asset = crate::native_fs::join(&root, relative);
+    // 音声は作業領域へ複製せず、確認用に展開した場所から置く。
+    let asset = sealed.source(&relative).unwrap().path.clone();
     let image = root.join("fixed.sqlite3");
     let outside = tempfile::tempdir().unwrap();
     for target in [&image, &asset] {

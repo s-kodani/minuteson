@@ -80,6 +80,8 @@ pub(crate) struct VerifiedArchive {
     pub(super) contents: contents::Contents,
     pub manifest: Manifest,
     pub(super) assets: BTreeMap<String, PathBuf>,
+    // 展開して照合した時点のサイズ・更新日時・ファイルID。
+    stamps: BTreeMap<String, Metadata>,
     pub(super) deleted_audio: deleted_audio::Verified,
     database_proof: (u64, String),
     database_identity: Metadata,
@@ -103,7 +105,8 @@ impl VerifiedArchive {
         }
         Ok(())
     }
-    pub(super) fn owned_asset_path(&self, id: &str) -> Result<PathBuf, String> {
+    /// 展開した音声のパスと、展開して照合した時点の実体の情報。
+    pub(super) fn owned_asset(&self, id: &str) -> Result<(PathBuf, Metadata), String> {
         if !crate::native_fs::symlink_metadata(self.stage.path())
             .map_err(|e| e.to_string())?
             .is_dir()
@@ -117,12 +120,17 @@ impl VerifiedArchive {
         let relative = asset
             .strip_prefix(self.stage.path())
             .map_err(|_| "復元ファイルが検査領域外です")?;
-        Ok(self
+        let path = self
             .stage
             .path()
             .canonicalize()
             .map_err(|e| e.to_string())?
-            .join(relative))
+            .join(relative);
+        let stamp = self
+            .stamps
+            .get(id)
+            .ok_or("検査済み管理ファイルがありません")?;
+        Ok((path, stamp.clone()))
     }
 }
 
@@ -295,20 +303,20 @@ impl Snapshot<'_> {
         let mut source_proofs = Vec::with_capacity(sources.len());
         for (entry, path) in manifest.entries.iter().zip(&sources) {
             let (mut source, before) = open_source(path)?;
-            if let Some(body) = entry.asset_id.as_deref().and_then(|id| audio.remove(id)) {
-                if body.asset.size as u64 != entry.size || body.asset.hash != entry.sha256 {
-                    return Err("バックアップ音声と保存記録が一致しません".into());
-                }
-                body.verify_header(&mut source, entry.size)?;
-            }
+            // 元の管理ファイルを直接読み、DBに記録した内容との一致をここで確かめる。
             if stream_observed(&mut source, Some(output), entry.size, cancelled)?.1 != entry.sha256
                 || !same_file(
                     &before,
                     &crate::native_fs::metadata(&source).map_err(|e| e.to_string())?,
                 )
             {
-                return Err("バックアップ作成中に入力が変更されています".into());
+                return Err(if entry.asset_id.is_some() {
+                    "管理ファイルの内容・パスが変更されています".into()
+                } else {
+                    "バックアップ作成中に入力が変更されています".into()
+                });
             }
+            verify_audio_header(&mut audio, entry, &mut source)?;
             source_proofs.push(before);
         }
         if !audio.is_empty() {
@@ -397,6 +405,21 @@ fn verify_written_archive(
     Ok(mon_core::hash::sha256_output_hex(archive_hash.finalize()))
 }
 
+// 内容のハッシュは呼び出し側で照合済み。ここでは音声の形式と長さだけを読む。
+fn verify_audio_header(
+    audio: &mut BTreeMap<&str, contents::AudioBody<'_>>,
+    entry: &Entry,
+    file: &mut File,
+) -> Result<(), String> {
+    let Some(body) = entry.asset_id.as_deref().and_then(|id| audio.remove(id)) else {
+        return Ok(());
+    };
+    if body.asset.size as u64 != entry.size || body.asset.hash != entry.sha256 {
+        return Err("バックアップ音声と保存記録が一致しません".into());
+    }
+    body.verify_header(file, entry.size)
+}
+
 fn read_entry(
     input: &mut File,
     entry: &Entry,
@@ -417,6 +440,7 @@ fn read_entry(
         remaining -= count as u64;
         mon_core::observation::advance(count as u64);
     }
+    record_hash(entry.size);
     if mon_core::hash::sha256_output_hex(hash.finalize()) != entry.sha256 {
         return Err("バックアップの管理ファイルハッシュが一致しません".into());
     }
@@ -630,6 +654,7 @@ pub(crate) fn read(
     let stage = private_stage(parent)?;
     scratch::directories(&stage.path().join("assets"))?;
     let mut assets = BTreeMap::new();
+    let mut stamps = BTreeMap::new();
     mon_core::observation::stage("reading_backup", Some(total), "bytes");
     mon_core::observation::advance(HEADER_BYTES + length as u64);
     for entry in &manifest.entries {
@@ -643,7 +668,12 @@ pub(crate) fn read(
             cancelled,
         )?;
         output.sync_all().map_err(|e| e.to_string())?;
+        drop(output);
         if let Some(id) = &entry.asset_id {
+            stamps.insert(
+                id.clone(),
+                crate::native_fs::symlink_metadata(&path).map_err(|e| e.to_string())?,
+            );
             assets.insert(id.clone(), path);
         }
     }
@@ -674,7 +704,17 @@ pub(crate) fn read(
         }
         super::super::meeting_tags::verify_names(&meeting.tags)?;
     }
-    contents.verify_audio(&assets, cancelled)?;
+    let mut audio = contents.audio_bodies()?;
+    for entry in &manifest.entries {
+        check_cancelled(cancelled)?;
+        if let Some(path) = entry.asset_id.as_ref().and_then(|id| assets.get(id)) {
+            let mut file = File::open(path).map_err(|e| e.to_string())?;
+            verify_audio_header(&mut audio, entry, &mut file)?;
+        }
+    }
+    if !audio.is_empty() {
+        return Err("バックアップに音声ファイルがありません".into());
+    }
     let lookup = |_meeting: &str, id: &str| -> Result<String, String> {
         manifest
             .entries
@@ -717,6 +757,7 @@ pub(crate) fn read(
         contents,
         manifest,
         assets,
+        stamps,
         deleted_audio,
         database_proof,
         database_identity,

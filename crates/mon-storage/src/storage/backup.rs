@@ -89,6 +89,15 @@ pub(crate) mod restore_ids;
 const BUFFER_BYTES: usize = 64 * 1024;
 const CAPACITY_RESERVE: u64 = 16 * 1024 * 1024;
 
+// 試験で、同じ音声の内容を何回照合したかをバイト数で数える。
+#[cfg(test)]
+thread_local!(static HASHED: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) });
+
+fn record_hash(_size: u64) {
+    #[cfg(test)]
+    HASHED.with_borrow_mut(|hashed| hashed.push(_size));
+}
+
 pub(in crate::storage) fn recover_restore_operations(
     root: &Path,
     db: &Connection,
@@ -176,6 +185,7 @@ pub(super) struct StagedAsset {
     pub asset: FileAsset,
     // Opaque generated key, not a source relative path or a title.
     pub key: String,
+    // 会議内容の一覧は作業領域に作る。音声は元の管理ファイルを指し、書き出し時に読んで照合する。
     pub path: PathBuf,
 }
 
@@ -330,25 +340,24 @@ impl Storage {
             }
             selected.push(asset);
         }
-        let total = selected
-            .iter()
-            .filter(|a| a.state == "ready")
-            .try_fold(0u64, |n, a| {
-                n.checked_add(u64::try_from(a.size_bytes).map_err(|_| "音声サイズが不正です")?)
-                    .ok_or("音声容量が範囲外です")
-            })?;
-        check_capacity(stage.path(), total)?;
-        mon_core::observation::stage("copying_backup", Some(total), "bytes");
         for asset in selected {
-            let missing = asset.state == "missing";
+            check_cancelled(cancelled)?;
             let key = Uuid::new_v4().to_string();
-            let path = asset_directory.join(&key);
-            if !missing {
-                copy_asset_observed(&source_path(self, &asset)?, &path, &asset, cancelled)?;
-            }
+            let path = if asset.state == "missing" {
+                asset_directory.join(&key)
+            } else {
+                // 中身は読まずに、実体の種類・サイズ・パスを先に確かめる。
+                let path = source_path(self, &asset)?;
+                if u64::try_from(asset.size_bytes) != Ok(open_source(&path)?.1.len()) {
+                    return Err("管理ファイルサイズが登録値と一致しません".into());
+                }
+                if path.canonicalize().map_err(|e| e.to_string())? != path {
+                    return Err("管理ファイルの内容・パスが変更されています".into());
+                }
+                path
+            };
             staged.push(StagedAsset { asset, key, path });
         }
-        mon_core::observation::report("copying_backup", total, total, "bytes");
         mon_core::observation::stage("checking_source", None, "bytes");
         drop(db);
         let (database_size, database_hash) = digest_file(&database, cancelled)?;
@@ -786,53 +795,8 @@ fn stream_buffered(
     if size != expected {
         return Err("管理ファイルのサイズが変更されています".into());
     }
+    record_hash(size);
     Ok((size, mon_core::hash::sha256_output_hex(hash.finalize())))
-}
-
-fn copy_asset(
-    source: &Path,
-    target: &Path,
-    asset: &FileAsset,
-    cancelled: &impl Fn() -> bool,
-) -> Result<(), String> {
-    copy_asset_inner(source, target, asset, cancelled, false)
-}
-fn copy_asset_observed(
-    source: &Path,
-    target: &Path,
-    asset: &FileAsset,
-    cancelled: &impl Fn() -> bool,
-) -> Result<(), String> {
-    copy_asset_inner(source, target, asset, cancelled, true)
-}
-fn copy_asset_inner(
-    source: &Path,
-    target: &Path,
-    asset: &FileAsset,
-    cancelled: &impl Fn() -> bool,
-    observed: bool,
-) -> Result<(), String> {
-    let (mut input, before) = open_source(source)?;
-    let expected = u64::try_from(asset.size_bytes).map_err(|_| "管理ファイルサイズが不正です")?;
-    if before.len() != expected {
-        return Err("管理ファイルサイズが登録値と一致しません".into());
-    }
-    let mut output = private_file(target)?;
-    let (_, hash) = stream_inner(&mut input, Some(&mut output), expected, cancelled, observed)?;
-    if hash != asset.content_hash
-        || !same_file(
-            &before,
-            &crate::native_fs::metadata(&input).map_err(|e| e.to_string())?,
-        )
-        || !same_file(
-            &before,
-            &crate::native_fs::symlink_metadata(source).map_err(|e| e.to_string())?,
-        )
-        || source.canonicalize().map_err(|e| e.to_string())? != source
-    {
-        return Err("管理ファイルの内容・パスが変更されています".into());
-    }
-    output.sync_all().map_err(|e| e.to_string())
 }
 
 fn digest_file(path: &Path, cancelled: &impl Fn() -> bool) -> Result<(u64, String), String> {
