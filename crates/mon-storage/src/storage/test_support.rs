@@ -46,6 +46,22 @@ pub fn absolute(path: &str) -> String {
     }
 }
 
+#[cfg(any(target_os = "macos", windows))]
+std::thread_local! {
+    static REBINDING_INSPECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(any(target_os = "macos", windows))]
+pub(super) fn count_rebinding_inspection() {
+    REBINDING_INSPECTIONS.set(REBINDING_INSPECTIONS.get() + 1);
+}
+
+/// このスレッドで、復旧対象DBの全体の検査を行った回数。
+#[cfg(any(target_os = "macos", windows))]
+pub fn rebinding_inspections() -> usize {
+    REBINDING_INSPECTIONS.get()
+}
+
 #[cfg(target_os = "macos")]
 pub mod relocation_identity {
     use std::cell::Cell;

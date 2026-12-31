@@ -55,6 +55,8 @@ pub trait RecoveryAdmission {
     fn verify(&self) -> Result<(), String>;
     fn scratch_root(&self) -> PathBuf;
     fn pending(&self) -> bool;
+    /// DB全体の検査が要る起動か（復旧した起動と、利用者の確認が残っている間）。
+    fn requires_inspection(&self) -> bool;
     fn capture_content(&self) -> Result<ContentGuard, String>;
     fn previous_identities(&self) -> ((u64, u64, u64), (u64, u64, u64));
 }

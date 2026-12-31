@@ -626,6 +626,8 @@ impl Storage {
     #[cfg(any(target_os = "macos", windows))]
     fn validate_rebinding(db: &Connection) -> Result<Vec<String>, String> {
         deletion::database::trusted_schema(db)?;
+        #[cfg(any(test, feature = "test-support"))]
+        test_support::count_rebinding_inspection();
         let integrity: String = db
             .query_row("PRAGMA integrity_check", [], |r| r.get(0))
             .map_err(|e| e.to_string())?;
@@ -764,7 +766,11 @@ impl Storage {
         if let Some(admission) = recovery {
             // Verify again through SQLite before any mutable startup work.
             // Admission checks only metadata and never closes another live DB FD.
-            Self::validate_rebinding_before_migration(&connection)?;
+            // Once the recovery needs no review, later launches check the DB
+            // like a normal launch instead of reading all of it every time.
+            if admission.requires_inspection() {
+                Self::validate_rebinding_before_migration(&connection)?;
+            }
             recovery_hold = admission.pending();
             admission.verify()?;
             recovery_content

@@ -103,6 +103,10 @@ impl RecoveryAdmission for Admission {
     fn pending(&self) -> bool {
         !self.pending.is_empty()
     }
+    fn requires_inspection(&self) -> bool {
+        // The observation is kept only on the launch that recovered.
+        self.expected_observation.is_some() || self.pending()
+    }
     fn capture_content(&self) -> Result<ContentGuard, String> {
         self.verify_source()?;
         ContentGuard::capture(&self.root.path)

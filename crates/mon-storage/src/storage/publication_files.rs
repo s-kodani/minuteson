@@ -234,6 +234,31 @@ impl LegacyNativeManifestStamp {
     }
 }
 
+fn read_record(file: &mut File, limit: u64) -> Result<(Vec<u8>, Stamp), String> {
+    let stamp = Stamp::read(file)?;
+    if stamp.size == 0 || stamp.size > limit {
+        return Err("音声保存確定記録が容量上限外です".into());
+    }
+    let mut bytes = Vec::new();
+    (&mut *file)
+        .take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 != stamp.size {
+        return Err("音声保存確定記録が読込み中に変わりました".into());
+    }
+    stamp.require(file)?;
+    Ok((bytes, stamp))
+}
+
+#[cfg(test)]
+thread_local! { static FOLDER_CHECKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
+/// このスレッドでフォルダーを開き直して確かめた回数。
+#[cfg(test)]
+pub(in crate::storage) fn folder_checks() -> u64 {
+    FOLDER_CHECKS.with(std::cell::Cell::get)
+}
+
 pub struct Directory {
     pub file: File,
     pub path: PathBuf,
@@ -274,6 +299,8 @@ impl Directory {
         })
     }
     pub(in crate::storage) fn verify(&self) -> Result<(), String> {
+        #[cfg(test)]
+        FOLDER_CHECKS.with(|count| count.set(count.get() + 1));
         let current = Self::open(&self.path)?;
         if self.identity != current.identity {
             return Err("音声保存管理先が差し替えられています".into());
@@ -292,6 +319,9 @@ impl Directory {
     }
     pub fn optional(&self, leaf: &str, writable: bool) -> Result<Option<File>, String> {
         self.verify()?;
+        self.open_child(leaf, writable)
+    }
+    fn open_child(&self, leaf: &str, writable: bool) -> Result<Option<File>, String> {
         let fd = unsafe {
             libc::openat(
                 self.file.as_raw_fd(),
@@ -395,21 +425,21 @@ impl Directory {
         let Some(mut file) = self.optional(leaf, false)? else {
             return Ok(None);
         };
-        let stamp = Stamp::read(&file)?;
-        if stamp.size == 0 || stamp.size > limit {
-            return Err("音声保存確定記録が容量上限外です".into());
-        }
-        let mut bytes = Vec::new();
-        (&mut file)
-            .take(limit + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|e| e.to_string())?;
-        if bytes.len() as u64 != stamp.size {
-            return Err("音声保存確定記録が読込み中に変わりました".into());
-        }
-        stamp.require(&file)?;
+        let (bytes, stamp) = read_record(&mut file, limit)?;
         stamp.require(&self.required(leaf, false)?)?;
         Ok(Some((bytes, stamp)))
+    }
+
+    /// 開いているフォルダーから1件を読み、名前での開き直しをしない。
+    /// 同じフォルダーを続けて読む呼び出し側が、前後でフォルダーを確かめる。
+    pub(in crate::storage) fn read_entry(
+        &self,
+        leaf: &str,
+    ) -> Result<Option<(Vec<u8>, Stamp)>, String> {
+        let Some(mut file) = self.open_child(leaf, false)? else {
+            return Ok(None);
+        };
+        read_record(&mut file, 512 * 1024).map(Some)
     }
     pub fn rename(&self, from: &str, to: &str, exclusive: bool) -> Result<(), String> {
         self.verify()?;

@@ -14,6 +14,8 @@ pub use crate::storage::test_support::database;
 #[cfg(target_os = "windows")]
 #[cfg(any(test, feature = "test-support"))]
 pub use crate::storage::test_support::pending_audio_import;
+#[cfg(all(any(test, feature = "test-support"), any(target_os = "macos", windows)))]
+pub use crate::storage::test_support::rebinding_inspections;
 #[cfg(any(test, feature = "test-support"))]
 pub use crate::storage::test_support::{
     absolute, analysis_input, backup_fixture_meeting, canonical_document,
