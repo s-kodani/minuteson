@@ -3,6 +3,7 @@
 use crate::model_download_recipe::{RecipeExt, RecipeReviewExt};
 use crate::{model_download_recipe::Recipe, model_inspection::Inspector, Storage};
 use mon_core::hash::is_sha256_hex;
+use mon_history::Stopped;
 use serde::Serialize;
 use std::cell::Cell;
 use std::time::{Duration, Instant};
@@ -33,7 +34,11 @@ async fn prepare<F>(
     work: F,
 ) -> Result<serde_json::Value, String>
 where
-    F: FnOnce(&tauri::AppHandle, &dyn Fn() -> bool) -> Result<serde_json::Value, String>
+    F: FnOnce(
+            &tauri::AppHandle,
+            &dyn Fn() -> bool,
+            &dyn Fn() -> Stopped,
+        ) -> Result<serde_json::Value, String>
         + Send
         + 'static,
 {
@@ -44,7 +49,15 @@ where
             &app,
             Some(&token),
             &|| guard.cancelled(),
-            |lease| work(&app, &|| guard.cancelled() || lease.cancelled()),
+            &Default::default(),
+            |lease| {
+                work(&app, &|| guard.cancelled() || lease.cancelled(), &|| {
+                    Stopped {
+                        by_user: guard.cancelled(),
+                        by_app: lease.cancelled(),
+                    }
+                })
+            },
         )
     })
     .await
@@ -94,7 +107,11 @@ pub(crate) async fn start_model_download(
                 if checkpoint() {
                     return Err("モデルの取得を中断しました".into());
                 }
-                crate::job_history::model_stage(history_operation_id.as_deref(), &recipe.manifest.model_name, false, || {
+                let stopped = || Stopped {
+                    by_user: guard.cancelled(),
+                    by_app: lease.cancelled(),
+                };
+                crate::job_history::model_stage(history_operation_id.as_deref(), &recipe.manifest.model_name, false, stopped, || {
                     let root = app.path().app_data_dir().map_err(|e| e.to_string())?.join("model-downloads");
                     // 同梱素材から取り出すファイルがあるのは Windows だけ。
                     let bundled = app.path().resource_dir().map_err(|e| e.to_string())?
@@ -154,7 +171,7 @@ pub(crate) async fn get_model_download_catalog(
         id(&token)?;
 
         {
-            prepare(window, token, move |app, cancelled| {
+            prepare(window, token, move |app, cancelled, _| {
                 let root = app
                     .path()
                     .app_data_dir()
@@ -187,7 +204,7 @@ pub(crate) async fn read_model_download(
         }
 
         {
-            prepare(window, token, move |app, cancelled| {
+            prepare(window, token, move |app, cancelled, _| {
                 let root = app
                     .path()
                     .app_data_dir()
@@ -227,8 +244,8 @@ pub(crate) async fn place_downloaded_model(
             let package = package_id.unwrap_or_else(|| token.clone());
             id(&package)?;
             let progress_token = token.clone();
-            prepare(window, token, move |app, cancelled| {
-                crate::job_history::model_stage(history_operation_id.as_deref(), "", false, || {
+            prepare(window, token, move |app, cancelled, stopped| {
+                crate::job_history::model_stage(history_operation_id.as_deref(), "", false, stopped, || {
                 let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
                 json(crate::model_download::place_with_progress(
                     &app.state::<Storage>(),

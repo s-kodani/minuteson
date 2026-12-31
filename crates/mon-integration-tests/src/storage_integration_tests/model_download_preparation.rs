@@ -2,7 +2,7 @@
 //! the real history service: pausing for a recording and resuming afterwards.
 use mon_admission::Admission;
 use mon_core::hash::sha256_hex;
-use mon_history::ModelHistoryFixture;
+use mon_history::{ModelHistoryFixture, Stopped};
 use mon_model_download::model_download::{stage_http_fixture, DownloadControl};
 use mon_models::package::{Engine, PackageFile, PackageManifest, Role, Target};
 use mon_models::recipe::{ArchiveMember, DownloadSource, Recipe};
@@ -266,7 +266,11 @@ fn synthetic_model_download(mode: Response) {
                 checkpoint: &checkpoint,
                 paused_time: &|| paused_time.get(),
             };
-            let result = history.run(&id, || {
+            let stopped = || Stopped {
+                by_user: user_cancelled(),
+                by_app: lease.cancelled(),
+            };
+            let result = history.run(&id, stopped, || {
                 stage_http_fixture(
                     &root,
                     &id,
@@ -347,7 +351,13 @@ fn synthetic_model_download(mode: Response) {
                     user_cancelled.store(true, Ordering::SeqCst);
                 }
                 controller.wait_idle(WAIT).unwrap();
-                assert_eq!(history.persisted_state(&history_root, &id), "interrupted");
+                // 利用者の取り消しは「取り消し」、終了が止めた場合は「中断」。
+                let expected = if mode == Response::UserCancel {
+                    "cancelled"
+                } else {
+                    "interrupted"
+                };
+                assert_eq!(history.persisted_state(&history_root, &id), expected);
                 assert_eq!(std::fs::read(&partial).unwrap(), archive[..PREFIX]);
                 assert!(operation.join("download-intent.json").is_file());
                 assert!(!complete.exists());

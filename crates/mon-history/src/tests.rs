@@ -39,18 +39,59 @@ fn physical_directory_alias_reopens_but_database_links_remain_refused() {
 }
 
 #[test]
-fn model_check_outcome_uses_structured_state_before_message_wording() {
-    let cancelled = Ok(serde_json::json!({"state":"cancelled","errorMessage":"operation stopped"}));
-    assert_eq!(model_failure(&cancelled).unwrap().0, "cancelled");
-    let failed = Ok(serde_json::json!({"state":"failed","errorMessage":"取消後の検証エラー"}));
-    assert_eq!(model_failure(&failed).unwrap().0, "failed");
-    assert!(model_failure(&Ok(serde_json::json!({"state":"passed"}))).is_none());
-    assert_eq!(
-        model_failure(&Err::<(), _>("処理を取り消しました".into()))
-            .unwrap()
-            .0,
-        "cancelled"
-    );
+fn model_outcome_follows_who_stopped_the_operation_not_its_wording() {
+    let user = Stopped {
+        by_user: true,
+        by_app: false,
+    };
+    let app = Stopped {
+        by_user: false,
+        by_app: true,
+    };
+    let nobody = Stopped::default();
+    for (message, stopped, expected) in [
+        ("モデルダウンロードを中断しました", user, "cancelled"),
+        ("モデルの事前検査を取り消しました", app, "interrupted"),
+        ("モデル配置を中断しました", nobody, "failed"),
+        ("取消後の検証エラー", nobody, "failed"),
+    ] {
+        let result = Err::<(), _>(message.to_owned());
+        let outcome = model_failure(&result, stopped, |_| None).unwrap().0;
+        assert_eq!(outcome, expected, "{message}");
+    }
+}
+
+#[test]
+fn model_check_outcome_uses_the_recorded_state() {
+    let summary = |state| {
+        Ok(CheckSummary {
+            operation_id: String::new(),
+            package_id: String::new(),
+            review_hash: String::new(),
+            adapter_revision: 0,
+            state,
+            error_message: Some("取消後の検証エラー".into()),
+        })
+    };
+    let app = Stopped {
+        by_user: false,
+        by_app: true,
+    };
+    for (state, stopped, expected) in [
+        (CheckState::Failed, Stopped::default(), Some("failed")),
+        (CheckState::Cancelled, Stopped::default(), Some("cancelled")),
+        (CheckState::Cancelled, app, Some("interrupted")),
+        (
+            CheckState::Interrupted,
+            Stopped::default(),
+            Some("interrupted"),
+        ),
+        (CheckState::Succeeded, app, None),
+    ] {
+        let outcome =
+            model_failure(&summary(state), stopped, check_record).map(|(outcome, _)| outcome);
+        assert_eq!(outcome, expected, "{state:?}");
+    }
 }
 
 #[test]

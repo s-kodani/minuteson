@@ -5,7 +5,8 @@ use mon_history::{BackfillSource, Callbacks, Page, Query};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 pub(crate) use mon_history::{
-    analysis, clear, clear_for_new_workspace, flush, model_stage, record, remove_meeting, Entry,
+    analysis, clear, clear_for_new_workspace, flush, model_check_stage, model_stage, record,
+    remove_meeting, Entry,
 };
 
 /// The backfill reads the meeting data of the running application.

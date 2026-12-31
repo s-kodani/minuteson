@@ -3,6 +3,8 @@ use crate::job_history;
 use crate::model_compatibility;
 use crate::model_inspection;
 use crate::storage::Storage;
+use mon_history::Stopped;
+use std::cell::Cell;
 use tauri::{Manager, WebviewWindow};
 
 #[tauri::command]
@@ -22,23 +24,34 @@ pub(crate) async fn check_model_compatibility(
                 .state::<Storage>()
                 .history_model_name(&package_id)
                 .unwrap_or_default();
-            job_history::model_stage(history_operation_id.as_deref(), &target, false, || {
-                AnalysisController::with_model_preparation(
-                    &app,
-                    Some(&token),
-                    &|| guard.cancelled(),
-                    |lease| {
-                        model_compatibility::check(
-                            &app.state::<Storage>(),
-                            &models_root,
-                            &token,
-                            &package_id,
-                            &expected_review_hash,
-                            &|| guard.cancelled() || lease.cancelled(),
-                        )
-                    },
-                )
-            })
+            let stopped_by_app = Cell::new(false);
+            let stopped = || Stopped {
+                by_user: guard.cancelled(),
+                by_app: stopped_by_app.get(),
+            };
+            job_history::model_check_stage(
+                history_operation_id.as_deref(),
+                &target,
+                stopped,
+                || {
+                    AnalysisController::with_model_preparation(
+                        &app,
+                        Some(&token),
+                        &|| guard.cancelled(),
+                        &stopped_by_app,
+                        |lease| {
+                            model_compatibility::check(
+                                &app.state::<Storage>(),
+                                &models_root,
+                                &token,
+                                &package_id,
+                                &expected_review_hash,
+                                &|| guard.cancelled() || lease.cancelled(),
+                            )
+                        },
+                    )
+                },
+            )
         })
         .await
         .map_err(|e| e.to_string())?

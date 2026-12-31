@@ -88,10 +88,16 @@ pub(crate) async fn separate_speakers(
         if let Some(flow) = app.state::<Storage>().separation_replay(&request)? {
             return Ok(flow);
         }
-        let flow = AnalysisController::with_model_preparation(&app, None, &|| false, |lease| {
-            app.state::<capture_test::CaptureTests>().require_empty()?;
-            analysis_flow::separate(&app.state::<Storage>(), &request, &|| lease.cancelled())
-        })?;
+        let flow = AnalysisController::with_model_preparation(
+            &app,
+            None,
+            &|| false,
+            &Default::default(),
+            |lease| {
+                app.state::<capture_test::CaptureTests>().require_empty()?;
+                analysis_flow::separate(&app.state::<Storage>(), &request, &|| lease.cancelled())
+            },
+        )?;
         let _ = app.emit("analysis-flow-changed", flow.clone());
         AnalysisController::kick(&app)?;
         Ok(flow)

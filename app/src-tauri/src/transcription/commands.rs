@@ -51,12 +51,18 @@ pub(crate) async fn regenerate_transcription(
         if let Some(flow) = app.state::<Storage>().regeneration_replay(&request)? {
             return Ok(flow);
         }
-        let flow = AnalysisController::with_model_preparation(&app, None, &|| false, |lease| {
-            app.state::<capture_test::CaptureTests>().require_empty()?;
-            crate::analysis_flow::regenerate(&app.state::<Storage>(), &request, &|| {
-                lease.cancelled()
-            })
-        })?;
+        let flow = AnalysisController::with_model_preparation(
+            &app,
+            None,
+            &|| false,
+            &Default::default(),
+            |lease| {
+                app.state::<capture_test::CaptureTests>().require_empty()?;
+                crate::analysis_flow::regenerate(&app.state::<Storage>(), &request, &|| {
+                    lease.cancelled()
+                })
+            },
+        )?;
         let _ = app.emit("analysis-flow-changed", flow.clone());
         Ok(flow)
     })
