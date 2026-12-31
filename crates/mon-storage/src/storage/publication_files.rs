@@ -1,6 +1,6 @@
 //! Descriptor-relative conversion workspace. Never overwrite a final object,
 //! follow a link, or truncate a partial without its durable identity receipt.
-use crate::native_fs::Metadata;
+use crate::native_fs::{FileState, Metadata};
 #[cfg(windows)]
 use mon_native::windows_io as libc;
 #[cfg(windows)]
@@ -103,8 +103,11 @@ impl Identity {
         }
         Ok(())
     }
+    /// 開いて信頼する時点の確認。自分だけが使える単一の通常ファイルであること。
     pub fn file(file: &File) -> Result<Self, String> {
-        let m = crate::native_fs::metadata(&file).map_err(|e| e.to_string())?;
+        Self::trusted(&crate::native_fs::metadata(file).map_err(|e| e.to_string())?)
+    }
+    fn trusted(m: &Metadata) -> Result<Self, String> {
         if !m.is_file()
             || m.nlink() != 1
             || m.uid() != crate::native_fs::current_owner()?
@@ -112,10 +115,30 @@ impl Identity {
         {
             return Err("音声保存作業ファイルの実体・所有・権限が不正です".into());
         }
-        Self::read(&m)
+        Self::read(m)
+    }
+    /// 信頼した時点と同じ実体であること。Windows は所有者とアクセス権を調べ直さない。
+    /// ほかの OS はファイル情報に含まれるので、そのまま比べる。
+    fn same_object(&self, state: &FileState) -> Result<bool, String> {
+        #[cfg(windows)]
+        {
+            let birth = state
+                .created()
+                .map_err(|e| e.to_string())?
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|e| e.to_string())?;
+            Ok(self.device == state.dev()
+                && self.inode == state.ino()
+                && self.birth == (birth.as_secs(), birth.subsec_nanos()))
+        }
+        #[cfg(not(windows))]
+        {
+            Ok(*self == Self::read(state)?)
+        }
     }
     pub(in crate::storage) fn require(&self, file: &File) -> Result<(), String> {
-        if *self != Self::file(file)? {
+        let state = crate::native_fs::state(file).map_err(|e| e.to_string())?;
+        if !state.is_file() || state.nlink() != 1 || !self.same_object(&state)? {
             return Err("音声保存作業ファイルが差し替えられています".into());
         }
         Ok(())
@@ -182,18 +205,35 @@ pub struct Stamp {
 }
 impl Stamp {
     pub(in crate::storage) fn read(file: &File) -> Result<Self, String> {
-        let m = crate::native_fs::metadata(&file).map_err(|e| e.to_string())?;
+        let m = crate::native_fs::metadata(file).map_err(|e| e.to_string())?;
         Ok(Self {
-            identity: Identity::file(file)?,
+            identity: Identity::trusted(&m)?,
             size: m.len(),
             modified: (m.mtime(), m.mtime_nsec()),
         })
     }
+    /// 実体・サイズ・更新日時だけを比べる。中身と所有者・アクセス権は読み直さない。
     pub(in crate::storage) fn require(&self, file: &File) -> Result<(), String> {
-        if *self != Self::read(file)? {
+        let state = crate::native_fs::state(file).map_err(|e| e.to_string())?;
+        if !state.is_file()
+            || state.nlink() != 1
+            || !self.identity.same_object(&state)?
+            || self.size != state.len()
+            || self.modified != (state.mtime(), state.mtime_nsec())
+        {
             return Err("音声保存確定証拠が検証後に変更されています".into());
         }
         Ok(())
+    }
+    /// 名前で開き直して比べる。
+    pub(in crate::storage) fn reopen(
+        &self,
+        directory: &Directory,
+        leaf: &str,
+    ) -> Result<File, String> {
+        let file = directory.reopen(leaf)?;
+        self.require(&file)?;
+        Ok(file)
     }
 }
 
@@ -251,6 +291,8 @@ fn read_record(file: &mut File, limit: u64) -> Result<(Vec<u8>, Stamp), String> 
     Ok((bytes, stamp))
 }
 
+const MISSING: &str = "音声保存作業の確定証拠が不足しています";
+
 #[cfg(test)]
 thread_local! { static FOLDER_CHECKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
 /// このスレッドでフォルダーを開き直して確かめた回数。
@@ -301,8 +343,9 @@ impl Directory {
     pub(in crate::storage) fn verify(&self) -> Result<(), String> {
         #[cfg(test)]
         FOLDER_CHECKS.with(|count| count.set(count.get() + 1));
-        let current = Self::open(&self.path)?;
-        if self.identity != current.identity {
+        let current = crate::input_levels::open_capture_directory(&self.path)?;
+        let state = crate::native_fs::state(&current).map_err(|e| e.to_string())?;
+        if !self.identity.same_object(&state)? {
             return Err("音声保存管理先が差し替えられています".into());
         }
         Ok(())
@@ -322,6 +365,15 @@ impl Directory {
         self.open_child(leaf, writable)
     }
     fn open_child(&self, leaf: &str, writable: bool) -> Result<Option<File>, String> {
+        let Some(file) = self.open_raw(leaf, writable)? else {
+            return Ok(None);
+        };
+        Identity::file(&file)?;
+        Ok(Some(file))
+    }
+    /// 所有者と権限を確かめずに開く。呼び出し側は、続けて `Identity::file`・
+    /// `Stamp::read` で信頼するか、信頼した時点の値と比べる。
+    fn open_raw(&self, leaf: &str, writable: bool) -> Result<Option<File>, String> {
         let fd = unsafe {
             libc::openat(
                 self.file.as_raw_fd(),
@@ -339,13 +391,15 @@ impl Directory {
         if fd < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::NotFound {
             return Ok(None);
         }
-        let file = descriptor(fd)?;
-        Identity::file(&file)?;
-        Ok(Some(file))
+        descriptor(fd).map(Some)
     }
     pub fn required(&self, leaf: &str, writable: bool) -> Result<File, String> {
-        self.optional(leaf, writable)?
-            .ok_or("音声保存作業の確定証拠が不足しています".into())
+        self.optional(leaf, writable)?.ok_or(MISSING.into())
+    }
+    /// 信頼した時点の値と比べるために開き直す。所有者と権限は調べない。
+    pub(in crate::storage) fn reopen(&self, leaf: &str) -> Result<File, String> {
+        self.verify()?;
+        self.open_raw(leaf, false)?.ok_or(MISSING.into())
     }
     fn legacy_native_manifest_file(
         &self,
@@ -422,11 +476,12 @@ impl Directory {
         leaf: &str,
         limit: u64,
     ) -> Result<Option<(Vec<u8>, Stamp)>, String> {
-        let Some(mut file) = self.optional(leaf, false)? else {
+        self.verify()?;
+        let Some(mut file) = self.open_raw(leaf, false)? else {
             return Ok(None);
         };
         let (bytes, stamp) = read_record(&mut file, limit)?;
-        stamp.require(&self.required(leaf, false)?)?;
+        stamp.reopen(self, leaf)?;
         Ok(Some((bytes, stamp)))
     }
 
@@ -436,7 +491,7 @@ impl Directory {
         &self,
         leaf: &str,
     ) -> Result<Option<(Vec<u8>, Stamp)>, String> {
-        let Some(mut file) = self.open_child(leaf, false)? else {
+        let Some(mut file) = self.open_raw(leaf, false)? else {
             return Ok(None);
         };
         read_record(&mut file, 512 * 1024).map(Some)
@@ -521,8 +576,7 @@ impl Directory {
         leaf: &str,
         identity: &Identity,
     ) -> Result<(), String> {
-        self.verify()?;
-        identity.require(&self.required(leaf, false)?)?;
+        identity.require(&self.reopen(leaf)?)?;
         #[cfg(unix)]
         if unsafe { libc::unlinkat(self.file.as_raw_fd(), name(leaf)?.as_ptr(), 0) } != 0 {
             return Err(std::io::Error::last_os_error().to_string());
@@ -583,7 +637,7 @@ impl Directory {
         file.write_all(bytes).map_err(|e| e.to_string())?;
         crate::native_fs::sync_handle(&file).map_err(|e| e.to_string())?;
         if let Some(stamp) = previous {
-            stamp.require(&self.required(leaf, false)?)?;
+            stamp.reopen(self, leaf)?;
         }
         self.rename(&temporary, leaf, previous.is_none())
     }
@@ -743,5 +797,56 @@ mod change_time_tests {
         std::thread::sleep(std::time::Duration::from_millis(50));
         std::fs::write(&path, b"other audio").unwrap();
         assert!(stamp.require(&File::open(&path).unwrap()).is_err());
+    }
+}
+
+#[cfg(all(test, windows))]
+mod access_check_tests {
+    use super::*;
+    use mon_native::windows_files::access_checks;
+
+    fn checks<T>(run: impl FnOnce() -> T) -> (u64, T) {
+        let before = access_checks();
+        let value = run();
+        (access_checks() - before, value)
+    }
+
+    #[test]
+    fn only_the_opening_that_establishes_trust_inspects_permissions() {
+        let root = mon_native::test_support::private_tempdir();
+        let (opening, directory) = checks(|| Directory::open(root.path()).unwrap());
+        assert_eq!(opening, 1);
+        directory.json("record.json", &1, None).unwrap();
+
+        assert_eq!(checks(|| directory.verify().unwrap()).0, 0);
+        let (reading, record) = checks(|| directory.read_json("record.json").unwrap());
+        assert_eq!(reading, 1);
+        let stamp = record.unwrap().1;
+        let identity = Identity::file(&directory.required("record.json", false).unwrap()).unwrap();
+        assert_eq!(
+            checks(|| {
+                let file = stamp.reopen(&directory, "record.json").unwrap();
+                stamp.require(&file).unwrap();
+                identity.require(&file).unwrap();
+            })
+            .0,
+            0
+        );
+        assert_eq!(
+            checks(|| directory.read_entry("record.json").unwrap().unwrap()).0,
+            1
+        );
+    }
+
+    #[test]
+    fn a_file_others_can_read_is_still_refused_when_it_is_opened() {
+        let root = mon_native::test_support::private_tempdir();
+        let directory = Directory::open(root.path()).unwrap();
+        directory.json("record.json", &1, None).unwrap();
+        mon_native::test_support::grant_everyone(&root.path().join("record.json"), "(R)");
+
+        assert!(directory.optional("record.json", false).is_err());
+        assert!(directory.read_json("record.json").is_err());
+        assert!(directory.read_entry("record.json").is_err());
     }
 }

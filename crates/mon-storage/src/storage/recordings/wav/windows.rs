@@ -26,9 +26,13 @@ impl AudioStamp {
         })
     }
 
+    /// 実体・サイズ・更新日時だけを比べる。所有者と権限は読んだ時点で確かめてある。
     pub(super) fn require(&self, file: &File) -> Result<(), String> {
-        if *self != Self::read(file)? {
-            return Err("音声保存確定証拠が検証後に変更されています".into());
+        let changed = || "音声保存確定証拠が検証後に変更されています".to_owned();
+        self.identity.require(file).map_err(|_| changed())?;
+        let metadata: Metadata = file.metadata().map_err(|error| error.to_string())?;
+        if self.size != metadata.len() || self.last_write != metadata.last_write_time() {
+            return Err(changed());
         }
         Ok(())
     }

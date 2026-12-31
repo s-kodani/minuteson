@@ -618,7 +618,7 @@ impl<'a> Reader<'a> {
         self.source
             .audio
             .stamp
-            .require(&self.source.directory.required("recording.wav", false)?)?;
+            .require(&self.source.directory.reopen("recording.wav")?)?;
         let size = 80 + 2 * self.source.audio.tip.frames;
         let retired = self.retiring.and_then(|(observed, hash)| {
             observed

@@ -769,8 +769,7 @@ impl RecorderController {
                     &parent,
                     "microphone-selection.status.json",
                 )?;
-                let metadata =
-                    mon_native::fs::metadata(&file).map_err(|error| error.to_string())?;
+                let metadata = mon_native::fs::state(&file).map_err(|error| error.to_string())?;
                 if !metadata.is_file() || metadata.len() > 4096 {
                     return Err("マイク選択状態のファイルが不正です".into());
                 }

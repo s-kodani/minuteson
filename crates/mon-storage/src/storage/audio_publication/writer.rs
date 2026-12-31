@@ -82,8 +82,7 @@ impl Pending {
         }
         let mut file = self.directory.required(&self.part(), true)?;
         self.plan.identity.require(&file)?;
-        self.stamp
-            .require(&self.directory.required(RECEIPT, false)?)?;
+        self.stamp.reopen(&self.directory, RECEIPT)?;
         file.set_len(0).map_err(|e| e.to_string())?;
         file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
         Ok(Some(file))
@@ -159,9 +158,7 @@ impl Pending {
             .verified
             .as_ref()
             .ok_or("保存WAVの検証結果がありません")?;
-        let file = self.directory.required(&self.plan.name, false)?;
-        stamp.require(&file)?;
-        Ok(file)
+        stamp.reopen(&self.directory, &self.plan.name)
     }
     pub fn path(&self) -> PathBuf {
         self.directory.path.join(&self.plan.name)

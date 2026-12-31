@@ -97,9 +97,13 @@ fn bytes(
         .take(limit + 1)
         .read_to_end(&mut data)
         .map_err(|e| e.to_string())?;
-    let read_end = mon_native::fs::metadata(&file).map_err(|e| e.to_string())?;
+    let read_end = mon_native::fs::state(&file).map_err(|e| e.to_string())?;
     let reopened = mon_media::input_levels::open_capture_file_at(directory, name)?;
-    let after = mon_native::fs::metadata(&reopened).map_err(|e| e.to_string())?;
+    let after = mon_native::fs::state(&reopened).map_err(|e| e.to_string())?;
+    // 所有者は開いた時点で確かめる。Windows の比較は実体とリンク数まで。
+    if before.uid() != mon_native::fs::current_owner()? {
+        return Err("入力履歴診断の実体または所有が不正です".into());
+    }
     let modified = before.modified().map_err(|e| e.to_string())?;
     for m in [&read_end, &after] {
         if data.len() as u64 != before.len()
@@ -110,9 +114,11 @@ fn bytes(
         }
         #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;
-        if before.uid() != mon_native::fs::current_owner()?
-            || m.uid() != before.uid()
-            || before.nlink() != 1
+        #[cfg(unix)]
+        if m.uid() != before.uid() {
+            return Err("入力履歴診断の実体または所有が不正です".into());
+        }
+        if before.nlink() != 1
             || m.nlink() != 1
             || before.dev() != m.dev()
             || before.ino() != m.ino()

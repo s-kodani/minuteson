@@ -112,10 +112,10 @@ impl Reader {
             .take(LIMIT + 1)
             .read_to_end(&mut bytes)
             .map_err(|e| e.to_string())?;
-        let read_end = mon_native::fs::metadata(&file).map_err(|e| e.to_string())?;
+        let read_end = mon_native::fs::state(&file).map_err(|e| e.to_string())?;
         let reopened =
             mon_media::input_levels::open_capture_file_at(&self.directory, "input-events.json")?;
-        let after = mon_native::fs::metadata(&reopened).map_err(|e| e.to_string())?;
+        let after = mon_native::fs::state(&reopened).map_err(|e| e.to_string())?;
         if bytes.len() as u64 != before.len()
             || before.len() != read_end.len()
             || before.modified().map_err(|e| e.to_string())?

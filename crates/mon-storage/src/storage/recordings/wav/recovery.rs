@@ -321,9 +321,9 @@ fn inspect_prefix(
         mon_core::observation::advance(1);
     }
     // Reading metadata must never authorize bytes that changed underneath us.
-    stamp.require(&directory.required(&advertised.file_name, false)?)?;
-    reservation_stamp.require(&directory.required("single-wav-owner.json", false)?)?;
-    tip_stamp.require(&directory.required("single-wav.json", false)?)?;
+    stamp.require(&directory.reopen(&advertised.file_name)?)?;
+    reservation_stamp.reopen(directory, "single-wav-owner.json")?;
+    tip_stamp.reopen(directory, "single-wav.json")?;
     if frames == 0 {
         return Err(
             if advertised.checkpoints == 0 && claimed_frames == Some(0) {
@@ -395,6 +395,6 @@ pub(super) fn document(
     let value = crate::capture_manifest::decode_unique(&bytes)
         .ok()
         .filter(|value| value.is_object());
-    stamp.require(&directory.required(name, false)?)?;
+    stamp.reopen(directory, name)?;
     Ok(Some((value, stamp, bytes)))
 }

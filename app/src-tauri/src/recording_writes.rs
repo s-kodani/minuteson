@@ -180,10 +180,9 @@ impl WriteReader {
         Ok(result)
     }
     fn check_directory(&self, path: &Path) -> Result<(), String> {
-        let held = crate::native_fs::metadata(&self.directory).map_err(|e| e.to_string())?;
-        let current =
-            crate::native_fs::metadata(&crate::input_levels::open_capture_directory(path)?)
-                .map_err(|e| e.to_string())?;
+        let held = crate::native_fs::state(&self.directory).map_err(|e| e.to_string())?;
+        let current = crate::native_fs::state(&crate::input_levels::open_capture_directory(path)?)
+            .map_err(|e| e.to_string())?;
         #[cfg(any(unix, windows))]
         {
             #[cfg(unix)]

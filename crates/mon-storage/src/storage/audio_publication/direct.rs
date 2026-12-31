@@ -62,7 +62,7 @@ impl Storage {
             return Err("音声保存を中断しました。元音声は保持しています".into());
         }
         stamp.require(&file)?;
-        stamp.require(&directory.required(leaf, false)?)?;
+        stamp.reopen(&directory, leaf)?;
         mon_core::observation::stage_for("import", "import_verifying_audio", None, "bytes");
         let audio = match imported {
             // The running import read this WAV back after writing it.
@@ -96,7 +96,7 @@ impl Storage {
         if let Some(audio) = &audio {
             audio.check_unchanged()?;
         }
-        stamp.require(&directory.required(leaf, false)?)?;
+        stamp.reopen(&directory, leaf)?;
         mon_core::observation::stage_for("import", "import_committing_audio", None, "files");
         if cancelled() {
             return Err("音声保存を中断しました。元音声は保持しています".into());
@@ -104,7 +104,7 @@ impl Storage {
         if let Some(audio) = &audio {
             audio.check_unchanged()?;
         }
-        stamp.require(&directory.required(leaf, false)?)?;
+        stamp.reopen(&directory, leaf)?;
         self.require_data_writable()?;
         let mut db = self
             .connection

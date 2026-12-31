@@ -12,6 +12,8 @@ use windows_sys::Win32::Storage::FileSystem::{
 mod security;
 #[cfg(test)]
 mod tests;
+#[cfg(any(test, feature = "test-support"))]
+pub use security::access_checks;
 pub use security::current_sid;
 pub use security::set_private;
 pub fn security_metadata(file: &File) -> Result<(u32, bool), String> {

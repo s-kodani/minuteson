@@ -87,7 +87,7 @@ fn identity_matches(
     reservation: &Reservation,
     recover_saved_owner: bool,
 ) -> Result<(), String> {
-    let meta = crate::native_fs::metadata(file).map_err(|e| e.to_string())?;
+    let meta = crate::native_fs::state(file).map_err(|e| e.to_string())?;
     let birth = meta
         .created()
         .map_err(|e| e.to_string())?
@@ -240,8 +240,7 @@ impl Cursor {
             if mon_core::hash::sha256_hex(&pcm) != receipt.pcm_sha256 {
                 return Err("録音WAVの確定PCMが変更されています".into());
             }
-            let receipt_file = directory.required(&format!("wav-{sequence:08}.json"), false)?;
-            stamp.require(&receipt_file)?;
+            let receipt_file = stamp.reopen(&directory, &format!("wav-{sequence:08}.json"))?;
             let modified = receipt_file
                 .metadata()
                 .map_err(|error| error.to_string())?
@@ -265,13 +264,9 @@ impl Cursor {
         {
             return Err("録音WAVの確定ポインターと音声が一致しません".into());
         }
-        identity_matches(
-            &directory.required(&tip.file_name, false)?,
-            &reservation,
-            false,
-        )?;
-        reservation_stamp.require(&directory.required("single-wav-owner.json", false)?)?;
-        tip_stamp.require(&directory.required("single-wav.json", false)?)?;
+        identity_matches(&directory.reopen(&tip.file_name)?, &reservation, false)?;
+        reservation_stamp.reopen(&directory, "single-wav-owner.json")?;
+        tip_stamp.reopen(&directory, "single-wav.json")?;
         file_stamp.require(&file)?;
         self.owner = Some(owner.into());
         self.identity = Some(identity);
@@ -343,9 +338,10 @@ impl CommittedAudio {
         }
         let directory = Directory::open(&self.directory)?;
         self.audio_stamp
-            .require(&directory.required(&self.audio_name, false)?)?;
-        self.manifest_stamp.require(
-            &Directory::open(&self.manifest_directory)?.required(&self.manifest_name, false)?,
+            .require(&directory.reopen(&self.audio_name)?)?;
+        self.manifest_stamp.reopen(
+            &Directory::open(&self.manifest_directory)?,
+            &self.manifest_name,
         )?;
         if storage.canonical_audio_plan(meeting)? != plan || paths()? != expected_paths {
             return Err("録音WAVの登録結果が変更されています".into());
@@ -535,9 +531,7 @@ impl Storage {
                 tip.frames,
             )?;
             let produced_hash = if let Some(mut file) = pending.begin()? {
-                source
-                    .stamp
-                    .require(&directory.required("recording.wav", false)?)?;
+                source.stamp.require(&directory.reopen("recording.wav")?)?;
                 file.write_all(&header).map_err(|error| error.to_string())?;
                 let mut hasher = Sha256::new();
                 hasher.update(&header);
@@ -562,9 +556,7 @@ impl Storage {
                     offset += count as u64;
                 }
                 file.sync_all().map_err(|error| error.to_string())?;
-                source
-                    .stamp
-                    .require(&directory.required("recording.wav", false)?)?;
+                source.stamp.require(&directory.reopen("recording.wav")?)?;
                 if mon_core::hash::sha256_output_hex(pcm_hasher.finalize()) != source.pcm_hash {
                     return Err("録音WAVの救出中にPCMが変更されました".into());
                 }
@@ -804,8 +796,8 @@ impl Storage {
             .and_then(|name| name.to_str())
             .ok_or("録音WAVの名前が不正です")?
             .to_owned();
-        audio_stamp.require(&audio_directory.required(&audio_name, false)?)?;
-        canonical_stamp.require(&directory.required(&manifest_name, false)?)?;
+        audio_stamp.require(&audio_directory.reopen(&audio_name)?)?;
+        canonical_stamp.reopen(&directory, &manifest_name)?;
         let mut db = self
             .connection
             .lock()
