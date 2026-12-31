@@ -82,8 +82,7 @@ impl Pending {
         }
         let mut file = self.directory.required(&self.part(), true)?;
         self.plan.identity.require(&file)?;
-        self.stamp
-            .require(&self.directory.required(RECEIPT, false)?)?;
+        self.stamp.reopen(&self.directory, RECEIPT)?;
         file.set_len(0).map_err(|e| e.to_string())?;
         file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
         Ok(Some(file))
@@ -108,6 +107,7 @@ impl Pending {
             }
             hash.update(&bytes[..n]);
         }
+        mon_native::file_verification::note_hashed(size);
         if mon_core::hash::sha256_output_hex(hash.finalize()) != expected {
             return Err("保存WAVのPCMチェックサムが一致しません".into());
         }
@@ -134,7 +134,9 @@ impl Pending {
                 return Err("WAV確定ハッシュが変更されています".into());
             }
         } else {
-            self.verify_file(&mut self.directory.required(&self.part(), false)?, &hash)?;
+            let checked =
+                self.verify_file(&mut self.directory.required(&self.part(), false)?, &hash)?;
+            self.verified = Some(checked);
             self.plan.hash = Some(hash);
             self.directory
                 .json(RECEIPT, &self.plan, Some(&self.stamp))?;
@@ -147,7 +149,8 @@ impl Pending {
         if self.directory.optional(&self.plan.name, false)?.is_none() {
             self.directory.rename(&self.part(), &self.plan.name, true)?;
         }
-        self.verify_completed()
+        // 名前を変えても実体・サイズ・更新日時は変わらないので、中身は読み直さない。
+        self.completed_file().map(drop)
     }
     pub fn completed_hash(&self) -> Option<&str> {
         self.plan.hash.as_deref()
@@ -159,9 +162,7 @@ impl Pending {
             .verified
             .as_ref()
             .ok_or("保存WAVの検証結果がありません")?;
-        let file = self.directory.required(&self.plan.name, false)?;
-        stamp.require(&file)?;
-        Ok(file)
+        stamp.reopen(&self.directory, &self.plan.name)
     }
     pub fn path(&self) -> PathBuf {
         self.directory.path.join(&self.plan.name)
@@ -190,6 +191,17 @@ mod tests {
             .complete(mon_core::hash::sha256_hex(&bytes))
             .unwrap();
         (root, pending, bytes)
+    }
+
+    #[test]
+    fn completion_hashes_the_written_wav_once() {
+        mon_native::file_verification::take_hashed_sizes();
+        let (_root, pending, bytes) = completed();
+        pending.completed_file().unwrap();
+        assert_eq!(
+            mon_native::file_verification::take_hashed_sizes(),
+            [bytes.len() as u64]
+        );
     }
 
     #[test]

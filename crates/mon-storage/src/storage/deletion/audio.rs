@@ -469,16 +469,8 @@ fn disposition(entry: &FileEntry, records: &Records) -> Result<Disposition, Stri
             Ok(Disposition::ProducerAudioLeftover)
         }
         Some("import")
-            if matches!(
-                leaf,
-                "original.wav"
-                    | "original.mp3"
-                    | "original.m4a"
-                    | "original.flac"
-                    | "decoded.caf"
-                    | "decoded-voice.caf"
-                    | "recording.wav"
-            ) =>
+            if mon_media::import::is_import_original(leaf)
+                || matches!(leaf, "decoded.caf" | "decoded-voice.caf" | "recording.wav") =>
         {
             Ok(Disposition::ProducerAudioLeftover)
         }

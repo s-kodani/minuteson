@@ -195,6 +195,7 @@ pub(in crate::storage) fn snapshot(
         );
         bytes += n as u64;
     }
+    mon_native::file_verification::note_hashed(bytes);
     let retired = observed.record(
         &file,
         bytes,

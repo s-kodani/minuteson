@@ -212,6 +212,7 @@ fn read_hash(file: &mut File, cancelled: &impl Fn() -> bool) -> Result<String, S
     file.rewind().map_err(|e| e.to_string())?;
     let mut hash = Sha256::new();
     let mut buffer = [0; 65536];
+    let mut size = 0;
     loop {
         if cancelled() {
             return Err("ファイル照合を中断しました".into());
@@ -220,8 +221,10 @@ fn read_hash(file: &mut File, cancelled: &impl Fn() -> bool) -> Result<String, S
         if n == 0 {
             break;
         }
+        size += n as u64;
         hash.update(&buffer[..n]);
     }
+    super::note_hashed(size);
     Ok(mon_core::hash::sha256_output_hex(hash.finalize()))
 }
 

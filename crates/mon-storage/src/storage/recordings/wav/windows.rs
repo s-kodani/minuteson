@@ -26,9 +26,13 @@ impl AudioStamp {
         })
     }
 
+    /// 実体・サイズ・更新日時だけを比べる。所有者と権限は読んだ時点で確かめてある。
     pub(super) fn require(&self, file: &File) -> Result<(), String> {
-        if *self != Self::read(file)? {
-            return Err("音声保存確定証拠が検証後に変更されています".into());
+        let changed = || "音声保存確定証拠が検証後に変更されています".to_owned();
+        self.identity.require(file).map_err(|_| changed())?;
+        let metadata: Metadata = file.metadata().map_err(|error| error.to_string())?;
+        if self.size != metadata.len() || self.last_write != metadata.last_write_time() {
+            return Err(changed());
         }
         Ok(())
     }
@@ -67,44 +71,5 @@ impl PinnedWav {
             file,
             _parents: parents,
         })
-    }
-
-    pub(super) fn header(&self) -> Result<[u8; 80], String> {
-        let mut header = [0; 80];
-        crate::native_fs::read_exact_at(&self.file, &mut header, 0)
-            .map_err(|error| error.to_string())?;
-        Ok(header)
-    }
-
-    /// 呼び出し側は、照合した時点から変わっていないことを確かめてから呼ぶ。
-    /// 修復後は PCM 全体を読み直して照合する。
-    pub(super) fn repair(
-        &mut self,
-        original_header: &[u8; 80],
-        header: &[u8],
-        size: u64,
-    ) -> Result<(), String> {
-        if self.header()? != *original_header {
-            return Err("録音WAVの修復前にヘッダーが変更されました".into());
-        }
-        self.file.set_len(size).map_err(|error| error.to_string())?;
-        self.file.rewind().map_err(|error| error.to_string())?;
-        self.file
-            .write_all(header)
-            .map_err(|error| error.to_string())?;
-        self.file.sync_all().map_err(|error| error.to_string())
-    }
-
-    pub(super) fn require_hash(
-        &self,
-        expected: &str,
-        cancelled: &impl Fn() -> bool,
-    ) -> Result<(), String> {
-        let file = self.file.try_clone().map_err(|error| error.to_string())?;
-        let (_, _, hash) = crate::audio::inspect_recorded_wav(file, cancelled)?;
-        if hash != expected {
-            return Err("救出WAVの内容が検証後に変更されました".into());
-        }
-        Ok(())
     }
 }

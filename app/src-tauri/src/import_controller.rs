@@ -624,12 +624,9 @@ async fn select_file(window: &WebviewWindow) -> Result<Option<PathBuf>, String> 
                     panel.setCanChooseDirectories(false);
                     panel.setAllowsMultipleSelection(false);
                     #[allow(deprecated)]
-                    panel.setAllowedFileTypes(Some(&NSArray::from_retained_slice(&[
-                        NSString::from_str("wav"),
-                        NSString::from_str("mp3"),
-                        NSString::from_str("m4a"),
-                        NSString::from_str("flac"),
-                    ])));
+                    panel.setAllowedFileTypes(Some(&NSArray::from_retained_slice(
+                        &mon_media::import::IMPORT_EXTENSIONS.map(NSString::from_str),
+                    )));
                     match panel.runModal() {
                         response if response == NSModalResponseCancel => Ok(None),
                         response if response == NSModalResponseOK => {

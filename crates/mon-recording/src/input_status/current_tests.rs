@@ -263,3 +263,36 @@ fn source_data_fault_reason_round_trips_for_both_inputs_and_their_history() {
     }
     assert!(parse(&serde_json::to_vec(&value).unwrap(), OWNER).is_ok());
 }
+
+#[test]
+fn an_unchanged_status_file_is_read_and_parsed_only_once() {
+    let temp = mon_native::test_support::private_tempdir();
+    // The producer replaces the file, so a new publication is a new object.
+    let replace = |value: &Value| {
+        let next = temp.path().join("next.json");
+        fs::write(&next, serde_json::to_vec(value).unwrap()).unwrap();
+        fs::rename(next, temp.path().join("input-status.json")).unwrap();
+    };
+    replace(&publication(1));
+    let mut reader = StatusReader::pin(&temp.path().canonicalize().unwrap()).unwrap();
+    let read = |reader: &mut StatusReader| {
+        reader.shared_telemetry = None;
+        #[cfg(windows)]
+        let before = mon_native::windows_files::access_checks();
+        let revision = reader.telemetry(OWNER).unwrap().revision;
+        // Comparing the file never asks for its owner or permissions.
+        #[cfg(windows)]
+        assert_eq!(mon_native::windows_files::access_checks(), before);
+        revision
+    };
+    for _ in 0..3 {
+        assert_eq!(read(&mut reader), 2);
+    }
+    assert_eq!(reader.content_reads, 1);
+    replace(&publication(2));
+    assert_eq!(read(&mut reader), 3);
+    assert_eq!(reader.content_reads, 2);
+    // Another owner is never answered from the kept publication.
+    reader.shared_telemetry = None;
+    assert!(reader.telemetry("other-owner").is_err());
+}

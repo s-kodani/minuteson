@@ -253,6 +253,7 @@ pub fn inspect_recorded_pcm(
             return Err("録音WAVの確定PCMと保存内容が一致しません".into());
         }
     }
+    mon_native::file_verification::note_hashed(position);
     let after = mon_native::fs::metadata(&file).map_err(|error| error.to_string())?;
     if position != size
         || !pending.is_empty()
