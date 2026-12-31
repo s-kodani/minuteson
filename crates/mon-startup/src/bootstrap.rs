@@ -205,6 +205,8 @@ struct Loaded {
 struct State {
     loaded: Option<Loaded>,
     uncertain: bool,
+    // この起動で写しの全体を検査した会議DBの、検査前のサイズ・更新日時・ファイルID。
+    inspected: Option<String>,
 }
 
 // An unrelated concurrent spawn can retain a duplicate of the open file
@@ -541,6 +543,7 @@ impl Bootstrap {
             state: Mutex::new(State {
                 loaded: None,
                 uncertain: false,
+                inspected: None,
             }),
             restart_required: std::sync::atomic::AtomicBool::new(false),
             recovered_this_launch: std::sync::atomic::AtomicBool::new(false),

@@ -104,8 +104,9 @@ impl RecoveryAdmission for Admission {
         !self.pending.is_empty()
     }
     fn requires_inspection(&self) -> bool {
-        // The observation is kept only on the launch that recovered.
-        self.expected_observation.is_some() || self.pending()
+        // An observation means this launch already inspected a copy of these
+        // exact files, and capture_content compares them again.
+        self.expected_observation.is_none() && self.pending()
     }
     fn capture_content(&self) -> Result<ContentGuard, String> {
         self.verify_source()?;
@@ -317,20 +318,21 @@ impl Bootstrap {
         &self,
         actual: &Root,
         record: &Record,
-    ) -> Result<Vec<String>, String> {
+    ) -> Result<(Vec<String>, String), String> {
         let cache_root = record
             .recovery
             .as_ref()
             .map(|recovery| recovery.verify(&self.config))
             .transpose()?
             .unwrap_or_else(|| self.config.clone());
+        let observed = observation(&actual.path)?;
         let mut pending = Storage::inspect_rebinding(&actual.path, &cache_root)?;
         if record.pending_move.is_some() {
             pending.push("保存先移動が未完了です".into());
         }
         pending.sort();
         pending.dedup();
-        Ok(pending)
+        Ok((pending, observed))
     }
 
     fn reconcile_recovery_review(&self, state: &mut State) -> Result<bool, String> {
@@ -350,18 +352,21 @@ impl Bootstrap {
         if actual != record.current {
             return Ok(false);
         }
-        let pending = self.recovery_pending_for_record(&actual, record)?;
-        if pending == recovery.pending {
+        let (pending, observed) = self.recovery_pending_for_record(&actual, record)?;
+        let unchanged = pending == recovery.pending;
+        let mut next = record.clone();
+        let recovery = recovery.clone();
+        state.inspected = Some(observed);
+        if unchanged {
             return Ok(false);
         }
-        let mut next = record.clone();
         next.revision = next
             .revision
             .checked_add(1)
             .ok_or("起動設定の版が上限です")?;
         next.recovery = Some(Recovery {
             pending,
-            ..recovery.clone()
+            ..recovery
         });
         self.write(state, next)?;
         Ok(true)
@@ -399,6 +404,10 @@ impl Bootstrap {
             if previous.record.current.path != record.current.path {
                 return Err("復旧前後の保存先が一致しません".into());
             }
+            let inspected = state
+                .inspected
+                .clone()
+                .filter(|observed| verify_observation(&record.current.path, observed).is_ok());
             let admission = Admission {
                 root: record.current.clone(),
                 previous: previous.record.current,
@@ -407,7 +416,8 @@ impl Bootstrap {
                 expected_observation: self
                     .recovered_this_launch
                     .load(std::sync::atomic::Ordering::Acquire)
-                    .then(|| recovery.source_observation.clone()),
+                    .then(|| recovery.source_observation.clone())
+                    .or(inspected),
             };
             (admission, self.restored_models.clone())
         };
