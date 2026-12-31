@@ -11,4 +11,5 @@ pub mod placement;
 pub mod recipe;
 pub mod recipe_review;
 pub mod transfer;
+pub mod verified_weights;
 pub mod voice_names;

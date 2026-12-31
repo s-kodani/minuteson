@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
+pub mod record;
 pub mod verification;
 
 /// Identity of the file's data as far as metadata can tell: object identity,

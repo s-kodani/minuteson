@@ -26,5 +26,6 @@
 - [ADR 0021 自分で変換した文字起こしモデルを配布する](0021-self-converted-asr-model.md) — Haas-ja-v1.5 を sherpa-onnx で動く ONNX（INT8）へ変換し、このリポジトリのモデル用の Release から配布する。
 - [ADR 0022 話者の交代で発言を分ける](0022-split-utterances-at-speaker-changes.md) — 文字ごとの時刻を発言と一緒に保存し、話者分離の結果で発言を分ける。DB を schema 47、バックアップを format 13 へ上げる。
 - [ADR 0023 最新の文字起こしだけを残す](0023-keep-only-latest-transcript.md) — 最新ではなくなった文字起こしの中身を消し、IDと内容ハッシュだけを残す。
+- [ADR 0024 モデルの中身は導入時に確かめ、以後はサイズ・更新日時・ファイルIDで確かめる](0024-model-content-checked-at-installation.md) — 処理のたびのハッシュ計算をやめる。失う検出と残す照合を定める。
 
 [ドキュメント目次へ戻る](../index.md)

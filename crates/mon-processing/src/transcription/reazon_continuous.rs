@@ -15,10 +15,10 @@ use crate::{
     },
 };
 use mon_core::char_times::TimeSource;
+use mon_models::engine::asr::BuiltIn;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
-    cell::Cell,
     fs::{File, OpenOptions},
     io::{BufRead, BufReader, Read},
     num::NonZeroU64,
@@ -114,11 +114,13 @@ pub(super) fn certified(
     } else {
         false
     };
-    let (model, assets): (&str, &[(&str, &str)]) = match backend.id.as_str() {
-        asr::TRANSDUCER => (REAZON_MODEL_SHA, REAZON_ASSET_SHAS),
-        asr::SENSE_VOICE => (SENSE_VOICE_MODEL_SHA, SENSE_VOICE_ASSET_SHAS),
-        asr::NEMO_TRANSDUCER => (HAAS_MODEL_SHA, HAAS_ASSET_SHAS),
-        _ => return false,
+    let Ok(built_in) = BuiltIn::lookup(&backend.id) else {
+        return false;
+    };
+    let (model, assets): (&str, &[(&str, &str)]) = match built_in {
+        BuiltIn::Transducer => (REAZON_MODEL_SHA, REAZON_ASSET_SHAS),
+        BuiltIn::SenseVoice => (SENSE_VOICE_MODEL_SHA, SENSE_VOICE_ASSET_SHAS),
+        BuiltIn::NemoTransducer => (HAAS_MODEL_SHA, HAAS_ASSET_SHAS),
     };
     library_matches
         && engine.model.sha256 == model
@@ -136,20 +138,16 @@ pub(super) fn certified(
 
 /// The model name shown in messages about the continuous VAD.
 pub(super) fn model_name(engine: &AsrConfig) -> &'static str {
-    match engine.backend.as_ref().map(|backend| backend.id.as_str()) {
-        Some(asr::SENSE_VOICE) => "SenseVoice Small",
-        Some(asr::NEMO_TRANSDUCER) => "Haas-ja-v1.5",
-        _ => "ReazonSpeech",
-    }
+    BuiltIn::for_config(engine)
+        .unwrap_or(BuiltIn::Transducer)
+        .name()
 }
 
-/// The model whose character times are saved. Each model is late or early by its own amount.
+/// The model whose character times are saved.
 fn time_source(engine: &AsrConfig) -> TimeSource {
-    match engine.backend.as_ref().map(|backend| backend.id.as_str()) {
-        Some(asr::SENSE_VOICE) => TimeSource::SenseVoice,
-        Some(asr::NEMO_TRANSDUCER) => TimeSource::Haas,
-        _ => TimeSource::ReazonSpeech,
-    }
+    BuiltIn::for_config(engine)
+        .unwrap_or(BuiltIn::Transducer)
+        .time_source()
 }
 
 fn required_vad(engine: &AsrConfig) -> Result<VadOptions, String> {
@@ -173,6 +171,36 @@ fn required_vad(engine: &AsrConfig) -> Result<VadOptions, String> {
 fn decode_seconds(vad: &VadOptions, default: &VadOptions) -> u64 {
     let seconds = vad.max_speech_duration_s.min(default.max_speech_duration_s);
     u64::from(seconds).max(*DECODE_SECONDS.start())
+}
+
+#[cfg(test)]
+#[test]
+fn each_model_has_its_own_name_and_time_correction() {
+    for (id, name, source) in [
+        (asr::TRANSDUCER, "ReazonSpeech", TimeSource::ReazonSpeech),
+        (asr::SENSE_VOICE, "SenseVoice Small", TimeSource::SenseVoice),
+        (asr::NEMO_TRANSDUCER, "Haas-ja-v1.5", TimeSource::Haas),
+    ] {
+        let proof = crate::local_engine::Fingerprint {
+            path: "/model".into(),
+            size: 1,
+            sha256: "a".repeat(64),
+        };
+        let engine = AsrConfig {
+            executable: None,
+            model: proof,
+            vad_model: None,
+            vad_options: None,
+            threads: 4,
+            use_gpu: false,
+            backend: Some(asr::BackendBinding {
+                id: id.into(),
+                files: Default::default(),
+            }),
+        };
+        assert_eq!(model_name(&engine), name);
+        assert_eq!(time_source(&engine), source, "{id}");
+    }
 }
 
 #[cfg(test)]
@@ -309,21 +337,8 @@ pub(super) fn run(context: &JobContext<'_>, spec: JobSpec) -> Result<Option<Stri
     .map_err(|e| e.to_string())?;
     let snapshot = context.snapshot()?;
     let progress = context.progress_scope();
-    let checked = Cell::new(None::<Instant>);
-    let stopped = Cell::new(false);
-    let cancelled = || {
-        if context.stopping() || stopped.get() {
-            return true;
-        }
-        if checked
-            .get()
-            .is_none_or(|time| time.elapsed() >= Duration::from_millis(50))
-        {
-            stopped.set(!context.is_running().unwrap_or(false));
-            checked.set(Some(Instant::now()));
-        }
-        stopped.get()
-    };
+    let cancellation = context.cancellation();
+    let cancelled = || cancellation.requested();
     let result = (|| {
         let Parameters {
             source,

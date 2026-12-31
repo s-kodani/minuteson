@@ -252,12 +252,8 @@ pub fn run(
     let _resident = context.enter_resident_runtime(parameters.resident_runtime.as_ref())?;
     let job = context.snapshot()?;
     let mut checkpoint = checked_checkpoint(&job, raw)?;
-    let cancelled = || {
-        context.stopping()
-            || context
-                .snapshot()
-                .map_or(true, |job| job.state != "running")
-    };
+    let cancellation = context.cancellation();
+    let cancelled = || cancellation.requested();
     let attempt = (|| {
         let runtime = parameters.engine.clone();
         preflight(context, &spec, &parameters, &cancelled)?;
@@ -270,7 +266,7 @@ pub fn run(
             results.push(result);
         }
         for (index, run) in known.runs.iter().enumerate().skip(checkpoint.outputs.len()) {
-            if cancelled() {
+            if cancellation.requested_now() {
                 return Ok(None);
             }
             let track = &parameters.source.tracks[run.track_index];
@@ -394,7 +390,7 @@ pub fn run(
                 return Ok(None);
             };
         }
-        if cancelled() {
+        if cancellation.requested_now() {
             return Ok(None);
         };
         preflight(context, &spec, &parameters, &cancelled)?;
@@ -412,7 +408,7 @@ pub fn run(
         context.emit_job(context.snapshot()?);
         Ok(Some(id))
     })();
-    if cancelled() {
+    if cancellation.requested_now() {
         let current = context.snapshot()?;
         if current.state == "running" && context.stopping() {
             context.request_exit_pause()?;

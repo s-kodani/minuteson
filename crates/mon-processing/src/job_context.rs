@@ -1,5 +1,5 @@
 use crate::local_engine::resident;
-use crate::storage::{ExecutionProgress, JobSnapshot, JobSpec, Storage};
+use crate::storage::{Cancellation, ExecutionProgress, JobSnapshot, JobSpec, Storage};
 use serde_json::Value;
 use std::borrow::Cow;
 
@@ -85,6 +85,11 @@ impl<'a> JobContext<'a> {
 
     pub fn is_running(&self) -> Result<bool, String> {
         self.storage.job_is_running(self.job_id)
+    }
+
+    /// The cancellation callback of a job that is running.
+    pub fn cancellation(&self) -> Cancellation<'_, impl Fn() -> bool + '_> {
+        self.storage.job_cancellation(self.job_id, self.stopping)
     }
 
     pub fn request_exit_pause(&self) -> Result<JobSnapshot, String> {

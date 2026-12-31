@@ -16,6 +16,9 @@ impl Fixture {
         Self::with_model(b"fake model bytes".to_vec())
     }
     fn with_model(model: Vec<u8>) -> Self {
+        Self::with_model_at("model.bin", model)
+    }
+    fn with_model_at(model_path: &str, model: Vec<u8>) -> Self {
         // Like application data, which the managed folders inherit from.
         let temp = mon_native::test_support::private_tempdir();
         let root = temp.path().canonicalize().unwrap();
@@ -26,8 +29,8 @@ impl Fixture {
                 "modelName":"move test","modelVersion":"1","quantization":null,"licenseRef":"test",
                 "target":model_inspection::Target::current().unwrap(),"files":[
                     {"relativePath":"engine.exe","role":"executable","expectedSize":files[0].len(),"expectedHash":hash(files[0])},
-                    {"relativePath":"model.bin","role":"asr","expectedSize":files[1].len(),"expectedHash":hash(files[1])}]},
-            "sources":[{"relativePath":"engine.exe","url":"https://example.com/engine"},{"relativePath":"model.bin","url":"https://example.com/model"}]
+                    {"relativePath":model_path,"role":"asr","expectedSize":files[1].len(),"expectedHash":hash(files[1])}]},
+            "sources":[{"relativePath":"engine.exe","url":"https://example.com/engine"},{"relativePath":model_path,"url":"https://example.com/model"}]
         })).unwrap();
         let staging = root.join("downloads");
         let operation = uuid::Uuid::new_v4().to_string();
@@ -136,6 +139,31 @@ fn placement_benchmark_move_against_previous_copy_path() {
     eprintln!(
         "placement_benchmark: {}",
         serde_json::json!({"modelBytes":model.len(),"copyMs":copy_ms,"moveMs":move_ms,"cache":"warm, alternating order"})
+    );
+}
+#[test]
+fn installation_reads_each_file_back_once_and_later_checks_leave_the_weights_unread() {
+    use mon_native::file_verification::verification::{physical_hash_bytes, Scope};
+    // One scope for each operation, as the app runs them.
+    let download = Scope::enter(true).unwrap();
+    let f = Fixture::with_model_at("models/model.bin", b"fake model bytes".to_vec());
+    // The download hashes what it writes and does not read it back.
+    assert_eq!(physical_hash_bytes(), 0);
+    drop(download);
+    let placement = Scope::enter(true).unwrap();
+    f.place(&|| false, &|| {}).unwrap();
+    assert_eq!(physical_hash_bytes(), f.receipt.report.total_bytes);
+    drop(placement);
+    let record = f
+        .storage
+        .model_package_for_check(&f.package, &f.receipt.report.review_hash)
+        .unwrap();
+    let _later = Scope::enter(true).unwrap();
+    mon_models::compatibility::verify_fixed_package(&f.models, &record, &|| false).unwrap();
+    // Only the program, not the weights.
+    assert_eq!(
+        physical_hash_bytes(),
+        b"fake engine never executed".len() as u64
     );
 }
 #[test]

@@ -32,18 +32,9 @@ pub trait AsrAdapter: Sync {
         duration: i64,
     ) -> Result<Vec<Segment>, String>;
 }
-struct TransducerAdapter;
-struct SenseVoiceAdapter;
-struct NemoTransducerAdapter;
-static TRANSDUCER_ADAPTER: TransducerAdapter = TransducerAdapter;
-static SENSE_VOICE_ADAPTER: SenseVoiceAdapter = SenseVoiceAdapter;
-static NEMO_TRANSDUCER_ADAPTER: NemoTransducerAdapter = NemoTransducerAdapter;
-pub fn registry() -> [&'static dyn AsrAdapter; 3] {
-    [
-        &TRANSDUCER_ADAPTER,
-        &SENSE_VOICE_ADAPTER,
-        &NEMO_TRANSDUCER_ADAPTER,
-    ]
+pub fn registry() -> [&'static dyn AsrAdapter; BuiltIn::ALL.len()] {
+    static BUILT_INS: [BuiltIn; BuiltIn::ALL.len()] = BuiltIn::ALL;
+    BUILT_INS.each_ref().map(|built_in| built_in as _)
 }
 fn lookup<'a>(
     adapters: impl IntoIterator<Item = &'a dyn AsrAdapter>,
@@ -65,54 +56,13 @@ pub fn adapter(config: &AsrConfig) -> Result<&'static dyn AsrAdapter, String> {
         None => Err(mon_models::engine::asr::LEGACY_WHISPER.into()),
     }
 }
-impl AsrAdapter for TransducerAdapter {
+/// Every built-in model runs in the shared transducer worker.
+impl AsrAdapter for BuiltIn {
     fn descriptor(&self) -> Descriptor {
-        BuiltIn::Transducer.descriptor()
+        BuiltIn::descriptor(*self)
     }
     fn validate(&self, config: &AsrConfig) -> Result<(), String> {
-        BuiltIn::Transducer.validate(config)
-    }
-    fn recognize(
-        &self,
-        c: &AsrConfig,
-        d: &Path,
-        t: i64,
-        cancelled: &dyn Fn() -> bool,
-    ) -> Result<Option<Vec<Segment>>, String> {
-        super::transducer::run(c, d, t, &|| cancelled())
-    }
-    fn parse_result(&self, b: &[u8], c: &AsrConfig, t: i64) -> Result<Vec<Segment>, String> {
-        super::transducer::parse(b, c, t)
-    }
-}
-
-impl AsrAdapter for SenseVoiceAdapter {
-    fn descriptor(&self) -> Descriptor {
-        BuiltIn::SenseVoice.descriptor()
-    }
-    fn validate(&self, config: &AsrConfig) -> Result<(), String> {
-        BuiltIn::SenseVoice.validate(config)
-    }
-    fn recognize(
-        &self,
-        c: &AsrConfig,
-        d: &Path,
-        t: i64,
-        cancelled: &dyn Fn() -> bool,
-    ) -> Result<Option<Vec<Segment>>, String> {
-        super::transducer::run(c, d, t, &|| cancelled())
-    }
-    fn parse_result(&self, b: &[u8], c: &AsrConfig, t: i64) -> Result<Vec<Segment>, String> {
-        super::transducer::parse(b, c, t)
-    }
-}
-
-impl AsrAdapter for NemoTransducerAdapter {
-    fn descriptor(&self) -> Descriptor {
-        BuiltIn::NemoTransducer.descriptor()
-    }
-    fn validate(&self, config: &AsrConfig) -> Result<(), String> {
-        BuiltIn::NemoTransducer.validate(config)
+        BuiltIn::validate(*self, config)
     }
     fn recognize(
         &self,
@@ -236,7 +186,7 @@ mod tests {
         struct TestAdapter;
         impl AsrAdapter for TestAdapter {
             fn descriptor(&self) -> Descriptor {
-                let mut d = TRANSDUCER_ADAPTER.descriptor();
+                let mut d = BuiltIn::Transducer.descriptor();
                 d.id = "test-backend";
                 d.worker = "test-worker";
                 d.worker_binary = "test-worker";

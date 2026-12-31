@@ -103,7 +103,8 @@ pub use draft_splits::DraftUtteranceAudioRequest;
 pub use drafts::{TranscriptDraft, TranscriptDraftPayload};
 pub use exports::ExportRecord;
 pub use jobs::{
-    ExecutionProgress, JobKind, JobSnapshot, JobSpec, NotificationJob, NotificationOutput,
+    Cancellation, ExecutionProgress, JobKind, JobSnapshot, JobSpec, NotificationJob,
+    NotificationOutput,
 };
 pub use meeting_playback::{
     MeetingAudioSummary, MeetingIntervalRequest, MeetingListItem, MeetingPlaybackMode,
@@ -793,6 +794,8 @@ impl Storage {
         }
         #[cfg(any(unix, windows))]
         let native_models_root = models_root.unwrap_or_else(|| root.join("models"));
+        // Placed weights are not read again while they stay the same files.
+        mon_models::verified_weights::register();
         initialize_database_with_guidance(&mut connection, true)
             .map_err(|e| format!("会議DBの初期化に失敗しました: {e:?}"))?;
         let mut startup_write_holds = Vec::new();

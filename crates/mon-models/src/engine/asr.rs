@@ -3,6 +3,7 @@ use crate::manifest::{
     NEMO_TRANSDUCER, SENSE_VOICE, SENSE_VOICE_SLOTS, TRANSDUCER, TRANSDUCER_SLOTS,
 };
 use mon_contracts::Engine;
+use mon_core::char_times::TimeSource;
 use mon_native::file_verification::Fingerprint;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -131,11 +132,34 @@ pub struct Descriptor {
     pub max_input_seconds: u32,
 }
 
-#[derive(Clone, Copy)]
-pub enum BuiltIn {
-    Transducer,
-    SenseVoice,
-    NemoTransducer,
+/// The list of built-in models. A model added here does not compile until
+/// [`BuiltIn::model`] says everything that differs between the models.
+macro_rules! built_ins {
+    ($($name:ident),+) => {
+        #[derive(Clone, Copy)]
+        pub enum BuiltIn {
+            $($name),+
+        }
+        impl BuiltIn {
+            pub const ALL: [Self; [$(stringify!($name)),+].len()] = [$(Self::$name),+];
+        }
+    };
+}
+built_ins!(Transducer, SenseVoice, NemoTransducer);
+
+struct Model {
+    id: &'static str,
+    /// The name in messages.
+    name: &'static str,
+    /// The name of the file layout in the message about wrong files.
+    layout: &'static str,
+    slots: &'static [&'static str],
+    default_vad: super::vad::VadOptions,
+    /// Whose correction the saved character times get. Each model is late or
+    /// early by its own amount.
+    time_source: TimeSource,
+    /// What tells the shared worker how to load this model.
+    worker_args: &'static [&'static str],
 }
 
 /// For the models that recognize 30 s of speech as well as a short utterance.
@@ -150,88 +174,107 @@ const LONG_SPEECH_VAD: super::vad::VadOptions = super::vad::VadOptions {
 };
 
 impl BuiltIn {
-    pub const ALL: [Self; 3] = [Self::Transducer, Self::SenseVoice, Self::NemoTransducer];
-
-    fn lookup(id: &str) -> Result<Self, String> {
-        match id {
-            TRANSDUCER => Ok(Self::Transducer),
-            SENSE_VOICE => Ok(Self::SenseVoice),
-            NEMO_TRANSDUCER => Ok(Self::NemoTransducer),
-            _ => Err("未対応の文字起こしバックエンドです".into()),
-        }
-    }
-
-    /// A configuration without a backend is the one that Whisper used. It is
-    /// kept only to read saved settings and jobs; nothing can run it.
-    fn for_config(config: &AsrConfig) -> Result<Self, String> {
-        match &config.backend {
-            Some(backend) => Self::lookup(&backend.id),
-            None => Err(LEGACY_WHISPER.into()),
-        }
-    }
-
-    pub fn descriptor(self) -> Descriptor {
+    fn model(self) -> Model {
         match self {
-            Self::Transducer => Descriptor {
+            Self::Transducer => Model {
                 id: TRANSDUCER,
-                revision: 1,
-                worker: "asr-transducer",
-                worker_binary: "mon-transducer-worker",
+                name: "ReazonSpeech",
+                layout: "Transducer",
                 slots: TRANSDUCER_SLOTS,
-                supports_gpu: false,
-                supports_vad: true,
-                supports_vad_overlap: false,
                 default_vad: super::vad::VadOptions {
                     // Its guide says up to 30 s, but it leaves out whole sentences of
                     // speech that is longer than about 15 s.
                     max_speech_duration_s: 15,
                     ..LONG_SPEECH_VAD
                 },
-                max_input_seconds: 30,
+                time_source: TimeSource::ReazonSpeech,
+                worker_args: &[],
             },
             // The same resident worker and VAD as the transducer; only the
             // recognizer differs (one model file, language detected by the model).
-            Self::SenseVoice => Descriptor {
+            Self::SenseVoice => Model {
                 id: SENSE_VOICE,
-                default_vad: LONG_SPEECH_VAD,
+                name: "SenseVoice Small",
+                layout: "SenseVoice",
                 slots: SENSE_VOICE_SLOTS,
-                ..Self::Transducer.descriptor()
+                default_vad: LONG_SPEECH_VAD,
+                time_source: TimeSource::SenseVoice,
+                // The model detects the language of each utterance. Punctuation and
+                // number formatting (ITN) are part of the transcript text.
+                worker_args: &["--sense-voice-language", "auto", "--sense-voice-itn", "1"],
             },
             // The same files as the transducer in the NeMo layout (Haas).
-            Self::NemoTransducer => Descriptor {
+            Self::NemoTransducer => Model {
                 id: NEMO_TRANSDUCER,
+                name: "Haas-ja-v1.5",
+                layout: "Transducer",
+                slots: TRANSDUCER_SLOTS,
                 default_vad: LONG_SPEECH_VAD,
-                ..Self::Transducer.descriptor()
+                time_source: TimeSource::Haas,
+                worker_args: &["--transducer-model-type", "nemo_transducer"],
             },
         }
     }
 
-    pub fn validate(self, config: &AsrConfig) -> Result<(), String> {
-        match self {
-            Self::Transducer | Self::NemoTransducer => validate_transducer(config),
-            Self::SenseVoice => validate_sense_voice(config),
+    pub fn lookup(id: &str) -> Result<Self, String> {
+        Self::ALL
+            .into_iter()
+            .find(|built_in| built_in.model().id == id)
+            .ok_or_else(|| "未対応の文字起こしバックエンドです".into())
+    }
+
+    /// A configuration without a backend is the one that Whisper used. It is
+    /// kept only to read saved settings and jobs; nothing can run it.
+    pub fn for_config(config: &AsrConfig) -> Result<Self, String> {
+        match &config.backend {
+            Some(backend) => Self::lookup(&backend.id),
+            None => Err(LEGACY_WHISPER.into()),
         }
+    }
+
+    pub fn name(self) -> &'static str {
+        self.model().name
+    }
+
+    pub fn time_source(self) -> TimeSource {
+        self.model().time_source
+    }
+
+    pub fn worker_args(self) -> &'static [&'static str] {
+        self.model().worker_args
+    }
+
+    pub fn descriptor(self) -> Descriptor {
+        let model = self.model();
+        Descriptor {
+            id: model.id,
+            revision: 1,
+            worker: "asr-transducer",
+            worker_binary: "mon-transducer-worker",
+            slots: model.slots,
+            supports_gpu: false,
+            supports_vad: true,
+            supports_vad_overlap: false,
+            default_vad: model.default_vad,
+            max_input_seconds: 30,
+        }
+    }
+
+    pub fn validate(self, config: &AsrConfig) -> Result<(), String> {
+        let model = self.model();
+        let b = config.backend.as_ref().ok_or("ASRモデル構成がありません")?;
+        if b.files.keys().map(String::as_str).collect::<Vec<_>>() != model.slots || config.use_gpu {
+            return Err(format!(
+                "{}のファイル構成またはCPU設定が不正です",
+                model.layout
+            ));
+        }
+        Ok(())
     }
 }
 
 pub fn descriptor(id: &str) -> Result<Descriptor, String> {
     Ok(BuiltIn::lookup(id)?.descriptor())
-}
-
-fn validate_transducer(c: &AsrConfig) -> Result<(), String> {
-    let b = c.backend.as_ref().ok_or("ASRモデル構成がありません")?;
-    if b.files.keys().map(String::as_str).collect::<Vec<_>>() != TRANSDUCER_SLOTS || c.use_gpu {
-        return Err("Transducerのファイル構成またはCPU設定が不正です".into());
-    }
-    Ok(())
-}
-
-fn validate_sense_voice(c: &AsrConfig) -> Result<(), String> {
-    let b = c.backend.as_ref().ok_or("ASRモデル構成がありません")?;
-    if b.files.keys().map(String::as_str).collect::<Vec<_>>() != SENSE_VOICE_SLOTS || c.use_gpu {
-        return Err("SenseVoiceのファイル構成またはCPU設定が不正です".into());
-    }
-    Ok(())
 }
 
 pub fn engine(config: &AsrConfig) -> Engine {

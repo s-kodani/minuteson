@@ -11,10 +11,6 @@ use crate::storage::{
     AnalysisInput, JobKind, JobSnapshot, JobSpec, RecordedAudioPlan, Storage, UtteranceInput,
 };
 use serde::{Deserialize, Serialize};
-use std::{
-    cell::Cell,
-    time::{Duration, Instant},
-};
 
 fn check_source(context: &JobContext<'_>, p: &Parameters) -> Result<(), String> {
     let current = context.audio().recorded_input()?;
@@ -490,12 +486,8 @@ pub fn enqueue_cancellable(
         return Err("解析プロファイルが不正です".into());
     }
     if let Err(error) = engine.verify(cancelled) {
-        if engine.backend.as_ref().is_some_and(|backend| {
-            matches!(
-                backend.id.as_str(),
-                asr::TRANSDUCER | asr::SENSE_VOICE | asr::NEMO_TRANSDUCER
-            )
-        }) && engine.vad_options.unwrap_or_default().enabled
+        if mon_models::engine::asr::BuiltIn::for_config(&engine).is_ok()
+            && engine.vad_options.unwrap_or_default().enabled
             && engine
                 .vad_model
                 .as_ref()
@@ -624,25 +616,9 @@ pub(super) fn run(
         })?,
     );
     let mut checkpoint = checked_checkpoint(&job, checkpoint)?;
-    // Reads during hashing/worker polling need only the current run state.
     // Check immediately at unit boundaries and keep the durable commit guards.
-    let last_running_check = Cell::new(None::<Instant>);
-    let cancelled_by_db = Cell::new(false);
-    let check_cancelled = |force| {
-        if context.stopping() || cancelled_by_db.get() {
-            return true;
-        }
-        if force
-            || last_running_check
-                .get()
-                .is_none_or(|checked| checked.elapsed() >= Duration::from_millis(50))
-        {
-            cancelled_by_db.set(!context.is_running().unwrap_or(false));
-            last_running_check.set(Some(Instant::now()));
-        }
-        cancelled_by_db.get()
-    };
-    let cancelled = || check_cancelled(false);
+    let cancellation = context.cancellation();
+    let cancelled = || cancellation.requested();
     let attempt = (|| {
         let runtime = parameters.engine.clone();
         runtime.verify(&cancelled)?;
@@ -665,7 +641,7 @@ pub(super) fn run(
         )?;
         for index in checkpoint.outputs.len()..parameters.units.len() {
             transient_progress.clear();
-            if check_cancelled(true) {
+            if cancellation.requested_now() {
                 return Ok(None);
             }
             let unit = &parameters.units[index];
@@ -736,7 +712,7 @@ pub(super) fn run(
                 None => return Ok(None),
             };
             transient_progress.clear();
-            if check_cancelled(true) {
+            if cancellation.requested_now() {
                 return Ok(None);
             }
             managed::verify(
@@ -841,7 +817,7 @@ pub(super) fn run(
         if let Some(known) = &parameters.known_input {
             config["audioCoverage"] = serde_json::json!({"mode":"known_runs","runCount":known.runs.len(),"missingRangeCount":known.gaps.iter().filter(|gap|!gap.recovered).count(),"timeBase":"meeting"});
         }
-        if check_cancelled(true) {
+        if cancellation.requested_now() {
             return Ok(None);
         }
         let candidate = context.transcription_result().finish(
@@ -858,7 +834,7 @@ pub(super) fn run(
         context.emit_job(context.snapshot()?);
         Ok(Some(candidate))
     })();
-    if check_cancelled(true) {
+    if cancellation.requested_now() {
         let job = context.snapshot()?;
         if job.state == "running" && context.stopping() {
             context.request_exit_pause()?;

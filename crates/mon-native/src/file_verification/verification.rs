@@ -1,6 +1,7 @@
 //! Job-owned verification evidence. Directory inventories are still checked by
-//! their callers; only physical-file hashing is shared. Nothing survives a job.
-use super::{Fingerprint, StableFile};
+//! their callers; only physical-file hashing is shared. Nothing here survives a
+//! job; hashes that do are kept by [`super::record`].
+use super::{record, Fingerprint, StableFile};
 use sha2::{Digest, Sha256};
 use std::{
     cell::RefCell,
@@ -41,7 +42,6 @@ pub struct Scope {
     enabled: bool,
     owns: bool,
     started: std::time::Instant,
-    final_bytes: std::cell::Cell<u64>,
     final_ms: std::cell::Cell<u128>,
 }
 impl Scope {
@@ -59,12 +59,11 @@ impl Scope {
             enabled,
             owns: enabled,
             started: std::time::Instant::now(),
-            final_bytes: std::cell::Cell::new(0),
             final_ms: std::cell::Cell::new(0),
         })
     }
     /// Admission helpers share the enclosing operation's evidence. Each
-    /// commit still invokes finish(), which physically checks retained files.
+    /// commit still invokes finish(), which checks that retained files stayed.
     pub fn join_or_enter(enabled: bool) -> Result<Self, String> {
         if enabled && CACHE.with(|c| c.borrow().is_some()) {
             let mut scope = Self::enter(false)?;
@@ -73,23 +72,25 @@ impl Scope {
         }
         Self::enter(enabled)
     }
+    /// Checks that the package layouts and the size, modification time and
+    /// identity of the retained files are still the verified ones. Content is
+    /// not read again.
     pub fn finish(&self, cancelled: &impl Fn() -> bool) -> Result<(), String> {
         if !self.enabled {
             return Ok(());
         }
-        // Temporarily remove evidence so final validation physically reads all
-        // retained files, even when nested model/package checks use this API.
-        let mut cache = CACHE
-            .with(|c| c.borrow_mut().take())
-            .ok_or("検証セッションがありません")?;
-        let final_started = std::time::Instant::now();
-        let result = final_check(&mut cache, cancelled);
-        self.final_ms.set(final_started.elapsed().as_millis());
-        if result.is_ok() {
-            self.final_bytes
-                .set(cache.entries.values().map(|e| e.proof.size).sum());
+        if cancelled() {
+            return Err("ファイル照合を中断しました".into());
         }
-        CACHE.with(|c| *c.borrow_mut() = Some(cache));
+        let final_started = std::time::Instant::now();
+        let result = CACHE.with(|c| {
+            final_check(
+                c.borrow_mut()
+                    .as_mut()
+                    .ok_or("検証セッションがありません")?,
+            )
+        });
+        self.final_ms.set(final_started.elapsed().as_millis());
         result
     }
 }
@@ -97,12 +98,12 @@ impl Drop for Scope {
     fn drop(&mut self) {
         if self.owns {
             if let Some(c) = CACHE.with(|c| c.borrow_mut().take()) {
-                mon_core::observation::detail(mon_core::observation::DetailContext::Current("analysis"),"stopped","info",self.started.elapsed(),&serde_json::json!({"event":"ファイル検証共有終了","fileCount":c.entries.len(),"verificationHits":c.hits,"physicalHashBytes":c.bytes+self.final_bytes.get(),"hashReusedBytes":c.reused_bytes,"initialHashMs":c.hash_ms,"finalVerificationMs":self.final_ms.get()}).to_string());
+                mon_core::observation::detail(mon_core::observation::DetailContext::Current("analysis"),"stopped","info",self.started.elapsed(),&serde_json::json!({"event":"ファイル検証共有終了","fileCount":c.entries.len(),"verificationHits":c.hits,"physicalHashBytes":c.bytes,"hashReusedBytes":c.reused_bytes,"initialHashMs":c.hash_ms,"finalVerificationMs":self.final_ms.get()}).to_string());
             }
         }
     }
 }
-fn final_check(cache: &mut Cache, cancelled: &impl Fn() -> bool) -> Result<(), String> {
+fn final_check(cache: &mut Cache) -> Result<(), String> {
     let Cache {
         inventories,
         entries,
@@ -114,9 +115,6 @@ fn final_check(cache: &mut Cache, cancelled: &impl Fn() -> bool) -> Result<(), S
         *inventory = current;
     }
     for e in entries.values() {
-        e.watched.verify()?;
-        verify_audit(e)?;
-        e.proof.verify(cancelled)?;
         e.watched.verify()?;
         verify_audit(e)?;
     }
@@ -166,28 +164,28 @@ pub fn hash(
     if let Some(h) = hit {
         return Ok(h);
     }
+    let recorded = record::lookup(path, &identity);
     let hash_started = std::time::Instant::now();
-    file.rewind().map_err(|e| e.to_string())?;
-    let mut hash = Sha256::new();
-    let mut buffer = [0; 65536];
-    loop {
-        if cancelled() {
-            return Err("ファイル照合を中断しました".into());
+    let read = recorded.is_none();
+    let hash = match recorded {
+        Some(hash) => hash,
+        None => {
+            let hash = read_hash(file, cancelled)?;
+            if super::stamp(&crate::fs::metadata(&file).map_err(|e| e.to_string())?) != identity {
+                return Err("照合中にファイルが変更されました".into());
+            }
+            record::save(path, &identity, &hash);
+            hash
         }
-        let n = file.read(&mut buffer).map_err(|e| e.to_string())?;
-        if n == 0 {
-            break;
-        }
-        hash.update(&buffer[..n]);
-    }
-    let hash = mon_core::hash::sha256_output_hex(hash.finalize());
-    if super::stamp(&crate::fs::metadata(&file).map_err(|e| e.to_string())?) != identity {
-        return Err("照合中にファイルが変更されました".into());
-    }
+    };
     CACHE.with(|c| -> Result<(), String> {
         if let Some(c) = c.borrow_mut().as_mut() {
-            c.bytes += before.len();
-            c.hash_ms += hash_started.elapsed().as_millis();
+            if read {
+                c.bytes += before.len();
+                c.hash_ms += hash_started.elapsed().as_millis();
+            } else {
+                c.reused_bytes += before.len();
+            }
             if retain && c.entries.len() < 128 {
                 let proof = Fingerprint {
                     path: path.into(),
@@ -209,6 +207,22 @@ pub fn hash(
         Ok(())
     })?;
     Ok(hash)
+}
+fn read_hash(file: &mut File, cancelled: &impl Fn() -> bool) -> Result<String, String> {
+    file.rewind().map_err(|e| e.to_string())?;
+    let mut hash = Sha256::new();
+    let mut buffer = [0; 65536];
+    loop {
+        if cancelled() {
+            return Err("ファイル照合を中断しました".into());
+        }
+        let n = file.read(&mut buffer).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buffer[..n]);
+    }
+    Ok(mon_core::hash::sha256_output_hex(hash.finalize()))
 }
 
 fn inventory_of(root: &Path) -> Result<Vec<Item>, String> {
@@ -286,15 +300,24 @@ mod tests {
         scope.finish(&|| false).unwrap();
         let old = crate::fs::metadata(&p).unwrap().modified().unwrap();
         std::fs::write(&p, b"tampered").unwrap();
-        File::options()
-            .write(true)
-            .open(&p)
-            .unwrap()
+        let restore = File::options().write(true).open(&p).unwrap();
+        restore
             .set_times(std::fs::FileTimes::new().set_modified(old))
             .unwrap();
-        // Same identity, length and modification time: only the physical
-        // re-hash at the end of the job can see this rewrite.
+        // Same identity, length and modification time: the end of the job
+        // compares these and does not read the content again (ADR 0024).
+        scope.finish(&|| false).unwrap();
+        assert_eq!(physical_hash_bytes(), 8);
+        // A cancelled job still does not commit.
+        assert!(scope.finish(&|| true).is_err());
+        // A rewrite that moves the modification time is rejected.
+        restore
+            .set_times(
+                std::fs::FileTimes::new().set_modified(old + std::time::Duration::from_secs(2)),
+            )
+            .unwrap();
         assert!(scope.finish(&|| false).is_err());
+        drop(restore);
         drop(scope);
         let scope = Scope::enter(true).unwrap();
         inventory(t.path()).unwrap();
