@@ -9,6 +9,7 @@
 ## スキルの置き場所
 
 - スキルの正本は`.apm/skills/`に置く。`.agents/skills/`（Codex・Cursor用）と`.claude/skills/`（Claude Code用）はAPMが展開したコピーなので、直接編集しない。
+- スキルを編集する前に、そのチェックアウト（clone・worktree）で`apm install`を1回実行する。実行せずに編集すると、次の`apm install`がコピーの上書きを拒む。
 - スキルを変えたら`apm install`を実行し、展開されたファイルと`apm.lock.yaml`も同じコミットに含める。`apm audit --ci`が通ることを確認する。CIは正本とコピーの不一致で失敗する。
 
 ## コミット前の整形

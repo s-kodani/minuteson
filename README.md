@@ -73,7 +73,7 @@ winget install --id Microsoft.APM --exact --version 1.0.2
 brew install apm
 ```
 
-`.apm/skills/`を編集したら、リポジトリの直下で展開と確認を行い、展開されたファイルも一緒にコミットします。詳しくは[開発フロー](docs/guides/development-workflow.md#aiエージェントのスキル)を参照してください。
+cloneやworktreeごとに、編集の前に`apm install`を1回実行します。`.apm/skills/`を編集したら、リポジトリの直下で展開と確認を行い、展開されたファイルも一緒にコミットします。詳しくは[開発フロー](docs/guides/development-workflow.md#aiエージェントのスキル)を参照してください。
 
 ```sh
 apm install

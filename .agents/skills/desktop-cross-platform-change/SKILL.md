@@ -1,6 +1,6 @@
 ---
 name: desktop-cross-platform-change
-description: "Change desktop functionality across a project's declared operating systems and architectures, including native adapters and IPC contracts. Use for platform parity, shared-core changes, or platform-specific fixes with shared impact."
+description: "Change desktop functionality across a project's declared operating systems and architectures, including native adapters and IPC contracts. Use for platform parity (including shipping a feature on one OS first), shared-core changes, or a build or test that fails only on Windows or only on macOS."
 ---
 
 # デスクトップのOS横断変更
@@ -46,10 +46,7 @@ IPCやヘルパーの入出力に、正本となる型・スキーマ・コマ�
 
 - パス表記・大文字小文字・リンク・実体識別・原子的置換・ファイル共有・ロック・同期。
 - プロセスの起動引数・コンソール表示・パイプ・子孫の停止・PID再利用。
-- 子プロセスの作業フォルダー。Windows は、作業フォルダーのパスが259文字以上だと、`\\?\` の有無にかかわらず起動に失敗する（os error 267）。Microsoft Store 版（MSIX）の保存先は `AppData\Local\Packages\<パッケージ>\LocalCache\…` の長い実パスになり、ユーザー名の長さでも変わる。保存先の下のフォルダーを作業フォルダーにせず、入力・出力・ログは絶対パスで渡す。
-- Windows（NTFS）のタイムスタンプのトンネリング。削除・改名した名前に短時間のうちに同じ名前のファイルを作ると、前のファイルの作成時刻を引き継ぐ。間が空くと引き継がない。作成時刻を同一性の判定に使う処理では、改名で戻す・開いたハンドルでファイル ID を確かめてから時刻をそろえる、などで時刻の変化に依存しないようにする（#372）。
-- Windows の Rust 標準ライブラリは、同じプロセスの中の `Command::spawn` を1つずつ順番に処理する。`cargo test` は1つのプロセスでテストを並べて動かすので、ほかのテストの起動（コピー直後の実行ファイルは初回の起動に数百ミリ秒かかる）を待つことがある。時間上限を確かめるテストは、起動が終わってから測る（#384）。
-- `probes/inference-worker` の C++ は、`worker.hpp` が Windows で `#define close _close` などの置き換えをする。`close` という名前のメンバー（`std::ofstream::close` など）を呼ぶファイルでは、include の後に `#ifdef _WIN32` の `#undef close` を置く。macOS では気づけず、Windows でだけコンパイルできない（#385）。
+- 子プロセスの作業フォルダーの長さ、作成時刻を使った同一性の判定、起動の時間を測るテスト、`probes/inference-worker` の C++。Windowsでだけ失敗した実例が[Windowsでだけ起きる問題](references/windows-pitfalls.md)にある。
 - 権限の要求方法、アプリ識別子、起動・再表示・終了、フォーカス、DPI、複数モニター。
 - ランタイム・ライブラリ探索、CPU／GPU方式、配布物内の配置、署名後の実行。
 

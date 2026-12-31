@@ -1,0 +1,3 @@
+interface:
+  display_name: "並行のブランチを1つにまとめる"
+  short_description: "取り込みの順番・件数や表の不整合・CIで動かないテスト・PR本文を確かめる"
