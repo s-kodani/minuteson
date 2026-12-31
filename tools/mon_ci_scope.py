@@ -161,13 +161,15 @@ def select(names, *, full=False, main=False):
             # newly introduced directories until an explicit scope is reviewed.
             checks.update(CHECKS)
             languages.update(LANGUAGES)
-    # browser でも同じ単体テストを実行する。
+    # browser でも同じ単体テストを実行するので、browser を実行するときは frontend を足さない。
     if frontend_inputs_changed and "browser" not in checks:
         checks.add("frontend")
     code = bool(checks)
     if full or (main and code):
         checks.update(CHECKS)
         languages.update(LANGUAGES)
+    if "browser" in checks:
+        checks.discard("frontend")
     return {**{key: key in checks for key in CHECKS}, "code": code or full,
             "has_codeql": bool(languages),
             "codeql": codeql_matrix(languages)}

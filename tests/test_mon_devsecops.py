@@ -97,6 +97,10 @@ class Provider:
         raise AssertionError(endpoint)
 
 
+# The browser job runs the frontend unit tests, so no plan adds the separate job beside it.
+EVERY_CHECK = set(scope.CHECKS) - {'frontend'}
+
+
 class ReleaseWorkflowTests(unittest.TestCase):
     def test_checkout_source_selects_the_admitted_older_main_commit_in_a_real_repository(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -897,7 +901,7 @@ class DesktopWorkflowTests(unittest.TestCase):
                 scope.main()
                 diff.assert_not_called()
             values = dict(line.split('=', 1) for line in output.read_text().splitlines())
-            self.assertTrue(all(values[key] == 'true' for key in scope.CHECKS))
+            self.assertEqual({key for key in scope.CHECKS if values[key] == 'true'}, EVERY_CHECK)
 
 
 class SecurityPolicyTests(unittest.TestCase):
@@ -966,12 +970,13 @@ class SecurityPolicyTests(unittest.TestCase):
                  (['app/src/main.ts'], {'browser'}), (['tools/mon_release.py'], {'python'}),
                  (['app/src-tauri/src/storage.rs'], {'frontend', 'native'}),
                  (['crates/mon-contracts/src/model.rs'], {'browser', 'native'}),
-                 (['.github/workflows/security.yml'], set(scope.CHECKS)),
-                 (['new-directory/file.md'], set(scope.CHECKS)),
-                 (['third-party/notice.md'], set(scope.CHECKS))]
+                 (['.github/workflows/security.yml'], EVERY_CHECK),
+                 (['new-directory/file.md'], EVERY_CHECK),
+                 (['third-party/notice.md'], EVERY_CHECK)]
         for paths, expected in cases:
             self.assertEqual({key for key in scope.CHECKS if scope.select(paths)[key]}, expected, paths)
-        self.assertTrue(all(scope.select(['app/src/main.ts'], main=True)[key] for key in scope.CHECKS))
+        result = scope.select(['app/src/main.ts'], main=True)
+        self.assertEqual({key for key in scope.CHECKS if result[key]}, EVERY_CHECK)
 
     def test_recording_inputs_select_the_helper_only_integration_tests(self):
         for path in ('probes/windows-capture/main.cpp', 'probes/windows-capture/CMakeLists.txt',
@@ -1052,6 +1057,14 @@ class SecurityPolicyTests(unittest.TestCase):
     def test_browser_covers_frontend_tests_for_mixed_pr_changes(self):
         result = scope.select(['app/src-tauri/src/generation.rs', 'app/src/main.tsx'])
         self.assertEqual({key for key in scope.CHECKS if result[key]}, {'browser', 'native'})
+
+    def test_full_and_main_plans_run_the_frontend_unit_tests_only_in_the_browser_job(self):
+        for result in (scope.select([], full=True), scope.select(['app/src/main.ts'], main=True),
+                       scope.select(['.github/workflows/security.yml'])):
+            self.assertEqual((result['browser'], result['frontend']), (True, False))
+        workflow = yaml.safe_load((release.ROOT / '.github/workflows/desktop-platform-build.yml').read_text(encoding='utf8'))
+        browser = {step.get('name'): step for step in workflow['jobs']['browser']['steps']}
+        self.assertIn('npm test', browser['Frontend lint, tests and build']['run'])
 
     def test_desktop_pr_selects_only_reviewed_subsets(self):
         css = 'app/src/transcript-groups.css'
@@ -1275,7 +1288,7 @@ class SecurityPolicyTests(unittest.TestCase):
             }):
                 scope.main()
             values = dict(line.split("=", 1) for line in output.read_text().splitlines())
-            self.assertTrue(all(values[key] == "true" for key in scope.CHECKS))
+            self.assertEqual({key for key in scope.CHECKS if values[key] == "true"}, EVERY_CHECK)
             self.assertEqual(json.loads(values["native_matrix"])["include"],
                              [{"os": os, "scope": "desktop"} for os in scope.NATIVE_OS])
             self.assertEqual(json.loads(values["browser_suites"]), [])
@@ -1333,7 +1346,7 @@ class RustSelectionScopeTests(unittest.TestCase):
 
     def test_unavailable_diff_and_planner_errors_leave_the_planned_jobs_alone(self):
         outputs, _ = self.run_scope(None)
-        self.assertTrue(all(outputs[key] for key in scope.CHECKS))
+        self.assertEqual({key for key in scope.CHECKS if outputs[key]}, EVERY_CHECK)
         self.assertEqual(outputs["rust_selection"]["selection"], "all")
         change = [("M", "crates/mon-processing/src/lib.rs")]
         with patch.object(rust_scope, "plan", side_effect=RecursionError("unexpected")):
