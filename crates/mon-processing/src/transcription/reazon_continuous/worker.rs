@@ -549,7 +549,7 @@ printf '{"type":"finished","frames":16000,"utterances":1,"emptyAfterCut":1}\n' >
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
         let wave = root.join("input.wav");
         crate::test_support::write_wave(&wave);
-        let cancelled = Cell::new(false);
+        let cancelled = std::cell::Cell::new(false);
         let fingerprint = Fingerprint::capture(&path, &|| false).unwrap();
         let engine = AsrConfig {
             executable: Some(fingerprint.clone()),
