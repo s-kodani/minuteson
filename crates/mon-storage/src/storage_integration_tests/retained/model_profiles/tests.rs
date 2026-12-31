@@ -71,6 +71,8 @@ struct Fixture {
     packages: Vec<Package>,
     /// The backend of the next speech recognition package: SenseVoice instead of the transducer.
     sense_voice: bool,
+    /// The next package keeps its weights in `models/`, as distributed packages do.
+    weights_in_models: bool,
     // 一時フォルダーは最後に破棄する。Windows では開いた DB があると削除できない。
     root: tempfile::TempDir,
     app_data: tempfile::TempDir,
@@ -171,6 +173,7 @@ impl Fixture {
             baseline,
             packages: Vec::new(),
             sense_voice: false,
+            weights_in_models: false,
         }
     }
     fn models(&self) -> PathBuf {
@@ -216,8 +219,17 @@ impl Fixture {
                 ("lib/llama-runtime.dylib", Role::RuntimeLibrary),
             ],
         };
+        let folder = if self.weights_in_models {
+            "models/"
+        } else {
+            ""
+        };
+        let placed = |name: &str| match name.starts_with("lib/") {
+            true => name.to_string(),
+            false => format!("{folder}{name}"),
+        };
         for (name, _) in &roles {
-            let file = source.path().join(name);
+            let file = source.path().join(placed(name));
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(file, b"synthetic fixture only, not real model weights").unwrap();
         }
@@ -319,7 +331,7 @@ impl Fixture {
             expected_hash: None,
         }];
         files.extend(roles.into_iter().map(|(path, role)| PackageFile {
-            relative_path: path.into(),
+            relative_path: placed(path),
             role,
             expected_size: None,
             expected_hash: None,
@@ -330,7 +342,7 @@ impl Fixture {
                     id: mon_models::manifest::SENSE_VOICE.into(),
                     files: [("library", "lib/runtime"), ("tokens", "tokens")]
                         .into_iter()
-                        .map(|(k, p)| (k.into(), p.into()))
+                        .map(|(k, p)| (k.into(), placed(p)))
                         .collect(),
                 })
             } else if engine == Engine::Asr {
@@ -343,7 +355,7 @@ impl Fixture {
                         ("tokens", "tokens"),
                     ]
                     .into_iter()
-                    .map(|(k, p)| (k.into(), p.into()))
+                    .map(|(k, p)| (k.into(), placed(p)))
                     .collect(),
                 })
             } else {

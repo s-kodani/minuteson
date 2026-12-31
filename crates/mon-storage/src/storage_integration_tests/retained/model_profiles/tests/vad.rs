@@ -129,6 +129,48 @@ pub fn vad_tuning_is_atomic_and_keeps_fixed_jobs_and_other_settings() {
     )
     .is_err());
 }
+pub fn vad_tuning_reads_no_weights_of_an_installed_model_and_rejects_changed_ones() {
+    use mon_native::file_verification::verification::{physical_hash_bytes, Scope};
+    let mut f = Fixture::new();
+    f.weights_in_models = true;
+    let i = f.add(Engine::Asr, true, false);
+    f.apply(i, ProfileName::Standard);
+    let record = f.packages[i].record.clone();
+    let size = |weight: bool| -> u64 {
+        record
+            .files
+            .iter()
+            .filter(|file| file.relative_path.starts_with("models/") == weight)
+            .map(|file| file.actual_size)
+            .sum()
+    };
+    assert!(size(true) > 0);
+    {
+        let _scope = Scope::enter(true).unwrap();
+        let preview = tuning(&f, i, no_overlap()).unwrap();
+        crate::model_application::apply(
+            &f.storage,
+            &f.models(),
+            &Uuid::new_v4().to_string(),
+            &preview,
+            &|| false,
+        )
+        .unwrap();
+        // Programs and libraries only.
+        assert_eq!(physical_hash_bytes(), size(false));
+    }
+    let weights = f
+        .models()
+        .join(&f.packages[i].id)
+        .join("models")
+        .join("model.bin");
+    let mut changed = std::fs::read(&weights).unwrap();
+    changed[0] ^= 1;
+    // The same size; the new modification time makes it be read again.
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    std::fs::write(&weights, changed).unwrap();
+    assert!(tuning(&f, i, no_overlap()).is_err());
+}
 pub fn vad_tuning_rejects_foreign_engine_invalid_ranges_and_cancellation() {
     let mut f = Fixture::new();
     let i = f.add(Engine::Sherpa, true, false);
