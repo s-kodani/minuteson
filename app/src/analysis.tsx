@@ -18,6 +18,7 @@ import { transcriptionAdmissions } from "./transcription-admission";
 import { LoadingOverlay } from "./loading-overlay";
 import { errorMessage } from "./app-error";
 import { useStableState } from "./stable-state";
+import { canPauseJob, isActiveJobState, isStoppedJobState } from "./job-states.ts";
 
 type Step = "文字起こし" | "話者分離";
 type MeetingRead = <T>(step: "get_meeting" | "list_meetings", work: () => Promise<T>) => Promise<T>;
@@ -220,7 +221,7 @@ export function AnalysisPanel({ meetingId, meetingTitle, hasTranscript = false, 
         action: async () => {
           const current = await invoke<AnalysisFlow | null>("get_analysis_flow", { meetingId });
           const currentJob = current?.stage === "diarization" ? current.diarizationJob : current?.transcriptionJob;
-          if (current?.id !== flow?.id || currentJob?.id !== jobId || !["queued", "running", "pausing", "paused", "interrupted"].includes(currentJob.state)) {
+          if (current?.id !== flow?.id || currentJob?.id !== jobId || !isActiveJobState(currentJob.state)) {
             throw Error("生成の状態が変わりました。現在の状態を確認して、もう一度操作してください。");
           }
           await invoke("cancel_analysis_job", { jobId });
@@ -238,9 +239,9 @@ export function AnalysisPanel({ meetingId, meetingTitle, hasTranscript = false, 
         </RowMenu></span>
         : (flow?.stage === "review" || flow?.replacementRequested || regeneration.current) && <button type="button" title={sourceReason} disabled={redoDisabled} onClick={() => void regenerate()}>文字起こしを再生成</button>}
       {flow?.replacementReady && <button type="button" disabled={locked || busy || recordingActive} onClick={() => void onReplaceGenerated(flow)}>生成結果に置き換える</button>}
-      {pending && active && ["queued", "running", "pausing", "paused", "interrupted"].includes(active.state) && <div className="analysis-actions">
-        {["queued", "running"].includes(active.state) && <IconButton label={`${jobName}を一時停止`} icon="pause" disabled={locked || busy} onClick={() => jobAction("pause_analysis_job")} />}
-        {["paused", "interrupted"].includes(active.state) && <button type="button" title={sourceReason} disabled={locked || busy || recordingActive || audioDeleted !== false} onClick={() => jobAction("resume_analysis_job")}>{jobName}を再開</button>}
+      {pending && active && isActiveJobState(active.state) && <div className="analysis-actions">
+        {canPauseJob(active.state) && <IconButton label={`${jobName}を一時停止`} icon="pause" disabled={locked || busy} onClick={() => jobAction("pause_analysis_job")} />}
+        {isStoppedJobState(active.state) && <button type="button" title={sourceReason} disabled={locked || busy || recordingActive || audioDeleted !== false} onClick={() => jobAction("resume_analysis_job")}>{jobName}を再開</button>}
         <IconButton label={`${jobName}を取り消す`} icon="close" disabled={locked || busy} onClick={cancelJob} />
       </div>}
   </>;

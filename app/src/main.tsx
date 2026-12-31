@@ -22,7 +22,7 @@ import { RecorderOperationProvider, RecorderOperationNotifications } from "./rec
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { RecordingElapsed, recordingRevision, useRecordingStatus } from "./session";
-import { phaseLabel } from "./recording-phase";
+import { canStartRecording, isCapturingPhase, isWorkingPhase, phaseLabel } from "./recording-phase";
 import { meetingStatusLabel } from "./meeting-status";
 import { meetingAudioUnavailable, meetingDiagnosticPresentation, meetingDiagnosticSummary } from "./meeting-diagnostics";
 import { backgroundReadFailure } from "./background-read-failure";
@@ -162,10 +162,10 @@ function MainWindow() {
   const captureController = useCaptureActionState();
   const { starting, captureBusy, captureError, captureTestError, microphoneRequest } = captureController;
   const captureOwner=screen==="recording"&&preparation?preparation.id:selectedMeeting?.id??null;
-  const captureEnabled=captureAvailable&&(screen==="recording"&&!!preparation&&!preparation.submitted||selectedMeeting?.lifecycle==="draft"&&selectedMeeting.sourceType==null)&&state.kind==="ready"&&["idle","error"].includes(state.snapshot.phase);
-  const activeMicrophoneInput=screen==="recording"&&state.kind==="ready"&&["preparing","recording"].includes(state.snapshot.phase)&&state.snapshot.meetingId===selectedMeeting?.id;
+  const captureEnabled=captureAvailable&&(screen==="recording"&&!!preparation&&!preparation.submitted||selectedMeeting?.lifecycle==="draft"&&selectedMeeting.sourceType==null)&&state.kind==="ready"&&canStartRecording(state.snapshot.phase);
+  const activeMicrophoneInput=screen==="recording"&&state.kind==="ready"&&isCapturingPhase(state.snapshot.phase)&&state.snapshot.meetingId===selectedMeeting?.id;
   const captureInputs=useCaptureInputs(captureEnabled||activeMicrophoneInput,captureOwner);
-  const microphoneSession=state.kind==="ready"&&["preparing","recording"].includes(state.snapshot.phase)?state.snapshot.sessionId:null;
+  const microphoneSession=state.kind==="ready"&&isCapturingPhase(state.snapshot.phase)?state.snapshot.sessionId:null;
   const microphoneSelection=useRecordingMicrophoneSelection(microphoneSession);
   const captureScope=useCaptureScope(captureEnabled,captureOwner);
   const captureTest=useCaptureTest();
@@ -234,7 +234,7 @@ function MainWindow() {
     } });
   const [modelRefreshEpoch, setModelRefreshEpoch] = useState(0);
   const [modelRuntimeEpoch, setModelRuntimeEpoch] = useState(0);
-  const modelDeletion = useModelDeletion({ operation: dataOperation, locked: writeStateUnverified || captureTest.blocked || navigationBusy || dataPending || deletion.protectedNow || audioDeletion.protectedNow || captureBusy || closingBusy || recordingDecision.visible || recordingDecision.requestBusy || state.kind !== "ready" || !["idle", "error"].includes(state.snapshot.phase), withSavedEdits,
+  const modelDeletion = useModelDeletion({ operation: dataOperation, locked: writeStateUnverified || captureTest.blocked || navigationBusy || dataPending || deletion.protectedNow || audioDeletion.protectedNow || captureBusy || closingBusy || recordingDecision.visible || recordingDecision.requestBusy || state.kind !== "ready" || !canStartRecording(state.snapshot.phase), withSavedEdits,
     onDeleted: async () => { setModelRefreshEpoch(value => value + 1); } });
   const operationNavigationBlocked = recordingDecision.visible || recordingDecision.requestBusy || deletion.protectedNow || audioDeletion.protectedNow || modelDeletion.protectedNow || !dataOperation.connected || !!dataOperation.snapshot?.busy;
   const operationNavigationLocked = operationNavigationBlocked || navigationBusy || dataPending;
@@ -331,7 +331,7 @@ function MainWindow() {
   useEffect(() => {
     const phase = state.kind === "ready" ? state.snapshot.phase : null;
     if (state.kind === "ready" && state.snapshot.meetingId) recordingMeeting.current = state.snapshot.meetingId;
-    if (priorPhase.current && priorPhase.current !== phase && (phase === "idle" || phase === "error") && isTauri()) {
+    if (priorPhase.current && priorPhase.current !== phase && phase && !isWorkingPhase(phase) && isTauri()) {
       // 保存に失敗した停止は回復の合図がないので、必ず読む。
       if (phase === "idle" && recordingMeeting.current) listSaved([recordingMeeting.current]);
       else void refreshMeetings();
@@ -478,7 +478,7 @@ function MainWindow() {
       <aside className="sidebar">
         <div className="brand"><span className="brand-mark" aria-hidden="true"><img src={appIconUrl} alt="" /></span><span className="brand-name">{appName}</span></div>
         <nav aria-label="メインナビゲーション">
-          <button type="button" className="new-recording-nav" data-screen-navigation={isTauri() && state.kind === "ready" && ["idle", "error"].includes(state.snapshot.phase) ? "write" : undefined} aria-label="新しい録音" title="新しい録音" disabled={!isTauri() || writeLocked || state.kind !== "ready" || !["idle","error"].includes(state.snapshot.phase)} onClick={() => void navigate(prepareNewRecording)}><span className="nav-glyph" aria-hidden="true">＋</span><span className="nav-label">新しい録音</span></button>
+          <button type="button" className="new-recording-nav" data-screen-navigation={isTauri() && state.kind === "ready" && canStartRecording(state.snapshot.phase) ? "write" : undefined} aria-label="新しい録音" title="新しい録音" disabled={!isTauri() || writeLocked || state.kind !== "ready" || !canStartRecording(state.snapshot.phase)} onClick={() => void navigate(prepareNewRecording)}><span className="nav-glyph" aria-hidden="true">＋</span><span className="nav-label">新しい録音</span></button>
           <button type="button" aria-label="会議一覧" title="会議一覧" aria-current={screen === "meetings" || screen === "overview" ? "page" : undefined} className={`nav-item ${screen === "meetings" || screen === "overview" ? "selected" : ""}`} data-screen-navigation disabled={navigationLocked} onClick={openMeetingList}><span className="nav-glyph" aria-hidden="true"><ActionIcon name="table" /></span><span className="nav-label">会議一覧</span></button>
           <button type="button" aria-label="ジョブ一覧" title="ジョブ一覧" aria-current={screen === "jobs" ? "page" : undefined} className={`nav-item ${screen === "jobs" ? "selected" : ""}`} data-screen-navigation disabled={navigationLocked && !dataWorkActive} onClick={showJobs}><span className="nav-glyph" aria-hidden="true"><ActionIcon name="list" /></span><span className="nav-label">ジョブ一覧</span><JobCount /></button>
           <button type="button" aria-label="ボイス一覧" title="ボイス一覧" aria-current={screen === "voices" ? "page" : undefined} className={`nav-item ${screen === "voices" ? "selected" : ""}`} data-screen-navigation disabled={navigationLocked} onClick={() => void navigate(() => {  setScreen("voices"); })}><span className="nav-glyph" aria-hidden="true"><ActionIcon name="voice" /></span><span className="nav-label">ボイス一覧</span></button>
@@ -496,7 +496,7 @@ function MainWindow() {
         <RecordingRecoveryNotifications snapshot={recovery.snapshot} recording={savingRecording} recordingError={recordingDecision.snapshot?.phase === "failed" ? recordingDecision.snapshot.errorMessage : null} />
         <ThemeNotifications locked={writeLocked} />
 
-        <header className="topbar"><nav className="screen-navigation" aria-label="画面の移動">{history.previous && <IconButton label="前の画面へ戻る" icon="previous" data-screen-navigation disabled={navigationLocked} onClick={() => void goBack()} />}{detail ? <div className="topbar-title"><h1 title={selectedMeeting.title}>{selectedMeeting.title}</h1><IconButton ref={renameOpener} label="会議名を変更" icon="edit" disabled={selectedWriteLocked || meetingBusy} onClick={() => { setRenameTitle(selectedMeeting.title); setRenameOpen(true); }} /></div> : <div className="topbar-title"><h1 className="topbar-screen-name">{screen === "recording" ? preparation ? "新しい録音" : "録音" : screen === "overview" || screen === "meetings" ? "会議一覧" : screen === "jobs" ? "ジョブ一覧" : screen === "logs" ? "内部ログ" : screen === "voices" ? "ボイス一覧" : screen === "prompts" ? "プロンプト" : "設定"}</h1><span ref={setScreenInfoHost} className="topbar-screen-info" /></div>}</nav><div className="topbar-actions">{!(state.kind === "ready" && state.snapshot.phase === "idle") && <div className="header-recording" aria-label="共通録音状態"><span className="header-status"><span className={`status-dot ${state.kind === "ready" && state.snapshot.phase === "recording" ? "live" : ""}`} />{phaseLabel(state)}{state.kind === "ready" && recordingActive(state.snapshot) && screen!=="recording" && <span className="header-timer"><RecordingElapsed /></span>}</span>{state.kind === "ready" && recordingActive(state.snapshot) && screen!=="recording" && <button type="button" className="small-secondary" data-screen-navigation disabled={navigationLocked} onClick={() => void openRecordingMeeting()}>録音画面へ</button>}{state.kind === "ready" && ["preparing", "recording"].includes(state.snapshot.phase) && screen!=="recording" && <button type="button" className="stop-button" disabled={captureBusy || navigationBusy || recordingDecision.requestBusy || recordingDecision.visible || !recordingDecision.connected} onClick={event => void stopRecording(event.currentTarget)}>録音を終了</button>}</div>}{detail && <RowMenu label="会議の操作" key={selectedMeeting.id} disabled={navigationLocked} onOpenChange={open => trackDeletionMenu(selectedMeeting.id, open)}>{deletionMenu(selectedMeeting)}</RowMenu>}<NotificationPopover open={notificationsOpen} onOpenChange={setNotificationsOpen}><NotificationList visible={notificationsOpen} onOpen={openNotifiedMeeting} locked={navigationLocked}/></NotificationPopover></div><ToastHost docked={detail}/></header>
+        <header className="topbar"><nav className="screen-navigation" aria-label="画面の移動">{history.previous && <IconButton label="前の画面へ戻る" icon="previous" data-screen-navigation disabled={navigationLocked} onClick={() => void goBack()} />}{detail ? <div className="topbar-title"><h1 title={selectedMeeting.title}>{selectedMeeting.title}</h1><IconButton ref={renameOpener} label="会議名を変更" icon="edit" disabled={selectedWriteLocked || meetingBusy} onClick={() => { setRenameTitle(selectedMeeting.title); setRenameOpen(true); }} /></div> : <div className="topbar-title"><h1 className="topbar-screen-name">{screen === "recording" ? preparation ? "新しい録音" : "録音" : screen === "overview" || screen === "meetings" ? "会議一覧" : screen === "jobs" ? "ジョブ一覧" : screen === "logs" ? "内部ログ" : screen === "voices" ? "ボイス一覧" : screen === "prompts" ? "プロンプト" : "設定"}</h1><span ref={setScreenInfoHost} className="topbar-screen-info" /></div>}</nav><div className="topbar-actions">{!(state.kind === "ready" && state.snapshot.phase === "idle") && <div className="header-recording" aria-label="共通録音状態"><span className="header-status"><span className={`status-dot ${state.kind === "ready" && state.snapshot.phase === "recording" ? "live" : ""}`} />{phaseLabel(state)}{state.kind === "ready" && recordingActive(state.snapshot) && screen!=="recording" && <span className="header-timer"><RecordingElapsed /></span>}</span>{state.kind === "ready" && recordingActive(state.snapshot) && screen!=="recording" && <button type="button" className="small-secondary" data-screen-navigation disabled={navigationLocked} onClick={() => void openRecordingMeeting()}>録音画面へ</button>}{state.kind === "ready" && isCapturingPhase(state.snapshot.phase) && screen!=="recording" && <button type="button" className="stop-button" disabled={captureBusy || navigationBusy || recordingDecision.requestBusy || recordingDecision.visible || !recordingDecision.connected} onClick={event => void stopRecording(event.currentTarget)}>録音を終了</button>}</div>}{detail && <RowMenu label="会議の操作" key={selectedMeeting.id} disabled={navigationLocked} onOpenChange={open => trackDeletionMenu(selectedMeeting.id, open)}>{deletionMenu(selectedMeeting)}</RowMenu>}<NotificationPopover open={notificationsOpen} onOpenChange={setNotificationsOpen}><NotificationList visible={notificationsOpen} onOpen={openNotifiedMeeting} locked={navigationLocked}/></NotificationPopover></div><ToastHost docked={detail}/></header>
         <CommonOperationProgress onOpenJobs={showJobs} />
         {detail && <MeetingEditorHeader meeting={selectedMeeting} durationUs={meetingAudioUnavailable(meetingList.byMeeting.get(selectedMeeting.id)) ? null : meetings.find(meeting => meeting.id === selectedMeeting.id)?.audioDurationUs ?? null} meetingError={meetingError} activeTab={detailTab}
           navigationLocked={navigationLocked} onSwitchTab={switchDetailTab}
@@ -557,18 +557,18 @@ function MainWindow() {
               meeting={selectedMeeting && { title: selectedMeeting.title }}
               snapshot={savingRecording && { meetingId: savingRecording.meetingId, sessionId: savingRecording.sessionId, phase: savingRecording.phase }}
               owner={captureOwner} locked={selectedWriteLocked}
-              canStart={!modelCleanupActive&&isTauri()&&captureAvailable&&!!captureInputs.selected&&!!captureScope.scope&&!selectedWriteLocked&&state.kind==="ready"&&["idle","error"].includes(state.snapshot.phase)&&(preparation?validRecordingPreparation(preparation):selectedMeeting?.lifecycle==="draft"&&selectedMeeting.sourceType==null)}
-              canStop={!captureBusy&&!navigationBusy&&!recordingDecision.requestBusy&&!recordingDecision.visible&&recordingDecision.connected&&state.kind==="ready"&&["preparing","recording"].includes(state.snapshot.phase)}
+              canStart={!modelCleanupActive&&isTauri()&&captureAvailable&&!!captureInputs.selected&&!!captureScope.scope&&!selectedWriteLocked&&state.kind==="ready"&&canStartRecording(state.snapshot.phase)&&(preparation?validRecordingPreparation(preparation):selectedMeeting?.lifecycle==="draft"&&selectedMeeting.sourceType==null)}
+              canStop={!captureBusy&&!navigationBusy&&!recordingDecision.requestBusy&&!recordingDecision.visible&&recordingDecision.connected&&state.kind==="ready"&&isCapturingPhase(state.snapshot.phase)}
               actions={{
                 setTitle: title => setPreparation(current => current && !current.submitted ? { ...current, title } : current),
                 start: () => void startRecording(), stop: source => void stopRecording(source),
                 openSettings,
                 confirmResult: () => void confirmPreparationResult(),
               }}
-              inputs={captureAvailable?<CaptureInputSelection control={captureInputs} scopeControl={captureScope} locked={writeLocked||!!preparation?.submitted||state.kind!=="ready"||!["idle","error"].includes(state.snapshot.phase)}/>:<p>録音ヘルパーを利用できません。アプリのインストール状態と内部ログを確認してください。</p>}
+              inputs={captureAvailable?<CaptureInputSelection control={captureInputs} scopeControl={captureScope} locked={writeLocked||!!preparation?.submitted||state.kind!=="ready"||!canStartRecording(state.snapshot.phase)}/>:<p>録音ヘルパーを利用できません。アプリのインストール状態と内部ログを確認してください。</p>}
               activeMicrophone={captureAvailable&&activeMicrophoneInput?<ActiveMicrophoneSelection control={captureInputs} locked={writeLocked||!captureInputs.inputs} onSelect={value=>void selectRecordingMicrophone(value)} status={microphoneSelection} pending={microphoneSelection?.source==="pending"||microphoneRequest?.owner===microphoneSession&&(!microphoneSelection||microphoneSelection.requestRevision<microphoneRequest.revision)}/>:null}
               test={captureAvailable?<CaptureTestPanel operationError={captureTestError} control={captureTest} currentUid={captureInputs.uid} currentScope={captureScope.scope}
-                canStart={!modelCleanupActive&&!!captureInputs.selected&&!!captureScope.scope&&!captureTest.blocked&&!operationWriteLocked&&!preparation?.submitted&&state.kind==="ready"&&["idle","error"].includes(state.snapshot.phase)}
+                canStart={!modelCleanupActive&&!!captureInputs.selected&&!!captureScope.scope&&!captureTest.blocked&&!operationWriteLocked&&!preparation?.submitted&&state.kind==="ready"&&canStartRecording(state.snapshot.phase)}
                 locked={operationWriteLocked||captureBusy||closingBusy||startConfirm.pending} onStart={startCaptureTest} onCancel={()=>void cancelCaptureTest()} onFinish={finishCaptureTest}/>:null}
               errors={{ capture: captureError, confirmation: recordingDecision.error, meeting: meetingError }} />
           </> : <MeetingEditorShell detail={detail} activeTab={detailTab}
@@ -648,7 +648,7 @@ function MainWindow() {
     <MeetingTagsDialog meeting={meetings.find(meeting => meeting.id === tagEditId) ?? null} attached={tagState.byMeeting[tagEditId ?? ""] ?? []} registry={tagState.registry}
       locked={writeLocked} restoreTarget={() => tagEditReturn.current} onDismiss={() => setTagEditId(null)} />
     <ModelDownloadGuidance locked={writeLocked} onOpenModels={async () => { await openSettings(); }} />
-    <ModelRuntimeGuidance locked={writeLocked || state.kind !== "ready" || !["idle", "error"].includes(state.snapshot.phase)} onOpenModels={async () => {
+    <ModelRuntimeGuidance locked={writeLocked || state.kind !== "ready" || !canStartRecording(state.snapshot.phase)} onOpenModels={async () => {
       await openSettings();
       setModelRuntimeEpoch(value => value + 1);
     }} />

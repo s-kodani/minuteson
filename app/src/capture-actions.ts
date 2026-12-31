@@ -7,6 +7,7 @@ import type { useCaptureInputs } from "./capture-inputs";
 import type { useCaptureScope } from "./capture-applications";
 import type { useCaptureTest } from "./capture-test";
 import type { useRecordingStatus, RecordingSnapshot } from "./session";
+import { canStartRecording, isCapturingPhase } from "./recording-phase";
 import type { useRecordingConfirmation } from "./recording-confirmation";
 import type { useRecordingMicrophoneSelection } from "./microphone-selection-status";
 import type { useActionConfirmation } from "./confirmation-service";
@@ -116,7 +117,7 @@ export function useCaptureActions(dependencies: CaptureDependencies) {
       checkedCaptureScope(scope,applications);
       if (!expected || expected.lifecycle !== "draft" || expected.sourceType != null || !ownerUnchanged()) throw Error("録音対象の会議を再確認してください。");
       await startConfirm({ title: "選択した会議の録音を開始しますか？", target: expected.title, confirmLabel: "録音を開始する", message: "",
-        validate: () => ownerUnchanged() && root.current.captureAvailable && root.current.captureInputs.mode===microphoneMode&&(microphoneUID===null||root.current.captureInputs.uid===microphoneUID)&&!!root.current.captureInputs.selected && scopeUnchanged() && !root.current.baseWriteLocked && root.current.state.kind === "ready" && ["idle", "error"].includes(root.current.state.snapshot.phase), action: () => withConfirmedEdits(withSavedEdits, async () => {
+        validate: () => ownerUnchanged() && root.current.captureAvailable && root.current.captureInputs.mode===microphoneMode&&(microphoneUID===null||root.current.captureInputs.uid===microphoneUID)&&!!root.current.captureInputs.selected && scopeUnchanged() && !root.current.baseWriteLocked && root.current.state.kind === "ready" && canStartRecording(root.current.state.snapshot.phase), action: () => withConfirmedEdits(withSavedEdits, async () => {
         if (root.current.modelCleanupActive) throw {
           code: "recording_model_cleanup_not_started", operationId: null, retryDisposition: "not_started",
           message: cleanupBlocksRecording(root.current.modelCleanupRetired),
@@ -159,12 +160,12 @@ export function useCaptureActions(dependencies: CaptureDependencies) {
   const selectRecordingMicrophone=async(value:string)=>{
     const snapshot=state.kind==="ready"?state.snapshot:null;
     const sessionId=snapshot?.sessionId;
-    if(!sessionId||!["preparing","recording"].includes(snapshot.phase)||captureBusy||!captureInputs.inputs)return;
+    if(!sessionId||!isCapturingPhase(snapshot.phase)||captureBusy||!captureInputs.inputs)return;
     if(value!==""&&!captureInputs.inputs.devices.some(device=>device.uid===value))return;
     setCaptureBusy(true);
     try{
       const current=await invoke<RecordingSnapshot>("get_recording_snapshot");
-      if(current.sessionId!==sessionId||!["preparing","recording"].includes(current.phase))throw Error("録音が切り替わったか、停止しました。");
+      if(current.sessionId!==sessionId||!isCapturingPhase(current.phase))throw Error("録音が切り替わったか、停止しました。");
       const revision=await invoke<number>("select_recording_microphone",{sessionId,microphoneUid:value===""?null:value});
       setMicrophoneRequest({owner:sessionId,revision});
       if(root.current.state.kind==="ready"&&root.current.state.snapshot.sessionId===sessionId)captureInputs.select(value);
@@ -191,7 +192,7 @@ export function useCaptureActions(dependencies: CaptureDependencies) {
           (captureInputs.mode==="automatic"?"\nマイクはOSの既定入力を使います。":"")+
           (previous?"\n前のテスト音声は破棄します。":"")+
           (importNeedsConsent(importing)?"\n進行中の取り込みは取り消します。元ファイルは残ります。":""),
-        validate:()=>sameInputs()&&!root.current.baseWriteLocked&&!root.current.modelCleanupActive&&root.current.state.kind==="ready"&&["idle","error"].includes(root.current.state.snapshot.phase),
+        validate:()=>sameInputs()&&!root.current.baseWriteLocked&&!root.current.modelCleanupActive&&root.current.state.kind==="ready"&&canStartRecording(root.current.state.snapshot.phase),
         action:()=>withConfirmedEdits(withSavedEdits,async()=>{
           const [recording,currentImport,inputs,applications]=await Promise.all([
             invoke<RecordingSnapshot>("get_recording_snapshot"),invoke<ImportSnapshot>("get_audio_import"),

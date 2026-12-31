@@ -1,6 +1,7 @@
 import type { AnalysisJob } from "./analysis-state.ts";
 import type { MinutesRuntimeProgress } from "./generated/contracts.ts";
 import { validateMinutesRuntimeProgress } from "./generated/validators.js";
+import { isActiveJobState } from "./job-states.ts";
 
 const phases = ["verifying", "starting", "input", "generating", "saving"];
 export interface MinutesRuntimeState {
@@ -24,7 +25,7 @@ export function observeMinutesRuntime(prior: MinutesRuntimeState | undefined, va
 export function reconcileMinutesRuntime(prior: MinutesRuntimeState | undefined, job: AnalysisJob): MinutesRuntimeState | undefined {
   if (job.kind !== "minutes_generation") return undefined;
   if (job.state === "running") return prior;
-  if (job.state === "succeeded" || job.state === "failed" || job.state === "cancelled") return undefined;
+  if (!isActiveJobState(job.state)) return undefined;
   const stoppedAtMs = Math.max(prior?.stoppedAtMs ?? 0, job.updatedAt ?? 0);
   const stoppedThrough = prior?.stoppedThrough ?? 0;
   const current = prior?.current;

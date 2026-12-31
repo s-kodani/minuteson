@@ -2,7 +2,7 @@ import { useState } from "react";
 import { invoke, isTauri } from "./ipc.ts";
 import { IconButton } from "./action-icon";
 import { formatElapsed, useRecordingSession } from "./session";
-import { phaseLabel } from "./recording-phase";
+import { isCapturingPhase, phaseLabel } from "./recording-phase";
 import { useRecordingConfirmation } from "./recording-confirmation";
 import { useRecorderOperationPublisher } from "./recorder-operation-notices";
 import { RecorderInputs } from "./recorder-inputs";
@@ -45,7 +45,7 @@ export function RecorderPanel() {
               <span className="timer">{state.kind === "ready" ? formatElapsed(state.snapshot.elapsedMs) : "--:--:--"}</span>
             </div>
             <div className="mini-bottom">
-              {state.kind === "ready" && (state.snapshot.phase === "recording" || state.snapshot.phase === "preparing") && <IconButton label={state.snapshot.phase === "preparing" ? "中止" : "停止"} icon="stop" className="mini-action-icon mini-stop" onClick={event => void decision.request(false,event.currentTarget)} disabled={action.busy || decision.requestBusy || decision.visible || decision.snapshot?.phase === "stopping" || !decision.connected} />}
+              {state.kind === "ready" && isCapturingPhase(state.snapshot.phase) && <IconButton label={state.snapshot.phase === "preparing" ? "中止" : "停止"} icon="stop" className="mini-action-icon mini-stop" onClick={event => void decision.request(false,event.currentTarget)} disabled={action.busy || decision.requestBusy || decision.visible || decision.snapshot?.phase === "stopping" || !decision.connected} />}
               <IconButton label="メインを開く" icon="open" className="mini-action-icon mini-open" onClick={() => void action.run("open_main_window")} disabled={action.busy || !isTauri()} />
               <IconButton label="ミニパネルを閉じる" icon="close" className="text-button mini-close" onClick={() => closeAction.run("hide_recorder_panel")} disabled={closeAction.busy || !isTauri()} />
             </div>

@@ -23,6 +23,7 @@ import { minutesAdmissions, type MinutesAdmissionJob } from "./minutes-generatio
 import { readMeetingBodyForReview } from "./meeting-body-review";
 import type { MeetingBodyReview } from "./generated/contracts";
 import { useStableState } from "./stable-state";
+import { canPauseJob, isActiveJobState, isStoppedJobState } from "./job-states.ts";
 
 type Job = MinutesAdmissionJob;
 
@@ -251,7 +252,7 @@ export function MinutesPanel({ meetingId, meetingTitle, sourceEpoch, recordingAc
       action: async () => { await invoke("cancel_analysis_job", { jobId: job.id }); await refreshJobs.current(); } });
   });
   const generationJobs = jobs.filter(j => j.kind === "minutes_generation");
-  const pending = generationJobs.some(j => ["queued", "running", "pausing", "paused", "interrupted"].includes(j.state));
+  const pending = generationJobs.some(j => isActiveJobState(j.state));
   const disabled = locked || busy || !loaded || !isTauri();
   const engine = settings?.standard;
   const cannotGenerate = disabled || !!bodyError || !!jobsError || externalChange || recordingActive || pending || preparing || !source?.currentId || !engine || !minutesConfigured(engine);
@@ -261,13 +262,13 @@ export function MinutesPanel({ meetingId, meetingTitle, sourceEpoch, recordingAc
       <IconButton label={exportState.needsCheck ? "書き出し結果を確認" : exportState.retry ? "議事録の書き出しを再試行" : "議事録をMarkdownで保存"} icon="download"
         disabled={disabled || !!bodyError || exportState.busy || (!documentState.document && !exportState.needsCheck && !exportState.retry)} onClick={event => void exportMarkdown(event.currentTarget)} />
       <button type="button" disabled={cannotGenerate} onClick={() => void start()}>議事録を生成</button>
-      {generationJobs.filter(j => ["queued", "running", "pausing", "paused", "interrupted"].includes(j.state)).map(j => <div key={j.id} className="analysis-actions">
-        {["queued", "running"].includes(j.state) && <IconButton label="生成を一時停止" icon="pause" disabled={disabled} onClick={() => void jobAction("pause_analysis_job", j.id)} />}
-        {["paused", "interrupted"].includes(j.state) && <button type="button" disabled={disabled || recordingActive} onClick={() => void jobAction("resume_analysis_job", j.id)}>生成を再開</button>}
+      {generationJobs.filter(j => isActiveJobState(j.state)).map(j => <div key={j.id} className="analysis-actions">
+        {canPauseJob(j.state) && <IconButton label="生成を一時停止" icon="pause" disabled={disabled} onClick={() => void jobAction("pause_analysis_job", j.id)} />}
+        {isStoppedJobState(j.state) && <button type="button" disabled={disabled || recordingActive} onClick={() => void jobAction("resume_analysis_job", j.id)}>生成を再開</button>}
         <IconButton label="生成を取り消す" icon="close" disabled={disabled} onClick={() => void cancelJob(j)} />
       </div>)}
     </div></div>
-    {pending && <p className="minutes-generation-status" role="status">議事録生成：{generationJobs.filter(j => ["queued", "running", "pausing", "paused", "interrupted"].includes(j.state)).map(j => `${jobLabel(j.state)} ${j.completedUnits} / ${j.totalUnits ?? "?"}`).join("、")}</p>}
+    {pending && <p className="minutes-generation-status" role="status">議事録生成：{generationJobs.filter(j => isActiveJobState(j.state)).map(j => `${jobLabel(j.state)} ${j.completedUnits} / ${j.totalUnits ?? "?"}`).join("、")}</p>}
     {externalChange && <p className="plain-minutes-save-error" role="status">保存済みの本文が更新されています。編集中の入力は保持しています。再読込から保存済みの本文を確認できます。</p>}
     {!loaded && <p className="minutes-empty-state">議事録を読み込んでいます。</p>}
     {bodyError && <p className="plain-minutes-save-error" role="status">保存済みの議事録を確認できませんでした。{review && "読み取れた本文を閲覧専用で表示しています。"} {documentState.dirty && "編集中の内容は残っています。"}
