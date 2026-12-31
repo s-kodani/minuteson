@@ -67,6 +67,7 @@ pub(super) fn assemble(
     owner: &str,
     meeting: &str,
     base: &Directory,
+    recover_saved_owner: bool,
     cancelled: &impl Fn() -> bool,
 ) -> Result<Option<Selection>, String> {
     let Some(ledger) = Ledger::read(base, owner)? else {
@@ -110,6 +111,7 @@ pub(super) fn assemble(
             storage,
             &directory,
             owner,
+            recover_saved_owner,
             recovery::Pcm::Read { full_hash: true },
             cancelled,
         ) {
@@ -127,12 +129,28 @@ pub(super) fn assemble(
     }
     let mut stops = Stops::new();
     loop {
-        let mut plan = plan(storage, owner, &sources, &present, &stops, cancelled)?;
+        let mut plan = plan(
+            storage,
+            owner,
+            &sources,
+            &present,
+            &stops,
+            recover_saved_owner,
+            cancelled,
+        )?;
         plan.incomplete |= incomplete;
         if plan.frames == 0 {
             return Err(NO_CAPTURED_AUDIO.into());
         }
-        match join(storage, owner, meeting, base, &plan, cancelled) {
+        match join(
+            storage,
+            owner,
+            meeting,
+            base,
+            &plan,
+            recover_saved_owner,
+            cancelled,
+        ) {
             Ok((relative, verified, retired)) => {
                 return Ok(Some(Selection {
                     relative,
@@ -160,6 +178,7 @@ fn plan(
     sources: &Directory,
     generations: &[Generation],
     stops: &Stops,
+    recover_saved_owner: bool,
     cancelled: &impl Fn() -> bool,
 ) -> Result<Plan, String> {
     let mut plan = Plan {
@@ -182,6 +201,7 @@ fn plan(
             storage,
             &directory,
             owner,
+            recover_saved_owner,
             recovery::Pcm::Deferred { stop },
             cancelled,
         ) {
@@ -300,6 +320,7 @@ fn join(
     meeting: &str,
     base: &Directory,
     plan: &Plan,
+    recover_saved_owner: bool,
     cancelled: &impl Fn() -> bool,
 ) -> Result<Joined, JoinError> {
     if has_assembly(base)? {
@@ -323,6 +344,7 @@ fn join(
                 storage,
                 &existing,
                 owner,
+                recover_saved_owner,
                 recovery::Pcm::Read { full_hash: true },
                 cancelled,
             )?;
@@ -867,9 +889,16 @@ mod tests {
         let active = parent.required("generation-00000001.lease", true).unwrap();
         active.try_lock().unwrap();
         let base = Directory::open(&path).unwrap();
-        let error = assemble(&storage, &session.id, &session.meeting_id, &base, &|| false)
-            .err()
-            .unwrap();
+        let error = assemble(
+            &storage,
+            &session.id,
+            &session.meeting_id,
+            &base,
+            false,
+            &|| false,
+        )
+        .err()
+        .unwrap();
         assert_eq!(error, "録音世代の書込みが終了していません");
         assert!(storage.prepare_backup_snapshot(&|| false).is_err());
         assert!(storage.prepare_relocation_snapshot(&|| false).is_err());
@@ -939,9 +968,16 @@ mod tests {
             3200,
             None,
         );
-        let result = assemble(&storage, &session.id, &session.meeting_id, &base, &|| false)
-            .unwrap()
-            .unwrap();
+        let result = assemble(
+            &storage,
+            &session.id,
+            &session.meeting_id,
+            &base,
+            false,
+            &|| false,
+        )
+        .unwrap()
+        .unwrap();
         let leaf = result.relative.clone();
         drop(result);
         let dir = Directory::open(&path.join(&leaf)).unwrap();
@@ -959,9 +995,16 @@ mod tests {
         }
         expected.extend_from_slice(&3200_i16.to_le_bytes().repeat(16));
         assert_eq!(audio.pcm_hash, mon_core::hash::sha256_hex(&expected));
-        let again = assemble(&storage, &session.id, &session.meeting_id, &base, &|| false)
-            .unwrap()
-            .unwrap();
+        let again = assemble(
+            &storage,
+            &session.id,
+            &session.meeting_id,
+            &base,
+            false,
+            &|| false,
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(again.relative, leaf);
         assert!(first.join("recording.wav").exists());
         assert!(second.join("recording.wav").exists());
@@ -997,9 +1040,16 @@ mod tests {
             .unwrap();
         drop(pending);
 
-        let resumed = assemble(&storage, &session.id, &session.meeting_id, &base, &|| false)
-            .unwrap()
-            .unwrap();
+        let resumed = assemble(
+            &storage,
+            &session.id,
+            &session.meeting_id,
+            &base,
+            false,
+            &|| false,
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(resumed.relative, leaf);
         let dir = Directory::open(&path.join(&resumed.relative)).unwrap();
         let audio = recovery::inspect(&storage, &dir, &session.id, false, &|| false).unwrap();
@@ -1029,9 +1079,16 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(tip.audio_point(true).is_none());
-        let selection = assemble(&storage, &session.id, &session.meeting_id, &base, &|| false)
-            .unwrap()
-            .unwrap();
+        let selection = assemble(
+            &storage,
+            &session.id,
+            &session.meeting_id,
+            &base,
+            false,
+            &|| false,
+        )
+        .unwrap()
+        .unwrap();
         let dir = Directory::open(&path.join(&selection.relative)).unwrap();
         let audio = recovery::inspect(&storage, &dir, &session.id, false, &|| false).unwrap();
         assert_eq!(audio.tip.frames, 32);

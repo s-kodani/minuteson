@@ -96,10 +96,18 @@ pub(super) fn inspect_for_assembly(
     storage: &Storage,
     directory: &Directory,
     owner: &str,
+    recover_saved_owner: bool,
     pcm: Pcm<'_>,
     cancelled: &impl Fn() -> bool,
 ) -> Result<Verified, String> {
-    inspect_prefix(storage, directory, owner, false, cancelled, pcm)
+    inspect_prefix(
+        storage,
+        directory,
+        owner,
+        recover_saved_owner,
+        cancelled,
+        pcm,
+    )
 }
 
 fn inspect_prefix(

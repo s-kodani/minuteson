@@ -697,3 +697,128 @@ fn an_unreadable_tail_of_the_joined_audio_keeps_every_source() {
             .is_file());
     }
 }
+
+/// 所有の記録の1項目を、保存した時と違う値にする。
+/// macOS は OS の再起動でデバイス番号が変わることがある。
+#[cfg(target_os = "macos")]
+fn change_saved_owner(directory: &Path, field: &str) {
+    let path = directory.join("single-wav-owner.json");
+    let mut saved = value(&path);
+    saved[field] = serde_json::json!(saved[field].as_u64().unwrap() + 1);
+    json(&path, &saved);
+}
+
+/// 結合済みの音声のフォルダー。
+#[cfg(target_os = "macos")]
+fn joined_folder(base: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(base)
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .find(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("capture-assembled-")
+        })
+        .map(|entry| entry.path())
+}
+
+/// 世代が1つ・複数・結合の後で中断した録音。どれも所有の記録が残っている。
+#[cfg(target_os = "macos")]
+fn interrupted_generation_recording(
+    storage: &Storage,
+    case: &str,
+) -> (
+    super::receipts::test_support::Capture,
+    Vec<PathBuf>,
+    Vec<u8>,
+) {
+    use super::receipts::test_support::{record_generations, record_stopped_generation};
+    let (capture, generations, expected) = match case {
+        "single" => (
+            record_stopped_generation(storage, 2, 16),
+            1,
+            blocks(&[1000, 1001]),
+        ),
+        _ => (
+            record_generations(storage, &SPLIT[..2]),
+            2,
+            blocks(&[1000, 1001, 1000, 1001]),
+        ),
+    };
+    let mut owners: Vec<_> = (1..=generations).map(|n| capture.generation(n)).collect();
+    if case == "joined" {
+        assert!(storage
+            .finalize_available_recording(&capture.session_id, &|| {
+                joined_folder(&capture.base).is_some()
+            })
+            .is_err());
+        owners.push(joined_folder(&capture.base).unwrap());
+    }
+    (capture, owners, expected)
+}
+
+/// 再起動でデバイス番号が変わっても復旧し、同じ起動の中で元の音声を整理する。
+#[cfg(target_os = "macos")]
+#[test]
+fn recovery_accepts_a_changed_device_number_of_every_generation_owner() {
+    for case in ["single", "split", "joined"] {
+        let root = tempfile::tempdir().unwrap();
+        let storage = Storage::open(root.path().join("store")).unwrap();
+        let (capture, owners, expected) = interrupted_generation_recording(&storage, case);
+        for directory in &owners {
+            change_saved_owner(directory, "device");
+        }
+        assert_eq!(
+            recover(&storage, &capture.session_id),
+            std::slice::from_ref(&capture.session_id),
+            "{case}"
+        );
+        assert_eq!(
+            &canonical_bytes(&storage, &capture.meeting_id)[80..],
+            expected,
+            "{case}"
+        );
+        // 世代が1つの録音は、その音声が正式な音声になるので残る。
+        if case != "single" {
+            for number in 1..=2 {
+                assert!(
+                    !capture.generation(number).join("recording.wav").exists(),
+                    "{case}"
+                );
+            }
+        }
+    }
+}
+
+/// 通常の停止はデバイス番号の一致も求める。復旧でも、ファイルIDと作成日時は一致が必要。
+#[cfg(target_os = "macos")]
+#[test]
+fn a_changed_owner_is_rejected_on_stop_and_for_other_identity_fields() {
+    for case in ["single", "split", "joined"] {
+        for field in ["device", "inode", "birthNanoseconds"] {
+            let root = tempfile::tempdir().unwrap();
+            let storage = Storage::open(root.path().join("store")).unwrap();
+            let (capture, owners, _) = interrupted_generation_recording(&storage, case);
+            for directory in &owners {
+                change_saved_owner(directory, field);
+            }
+            if field == "device" {
+                assert!(
+                    storage
+                        .finalize_available_recording(&capture.session_id, &|| false)
+                        .is_err(),
+                    "{case}"
+                );
+            } else {
+                assert!(
+                    recover(&storage, &capture.session_id).is_empty(),
+                    "{case} {field}"
+                );
+            }
+            for directory in &owners {
+                assert!(directory.join("recording.wav").is_file(), "{case} {field}");
+            }
+        }
+    }
+}

@@ -438,8 +438,14 @@ impl Storage {
             .join("audio")
             .join(&session.id);
         let root = Directory::open(&self.managed_path(&relative)?)?;
-        let mut selection =
-            generations::assemble(self, &session.id, &session.meeting_id, &root, cancelled)?;
+        let mut selection = generations::assemble(
+            self,
+            &session.id,
+            &session.meeting_id,
+            &root,
+            recover_saved_owner,
+            cancelled,
+        )?;
         if let Some(selection) = &selection {
             relative.push(&selection.relative);
         }
