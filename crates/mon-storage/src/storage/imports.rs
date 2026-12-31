@@ -22,6 +22,26 @@ pub struct ImportSnapshot {
     pub error_code: Option<String>,
     pub error_message: Option<String>,
 }
+/// How an import that did not save the audio ended.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ImportError {
+    /// Stopped on request.
+    Cancelled,
+    Failed(String),
+}
+impl ImportError {
+    /// For the error of a step that left nothing saved. A checkpoint that saw
+    /// the request returns one of the cancellation messages; the request alone
+    /// cannot tell it from a failure that happened at the same time.
+    pub fn of_unsaved(error: String, cancel_requested: bool) -> Self {
+        if cancel_requested && is_cancellation_error(&error) {
+            Self::Cancelled
+        } else {
+            Self::Failed(error)
+        }
+    }
+}
+
 fn read(db: &Connection, id: &str) -> Result<ImportSnapshot, String> {
     let row: (String,String,String,String,String,Option<String>,Option<String>) = db.query_row(
         "SELECT i.id,i.meeting_id,i.state,i.original_file_name,p.info_json,i.error_code,p.error_message FROM audio_imports i JOIN audio_import_commits p ON p.import_id=i.id AND p.meeting_id=i.meeting_id WHERE i.id=?1",
@@ -226,6 +246,22 @@ impl Storage {
         tx.commit().map_err(|e| e.to_string())?;
         Ok(())
     }
+    /// What is saved decides how an import ended. Once it is ready, a later step
+    /// that failed or was stopped does not undo it, and the next start finishes
+    /// the WAV publication.
+    fn keep_saved(
+        &self,
+        id: &str,
+        result: Result<ImportSnapshot, String>,
+    ) -> Result<ImportSnapshot, String> {
+        result.or_else(|error| match self.audio_import(id) {
+            Ok(saved) if saved.state == "ready" => {
+                mon_core::observation::report_error("audio_save", &error);
+                Ok(saved)
+            }
+            _ => Err(error),
+        })
+    }
     /// Reconcile a crashed worker by its existing operation, never create or
     /// decode another import. A complete manifest is the recovery boundary.
     pub fn reconcile_audio_import_operation(
@@ -256,9 +292,11 @@ impl Storage {
             self.fail_audio_import(&id, "interrupted", error)?;
             return Err(error.into());
         }
-        crate::audio_finalization::complete(&|| cancelled() || self.data_write_blocked(), || {
-            self.recover_audio_import_cancellable(&id, cancelled)
-        })
+        let result = crate::audio_finalization::complete(
+            &|| cancelled() || self.data_write_blocked(),
+            || self.recover_audio_import_cancellable(&id, cancelled),
+        );
+        self.keep_saved(&id, result)
     }
     #[cfg(any(test, feature = "test-support"))]
     pub fn finalize_audio_import(&self, id: &str) -> Result<ImportSnapshot, String> {
@@ -561,10 +599,11 @@ impl Storage {
                     .try_exists()
                     .map_err(|error| error.to_string())?
                 {
-                    match crate::audio_finalization::complete(
+                    let result = crate::audio_finalization::complete(
                         &|| cancelled() || self.data_write_blocked(),
                         || self.recover_audio_import_cancellable(&id, cancelled),
-                    ) {
+                    );
+                    match self.keep_saved(&id, result) {
                         Ok(saved) => Ok(Some(saved)),
                         Err(error) => {
                             if !cancelled() {
@@ -615,6 +654,26 @@ fn insert_asset(
 }
 
 pub fn import_configured(
+    storage: &Storage,
+    file: File,
+    file_name: &str,
+    proof: &Fingerprint,
+    info: &AudioInfo,
+    title: &str,
+    operation: &str,
+    options: &ImportOptions,
+    cancelled: &impl Fn() -> bool,
+    progress: &impl Fn(&str, u64),
+    decode: impl FnOnce(&Path, Option<&Path>, &Path) -> Result<AudioInfo, String>,
+) -> Result<ImportSnapshot, ImportError> {
+    import_steps(
+        storage, file, file_name, proof, info, title, operation, options, cancelled, progress,
+        decode,
+    )
+    .map_err(|error| ImportError::of_unsaved(error, cancelled()))
+}
+
+fn import_steps(
     storage: &Storage,
     mut file: File,
     file_name: &str,
@@ -746,10 +805,11 @@ pub fn import_configured(
             storage.finalize_audio_import_cancellable(&snapshot.id, cancelled)
         })
     })();
-    match result {
+    match storage.keep_saved(&snapshot.id, result) {
         Ok(saved) => Ok(saved),
         Err(error) => {
-            let cancellation = cancelled() && is_cancellation_error(&error);
+            let cancellation =
+                ImportError::of_unsaved(error.clone(), cancelled()) == ImportError::Cancelled;
             if base.join("manifest.json").exists() && !cancellation {
                 storage.audio_import_pending_finalization(&snapshot.id, &error)?;
                 Err(format!(

@@ -491,6 +491,111 @@ fn options() -> audio_import::ImportOptions {
     audio_import::ImportOptions { num_speakers: None }
 }
 
+#[cfg(test)]
+/// An import through the product path, with a decoder that writes the canonical
+/// WAV of `info()` as the platform decoder would.
+fn import_decoded(
+    s: &Storage,
+    root: &Path,
+    cancelled: &impl Fn() -> bool,
+    progress: &impl Fn(&str, u64),
+) -> Result<ImportSnapshot, super::ImportError> {
+    let original = root.join("source.wav");
+    std::fs::write(&original, wav()).unwrap();
+    let original = original.canonicalize().unwrap();
+    let proof =
+        Fingerprint::capture(&original, &crate::storage::test_support::never_cancelled).unwrap();
+    super::import_configured(
+        s,
+        std::fs::File::open(&original).unwrap(),
+        "会議.wav",
+        &proof,
+        &info(),
+        "取り込み会議",
+        "cancel",
+        &audio_import::ImportOptions::default(),
+        cancelled,
+        progress,
+        |_, output, _| {
+            if let Some(output) = output {
+                write_voice_wav(output);
+            }
+            Ok(info())
+        },
+    )
+}
+
+#[test]
+fn a_cancellation_after_the_audio_is_saved_ends_as_saved() {
+    use std::rc::Rc;
+    for stage in [
+        "import_creating_wav",
+        "import_verifying_audio",
+        "import_cleaning_intermediates",
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let s = Storage::open(root.path().join("data")).unwrap();
+        let stop = Rc::new(Cell::new(false));
+        let requested = stop.clone();
+        let observations = crate::operation_observation::Scope::enter("import", move |p| {
+            if p.stage == stage {
+                requested.set(true);
+            }
+        });
+        let result = import_decoded(&s, root.path(), &|| stop.get(), &|_, _| {});
+        drop(observations);
+        assert!(stop.get(), "{stage}");
+        let saved = result.unwrap_or_else(|error| panic!("{stage}: {error:?}"));
+        assert_eq!(saved.state, "ready", "{stage}");
+        assert_eq!(s.audio_import(&saved.id).unwrap(), saved, "{stage}");
+        // What the cancellation interrupted is finished on the next start.
+        s.finish_pending_import_audio().unwrap();
+        s.verify_canonical_audio(&saved.meeting_id, &|| false)
+            .unwrap();
+    }
+}
+
+#[test]
+fn a_failure_after_the_audio_is_saved_ends_as_saved_in_import_and_recovery() {
+    let fail_publication = "CREATE TRIGGER reject_import_wav BEFORE INSERT ON meeting_audio_commits BEGIN SELECT RAISE(ABORT,'injected canonical commit failure'); END;";
+    let root = tempfile::tempdir().unwrap();
+    let s = Storage::open(root.path().join("data")).unwrap();
+    s.connection
+        .lock()
+        .unwrap()
+        .execute_batch(fail_publication)
+        .unwrap();
+    let saved = import_decoded(&s, root.path(), &|| false, &|_, _| {}).unwrap();
+    assert_eq!(saved.state, "ready");
+
+    let (pending, _, _) = pending_wav(&s, "recovered");
+    s.audio_import_pending_finalization(&pending.id, "earlier failure")
+        .unwrap();
+    let recovered = s.recover_audio_imports().unwrap();
+    assert_eq!(recovered.len(), 1);
+    assert_eq!(
+        (recovered[0].id.as_str(), recovered[0].state.as_str()),
+        (pending.id.as_str(), "ready")
+    );
+}
+
+#[test]
+fn a_cancellation_before_the_audio_is_saved_is_reported_as_cancelled() {
+    for phase in ["copying", "decoding", "converting", "saving"] {
+        let root = tempfile::tempdir().unwrap();
+        let s = Storage::open(root.path().join("data")).unwrap();
+        let stop = Cell::new(false);
+        let result = import_decoded(&s, root.path(), &|| stop.get(), &|stage, _| {
+            if stage == phase {
+                stop.set(true);
+            }
+        });
+        assert_eq!(result, Err(super::ImportError::Cancelled), "{phase}");
+        let meeting = s.list_meetings().unwrap().remove(0);
+        assert_eq!(count(&s, "file_assets", &meeting.id), 0, "{phase}");
+    }
+}
+
 #[test]
 fn import_options_are_atomic_checked_and_idempotent() {
     let root = tempfile::tempdir().unwrap();

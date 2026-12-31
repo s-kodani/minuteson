@@ -10,7 +10,10 @@ use std::time::{Duration, Instant};
 use mon_media::import::{check_cancelled, AudioInfo, ImportOptions, SavedAudio};
 use mon_native::file_verification::{Fingerprint, StableFile};
 use mon_native::process::Purpose;
-use mon_storage::storage::{imports::ImportSnapshot, Storage};
+use mon_storage::storage::{
+    imports::{ImportError, ImportSnapshot},
+    Storage,
+};
 
 const PROCESS_POLICY: mon_native::process::Policy = Purpose::Import.policy();
 
@@ -228,7 +231,7 @@ pub fn import(
     operation: &str,
     cancelled: &impl Fn() -> bool,
     progress: &impl Fn(&str, u64),
-) -> Result<ImportSnapshot, String> {
+) -> Result<ImportSnapshot, ImportError> {
     import_configured(
         storage,
         selected,
@@ -250,7 +253,7 @@ pub fn import_configured(
     options: &ImportOptions,
     cancelled: &impl Fn() -> bool,
     progress: &impl Fn(&str, u64),
-) -> Result<ImportSnapshot, String> {
+) -> Result<ImportSnapshot, ImportError> {
     let SelectedAudio {
         proof,
         file_name,

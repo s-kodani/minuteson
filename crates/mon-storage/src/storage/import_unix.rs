@@ -1,5 +1,5 @@
 //! Unix import tests drive a helper process directly. Product decoding stays in Desktop.
-use super::{import_configured, ImportSnapshot};
+use super::{import_configured, ImportError, ImportSnapshot};
 use crate::audio_import::{AudioInfo, SavedAudio};
 use mon_media::import::{check_cancelled, decode as decode_container};
 use mon_native::file_verification::{Fingerprint, StableFile};
@@ -56,7 +56,7 @@ pub(crate) fn import(
     operation: &str,
     cancelled: &impl Fn() -> bool,
     progress: &impl Fn(&str, u64),
-) -> Result<ImportSnapshot, String> {
+) -> Result<ImportSnapshot, ImportError> {
     let SelectedAudio {
         proof,
         file_name,

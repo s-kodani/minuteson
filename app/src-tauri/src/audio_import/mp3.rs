@@ -39,7 +39,8 @@ mod tests {
                 &uuid::Uuid::new_v4().to_string(),
                 cancelled,
                 &|_, _| {},
-            )?;
+            )
+            .map_err(|error| format!("{error:?}"))?;
             assert_eq!(imported.state, "ready");
             let wav = storage
                 .audio_import_directory(&imported)?

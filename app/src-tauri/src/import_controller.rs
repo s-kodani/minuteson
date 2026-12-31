@@ -5,6 +5,7 @@ use crate::analysis_worker::AnalysisController;
 use crate::audio_import::{self, ImportOptions, SelectedAudio};
 use crate::local_engine::Fingerprint;
 use crate::session::SessionStore;
+use crate::storage::imports::ImportError;
 use crate::storage::Storage;
 use serde::Deserialize;
 use std::path::PathBuf;
@@ -296,9 +297,10 @@ impl ImportController {
                     Self::emit(&progress_app, snapshot);
                 }
             });
-            let result =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<_, String> {
-                    AnalysisController::prepare_import(&app, &cancelled)?;
+            let unsaved = |error| ImportError::of_unsaved(error, cancelled());
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+                || -> Result<_, ImportError> {
+                    AnalysisController::prepare_import(&app, &cancelled).map_err(unsaved)?;
                     prepared = true;
                     audio_import::import_configured(
                         &app.state::<Storage>(),
@@ -312,13 +314,16 @@ impl ImportController {
                             Self::progress(&app, &request.token, phase, n);
                         },
                     )
-                }))
-                .unwrap_or_else(|_| {
-                    app.state::<Storage>().reconcile_audio_import_operation(
+                },
+            ))
+            .unwrap_or_else(|_| {
+                app.state::<Storage>()
+                    .reconcile_audio_import_operation(
                         &format!("import:{}", request.token),
                         &cancelled,
                     )
-                });
+                    .map_err(unsaved)
+            });
             // Dropping the scope publishes its final observation. Do this while
             // the operation is still active, before any terminal snapshot.
             drop(observations);
@@ -334,7 +339,8 @@ impl ImportController {
                         s.snapshot.saved = Some(saved);
                         s.snapshot.error_message = None;
                     }
-                    Err(error) => s.snapshot.finish_error(error, cancelled()),
+                    Err(ImportError::Cancelled) => s.snapshot.mark_cancelled(),
+                    Err(ImportError::Failed(error)) => s.snapshot.finish_error(error, false),
                 }
             });
             let _ = AnalysisController::kick(&app);
