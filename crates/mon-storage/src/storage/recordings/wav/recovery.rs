@@ -202,8 +202,9 @@ fn inspect_prefix(
     let mut diagnostics_known = true;
     let mut metadata_bytes = 0_u64;
     let mut fault = None;
-    // 確定記録は開いたフォルダーから1回ずつ開く。フォルダーの差し替えは、
-    // この繰り返しの前後でファイルを開くときに確かめる。内容はハッシュの連なりで照合する。
+    // 確定記録は固定したフォルダーから1回ずつ開く。フォルダーの確認は繰り返しの
+    // 前後だけで、内容はハッシュの連なりで照合する。
+    let entries = directory.entries()?;
     for sequence in 1..=advertised.checkpoints {
         if cancelled() {
             return Err("録音WAVの照合を停止しました".into());
@@ -218,8 +219,8 @@ fn inspect_prefix(
             }
         }
         let checked = (|| -> Result<_, String> {
-            let (bytes, _) = directory
-                .read_entry(&format!("wav-{sequence:08}.json"))?
+            let (bytes, _) = entries
+                .read(&format!("wav-{sequence:08}.json"))?
                 .ok_or("録音WAVの確定記録が不足しています")?;
             metadata_bytes = metadata_bytes
                 .checked_add(bytes.len() as u64)
@@ -320,6 +321,7 @@ fn inspect_prefix(
         chain = Some(next_hash);
         mon_core::observation::advance(1);
     }
+    entries.finish()?;
     // Reading metadata must never authorize bytes that changed underneath us.
     stamp.require(&directory.reopen(&advertised.file_name)?)?;
     reservation_stamp.reopen(directory, "single-wav-owner.json")?;

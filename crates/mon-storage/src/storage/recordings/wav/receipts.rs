@@ -171,16 +171,16 @@ fn proven_receipts(
     }
     let mut expected = tip.last_entry_sha256.clone();
     let mut proven = Vec::new();
+    let entries = directory.entries()?;
     for sequence in (1..=tip.checkpoints).rev() {
         if stop() {
             return Ok(None);
         }
         let name = format!("wav-{sequence:08}.json");
         // Removal runs oldest first, so everything below a gap is already gone.
-        let Some(file) = directory.optional(&name, false)? else {
+        let Some((file, identity)) = entries.trusted(&name)? else {
             break;
         };
-        let identity = FileIdentity::file(&file)?;
         let mut bytes = Vec::new();
         file.take(mon_core::capture::limits::MAX_ENTRY_BYTES + 1)
             .read_to_end(&mut bytes)
@@ -198,6 +198,7 @@ fn proven_receipts(
         expected = link.previous_entry_sha256;
         proven.push((name, identity));
     }
+    entries.finish()?;
     Ok(Some(proven))
 }
 
@@ -211,7 +212,7 @@ fn remove_receipts(
     if proven.is_empty() {
         return Ok(());
     }
-    directory.verify()?;
+    let entries = directory.entries()?;
     let outcome = (|| {
         for (name, identity) in proven.into_iter().rev() {
             if stop() {
@@ -219,13 +220,7 @@ fn remove_receipts(
                 break;
             }
             storage.require_data_writable()?;
-            let path = directory.path.join(name);
-            let metadata =
-                crate::native_fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
-            if FileIdentity::read(&metadata)? != identity {
-                return Err("録音の確定記録が差し替えられているため保持します".into());
-            }
-            crate::native_fs::remove_owned(&path, &metadata).map_err(|error| error.to_string())?;
+            entries.remove(&name, &identity)?;
             result.removed += 1;
         }
         Ok::<_, String>(())

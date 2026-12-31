@@ -1,5 +1,6 @@
 use super::test_support::*;
 use super::*;
+use crate::storage::publication_files::folder_checks;
 use std::cell::Cell;
 use std::io::{Seek, SeekFrom, Write};
 
@@ -521,4 +522,38 @@ fn restored_and_undiagnosed_commits_are_left_untouched() {
         .execute("DELETE FROM restore_provenance", [])
         .unwrap();
     assert_eq!(retire(&storage, &capture.meeting_id), removed(2));
+}
+
+/// 停止の処理（照合・登録・整理）でフォルダーを開き直す回数は、確定記録の数によらない。
+#[test]
+fn saving_opens_folders_a_fixed_number_of_times() {
+    let folders = |blocks| {
+        let (_root, storage) = store();
+        let capture = record_stopped_generation(&storage, blocks, 16);
+        let verified = folder_checks();
+        #[cfg(windows)]
+        let opened = mon_native::windows_files::directory_opens();
+        assert_eq!(save(&storage, &capture), vec![capture.session_id.clone()]);
+        assert!(receipts(&capture.generation(1)).is_empty());
+        #[cfg(windows)]
+        let opened = mon_native::windows_files::directory_opens() - opened;
+        #[cfg(not(windows))]
+        let opened = 0;
+        (folder_checks() - verified, opened)
+    };
+    assert_eq!(folders(3), folders(12));
+}
+
+/// 確定記録1件につき所有者とアクセス権を調べるのは、照合と整理で開く2回だけ。
+#[cfg(windows)]
+#[test]
+fn saving_inspects_permissions_once_per_opened_receipt() {
+    let inspected = |blocks| {
+        let (_root, storage) = store();
+        let capture = record_stopped_generation(&storage, blocks, 16);
+        let before = mon_native::windows_files::access_checks();
+        save(&storage, &capture);
+        mon_native::windows_files::access_checks() - before
+    };
+    assert_eq!(inspected(12) - inspected(3), 2 * 9);
 }

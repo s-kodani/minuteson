@@ -173,10 +173,21 @@ fn remove_owned_with(
     checked: bool,
     check: impl FnOnce(&File) -> Result<(), String>,
 ) -> Result<(), String> {
+    let _parent = parents(path.parent().ok_or("削除対象の親がありません")?)?;
+    remove_pinned(path, expected, is_directory, checked, check)
+}
+
+/// 呼び出し側が親を固定している間の削除。
+fn remove_pinned(
+    path: &Path,
+    expected: &Identity,
+    is_directory: bool,
+    checked: bool,
+    check: impl FnOnce(&File) -> Result<(), String>,
+) -> Result<(), String> {
     use windows_sys::Win32::Storage::FileSystem::{
         FileDispositionInfoEx, SetFileInformationByHandle, FILE_DISPOSITION_INFO_EX,
     };
-    let _parent = parents(path.parent().ok_or("削除対象の親がありません")?)?;
     let file = OpenOptions::new()
         .access_mode(0x10000 | 0x80 | if checked { 0x20000 } else { 0 })
         .share_mode(if checked { 1 } else { 3 })
@@ -209,6 +220,51 @@ fn remove_owned_with(
     Ok(())
 }
 
+/// 1つのフォルダーのファイルを続けて開く・削除する間の固定。親の列を開くのは
+/// ファイルの数によらず、固定するときの1回だけになる。
+pub struct PinnedFiles {
+    path: PathBuf,
+    _parents: Vec<File>,
+}
+impl PinnedFiles {
+    /// `held` は開いてあるフォルダー。名前ではなく、その実体のパスを固定する。
+    pub fn new(held: &File) -> Result<Self, String> {
+        let path = self::path(held)?;
+        let parents = parents(&path)?;
+        Ok(Self {
+            path,
+            _parents: parents,
+        })
+    }
+    fn child(&self, leaf: &str) -> Result<PathBuf, String> {
+        if leaf.is_empty() || leaf.contains(['/', '\\', ':', '\0']) || matches!(leaf, "." | "..") {
+            return Err("不正なパス要素です".into());
+        }
+        Ok(self.path.join(leaf))
+    }
+    /// 読み取り用に開く。無ければ `None`。リンクと複数の名前を持つファイルは拒む。
+    pub fn open(&self, leaf: &str) -> Result<Option<File>, String> {
+        let file = match OpenOptions::new()
+            .read(true)
+            .share_mode(7)
+            .custom_flags(0x00200000)
+            .open(self.child(leaf)?)
+        {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.to_string()),
+        };
+        if !file.metadata().map_err(|e| e.to_string())?.is_file() || identity(&file)?.2 != 1 {
+            return Err("リンクではない単一所有の通常ファイルが必要です".into());
+        }
+        Ok(Some(file))
+    }
+    /// `remove_owned` と同じ条件で削除する。
+    pub fn remove(&self, leaf: &str, expected: &Identity) -> Result<(), String> {
+        remove_pinned(&self.child(leaf)?, expected, false, false, |_| Ok(()))
+    }
+}
+
 pub fn identity(file: &File) -> Result<(u32, u64, u32), String> {
     let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
     if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
@@ -239,7 +295,16 @@ pub fn path(file: &File) -> Result<PathBuf, String> {
     use std::os::windows::ffi::OsStringExt;
     Ok(PathBuf::from(std::ffi::OsString::from_wide(&buffer[..n])))
 }
+#[cfg(any(test, feature = "test-support"))]
+thread_local! { static DIRECTORY_OPENS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
+/// このスレッドで `directory` がフォルダーを開いた回数（親の固定を含む）。
+#[cfg(any(test, feature = "test-support"))]
+pub fn directory_opens() -> u64 {
+    DIRECTORY_OPENS.with(std::cell::Cell::get)
+}
 pub fn directory(path: &Path) -> Result<File, String> {
+    #[cfg(any(test, feature = "test-support"))]
+    DIRECTORY_OPENS.with(|count| count.set(count.get() + 1));
     let file = OpenOptions::new()
         .read(true)
         .share_mode(3)

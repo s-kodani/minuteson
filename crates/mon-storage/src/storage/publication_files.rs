@@ -401,6 +401,16 @@ impl Directory {
         self.verify()?;
         self.open_raw(leaf, false)?.ok_or(MISSING.into())
     }
+    /// 同じフォルダーの項目を続けて扱う。フォルダーの確認と親の固定は、ここでの1回と
+    /// `Entries::finish` だけで、項目の数によらない。
+    pub(in crate::storage) fn entries(&self) -> Result<Entries<'_>, String> {
+        self.verify()?;
+        Ok(Entries {
+            directory: self,
+            #[cfg(windows)]
+            pinned: mon_native::windows_files::PinnedFiles::new(&self.file)?,
+        })
+    }
     fn legacy_native_manifest_file(
         &self,
     ) -> Result<Option<(File, LegacyNativeManifestStamp)>, String> {
@@ -483,18 +493,6 @@ impl Directory {
         let (bytes, stamp) = read_record(&mut file, limit)?;
         stamp.reopen(self, leaf)?;
         Ok(Some((bytes, stamp)))
-    }
-
-    /// 開いているフォルダーから1件を読み、名前での開き直しをしない。
-    /// 同じフォルダーを続けて読む呼び出し側が、前後でフォルダーを確かめる。
-    pub(in crate::storage) fn read_entry(
-        &self,
-        leaf: &str,
-    ) -> Result<Option<(Vec<u8>, Stamp)>, String> {
-        let Some(mut file) = self.open_raw(leaf, false)? else {
-            return Ok(None);
-        };
-        read_record(&mut file, 512 * 1024).map(Some)
     }
     pub fn rename(&self, from: &str, to: &str, exclusive: bool) -> Result<(), String> {
         self.verify()?;
@@ -640,6 +638,77 @@ impl Directory {
             stamp.reopen(self, leaf)?;
         }
         self.rename(&temporary, leaf, previous.is_none())
+    }
+}
+
+/// 同じフォルダーの項目を続けて扱う間の固定。
+pub(in crate::storage) struct Entries<'a> {
+    directory: &'a Directory,
+    #[cfg(windows)]
+    pinned: mon_native::windows_files::PinnedFiles,
+}
+impl Entries<'_> {
+    fn open(&self, leaf: &str) -> Result<Option<File>, String> {
+        name(leaf)?;
+        #[cfg(windows)]
+        {
+            self.pinned.open(leaf)
+        }
+        #[cfg(not(windows))]
+        {
+            self.directory.open_raw(leaf, false)
+        }
+    }
+    /// 所有者と権限を確かめて開き、実体を返す。
+    pub(in crate::storage) fn trusted(
+        &self,
+        leaf: &str,
+    ) -> Result<Option<(File, Identity)>, String> {
+        let Some(file) = self.open(leaf)? else {
+            return Ok(None);
+        };
+        let identity = Identity::file(&file)?;
+        Ok(Some((file, identity)))
+    }
+    /// 1件を読み、名前での開き直しをしない。
+    pub(in crate::storage) fn read(&self, leaf: &str) -> Result<Option<(Vec<u8>, Stamp)>, String> {
+        let Some(mut file) = self.open(leaf)? else {
+            return Ok(None);
+        };
+        read_record(&mut file, 512 * 1024).map(Some)
+    }
+    /// 信頼した実体のままなら削除する。同期は呼び出し側が最後に1回行う。
+    pub(in crate::storage) fn remove(&self, leaf: &str, identity: &Identity) -> Result<(), String> {
+        name(leaf)?;
+        const REPLACED: &str = "録音の確定記録が差し替えられているため保持します";
+        #[cfg(windows)]
+        {
+            self.pinned
+                .remove(
+                    leaf,
+                    &mon_native::windows_files::Identity {
+                        device: identity.device,
+                        inode: identity.inode,
+                        birth_seconds: identity.birth.0,
+                        birth_nanos: identity.birth.1,
+                    },
+                )
+                .map_err(|error| format!("{REPLACED}: {error}"))
+        }
+        #[cfg(not(windows))]
+        {
+            let path = self.directory.path.join(leaf);
+            let metadata =
+                crate::native_fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
+            if Identity::read(&metadata)? != *identity {
+                return Err(REPLACED.into());
+            }
+            crate::native_fs::remove_owned(&path, &metadata).map_err(|error| error.to_string())
+        }
+    }
+    /// 繰り返しの後のフォルダーの確認。
+    pub(in crate::storage) fn finish(self) -> Result<(), String> {
+        self.directory.verify()
     }
 }
 
@@ -833,7 +902,12 @@ mod access_check_tests {
             0
         );
         assert_eq!(
-            checks(|| directory.read_entry("record.json").unwrap().unwrap()).0,
+            checks(|| {
+                let entries = directory.entries().unwrap();
+                entries.read("record.json").unwrap().unwrap();
+                entries.finish().unwrap();
+            })
+            .0,
             1
         );
     }
@@ -847,6 +921,8 @@ mod access_check_tests {
 
         assert!(directory.optional("record.json", false).is_err());
         assert!(directory.read_json("record.json").is_err());
-        assert!(directory.read_entry("record.json").is_err());
+        let entries = directory.entries().unwrap();
+        assert!(entries.read("record.json").is_err());
+        assert!(entries.trusted("record.json").is_err());
     }
 }
