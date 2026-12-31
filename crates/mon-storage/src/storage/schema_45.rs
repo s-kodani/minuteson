@@ -2,22 +2,22 @@
 use super::{schema_40::Layout, schema_44, *};
 
 pub(super) const PREVIOUS_VERSION: usize = schema_44::SCHEMA_VERSION;
-/// この版の会議DB形式。現行は schema_47 が受け持つ。
+/// この版の会議DB形式。
 pub(super) const SCHEMA_VERSION: usize = 45;
 
 const LF_CHECKSUM: &str = "2774e82f959887bead4567833ad7a30d31d43e3f4b5365af9f87bba4d8f1da66";
 const CRLF_CHECKSUM: &str = "5a265859f3835261e9a38e435c0d00004944cad60de2edeb3fdd374347a2663c";
 
-/// 現行の定義から、schema 47 で足した文字ごとの時刻の列と、中身を消した記録の表を除いたもの。
+/// schema 47 の定義から、schema 47 で足した文字ごとの時刻の列と、中身を消した記録の表を除いたもの。
 pub(super) fn schema_45_sql() -> String {
-    let sql = canonical_schema_sql();
+    let sql = schema_47::current_sql(Layout::Lf);
     assert_eq!(
         sql.matches(schema_47::CHAR_TIMES_COLUMN).count(),
         1,
         "文字ごとの時刻の列の位置"
     );
     sql.replacen(schema_47::CHAR_TIMES_COLUMN, "", 1)
-        .replacen(schema_47::removals_sql(), "", 1)
+        .replacen(&schema_47::removals_sql(), "", 1)
 }
 
 pub(super) fn checksum_for(layout: Layout) -> String {

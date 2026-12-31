@@ -63,13 +63,11 @@ pub(in crate::storage) const TARGETS: &[(&str, &str)] = &[
     ("meetings", "id=?1"),
 ];
 
-/// 用語辞書の表を持つ schema 42 以前の画像か。schema 43 と現行は持たない。
+/// 用語辞書の表を持つ schema 42 以前の画像か。形式を確かめた後のDBに使う。
+/// 版の番号で判定するので、新しい形式を足しても旧い形式と見なさない。
 fn old_vocabulary_image(db: &Connection) -> bool {
-    crate::storage::schema_47::current_layout(db).is_err()
-        && crate::storage::schema_46::current_layout(db).is_err()
-        && crate::storage::schema_45::current_layout(db).is_err()
-        && crate::storage::schema_44::current_layout(db).is_err()
-        && crate::storage::schema_43::current_layout(db).is_err()
+    let retired = crate::storage::schema_43::SCHEMA_VERSION as i64;
+    !matches!(crate::storage::schema_40::record(db), Ok((version, _)) if version >= retired)
 }
 
 fn deletion_targets(legacy: bool) -> impl Iterator<Item = (&'static str, &'static str)> {
@@ -147,108 +145,44 @@ struct KnownSchema {
 }
 #[cfg(test)]
 fn current_schema() -> Result<&'static KnownSchema, String> {
-    current_schema_for(crate::storage::schema_40::Layout::Lf)
+    known_schema(
+        crate::storage::SCHEMA_VERSION,
+        crate::storage::schema_40::Layout::Lf,
+    )
 }
-fn current_schema_for(
-    layout: crate::storage::schema_40::Layout,
-) -> Result<&'static KnownSchema, String> {
-    // Cache only the two repository-owned expected inventories. Actual SQL,
-    // trigger/FK settings and rows are inspected on every live call below.
-    static LF: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
-    static CRLF: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
-    let cache = match layout {
-        crate::storage::schema_40::Layout::Lf => &LF,
-        crate::storage::schema_40::Layout::Crlf => &CRLF,
-    };
-    cache
-        .get_or_init(|| {
-            use crate::storage::{schema_41, schema_47};
-            let expected = Connection::open_in_memory().map_err(|e| e.to_string())?;
-            expected
-                .execute_batch(&schema_47::current_sql(layout))
-                .map_err(|e| e.to_string())?;
-            let objects = schema(&expected)?;
-            let hash = readonly_schema(schema_41::PREVIOUS_VERSION, layout)?
-                .hash
-                .clone();
-            Ok(KnownSchema { objects, hash })
-        })
-        .as_ref()
-        .map_err(Clone::clone)
-}
-fn readonly_schema(
+fn known_schema(
     version: usize,
     layout: crate::storage::schema_40::Layout,
 ) -> Result<&'static KnownSchema, String> {
-    use crate::storage::{
-        schema_40, schema_40::Layout, schema_41, schema_42, schema_43, schema_44, schema_45,
-        schema_46, schema_47,
-    };
-    static LF39: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
-    static CRLF39: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
-    static LF40: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
-    static CRLF40: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
-    static LF41: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
-    static CRLF41: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
-    static LF43: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
-    static CRLF43: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
-    static LF42: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
-    static CRLF42: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
-    static LF44: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
-    static CRLF44: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
-    static LF45: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
-    static CRLF45: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
-    static LF46: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
-    static CRLF46: std::sync::OnceLock<Result<KnownSchema, String>> = std::sync::OnceLock::new();
-    let cache = match (version, layout) {
-        (schema_47::PREVIOUS_VERSION, Layout::Lf) => &LF46,
-        (schema_47::PREVIOUS_VERSION, Layout::Crlf) => &CRLF46,
-        (schema_46::PREVIOUS_VERSION, Layout::Lf) => &LF45,
-        (schema_46::PREVIOUS_VERSION, Layout::Crlf) => &CRLF45,
-        (schema_45::PREVIOUS_VERSION, Layout::Lf) => &LF44,
-        (schema_45::PREVIOUS_VERSION, Layout::Crlf) => &CRLF44,
-        (schema_44::PREVIOUS_VERSION, Layout::Lf) => &LF43,
-        (schema_44::PREVIOUS_VERSION, Layout::Crlf) => &CRLF43,
-        (schema_43::PREVIOUS_VERSION, Layout::Lf) => &LF42,
-        (schema_43::PREVIOUS_VERSION, Layout::Crlf) => &CRLF42,
-        (schema_40::PREVIOUS_VERSION, Layout::Lf) => &LF39,
-        (schema_40::PREVIOUS_VERSION, Layout::Crlf) => &CRLF39,
-        (schema_41::PREVIOUS_VERSION, Layout::Lf) => &LF40,
-        (schema_41::PREVIOUS_VERSION, Layout::Crlf) => &CRLF40,
-        (schema_42::PREVIOUS_VERSION, Layout::Lf) => &LF41,
-        (schema_42::PREVIOUS_VERSION, Layout::Crlf) => &CRLF41,
-        _ => return Err("未対応の削除履歴のDB形式です".into()),
+    use crate::storage::{schema_40, schema_40::Layout, schema_41, SCHEMAS};
+    // Cache only the repository-owned expected inventories. Actual SQL,
+    // trigger/FK settings and rows are inspected on every live call below.
+    type Cache = std::sync::OnceLock<Result<KnownSchema, String>>;
+    static CACHE: [[Cache; 2]; SCHEMAS.len()] =
+        [const { [Cache::new(), Cache::new()] }; SCHEMAS.len()];
+    let index = SCHEMAS
+        .iter()
+        .position(|schema| schema.version == version)
+        .ok_or("未対応の削除履歴のDB形式です")?;
+    let cache = match layout {
+        Layout::Lf => &CACHE[index][0],
+        Layout::Crlf => &CACHE[index][1],
     };
     cache
         .get_or_init(|| {
             let expected = Connection::open_in_memory().map_err(|e| e.to_string())?;
-            let sql = match version {
-                schema_47::PREVIOUS_VERSION => Ok(schema_46::current_sql(layout)),
-                schema_46::PREVIOUS_VERSION => Ok(schema_45::current_sql(layout)),
-                schema_45::PREVIOUS_VERSION => Ok(schema_44::current_sql(layout)),
-                schema_44::PREVIOUS_VERSION => Ok(schema_43::current_sql(layout)),
-                schema_43::PREVIOUS_VERSION => Ok(schema_42::current_sql(layout)),
-                schema_42::PREVIOUS_VERSION => Ok(schema_41::current_sql(layout)),
-                schema_41::PREVIOUS_VERSION => schema_40::current_sql(layout),
-                _ => schema_40::previous_sql_for(layout),
-            };
-            expected
-                .execute_batch(&sql.map_err(|e| e.to_string())?)
-                .map_err(|e| e.to_string())?;
+            let sql = (SCHEMAS[index].sql)(layout).map_err(|e| e.to_string())?;
+            expected.execute_batch(&sql).map_err(|e| e.to_string())?;
             let objects = schema(&expected)?;
+            // schema 40 以降の削除の履歴は、schema 40 の照合値を引き継ぐ。
             let hash = match version {
-                schema_47::PREVIOUS_VERSION
-                | schema_46::PREVIOUS_VERSION
-                | schema_45::PREVIOUS_VERSION
-                | schema_44::PREVIOUS_VERSION
-                | schema_43::PREVIOUS_VERSION
-                | schema_42::PREVIOUS_VERSION => {
-                    readonly_schema(schema_41::PREVIOUS_VERSION, layout)?
-                        .hash
-                        .clone()
+                schema_40::PREVIOUS_VERSION => {
+                    digest(&serde_json::to_vec(&objects).map_err(|e| e.to_string())?)
                 }
                 schema_41::PREVIOUS_VERSION => schema_40::deletion_v1_schema_hash(&objects)?,
-                _ => digest(&serde_json::to_vec(&objects).map_err(|e| e.to_string())?),
+                _ => known_schema(schema_41::PREVIOUS_VERSION, layout)?
+                    .hash
+                    .clone(),
             };
             Ok(KnownSchema { objects, hash })
         })
@@ -305,16 +239,16 @@ fn inspect_database(db: &Connection) -> Result<&'static KnownSchema, String> {
     {
         return Err("削除対象DBに未対応の一時オブジェクトがあります".into());
     }
-    let expected = match crate::storage::schema_47::current_layout(db) {
-        Ok(layout) => current_schema_for(layout)?,
+    let (version, layout) = match crate::storage::current_schema::current_layout(db) {
+        Ok(layout) => (crate::storage::SCHEMA_VERSION, layout),
         Err(original) => {
             // A selected native history/rebinding image is inspected before
             // 読み取り専用の旧イメージを移行前に照合する。
-            let (version, layout) = crate::storage::schema_47::verify_readonly_previous(db)
-                .map_err(|_| original.to_string())?;
-            readonly_schema(version, layout)?
+            crate::storage::current_schema::verify_readonly_previous(db)
+                .map_err(|_| original.to_string())?
         }
     };
+    let expected = known_schema(version, layout)?;
     crate::storage::salvage_schema::verify(db).map_err(|error| error.to_string())?;
     let mut actual = schema(db)?;
     actual.retain(|(_, name, _, _)| !crate::storage::salvage_schema::owns_object(name));

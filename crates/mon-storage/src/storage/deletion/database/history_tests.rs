@@ -112,7 +112,7 @@ fn history_scope_absence_checks_new_rows_without_authorizing_their_deletion() {
 
 #[test]
 fn legacy_meeting_vocabulary_scope_is_verified_before_migration() {
-    use crate::storage::{schema_40::Layout, schema_42, schema_47};
+    use crate::storage::{current_schema, schema_40::Layout, schema_42};
     let mut db = Connection::open_in_memory().unwrap();
     let meeting = uuid::Uuid::new_v4().to_string();
     db.execute_batch(&schema_42::current_sql(Layout::Lf))
@@ -138,7 +138,7 @@ fn legacy_meeting_vocabulary_scope_is_verified_before_migration() {
         .iter()
         .any(|table| table.name == "vocabulary_entries" && table.rows == 1));
     db.execute_batch("PRAGMA query_only=OFF").unwrap();
-    schema_47::migrate(&mut db).unwrap();
+    current_schema::migrate(&mut db).unwrap();
     let current = Scope::capture(&db, &meeting, "", &check).unwrap();
     assert!(saved.matches_current(&current));
     assert!(!current.matches_current(&saved));
@@ -168,4 +168,65 @@ fn audio_use_refuses_a_missing_journal_in_old_and_current_databases() {
             .unwrap_err();
     assert!(error.contains("音声削除台帳が欠落"));
     assert_eq!(schema(&db).unwrap(), before);
+}
+
+/// 一覧の版の定義と版の記録だけを持つ、読み取り専用の空のDB。
+fn listed_database(version: usize, sql: &str) -> Connection {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch(sql).unwrap();
+    db.execute(
+        "INSERT INTO schema_migrations VALUES(?1,?2,0)",
+        params![version as i64, digest(sql.as_bytes())],
+    )
+    .unwrap();
+    db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA query_only=ON")
+        .unwrap();
+    db
+}
+
+/// 削除の記録には定義の照合値を保存する。公開済みの形式の値が変わると、
+/// 保存済みの記録を読めなくなる。
+#[test]
+fn history_schema_hashes_of_released_formats_are_unchanged() {
+    use crate::storage::{schema_40::Layout, schema_sql, SCHEMAS};
+    for schema in SCHEMAS {
+        for (layout, expected) in [
+            (
+                Layout::Lf,
+                "eb5c4351c8c71c77f8886d12a02780b6104d757272e82258f73d784c29866db8",
+            ),
+            (
+                Layout::Crlf,
+                "0642e88148f0d56153c5ef7059814408d98b3a3a3c4024c7aa5f8e3ed8e9e2c8",
+            ),
+        ] {
+            let sql = schema_sql(schema.version, layout).unwrap();
+            let db = listed_database(schema.version, &sql);
+            assert_eq!(
+                trusted_schema(&db).unwrap(),
+                expected,
+                "{} {layout:?}",
+                schema.version
+            );
+        }
+    }
+}
+
+#[test]
+fn only_formats_with_vocabulary_tables_are_deleted_as_old_images() {
+    use crate::storage::{schema_40::Layout, schema_sql, SCHEMAS, SCHEMA_VERSION};
+    for schema in SCHEMAS {
+        let sql = schema_sql(schema.version, Layout::Lf).unwrap();
+        let db = listed_database(schema.version, &sql);
+        assert_eq!(
+            old_vocabulary_image(&db),
+            sql.contains("CREATE TABLE vocabulary_entries"),
+            "{}",
+            schema.version
+        );
+    }
+    // 一覧に足す前の新しい番号も、旧い形式とは見なさない。
+    let sql = schema_sql(SCHEMA_VERSION, Layout::Lf).unwrap();
+    let db = listed_database(SCHEMA_VERSION + 1, &sql);
+    assert!(!old_vocabulary_image(&db));
 }

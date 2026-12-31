@@ -492,15 +492,9 @@ fn identifier(id: &str) -> bool {
 
 fn validate_manifest(m: &Manifest) -> Result<(), String> {
     // 復元先のSQL定義は本体で管理し、アーカイブからは読み込まない。
-    if !matches!(
-        (m.format_version, m.schema_version),
-        (8, 39..=42)
-            | (9, 43)
-            | (10, 44)
-            | (11, 45)
-            | (12, 46)
-            | (crate::current_formats::BACKUP, SCHEMA_VERSION)
-    ) {
+    if !super::SCHEMAS.iter().any(|schema| {
+        (schema.backup_format, schema.version) == (m.format_version, m.schema_version)
+    }) {
         return Err(
             "このバックアップ形式には対応していません。新しい形式で作成してください".into(),
         );

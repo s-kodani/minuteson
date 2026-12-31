@@ -12,13 +12,19 @@ test("database startup admits only current or exact prior layouts before journal
   const initialization = source.indexOf("initialize_database_with_guidance(&mut connection, true)");
   assert(journal >= 0 && admission >= 0 && admission < journal);
   assert(initialization >= 0 && initialization < source.search(/deletion::startup::inspect\(\s*&connection/u));
-  assert.match(source, /schema_47::verify_startup\(connection\)\?/);
+  assert.match(source, /current_schema::verify_startup\(connection\)\?/);
   assert.doesNotMatch(source + adapter + diagnostics + jobFormat, /apply_migrations|skip\(applied\)|pending upgrade|PRAGMA writable_schema/);
 });
 
-test("fresh schema47 is canonical and legacy upgrades are atomic and verified", () => {
-  assert.match(source, /SCHEMA_VERSION: usize = 47/);
-  assert.match(source, /schema_47::current_layout\(connection\)\.map\(\|_\| \(\)\)/);
+test("fresh current schema is canonical and legacy upgrades are atomic and verified", () => {
+  // 現在の形式は、自分の番号と固定の照合値を持つ。schema.sql だけの変更は Rust の試験が拒否する。
+  const current = source.match(/use schema_(\d+) as current_schema;/)?.[1];
+  assert(current);
+  const module = readFileSync(new URL(`../../crates/mon-storage/src/storage/schema_${current}.rs`, import.meta.url), "utf8");
+  assert(module.includes(`pub(super) const SCHEMA_VERSION: usize = ${current};`));
+  for (const constant of ["LF_CHECKSUM", "CRLF_CHECKSUM"]) assert.match(module, new RegExp(`const ${constant}: &str = "[0-9a-f]{64}";`));
+  assert.match(source, /SCHEMA_VERSION: usize = current_schema::SCHEMA_VERSION;/);
+  assert.match(source, /current_schema::current_layout\(connection\)\.map\(\|_\| \(\)\)/);
   assert.match(source, /transaction\.execute_batch\(canonical_schema_sql\(\)\)\?/);
   assert.match(source, /if !empty_or_current_database\(&transaction\)\?/);
   assert.match(source, /transaction\.commit\(\)\?/);
