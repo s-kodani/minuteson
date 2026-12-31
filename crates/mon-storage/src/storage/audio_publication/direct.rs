@@ -9,6 +9,7 @@ impl Storage {
         meeting: &str,
         cancelled: &impl Fn() -> bool,
         progress: &impl Fn(u64, u64),
+        imported: Option<&crate::storage::imports::ImportFiles>,
     ) -> Result<bool, String> {
         let source = {
             let db = self
@@ -63,31 +64,46 @@ impl Storage {
         stamp.require(&file)?;
         stamp.require(&directory.required(leaf, false)?)?;
         mon_core::observation::stage_for("import", "import_verifying_audio", None, "bytes");
-        let mut audio = crate::audio::VerifiedAudio::open_cancellable(
-            file,
-            chunk.size as u64,
-            &chunk.hash,
-            cancelled,
-        )?;
-        audio.require_wav()?;
-        if audio.format.frames != chunk.frames as u64
-            || audio.format.sample_rate != 16000
-            || audio.format.channels != 1
-        {
-            return Err("取り込みWAVの形式と保存記録が一致しません".into());
-        }
-        let mut retired = Vec::new();
+        let audio = match imported {
+            // The running import read this WAV back after writing it.
+            Some(files) => {
+                files.require_audio(self, meeting, chunk.size, &chunk.hash)?;
+                None
+            }
+            None => {
+                let mut audio = crate::audio::VerifiedAudio::open_cancellable(
+                    file,
+                    chunk.size as u64,
+                    &chunk.hash,
+                    cancelled,
+                )?;
+                audio.require_wav()?;
+                if audio.format.frames != chunk.frames as u64
+                    || audio.format.sample_rate != 16000
+                    || audio.format.channels != 1
+                {
+                    return Err("取り込みWAVの形式と保存記録が一致しません".into());
+                }
+                Some(audio)
+            }
+        };
+        // The record of the managed copy spares the inventory from reading it.
+        let mut retired: Vec<_> = imported.map(|files| files.original()).into_iter().collect();
         cleanup::inventory(self, meeting, Some(&source), &path, &mut retired, cancelled)?;
         if cancelled() {
             return Err("音声保存を中断しました。元音声は保持しています".into());
         }
-        audio.check_unchanged()?;
+        if let Some(audio) = &audio {
+            audio.check_unchanged()?;
+        }
         stamp.require(&directory.required(leaf, false)?)?;
         mon_core::observation::stage_for("import", "import_committing_audio", None, "files");
         if cancelled() {
             return Err("音声保存を中断しました。元音声は保持しています".into());
         }
-        audio.check_unchanged()?;
+        if let Some(audio) = &audio {
+            audio.check_unchanged()?;
+        }
         stamp.require(&directory.required(leaf, false)?)?;
         self.require_data_writable()?;
         let mut db = self

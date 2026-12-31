@@ -180,6 +180,30 @@ impl VerifiedAudio {
         Ok(audio)
     }
 
+    /// Opens a FLAC that is being imported. Every frame is checked (CRC and PCM
+    /// MD5); there is no saved hash to compare with.
+    pub(crate) fn open_source_flac(
+        mut file: File,
+        size: u64,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<Self, String> {
+        let before = crate::native_fs::metadata(&file).map_err(|e| e.to_string())?;
+        if !before.is_file() || before.len() != size {
+            return Err("音声ファイルのサイズが保存時と一致しません".into());
+        }
+        let (format, flac) = flac::FlacAudio::open(&mut file, size, cancelled)?;
+        let audio = Self {
+            file,
+            size,
+            modified: before.modified().map_err(|e| e.to_string())?,
+            identity: reuse::stamp(&before),
+            format,
+            flac: Some(flac),
+        };
+        audio.check_unchanged()?;
+        Ok(audio)
+    }
+
     pub fn require_caf(&mut self) -> Result<(), String> {
         self.file.rewind().map_err(|e| e.to_string())?;
         let mut magic = [0; 4];

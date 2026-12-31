@@ -889,7 +889,14 @@ pub(in crate::storage::recordings) fn save(
     let saved = load_session(&tx, &session.id)?.ok_or("旧録音WAVの保存結果がありません")?;
     tx.commit().map_err(|error| error.to_string())?;
     drop(db);
-    storage.publish_wav_with_cleanup(&session.meeting_id, cancelled, &|_, _| {}, false, None)?;
+    storage.publish_wav_with_cleanup(
+        &session.meeting_id,
+        cancelled,
+        &|_, _| {},
+        false,
+        None,
+        None,
+    )?;
     Ok(saved)
 }
 
