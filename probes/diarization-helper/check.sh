@@ -20,11 +20,12 @@ else
 fi
 mon_helper="$mon_diarization_check_native/mon-diarization-helper$mon_exe"
 rustfmt --edition 2021 --check "$mon_diarization_source/main.rs" "$mon_diarization_source/fake_nemo.rs"
-rustc --edition=2021 -D warnings -C debug-assertions=yes -C overflow-checks=yes \
+# The helper and its tests are built with the settings it ships with.
+rustc "@$mon_diarization_source/rustc.args" -D warnings \
   "$mon_diarization_source/main.rs" -o "$mon_helper"
 rustc --edition=2021 -D warnings --crate-type cdylib --crate-name fake_nemo \
   "$mon_diarization_source/fake_nemo.rs" -o "$mon_diarization_check_native/$mon_library"
-rustc --edition=2021 -D warnings --test "$mon_diarization_source/main.rs" \
+rustc "@$mon_diarization_source/rustc.args" -D warnings --test "$mon_diarization_source/main.rs" \
   -o "$mon_diarization_check_native/helper-tests$mon_exe"
 env MON_DIARIZATION_HELPER="$mon_helper" \
   MON_NEMO_FAKE_LIBRARY="$mon_diarization_check_native/$mon_library" \

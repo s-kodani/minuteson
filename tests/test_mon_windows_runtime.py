@@ -42,6 +42,28 @@ class WindowsRuntimeRedistributableTests(unittest.TestCase):
             self.assertEqual((package/'workers/mon-transducer-worker.exe').read_bytes(),b'fixed worker')
             self.assertFalse((package/'old.txt').exists())
 
+    def test_the_diarization_helper_is_tested_with_the_settings_it_ships_with(self):
+        folder = ROOT / 'probes/diarization-helper'
+        settings = (folder / 'rustc.args').read_text(encoding='utf8').splitlines()
+        for setting in ('--edition=2021', '-Copt-level=2', '-Cdebug-assertions=yes', '-Coverflow-checks=yes'):
+            self.assertIn(setting, settings)
+        with patch.object(runtime.subprocess, 'run') as run, patch.object(runtime, 'sign'), \
+                patch.object(runtime, 'digest', return_value='0' * 64), patch.object(runtime, 'PACKAGE', self.root):
+            (self.root / 'mon-diarization-helper.exe').write_bytes(b'inert helper fixture')
+            runtime.build_diarization()
+        command = run.call_args.args[0]
+        self.assertEqual(command[:2], ['rustc', '@' + str(folder / 'rustc.args')])
+        self.assertEqual(command[2:], [str(ROOT / 'probes/diarization-helper/main.rs'), '-o',
+                                       str(self.root / 'mon-diarization-helper.exe')])
+        # build.sh ships the macOS helper and check.sh tests both.
+        for script, builds in (('build.sh', 1), ('check.sh', 2)):
+            text = (folder / script).read_text(encoding='utf8').replace('\\\n', ' ')
+            compiles = [line for line in text.splitlines() if line.startswith('rustc ') and '/main.rs"' in line]
+            self.assertEqual(len(compiles), builds, script)
+            for line in compiles:
+                self.assertIn('"@$mon_diarization_source/rustc.args"', line, script)
+                self.assertNotRegex(line, r' -C| --edition', script)
+
     def test_continuous_vad_index_binds_final_worker_and_library_bytes(self):
         package = self.root
         worker = package / 'workers/mon-transducer-worker.exe'

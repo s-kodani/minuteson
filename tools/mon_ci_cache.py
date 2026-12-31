@@ -23,7 +23,7 @@ COMPONENTS = {
                   'tools/mon_windows_preparation.py', 'tools/mon_store_provenance.py', 'app/prepare-windows.ps1',
                   'tools/mon_windows_build_evidence.py',
                   'probes/diarization-helper/main.rs', 'probes/diarization-helper/native.rs',
-                  'probes/diarization-helper/wave.rs',
+                  'probes/diarization-helper/wave.rs', 'probes/diarization-helper/rustc.args',
                   'third-party/notices/spdx-MIT-template.txt', 'third-party/notices/defmt-LICENSE-APACHE.txt'),
         'trees': ('app/model-catalog', 'probes/inference-worker', 'third-party/runtime-notices'),
         'paths': ('.cache/windows-runtime/workers-source-*', '.cache/cpw-*', '.cache/cpl-*',
