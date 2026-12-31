@@ -16,6 +16,8 @@ struct Source {
 
 pub(super) struct Selection {
     pub(super) relative: std::path::PathBuf,
+    /// 世代が1つのときは、結合せずに使う音声の照合結果。もう一度読まない。
+    pub(super) verified: Option<recovery::Verified>,
     pub(super) retired: Vec<crate::storage::audio_publication::cleanup::RetiredAudio>,
     /// 停止の指示なしに終わった世代や、確認できない区間がある。音声が欠けている可能性がある。
     pub(super) incomplete: bool,
@@ -63,7 +65,14 @@ pub(super) fn assemble(
         }
         leases.push(lease);
         let directory = Directory::open(&path)?;
-        let audio = match recovery::inspect_for_assembly(storage, &directory, owner, cancelled) {
+        // 世代が1つならこの音声をそのまま登録するため、同じ読取りで全体のハッシュも作る。
+        let audio = match recovery::inspect_for_assembly(
+            storage,
+            &directory,
+            owner,
+            generation_count == 1,
+            cancelled,
+        ) {
             Ok(audio) => audio,
             Err(error) if !cancelled() => {
                 incomplete = true;
@@ -79,6 +88,7 @@ pub(super) fn assemble(
         if generation_count == 1 {
             return Ok(Some(Selection {
                 relative: Path::new(SOURCES).join(generation.leaf()),
+                verified: Some(audio),
                 retired: Vec::new(),
                 incomplete,
                 _leases: leases,
@@ -187,7 +197,7 @@ pub(super) fn assemble(
         {
             return Err("録音世代の結合証跡が一致しません".into());
         }
-        let saved = recovery::inspect_for_assembly(storage, &existing, owner, cancelled)?;
+        let saved = recovery::inspect_for_assembly(storage, &existing, owner, false, cancelled)?;
         mon_core::observation::stage("verifying_audio", Some(frame_count), "frames");
         if saved.tip.frames != frame_count
             || saved.pcm_hash != expected_pcm_hash(&verified, cancelled)?
@@ -196,6 +206,7 @@ pub(super) fn assemble(
         }
         return Ok(Some(Selection {
             relative: leaf.into(),
+            verified: None,
             retired,
             incomplete,
             _leases: leases,
@@ -261,6 +272,7 @@ pub(super) fn assemble(
     base.rename(&pending_leaf, &leaf, true)?;
     Ok(Some(Selection {
         relative: leaf.into(),
+        verified: None,
         retired,
         incomplete,
         _leases: leases,

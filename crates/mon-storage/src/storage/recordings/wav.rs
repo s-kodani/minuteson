@@ -429,7 +429,7 @@ impl Storage {
             .join("audio")
             .join(&session.id);
         let root = Directory::open(&self.managed_path(&relative)?)?;
-        let selection =
+        let mut selection =
             generations::assemble(self, &session.id, &session.meeting_id, &root, cancelled)?;
         if let Some(selection) = &selection {
             relative.push(&selection.relative);
@@ -437,13 +437,16 @@ impl Storage {
         let incomplete = selection.as_ref().is_some_and(|value| value.incomplete);
         let base = self.managed_path(&relative)?;
         let directory = Directory::open(&base)?;
-        let source = recovery::inspect(
-            self,
-            &directory,
-            &session.id,
-            recover_saved_owner,
-            cancelled,
-        )?;
+        let source = match selection.as_mut().and_then(|value| value.verified.take()) {
+            Some(verified) => verified,
+            None => recovery::inspect(
+                self,
+                &directory,
+                &session.id,
+                recover_saved_owner,
+                cancelled,
+            )?,
+        };
         let original = recovery::document(&directory, "manifest.json")?;
         let source_document = original.as_ref().and_then(|(value, _, _)| value.as_ref());
         if let Some(document) = source_document {

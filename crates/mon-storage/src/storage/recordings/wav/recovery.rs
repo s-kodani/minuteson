@@ -81,10 +81,11 @@ pub(super) fn inspect_for_assembly(
     storage: &Storage,
     directory: &Directory,
     owner: &str,
+    need_full_hash: bool,
     cancelled: &impl Fn() -> bool,
 ) -> Result<Verified, String> {
     // 結合では PCM の証拠を使う。実ファイルの整理用ハッシュは別途照合する。
-    inspect_prefix(storage, directory, owner, false, cancelled, false)
+    inspect_prefix(storage, directory, owner, false, cancelled, need_full_hash)
 }
 
 fn inspect_prefix(
@@ -177,14 +178,15 @@ fn inspect_prefix(
     let mut diagnostics_known = true;
     let mut metadata_bytes = 0_u64;
     let mut fault = None;
+    // 確定記録は開いたフォルダーから1回ずつ開く。フォルダーの差し替えは、
+    // この繰り返しの前後でファイルを開くときに確かめる。内容はハッシュの連なりで照合する。
     for sequence in 1..=advertised.checkpoints {
         if cancelled() {
             return Err("録音WAVの照合を停止しました".into());
         }
         let checked = (|| -> Result<_, String> {
-            let name = format!("wav-{sequence:08}.json");
-            let (bytes, receipt_stamp) = directory
-                .read_json(&name)?
+            let (bytes, _) = directory
+                .read_entry(&format!("wav-{sequence:08}.json"))?
                 .ok_or("録音WAVの確定記録が不足しています")?;
             metadata_bytes = metadata_bytes
                 .checked_add(bytes.len() as u64)
@@ -224,7 +226,6 @@ fn inspect_prefix(
                 return Err("録音WAVの確定PCMが変更されています".into());
             }
             mon_core::observation::read(pcm.len());
-            receipt_stamp.require(&directory.required(&name, false)?)?;
             Ok((receipt, pcm, end, next_hash))
         })();
         let (receipt, pcm, end, next_hash) = match checked {

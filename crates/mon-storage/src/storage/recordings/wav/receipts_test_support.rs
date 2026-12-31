@@ -60,14 +60,25 @@ pub fn record(storage: &Storage, blocks: u32, frames: u64) -> Capture {
         blocks,
         frames,
     );
-    let end = u64::from(blocks) * frames * 1_000_000 / 16000;
-    Directory::open(&capture.base)
+    write_manifest(
+        &capture.base,
+        &capture.session_id,
+        &tip,
+        u64::from(blocks) * frames,
+    );
+    capture
+}
+
+/// 録音プロセスが書く、停止まで取得できたことを示す manifest。
+fn write_manifest(path: &Path, owner: &str, tip: &serde_json::Value, frames: u64) {
+    let end = frames * 1_000_000 / 16000;
+    Directory::open(path)
         .unwrap()
         .capture_json(
             "manifest.json",
             &serde_json::json!({
                 "schemaVersion":5,"audioFormat":"wav","clockMappingSource":"single_wav_v1",
-                "inputDiagnosticsState":"reported","recordingOwnerId":capture.session_id,
+                "inputDiagnosticsState":"reported","recordingOwnerId":owner,
                 "captureMode":"system","backend":"coreaudio","targetPIDs":[],"state":"saved","errors":[],
                 "captureClock":{"domain":"mach_continuous_time","originUtcMs":1234567890000_i64,"uncertaintyNs":1000000},
                 "captureEnd":{"method":"acquisition_closed","microphoneClosedUs":end,"systemClosedUs":end,"endUs":end},
@@ -76,6 +87,25 @@ pub fn record(storage: &Storage, blocks: u32, frames: u64) -> Capture {
             None,
         )
         .unwrap();
+}
+
+/// 通常の停止で終わった、世代が1つの録音。
+pub fn record_stopped_generation(storage: &Storage, blocks: u32, frames: u64) -> Capture {
+    assert!(frames <= MAX_CHECKPOINT_FRAMES);
+    let capture = prepare(storage);
+    let path = generation_files::allocate(&capture.base, &capture.session_id).unwrap();
+    let ledger = generation_files::Ledger::read(
+        &Directory::open(&capture.base).unwrap(),
+        &capture.session_id,
+    )
+    .unwrap()
+    .unwrap();
+    let origin = ledger.generations[0]
+        .started_ns
+        .map_or(ORIGIN_NS, |value| value as i64);
+    let tip = generations::write_capture(&path, &capture.session_id, origin, blocks, frames);
+    write_manifest(&path, &capture.session_id, &tip, u64::from(blocks) * frames);
+    generation_files::finish(&capture.base, &capture.session_id, true, true).unwrap();
     capture
 }
 

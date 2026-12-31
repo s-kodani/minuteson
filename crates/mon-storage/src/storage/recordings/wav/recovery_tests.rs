@@ -362,3 +362,80 @@ fn same_invocation_completion_reuses_evidence_but_detects_file_changes() {
         assert!(proof.complete(&storage, &saved).unwrap());
     }
 }
+
+/// 通常の停止の保存は、録音全体を1回だけ読む。
+#[test]
+fn normal_stop_reads_the_single_generation_once() {
+    use super::receipts::test_support::{record_stopped_generation, save};
+    let root = tempfile::tempdir().unwrap();
+    let storage = Storage::open(root.path().join("store")).unwrap();
+    let capture = record_stopped_generation(&storage, 3, 16000);
+    let _observations = crate::operation_observation::Scope::enter("recording_save", |_| {});
+    assert_eq!(
+        save(&storage, &capture),
+        std::slice::from_ref(&capture.session_id)
+    );
+    assert_eq!(crate::operation_observation::measurements(), (96000, 1));
+    assert_eq!(
+        storage.recording_save_warning(&capture.session_id).unwrap(),
+        None
+    );
+    let session = load_session(&storage.connection.lock().unwrap(), &capture.session_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(session.state, "saved");
+}
+
+/// 世代が1つで照合に失敗した場合: 後半の破損は確認できた所まで保存し、
+/// 先頭からの破損は「音声がない」エラーにして、元の音声を変えない。
+#[test]
+fn a_damaged_single_generation_keeps_its_previous_outcome() {
+    use super::receipts::test_support::{record_stopped_generation, save};
+    for damaged_block in [1_usize, 0] {
+        let root = tempfile::tempdir().unwrap();
+        let storage = Storage::open(root.path().join("store")).unwrap();
+        let capture = record_stopped_generation(&storage, 3, 16000);
+        let path = capture.generation(1).join("recording.wav");
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes[80 + damaged_block * 32000] ^= 0xff;
+        std::fs::write(&path, &bytes).unwrap();
+        let saved = save(&storage, &capture);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        if damaged_block == 0 {
+            assert!(saved.is_empty());
+            assert!(storage.canonical_audio_plan(&capture.meeting_id).is_err());
+        } else {
+            assert_eq!(saved, std::slice::from_ref(&capture.session_id));
+            let plan = storage
+                .verify_canonical_audio(&capture.meeting_id, &|| false)
+                .unwrap();
+            assert_eq!(plan.tracks[0].chunks[0].frames, 16000);
+            assert!(storage
+                .recording_save_warning(&capture.session_id)
+                .unwrap()
+                .is_some());
+        }
+    }
+}
+
+/// 確定記録の件数が増えても、フォルダーの確認回数は増えない。
+#[test]
+fn receipts_are_read_without_reopening_the_folder() {
+    use super::receipts::test_support::record_stopped_generation;
+    let counts: Vec<_> = [1, 20]
+        .into_iter()
+        .map(|blocks| {
+            let root = tempfile::tempdir().unwrap();
+            let storage = Storage::open(root.path().join("store")).unwrap();
+            let capture = record_stopped_generation(&storage, blocks, 16);
+            let directory = Directory::open(&capture.generation(1)).unwrap();
+            let before = crate::storage::publication_files::folder_checks();
+            let verified =
+                recovery::inspect(&storage, &directory, &capture.session_id, false, &|| false)
+                    .unwrap();
+            assert_eq!(verified.tip.checkpoints, blocks);
+            crate::storage::publication_files::folder_checks() - before
+        })
+        .collect();
+    assert_eq!(counts[0], counts[1]);
+}
