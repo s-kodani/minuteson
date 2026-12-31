@@ -1,6 +1,6 @@
 import { invoke, isTauri } from "./ipc.ts";
 import { listen } from "@tauri-apps/api/event";
-import { subscribeInvalidations } from "./native-snapshots";
+import { subscribeAll, subscribeInvalidations } from "./native-snapshots";
 import { observeInvalidations } from "./snapshot-resource";
 import { browserFocus, browserSchedule } from "./snapshot-browser";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -16,7 +16,6 @@ import { MinutesMarkdownPreview } from "./minutes-markdown-preview";
 import { MarkdownSaveController, markdownStamp, type MarkdownDocument } from "./minutes-markdown-state";
 import { confirmMarkdownLeave } from "./minutes-markdown-leave";
 import { MarkdownExportController, type MarkdownExportRecord, type MarkdownExportStatus } from "./minutes-markdown-export";
-import { validateAudioSummary, type MeetingAudioSummary } from "./minutes-audio-state";
 import { useMeetingAudio } from "./meeting-audio";
 import { topOpenModal } from "./modal-state";
 import type { ConfirmationOptions } from "./confirmation-state";
@@ -46,11 +45,9 @@ export function MinutesPanel({ meetingId, meetingTitle, sourceEpoch, recordingAc
   const [exportedEvent, setExportedEvent] = useState("");
   const exportOpener = useRef<HTMLButtonElement|null>(null), returnExportFocus = useRef(false);
   const [source, setSource] = useStableState<MinutesSource | null>(null);
-  const [storedAudioSummary, setAudioSummary] = useStableState<MeetingAudioSummary | null>(null);
   const audio = useMeetingAudio(meetingId);
-  const canInspectSource = audio?.canInspectSource ?? true;
-  const sourceAvailable = useRef(canInspectSource); sourceAvailable.current = canInspectSource;
-  const audioSummary = canInspectSource ? storedAudioSummary : null;
+  // 音声の長さは、再生の部品が読み込んだ値を使う。
+  const audioDurationUs = audio?.durationUs ?? null;
   const [settings, setSettings] = useStableState<MinutesPreferences | null>(null);
   const [listedJobs, setJobs] = useStableState<Job[]>([]);
   const [loaded, setLoaded] = useStableState(false), [busy, setBusy] = useState(false), [error, setError] = useState("");
@@ -63,9 +60,7 @@ export function MinutesPanel({ meetingId, meetingTitle, sourceEpoch, recordingAc
   const refreshRef = useRef<() => Promise<void>>(async () => {});
   const refreshJobs = useRef<() => Promise<unknown>>(async () => {});
   const refreshSource = useRef<() => Promise<unknown>>(async () => {});
-  const refreshAudio = useRef<() => Promise<unknown>>(async () => {});
   const previousSourceEpoch = useRef(sourceEpoch);
-  const previousAudioAvailability = useRef(canInspectSource);
   const admissions = useSyncExternalStore(minutesAdmissions.subscribe, minutesAdmissions.getSnapshot);
   const admission = admissions.find(item => item.meetingId === meetingId);
   const preparing = admission?.pending ?? false;
@@ -127,18 +122,16 @@ export function MinutesPanel({ meetingId, meetingTitle, sourceEpoch, recordingAc
       if (payload && (payload.meetingId !== meetingId || payload.kind !== "minutes_generation" || publicationOnly && payload.state !== "succeeded")) return;
       notify();
     });
-    const observe = (subscribe: (notify: () => void) => Promise<() => void>, refresh: () => Promise<void>, onError: (cause: unknown) => void, intervalMs = 30000) => observeInvalidations({
+    // 合図で読み直す。定期的には読まず、登録か読み取りに失敗している間だけ確認する。
+    const observe = (subscribe: (notify: () => void) => Promise<() => void>, refresh: () => Promise<void>, onError: (cause: unknown) => void) => observeInvalidations({
       read: refresh,
       subscribe,
       error: cause => { if (!disposed) onError(cause); },
-      intervalMs,
+      intervalMs: 3000,
       schedule: browserSchedule,
       focus: browserFocus,
     });
-    const document = observe(async notify => {
-      const stops = await Promise.allSettled([subscribeVersion(notify), subscribeJobs(notify, true)]);
-      return () => stops.forEach(stop => { if (stop.status === "fulfilled") stop.value(); });
-    }, async () => {
+    const document = observe(notify => subscribeAll([subscribeVersion(notify), subscribeJobs(notify, true)]), async () => {
       try {
         const saved = await read();
         if (disposed) return;
@@ -151,8 +144,9 @@ export function MinutesPanel({ meetingId, meetingTitle, sourceEpoch, recordingAc
         setBodyError(String(cause)); setLoaded(true);
         const fallback = await readMeetingBodyForReview(meetingId, "minutes").catch(() => null);
         if (!disposed) setReview(fallback);
+        throw cause; // 成功するまで確認を続ける。
       }
-    }, () => { /* An event subscription failure is recovered by polling. */ });
+    }, () => { /* 表示は読み取りの中で更新する。 */ });
     const transcript = observe(subscribeVersion, async () => {
       const value = await invoke<MinutesSource>("get_minutes_source", { meetingId });
       if (!disposed) { setSource(value); setSourceError(""); }
@@ -161,20 +155,16 @@ export function MinutesPanel({ meetingId, meetingTitle, sourceEpoch, recordingAc
       const value = await invoke<VersionedDraft<MinutesPreferences>>("get_minutes_preferences");
       if (!disposed) { setSettings(value.payload); setSettingsError(""); }
     }, cause => { setSettings(null); setSettingsError(String(cause)); });
-    const jobList = observe(subscribeJobs, async () => {
+    // 一時停止・取消などの受付は、解析の表の変化として届く。
+    const jobList = observe(notify => subscribeAll([subscribeJobs(notify), subscribeInvalidations(["analysis-records-changed"], notify)]), async () => {
       const rows = await invoke<Job[]>("get_analysis_jobs", { meetingId });
       if (!Array.isArray(rows)) throw Error("議事録生成のジョブを確認できません。");
       if (!disposed) { setJobs(rows); setJobsError(""); }
-    }, cause => { setJobsError(String(cause)); }, 3000);
-    const audio = observe(subscribeVersion, async () => {
-      const value = sourceAvailable.current ? validateAudioSummary(await invoke<MeetingAudioSummary>("get_meeting_audio_summary", { meetingId })) : null;
-      if (!disposed) setAudioSummary(value);
-    }, () => setAudioSummary(null));
-    const resources = [document, transcript, preferences, jobList, audio];
+    }, cause => { setJobsError(String(cause)); });
+    const resources = [document, transcript, preferences, jobList];
     refreshRef.current = async () => { await Promise.all(resources.map(resource => resource.refresh())); };
     refreshJobs.current = jobList.refresh;
     refreshSource.current = transcript.refresh;
-    refreshAudio.current = audio.refresh;
     const progress = listen<unknown>("analysis-job-progress", ({ payload }) => { if (!disposed) setJobs(rows => withJobProgress(rows, payload)); });
     return () => { disposed = true; resources.forEach(resource => resource.stop()); void progress.then(stop => stop()).catch(() => {}); };
   }, [meetingId, controller, visible]);
@@ -183,11 +173,6 @@ export function MinutesPanel({ meetingId, meetingTitle, sourceEpoch, recordingAc
     previousSourceEpoch.current = sourceEpoch;
     if (visible) void refreshSource.current();
   }, [sourceEpoch, visible]);
-  useEffect(() => {
-    if (previousAudioAvailability.current === canInspectSource) return;
-    previousAudioAvailability.current = canInspectSource;
-    if (visible) void refreshAudio.current();
-  }, [canInspectSource, visible]);
   const run = async (action: () => Promise<void>) => {
     if (running.current || locked || !isTauri()) return;
     running.current = true; setBusy(true); setError("");
@@ -290,8 +275,8 @@ export function MinutesPanel({ meetingId, meetingTitle, sourceEpoch, recordingAc
     {review && <section aria-label="確認用の議事録本文"><MinutesMarkdownPreview text={review.text} durationUs={null} /></section>}
     {(sourceError || settingsError || jobsError) && <p className="meeting-document-notice" role="status">{[sourceError && "文字起こし", settingsError && "生成設定", jobsError && "生成の進み具合"].filter(Boolean).join("、")}を確認できませんでした。現在は議事録を生成できません。</p>}
     {loaded && (!bodyError || documentState.dirty) && <MinutesMarkdownEditor meetingId={meetingId} controller={controller} locked={locked || busy || !!bodyError} navigationLocked={navigationLocked || busy} visible={visible} actionsHost={actionsHost} inputRef={editorInput}
-      durationUs={audioSummary?.modes.length ? audioSummary.durationUs : null}
-      onPlay={audio?.canPlay && !audio.locked && audioSummary ? interval => { void audio.playReference({ kind:"interval", ...interval, expectedDurationUs:audioSummary.durationUs }); } : undefined} />}
+      durationUs={audioDurationUs}
+      onPlay={audio?.canPlay && !audio.locked && audioDurationUs !== null ? interval => { void audio.playReference({ kind:"interval", ...interval, expectedDurationUs:audioDurationUs }); } : undefined} />}
     <ToastNotice scope={meetingId} type="minutes-integrity" level="warning" meetingId={meetingId} historyOnly message={bodyError ? "議事録の保存状態に確認が必要です。" : ""} />
     <IssueNotice scope={meetingId} type="minutes-operation" label="議事録操作" message={error} />
     <IssueNotice scope={meetingId} type="plain-minutes-export-error" label="議事録の書き出し" message={exportState.error} />

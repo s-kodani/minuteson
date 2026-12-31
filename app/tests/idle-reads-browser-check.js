@@ -24,7 +24,10 @@ async page => {
   const count=command=>page.evaluate(command=>window.monReads.counts[command]??0,command);
   const emit=event=>page.evaluate(async event=>{
     const payload=event==="data-operation-changed"?await window.__TAURI_INTERNALS__.invoke("get_data_operation")
-      :event==="session-changed"?await window.__TAURI_INTERNALS__.invoke("get_recording_snapshot"):null;
+      :event==="session-changed"?await window.__TAURI_INTERNALS__.invoke("get_recording_snapshot")
+      // 会議の詳細を開いている間の受け手は、ジョブと会議のIDを読む。
+      :event==="analysis-job-changed"?{id:"job",meetingId:"meeting-0",kind:"minutes_generation",state:"succeeded"}
+      :event==="analysis-version-changed"?"meeting-0":null;
     await window.__TAURI_INTERNALS__.invoke("plugin:event|emit",{event,payload});
   },event);
   const fail=(command,on)=>page.evaluate(([command,on])=>{window.monReads.failRead[on?"add":"delete"](command);},[command,on]);
@@ -119,6 +122,59 @@ async page => {
   await page.clock.runFor(300);
   check(await count("get_audio_import")===1,`受付の応答が失われた後に読み直さない (${await count("get_audio_import")})`);
   results.push("a lost import command reply re-reads the state once");
+
+  // 会議の詳細。解析の状態と議事録の画面も、合図があるときと失敗している間だけ読む。
+  // [コマンド, 読み直しの合図]
+  const detail=[
+    ["get_analysis_flow","analysis-records-changed"],
+    ["get_analysis_flow","analysis-job-changed"],
+    ["get_analysis_flow","analysis-flow-changed"],
+    ["get_analysis_jobs","analysis-records-changed"],
+    ["get_analysis_jobs","analysis-job-changed"],
+    ["get_minutes_markdown","analysis-version-changed"],
+    ["get_minutes_source","analysis-version-changed"],
+    ["get_minutes_preferences","model-inventory-changed"],
+  ];
+  const detailReads=[...new Set(detail.map(([command])=>command)),"get_meeting_audio_summary","get_current_analysis","get_transcript_draft"];
+  const openMinutes=async()=>{
+    await boot();
+    await page.getByRole("button",{name:"会議A",exact:true}).click();
+    await page.getByRole("tab",{name:"議事録",exact:true}).click();
+    await page.getByRole("button",{name:"議事録を生成",exact:true}).waitFor();
+    await page.clock.runFor(5000);
+  };
+  const expectIdleDetail=async label=>{
+    await reset();
+    await page.clock.runFor(60_000);
+    for(const command of detailReads)check(await count(command)===0,`${label}: ${command} が定期的に読まれた (${await count(command)})`);
+  };
+  await openMinutes();
+  await expectIdleDetail("会議の詳細");
+  results.push("an idle meeting detail reads neither the analysis state nor the minutes on a timer");
+  for(const [command,event] of detail){
+    await reset();await emit(event);await page.clock.runFor(300);
+    check(await count(command)>=1,`${event} で ${command} を読み直さない`);
+  }
+  await reset();await focus();await page.clock.runFor(300);
+  for(const command of new Set(detail.map(([command])=>command)))check(await count(command)>=1,`フォーカスで ${command} を読み直さない`);
+  results.push("each native event and window focus re-reads the meeting detail");
+  for(const [command,event] of [["get_analysis_flow","analysis-records-changed"],["get_analysis_jobs","analysis-records-changed"],["get_minutes_source","analysis-version-changed"],["get_minutes_markdown","analysis-version-changed"],["get_minutes_preferences","model-inventory-changed"]]){
+    await openMinutes();
+    await fail(command,true);await emit(event);await page.clock.runFor(300);await reset();
+    await page.clock.runFor(10_000);
+    check(await count(command)>=3,`${command} の読込失敗中に確認を続けない (${await count(command)})`);
+    await fail(command,false);await page.clock.runFor(5000);
+    await expectIdleDetail(`${command} の復旧後`);
+  }
+  results.push("a failed meeting detail read is retried and the timer stops after recovery");
+  await page.evaluate(()=>sessionStorage.setItem("monFailListen",JSON.stringify(["analysis-records-changed","analysis-version-changed"])));
+  await openMinutes();await reset();
+  await page.clock.runFor(10_000);
+  for(const command of ["get_analysis_flow","get_analysis_jobs","get_minutes_source","get_minutes_markdown"])check(await count(command)>=3,`イベント登録の失敗中に ${command} を確認しない (${await count(command)})`);
+  await page.evaluate(()=>{sessionStorage.removeItem("monFailListen");window.monReads.failListen.clear();});
+  await page.clock.runFor(5000);
+  await expectIdleDetail("会議の詳細の登録の復旧後");
+  results.push("the meeting detail polls until a failed event registration succeeds");
 
   // 収音テストはこの画面からしか始まらない。進行中と後片付け待ちの間だけ確認を続ける。
   const run={schemaVersion:1,revision:1,runId:"8f0b3f3a-81cd-4e4c-89a1-0147d66396e9",phase:"preparing",busy:true,microphoneUid:"USB input",microphoneName:null,captureScope:{mode:"system",application:null},applicationName:null,microphone:null,system:null,cleanupPending:false,errorMessage:null};

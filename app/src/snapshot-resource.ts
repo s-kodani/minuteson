@@ -300,9 +300,11 @@ export function observeInvalidations(options: {
   read: () => Promise<void>;
   subscribe: (notify: () => void) => Promise<() => void>;
   error: (cause: unknown) => void;
+  /** 読み取りかイベント登録に失敗している間と、`unsettled` の間だけの確認の間隔。 */
   intervalMs: number;
+  unsettled?: () => boolean;
   schedule: SnapshotTransport<void>["schedule"];
   focus: SnapshotTransport<void>["focus"];
 }) {
-  return observeSnapshots<void>({ ...options, invalidations: true, accept: () => {} });
+  return observeSnapshots<void>({ ...options, invalidations: true, recoveryOnly: true, accept: () => {} });
 }

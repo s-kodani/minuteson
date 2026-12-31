@@ -53,6 +53,8 @@ export function AnalysisPanel({ meetingId, meetingTitle, hasTranscript = false, 
     let disposed = false;
     let previousFlow: string | undefined;
     const failures = new Map<string, string>();
+    // 文字起こし欄が操作中で反映を待つ結果がある間は、確認を続ける。
+    let waiting = false;
     const diagnose = async <T,>(
       step: Parameters<MeetingRead>[0] | "subscribe_analysis_events" | "get_analysis_flow" | "flush_pending_transcript_edits",
       work: () => Promise<T>,
@@ -80,6 +82,7 @@ export function AnalysisPanel({ meetingId, meetingTitle, hasTranscript = false, 
           if (previousFlow === undefined) setFlowHistoryOnly(true);
           else if (previousFlow !== receipt) setFlowHistoryOnly(false);
           previousFlow = receipt;
+          waiting = false;
           setFlow(next);
           const output = next?.stage === "review" ? next.diarizationJob?.outputAnalysisId ?? next.transcriptionJob?.outputAnalysisId : null;
           if (output && completed.current !== output) {
@@ -94,6 +97,7 @@ export function AnalysisPanel({ meetingId, meetingTitle, hasTranscript = false, 
             if (!ready) {
               // The read succeeded. Retry the pending output on the next refresh
               // without remounting an editor that is still applying an operation.
+              waiting = true;
               setRefreshError("");
               return;
             }
@@ -105,8 +109,10 @@ export function AnalysisPanel({ meetingId, meetingTitle, hasTranscript = false, 
           // Otherwise a late failed poll survives a successful new generation.
           setRefreshError("");
       },
-      subscribe: notify => diagnose("subscribe_analysis_events", () => subscribeInvalidations(["analysis-flow-changed", "analysis-job-changed"], notify)),
+      // 一時停止・取消などの受付は、解析の表の変化として届く。
+      subscribe: notify => diagnose("subscribe_analysis_events", () => subscribeInvalidations(["analysis-flow-changed", "analysis-job-changed", "analysis-records-changed"], notify)),
       error: cause => { if (!disposed) setRefreshError(String(cause)); },
+      unsettled: () => waiting,
       intervalMs: 3000, schedule: browserSchedule, focus: browserFocus,
     });
     refreshRef.current = async () => { await resource.refresh(); };
