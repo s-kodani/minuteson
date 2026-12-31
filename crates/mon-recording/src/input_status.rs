@@ -14,6 +14,8 @@ mod history_tests;
 pub mod journal;
 pub mod persistence;
 pub mod queue;
+#[cfg(test)]
+mod reason_tests;
 use history::History;
 const LIMIT: u64 = 64 * 1024;
 const SAFE: u64 = 9_007_199_254_740_991;
@@ -166,37 +168,40 @@ fn parse(bytes: &[u8], owner: &str) -> Result<Publication, String> {
     }
     Ok(p)
 }
+/// 入力が途切れた理由。録音と画面の一覧は input-reasons.json とテストで照合する。
+const MICROPHONE_REASONS: [&str; 11] = [
+    "identity_changed",
+    "device_changed",
+    "engine_changed",
+    "device_disconnected",
+    "identity_ambiguous",
+    "metadata_unavailable",
+    "permission_unavailable",
+    "restart_failed",
+    "format_changed",
+    "clock_changed",
+    "invalid_audio_data",
+];
+const SYSTEM_REASONS: [&str; 8] = [
+    "stream_stopped",
+    "application_unavailable",
+    "acquisition_timeout",
+    "permission_unavailable",
+    "restart_failed",
+    "format_changed",
+    "clock_changed",
+    "invalid_audio_data",
+];
 fn valid_input(m: &Input, input: &str) -> bool {
-    let reason_valid = m.reason.as_deref().is_none_or(|reason| {
-        if input == "microphone" {
-            matches!(
-                reason,
-                "identity_changed"
-                    | "device_changed"
-                    | "engine_changed"
-                    | "device_disconnected"
-                    | "identity_ambiguous"
-                    | "metadata_unavailable"
-                    | "permission_unavailable"
-                    | "restart_failed"
-                    | "format_changed"
-                    | "clock_changed"
-                    | "invalid_audio_data"
-            )
-        } else {
-            matches!(
-                reason,
-                "stream_stopped"
-                    | "application_unavailable"
-                    | "acquisition_timeout"
-                    | "permission_unavailable"
-                    | "restart_failed"
-                    | "format_changed"
-                    | "clock_changed"
-                    | "invalid_audio_data"
-            )
-        }
-    });
+    let reasons: &[&str] = if input == "microphone" {
+        &MICROPHONE_REASONS
+    } else {
+        &SYSTEM_REASONS
+    };
+    let reason_valid = m
+        .reason
+        .as_deref()
+        .is_none_or(|reason| reasons.contains(&reason));
     !(m.source_epoch > SAFE
         || m.interruptions > SAFE
         || !reason_valid

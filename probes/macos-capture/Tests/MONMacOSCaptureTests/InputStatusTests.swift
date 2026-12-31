@@ -61,8 +61,8 @@ final class InputStatusTests: XCTestCase {
     XCTAssertEqual(Set(initialSystem.keys), ["state", "sourceEpoch", "interruptions", "reason"])
     XCTAssertEqual(initialSystem["state"] as? String, "connected")
     XCTAssertTrue(initialSystem["reason"] is NSNull)
-    recovery.interrupt("device_changed")
-    system.interrupt("stream_stopped")
+    recovery.interrupt(.deviceChanged)
+    system.interrupt(.streamStopped)
     let interrupted = try XCTUnwrap(publish(2)["microphone"] as? [String: Any])
     XCTAssertEqual(interrupted["reason"] as? String, "device_changed")
     XCTAssertEqual(interrupted["interruptions"] as? Int, 1)
@@ -162,7 +162,7 @@ final class InputStatusTests: XCTestCase {
     let first = try system.begin(at: 1)
     try system.activate(first)
     system.operationFinished(first)
-    system.interrupt("application_unavailable")
+    system.interrupt(.applicationUnavailable)
     func encoded(_ revision: Int64) throws -> [String: Any] {
       try XCTUnwrap(
         JSONSerialization.jsonObject(

@@ -55,7 +55,7 @@ final class InputEventJournalTests: XCTestCase {
   }
 
   private func cycle(_ policy: inout MicrophoneRecovery) throws {
-    policy.interrupt("device_disconnected")
+    policy.interrupt(.deviceDisconnected)
     let token = try policy.begin(device)
     try policy.activate(token)
   }
@@ -81,7 +81,7 @@ final class InputEventJournalTests: XCTestCase {
     try sys.activate(first)
     sys.operationFinished(first)
     try cycle(&mic)
-    sys.interrupt("stream_stopped")
+    sys.interrupt(.streamStopped)
     let second = try sys.begin(at: 1_000_000_001)
     try sys.activate(second)
     sys.operationFinished(second)
@@ -395,7 +395,7 @@ final class InputEventJournalTests: XCTestCase {
     try cycle(&policy)
     try journal.flush()
     gate.hold()
-    policy.interrupt("device_disconnected")
+    policy.interrupt(.deviceDisconnected)
     XCTAssertEqual(gate.entered.wait(timeout: .now() + 2), .success)
     try Data("committed 2; pending 3".utf8).write(to: output.appendingPathComponent("ready"))
     // Parent kills only this known synthetic XCTest child, never the product.

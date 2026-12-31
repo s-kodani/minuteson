@@ -164,7 +164,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
         automaticSource = automatic?.source
       }
     } catch {
-      suspend("metadata_unavailable", unavailable: true)
+      suspend(.metadataUnavailable, unavailable: true)
       throw error
     }
     var authorization = permission()
@@ -173,7 +173,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
       authorization = permission()
     }
     guard authorization == .authorized else {
-      suspend("permission_unavailable", unavailable: true)
+      suspend(.permissionUnavailable, unavailable: true)
       throw ProbeError.permission(CaptureFailureGuide.microphonePermission(authorization))
     }
     do {
@@ -191,7 +191,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
         }
       }
       reportPreparationFailure(error, stage: "initial")
-      suspend("restart_failed", unavailable: true)
+      suspend(.restartFailed, unavailable: true)
       if clock == nil || testWindow != nil || !mayContinue() {
         lock.withLock { recovery?.stop() }
       }
@@ -202,7 +202,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
   func cancelInitialPreparation() {
     let mayRetire = lock.withLock {
       initialPreparationCancelled = initialPreparationPending || testWindow != nil
-      recovery?.interrupt("restart_failed", unavailable: true)
+      recovery?.interrupt(.restartFailed, unavailable: true)
       selectedDeviceID = nil
       normalPreparation = nil
       normalAdmission = nil
@@ -418,7 +418,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
           self.stats.appendFailures += 1
           self.stats.retainCaptureFailure(identityError)
         }
-        self.recovery?.interrupt("identity_changed")
+        self.recovery?.interrupt(.identityChanged)
         self.configurationChanged = true
         self.stats.inputLevel.invalidate()
         return
@@ -427,7 +427,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
         if let testWindow = self.testWindow, !testWindow.accepting { return }
         var observation = self.clock?.observe(hostTicks: when.isHostTimeValid ? when.hostTime : nil)
         if case .suspended = observation {
-          self.recovery?.interrupt("clock_changed")
+          self.recovery?.interrupt(.clockChanged)
           self.configurationChanged = true
           self.stats.inputLevel.invalidate()
           return
@@ -489,7 +489,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
           self.stats.acceptsMicrophonePCM(
             buffer, at: savedWhen, processingFormat: file.processingFormat)
         else {
-          self.recovery?.interrupt("format_changed", unavailable: true)
+          self.recovery?.interrupt(.formatChanged, unavailable: true)
           self.configurationChanged = true
           self.stats.inputLevel.invalidate()
           if self.clock == nil || self.testWindow != nil {
@@ -532,7 +532,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
       } catch let fault as CaptureInputFault {
         if self.clock != nil, self.testWindow == nil, self.rawSegments != nil {
           self.inputRetry.fault(fault, at: self.retryNow(), input: "microphone")
-          self.retireBinding("invalid_audio_data", unavailable: true)
+          self.retireBinding(.invalidAudioData, unavailable: true)
         } else {
           self.stats.appendFailures += 1
           self.stats.retainCaptureFailure(fault)
@@ -820,7 +820,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
     throw ProbeError.capture("microphone configuration did not stabilize before five-second test")
   }
 
-  private func suspend(_ reason: String? = nil, unavailable: Bool = false) {
+  private func suspend(_ reason: MicrophoneInterruption? = nil, unavailable: Bool = false) {
     lock.withLock {
       retireBinding(reason, unavailable: unavailable)
     }
@@ -842,7 +842,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
 
   // Caller holds the callback lock. Invalidation and the last-PCM timeout
   // decision must be atomic, so a newly admitted packet cannot lose this race.
-  private func retireBinding(_ reason: String?, unavailable: Bool) {
+  private func retireBinding(_ reason: MicrophoneInterruption?, unavailable: Bool) {
     if let reason {
       recovery?.interrupt(reason, unavailable: unavailable)
     } else {
@@ -868,7 +868,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
       }
       try stats.requireWritable(raw: rawSegments?.snapshot())
     }
-    suspend("clock_changed")
+    suspend(.clockChanged)
     try lock.withLock { try stats.requireWritable(raw: rawSegments?.snapshot()) }
     // Invalidation takes the callback lock, draining already-admitted writes.
     // After removeTap/stop, late callbacks still carry the retired binding and
@@ -908,11 +908,11 @@ final class MicrophoneRecorder: @unchecked Sendable {
     else { return }
     let report: CaptureInputDevices
     do { report = try devices() } catch {
-      suspend("metadata_unavailable", unavailable: true)
+      suspend(.metadataUnavailable, unavailable: true)
       return
     }
     guard report.microphonePermission == "authorized", heartbeatPermission() == .authorized else {
-      suspend("permission_unavailable", unavailable: true)
+      suspend(.permissionUnavailable, unavailable: true)
       return
     }
     let desired: CaptureInputDevice
@@ -924,8 +924,8 @@ final class MicrophoneRecorder: @unchecked Sendable {
       let known = report.devices.filter { $0.uid == uid }
       suspend(
         requestedUID == nil
-          ? "device_disconnected"
-          : known.isEmpty ? "device_disconnected" : "identity_ambiguous",
+          ? .deviceDisconnected
+          : known.isEmpty ? .deviceDisconnected : .identityAmbiguous,
         unavailable: requestedUID == nil || !known.isEmpty)
       return
     }
@@ -933,7 +933,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
       // The previous callback lock drains before a new engine is created.
       // Recovery keeps its epoch and rejects any late callbacks from the old
       // UID even when HAL later recycles a transient device object ID.
-      suspend("device_changed")
+      suspend(.deviceChanged)
       do {
         try lock.withLock {
           guard recovery != nil else { throw ProbeError.capture("microphone owner is missing") }
@@ -942,7 +942,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
           conversionAllowedUID = desired.uid
         }
       } catch {
-        suspend("identity_ambiguous", unavailable: true)
+        suspend(.identityAmbiguous, unavailable: true)
         return
       }
       lastRecoveryAttempt = nil
@@ -950,7 +950,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
     let matches = report.devices.filter { $0.uid == desired.uid }
     guard matches.count == 1 else {
       suspend(
-        matches.isEmpty ? "device_disconnected" : "identity_ambiguous",
+        matches.isEmpty ? .deviceDisconnected : .identityAmbiguous,
         unavailable: !matches.isEmpty)
       return
     }
@@ -961,7 +961,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
       else { return false }
       stats.microphoneFlowTimeouts = (stats.microphoneFlowTimeouts ?? 0) + 1
       inputRetry.acquisitionFailed(at: retryNow())
-      retireBinding("engine_changed", unavailable: true)
+      retireBinding(.engineChanged, unavailable: true)
       return true
     }
     if flowExpired {
@@ -977,11 +977,11 @@ final class MicrophoneRecorder: @unchecked Sendable {
       } catch RebindError.formatChanged {
         reportPreparationFailure(RebindError.formatChanged, stage: "stabilization")
         lock.withLock { inputRetry.acquisitionFailed(at: retryNow()) }
-        suspend("format_changed", unavailable: true)
+        suspend(.formatChanged, unavailable: true)
       } catch {
         reportPreparationFailure(error, stage: "stabilization")
         lock.withLock { inputRetry.acquisitionFailed(at: retryNow()) }
-        suspend("restart_failed", unavailable: true)
+        suspend(.restartFailed, unavailable: true)
       }
       return
     }
@@ -1056,11 +1056,11 @@ final class MicrophoneRecorder: @unchecked Sendable {
     do { try configure(selected) } catch RebindError.formatChanged {
       reportPreparationFailure(RebindError.formatChanged, stage: "recovery")
       lock.withLock { inputRetry.acquisitionFailed(at: retryNow()) }
-      suspend("format_changed", unavailable: true)
+      suspend(.formatChanged, unavailable: true)
     } catch {
       reportPreparationFailure(error, stage: "recovery")
       lock.withLock { inputRetry.acquisitionFailed(at: retryNow()) }
-      suspend("restart_failed", unavailable: true)
+      suspend(.restartFailed, unavailable: true)
     }
   }
 

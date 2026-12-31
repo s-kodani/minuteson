@@ -15,7 +15,7 @@ struct SystemAudioRecovery {
   private var epoch: UInt64 { lifecycle.epoch }
   private var interruptions: UInt64 { lifecycle.interruptions }
   private var state: String { lifecycle.state }
-  private var reason: String?
+  private var reason: SystemInterruption?
   private var stopped: Bool { lifecycle.stopped }
   private var formatBlocked = false
   private let recoverFormatChanges: Bool
@@ -39,7 +39,8 @@ struct SystemAudioRecovery {
   }
 
   var status: Status {
-    Status(state: state, sourceEpoch: epoch, interruptions: interruptions, reason: reason)
+    Status(
+      state: state, sourceEpoch: epoch, interruptions: interruptions, reason: reason?.rawValue)
   }
 
   func requireScope(targetPID: pid_t?, identity: CaptureApplicationIdentity?) throws {
@@ -89,9 +90,9 @@ struct SystemAudioRecovery {
     observe?(status, history)
   }
 
-  mutating func interrupt(_ reason: String, unavailable: Bool = false) {
+  mutating func interrupt(_ reason: SystemInterruption, unavailable: Bool = false) {
     guard !stopped, !formatBlocked else { return }
-    if reason == "format_changed", !recoverFormatChanges { formatBlocked = true }
+    if reason == .formatChanged, !recoverFormatChanges { formatBlocked = true }
     guard let first = lifecycle.interrupt(unavailable: unavailable) else { return }
     binding = nil
     self.reason = reason
@@ -102,7 +103,7 @@ struct SystemAudioRecovery {
   mutating func expire(at now: Int64) -> Bool {
     guard operation != nil, let startedAt, !stopped else { return false }
     if now < startedAt || now - startedAt >= CaptureCore.acquisitionTimeoutNanoseconds {
-      interrupt("acquisition_timeout", unavailable: true)
+      interrupt(.acquisitionTimeout, unavailable: true)
       // Do not clear operation: cancellation cannot prove an OS call ended.
       return true
     }

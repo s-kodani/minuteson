@@ -15,7 +15,7 @@ final class MicrophoneRecoveryTests: XCTestCase {
   func testUnboundInitialUnavailableInputRetainsHistoryAndValidRecoveredCounters() throws {
     var recovery = try MicrophoneRecovery(uid: nil)
     XCTAssertThrowsError(try recovery.device(from: []))
-    recovery.interrupt("metadata_unavailable", unavailable: true)
+    recovery.interrupt(.metadataUnavailable, unavailable: true)
     XCTAssertTrue(InputStatusReport.validStatus(recovery.status, input: "microphone"))
     try recovery.retarget(first.uid)
     let token = try recovery.begin(first)
@@ -34,7 +34,7 @@ final class MicrophoneRecoveryTests: XCTestCase {
     XCTAssertThrowsError(try recovery.begin(other))
     let original = try recovery.begin(first)
     try recovery.activate(original)
-    recovery.interrupt("device_disconnected")
+    recovery.interrupt(.deviceDisconnected)
     let returned = CaptureInputDevice(
       uid: first.uid, name: "changed display name", isDefault: false, objectID: 99)
     let current = try recovery.begin(recovery.device(from: [other, returned]))
@@ -51,7 +51,7 @@ final class MicrophoneRecoveryTests: XCTestCase {
     let old = try recovery.begin(first)
     try recovery.activate(old)
     XCTAssertThrowsError(try recovery.retarget(other.uid))
-    recovery.interrupt("device_changed")
+    recovery.interrupt(.deviceChanged)
     try recovery.retarget(other.uid)
     XCTAssertEqual(recovery.uid, other.uid)
     XCTAssertThrowsError(try recovery.begin(first))
@@ -73,7 +73,7 @@ final class MicrophoneRecoveryTests: XCTestCase {
     XCTAssertThrowsError(try recovery.begin(first))
     try recovery.activate(firstToken)
     XCTAssertThrowsError(try recovery.begin(first))
-    recovery.interrupt("engine_changed")
+    recovery.interrupt(.engineChanged)
     XCTAssertFalse(recovery.owns(firstToken))
     let current = try recovery.begin(first)
     XCTAssertThrowsError(try recovery.activate(firstToken))
@@ -89,18 +89,18 @@ final class MicrophoneRecoveryTests: XCTestCase {
     let token = try recovery.begin(first)
     try recovery.activate(token)
     for _ in 0..<100 {
-      recovery.interrupt("device_disconnected")
-      recovery.interrupt("restart_failed", unavailable: true)
+      recovery.interrupt(.deviceDisconnected)
+      recovery.interrupt(.restartFailed, unavailable: true)
     }
     XCTAssertEqual(recovery.status.interruptions, 1)
     let second = try recovery.begin(first)
     try recovery.activate(second)
     XCTAssertNil(recovery.status.reason)
-    recovery.interrupt("engine_changed")
+    recovery.interrupt(.engineChanged)
     XCTAssertEqual(recovery.status.interruptions, 2)
     recovery.stop()
     let stopped = recovery.status
-    recovery.interrupt("device_disconnected")
+    recovery.interrupt(.deviceDisconnected)
     XCTAssertEqual(recovery.status, stopped)
     XCTAssertFalse(recovery.accepts(second))
     XCTAssertThrowsError(try recovery.device(from: [first]))
@@ -109,11 +109,11 @@ final class MicrophoneRecoveryTests: XCTestCase {
   }
 
   func testRetryRetainsFormatAndClockDiagnosisUntilAProvenNewBindingActivates() throws {
-    for reason in ["format_changed", "clock_changed"] {
+    for reason: MicrophoneInterruption in [.formatChanged, .clockChanged] {
       var recovery = try MicrophoneRecovery(uid: first.uid)
       let old = try recovery.begin(first)
       try recovery.activate(old)
-      recovery.interrupt(reason, unavailable: reason == "format_changed")
+      recovery.interrupt(reason, unavailable: reason == .formatChanged)
       let interrupted = recovery.status
       for _ in 0..<100 {
         recovery.interruptForRetry()
@@ -123,16 +123,16 @@ final class MicrophoneRecoveryTests: XCTestCase {
       XCTAssertFalse(recovery.accepts(old))
       XCTAssertEqual(recovery.history.events.count, 1)
       let unproven = try recovery.begin(first)
-      XCTAssertEqual(recovery.status.reason, reason)
+      XCTAssertEqual(recovery.status.reason, reason.rawValue)
       XCTAssertFalse(recovery.accepts(unproven))
       recovery.interruptForRetry()
-      XCTAssertEqual(recovery.status.reason, reason)
+      XCTAssertEqual(recovery.status.reason, reason.rawValue)
       XCTAssertEqual(recovery.status.state, interrupted.state)
       XCTAssertEqual(recovery.status.interruptions, 1)
       XCTAssertEqual(recovery.history.events.count, 1)
       XCTAssertThrowsError(try recovery.activate(unproven))
       let current = try recovery.begin(first)
-      XCTAssertEqual(recovery.status.reason, reason)
+      XCTAssertEqual(recovery.status.reason, reason.rawValue)
       XCTAssertFalse(recovery.accepts(current))
       XCTAssertThrowsError(try recovery.activate(old))
       try recovery.activate(current)
@@ -155,10 +155,10 @@ final class MicrophoneRecoveryTests: XCTestCase {
     XCTAssertEqual(recovery.status.state, "disconnected")
     XCTAssertEqual(recovery.status.interruptions, 1)
     XCTAssertFalse(recovery.accepts(old))
-    recovery.interrupt("format_changed", unavailable: true)
+    recovery.interrupt(.formatChanged, unavailable: true)
     recovery.interruptForRetry()
     XCTAssertEqual(recovery.status.reason, "format_changed")
-    recovery.interrupt("permission_unavailable", unavailable: true)
+    recovery.interrupt(.permissionUnavailable, unavailable: true)
     XCTAssertEqual(recovery.status.reason, "permission_unavailable")
     XCTAssertEqual(recovery.status.interruptions, 1)
   }
@@ -314,7 +314,7 @@ final class MicrophoneRecoveryTests: XCTestCase {
       let when = AVAudioTime(sampleTime: sourceFrame, atRate: 8000)
       guard stats.acceptsMicrophonePCM(buffer, at: when, processingFormat: file.processingFormat)
       else {
-        recovery.interrupt("format_changed", unavailable: true)
+        recovery.interrupt(.formatChanged, unavailable: true)
         stats.inputLevel.invalidate()
         return false
       }
@@ -448,7 +448,7 @@ final class MicrophoneRecoveryTests: XCTestCase {
     let original = try recovery.begin(first)
     try recovery.activate(original)
     try append(original, at: 1_000_000_000, value: 0.25)
-    recovery.interrupt("device_disconnected")
+    recovery.interrupt(.deviceDisconnected)
     try append(original, at: 1_010_000_000, value: 9)
     let returned = try recovery.begin(first)
     try recovery.activate(returned)
