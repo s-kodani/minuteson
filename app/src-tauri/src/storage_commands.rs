@@ -1,132 +1,96 @@
 #[cfg(any(target_os = "macos", windows))]
 use crate::bootstrap;
-use crate::data_controller::commands::data_app;
-use crate::generation::commands::minutes_app;
-use crate::recording_confirmation_window;
 use crate::storage::{self, Meeting, MeetingListItem, Storage};
-use crate::window_environment::require_main_window;
-use tauri::{Emitter, Manager, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 #[tauri::command]
-pub(crate) fn get_ui_preferences(
-    window: WebviewWindow,
+pub(crate) async fn get_ui_preferences(
+    app: AppHandle,
 ) -> Result<storage::UiPreferencesSnapshot, mon_contracts::AppError> {
-    let result: Result<storage::UiPreferencesSnapshot, String> = (|| {
-        if !matches!(
-            window.label(),
-            "main" | "recorder" | recording_confirmation_window::LABEL
-        ) {
-            return Err("Only application windows can read presentation settings".into());
-        }
-        window.state::<Storage>().ui_preferences()
-    })();
-    result.map_err(|message| mon_contracts::AppError::from_command("get_ui_preferences", message))
+    crate::command::blocking("get_ui_preferences", move || {
+        app.state::<Storage>().ui_preferences()
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn get_model_download_guidance(
-    window: WebviewWindow,
+pub(crate) async fn get_model_download_guidance(
+    app: AppHandle,
 ) -> Result<storage::model_download_guidance::Guidance, mon_contracts::AppError> {
-    let result = (|| {
-        let app = minutes_app(&window)?;
+    crate::command::blocking("get_model_download_guidance", move || {
         app.state::<Storage>().model_download_guidance()
-    })();
-    result.map_err(|message| {
-        mon_contracts::AppError::from_command("get_model_download_guidance", message)
     })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn dismiss_model_download_guidance(
-    window: WebviewWindow,
+pub(crate) async fn dismiss_model_download_guidance(
+    app: AppHandle,
 ) -> Result<storage::model_download_guidance::Guidance, mon_contracts::AppError> {
-    let result = (|| {
-        let app = minutes_app(&window)?;
+    crate::command::blocking("dismiss_model_download_guidance", move || {
         app.state::<Storage>().dismiss_model_download_guidance()
-    })();
-    result.map_err(|message| {
-        mon_contracts::AppError::from_command("dismiss_model_download_guidance", message)
     })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn save_ui_preferences(
-    window: WebviewWindow,
+pub(crate) async fn save_ui_preferences(
+    app: AppHandle,
     expected_lock_version: i64,
     payload: storage::UiPreferences,
 ) -> Result<storage::UiPreferencesSnapshot, mon_contracts::AppError> {
-    let result: Result<storage::UiPreferencesSnapshot, String> = (|| {
-        require_main_window(
-            &window,
-            "Only the main window can edit presentation settings",
-        )?;
-        let saved = window
+    crate::command::blocking("save_ui_preferences", move || {
+        let saved = app
             .state::<Storage>()
             .save_ui_preferences(expected_lock_version, payload)?;
         // A hint only: every window reloads Storage. A missed event is covered by
         // the read on focus; event failure must not hide an already committed setting.
-        let _ = window
-            .app_handle()
-            .emit("ui-preferences-changed", saved.lock_version);
+        let _ = app.emit("ui-preferences-changed", saved.lock_version);
         Ok(saved)
-    })();
-    result.map_err(|message| mon_contracts::AppError::from_command("save_ui_preferences", message))
+    })
+    .await
 }
 
 #[tauri::command]
 pub(crate) async fn list_meetings(
     window: WebviewWindow,
 ) -> Result<Vec<MeetingListItem>, mon_contracts::AppError> {
-    let result: Result<Vec<MeetingListItem>, String> = async move {
-        require_main_window(&window, "Only the main window can list meetings")?;
-
-        let app = window.app_handle().clone();
-        tauri::async_runtime::spawn_blocking(move || app.state::<Storage>().list_meeting_items())
-            .await
-            .map_err(|e| e.to_string())?
-    }
-    .await;
-    result.map_err(|message| mon_contracts::AppError::from_command("list_meetings", message))
+    let app = window.app_handle().clone();
+    crate::command::blocking("list_meetings", move || {
+        app.state::<Storage>().list_meeting_items()
+    })
+    .await
 }
 
 #[tauri::command]
 pub(crate) async fn get_meeting_list_diagnostics(
     window: WebviewWindow,
 ) -> Result<storage::startup_diagnostics::MeetingListDiagnostics, mon_contracts::AppError> {
-    let result: Result<_, String> = async move {
-        let app = data_app(&window)?.clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            app.state::<Storage>().meeting_list_diagnostics()
-        })
-        .await
-        .map_err(|e| e.to_string())?
-    }
-    .await;
-    result.map_err(|message| {
-        mon_contracts::AppError::from_command("get_meeting_list_diagnostics", message)
+    let app = window.app_handle().clone();
+    crate::command::blocking("get_meeting_list_diagnostics", move || {
+        app.state::<Storage>().meeting_list_diagnostics()
     })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn get_storage_write_state(
-    window: WebviewWindow,
+pub(crate) async fn get_storage_write_state(
+    app: AppHandle,
 ) -> Result<storage::startup_diagnostics::StorageWriteState, mon_contracts::AppError> {
-    data_app(&window)
-        .map(|app| {
-            let storage = app.state::<Storage>();
-            let mut state = storage.storage_write_state();
-            #[cfg(any(target_os = "macos", windows))]
-            if state.salvage_available {
-                state.salvage_available = app
-                    .state::<bootstrap::Bootstrap>()
-                    .require_ready_salvage(&storage)
-                    .is_ok();
-            }
-            state
-        })
-        .map_err(|message| {
-            mon_contracts::AppError::from_command("get_storage_write_state", message)
-        })
+    crate::command::blocking("get_storage_write_state", move || {
+        let storage = app.state::<Storage>();
+        #[cfg_attr(not(any(target_os = "macos", windows)), allow(unused_mut))]
+        let mut state = storage.storage_write_state();
+        #[cfg(any(target_os = "macos", windows))]
+        if state.salvage_available {
+            state.salvage_available = app
+                .state::<bootstrap::Bootstrap>()
+                .require_ready_salvage(&storage)
+                .is_ok();
+        }
+        Ok(state)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -134,72 +98,59 @@ pub(crate) async fn get_meeting(
     window: WebviewWindow,
     id: String,
 ) -> Result<Option<Meeting>, mon_contracts::AppError> {
-    let result: Result<Option<Meeting>, String> = async move {
-        require_main_window(&window, "Only the main window can read meetings")?;
-
-        let app = window.app_handle().clone();
-        tauri::async_runtime::spawn_blocking(move || app.state::<Storage>().get_meeting(&id))
-            .await
-            .map_err(|e| e.to_string())?
-    }
-    .await;
-    result.map_err(|message| mon_contracts::AppError::from_command("get_meeting", message))
+    let app = window.app_handle().clone();
+    crate::command::blocking("get_meeting", move || {
+        app.state::<Storage>().get_meeting(&id)
+    })
+    .await
 }
 
 #[tauri::command]
 pub(crate) async fn list_meeting_tags(
     window: WebviewWindow,
 ) -> Result<storage::meeting_tags::MeetingTags, mon_contracts::AppError> {
-    let result: Result<storage::meeting_tags::MeetingTags, String> = async move {
-        require_main_window(&window, "Only the main window can list meeting tags")?;
-        let app = window.app_handle().clone();
-        tauri::async_runtime::spawn_blocking(move || app.state::<Storage>().list_meeting_tags())
-            .await
-            .map_err(|e| e.to_string())?
-    }
-    .await;
-    result.map_err(|message| mon_contracts::AppError::from_command("list_meeting_tags", message))
+    let app = window.app_handle().clone();
+    crate::command::blocking("list_meeting_tags", move || {
+        app.state::<Storage>().list_meeting_tags()
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn add_meeting_tag(
-    window: WebviewWindow,
-    storage: State<'_, Storage>,
+pub(crate) async fn add_meeting_tag(
+    app: AppHandle,
     meeting_id: String,
     name: String,
 ) -> Result<storage::meeting_tags::MeetingTags, mon_contracts::AppError> {
-    let result: Result<storage::meeting_tags::MeetingTags, String> = (|| {
-        require_main_window(&window, "Only the main window can change meeting tags")?;
-        storage.add_meeting_tag(&meeting_id, &name)
-    })();
-    result.map_err(|message| mon_contracts::AppError::from_command("add_meeting_tag", message))
+    crate::command::blocking("add_meeting_tag", move || {
+        app.state::<Storage>().add_meeting_tag(&meeting_id, &name)
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn remove_meeting_tag(
-    window: WebviewWindow,
-    storage: State<'_, Storage>,
+pub(crate) async fn remove_meeting_tag(
+    app: AppHandle,
     meeting_id: String,
     name: String,
 ) -> Result<storage::meeting_tags::MeetingTags, mon_contracts::AppError> {
-    let result: Result<storage::meeting_tags::MeetingTags, String> = (|| {
-        require_main_window(&window, "Only the main window can change meeting tags")?;
-        storage.remove_meeting_tag(&meeting_id, &name)
-    })();
-    result.map_err(|message| mon_contracts::AppError::from_command("remove_meeting_tag", message))
+    crate::command::blocking("remove_meeting_tag", move || {
+        app.state::<Storage>()
+            .remove_meeting_tag(&meeting_id, &name)
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn rename_meeting(
-    window: WebviewWindow,
-    storage: State<'_, Storage>,
+pub(crate) async fn rename_meeting(
+    app: AppHandle,
     id: String,
     title: String,
     expected_lock_version: i64,
 ) -> Result<Meeting, mon_contracts::AppError> {
-    let result: Result<Meeting, String> = (|| {
-        require_main_window(&window, "Only the main window can rename meetings")?;
-        storage.rename_meeting(&id, &title, expected_lock_version)
-    })();
-    result.map_err(|message| mon_contracts::AppError::from_command("rename_meeting", message))
+    crate::command::blocking("rename_meeting", move || {
+        app.state::<Storage>()
+            .rename_meeting(&id, &title, expected_lock_version)
+    })
+    .await
 }

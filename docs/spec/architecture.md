@@ -123,6 +123,8 @@ flowchart TB
 
 IPC型・バリデーターは契約定義から生成します。`npm --prefix app run generate:contracts`で生成し、`check:contracts`で整合性を確認します。コマンドと各ウィンドウの許可は[コマンド登録](../../app/src-tauri/command_registry.json)と[Tauri capabilities](../../app/src-tauri/capabilities/)を参照します。
 
+コマンド登録は、各コマンドの分類も持ちます。`access`は保存データを変えない読み取り（`read`）か、書き込み（`write`）かです。読み取りは失敗しても再試行でき、保存先の確認が必要な閲覧のみの間も受け付けます。保存先が使えないと失敗する読み取りは`whileReadOnly: false`、保存データを変えず閲覧のみでも必要な操作は`whileReadOnly: true`にします。`duringReset`と`duringSalvage`は、データの初期化中と復元中にも受け付けるコマンドです。`tools/mon_contracts.py`が分類の表を生成し、分類のないコマンドを拒みます。呼び出せる画面は`roles`だけで決め、コマンドの本体では画面を確認しません。DBやファイルを扱う本体は`app/src-tauri/src/command.rs`の`blocking`で画面を止めないスレッドに渡します。`async`でないコマンドは画面のスレッドで動くため、登録簿の`mainThread`に理由を書きます。理由がないと生成器が拒みます。
+
 メイン、録音パネル、録音終了の確認ウィンドウは別の役割と許可を持ちます。WebViewへ汎用シェル・任意ファイル操作を公開しません。起動時の案内時は通常の画面と操作を開始せず、診断の読取り・終了・再起動と、専用の受付条件を満たす明示的な初期化操作を提供します。画面ごとの関係は[画面構成と遷移](screens.md)、保存データの関連は[ER図](data-model.md)を参照してください。
 
 ## 画面の状態の読み直し

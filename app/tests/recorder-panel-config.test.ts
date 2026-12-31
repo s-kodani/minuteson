@@ -2,10 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 const source=(path:string)=>readFileSync(new URL(path,import.meta.url),"utf8");
+const commandRoles=(name:string):string[]=>JSON.parse(source("../src-tauri/command_registry.json")).commands.find((command:{name:string})=>command.name===name).roles;
 test("mini hide is authorized only for recorder and independent of recording locks or stopping",()=>{
   const commands=source("../src-tauri/src/recorder_panel/commands.rs"), window=source("../src-tauri/src/recording_confirmation_window.rs");
   const command=commands.split("fn hide_recorder_panel(")[1].split("#[tauri::command]")[0];
-  assert.match(command,/window.label\(\) != "recorder"/);
+  assert.deepEqual(commandRoles("hide_recorder_panel"),["recorder"]);
   assert.match(command,/hide_recorder\(window.app_handle\(\)\)/);
   const hide=window.split("pub fn hide_recorder(")[1];
   assert.doesNotMatch(hide,/RecorderController|session_changed|with_transition|request_recording_confirmation|decide_recording_confirmation|\.update(?:_if)?\(/);

@@ -4,18 +4,18 @@ use crate::model_application;
 use crate::model_inspection;
 use crate::storage::{self, Storage};
 use crate::transcription;
-use crate::window_environment::require_main_window;
-use tauri::{Manager, WebviewWindow};
+use mon_history::Stopped;
+use std::cell::Cell;
+use tauri::{AppHandle, Manager, WebviewWindow};
 
 #[tauri::command]
-pub(crate) fn get_model_profiles(
-    window: WebviewWindow,
+pub(crate) async fn get_model_profiles(
+    app: AppHandle,
 ) -> Result<Vec<storage::model_profiles::ProfileView>, mon_contracts::AppError> {
-    let result: Result<Vec<storage::model_profiles::ProfileView>, String> = (|| {
-        require_main_window(&window, "Only the main window can read model profiles")?;
-        window.state::<Storage>().model_profiles()
-    })();
-    result.map_err(|message| mon_contracts::AppError::from_command("get_model_profiles", message))
+    crate::command::blocking("get_model_profiles", move || {
+        app.state::<Storage>().model_profiles()
+    })
+    .await
 }
 
 #[tauri::command]
@@ -32,7 +32,6 @@ pub(crate) async fn preview_model_profile_application(
     whisper_vad_options: Option<transcription::vad::VadOptions>,
 ) -> Result<storage::model_profiles::ApplyPreview, mon_contracts::AppError> {
     let result: Result<storage::model_profiles::ApplyPreview, String> = async move {
-        require_main_window(&window, "Only the main window can review model application")?;
         let app = window.app_handle().clone();
         let guard = app.state::<model_inspection::Inspector>().begin(&token)?;
         let models_root = app.state::<Storage>().native_models_root()?.to_owned();
@@ -41,27 +40,39 @@ pub(crate) async fn preview_model_profile_application(
                 .state::<Storage>()
                 .history_model_name(&package_id)
                 .unwrap_or_default();
-            job_history::model_stage(history_operation_id.as_deref(), &target, false, || {
-                AnalysisController::with_model_preparation(
-                    &app,
-                    Some(&token),
-                    &|| guard.cancelled(),
-                    |lease| {
-                        model_application::preview_with_vad(
-                            &app.state::<Storage>(),
-                            &models_root,
-                            profile,
-                            &package_id,
-                            &expected_review_hash,
-                            &check_operation_id,
-                            diarization_threads,
-                            diarization_cluster_threshold_milli,
-                            whisper_vad_options,
-                            &|| guard.cancelled() || lease.cancelled(),
-                        )
-                    },
-                )
-            })
+            let stopped_by_app = Cell::new(false);
+            let stopped = || Stopped {
+                by_user: guard.cancelled(),
+                by_app: stopped_by_app.get(),
+            };
+            job_history::model_stage(
+                history_operation_id.as_deref(),
+                &target,
+                false,
+                stopped,
+                || {
+                    AnalysisController::with_model_preparation(
+                        &app,
+                        Some(&token),
+                        &|| guard.cancelled(),
+                        &stopped_by_app,
+                        |lease| {
+                            model_application::preview_with_vad(
+                                &app.state::<Storage>(),
+                                &models_root,
+                                profile,
+                                &package_id,
+                                &expected_review_hash,
+                                &check_operation_id,
+                                diarization_threads,
+                                diarization_cluster_threshold_milli,
+                                whisper_vad_options,
+                                &|| guard.cancelled() || lease.cancelled(),
+                            )
+                        },
+                    )
+                },
+            )
         })
         .await
         .map_err(|e| e.to_string())?
@@ -80,7 +91,6 @@ pub(crate) async fn apply_model_profile_application(
     preview: storage::model_profiles::ApplyPreview,
 ) -> Result<storage::model_profiles::ProfileView, mon_contracts::AppError> {
     let result: Result<storage::model_profiles::ProfileView, String> = async move {
-        require_main_window(&window, "Only the main window can apply model profiles")?;
         let app = window.app_handle().clone();
         let guard = app.state::<model_inspection::Inspector>().begin(&token)?;
         let models_root = app.state::<Storage>().native_models_root()?.to_owned();
@@ -89,32 +99,44 @@ pub(crate) async fn apply_model_profile_application(
                 .state::<Storage>()
                 .history_model_name(&preview.package_id)
                 .unwrap_or_default();
-            job_history::model_stage(history_operation_id.as_deref(), &target, false, || {
-                AnalysisController::with_model_preparation(
-                    &app,
-                    Some(&token),
-                    &|| guard.cancelled(),
-                    |lease| {
-                        let applied = model_application::apply(
-                            &app.state::<Storage>(),
-                            &models_root,
-                            &token,
-                            &preview,
-                            &|| guard.cancelled() || lease.cancelled(),
-                        );
-                        if applied.is_ok() {
-                            AnalysisController::finish_model_application(
-                                &app,
-                                lease,
-                                history_operation_id.as_deref(),
-                                &target,
-                                &preview.package_id,
+            let stopped_by_app = Cell::new(false);
+            let stopped = || Stopped {
+                by_user: guard.cancelled(),
+                by_app: stopped_by_app.get(),
+            };
+            job_history::model_stage(
+                history_operation_id.as_deref(),
+                &target,
+                false,
+                stopped,
+                || {
+                    AnalysisController::with_model_preparation(
+                        &app,
+                        Some(&token),
+                        &|| guard.cancelled(),
+                        &stopped_by_app,
+                        |lease| {
+                            let applied = model_application::apply(
+                                &app.state::<Storage>(),
+                                &models_root,
+                                &token,
+                                &preview,
+                                &|| guard.cancelled() || lease.cancelled(),
                             );
-                        }
-                        applied
-                    },
-                )
-            })
+                            if applied.is_ok() {
+                                AnalysisController::finish_model_application(
+                                    &app,
+                                    lease,
+                                    history_operation_id.as_deref(),
+                                    &target,
+                                    &preview.package_id,
+                                );
+                            }
+                            applied
+                        },
+                    )
+                },
+            )
         })
         .await
         .map_err(|e| e.to_string())?

@@ -236,9 +236,7 @@ impl AnalysisController {
 pub(crate) fn get_model_cleanup(
     window: WebviewWindow,
 ) -> Result<Snapshot, mon_contracts::AppError> {
-    let app = crate::data_app(&window)
-        .map_err(|error| mon_contracts::AppError::from_command("get_model_cleanup", error))?;
-    snapshot(&app.state::<AnalysisController>())
+    snapshot(&window.state::<AnalysisController>())
         .map_err(|error| mon_contracts::AppError::from_command("get_model_cleanup", error))
 }
 

@@ -38,7 +38,8 @@ test("Markdown panel returns focus only after a known native response and enable
 test("plain Markdown native output keeps detached admission and result checks cannot reopen a save panel", () => {
   const source=readFileSync(new URL("../src-tauri/src/exports/commands.rs",import.meta.url),"utf8");
   const output=source.slice(source.indexOf("async fn export_plain_minutes_markdown("),source.indexOf("async fn get_plain_minutes_export_status("));
-  assert.match(output,/minutes_app\(&window\)/);
+  const registry=JSON.parse(readFileSync(new URL("../src-tauri/command_registry.json",import.meta.url),"utf8"));
+  assert.deepEqual(registry.commands.find((command:{name:string})=>command.name==="export_plain_minutes_markdown").roles,["main"]);
   assert.match(output,/require_data_writable\(\)/);
   assert.match(output,/begin_export\(\)/);
   assert.match(output,/tauri::async_runtime::spawn\(async move[\s\S]*let _admission = admission;[\s\S]*let _lease = lease;/);

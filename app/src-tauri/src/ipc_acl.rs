@@ -43,7 +43,7 @@ mod tests {
                     .iter()
                     .any(|v| v == role);
                 assert_eq!(
-                    crate::command_roles::permits(name, role),
+                    mon_contracts::command_policy(name).is_some_and(|policy| policy.permits(role)),
                     declared,
                     "registry: {role}/{name}"
                 );

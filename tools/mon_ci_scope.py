@@ -232,8 +232,7 @@ def security_pr_plan(values, changes):
     for _, name in code:
         path = PurePosixPath(name)
         if (name in ("app/src/ipc.ts", "app/src-tauri/app_commands.rs",
-                     "app/src-tauri/command_registry.json", "app/src-tauri/src/command_handler.rs",
-                     "app/src-tauri/src/command_roles.rs")
+                     "app/src-tauri/command_registry.json", "app/src-tauri/src/command_handler.rs")
                 or name.startswith(("app/src/generated/", "app/src-tauri/capabilities/",
                                     "app/src-tauri/permissions/", "crates/mon-contracts/"))
                 or (name.startswith("app/src-tauri/src/") and path.name == "commands.rs")

@@ -141,38 +141,24 @@ fn complete(app: &tauri::AppHandle, result: Result<(bool, Option<String>), Strin
         .finish(result, Instant::now(), now);
     publish(app);
 }
-fn require_main(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == "main" {
-        Ok(())
-    } else {
-        Err("更新確認はメイン画面で行ってください".into())
-    }
-}
 #[tauri::command]
 pub(crate) fn get_app_update_status(
     window: WebviewWindow,
 ) -> Result<AppUpdateStatus, mon_contracts::AppError> {
-    require_main(&window)
-        .map(|_| window.state::<Updates>().snapshot())
-        .map_err(|e| mon_contracts::AppError::from_command("get_app_update_status", e))
+    Ok(window.state::<Updates>().snapshot())
 }
 #[tauri::command]
 pub(crate) fn check_app_update(
     window: WebviewWindow,
 ) -> Result<AppUpdateStatus, mon_contracts::AppError> {
-    require_main(&window)
-        .map(|_| {
-            request(window.app_handle());
-            window.state::<Updates>().snapshot()
-        })
-        .map_err(|e| mon_contracts::AppError::from_command("check_app_update", e))
+    request(window.app_handle());
+    Ok(window.state::<Updates>().snapshot())
 }
 #[tauri::command]
 pub(crate) async fn open_app_update_page(
     window: WebviewWindow,
 ) -> Result<(), mon_contracts::AppError> {
     let result: Result<(), String> = async {
-        require_main(&window)?;
         let destination = window
             .state::<Updates>()
             .model
@@ -212,7 +198,6 @@ pub(crate) async fn open_app_update_page(
 #[tauri::command]
 pub(crate) fn apply_app_update(window: WebviewWindow) -> Result<(), mon_contracts::AppError> {
     let result: Result<(), String> = (|| {
-        require_main(&window)?;
         #[cfg(target_os = "macos")]
         {
             macos::require_ready(window.app_handle())?;

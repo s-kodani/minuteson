@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checkTagName, compareTagNames, sortSnapshot, tagKey, tagLength } from "../src/meeting-tags-state.ts";
+import { checkTagName, compareTagNames, removeMeetingTag, sortSnapshot, tagKey, tagLength } from "../src/meeting-tags-state.ts";
 
 const registry = [{ name: "QBR", count: 2 }, { name: "定例", count: 1 }];
 
@@ -46,4 +46,22 @@ test("a snapshot from the backend is reordered for both the list and the picker"
   assert.deepEqual(sorted.byMeeting.m1, ["QBR", "あいさつ", "ヒアリング", "定例"]);
   assert.deepEqual(sorted.registry.map(tag => tag.name), ["qbr", "あいさつ", "ヒアリング", "定例"]);
   assert.equal(sorted.registry[0].count, 2);
+});
+
+test("tag changes are sent one at a time so an older list cannot replace a newer one", async () => {
+  const sent: string[] = [], replies: (() => void)[] = [];
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { __TAURI_INTERNALS__: { invoke: (_command: string, args: { name: string }) => {
+    sent.push(args.name);
+    return new Promise(resolve => replies.push(() => resolve({ byMeeting: {}, registry: [] })));
+  } } } });
+  Object.defineProperty(globalThis, "isTauri", { configurable: true, value: true });
+  const first = removeMeetingTag("meeting", "定例"), second = removeMeetingTag("meeting", "開発");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(sent, ["定例"]);
+  replies[0]();
+  assert.deepEqual(await first, { ok: true });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(sent, ["定例", "開発"]);
+  replies[1]();
+  assert.deepEqual(await second, { ok: true });
 });

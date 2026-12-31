@@ -3,6 +3,7 @@
 use crate::model_download_recipe::{RecipeExt, RecipeReviewExt};
 use crate::{model_download_recipe::Recipe, model_inspection::Inspector, Storage};
 use mon_core::hash::is_sha256_hex;
+use mon_history::Stopped;
 use serde::Serialize;
 use std::cell::Cell;
 use std::time::{Duration, Instant};
@@ -23,13 +24,6 @@ fn binding(operation: &str, recipe_hash: &str) -> Result<(), String> {
         Err("確認した定義のSHAが不正です".into())
     }
 }
-fn main(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == "main" {
-        Ok(())
-    } else {
-        Err("モデル取得はメイン画面だけで利用できます".into())
-    }
-}
 fn json(value: impl Serialize) -> Result<serde_json::Value, String> {
     serde_json::to_value(value).map_err(|e| e.to_string())
 }
@@ -40,11 +34,14 @@ async fn prepare<F>(
     work: F,
 ) -> Result<serde_json::Value, String>
 where
-    F: FnOnce(&tauri::AppHandle, &dyn Fn() -> bool) -> Result<serde_json::Value, String>
+    F: FnOnce(
+            &tauri::AppHandle,
+            &dyn Fn() -> bool,
+            &dyn Fn() -> Stopped,
+        ) -> Result<serde_json::Value, String>
         + Send
         + 'static,
 {
-    main(&window)?;
     let guard = window.state::<Inspector>().begin(&token)?;
     let app = window.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -52,7 +49,15 @@ where
             &app,
             Some(&token),
             &|| guard.cancelled(),
-            |lease| work(&app, &|| guard.cancelled() || lease.cancelled()),
+            &Default::default(),
+            |lease| {
+                work(&app, &|| guard.cancelled() || lease.cancelled(), &|| {
+                    Stopped {
+                        by_user: guard.cancelled(),
+                        by_app: lease.cancelled(),
+                    }
+                })
+            },
         )
     })
     .await
@@ -68,7 +73,6 @@ pub(crate) async fn start_model_download(
     expected_recipe_hash: String,
 ) -> Result<serde_json::Value, mon_contracts::AppError> {
     let result: Result<serde_json::Value, String> = async move {
-        main(&window)?;
         binding(&token, &expected_recipe_hash)?;
         let recipe = Recipe::parse(definition.as_bytes())?;
         if recipe.review()?.recipe_hash != expected_recipe_hash {
@@ -103,7 +107,11 @@ pub(crate) async fn start_model_download(
                 if checkpoint() {
                     return Err("モデルの取得を中断しました".into());
                 }
-                crate::job_history::model_stage(history_operation_id.as_deref(), &recipe.manifest.model_name, false, || {
+                let stopped = || Stopped {
+                    by_user: guard.cancelled(),
+                    by_app: lease.cancelled(),
+                };
+                crate::job_history::model_stage(history_operation_id.as_deref(), &recipe.manifest.model_name, false, stopped, || {
                     let root = app.path().app_data_dir().map_err(|e| e.to_string())?.join("model-downloads");
                     // 同梱素材から取り出すファイルがあるのは Windows だけ。
                     let bundled = app.path().resource_dir().map_err(|e| e.to_string())?
@@ -144,7 +152,6 @@ pub(crate) fn get_model_download_lifetime(
     token: String,
 ) -> Result<serde_json::Value, mon_contracts::AppError> {
     let result: Result<serde_json::Value, String> = (|| {
-        main(&window)?;
         let (active, cancelled) = window.state::<Inspector>().status(&token)?;
         // Inactive alone does not mean a delayed start IPC cannot arrive. Recovery
         // first cancels this exact token and checks its retained tombstone.
@@ -161,11 +168,10 @@ pub(crate) async fn get_model_download_catalog(
     token: String,
 ) -> Result<serde_json::Value, mon_contracts::AppError> {
     let result: Result<serde_json::Value, String> = async move {
-        main(&window)?;
         id(&token)?;
 
         {
-            prepare(window, token, move |app, cancelled| {
+            prepare(window, token, move |app, cancelled, _| {
                 let root = app
                     .path()
                     .app_data_dir()
@@ -192,14 +198,13 @@ pub(crate) async fn read_model_download(
     expected_recipe_hash: String,
 ) -> Result<serde_json::Value, mon_contracts::AppError> {
     let result: Result<serde_json::Value, String> = async move {
-        main(&window)?;
         binding(&download_id, &expected_recipe_hash)?;
         if window.state::<Inspector>().status(&download_id)?.0 {
             return Err("元の取得処理の停止完了を待ってください".into());
         }
 
         {
-            prepare(window, token, move |app, cancelled| {
+            prepare(window, token, move |app, cancelled, _| {
                 let root = app
                     .path()
                     .app_data_dir()
@@ -230,7 +235,6 @@ pub(crate) async fn place_downloaded_model(
     expected_review_hash: String,
 ) -> Result<serde_json::Value, mon_contracts::AppError> {
     let result: Result<serde_json::Value, String> = async move {
-        main(&window)?;
         binding(&download_id, &expected_recipe_hash)?;
         if !is_sha256_hex(&expected_review_hash) {
             return Err("素材の確認SHAが不正です".into());
@@ -240,8 +244,8 @@ pub(crate) async fn place_downloaded_model(
             let package = package_id.unwrap_or_else(|| token.clone());
             id(&package)?;
             let progress_token = token.clone();
-            prepare(window, token, move |app, cancelled| {
-                crate::job_history::model_stage(history_operation_id.as_deref(), "", false, || {
+            prepare(window, token, move |app, cancelled, stopped| {
+                crate::job_history::model_stage(history_operation_id.as_deref(), "", false, stopped, || {
                 let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
                 json(crate::model_download::place_with_progress(
                     &app.state::<Storage>(),
@@ -265,7 +269,7 @@ pub(crate) async fn place_downloaded_model(
 }
 
 #[tauri::command]
-pub(crate) fn get_downloaded_model_placement_result(
+pub(crate) async fn get_downloaded_model_placement_result(
     window: WebviewWindow,
     package_id: String,
     token: Option<String>,
@@ -273,8 +277,7 @@ pub(crate) fn get_downloaded_model_placement_result(
     expected_recipe_hash: String,
     expected_review_hash: String,
 ) -> Result<serde_json::Value, mon_contracts::AppError> {
-    let result: Result<serde_json::Value, String> = (|| {
-        main(&window)?;
+    crate::command::blocking("get_downloaded_model_placement_result", move || {
         id(&package_id)?;
         binding(&download_id, &expected_recipe_hash)?;
         if !is_sha256_hex(&expected_review_hash) {
@@ -292,10 +295,8 @@ pub(crate) fn get_downloaded_model_placement_result(
             &expected_review_hash,
         )?;
         Ok(serde_json::json!({"active": active, "cancelled": cancelled, "receipt": receipt}))
-    })();
-    result.map_err(|message| {
-        mon_contracts::AppError::from_command("get_downloaded_model_placement_result", message)
     })
+    .await
 }
 
 #[cfg(test)]

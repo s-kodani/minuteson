@@ -120,18 +120,9 @@ fn read_text(path: &Path, limit: u64) -> Result<String, String> {
     }
     Ok(text)
 }
-fn require_main(label: &str) -> Result<(), String> {
-    if label == "main" {
-        Ok(())
-    } else {
-        Err("クレジットはメイン画面で開いてください".into())
-    }
-}
-
 #[tauri::command]
 pub(crate) async fn get_credits(window: WebviewWindow) -> Result<Credits, mon_contracts::AppError> {
     let result: Result<Credits, String> = async move {
-        require_main(window.label())?;
         let resources = window
             .app_handle()
             .path()
@@ -437,9 +428,10 @@ mod tests {
 
     #[test]
     fn credits_are_main_only_and_development_roots_are_os_specific() {
-        assert!(require_main("main").is_ok());
+        let policy = mon_contracts::command_policy("get_credits").unwrap();
+        assert!(policy.permits("main"));
         for role in ["recorder", "recorder-info", "recording-confirmation"] {
-            assert!(require_main(role).is_err());
+            assert!(!policy.permits(role));
         }
         let root = tempfile::tempdir().unwrap();
         let windows = paths(root.path(), Some(root.path()), Target::Windows);

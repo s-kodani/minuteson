@@ -2,20 +2,15 @@ use super::*;
 
 #[test]
 fn license_command_role_is_main_only() {
-    assert!(crate::command_roles::permits(
-        "get_model_license_review",
-        "main"
-    ));
+    let policy = mon_contracts::command_policy("get_model_license_review").unwrap();
+    assert!(policy.permits("main"));
     for role in [
         "recorder",
         "recorder-info",
         "recording-confirmation",
         "other",
     ] {
-        assert!(!crate::command_roles::permits(
-            "get_model_license_review",
-            role
-        ));
+        assert!(!policy.permits(role));
     }
 }
 

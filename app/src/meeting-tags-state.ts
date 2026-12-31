@@ -79,7 +79,14 @@ export async function refreshMeetingTags(): Promise<void> {
 }
 
 export type TagSave = { ok: true } | { ok: false; message: string };
-async function change(command: "add_meeting_tag" | "remove_meeting_tag", meetingId: string, name: string): Promise<TagSave> {
+/** 返る一覧はすべての会議の分なので、変更は1件ずつ送り、古い一覧で新しい一覧を上書きしない。 */
+let changes: Promise<unknown> = Promise.resolve();
+function change(command: "add_meeting_tag" | "remove_meeting_tag", meetingId: string, name: string): Promise<TagSave> {
+  const sent = changes.then(() => send(command, meetingId, name));
+  changes = sent;
+  return sent;
+}
+async function send(command: "add_meeting_tag" | "remove_meeting_tag", meetingId: string, name: string): Promise<TagSave> {
   try {
     const value = await invoke<MeetingTagsSnapshot>(command, { meetingId, name });
     if (!valid(value)) throw Error("タグの形式を確認できません。");

@@ -14,10 +14,9 @@ use crate::session::SessionStore;
 use crate::startup_instance;
 use crate::startup_salvage;
 use crate::storage::Storage;
-use crate::window_environment::require_main_window;
 use crate::ExitGuard;
 use std::sync::atomic::Ordering;
-use tauri::{Manager, WebviewWindow};
+use tauri::{AppHandle, Manager, WebviewWindow};
 
 #[tauri::command]
 pub(crate) async fn finish_main_close(
@@ -31,7 +30,6 @@ pub(crate) async fn finish_main_close(
         if cfg!(any(windows, target_os = "macos")) && !quit {
             return Err("画面の収納とアプリの終了は別の操作です".into());
         }
-        require_main_window(&window, "Only the main window can finish closing")?;
         let updating = update.unwrap_or(false);
         let salvaging = salvage.unwrap_or(false);
         if salvaging && (!quit || updating || !cfg!(any(windows, target_os = "macos"))) {
@@ -124,74 +122,36 @@ pub(crate) async fn finish_main_close(
                     }
                     admission
                 })?;
-                let result = if salvaging {
-                    let target = expected
-                        .as_ref()
-                        .ok_or("データ処理の確認結果がありません")?;
-                    DataController::seal_salvage_exit(&app, &target.data_token).and_then(|_| {
-                        ImportController::seal_salvage_exit(&app, &target.import_token)
-                    })
-                } else if let Some(target) = &expected {
-                    DataController::shutdown_checked(&app, &target.data_token).and_then(|_| {
-                        ImportController::shutdown_checked(&app, &target.import_token)
-                    })
-                } else {
-                    DataController::shutdown(&app).and_then(|_| ImportController::shutdown(&app))
-                }
-                .and_then(|_| {
-                    if salvaging {
-                        AnalysisController::shutdown_for_salvage(&app)
-                    } else {
-                        AnalysisController::shutdown(&app)
-                    }
-                })
-                .and_then(|_| {
-                    #[cfg(any(target_os = "macos", windows))]
-                    if salvaging {
-                        let b = app.state::<bootstrap::Bootstrap>();
-                        let storage = app.state::<Storage>();
-                        storage.keep_sqlite_controls_on_close(true)?;
-                        let requested = b.request_ready_salvage(&storage).and_then(|_| {
-                            if let Err(error) = startup_instance::prepare_restart() {
-                                b.undo_salvage_request()?;
+                let result = EXIT_TARGETS
+                    .iter()
+                    .try_for_each(|target| (target.stop)(&app, salvaging, expected.as_ref()))
+                    .and_then(|_| {
+                        #[cfg(any(target_os = "macos", windows))]
+                        if salvaging {
+                            let b = app.state::<bootstrap::Bootstrap>();
+                            let storage = app.state::<Storage>();
+                            storage.keep_sqlite_controls_on_close(true)?;
+                            let requested = b.request_ready_salvage(&storage).and_then(|_| {
+                                if let Err(error) = startup_instance::prepare_restart() {
+                                    b.undo_salvage_request()?;
+                                    return Err(error);
+                                }
+                                Ok(())
+                            });
+                            if let Err(error) = requested {
+                                storage.keep_sqlite_controls_on_close(false)?;
                                 return Err(error);
                             }
-                            Ok(())
-                        });
-                        if let Err(error) = requested {
-                            storage.keep_sqlite_controls_on_close(false)?;
-                            return Err(error);
                         }
-                    }
-                    Ok(())
-                });
+                        Ok(())
+                    });
                 if result.is_err() {
-                    app.state::<AnalysisController>().abort_shutdown();
-                    app.state::<capture_test::CaptureTests>().abort_exit()?;
-                    if expected.as_ref().is_none_or(|e| {
-                        app.state::<ImportController>()
-                            .snapshot()
-                            .is_ok_and(|s| s.token == e.import_token)
-                    }) {
-                        ImportController::abort_shutdown(&app);
-                    }
-                    if expected.as_ref().is_none_or(|e| {
-                        app.state::<DataController>()
-                            .snapshot()
-                            .is_ok_and(|s| s.token == e.data_token)
-                    }) {
-                        DataController::abort_shutdown(&app);
-                    }
-                    let _ = AnalysisController::kick(&app);
+                    abort_exit(&app, expected.as_ref())?;
                 }
                 #[cfg(target_os = "macos")]
                 if result.is_ok() && updating {
                     if let Err(error) = app_updates::macos::install(&app) {
-                        app.state::<AnalysisController>().abort_shutdown();
-                        app.state::<capture_test::CaptureTests>().abort_exit()?;
-                        ImportController::abort_shutdown(&app);
-                        DataController::abort_shutdown(&app);
-                        let _ = AnalysisController::kick(&app);
+                        abort_exit(&app, None)?;
                         return Err(error);
                     }
                 }
@@ -216,6 +176,78 @@ pub(crate) async fn finish_main_close(
     result.map_err(|message| mon_contracts::AppError::from_command("finish_main_close", message))
 }
 
+/// 終了で止める対象。足すときは `EXIT_TARGETS` の1行と、止める・取りやめるの2つを書く。
+struct ExitTarget {
+    stop: fn(&AppHandle, bool, Option<&Expected>) -> Result<(), String>,
+    abort: fn(&AppHandle, Option<&Expected>) -> Result<(), String>,
+}
+type Expected = application_close::CloseExpectations;
+
+/// 止める順。取りやめる順はこの逆。
+const EXIT_TARGETS: [ExitTarget; 4] = [
+    ExitTarget {
+        stop: |app, salvaging, expected| match expected {
+            Some(e) if salvaging => DataController::seal_salvage_exit(app, &e.data_token),
+            Some(e) => DataController::shutdown_checked(app, &e.data_token),
+            None => DataController::shutdown(app),
+        },
+        // 確認した後に始まった別の操作は、取りやめない。
+        abort: |app, expected| {
+            if expected.is_none_or(|e| {
+                app.state::<DataController>()
+                    .snapshot()
+                    .is_ok_and(|s| s.token == e.data_token)
+            }) {
+                DataController::abort_shutdown(app);
+            }
+            Ok(())
+        },
+    },
+    ExitTarget {
+        stop: |app, salvaging, expected| match expected {
+            Some(e) if salvaging => ImportController::seal_salvage_exit(app, &e.import_token),
+            Some(e) => ImportController::shutdown_checked(app, &e.import_token),
+            None => ImportController::shutdown(app),
+        },
+        abort: |app, expected| {
+            if expected.is_none_or(|e| {
+                app.state::<ImportController>()
+                    .snapshot()
+                    .is_ok_and(|s| s.token == e.import_token)
+            }) {
+                ImportController::abort_shutdown(app);
+            }
+            Ok(())
+        },
+    },
+    // 録音前テストは、録音の遷移の中で受付を閉じ終えている。
+    ExitTarget {
+        stop: |_, _, _| Ok(()),
+        abort: |app, _| app.state::<capture_test::CaptureTests>().abort_exit(),
+    },
+    ExitTarget {
+        stop: |app, salvaging, _| {
+            if salvaging {
+                AnalysisController::shutdown_for_salvage(app)
+            } else {
+                AnalysisController::shutdown(app)
+            }
+        },
+        abort: |app, _| {
+            app.state::<AnalysisController>().abort_shutdown();
+            Ok(())
+        },
+    },
+];
+
+fn abort_exit(app: &AppHandle, expected: Option<&Expected>) -> Result<(), String> {
+    for target in EXIT_TARGETS.iter().rev() {
+        (target.abort)(app, expected)?;
+    }
+    let _ = AnalysisController::kick(app);
+    Ok(())
+}
+
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ApplicationCloseActivity {
@@ -229,7 +261,6 @@ pub(crate) fn get_application_close_activity(
     window: WebviewWindow,
 ) -> Result<ApplicationCloseActivity, mon_contracts::AppError> {
     let result: Result<ApplicationCloseActivity, String> = (|| {
-        require_main_window(&window, "終了状態はメイン画面から確認してください")?;
         let (analysis_busy, model_preparation_busy) =
             window.state::<AnalysisController>().close_activity()?;
         Ok(ApplicationCloseActivity {

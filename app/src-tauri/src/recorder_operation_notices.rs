@@ -112,25 +112,14 @@ impl Notices {
         })
     }
 }
-fn can_read(label: &str) -> bool {
-    matches!(label, "main" | "recorder" | "recording-confirmation")
-}
 fn can_publish(label: &str, source: Source) -> bool {
     label == "recorder" || (label == "recording-confirmation" && source == Source::Confirmation)
-}
-fn can_dismiss(label: &str) -> bool {
-    label == "main"
 }
 #[tauri::command]
 pub fn get_recorder_operation_notices(
     window: WebviewWindow,
 ) -> Result<Snapshot, mon_contracts::AppError> {
-    let result: Result<Snapshot, String> = (|| {
-        if !can_read(window.label()) {
-            return Err("録音の操作画面から通知を確認してください".into());
-        }
-        Ok(window.state::<Notices>().snapshot())
-    })();
+    let result: Result<Snapshot, String> = Ok(window.state::<Notices>().snapshot());
     result.map_err(|message| {
         mon_contracts::AppError::from_command("get_recorder_operation_notices", message)
     })
@@ -167,9 +156,6 @@ pub fn dismiss_recorder_operation_notice(
     event_id: String,
 ) -> Result<Snapshot, mon_contracts::AppError> {
     let result: Result<Snapshot, String> = (|| {
-        if !can_dismiss(window.label()) {
-            return Err("メイン画面の通知から閉じてください".into());
-        }
         let value = window
             .state::<Notices>()
             .dismiss(source, expected_revision, &event_id)?;
@@ -238,11 +224,16 @@ mod tests {
             n.update(s, 0, Some(s.key().into())).unwrap();
         }
         assert_eq!(n.snapshot().entries.len(), 2);
+        let permits = |command: &str, label: &str| {
+            mon_contracts::command_policy(command)
+                .unwrap()
+                .permits(label)
+        };
         for label in ["main", "recorder", "recording-confirmation"] {
-            assert!(can_read(label));
+            assert!(permits("get_recorder_operation_notices", label));
         }
         for label in ["unknown", ""] {
-            assert!(!can_read(label));
+            assert!(!permits("get_recorder_operation_notices", label));
         }
         for label in ["main", "recorder", "recording-confirmation", "unknown"] {
             for source in SOURCES {
@@ -252,7 +243,10 @@ mod tests {
                         || (label == "recording-confirmation" && source == Source::Confirmation)
                 );
             }
-            assert_eq!(can_dismiss(label), label == "main");
+            assert_eq!(
+                permits("dismiss_recorder_operation_notice", label),
+                label == "main"
+            );
         }
     }
     #[test]
