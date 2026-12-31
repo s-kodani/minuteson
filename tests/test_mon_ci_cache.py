@@ -2,6 +2,7 @@ import ast
 import importlib.util
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 import unittest
 
@@ -32,6 +33,10 @@ class NativeCacheTests(unittest.TestCase):
         # Follow the imports and path literals of the tools that build and reuse it,
         # and the module files of the helper they compile.
         definition = cache.COMPONENTS['windows-runtime']
+        # Build outputs exist only after a local build, so ask Git instead of the disk.
+        listed = subprocess.run(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'],
+                                cwd=ROOT, check=True, capture_output=True).stdout.decode('utf8').split('\0')
+        repository = {str(path) for name in listed if name for path in (Path(name), *Path(name).parents)}
         modules, references = set(), set()
         pending = ['tools/mon_windows_runtime.py', 'tools/mon_windows_runtime_cache.py']
         while pending:
@@ -48,7 +53,7 @@ class NativeCacheTests(unittest.TestCase):
                     imported = [node.value[:-3]] if re.fullmatch(r'mon_\w+\.py', node.value) else []
                     # .github paths name the workflows the verifier trusts; they are not compiler inputs.
                     if '/' in node.value and not node.value.startswith(('/', '.cache', 'output', '.github')) \
-                            and not Path(node.value).is_absolute() and (ROOT / node.value).exists():
+                            and str(Path(node.value)) in repository:
                         references.add(node.value)
                 else:
                     continue
