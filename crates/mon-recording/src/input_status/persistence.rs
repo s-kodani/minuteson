@@ -101,6 +101,8 @@ fn bytes(
     let reopened = mon_media::input_levels::open_capture_file_at(directory, name)?;
     let after = mon_native::fs::state(&reopened).map_err(|e| e.to_string())?;
     // 所有者は開いた時点で確かめる。Windows の比較は実体とリンク数まで。
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
     if before.uid() != mon_native::fs::current_owner()? {
         return Err("入力履歴診断の実体または所有が不正です".into());
     }
@@ -112,8 +114,6 @@ fn bytes(
         {
             return Err("入力履歴診断が読込み中に変更されました".into());
         }
-        #[cfg(unix)]
-        use std::os::unix::fs::MetadataExt;
         #[cfg(unix)]
         if m.uid() != before.uid() {
             return Err("入力履歴診断の実体または所有が不正です".into());
