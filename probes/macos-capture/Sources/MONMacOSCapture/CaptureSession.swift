@@ -370,6 +370,7 @@ enum CaptureSession {
         }
         let deadline = ContinuousClock.now.advanced(by: .seconds(duration))
         while ContinuousClock.now < deadline {
+          if !options.usesStandaloneTapProbe { system.maintain() }
           try mic.snapshot().requireWritable()
           try (options.usesStandaloneTapProbe ? tap.snapshot() : system.snapshot())
             .requireWritable()

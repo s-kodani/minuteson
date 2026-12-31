@@ -98,7 +98,7 @@ private final class SilentMicrophoneEngine: MicrophoneCaptureEngine, @unchecked 
   private var objectID: AudioObjectID?
   private var observer: (@Sendable () -> Void)?
   private var tap: (@Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void)?
-  private var starts = 0, stops = 0, removals = 0, verifies = 0
+  private var starts = 0, stops = 0, removals = 0, verifies = 0, runningReads = 0
   private var inNotification = false, controlInNotification = false
   private var proofPending = false
   var onPrepare: (@Sendable (SilentMicrophoneEngine) -> Void)?
@@ -107,7 +107,13 @@ private final class SilentMicrophoneEngine: MicrophoneCaptureEngine, @unchecked 
   var onVerify: (@Sendable (SilentMicrophoneEngine, Int) -> Void)?
   var onStop: (@Sendable () throws -> Void)?
   var inputFormat: AVAudioFormat { lock.withLock { format } }
-  var isRunning: Bool { lock.withLock { running } }
+  var isRunning: Bool {
+    lock.withLock {
+      runningReads += 1
+      return running
+    }
+  }
+  var runningReadCount: Int { lock.withLock { runningReads } }
   var startCount: Int { lock.withLock { starts } }
   var stopCount: Int { lock.withLock { stops } }
   var removalCount: Int { lock.withLock { removals } }
@@ -281,6 +287,92 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
       try XCTUnwrap(recorder.snapshot().microphoneRecovery?.sourceEpoch), originalEpoch)
     XCTAssertEqual(
       try AVAudioFile(forReading: dir.appendingPathComponent("microphone.caf")).length, 960)
+  }
+
+  private final class SilentAutomaticChoice: @unchecked Sendable {
+    private let lock = NSLock()
+    private var uid = "first"
+    private var evaluations = 0
+    func use(_ uid: String) { lock.withLock { self.uid = uid } }
+    var count: Int { lock.withLock { evaluations } }
+    func choose(_ devices: [CaptureInputDevice]) throws -> InputDevices.AutomaticChoice {
+      let uid = lock.withLock {
+        evaluations += 1
+        return self.uid
+      }
+      return InputDevices.AutomaticChoice(
+        device: try InputDevices.choose(uid, from: devices), source: .application)
+    }
+  }
+
+  func testAutomaticChoiceAndDeviceProofRunAboutOncePerSecondAndStillFollowASwitch() async throws {
+    let dir = try directory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let old = SilentMicrophoneEngine()
+    let next = SilentMicrophoneEngine()
+    let catalog = StartupDeviceCatalog()
+    let choice = SilentAutomaticChoice()
+    let factory = StartupFactory([old, next])
+    let control = StartupControlClock()
+    let time = StartupClock()
+    let recorder = MicrophoneRecorder(
+      outputURL: dir.appendingPathComponent("microphone.caf"), clock: try time.domain(),
+      microphoneUID: nil, controlNow: control.read, makeEngine: factory.make,
+      devices: catalog.read, permission: { .authorized }, automaticChoice: choice.choose)
+    defer { recorder.stop() }
+    try await recorder.start()
+    control.settle(recorder)
+    try old.emit(host: 1_000_000_000)
+    let evaluations = choice.count
+    // 制御ループ（maintain）の中の読み取りだけを数える。
+    var verifications = 0
+    var runningReads = 0
+    // 3 秒ぶんの制御ループ。PCM は届き続ける。
+    for index in 1...30 {
+      control.advance()
+      let verified = old.verificationCount
+      let read = old.runningReadCount
+      recorder.maintain()
+      verifications += old.verificationCount - verified
+      runningReads += old.runningReadCount - read
+      let host = Int64(1_000_000_000 + index * 10_000_000)
+      time.set(host)
+      try old.emit(sampleTime: Int64(index * 480), host: UInt64(host))
+    }
+    XCTAssertLessThanOrEqual(choice.count - evaluations, 3, "process enumeration")
+    XCTAssertLessThanOrEqual(verifications, 3, "device property reads")
+    XCTAssertLessThanOrEqual(runningReads, 3, "running state reads")
+    XCTAssertEqual(factory.calls, 1)
+
+    // 会議アプリが使うマイクの切り替えには、最大 1 秒で追従する。
+    choice.use("second")
+    for _ in 0..<10 where recorder.deviceUID == "first" {
+      control.advance()
+      recorder.maintain()
+    }
+    XCTAssertEqual(recorder.deviceUID, "second")
+    XCTAssertEqual(factory.calls, 2)
+  }
+
+  func testInputChangeWithoutANotificationIsFoundWithinOneSecond() async throws {
+    let dir = try directory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let old = SilentMicrophoneEngine()
+    let next = SilentMicrophoneEngine()
+    let control = StartupControlClock()
+    let time = StartupClock()
+    let factory = StartupFactory([old, next])
+    let recorder = recorder(dir, old, clock: try time.domain(), factory: factory, control: control)
+    defer { recorder.stop() }
+    try await recorder.start()
+    control.settle(recorder)
+    try old.emit(host: 1_000_000_000)
+    recorder.maintain()
+    old.setFormat(AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1)!)
+    control.advance(1000)
+    recorder.maintain()
+    XCTAssertEqual(factory.calls, 2)
+    XCTAssertFalse(old.isRunning)
   }
 
   func testInvalidMicrophonePCMReacquiresWithoutPoisoningWriterOrAcceptingOldCallbacks()

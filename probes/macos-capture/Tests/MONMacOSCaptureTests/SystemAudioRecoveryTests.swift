@@ -108,9 +108,12 @@ private final class SilentSystemSource: SystemCaptureStream, @unchecked Sendable
 private final class SilentApplicationIdentity: @unchecked Sendable {
   private let lock = NSLock()
   private var current: CaptureApplicationIdentity
+  private var confirmations = 0
   init(_ identity: CaptureApplicationIdentity) { current = identity }
+  var count: Int { lock.withLock { confirmations } }
   func set(_ identity: CaptureApplicationIdentity) { lock.withLock { current = identity } }
   func require(_ identity: CaptureApplicationIdentity) throws {
+    lock.withLock { confirmations += 1 }
     guard lock.withLock({ current == identity }) else {
       throw ProbeError.capture("synthetic PID reuse")
     }
@@ -883,6 +886,41 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     } catch {}
     XCTAssertEqual(
       try AVAudioFile(forReading: directory.appendingPathComponent("system.caf")).length, 480)
+  }
+
+  func testPacketsDoNotReconfirmTheApplicationAndTheControlLoopRejectsAnExitedOne() async throws {
+    for retries in [true, false] {
+      let directory = try directory()
+      defer { try? FileManager.default.removeItem(at: directory) }
+      let source = SilentSystemSource()
+      let factory = SilentSystemFactory([source])
+      let time = SystemTestTime()
+      let application = SilentApplicationIdentity(identity)
+      let recorder = try recorder(
+        directory, factory, time, retries: retries, requireIdentity: application.require)
+      try await recorder.start(targetPID: identity.pid, applicationIdentity: identity)
+      let confirmations = application.count
+      for index in 0..<50 {
+        recorder.receive(
+          from: source, sampleBuffer: try sample(),
+          observation: .timestamp(1_000_000_000 + Int64(index) * 10_000_000))
+      }
+      XCTAssertEqual(application.count, confirmations, "no identity lookup on the packet path")
+      try await wait { recorder.readyForPCM }
+      XCTAssertEqual(recorder.snapshot().frames, 50 * 480)
+      application.set(
+        CaptureApplicationIdentity(
+          pid: identity.pid, bundleIdentifier: identity.bundleIdentifier,
+          launchTimeUs: identity.launchTimeUs + 1))
+      recorder.maintain()
+      recorder.receive(
+        from: source, sampleBuffer: try sample(value: 9), observation: .timestamp(1_500_000_000))
+      XCTAssertEqual(recorder.snapshot().frames, 50 * 480, "retries: \(retries)")
+      XCTAssertEqual(recorder.snapshot().systemRecovery?.reason, "application_unavailable")
+      // 再取得しない録音は、従来どおり失敗として残す。
+      XCTAssertEqual(recorder.snapshot().captureFailure != nil, !retries)
+      do { try await recorder.stop() } catch {}
+    }
   }
 
   func testStopDrainsFinalPartialPacketButRejectsSubsequentSamples() async throws {

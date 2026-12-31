@@ -36,6 +36,17 @@ final class MicrophoneRecorder: @unchecked Sendable {
   }
   private var pcmFlow: PCMFlow?
   static let pcmTimeout: Duration = .seconds(3)
+  /// 通知されない変化（会議アプリが使うマイクの切り替え・通知の取りこぼし）を確かめる間隔。
+  /// Windows のマイクの再判定と同じ共通の値。
+  static let recheckInterval: Duration = .nanoseconds(CaptureCore.retryNanoseconds)
+  private struct AutomaticCheck {
+    let devices: [CaptureInputDevice]
+    let at: ContinuousClock.Instant
+    let result: Result<InputDevices.AutomaticChoice, any Error>
+  }
+  private var automaticCheck: AutomaticCheck?
+  /// 使用中の入力を最後に HAL で確かめた時点の、構成の通知の版。
+  private var provenInput: (revision: UInt64, at: ContinuousClock.Instant)?
   private let outputURL: URL
   private let lock = NSLock()
   private var file: AVAudioFile?
@@ -53,6 +64,8 @@ final class MicrophoneRecorder: @unchecked Sendable {
   private let processFamily: CaptureProcessFamily?
   private let inputEventObserver: InputEventJournal.Observer?
   private let makeEngine: @Sendable () throws -> any MicrophoneCaptureEngine
+  private let chooseAutomatically:
+    @Sendable ([CaptureInputDevice]) throws -> InputDevices.AutomaticChoice
   private let devices: @Sendable () throws -> CaptureInputDevices
   private let permission: @Sendable () -> AVAuthorizationStatus
   /// 制御ループの heartbeat（`maintain`）が読む権限。開始時の確認とは別に、保持した値を使える。
@@ -91,7 +104,9 @@ final class MicrophoneRecorder: @unchecked Sendable {
     requestPermission: @escaping @Sendable () async -> Bool = {
       await AVCaptureDevice.requestAccess(for: .audio)
     },
-    heartbeatPermission: (@Sendable () -> AVAuthorizationStatus)? = nil
+    heartbeatPermission: (@Sendable () -> AVAuthorizationStatus)? = nil,
+    automaticChoice: (@Sendable ([CaptureInputDevice]) throws -> InputDevices.AutomaticChoice)? =
+      nil
   ) {
     self.outputURL = outputURL
     self.clock = clock
@@ -110,6 +125,11 @@ final class MicrophoneRecorder: @unchecked Sendable {
     self.permission = permission
     self.requestPermission = requestPermission
     self.heartbeatPermission = heartbeatPermission ?? permission
+    self.chooseAutomatically =
+      automaticChoice ?? {
+        try InputDevices.automaticChoice(
+          from: $0, application: applicationIdentity, processFamily: processFamily)
+      }
     stats.clockCapacity = rawSegments == nil ? 1024 : CapturedClockMap.maximumTrackSegments
   }
 
@@ -133,11 +153,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
     let selected: CaptureInputDevice
     do {
       let available = try devices().devices
-      let automatic =
-        try requestedUID == nil
-        ? InputDevices.automaticChoice(
-          from: available, application: applicationIdentity,
-          processFamily: processFamily) : nil
+      let automatic = try requestedUID == nil ? automaticDevice(from: available) : nil
       selected = try automatic?.device ?? InputDevices.choose(requestedUID, from: available)
       try lock.withLock {
         guard !stopped, !initialPreparationCancelled, mayContinue() else {
@@ -237,6 +253,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
       mayContinue()
     else { throw ProbeError.capture("microphone selection is not active") }
     requestedUID = uid
+    automaticCheck = nil
     if uid != nil { lock.withLock { automaticSource = nil } }
   }
 
@@ -270,6 +287,22 @@ final class MicrophoneRecorder: @unchecked Sendable {
         mode: requestedUID == nil ? "automatic" : "fixed", deviceUID: deviceUID,
         source: source, fallbackReason: fallbackReason)
     }
+  }
+
+  /// 全プロセスの列挙を伴うため、機器一覧（HAL の通知で作り直される）が変わらない間は
+  /// `recheckInterval` まで前の判定を使う。呼ぶのは開始処理と制御ループだけ。
+  private func automaticDevice(from devices: [CaptureInputDevice]) throws
+    -> InputDevices.AutomaticChoice
+  {
+    let now = controlNow()
+    if let last = automaticCheck, last.devices == devices,
+      now < last.at.advanced(by: Self.recheckInterval)
+    {
+      return try last.result.get()
+    }
+    let result = Result { try chooseAutomatically(devices) }
+    automaticCheck = AutomaticCheck(devices: devices, at: now, result: result)
+    return try result.get()
   }
 
   private func configure(_ selected: CaptureInputDevice) throws {
@@ -326,6 +359,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
       selectedDeviceID = selected.objectID
       configurationChanged = false
       configurationRevision = 0
+      provenInput = nil
     }
     engine.observeConfiguration { [weak self] in
       // Apple's callback runs on an internal queue. Never stop, rebuild or
@@ -818,6 +852,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
     normalPreparation = nil
     normalAdmission = nil
     pcmFlow = nil
+    provenInput = nil
     stats.inputLevel.invalidate()
   }
 
@@ -852,11 +887,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
       // recover, but this heartbeat must never request OS permission.
       do {
         let available = try devices().devices
-        let automatic =
-          try requestedUID == nil
-          ? InputDevices.automaticChoice(
-            from: available, application: applicationIdentity,
-            processFamily: processFamily) : nil
+        let automatic = try requestedUID == nil ? automaticDevice(from: available) : nil
         let selected = try automatic?.device ?? InputDevices.choose(requestedUID, from: available)
         try lock.withLock {
           guard !stopped, !initialPreparationCancelled, recovery != nil else {
@@ -886,11 +917,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
     }
     let desired: CaptureInputDevice
     do {
-      let automatic =
-        try requestedUID == nil
-        ? InputDevices.automaticChoice(
-          from: report.devices, application: applicationIdentity, processFamily: processFamily)
-        : nil
+      let automatic = try requestedUID == nil ? automaticDevice(from: report.devices) : nil
       desired = try automatic?.device ?? InputDevices.choose(requestedUID, from: report.devices)
       lock.withLock { automaticSource = automatic?.source }
     } catch {
@@ -962,6 +989,16 @@ final class MicrophoneRecorder: @unchecked Sendable {
       (recovery?.status.state == "connected" || normalAdmission != nil)
         && selectedDeviceID == selected.objectID
     }
+    let now = controlNow()
+    if healthy {
+      // 停止・機器・形式の変化は構成の通知で版が進む。版が同じ間は HAL を読み直さない。
+      let unchanged = lock.withLock {
+        provenInput.map {
+          $0.revision == configurationRevision && now < $0.at.advanced(by: Self.recheckInterval)
+        } ?? false
+      }
+      if unchanged { return }
+    }
     if healthy, let engine, engine.isRunning {
       do {
         let proof = try lock.withLock {
@@ -990,6 +1027,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
             configurationRevision == proof.2
           {
             configurationChanged = false
+            provenInput = (proof.2, now)
           }
         }
         return
@@ -1008,9 +1046,12 @@ final class MicrophoneRecorder: @unchecked Sendable {
     guard engine == nil,
       lock.withLock({ (try? stats.requireWritable(raw: rawSegments?.snapshot())) != nil })
     else { return }
-    let now = controlNow()
     guard lock.withLock({ inputRetry.permits(retryNow()) }) else { return }
-    if let lastRecoveryAttempt, now < lastRecoveryAttempt.advanced(by: .seconds(1)) { return }
+    if let lastRecoveryAttempt,
+      now < lastRecoveryAttempt.advanced(by: .nanoseconds(CaptureCore.retryNanoseconds))
+    {
+      return
+    }
     lastRecoveryAttempt = now
     do { try configure(selected) } catch RebindError.formatChanged {
       reportPreparationFailure(RebindError.formatChanged, stage: "recovery")

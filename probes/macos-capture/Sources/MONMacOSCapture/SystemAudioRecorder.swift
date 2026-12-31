@@ -287,8 +287,10 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
     }
   }
 
+  /// 対象アプリの終了と PID の再利用は、ここ（制御ループ）とタップの監視で確かめる。
+  /// 音声パケットの経路は、その結果の回復状態だけを読む。
   func maintain() {
-    guard retries, mayContinue(),
+    guard mayContinue(),
       lock.withLock({
         !stopping && clockRecoveryRequest == nil && pcm.stats.captureFailure == nil
       })
@@ -298,9 +300,13 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
         lock.withLock {
           recovery?.interrupt("application_unavailable", unavailable: true)
           pcm.invalidateLevels()
+          if !retries, testWindow == nil || testWindow?.accepting == true {
+            pcm.recordFailure(error)
+          }
         }
       }
     }
+    guard retries else { return }
     guard let now = now() else { return }
     lock.withLock {
       guard !stopping, let policy = recovery else { return }
@@ -627,16 +633,6 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
         throw CaptureInputFault.invalidPCM
       }
       if let testWindow, !testWindow.accepting { return }
-      if let identity = applicationIdentity {
-        do { try requireIdentity(identity) } catch {
-          recovery?.interrupt("application_unavailable", unavailable: true)
-          pcm.invalidateLevels()
-          if !retries, testWindow == nil || testWindow?.accepting == true {
-            pcm.recordFailure(error)
-          }
-          return
-        }
-      }
       var sampleBuffer = sampleBuffer
       var testObservation: CaptureClockObservation?
       if let testWindow {
