@@ -486,12 +486,8 @@ pub fn enqueue_cancellable(
         return Err("解析プロファイルが不正です".into());
     }
     if let Err(error) = engine.verify(cancelled) {
-        if engine.backend.as_ref().is_some_and(|backend| {
-            matches!(
-                backend.id.as_str(),
-                asr::TRANSDUCER | asr::SENSE_VOICE | asr::NEMO_TRANSDUCER
-            )
-        }) && engine.vad_options.unwrap_or_default().enabled
+        if mon_models::engine::asr::BuiltIn::for_config(&engine).is_ok()
+            && engine.vad_options.unwrap_or_default().enabled
             && engine
                 .vad_model
                 .as_ref()

@@ -156,11 +156,7 @@ fn validate_backend(manifest: &PackageManifest) -> Result<(), String> {
         .backend
         .as_ref()
         .ok_or("ASRバックエンドがありません")?;
-    let slots = match backend.id.as_str() {
-        TRANSDUCER | NEMO_TRANSDUCER => TRANSDUCER_SLOTS,
-        SENSE_VOICE => SENSE_VOICE_SLOTS,
-        _ => return Err("未対応の文字起こしバックエンドです".into()),
-    };
+    let slots = crate::engine::asr::descriptor(&backend.id)?.slots;
     if backend.files.keys().map(String::as_str).collect::<Vec<_>>() != slots {
         return Err("ASRモデルの必要ファイルが一致しません".into());
     }
