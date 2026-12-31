@@ -2,6 +2,7 @@ use crate::native_fs::Metadata;
 pub use crate::pcm::PcmFormat;
 use crate::pcm::{decode_frames, read_caf_format, wav_format};
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
@@ -23,10 +24,11 @@ pub struct VerifiedAudio {
     flac: Option<flac::FlacAudio>,
 }
 
-// Keep only the last WAV's proof. No descriptor, samples or durable state are
-// retained. A new file identity, length or modification time requires a new full hash.
+// Remember each verified WAV's hash and file stamp while the app runs. No descriptor,
+// samples or durable state are retained. A new file identity, length or modification
+// time requires a new full hash.
 #[derive(Default)]
-pub struct PlaybackWavCache(Mutex<Option<(String, String)>>);
+pub struct PlaybackWavCache(Mutex<HashSet<(String, String)>>);
 
 impl PlaybackWavCache {
     pub fn open(
@@ -42,11 +44,8 @@ impl PlaybackWavCache {
             return Err("音声ファイルのサイズが保存時と一致しません".into());
         }
         let identity = reuse::stamp(&before);
-        let hit = self.0.lock().is_ok_and(|proof| {
-            proof
-                .as_ref()
-                .is_some_and(|(verified_hash, stamp)| verified_hash == hash && *stamp == identity)
-        });
+        let proof = (hash.to_owned(), identity.clone());
+        let hit = self.0.lock().is_ok_and(|proofs| proofs.contains(&proof));
         let audio = if hit {
             if cancelled() {
                 return Err("音声ファイルの照合を中断しました".into());
@@ -71,8 +70,8 @@ impl PlaybackWavCache {
         }
         audio.check_unchanged()?;
         if !hit {
-            if let Ok(mut proof) = self.0.lock() {
-                *proof = Some((hash.to_owned(), audio.identity.clone()));
+            if let Ok(mut proofs) = self.0.lock() {
+                proofs.insert((proof.0, audio.identity.clone()));
             }
         }
         Ok(audio)
@@ -583,5 +582,48 @@ mod tests {
         other.push(0);
         std::fs::write(&path, other).unwrap();
         assert!(audio.check_unchanged().is_err());
+    }
+
+    #[test]
+    fn playback_remembers_every_verified_wav_until_it_changes() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = PlaybackWavCache::default();
+        let recordings = [1_i16, 2].map(|sample| {
+            let mut bytes = crate::wave::header(100).unwrap();
+            bytes.extend(sample.to_le_bytes().repeat(100));
+            let path = root.path().join(format!("{sample}.wav"));
+            std::fs::write(&path, &bytes).unwrap();
+            (path, bytes)
+        });
+        // 照合が取り消しを確かめた回数。中身を読み直すと1回より多くなる。
+        let open = |index: usize| {
+            let (path, bytes) = &recordings[index];
+            let checks = std::cell::Cell::new(0);
+            cache
+                .open(
+                    path,
+                    bytes.len() as u64,
+                    &mon_core::hash::sha256_hex(bytes),
+                    &|| {
+                        checks.set(checks.get() + 1);
+                        false
+                    },
+                )
+                .map(|_| checks.get())
+        };
+        assert!(open(0).unwrap() > 1);
+        assert!(open(1).unwrap() > 1);
+        for index in [0, 1, 0] {
+            assert_eq!(open(index).unwrap(), 1);
+        }
+        // 同じ長さの別の中身に差し替えた録音は、次の再生の前に見つける。
+        let (path, bytes) = &recordings[0];
+        let mut replaced = bytes.clone();
+        *replaced.last_mut().unwrap() ^= 1;
+        mon_native::test_support::rewrite_with_distinct_modified(path, || {
+            std::fs::write(path, &replaced).unwrap()
+        });
+        assert!(open(0).unwrap_err().contains("ハッシュ"));
+        assert_eq!(open(1).unwrap(), 1);
     }
 }

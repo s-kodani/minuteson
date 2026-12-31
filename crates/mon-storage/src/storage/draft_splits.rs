@@ -47,9 +47,6 @@ impl Storage {
                 |r| r.get(0),
             )
             .map_err(|e| e.to_string())?;
-        if super::revisions::analysis_content_hash(&tx, &request.analysis_id)? != hash {
-            return Err("解析版の内容が変更されています".into());
-        }
         let mut view = super::analysis::read_analysis_content(
             &tx,
             &request.meeting_id,
@@ -284,6 +281,34 @@ mod tests {
             drop(guard);
             assert!(preparations.claim(&id).is_err());
         }
+    }
+    #[test]
+    fn playback_from_a_split_utterance_does_not_hash_the_whole_transcript() {
+        use super::super::revisions::content_hashes;
+        let root = tempfile::tempdir().unwrap();
+        let storage = Storage::open(root.path().into()).unwrap();
+        let (meeting, analysis, _) = fixture(&storage);
+        let (draft, p) = payload(&storage, &meeting);
+        let part = p.utterance_splits[0].parts[0].clone();
+        let saved = storage.save_transcript_draft(&draft.id, 0, p).unwrap();
+        let view = storage.load_current_analysis(&meeting).unwrap().unwrap();
+        let mut request = DraftUtteranceAudioRequest {
+            meeting_id: meeting,
+            analysis_id: analysis,
+            expected_content_hash: view.content_hash,
+            expected_draft: DraftStamp {
+                id: saved.id,
+                lock_version: saved.lock_version,
+            },
+            utterance_id: part.id,
+            expected_start_us: part.start_us,
+            expected_end_us: part.end_us,
+        };
+        let before = content_hashes();
+        storage.prepare_draft_utterance_audio(&request).unwrap();
+        request.expected_content_hash = "0".repeat(64);
+        assert!(storage.prepare_draft_utterance_audio(&request).is_err());
+        assert_eq!(content_hashes(), before);
     }
     fn payload(storage: &Storage, meeting: &str) -> (TranscriptDraft, TranscriptDraftPayload) {
         let view = storage.load_current_analysis(meeting).unwrap().unwrap();

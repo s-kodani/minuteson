@@ -289,3 +289,47 @@ fn changed_canonical_pcm_is_rejected_without_changing_transcript() {
         .is_err());
     assert_eq!(storage.load_current_analysis(&meeting).unwrap(), before);
 }
+
+#[cfg(test)]
+#[test]
+fn playback_from_an_utterance_does_not_hash_the_whole_transcript() {
+    use crate::storage::meeting_playback::MeetingPlaybackStartReference;
+    use crate::storage::revisions::content_hashes;
+    let temp = tempfile::tempdir().unwrap();
+    let storage = Storage::open(temp.path().into()).unwrap();
+    let (meeting, analysis, utterance) = fixture(&storage);
+    let content_hash = storage
+        .load_current_analysis(&meeting)
+        .unwrap()
+        .unwrap()
+        .content_hash;
+    let request = |expected: &str, start_us| MeetingPlaybackRequest {
+        meeting_id: meeting.clone(),
+        mode: MeetingPlaybackMode::Mixed,
+        start_reference: Some(MeetingPlaybackStartReference::Utterance {
+            analysis_id: analysis.clone(),
+            utterance_id: utterance.clone(),
+            expected_content_hash: expected.into(),
+            start_us,
+            end_us: 750000,
+        }),
+    };
+    let before = content_hashes();
+    storage
+        .prepare_utterance_audio(&meeting, &analysis, &utterance)
+        .unwrap();
+    storage
+        .prepare_meeting_audio(&request(&content_hash, 250000))
+        .unwrap();
+    // 画面が見ている版のハッシュや区間と違う発言からは、再生を始めない。
+    for stale in [
+        request(&"0".repeat(64), 250000),
+        request(&content_hash, 260000),
+    ] {
+        assert_eq!(
+            storage.prepare_meeting_audio(&stale).err().unwrap(),
+            "確認した発言と再生開始位置が一致しません"
+        );
+    }
+    assert_eq!(content_hashes(), before);
+}
