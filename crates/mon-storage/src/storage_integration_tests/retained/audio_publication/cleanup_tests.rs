@@ -397,3 +397,162 @@ fn native_partial_plan_admits_track_with_only_unclaimed_crash_parts() {
     assert!(root.path.join(".final-flac.lock").exists());
     assert!(wav(&storage, &meeting).is_file());
 }
+
+/// DB へ登録したが、元の音声を消す前に止まった状態。
+fn committed_but_not_cleaned() -> (tempfile::TempDir, Storage, String, Vec<PathBuf>) {
+    let (temp, storage, meeting, originals) = tests::fixture();
+    let owner = storage.begin_meeting_work(&meeting, "job", None).unwrap();
+    assert!(storage
+        .publish_single_wav(&meeting, &|| false, &|_, _| {})
+        .is_err());
+    drop(owner);
+    assert!(originals.iter().all(|p| p.exists()));
+    (temp, storage, meeting, originals)
+}
+fn set_modified(path: &Path, time: std::time::SystemTime) {
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(time))
+        .unwrap();
+}
+fn modified(path: &Path) -> std::time::SystemTime {
+    std::fs::metadata(path).unwrap().modified().unwrap()
+}
+fn later(path: &Path) -> std::time::SystemTime {
+    modified(path) + std::time::Duration::from_secs(10)
+}
+fn resume(storage: &Storage, meeting: &str) -> Result<(), String> {
+    storage.publish_single_wav(meeting, &|| false, &|_, _| panic!("must reuse WAV"))
+}
+/// 正式音声の大きさと、再開で読んだ量。
+fn resumed_reads(storage: &Storage, meeting: &str) -> (u64, u64) {
+    let joined = std::fs::metadata(wav(storage, meeting)).unwrap().len();
+    let _observations = crate::operation_observation::Scope::enter("recording_save", |_| {});
+    resume(storage, meeting).unwrap();
+    (joined, crate::operation_observation::measurements().0)
+}
+fn ledger(storage: &Storage) -> Vec<serde_json::Value> {
+    let text: String = storage
+        .connection
+        .lock()
+        .unwrap()
+        .query_row("SELECT cleanup_json FROM meeting_audio_commits", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    serde_json::from_str(&text).unwrap()
+}
+/// 更新日時の項目がない、以前の版の台帳にする。
+fn forget_modified(storage: &Storage) {
+    let mut entries = ledger(storage);
+    for entry in &mut entries {
+        assert!(entry.as_object_mut().unwrap().remove("modified").is_some());
+    }
+    storage
+        .connection
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE meeting_audio_commits SET cleanup_json=?1",
+            [serde_json::to_string(&entries).unwrap()],
+        )
+        .unwrap();
+}
+
+#[test]
+fn unchanged_originals_are_removed_without_being_read_again() {
+    let (_temp, storage, meeting, originals) = committed_but_not_cleaned();
+    let (joined, read) = resumed_reads(&storage, &meeting);
+    assert_eq!(read, joined);
+    assert!(originals.iter().all(|p| !p.exists()));
+}
+
+#[test]
+fn a_modification_time_change_alone_is_checked_by_content_and_cleaned() {
+    let (_temp, storage, meeting, originals) = committed_but_not_cleaned();
+    set_modified(&originals[0], later(&originals[0]));
+    let changed = std::fs::metadata(&originals[0]).unwrap().len();
+    let (joined, read) = resumed_reads(&storage, &meeting);
+    assert_eq!(read, joined + changed);
+    assert!(originals.iter().all(|p| !p.exists()));
+}
+
+#[test]
+fn changed_content_or_size_keeps_the_originals() {
+    for change in ["content", "size"] {
+        let (_temp, storage, meeting, originals) = committed_but_not_cleaned();
+        let time = modified(&originals[0]);
+        let next = later(&originals[0]);
+        let mut bytes = std::fs::read(&originals[0]).unwrap();
+        if change == "content" {
+            *bytes.last_mut().unwrap() ^= 0xff;
+        } else {
+            bytes.push(0);
+        }
+        std::fs::write(&originals[0], &bytes).unwrap();
+        // サイズの違いは、更新日時が同じでも削除しない。
+        set_modified(&originals[0], if change == "content" { next } else { time });
+        assert_eq!(
+            resume(&storage, &meeting).unwrap_err(),
+            "整理予定の原音声が変更されています",
+            "{change}"
+        );
+        assert_eq!(std::fs::read(&originals[0]).unwrap(), bytes, "{change}");
+    }
+}
+
+#[test]
+fn a_previous_ledger_without_modification_times_is_checked_by_content() {
+    for changed in [false, true] {
+        let (_temp, storage, meeting, originals) = committed_but_not_cleaned();
+        forget_modified(&storage);
+        if changed {
+            let time = modified(&originals[0]);
+            let mut bytes = std::fs::read(&originals[0]).unwrap();
+            *bytes.last_mut().unwrap() ^= 0xff;
+            std::fs::write(&originals[0], bytes).unwrap();
+            set_modified(&originals[0], time);
+            assert!(resume(&storage, &meeting).is_err());
+            assert!(originals[0].exists());
+        } else {
+            let sources: u64 = originals
+                .iter()
+                .map(|p| std::fs::metadata(p).unwrap().len())
+                .sum();
+            let (joined, read) = resumed_reads(&storage, &meeting);
+            assert_eq!(read, joined + sources);
+            assert!(originals.iter().all(|p| !p.exists()));
+        }
+    }
+}
+
+/// 以前の版の台帳の形。新しい項目を読み飛ばせる。
+#[test]
+fn the_new_ledger_item_is_readable_by_the_previous_shape_and_optional() {
+    #[derive(serde::Deserialize)]
+    struct Previous {
+        relative: String,
+        bytes: u64,
+        hash: String,
+        identity: crate::storage::publication_files::Identity,
+    }
+    let (_temp, storage, _meeting, originals) = committed_but_not_cleaned();
+    let entries = ledger(&storage);
+    assert_eq!(entries.len(), originals.len());
+    for entry in &entries {
+        assert!(entry["modified"].is_array());
+        assert!(entry["identity"].get("modified").is_none());
+        let previous: Previous = serde_json::from_value(entry.clone()).unwrap();
+        let mut old = entry.clone();
+        old.as_object_mut().unwrap().remove("modified");
+        let current: cleanup::RetiredAudio = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(current.modified, None);
+        assert_eq!(current.relative, previous.relative);
+        assert_eq!(current.bytes, previous.bytes);
+        assert_eq!(current.hash, previous.hash);
+        assert_eq!(current.identity, previous.identity);
+        assert_eq!(serde_json::to_value(&current).unwrap(), old);
+    }
+}

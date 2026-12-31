@@ -70,7 +70,7 @@ impl Storage {
         cancelled: &impl Fn() -> bool,
         progress: &impl Fn(u64, u64),
     ) -> Result<(), String> {
-        self.publish_wav_with_cleanup(meeting, cancelled, progress, true)
+        self.publish_wav_with_cleanup(meeting, cancelled, progress, true, None)
     }
 
     pub(super) fn publish_wav_with_cleanup(
@@ -79,6 +79,8 @@ impl Storage {
         cancelled: &impl Fn() -> bool,
         progress: &impl Fn(u64, u64),
         resume: bool,
+        // 同じ呼び出しで照合した正式音声があれば、削除前にもう一度読まない。
+        verified: Option<&dyn Fn() -> Result<RecordedAudioPlan, String>>,
     ) -> Result<(), String> {
         let _owner = self.begin_meeting_work(meeting, "audio_cleanup", None)?;
         let existing = {
@@ -126,7 +128,13 @@ impl Storage {
         }
         mon_core::observation::stage_for("import", "import_cleaning_intermediates", None, "files");
         mon_core::observation::stage_for("recording_save", "cleaning_intermediates", None, "files");
-        cleanup::finish(self, meeting, resume && existing.is_some(), cancelled)?;
+        cleanup::finish(
+            self,
+            meeting,
+            resume && existing.is_some(),
+            verified,
+            cancelled,
+        )?;
         self.clear_startup_diagnostic(meeting, "audio_recovery");
         Ok(())
     }

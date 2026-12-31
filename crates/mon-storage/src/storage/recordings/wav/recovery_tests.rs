@@ -362,3 +362,338 @@ fn same_invocation_completion_reuses_evidence_but_detects_file_changes() {
         assert!(proof.complete(&storage, &saved).unwrap());
     }
 }
+
+/// 通常の停止の保存は、録音全体を1回だけ読む。
+#[test]
+fn normal_stop_reads_the_single_generation_once() {
+    use super::receipts::test_support::{record_stopped_generation, save};
+    let root = tempfile::tempdir().unwrap();
+    let storage = Storage::open(root.path().join("store")).unwrap();
+    let capture = record_stopped_generation(&storage, 3, 16000);
+    let _observations = crate::operation_observation::Scope::enter("recording_save", |_| {});
+    assert_eq!(
+        save(&storage, &capture),
+        std::slice::from_ref(&capture.session_id)
+    );
+    assert_eq!(crate::operation_observation::measurements(), (96000, 1));
+    assert_eq!(
+        storage.recording_save_warning(&capture.session_id).unwrap(),
+        None
+    );
+    let session = load_session(&storage.connection.lock().unwrap(), &capture.session_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(session.state, "saved");
+}
+
+/// 世代が1つで照合に失敗した場合: 後半の破損は確認できた所まで保存し、
+/// 先頭からの破損は「音声がない」エラーにして、元の音声を変えない。
+#[test]
+fn a_damaged_single_generation_keeps_its_previous_outcome() {
+    use super::receipts::test_support::{record_stopped_generation, save};
+    for damaged_block in [1_usize, 0] {
+        let root = tempfile::tempdir().unwrap();
+        let storage = Storage::open(root.path().join("store")).unwrap();
+        let capture = record_stopped_generation(&storage, 3, 16000);
+        let path = capture.generation(1).join("recording.wav");
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes[80 + damaged_block * 32000] ^= 0xff;
+        std::fs::write(&path, &bytes).unwrap();
+        let saved = save(&storage, &capture);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        if damaged_block == 0 {
+            assert!(saved.is_empty());
+            assert!(storage.canonical_audio_plan(&capture.meeting_id).is_err());
+        } else {
+            assert_eq!(saved, std::slice::from_ref(&capture.session_id));
+            let plan = storage
+                .verify_canonical_audio(&capture.meeting_id, &|| false)
+                .unwrap();
+            assert_eq!(plan.tracks[0].chunks[0].frames, 16000);
+            assert!(storage
+                .recording_save_warning(&capture.session_id)
+                .unwrap()
+                .is_some());
+        }
+    }
+}
+
+/// 確定記録の件数が増えても、フォルダーの確認回数は増えない。
+#[test]
+fn receipts_are_read_without_reopening_the_folder() {
+    use super::receipts::test_support::record_stopped_generation;
+    let counts: Vec<_> = [1, 20]
+        .into_iter()
+        .map(|blocks| {
+            let root = tempfile::tempdir().unwrap();
+            let storage = Storage::open(root.path().join("store")).unwrap();
+            let capture = record_stopped_generation(&storage, blocks, 16);
+            let directory = Directory::open(&capture.generation(1)).unwrap();
+            let before = crate::storage::publication_files::folder_checks();
+            let verified =
+                recovery::inspect(&storage, &directory, &capture.session_id, false, &|| false)
+                    .unwrap();
+            assert_eq!(verified.tip.checkpoints, blocks);
+            crate::storage::publication_files::folder_checks() - before
+        })
+        .collect();
+    assert_eq!(counts[0], counts[1]);
+}
+
+/// 起動し直した後の復旧と同じ呼び出し。
+#[cfg(test)]
+fn recover(storage: &Storage, session: &str) -> Vec<String> {
+    storage
+        .recover_recordings_observed_for(Some(session), &|_| {}, &|_| {})
+        .unwrap()
+}
+#[cfg(test)]
+fn canonical_bytes(storage: &Storage, meeting: &str) -> Vec<u8> {
+    let plan = storage.verify_canonical_audio(meeting, &|| false).unwrap();
+    std::fs::read(storage.meeting_mix_path(meeting, &plan.tracks[0]).unwrap()).unwrap()
+}
+/// 合成録音の世代は、16フレームの区間ごとに値が 1000, 1001 と変わる。
+#[cfg(test)]
+fn blocks(values: &[i16]) -> Vec<u8> {
+    values
+        .iter()
+        .flat_map(|value| value.to_le_bytes().repeat(16))
+        .collect()
+}
+#[cfg(test)]
+const SPLIT: [i64; 3] = [0, 2_000_000, 4_000_000];
+
+/// 分かれた録音の復旧は、元の音声を各1回、つないだ音声を書いた後に1回だけ読む。
+#[test]
+fn split_recovery_reads_each_source_once_and_the_joined_audio_once() {
+    use super::receipts::test_support::record_generations;
+    let root = tempfile::tempdir().unwrap();
+    let storage = Storage::open(root.path().join("store")).unwrap();
+    let capture = record_generations(&storage, &SPLIT);
+    let _observations = crate::operation_observation::Scope::enter("recording_save", |_| {});
+    assert_eq!(
+        recover(&storage, &capture.session_id),
+        std::slice::from_ref(&capture.session_id)
+    );
+    // 元の音声は 32 フレーム×3世代、つないだ音声は 96 フレーム（各2バイト）。
+    assert_eq!(crate::operation_observation::measurements().0, 192 + 192);
+    for generation in 1..=3 {
+        assert!(!capture
+            .generation(generation)
+            .join("recording.wav")
+            .exists());
+    }
+    assert_eq!(
+        &canonical_bytes(&storage, &capture.meeting_id)[80..],
+        blocks(&[1000, 1001, 1000, 1001, 1000, 1001])
+    );
+}
+
+/// 途中の世代の PCM が壊れている場合: 壊れた区間の手前までを採用し、
+/// 後の世代との間は無音にする。壊れた世代の原音声は残す。
+#[test]
+fn a_damaged_middle_generation_keeps_the_verified_part_and_its_source() {
+    use super::receipts::test_support::record_generations;
+    for (damaged_block, expected) in [
+        (1_usize, blocks(&[1000, 1001, 1000, 0, 1000, 1001])),
+        (0, blocks(&[1000, 1001, 0, 0, 1000, 1001])),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let storage = Storage::open(root.path().join("store")).unwrap();
+        let capture = record_generations(&storage, &SPLIT);
+        let damaged = capture.generation(2).join("recording.wav");
+        let mut bytes = std::fs::read(&damaged).unwrap();
+        bytes[80 + damaged_block * 32] ^= 0xff;
+        std::fs::write(&damaged, &bytes).unwrap();
+        assert_eq!(
+            recover(&storage, &capture.session_id),
+            std::slice::from_ref(&capture.session_id)
+        );
+        assert_eq!(
+            &canonical_bytes(&storage, &capture.meeting_id)[80..],
+            expected
+        );
+        assert_eq!(std::fs::read(&damaged).unwrap(), bytes);
+        assert!(!capture.generation(1).join("recording.wav").exists());
+        assert!(!capture.generation(3).join("recording.wav").exists());
+        assert!(storage
+            .recording_save_warning(&capture.session_id)
+            .unwrap()
+            .is_some());
+        let evidence = value(
+            &super::receipts::test_support::canonical_directory(&storage, &capture.meeting_id)
+                .join("generation-evidence.json"),
+        );
+        let second = &evidence["generations"][1];
+        if damaged_block == 0 {
+            assert_eq!(second["failure"], "録音WAVの確定PCMが変更されています");
+        } else {
+            assert_eq!(second["sourceFrames"], 16);
+            assert_eq!(second["truncated"], true);
+            assert_eq!(
+                second["pcmSHA256"],
+                mon_core::hash::sha256_hex(blocks(&[1000]))
+            );
+        }
+        assert_eq!(
+            evidence["generations"][2]["gapFrames"],
+            if damaged_block == 0 { 32 } else { 16 }
+        );
+    }
+}
+
+/// DB へ登録した直後で、元の音声を消す前に終了した状態を作る。
+#[cfg(test)]
+fn interrupt_before_cleanup(storage: &Storage, session: &str) {
+    let committed = || {
+        storage.connection.try_lock().is_ok_and(|db| {
+            db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM meeting_audio_commits)",
+                [],
+                |row| row.get::<_, bool>(0),
+            )
+            .unwrap()
+        })
+    };
+    assert!(storage
+        .finalize_available_recording(session, &committed)
+        .is_err());
+}
+
+#[test]
+fn a_damaged_joined_audio_found_on_resume_deletes_no_source() {
+    use super::receipts::test_support::record_generations;
+    let root = tempfile::tempdir().unwrap();
+    let storage = Storage::open(root.path().join("store")).unwrap();
+    let capture = record_generations(&storage, &SPLIT);
+    interrupt_before_cleanup(&storage, &capture.session_id);
+    let sources: Vec<_> = (1..=3)
+        .map(|number| capture.generation(number).join("recording.wav"))
+        .collect();
+    let ledger: Vec<serde_json::Value> = serde_json::from_str(
+        &storage
+            .connection
+            .lock()
+            .unwrap()
+            .query_row("SELECT cleanup_json FROM meeting_audio_commits", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(ledger.len(), 3);
+    for (entry, source) in ledger.iter().zip(&sources) {
+        let bytes = std::fs::read(source).unwrap();
+        assert_eq!(entry["bytes"], bytes.len());
+        assert_eq!(entry["hash"], mon_core::hash::sha256_hex(&bytes));
+    }
+    let joined = super::receipts::test_support::canonical_directory(&storage, &capture.meeting_id)
+        .join("recording.wav");
+    drop(storage);
+    let mut bytes = std::fs::read(&joined).unwrap();
+    bytes[80] ^= 0xff;
+    std::fs::write(&joined, &bytes).unwrap();
+    let storage = Storage::open(root.path().join("store")).unwrap();
+    assert!(recover(&storage, &capture.session_id).is_empty());
+    assert!(sources.iter().all(|source| source.is_file()));
+}
+
+/// どこで中断しても、次の起動の復旧で同じ音声になる。
+#[test]
+fn recovery_interrupted_at_any_step_keeps_all_audio() {
+    use super::receipts::test_support::record_generations;
+    let expected = blocks(&[1000, 1001, 1000, 1001]);
+    let mut completed = false;
+    for limit in 0..200 {
+        let root = tempfile::tempdir().unwrap();
+        let storage = Storage::open(root.path().join("store")).unwrap();
+        let capture = record_generations(&storage, &SPLIT[..2]);
+        let calls = std::cell::Cell::new(0);
+        let first = storage.finalize_available_recording(&capture.session_id, &|| {
+            calls.set(calls.get() + 1);
+            calls.get() > limit
+        });
+        if first.is_ok() {
+            completed = true;
+        } else {
+            recover(&storage, &capture.session_id);
+        }
+        assert_eq!(
+            &canonical_bytes(&storage, &capture.meeting_id)[80..],
+            expected,
+            "interrupted at {limit}"
+        );
+        if completed {
+            break;
+        }
+    }
+    assert!(completed);
+}
+
+/// 異常終了でヘッダーの修復が必要な録音は、照合と修復後の読み直しの2回だけ読む。
+#[test]
+fn repairing_an_interrupted_wav_reads_it_twice() {
+    use super::receipts::test_support::record_stopped_generation;
+    let root = tempfile::tempdir().unwrap();
+    let storage = Storage::open(root.path().join("store")).unwrap();
+    let capture = record_stopped_generation(&storage, 3, 16000);
+    let path = capture.generation(1).join("recording.wav");
+    File::options()
+        .append(true)
+        .open(&path)
+        .unwrap()
+        .write_all(b"unadvertised-tail")
+        .unwrap();
+    let _observations = crate::operation_observation::Scope::enter("recording_save", |_| {});
+    assert_eq!(
+        recover(&storage, &capture.session_id),
+        std::slice::from_ref(&capture.session_id)
+    );
+    // 照合が音声本体、修復後の読み直しが 80 バイトのヘッダーを含む。
+    assert_eq!(
+        crate::operation_observation::measurements().0,
+        96000 + 96080
+    );
+    assert_eq!(std::fs::metadata(&path).unwrap().len(), 80 + 96000);
+}
+
+/// つないだ音声の読み戻しで末尾まで確認できないときは、元の音声を消さない。
+#[test]
+fn an_unreadable_tail_of_the_joined_audio_keeps_every_source() {
+    use super::receipts::test_support::record_generations_of;
+    let root = tempfile::tempdir().unwrap();
+    let storage = Storage::open(root.path().join("store")).unwrap();
+    // 合わせて 96000 フレームで、結合後は 2 区間になる。
+    let capture = record_generations_of(&storage, &[0, 0], 3, 16000);
+    let changed = std::cell::Cell::new(false);
+    storage
+        .finalize_available_recording(&capture.session_id, &|| {
+            let joined = std::fs::read_dir(&capture.base)
+                .unwrap()
+                .map(|entry| entry.unwrap())
+                .find(|entry| {
+                    entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with("capture-assembled-")
+                });
+            if let Some(joined) = joined {
+                if !changed.replace(true) {
+                    std::fs::write(joined.path().join("wav-00000002.json"), b"{}").unwrap();
+                }
+            }
+            false
+        })
+        .unwrap();
+    assert!(changed.get());
+    let plan = storage
+        .verify_canonical_audio(&capture.meeting_id, &|| false)
+        .unwrap();
+    assert_eq!(plan.tracks[0].chunks[0].frames, 64000);
+    for generation in [1, 2] {
+        assert!(capture
+            .generation(generation)
+            .join("recording.wav")
+            .is_file());
+    }
+}

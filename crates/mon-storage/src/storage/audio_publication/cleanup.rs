@@ -17,6 +17,10 @@ pub(in crate::storage) struct RetiredAudio {
     pub bytes: u64,
     pub hash: String,
     pub(in crate::storage) identity: Identity,
+    /// 中身を照合した読取りの時点の更新日時。無い台帳（旧版）は中身で照合する。
+    /// 旧版が読めるように、`Identity` ではなくここに持つ。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::storage) modified: Option<(i64, i64)>,
 }
 
 fn check(storage: &Storage, cancelled: &impl Fn() -> bool) -> Result<(), String> {
@@ -67,12 +71,54 @@ fn scoped_path(storage: &Storage, meeting: &str, relative: &str) -> Result<PathB
     storage.managed_path(relative)
 }
 
-pub(in crate::storage) fn snapshot(
+/// 読み始める前に確かめた整理対象。読み終わった後に同じことを確かめてから
+/// 台帳の記録にする。
+pub(in crate::storage) struct Observed {
+    relative: String,
+    path: PathBuf,
+    before: Metadata,
+}
+
+impl Observed {
+    pub(in crate::storage) fn len(&self) -> u64 {
+        self.before.len()
+    }
+
+    /// `read` は中身を読んだハンドル。
+    pub(in crate::storage) fn record(
+        &self,
+        read: &File,
+        bytes: u64,
+        hash: String,
+    ) -> Result<RetiredAudio, String> {
+        if bytes != self.before.len()
+            || !same(
+                &self.before,
+                &crate::native_fs::metadata(read).map_err(|e| e.to_string())?,
+            )?
+            || !same(
+                &self.before,
+                &crate::native_fs::symlink_metadata(&self.path).map_err(|e| e.to_string())?,
+            )?
+        {
+            return Err("音声整理の対象が読込み中に変更されました".into());
+        }
+        Ok(RetiredAudio {
+            relative: self.relative.clone(),
+            bytes,
+            hash,
+            identity: Identity::read(&self.before)?,
+            modified: Some((self.before.mtime(), self.before.mtime_nsec())),
+        })
+    }
+}
+
+pub(in crate::storage) fn observe(
     storage: &Storage,
     meeting: &str,
     relative: &str,
     cancelled: &impl Fn() -> bool,
-) -> Result<(RetiredAudio, Metadata), String> {
+) -> Result<Observed, String> {
     check(storage, cancelled)?;
     let path = scoped_path(storage, meeting, relative)?;
     let before = crate::native_fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
@@ -83,9 +129,24 @@ pub(in crate::storage) fn snapshot(
     {
         return Err("音声整理の実体・リンクが不正です".into());
     }
-    let mut file = File::open(&path).map_err(|e| e.to_string())?;
+    Ok(Observed {
+        relative: relative.into(),
+        path,
+        before,
+    })
+}
+
+pub(in crate::storage) fn snapshot(
+    storage: &Storage,
+    meeting: &str,
+    relative: &str,
+    cancelled: &impl Fn() -> bool,
+) -> Result<(RetiredAudio, Metadata), String> {
+    let observed = observe(storage, meeting, relative, cancelled)?;
+    let before = &observed.before;
+    let mut file = File::open(&observed.path).map_err(|e| e.to_string())?;
     if !same(
-        &before,
+        before,
         &crate::native_fs::metadata(&file).map_err(|e| e.to_string())?,
     )? {
         return Err("音声整理の対象が差し替えられています".into());
@@ -106,33 +167,19 @@ pub(in crate::storage) fn snapshot(
             break;
         }
         sha.update(&buffer[..n]);
+        mon_core::observation::absorb(n as u64, 0);
         mon_core::observation::advance_for(
             "recording_save",
             (n as u64).min(before.len().saturating_sub(bytes)),
         );
         bytes += n as u64;
     }
-    if bytes != before.len()
-        || !same(
-            &before,
-            &crate::native_fs::metadata(&file).map_err(|e| e.to_string())?,
-        )?
-        || !same(
-            &before,
-            &crate::native_fs::symlink_metadata(&path).map_err(|e| e.to_string())?,
-        )?
-    {
-        return Err("音声整理の対象が読込み中に変更されました".into());
-    }
-    Ok((
-        RetiredAudio {
-            relative: relative.into(),
-            bytes,
-            hash: mon_core::hash::sha256_output_hex(sha.finalize()),
-            identity: Identity::read(&before)?,
-        },
-        before,
-    ))
+    let retired = observed.record(
+        &file,
+        bytes,
+        mon_core::hash::sha256_output_hex(sha.finalize()),
+    )?;
+    Ok((retired, observed.before))
 }
 
 fn keep_document(path: &Path) -> bool {
@@ -386,6 +433,7 @@ pub(super) fn finish(
     storage: &Storage,
     meeting: &str,
     resume: bool,
+    verified: Option<&dyn Fn() -> Result<RecordedAudioPlan, String>>,
     cancelled: &impl Fn() -> bool,
 ) -> Result<(), String> {
     check(storage, cancelled)?;
@@ -402,7 +450,11 @@ pub(super) fn finish(
     if phase == "cleaned" {
         return Ok(());
     }
-    let canonical = storage.verify_canonical_audio(meeting, cancelled)?;
+    // 起動し直した後など、照合の結果を持たないときは正式音声を全部読む。
+    let canonical = match verified {
+        Some(verified) => verified()?,
+        None => storage.verify_canonical_audio(meeting, cancelled)?,
+    };
     let keep = storage.meeting_mix_path(meeting, &canonical.tracks[0])?;
     let files: Vec<RetiredAudio> = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     if storage
@@ -435,7 +487,7 @@ pub(super) fn finish(
             Ok(_) => {}
         }
         mon_native::file_verification::verification::release(&path)?;
-        let (actual, observed) = snapshot(storage, meeting, &expected.relative, cancelled)?;
+        let observed = observe(storage, meeting, &expected.relative, cancelled)?;
         let identity = expected.identity.clone();
         #[cfg(any(target_os = "macos", windows))]
         let mut identity = identity;
@@ -452,14 +504,29 @@ pub(super) fn finish(
         )?;
         #[cfg(not(any(target_os = "macos", windows)))]
         let copied = false;
-        if actual.bytes != expected.bytes
-            || actual.hash != expected.hash
-            || !recorded_matches(&identity, &actual.identity, copied || !resume)
+        let changed = || "整理予定の原音声が変更されています".to_owned();
+        let strict = copied || !resume;
+        if observed.len() != expected.bytes
+            || !recorded_matches(&identity, &Identity::read(&observed.before)?, strict)
         {
-            return Err("整理予定の原音声が変更されています".into());
+            return Err(changed());
         }
+        let modified = (observed.before.mtime(), observed.before.mtime_nsec());
+        let admitted = if !copied && expected.modified == Some(modified) {
+            observed.before
+        } else {
+            // 更新日時の違い、旧版の台帳、保存先の移動でコピーしたファイルは中身で照合する。
+            let (actual, before) = snapshot(storage, meeting, &expected.relative, cancelled)?;
+            if actual.bytes != expected.bytes
+                || actual.hash != expected.hash
+                || !recorded_matches(&identity, &actual.identity, strict)
+            {
+                return Err(changed());
+            }
+            before
+        };
         check(storage, cancelled)?;
-        remove_admitted(&path, &observed)?;
+        remove_admitted(&path, &admitted)?;
         crate::native_fs::sync_directory(path.parent().ok_or("音声整理先が不正です")?)?;
     }
     let mut db = storage
