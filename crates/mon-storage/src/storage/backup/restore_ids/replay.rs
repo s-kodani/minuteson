@@ -57,7 +57,37 @@ impl<'a> RestoreIds<'a> {
         destination: &Connection,
         cancelled: &impl Fn() -> bool,
     ) -> Result<BatchPreparation<'a>, String> {
-        let ids = Self::prepare_inner(archive, parent, batch, Some(destination), cancelled)?;
+        Self::prepare_batch(archive, parent, batch, destination, true, cancelled)
+    }
+
+    /// 選択した時の確認用。ここで作るIDは公開に使わないので、保存先の既存IDは
+    /// 読まない。確定の時に読み直して作り直す。
+    pub(crate) fn prepare_for_selection(
+        archive: &'a VerifiedArchive,
+        parent: &Path,
+        batch: &str,
+        destination: &Connection,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<BatchPreparation<'a>, String> {
+        Self::prepare_batch(archive, parent, batch, destination, false, cancelled)
+    }
+
+    fn prepare_batch(
+        archive: &'a VerifiedArchive,
+        parent: &Path,
+        batch: &str,
+        destination: &Connection,
+        reserve_existing: bool,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<BatchPreparation<'a>, String> {
+        let ids = Self::prepare_inner(
+            archive,
+            parent,
+            batch,
+            Some(destination),
+            reserve_existing,
+            cancelled,
+        )?;
         ids.verify_saved_destination(destination, cancelled)?;
         // Verify again before returning: callbacks must not turn an inspected
         // prepared batch into a different/published record during the replay.
@@ -152,6 +182,8 @@ impl<'a> RestoreIds<'a> {
         db: &Connection,
         cancelled: &impl Fn() -> bool,
     ) -> Result<(), String> {
+        #[cfg(test)]
+        super::super::counted::add(&super::super::counted::DESTINATION_ID_READS);
         for table in portable::tables(db)? {
             for column in rules(db, &table)?.keys() {
                 let mut query = db

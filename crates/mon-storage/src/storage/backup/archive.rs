@@ -83,8 +83,8 @@ pub(crate) struct VerifiedArchive {
     // 展開して照合した時点のサイズ・更新日時・ファイルID。
     stamps: BTreeMap<String, Metadata>,
     pub(super) deleted_audio: deleted_audio::Verified,
-    database_proof: (u64, String),
-    database_identity: Metadata,
+    // 展開して検査した時点のサイズ・更新日時・ファイルID。
+    database_stamp: Metadata,
     stage: scratch::Stage,
 }
 
@@ -93,14 +93,12 @@ impl VerifiedArchive {
         &self,
         cancelled: &impl Fn() -> bool,
     ) -> Result<(), String> {
+        check_cancelled(cancelled)?;
         let path = self.stage.path().join("validation.sqlite3");
         if !same_file(
-            &self.database_identity,
+            &self.database_stamp,
             &crate::native_fs::symlink_metadata(&path).map_err(|e| e.to_string())?,
         ) {
-            return Err("検証済みバックアップの確認用DBの実体が変更されています".into());
-        }
-        if digest_file(&path, cancelled)? != self.database_proof {
             return Err("検証済みバックアップの確認用DBが変更されています".into());
         }
         Ok(())
@@ -742,8 +740,8 @@ pub(crate) fn read(
     database
         .execute_batch("PRAGMA query_only=ON")
         .map_err(|e| e.to_string())?;
-    let database_proof = digest_file(&stage.path().join("validation.sqlite3"), cancelled)?;
-    let database_identity =
+    check_cancelled(cancelled)?;
+    let database_stamp =
         crate::native_fs::symlink_metadata(stage.path().join("validation.sqlite3"))
             .map_err(|e| e.to_string())?;
     Ok(VerifiedArchive {
@@ -753,8 +751,7 @@ pub(crate) fn read(
         assets,
         stamps,
         deleted_audio,
-        database_proof,
-        database_identity,
+        database_stamp,
         stage,
     })
 }
