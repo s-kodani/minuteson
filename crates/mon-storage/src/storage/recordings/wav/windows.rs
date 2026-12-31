@@ -72,17 +72,4 @@ impl PinnedWav {
             _parents: parents,
         })
     }
-
-    pub(super) fn require_hash(
-        &self,
-        expected: &str,
-        cancelled: &impl Fn() -> bool,
-    ) -> Result<(), String> {
-        let file = self.file.try_clone().map_err(|error| error.to_string())?;
-        let (_, _, hash) = crate::audio::inspect_recorded_wav(file, cancelled)?;
-        if hash != expected {
-            return Err("救出WAVの内容が検証後に変更されました".into());
-        }
-        Ok(())
-    }
 }

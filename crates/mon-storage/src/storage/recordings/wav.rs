@@ -532,8 +532,6 @@ impl Storage {
                 .ok_or("救出WAVの名前が不正です")?;
             let pinned = PinnedWav::open(&output, leaf, false)?;
             AudioStamp::read(&previously_checked)?.require(&pinned)?;
-            #[cfg(windows)]
-            pinned.require_hash(&hash, cancelled)?;
             let stamp = AudioStamp::read(&pinned)?;
             audio_pin = pinned;
             (

@@ -42,7 +42,7 @@ impl ImportError {
     }
 }
 
-/// The managed copy and the saved WAV as the running import read them. What
+/// The managed copy and the saved WAV as the import or its recovery read them. What
 /// follows compares size, modification time and file ID instead of hashing again.
 pub(in crate::storage) struct ImportFiles {
     original: RetiredAudio,
@@ -358,7 +358,7 @@ impl Storage {
         id: &str,
         cancelled: &impl Fn() -> bool,
         prepare: &impl Fn(&ImportSnapshot, &Path) -> Result<(), String>,
-        // Without them (recovery), the files are read and compared by hash.
+        // Without them (recovery), the files are read once here.
         files: Option<&ImportFiles>,
     ) -> Result<ImportSnapshot, String> {
         mon_core::observation::stage("import_checking_audio", None, "bytes");
@@ -420,38 +420,56 @@ impl Storage {
             .saved_audio
             .as_ref()
             .ok_or("取り込みの保存形式がありません")?;
-        match files {
-            Some(files) => {
-                if manifest.original.size != files.original.bytes
-                    || manifest.original.sha256 != files.original.hash
-                {
-                    return Err("取り込み音声のサイズ・ハッシュが一致しません".into());
-                }
-                files.original.require_unchanged(self, &before.meeting_id)?;
-                files.require_audio(
+        // 復旧は、ここで1回ずつ読んだ結果を、登録と公開に引き継ぐ。
+        let recovered;
+        let files = match files {
+            Some(files) => files,
+            None => {
+                let relative = |path: &Path| {
+                    path.strip_prefix(&self.root)
+                        .ok()
+                        .and_then(Path::to_str)
+                        .map(|path| path.replace('\\', "/"))
+                        .ok_or("取り込み音声の保存先が不正です")
+                };
+                let original = observe(
                     self,
                     &before.meeting_id,
-                    i64::try_from(manifest.audio.size).map_err(|e| e.to_string())?,
-                    &manifest.audio.sha256,
-                )?;
-                crate::native_fs::sync_path(&original_path)?;
-                crate::native_fs::sync_path(&decoded_path)?;
-            }
-            None => {
-                self.checked_import_file(&original_path, Some(&manifest.original), cancelled)?;
-                self.checked_import_file(&decoded_path, Some(&manifest.audio), cancelled)?;
-                let mut audio = VerifiedAudio::open_cancellable(
-                    File::open(&decoded_path).map_err(|e| e.to_string())?,
-                    manifest.audio.size,
-                    &manifest.audio.sha256,
+                    &relative(&original_path)?,
                     cancelled,
                 )?;
-                audio.require_wav()?;
-                if !saved.matches(&audio.format) {
-                    return Err("取り込み音声の実音声と固定条件が一致しません".into());
-                }
+                let proof =
+                    self.checked_import_file(&original_path, Some(&manifest.original), cancelled)?;
+                let original = original.record(
+                    &File::open(&original_path).map_err(|e| e.to_string())?,
+                    proof.size,
+                    proof.sha256,
+                )?;
+                let audio = read_back_wav(
+                    self,
+                    &before.meeting_id,
+                    &relative(&decoded_path)?,
+                    saved,
+                    cancelled,
+                )?;
+                recovered = ImportFiles { original, audio };
+                &recovered
             }
+        };
+        if manifest.original.size != files.original.bytes
+            || manifest.original.sha256 != files.original.hash
+        {
+            return Err("取り込み音声のサイズ・ハッシュが一致しません".into());
         }
+        files.original.require_unchanged(self, &before.meeting_id)?;
+        files.require_audio(
+            self,
+            &before.meeting_id,
+            i64::try_from(manifest.audio.size).map_err(|e| e.to_string())?,
+            &manifest.audio.sha256,
+        )?;
+        crate::native_fs::sync_path(&original_path)?;
+        crate::native_fs::sync_path(&decoded_path)?;
         // Recheck immutable evidence immediately before opening the DB commit.
         self.checked_import_file(&manifest_path, Some(&evidence), cancelled)?;
         if cancelled() {
@@ -517,7 +535,7 @@ impl Storage {
         let result = read(&tx, id)?;
         tx.commit().map_err(|e| e.to_string())?;
         drop(db);
-        self.publish_import_wav(&before.meeting_id, files)?;
+        self.publish_import_wav(&before.meeting_id, Some(files))?;
         Ok(result)
     }
     /// The audio is saved from the commit on, so a request to stop no longer

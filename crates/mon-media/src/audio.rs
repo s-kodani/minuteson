@@ -152,6 +152,7 @@ impl VerifiedAudio {
             }
             hasher.update(&buffer[..count]);
         }
+        mon_native::file_verification::note_hashed(expected_size);
         if mon_core::hash::sha256_output_hex(hasher.finalize()) != expected_hash {
             return Err("音声ファイルのハッシュが保存時と一致しません".into());
         }

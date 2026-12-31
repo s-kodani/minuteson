@@ -232,9 +232,17 @@ fn broken_later_evidence_saves_only_the_leading_pcm_and_keeps_every_source_byte(
             }
         }
         let original = std::fs::read(base.join("recording.wav")).unwrap();
+        mon_native::file_verification::take_hashed_sizes();
         let saved = storage
             .finalize_available_recording(&session.id, &|| false)
             .unwrap_or_else(|error| panic!("{condition}: {error}"));
+        // 救出した WAV（80バイトのヘッダーと32000バイトの PCM）は、書いた後に1回だけ読む。
+        let sizes = mon_native::file_verification::take_hashed_sizes();
+        assert_eq!(
+            sizes.iter().filter(|size| **size == 32080).count(),
+            1,
+            "{condition}: {sizes:?}"
+        );
         assert_eq!(saved.duration_us, 1_000_000);
         assert_eq!(saved.state, "interrupted");
         assert!(storage

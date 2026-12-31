@@ -7,6 +7,25 @@ use std::path::{Path, PathBuf};
 pub mod record;
 pub mod verification;
 
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static HASHED: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// ファイル全体を読んでハッシュしたことを記録する。試験が読む回数を数えるためのもので、
+/// 製品の構成では何もしない。
+pub fn note_hashed(size: u64) {
+    #[cfg(any(test, feature = "test-support"))]
+    HASHED.with(|sizes| sizes.borrow_mut().push(size));
+    let _ = size;
+}
+
+/// 試験用：このスレッドが前回の呼び出し以降に全量をハッシュしたファイルの大きさ。
+#[cfg(any(test, feature = "test-support"))]
+pub fn take_hashed_sizes() -> Vec<u64> {
+    HASHED.with(|sizes| sizes.take())
+}
+
 /// Identity of the file's data as far as metadata can tell: object identity,
 /// size and modification time. The change time (Unix ctime, NTFS ChangeTime) is
 /// deliberately left out: it also moves on operations that do not touch the

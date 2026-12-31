@@ -10,6 +10,8 @@ impl Storage {
         cancelled: &impl Fn() -> bool,
         progress: &impl Fn(u64, u64),
         imported: Option<&crate::storage::imports::ImportFiles>,
+        // ここで WAV を読んだ場合の結果。整理は読み直さずにこれと比べる。
+        read_back: &mut Option<cleanup::RetiredAudio>,
     ) -> Result<bool, String> {
         let source = {
             let db = self
@@ -71,6 +73,7 @@ impl Storage {
                 None
             }
             None => {
+                let observed = cleanup::observe(self, meeting, &relative, cancelled)?;
                 let mut audio = crate::audio::VerifiedAudio::open_cancellable(
                     file,
                     chunk.size as u64,
@@ -84,6 +87,11 @@ impl Storage {
                 {
                     return Err("取り込みWAVの形式と保存記録が一致しません".into());
                 }
+                *read_back = Some(observed.record(
+                    &directory.required(leaf, false)?,
+                    chunk.size as u64,
+                    chunk.hash.clone(),
+                )?);
                 Some(audio)
             }
         };
