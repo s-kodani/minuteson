@@ -198,6 +198,7 @@ class DesktopWorkflowTests(unittest.TestCase):
                    "inputs.build_release": build_release,
                    "inputs.package_qa": package_qa,
                    "inputs.seed_windows_runtime_cache": seed_runtime_cache,
+                   "inputs.restore_cache_only": False,
                    "runner.os": operating_system, "github.ref": ref, "matrix.scope": native_scope,
                    "github.workflow": workflow, "inputs.source_ref": source_ref, "github.sha": SHA,
                    "steps.native_downloads.outputs.cache-hit": "false",
@@ -335,6 +336,32 @@ class DesktopWorkflowTests(unittest.TestCase):
         # 検査の実行条件は native の判定（probes/ の変更は native）に任せ、gate の必須条件は native のまま。
         self.assertIn("native", self.workflow["jobs"]["gate"]["needs"])
 
+    def test_release_candidate_only_restores_the_build_and_browser_caches(self):
+        candidate = yaml.safe_load((release.ROOT / '.github/workflows/release-build.yml').read_text(encoding='utf8'))
+        for job in ('ci', 'security'):
+            self.assertIs(candidate['jobs'][job]['with']['restore_cache_only'], True, job)
+        for name in ('desktop-platform-build.yml', 'security.yml'):
+            called = yaml.safe_load((release.ROOT / '.github/workflows' / name).read_text(encoding='utf8'))
+            declared = called.get('on', called.get(True))['workflow_call']['inputs']['restore_cache_only']
+            self.assertEqual((declared['type'], declared['default']), ('boolean', False), name)
+
+    def test_no_condition_depends_on_a_workflow_display_name(self):
+        # Renaming a workflow must not change what it saves or publishes.
+        def values(node, key=''):
+            if isinstance(node, dict):
+                for name, value in node.items():
+                    if name != 'concurrency':
+                        yield from values(value, name)
+            elif isinstance(node, list):
+                for value in node:
+                    yield from values(value, key)
+            else:
+                yield str(node)
+        for path in (release.ROOT / '.github/workflows').glob('*.yml'):
+            workflow = yaml.safe_load(path.read_text(encoding='utf8'))
+            self.assertFalse([value for value in values(workflow) if re.search(r'github\.workflow\b(?!_)', value)],
+                             path.name)
+
     def test_make_check_formats_the_same_files_as_ci(self):
         ci = next(step for step in self.workflow["jobs"]["native"]["steps"] if step.get("name") == "Rust formatting")
         makefile = (Path(__file__).resolve().parents[1] / "Makefile").read_text(encoding="utf-8")
@@ -342,14 +369,17 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.assertEqual([line.strip() for line in recipe if "cargo fmt" in line], [ci["run"]])
 
     def test_native_cache_is_exact_and_only_successful_trusted_main_jobs_save(self):
-        context = {"github.ref": "refs/heads/main", "github.workflow": "Desktop platform validation",
+        # inputs.restore_cache_only is null for events that are not a workflow_call.
+        context = {"github.ref": "refs/heads/main", "inputs.restore_cache_only": None,
                    "github.event_name": "push", "inputs.source_ref": "", "github.sha": SHA}
-        expression = self.workflow['jobs']['native']['env']['MON_SAVE_CI_CACHE']
-        self.assertTrue(self.expression(expression, context))
-        for change in ({'github.ref': 'refs/pull/1/merge'}, {'github.event_name': 'pull_request'},
-                       {'inputs.source_ref': '2' * 40}, {'github.workflow': 'Release build'}):
-            self.assertFalse(self.expression(expression, {**context, **change}), change)
-        self.assertTrue(self.expression(expression, {**context, 'github.event_name': 'schedule', 'inputs.source_ref': SHA}))
+        for job in ('native', 'browser'):
+            expression = self.workflow['jobs'][job]['env']['MON_SAVE_CI_CACHE']
+            self.assertTrue(self.expression(expression, context))
+            for change in ({'github.ref': 'refs/pull/1/merge'}, {'github.event_name': 'pull_request'},
+                           {'inputs.source_ref': '2' * 40}, {'inputs.restore_cache_only': True}):
+                self.assertFalse(self.expression(expression, {**context, **change}), change)
+            self.assertTrue(self.expression(expression, {**context, 'github.event_name': 'schedule',
+                                                         'inputs.source_ref': SHA, 'inputs.restore_cache_only': False}))
         for job in ('native', 'browser'):
             for step in self.workflow['jobs'][job]['steps']:
                 action = step.get('uses', '')
@@ -401,26 +431,27 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.assertIn(restore, pr)
         self.assertNotIn(upload, pr)
         stage = 'Stage the newly built Windows runtime for attestation'
-        producers = (('workflow_dispatch', 'Release candidate'), ('schedule', 'Desktop full validation'),
-                     ('workflow_dispatch', 'Desktop full validation'))
-        for event, workflow in producers:
-            seed = dict(event=event, full=True, workflow=workflow, seed_runtime_cache=True, source_ref=SHA)
+        for event in ('workflow_dispatch', 'schedule'):
+            seed = dict(event=event, full=True, seed_runtime_cache=True, source_ref=SHA)
             for status in ('built', 'verified'):
                 main = [step.get('name') for step in self.native_steps(**seed, runtime_cache_status=status)]
                 self.assertIn(restore, main)
                 for name in (stage, upload):
-                    self.assertEqual(name in main, status == 'built', (event, workflow, status, name))
+                    self.assertEqual(name in main, status == 'built', (event, status, name))
             for change in ({'ref': 'refs/heads/feature'}, {'source_ref': '2' * 40}, {'seed_runtime_cache': False},
                            {'operating_system': 'macOS'}):
                 names = [step.get('name') for step in self.native_steps(**{**seed, **change})]
-                self.assertNotIn(stage, names, (event, workflow, change))
-                self.assertNotIn(upload, names, (event, workflow, change))
-        for event, workflow in (('schedule', 'Release candidate'), ('push', 'Desktop full validation'),
-                                ('pull_request', 'Desktop full validation'), ('push', 'Main build'),
-                                ('workflow_dispatch', 'Desktop platform validation')):
+                self.assertNotIn(stage, names, (event, change))
+                self.assertNotIn(upload, names, (event, change))
+        for event in ('push', 'pull_request'):
             names = [step.get('name') for step in self.native_steps(
-                event=event, full=True, workflow=workflow, seed_runtime_cache=True, source_ref=SHA)]
-            self.assertNotIn(upload, names, (event, workflow))
+                event=event, full=True, seed_runtime_cache=True, source_ref=SHA)]
+            self.assertNotIn(upload, names, event)
+        # Only the release candidate and the nightly validation ask to stage a runtime.
+        seeding = {path.name for path in (release.ROOT / '.github/workflows').glob('*.yml')
+                   for job in yaml.safe_load(path.read_text(encoding='utf8'))['jobs'].values()
+                   if (job.get('with') or {}).get('seed_windows_runtime_cache')}
+        self.assertEqual(seeding, {'release-build.yml', 'desktop-daily.yml'})
 
     def test_publish_finds_the_runtime_from_any_attempt_of_the_same_run(self):
         """A re-run of failed jobs publishes under a later attempt than the one that built the runtime."""
@@ -616,12 +647,12 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.assertEqual(cache['if'], "matrix.language == 'swift'")
         self.assertEqual(cache['with']['workspaces'], '. -> probes/macos-capture/.build/capture-core')
         self.assertEqual(cache['with']['save-if'], "${{ env.MON_SAVE_CI_CACHE == 'true' }}")
-        context = {'github.ref': 'refs/heads/main', 'github.workflow': 'Security validation',
+        context = {'github.ref': 'refs/heads/main', 'inputs.restore_cache_only': None,
                    'github.event_name': 'push', 'inputs.source_ref': '', 'github.sha': SHA}
         expression = job['env']['MON_SAVE_CI_CACHE']
         self.assertTrue(self.expression(expression, context))
         for change in ({'github.event_name': 'pull_request'}, {'inputs.source_ref': '2' * 40},
-                       {'github.workflow': 'Release build'}, {'github.ref': 'refs/heads/topic'}):
+                       {'inputs.restore_cache_only': True}, {'github.ref': 'refs/heads/topic'}):
             self.assertFalse(self.expression(expression, {**context, **change}), change)
         extraction = next(step for step in job['steps'] if step.get('name') == 'Swift extraction build')
         self.assertEqual(extraction['if'], "matrix.language == 'swift'")

@@ -21,6 +21,7 @@ COMPONENTS = {
                   'tools/mon_native_build.py', 'tools/mon_asr_bundle.py',
                   'tools/mon_model_catalog.py', 'tools/mon_windows_runtime_cache.py',
                   'tools/mon_windows_preparation.py', 'tools/mon_store_provenance.py', 'app/prepare-windows.ps1',
+                  'tools/mon_windows_build_evidence.py',
                   'probes/diarization-helper/main.rs', 'probes/diarization-helper/native.rs',
                   'probes/diarization-helper/wave.rs',
                   'third-party/notices/spdx-MIT-template.txt', 'third-party/notices/defmt-LICENSE-APACHE.txt'),
