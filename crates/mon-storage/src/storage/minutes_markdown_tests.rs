@@ -751,3 +751,70 @@ fn malformed_retry_base_hash_and_lock_overflow_are_not_accepted() {
         Some(ceiling)
     );
 }
+
+/// 会議詳細で保存・生成する内容は、会議一覧に出ない。画面は、これらの後に一覧を
+/// 読み直さない（`docs/spec/screens.md` の「会議一覧の読み直し」）。
+#[test]
+fn saving_text_and_publishing_minutes_leave_the_meeting_list_unchanged() {
+    let root = tempfile::tempdir().unwrap();
+    let storage = Storage::open(root.path().into()).unwrap();
+    let source = generation_source(&storage);
+    let newer = storage.create_meeting("後の会議").unwrap();
+    let list = || {
+        serde_json::to_value((
+            storage.list_meeting_items().unwrap(),
+            storage.meeting_list_diagnostics().unwrap(),
+            storage.list_meeting_tags().unwrap(),
+        ))
+        .unwrap()
+    };
+    let before = list();
+    // 更新日時はミリ秒で持つ。書き換えがあれば値が変わるだけ時刻を進める。
+    std::thread::sleep(std::time::Duration::from_millis(5));
+
+    let job = completed_generation(&storage, &source, None, "# 生成\n");
+    let generated = storage
+        .finish_minutes_markdown(&job.id, 1, "# 生成\n".into())
+        .unwrap();
+    assert_eq!(list(), before, "議事録の生成の完了");
+
+    storage
+        .save_minutes_markdown(request(
+            &source.meeting_id,
+            Some(generated.stamp()),
+            "手で直した本文",
+        ))
+        .unwrap();
+    assert_eq!(list(), before, "議事録の編集の保存");
+
+    let draft = storage
+        .create_transcript_draft(&source.meeting_id, &source.expected_analysis_id)
+        .unwrap();
+    let speaker_id: String = storage
+        .connection
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT id FROM speakers WHERE analysis_revision_id=?1 LIMIT 1",
+            [&source.expected_analysis_id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let mut payload = draft.payload.clone();
+    payload
+        .speaker_names
+        .push(super::super::drafts::SpeakerNameEdit {
+            speaker_id,
+            display_name: Some("田中".into()),
+        });
+    storage
+        .save_transcript_draft(&draft.id, draft.lock_version, payload)
+        .unwrap();
+    assert_eq!(list(), before, "発言の編集の保存");
+
+    // 一覧に出る内容が変われば、この比較は差を見つける。
+    storage
+        .rename_meeting(&newer.id, "改名した会議", newer.lock_version)
+        .unwrap();
+    assert_ne!(list(), before);
+}

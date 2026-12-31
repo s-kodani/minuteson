@@ -64,5 +64,27 @@ async (page) => {
   check(await recovery.getByRole("checkbox").count() === 1, "recovery lost its existing confirmation");
   check(!await recovery.getByRole("button", { name: "照合して音声削除を続行", exact: true }).isEnabled(), "recovery bypassed consent");
   results.push("interrupted deletion retains detailed confirmation and saved policy");
+  // 会議詳細で削除したら、その場で一覧を読み直す。閉じるだけでは重ねて読まない。
+  await scenario("success");
+  await page.evaluate(() => {
+    window.listReads = 0;
+    const bridge = window.__TAURI_INTERNALS__, previous = bridge.invoke.bind(bridge);
+    bridge.invoke = (command, args, options) => { if (command === "list_meetings") window.listReads++; return previous(command, args, options); };
+  });
+  const listReads = () => page.evaluate(() => window.listReads);
+  await page.getByRole("button", { name: "既存会議", exact: true }).click();
+  await page.getByRole("tab", { name: "文字起こし", exact: true }).waitFor();
+  const opened = await listReads();
+  await page.getByRole("button", { name: "会議の操作", exact: true }).click();
+  await audio().and(page.locator(":enabled")).click();
+  await page.locator("dialog[open] .stop-button:not(:disabled)").waitFor();
+  await dialog().getByRole("button", { name: "削除", exact: true }).click();
+  await waitStatus("deleted", 1);
+  await page.waitForFunction(count => window.listReads > count, opened);
+  const deleted = await listReads();
+  await page.getByRole("button", { name: "会議一覧", exact: true }).click();
+  await page.getByRole("button", { name: "既存会議の操作", exact: true }).waitFor();
+  check(await listReads() === deleted, "closing the meeting reread the list again after audio deletion");
+  results.push("audio deletion from the meeting rereads the list at once and closing adds no read");
   return { passed: results.length, results };
 }
