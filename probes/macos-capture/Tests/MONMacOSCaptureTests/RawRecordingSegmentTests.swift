@@ -46,7 +46,8 @@ private final class RawCommitLog: @unchecked Sendable {
 
 final class RawRecordingSegmentTests: XCTestCase, @unchecked Sendable {
   private let owner = "735027d4-a03e-43d3-830a-21e767dfaf88"
-  private let origin: Int64 = 9_000_000_000_000
+  // 共通 WAV は現在より先の時刻の音声を拒むため、起動から約 2 分の Mac でも過去になる値にする（最長で約 110 秒まで使う）。
+  private let origin: Int64 = 10_000_000_000
 
   func testNativeLowRateSlicesLargerThanQuarterSecondKeepEveryAcceptedFrame() throws {
     for rate in [8000, 16000] {
