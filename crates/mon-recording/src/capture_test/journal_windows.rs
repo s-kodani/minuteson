@@ -1,9 +1,10 @@
 //! Windows ownership is local v1 evidence. A deny-sharing file description is
 //! inherited as the helper's stdin; collection cannot open it until every
 //! writer handle closes, including after the parent process exits.
+use super::records::{self, lease_name, payload_name, DATABASE_LIMIT};
 use super::Request;
 use mon_native::{fs, windows_files as win};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{File, OpenOptions},
@@ -12,24 +13,6 @@ use std::{
     process::{Command, Stdio},
     sync::{Arc, Mutex},
 };
-const SCHEMA:&str="CREATE TABLE metadata(id INTEGER PRIMARY KEY CHECK(id=1),proof TEXT NOT NULL,hash TEXT NOT NULL); CREATE TABLE runs(id TEXT PRIMARY KEY,proof TEXT NOT NULL,hash TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('allocated','removed'))); CREATE TRIGGER metadata_fixed BEFORE UPDATE ON metadata BEGIN SELECT RAISE(ABORT,'immutable root'); END; CREATE TRIGGER metadata_retained BEFORE DELETE ON metadata BEGIN SELECT RAISE(ABORT,'retained root'); END; CREATE TRIGGER runs_fixed BEFORE UPDATE ON runs WHEN NEW.id!=OLD.id OR NEW.proof!=OLD.proof OR NEW.hash!=OLD.hash OR (OLD.state='removed' AND NEW.state!='removed') BEGIN SELECT RAISE(ABORT,'immutable ownership'); END; CREATE TRIGGER runs_retained BEFORE DELETE ON runs BEGIN SELECT RAISE(ABORT,'retained ownership'); END;";
-fn hash(bytes: &[u8]) -> String {
-    mon_core::hash::sha256_hex(bytes)
-}
-fn encode<T: Serialize>(value: &T) -> Result<(String, String), String> {
-    let text = serde_json::to_string(value).map_err(|e| e.to_string())?;
-    if text.len() > 16384 {
-        return Err("テスト所有記録が上限を超えています".into());
-    }
-    let digest = hash(text.as_bytes());
-    Ok((text, digest))
-}
-fn decode<T: for<'a> Deserialize<'a>>(text: &str, digest: &str) -> Result<T, String> {
-    if text.len() > 16384 || hash(text.as_bytes()) != digest {
-        return Err("テスト所有記録のSHA・容量が不正です".into());
-    }
-    serde_json::from_str(text).map_err(|e| e.to_string())
-}
 fn private(file: &File, directory: bool) -> Result<win::Identity, String> {
     let m = fs::metadata(file).map_err(|e| e.to_string())?;
     if m.is_dir() != directory
@@ -68,14 +51,7 @@ struct RootProof {
     database: win::Identity,
     lock: win::Identity,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Pending {
-    schema_version: u8,
-    pub(super) request: Request,
-    directory: win::Identity,
-    lease: win::Identity,
-}
+pub(super) type Pending = records::Pending<win::Identity>;
 pub(super) struct Registry {
     root: PathBuf,
     pin: File,
@@ -115,7 +91,7 @@ impl Registry {
             file.sync_all().map_err(|e| e.to_string())?;
         }
         let observed = fs::symlink_metadata(&database).map_err(|e| e.to_string())?;
-        if observed.len() > 16 * 1024 * 1024 {
+        if observed.len() > DATABASE_LIMIT {
             return Err("テスト所有DBが上限を超えています".into());
         }
         let proof = RootProof {
@@ -131,29 +107,16 @@ impl Registry {
         )
         .map_err(|e| e.to_string())?;
         if fresh {
-            db.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
-            let (text, digest) = encode(&proof)?;
-            db.execute(
-                "INSERT INTO metadata VALUES(1,?1,?2)",
-                params![text, digest],
-            )
-            .map_err(|e| e.to_string())?;
+            db.execute_batch(&records::create_sql())
+                .map_err(|e| e.to_string())?;
+            records::insert_metadata(&db, &records::encode(&proof)?)?;
         }
-        let (text, digest): (String, String) = db
-            .query_row("SELECT proof,hash FROM metadata WHERE id=1", [], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
-            .map_err(|e| e.to_string())?;
-        if decode::<RootProof>(&text, &digest)? != proof {
+        let (text, digest) = records::metadata(&db)?;
+        if records::decode::<RootProof>(&text, &digest)? != proof {
             return Err("テスト所有DB・親・排他ファイルが変更されています".into());
         }
         // Reject modified schemas before accepting an executable SQLite trigger.
-        let reference = Connection::open_in_memory().map_err(|e| e.to_string())?;
-        reference.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
-        fn schema(db: &Connection) -> Result<Vec<(String, String, String)>, String> {
-            db.prepare("SELECT type,name,sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY type,name").map_err(|e|e.to_string())?.query_map([],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|e|e.to_string())?.collect::<Result<_,_>>().map_err(|e|e.to_string())
-        }
-        if schema(&db)? != schema(&reference)? {
+        if records::schema(&db)? != records::expected_schema()? {
             return Err("テスト所有DBのスキーマが変更されています".into());
         }
         Ok(Arc::new(Self {
@@ -175,33 +138,22 @@ impl Registry {
         Ok(())
     }
     pub(super) fn allocate(self: &Arc<Self>, request: Request) -> Result<Area, String> {
-        request.validate()?;
+        records::validate_request(&request)?;
         self.verify()?;
         let db = self.db.lock().map_err(|_| "テスト台帳の排他失敗")?;
-        let blocked:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM runs WHERE id=?1 OR state='allocated') OR (SELECT count(*) FROM runs)>=4096",[&request.run_id],|r|r.get(0)).map_err(|e|e.to_string())?;
-        if blocked {
-            return Err("以前のテストの所有が残っているか、開始IDは受付済みです".into());
-        }
-        let lease = open(
-            &self.root.join(format!("lease-{}", request.run_id)),
-            true,
-            true,
-        )?;
-        let path = self.root.join(format!("audio-{}", request.run_id));
+        records::require_admissible(&db, &request.run_id)?;
+        let lease = open(&self.root.join(lease_name(&request.run_id)), true, true)?;
+        let path = self.root.join(payload_name(&request.run_id));
         std::fs::create_dir(&path).map_err(|e| e.to_string())?;
         win::set_private(&path)?;
-        let record = Pending {
+        let mut record = Pending {
             schema_version: 1,
             directory: win::Identity::at(&path)?,
             lease: win::Identity::file(&lease)?,
             request,
+            proof_hash: String::new(),
         };
-        let (text, digest) = encode(&record)?;
-        db.execute(
-            "INSERT INTO runs VALUES(?1,?2,?3,'allocated')",
-            params![record.request.run_id, text, digest],
-        )
-        .map_err(|e| e.to_string())?;
+        records::insert(&db, &mut record)?;
         Ok(Area {
             registry: self.clone(),
             record,
@@ -211,26 +163,7 @@ impl Registry {
     pub(super) fn pending(&self) -> Result<Vec<Pending>, String> {
         self.verify()?;
         let db = self.db.lock().map_err(|_| "テスト台帳の排他失敗")?;
-        let mut query = db
-            .prepare("SELECT id,proof,hash FROM runs WHERE state='allocated' LIMIT 2")
-            .map_err(|e| e.to_string())?;
-        let mut rows = query.query([]).map_err(|e| e.to_string())?;
-        let mut result = Vec::new();
-        while let Some(row) = rows.next().map_err(|e| e.to_string())? {
-            let id: String = row.get(0).map_err(|e| e.to_string())?;
-            let text: String = row.get(1).map_err(|e| e.to_string())?;
-            let digest: String = row.get(2).map_err(|e| e.to_string())?;
-            let record: Pending = decode(&text, &digest)?;
-            record.request.validate()?;
-            if record.schema_version != 1 || record.request.run_id != id {
-                return Err("テスト所有のID・版が不正です".into());
-            }
-            result.push(record);
-        }
-        if result.len() > 1 {
-            return Err("複数の未完テストを保持しています".into());
-        }
-        Ok(result)
+        records::pending(&db)
     }
     pub(super) fn restore(self: &Arc<Self>, record: Pending) -> Result<Area, String> {
         let area = Area {
@@ -249,12 +182,12 @@ impl Area {
     pub(super) fn path(&self) -> PathBuf {
         self.registry
             .root
-            .join(format!("audio-{}", self.record.request.run_id))
+            .join(payload_name(&self.record.request.run_id))
     }
     fn lease_path(&self) -> PathBuf {
         self.registry
             .root
-            .join(format!("lease-{}", self.record.request.run_id))
+            .join(lease_name(&self.record.request.run_id))
     }
     fn check_record(&self) -> Result<(), String> {
         self.registry.verify()?;
@@ -263,21 +196,7 @@ impl Area {
             .db
             .lock()
             .map_err(|_| "テスト台帳の排他失敗")?;
-        let row: Option<(String, String, String)> = db
-            .query_row(
-                "SELECT proof,hash,state FROM runs WHERE id=?1",
-                [&self.record.request.run_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()
-            .map_err(|e| e.to_string())?;
-        let (text, digest, state) = row.ok_or("テスト所有がありません")?;
-        if state != "allocated"
-            || encode(&decode::<Pending>(&text, &digest)?)?.0 != encode(&self.record)?.0
-        {
-            return Err("テスト所有が変更されています".into());
-        }
-        Ok(())
+        records::require_allocated(&db, &self.record)
     }
     pub(super) fn pin_directory(&self) -> Result<File, String> {
         self.validate_directory()?;
@@ -329,16 +248,12 @@ impl Area {
             Err(e) => return Err(e.to_string()),
             Ok(_) => return Err("テスト音声の回収が完了していません".into()),
         };
-        self.registry
+        let db = self
+            .registry
             .db
             .lock()
-            .map_err(|_| "テスト台帳の排他失敗")?
-            .execute(
-                "UPDATE runs SET state='removed' WHERE id=?1 AND state='allocated'",
-                [&quiet.run],
-            )
-            .map_err(|e| e.to_string())?;
-        Ok(())
+            .map_err(|_| "テスト台帳の排他失敗")?;
+        records::mark_removed(&db, &quiet.run)
     }
 }
 #[cfg(test)]

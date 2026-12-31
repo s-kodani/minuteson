@@ -1,4 +1,6 @@
+use super::records::{encode, hash};
 use super::*;
+use rusqlite::params;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::os::unix::process::ExitStatusExt;
 use std::process::Stdio;
