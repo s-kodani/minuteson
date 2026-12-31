@@ -574,19 +574,17 @@ function MainWindow() {
               headChanged: async (id, read) => {
                 setAnalysisEpoch(value => value + 1);
                 const meeting = await reloadSelected(owner => read("get_meeting", () => invoke<Meeting | null>("get_meeting", { id: owner })));
-                if (meeting === undefined) { markMeetingsStale(); return; }
-                // 会議を開いただけでも呼ばれる。一覧は、この会議の行が変わっていたときだけ読み直す。
+                // 会議を開いただけでも呼ばれる。一覧は表示していないので、この会議の行が変わったときだけ、戻ったときに読み直す。
                 const row = meetingRows.current.find(item => item.id === id);
-                if (!meeting || !row || row.lockVersion !== meeting.lockVersion || row.updatedAt !== meeting.updatedAt) {
-                  await refreshMeetings(() => read("list_meetings", () => invoke<Meeting[]>("list_meetings")));
-                }
+                if (!meeting || !row || row.lockVersion !== meeting.lockVersion || row.updatedAt !== meeting.updatedAt) markMeetingsStale();
               },
               loaded: (id, present, readOnly) => {
                 setTranscriptMeeting(present ? id : null);
                 setVerifiedTranscript(readOnly ? null : id);
               },
               consolidated: async () => {
-                await Promise.all([reloadSelected(), refreshMeetings()]);
+                markMeetingsStale();
+                await reloadSelected();
                 setAnalysisEpoch(value => value + 1);
               },
             }}

@@ -20,7 +20,7 @@ import { errorMessage } from "./app-error";
 import { useStableState } from "./stable-state";
 
 type Step = "文字起こし" | "話者分離";
-type MeetingRead = <T>(step: "get_meeting" | "list_meetings", work: () => Promise<T>) => Promise<T>;
+type MeetingRead = <T>(step: "get_meeting", work: () => Promise<T>) => Promise<T>;
 
 /** Meeting actions contain no model settings, candidate review or adoption.
  * Native recording/import completion starts the global-settings transcription.

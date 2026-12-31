@@ -15,6 +15,7 @@ async (page, _capturePath, { applyPlaybackTheme }) => {
         return new Promise(resolve=>{fixture.releaseInitialFlow=()=>{
           rows[0]={...rows[0],effectiveText:"読み直した発言"};
           fixture.setUtterances(rows);
+          fixture.setContentHash("e".repeat(64));
           resolve(invoke(command,args));
         };});
       }

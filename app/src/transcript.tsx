@@ -27,6 +27,7 @@ import { stopAllPlayback } from "./playback-barrier";
 import { hasConsolidationCandidate } from "./transcript-groups";
 import { readMeetingBodyForReview } from "./meeting-body-review";
 import type { MeetingBodyReview } from "./generated/contracts";
+import type { MinutesSource } from "./analysis-state";
 import "./transcript-groups.css";
 export { timeLabel } from "./transcript-rows";
 export type { Analysis, DraftPayload } from "./transcript-state";
@@ -245,7 +246,8 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
           if(speakers.some(speaker=>!result.analysis.speakers.some(next=>next.id===result.speakerIdMap?.[speaker.id])))throw Error("発言統合後の話者の対応を確認できません。再試行してください。");
           if(result.analysis.speakers.some(speaker=>!result.speakerColorKeys?.[speaker.id]))throw Error("発言統合後の話者の表示を確認できません。再試行してください。");
           setSpeakerFilter(current=>current===""||current==="unknown"?current:result.speakerIdMap[current]??current);
-          setAnalysis({...result.analysis,speakerColorKeys:result.speakerColorKeys,speakerShares:result.speakerShares,speakersSeparated:analysis.speakersSeparated});queue.load(result.draft);await onConsolidated?.();
+          const consolidated={...result.analysis,speakerColorKeys:result.speakerColorKeys,speakerShares:result.speakerShares,speakersSeparated:analysis.speakersSeparated};
+          analysisRef.current=consolidated;setAnalysis(consolidated);queue.load(result.draft);await onConsolidated?.();
         }
       } catch(cause) {if(mounted.current)setConsolidationError(String(cause));}
     });
@@ -384,9 +386,27 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
       startUs:utterance.startUs, endUs:utterance.endUs });
   };
   const [transcriptRefresh,setTranscriptRefresh]=useState(0);
-  const refreshKey=`${sourceEpoch}:${transcriptRefresh}`;
+  const [sourceRefresh,setSourceRefresh]=useState(0);
+  const refreshKey=`${sourceRefresh}:${transcriptRefresh}`;
   const appliedRefresh=useRef<string | null>(null);
+  const reading=useRef<Promise<void>>(Promise.resolve());
   const reloadVoice=async()=>{setTranscriptRefresh(value=>value+1);};
+  // 解析の状態が変わった合図は、結果が同じでも届く（会議を開いた直後など）。版と下書きが
+  // 読み込み済みと同じなら全文は読まない。確認できないときは読み直す。
+  const checkedEpoch=useRef(sourceEpoch), sourceCheck=useRef(0);
+  useEffect(()=>{
+    if(!isTauri()||checkedEpoch.current===sourceEpoch)return;
+    checkedEpoch.current=sourceEpoch;
+    const check=++sourceCheck.current;
+    void (async()=>{
+      const source=await invoke<MinutesSource>("get_minutes_source",{meetingId}).catch(()=>null);
+      for(let waited:Promise<void>|null=null;waited!==reading.current;){waited=reading.current;await waited;}
+      if(check!==sourceCheck.current||!mounted.current)return;
+      const base=analysisRef.current, draft=queue.snapshot().draft;
+      if(!source||!sourceWritable.current||source.currentId!==(base?.id??null)||source.contentHash!==(base?.contentHash??null)
+        ||source.draft?.id!==draft?.id||source.draft?.lockVersion!==draft?.lockVersion)setSourceRefresh(value=>value+1);
+    })();
+  },[sourceEpoch]);
   useEffect(()=>{
     if(!isTauri())return;
     let disposed=false;
@@ -409,7 +429,7 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
     sourceWritable.current=false; setReadOnly(true);
     // Start both reads together. Only the editing gate waits for the draft.
     const draftRead=invoke<Draft|null>("get_transcript_draft",{meetingId}).then(draft=>({ draft }), cause=>({ cause }));
-    void (async()=>{
+    reading.current=(async()=>{
       let base: Analysis | null;
       try {
         base=await invoke<Analysis|null>("get_current_analysis",{meetingId});
@@ -427,7 +447,7 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
       }
       if (!canApply()) return;
       if(base?.id!==analysisRef.current?.id)setSpeakerFilter("");
-      setAnalysis(base); setAnalysisError(""); setReview(null); setLoading(false);
+      analysisRef.current=base; setAnalysis(base); setAnalysisError(""); setReview(null); setLoading(false);
       analysisLoaded.current?.(!!base,true);
       const result=await draftRead;
       if (!canApply()) return;
