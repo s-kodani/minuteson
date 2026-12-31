@@ -1,4 +1,5 @@
-//! 会議とモデルの削除で、DB全体の検査を繰り返す回数。
+//! 会議とモデルの削除と削除の状態の表示で、DB全体の検査を繰り返す回数。
+use super::audio::{operations as audio, source_deleted as audio_source_deleted};
 use super::database::{inspections, trusted_schema};
 #[cfg(feature = "test-support")]
 use super::models::{self, operations as model, tests::Fixture as ModelFixture};
@@ -112,4 +113,64 @@ fn a_model_deletion_review_inspects_the_unchanged_database_once() {
     let (result, count) = counted(|| prepared.refresh(&f.storage, &lease, &never_cancelled));
     result.unwrap();
     assert_eq!(count, 1);
+}
+
+fn delete_audio(f: &Fixture, meeting: &str) {
+    let lease = DataMaintenanceLease;
+    let mut prepared =
+        audio::Prepared::fresh(&f.storage, meeting, &lease, &never_cancelled).unwrap();
+    let confirmation = prepared.preview().confirmation_id;
+    let receipt = prepared
+        .execute(
+            &f.storage,
+            &lease,
+            &confirmation,
+            false,
+            &never_cancelled,
+            &|_| {},
+        )
+        .unwrap();
+    assert!(receipt.audio_deleted);
+}
+
+#[test]
+fn showing_that_audio_was_deleted_does_not_inspect_the_database() {
+    let f = Fixture::new();
+    delete_audio(&f, &f.meeting);
+    let ids = [f.meeting.clone(), f.other.clone()];
+    let (rows, count) = counted(|| f.storage.meeting_deletion_availability(&ids).unwrap());
+    assert_eq!(rows[0].audio_deleted, Some(true));
+    assert_eq!(rows[1].audio_deleted, Some(false));
+    assert!(rows
+        .iter()
+        .all(|row| row.available && row.blockers.is_empty()));
+    assert_eq!(count, 0);
+}
+
+#[test]
+fn audio_that_was_changed_after_deletion_is_still_checked_before_use() {
+    let f = Fixture::new();
+    delete_audio(&f, &f.meeting);
+    let db = f.storage.connection.lock().unwrap();
+    db.execute(
+        "UPDATE file_assets SET state='ready' WHERE meeting_id=?1",
+        [&f.meeting],
+    )
+    .unwrap();
+    // 表示は DB 全体を検査せずに「不明」にする。使う前の確認は、これまでどおり記録を照合して止める。
+    drop(db);
+    let (rows, count) = counted(|| {
+        f.storage
+            .meeting_deletion_availability(std::slice::from_ref(&f.meeting))
+            .unwrap()
+    });
+    assert_eq!(rows[0].audio_deleted, None);
+    assert_eq!(count, 0);
+    let db = f.storage.connection.lock().unwrap();
+    let (error, count) = counted(|| audio_source_deleted(&db, &f.meeting).unwrap_err());
+    assert_eq!(
+        error,
+        "削除済み音声の資産・区間・トラック履歴が変更されています"
+    );
+    assert!(count > 0);
 }

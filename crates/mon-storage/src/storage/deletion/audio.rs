@@ -173,6 +173,20 @@ pub(in crate::storage) fn source_deleted(db: &Connection, meeting: &str) -> Resu
     intent::removal::completion::deleted(db, meeting)
 }
 
+/// 会議の詳細・メニューに「音声は削除済み」と出すための判定。復元の記録、完了した削除の記録、
+/// その会議の音声の状態だけを読む。音声を使う前・消す前の確認は `require_source` と `source_deleted` で行う。
+pub(in crate::storage) fn deletion_recorded(
+    db: &Connection,
+    meeting: &str,
+) -> Result<bool, String> {
+    if super::super::salvage_schema::meeting(db, meeting)?
+        .is_some_and(|record| record.audio_deleted)
+    {
+        return Ok(true);
+    }
+    intent::removal::completion::recorded(db, meeting)
+}
+
 pub(in crate::storage) fn salvage_deleted(
     db: &Connection,
     meeting: &str,
