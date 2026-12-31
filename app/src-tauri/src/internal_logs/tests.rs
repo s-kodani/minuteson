@@ -1,11 +1,12 @@
-use super::{require_main, Query};
+use super::Query;
 use mon_processing::internal_logs::Filter;
 
 #[test]
 fn internal_logs_query_validates_boundaries_and_window_access() {
-    assert!(require_main("main").is_ok());
+    let policy = mon_contracts::command_policy("get_internal_logs").unwrap();
+    assert!(policy.permits("main"));
     for window in ["recorder", "recorder-info", "recording-confirmation", ""] {
-        assert!(require_main(window).is_err());
+        assert!(!policy.permits(window));
     }
     assert!(Query {
         before: Some(3),

@@ -10,12 +10,9 @@ pub(crate) use mon_model_download::model_official_catalog::OptionView;
 pub(crate) fn get_official_model_options(
     window: WebviewWindow,
 ) -> Result<serde_json::Value, mon_contracts::AppError> {
-    let result: Result<serde_json::Value, String> = (|| {
-        if window.label() != "main" {
-            return Err("モデル選択はメイン画面で行ってください".into());
-        }
-        serde_json::to_value(native_options(window.app_handle())?).map_err(|e| e.to_string())
-    })();
+    let result: Result<serde_json::Value, String> =
+        (|| serde_json::to_value(native_options(window.app_handle())?).map_err(|e| e.to_string()))(
+        );
     result.map_err(|message| {
         mon_contracts::AppError::from_command("get_official_model_options", message)
     })

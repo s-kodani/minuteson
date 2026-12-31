@@ -41,7 +41,7 @@ pub(crate) async fn list_job_history(
     query: Query,
 ) -> Result<Page, mon_contracts::AppError> {
     let result = async move {
-        let app = crate::minutes_app(&window)?;
+        let app = window.app_handle().clone();
         tauri::async_runtime::spawn_blocking(move || {
             let storage = app.state::<Storage>();
             mon_history::list(&storage, query, backfill_source(&app))

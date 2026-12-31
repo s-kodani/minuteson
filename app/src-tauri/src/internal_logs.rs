@@ -10,22 +10,13 @@ use tauri::{Manager, WebviewWindow};
 #[cfg(test)]
 mod tests;
 
-fn require_main(label: &str) -> Result<(), String> {
-    if label == "main" {
-        Ok(())
-    } else {
-        Err("内部ログはメイン画面だけで確認できます".into())
-    }
-}
 #[tauri::command]
 pub fn record_meeting_open_failure(
-    window: WebviewWindow,
     meeting_id: String,
     step: String,
     message: String,
 ) -> Result<(), mon_contracts::AppError> {
     let result = (|| {
-        require_main(window.label())?;
         if uuid::Uuid::parse_str(&meeting_id).is_err()
             || !matches!(
                 step.as_str(),
@@ -61,12 +52,10 @@ pub fn record_meeting_open_failure(
 
 #[tauri::command]
 pub fn record_background_read_failure(
-    window: WebviewWindow,
     source: String,
     message: String,
 ) -> Result<(), mon_contracts::AppError> {
     let result = (|| {
-        require_main(window.label())?;
         if !matches!(
             source.as_str(),
             "restore_labels"
@@ -104,7 +93,6 @@ pub fn record_background_read_failure(
 
 #[tauri::command]
 pub fn record_transcript_review(
-    window: WebviewWindow,
     meeting_id: String,
     analysis_id: String,
     range_count: u32,
@@ -112,7 +100,6 @@ pub fn record_transcript_review(
     unknown_count: u32,
 ) -> Result<(), mon_contracts::AppError> {
     let result = (|| {
-        require_main(window.label())?;
         if uuid::Uuid::parse_str(&meeting_id).is_err()
             || uuid::Uuid::parse_str(&analysis_id).is_err()
             || !(1..=100_000).contains(&range_count)
@@ -146,7 +133,6 @@ pub async fn get_internal_logs(
     query: Query,
 ) -> Result<Page, mon_contracts::AppError> {
     let result: Result<Page, String> = async move {
-        require_main(window.label())?;
         query.validate()?;
         let service = window.state::<LogService>().inner().clone();
         tauri::async_runtime::spawn_blocking(move || service.query(query))

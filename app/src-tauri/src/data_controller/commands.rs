@@ -5,20 +5,14 @@ use crate::data_controller::{self, DataController};
 use crate::import_controller::ImportController;
 use crate::session::SessionStore;
 use crate::storage::{self, Storage};
-use crate::window_environment::require_main_window;
 use tauri::{Manager, WebviewWindow};
-
-pub(crate) fn data_app(window: &WebviewWindow) -> Result<tauri::AppHandle, String> {
-    require_main_window(window, "Only the main window can manage stored data")?;
-    Ok(window.app_handle().clone())
-}
 
 #[tauri::command]
 pub(crate) fn get_data_operation(
     window: WebviewWindow,
 ) -> Result<data_controller::Snapshot, mon_contracts::AppError> {
     let result: Result<data_controller::Snapshot, String> =
-        (|| data_app(&window)?.state::<DataController>().snapshot())();
+        window.state::<DataController>().snapshot();
     result.map_err(|message| mon_contracts::AppError::from_command("get_data_operation", message))
 }
 
@@ -27,16 +21,11 @@ pub(crate) fn get_data_operation(
 pub(crate) async fn get_deletion_items(
     window: WebviewWindow,
 ) -> Result<storage::deletion::operations::Listing, mon_contracts::AppError> {
-    let result: Result<storage::deletion::operations::Listing, String> = async move {
-        let app = data_app(&window)?;
-        tauri::async_runtime::spawn_blocking(move || {
-            storage::deletion::operations::listing(&app.state::<Storage>())
-        })
-        .await
-        .map_err(|e| e.to_string())?
-    }
-    .await;
-    result.map_err(|message| mon_contracts::AppError::from_command("get_deletion_items", message))
+    let app = window.app_handle().clone();
+    crate::command::blocking("get_deletion_items", move || {
+        storage::deletion::operations::listing(&app.state::<Storage>())
+    })
+    .await
 }
 
 #[cfg(any(unix, windows))]
@@ -46,7 +35,7 @@ pub(crate) async fn review_meeting_deletion(
     meeting_id: String,
 ) -> Result<data_controller::Snapshot, mon_contracts::AppError> {
     let result: Result<data_controller::Snapshot, mon_contracts::AppError> = async move {
-        let app = data_app(&window)?;
+        let app = window.app_handle().clone();
         tauri::async_runtime::spawn_blocking(move || {
             DataController::review_deletion(&app, meeting_id, false)
         })
@@ -64,7 +53,7 @@ pub(crate) async fn review_pending_deletion(
     operation_id: String,
 ) -> Result<data_controller::Snapshot, mon_contracts::AppError> {
     let result: Result<data_controller::Snapshot, mon_contracts::AppError> = async move {
-        let app = data_app(&window)?;
+        let app = window.app_handle().clone();
         tauri::async_runtime::spawn_blocking(move || {
             DataController::review_deletion(&app, operation_id, true)
         })
@@ -80,20 +69,14 @@ pub(crate) async fn review_pending_deletion(
 pub(crate) async fn get_storage_bootstrap(
     window: WebviewWindow,
 ) -> Result<bootstrap::View, mon_contracts::AppError> {
-    let result: Result<bootstrap::View, String> = async move {
-        let app = data_app(&window)?;
-        tauri::async_runtime::spawn_blocking(move || {
-            let selection = app.state::<bootstrap::Bootstrap>();
-            let mut view = selection.view()?;
-            view.recovery = selection.recovery_view_for_storage(&app.state::<Storage>())?;
-            Ok(view)
-        })
-        .await
-        .map_err(|e| e.to_string())?
-    }
-    .await;
-    result
-        .map_err(|message| mon_contracts::AppError::from_command("get_storage_bootstrap", message))
+    let app = window.app_handle().clone();
+    crate::command::blocking("get_storage_bootstrap", move || {
+        let selection = app.state::<bootstrap::Bootstrap>();
+        let mut view = selection.view()?;
+        view.recovery = selection.recovery_view_for_storage(&app.state::<Storage>())?;
+        Ok(view)
+    })
+    .await
 }
 
 #[cfg(any(unix, windows))]
@@ -105,7 +88,7 @@ pub(crate) fn review_model_body_deletion(
 ) -> Result<data_controller::Snapshot, mon_contracts::AppError> {
     let result: Result<data_controller::Snapshot, mon_contracts::AppError> = (|| {
         DataController::review_model_deletion(
-            &data_app(&window)?,
+            window.app_handle(),
             data_controller::ModelTarget::Fresh {
                 package: package_id,
                 review: expected_review_hash,
@@ -123,7 +106,7 @@ pub(crate) fn review_pending_model_deletion(
 ) -> Result<data_controller::Snapshot, mon_contracts::AppError> {
     let result: Result<data_controller::Snapshot, mon_contracts::AppError> = (|| {
         DataController::review_model_deletion(
-            &data_app(&window)?,
+            window.app_handle(),
             data_controller::ModelTarget::Pending(operation_id),
         )
     })();
@@ -135,18 +118,11 @@ pub(crate) fn review_pending_model_deletion(
 pub(crate) async fn get_model_deletion_items(
     window: WebviewWindow,
 ) -> Result<storage::deletion::models::operations::Listing, mon_contracts::AppError> {
-    let result: Result<storage::deletion::models::operations::Listing, String> = async move {
-        let app = data_app(&window)?;
-        tauri::async_runtime::spawn_blocking(move || {
-            app.state::<Storage>().list_model_deletion_items()
-        })
-        .await
-        .map_err(|e| e.to_string())?
-    }
-    .await;
-    result.map_err(|message| {
-        mon_contracts::AppError::from_command("get_model_deletion_items", message)
+    let app = window.app_handle().clone();
+    crate::command::blocking("get_model_deletion_items", move || {
+        app.state::<Storage>().list_model_deletion_items()
     })
+    .await
 }
 
 #[cfg(any(unix, windows))]
@@ -154,18 +130,11 @@ pub(crate) async fn get_model_deletion_items(
 pub(crate) async fn get_audio_deletion_items(
     window: WebviewWindow,
 ) -> Result<storage::deletion::audio::operations::Listing, mon_contracts::AppError> {
-    let result: Result<storage::deletion::audio::operations::Listing, String> = async move {
-        let app = data_app(&window)?;
-        tauri::async_runtime::spawn_blocking(move || {
-            storage::deletion::audio::operations::listing(&app.state::<Storage>())
-        })
-        .await
-        .map_err(|e| e.to_string())?
-    }
-    .await;
-    result.map_err(|message| {
-        mon_contracts::AppError::from_command("get_audio_deletion_items", message)
+    let app = window.app_handle().clone();
+    crate::command::blocking("get_audio_deletion_items", move || {
+        storage::deletion::audio::operations::listing(&app.state::<Storage>())
     })
+    .await
 }
 
 #[cfg(any(unix, windows))]
@@ -175,7 +144,7 @@ pub(crate) async fn review_meeting_audio_deletion(
     meeting_id: String,
 ) -> Result<data_controller::Snapshot, mon_contracts::AppError> {
     let result: Result<data_controller::Snapshot, mon_contracts::AppError> = async move {
-        let app = data_app(&window)?;
+        let app = window.app_handle().clone();
         tauri::async_runtime::spawn_blocking(move || {
             DataController::review_audio_deletion(
                 &app,
@@ -196,7 +165,7 @@ pub(crate) async fn review_pending_audio_deletion(
     operation_id: String,
 ) -> Result<data_controller::Snapshot, mon_contracts::AppError> {
     let result: Result<data_controller::Snapshot, mon_contracts::AppError> = async move {
-        let app = data_app(&window)?;
+        let app = window.app_handle().clone();
         tauri::async_runtime::spawn_blocking(move || {
             DataController::review_audio_deletion(
                 &app,
@@ -217,11 +186,9 @@ pub(crate) fn get_audio_deletion_paths(
     confirmation_id: String,
     offset: usize,
 ) -> Result<storage::deletion::audio::operations::PathPage, mon_contracts::AppError> {
-    let result: Result<storage::deletion::audio::operations::PathPage, String> = (|| {
-        data_app(&window)?
-            .state::<DataController>()
-            .audio_deletion_page(&confirmation_id, offset)
-    })();
+    let result: Result<storage::deletion::audio::operations::PathPage, String> = window
+        .state::<DataController>()
+        .audio_deletion_page(&confirmation_id, offset);
     result.map_err(|message| {
         mon_contracts::AppError::from_command("get_audio_deletion_paths", message)
     })
@@ -243,51 +210,44 @@ pub(crate) async fn get_meeting_deletion_availability(
     window: WebviewWindow,
     meeting_ids: Vec<String>,
 ) -> Result<Vec<storage::meeting_access::Availability>, mon_contracts::AppError> {
-    let result: Result<Vec<storage::meeting_access::Availability>, String> = async move {
-        let app = data_app(&window)?;
-        tauri::async_runtime::spawn_blocking(move || {
-            let reason = app
-                .state::<AnalysisController>()
-                .meeting_deletion_blocker()?;
-            let mut result = app
-                .state::<Storage>()
-                .meeting_deletion_availability(&meeting_ids)?;
-            let recording = app.state::<SessionStore>().snapshot();
-            if recording.is_active() {
-                for item in &mut result {
-                    if recording.meeting_id.is_none()
-                        || recording.meeting_id.as_deref() == Some(item.meeting_id.as_str())
-                    {
-                        item.available = false;
-                        if !item.blockers.iter().any(|b| b.kind == "recording") {
-                            item.blockers.push(storage::meeting_access::Blocker {
-                                kind: "recording".into(),
-                                reason: "この会議の録音・音声保存が完了していません".into(),
-                                job_id: None,
-                            });
-                        }
+    let app = window.app_handle().clone();
+    crate::command::blocking("get_meeting_deletion_availability", move || {
+        let reason = app
+            .state::<AnalysisController>()
+            .meeting_deletion_blocker()?;
+        let mut result = app
+            .state::<Storage>()
+            .meeting_deletion_availability(&meeting_ids)?;
+        let recording = app.state::<SessionStore>().snapshot();
+        if recording.is_active() {
+            for item in &mut result {
+                if recording.meeting_id.is_none()
+                    || recording.meeting_id.as_deref() == Some(item.meeting_id.as_str())
+                {
+                    item.available = false;
+                    if !item.blockers.iter().any(|b| b.kind == "recording") {
+                        item.blockers.push(storage::meeting_access::Blocker {
+                            kind: "recording".into(),
+                            reason: "この会議の録音・音声保存が完了していません".into(),
+                            job_id: None,
+                        });
                     }
                 }
             }
-            if let Some(reason) = reason {
-                for item in &mut result {
-                    item.available = false;
-                    item.blockers.push(storage::meeting_access::Blocker {
-                        kind: "storage".into(),
-                        reason: reason.clone(),
-                        job_id: None,
-                    });
-                }
+        }
+        if let Some(reason) = reason {
+            for item in &mut result {
+                item.available = false;
+                item.blockers.push(storage::meeting_access::Blocker {
+                    kind: "storage".into(),
+                    reason: reason.clone(),
+                    job_id: None,
+                });
             }
-            Ok(result)
-        })
-        .await
-        .map_err(|e| e.to_string())?
-    }
-    .await;
-    result.map_err(|message| {
-        mon_contracts::AppError::from_command("get_meeting_deletion_availability", message)
+        }
+        Ok(result)
     })
+    .await
 }
 
 #[tauri::command]
@@ -295,7 +255,7 @@ pub(crate) fn get_data_operation_availability(
     window: WebviewWindow,
 ) -> Result<DataAvailability, mon_contracts::AppError> {
     let result: Result<DataAvailability, String> = (|| {
-        let app = data_app(&window)?;
+        let app = window.app_handle().clone();
         let importing = app.state::<ImportController>().snapshot()?;
         let (reason, reason_code) = if app.state::<SessionStore>().snapshot().is_active() {
             (Some("録音・音声保存中".into()), Some("recording_active"))
@@ -347,7 +307,7 @@ pub(crate) fn get_data_operation_availability(
 pub(crate) async fn list_data_jobs(
     window: WebviewWindow,
 ) -> Result<Vec<data_controller::DataJob>, mon_contracts::AppError> {
-    let result: Result<_, String> = (|| data_app(&window)?.state::<DataController>().list_jobs())();
+    let result: Result<_, String> = window.state::<DataController>().list_jobs();
     result.map_err(|message| mon_contracts::AppError::from_command("list_data_jobs", message))
 }
 
@@ -356,11 +316,7 @@ pub(crate) async fn dismiss_data_job(
     window: WebviewWindow,
     token: String,
 ) -> Result<(), mon_contracts::AppError> {
-    let result: Result<_, String> = (|| {
-        data_app(&window)?
-            .state::<DataController>()
-            .dismiss_job(&token)
-    })();
+    let result: Result<_, String> = window.state::<DataController>().dismiss_job(&token);
     result.map_err(|message| mon_contracts::AppError::from_command("dismiss_data_job", message))
 }
 
@@ -368,16 +324,11 @@ pub(crate) async fn dismiss_data_job(
 pub(crate) async fn list_restored_meeting_ids(
     window: WebviewWindow,
 ) -> Result<Vec<String>, mon_contracts::AppError> {
-    let result: Result<Vec<String>, String> = async move {
-        let app = data_app(&window)?;
-        tauri::async_runtime::spawn_blocking(move || app.state::<Storage>().restored_meeting_ids())
-            .await
-            .map_err(|e| e.to_string())?
-    }
-    .await;
-    result.map_err(|message| {
-        mon_contracts::AppError::from_command("list_restored_meeting_ids", message)
+    let app = window.app_handle().clone();
+    crate::command::blocking("list_restored_meeting_ids", move || {
+        app.state::<Storage>().restored_meeting_ids()
     })
+    .await
 }
 
 #[tauri::command]
@@ -385,11 +336,8 @@ pub(crate) async fn select_data_operation(
     window: WebviewWindow,
     kind: data_controller::Kind,
 ) -> Result<data_controller::Snapshot, mon_contracts::AppError> {
-    let result: Result<data_controller::Snapshot, String> = async move {
-        data_app(&window)?;
-        DataController::select(&window, kind).await
-    }
-    .await;
+    let result: Result<data_controller::Snapshot, String> =
+        async move { DataController::select(&window, kind).await }.await;
     result
         .map_err(|message| mon_contracts::AppError::from_command("select_data_operation", message))
 }
@@ -400,7 +348,7 @@ pub(crate) async fn start_data_operation(
     request: data_controller::Request,
 ) -> Result<data_controller::Snapshot, mon_contracts::AppError> {
     let result: Result<data_controller::Snapshot, mon_contracts::AppError> = async move {
-        let app = data_app(&window)?;
+        let app = window.app_handle().clone();
         tauri::async_runtime::spawn_blocking(move || DataController::start(&app, request))
             .await
             .map_err(|e| e.to_string())?
@@ -415,7 +363,7 @@ pub(crate) fn cancel_data_operation(
     token: String,
 ) -> Result<data_controller::Snapshot, mon_contracts::AppError> {
     let result: Result<data_controller::Snapshot, String> =
-        (|| DataController::cancel(&data_app(&window)?, &token))();
+        DataController::cancel(window.app_handle(), &token);
     result
         .map_err(|message| mon_contracts::AppError::from_command("cancel_data_operation", message))
 }

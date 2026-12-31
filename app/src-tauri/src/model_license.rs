@@ -29,9 +29,6 @@ pub(crate) fn get_model_license_review(
     target: LicenseTarget,
 ) -> Result<serde_json::Value, mon_contracts::AppError> {
     let result: Result<serde_json::Value, String> = (|| {
-        if window.label() != "main" {
-            return Err("モデル利用条件はメイン画面で確認してください".into());
-        }
         let review = match target {
             LicenseTarget::Recipe(target) => {
                 if !mon_core::hash::is_sha256_hex(&target.recipe_hash) {

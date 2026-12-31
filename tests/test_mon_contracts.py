@@ -174,6 +174,17 @@ class CommandContractTests(unittest.TestCase):
         path.write_text(json.dumps(data))
         self.assertIn('read: false, while_read_only: true,', contracts.products(root)[table])
 
+    def test_an_error_named_after_another_command_fails(self):
+        for call in ['blocking("other", move || Ok(()))', 'AppError::from_command("other", message)']:
+            with self.subTest(call=call):
+                root, source = self.fixture()
+                source.write_text(SOURCE.replace('todo!()', call))
+                with self.assertRaisesRegex(ValueError, 'inspect names another command'):
+                    contracts.products(root)
+        root, source = self.fixture()
+        source.write_text(SOURCE.replace('todo!()', 'blocking("inspect", move || Ok(())).await') + '\nfn helper() { blocking("free", work) }')
+        contracts.products(root)
+
     def test_unsupported_syntax_and_wire_aliases_fail_instead_of_guessing(self):
         for source in [
             SOURCE.replace('fn inspect(', 'fn inspect<T>('),

@@ -94,15 +94,10 @@ pub fn focus(app: &AppHandle) {
 pub fn get_recording_confirmation(
     window: WebviewWindow,
 ) -> Result<StopDecision, mon_contracts::AppError> {
-    let result: Result<StopDecision, String> = (|| {
-        if !matches!(window.label(), "main" | "recorder" | LABEL) {
-            return Err("録音画面から状態を確認してください".into());
-        }
-        Ok(session_changed(
-            window.app_handle(),
-            &window.state::<SessionStore>().snapshot(),
-        ))
-    })();
+    let result: Result<StopDecision, String> = Ok(session_changed(
+        window.app_handle(),
+        &window.state::<SessionStore>().snapshot(),
+    ));
     result.map_err(|message| {
         mon_contracts::AppError::from_command("get_recording_confirmation", message)
     })
@@ -114,9 +109,6 @@ pub fn request_recording_confirmation(
     anchor: Option<PopupAnchor>,
 ) -> Result<StopDecision, mon_contracts::AppError> {
     let result: Result<StopDecision, String> = (|| {
-        if !matches!(window.label(), "main" | "recorder") {
-            return Err("録音画面から確認してください".into());
-        }
         let app = window.app_handle();
         let recording = app.state::<SessionStore>().snapshot();
         session_changed(app, &recording);
@@ -209,9 +201,6 @@ pub async fn decide_recording_confirmation(
     expected_preparing: bool,
 ) -> Result<StopDecision, mon_contracts::AppError> {
     let result: Result<StopDecision, String> = async move {
-        if window.label() != LABEL {
-            return Err("録音確認ウィンドウから決定してください".into());
-        }
         let app = window.app_handle().clone();
         tauri::async_runtime::spawn_blocking(move || {
             decide_recording_confirmation_blocking(&app, &id, stop, expected_preparing)

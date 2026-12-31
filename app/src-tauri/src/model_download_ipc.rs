@@ -23,13 +23,6 @@ fn binding(operation: &str, recipe_hash: &str) -> Result<(), String> {
         Err("確認した定義のSHAが不正です".into())
     }
 }
-fn main(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == "main" {
-        Ok(())
-    } else {
-        Err("モデル取得はメイン画面だけで利用できます".into())
-    }
-}
 fn json(value: impl Serialize) -> Result<serde_json::Value, String> {
     serde_json::to_value(value).map_err(|e| e.to_string())
 }
@@ -44,7 +37,6 @@ where
         + Send
         + 'static,
 {
-    main(&window)?;
     let guard = window.state::<Inspector>().begin(&token)?;
     let app = window.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -68,7 +60,6 @@ pub(crate) async fn start_model_download(
     expected_recipe_hash: String,
 ) -> Result<serde_json::Value, mon_contracts::AppError> {
     let result: Result<serde_json::Value, String> = async move {
-        main(&window)?;
         binding(&token, &expected_recipe_hash)?;
         let recipe = Recipe::parse(definition.as_bytes())?;
         if recipe.review()?.recipe_hash != expected_recipe_hash {
@@ -144,7 +135,6 @@ pub(crate) fn get_model_download_lifetime(
     token: String,
 ) -> Result<serde_json::Value, mon_contracts::AppError> {
     let result: Result<serde_json::Value, String> = (|| {
-        main(&window)?;
         let (active, cancelled) = window.state::<Inspector>().status(&token)?;
         // Inactive alone does not mean a delayed start IPC cannot arrive. Recovery
         // first cancels this exact token and checks its retained tombstone.
@@ -161,7 +151,6 @@ pub(crate) async fn get_model_download_catalog(
     token: String,
 ) -> Result<serde_json::Value, mon_contracts::AppError> {
     let result: Result<serde_json::Value, String> = async move {
-        main(&window)?;
         id(&token)?;
 
         {
@@ -192,7 +181,6 @@ pub(crate) async fn read_model_download(
     expected_recipe_hash: String,
 ) -> Result<serde_json::Value, mon_contracts::AppError> {
     let result: Result<serde_json::Value, String> = async move {
-        main(&window)?;
         binding(&download_id, &expected_recipe_hash)?;
         if window.state::<Inspector>().status(&download_id)?.0 {
             return Err("元の取得処理の停止完了を待ってください".into());
@@ -230,7 +218,6 @@ pub(crate) async fn place_downloaded_model(
     expected_review_hash: String,
 ) -> Result<serde_json::Value, mon_contracts::AppError> {
     let result: Result<serde_json::Value, String> = async move {
-        main(&window)?;
         binding(&download_id, &expected_recipe_hash)?;
         if !is_sha256_hex(&expected_review_hash) {
             return Err("素材の確認SHAが不正です".into());
@@ -274,7 +261,6 @@ pub(crate) fn get_downloaded_model_placement_result(
     expected_review_hash: String,
 ) -> Result<serde_json::Value, mon_contracts::AppError> {
     let result: Result<serde_json::Value, String> = (|| {
-        main(&window)?;
         id(&package_id)?;
         binding(&download_id, &expected_recipe_hash)?;
         if !is_sha256_hex(&expected_review_hash) {

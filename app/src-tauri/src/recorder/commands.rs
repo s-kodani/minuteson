@@ -11,7 +11,6 @@ use crate::recording_windows;
 use crate::recording_writes;
 use crate::session::{RecordingSnapshot, SessionStore};
 use crate::storage::Storage;
-use crate::window_environment::require_main_window;
 use tauri::{Manager, WebviewWindow};
 
 #[tauri::command]
@@ -19,17 +18,11 @@ pub(crate) async fn get_recording_levels(
     window: WebviewWindow,
     session_id: String,
 ) -> Result<input_levels::InputLevels, mon_contracts::AppError> {
-    let result: Result<input_levels::InputLevels, String> = async move {
-        if window.label() != "main" && window.label() != "recorder" {
-            return Err("入力レベルは録音画面から確認してください".into());
-        }
-        let app = window.app_handle().clone();
-        tauri::async_runtime::spawn_blocking(move || RecorderController::levels(&app, &session_id))
-            .await
-            .map_err(|e| e.to_string())?
-    }
-    .await;
-    result.map_err(|message| mon_contracts::AppError::from_command("get_recording_levels", message))
+    let app = window.app_handle().clone();
+    crate::command::blocking("get_recording_levels", move || {
+        RecorderController::levels(&app, &session_id)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -37,17 +30,11 @@ pub(crate) async fn get_recording_writes(
     window: WebviewWindow,
     session_id: String,
 ) -> Result<recording_writes::Snapshot, mon_contracts::AppError> {
-    let result: Result<recording_writes::Snapshot, String> = async move {
-        if window.label() != "main" && window.label() != "recorder" {
-            return Err("書込み状態は録音画面から確認してください".into());
-        }
-        let app = window.app_handle().clone();
-        tauri::async_runtime::spawn_blocking(move || RecorderController::writes(&app, &session_id))
-            .await
-            .map_err(|e| e.to_string())?
-    }
-    .await;
-    result.map_err(|message| mon_contracts::AppError::from_command("get_recording_writes", message))
+    let app = window.app_handle().clone();
+    crate::command::blocking("get_recording_writes", move || {
+        RecorderController::writes(&app, &session_id)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -55,21 +42,11 @@ pub(crate) async fn get_recording_input_status(
     window: WebviewWindow,
     session_id: String,
 ) -> Result<input_status::Snapshot, mon_contracts::AppError> {
-    let result: Result<input_status::Snapshot, String> = async move {
-        if window.label() != "main" && window.label() != "recorder" {
-            return Err("入力状態は録音画面から確認してください".into());
-        }
-        let app = window.app_handle().clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            RecorderController::input_status(&app, &session_id)
-        })
-        .await
-        .map_err(|e| e.to_string())?
-    }
-    .await;
-    result.map_err(|message| {
-        mon_contracts::AppError::from_command("get_recording_input_status", message)
+    let app = window.app_handle().clone();
+    crate::command::blocking("get_recording_input_status", move || {
+        RecorderController::input_status(&app, &session_id)
     })
+    .await
 }
 
 #[tauri::command]
@@ -77,39 +54,24 @@ pub(crate) async fn get_recording_input_history_status(
     window: WebviewWindow,
     session_id: String,
 ) -> Result<input_status::persistence::Snapshot, mon_contracts::AppError> {
-    let result: Result<input_status::persistence::Snapshot, String> = async move {
-        if window.label() != "main" && window.label() != "recorder" {
-            return Err("入力履歴の保存状態は録音画面から確認してください".into());
-        }
-        let app = window.app_handle().clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            let result = RecorderController::input_history_status(&app, &session_id);
-            input_status::diagnostics::read_result(
-                "live-journal/input-journal-status.json",
-                Some(&session_id),
-                None,
-                result.as_ref().err().map(String::as_str),
-            );
-            result
-        })
-        .await
-        .map_err(|e| e.to_string())?
-    }
-    .await;
-    result.map_err(|message| {
-        mon_contracts::AppError::from_command("get_recording_input_history_status", message)
+    let app = window.app_handle().clone();
+    crate::command::blocking("get_recording_input_history_status", move || {
+        let result = RecorderController::input_history_status(&app, &session_id);
+        input_status::diagnostics::read_result(
+            "live-journal/input-journal-status.json",
+            Some(&session_id),
+            None,
+            result.as_ref().err().map(String::as_str),
+        );
+        result
     })
+    .await
 }
 
 #[tauri::command]
 pub(crate) fn capture_available(window: WebviewWindow) -> Result<bool, mon_contracts::AppError> {
-    let result: Result<bool, String> = (|| {
-        require_main_window(
-            &window,
-            "Only the main window can inspect capture availability",
-        )?;
-        Ok(RecorderController::available(window.app_handle()))
-    })();
+    let result: Result<bool, String> =
+        (|| Ok(RecorderController::available(window.app_handle())))();
     result.map_err(|message| mon_contracts::AppError::from_command("capture_available", message))
 }
 
@@ -122,7 +84,6 @@ pub(crate) async fn start_recording(
     new_title: Option<String>,
 ) -> Result<RecordingSnapshot, mon_contracts::AppError> {
     async move {
-        require_main_window(&window, "Only the main window can start recording")?;
         let app = window.app_handle().clone();
         tauri::async_runtime::spawn_blocking(move || {
             RecorderController::with_transition(&app, || {
@@ -186,21 +147,13 @@ pub(crate) async fn select_recording_microphone(
     session_id: String,
     microphone_uid: Option<String>,
 ) -> Result<u64, mon_contracts::AppError> {
-    let result: Result<u64, String> = async move {
-        require_main_window(&window, "マイク切替はメイン画面で行ってください")?;
-        let app = window.app_handle().clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            RecorderController::with_transition(&app, || {
-                RecorderController::select_input(&app, &session_id, microphone_uid.as_deref())
-            })
+    let app = window.app_handle().clone();
+    crate::command::blocking("select_recording_microphone", move || {
+        RecorderController::with_transition(&app, || {
+            RecorderController::select_input(&app, &session_id, microphone_uid.as_deref())
         })
-        .await
-        .map_err(|error| error.to_string())?
-    }
-    .await;
-    result.map_err(|message| {
-        mon_contracts::AppError::from_command("select_recording_microphone", message)
     })
+    .await
 }
 
 #[tauri::command]
@@ -208,17 +161,9 @@ pub(crate) async fn get_recording_microphone_selection(
     window: WebviewWindow,
     session_id: String,
 ) -> Result<recorder::MicrophoneSelectionStatus, mon_contracts::AppError> {
-    let result: Result<recorder::MicrophoneSelectionStatus, String> = async move {
-        require_main_window(&window, "マイク選択状態はメイン画面で確認してください")?;
-        let app = window.app_handle().clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            RecorderController::selection_status(&app, &session_id)
-        })
-        .await
-        .map_err(|error| error.to_string())?
-    }
-    .await;
-    result.map_err(|message| {
-        mon_contracts::AppError::from_command("get_recording_microphone_selection", message)
+    let app = window.app_handle().clone();
+    crate::command::blocking("get_recording_microphone_selection", move || {
+        RecorderController::selection_status(&app, &session_id)
     })
+    .await
 }

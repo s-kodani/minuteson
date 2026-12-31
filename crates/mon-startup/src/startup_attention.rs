@@ -219,35 +219,24 @@ impl Startup {
         ))
     }
 
+    /// 画面ごとの許可は command_registry.json の表だけを見る。ここで足すのは起動の段階の条件。
     pub fn admit_command(&self, label: &str, command: &str) -> Result<(), String> {
-        if command == "get_window_environment" {
-            return label
-                .parse::<mon_contracts::WindowRole>()
-                .map(|_| ())
-                .map_err(|_| "不明な画面です".into());
+        if mon_contracts::command_policy(command).is_some_and(|policy| !policy.permits(label)) {
+            return Err("この画面では許可されていない操作です".into());
         }
         // The Windows title bar also runs while storage admission is pending.
-        if command == "record_background_read_failure" {
-            return if label == "main" {
-                Ok(())
-            } else {
-                Err("自動確認の診断ログはメイン画面だけで記録できます".into())
-            };
+        if matches!(
+            command,
+            "get_window_environment" | "record_background_read_failure"
+        ) {
+            return Ok(());
         }
         let report = self.snapshot()?;
-        if matches!(command, "get_residency_state" | "hide_main_to_background") {
-            return if label == "main" {
-                Ok(())
-            } else {
-                Err("常駐操作はメイン画面だけで利用できます".into())
-            };
-        }
-        if command == "get_startup_report" {
-            return if label == "main" {
-                Ok(())
-            } else {
-                Err("起動診断はメイン画面だけで確認できます".into())
-            };
+        if matches!(
+            command,
+            "get_residency_state" | "hide_main_to_background" | "get_startup_report"
+        ) {
+            return Ok(());
         }
         if matches!(
             command,
@@ -260,8 +249,7 @@ impl Startup {
                 | "cancel_salvage_work"
                 | "leave_salvage"
         ) {
-            return if label == "main"
-                && report.phase == Phase::Blocked
+            return if report.phase == Phase::Blocked
                 && report
                     .failure
                     .as_ref()
@@ -273,20 +261,20 @@ impl Startup {
             };
         }
         if matches!(command, "get_salvage_result" | "get_salvage_source_cleanup") {
-            return if label == "main" && report.phase == Phase::Ready {
+            return if report.phase == Phase::Ready {
                 Ok(())
             } else {
                 Err("起動後のメイン画面だけで復元結果を確認できます".into())
             };
         }
         if command == "export_salvage_edits" {
-            return if label == "main" && report.phase == Phase::Ready {
+            return if report.phase == Phase::Ready {
                 Ok(())
             } else {
                 Err("起動後のメイン画面だけで未保存の入力を退避できます".into())
             };
         }
-        if command == "delete_salvage_source" && (label != "main" || report.phase != Phase::Ready) {
+        if command == "delete_salvage_source" && report.phase != Phase::Ready {
             return Err("復元先で起動したメイン画面だけで元データを削除できます".into());
         }
         if report
@@ -311,14 +299,14 @@ impl Startup {
                 | "start_startup_reset"
                 | "get_startup_reset_state"
         ) {
-            return if label == "main" && report.phase == Phase::Blocked {
+            return if report.phase == Phase::Blocked {
                 Ok(())
             } else {
                 Err("起動復旧の画面だけで操作できます".into())
             };
         }
         if command == "quit_blocked_startup" {
-            return if label == "main" && report.phase == Phase::Blocked {
+            return if report.phase == Phase::Blocked {
                 Ok(())
             } else {
                 Err("起動拒否の終了操作は対象のメイン画面だけで行えます".into())
@@ -481,6 +469,33 @@ mod tests {
                 "restart_after_recovery_review",
             ]
         );
+    }
+
+    #[test]
+    fn admission_takes_window_roles_from_the_registry_for_every_command() {
+        let registry: serde_json::Value =
+            serde_json::from_str(include_str!("../../../app/src-tauri/command_registry.json"))
+                .unwrap();
+        let ready = Startup::default();
+        ready.ready().unwrap();
+        for command in registry["commands"].as_array().unwrap() {
+            let name = command["name"].as_str().unwrap();
+            let roles = command["roles"].as_array().unwrap();
+            for label in [
+                "main",
+                "recorder",
+                "recording-confirmation",
+                "startup-attention",
+            ] {
+                if !roles.iter().any(|role| role == label) {
+                    assert_eq!(
+                        ready.admit_command(label, name),
+                        Err("この画面では許可されていない操作です".into()),
+                        "{label}/{name}"
+                    );
+                }
+            }
+        }
     }
 
     #[cfg(target_os = "macos")]

@@ -1,6 +1,5 @@
 use crate::analysis_worker::AnalysisController;
 use crate::exports;
-use crate::generation::commands::minutes_app;
 use crate::storage::{self, Storage};
 use tauri::{Manager, WebviewWindow};
 
@@ -17,7 +16,7 @@ pub(crate) async fn export_plain_minutes_markdown(
     request: storage::markdown_exports::MarkdownExportRequest,
 ) -> Result<Option<storage::ExportRecord>, mon_contracts::AppError> {
     let result: Result<Option<storage::ExportRecord>, String> = async move {
-        let app = minutes_app(&window)?;
+        let app = window.app_handle().clone();
         app.state::<Storage>().require_data_writable()?;
         let meeting_owner =
             app.state::<Storage>()
@@ -72,7 +71,7 @@ pub(crate) async fn get_plain_minutes_export_status(
     request: storage::markdown_exports::MarkdownExportRequest,
 ) -> Result<ExportStatus, mon_contracts::AppError> {
     let result: Result<ExportStatus, String> = async move {
-        let app = minutes_app(&window)?;
+        let app = window.app_handle().clone();
         // A publication can finish between the record query and the final active
         // read. If it was alive before querying, require another read rather than
         // misreporting an absent receipt as a safely stopped operation.

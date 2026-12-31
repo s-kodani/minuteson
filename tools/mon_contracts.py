@@ -154,6 +154,15 @@ def wire_name(name, casing):
     return parts[0] + "".join(p[:1].upper() + p[1:] for p in parts[1:])
 
 
+def check_error_names(name, body):
+    """The name that classifies a failure must be the command that failed."""
+    for index, token in enumerate(body[:-2]):
+        if token in ("blocking", "from_command") and body[index + 1] == "(":
+            literal = body[index + 2]
+            if literal.startswith('"') and literal != f'"{name}"':
+                raise ValueError(f"{name} names another command: {literal}")
+
+
 def command_signatures(source):
     tokens, found, index = rust_tokens(source), {}, 0
     while index + 4 < len(tokens):
@@ -232,6 +241,7 @@ def command_signatures(source):
             raise ValueError(f"duplicate command declaration or wire argument: {name}")
         found[name] = {"async": asynchronous, "arguments": arguments, "response": output}
         index = group_end(tokens, cursor, "{", "}") + 1
+        check_error_names(name, tokens[cursor:index])
     return found
 
 

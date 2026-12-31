@@ -13,6 +13,7 @@ mod capture_inputs;
 mod capture_scope;
 mod capture_test;
 mod change_events;
+mod command;
 mod credits;
 mod data_controller;
 mod diarization;
@@ -135,7 +136,6 @@ use capture_test::commands::{
     cancel_capture_test, discard_capture_test, get_capture_test_levels, get_capture_test_snapshot,
     prepare_capture_test_playback, reconcile_capture_test_start, start_capture_test,
 };
-use data_controller::commands::data_app;
 #[cfg(any(target_os = "macos", windows))]
 use data_controller::commands::get_storage_bootstrap;
 use data_controller::commands::{
@@ -153,7 +153,6 @@ use data_controller::commands::{
 use data_controller::DataController;
 use diarization::commands::{get_diarization_backends, get_diarization_preferences};
 use exports::commands::{export_plain_minutes_markdown, get_plain_minutes_export_status};
-use generation::commands::minutes_app;
 use generation::commands::{
     get_meeting_body_for_review, get_minutes_markdown, get_minutes_preferences,
     get_minutes_prompt_preferences, get_minutes_source, save_minutes_markdown,
