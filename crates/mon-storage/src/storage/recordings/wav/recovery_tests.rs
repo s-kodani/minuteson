@@ -700,7 +700,7 @@ fn an_unreadable_tail_of_the_joined_audio_keeps_every_source() {
 
 /// 所有の記録の1項目を、保存した時と違う値にする。
 /// macOS は OS の再起動でデバイス番号が変わることがある。
-#[cfg(target_os = "macos")]
+#[cfg(all(test, target_os = "macos"))]
 fn change_saved_owner(directory: &Path, field: &str) {
     let path = directory.join("single-wav-owner.json");
     let mut saved = value(&path);
@@ -709,7 +709,7 @@ fn change_saved_owner(directory: &Path, field: &str) {
 }
 
 /// 結合済みの音声のフォルダー。
-#[cfg(target_os = "macos")]
+#[cfg(all(test, target_os = "macos"))]
 fn joined_folder(base: &Path) -> Option<PathBuf> {
     std::fs::read_dir(base)
         .unwrap()
@@ -724,7 +724,7 @@ fn joined_folder(base: &Path) -> Option<PathBuf> {
 }
 
 /// 世代が1つ・複数・結合の後で中断した録音。どれも所有の記録が残っている。
-#[cfg(target_os = "macos")]
+#[cfg(all(test, target_os = "macos"))]
 fn interrupted_generation_recording(
     storage: &Storage,
     case: &str,
