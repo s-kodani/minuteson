@@ -34,6 +34,38 @@ enum CaptureSession {
     return diagnostic
   }
 
+  /// 共通 WAV の終了時刻。両方の取得の停止を確かめ、停止より後まで保存した音声があれば
+  /// その終わりまで延ばして推定と記録する。返すのは WAV を確定する時刻。
+  static func finishEnding(
+    _ manifest: inout Manifest, clock: CaptureClockDomain?,
+    geometry: (origin: Int64?, microphoneEnd: Int64, systemEnd: Int64),
+    microphoneClosure: CaptureClosure?, systemClosure: CaptureClosure?
+  ) throws -> Int64 {
+    guard let clock, let microphoneClosure, let systemClosure, let origin = geometry.origin
+    else { throw ProbeError.capture("single WAV acquisition ending is unavailable") }
+    let (metadata, observed) = try clock.ending(
+      originNanoseconds: origin, microphone: microphoneClosure, system: systemClosure)
+    let microphoneEnd = max(observed.microphoneClosedUs, (geometry.microphoneEnd - origin) / 1000)
+    let systemEnd = max(observed.systemClosedUs, (geometry.systemEnd - origin) / 1000)
+    let end = max(microphoneEnd, systemEnd)
+    guard end <= (9_007_199_254_740_991 - 1_000_000) / 1000 else {
+      throw ProbeError.capture("single WAV ending is outside precision bounds")
+    }
+    let estimated =
+      microphoneEnd != observed.microphoneClosedUs
+      || systemEnd != observed.systemClosedUs || manifest.microphone.clockAlignment != nil
+      || manifest.system.clockAlignment != nil
+    manifest.captureClock = CaptureClockMetadata(
+      originUtcMs: metadata.originUtcMs,
+      uncertaintyNs: estimated
+        ? max(metadata.uncertaintyNs, end * 1000 + 1_000_000) : metadata.uncertaintyNs)
+    manifest.captureEnd = CaptureEndMetadata(
+      microphoneClosedUs: microphoneEnd, systemClosedUs: systemEnd, endUs: end)
+    manifest.timingEstimated = estimated ? true : nil
+    manifest.observedCaptureEnd = estimated ? observed : nil
+    return origin + end * 1000
+  }
+
   @MainActor
   static func run(_ options: Options) async throws {
     if options.generationLease {
@@ -394,33 +426,9 @@ enum CaptureSession {
       manifest.system = systemStats
       if let liveWav {
         let diagnostic = try finishSharedWav(liveWav) {
-          let geometry = liveWav.captureGeometry()
-          guard let clock, let microphoneClosure = mic.captureClosure, let systemClosure,
-            let origin = geometry.origin
-          else { throw ProbeError.capture("single WAV acquisition ending is unavailable") }
-          let (metadata, observed) = try clock.ending(
-            originNanoseconds: origin, microphone: microphoneClosure, system: systemClosure)
-          let microphoneEnd = max(
-            observed.microphoneClosedUs, (geometry.microphoneEnd - origin) / 1000)
-          let systemEnd = max(
-            observed.systemClosedUs, (geometry.systemEnd - origin) / 1000)
-          let end = max(microphoneEnd, systemEnd)
-          guard end <= (9_007_199_254_740_991 - 1_000_000) / 1000 else {
-            throw ProbeError.capture("single WAV ending is outside precision bounds")
-          }
-          let estimated =
-            microphoneEnd != observed.microphoneClosedUs
-            || systemEnd != observed.systemClosedUs || micStats.clockAlignment != nil
-            || systemStats.clockAlignment != nil
-          manifest.captureClock = CaptureClockMetadata(
-            originUtcMs: metadata.originUtcMs,
-            uncertaintyNs: estimated
-              ? max(metadata.uncertaintyNs, end * 1000 + 1_000_000) : metadata.uncertaintyNs)
-          manifest.captureEnd = CaptureEndMetadata(
-            microphoneClosedUs: microphoneEnd, systemClosedUs: systemEnd, endUs: end)
-          manifest.timingEstimated = estimated ? true : nil
-          manifest.observedCaptureEnd = estimated ? observed : nil
-          return origin + end * 1000
+          try finishEnding(
+            &manifest, clock: clock, geometry: liveWav.captureGeometry(),
+            microphoneClosure: mic.captureClosure, systemClosure: systemClosure)
         }
         if let diagnostic { manifest.errors.append(diagnostic) }
         manifest.singleWav = liveWav.snapshot()

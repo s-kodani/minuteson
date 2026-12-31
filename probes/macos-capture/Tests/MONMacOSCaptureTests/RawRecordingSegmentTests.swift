@@ -96,16 +96,17 @@ final class RawRecordingSegmentTests: XCTestCase, @unchecked Sendable {
       for lane in ["microphone", "system"] {
         let root = try directory()
         defer { try? FileManager.default.removeItem(at: root) }
-        let raw = try RawRecordingSegments(output: root, owner: owner, lane: lane)
+        let input = try SharedWavInput(root, lane: lane)
         let pcm = try buffer(frames: 4096, rate: Double(rate))
         try CaptureInputFault.validate(pcm)
-        try raw.enqueue(
+        try input.raw.enqueue(
           pcm, observation: .timestamp(origin), sourceFrame: 0, sourceEpoch: 1)
-        try raw.finish()
-        let stats = raw.applyingSavedAudio(to: TrackStats(callbackCount: 1))
+        try input.raw.finish()
+        let stats = input.raw.applyingSavedAudio(to: TrackStats(callbackCount: 1))
         XCTAssertEqual(stats.frames, Int64(4096 * 16000 / rate))
-        XCTAssertNil(raw.snapshot().failure)
-        try raw.verifyClosed(expected: stats)
+        XCTAssertNil(input.raw.snapshot().failure)
+        try input.raw.verifyClosed(expected: stats)
+        XCTAssertEqual(try input.savedSamples().count, 4096 * 16000 / rate)
       }
     }
     let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 1))
@@ -117,17 +118,18 @@ final class RawRecordingSegmentTests: XCTestCase, @unchecked Sendable {
       for lane in ["microphone", "system"] {
         let root = try directory()
         defer { try? FileManager.default.removeItem(at: root) }
-        let raw = try RawRecordingSegments(
-          output: root, owner: owner, lane: lane, allowsClockRebasing: true)
+        let input = try SharedWavInput(root, lane: lane)
+        let raw = input.raw
         let pcm = try buffer(frames: UInt32(rate / 4), rate: Double(rate))
         for index in 0..<40 {
           let observedIndex = index < 20 ? index : index - 18
           try raw.enqueue(
             pcm, observation: .timestamp(origin + Int64(observedIndex) * 250_000_000),
             sourceFrame: nil, sourceEpoch: 1)
+          try raw.drainNormalization()
         }
         try raw.finish()
-        var stats = raw.applyingSavedAudio(to: TrackStats(callbackCount: 40))
+        let stats = raw.applyingSavedAudio(to: TrackStats(callbackCount: 40))
         try raw.verifyClosed(expected: stats)
         XCTAssertEqual(stats.frames, 160_000)
         XCTAssertTrue(raw.snapshot().producerClosed)
@@ -138,23 +140,10 @@ final class RawRecordingSegmentTests: XCTestCase, @unchecked Sendable {
         // 最初の補正の後の 19 個は、パケットごとに 1000 ppm（250 ms の 250 µs）だけ OS の時刻へ戻す。
         XCTAssertEqual(stats.clockAlignment?.recoveredPackets, 19)
         XCTAssertEqual(stats.clockAlignment?.recoveredNanoseconds, 19 * 250_000)
-        try stats.finishClock(originNanoseconds: origin)
-        XCTAssertEqual(stats.clockSegments?.last?.timelineEndUs, 10_000_000 - 19 * 250)
-        var saved: Int64 = 0
-        for sequence in 1...raw.snapshot().sealedSegments {
-          let path = root.appendingPathComponent(String(format: "raw-%@-%08d.caf", lane, sequence))
-          let file = try AVAudioFile(forReading: path)
-          let decoded = try XCTUnwrap(
-            AVAudioPCMBuffer(
-              pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)))
-          try file.read(into: decoded)
-          saved += Int64(decoded.frameLength)
-          XCTAssertTrue(
-            (0..<Int(decoded.frameLength)).allSatisfy {
-              abs(decoded.floatChannelData![0][$0] + 0.125) < 0.001
-            })
-        }
-        XCTAssertEqual(saved, 160_000)
+        // 共通 WAV は補正後の時刻に並べる。10 秒から戻した分を除く全体に、受け付けた音声がある。
+        let samples = try input.savedSamples()
+        XCTAssertEqual(samples.count, 160_000 - 19 * 4, accuracy: 4)
+        XCTAssertGreaterThan(samples.filter { abs(Int($0) + 4096) <= 33 }.count, 159_800)
       }
     }
   }
@@ -164,8 +153,8 @@ final class RawRecordingSegmentTests: XCTestCase, @unchecked Sendable {
       for fault in ["counter", "nonfinite", "infinity", "amplitude", "format"] {
         let root = try directory()
         defer { try? FileManager.default.removeItem(at: root) }
-        let raw = try RawRecordingSegments(
-          output: root, owner: owner, lane: lane, allowsClockRebasing: true)
+        let input = try SharedWavInput(root, lane: lane)
+        let raw = input.raw
         let pcm = try buffer()
         for index in 0..<17 {
           try raw.enqueue(
@@ -173,7 +162,6 @@ final class RawRecordingSegmentTests: XCTestCase, @unchecked Sendable {
             sourceFrame: Int64(index * 2000), sourceEpoch: 1)
         }
         try raw.drainAcceptedPCM()
-        let original = try Data(contentsOf: root.appendingPathComponent("raw-\(lane).json"))
         let bad = try buffer(rate: fault == "format" ? 16000 : 8000)
         if fault == "nonfinite" { bad.floatChannelData![0][0] = .nan }
         if fault == "infinity" { bad.floatChannelData![0][0] = .infinity }
@@ -185,8 +173,6 @@ final class RawRecordingSegmentTests: XCTestCase, @unchecked Sendable {
         ) { error in
           XCTAssertTrue(error is CaptureInputFault)
         }
-        XCTAssertEqual(
-          try Data(contentsOf: root.appendingPathComponent("raw-\(lane).json")), original)
         XCTAssertNil(raw.snapshot().failure)
         try raw.retireSource()
         try raw.drainAcceptedPCM()
@@ -198,21 +184,24 @@ final class RawRecordingSegmentTests: XCTestCase, @unchecked Sendable {
         try raw.finish()
         let stats = raw.applyingSavedAudio(to: TrackStats())
         XCTAssertEqual(stats.frames, 72_000)
-        XCTAssertEqual(
-          raw.snapshot().sealedSegments, 2, "no short intermediate receipt may be published")
         XCTAssertTrue(raw.snapshot().producerClosed)
         XCTAssertNil(raw.snapshot().failure)
         try raw.verifyClosed(expected: stats)
+        // 拒んだ入力の前の音声と、新しい取得の音声が、時刻どおりの位置に残る。
+        let samples = try input.savedSamples()
+        XCTAssertEqual(samples.count, 164_000)
+        XCTAssertEqual(Int(samples[34_000]), -4096, accuracy: 33)
+        XCTAssertEqual(Int(samples[162_000]), -4096, accuracy: 33)
       }
     }
   }
 
   func testRetiredBindingsAndUnrecoverableClockMappingStillFailClosed() throws {
+    // "strict" は、時刻を付け替えない5秒テストの WAV。
     for fault in ["epoch", "strict"] {
       let root = try directory()
       defer { try? FileManager.default.removeItem(at: root) }
-      let raw = try RawRecordingSegments(
-        output: root, owner: owner, lane: "system", allowsClockRebasing: fault != "strict")
+      let raw = try SharedWavInput(root, lane: "system", testWindow: fault == "strict").raw
       for index in 0..<17 {
         try raw.enqueue(
           buffer(), observation: .timestamp(origin + Int64(index) * 250_000_000),
@@ -240,23 +229,25 @@ final class RawRecordingSegmentTests: XCTestCase, @unchecked Sendable {
   func testEstimatedTimelineRequiresBothClosuresAndCoversPreservedAudioPastNativeStop() throws {
     let root = try directory()
     defer { try? FileManager.default.removeItem(at: root) }
-    let microphone = try RawRecordingSegments(
-      output: root, owner: owner, lane: "microphone", allowsClockRebasing: true)
-    let system = try RawRecordingSegments(
-      output: root, owner: owner, lane: "system", allowsClockRebasing: true)
+    let commits = RawSegmentCommitWorker()
+    let writer = try LiveWavSession(output: root, owner: owner, commits: commits)
+    let inputs = try ["microphone", "system"].map {
+      try RawRecordingSegments(
+        output: root, owner: owner, lane: $0, allowsClockRebasing: true, commits: commits,
+        wavSession: writer)
+    }
     for index in 0..<8 {
       let observedIndex = index < 4 ? index : index - 3
-      try system.enqueue(
+      try inputs[1].enqueue(
         buffer(), observation: .timestamp(origin + Int64(observedIndex) * 250_000_000),
         sourceFrame: nil, sourceEpoch: 1)
       if index < 4 {
-        try microphone.enqueue(
+        try inputs[0].enqueue(
           buffer(), observation: .timestamp(origin + Int64(index) * 250_000_000),
           sourceFrame: nil, sourceEpoch: 1)
       }
     }
-    try microphone.finish()
-    try system.finish()
+    for input in inputs { try input.finish() }
     func reading(_ time: Int64) -> CaptureClockReading {
       CaptureClockReading(
         hostBeforeNs: time, continuousNs: time + 10,
@@ -268,36 +259,41 @@ final class RawRecordingSegmentTests: XCTestCase, @unchecked Sendable {
     time.set(reading(origin + 1_500_000_000))
     let micClosed = try clock.close(.microphone)
     let pcClosed = try clock.close(.system)
-    let original = Manifest(
+    var saved = Manifest(
       schemaVersion: 4, scenario: "synthetic-rebased-stop", captureMode: "system",
       backend: "coreaudio",
       targetPID: nil, targetPIDs: [], startedAtUTC: "synthetic", requestedDurationSeconds: nil,
       osVersion: "synthetic", architecture: "arm64", state: "saved",
-      microphone: microphone.applyingSavedAudio(to: TrackStats(callbackCount: 4)),
-      system: system.applyingSavedAudio(to: TrackStats(callbackCount: 8)), errors: [],
+      microphone: inputs[0].applyingSavedAudio(to: TrackStats(callbackCount: 4)),
+      system: inputs[1].applyingSavedAudio(to: TrackStats(callbackCount: 8)), errors: [],
       recordingOwnerId: owner)
-    var saved = original
-    try saved.finalizeStoppedClock(clock, microphoneClosure: micClosed, systemClosure: pcClosed)
+    let geometry = writer.captureGeometry()
+    XCTAssertEqual(geometry.origin, origin)
+    for closures in [(nil, pcClosed), (micClosed, nil)] as [(CaptureClosure?, CaptureClosure?)] {
+      var missingProof = saved
+      XCTAssertThrowsError(
+        try CaptureSession.finishEnding(
+          &missingProof, clock: clock, geometry: geometry, microphoneClosure: closures.0,
+          systemClosure: closures.1))
+      XCTAssertNil(missingProof.captureEnd)
+    }
+    let end = try CaptureSession.finishEnding(
+      &saved, clock: clock, geometry: geometry, microphoneClosure: micClosed,
+      systemClosure: pcClosed)
+    try writer.finish(endNanoseconds: end)
     XCTAssertEqual(saved.timingEstimated, true)
     XCTAssertEqual(saved.system.frames, 32_000)
     // 補正の後の 3 パケットは、1000 ppm（250 ms の 250 µs）ずつ OS の時刻へ戻す。
     let recovered: Int64 = 3 * 250
-    XCTAssertEqual(saved.system.clockSegments?.last?.timelineEndUs, 2_000_000 - recovered)
     XCTAssertEqual(saved.captureEnd?.endUs, 2_000_000 - recovered)
+    XCTAssertEqual(end, origin + (2_000_000 - recovered) * 1000)
     XCTAssertEqual(saved.observedCaptureEnd?.endUs, 1_500_000)
     XCTAssertGreaterThanOrEqual(
       saved.captureClock!.uncertaintyNs, (2_001_000_000 - recovered * 1000))
+    XCTAssertEqual(writer.snapshot().frames, UInt64(2_000_000 - recovered) * 16 / 1000)
     let json = try XCTUnwrap(
       JSONSerialization.jsonObject(with: saved.encodedData()) as? [String: Any])
     XCTAssertEqual(json["timingEstimated"] as? Bool, true)
-    var missingProof = original
-    XCTAssertThrowsError(
-      try missingProof.finalizeStoppedClock(clock, microphoneClosure: nil, systemClosure: pcClosed))
-    var unmarked = original
-    unmarked.system.clockAlignment = nil
-    XCTAssertThrowsError(
-      try unmarked.finalizeStoppedClock(
-        clock, microphoneClosure: micClosed, systemClosure: pcClosed))
   }
 
   private func directory() throws -> URL {
@@ -417,34 +413,52 @@ final class RawRecordingSegmentTests: XCTestCase, @unchecked Sendable {
     }
   }
 
-  func testPendingWindowAllowsTwentySecondsAndRejectsBeforeDiscardingPCM() throws {
-    let root = try directory()
-    defer { try? FileManager.default.removeItem(at: root) }
-    let gate = RawSegmentGate()
-    let writer = try RawRecordingSegments(
-      output: root, owner: owner, lane: "microphone", beforeAppend: gate.waitOnce)
-    defer { gate.released.signal() }
-    let quarter = try buffer()
-    try writer.enqueue(quarter, observation: .timestamp(origin), sourceFrame: 0)
-    XCTAssertEqual(gate.entered.wait(timeout: .now() + 2), .success)
-    for index in 1..<80 {
-      try writer.enqueue(
-        quarter, observation: .timestamp(origin + Int64(index) * 250_000_000),
-        sourceFrame: Int64(index) * 2000)
+  /// 合成処理が止まる間の受付は、20 秒と 16 MiB まで。録音は超えた分を取得の異常として続け、
+  /// 5秒テストの WAV は失敗として閉じない。どちらも受け付けた分は残す。
+  func testAdmissionLimitsRejectBeforeDiscardingAcceptedPCM() throws {
+    for (frames, rate, accepted) in [(UInt32(2000), 8000.0, 80), (96_000, 384_000.0, 21)] {
+      for testWindow in [false, true] {
+        let root = try directory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let gate = RawSegmentGate()
+        defer { gate.released.signal() }
+        let input = try SharedWavInput(
+          root, lane: "microphone", testWindow: testWindow, beforeAppend: gate.waitOnce)
+        let raw = input.raw
+        let pcm = try buffer(frames: frames, rate: rate)
+        let step: Int64 = 250_000_000
+        for index in 0..<accepted {
+          try raw.enqueue(
+            pcm, observation: .timestamp(origin + Int64(index) * step),
+            sourceFrame: Int64(index) * Int64(frames))
+          if index == 0 { XCTAssertEqual(gate.entered.wait(timeout: .now() + 2), .success) }
+        }
+        XCTAssertThrowsError(
+          try raw.enqueue(
+            pcm, observation: .timestamp(origin + Int64(accepted) * step),
+            sourceFrame: Int64(accepted) * Int64(frames))
+        ) {
+          XCTAssertEqual($0 as? CaptureInputFault == .acquisitionOverload, !testWindow)
+        }
+        gate.released.signal()
+        let saved = accepted * 4000
+        if testWindow {
+          XCTAssertThrowsError(try raw.drainAcceptedPCM())
+          try raw.finish()
+          XCTAssertEqual(raw.snapshot().failure, "raw_segment_callback_rejected")
+          // 失敗は統計に残り、5秒テストは成功にならない。受け付けた分は WAV にある。
+          XCTAssertThrowsError(
+            try raw.applyingSavedAudio(to: TrackStats()).requireWritable())
+          XCTAssertEqual(try input.savedSamples().count, saved)
+        } else {
+          try raw.drainAcceptedPCM()
+          XCTAssertNil(raw.snapshot().failure)
+          try raw.finish()
+          XCTAssertTrue(raw.snapshot().producerClosed)
+          XCTAssertEqual(try input.savedSamples().count, saved)
+        }
+      }
     }
-    XCTAssertThrowsError(
-      try writer.enqueue(
-        buffer(frames: 1),
-        observation: .timestamp(origin + 20_000_000_000), sourceFrame: 160_000))
-    XCTAssertEqual(writer.snapshot().sealedFrames, 0)
-    XCTAssertFalse(writer.snapshot().producerClosed)
-    gate.released.signal()
-    XCTAssertThrowsError(try writer.drainAcceptedPCM())
-    XCTAssertThrowsError(try writer.finish())
-    let tip = try value(root)
-    XCTAssertEqual(tip["sealedFrames"] as? Int64, 320_000)
-    XCTAssertEqual(tip["sealedSegments"] as? Int, 5)
-    XCTAssertEqual(tip["producerClosed"] as? Bool, false)
   }
 
   func testSegmentBoundaryUsesMeasuredNextTimestampAndNeverChangesPublishedClock() throws {
@@ -538,12 +552,12 @@ final class RawRecordingSegmentTests: XCTestCase, @unchecked Sendable {
     XCTAssertEqual(try value(moved)["sealedFrames"] as? Int, 68_000)
   }
 
-  func testProductionSystemPCMWriterStoresSameRealSamplesInLiveSegments() async throws {
+  func testProductionSystemPCMWriterStoresSameRealSamplesInTheSharedWAV() async throws {
     let root = try directory()
     defer { try? FileManager.default.removeItem(at: root) }
-    let raw = try RawRecordingSegments(output: root, owner: owner, lane: "system")
+    let input = try SharedWavInput(root, lane: "system")
     let writer = SystemPCMWriter(
-      outputURL: root.appendingPathComponent("system.caf"), rawSegments: raw)
+      outputURL: root.appendingPathComponent("system.caf"), rawSegments: input.raw)
     let fixture = CaptureClockFixtureTests()
     for index in 0..<17 {
       let sample = try fixture.sample(
@@ -552,21 +566,16 @@ final class RawRecordingSegmentTests: XCTestCase, @unchecked Sendable {
       try writer.append(
         sample, observation: .timestamp(origin + Int64(index) * 250_000_000),
         sourceEpoch: 0, levelsEnabled: false, receivedAt: nil)
-      try raw.drainAcceptedPCM()
+      try input.raw.drainAcceptedPCM()
     }
-    try waitForPrefix(raw)
-    XCTAssertEqual(writer.stats.rawSegments?.sealedFrames, 64_000)
     try await writer.finish()
     XCTAssertEqual(writer.stats.frames, 68_000)
-    XCTAssertEqual(writer.stats.rawSegments?.sealedFrames, 68_000)
-    XCTAssertEqual(writer.stats.rawSegments?.producerClosed, true)
     XCTAssertFalse(
       FileManager.default.fileExists(atPath: root.appendingPathComponent("system.caf").path))
-    try raw.verifyClosed(expected: writer.stats)
-    try verifyAudio(
-      root.appendingPathComponent("raw-system-00000001.caf"), frames: 192_000, rate: 48000)
-    try verifyAudio(
-      root.appendingPathComponent("raw-system-00000002.caf"), frames: 12000, rate: 48000)
+    try input.raw.verifyClosed(expected: writer.stats)
+    let samples = try input.savedSamples()
+    XCTAssertEqual(samples.count, 68_000)
+    XCTAssertTrue(samples.allSatisfy { abs(Int($0) + 4096) <= 33 })
   }
 
   func testOneBatchedCAFWritePerSegmentAndNoContinuousDuplicate() throws {
@@ -601,16 +610,15 @@ final class RawRecordingSegmentTests: XCTestCase, @unchecked Sendable {
     defer { try? FileManager.default.removeItem(at: root) }
     let gate = RawSegmentGate()
     defer { gate.released.signal() }
-    let native = RawRecordingSegments.StorageIO()
-    let commits = RawSegmentCommitWorker()
-    let writer = try RawRecordingSegments(
-      output: root, owner: owner, lane: "microphone",
-      storageIO: .init(
-        write: native.write,
-        synchronize: { fd in
-          gate.holdOnce()
-          try native.synchronize(fd)
-        }), commits: commits)
+    let input = try SharedWavInput(root, lane: "microphone")
+    let writer = input.raw
+    let commits = input.commits
+    // 共通 WAV の書き込みと同じ順番待ちの先頭を止める。
+    try commits.beginControl()
+    commits.submit(lane: "system", bytes: RawSegmentCommitWorker.controlReserveBytes) {
+      gate.holdOnce()
+    }
+    XCTAssertEqual(gate.entered.wait(timeout: .now() + 2), .success)
     let quarter = try buffer()
     for index in 0..<400 {
       try writer.enqueue(
@@ -618,24 +626,15 @@ final class RawRecordingSegmentTests: XCTestCase, @unchecked Sendable {
         observation: .timestamp(origin + Int64(index) * 250_000_000),
         sourceFrame: Int64(index) * 2000)
       try writer.drainNormalization()
-      if index == 16 { XCTAssertEqual(gate.entered.wait(timeout: .now() + 2), .success) }
     }
-    XCTAssertEqual(writer.snapshot().sealedFrames, 0)
+    XCTAssertEqual(input.writer.snapshot().frames, 0)
     XCTAssertEqual(commits.pending(lane: "microphone").nanoseconds, 100_000_000_000)
-    XCTAssertLessThanOrEqual(
-      commits.pending(lane: "microphone").bytes,
-      25 * RawSegmentCommitWorker.segmentReserveBytes)
     XCTAssertNil(writer.snapshot().failure)
     gate.released.signal()
     try writer.finish()
-    XCTAssertEqual(writer.snapshot().sealedFrames, 1_600_000)
+    XCTAssertEqual(try input.savedSamples().count, 1_600_000)
     XCTAssertEqual(commits.pending(lane: "microphone").nanoseconds, 0)
     try writer.verifyClosed(expected: writer.applyingSavedAudio(to: TrackStats()))
-    for index in 1...25 {
-      try verifyAudio(
-        root.appendingPathComponent(String(format: "raw-microphone-%08d.caf", index)),
-        frames: 32_000)
-    }
   }
 
   func testTwoMinuteBudgetCountsActiveAndInflightAudioAndFailsWithoutClaimingClosure() throws {
@@ -714,33 +713,6 @@ final class RawRecordingSegmentTests: XCTestCase, @unchecked Sendable {
     worker.drain(lane: "microphone")
     worker.drain(lane: "system")
     XCTAssertEqual(log.order, ["microphone-1", "system-1", "microphone-2", "microphone-3"])
-  }
-
-  func testSlowStorageCannotExceedSixteenMiBOfUncommittedPCM() throws {
-    let root = try directory()
-    defer { try? FileManager.default.removeItem(at: root) }
-    let gate = RawSegmentGate()
-    let writer = try RawRecordingSegments(
-      output: root, owner: owner, lane: "microphone", beforeAppend: gate.waitOnce)
-    defer { gate.released.signal() }
-    let large = try buffer(frames: 96_000, rate: 384_000)
-    try writer.enqueue(large, observation: .timestamp(origin), sourceFrame: 0)
-    XCTAssertEqual(gate.entered.wait(timeout: .now() + 2), .success)
-    for index in 1..<21 {
-      try writer.enqueue(
-        large, observation: .timestamp(origin + Int64(index) * 250_000_000),
-        sourceFrame: Int64(index) * 96_000)
-    }
-    XCTAssertThrowsError(
-      try writer.enqueue(
-        large,
-        observation: .timestamp(origin + 5_250_000_000), sourceFrame: 21 * 96_000))
-    gate.released.signal()
-    XCTAssertThrowsError(try writer.finish())
-    XCTAssertEqual(writer.snapshot().failure, "raw_segment_callback_rejected")
-    XCTAssertEqual(try value(root)["sealedSegments"] as? Int, 2)
-    XCTAssertEqual(try value(root)["sealedFrames"] as? Int64, 84_000)
-    XCTAssertFalse(writer.snapshot().producerClosed)
   }
 
   func testAggregateRawClockLimitNeverAdvertisesAnUnreadablePrefix() throws {
@@ -958,47 +930,53 @@ final class RawRecordingSegmentTests: XCTestCase, @unchecked Sendable {
     }
   }
 
-  func testSystemCAFStopsAfterAsynchronousStorageFailureWithoutGrowingConfirmedPrefix() async throws
+  func testSystemInputStopsAfterAsynchronousStorageFailureWithoutGrowingConfirmedPrefix()
+    async throws
   {
     let root = try directory()
     defer { try? FileManager.default.removeItem(at: root) }
-    let fault = StorageFault()
-    let raw = try RawRecordingSegments(
-      output: root, owner: owner, lane: "system", storageIO: fault.io(code: .ENOSPC))
+    let input = try SharedWavInput(root, lane: "system")
     let writer = SystemPCMWriter(
-      outputURL: root.appendingPathComponent("system.caf"), rawSegments: raw)
+      outputURL: root.appendingPathComponent("system.caf"), rawSegments: input.raw)
     let fixture = CaptureClockFixtureTests()
-    for index in 0..<33 {
-      if index == 32 { fault.arm() }
+    func append(_ index: Int) throws {
       try writer.append(
-        fixture.sample(
-          frames: 12000, value: 0.25, presentation: .zero, rightValue: -0.5),
+        fixture.sample(frames: 12000, value: 0.25, presentation: .zero, rightValue: -0.5),
         observation: .timestamp(origin + Int64(index) * 250_000_000), sourceEpoch: 0,
         levelsEnabled: true, receivedAt: origin)
-      if index < 32 { try raw.drainAcceptedPCM() }
+      try input.raw.drainNormalization()
+      // マイクは受付がなく、位置だけを進める。
+      try input.writer.observeUnreceived(
+        lane: "microphone", through: origin + Int64(index + 1) * 250_000_000)
+      input.commits.drain(lane: "system")
     }
-    XCTAssertThrowsError(try raw.drainAcceptedPCM())
-    let frames = writer.stats.frames
-    XCTAssertGreaterThanOrEqual(frames, 128_000)
-    XCTAssertLessThan(frames, 132_000)
-    XCTAssertEqual(writer.stats.rawSegments?.sealedFrames, 64_000)
-    XCTAssertEqual(writer.stats.captureFailure, "raw_segment_storage_full")
+    for index in 0..<20 { try append(index) }
+    let confirmed = input.writer.snapshot()
+    XCTAssertGreaterThan(confirmed.frames, 0)
+    let audio = input.directory.appendingPathComponent("recording.wav")
+    let original = input.directory.appendingPathComponent("original.wav")
+    try FileManager.default.moveItem(at: audio, to: original)
+    let replacement = Data("retain unrelated replacement".utf8)
+    try replacement.write(to: audio)
+    var index = 20
+    while index < 60, (try? append(index)) != nil { index += 1 }
+    XCTAssertLessThan(index, 60, "storage failure must stop acceptance")
     XCTAssertFalse(writer.ready)
+    XCTAssertNotNil(writer.stats.captureFailureDetail)
+    let frames = writer.stats.frames
     for _ in 0..<3 {
-      XCTAssertThrowsError(
-        try writer.append(
-          fixture.sample(frames: 12000, value: 0.75, presentation: .zero),
-          observation: .timestamp(origin + 4_500_000_000), sourceEpoch: 0,
-          levelsEnabled: true, receivedAt: origin))
+      XCTAssertThrowsError(try append(index))
     }
     XCTAssertEqual(writer.stats.frames, frames)
     do {
       try await writer.finish()
       XCTFail("storage failure cannot finalize successfully")
     } catch {}
-    XCTAssertFalse(try value(root, "raw-system.json")["producerClosed"] as? Bool ?? true)
-    try verifyAudio(
-      root.appendingPathComponent("raw-system-00000001.caf"), frames: 192_000, rate: 48000)
+    XCTAssertEqual(input.writer.snapshot().frames, confirmed.frames)
+    XCTAssertFalse(input.writer.snapshot().producerClosed)
+    XCTAssertEqual(try Data(contentsOf: audio), replacement)
+    XCTAssertGreaterThanOrEqual(
+      try Data(contentsOf: original).count, 80 + Int(confirmed.frames) * 2)
   }
 
   func testSystemCAFRejectsClockCapacityBeforeUnmappedPCMAndCannotResume() async throws {

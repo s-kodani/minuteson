@@ -175,12 +175,10 @@ final class CoreAudioCaptureTests: XCTestCase, @unchecked Sendable {
         .appendingPathComponent("mon-quiet-tap-\(UUID())")
       try FileManager.default.createDirectory(
         at: created, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-      let path = try XCTUnwrap(realpath(created.path, nil))
-      defer { free(path) }
-      let root = URL(fileURLWithPath: String(cString: path), isDirectory: true)
-      defer { try? FileManager.default.removeItem(at: root) }
-      let raw = try RawRecordingSegments(
-        output: root, owner: UUID().uuidString.lowercased(), lane: "system")
+      defer { try? FileManager.default.removeItem(at: created) }
+      let storage = try SharedWavInput(created, lane: "system")
+      let root = storage.directory
+      let raw = storage.raw
       let driver = SilentTapDriver()
       let recorder = SystemAudioRecorder(
         outputURL: root.appendingPathComponent("system.caf"), clock: try CaptureClockDomain.live(),
@@ -200,7 +198,7 @@ final class CoreAudioCaptureTests: XCTestCase, @unchecked Sendable {
         let replay = try await recorder.stopRecording()
         XCTAssertEqual(replay, ending)
         XCTAssertTrue(raw.snapshot().producerClosed)
-        XCTAssertEqual(raw.snapshot().sealedFrames, 0)
+        XCTAssertEqual(try storage.savedSamples(), [])
       } catch {
         XCTAssertTrue(failedStop)
         XCTAssertTrue(String(describing: error).contains("synthetic tap stop failure"))

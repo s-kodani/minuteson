@@ -198,14 +198,13 @@ final class UnreceivedSystemAudioTests: XCTestCase, @unchecked Sendable {
   func testCleanUnreceivedRecordingClosesEmptyRawProofWithoutCreatingAudio() async throws {
     let root = try directory()
     defer { try? FileManager.default.removeItem(at: root) }
-    let owner = UUID().uuidString.lowercased()
-    let raw = try RawRecordingSegments(output: root, owner: owner, lane: "system")
+    let storage = try SharedWavInput(root, lane: "system")
+    let raw = storage.raw
     let url = root.appendingPathComponent("system.caf")
     let writer = SystemPCMWriter(outputURL: url, rawSegments: raw)
     try await writer.finish(allowUnreceivedAudio: true)
     try await writer.finish(allowUnreceivedAudio: true)
-    XCTAssertEqual(raw.snapshot().sealedFrames, 0)
-    XCTAssertEqual(raw.snapshot().sealedSegments, 0)
+    XCTAssertEqual(try storage.savedSamples(), [])
     XCTAssertTrue(raw.snapshot().producerClosed)
     XCTAssertNil(raw.snapshot().failure)
     XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
