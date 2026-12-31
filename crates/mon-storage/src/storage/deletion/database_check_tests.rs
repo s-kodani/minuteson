@@ -174,3 +174,60 @@ fn audio_that_was_changed_after_deletion_is_still_checked_before_use() {
     );
     assert!(count > 0);
 }
+
+/// 会議の削除と音声だけの削除を `each` 件ずつ完了させて閉じる。
+fn completed_deletions(root: &std::path::Path, each: usize) {
+    let storage = crate::storage::Storage::open(root.into()).unwrap();
+    let lease = DataMaintenanceLease;
+    for _ in 0..each {
+        let meeting = storage.create_meeting("削除する会議").unwrap().id;
+        let mut prepared = Prepared::fresh_directory(&storage, &meeting, &never_cancelled).unwrap();
+        let confirmation = prepared.preview().confirmation_id;
+        let receipt = prepared
+            .execute(
+                &storage,
+                &lease,
+                &confirmation,
+                false,
+                &never_cancelled,
+                &|_| {},
+            )
+            .unwrap();
+        assert!(receipt.deleted);
+
+        let meeting = storage.create_meeting("音声を消す会議").unwrap().id;
+        let audio = format!("meetings/{meeting}/audio/source.flac");
+        let path = storage.root().join(&audio);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"audio").unwrap();
+        storage
+            .register_ready_meeting_asset(&meeting, std::path::Path::new(&audio), "audio/flac")
+            .unwrap();
+        let mut prepared =
+            audio::Prepared::fresh(&storage, &meeting, &lease, &never_cancelled).unwrap();
+        let confirmation = prepared.preview().confirmation_id;
+        let receipt = prepared
+            .execute(
+                &storage,
+                &lease,
+                &confirmation,
+                false,
+                &never_cancelled,
+                &|_| {},
+            )
+            .unwrap();
+        assert!(receipt.audio_deleted);
+    }
+}
+
+#[test]
+fn startup_inspects_the_database_once_however_many_deletions_were_completed() {
+    for each in [1, 4] {
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path().join("data");
+        completed_deletions(&root, each);
+        let (storage, count) = counted(|| crate::storage::Storage::open(root).unwrap());
+        assert!(!storage.data_write_blocked());
+        assert_eq!(count, 1, "削除の記録 {each} 件ずつ");
+    }
+}
