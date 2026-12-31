@@ -1,5 +1,5 @@
 use super::*;
-use crate::storage::recording_generations::{End, Ledger, SOURCES};
+use crate::storage::recording_generations::{End, Generation, Ledger, SOURCES};
 use mon_core::capture::wav::{WavOmission, WavPrefix, WavReceipt};
 
 const BLOCK_FRAMES: u64 = 64_000;
@@ -9,10 +9,48 @@ pub(in crate::storage) const ASSEMBLED_PREFIX: &str = "capture-assembled-";
 struct Source {
     directory: Directory,
     audio: recovery::Verified,
+    number: u32,
+    /// 結合の証跡の何件目か。
+    entry: usize,
     start: Option<u64>,
     skip: u64,
     gap: u64,
 }
+
+/// 確定記録から決めた結合の並び。PCM はまだ読んでいない。
+struct Plan {
+    sources: Vec<Source>,
+    /// 世代ごとの証跡。`pcmSHA256` は PCM を読んでから入れる。
+    diagnostics: Vec<serde_json::Value>,
+    frames: u64,
+    clock: Option<serde_json::Value>,
+    incomplete: bool,
+}
+
+/// 元の音声を読んだ結果。
+struct Contents {
+    pcm_hashes: Vec<String>,
+    retired: Vec<crate::storage::audio_publication::cleanup::RetiredAudio>,
+}
+
+enum JoinError {
+    /// 確定記録と一致しない PCM があった。その区間の手前までを採用してやり直す。
+    Source {
+        number: u32,
+        verified: u32,
+        error: String,
+    },
+    Other(String),
+}
+
+impl From<String> for JoinError {
+    fn from(error: String) -> Self {
+        Self::Other(error)
+    }
+}
+
+/// 照合できなかった世代の番号ごとの、採用できる区間数と理由。
+type Stops = std::collections::BTreeMap<u32, (u32, String)>;
 
 pub(super) struct Selection {
     pub(super) relative: std::path::PathBuf,
@@ -36,17 +74,13 @@ pub(super) fn assemble(
     };
     let sources = Directory::open(&base.path.join(SOURCES))?;
     let mut leases = Vec::new();
-    let mut verified = Vec::new();
-    let mut previous_end = None;
-    let mut frame_count = 0_u64;
-    let mut diagnostics = Vec::new();
-    let mut clock = None;
-    let generation_count = ledger.generations.len();
+    let mut present = Vec::new();
     // 利用者が停止する前に補助プロセスが終わると、次の世代が始まるまでの音声はない。
-    let mut incomplete = ledger
+    let incomplete = ledger
         .generations
         .iter()
         .any(|generation| matches!(generation.ended, Some(End::Exited | End::LaunchFailed)));
+    let single = ledger.generations.len() == 1;
     for generation in ledger.generations {
         if cancelled() {
             return Err("録音の確定を中断しました".into());
@@ -64,36 +98,105 @@ pub(super) fn assemble(
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
         leases.push(lease);
-        let directory = Directory::open(&path)?;
-        // 世代が1つならこの音声をそのまま登録するため、同じ読取りで全体のハッシュも作る。
+        present.push(generation);
+    }
+    if single {
+        let Some(generation) = present.first() else {
+            return Err(NO_CAPTURED_AUDIO.into());
+        };
+        let directory = Directory::open(&sources.path.join(generation.leaf()))?;
+        // この音声をそのまま登録するため、同じ読取りで全体のハッシュも作る。
         let audio = match recovery::inspect_for_assembly(
             storage,
             &directory,
             owner,
-            generation_count == 1,
+            recovery::Pcm::Read { full_hash: true },
+            cancelled,
+        ) {
+            Ok(audio) => audio,
+            Err(_) if !cancelled() => return Err(NO_CAPTURED_AUDIO.into()),
+            Err(error) => return Err(error),
+        };
+        return Ok(Some(Selection {
+            relative: Path::new(SOURCES).join(generation.leaf()),
+            incomplete: incomplete || audio.truncated,
+            verified: Some(audio),
+            retired: Vec::new(),
+            _leases: leases,
+        }));
+    }
+    let mut stops = Stops::new();
+    loop {
+        let mut plan = plan(storage, owner, &sources, &present, &stops, cancelled)?;
+        plan.incomplete |= incomplete;
+        if plan.frames == 0 {
+            return Err(NO_CAPTURED_AUDIO.into());
+        }
+        match join(storage, owner, meeting, base, &plan, cancelled) {
+            Ok((relative, verified, retired)) => {
+                return Ok(Some(Selection {
+                    relative,
+                    verified,
+                    retired,
+                    incomplete: plan.incomplete,
+                    _leases: leases,
+                }))
+            }
+            Err(JoinError::Source {
+                number,
+                verified,
+                error,
+            }) => {
+                stops.insert(number, (verified, error));
+            }
+            Err(JoinError::Other(error)) => return Err(error),
+        }
+    }
+}
+
+fn plan(
+    storage: &Storage,
+    owner: &str,
+    sources: &Directory,
+    generations: &[Generation],
+    stops: &Stops,
+    cancelled: &impl Fn() -> bool,
+) -> Result<Plan, String> {
+    let mut plan = Plan {
+        sources: Vec::new(),
+        diagnostics: Vec::new(),
+        frames: 0,
+        clock: None,
+        incomplete: false,
+    };
+    let mut previous_end = None;
+    for generation in generations {
+        if cancelled() {
+            return Err("録音の確定を中断しました".into());
+        }
+        let directory = Directory::open(&sources.path.join(generation.leaf()))?;
+        let stop = stops
+            .get(&generation.number)
+            .map(|(verified, error)| (*verified, error.as_str()));
+        let audio = match recovery::inspect_for_assembly(
+            storage,
+            &directory,
+            owner,
+            recovery::Pcm::Deferred { stop },
             cancelled,
         ) {
             Ok(audio) => audio,
             Err(error) if !cancelled() => {
-                incomplete = true;
-                diagnostics
+                plan.incomplete = true;
+                plan.diagnostics
                     .push(serde_json::json!({"generation":generation.number,"failure":error}));
                 continue;
             }
             Err(error) => return Err(error),
         };
-        incomplete |= audio.truncated;
+        plan.incomplete |= audio.truncated;
         let manifest =
             recovery::document(&directory, "manifest.json")?.and_then(|(value, _, _)| value);
-        if generation_count == 1 {
-            return Ok(Some(Selection {
-                relative: Path::new(SOURCES).join(generation.leaf()),
-                verified: Some(audio),
-                retired: Vec::new(),
-                incomplete,
-                _leases: leases,
-            }));
-        }
         let start = audio.tip.audio_point(false).filter(|origin| {
             audio
                 .tip
@@ -103,13 +206,13 @@ pub(super) fn assemble(
                     .as_ref()
                     .is_none_or(|doc| doc["timingEstimated"] != true)
         });
-        if verified.is_empty() {
-            clock = manifest
+        if plan.sources.is_empty() {
+            plan.clock = manifest
                 .as_ref()
                 .filter(|_| start.is_some())
                 .map(|doc| doc["captureClock"].clone());
         }
-        let before = frame_count;
+        let before = plan.frames;
         let (gap, skip) = match (previous_end, start) {
             (Some(end), Some(start)) if start >= end => ((start - end) / FRAME_NS, 0),
             (Some(end), Some(start)) => (0, (end - start).div_ceil(FRAME_NS).min(audio.tip.frames)),
@@ -122,122 +225,149 @@ pub(super) fn assemble(
         } else {
             previous_end = None;
         }
-        frame_count = frame_count
+        plan.frames = plan
+            .frames
             .checked_add(gap)
             .and_then(|count| count.checked_add(audio.tip.frames - skip))
             .filter(|count| {
                 *count <= BLOCK_FRAMES * u64::from(mon_core::capture::wav::MAX_CHECKPOINTS)
             })
             .ok_or("録音世代の結合が WAV の範囲を超えています")?;
-        diagnostics.push(serde_json::json!({
+        let entry = plan.diagnostics.len();
+        plan.diagnostics.push(serde_json::json!({
             "generation":generation.number,"end":generation.ended,"sourceFrames":audio.tip.frames,
-            "checkpoint":audio.tip.last_entry_sha256,"pcmSHA256":audio.pcm_hash,
+            "checkpoint":audio.tip.last_entry_sha256,"pcmSHA256":null,
             "outputStart":before+gap,"gapFrames":gap,"overlapFrames":skip,"truncated":audio.truncated,
         }));
-        verified.push(Source {
+        plan.sources.push(Source {
             directory,
             audio,
+            number: generation.number,
+            entry,
             start,
             skip,
             gap,
         });
     }
-    if frame_count == 0 {
-        return Err(NO_CAPTURED_AUDIO.into());
-    }
-    let evidence = serde_json::json!({"schemaVersion":1,"ownerId":owner,
-        "frames":frame_count,"generations":diagnostics});
-    let mut retired = Vec::new();
-    for source in &verified {
-        let file = source.directory.required("recording.wav", false)?;
-        source.audio.stamp.require(&file)?;
-        if source.skip == 0
-            && !source.audio.truncated
-            && source.audio.diagnostics_known
-            && file.metadata().map_err(|error| error.to_string())?.len()
-                == 80 + 2 * source.audio.tip.frames
-        {
-            let path = source.directory.path.join("recording.wav");
-            let relative = path
-                .strip_prefix(&storage.root)
-                .map_err(|error| error.to_string())?
-                .to_str()
-                .ok_or("録音世代の保存先が不正です")?
-                .replace('\\', "/");
-            let snapshot = crate::storage::audio_publication::cleanup::snapshot(
-                storage, meeting, &relative, cancelled,
-            );
-            let Ok((file, _)) = snapshot else {
-                continue;
-            };
-            source
-                .audio
-                .stamp
-                .require(&source.directory.required("recording.wav", false)?)?;
-            retired.push(file);
+    Ok(plan)
+}
+
+fn evidence(owner: &str, plan: &Plan, pcm_hashes: Option<&[String]>) -> serde_json::Value {
+    let mut diagnostics = plan.diagnostics.clone();
+    if let Some(pcm_hashes) = pcm_hashes {
+        for (source, hash) in plan.sources.iter().zip(pcm_hashes) {
+            diagnostics[source.entry]["pcmSHA256"] = serde_json::json!(hash);
         }
     }
-    // Older evidence hashes include an extra field, so their output and staging
-    // paths are bypassed. The source WAVs are retired only after publication.
-    let key = mon_core::hash::sha256_hex(
-        serde_json::to_vec(&evidence).map_err(|error| error.to_string())?,
-    );
-    let leaf = format!("{ASSEMBLED_PREFIX}{key}");
-    if base
-        .path
-        .join(&leaf)
+    serde_json::json!({"schemaVersion":1,"ownerId":owner,
+        "frames":plan.frames,"generations":diagnostics})
+}
+
+fn key_of(evidence: &serde_json::Value) -> Result<String, String> {
+    Ok(mon_core::hash::sha256_hex(
+        serde_json::to_vec(evidence).map_err(|error| error.to_string())?,
+    ))
+}
+
+fn exists(base: &Directory, leaf: &str) -> Result<bool, String> {
+    base.path
+        .join(leaf)
         .try_exists()
-        .map_err(|error| error.to_string())?
-    {
-        let existing = Directory::open(&base.path.join(&leaf))?;
-        if recovery::document(&existing, "generation-evidence.json")?
-            .and_then(|(value, _, _)| value)
-            .as_ref()
-            != Some(&evidence)
-        {
-            return Err("録音世代の結合証跡が一致しません".into());
+        .map_err(|error| error.to_string())
+}
+
+/// 前回の保存が結合の後で中断していれば、結合済みの音声がある。
+fn has_assembly(base: &Directory) -> Result<bool, String> {
+    for entry in std::fs::read_dir(&base.path).map_err(|error| error.to_string())? {
+        let name = entry.map_err(|error| error.to_string())?.file_name();
+        if name.to_string_lossy().starts_with(ASSEMBLED_PREFIX) {
+            return Ok(true);
         }
-        let saved = recovery::inspect_for_assembly(storage, &existing, owner, false, cancelled)?;
-        mon_core::observation::stage("verifying_audio", Some(frame_count), "frames");
-        if saved.tip.frames != frame_count
-            || saved.pcm_hash != expected_pcm_hash(&verified, cancelled)?
-        {
-            return Err("録音世代の結合済み PCM が一致しません".into());
-        }
-        return Ok(Some(Selection {
-            relative: leaf.into(),
-            verified: None,
-            retired,
-            incomplete,
-            _leases: leases,
-        }));
     }
-    let pending_leaf = format!(".capture-assembly-{key}.part");
-    if base
-        .path
-        .join(&pending_leaf)
-        .try_exists()
-        .map_err(|error| error.to_string())?
-    {
-        remove_unpublished(base, &pending_leaf, owner, &key)?;
+    Ok(false)
+}
+
+type Joined = (
+    std::path::PathBuf,
+    Option<recovery::Verified>,
+    Vec<crate::storage::audio_publication::cleanup::RetiredAudio>,
+);
+
+/// 元の音声を1回だけ読んで結合する。結合済みの音声があれば、読んだ内容と照合する。
+fn join(
+    storage: &Storage,
+    owner: &str,
+    meeting: &str,
+    base: &Directory,
+    plan: &Plan,
+    cancelled: &impl Fn() -> bool,
+) -> Result<Joined, JoinError> {
+    if has_assembly(base)? {
+        mon_core::observation::stage("verifying_audio", Some(plan.frames), "frames");
+        let mut digest = Sha256::new();
+        let contents = read_sources(storage, meeting, plan, cancelled, |source, reader| {
+            digest_source(&mut digest, source, reader, cancelled)
+        })?;
+        let evidence = evidence(owner, plan, Some(&contents.pcm_hashes));
+        let leaf = format!("{ASSEMBLED_PREFIX}{}", key_of(&evidence)?);
+        if exists(base, &leaf)? {
+            let existing = Directory::open(&base.path.join(&leaf))?;
+            if recovery::document(&existing, "generation-evidence.json")?
+                .and_then(|(value, _, _)| value)
+                .as_ref()
+                != Some(&evidence)
+            {
+                return Err("録音世代の結合証跡が一致しません".to_owned().into());
+            }
+            let saved = recovery::inspect_for_assembly(
+                storage,
+                &existing,
+                owner,
+                recovery::Pcm::Read { full_hash: true },
+                cancelled,
+            )?;
+            if saved.tip.frames != plan.frames
+                || saved.pcm_hash != mon_core::hash::sha256_output_hex(digest.finalize())
+            {
+                return Err("録音世代の結合済み PCM が一致しません".to_owned().into());
+            }
+            return Ok((leaf.into(), Some(saved), contents.retired));
+        }
+    }
+    build(storage, owner, meeting, base, plan, cancelled)
+}
+
+fn build(
+    storage: &Storage,
+    owner: &str,
+    meeting: &str,
+    base: &Directory,
+    plan: &Plan,
+    cancelled: &impl Fn() -> bool,
+) -> Result<Joined, JoinError> {
+    // 結合の途中の名前は、PCM を読む前に決まる並びから作る。
+    let pending_key = key_of(&evidence(owner, plan, None))?;
+    let pending_leaf = format!(".capture-assembly-{pending_key}.part");
+    if exists(base, &pending_leaf)? {
+        remove_unpublished(base, &pending_leaf, owner, &pending_key)?;
     }
     let staged = base.create_child(&pending_leaf)?;
     staged.json(
         "assembly-intent.json",
-        &serde_json::json!({"schemaVersion":1,"ownerId":owner,"key":key}),
+        &serde_json::json!({"schemaVersion":1,"ownerId":owner,"key":pending_key}),
         None,
     )?;
-    let origin = verified[0]
+    let origin = plan.sources[0]
         .start
         .and_then(|value| i64::try_from(value).ok())
         .unwrap_or(0);
-    let mut output = Assembly::new(&staged, owner, origin, frame_count)?;
-    mon_core::observation::stage("assembling_recording", Some(frame_count), "frames");
-    let result = (|| {
-        for source in &verified {
+    let mut output = Assembly::new(&staged, owner, origin, plan.frames)?;
+    mon_core::observation::stage("assembling_recording", Some(plan.frames), "frames");
+    let result = (|| -> Result<(String, Contents), JoinError> {
+        let contents = read_sources(storage, meeting, plan, cancelled, |source, reader| {
             output.add_gap(source.gap, cancelled)?;
-            output.copy(source, cancelled)?;
-        }
+            output.copy(source, reader, cancelled)
+        })?;
         output.flush()?;
         let meta = crate::native_fs::metadata(&output.file).map_err(|error| error.to_string())?;
         let birth = meta
@@ -251,9 +381,15 @@ pub(super) fn assemble(
             "birthNanoseconds":i64::try_from(birth).map_err(|error| error.to_string())?});
         crate::native_fs::sync_handle(&output.file).map_err(|error| error.to_string())?;
         staged.json("single-wav-owner.json", &reservation, None)?;
-        let tip: serde_json::Value = serde_json::from_slice(&output.prefix.tip(owner, false)?)
-            .map_err(|error| error.to_string())?;
+        let tip: serde_json::Value = serde_json::from_slice(
+            &output
+                .prefix
+                .tip(owner, false)
+                .map_err(|error| error.to_string())?,
+        )
+        .map_err(|error| error.to_string())?;
         staged.json("single-wav.json", &tip, None)?;
+        let evidence = evidence(owner, plan, Some(&contents.pcm_hashes));
         staged.json_with_limit(
             "generation-evidence.json",
             &evidence,
@@ -262,57 +398,220 @@ pub(super) fn assemble(
         )?;
         staged.capture_json("manifest.json", &serde_json::json!({
             "schemaVersion":5,"recordingOwnerId":owner,"state":"interrupted","audioFormat":"wav",
-            "inputDiagnosticsState":"unconfirmed","captureClock":clock,"singleWav":tip
+            "inputDiagnosticsState":"unconfirmed","captureClock":plan.clock,"singleWav":tip
         }), None)?;
-        Ok::<_, String>(())
+        Ok((key_of(&evidence)?, contents))
     })();
     drop(output);
-    result?;
     drop(staged);
+    let (key, contents) = match result {
+        Ok(value) => value,
+        Err(error) => {
+            if matches!(error, JoinError::Source { .. }) {
+                remove_unpublished(base, &pending_leaf, owner, &pending_key)?;
+            }
+            return Err(error);
+        }
+    };
+    // 以前の版は、結合の途中の名前にも PCM を含む証跡を使っていた。
+    let previous_pending = format!(".capture-assembly-{key}.part");
+    if exists(base, &previous_pending)? {
+        remove_unpublished(base, &previous_pending, owner, &key)?;
+    }
+    let leaf = format!("{ASSEMBLED_PREFIX}{key}");
     base.rename(&pending_leaf, &leaf, true)?;
-    Ok(Some(Selection {
-        relative: leaf.into(),
-        verified: None,
-        retired,
-        incomplete,
-        _leases: leases,
-    }))
+    Ok((leaf.into(), None, contents.retired))
 }
 
-fn expected_pcm_hash(sources: &[Source], cancelled: &impl Fn() -> bool) -> Result<String, String> {
-    let mut digest = Sha256::new();
-    let mut buffer = [0_u8; 65_536];
-    for source in sources {
-        buffer.fill(0);
-        let mut gap = source.gap * 2;
-        while gap > 0 {
-            if cancelled() {
-                return Err("録音の確定を中断しました".into());
-            }
-            let bytes = gap.min(buffer.len() as u64) as usize;
-            digest.update(&buffer[..bytes]);
-            gap -= bytes as u64;
-            mon_core::observation::advance((bytes / 2) as u64);
+/// 元の音声を順に読み、証跡に使うハッシュと、結合後に整理できる音声の記録を作る。
+fn read_sources(
+    storage: &Storage,
+    meeting: &str,
+    plan: &Plan,
+    cancelled: &impl Fn() -> bool,
+    mut consume: impl FnMut(&Source, &mut Reader<'_>) -> Result<(), JoinError>,
+) -> Result<Contents, JoinError> {
+    let mut contents = Contents {
+        pcm_hashes: Vec::new(),
+        retired: Vec::new(),
+    };
+    for source in &plan.sources {
+        let mut reader = Reader::open(storage, meeting, source, cancelled)?;
+        consume(source, &mut reader)?;
+        let (hash, retired) = reader.finish()?;
+        contents.pcm_hashes.push(hash);
+        contents.retired.extend(retired);
+    }
+    Ok(contents)
+}
+
+fn digest_source(
+    digest: &mut Sha256,
+    source: &Source,
+    reader: &mut Reader<'_>,
+    cancelled: &impl Fn() -> bool,
+) -> Result<(), JoinError> {
+    let zeros = [0_u8; 65_536];
+    let mut gap = source.gap * 2;
+    while gap > 0 {
+        if cancelled() {
+            return Err("録音の確定を中断しました".to_owned().into());
         }
-        let mut offset = source.skip * 2;
-        let end = source.audio.tip.frames * 2;
-        while offset < end {
-            if cancelled() {
-                return Err("録音の確定を中断しました".into());
-            }
-            let bytes = (end - offset).min(buffer.len() as u64) as usize;
-            crate::native_fs::read_exact_at(&source.audio.file, &mut buffer[..bytes], 80 + offset)
-                .map_err(|error| error.to_string())?;
-            digest.update(&buffer[..bytes]);
-            offset += bytes as u64;
-            mon_core::observation::advance((bytes / 2) as u64);
+        let bytes = gap.min(zeros.len() as u64) as usize;
+        digest.update(&zeros[..bytes]);
+        gap -= bytes as u64;
+        mon_core::observation::advance((bytes / 2) as u64);
+    }
+    let mut at = 0;
+    while at < source.audio.tip.frames {
+        if cancelled() {
+            return Err("録音の確定を中断しました".to_owned().into());
         }
-        source
+        let bytes = reader.read(at, source.audio.tip.frames - at)?;
+        let end = at + bytes.len() as u64 / 2;
+        let first = at.max(source.skip);
+        if first < end {
+            digest.update(&bytes[((first - at) * 2) as usize..]);
+            mon_core::observation::advance(end - first);
+        }
+        at = end;
+    }
+    Ok(())
+}
+
+/// 1世代の PCM を1回だけ読む。区間ごとに確定記録と照合し、同じ読取りでハッシュを作る。
+struct Reader<'a> {
+    source: &'a Source,
+    next: usize,
+    /// `buffer` の先頭のフレーム位置。
+    start: u64,
+    buffer: Vec<u8>,
+    pcm: Sha256,
+    /// 結合後に整理できる音声だけ、ファイル全体のハッシュも作る。
+    retiring: Option<(crate::storage::audio_publication::cleanup::Observed, Sha256)>,
+}
+
+impl<'a> Reader<'a> {
+    fn open(
+        storage: &Storage,
+        meeting: &str,
+        source: &'a Source,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<Self, String> {
+        let mut retiring = None;
+        if source.skip == 0 && !source.audio.truncated && source.audio.diagnostics_known {
+            let file = source.directory.required("recording.wav", false)?;
+            source.audio.stamp.require(&file)?;
+            let size = 80 + 2 * source.audio.tip.frames;
+            if file.metadata().map_err(|error| error.to_string())?.len() == size {
+                let path = source.directory.path.join("recording.wav");
+                let relative = path
+                    .strip_prefix(&storage.root)
+                    .map_err(|error| error.to_string())?
+                    .to_str()
+                    .ok_or("録音世代の保存先が不正です")?
+                    .replace('\\', "/");
+                // 整理の対象にできない場合は、元の音声を残すだけで結合は続ける。
+                let observed = crate::storage::audio_publication::cleanup::observe(
+                    storage, meeting, &relative, cancelled,
+                );
+                let mut header = [0; 80];
+                if let Ok(observed) = observed {
+                    if observed.len() == size
+                        && crate::native_fs::read_exact_at(&source.audio.file, &mut header, 0)
+                            .is_ok()
+                    {
+                        retiring = Some((observed, Sha256::new_with_prefix(header)));
+                    }
+                }
+            }
+        }
+        Ok(Self {
+            source,
+            next: 0,
+            start: 0,
+            buffer: Vec::new(),
+            pcm: Sha256::new(),
+            retiring,
+        })
+    }
+
+    fn load(&mut self) -> Result<(), JoinError> {
+        let failed = |error: String| JoinError::Source {
+            number: self.source.number,
+            verified: self.next as u32,
+            error,
+        };
+        let (frames, expected) = self
+            .source
+            .audio
+            .blocks
+            .get(self.next)
+            .ok_or_else(|| "録音世代の範囲が不正です".to_owned())?;
+        let start = self.start + self.buffer.len() as u64 / 2;
+        self.buffer.resize(*frames as usize * 2, 0);
+        if !self.buffer.is_empty() {
+            crate::native_fs::read_exact_at(
+                &self.source.audio.file,
+                &mut self.buffer,
+                80 + 2 * start,
+            )
+            .map_err(|error| failed(error.to_string()))?;
+        }
+        if mon_core::hash::sha256_hex(&self.buffer) != *expected {
+            return Err(failed(recovery::PCM_CHANGED.into()));
+        }
+        mon_core::observation::absorb(self.buffer.len() as u64, 0);
+        self.pcm.update(&self.buffer);
+        if let Some((_, file)) = &mut self.retiring {
+            file.update(&self.buffer);
+        }
+        self.start = start;
+        self.next += 1;
+        Ok(())
+    }
+
+    /// `at` から同じ区間内で読める PCM（`frames` フレームまで）。`at` は前に戻らない。
+    fn read(&mut self, at: u64, frames: u64) -> Result<&[u8], JoinError> {
+        while at >= self.start + self.buffer.len() as u64 / 2 {
+            self.load()?;
+        }
+        let from = ((at - self.start) * 2) as usize;
+        let to = from.saturating_add((frames * 2) as usize);
+        Ok(&self.buffer[from..to.min(self.buffer.len())])
+    }
+
+    fn finish(
+        mut self,
+    ) -> Result<
+        (
+            String,
+            Option<crate::storage::audio_publication::cleanup::RetiredAudio>,
+        ),
+        JoinError,
+    > {
+        while self.next < self.source.audio.blocks.len() {
+            self.load()?;
+        }
+        self.source
             .audio
             .stamp
-            .require(&source.directory.required("recording.wav", false)?)?;
+            .require(&self.source.directory.required("recording.wav", false)?)?;
+        let size = 80 + 2 * self.source.audio.tip.frames;
+        let retired = self.retiring.and_then(|(observed, hash)| {
+            observed
+                .record(
+                    &self.source.audio.file,
+                    size,
+                    mon_core::hash::sha256_output_hex(hash.finalize()),
+                )
+                .ok()
+        });
+        Ok((
+            mon_core::hash::sha256_output_hex(self.pcm.finalize()),
+            retired,
+        ))
     }
-    Ok(mon_core::hash::sha256_output_hex(digest.finalize()))
 }
 
 fn remove_unpublished(base: &Directory, leaf: &str, owner: &str, key: &str) -> Result<(), String> {
@@ -422,15 +721,18 @@ impl<'a> Assembly<'a> {
         }
     }
 
-    fn copy(&mut self, source: &Source, cancelled: &impl Fn() -> bool) -> Result<(), String> {
+    fn copy(
+        &mut self,
+        source: &Source,
+        reader: &mut Reader<'_>,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<(), JoinError> {
         let mut at = 0;
         let mut next_gap = 0;
         let mut omissions = source.audio.omissions.iter().peekable();
-        let mut hash = Sha256::new();
-        let mut buffer = [0; 16_384];
         loop {
             if cancelled() {
-                return Err("録音の確定を中断しました".into());
+                return Err("録音の確定を中断しました".to_owned().into());
             }
             while let Some(omission) = omissions.next_if(|gap| gap.frame == at) {
                 let frame = self.prefix.frames + self.pcm.len() as u64 / 2;
@@ -443,19 +745,13 @@ impl<'a> Assembly<'a> {
             let through = omissions
                 .peek()
                 .map_or(source.audio.tip.frames, |gap| gap.frame);
-            let count = (through - at)
-                .min(BLOCK_FRAMES - filled)
-                .min(buffer.len() as u64 / 2);
-            let len = (count * 2) as usize;
-            crate::native_fs::read_exact_at(&source.audio.file, &mut buffer[..len], 80 + 2 * at)
-                .map_err(|error| error.to_string())?;
-            hash.update(&buffer[..len]);
-            let end = at + count;
+            let bytes = reader.read(at, (through - at).min(BLOCK_FRAMES - filled))?;
+            let end = at + bytes.len() as u64 / 2;
             let first = at.max(source.skip);
             if first < end {
                 let base = self.prefix.frames + filled;
                 self.pcm
-                    .extend_from_slice(&buffer[((first - at) * 2) as usize..len]);
+                    .extend_from_slice(&bytes[((first - at) * 2) as usize..]);
                 let missing = &source.audio.missing;
                 while let Some([start, stop]) = missing.get(next_gap).copied() {
                     if start >= end {
@@ -476,13 +772,6 @@ impl<'a> Assembly<'a> {
             if self.pcm.len() as u64 == BLOCK_FRAMES * 2 {
                 self.flush()?;
             }
-        }
-        source
-            .audio
-            .stamp
-            .require(&source.directory.required("recording.wav", false)?)?;
-        if mon_core::hash::sha256_output_hex(hash.finalize()) != source.audio.pcm_hash {
-            return Err("結合中に録音世代の PCM が変更されました".into());
         }
         Ok(())
     }

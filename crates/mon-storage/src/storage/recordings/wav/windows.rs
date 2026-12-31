@@ -76,33 +76,16 @@ impl PinnedWav {
         Ok(header)
     }
 
+    /// 呼び出し側は、照合した時点から変わっていないことを確かめてから呼ぶ。
+    /// 修復後は PCM 全体を読み直して照合する。
     pub(super) fn repair(
         &mut self,
         original_header: &[u8; 80],
         header: &[u8],
         size: u64,
-        expected_pcm: &str,
-        cancelled: &impl Fn() -> bool,
     ) -> Result<(), String> {
         if self.header()? != *original_header {
             return Err("録音WAVの修復前にヘッダーが変更されました".into());
-        }
-        // 読み取り用ハンドルを解放してから開き直したため、書く前に確定済み PCM を再検証する。
-        let mut hasher = Sha256::new();
-        let mut buffer = [0_u8; 65536];
-        let mut offset = 80;
-        while offset < size {
-            if cancelled() {
-                return Err("録音WAVの修復を停止しました".into());
-            }
-            let count = (size - offset).min(buffer.len() as u64) as usize;
-            crate::native_fs::read_exact_at(&self.file, &mut buffer[..count], offset)
-                .map_err(|error| error.to_string())?;
-            hasher.update(&buffer[..count]);
-            offset += count as u64;
-        }
-        if mon_core::hash::sha256_output_hex(hasher.finalize()) != expected_pcm {
-            return Err("録音WAVの修復前に確定PCMが変更されました".into());
         }
         self.file.set_len(size).map_err(|error| error.to_string())?;
         self.file.rewind().map_err(|error| error.to_string())?;

@@ -112,6 +112,15 @@ pub fn record_stopped_generation(storage: &Storage, blocks: u32, frames: u64) ->
 /// 録音世代を持つ録音。各世代は 16 フレームの区間を 2 件持ち、
 /// 指定は最初の世代の開始からの時刻差（ナノ秒）。
 pub fn record_generations(storage: &Storage, offsets: &[i64]) -> Capture {
+    record_generations_of(storage, offsets, 2, 16)
+}
+
+pub fn record_generations_of(
+    storage: &Storage,
+    offsets: &[i64],
+    blocks: u32,
+    frames: u64,
+) -> Capture {
     let capture = prepare(storage);
     let mut first = None;
     for offset in offsets {
@@ -132,7 +141,7 @@ pub fn record_generations(storage: &Storage, offsets: &[i64]) -> Capture {
             .started_ns
             .map_or(ORIGIN_NS, |value| value as i64);
         let origin = *first.get_or_insert(started) + offset;
-        generations::write_capture(&path, &capture.session_id, origin, 2, 16);
+        generations::write_capture(&path, &capture.session_id, origin, blocks, frames);
     }
     capture
 }

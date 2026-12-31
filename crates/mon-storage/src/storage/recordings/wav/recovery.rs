@@ -2,6 +2,8 @@
 //! capture diagnostics; a broken byte-range proof ends the recoverable prefix.
 use super::*;
 
+pub(super) const PCM_CHANGED: &str = "録音WAVの確定PCMが変更されています";
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Advertised {
@@ -55,9 +57,22 @@ pub(super) struct Verified {
     pub missing: Vec<[u64; 2]>,
     pub omissions: Vec<mon_core::capture::wav::WavOmission>,
     pub diagnostics_known: bool,
+    /// 確定記録だけを読んだ場合（`Pcm::Deferred`）は空。
     pub pcm_hash: String,
+    /// 区間ごとのフレーム数と PCM の SHA-256。後から読む呼び出し側が照合に使う。
+    pub blocks: Vec<(u64, String)>,
     pub full_hash: Option<String>,
     pub fault: Option<String>,
+}
+
+/// 確定記録と照合する PCM の扱い。
+#[derive(Clone, Copy)]
+pub(super) enum Pcm<'a> {
+    /// ここで読んで照合する。`full_hash` なら正式 WAV 全体のハッシュも作る。
+    Read { full_hash: bool },
+    /// 確定記録だけを読む。PCM は呼び出し側が読むときに照合する。
+    /// `stop` は、その読取りで照合できなかった区間の手前で打ち切るための件数と理由。
+    Deferred { stop: Option<(u32, &'a str)> },
 }
 
 pub(super) fn inspect(
@@ -73,7 +88,7 @@ pub(super) fn inspect(
         owner,
         recover_saved_owner,
         cancelled,
-        true,
+        Pcm::Read { full_hash: true },
     )
 }
 
@@ -81,11 +96,10 @@ pub(super) fn inspect_for_assembly(
     storage: &Storage,
     directory: &Directory,
     owner: &str,
-    need_full_hash: bool,
+    pcm: Pcm<'_>,
     cancelled: &impl Fn() -> bool,
 ) -> Result<Verified, String> {
-    // 結合では PCM の証拠を使う。実ファイルの整理用ハッシュは別途照合する。
-    inspect_prefix(storage, directory, owner, false, cancelled, need_full_hash)
+    inspect_prefix(storage, directory, owner, false, cancelled, pcm)
 }
 
 fn inspect_prefix(
@@ -94,7 +108,7 @@ fn inspect_prefix(
     owner: &str,
     recover_saved_owner: bool,
     cancelled: &impl Fn() -> bool,
-    need_full_hash: bool,
+    mode: Pcm<'_>,
 ) -> Result<Verified, String> {
     let (tip_bytes, tip_stamp) = directory
         .read_json("single-wav.json")?
@@ -160,7 +174,9 @@ fn inspect_prefix(
         .as_u64()
         .filter(|frames| *frames <= 9_007_199_254_740_991);
     let header = crate::audio::wave::streaming_header(claimed_frames.unwrap_or(0))?;
-    let mut full_hash = need_full_hash.then(|| Sha256::new_with_prefix(&header));
+    let mut full_hash =
+        matches!(mode, Pcm::Read { full_hash: true }).then(|| Sha256::new_with_prefix(&header));
+    let mut blocks = Vec::new();
     mon_core::observation::stage(
         "checking_recording_receipts",
         Some(u64::from(advertised.checkpoints)),
@@ -183,6 +199,15 @@ fn inspect_prefix(
     for sequence in 1..=advertised.checkpoints {
         if cancelled() {
             return Err("録音WAVの照合を停止しました".into());
+        }
+        if let Pcm::Deferred {
+            stop: Some((verified, error)),
+        } = mode
+        {
+            if sequence > verified {
+                fault = Some(error.to_owned());
+                break;
+            }
         }
         let checked = (|| -> Result<_, String> {
             let (bytes, _) = directory
@@ -217,15 +242,18 @@ fn inspect_prefix(
             {
                 return Err("録音WAVの確定記録と音声が一致しません".into());
             }
-            let mut pcm = vec![0; receipt.frames as usize * 2];
-            if !pcm.is_empty() {
-                crate::native_fs::read_exact_at(file, &mut pcm, 80 + frames * 2)
-                    .map_err(|error| error.to_string())?;
+            let mut pcm = Vec::new();
+            if let Pcm::Read { .. } = mode {
+                pcm.resize(receipt.frames as usize * 2, 0);
+                if !pcm.is_empty() {
+                    crate::native_fs::read_exact_at(file, &mut pcm, 80 + frames * 2)
+                        .map_err(|error| error.to_string())?;
+                }
+                if mon_core::hash::sha256_hex(&pcm) != receipt.pcm_sha256 {
+                    return Err(PCM_CHANGED.into());
+                }
+                mon_core::observation::read(pcm.len());
             }
-            if mon_core::hash::sha256_hex(&pcm) != receipt.pcm_sha256 {
-                return Err("録音WAVの確定PCMが変更されています".into());
-            }
-            mon_core::observation::read(pcm.len());
             Ok((receipt, pcm, end, next_hash))
         })();
         let (receipt, pcm, end, next_hash) = match checked {
@@ -274,6 +302,7 @@ fn inspect_prefix(
                 _ => diagnostics_known = false,
             }
         }
+        blocks.push((receipt.frames, receipt.pcm_sha256));
         pcm_hash.update(&pcm);
         if let Some(full_hash) = &mut full_hash {
             full_hash.update(&pcm);
@@ -328,7 +357,11 @@ fn inspect_prefix(
         missing,
         omissions,
         diagnostics_known: diagnostics_known && origin.is_some() && claimed_frames == Some(frames),
-        pcm_hash: mon_core::hash::sha256_output_hex(pcm_hash.finalize()),
+        pcm_hash: match mode {
+            Pcm::Read { .. } => mon_core::hash::sha256_output_hex(pcm_hash.finalize()),
+            Pcm::Deferred { .. } => String::new(),
+        },
+        blocks,
         full_hash: full_hash
             .filter(|_| claimed_frames == Some(frames))
             .map(|hash| mon_core::hash::sha256_output_hex(hash.finalize())),
