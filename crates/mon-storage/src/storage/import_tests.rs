@@ -526,7 +526,7 @@ fn import_decoded(
 }
 
 #[test]
-fn a_cancellation_after_the_audio_is_saved_ends_as_saved() {
+fn a_cancellation_after_the_audio_is_saved_still_publishes_it() {
     use std::rc::Rc;
     for stage in [
         "import_creating_wav",
@@ -548,35 +548,70 @@ fn a_cancellation_after_the_audio_is_saved_ends_as_saved() {
         let saved = result.unwrap_or_else(|error| panic!("{stage}: {error:?}"));
         assert_eq!(saved.state, "ready", "{stage}");
         assert_eq!(s.audio_import(&saved.id).unwrap(), saved, "{stage}");
-        // What the cancellation interrupted is finished on the next start.
-        s.finish_pending_import_audio().unwrap();
+        // Readable without waiting for the next start.
+        assert_eq!(phase(&s, &saved.meeting_id), "cleaned", "{stage}");
         s.verify_canonical_audio(&saved.meeting_id, &|| false)
             .unwrap();
     }
 }
 
-#[test]
-fn a_failure_after_the_audio_is_saved_ends_as_saved_in_import_and_recovery() {
-    let fail_publication = "CREATE TRIGGER reject_import_wav BEFORE INSERT ON meeting_audio_commits BEGIN SELECT RAISE(ABORT,'injected canonical commit failure'); END;";
-    let root = tempfile::tempdir().unwrap();
-    let s = Storage::open(root.path().join("data")).unwrap();
+#[cfg(test)]
+fn phase(s: &Storage, meeting: &str) -> String {
     s.connection
         .lock()
         .unwrap()
-        .execute_batch(fail_publication)
-        .unwrap();
-    let saved = import_decoded(&s, root.path(), &|| false, &|_, _| {}).unwrap();
-    assert_eq!(saved.state, "ready");
+        .query_row(
+            "SELECT phase FROM meeting_audio_commits WHERE meeting_id=?1",
+            [meeting],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
 
+#[test]
+fn a_failure_after_the_audio_is_saved_is_reported_and_finished_on_the_next_start() {
+    let fail_publication = "CREATE TRIGGER reject_import_wav BEFORE INSERT ON meeting_audio_commits BEGIN SELECT RAISE(ABORT,'injected canonical commit failure'); END;";
+    let unfinished = "取り込み音声の保存を完了できませんでした。元音声は保持しています: injected canonical commit failure";
+    let root = tempfile::tempdir().unwrap();
+    let s = Storage::open(root.path().join("data")).unwrap();
+    let execute = |sql: &str| s.connection.lock().unwrap().execute_batch(sql).unwrap();
+    execute(fail_publication);
+    assert_eq!(
+        import_decoded(&s, root.path(), &|| false, &|_, _| {}),
+        Err(super::ImportError::Failed(unfinished.into()))
+    );
+    let meeting = s.list_meetings().unwrap().remove(0).id;
+    let id: String = s
+        .connection
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT id FROM audio_imports WHERE meeting_id=?1",
+            [&meeting],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(s.audio_import(&id).unwrap().state, "ready");
+    assert_eq!(
+        s.reconcile_audio_import_operation("cancel", &|| false),
+        Err(unfinished.into())
+    );
+    execute("DROP TRIGGER reject_import_wav;");
+    s.finish_pending_import_audio().unwrap();
+    s.verify_canonical_audio(&meeting, &|| false).unwrap();
+
+    // The recovery of an interrupted import fails in the same place.
     let (pending, _, _) = pending_wav(&s, "recovered");
     s.audio_import_pending_finalization(&pending.id, "earlier failure")
         .unwrap();
-    let recovered = s.recover_audio_imports().unwrap();
-    assert_eq!(recovered.len(), 1);
-    assert_eq!(
-        (recovered[0].id.as_str(), recovered[0].state.as_str()),
-        (pending.id.as_str(), "ready")
-    );
+    execute(fail_publication);
+    assert_eq!(s.recover_audio_imports().unwrap(), vec![]);
+    let saved = s.audio_import(&pending.id).unwrap();
+    assert_eq!((saved.state.as_str(), saved.error_code), ("ready", None));
+    execute("DROP TRIGGER reject_import_wav;");
+    s.finish_pending_import_audio().unwrap();
+    s.verify_canonical_audio(&pending.meeting_id, &|| false)
+        .unwrap();
 }
 
 #[test]
