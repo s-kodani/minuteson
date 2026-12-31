@@ -6,6 +6,8 @@ struct Owned {
     metadata: Metadata,
     directory: bool,
     proof: Option<(u64, String)>,
+    // 内容を照合した時点の実体の情報。
+    stamp: Option<Metadata>,
 }
 pub(super) struct Installed<'a> {
     root: PathBuf,
@@ -36,6 +38,31 @@ fn directory(path: &Path) -> Result<(), String> {
     }
     Ok(())
 }
+fn copy(
+    input: &mut File,
+    output: &mut File,
+    expected: u64,
+    check: &impl Fn() -> bool,
+) -> Result<(), String> {
+    let mut buffer = [0_u8; BUFFER_BYTES];
+    let mut size = 0_u64;
+    loop {
+        check_cancelled(check)?;
+        let count = input.read(&mut buffer).map_err(|e| e.to_string())?;
+        size += count as u64;
+        // 外部で伸びたファイルを読み続けない。
+        if size > expected || (count == 0 && size != expected) {
+            return Err("管理ファイルのサイズが変更されています".into());
+        }
+        if count == 0 {
+            return Ok(());
+        }
+        output
+            .write_all(&buffer[..count])
+            .map_err(|e| e.to_string())?;
+        mon_core::observation::advance(count as u64);
+    }
+}
 fn sync_directory(path: &Path) -> Result<(), String> {
     crate::native_fs::sync_directory(path)
 }
@@ -58,6 +85,7 @@ impl<'a> Installed<'a> {
             path,
             directory: true,
             proof: None,
+            stamp: None,
         });
         if let Some(journal) = &self.journal {
             journal.record(
@@ -130,7 +158,8 @@ impl<'a> Installed<'a> {
                 install.create_directory(parent.join(person))?;
             }
         }
-        let source_root = sealed.root_path()?;
+        let total = sealed.audio_bytes();
+        mon_core::observation::stage("copying_restore", Some(total), "bytes");
         let mut query = sealed.connection().prepare("SELECT id,meeting_id,relative_path,media_type,size_bytes,content_hash,state FROM file_assets WHERE state='ready' UNION ALL SELECT id,'',relative_path,'audio/wav',size_bytes,content_hash,state FROM voice_sample_audio WHERE state='ready' ORDER BY id").map_err(|e|e.to_string())?;
         let mut rows = query.query([]).map_err(|e| e.to_string())?;
         while let Some(row) = rows.next().map_err(|e| e.to_string())? {
@@ -153,14 +182,18 @@ impl<'a> Installed<'a> {
             }
             let target = crate::native_fs::join(root, &asset.relative_path);
             directory(target.parent().ok_or("追加復元の親パスがありません")?)?;
-            let source = crate::native_fs::join(&source_root, &asset.relative_path);
-            let (mut input, before) = open_source(&source)?;
+            let source = sealed.source(&asset.relative_path)?;
+            let (mut input, before) = open_source(&source.path)?;
+            if !same_file(&source.stamp, &before) {
+                return Err("追加復元中に管理ファイルが変更されています".into());
+            }
             let mut output = private_file(&target)?;
             install.owned.push(Owned {
                 metadata: crate::native_fs::metadata(&output).map_err(|e| e.to_string())?,
                 path: target,
                 directory: false,
-                proof: Some((asset.size_bytes as u64, asset.content_hash.clone())),
+                proof: Some((asset.size_bytes as u64, asset.content_hash)),
+                stamp: None,
             });
             if let Some(journal) = &install.journal {
                 journal.record(
@@ -168,27 +201,21 @@ impl<'a> Installed<'a> {
                     &install.owned.last().ok_or("復元実体がありません")?.metadata,
                 )?;
             }
-            let proof = stream(
-                &mut input,
-                Some(&mut output),
-                asset.size_bytes as u64,
-                check,
-            )?;
-            if proof != (asset.size_bytes as u64, asset.content_hash)
-                || !same_file(
-                    &before,
-                    &crate::native_fs::metadata(&input).map_err(|e| e.to_string())?,
-                )
-                || !same_file(
-                    &before,
-                    &crate::native_fs::symlink_metadata(&source).map_err(|e| e.to_string())?,
-                )
-            {
+            // 中身の照合は、ディスクへ同期した後の読み戻しで行う。
+            copy(&mut input, &mut output, asset.size_bytes as u64, check)?;
+            if !same_file(
+                &before,
+                &crate::native_fs::metadata(&input).map_err(|e| e.to_string())?,
+            ) || !same_file(
+                &before,
+                &crate::native_fs::symlink_metadata(&source.path).map_err(|e| e.to_string())?,
+            ) {
                 return Err("追加復元中に管理ファイルが変更されています".into());
             }
             output.sync_all().map_err(|e| e.to_string())?;
         }
-        install.verify(check)?;
+        mon_core::observation::report("copying_restore", total, total, "bytes");
+        install.read_back(total, check)?;
         for entry in install.owned.iter().rev().filter(|entry| entry.directory) {
             sync_directory(&entry.path)?;
         }
@@ -196,26 +223,59 @@ impl<'a> Installed<'a> {
         sync_directory(root)?;
         Ok(install)
     }
+    /// 置いた実体が、この操作で作ったものから差し替わっていないことを確かめる。
+    fn inspect_entry(&self, entry: &Owned) -> Result<Metadata, String> {
+        directory(entry.path.parent().ok_or("追加復元の親パスがありません")?)?;
+        let now = crate::native_fs::symlink_metadata(&entry.path).map_err(|e| e.to_string())?;
+        if !same_inode(&entry.metadata, &now) {
+            return Err("追加復元の専用保存先が変更されています".into());
+        }
+        // Windows の `native_fs::Metadata` は、ハンドルから読んだリンク数（nNumberOfLinks）と、
+        // ACL から導いた mode（非公開なら 0o600/0o700、それ以外は 0o777）を返す。
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        if now.mode() & 0o077 != 0 || (!entry.directory && now.nlink() != 1) {
+            return Err("追加復元の非公開権限・リンク数が変更されています".into());
+        }
+        Ok(now)
+    }
+    /// 置いたファイルを読み戻して内容を照合し、照合した時点の実体の情報を残す。
+    fn read_back(&mut self, total: u64, check: &impl Fn() -> bool) -> Result<(), String> {
+        directory(&self.root)?;
+        mon_core::observation::stage("checking_restore", Some(total), "bytes");
+        for index in 0..self.owned.len() {
+            check_cancelled(check)?;
+            let entry = &self.owned[index];
+            let now = self.inspect_entry(entry)?;
+            let Some(proof) = &entry.proof else {
+                continue;
+            };
+            let actual = digest_file_with(&entry.path, |file, size| {
+                stream_observed(file, None, size, check)
+            })?;
+            let after =
+                crate::native_fs::symlink_metadata(&entry.path).map_err(|e| e.to_string())?;
+            if actual != *proof || !same_file(&now, &after) {
+                return Err("公開前の管理ファイルのSHA・容量が不正です".into());
+            }
+            self.owned[index].stamp = Some(now);
+        }
+        mon_core::observation::report("checking_restore", total, total, "bytes");
+        Ok(())
+    }
+    /// 読み戻しで照合した後は、中身を読み直さずに実体の情報を比べる。
     pub(super) fn verify(&self, check: &impl Fn() -> bool) -> Result<(), String> {
         directory(&self.root)?;
         for entry in &self.owned {
             check_cancelled(check)?;
-            directory(entry.path.parent().ok_or("追加復元の親パスがありません")?)?;
-            let now = crate::native_fs::symlink_metadata(&entry.path).map_err(|e| e.to_string())?;
-            if !same_inode(&entry.metadata, &now) {
-                return Err("追加復元の専用保存先が変更されています".into());
-            }
-            // Windows の `native_fs::Metadata` は、ハンドルから読んだリンク数（nNumberOfLinks）と、
-            // ACL から導いた mode（非公開なら 0o600/0o700、それ以外は 0o777）を返す。
-            #[cfg(unix)]
-            use std::os::unix::fs::MetadataExt;
-            if now.mode() & 0o077 != 0 || (!entry.directory && now.nlink() != 1) {
-                return Err("追加復元の非公開権限・リンク数が変更されています".into());
-            }
-            if let Some(proof) = &entry.proof {
-                if digest_file(&entry.path, check)? != *proof {
-                    return Err("公開前の管理ファイルのSHA・容量が不正です".into());
-                }
+            let now = self.inspect_entry(entry)?;
+            if entry.proof.is_some()
+                && !entry
+                    .stamp
+                    .as_ref()
+                    .is_some_and(|stamp| same_file(stamp, &now))
+            {
+                return Err("公開前の管理ファイルのSHA・容量が不正です".into());
             }
         }
         Ok(())

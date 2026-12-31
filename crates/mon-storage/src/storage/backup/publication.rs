@@ -232,11 +232,7 @@ impl Storage {
         ids: &RestoreIds<'_>,
         check: &impl Fn() -> bool,
     ) -> Result<Publication, String> {
-        let result = self.publish_restore_inner(sealed, ids, None, check)?;
-        if let Err(error) = self.prepare_preserved_voice_audio(None, check) {
-            mon_core::observation::report_error("voice_audio", &error);
-        }
-        Ok(result)
+        self.publish_restore_inner(sealed, ids, None, check)
     }
 
     pub(super) fn publish_restore_confirmed(
@@ -246,11 +242,7 @@ impl Storage {
         confirmation: (u64, &str),
         check: &impl Fn() -> bool,
     ) -> Result<Publication, String> {
-        let result = self.publish_restore_inner(sealed, ids, Some(confirmation), check)?;
-        if let Err(error) = self.prepare_preserved_voice_audio(None, check) {
-            mon_core::observation::report_error("voice_audio", &error);
-        }
-        Ok(result)
+        self.publish_restore_inner(sealed, ids, Some(confirmation), check)
     }
 
     fn publish_restore_inner(
@@ -339,6 +331,7 @@ impl Storage {
         let db = append.connection();
         let journal = journal::Journal::begin(db, &self.root, sealed, ids)?;
         let mut installed = Installed::prepare_recorded(&self.root, sealed, journal, check)?;
+        mon_core::observation::stage("publishing_restore", None, "paths");
         let mut tx = rusqlite::Transaction::new_unchecked(db, TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
         let operation = (|| {
