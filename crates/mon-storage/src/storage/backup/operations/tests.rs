@@ -677,6 +677,12 @@ fn registered_voice(storage: &Storage) -> PathBuf {
     bytes.extend_from_slice(&data);
     let path = crate::native_fs::join(&storage.root, &relative);
     std::fs::write(&path, &bytes).unwrap();
+    // 登録音声は、アプリと同じく本人だけが読める権限で置く。
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
     let db = storage.connection.lock().unwrap();
     db.execute("INSERT INTO voice_people VALUES(?1,'田中',1,0)", [&person])
         .unwrap();
