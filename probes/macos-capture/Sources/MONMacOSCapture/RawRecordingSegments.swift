@@ -131,7 +131,6 @@ final class RawRecordingSegments: @unchecked Sendable {
   /// 出力の 1 フレーム（16 kHz の 62.5 µs）と丸めの余裕。最後の出力の終わりは入力の終わり以上だが、
   /// 整数の補間で数 ns 手前になりうる。
   private static let creditSlackNanoseconds: Int64 = 63_500
-  /// 再生中と示されているのに受付が途絶え続けた場合に、無音とみなすまでの時間。
 
   private let owner: String
   private let lane: String
