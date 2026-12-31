@@ -74,6 +74,8 @@ FRONTEND_TEST_INPUTS = {
 NATIVE_TOOLS = ("mon_ci_", "mon_rust_", "mon_contracts", "mon_model_catalog",
                 "mon_inference_", "mon_llama_", "mon_native_", "mon_windows_",
                 "mon_macos_", "mon_owned_engine", "mon_minutes_models_native")
+# The source of the agent skills and the copies that apm deploys for each agent.
+SKILL_ROOTS = (".apm/skills/", ".agents/skills/", ".claude/skills/")
 DOCUMENTATION_FILES = {
     "README.md", "SECURITY.md", "AGENTS.md", ".github/pull_request_template.md",
     ".github/ISSUE_TEMPLATE/01-bug-report.yml",
@@ -85,7 +87,8 @@ DOCUMENTATION_FILES = {
     # Local worktree setup only; neither CI nor the app reads these files.
     "orca.yaml", ".worktreeinclude",
     "tools/orca-worktree-setup.mjs", "tools/orca-worktree-setup.sh",
-    "tools/link-agent-skills.mjs",
+    # Agent skill deployment; the docs job of the security workflow checks it.
+    "apm.yml", "apm.lock.yaml",
 }
 
 
@@ -97,7 +100,7 @@ def documentation(name):
         return True
     if name.startswith("evaluation/") and path.suffix == ".md":
         return True
-    if name.startswith(".agents/skills/"):
+    if name.startswith(SKILL_ROOTS):
         return path.suffix == ".md" or (
             len(path.parts) == 5 and path.parts[3:] == ("agents", "openai.yaml"))
     return False

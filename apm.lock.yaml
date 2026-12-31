@@ -1,0 +1,1168 @@
+lockfile_version: '4'
+apm_version: 1.0.2
+manifest_targets:
+- claude
+- codex
+- cursor
+dependencies: []
+deployments:
+- kind: project-relative
+  target: claude
+  value: .claude/skills/desktop-app-updates
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/desktop-app-updates/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:dba28da5889ce7a73697043c08a4af3d1e2b11349e1a63e23f0db42d78070d70
+- kind: project-relative
+  target: claude
+  value: .claude/skills/desktop-app-updates/agents/openai.yaml
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:b145298d55ef66e42d0bebc949a3a2de3954ed2d4ebd58ab1a0e610906755e79
+- kind: project-relative
+  target: claude
+  value: .claude/skills/desktop-app-updates/references/macos.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:b9cab81fc7d3262eb7c606f1f83580cb31bbd168726c56ec5d4c810aaa9d623e
+- kind: project-relative
+  target: claude
+  value: .claude/skills/desktop-app-updates/references/windows.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:4cc16099b06edd0b6fc38e4ef5e906ec6638d436703dd50c6040b67a4cc68c7b
+- kind: project-relative
+  target: claude
+  value: .claude/skills/desktop-background-jobs
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/desktop-background-jobs/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:cd36d7fc72d6dfdda828b83988a25d083e1422fac8bf9c5e04fc7c500e09f33f
+- kind: project-relative
+  target: claude
+  value: .claude/skills/desktop-background-jobs/agents/openai.yaml
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:973c01f444750b3178000962d6081b0e7e220ee92e600beccfb29d2e28c9626f
+- kind: project-relative
+  target: claude
+  value: .claude/skills/desktop-background-jobs/references/job-review.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:af90e2f791b51b6fe02b811e4759416aaec1c8dc0a87f877cac35d16b76b87d8
+- kind: project-relative
+  target: claude
+  value: .claude/skills/desktop-branch-bundling
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/desktop-branch-bundling/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:e9ec30e57339fd6cad40be035ed5773908eeb92a6f687251936fb2faa6c0752a
+- kind: project-relative
+  target: claude
+  value: .claude/skills/desktop-cross-platform-change
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/desktop-cross-platform-change/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:f9be4a334d4328551b974c272b1a1cf9aacfa669fb0c4f06402e44177f6c1b4f
+- kind: project-relative
+  target: claude
+  value: .claude/skills/desktop-cross-platform-change/agents/openai.yaml
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:9e76f5ba7398a825693f0d84e2298b98de4cfd4cb9fcdec726023389243b3ba7
+- kind: project-relative
+  target: claude
+  value: .claude/skills/desktop-cross-platform-change/references/platform-impact.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:6aea91e6768c410cbe932f12bc8167dc0a263632c9037855d4a5edfc661a59ce
+- kind: project-relative
+  target: claude
+  value: .claude/skills/desktop-data-lifecycle
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/desktop-data-lifecycle/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:6ce4489259320a946f0bc7dcc75ab6952494ece4af662409ad607637e271fa19
+- kind: project-relative
+  target: claude
+  value: .claude/skills/desktop-data-lifecycle/agents/openai.yaml
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:a55dc282950604dcb32f8ce4268b782bc61af10d96f86f85be1067c362413d44
+- kind: project-relative
+  target: claude
+  value: .claude/skills/desktop-data-lifecycle/references/lifecycle-review.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:38509a543980e04534ebb3633ca68a761e4c6160c59a13a1b0ebd02114267fc4
+- kind: project-relative
+  target: claude
+  value: .claude/skills/desktop-project-preflight
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/desktop-project-preflight/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:0212d264fa01458b67a6e7d3db0d43e6292e6787351e649a6aabe9d77bc09cce
+- kind: project-relative
+  target: claude
+  value: .claude/skills/desktop-project-preflight/agents/openai.yaml
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:3427a2ea644a2a51ebcc1cee16f32e0754ff488679b830ec5955b470c8216f64
+- kind: project-relative
+  target: claude
+  value: .claude/skills/desktop-project-preflight/references/project-brief.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:f3efef2893cb976f0bcc20cfa4ef4bf7db507d0e3980ead2819d881c062a9eb5
+- kind: project-relative
+  target: claude
+  value: .claude/skills/desktop-rust-module-moves
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/desktop-rust-module-moves/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:6e62aabd436b27dde31b9b0995b486e9cdca80844bc52f8878fe742e2f9e5fdd
+- kind: project-relative
+  target: claude
+  value: .claude/skills/desktop-rust-module-moves/agents/openai.yaml
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:e321a66ac1ac9298e31b6784618706d199c64b1f34a5c41000543e975a3ec540
+- kind: project-relative
+  target: claude
+  value: .claude/skills/desktop-ui-quality
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/desktop-ui-quality/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:a6723be9125c07335ab48764bf5dfa4390195dd77847b5000ffdc22510546bd6
+- kind: project-relative
+  target: claude
+  value: .claude/skills/desktop-ui-quality/agents/openai.yaml
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:5e24ccf0ec3acf8e128401a37788b27e10ed2defece3f9430394f24bd6ef8d14
+- kind: project-relative
+  target: claude
+  value: .claude/skills/desktop-ui-quality/references/interaction-review.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:269ce9fde34bed8478a52e8504a20f2990cf4cf6bc626c4abf91c84516442659
+- kind: project-relative
+  target: claude
+  value: .claude/skills/desktop-verify-release
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/desktop-verify-release/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:32f424d173c95c3616be10dec53182ec1dbcfdcd67728d7d3461abb59a9ced4c
+- kind: project-relative
+  target: claude
+  value: .claude/skills/desktop-verify-release/agents/openai.yaml
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:fa85d2d8a8625937d0f6c67277eca486c4ec2839e120deb195005a59415622b1
+- kind: project-relative
+  target: claude
+  value: .claude/skills/desktop-verify-release/references/release-handoff.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:20aa7eaf34f381c2f1eb312309b4ac75fafd48f1651011bd55e12f9208723605
+- kind: project-relative
+  target: claude
+  value: .claude/skills/github-issue-workflow
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/github-issue-workflow/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:84d857d7bb364ab21cccf414c23e0e68d28dfa7fa1c86b186b4e4592123dc10b
+- kind: project-relative
+  target: claude
+  value: .claude/skills/github-issue-workflow/agents/openai.yaml
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:59ff3b5000bf591b8ac1f2e547c6ea7f25b5d42baba98aa9ac646cd9aedadf86
+- kind: project-relative
+  target: claude
+  value: .claude/skills/github-pr-workflow
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/github-pr-workflow/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:e0572bf7df1643b2250c02bfe7e90209fa9f8555045235d5b8ff63d68a31a0da
+- kind: project-relative
+  target: claude
+  value: .claude/skills/github-pr-workflow/agents/openai.yaml
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:a3fb26062ce7e2c9c87ece90f07073ad1d7003cba9888489c90d6efe3aedce38
+- kind: project-relative
+  target: claude
+  value: .claude/skills/github-release-notes
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/github-release-notes/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:e79f474ee67233004bd904152495c4a3fc338479a23d1ac696e73da7f0a69f4c
+- kind: project-relative
+  target: claude
+  value: .claude/skills/github-release-notes/agents/openai.yaml
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:1c45cbe403be6c59ce2777121553f50aba6e268f3a26e28ab22e09777e7265f0
+- kind: project-relative
+  target: claude
+  value: .claude/skills/local-ai-integration
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/local-ai-integration/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:145f226e241b56cae2b4c1c94956e35e072110fa5d5a9897e1b8000da8d38646
+- kind: project-relative
+  target: claude
+  value: .claude/skills/local-ai-integration/agents/openai.yaml
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:0d3301d2b88b8cd0a7c2c972bc88df90a48fb6f0fdef3921c98122b2129184cc
+- kind: project-relative
+  target: claude
+  value: .claude/skills/local-ai-integration/references/asr-model-comparison.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:47d791c6ae21f3d3df95f09c880b6be56454434edac552d732a6165286915cf2
+- kind: project-relative
+  target: claude
+  value: .claude/skills/local-ai-integration/references/evaluation-plan.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:9ab58d755a3083a401069fc1a1eb5fb0b0af223a80acf869c1d0f815f14ab60c
+- kind: project-relative
+  target: claude
+  value: .claude/skills/prefer-existing-tools
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/prefer-existing-tools/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:e5da3c59442162d19686c43488f806e73164db678670410a28893fb1b8d7e7c9
+- kind: project-relative
+  target: claude
+  value: .claude/skills/prefer-existing-tools/agents/openai.yaml
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:8c5c278c07c9beb8bf2cb646d56a287aafbe7a0a507989892a3eae67d2ff623d
+- kind: project-relative
+  target: claude
+  value: .claude/skills/reduce-redundant-verification
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/reduce-redundant-verification/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:d2b2c9d4be84934f7bea84659c903725990e0c9f2521c64a9bc47aae47e28827
+- kind: project-relative
+  target: claude
+  value: .claude/skills/reduce-redundant-verification/agents/openai.yaml
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:121791ccf5c8b789500a74203895a98a6f6d7919a204bbfa52f1eceb7082c795
+- kind: project-relative
+  target: codex
+  value: .agents/skills/desktop-app-updates
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: codex
+  value: .agents/skills/desktop-app-updates/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:dba28da5889ce7a73697043c08a4af3d1e2b11349e1a63e23f0db42d78070d70
+- kind: project-relative
+  target: codex
+  value: .agents/skills/desktop-app-updates/agents/openai.yaml
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:b145298d55ef66e42d0bebc949a3a2de3954ed2d4ebd58ab1a0e610906755e79
+- kind: project-relative
+  target: codex
+  value: .agents/skills/desktop-app-updates/references/macos.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:b9cab81fc7d3262eb7c606f1f83580cb31bbd168726c56ec5d4c810aaa9d623e
+- kind: project-relative
+  target: codex
+  value: .agents/skills/desktop-app-updates/references/windows.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:4cc16099b06edd0b6fc38e4ef5e906ec6638d436703dd50c6040b67a4cc68c7b
+- kind: project-relative
+  target: codex
+  value: .agents/skills/desktop-background-jobs
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: codex
+  value: .agents/skills/desktop-background-jobs/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:cd36d7fc72d6dfdda828b83988a25d083e1422fac8bf9c5e04fc7c500e09f33f
+- kind: project-relative
+  target: codex
+  value: .agents/skills/desktop-background-jobs/agents/openai.yaml
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:973c01f444750b3178000962d6081b0e7e220ee92e600beccfb29d2e28c9626f
+- kind: project-relative
+  target: codex
+  value: .agents/skills/desktop-background-jobs/references/job-review.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:af90e2f791b51b6fe02b811e4759416aaec1c8dc0a87f877cac35d16b76b87d8
+- kind: project-relative
+  target: codex
+  value: .agents/skills/desktop-branch-bundling
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: codex
+  value: .agents/skills/desktop-branch-bundling/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:e9ec30e57339fd6cad40be035ed5773908eeb92a6f687251936fb2faa6c0752a
+- kind: project-relative
+  target: codex
+  value: .agents/skills/desktop-cross-platform-change
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: codex
+  value: .agents/skills/desktop-cross-platform-change/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:f9be4a334d4328551b974c272b1a1cf9aacfa669fb0c4f06402e44177f6c1b4f
+- kind: project-relative
+  target: codex
+  value: .agents/skills/desktop-cross-platform-change/agents/openai.yaml
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:9e76f5ba7398a825693f0d84e2298b98de4cfd4cb9fcdec726023389243b3ba7
+- kind: project-relative
+  target: codex
+  value: .agents/skills/desktop-cross-platform-change/references/platform-impact.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:6aea91e6768c410cbe932f12bc8167dc0a263632c9037855d4a5edfc661a59ce
+- kind: project-relative
+  target: codex
+  value: .agents/skills/desktop-data-lifecycle
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: codex
+  value: .agents/skills/desktop-data-lifecycle/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:6ce4489259320a946f0bc7dcc75ab6952494ece4af662409ad607637e271fa19
+- kind: project-relative
+  target: codex
+  value: .agents/skills/desktop-data-lifecycle/agents/openai.yaml
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:a55dc282950604dcb32f8ce4268b782bc61af10d96f86f85be1067c362413d44
+- kind: project-relative
+  target: codex
+  value: .agents/skills/desktop-data-lifecycle/references/lifecycle-review.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:38509a543980e04534ebb3633ca68a761e4c6160c59a13a1b0ebd02114267fc4
+- kind: project-relative
+  target: codex
+  value: .agents/skills/desktop-project-preflight
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: codex
+  value: .agents/skills/desktop-project-preflight/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:0212d264fa01458b67a6e7d3db0d43e6292e6787351e649a6aabe9d77bc09cce
+- kind: project-relative
+  target: codex
+  value: .agents/skills/desktop-project-preflight/agents/openai.yaml
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:3427a2ea644a2a51ebcc1cee16f32e0754ff488679b830ec5955b470c8216f64
+- kind: project-relative
+  target: codex
+  value: .agents/skills/desktop-project-preflight/references/project-brief.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:f3efef2893cb976f0bcc20cfa4ef4bf7db507d0e3980ead2819d881c062a9eb5
+- kind: project-relative
+  target: codex
+  value: .agents/skills/desktop-rust-module-moves
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: codex
+  value: .agents/skills/desktop-rust-module-moves/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:6e62aabd436b27dde31b9b0995b486e9cdca80844bc52f8878fe742e2f9e5fdd
+- kind: project-relative
+  target: codex
+  value: .agents/skills/desktop-rust-module-moves/agents/openai.yaml
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:e321a66ac1ac9298e31b6784618706d199c64b1f34a5c41000543e975a3ec540
+- kind: project-relative
+  target: codex
+  value: .agents/skills/desktop-ui-quality
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: codex
+  value: .agents/skills/desktop-ui-quality/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:a6723be9125c07335ab48764bf5dfa4390195dd77847b5000ffdc22510546bd6
+- kind: project-relative
+  target: codex
+  value: .agents/skills/desktop-ui-quality/agents/openai.yaml
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:5e24ccf0ec3acf8e128401a37788b27e10ed2defece3f9430394f24bd6ef8d14
+- kind: project-relative
+  target: codex
+  value: .agents/skills/desktop-ui-quality/references/interaction-review.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:269ce9fde34bed8478a52e8504a20f2990cf4cf6bc626c4abf91c84516442659
+- kind: project-relative
+  target: codex
+  value: .agents/skills/desktop-verify-release
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: codex
+  value: .agents/skills/desktop-verify-release/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:32f424d173c95c3616be10dec53182ec1dbcfdcd67728d7d3461abb59a9ced4c
+- kind: project-relative
+  target: codex
+  value: .agents/skills/desktop-verify-release/agents/openai.yaml
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:fa85d2d8a8625937d0f6c67277eca486c4ec2839e120deb195005a59415622b1
+- kind: project-relative
+  target: codex
+  value: .agents/skills/desktop-verify-release/references/release-handoff.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:20aa7eaf34f381c2f1eb312309b4ac75fafd48f1651011bd55e12f9208723605
+- kind: project-relative
+  target: codex
+  value: .agents/skills/github-issue-workflow
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: codex
+  value: .agents/skills/github-issue-workflow/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:84d857d7bb364ab21cccf414c23e0e68d28dfa7fa1c86b186b4e4592123dc10b
+- kind: project-relative
+  target: codex
+  value: .agents/skills/github-issue-workflow/agents/openai.yaml
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:59ff3b5000bf591b8ac1f2e547c6ea7f25b5d42baba98aa9ac646cd9aedadf86
+- kind: project-relative
+  target: codex
+  value: .agents/skills/github-pr-workflow
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: codex
+  value: .agents/skills/github-pr-workflow/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:e0572bf7df1643b2250c02bfe7e90209fa9f8555045235d5b8ff63d68a31a0da
+- kind: project-relative
+  target: codex
+  value: .agents/skills/github-pr-workflow/agents/openai.yaml
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:a3fb26062ce7e2c9c87ece90f07073ad1d7003cba9888489c90d6efe3aedce38
+- kind: project-relative
+  target: codex
+  value: .agents/skills/github-release-notes
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: codex
+  value: .agents/skills/github-release-notes/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:e79f474ee67233004bd904152495c4a3fc338479a23d1ac696e73da7f0a69f4c
+- kind: project-relative
+  target: codex
+  value: .agents/skills/github-release-notes/agents/openai.yaml
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:1c45cbe403be6c59ce2777121553f50aba6e268f3a26e28ab22e09777e7265f0
+- kind: project-relative
+  target: codex
+  value: .agents/skills/local-ai-integration
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: codex
+  value: .agents/skills/local-ai-integration/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:145f226e241b56cae2b4c1c94956e35e072110fa5d5a9897e1b8000da8d38646
+- kind: project-relative
+  target: codex
+  value: .agents/skills/local-ai-integration/agents/openai.yaml
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:0d3301d2b88b8cd0a7c2c972bc88df90a48fb6f0fdef3921c98122b2129184cc
+- kind: project-relative
+  target: codex
+  value: .agents/skills/local-ai-integration/references/asr-model-comparison.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:47d791c6ae21f3d3df95f09c880b6be56454434edac552d732a6165286915cf2
+- kind: project-relative
+  target: codex
+  value: .agents/skills/local-ai-integration/references/evaluation-plan.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:9ab58d755a3083a401069fc1a1eb5fb0b0af223a80acf869c1d0f815f14ab60c
+- kind: project-relative
+  target: codex
+  value: .agents/skills/prefer-existing-tools
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: codex
+  value: .agents/skills/prefer-existing-tools/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:e5da3c59442162d19686c43488f806e73164db678670410a28893fb1b8d7e7c9
+- kind: project-relative
+  target: codex
+  value: .agents/skills/prefer-existing-tools/agents/openai.yaml
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:8c5c278c07c9beb8bf2cb646d56a287aafbe7a0a507989892a3eae67d2ff623d
+- kind: project-relative
+  target: codex
+  value: .agents/skills/reduce-redundant-verification
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: codex
+  value: .agents/skills/reduce-redundant-verification/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:d2b2c9d4be84934f7bea84659c903725990e0c9f2521c64a9bc47aae47e28827
+- kind: project-relative
+  target: codex
+  value: .agents/skills/reduce-redundant-verification/agents/openai.yaml
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:121791ccf5c8b789500a74203895a98a6f6d7919a204bbfa52f1eceb7082c795
+local_deployed_files:
+- .agents/skills/desktop-app-updates
+- .agents/skills/desktop-app-updates/SKILL.md
+- .agents/skills/desktop-app-updates/agents/openai.yaml
+- .agents/skills/desktop-app-updates/references/macos.md
+- .agents/skills/desktop-app-updates/references/windows.md
+- .agents/skills/desktop-background-jobs
+- .agents/skills/desktop-background-jobs/SKILL.md
+- .agents/skills/desktop-background-jobs/agents/openai.yaml
+- .agents/skills/desktop-background-jobs/references/job-review.md
+- .agents/skills/desktop-branch-bundling
+- .agents/skills/desktop-branch-bundling/SKILL.md
+- .agents/skills/desktop-cross-platform-change
+- .agents/skills/desktop-cross-platform-change/SKILL.md
+- .agents/skills/desktop-cross-platform-change/agents/openai.yaml
+- .agents/skills/desktop-cross-platform-change/references/platform-impact.md
+- .agents/skills/desktop-data-lifecycle
+- .agents/skills/desktop-data-lifecycle/SKILL.md
+- .agents/skills/desktop-data-lifecycle/agents/openai.yaml
+- .agents/skills/desktop-data-lifecycle/references/lifecycle-review.md
+- .agents/skills/desktop-project-preflight
+- .agents/skills/desktop-project-preflight/SKILL.md
+- .agents/skills/desktop-project-preflight/agents/openai.yaml
+- .agents/skills/desktop-project-preflight/references/project-brief.md
+- .agents/skills/desktop-rust-module-moves
+- .agents/skills/desktop-rust-module-moves/SKILL.md
+- .agents/skills/desktop-rust-module-moves/agents/openai.yaml
+- .agents/skills/desktop-ui-quality
+- .agents/skills/desktop-ui-quality/SKILL.md
+- .agents/skills/desktop-ui-quality/agents/openai.yaml
+- .agents/skills/desktop-ui-quality/references/interaction-review.md
+- .agents/skills/desktop-verify-release
+- .agents/skills/desktop-verify-release/SKILL.md
+- .agents/skills/desktop-verify-release/agents/openai.yaml
+- .agents/skills/desktop-verify-release/references/release-handoff.md
+- .agents/skills/github-issue-workflow
+- .agents/skills/github-issue-workflow/SKILL.md
+- .agents/skills/github-issue-workflow/agents/openai.yaml
+- .agents/skills/github-pr-workflow
+- .agents/skills/github-pr-workflow/SKILL.md
+- .agents/skills/github-pr-workflow/agents/openai.yaml
+- .agents/skills/github-release-notes
+- .agents/skills/github-release-notes/SKILL.md
+- .agents/skills/github-release-notes/agents/openai.yaml
+- .agents/skills/local-ai-integration
+- .agents/skills/local-ai-integration/SKILL.md
+- .agents/skills/local-ai-integration/agents/openai.yaml
+- .agents/skills/local-ai-integration/references/asr-model-comparison.md
+- .agents/skills/local-ai-integration/references/evaluation-plan.md
+- .agents/skills/prefer-existing-tools
+- .agents/skills/prefer-existing-tools/SKILL.md
+- .agents/skills/prefer-existing-tools/agents/openai.yaml
+- .agents/skills/reduce-redundant-verification
+- .agents/skills/reduce-redundant-verification/SKILL.md
+- .agents/skills/reduce-redundant-verification/agents/openai.yaml
+- .claude/skills/desktop-app-updates
+- .claude/skills/desktop-app-updates/SKILL.md
+- .claude/skills/desktop-app-updates/agents/openai.yaml
+- .claude/skills/desktop-app-updates/references/macos.md
+- .claude/skills/desktop-app-updates/references/windows.md
+- .claude/skills/desktop-background-jobs
+- .claude/skills/desktop-background-jobs/SKILL.md
+- .claude/skills/desktop-background-jobs/agents/openai.yaml
+- .claude/skills/desktop-background-jobs/references/job-review.md
+- .claude/skills/desktop-branch-bundling
+- .claude/skills/desktop-branch-bundling/SKILL.md
+- .claude/skills/desktop-cross-platform-change
+- .claude/skills/desktop-cross-platform-change/SKILL.md
+- .claude/skills/desktop-cross-platform-change/agents/openai.yaml
+- .claude/skills/desktop-cross-platform-change/references/platform-impact.md
+- .claude/skills/desktop-data-lifecycle
+- .claude/skills/desktop-data-lifecycle/SKILL.md
+- .claude/skills/desktop-data-lifecycle/agents/openai.yaml
+- .claude/skills/desktop-data-lifecycle/references/lifecycle-review.md
+- .claude/skills/desktop-project-preflight
+- .claude/skills/desktop-project-preflight/SKILL.md
+- .claude/skills/desktop-project-preflight/agents/openai.yaml
+- .claude/skills/desktop-project-preflight/references/project-brief.md
+- .claude/skills/desktop-rust-module-moves
+- .claude/skills/desktop-rust-module-moves/SKILL.md
+- .claude/skills/desktop-rust-module-moves/agents/openai.yaml
+- .claude/skills/desktop-ui-quality
+- .claude/skills/desktop-ui-quality/SKILL.md
+- .claude/skills/desktop-ui-quality/agents/openai.yaml
+- .claude/skills/desktop-ui-quality/references/interaction-review.md
+- .claude/skills/desktop-verify-release
+- .claude/skills/desktop-verify-release/SKILL.md
+- .claude/skills/desktop-verify-release/agents/openai.yaml
+- .claude/skills/desktop-verify-release/references/release-handoff.md
+- .claude/skills/github-issue-workflow
+- .claude/skills/github-issue-workflow/SKILL.md
+- .claude/skills/github-issue-workflow/agents/openai.yaml
+- .claude/skills/github-pr-workflow
+- .claude/skills/github-pr-workflow/SKILL.md
+- .claude/skills/github-pr-workflow/agents/openai.yaml
+- .claude/skills/github-release-notes
+- .claude/skills/github-release-notes/SKILL.md
+- .claude/skills/github-release-notes/agents/openai.yaml
+- .claude/skills/local-ai-integration
+- .claude/skills/local-ai-integration/SKILL.md
+- .claude/skills/local-ai-integration/agents/openai.yaml
+- .claude/skills/local-ai-integration/references/asr-model-comparison.md
+- .claude/skills/local-ai-integration/references/evaluation-plan.md
+- .claude/skills/prefer-existing-tools
+- .claude/skills/prefer-existing-tools/SKILL.md
+- .claude/skills/prefer-existing-tools/agents/openai.yaml
+- .claude/skills/reduce-redundant-verification
+- .claude/skills/reduce-redundant-verification/SKILL.md
+- .claude/skills/reduce-redundant-verification/agents/openai.yaml
+local_deployed_file_hashes:
+  .agents/skills/desktop-app-updates/SKILL.md: sha256:dba28da5889ce7a73697043c08a4af3d1e2b11349e1a63e23f0db42d78070d70
+  .agents/skills/desktop-app-updates/agents/openai.yaml: sha256:b145298d55ef66e42d0bebc949a3a2de3954ed2d4ebd58ab1a0e610906755e79
+  .agents/skills/desktop-app-updates/references/macos.md: sha256:b9cab81fc7d3262eb7c606f1f83580cb31bbd168726c56ec5d4c810aaa9d623e
+  .agents/skills/desktop-app-updates/references/windows.md: sha256:4cc16099b06edd0b6fc38e4ef5e906ec6638d436703dd50c6040b67a4cc68c7b
+  .agents/skills/desktop-background-jobs/SKILL.md: sha256:cd36d7fc72d6dfdda828b83988a25d083e1422fac8bf9c5e04fc7c500e09f33f
+  .agents/skills/desktop-background-jobs/agents/openai.yaml: sha256:973c01f444750b3178000962d6081b0e7e220ee92e600beccfb29d2e28c9626f
+  .agents/skills/desktop-background-jobs/references/job-review.md: sha256:af90e2f791b51b6fe02b811e4759416aaec1c8dc0a87f877cac35d16b76b87d8
+  .agents/skills/desktop-branch-bundling/SKILL.md: sha256:e9ec30e57339fd6cad40be035ed5773908eeb92a6f687251936fb2faa6c0752a
+  .agents/skills/desktop-cross-platform-change/SKILL.md: sha256:f9be4a334d4328551b974c272b1a1cf9aacfa669fb0c4f06402e44177f6c1b4f
+  .agents/skills/desktop-cross-platform-change/agents/openai.yaml: sha256:9e76f5ba7398a825693f0d84e2298b98de4cfd4cb9fcdec726023389243b3ba7
+  .agents/skills/desktop-cross-platform-change/references/platform-impact.md: sha256:6aea91e6768c410cbe932f12bc8167dc0a263632c9037855d4a5edfc661a59ce
+  .agents/skills/desktop-data-lifecycle/SKILL.md: sha256:6ce4489259320a946f0bc7dcc75ab6952494ece4af662409ad607637e271fa19
+  .agents/skills/desktop-data-lifecycle/agents/openai.yaml: sha256:a55dc282950604dcb32f8ce4268b782bc61af10d96f86f85be1067c362413d44
+  .agents/skills/desktop-data-lifecycle/references/lifecycle-review.md: sha256:38509a543980e04534ebb3633ca68a761e4c6160c59a13a1b0ebd02114267fc4
+  .agents/skills/desktop-project-preflight/SKILL.md: sha256:0212d264fa01458b67a6e7d3db0d43e6292e6787351e649a6aabe9d77bc09cce
+  .agents/skills/desktop-project-preflight/agents/openai.yaml: sha256:3427a2ea644a2a51ebcc1cee16f32e0754ff488679b830ec5955b470c8216f64
+  .agents/skills/desktop-project-preflight/references/project-brief.md: sha256:f3efef2893cb976f0bcc20cfa4ef4bf7db507d0e3980ead2819d881c062a9eb5
+  .agents/skills/desktop-rust-module-moves/SKILL.md: sha256:6e62aabd436b27dde31b9b0995b486e9cdca80844bc52f8878fe742e2f9e5fdd
+  .agents/skills/desktop-rust-module-moves/agents/openai.yaml: sha256:e321a66ac1ac9298e31b6784618706d199c64b1f34a5c41000543e975a3ec540
+  .agents/skills/desktop-ui-quality/SKILL.md: sha256:a6723be9125c07335ab48764bf5dfa4390195dd77847b5000ffdc22510546bd6
+  .agents/skills/desktop-ui-quality/agents/openai.yaml: sha256:5e24ccf0ec3acf8e128401a37788b27e10ed2defece3f9430394f24bd6ef8d14
+  .agents/skills/desktop-ui-quality/references/interaction-review.md: sha256:269ce9fde34bed8478a52e8504a20f2990cf4cf6bc626c4abf91c84516442659
+  .agents/skills/desktop-verify-release/SKILL.md: sha256:32f424d173c95c3616be10dec53182ec1dbcfdcd67728d7d3461abb59a9ced4c
+  .agents/skills/desktop-verify-release/agents/openai.yaml: sha256:fa85d2d8a8625937d0f6c67277eca486c4ec2839e120deb195005a59415622b1
+  .agents/skills/desktop-verify-release/references/release-handoff.md: sha256:20aa7eaf34f381c2f1eb312309b4ac75fafd48f1651011bd55e12f9208723605
+  .agents/skills/github-issue-workflow/SKILL.md: sha256:84d857d7bb364ab21cccf414c23e0e68d28dfa7fa1c86b186b4e4592123dc10b
+  .agents/skills/github-issue-workflow/agents/openai.yaml: sha256:59ff3b5000bf591b8ac1f2e547c6ea7f25b5d42baba98aa9ac646cd9aedadf86
+  .agents/skills/github-pr-workflow/SKILL.md: sha256:e0572bf7df1643b2250c02bfe7e90209fa9f8555045235d5b8ff63d68a31a0da
+  .agents/skills/github-pr-workflow/agents/openai.yaml: sha256:a3fb26062ce7e2c9c87ece90f07073ad1d7003cba9888489c90d6efe3aedce38
+  .agents/skills/github-release-notes/SKILL.md: sha256:e79f474ee67233004bd904152495c4a3fc338479a23d1ac696e73da7f0a69f4c
+  .agents/skills/github-release-notes/agents/openai.yaml: sha256:1c45cbe403be6c59ce2777121553f50aba6e268f3a26e28ab22e09777e7265f0
+  .agents/skills/local-ai-integration/SKILL.md: sha256:145f226e241b56cae2b4c1c94956e35e072110fa5d5a9897e1b8000da8d38646
+  .agents/skills/local-ai-integration/agents/openai.yaml: sha256:0d3301d2b88b8cd0a7c2c972bc88df90a48fb6f0fdef3921c98122b2129184cc
+  .agents/skills/local-ai-integration/references/asr-model-comparison.md: sha256:47d791c6ae21f3d3df95f09c880b6be56454434edac552d732a6165286915cf2
+  .agents/skills/local-ai-integration/references/evaluation-plan.md: sha256:9ab58d755a3083a401069fc1a1eb5fb0b0af223a80acf869c1d0f815f14ab60c
+  .agents/skills/prefer-existing-tools/SKILL.md: sha256:e5da3c59442162d19686c43488f806e73164db678670410a28893fb1b8d7e7c9
+  .agents/skills/prefer-existing-tools/agents/openai.yaml: sha256:8c5c278c07c9beb8bf2cb646d56a287aafbe7a0a507989892a3eae67d2ff623d
+  .agents/skills/reduce-redundant-verification/SKILL.md: sha256:d2b2c9d4be84934f7bea84659c903725990e0c9f2521c64a9bc47aae47e28827
+  .agents/skills/reduce-redundant-verification/agents/openai.yaml: sha256:121791ccf5c8b789500a74203895a98a6f6d7919a204bbfa52f1eceb7082c795
+  .claude/skills/desktop-app-updates/SKILL.md: sha256:dba28da5889ce7a73697043c08a4af3d1e2b11349e1a63e23f0db42d78070d70
+  .claude/skills/desktop-app-updates/agents/openai.yaml: sha256:b145298d55ef66e42d0bebc949a3a2de3954ed2d4ebd58ab1a0e610906755e79
+  .claude/skills/desktop-app-updates/references/macos.md: sha256:b9cab81fc7d3262eb7c606f1f83580cb31bbd168726c56ec5d4c810aaa9d623e
+  .claude/skills/desktop-app-updates/references/windows.md: sha256:4cc16099b06edd0b6fc38e4ef5e906ec6638d436703dd50c6040b67a4cc68c7b
+  .claude/skills/desktop-background-jobs/SKILL.md: sha256:cd36d7fc72d6dfdda828b83988a25d083e1422fac8bf9c5e04fc7c500e09f33f
+  .claude/skills/desktop-background-jobs/agents/openai.yaml: sha256:973c01f444750b3178000962d6081b0e7e220ee92e600beccfb29d2e28c9626f
+  .claude/skills/desktop-background-jobs/references/job-review.md: sha256:af90e2f791b51b6fe02b811e4759416aaec1c8dc0a87f877cac35d16b76b87d8
+  .claude/skills/desktop-branch-bundling/SKILL.md: sha256:e9ec30e57339fd6cad40be035ed5773908eeb92a6f687251936fb2faa6c0752a
+  .claude/skills/desktop-cross-platform-change/SKILL.md: sha256:f9be4a334d4328551b974c272b1a1cf9aacfa669fb0c4f06402e44177f6c1b4f
+  .claude/skills/desktop-cross-platform-change/agents/openai.yaml: sha256:9e76f5ba7398a825693f0d84e2298b98de4cfd4cb9fcdec726023389243b3ba7
+  .claude/skills/desktop-cross-platform-change/references/platform-impact.md: sha256:6aea91e6768c410cbe932f12bc8167dc0a263632c9037855d4a5edfc661a59ce
+  .claude/skills/desktop-data-lifecycle/SKILL.md: sha256:6ce4489259320a946f0bc7dcc75ab6952494ece4af662409ad607637e271fa19
+  .claude/skills/desktop-data-lifecycle/agents/openai.yaml: sha256:a55dc282950604dcb32f8ce4268b782bc61af10d96f86f85be1067c362413d44
+  .claude/skills/desktop-data-lifecycle/references/lifecycle-review.md: sha256:38509a543980e04534ebb3633ca68a761e4c6160c59a13a1b0ebd02114267fc4
+  .claude/skills/desktop-project-preflight/SKILL.md: sha256:0212d264fa01458b67a6e7d3db0d43e6292e6787351e649a6aabe9d77bc09cce
+  .claude/skills/desktop-project-preflight/agents/openai.yaml: sha256:3427a2ea644a2a51ebcc1cee16f32e0754ff488679b830ec5955b470c8216f64
+  .claude/skills/desktop-project-preflight/references/project-brief.md: sha256:f3efef2893cb976f0bcc20cfa4ef4bf7db507d0e3980ead2819d881c062a9eb5
+  .claude/skills/desktop-rust-module-moves/SKILL.md: sha256:6e62aabd436b27dde31b9b0995b486e9cdca80844bc52f8878fe742e2f9e5fdd
+  .claude/skills/desktop-rust-module-moves/agents/openai.yaml: sha256:e321a66ac1ac9298e31b6784618706d199c64b1f34a5c41000543e975a3ec540
+  .claude/skills/desktop-ui-quality/SKILL.md: sha256:a6723be9125c07335ab48764bf5dfa4390195dd77847b5000ffdc22510546bd6
+  .claude/skills/desktop-ui-quality/agents/openai.yaml: sha256:5e24ccf0ec3acf8e128401a37788b27e10ed2defece3f9430394f24bd6ef8d14
+  .claude/skills/desktop-ui-quality/references/interaction-review.md: sha256:269ce9fde34bed8478a52e8504a20f2990cf4cf6bc626c4abf91c84516442659
+  .claude/skills/desktop-verify-release/SKILL.md: sha256:32f424d173c95c3616be10dec53182ec1dbcfdcd67728d7d3461abb59a9ced4c
+  .claude/skills/desktop-verify-release/agents/openai.yaml: sha256:fa85d2d8a8625937d0f6c67277eca486c4ec2839e120deb195005a59415622b1
+  .claude/skills/desktop-verify-release/references/release-handoff.md: sha256:20aa7eaf34f381c2f1eb312309b4ac75fafd48f1651011bd55e12f9208723605
+  .claude/skills/github-issue-workflow/SKILL.md: sha256:84d857d7bb364ab21cccf414c23e0e68d28dfa7fa1c86b186b4e4592123dc10b
+  .claude/skills/github-issue-workflow/agents/openai.yaml: sha256:59ff3b5000bf591b8ac1f2e547c6ea7f25b5d42baba98aa9ac646cd9aedadf86
+  .claude/skills/github-pr-workflow/SKILL.md: sha256:e0572bf7df1643b2250c02bfe7e90209fa9f8555045235d5b8ff63d68a31a0da
+  .claude/skills/github-pr-workflow/agents/openai.yaml: sha256:a3fb26062ce7e2c9c87ece90f07073ad1d7003cba9888489c90d6efe3aedce38
+  .claude/skills/github-release-notes/SKILL.md: sha256:e79f474ee67233004bd904152495c4a3fc338479a23d1ac696e73da7f0a69f4c
+  .claude/skills/github-release-notes/agents/openai.yaml: sha256:1c45cbe403be6c59ce2777121553f50aba6e268f3a26e28ab22e09777e7265f0
+  .claude/skills/local-ai-integration/SKILL.md: sha256:145f226e241b56cae2b4c1c94956e35e072110fa5d5a9897e1b8000da8d38646
+  .claude/skills/local-ai-integration/agents/openai.yaml: sha256:0d3301d2b88b8cd0a7c2c972bc88df90a48fb6f0fdef3921c98122b2129184cc
+  .claude/skills/local-ai-integration/references/asr-model-comparison.md: sha256:47d791c6ae21f3d3df95f09c880b6be56454434edac552d732a6165286915cf2
+  .claude/skills/local-ai-integration/references/evaluation-plan.md: sha256:9ab58d755a3083a401069fc1a1eb5fb0b0af223a80acf869c1d0f815f14ab60c
+  .claude/skills/prefer-existing-tools/SKILL.md: sha256:e5da3c59442162d19686c43488f806e73164db678670410a28893fb1b8d7e7c9
+  .claude/skills/prefer-existing-tools/agents/openai.yaml: sha256:8c5c278c07c9beb8bf2cb646d56a287aafbe7a0a507989892a3eae67d2ff623d
+  .claude/skills/reduce-redundant-verification/SKILL.md: sha256:d2b2c9d4be84934f7bea84659c903725990e0c9f2521c64a9bc47aae47e28827
+  .claude/skills/reduce-redundant-verification/agents/openai.yaml: sha256:121791ccf5c8b789500a74203895a98a6f6d7919a204bbfa52f1eceb7082c795

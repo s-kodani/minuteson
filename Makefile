@@ -153,11 +153,14 @@ build-macos-probe: prepare-capture-core
 	cd probes/macos-capture && env SWIFTPM_MODULECACHE_OVERRIDE=/tmp/mon-swift-module-cache CLANG_MODULE_CACHE_PATH=/tmp/mon-clang-module-cache swift test --disable-sandbox
 	cd probes/macos-capture && env SWIFTPM_MODULECACHE_OVERRIDE=/tmp/mon-swift-module-cache CLANG_MODULE_CACHE_PATH=/tmp/mon-clang-module-cache swift Tests/CafWriterSmoke.swift
 
-.PHONY: check-docs check-security
+.PHONY: check-docs check-skills check-security
 
 check-docs:
 	python3 tools/mon_docs.py
 	lychee 'docs/**/*.md' README.md SECURITY.md
+
+check-skills:
+	apm audit --ci
 
 check-security:
 	python3 tools/mon_security.py tools

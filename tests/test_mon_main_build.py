@@ -109,6 +109,11 @@ class ScopeTests(unittest.TestCase):
             '.agents/skills/desktop-ui-quality/SKILL.md',
             '.agents/skills/desktop-app-updates/references/macos.md',
             '.agents/skills/desktop-ui-quality/agents/openai.yaml',
+            '.apm/skills/desktop-ui-quality/SKILL.md',
+            '.apm/skills/desktop-ui-quality/agents/openai.yaml',
+            '.claude/skills/desktop-ui-quality/SKILL.md',
+            '.claude/skills/desktop-ui-quality/agents/openai.yaml',
+            'apm.yml', 'apm.lock.yaml',
             'tests/fixtures/audio-import/README.md',
             'third-party/model-licenses/README.md',
             'third-party/notices/README.md',
@@ -116,7 +121,6 @@ class ScopeTests(unittest.TestCase):
             'evaluation/runs/.gitkeep',
             'orca.yaml', '.worktreeinclude',
             'tools/orca-worktree-setup.mjs', 'tools/orca-worktree-setup.sh',
-            'tools/link-agent-skills.mjs',
         )
         for path in paths:
             for on_main in (False, True):
@@ -130,6 +134,8 @@ class ScopeTests(unittest.TestCase):
         paths = (
             '.agents/skills/example/scripts/check.py',
             '.agents/skills/example/agents/settings.yaml',
+            '.apm/skills/example/scripts/check.py',
+            '.claude/skills/example/scripts/check.py', '.claude/settings.json',
             '.agents/skills/example/scripts/agents/openai.yaml',
             '.github/ISSUE_TEMPLATE/04-other.yml',
             '.github/ISSUE_TEMPLATE/check.py',

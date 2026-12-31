@@ -8,8 +8,8 @@
 
 ## スキルの置き場所
 
-- スキルの正本は`.agents/skills/`に置く。CodexとCursorはここを直接読み、Claude Codeは`.claude/skills`のリンクから読む。`.claude/skills`に別のスキルやコピーを置かない。
-- Claude Codeのスキル一覧にリポジトリのスキルが出ない場合は、`node tools/link-agent-skills.mjs`を1回実行してリンクを作る。
+- スキルの正本は`.apm/skills/`に置く。`.agents/skills/`（Codex・Cursor用）と`.claude/skills/`（Claude Code用）はAPMが展開したコピーなので、直接編集しない。
+- スキルを変えたら`apm install`を実行し、展開されたファイルと`apm.lock.yaml`も同じコミットに含める。`apm audit --ci`が通ることを確認する。CIは正本とコピーの不一致で失敗する。
 
 ## コミット前の整形
 

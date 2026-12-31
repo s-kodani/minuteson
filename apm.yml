@@ -1,0 +1,11 @@
+# AIエージェントのスキルの展開設定。手順はdocs/guides/development-workflow.mdを参照する。
+name: minuteson
+version: 1.0.0
+targets:
+  - claude
+  - codex
+  - cursor
+# .apm/の中身をすべて展開する。
+includes: auto
+dependencies:
+  apm: []

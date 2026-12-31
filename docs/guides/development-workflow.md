@@ -20,16 +20,22 @@ sources:
 
 ## AIエージェントのスキル
 
-作業手順のスキルは`.agents/skills/`で管理し、Claude Code・Codex・Cursorで同じファイルを使います。
+作業手順のスキルは`.apm/skills/`を正本にし、[APM](https://github.com/microsoft/apm)（Agent Package Manager）で各ツールの読む場所へ展開します。展開したファイルもコミットするため、スキルを使うだけならAPMは不要です。
 
-| ツール | 読む場所 | 準備 |
+| 場所 | 読むツール | 編集 |
 |---|---|---|
-| Codex・Cursor | `.agents/skills/` | 不要 |
-| Claude Code | `.claude/skills`（`.agents/skills/`へのリンク） | チェックアウトごとに`node tools/link-agent-skills.mjs`を1回実行 |
+| `.apm/skills/` | なし（正本） | ここを編集する |
+| `.agents/skills/` | Codex・Cursor | しない（APMが書く） |
+| `.claude/skills/` | Claude Code | しない（APMが書く） |
 
-リンクはWindowsではジャンクション、macOSではシンボリックリンクです。WindowsのGitはシンボリックリンクを既定で復元しないため、Gitでは管理しません。Orcaで作るworktreeでは、準備スクリプトが自動で作ります。実行後にClaude Codeを開き直すと、スキルの一覧に表示されます。
+スキルを追加・変更・削除するときは、次の手順で行います。
 
-Windowsで`git worktree remove`を直接使うと、切れたリンクだけが入ったフォルダーが残ります。正本には影響しないので、フォルダーごと削除してください。Orcaから削除した場合は残りません。
+1. APM 1.0.2を入れます。Windowsは`winget install --id Microsoft.APM --exact --version 1.0.2`、macOSは`brew install apm`です。
+2. `.apm/skills/`を編集し、リポジトリの直下で`apm install`を実行します。
+3. `make check-skills`（`apm audit --ci`）で、正本・コピー・`apm.lock.yaml`の一致を確かめます。
+4. `.apm/`・`.agents/`・`.claude/`・`apm.lock.yaml`を一緒にコミットします。
+
+コピーを直接編集すると、`apm install`はその変更を残して警告し、CIは失敗します。変更を正本へ移してからコピーを`git restore`で戻し、`apm install`を実行します。展開先のツールは`apm.yml`の`targets`で指定します。
 
 ## 開発の流れ
 
@@ -200,9 +206,9 @@ PRではRustとSwiftのCodeQLを実行せず、mainのpushと夜間で検査し�
 
 PRでは、対応表に登録したフロントエンドの既存ファイルだけを変更した場合、Nodeテストとビルドを実行し、両OSのブラウザー検査を代表シナリオと変更に対応するシナリオに絞ります。録音ヘルパーのテストソースだけを変更した場合は、該当OSでヘルパーの回帰を実行します。更新署名の検証CLI本体だけを変更した場合は、Cargoの逆依存がないことを確認して両OSでCLIのビルドと関連検査を実行します。共有コード、ファイルの追加・削除、複数領域にまたがる変更では、変更範囲に応じた通常の検査を実行します。差分が取得できない場合は全コンポーネントを検査します。Actionsの変更判定サマリーで選択理由、OS、ブラウザーのシナリオを確認できます。
 
-文書扱いには、`README.md`・`SECURITY.md`・`AGENTS.md`、`docs/`・`assets/readme/`、`evaluation/`のMarkdown、PRテンプレート、Issueフォーム3種類と選択画面の設定を含めます。Issue用ディレクトリ全体を除外せず、登録した4ファイルだけを対象にします。`.agents/skills/`配下のMarkdownと各スキルの`agents/openai.yaml`も、アプリの検査・ビルドを必要としない作業説明・表示設定として扱います。
+文書扱いには、`README.md`・`SECURITY.md`・`AGENTS.md`、`docs/`・`assets/readme/`、`evaluation/`のMarkdown、PRテンプレート、Issueフォーム3種類と選択画面の設定を含めます。Issue用ディレクトリ全体を除外せず、登録した4ファイルだけを対象にします。`.apm/skills/`・`.agents/skills/`・`.claude/skills/`配下のMarkdownと各スキルの`agents/openai.yaml`、APMの`apm.yml`・`apm.lock.yaml`も、アプリの検査・ビルドを必要としない作業説明・表示設定として扱います。
 
-音声取り込みfixtureと第三者資料の3ディレクトリ（`model-licenses`・`notices`・`runtime-notices`）の案内用`README.md`、`evaluation/runs/.gitkeep`、worktreeの準備設定（ルートの`orca.yaml`・`.worktreeinclude`と、`tools/`の準備スクリプト・スキルのリンク作成）も軽い検査だけを行います。ライセンス本文・通知index・モデル定義・実行スクリプトまで一括除外せず、未知のファイルは引き続き全経路を検査します。文書とコードが混在する変更はコード側の検査を維持し、手動fullは文書だけでも全件を実行します。
+音声取り込みfixtureと第三者資料の3ディレクトリ（`model-licenses`・`notices`・`runtime-notices`）の案内用`README.md`、`evaluation/runs/.gitkeep`、worktreeの準備設定（ルートの`orca.yaml`・`.worktreeinclude`）も軽い検査だけを行います。ライセンス本文・通知index・モデル定義・実行スクリプトまで一括除外せず、未知のファイルは引き続き全経路を検査します。文書とコードが混在する変更はコード側の検査を維持し、手動fullは文書だけでも全件を実行します。
 
 通常Rustは、ワークスペースの全ライブラリを1回のCargoコマンドでビルドし、cargo-nextestで実行ファイルをまたいで最大8件を同時に実行します。PRでは、実行するのは[候補のクレート](#rustテストのクレート単位の選別)のテストだけです。0件のバイナリテスト・doctestのための追加コンパイルを省き、実行ファイルのリンクは正式パッケージ生成で確認します。全件検証の同時実行数はCPU数です。実行方法は[テストガイド](testing.md#通常重い検証全件の使い分け)を参照してください。
 

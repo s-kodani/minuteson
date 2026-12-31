@@ -36,7 +36,7 @@ mainのコード変更、日次、手動実行、Release candidateは、RustとS
 | Gitleaks | 初期・通常ブランチの全履歴、PRの追加コミット。秘密情報を検出すると停止し、値はログで伏せます |
 | OSV-Scanner | Cargo・npmの固定依存と、ビルド定義・モデルカタログから抽出したネイティブ依存の版・コミット。CVSS 7.0以上と重大度不明を停止します |
 | CodeQL | Actions、JS/TS、Python、Rust、C/C++、Swift。SARIF内のHigh以上のセキュリティ指摘と重大度不明を停止します。Swiftは実ビルドで解析します |
-| 文書検査 | OKFメタデータ、コード参照、目次到達性、図の`code-facts`（`mon_docs.py`）と、ローカルのリンク先・アンカー（lychee） |
+| 文書検査 | OKFメタデータ、コード参照、目次到達性、図の`code-facts`（`mon_docs.py`）と、ローカルのリンク先・アンカー（lychee）。スキルの正本とコピーの一致（APM） |
 
 低・中程度の指摘と保守終了の通知は診断成果物で確認します。別名IDは同一の指摘としてまとめ、既知の重大度を共有します。検査サービスへの通信失敗、壊れた出力、必要なジョブの取消・未実施は成功にしません。CodeQLが非公開設定により省略された場合は、その未実施を明示します。解析未実施の状態をSAST合格と扱いません。
 
@@ -76,6 +76,7 @@ make check-security
 | gitleaks | 公式のDockerイメージ`ghcr.io/gitleaks/gitleaks`を版とダイジェストで指定。checkoutの全履歴（`fetch-depth: 0`）を読めるよう、コンテナ内のGitで作業フォルダーを`safe.directory`にする | 手動 |
 | OSV-Scanner | コミットSHAで固定した[taiki-e/install-action](https://github.com/taiki-e/install-action)の`tool: osv-scanner@版`。Actionに含まれる一覧のSHA-256で照合し、`fallback: none` | ActionはDependabot、版は手動 |
 | cargo-nextest（Rustのテストの実行。Apache-2.0 OR MIT、配布物に含まない） | 同じinstall-actionの`tool: cargo-nextest@版` | ActionはDependabot、版は手動（[nextestの設定](../../.config/nextest.toml)の`nextest-version`も合わせる） |
+| APM（スキルの展開の検査。Apache-2.0、配布物に含まない） | コミットSHAで固定した公式の[microsoft/apm-action](https://github.com/microsoft/apm-action)の`apm-version`。取得したファイルのハッシュは照合しない。ジョブの権限は`contents: read`だけ | ActionはDependabot、版は手動（[開発フロー](development-workflow.md#aiエージェントのスキル)の版も合わせる） |
 
 gitleaksとactionlintのDockerイメージは、コンテナのActionを使うためLinuxのランナー（`ubuntu-24.04`）だけで実行します。Dependabotは`docker://`の参照を更新しないため、毎週の保守で次の手順により確認します。
 
