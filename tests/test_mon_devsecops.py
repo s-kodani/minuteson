@@ -335,6 +335,12 @@ class DesktopWorkflowTests(unittest.TestCase):
         # 検査の実行条件は native の判定（probes/ の変更は native）に任せ、gate の必須条件は native のまま。
         self.assertIn("native", self.workflow["jobs"]["gate"]["needs"])
 
+    def test_make_check_formats_the_same_files_as_ci(self):
+        ci = next(step for step in self.workflow["jobs"]["native"]["steps"] if step.get("name") == "Rust formatting")
+        makefile = (Path(__file__).resolve().parents[1] / "Makefile").read_text(encoding="utf-8")
+        recipe = re.search(r"^check-app:\n((?:\t.*\n)+)", makefile, re.M)[1].splitlines()
+        self.assertEqual([line.strip() for line in recipe if "cargo fmt" in line], [ci["run"]])
+
     def test_native_cache_is_exact_and_only_successful_trusted_main_jobs_save(self):
         context = {"github.ref": "refs/heads/main", "github.workflow": "Desktop platform validation",
                    "github.event_name": "push", "inputs.source_ref": "", "github.sha": SHA}
