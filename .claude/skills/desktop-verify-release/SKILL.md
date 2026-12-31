@@ -1,6 +1,6 @@
 ---
 name: desktop-verify-release
-description: "Verify desktop changes and prepare requested QA or release artifacts with source provenance, packaging checks, update behavior, and reproducible handoff. Use for installer rebuilds and desktop release readiness; publication requires the user's existing authorization."
+description: "Use when building or verifying a desktop QA build, installer, or release artifact, when a packaging build fails or stalls (MSIX, NSIS, DMG, CMake/MSBuild, C4819), or when creating a release candidate or draft, publishing, or withdrawing a published release. Publication requires the user's existing authorization."
 ---
 
 # デスクトップの検証と配布物作成
@@ -16,23 +16,15 @@ description: "Verify desktop changes and prepare requested QA or release artifac
 未コミット状態から作る場合はコミットSHAだけで一致を主張せず、差分と入力の識別を残す。
 不要なブランチ切替やmainへの反映を行わず、依頼された共有先と完了範囲に従う。
 
-## Windowsネイティブビルドの実行環境
+## 場面別の手順
 
-このリポジトリをCodexのWindowsサンドボックスで構築すると、MSBuildの子ノードが繰り返し起動したままコンパイラが進まず、制限外での再実行では進む事象を確認している。CMake／MSBuildを含むQA・NSIS・MSIXビルドやWindows資材準備は、最初の実行から`exec_command`に`sandbox_permissions: "require_escalated"`を指定する。停止を再現してから実行環境を切り替える手順にしない。実行権限の審査は通常どおり受ける。
+該当する作業を始める前に読む。
 
-- npmのキャッシュは書き込み可能な`<workspace>/output/npm-cache`を`npm_config_cache`へ指定し、ビルドの子プロセスにも引き継ぐ。
-- 誤ってサンドボックス内で開始したビルドが停止した場合は、その実行を中断し、所有する子プロセスの終了を確認してから同じソースで再実行する。同時に二つのビルドを動かさない。
-- 中断した実行のソース証跡と`.cache/windows-runtime/package-update-*`等の一時領域は、今回作成した対象を特定して整理する。既存の共有キャッシュや別作業の成果物は保持する。
-- CMakeが「source ... does not match the source ... used to generate cache」でビルドキャッシュを拒否した場合は、エラーに出たビルドディレクトリだけを作り直す。展開先が変わる前の古いキャッシュが原因であり、`.cache`全体や別のビルドディレクトリは消さない。ワーカーのビルド先は準備スクリプトが自動で作り直す。
-- 日本語のWindows（既定のコードページ932）では、`/utf-8`のないMSVCターゲットが日本語のコメントを読み誤り、C4819の警告のあとに無関係な行でコンパイルエラーになる。GitHub ActionsのWindowsは英語環境のため検出できない。C4819が出たら、ソースを直す前にコンパイルオプションを確認する。
-
-## macOSでのQAビルド
-
-Mac で QA 版を作るとき、同じ出力先のアプリが起動中なら上書きせず、`CARGO_TARGET_DIR` で別の出力先に作る。起動中のアプリは終了させない。
-
-## macOS で Rust の heavy・full を動かす
-
-`make test-rust-heavy` や `--suite full` は、先に `app/build-macos.sh` で配布資材（画面・通知文・推論ワーカー・録音ヘルパー・診断ヘルパー）を作る。資材がないと、`mon-desktop` の build.rs が `tauri.macos.conf.json` のリソース（`probes/diarization-helper/.build/mon-diarization-helper` など）を見つけられず、ビルドで失敗する。`make test-rust-quick` は配布用リソースの準備を無効にするので、先の準備は要らない。手順は[テストの手引き](../../../docs/guides/testing.md#手元のrustテスト)にある。Rust のテストを動かす道具は `tools/mon_ci_native_tests.py` である。
+| 作業 | 読むもの |
+| --- | --- |
+| Windowsでビルドする、ビルドが止まる・C4819やCMakeのキャッシュで失敗する | [Windowsでのビルド](references/windows-build.md) |
+| MacでQA版を作る、Macで Rust の heavy・full を動かす | [macOSでのビルドとRustのテスト](references/macos-build.md) |
+| リリース候補・下書き・公開・取り下げ | [リリース候補・下書き・公開・取り下げ](references/publish.md) |
 
 ## 検証を選ぶ
 
@@ -70,25 +62,7 @@ MSIXの署名準備処理が生成する`検証手順.md`を使い、今回の�
 後片付けは今回作成・登録した対象に限定し、既存の証明書・秘密鍵・データを一括削除しない。
 必要なデータ退避は、製品要件とユーザー指定に応じて扱う。
 
-正式配布物を作るときは、許可された対象コミットの40桁の完全SHAを控え、Actionsの**Release candidate → Run workflow**でブランチに`main`を選んで`source_sha`に入力する。開始時のmainと入力が一致した実行の成功を確認し、サマリーから同じ成果物を取得して検証する。既存のMain build由来の候補や進行中の下書きは、記録済みのSHAと実行・成果物の識別子を維持して扱う。
-
-Main build は配布物を作らない。下書きへの添付には Release candidate（`source_sha` に完全SHA）を使う。対象のコミットを変えるときは、下書きの `target_commitish` を PATCH で書き換えない。本文末尾の管理コメント `<!-- mon-release:... -->` に添付した候補の `sourceSha` が入っていて、別の SHA へ変えて controller を回すと `tools/mon_release.py` が「draft source changed; create a new draft for a different candidate」で拒む。新しい下書きを作り直す。手順は[開発フローの「Releases画面でバージョンタグを管理する」](../../../docs/guides/development-workflow.md#対象の候補を変えるときは下書きを作り直す)に従う。同じ候補のまま本文だけを直すときは、取得した本文を元に PATCH で編集してよい（管理コメントを消さない）。
-
-リリースの下書きの前に、対象に近いコミットの夜間の full（Desktop full validation）が通っているかを確かめる。失敗していれば、原因を直してから候補を作る（#371）。
-
-リリースの下書きを作る前に、前回の公開版の対象コミットから候補SHAまでの差分で、利用者に見える画面の追加・変更（`app/src/` の `*.tsx`・`*.css` など）を一覧にする。一覧と変更前後のスクリーンショットをユーザーに見せ、許可を確認してから公開に進む。画面の変更の許可の規則は[デスクトップUIの品質確認](../desktop-ui-quality/SKILL.md)に従う。
-
 公開・アップロード・PR・pushは、その操作まで許可された場合だけ実行する。
-GitHubのリリースページを作成するときは、タイトルを先頭の`v`も含めてバージョンタグと完全に一致させる。たとえば、タグが`v1.2.3`ならタイトルも`v1.2.3`とする。
-公開の許可があれば、既存の必須条件を満たして完了まで進め、不要な再確認を挟まない。
-
-公開したリリースを取り下げる指示があった場合は、次の順で進める。
-
-1. 承認待ちの Microsoft Store の提出（Store submission の実行）があれば取り消す。
-2. リリースを下書きに戻す（APIでは `tag_name` も送る）。最新版（latest）が前の公開版に戻ったことと、自動更新が参照する `releases/latest` の向き先を確認する。
-3. 添付物のダウンロード数を確認し、取り下げの前に配布されたかをユーザーに伝える。
-4. 同じ版番号で出し直すか、新しい版にするかをユーザーに確認する。公開済みのタグは ruleset（`release-tag-protection`）で削除・付け替えが禁止されている。同じ版で出し直す場合は、ユーザーの許可を得て ruleset を一時的に無効にしてタグを削除し、直後に元の設定へ戻したことを確認する。配布されていた場合は、新しい版を推奨する。
-5. 同じSHAの再公開では、既存の有効な候補と添付物を照合する。ソースや版を変更して出し直す場合は、承認されたmainのSHAで新しいRelease candidateを明示実行し、新しい候補に結び付く下書きを用意する。
 必要に応じて[検証結果と手順の記入観点](references/release-handoff.md)を使う。
 
 更新の配布経路・実行中処理・終了・再起動の方針を設計する場合は、[デスクトップアプリの更新](../desktop-app-updates/SKILL.md)を参照する。

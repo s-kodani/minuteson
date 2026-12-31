@@ -31,9 +31,12 @@ sources:
 スキルを追加・変更・削除するときは、次の手順で行います。
 
 1. APM 1.0.2を入れます。Windowsは`winget install --id Microsoft.APM --exact --version 1.0.2`、macOSは`brew install apm`です。0.31.0などの古い版は`apm.lock.yaml`の形式を読めないため、`brew upgrade apm`で更新します。
-2. `.apm/skills/`を編集し、リポジトリの直下で`apm install`を実行します。
-3. `make check-skills`（`apm audit --ci`）で、正本・コピー・`apm.lock.yaml`の一致を確かめます。
-4. `.apm/`・`.agents/`・`.claude/`・`apm.lock.yaml`を一緒にコミットします。
+2. 編集の前に、リポジトリの直下で`apm install`を1回実行します。cloneやworktreeごとに必要です。
+3. `.apm/skills/`を編集し、もう一度`apm install`を実行します。
+4. `make check-skills`（`apm audit --ci`）で、正本・コピー・`apm.lock.yaml`の一致を確かめます。
+5. `.apm/`・`.agents/`・`.claude/`・`apm.lock.yaml`を一緒にコミットします。
+
+APMは、自分が書いたファイルの記録をGitの外（`~/.apm/`と`.apm-local/`）に持ちます。手順2を飛ばして編集すると、記録がないため`no trustworthy local deployment baseline`で止まります。その場合は、`git status`で`.agents/skills/`と`.claude/skills/`に変更がないことを確かめてから、`apm install --force`を1回実行します。`--force`は変更のあるコピーも上書きするため、ふだんは使いません。
 
 コピーを直接編集すると、`apm install`はその変更を残して警告し、CIは失敗します。変更を正本へ移してからコピーを`git restore`で戻し、`apm install`を実行します。展開先のツールは`apm.yml`の`targets`で指定します。
 

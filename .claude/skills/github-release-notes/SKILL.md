@@ -1,6 +1,6 @@
 ---
 name: github-release-notes
-description: "Create or edit MinutesOn GitHub release notes from the exact release diff, explaining user-visible changes, compatibility, and related pull requests. Use for release-page writing and draft edits; installer verification and publication are separate tasks."
+description: "Create or edit MinutesOn GitHub release notes from the exact release diff, explaining user-visible changes, compatibility, and related pull requests. Use for release-page writing, draft edits, and Microsoft Store update text; installer verification and publication are separate tasks."
 ---
 
 # GitHubリリースノート
@@ -81,11 +81,5 @@ GitHub Releasesを本文の正本とし、詳しい検証記録は既存のActio
 - 本文だけを更新し、管理コメントは取得した文字列のまま保持する。対象SHA・タグ・添付物、管理コメント内の状態を作り直さない。
 - APIのPATCHでは、未公開タグが`untagged-*`へ置き換わる挙動を避けるため、変更しない`tag_name`も送る。タグ保持の扱いは既存の[実装](../../../tools/mon_release.py)の`save_state`を参照し、管理コメントは再エンコードせず保持する。編集画面を使う場合は**Save draft**で保存する。
 - 保存後に再取得し、本文、ドラフト状態、タグ、対象SHA、添付物、管理コメントが意図どおりか確認する。並行編集があればその更新を保持し、古い本文で上書きしない。
+- バージョン番号と互換性の関係に不整合があっても、バージョン番号を無断で変更しない。
 - 本文編集の依頼は公開・Store送信・再ビルドまで広げない。それらも依頼済みなら、既存の手順と許可範囲に従い、不要な再確認を挟まない。
-
-## 調査元
-
-- [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/)：重要な変更を人向けに整理し、非推奨化・削除・破壊的変更を説明する。
-- [GitHubの自動生成リリースノート](https://docs.github.com/en/repositories/releasing-projects-on-github/automatically-generated-release-notes)：PR一覧と比較リンクを収集の補助にし、内容を確認して編集する。
-- [GitLabの変更説明の書き方](https://docs.gitlab.com/development/changelog/#writing-good-changelog-entries)：背景を知らない読者にも、変更の結果と利用者への利点が分かる説明にする。
-- [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html)：採用が確認できる場合は互換性とバージョン番号の関係も確認する。不整合があっても、このskillでバージョン番号を無断変更しない。

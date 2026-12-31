@@ -18,12 +18,13 @@ description: "Bundle several parallel branches into one branch and one pull requ
 
 2つのブランチが同じ件数や表を別々に書き換えると、片方の値のまま競合なしで取り込まれ、まとめた結果では合わない。Git は同じ行を変えたときしか競合にしないため、行が離れていると見逃す。
 
-1.3.0 の例：#392 で Whisper が減り SenseVoice が増え、#393 で Gemma 4 E2B が増えた。次の値は、どちらのブランチにも無い値になった。
+合わなくなりやすい値は次のとおり。1.3.0（#392・#393）では、モデルの増減が重なり、どちらのブランチにも無い値が正解になった。
 
-- 公式カタログの件数（`crates/mon-model-download/src/model_official_catalog.rs`）：各ブランチは 12 にしていて、まとめると 13。
-- 通知の参照数（`app/tests/model-embedded-notices.test.ts`）：各ブランチは 47 にしていて、まとめると 49（一意な通知は 18 のまま）。
+- 公式カタログの件数（`crates/mon-model-download/src/model_official_catalog.rs`）。
+- 通知の参照数（`app/tests/model-embedded-notices.test.ts`）と、一意な通知の数。
 - Windows の IPC の実データを読む検査（`app/tests/windows-model-download-state.test.ts`）の件数とエンジン別の件数。
 
+モデルを足すブランチでは、件数を固定したテストの一覧が[モデルを追加するときの確認項目](../local-ai-integration/references/add-model.md)にある。
 次の順で探す。
 
 1. 各ブランチの差分から、数を比べる行を抜き出す（`git diff main...<ブランチ> -U0 | grep -E '^[-+].*(assert|len\(|length|count)'`）。2つ以上のブランチが同じ値や同じ表を変えていれば、まとめた後の実際の値を数えて直す。

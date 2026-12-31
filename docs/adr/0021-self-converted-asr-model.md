@@ -15,7 +15,7 @@ sources:
 
 ## 背景
 
-Haas-ja-v1.5 は、公開データの比較で ReazonSpeech と SenseVoice の約半分の誤り率でした（[比較の記録](../../.agents/skills/local-ai-integration/references/asr-model-comparison.md)）。公式が配布する ONNX は専用の実行プログラムを前提にしていて、アプリの sherpa-onnx では動きません。
+Haas-ja-v1.5 は、公開データの比較で ReazonSpeech と SenseVoice の約半分の誤り率でした（[比較の記録](../../.agents/skills/local-ai-integration/references/asr-model-results.md)）。公式が配布する ONNX は専用の実行プログラムを前提にしていて、アプリの sherpa-onnx では動きません。
 
 ## 決定
 
