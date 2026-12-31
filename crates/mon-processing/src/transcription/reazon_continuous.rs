@@ -18,7 +18,6 @@ use mon_core::char_times::TimeSource;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
-    cell::Cell,
     fs::{File, OpenOptions},
     io::{BufRead, BufReader, Read},
     num::NonZeroU64,
@@ -309,21 +308,8 @@ pub(super) fn run(context: &JobContext<'_>, spec: JobSpec) -> Result<Option<Stri
     .map_err(|e| e.to_string())?;
     let snapshot = context.snapshot()?;
     let progress = context.progress_scope();
-    let checked = Cell::new(None::<Instant>);
-    let stopped = Cell::new(false);
-    let cancelled = || {
-        if context.stopping() || stopped.get() {
-            return true;
-        }
-        if checked
-            .get()
-            .is_none_or(|time| time.elapsed() >= Duration::from_millis(50))
-        {
-            stopped.set(!context.is_running().unwrap_or(false));
-            checked.set(Some(Instant::now()));
-        }
-        stopped.get()
-    };
+    let cancellation = context.cancellation();
+    let cancelled = || cancellation.requested();
     let result = (|| {
         let Parameters {
             source,

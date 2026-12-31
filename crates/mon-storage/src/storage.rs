@@ -103,7 +103,8 @@ pub use draft_splits::DraftUtteranceAudioRequest;
 pub use drafts::{TranscriptDraft, TranscriptDraftPayload};
 pub use exports::ExportRecord;
 pub use jobs::{
-    ExecutionProgress, JobKind, JobSnapshot, JobSpec, NotificationJob, NotificationOutput,
+    Cancellation, ExecutionProgress, JobKind, JobSnapshot, JobSpec, NotificationJob,
+    NotificationOutput,
 };
 pub use meeting_playback::{
     MeetingAudioSummary, MeetingIntervalRequest, MeetingListItem, MeetingPlaybackMode,

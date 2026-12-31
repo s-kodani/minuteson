@@ -757,6 +757,7 @@ impl Storage {
             .clone()
             .unwrap_or_else(|| Uuid::new_v4().to_string());
         let mut clips = Vec::new();
+        let cancellation = self.job_cancellation(job_id, &|| false);
         if spec.kind == JobKind::VoiceRegistration {
             self.check_voice_plan(spec, plan)?;
             for (window, vector) in &features {
@@ -772,7 +773,7 @@ impl Storage {
                     &window.track_id,
                     window.start_us,
                     window.end_us,
-                    &|| self.get_job(job_id).map_or(true, |j| j.state != "running"),
+                    &|| cancellation.requested(),
                 )?);
             }
         }

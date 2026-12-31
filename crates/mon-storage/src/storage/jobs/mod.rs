@@ -5,6 +5,7 @@ use super::*;
 use rusqlite::TransactionBehavior;
 use serde_json::Value;
 
+mod cancellation;
 mod follow_up;
 mod notification_output;
 mod store;
@@ -19,6 +20,7 @@ use store::{job_from_row, require_audio_source, validate_job_input, RetryEnqueue
 
 const MAX_CHECKPOINT_BYTES: usize = 1024 * 1024;
 
+pub use cancellation::Cancellation;
 pub(super) use mon_core::hash::is_sha256_hex as valid_hash;
 #[cfg(test)]
 pub use mon_core::job::JobState;
@@ -358,6 +360,17 @@ impl Storage {
             .lock()
             .map_err(|_| "DBロックを取得できません")?;
         self.job_store.get_job(&connection, job_id)
+    }
+
+    /// The cancellation callback of a job that is running.
+    pub fn job_cancellation<'a>(
+        &'a self,
+        job_id: &'a str,
+        stopping: &'a dyn Fn() -> bool,
+    ) -> Cancellation<'a, impl Fn() -> bool + 'a> {
+        Cancellation::new(stopping, move || {
+            self.job_is_running(job_id).unwrap_or(false)
+        })
     }
 
     pub fn job_is_running(&self, job_id: &str) -> Result<bool, String> {

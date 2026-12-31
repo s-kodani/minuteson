@@ -133,8 +133,8 @@ pub fn run(context: &JobContext<'_>) -> Result<Option<String>, String> {
         "info",
         serde_json::json!({"event":"補完開始","algorithm":plan.algorithm,"referenceWindows":plan.references.len(),"contextExtractionEnabled":plan.algorithm!=ALGORITHM,"targetUtterances":plan.targets.len(),"excluded":plan.excluded,"options":plan.options,"embeddingModelSha256":plan.engine.embedding_model.sha256}),
     );
-    let cancelled =
-        || context.stopping() || context.snapshot().map_or(true, |j| j.state != "running");
+    let cancellation = context.cancellation();
+    let cancelled = || cancellation.requested();
     let result = (|| {
         update("preparing", 0, 0, 0)?;
         context.completion_inputs().check_plan(&spec, &plan)?;
@@ -155,7 +155,7 @@ pub fn run(context: &JobContext<'_>) -> Result<Option<String>, String> {
         update("references", 0, 0, plan.references.len())?;
         let mut vectors: BTreeMap<(String, String), Vec<Vec<f32>>> = BTreeMap::new();
         for (i, w) in plan.references.iter().enumerate() {
-            if cancelled() {
+            if cancellation.requested_now() {
                 return Ok(None);
             }
             log(
@@ -193,7 +193,7 @@ pub fn run(context: &JobContext<'_>) -> Result<Option<String>, String> {
         update("matching", plan.references.len(), 0, plan.targets.len())?;
         let mut decisions = Vec::new();
         for (i, t) in plan.targets.iter().enumerate() {
-            if cancelled() {
+            if cancellation.requested_now() {
                 return Ok(None);
             }
             let unit_started = Instant::now();
@@ -235,7 +235,7 @@ pub fn run(context: &JobContext<'_>) -> Result<Option<String>, String> {
                 plan.targets.len(),
             )?;
         }
-        if cancelled() {
+        if cancellation.requested_now() {
             return Ok(None);
         }
         update("saving", total - 1, 0, 1)?;
@@ -266,7 +266,7 @@ pub fn run(context: &JobContext<'_>) -> Result<Option<String>, String> {
     if context.snapshot()?.state == "succeeded" {
         return result;
     }
-    if cancelled() {
+    if cancellation.requested_now() {
         let j = context.snapshot()?;
         log(
             &j.state,
