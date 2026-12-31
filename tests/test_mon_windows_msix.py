@@ -273,6 +273,34 @@ class StorePackageTests(unittest.TestCase):
             self.assertEqual(child["CARGO_TARGET_DIR"], str(self.root / "app/src-tauri/target"))
             self.assertEqual(os.environ["MON_WINDOWS_RELEASE_SIGNING"], "1")
 
+    def test_candidate_store_build_shares_the_unsigned_installer_folder(self):
+        with mock.patch.dict(os.environ, {"MON_WINDOWS_STORE_TARGET": "target-unsigned"}):
+            child = msix.build_environment(self.root)
+            self.assertEqual(child["CARGO_TARGET_DIR"], str(self.root / "app/src-tauri/target-unsigned"))
+            self.put("app/src-tauri/target-unsigned/x86_64-pc-windows-msvc/release/mon-desktop.exe", b"MZshared")
+            msix.stage(self.root, self.stage, self.config)
+        self.assertEqual((self.stage / "mon-desktop.exe").read_bytes(), b"MZshared")
+        with mock.patch.dict(os.environ, {"MON_WINDOWS_STORE_TARGET": "elsewhere"}):
+            with self.assertRaisesRegex(ValueError, "MON_WINDOWS_STORE_TARGET"):
+                msix.build_environment(self.root)
+
+    @unittest.skipUnless(os.name == "nt", "Windows build preflight")
+    def test_store_build_runs_capture_tests_through_the_job_record(self):
+        class Stop(Exception):
+            pass
+        with mock.patch.object(msix, "sdk_tool", return_value=self.root / "makeappx.exe"), \
+                mock.patch.object(msix.shutil, "which", return_value="ctest.exe"), \
+                mock.patch.object(msix.evidence, "begin",
+                                  side_effect=lambda root, snapshot: snapshot.parent.mkdir(parents=True)), \
+                mock.patch.object(msix.subprocess, "run") as run, \
+                mock.patch.object(msix, "stage", side_effect=Stop):
+            with self.assertRaises(Stop):
+                msix.build(self.root)
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertEqual(len(commands), 2)
+        self.assertEqual(commands[1][1:], [str(self.root / "tools/mon_windows_preparation.py"),
+                                           "capture-tests", "--ctest", "ctest.exe"])
+
     def test_staging_outside_workspace_is_rejected(self):
         with self.assertRaises(ValueError):
             msix.stage(self.root, self.root.parent / "must-not-stage", self.config)

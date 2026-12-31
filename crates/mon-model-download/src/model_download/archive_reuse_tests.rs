@@ -16,8 +16,12 @@ fn hash(bytes: &[u8]) -> String {
 }
 
 pub(super) fn archive() -> Vec<u8> {
+    tar(&[("model.onnx", NORMAL), ("model.int8.onnx", INT8)])
+}
+
+pub(super) fn tar(members: &[(&str, &[u8])]) -> Vec<u8> {
     let mut result = Vec::new();
-    for (name, bytes) in [("model.onnx", NORMAL), ("model.int8.onnx", INT8)] {
+    for &(name, bytes) in members {
         let mut header = [0_u8; 512];
         header[..name.len()].copy_from_slice(name.as_bytes());
         header[100..108].copy_from_slice(b"0000644\0");

@@ -5,7 +5,7 @@ use crate::model_placement::fs::Directory;
 use mon_native::archive::{Member, Policy, Target};
 use sha2::{Digest, Sha256};
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Read, Write};
 
 struct Destination {
     file: File,
@@ -32,9 +32,51 @@ impl Target for Destination {
     }
 }
 
+struct Hashed<'a, R> {
+    input: &'a mut R,
+    digest: Sha256,
+    size: u64,
+}
+impl<R: Read> Read for Hashed<'_, R> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.input.read(out)?;
+        self.size += n as u64;
+        self.digest.update(&out[..n]);
+        Ok(n)
+    }
+}
+
+/// Extracts from an opened archive: the copy in `directory`, or the one the app
+/// carries. The file has to stay the same one throughout.
+pub(super) fn extract_file(
+    source: &Source,
+    directory: Option<&Directory>,
+    payload: &Directory,
+    recipe: &Recipe,
+    indices: &[usize],
+    control: &DownloadControl<'_>,
+) -> Result<(), String> {
+    let mut input = source
+        .file
+        .try_clone()
+        .map_err(|_| "アーカイブの読取ハンドルを保持できません")?;
+    let mut unchanged = || {
+        source.verify()?;
+        directory.map_or(Ok(()), Directory::verify)
+    };
+    extract(
+        &mut input,
+        &mut unchanged,
+        payload,
+        recipe,
+        indices,
+        control,
+    )
+}
+
 pub(super) fn extract(
-    directory: &Directory,
-    relative: &str,
+    input: &mut impl Read,
+    unchanged: &mut dyn FnMut() -> Result<(), String>,
     payload: &Directory,
     recipe: &Recipe,
     indices: &[usize],
@@ -52,42 +94,11 @@ pub(super) fn extract(
     let policy = Policy::default();
     let first = &recipe.sources[*indices.first().ok_or("展開対象がありません")?];
     let archive = first.archive.as_ref().ok_or("アーカイブ指定がありません")?;
-    let mut source = Source::open(directory.path(), relative)?;
-    let mut digest = Sha256::new();
-    let mut size = 0u64;
-    let mut buffer = [0u8; 65_536];
-    loop {
-        check(cancelled)?;
-        if elapsed() >= policy.deadline {
-            return Err("アーカイブ読取の時間上限を超えました".into());
-        }
-        let n = source
-            .file
-            .read(&mut buffer)
-            .map_err(|_| "アーカイブを再照合できません")?;
-        if n == 0 {
-            break;
-        }
-        size = size
-            .checked_add(n as u64)
-            .filter(|n| *n <= archive.expected_size)
-            .ok_or("アーカイブ容量が一致しません")?;
-        digest.update(&buffer[..n]);
-    }
-    if size != archive.expected_size
-        || mon_core::hash::sha256_output_hex(digest.finalize()) != archive.expected_hash
-    {
-        return Err("アーカイブの容量・SHAが一致しません".into());
-    }
-    source.verify()?;
-    source
-        .file
-        .seek(SeekFrom::Start(0))
-        .map_err(|_| "アーカイブを読み取れません")?;
-    let input = source
-        .file
-        .try_clone()
-        .map_err(|_| "アーカイブの読取ハンドルを保持できません")?;
+    let mut input = Hashed {
+        input,
+        digest: Sha256::new(),
+        size: 0,
+    };
     let members = indices
         .iter()
         .map(|index| {
@@ -104,13 +115,12 @@ pub(super) fn extract(
         })
         .collect::<Result<Vec<_>, String>>()?;
     mon_native::archive::extract(
-        input,
+        &mut input,
         &members,
         cancelled,
         &elapsed,
         &mut || {
-            source.verify()?;
-            directory.verify()?;
+            unchanged()?;
             payload.verify()
         },
         &mut |index| {
@@ -120,8 +130,15 @@ pub(super) fn extract(
         },
         policy,
     )?;
-    source.verify()?;
-    directory.verify()?;
+    // The archive is checked from the same read that extracted it. A mismatch
+    // leaves the operation without its completion record.
+    std::io::copy(&mut input, &mut std::io::sink()).map_err(|_| "アーカイブを読み取れません")?;
+    if input.size != archive.expected_size
+        || mon_core::hash::sha256_output_hex(input.digest.finalize()) != archive.expected_hash
+    {
+        return Err("アーカイブの容量・SHAが一致しません".into());
+    }
+    unchanged()?;
     payload.sync()?;
     Ok(())
 }

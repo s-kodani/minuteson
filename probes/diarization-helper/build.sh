@@ -13,7 +13,8 @@ fi
 mon_diarization_source=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 mkdir -p "$2"
 mon_diarization_output=$(CDPATH= cd -- "$2" && pwd)
-rustc --edition=2021 -C opt-level=2 -C debug-assertions=yes -C overflow-checks=yes \
+# rustc.args holds the settings that the Windows build and check.sh use too.
+rustc "@$mon_diarization_source/rustc.args" \
   "$mon_diarization_source/main.rs" -o "$mon_diarization_output/mon-diarization-helper"
 codesign --force --sign - "$mon_diarization_output/mon-diarization-helper"
 codesign --verify --strict "$mon_diarization_output/mon-diarization-helper"

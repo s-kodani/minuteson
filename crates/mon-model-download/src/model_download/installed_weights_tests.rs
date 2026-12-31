@@ -144,6 +144,7 @@ fn prepare_offline(
         &members,
         &DownloadControl::uninterrupted(&|| false),
         &mut |done, total| progress.push((done, total)),
+        None,
         &mut |url, size, sha, output, cancelled, report| {
             if url.ends_with("/notices/segmentation-MIT.txt") {
                 std::io::Write::write_all(output, NOTICE).map_err(|e| e.to_string())?;

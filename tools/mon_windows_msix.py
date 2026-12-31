@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath
 import re
 import shutil
 import subprocess
+import sys
 import uuid
 import xml.etree.ElementTree as ET
 import zipfile
@@ -137,6 +138,15 @@ def inventory(root, directory):
     return result
 
 
+def target_directory(root):
+    # The release candidate builds the Store app in the folder of its unsigned
+    # installer, so the same code is compiled once. Both builds are unsigned.
+    name = os.environ.get("MON_WINDOWS_STORE_TARGET", "target")
+    if name not in ("target", "target-unsigned"):
+        raise ValueError("MON_WINDOWS_STORE_TARGET must be target or target-unsigned")
+    return root / "app/src-tauri" / name
+
+
 def stage(root, destination, config):
     destination = evidence.workspace_path(root, destination)
     if destination.exists():
@@ -147,7 +157,7 @@ def stage(root, destination, config):
         if source.suffix.lower() == ".pdb":
             return
         inputs.append((source, name))
-    include(root / "app/src-tauri/target/x86_64-pc-windows-msvc/release/mon-desktop.exe", "mon-desktop.exe")
+    include(target_directory(root) / "x86_64-pc-windows-msvc/release/mon-desktop.exe", "mon-desktop.exe")
     include(root / "app/src-tauri/binaries/mon-windows-capture-x86_64-pc-windows-msvc.exe", "mon-windows-capture.exe")
     runtime = root / ".cache/windows-runtime/package"
     for name in RUNTIME_FILES:
@@ -362,7 +372,7 @@ def publish(root, manifest_path):
 def build_environment(root=ROOT):
     environment = dict(os.environ, MON_WINDOWS_RELEASE_SIGNING="0", PYTHONUTF8="1")
     environment.pop("TAURI_CONFIG", None)
-    environment["CARGO_TARGET_DIR"] = str(root / "app/src-tauri/target")
+    environment["CARGO_TARGET_DIR"] = str(target_directory(root))
     environment["NPM_CONFIG_CACHE"] = str(root / ".cache/npm")
     # VS installs CMake outside PATH by default. Only augment this child build.
     if not shutil.which("cmake"):
@@ -397,7 +407,7 @@ def build(root):
     subprocess.run(["npm.cmd", "run", "tauri", "--", "build", "--no-bundle", "--target", "x86_64-pc-windows-msvc",
                     "--config", "src-tauri/tauri.windows.bundle.conf.json", "--config", "src-tauri/tauri.windows.store.conf.json",
                     "--", "--locked"], cwd=root / "app", env=environment, check=True)
-    subprocess.run([ctest, "--test-dir", str(root / "probes/windows-capture/build"), "-C", "Release", "--output-on-failure", "--no-tests=error"],
+    subprocess.run([sys.executable, str(root / "tools/mon_windows_preparation.py"), "capture-tests", "--ctest", ctest],
                    cwd=root, env=environment, check=True)
     stage_path = work / "stage"
     stage(root, stage_path, config)
