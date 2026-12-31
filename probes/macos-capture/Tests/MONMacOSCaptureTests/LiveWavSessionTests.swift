@@ -488,7 +488,7 @@ final class LiveWavSessionTests: XCTestCase {
     let commits = RawSegmentCommitWorker()
     let writer = try LiveWavSession(output: root, owner: owner, commits: commits)
     let input = try RawRecordingSegments(
-      output: root, owner: owner, lane: "microphone", commits: commits, wavSession: writer)
+      owner: owner, lane: "microphone", commits: commits, wavSession: writer)
     let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
     let pcm = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 480))
     pcm.frameLength = 480
@@ -676,7 +676,7 @@ final class LiveWavSessionTests: XCTestCase {
       output: root, owner: UUID().uuidString.lowercased(), commits: commits)
     let owner = writer.snapshot().ownerId
     let source = try RawRecordingSegments(
-      output: root, owner: owner, lane: "microphone", maximumTotalClockSegments: 1,
+      owner: owner, lane: "microphone", maximumTotalClockSegments: 1,
       commits: commits, wavSession: writer)
     let format = try XCTUnwrap(
       AVAudioFormat(
@@ -747,9 +747,9 @@ final class LiveWavSessionTests: XCTestCase {
     let commits = RawSegmentCommitWorker()
     let writer = try LiveWavSession(output: root, owner: owner, commits: commits)
     let mic = try RawRecordingSegments(
-      output: root, owner: owner, lane: "microphone", commits: commits, wavSession: writer)
+      owner: owner, lane: "microphone", commits: commits, wavSession: writer)
     let pc = try RawRecordingSegments(
-      output: root, owner: owner, lane: "system", commits: commits, wavSession: writer)
+      owner: owner, lane: "system", commits: commits, wavSession: writer)
     let format = try XCTUnwrap(
       AVAudioFormat(
         commonFormat: .pcmFormatFloat32, sampleRate: 48000, channels: 1, interleaved: false))
@@ -766,8 +766,6 @@ final class LiveWavSessionTests: XCTestCase {
     let pcStats = pc.applyingSavedAudio(to: TrackStats())
     XCTAssertEqual(micStats.frames, 16000)
     XCTAssertEqual(pcStats.frames, 16000)
-    XCTAssertNil(micStats.rawSegments)
-    XCTAssertNil(pcStats.rawSegments)
     XCTAssertEqual(writer.snapshot().frames, 16000)
     XCTAssertTrue(writer.snapshot().producerClosed)
     let names = try FileManager.default.contentsOfDirectory(atPath: root.path)
@@ -784,13 +782,13 @@ final class LiveWavSessionTests: XCTestCase {
     let released = DispatchSemaphore(value: 0)
     defer { released.signal() }
     let mic = try RawRecordingSegments(
-      output: root, owner: owner, lane: "microphone",
+      owner: owner, lane: "microphone",
       beforeAppend: {
         entered.signal()
         _ = released.wait(timeout: .now() + 5)
       }, commits: commits, wavSession: writer)
     let pc = try RawRecordingSegments(
-      output: root, owner: owner, lane: "system", commits: commits, wavSession: writer)
+      owner: owner, lane: "system", commits: commits, wavSession: writer)
     let format = try XCTUnwrap(
       AVAudioFormat(
         commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false))
@@ -832,7 +830,7 @@ final class LiveWavSessionTests: XCTestCase {
     var tracks: [TrackStats] = []
     for lane in ["microphone", "system"] {
       let source = try RawRecordingSegments(
-        output: root, owner: owner, lane: lane, commits: commits, wavSession: writer)
+        owner: owner, lane: lane, commits: commits, wavSession: writer)
       let format = try XCTUnwrap(
         AVAudioFormat(
           commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false))
@@ -863,9 +861,14 @@ final class LiveWavSessionTests: XCTestCase {
       targetPIDs: [], startedAtUTC: "synthetic", requestedDurationSeconds: nil,
       osVersion: "synthetic", architecture: "arm64", state: "saved", microphone: tracks[0],
       system: tracks[1], errors: [], recordingOwnerId: owner)
-    try manifest.finalizeStoppedClock(
-      clock, microphoneClosure: micClosure, systemClosure: systemClosure)
-    try writer.finish(endNanoseconds: 3_000_000_000)
+    // 製品の録音と同じ終了処理。停止を閉じた時刻（3 秒）で WAV を確定する。
+    let diagnostic = try CaptureSession.finishSharedWav(writer) {
+      try CaptureSession.finishEnding(
+        &manifest, clock: clock, geometry: writer.captureGeometry(),
+        microphoneClosure: micClosure, systemClosure: systemClosure)
+    }
+    XCTAssertNil(diagnostic)
+    XCTAssertEqual(manifest.captureEnd?.endUs, 2_000_000)
     manifest.singleWav = writer.snapshot()
     let manifestFile = try CaptureSession.createManifest(manifest, output: root)
     try manifestFile.verifyCurrent(manifest.encodedData())

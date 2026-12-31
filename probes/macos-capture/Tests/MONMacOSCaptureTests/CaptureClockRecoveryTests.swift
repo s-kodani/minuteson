@@ -34,7 +34,8 @@ final class CaptureClockRecoveryTests: XCTestCase {
     let box = ReadingBox(reading(1_000_000))
     let clock = try clock(box)
     let recorder = MicrophoneRecorder(
-      outputURL: output.appendingPathComponent("microphone.caf"), clock: clock,
+      writer: ContinuousMicrophoneFile(output.appendingPathComponent("microphone.caf")),
+      clock: clock,
       microphoneUID: "confirmed-only", mayContinue: { false })
     box.set(reading(2_000_000, offset: 10_000_500))
     let ticket = try request(clock)

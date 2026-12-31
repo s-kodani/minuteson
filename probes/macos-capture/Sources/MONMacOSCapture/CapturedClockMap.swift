@@ -8,18 +8,12 @@ struct CapturedClockSegment: Encodable, Equatable {
   let mappingJson = "{\"schema_version\":1,\"method\":\"linear\"}"
 }
 
-struct CapturedClockEndpoints: Encodable, Equatable {
-  let startNanoseconds: Int64
-  let endNanoseconds: Int64
-}
-
 /// Compress capture-time observations, never callback-arrival times. Callers
 /// must supply timestamps in one shared, sleep-aware monotonic clock domain.
 /// Each append represents successfully stored PCM frames. An explicit missing
 /// interval remains a gap; it is not represented by fabricated input frames.
 struct CapturedClockMap {
   static let maximumTrackSegments = 65_536
-  var needsSegmentRollover: Bool { segments.count >= maximumSegments - 2 }
   private struct Point {
     let frame: Int64
     let time: Int64
@@ -43,13 +37,6 @@ struct CapturedClockMap {
   private var invalid = false
   private(set) var frames: Int64 = 0
   var firstCaptureNanoseconds: Int64? { segments.first?.first.time ?? anchor?.time }
-
-  func finalizedEndpoints() throws -> [CapturedClockEndpoints] {
-    guard sealed, !invalid else { throw ProbeError.capture("capture clock is not finalized") }
-    return segments.map {
-      CapturedClockEndpoints(startNanoseconds: $0.first.time, endNanoseconds: $0.last.time)
-    }
-  }
 
   init(sampleRate: Int64, maximumSegments: Int = 1024) throws {
     guard (8000...384000).contains(sampleRate),
@@ -108,9 +95,7 @@ struct CapturedClockMap {
     }
   }
 
-  mutating func finish(originNanoseconds origin: Int64, measuredEndNanoseconds: Int64? = nil)
-    throws -> [CapturedClockSegment]
-  {
+  mutating func finish(originNanoseconds origin: Int64) throws -> [CapturedClockSegment] {
     guard !sealed, !invalid, let pendingEnd, let first = firstCaptureNanoseconds,
       origin >= 0, origin <= first
     else {
@@ -118,10 +103,7 @@ struct CapturedClockMap {
     }
     sealed = true
     do {
-      // A live segment is sealed only after the next continuous callback has
-      // supplied its measured boundary. Never rewrite a published endpoint.
-      let endpoint = Point(frame: pendingEnd.frame, time: measuredEndNanoseconds ?? pendingEnd.time)
-      try accept(endpoint)
+      try accept(pendingEnd)
       try emit()
       return try segments.map { segment in
         let firstUs = (segment.first.time - origin) / 1000

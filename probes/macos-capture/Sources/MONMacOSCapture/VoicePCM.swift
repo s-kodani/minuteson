@@ -73,15 +73,6 @@ final class VoicePCM {
   func finish(write: @escaping ([Int16], Int64, Int64) throws -> Void) throws {
     try perform(write) { mon_voice_finish(value, $0, $1) }
   }
-  static func header(frames: Int64) throws -> Data {
-    guard frames >= 0 else { throw ProbeError.capture("invalid compact CAF length") }
-    var bytes = [UInt8](repeating: 0, count: 68)
-    let count = bytes.withUnsafeMutableBufferPointer {
-      mon_voice_caf_header(UInt64(frames), $0.baseAddress, $0.count)
-    }
-    guard count == 68 else { throw ProbeError.capture("invalid compact CAF geometry") }
-    return Data(bytes)
-  }
   static func wavHeader(frames: Int64) throws -> Data {
     guard frames >= 0 else { throw ProbeError.capture("invalid WAV length") }
     var bytes = [UInt8](repeating: 0, count: 80)

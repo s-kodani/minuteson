@@ -29,7 +29,7 @@ struct SharedWavInput {
       fileName: testWindow ? "\(lane).wav" : "recording.wav",
       onlyLane: testWindow ? (lane == "microphone" ? 0 : 1) : nil)
     raw = try RawRecordingSegments(
-      output: canonical, owner: owner, lane: lane, beforeAppend: beforeAppend,
+      owner: owner, lane: lane, beforeAppend: beforeAppend,
       allowsClockRebasing: !testWindow,
       commits: commits, wavSession: writer)
   }

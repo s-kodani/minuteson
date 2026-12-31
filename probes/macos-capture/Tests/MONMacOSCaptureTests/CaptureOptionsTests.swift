@@ -6,14 +6,23 @@ import XCTest
 final class CaptureOptionsTests: XCTestCase {
   private let output = ["--output", "/tmp/mon-capture-options-test"]
   private let controlled = ["--stop-on-file", "--parent-pid", "1234"]
+  private let recording = [
+    "--until-stopped", "--input-level-owner", "735027d4-a03e-43d3-830a-21e767dfaf88",
+    "--capture-format", "wav-v1",
+  ]
 
   func testCaptureClockRecoveryIsOnlyEnabledForOwnedOrdinaryConfirmedSCStreamRecording() throws {
     let owner = "735027d4-a03e-43d3-830a-21e767dfaf88"
-    let base = output + controlled + ["--until-stopped", "--input-level-owner", owner]
+    let base = output + controlled + recording
     XCTAssertTrue(try Options.parse(base).recoversCaptureClock)
     XCTAssertFalse(try Options.parse(output).recoversCaptureClock)
-    XCTAssertFalse(
-      try Options.parse(output + controlled + ["--until-stopped"]).recoversCaptureClock)
+    // 録音は共通 WAV にだけ保存する。所有者や形式のない起動は受け付けない。
+    for missing in [
+      ["--until-stopped"], ["--until-stopped", "--input-level-owner", owner],
+      ["--until-stopped", "--capture-format", "wav-v1"],
+    ] {
+      XCTAssertThrowsError(try Options.parse(output + controlled + missing))
+    }
     XCTAssertFalse(
       try Options.parse(output + controlled + ["--duration", "5", "--input-level-owner", owner])
         .recoversCaptureClock)
@@ -27,9 +36,9 @@ final class CaptureOptionsTests: XCTestCase {
         base + ["--mode", "application", "--pid", "123", "--application-identity", json]
       )
       .recoversCaptureClock)
-    XCTAssertFalse(
-      try Options.parse(base + ["--mode", "application", "--backend", "coreaudio", "--pid", "123"])
-        .recoversCaptureClock)
+    // 単独のタップ（本人確認のない Core Audio の PID 指定）は計測だけが使う。
+    XCTAssertThrowsError(
+      try Options.parse(base + ["--mode", "application", "--backend", "coreaudio", "--pid", "123"]))
     // Capture-test flags are checked elsewhere for their inherited lease. Here
     // inspect the same eligibility property without opening a file or device.
     var test = try Options.parse(base)
@@ -95,7 +104,7 @@ final class CaptureOptionsTests: XCTestCase {
   }
 
   func testUntilStoppedContinuesBeyondFourHoursButStopsOnEitherControl() throws {
-    let options = try Options.parse(output + controlled + ["--until-stopped"])
+    let options = try Options.parse(output + controlled + recording)
     XCTAssertNil(options.duration)
     XCTAssertTrue(options.stopOnFile)
     XCTAssertEqual(options.parentPID, 1234)
@@ -115,12 +124,12 @@ final class CaptureOptionsTests: XCTestCase {
 
   func testUntilStoppedRequiresBothControlsAndRejectsDurationInEitherOrder() {
     for arguments in [
-      ["--until-stopped"], ["--until-stopped", "--stop-on-file"],
-      ["--until-stopped", "--parent-pid", "1234"],
-      controlled + ["--until-stopped", "--duration", "30"],
-      ["--duration", "30", "--until-stopped"] + controlled,
-      ["--stop-on-file", "--parent-pid", "0", "--until-stopped"],
-      ["--stop-on-file", "--parent-pid", "-1", "--until-stopped"],
+      recording, recording + ["--stop-on-file"],
+      recording + ["--parent-pid", "1234"],
+      controlled + recording + ["--duration", "30"],
+      ["--duration", "30"] + recording + controlled,
+      ["--stop-on-file", "--parent-pid", "0"] + recording,
+      ["--stop-on-file", "--parent-pid", "-1"] + recording,
     ] {
       XCTAssertThrowsError(try Options.parse(output + arguments))
     }
@@ -136,20 +145,19 @@ final class CaptureOptionsTests: XCTestCase {
       ["--mode", "application", "--pid", "1234", "--pid", "5678"],
       ["--mode", "application", "--backend", "coreaudio", "--pid", "1234", "--pid", "1234"],
     ] {
-      XCTAssertThrowsError(try Options.parse(output + controlled + ["--until-stopped"] + arguments))
+      XCTAssertThrowsError(try Options.parse(output + controlled + recording + arguments))
     }
-    let selected =
-      output + controlled + [
-        "--until-stopped", "--mode", "application", "--backend", "coreaudio",
-        "--pid", "1234", "--pid", "5678",
-      ]
-    XCTAssertNoThrow(try Options.parse(selected))
+    let selected = [
+      "--mode", "application", "--backend", "coreaudio", "--pid", "1234", "--pid", "5678",
+    ]
+    XCTAssertNoThrow(try Options.parse(output + selected))
+    XCTAssertThrowsError(try Options.parse(output + controlled + recording + selected))
   }
 
   func testMicrophoneUIDRemainsOneBoundedArgumentAndDoesNotChangeStopControls() throws {
     let uid = "USB input/名前 with spaces"
     let selected = try Options.parse(
-      output + controlled + ["--until-stopped", "--microphone-uid", uid])
+      output + controlled + recording + ["--microphone-uid", uid])
     XCTAssertEqual(selected.microphoneUID, uid)
     XCTAssertNil(selected.duration)
     XCTAssertEqual(selected.parentPID, 1234)
@@ -168,8 +176,8 @@ final class CaptureOptionsTests: XCTestCase {
       pid: 123, bundleIdentifier: "com.example.browser", launchTimeUs: 1_791_100_000_000_001)
     let json = String(decoding: try JSONEncoder().encode(identity), as: UTF8.self)
     let args =
-      output + controlled + [
-        "--until-stopped", "--mode", "application", "--pid", "123", "--application-identity", json,
+      output + controlled + recording + [
+        "--mode", "application", "--pid", "123", "--application-identity", json,
       ]
     let options = try Options.parse(args)
     XCTAssertEqual(options.applicationIdentity, identity)
@@ -194,7 +202,8 @@ final class CaptureOptionsTests: XCTestCase {
       pid: 123, bundleIdentifier: "com.example.confirmed",
       launchTimeUs: 1_791_100_000_000_001)
     let json = String(decoding: try JSONEncoder().encode(identity), as: UTF8.self)
-    let base = output + controlled + ["--backend", "coreaudio"]
+    let base =
+      output + controlled + ["--backend", "coreaudio", "--capture-format", "wav-v1"]
     for selection in [
       [], ["--mode", "application", "--pid", "123", "--application-identity", json],
     ] {

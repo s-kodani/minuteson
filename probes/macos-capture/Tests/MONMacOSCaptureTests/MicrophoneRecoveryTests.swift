@@ -351,7 +351,7 @@ final class MicrophoneRecoveryTests: XCTestCase {
       XCTAssertEqual(stats.callbackCount, callbacks)
       XCTAssertEqual(stats.appendFailures, 0)
       XCTAssertNil(stats.clockFailure)
-      XCTAssertNil(raw.snapshot().failure)
+      XCTAssertNil(raw.failureDetail)
       token = try recovery.begin(first)
       try recovery.activate(token)
       XCTAssertFalse(
@@ -363,7 +363,7 @@ final class MicrophoneRecoveryTests: XCTestCase {
     }
     try raw.finish()
     XCTAssertEqual(stats.frames, 42000)
-    XCTAssertTrue(raw.snapshot().producerClosed)
+    XCTAssertTrue(raw.producerClosed)
     // 8 kHz の 42000 フレームは 16 kHz で 84000。拒んだ入力は入らず、再開分は時刻どおりに並ぶ。
     let samples = try storage.savedSamples()
     XCTAssertEqual(samples.count, 132_000)

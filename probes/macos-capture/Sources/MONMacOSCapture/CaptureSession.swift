@@ -132,7 +132,7 @@ enum CaptureSession {
     defer { journalStatus?.removeIfOwned() }
     let segmentCommits = RawSegmentCommitWorker()
     let liveWav: LiveWavSession?
-    if options.writesWav && options.publishesInputStatus {
+    if options.publishesInputStatus {
       guard let recordingStarted = PCMInputLevel.nowNanoseconds() else {
         throw ProbeError.capture("録音開始時刻を確認できません")
       }
@@ -143,27 +143,27 @@ enum CaptureSession {
       liveWav = nil
     }
     let testMicWav =
-      try options.writesWav && testWindow != nil
+      try testWindow != nil
       ? LiveWavSession(
         output: options.output, owner: options.inputLevelOwner!, commits: segmentCommits,
         fileName: "microphone.wav", onlyLane: 0) : nil
     let testSystemWav =
-      try options.writesWav && testWindow != nil
+      try testWindow != nil
       ? LiveWavSession(
         output: options.output, owner: options.inputLevelOwner!, commits: segmentCommits,
         fileName: "system.wav", onlyLane: 1) : nil
-    let rawMic =
-      options.publishesInputStatus || testMicWav != nil
-      ? try RawRecordingSegments(
-        output: options.output, owner: options.inputLevelOwner!, lane: "microphone",
-        allowsClockRebasing: options.recoversCaptureClock,
-        commits: segmentCommits, wavSession: testMicWav ?? liveWav) : nil
-    let rawSystem =
-      options.publishesInputStatus || testSystemWav != nil
-      ? try RawRecordingSegments(
-        output: options.output, owner: options.inputLevelOwner!, lane: "system",
-        allowsClockRebasing: options.recoversCaptureClock,
-        commits: segmentCommits, wavSession: testSystemWav ?? liveWav) : nil
+    // 製品の録音と 5 秒テストは共通 WAV へ保存する。`--duration` の計測は共通 WAV を持たず、
+    // 入力ごとの連続 CAF へ保存する。
+    func segments(_ lane: String, _ wav: LiveWavSession?) throws -> RawRecordingSegments? {
+      try wav.map {
+        try RawRecordingSegments(
+          owner: options.inputLevelOwner!, lane: lane,
+          allowsClockRebasing: options.recoversCaptureClock, commits: segmentCommits,
+          wavSession: $0)
+      }
+    }
+    let rawMic = try segments("microphone", testMicWav ?? liveWav)
+    let rawSystem = try segments("system", testSystemWav ?? liveWav)
     let trackExtension = options.writesWav ? "wav" : "caf"
     let systemStopRequest = options.output.appendingPathComponent("stop.request")
     let systemParentPID = options.parentPID
@@ -176,7 +176,8 @@ enum CaptureSession {
           && !parentHasExited(systemParentPID))
     }
     let mic = MicrophoneRecorder(
-      outputURL: options.output.appendingPathComponent("microphone." + trackExtension),
+      writer: rawMic
+        ?? ContinuousMicrophoneFile(options.output.appendingPathComponent("microphone.caf")),
       clock: clock,
       microphoneUID: options.microphoneUID,
       applicationIdentity: options.applicationIdentity,
@@ -184,21 +185,23 @@ enum CaptureSession {
       levelsEnabled: options.inputLevelOwner != nil,
       testWindow: testWindow, retries: options.recoversInputs,
       inputEventObserver: inputEvents?.observer(.microphone),
-      rawSegments: rawMic,
       mayContinue: { stopMonitor.mayContinue() },
       // 機器一覧と権限は、HAL の変更通知と 1 秒の heartbeat で更新する（100 ms ごとに TCC を読まない）。
       devices: { try InputDeviceCatalog.shared.devices() },
       heartbeatPermission: { InputDeviceCatalog.shared.permission() })
+    let systemWriter: any SystemTrackWriter =
+      rawSystem.map(SystemPCMWriter.init)
+      ?? ContinuousSystemFile(options.output.appendingPathComponent("system.caf"))
     let system = SystemAudioRecorder(
-      outputURL: options.output.appendingPathComponent("system." + trackExtension), clock: clock,
+      writer: systemWriter, clock: clock,
       levelsEnabled: options.inputLevelOwner != nil, testWindow: testWindow,
       retries: options.recoversInputs, backend: options.backend,
       mayContinue: { stopMonitor.mayContinue() },
-      inputEventObserver: inputEvents?.observer(.system), rawSegments: rawSystem,
-      processFamily: processFamily)
+      inputEventObserver: inputEvents?.observer(.system), processFamily: processFamily)
+    // 単独のタップの計測（`--duration` と `--pid`）だけが使う。
     let tap = CoreAudioTapRecorder(
-      outputURL: options.output.appendingPathComponent("system." + trackExtension), clock: clock,
-      levelsEnabled: options.inputLevelOwner != nil, rawSegments: rawSystem)
+      outputURL: options.output.appendingPathComponent("system.caf"),
+      levelsEnabled: options.inputLevelOwner != nil)
     var telemetry: CaptureTelemetryPublisher?
     let journalPublisher = GatedPublisher<InputJournalPersistence>()
     defer { telemetry?.stop() }
@@ -413,10 +416,8 @@ enum CaptureSession {
       telemetry?.stop()
       testWindow?.finish(at: PCMInputLevel.nowNanoseconds())
       let systemClosure = try await stopInputs(microphone: mic) {
-        if options.publishesInputStatus {
-          return options.usesStandaloneTapProbe
-            ? try tap.stopRecording() : try await system.stopRecording()
-        }
+        // 製品の録音は単独のタップを使わない（`--capture-format` が拒否する）。
+        if options.publishesInputStatus { return try await system.stopRecording() }
         if options.usesStandaloneTapProbe { try tap.stop() } else { try await system.stop() }
         return nil
       }
@@ -466,15 +467,9 @@ enum CaptureSession {
           try verifyRecordedCAF(
             options.output.appendingPathComponent("system.caf"), expected: systemStats)
         }
-        if let clock {
-          if options.publishesInputStatus {
-            try manifest.finalizeStoppedClock(
-              clock, microphoneClosure: mic.captureClosure, systemClosure: systemClosure)
-          } else if let testWindow {
-            try manifest.finalizeTestClock(clock, window: testWindow)
-          } else {
-            try manifest.finalizeClock(clock)
-          }
+        // ここへ来るのは 5 秒テストと、時計を持たない `--duration` の計測。
+        if let clock, let testWindow {
+          try manifest.finalizeTestClock(clock, window: testWindow)
         }
       }
       try testMicWav?.finish()

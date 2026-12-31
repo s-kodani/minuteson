@@ -360,8 +360,6 @@ struct CaptureTrackTiming {
   private var previousCaptureEnd: Int64?
   private var sourceEpoch: UInt64?
   var firstCaptureNanoseconds: Int64? { map.firstCaptureNanoseconds }
-  var needsSegmentRollover: Bool { map.needsSegmentRollover }
-  func finalizedEndpoints() throws -> [CapturedClockEndpoints] { try map.finalizedEndpoints() }
 
   init(sampleRate: Double, maximumSegments: Int = 1024) throws {
     guard sampleRate.isFinite, sampleRate.rounded() == sampleRate,
@@ -431,30 +429,5 @@ struct CaptureTrackTiming {
       throw ProbeError.capture("capture clock does not cover every saved frame")
     }
     return try map.finish(originNanoseconds: originNanoseconds)
-  }
-
-  /// Check the next callback using the same source/epoch/gap rules as ordinary
-  /// capture. Its measured start seals a continuous boundary; a real hole keeps
-  /// the old nominal end. This does not append the new PCM to the old segment.
-  mutating func finishBeforeNext(
-    frames: Int64, observation: CaptureClockObservation, sourceFrame: Int64?,
-    sourceEpoch epoch: UInt64, originNanoseconds: Int64, expectedFrames: Int64
-  ) throws -> [CapturedClockSegment] {
-    guard map.frames == expectedFrames, case .timestamp(let start) = observation,
-      let previousCaptureEnd
-    else { throw ProbeError.capture("raw segment boundary lacks saved capture evidence") }
-    var validated = self
-    try validated.recordSaved(
-      frames: frames, observation: observation, sourceFrame: sourceFrame, sourceEpoch: epoch)
-    let gap: Bool
-    if let sourceEpoch, sourceEpoch != epoch {
-      gap = start > previousCaptureEnd
-    } else if let previousSourceEnd, let sourceFrame {
-      gap = sourceFrame > previousSourceEnd
-    } else {
-      gap = start > previousCaptureEnd && start - previousCaptureEnd > map.maximumErrorNanoseconds
-    }
-    return try map.finish(
-      originNanoseconds: originNanoseconds, measuredEndNanoseconds: gap ? nil : start)
   }
 }

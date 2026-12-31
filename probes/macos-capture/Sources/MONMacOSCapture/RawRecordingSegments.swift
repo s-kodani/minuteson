@@ -1,20 +1,7 @@
 import AVFoundation
 import CoreMedia
-import CryptoKit
-import Darwin
 import Foundation
 import MONCaptureCore
-
-struct RawSegmentStatus: Encodable {
-  let schemaVersion = 2
-  let ownerId: String
-  let lane: String
-  let sealedSegments: Int
-  let sealedFrames: Int64
-  let lastEntrySHA256: String?
-  let producerClosed: Bool
-  let failure: String?
-}
 
 /// 750 ms 以上受け付けていない入力について、録音側が確かめた状況。
 /// 変換器は、切断や形式の変更でない限り作り直さない。
@@ -44,27 +31,10 @@ struct SilenceFillDiagnostics: Encodable, Equatable {
   var lateOverlapFrames: Int64 = 0
 }
 
-/// Immutable, independently readable raw CAFs plus an fsynced prefix pointer.
-/// Audio callbacks only enqueue bounded copies. A segment is advertised after
-/// its PCM, measured clock boundary and hash have all been durably stored.
-/// This is raw recovery evidence, NOT a successful acquisition closure or the
-/// final FLAC manifest. Never infer a missing tail or insert silence from it.
+/// 1 つの入力を 16 kHz に変換し、共通の WAV（`LiveWavSession`）へ渡す。
+/// Audio callbacks only enqueue bounded copies; one serial queue converts them in
+/// admission order. Never infer a missing tail or insert silence from a failure.
 final class RawRecordingSegments: @unchecked Sendable {
-  // Tests may inject storage faults; native defaults always write and sync (F_FULLFSYNC).
-  // No command-line or application setting can disable durability.
-  struct StorageIO: Sendable {
-    var write: @Sendable (Data, Int32) throws -> Void = {
-      try RawRecordingSegments.write($0, to: $1)
-    }
-    var synchronize: @Sendable (Int32) throws -> Void = {
-      try DurableSync.sync($0)
-    }
-  }
-  static let maximumSegments = CaptureCore.maximumSegments
-  // Bound both affine maps and nanosecond witnesses within the 65KiB entry.
-  static let maximumClockSegments = 128
-  static let maximumPendingBytes = CaptureCore.maximumPendingBytes
-  static let maximumPendingNanoseconds = CaptureCore.maximumPendingNanoseconds
   private struct Payload: @unchecked Sendable {
     let buffer: AVAudioPCMBuffer
     let observation: CaptureClockObservation
@@ -75,56 +45,8 @@ final class RawRecordingSegments: @unchecked Sendable {
     let sequence: UInt64
     let continuesQuiet: Bool
   }
-  private struct Entry: Encodable {
-    let schemaVersion = 3
-    let sampleEncoding = "pcm16"
-    let ownerId: String
-    let lane: String
-    let sequence: Int
-    let audioName: String
-    let sourceFrameStart: Int64
-    let frames: Int64
-    let sampleRate: Int64
-    let channels: Int
-    let captureOriginNanoseconds: Int64
-    let clockSegments: [CapturedClockSegment]
-    let clockNanoseconds: [CapturedClockEndpoints]
-    let audioBytes: Int64
-    let audioSHA256: String
-    let previousEntrySHA256: String?
-  }
-  private final class Active {
-    let origin: Int64
-    var pcm: Data
-    var frames: Int64 = 0
-    var acquiredNanoseconds: Int64 = 0
-    var timing: CaptureTrackTiming
-    init(origin: Int64, timing: CaptureTrackTiming) throws {
-      self.origin = origin
-      self.timing = timing
-      pcm = try VoicePCM.header(frames: 0)
-      pcm.reserveCapacity(128_068)
-    }
-  }
-  private struct SegmentJob: @unchecked Sendable {
-    let sequence: Int
-    let frameStart: Int64
-    let frames: Int64
-    let pcm: Data
-    let acquiredNanoseconds: Int64
-    let priorHash: String?
-    let audioSHA256: String
-    let entry: Data
-    let nextPrefix: CaptureRawPrefix
-    let tip: Data
-  }
   private struct SourceCredit {
-    // A native packet remains charged until the durable segment containing
-    // its last normalized frame commits. This includes the converter's halo
-    // and avoids rounding an upsampled packet into an early budget release.
-    let frameEnd: Int64
     /// 変換器が出力した範囲の終わりがここへ届いたとき、この入力の最後の出力まで渡し終えている。
-    /// 無音の出力は渡されず出力の通し番号が保存フレーム数とずれるため、WAV ではこちらで解放する。
     let captureEnd: Int64
     let nanoseconds: Int64
   }
@@ -134,11 +56,8 @@ final class RawRecordingSegments: @unchecked Sendable {
 
   private let owner: String
   private let lane: String
-  private let directory: Int32
-  private let pointer: InputEventJournalFile?
-  private let wavSession: LiveWavSession?
+  private let wavSession: LiveWavSession
   private let beforeAppend: @Sendable () -> Void
-  private let storageIO: StorageIO
   private let maximumTotalClockSegments: Int
   private let commits: RawSegmentCommitWorker
   private let queue = CaptureQueue.make(
@@ -153,16 +72,8 @@ final class RawRecordingSegments: @unchecked Sendable {
   // was already accepted. Storage/normalization poison remains separate.
   private var admissionFailure: String?
   private var failure: String?
-  // A later normalization error cannot revoke already-prevalidated jobs.
-  // Only an actual durable-commit failure poisons that ordered job stream.
-  private var commitPoison = false
   private var closed = false
-  private var prefix = CaptureRawPrefix()
-  private var sealedCount: Int { prefix.segments }
-  private var sealedFrames: Int64 { prefix.frames }
-  private var previousHash: String? { prefix.hash }
   // Only accessed by the normalization queue, including its finish barrier.
-  private var active: Active?
   private var converter: VoicePCM?
   private var converterEpoch: UInt64?
   private var sourceEnd: Int64?
@@ -171,9 +82,6 @@ final class RawRecordingSegments: @unchecked Sendable {
   private var normalizedFrames: Int64 = 0
   private let allowsClockRebasing: Bool
   private var alignment = CapturePCMAlignment()
-  private var plannedPrefix = CaptureRawPrefix()
-  private var converterInputFrames: Int64 = 0
-  private var converterOutputBase: Int64 = 0
   private var sourceCredits: [SourceCredit] = []
   // Admission owns the last source counter; the serial normalizer must never
   // discover malformed source data after it has mutated converter state.
@@ -202,7 +110,6 @@ final class RawRecordingSegments: @unchecked Sendable {
   var outputGeneration: UInt64 { queue.sync { outputEpoch } }
 
   /// Snapshot contains normalized 16kHz frames, never native acquisition frames.
-  /// Only rawSegments.sealedFrames describes the durable prefix while recording.
   func applyingSavedAudio(to original: TrackStats) -> TrackStats {
     lock.withLock {
       var result = original
@@ -213,29 +120,21 @@ final class RawRecordingSegments: @unchecked Sendable {
       result.clockSegments = nil
       result.clockAlignment = compactStats.clockAlignment
       result.auxiliaryClockFailure = compactStats.clockFailure
-      result.rawSegments = RawSegmentStatus(
-        ownerId: owner, lane: lane, sealedSegments: sealedCount,
-        sealedFrames: sealedFrames, lastEntrySHA256: previousHash, producerClosed: closed,
-        failure: failure ?? admissionFailure)
-      if let wavSession {
-        result.rawSegments = nil
-        if let detail = failure ?? admissionFailure ?? wavSession.failureDetail {
-          result.appendFailures = max(1, result.appendFailures)
-          result.captureFailureDetail = detail
-        }
+      if let detail = failure ?? admissionFailure ?? wavSession.failureDetail {
+        result.appendFailures = max(1, result.appendFailures)
+        result.captureFailureDetail = detail
       }
       return result
     }
   }
 
   init(
-    output: URL, owner: String, lane: String,
-    beforeAppend: @escaping @Sendable () -> Void = {}, storageIO: StorageIO = StorageIO(),
-    tipStorageIO: InputEventJournalFile.StorageIO = InputEventJournalFile.StorageIO(),
+    owner: String, lane: String,
+    beforeAppend: @escaping @Sendable () -> Void = {},
     maximumTotalClockSegments: Int = CapturedClockMap.maximumTrackSegments,
     allowsClockRebasing: Bool = false,
     commits: RawSegmentCommitWorker = RawSegmentCommitWorker(),
-    wavSession: LiveWavSession? = nil
+    wavSession: LiveWavSession
   ) throws {
     guard InputLevelReport.validOwner(owner), ["microphone", "system"].contains(lane),
       (1...CapturedClockMap.maximumTrackSegments).contains(maximumTotalClockSegments)
@@ -244,43 +143,17 @@ final class RawRecordingSegments: @unchecked Sendable {
     }
     self.owner = owner
     self.lane = lane
+    self.wavSession = wavSession
     self.beforeAppend = beforeAppend
-    self.storageIO = storageIO
     self.maximumTotalClockSegments = maximumTotalClockSegments
     self.allowsClockRebasing = allowsClockRebasing
     self.commits = commits
-    self.wavSession = wavSession
-    directory = try InputEventJournalFile.pin(output)
-    do {
-      if wavSession == nil {
-        let data = try CaptureRawPrefix().tip(owner: owner, lane: lane, closed: false)
-        pointer = try InputEventJournalFile(
-          output: output, initial: data, leaf: lane == "microphone" ? .rawMicrophone : .rawSystem,
-          storageIO: tipStorageIO)
-      } else {
-        pointer = nil
-      }
-    } catch {
-      close(directory)
-      if let posix = error as? POSIXError, [.ENOSPC, .EDQUOT, .EIO].contains(posix.code) {
-        let code = Self.storageFailure(error, fallback: "raw_segment_write_or_sync_failed")
-        throw ProbeError.capture(CaptureFailureGuide.message(code))
-      }
-      throw error
-    }
-  }
-  deinit {
-    close(directory)
   }
 
-  func snapshot() -> RawSegmentStatus {
-    lock.withLock {
-      RawSegmentStatus(
-        ownerId: owner, lane: lane, sealedSegments: sealedCount, sealedFrames: sealedFrames,
-        lastEntrySHA256: previousHash, producerClosed: closed,
-        failure: failure ?? admissionFailure ?? wavSession?.failureDetail)
-    }
+  var failureDetail: String? {
+    lock.withLock { failure ?? admissionFailure ?? wavSession.failureDetail }
   }
+  var producerClosed: Bool { lock.withLock { closed } }
 
   func enqueue(
     _ sample: CMSampleBuffer, observation: CaptureClockObservation?, sourceEpoch: UInt64,
@@ -342,7 +215,7 @@ final class RawRecordingSegments: @unchecked Sendable {
           bytes: pendingBytes, nanoseconds: pendingNanoseconds,
           packets: pendingPackets, nextBytes: bytes, nextNanoseconds: duration)
       else {
-        if wavSession?.recoversCapacity == true {
+        if wavSession.recoversCapacity {
           mon_capture_pressure(
             0, lane == "microphone" ? 0 : 1, timestamp, timestamp + duration, UInt64(frames))
           throw CaptureInputFault.acquisitionOverload
@@ -352,7 +225,7 @@ final class RawRecordingSegments: @unchecked Sendable {
         throw ProbeError.capture("raw segment writer exceeded its admission capacity")
       }
       guard commits.reserveAcquired(lane: lane, nanoseconds: duration) else {
-        if wavSession?.recoversCapacity == true {
+        if wavSession.recoversCapacity {
           refusedThrough = max(refusedThrough ?? 0, timestamp + duration)
           mon_capture_pressure(
             1, lane == "microphone" ? 0 : 1, timestamp, timestamp + duration, UInt64(frames))
@@ -401,9 +274,7 @@ final class RawRecordingSegments: @unchecked Sendable {
           do { try appendSource(payload) } catch {
             FileHandle.standardError.write(Data("mon_capture_compact_save: \(error)\n".utf8))
             lock.withLock {
-              if failure == nil {
-                failure = Self.storageFailure(error, fallback: "raw_segment_write_or_sync_failed")
-              }
+              if failure == nil { failure = "raw_segment_write_or_sync_failed" }
             }
           }
         }
@@ -426,8 +297,7 @@ final class RawRecordingSegments: @unchecked Sendable {
     }
   }
 
-  /// Non-callback inspection barrier. It does not seal an incomplete raw CAF,
-  /// declare successful acquisition or advertise PCM without a synced entry.
+  /// Non-callback inspection barrier. It does not declare successful acquisition.
   func drainAcceptedPCM() throws {
     queue.sync {}
     commits.drain(lane: lane)
@@ -435,7 +305,7 @@ final class RawRecordingSegments: @unchecked Sendable {
   }
 
   /// Also used by fault tests to prove normalization progresses independently
-  /// of a blocked durable commit, without publishing buffered audio.
+  /// of blocked storage, without publishing buffered audio.
   func drainNormalization() throws {
     queue.sync {}
     try requireHealthy()
@@ -449,8 +319,7 @@ final class RawRecordingSegments: @unchecked Sendable {
   /// 時刻を進める観測を並べた場合に true を返す。
   @discardableResult
   func observeUnreceived(at now: Int64, evidence: UnreceivedEvidence = .absent) -> Bool {
-    guard let wavSession else { return false }
-    return lock.withLock {
+    lock.withLock {
       guard accepting, failure == nil, admissionFailure == nil, !unreceivedObservationQueued,
         lastAdmissionNanoseconds.map({ now - $0 > CaptureCore.inputStallNanoseconds }) ?? true
       else { return false }
@@ -542,24 +411,19 @@ final class RawRecordingSegments: @unchecked Sendable {
   }
 
   /// Control owner only, after native callbacks have quiesced. Preserve the
-  /// valid filter tail and partial segment without closing the recording lane.
+  /// valid filter tail without closing the recording lane.
   func retireSource() throws {
     do {
       try queue.sync {
         try requireHealthy()
         try rebuildConverter()
-        // Keep the partial assembler: a short intermediate receipt cannot be
-        // extended by the Rust reader. The next binding continues this bounded
-        // four-second segment with a new clock map; final stop seals its tail.
         guard sourceCredits.isEmpty else {
           throw ProbeError.capture("retired source retained unmatched acquisition credits")
         }
       }
     } catch {
       lock.withLock {
-        if failure == nil {
-          failure = Self.storageFailure(error, fallback: "raw_segment_write_or_sync_failed")
-        }
+        if failure == nil { failure = "raw_segment_write_or_sync_failed" }
       }
       throw error
     }
@@ -570,11 +434,11 @@ final class RawRecordingSegments: @unchecked Sendable {
     {
       throw ProbeError.capture(CaptureFailureGuide.message(failure))
     }
-    try wavSession?.requireHealthy()
+    try wavSession.requireHealthy()
   }
 
-  /// Called after native callbacks drain. Normalization and durable commits
-  /// have distinct barriers; neither a queued job nor an in-memory tail is a receipt.
+  /// Called after native callbacks drain. The shared WAV owns durable storage
+  /// and its own completion barrier.
   func finish() throws {
     finishLock.lock()
     defer { finishLock.unlock() }
@@ -587,73 +451,28 @@ final class RawRecordingSegments: @unchecked Sendable {
           try appendCompact(pcm, start: start, end: end)
         }
         converter = nil
-        if let wavSession {
-          guard sourceCredits.isEmpty else {
-            throw ProbeError.capture("WAV conversion retained unmatched acquisition credits")
-          }
-          reportSilenceFill()
-          try wavSession.closeLane(lane)
-          lock.withLock { closed = true }
-          return
-        }
-        if let active {
-          let maps = try active.timing.finish(
-            originNanoseconds: active.origin, expectedFrames: active.frames)
-          try seal(active, maps: maps)
-        }
         guard sourceCredits.isEmpty else {
-          throw ProbeError.capture("compact conversion retained unmatched acquisition credits")
+          throw ProbeError.capture("WAV conversion retained unmatched acquisition credits")
         }
+        reportSilenceFill()
+        try wavSession.closeLane(lane)
+        lock.withLock { closed = true }
       }
-      if wavSession != nil { return }
-      commits.drain(lane: lane)
-      // Accepted audio has been rescued, but refused acquisition must remain a
-      // failed, unclosed producer rather than becoming a successful recording.
-      try requireHealthy()
-      if lock.withLock({ closed }) { return }
-      try commits.beginControl()
-      commits.submit(lane: lane, bytes: RawSegmentCommitWorker.controlReserveBytes) { [self] in
-        guard lock.withLock({ failure == nil }) else { return }
-        do {
-          try pointer?.replace(try tip(producerClosed: true))
-          lock.withLock { closed = true }
-        } catch {
-          lock.withLock {
-            commitPoison = true
-            if failure == nil {
-              failure = Self.storageFailure(error, fallback: "raw_segment_final_sync_failed")
-            }
-          }
-        }
-      }
-      commits.drain(lane: lane)
-      try requireHealthy()
     } catch {
-      // Drain admitted commits before returning: the caller may release the
-      // pinned directory after this method fails.
+      // Drain admitted commits before returning.
       commits.drain(lane: lane)
-      let code = Self.storageFailure(error, fallback: "raw_segment_final_sync_failed")
-      lock.withLock { if failure == nil && admissionFailure == nil { failure = code } }
+      lock.withLock {
+        if failure == nil && admissionFailure == nil { failure = "raw_segment_final_sync_failed" }
+      }
       throw error
     }
   }
 
-  /// Each committed segment was read back and verified before its receipt.
-  /// Do not require or reconstruct a redundant continuous CAF on normal stop.
   func verifyClosed(expected: TrackStats) throws {
     try requireHealthy()
-    if wavSession != nil {
-      guard lock.withLock({ closed && compactStats.frames == expected.frames }),
-        expected.frames == 0 || (expected.sampleRate == 16000 && expected.channels == 1)
-      else { throw ProbeError.capture("WAV normalized input differs from capture statistics") }
-      return
-    }
-    let valid = lock.withLock {
-      closed && prefix.frames == expected.frames && compactStats.frames == expected.frames
-        && (expected.frames == 0 || (expected.sampleRate == 16000 && expected.channels == 1))
-    }
-    guard valid else { throw ProbeError.capture("recorded raw prefix differs from saved audio") }
-    try pointer?.verifyCurrent(try tip(producerClosed: true))
+    guard lock.withLock({ closed && compactStats.frames == expected.frames }),
+      expected.frames == 0 || (expected.sampleRate == 16000 && expected.channels == 1)
+    else { throw ProbeError.capture("WAV normalized input differs from capture statistics") }
   }
 
   private func appendSource(_ payload: Payload) throws {
@@ -734,9 +553,9 @@ final class RawRecordingSegments: @unchecked Sendable {
       try rebuildConverter()
     } else if let converter, gap {
       // 届かなかった区間は、無音を入れて変換器を続ける。無音だけで決まる出力は渡されないため、
-      // その時間は欠落として記録され、無音とは記録されない。WAV でない保存は従来どおり作り直す。
+      // その時間は欠落として記録され、無音とは記録されない。
       let filled: Bool
-      if wavSession != nil, let end = sourceCaptureEnd, start > end {
+      if let end = sourceCaptureEnd, start > end {
         let missing = ((start - end) * Int64(rate) + 500_000_000) / 1_000_000_000
         filled = missing >= 1 && missing <= converter.maximumSilenceFrames
         if filled {
@@ -750,28 +569,19 @@ final class RawRecordingSegments: @unchecked Sendable {
           }
         }
       } else {
-        filled = wavSession != nil && sourceCaptureEnd.map({ start <= $0 }) == true
+        filled = sourceCaptureEnd.map({ start <= $0 }) == true
       }
       if !filled { try rebuildConverter() }
     }
     // 直前の入力の出力を渡し終えてから、この入力の条件を次の出力に適用する。
     if !payload.continuesQuiet { quietBlocked = true }
-    if converter == nil {
-      converter = try VoicePCM(rate: rate, channels: channels)
-      converterInputFrames = 0
-      converterOutputBase =
-        wavSession == nil ? lock.withLock { compactStats.frames } : normalizedFrames
-    }
+    if converter == nil { converter = try VoicePCM(rate: rate, channels: channels) }
     let mapped =
       try allowsClockRebasing
       ? alignment.map(
         start: observedStart, duration: duration, frames: frames, sourceEpoch: payload.sourceEpoch,
         emittedThrough: compactCaptureEnd) : (start: start, end: nominalEnd)
-    converterInputFrames += frames
-    let target = (converterInputFrames * 16_000 + Int64(rate) - 1) / Int64(rate)
-    sourceCredits.append(
-      SourceCredit(
-        frameEnd: converterOutputBase + target, captureEnd: mapped.end, nanoseconds: credit))
+    sourceCredits.append(SourceCredit(captureEnd: mapped.end, nanoseconds: credit))
     converterEpoch = payload.sourceEpoch
     sourceEnd = sourceFrame.map { $0 + frames }
     sourceCaptureEnd = mapped.end
@@ -785,291 +595,38 @@ final class RawRecordingSegments: @unchecked Sendable {
   private func appendCompact(_ pcm: [Int16], start: Int64, end: Int64) throws {
     guard !pcm.isEmpty else { return }
     let frames = Int64(pcm.count)
-    if let wavSession {
-      let normalized = normalizedFrames + frames
-      // 無音の出力は渡されないため、通し番号ではなく出力した範囲の終わりで解放する。
-      let released = { (credit: SourceCredit) in
-        credit.captureEnd <= end + Self.creditSlackNanoseconds
-      }
-      let acquired = sourceCredits.prefix(while: released)
-        .reduce(Int64(0)) { $0 + $1.nanoseconds }
-      let outcome = try wavSession.append(
-        lane: lane, epoch: outputEpoch, pcm: pcm, start: start, end: end,
-        acquiredNanoseconds: acquired, continuesQuiet: !quietBlocked)
-      quietBlocked = false
-      lock.withLock {
-        compactStats.sampleRate = 16000
-        compactStats.channels = 1
-        // The shared mixer validates PCM order and timestamps. This separate
-        // whole-track map serves diagnostics only and must not revoke audio.
-        if compactStats.clockFailure == nil, let keptFrom = outcome.keptFrom {
-          do {
-            if compactStats.timing == nil {
-              compactStats.timing = try CaptureTrackTiming(
-                sampleRate: 16000, maximumSegments: maximumTotalClockSegments)
-            }
-            try compactStats.timing?.recordSaved(
-              frames: frames - Int64(outcome.discarded), observation: .timestamp(keptFrom),
-              sourceFrame: nil,
-              sourceEpoch: outputEpoch, captureEndNanoseconds: end)
-          } catch { compactStats.clockFailure = String(describing: error) }
-        }
-        compactStats.frames += frames - Int64(outcome.discarded)
-      }
-      if outcome.keptFrom != nil { compactCaptureEnd = end }
-      normalizedFrames = normalized
-      while let first = sourceCredits.first, released(first) { sourceCredits.removeFirst() }
-      return
+    let normalized = normalizedFrames + frames
+    // 無音の出力は渡されないため、通し番号ではなく出力した範囲の終わりで解放する。
+    let released = { (credit: SourceCredit) in
+      credit.captureEnd <= end + Self.creditSlackNanoseconds
     }
-    if let active,
-      active.frames + frames > CaptureCore.checkpointFrames || active.timing.needsSegmentRollover
-    {
-      let maps = try active.timing.finishBeforeNext(
-        frames: frames, observation: .timestamp(start),
-        sourceFrame: nil, sourceEpoch: outputEpoch, originNanoseconds: active.origin,
-        expectedFrames: active.frames)
-      try seal(active, maps: maps)
-    }
-    if active == nil {
-      try commits.beginSegment()
-      active = try Active(
-        origin: start,
-        timing: CaptureTrackTiming(sampleRate: 16000, maximumSegments: Self.maximumClockSegments))
-    }
-    guard let active else { throw ProbeError.capture("compact raw writer unavailable") }
-    var timing = active.timing
-    try timing.recordSaved(
-      frames: frames, observation: .timestamp(start), sourceFrame: nil,
-      sourceEpoch: outputEpoch, captureEndNanoseconds: end)
-    try commits.validateSegmentBytes(current: active.pcm.count, next: pcm.count * 2)
-    pcm.withUnsafeBytes { active.pcm.append(contentsOf: $0) }
-    active.frames += frames
-    active.timing = timing
-    try lock.withLock {
+    let acquired = sourceCredits.prefix(while: released)
+      .reduce(Int64(0)) { $0 + $1.nanoseconds }
+    let outcome = try wavSession.append(
+      lane: lane, epoch: outputEpoch, pcm: pcm, start: start, end: end,
+      acquiredNanoseconds: acquired, continuesQuiet: !quietBlocked)
+    quietBlocked = false
+    lock.withLock {
       compactStats.sampleRate = 16000
       compactStats.channels = 1
-      if compactStats.timing == nil {
-        compactStats.timing = try CaptureTrackTiming(
-          sampleRate: 16000, maximumSegments: maximumTotalClockSegments)
-      }
-      try compactStats.timing?.recordSaved(
-        frames: frames, observation: .timestamp(start), sourceFrame: nil,
-        sourceEpoch: outputEpoch, captureEndNanoseconds: end)
-      compactStats.frames += frames
-    }
-    compactCaptureEnd = end
-    let savedFrames = lock.withLock { compactStats.frames }
-    while let first = sourceCredits.first, first.frameEnd <= savedFrames {
-      active.acquiredNanoseconds += first.nanoseconds
-      sourceCredits.removeFirst()
-    }
-  }
-
-  private func seal(_ segment: Active, maps: [CapturedClockSegment]) throws {
-    guard plannedPrefix.clockMaps <= maximumTotalClockSegments - maps.count,
-      plannedPrefix.segments < Self.maximumSegments
-    else { throw ProbeError.capture("raw segment total clock or segment capacity exceeded") }
-    segment.pcm.replaceSubrange(0..<68, with: try VoicePCM.header(frames: segment.frames))
-    let sequence = plannedPrefix.segments + 1
-    let name = String(format: "raw-%@-%08d.caf", lane, sequence)
-    let audioSHA256 = Self.hex(SHA256.hash(data: segment.pcm))
-    let entry = try Self.encode(
-      Entry(
-        ownerId: owner, lane: lane, sequence: sequence, audioName: name,
-        sourceFrameStart: plannedPrefix.frames, frames: segment.frames, sampleRate: 16000,
-        channels: 1, captureOriginNanoseconds: segment.origin, clockSegments: maps,
-        clockNanoseconds: segment.timing.finalizedEndpoints(),
-        audioBytes: Int64(segment.pcm.count), audioSHA256: audioSHA256,
-        previousEntrySHA256: plannedPrefix.hash))
-    // Admission is a pure bounded plan. The durable worker must never discover
-    // an over-capacity receipt only after writing its audio.
-    let plan = try plannedPrefix.prepare(entry)
-    let job = SegmentJob(
-      sequence: sequence, frameStart: plannedPrefix.frames,
-      frames: segment.frames, pcm: segment.pcm, acquiredNanoseconds: segment.acquiredNanoseconds,
-      priorHash: plannedPrefix.hash, audioSHA256: audioSHA256, entry: entry,
-      nextPrefix: plan.prefix, tip: plan.tip)
-    plannedPrefix = plan.prefix
-    active = nil
-    commits.submit(lane: lane, bytes: RawSegmentCommitWorker.segmentReserveBytes) { [self] in
-      guard lock.withLock({ !commitPoison }) else { return }
-      do {
-        try commit(job)
-        commits.releaseAcquired(lane: lane, nanoseconds: job.acquiredNanoseconds)
-      } catch {
-        lock.withLock {
-          commitPoison = true
-          if failure == nil {
-            failure = Self.storageFailure(error, fallback: "raw_segment_write_or_sync_failed")
+      // The shared mixer validates PCM order and timestamps. This separate
+      // whole-track map serves diagnostics only and must not revoke audio.
+      if compactStats.clockFailure == nil, let keptFrom = outcome.keptFrom {
+        do {
+          if compactStats.timing == nil {
+            compactStats.timing = try CaptureTrackTiming(
+              sampleRate: 16000, maximumSegments: maximumTotalClockSegments)
           }
-        }
+          try compactStats.timing?.recordSaved(
+            frames: frames - Int64(outcome.discarded), observation: .timestamp(keptFrom),
+            sourceFrame: nil,
+            sourceEpoch: outputEpoch, captureEndNanoseconds: end)
+        } catch { compactStats.clockFailure = String(describing: error) }
       }
+      compactStats.frames += frames - Int64(outcome.discarded)
     }
-  }
-
-  private func commit(_ segment: SegmentJob) throws {
-    guard
-      lock.withLock({
-        sealedCount + 1 == segment.sequence && sealedFrames == segment.frameStart
-          && previousHash == segment.priorHash
-      })
-    else { throw ProbeError.capture("raw segment commit order changed") }
-    let name = String(format: "raw-%@-%08d.caf", lane, segment.sequence)
-    let audio = try create(name)
-    defer { close(audio) }
-    var audioIdentity = stat()
-    guard fstat(audio, &audioIdentity) == 0 else {
-      throw ProbeError.capture("raw segment identity is unavailable")
-    }
-    let header = try VoicePCM.header(frames: segment.frames)
-    try storageIO.write(segment.pcm, audio)
-    let size = Int64(header.count) + segment.frames * 2
-    try require(audio, name: name, identity: audioIdentity, size: size)
-    try storageIO.synchronize(audio)
-    guard lseek(audio, 0, SEEK_SET) == 0 else {
-      throw ProbeError.capture("raw segment sync failed")
-    }
-    var frozen = stat()
-    guard fstat(audio, &frozen) == 0 else {
-      throw ProbeError.capture("raw segment sync identity is unavailable")
-    }
-    // Stream the actual descriptor back, comparing PCM to what was written.
-    // Hashing an arbitrary later pathname is not proof of our captured audio.
-    var whole = SHA256()
-    var pcm = SHA256()
-    var offset: Int64 = 0
-    var block = [UInt8](repeating: 0, count: 128 * 1024)
-    while offset < size {
-      let count = Darwin.read(audio, &block, min(block.count, Int(size - offset)))
-      if count < 0 && errno == EINTR { continue }
-      guard count > 0 else { throw ProbeError.capture("raw segment readback failed") }
-      let bytes = Data(block.prefix(count))
-      whole.update(data: bytes)
-      let pcmStart = max(0, header.count - Int(offset))
-      if pcmStart < count { pcm.update(data: bytes.dropFirst(pcmStart)) }
-      if offset == 0, !bytes.starts(with: header) {
-        throw ProbeError.capture("raw segment finalized header changed")
-      }
-      offset += Int64(count)
-    }
-    guard pcm.finalize() == SHA256.hash(data: segment.pcm.dropFirst(header.count)),
-      Self.hex(whole.finalize()) == segment.audioSHA256
-    else {
-      throw ProbeError.capture("raw segment stored PCM differs from accepted frames")
-    }
-    try require(audio, name: name, identity: audioIdentity, size: size)
-    try requireUnmodified(audio, frozen: frozen)
-    let sequence = segment.sequence
-    let entry = segment.entry
-    let entryName = String(format: "raw-%@-%08d.json", lane, sequence)
-    let descriptor = try create(entryName)
-    defer { close(descriptor) }
-    var identity = stat()
-    guard fstat(descriptor, &identity) == 0 else {
-      throw ProbeError.capture("raw segment entry identity is unavailable")
-    }
-    try storageIO.write(entry, descriptor)
-    try require(descriptor, name: entryName, identity: identity, size: Int64(entry.count))
-    var entryFrozen = stat()
-    guard fstat(descriptor, &entryFrozen) == 0 else {
-      throw ProbeError.capture("raw segment entry identity is unavailable")
-    }
-    try storageIO.synchronize(descriptor)
-    try storageIO.synchronize(directory)
-    guard lseek(descriptor, 0, SEEK_SET) == 0 else {
-      throw ProbeError.capture("raw segment entry seek failed")
-    }
-    var entryRead = [UInt8](repeating: 0, count: entry.count)
-    var readOffset = 0
-    while readOffset < entryRead.count {
-      let remaining = entryRead.count - readOffset
-      let count = entryRead.withUnsafeMutableBytes {
-        Darwin.read(
-          descriptor, $0.baseAddress!.advanced(by: readOffset), remaining)
-      }
-      if count < 0 && errno == EINTR { continue }
-      guard count > 0 else { throw ProbeError.capture("raw segment entry readback failed") }
-      readOffset += count
-    }
-    guard Data(entryRead) == entry else { throw ProbeError.capture("raw segment entry changed") }
-    try requireUnmodified(descriptor, frozen: entryFrozen)
-    try requireUnmodified(audio, frozen: frozen)
-    try pointer?.replace(segment.tip)
-    try require(descriptor, name: entryName, identity: identity, size: Int64(entry.count))
-    try require(audio, name: name, identity: audioIdentity, size: size)
-    try requireUnmodified(descriptor, frozen: entryFrozen)
-    try requireUnmodified(audio, frozen: frozen)
-    lock.withLock {
-      prefix = segment.nextPrefix
-    }
-  }
-
-  private func tip(producerClosed: Bool) throws -> Data {
-    try lock.withLock { try prefix.tip(owner: owner, lane: lane, closed: producerClosed) }
-  }
-  private func create(_ name: String) throws -> Int32 {
-    let descriptor = openat(
-      directory, name, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-    guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-    return descriptor
-  }
-  private func requireUnmodified(_ descriptor: Int32, frozen: stat) throws {
-    var actual = stat()
-    guard fstat(descriptor, &actual) == 0, actual.st_size == frozen.st_size,
-      actual.st_dev == frozen.st_dev, actual.st_ino == frozen.st_ino,
-      actual.st_mtimespec.tv_sec == frozen.st_mtimespec.tv_sec,
-      actual.st_mtimespec.tv_nsec == frozen.st_mtimespec.tv_nsec
-    else { throw ProbeError.capture("raw segment content changed during publication") }
-  }
-  private func require(_ descriptor: Int32, name: String, identity: stat, size: Int64) throws {
-    var actual = stat()
-    var named = stat()
-    guard fstat(descriptor, &actual) == 0,
-      fstatat(directory, name, &named, AT_SYMLINK_NOFOLLOW) == 0,
-      actual.st_mode & S_IFMT == S_IFREG, actual.st_uid == geteuid(), actual.st_nlink == 1,
-      actual.st_mode & 0o077 == 0, actual.st_size == size,
-      actual.st_dev == identity.st_dev, actual.st_ino == identity.st_ino,
-      actual.st_birthtimespec.tv_sec == identity.st_birthtimespec.tv_sec,
-      actual.st_birthtimespec.tv_nsec == identity.st_birthtimespec.tv_nsec,
-      named.st_dev == actual.st_dev, named.st_ino == actual.st_ino,
-      named.st_size == actual.st_size, named.st_nlink == 1,
-      named.st_mtimespec.tv_sec == actual.st_mtimespec.tv_sec,
-      named.st_mtimespec.tv_nsec == actual.st_mtimespec.tv_nsec
-    else { throw ProbeError.capture("raw segment leaf identity or content changed") }
-  }
-  private static func encode<T: Encodable>(_ value: T) throws -> Data {
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.sortedKeys]
-    let data = try encoder.encode(value)
-    guard data.count <= 65 * 1024 else {
-      throw ProbeError.capture("raw segment entry exceeds limit")
-    }
-    return data
-  }
-  private static func hex<D: Sequence>(_ digest: D) -> String where D.Element == UInt8 {
-    digest.map { String(format: "%02x", $0) }.joined()
-  }
-  private static func write(_ data: Data, to descriptor: Int32) throws {
-    try data.withUnsafeBytes { bytes in
-      var offset = 0
-      while offset < data.count {
-        let count = Darwin.write(
-          descriptor, bytes.baseAddress!.advanced(by: offset), data.count - offset)
-        if count < 0 && errno == EINTR { continue }
-        guard count > 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        offset += count
-      }
-    }
-  }
-  private static func storageFailure(_ error: Error, fallback: String) -> String {
-    guard let error = error as? POSIXError else { return fallback }
-    switch error.code {
-    case .ENOSPC, .EDQUOT: return "raw_segment_storage_full"
-    case .EIO: return "raw_segment_storage_io_failed"
-    default: return fallback
-    }
-  }
-  private static func header(rate: Int64, channels: Int, frames: Int64) throws -> Data {
-    try CaptureCore.cafHeader(rate: rate, channels: channels, frames: frames)
+    if outcome.keptFrom != nil { compactCaptureEnd = end }
+    normalizedFrames = normalized
+    while let first = sourceCredits.first, released(first) { sourceCredits.removeFirst() }
   }
 }

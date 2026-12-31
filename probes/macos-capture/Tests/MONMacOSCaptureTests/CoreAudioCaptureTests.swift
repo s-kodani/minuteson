@@ -123,14 +123,14 @@ final class CoreAudioCaptureTests: XCTestCase, @unchecked Sendable {
     let commits = RawSegmentCommitWorker()
     let writer = try LiveWavSession(output: root, owner: owner, commits: commits)
     let raw = try RawRecordingSegments(
-      output: root, owner: owner, lane: "system", commits: commits, wavSession: writer)
+      owner: owner, lane: "system", commits: commits, wavSession: writer)
     let driver = SilentTapDriver()
     let deliveryEntered = DispatchSemaphore(value: 0)
     let releaseDelivery = DispatchSemaphore(value: 0)
     let delivered = DispatchSemaphore(value: 0)
     defer { releaseDelivery.signal() }
     let recorder = SystemAudioRecorder(
-      outputURL: root.appendingPathComponent("system.wav"), clock: try CaptureClockDomain.live(),
+      writer: SystemPCMWriter(raw), clock: try CaptureClockDomain.live(),
       retries: true, backend: "coreaudio",
       factory: { recorder, _ in
         CoreAudioCaptureStream(
@@ -142,7 +142,7 @@ final class CoreAudioCaptureTests: XCTestCase, @unchecked Sendable {
               from: source, sampleBuffer: sample, observation: .timestamp(1_000_000_000))
             delivered.signal()
           }, ended: { source, error in recorder.sourceEnded(source, error: error) })
-      }, rawSegments: raw)
+      })
     try await recorder.start(targetPID: nil)
     for first in stride(from: 0, to: 16000, by: 4000) {
       try writer.append(
@@ -181,14 +181,14 @@ final class CoreAudioCaptureTests: XCTestCase, @unchecked Sendable {
       let raw = storage.raw
       let driver = SilentTapDriver()
       let recorder = SystemAudioRecorder(
-        outputURL: root.appendingPathComponent("system.caf"), clock: try CaptureClockDomain.live(),
+        writer: SystemPCMWriter(raw), clock: try CaptureClockDomain.live(),
         retries: true, backend: "coreaudio",
         factory: { recorder, _ in
           CoreAudioCaptureStream(
             driver: driver,
             deliver: { source, sample in recorder.receive(from: source, sampleBuffer: sample) },
             ended: { source, error in recorder.sourceEnded(source, error: error) })
-        }, rawSegments: raw)
+        })
       try await recorder.start(targetPID: nil)
       XCTAssertEqual(recorder.snapshot().systemRecovery?.state, "connected")
       driver.setStopFailure(failedStop)
@@ -197,7 +197,7 @@ final class CoreAudioCaptureTests: XCTestCase, @unchecked Sendable {
         XCTAssertFalse(failedStop)
         let replay = try await recorder.stopRecording()
         XCTAssertEqual(replay, ending)
-        XCTAssertTrue(raw.snapshot().producerClosed)
+        XCTAssertTrue(raw.producerClosed)
         XCTAssertEqual(try storage.savedSamples(), [])
       } catch {
         XCTAssertTrue(failedStop)
@@ -458,7 +458,7 @@ final class CoreAudioCaptureTests: XCTestCase, @unchecked Sendable {
     let driver = SilentTapDriver()
     let window = try CaptureTestWindow(ownerId: "735027d4-a03e-43d3-830a-21e767dfaf88")
     let recorder = SystemAudioRecorder(
-      outputURL: directory.appendingPathComponent("system.caf"),
+      writer: ContinuousSystemFile(directory.appendingPathComponent("system.caf")),
       clock: try CaptureClockDomain.live(), levelsEnabled: true, testWindow: window,
       backend: "coreaudio",
       factory: { recorder, _ in
@@ -502,7 +502,7 @@ final class CoreAudioCaptureTests: XCTestCase, @unchecked Sendable {
     defer { try? FileManager.default.removeItem(at: directory) }
     let driver = SilentTapDriver()
     let recorder = SystemAudioRecorder(
-      outputURL: directory.appendingPathComponent("system.caf"),
+      writer: ContinuousSystemFile(directory.appendingPathComponent("system.caf")),
       clock: try CaptureClockDomain.live(), backend: "coreaudio",
       factory: { recorder, _ in
         CoreAudioCaptureStream(

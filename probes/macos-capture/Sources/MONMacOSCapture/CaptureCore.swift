@@ -4,7 +4,6 @@ import MONCaptureCore
 
 /// Native wrappers never reproduce policy decisions made by the Rust core.
 enum CaptureCore {
-  static let maximumSegments = Int(mon_capture_limit(1))
   static let maximumEntryBytes = Int(mon_capture_limit(2))
   static let maximumPendingBytes = Int(mon_capture_limit(6))
   static let maximumPendingNanoseconds = Int64(mon_capture_limit(7))
@@ -102,18 +101,6 @@ enum CaptureCore {
     }
     guard valid else { throw ProbeError.usage("invalid M4A audio/chapter track structure") }
   }
-  static func cafHeader(rate: Int64, channels: Int, frames: Int64) throws -> Data {
-    guard rate >= 0, rate <= UInt32.max, channels >= 0, channels <= UInt32.max, frames >= 0 else {
-      throw ProbeError.capture("invalid CAF PCM geometry")
-    }
-    var bytes = [UInt8](repeating: 0, count: 68)
-    let count = bytes.withUnsafeMutableBufferPointer {
-      mon_capture_caf_header(
-        UInt32(rate), UInt32(channels), UInt64(frames), $0.baseAddress, $0.count)
-    }
-    guard count == bytes.count else { throw ProbeError.capture("invalid CAF PCM geometry") }
-    return Data(bytes)
-  }
 }
 
 struct CaptureLifecycle {
@@ -137,53 +124,4 @@ struct CaptureLifecycle {
     return result < 0 ? nil : result == 1
   }
   mutating func stop() { _ = mon_capture_lifecycle(&value, 5) }
-}
-
-struct CaptureRawPrefix {
-  private var value = mon_capture_prefix_empty()
-  init() {}
-  private init(value: MonRawPrefix) { self.value = value }
-  var segments: Int { Int(value.segments) }
-  var frames: Int64 { Int64(value.frames) }
-  var metadataBytes: Int { Int(value.metadata_bytes) }
-  var clockMaps: Int { Int(value.clock_maps) }
-  var hash: String? {
-    var input = value
-    var bytes = [UInt8](repeating: 0, count: 64)
-    let valid = bytes.withUnsafeMutableBufferPointer {
-      mon_capture_prefix_hash(&input, $0.baseAddress, $0.count)
-    }
-    return valid ? String(bytes: bytes, encoding: .utf8) : nil
-  }
-  func prepare(_ receipt: Data) throws -> (prefix: CaptureRawPrefix, tip: Data) {
-    var input = value
-    var next = mon_capture_prefix_empty()
-    var tip = [UInt8](repeating: 0, count: 1024)
-    let count = receipt.withUnsafeBytes { bytes in
-      tip.withUnsafeMutableBufferPointer { output in
-        mon_capture_prepare_commit(
-          &input, bytes.bindMemory(to: UInt8.self).baseAddress,
-          bytes.count, &next, output.baseAddress, output.count)
-      }
-    }
-    guard count > 0 else {
-      throw ProbeError.capture("raw segment commit does not extend the accepted prefix")
-    }
-    return (CaptureRawPrefix(value: next), Data(tip.prefix(count)))
-  }
-  func tip(owner: String, lane: String, closed: Bool) throws -> Data {
-    var input = value
-    var tip = [UInt8](repeating: 0, count: 1024)
-    let count = Array(owner.utf8).withUnsafeBufferPointer { owner in
-      Array(lane.utf8).withUnsafeBufferPointer { lane in
-        tip.withUnsafeMutableBufferPointer { output in
-          mon_capture_prefix_tip(
-            &input, owner.baseAddress, owner.count,
-            lane.baseAddress, lane.count, closed, output.baseAddress, output.count)
-        }
-      }
-    }
-    guard count > 0 else { throw ProbeError.capture("raw segment prefix identity is invalid") }
-    return Data(tip.prefix(count))
-  }
 }

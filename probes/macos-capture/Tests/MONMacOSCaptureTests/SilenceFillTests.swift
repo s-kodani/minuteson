@@ -34,7 +34,7 @@ final class SilenceFillTests: XCTestCase {
     let commits = RawSegmentCommitWorker()
     let writer = try LiveWavSession(output: root, owner: owner, commits: commits)
     let input = try RawRecordingSegments(
-      output: root, owner: owner, lane: "microphone", allowsClockRebasing: rebasing,
+      owner: owner, lane: "microphone", allowsClockRebasing: rebasing,
       commits: commits, wavSession: writer)
     // 受け付けた PCM の後の観測を省く判定は実際の時計で測る。
     let origin = try XCTUnwrap(PCMInputLevel.nowNanoseconds())

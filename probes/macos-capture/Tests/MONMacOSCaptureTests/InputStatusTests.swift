@@ -14,13 +14,18 @@ final class InputStatusTests: XCTestCase {
       "--output", "/private/tmp/mon-status-options-only", "--stop-on-file", "--parent-pid", "1234",
       "--microphone-uid", "confirmed-usb",
     ]
-    let ordinary = try Options.parse(common + ["--until-stopped", "--input-level-owner", owner])
+    let ordinary = try Options.parse(
+      common + [
+        "--until-stopped", "--input-level-owner", owner, "--capture-format", "wav-v1",
+      ])
     XCTAssertTrue(ordinary.publishesInputStatus)
-    XCTAssertFalse(try Options.parse(common + ["--until-stopped"]).publishesInputStatus)
+    XCTAssertThrowsError(try Options.parse(common + ["--until-stopped"]))
     XCTAssertFalse(
       try Options.parse(common + ["--duration", "30", "--input-level-owner", owner])
         .publishesInputStatus)
-    XCTAssertFalse(try Options.parse(common + ["--five-second-test", owner]).publishesInputStatus)
+    XCTAssertFalse(
+      try Options.parse(common + ["--five-second-test", owner, "--capture-format", "wav-v1"])
+        .publishesInputStatus)
   }
 
   func testSwiftBindingHeartbeatPublishesActualPolicyAndExportsForNativeReader() throws {

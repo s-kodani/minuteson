@@ -64,7 +64,7 @@ final class InputEventJournalTests: XCTestCase {
     let output = "/private/tmp/native-owned-recording"
     let options = try Options.parse([
       "--output", output, "--until-stopped", "--stop-on-file", "--parent-pid", "1",
-      "--input-level-owner", owner,
+      "--input-level-owner", owner, "--capture-format", "wav-v1",
     ])
     XCTAssertTrue(options.publishesInputStatus)
     XCTAssertEqual(options.output.path, output)

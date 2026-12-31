@@ -47,12 +47,8 @@ final class MicrophoneRecorder: @unchecked Sendable {
   private var automaticCheck: AutomaticCheck?
   /// 使用中の入力を最後に HAL で確かめた時点の、構成の通知の版。
   private var provenInput: (revision: UInt64, at: ContinuousClock.Instant)?
-  private let outputURL: URL
   private let lock = NSLock()
-  private var file: AVAudioFile?
   private var captureFormat: AVAudioFormat?
-  private var normalizer: MicrophonePCMNormalizer?
-  private var conversionAllowedUID: String?
   private var tapInstalled = false
   private var stats = TrackStats()
   private let clock: CaptureClockDomain?
@@ -73,7 +69,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
   /// 制御ループの heartbeat（`maintain`）が読む権限。開始時の確認とは別に、保持した値を使える。
   private let heartbeatPermission: @Sendable () -> AVAuthorizationStatus
   private let requestPermission: @Sendable () async -> Bool
-  private let rawSegments: RawRecordingSegments?
+  private let writer: any MicrophoneTrackWriter
   private var recordingFinalizationAttempted = false
   private let recordingFinalizationLock = NSLock()
   private let mayContinue: @Sendable () -> Bool
@@ -88,12 +84,12 @@ final class MicrophoneRecorder: @unchecked Sendable {
   private(set) var deviceUID: String?
 
   init(
-    outputURL: URL, clock: CaptureClockDomain? = nil, microphoneUID: String? = nil,
+    writer: any MicrophoneTrackWriter, clock: CaptureClockDomain? = nil,
+    microphoneUID: String? = nil,
     applicationIdentity: CaptureApplicationIdentity? = nil,
     processFamily: CaptureProcessFamily? = nil,
     levelsEnabled: Bool = false, testWindow: CaptureTestWindow? = nil, retries: Bool = true,
     inputEventObserver: InputEventJournal.Observer? = nil,
-    rawSegments: RawRecordingSegments? = nil,
     mayContinue: @escaping @Sendable () -> Bool = { true },
     controlNow: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
     makeEngine: @escaping @Sendable () throws -> any MicrophoneCaptureEngine = {
@@ -110,7 +106,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
     automaticChoice: (@Sendable ([CaptureInputDevice]) throws -> InputDevices.AutomaticChoice)? =
       nil
   ) {
-    self.outputURL = outputURL
+    self.writer = writer
     self.clock = clock
     self.requestedUID = microphoneUID
     self.applicationIdentity = applicationIdentity
@@ -119,7 +115,6 @@ final class MicrophoneRecorder: @unchecked Sendable {
     self.testWindow = testWindow
     self.retries = retries && clock != nil && testWindow == nil
     self.inputEventObserver = inputEventObserver
-    self.rawSegments = rawSegments
     self.mayContinue = mayContinue
     self.controlNow = controlNow
     self.retryOrigin = controlNow()
@@ -133,7 +128,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
         try InputDevices.automaticChoice(
           from: $0, application: applicationIdentity, processFamily: processFamily)
       }
-    stats.clockCapacity = rawSegments == nil ? 1024 : CapturedClockMap.maximumTrackSegments
+    stats.clockCapacity = writer.clockCapacity
   }
 
   func start() async throws {
@@ -221,7 +216,6 @@ final class MicrophoneRecorder: @unchecked Sendable {
   var initialAcquisitionPending: Bool { lock.withLock { initialPreparationPending } }
 
   func observeUnreceived(at now: Int64) {
-    guard rawSegments != nil else { return }
     let work: (engine: (any MicrophoneCaptureEngine)?, revision: UInt64)? = lock.withLock {
       guard !stopped, !initialPreparationPending, !initialNativePending,
         normalPreparation == nil, !unreceivedObservationQueued
@@ -242,7 +236,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
         // 接続中のマイクは無音でも届き続ける。途絶は配達の異常として待ち、3 秒の途絶で
         // 再取得に移る（切断扱い）まで時刻を進めない。
         let connected = self.recovery?.status.state == "connected"
-        self.rawSegments?.observeUnreceived(at: now, evidence: connected ? .delivering : .absent)
+        self.writer.observeUnreceived(at: now, evidence: connected ? .delivering : .absent)
       }
     }
     if let source { source.afterAcceptedPCM(observation) } else { observation() }
@@ -325,40 +319,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
     }
     try lock.withLock {
       captureFormat = format
-      if rawSegments != nil {
-        stats.sampleRate = format.sampleRate
-        stats.channels = format.channelCount
-        normalizer = nil
-      } else if let file {
-        if MicrophonePCMFormat.matches(file.processingFormat, format),
-          stats.sampleRate == format.sampleRate,
-          stats.channels == format.channelCount
-        {
-          normalizer = nil
-        } else {
-          guard selected.uid == conversionAllowedUID,
-            let converter = MicrophonePCMNormalizer(
-              from: format, to: file.processingFormat)
-          else { throw RebindError.formatChanged }
-          normalizer = converter
-        }
-      } else {
-        guard stats.frames == 0 else { throw ProbeError.capture("microphone writer was lost") }
-        file = try AVAudioFile(
-          forWriting: outputURL, settings: format.settings, commonFormat: .pcmFormatFloat32,
-          interleaved: false)
-        stats.sampleRate = format.sampleRate
-        stats.channels = format.channelCount
-        normalizer = nil
-      }
-      guard
-        rawSegments != nil
-          || (file.map {
-            normalizer != nil || MicrophonePCMFormat.matches($0.processingFormat, format)
-          } ?? false)
-      else {
-        throw RebindError.formatChanged
-      }
+      try writer.prepare(format, stats: &stats)
       selectedDeviceID = selected.objectID
       configurationChanged = false
       configurationRevision = 0
@@ -412,7 +373,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
       else {
         return
       }
-      guard (try? self.stats.requireWritable(raw: self.rawSegments?.snapshot())) != nil else {
+      guard (try? self.requireWritable()) != nil else {
         self.stats.inputLevel.invalidate()
         return
       }
@@ -452,88 +413,30 @@ final class MicrophoneRecorder: @unchecked Sendable {
           // Do not substitute callback arrival time for hardware timestamps.
           observation = selected.observation
         }
-        if let rawSegments = self.rawSegments {
-          guard let captureFormat = self.captureFormat,
-            self.stats.acceptsMicrophonePCM(buffer, at: when, processingFormat: captureFormat)
-          else {
-            throw CaptureInputFault.invalidFormat
-          }
-          var sourceFrame: Int64?
-          if when.isSampleTimeValid {
-            let (frame, overflow) = when.sampleTime.addingReportingOverflow(sourceFrameOffset)
-            guard !overflow else { throw CaptureInputFault.sourceCounter }
-            sourceFrame = frame
-          }
-          try rawSegments.enqueue(
-            buffer, observation: observation, sourceFrame: sourceFrame, sourceEpoch: token.epoch)
-          if self.levelsEnabled { self.stats.inputLevel.receive(buffer, at: receivedAt) }
-          self.stats.callbackCount += 1
-          self.stats.frames += Int64(buffer.frameLength)
-          if self.normalAdmission == token {
-            try self.recovery?.activate(token)
-            self.normalAdmission = nil
-          }
-          self.receivedPCM(token)
-          return
+        guard let captureFormat = self.captureFormat else {
+          throw CaptureInputFault.invalidFormat
         }
-        guard let file = self.file else {
-          throw ProbeError.capture("microphone CAF writer is closed")
-        }
-        var savedWhen = when
-        let converted = self.normalizer != nil
-        if let normalizer = self.normalizer {
-          guard when.isHostTimeValid,
-            !when.isSampleTimeValid || when.sampleRate == normalizer.inputFormat.sampleRate
-          else { throw ProbeError.capture("changed microphone clock format is invalid") }
-          buffer = try normalizer.convert(buffer)
-          savedWhen = AVAudioTime(hostTime: when.hostTime)
-        }
-        guard
-          self.stats.acceptsMicrophonePCM(
-            buffer, at: savedWhen, processingFormat: file.processingFormat)
-        else {
-          self.recovery?.interrupt(.formatChanged, unavailable: true)
-          self.configurationChanged = true
-          self.stats.inputLevel.invalidate()
-          if !self.retries {
-            self.stats.appendFailures += 1
-            self.stats.retainCaptureFailure(
-              ProbeError.capture(
-                "マイクの入力PCMと選択済みの保存形式が一致しません（microphone_pcm_format_changed）; inputRate=\(buffer.format.sampleRate), channels=\(buffer.format.channelCount), inputFormat=\(buffer.format.commonFormat.rawValue), interleaved=\(buffer.format.isInterleaved), savedRate=\(file.processingFormat.sampleRate), savedChannels=\(file.processingFormat.channelCount), timestampRate=\(when.sampleRate)"
-              ))
-          }
-          return
-        }
-        var savedSourceFrame: Int64?
-        if !converted, when.isSampleTimeValid {
-          let (frame, overflow) = when.sampleTime.addingReportingOverflow(sourceFrameOffset)
-          guard !overflow else { throw ProbeError.capture("microphone frame offset overflows") }
-          savedSourceFrame = frame
-        }
-        try CaptureInputFault.validate(buffer)
-        try self.stats.prepareSavedClock(
-          observation, frames: Int64(buffer.frameLength), sourceFrame: savedSourceFrame,
-          sourceEpoch: token.epoch)
+        try self.writer.write(
+          buffer, at: when, observation: observation, sourceFrameOffset: sourceFrameOffset,
+          sourceEpoch: token.epoch, processingFormat: captureFormat, stats: &self.stats)
         if self.levelsEnabled { self.stats.inputLevel.receive(buffer, at: receivedAt) }
-        try file.write(from: buffer)
         self.stats.callbackCount += 1
         self.stats.frames += Int64(buffer.frameLength)
-        if when.isSampleTimeValid, when.sampleRate > 0 {
-          let seconds = Double(savedSourceFrame ?? when.sampleTime) / when.sampleRate
-          if self.stats.firstPresentationTimeSeconds == nil {
-            self.stats.firstPresentationTimeSeconds = seconds
-          }
-          self.stats.lastPresentationTimeSeconds = seconds
-        }
-        try self.rawSegments?.enqueue(
-          buffer, observation: observation, sourceFrame: savedSourceFrame, sourceEpoch: token.epoch)
         if self.normalAdmission == token {
           try self.recovery?.activate(token)
           self.normalAdmission = nil
         }
         self.receivedPCM(token)
+      } catch let rejected as MicrophoneFormatRejection {
+        self.recovery?.interrupt(.formatChanged, unavailable: true)
+        self.configurationChanged = true
+        self.stats.inputLevel.invalidate()
+        if !self.retries {
+          self.stats.appendFailures += 1
+          self.stats.retainCaptureFailure(ProbeError.capture(rejected.detail))
+        }
       } catch let fault as CaptureInputFault {
-        if self.retries, self.rawSegments != nil {
+        if self.retries {
           self.inputRetry.fault(fault, at: self.retryNow(), input: "microphone")
           self.retireBinding(.invalidAudioData, unavailable: true)
         } else {
@@ -622,6 +525,11 @@ final class MicrophoneRecorder: @unchecked Sendable {
   }
 
   // Called only with the callback/state lock held.
+  private func requireWritable() throws {
+    try stats.requireWritable(storageFailure: writer.failureDetail)
+  }
+
+  // Called only with the callback/state lock held.
   private func admitsPCM(_ token: MicrophoneRecovery.Binding) -> Bool {
     recovery?.accepts(token) == true
       || (normalAdmission == token && recovery?.owns(token) == true)
@@ -674,7 +582,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
       guard mayContinue(), recovery?.owns(pending.token) == true,
         configurationRevision < UInt64.max
       else { throw ProbeError.capture("microphone preparation is obsolete or stopped") }
-      try stats.requireWritable(raw: rawSegments?.snapshot())
+      try requireWritable()
       pending.nextProof = now.advanced(by: .milliseconds(100))
       normalPreparation = pending
       return configurationRevision
@@ -744,7 +652,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
     }
     let (token, format) = try lock.withLock {
       guard testWindow.preparing, stats.frames == 0, let recovery,
-        let format = file?.processingFormat ?? (rawSegments == nil ? nil : captureFormat)
+        let format = captureFormat
       else {
         throw ProbeError.capture("five-second test microphone preparation is obsolete")
       }
@@ -762,7 +670,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
         guard mayContinue(), recovery?.accepts(token) == true, testWindow.preparing,
           stats.frames == 0, configurationRevision < UInt64.max
         else { throw ProbeError.capture("five-second test microphone preparation is stopped") }
-        try stats.requireWritable(raw: rawSegments?.snapshot())
+        try requireWritable()
         return configurationRevision
       }
       let authorization = permission()
@@ -803,7 +711,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
         guard mayContinue(), recovery?.accepts(token) == true, testWindow.preparing else {
           throw ProbeError.capture("five-second test microphone preparation is stopped")
         }
-        try stats.requireWritable(raw: rawSegments?.snapshot())
+        try requireWritable()
         guard configurationRevision == revision else {
           previousRevision = nil
           stableProofs = 0
@@ -829,12 +737,12 @@ final class MicrophoneRecorder: @unchecked Sendable {
     }
     releaseEngine()
     flushRetiredSource()
-    // The current CAF remains open. Recreating it would overwrite prior PCM.
+    // The writer stays open. Recreating it would overwrite prior audio.
   }
 
   private func flushRetiredSource() {
     do {
-      if lock.withLock({ inputRetry.recovering }) { try rawSegments?.retireSource() }
+      if lock.withLock({ inputRetry.recovering }) { try writer.retireSource() }
     } catch {
       lock.withLock {
         stats.appendFailures += 1
@@ -869,13 +777,13 @@ final class MicrophoneRecorder: @unchecked Sendable {
       guard let recovery, recovery.status.state != "stopped" else {
         throw ProbeError.capture("microphone acquisition has not started or is stopped")
       }
-      try stats.requireWritable(raw: rawSegments?.snapshot())
+      try requireWritable()
     }
     suspend(.clockChanged)
-    try lock.withLock { try stats.requireWritable(raw: rawSegments?.snapshot()) }
+    try lock.withLock { try requireWritable() }
     // Invalidation takes the callback lock, draining already-admitted writes.
     // After removeTap/stop, late callbacks still carry the retired binding and
-    // are rejected before timestamps, CAF or raw writes are considered.
+    // are rejected before timestamps or writes are considered.
     return try clock.quiesced(.microphone, for: request)
   }
 
@@ -906,7 +814,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
       lock.withLock({
         !stopped && !initialPreparationCancelled && !initialPreparationPending
           && recovery?.status.state != "stopped"
-          && (try? stats.requireWritable(raw: rawSegments?.snapshot())) != nil
+          && (try? requireWritable()) != nil
       }), let uid = deviceUID
     else { return }
     let report: CaptureInputDevices
@@ -942,7 +850,6 @@ final class MicrophoneRecorder: @unchecked Sendable {
           guard recovery != nil else { throw ProbeError.capture("microphone owner is missing") }
           try recovery?.retarget(desired.uid)
           deviceUID = desired.uid
-          conversionAllowedUID = desired.uid
         }
       } catch {
         suspend(.identityAmbiguous, unavailable: true)
@@ -1047,7 +954,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
     // on every heartbeat without any new acquisition evidence.
     if engine != nil { suspend() }
     guard engine == nil,
-      lock.withLock({ (try? stats.requireWritable(raw: rawSegments?.snapshot())) != nil })
+      lock.withLock({ (try? requireWritable()) != nil })
     else { return }
     guard lock.withLock({ inputRetry.permits(retryNow()) }) else { return }
     if let lastRecoveryAttempt,
@@ -1098,18 +1005,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
           stats.clockFailure = stats.clockFailure ?? String(describing: error)
         }
       }
-      let ownedEmptyFile = file != nil && stats.frames == 0 && stats.callbackCount == 0
-      file = nil
-      if ownedEmptyFile, stats.captureFailure == nil {
-        do {
-          try FileManager.default.removeItem(at: outputURL)
-          stats.sampleRate = nil
-          stats.channels = nil
-        } catch {
-          stats.appendFailures += 1
-          stats.retainCaptureFailure(error)
-        }
-      }
+      writer.closeAcquisition(stats: &stats)
     }
   }
 
@@ -1122,7 +1018,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
       return true
     }
     guard shouldFinish else { return }
-    do { try rawSegments?.finish() } catch {
+    do { try writer.finish() } catch {
       lock.withLock {
         stats.appendFailures += 1
         stats.retainCaptureFailure(error)
@@ -1140,8 +1036,9 @@ final class MicrophoneRecorder: @unchecked Sendable {
         ? MicrophoneRecovery.Status(state: "stopped", sourceEpoch: 0, interruptions: 0, reason: nil)
         : nil)
     result.inputEventHistory = recovery?.history
-    result.rawSegments = rawSegments?.snapshot()
-    if result.captureFailure != nil { result.inputLevel.invalidate() }
-    return rawSegments?.applyingSavedAudio(to: result) ?? result
+    if result.captureFailure != nil || writer.failureDetail != nil {
+      result.inputLevel.invalidate()
+    }
+    return writer.applyingSavedAudio(to: result)
   }
 }

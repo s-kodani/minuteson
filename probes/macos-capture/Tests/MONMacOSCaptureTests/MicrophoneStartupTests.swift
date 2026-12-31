@@ -256,8 +256,10 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     let time = StartupClock()
     storage = try SharedWavInput(dir, lane: "microphone")
     let recorder = MicrophoneRecorder(
-      outputURL: dir.appendingPathComponent("microphone.caf"), clock: try time.domain(),
-      microphoneUID: nil, rawSegments: storage?.raw, controlNow: control.read,
+      writer: (storage?.raw as (any MicrophoneTrackWriter)?)
+        ?? ContinuousMicrophoneFile(dir.appendingPathComponent("microphone.caf")),
+      clock: try time.domain(),
+      microphoneUID: nil, controlNow: control.read,
       makeEngine: factory.make,
       devices: catalog.read, permission: { .authorized },
       requestPermission: {
@@ -320,8 +322,10 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     let time = StartupClock()
     storage = try SharedWavInput(dir, lane: "microphone")
     let recorder = MicrophoneRecorder(
-      outputURL: dir.appendingPathComponent("microphone.caf"), clock: try time.domain(),
-      microphoneUID: nil, rawSegments: storage?.raw, controlNow: control.read,
+      writer: (storage?.raw as (any MicrophoneTrackWriter)?)
+        ?? ContinuousMicrophoneFile(dir.appendingPathComponent("microphone.caf")),
+      clock: try time.domain(),
+      microphoneUID: nil, controlNow: control.read,
       makeEngine: factory.make,
       devices: catalog.read, permission: { .authorized }, automaticChoice: choice.choose)
     defer { recorder.stop() }
@@ -419,8 +423,8 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
       let raw = try XCTUnwrap(storage).raw
       let commits = try XCTUnwrap(storage).commits
       let recorder = MicrophoneRecorder(
-        outputURL: dir.appendingPathComponent("microphone.caf"),
-        clock: try time.domain(), rawSegments: raw, controlNow: control.read,
+        writer: raw,
+        clock: try time.domain(), controlNow: control.read,
         makeEngine: factory.make, devices: catalog.read, permission: { .authorized })
       defer { recorder.stop() }
       try await recorder.start()
@@ -461,7 +465,7 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
       control.settle(recorder)
       recorder.stop()
       try assertSaved(recorder, frames: 320)
-      XCTAssertNil(raw.snapshot().failure)
+      XCTAssertNil(raw.failureDetail)
       XCTAssertEqual(commits.pending(lane: "microphone").nanoseconds, 0)
       try raw.verifyClosed(expected: recorder.snapshot())
     }
@@ -481,9 +485,9 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     let raw = try XCTUnwrap(storage).raw
     let commits = try XCTUnwrap(storage).commits
     let recorder = MicrophoneRecorder(
-      outputURL: dir.appendingPathComponent("microphone.caf"),
-      clock: try time.domain(), microphoneUID: nil,
-      rawSegments: raw, controlNow: control.read, makeEngine: factory.make,
+      writer: raw,
+      clock: try time.domain(), microphoneUID: nil, controlNow: control.read,
+      makeEngine: factory.make,
       devices: catalog.read, permission: { .authorized },
       requestPermission: {
         XCTFail("synthetic microphone switching must not request OS permission")
@@ -518,7 +522,7 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     recorder.stop()
     let recorded = recorder.snapshot().frames
     XCTAssertEqual(recorded, 3360)
-    XCTAssertNil(raw.snapshot().failure)
+    XCTAssertNil(raw.failureDetail)
     let saved = try XCTUnwrap(storage).savedSamples()
     XCTAssertEqual(commits.pending(lane: "microphone").nanoseconds, 0)
     XCTAssertFalse(
@@ -545,8 +549,8 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
       let engine = SilentMicrophoneEngine()
       let control = StartupControlClock()
       let microphone = MicrophoneRecorder(
-        outputURL: dir.appendingPathComponent("microphone.caf"), clock: clock,
-        microphoneUID: "frozen-mic", rawSegments: raw, controlNow: control.read,
+        writer: raw, clock: clock,
+        microphoneUID: "frozen-mic", controlNow: control.read,
         makeEngine: { engine }, devices: Self.devices, permission: { .authorized },
         requestPermission: { false })
       defer { microphone.stop() }
@@ -561,7 +565,7 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
         systemClosure = try await CaptureSession.stopInputs(microphone: microphone) {
           XCTAssertFalse(engine.isRunning)
           XCTAssertNotNil(microphone.captureClosure)
-          XCTAssertFalse(raw.snapshot().producerClosed)
+          XCTAssertFalse(raw.producerClosed)
           XCTAssertEqual(time.read().continuousNs, 1_100_000_510)
           if failSystemStop { throw ProbeError.capture("synthetic system stop failed") }
           return try clock.close(.system)
@@ -572,7 +576,7 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
         XCTAssertTrue(String(describing: error).contains("synthetic system stop failed"))
       }
       // Failure of the other stop still drains the accepted microphone tail.
-      XCTAssertTrue(raw.snapshot().producerClosed)
+      XCTAssertTrue(raw.producerClosed)
       // Two minutes spent in durable IO must not move the frozen native closures.
       time.set(121_100_000_000)
       try assertSaved(microphone, frames: 160)
@@ -602,8 +606,10 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     let catalog = StartupDeviceCatalog()
     storage = try SharedWavInput(dir, lane: "microphone")
     let recorder = MicrophoneRecorder(
-      outputURL: dir.appendingPathComponent("microphone.caf"), clock: try time.domain(),
-      microphoneUID: nil, rawSegments: storage?.raw, controlNow: control.read,
+      writer: (storage?.raw as (any MicrophoneTrackWriter)?)
+        ?? ContinuousMicrophoneFile(dir.appendingPathComponent("microphone.caf")),
+      clock: try time.domain(),
+      microphoneUID: nil, controlNow: control.read,
       makeEngine: factory.make,
       devices: catalog.read, permission: { .authorized },
       requestPermission: {
@@ -653,9 +659,11 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
       try! SharedWavInput(directory, lane: "microphone", testWindow: testWindow != nil)
     }
     return MicrophoneRecorder(
-      outputURL: directory.appendingPathComponent("microphone.caf"), clock: clock,
+      writer: (storage?.raw as (any MicrophoneTrackWriter)?)
+        ?? ContinuousMicrophoneFile(directory.appendingPathComponent("microphone.caf")),
+      clock: clock,
       microphoneUID: "frozen-mic", testWindow: testWindow, retries: retries,
-      rawSegments: storage?.raw, mayContinue: conditions.mayContinue,
+      mayContinue: conditions.mayContinue,
       controlNow: { control?.read() ?? .now },
       makeEngine: { try factory?.make() ?? engine }, devices: devices ?? Self.devices,
       permission: conditions.permission,
@@ -1006,8 +1014,7 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     let raw = try XCTUnwrap(storage).raw
     let time = StartupClock()
     let recorder = MicrophoneRecorder(
-      outputURL: dir.appendingPathComponent("microphone.caf"), clock: try time.domain(),
-      rawSegments: raw,
+      writer: raw, clock: try time.domain(),
       makeEngine: {
         XCTFail("permission denied")
         return SilentMicrophoneEngine()
@@ -1029,7 +1036,7 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     XCTAssertNil(stats.captureFailure)
     XCTAssertNotNil(recorder.captureClosure)
     XCTAssertEqual(stats.microphoneRecovery?.state, "stopped")
-    XCTAssertTrue(raw.snapshot().producerClosed)
+    XCTAssertTrue(raw.producerClosed)
     XCTAssertEqual(try XCTUnwrap(storage).savedSamples(), [])
     XCTAssertFalse(
       FileManager.default.fileExists(atPath: dir.appendingPathComponent("microphone.caf").path))
