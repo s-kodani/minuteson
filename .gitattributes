@@ -8,3 +8,8 @@ crates/mon-capture-ffi/include/mon_capture.h text eol=lf
 # Meeting database provenance hashes the exact embedded SQL bytes on both OSes.
 crates/mon-storage/src/schema.sql text eol=lf
 crates/mon-storage/src/storage/schema_43/*.sql text eol=lf
+# Skills deployed from .apm/skills by apm. The globs replace apm's per-file list, so adding a skill leaves this file alone.
+# apm: generated-marking off
+/.agents/skills/** linguist-generated
+/.claude/skills/** linguist-generated
+/apm.lock.yaml linguist-generated

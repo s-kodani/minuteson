@@ -60,6 +60,28 @@ npm --prefix app run tauri -- dev
 
 このコマンドは画面とRust本体の開発起動です。録音ヘルパー・推論ランタイムの準備はOS別ビルド手順に従います。通常の開発起動は通常版と同じ保存設定を使うため、既存データを分けて検証するときはQA版を使用してください。
 
+### AIエージェントのスキル
+
+Claude Code・Codex・Cursorで使う作業手順のスキルは、`.apm/skills/`を正本にして、[APM](https://github.com/microsoft/apm)（Agent Package Manager）で各ツールの読む場所へ展開しています。展開したファイルも含めているため、スキルを使うだけなら準備は不要です。
+
+スキルを追加・変更する場合だけ、APM 1.0.2を入れます。
+
+```sh
+# Windows
+winget install --id Microsoft.APM --exact --version 1.0.2
+# macOS（古い版が入っている場合は brew upgrade apm）
+brew install apm
+```
+
+`.apm/skills/`を編集したら、リポジトリの直下で展開と確認を行い、展開されたファイルも一緒にコミットします。詳しくは[開発フロー](docs/guides/development-workflow.md#aiエージェントのスキル)を参照してください。
+
+```sh
+apm install
+apm audit --ci
+```
+
+### 関連文書
+
 - [開発フロー](docs/guides/development-workflow.md)：ブランチ・PR・文書更新・Releases画面からの公開
 - [セキュリティ方針](SECURITY.md)：脆弱性の非公開報告
 - [ドキュメント目次](docs/index.md)：利用・保守の入口

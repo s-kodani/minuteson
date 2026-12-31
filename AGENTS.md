@@ -6,6 +6,11 @@
 - PRの形式導入・更新や本文の作成・編集には、[github-pr-workflow](.agents/skills/github-pr-workflow/SKILL.md)を使い、リポジトリのPRテンプレートを正本にする。
 - 本文は日本語を既定とする。形式導入や下書きの依頼だけでGitHubへ投稿せず、作成・更新の依頼範囲に従う。
 
+## スキルの置き場所
+
+- スキルの正本は`.apm/skills/`に置く。`.agents/skills/`（Codex・Cursor用）と`.claude/skills/`（Claude Code用）はAPMが展開したコピーなので、直接編集しない。
+- スキルを変えたら`apm install`を実行し、展開されたファイルと`apm.lock.yaml`も同じコミットに含める。`apm audit --ci`が通ることを確認する。CIは正本とコピーの不一致で失敗する。
+
 ## コミット前の整形
 
 - Rust のコードを変更したら、コミットの前に `cargo fmt --all` を実行し、`cargo fmt --all --check` が通ることを確認する。CI の `native` ジョブは整形の差分で失敗する。

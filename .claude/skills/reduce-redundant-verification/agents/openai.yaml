@@ -1,0 +1,3 @@
+interface:
+  display_name: "重複した照合を減らす"
+  short_description: "同じファイルやDBを何度も読む処理を、守っているものを確かめてから減らす"
