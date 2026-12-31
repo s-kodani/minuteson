@@ -152,25 +152,6 @@ impl Drop for Busy<'_> {
     }
 }
 
-pub(crate) fn allowed_while_engaged(command: &str) -> bool {
-    matches!(
-        command,
-        "get_window_environment"
-            | "get_startup_report"
-            | "get_residency_state"
-            | "record_background_read_failure"
-            | "hide_main_to_background"
-            | "get_salvage_state"
-            | "recheck_salvage_environment"
-            | "open_salvage"
-            | "choose_salvage_folder"
-            | "inspect_salvage"
-            | "commit_salvage"
-            | "cancel_salvage_work"
-            | "leave_salvage"
-    )
-}
-
 pub(crate) fn require_idle(app: &AppHandle) -> Result<(), String> {
     if app.state::<Salvage>().engaged() {
         Err("復元画面で処理の完了または取消を確認してください".into())

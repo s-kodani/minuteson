@@ -9,6 +9,9 @@
         "recorder",
         "recording-confirmation"
       ],
+      "access": "read",
+      "duringReset": true,
+      "duringSalvage": true,
       "signature": {
         "async": false,
         "arguments": [],
@@ -25,6 +28,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [],
@@ -41,6 +45,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": false,
         "arguments": [
@@ -76,6 +81,9 @@
       "roles": [
         "main"
       ],
+      "access": "write",
+      "whileReadOnly": true,
+      "duringSalvage": true,
       "signature": {
         "async": false,
         "arguments": [
@@ -105,6 +113,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": false,
         "arguments": [
@@ -152,6 +161,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [
@@ -175,6 +185,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": false,
         "arguments": [],
@@ -191,6 +202,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -214,6 +226,9 @@
       "roles": [
         "main"
       ],
+      "access": "read",
+      "duringReset": true,
+      "duringSalvage": true,
       "signature": {
         "async": false,
         "arguments": [],
@@ -230,6 +245,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [
@@ -253,6 +269,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -276,6 +293,8 @@
       "roles": [
         "main"
       ],
+      "access": "write",
+      "duringReset": true,
       "signature": {
         "async": false,
         "arguments": [
@@ -305,6 +324,8 @@
       "roles": [
         "main"
       ],
+      "access": "read",
+      "duringReset": true,
       "signature": {
         "async": false,
         "arguments": [],
@@ -321,6 +342,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": false,
         "arguments": [],
@@ -337,6 +359,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": false,
         "arguments": [],
@@ -353,6 +376,8 @@
       "roles": [
         "main"
       ],
+      "access": "read",
+      "duringSalvage": true,
       "signature": {
         "async": false,
         "arguments": [],
@@ -369,6 +394,8 @@
       "roles": [
         "main"
       ],
+      "access": "write",
+      "duringSalvage": true,
       "signature": {
         "async": true,
         "arguments": [],
@@ -385,6 +412,8 @@
       "roles": [
         "main"
       ],
+      "access": "write",
+      "duringSalvage": true,
       "signature": {
         "async": true,
         "arguments": [],
@@ -401,6 +430,8 @@
       "roles": [
         "main"
       ],
+      "access": "write",
+      "whileReadOnly": true,
       "signature": {
         "async": true,
         "arguments": [
@@ -424,6 +455,8 @@
       "roles": [
         "main"
       ],
+      "access": "write",
+      "duringSalvage": true,
       "signature": {
         "async": true,
         "arguments": [
@@ -447,6 +480,8 @@
       "roles": [
         "main"
       ],
+      "access": "write",
+      "duringSalvage": true,
       "signature": {
         "async": true,
         "arguments": [],
@@ -463,6 +498,8 @@
       "roles": [
         "main"
       ],
+      "access": "write",
+      "duringSalvage": true,
       "signature": {
         "async": true,
         "arguments": [
@@ -486,6 +523,8 @@
       "roles": [
         "main"
       ],
+      "access": "write",
+      "duringSalvage": true,
       "signature": {
         "async": false,
         "arguments": [],
@@ -502,6 +541,8 @@
       "roles": [
         "main"
       ],
+      "access": "write",
+      "duringSalvage": true,
       "signature": {
         "async": true,
         "arguments": [],
@@ -518,6 +559,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": false,
         "arguments": [],
@@ -534,6 +576,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [
@@ -557,6 +600,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -580,6 +624,8 @@
       "roles": [
         "main"
       ],
+      "access": "read",
+      "duringSalvage": true,
       "signature": {
         "async": false,
         "arguments": [],
@@ -596,6 +642,9 @@
       "roles": [
         "main"
       ],
+      "access": "write",
+      "whileReadOnly": true,
+      "duringSalvage": true,
       "signature": {
         "async": false,
         "arguments": [],
@@ -612,6 +661,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": false,
         "arguments": [],
@@ -628,6 +678,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": false,
         "arguments": [
@@ -651,6 +702,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -692,6 +744,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": false,
         "arguments": [
@@ -715,6 +768,8 @@
       "roles": [
         "main"
       ],
+      "access": "read",
+      "whileReadOnly": false,
       "signature": {
         "async": true,
         "arguments": [
@@ -738,6 +793,8 @@
       "roles": [
         "main"
       ],
+      "access": "read",
+      "whileReadOnly": false,
       "signature": {
         "async": true,
         "arguments": [
@@ -773,6 +830,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -826,6 +884,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": false,
         "arguments": [
@@ -873,6 +932,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": false,
         "arguments": [
@@ -896,6 +956,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": false,
         "arguments": [],
@@ -912,6 +973,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": false,
         "arguments": [],
@@ -928,6 +990,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": false,
         "arguments": [],
@@ -944,6 +1007,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -1015,6 +1079,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -1050,6 +1115,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -1091,6 +1157,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": false,
         "arguments": [],
@@ -1107,6 +1174,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -1130,6 +1198,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": false,
         "arguments": [
@@ -1153,6 +1222,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": false,
         "arguments": [
@@ -1176,6 +1246,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": false,
         "arguments": [],
@@ -1192,6 +1263,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [],
@@ -1208,6 +1280,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -1231,6 +1304,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [],
@@ -1247,6 +1321,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -1270,6 +1345,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -1293,6 +1369,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [],
@@ -1309,6 +1386,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": false,
         "arguments": [
@@ -1338,6 +1416,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": false,
         "arguments": [
@@ -1361,6 +1440,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [],
@@ -1377,6 +1457,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -1400,6 +1481,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -1423,6 +1505,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": false,
         "arguments": [
@@ -1452,6 +1535,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [],
@@ -1468,6 +1552,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": false,
         "arguments": [],
@@ -1484,6 +1569,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [
@@ -1507,6 +1593,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [],
@@ -1523,6 +1610,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -1546,6 +1634,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -1569,6 +1658,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": false,
         "arguments": [
@@ -1593,6 +1683,7 @@
         "main",
         "recorder"
       ],
+      "access": "read",
       "signature": {
         "async": false,
         "arguments": [],
@@ -1610,6 +1701,7 @@
         "main",
         "recorder"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [
@@ -1634,6 +1726,8 @@
         "main",
         "recorder"
       ],
+      "access": "read",
+      "whileReadOnly": false,
       "signature": {
         "async": true,
         "arguments": [
@@ -1658,6 +1752,8 @@
         "main",
         "recorder"
       ],
+      "access": "read",
+      "whileReadOnly": false,
       "signature": {
         "async": true,
         "arguments": [
@@ -1682,6 +1778,8 @@
         "main",
         "recorder"
       ],
+      "access": "read",
+      "whileReadOnly": false,
       "signature": {
         "async": true,
         "arguments": [
@@ -1706,6 +1804,7 @@
         "main",
         "recorder"
       ],
+      "access": "write",
       "signature": {
         "async": false,
         "arguments": [
@@ -1741,6 +1840,8 @@
       "roles": [
         "main"
       ],
+      "access": "read",
+      "whileReadOnly": false,
       "signature": {
         "async": true,
         "arguments": [
@@ -1764,6 +1865,8 @@
       "roles": [
         "main"
       ],
+      "access": "read",
+      "whileReadOnly": false,
       "signature": {
         "async": true,
         "arguments": [
@@ -1787,6 +1890,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -1811,6 +1915,7 @@
         "main",
         "recorder"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -1859,6 +1964,7 @@
         "main",
         "recorder"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -1901,6 +2007,7 @@
         "main",
         "recorder"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -1942,6 +2049,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [
@@ -1965,6 +2073,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -1988,6 +2097,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -2011,6 +2121,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -2034,6 +2145,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -2057,6 +2169,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [
@@ -2080,6 +2193,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -2115,6 +2229,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": false,
         "arguments": [],
@@ -2131,6 +2246,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": false,
         "arguments": [],
@@ -2147,6 +2263,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [],
@@ -2163,6 +2280,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [],
@@ -2179,6 +2297,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -2220,6 +2339,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -2249,6 +2369,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [
@@ -2274,6 +2395,7 @@
         "recorder",
         "recording-confirmation"
       ],
+      "access": "read",
       "signature": {
         "async": false,
         "arguments": [],
@@ -2291,6 +2413,7 @@
         "main",
         "recorder"
       ],
+      "access": "write",
       "signature": {
         "async": false,
         "arguments": [
@@ -2320,6 +2443,7 @@
       "roles": [
         "recording-confirmation"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -2355,6 +2479,7 @@
       "roles": [
         "recorder"
       ],
+      "access": "write",
       "signature": {
         "async": false,
         "arguments": [],
@@ -2371,6 +2496,8 @@
       "roles": [
         "recorder"
       ],
+      "access": "write",
+      "whileReadOnly": true,
       "signature": {
         "async": false,
         "arguments": [],
@@ -2389,6 +2516,7 @@
         "recorder",
         "recording-confirmation"
       ],
+      "access": "read",
       "signature": {
         "async": false,
         "arguments": [],
@@ -2406,6 +2534,7 @@
         "recorder",
         "recording-confirmation"
       ],
+      "access": "write",
       "signature": {
         "async": false,
         "arguments": [
@@ -2441,6 +2570,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": false,
         "arguments": [
@@ -2476,6 +2606,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [],
@@ -2492,6 +2623,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": false,
         "arguments": [],
@@ -2508,6 +2640,8 @@
       "roles": [
         "main"
       ],
+      "access": "write",
+      "whileReadOnly": true,
       "signature": {
         "async": false,
         "arguments": [],
@@ -2524,6 +2658,8 @@
       "roles": [
         "main"
       ],
+      "access": "write",
+      "whileReadOnly": true,
       "signature": {
         "async": false,
         "arguments": [],
@@ -2540,6 +2676,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [],
@@ -2556,6 +2693,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [
@@ -2579,6 +2717,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": false,
         "arguments": [
@@ -2614,6 +2753,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [],
@@ -2630,6 +2770,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": false,
         "arguments": [
@@ -2659,6 +2800,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": false,
         "arguments": [
@@ -2688,6 +2830,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [
@@ -2711,6 +2854,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -2734,6 +2878,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": false,
         "arguments": [],
@@ -2750,6 +2895,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": false,
         "arguments": [],
@@ -2766,6 +2912,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": false,
         "arguments": [
@@ -2795,6 +2942,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": false,
         "arguments": [
@@ -2824,6 +2972,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [
@@ -2847,6 +2996,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": false,
         "arguments": [
@@ -2876,6 +3026,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": false,
         "arguments": [
@@ -2911,6 +3062,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -2952,6 +3104,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": false,
         "arguments": [
@@ -2975,6 +3128,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": false,
         "arguments": [
@@ -2998,6 +3152,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": false,
         "arguments": [
@@ -3027,6 +3182,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -3056,6 +3212,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [
@@ -3079,6 +3236,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -3108,6 +3266,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -3138,6 +3297,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [
@@ -3167,6 +3327,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": false,
         "arguments": [
@@ -3190,6 +3351,8 @@
       "roles": [
         "main"
       ],
+      "access": "write",
+      "whileReadOnly": true,
       "signature": {
         "async": true,
         "arguments": [
@@ -3231,6 +3394,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [
@@ -3254,6 +3418,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [
@@ -3277,6 +3442,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -3300,6 +3466,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [],
@@ -3316,6 +3483,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -3357,6 +3525,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": false,
         "arguments": [],
@@ -3373,6 +3542,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [
@@ -3396,6 +3566,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -3419,6 +3590,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -3448,6 +3620,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [
@@ -3471,6 +3644,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [
@@ -3500,6 +3674,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -3523,6 +3698,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -3546,6 +3722,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [
@@ -3569,6 +3746,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [],
@@ -3585,6 +3763,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [],
@@ -3601,6 +3780,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -3630,6 +3810,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [],
@@ -3646,6 +3827,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -3675,6 +3857,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [
@@ -3698,6 +3881,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -3721,6 +3905,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -3762,6 +3947,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": false,
         "arguments": [],
@@ -3778,6 +3964,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [],
@@ -3794,6 +3981,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -3841,6 +4029,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -3870,6 +4059,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [
@@ -3893,6 +4083,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [
@@ -3916,6 +4107,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [
@@ -3939,6 +4131,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": false,
         "arguments": [
@@ -3962,6 +4155,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": false,
         "arguments": [
@@ -3985,6 +4179,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [
@@ -4008,6 +4203,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": false,
         "arguments": [],
@@ -4024,6 +4220,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": false,
         "arguments": [],
@@ -4042,6 +4239,7 @@
         "recorder",
         "recording-confirmation"
       ],
+      "access": "read",
       "signature": {
         "async": false,
         "arguments": [],
@@ -4058,6 +4256,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": false,
         "arguments": [
@@ -4087,6 +4286,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": false,
         "arguments": [],
@@ -4103,6 +4303,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": false,
         "arguments": [],
@@ -4119,6 +4320,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [
@@ -4142,6 +4344,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": false,
         "arguments": [],
@@ -4158,6 +4361,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": false,
         "arguments": [],
@@ -4174,6 +4378,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": true,
         "arguments": [
@@ -4197,6 +4402,7 @@
       "roles": [
         "main"
       ],
+      "access": "read",
       "signature": {
         "async": false,
         "arguments": [],
@@ -4213,6 +4419,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": false,
         "arguments": [],
@@ -4229,6 +4436,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": true,
         "arguments": [],
@@ -4245,6 +4453,7 @@
       "roles": [
         "main"
       ],
+      "access": "write",
       "signature": {
         "async": false,
         "arguments": [],

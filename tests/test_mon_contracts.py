@@ -40,8 +40,9 @@ class CommandContractTests(unittest.TestCase):
         file.write_text(source)
         (native / 'permissions').mkdir()
         (root / 'app/src/generated').mkdir(parents=True)
+        (root / 'crates/mon-contracts/src').mkdir(parents=True)
         (native / 'command_registry.json').write_text(json.dumps(dict(schemaVersion=1, commands=[dict(
-            name='inspect', handler='inspect', roles=['main'])])))
+            name='inspect', handler='inspect', roles=['main'], access='read')])))
         contracts.registry_commands(root, synchronize=True)
         return root, file
 
@@ -141,7 +142,37 @@ class CommandContractTests(unittest.TestCase):
         self.assertEqual(before, after)
         products = contracts.products(root)
         self.assertIn('"expected"?: (string) | null', products[root / 'app/src/generated/commands.ts'])
-        self.assertIn('"inspect" => matches!(role, "main")', products[root / 'app/src-tauri/src/command_roles.rs'])
+        self.assertIn('"inspect" => CommandPolicy { roles: &["main"], read: true, while_read_only: true, during_reset: false, during_salvage: false },',
+                      products[root / 'crates/mon-contracts/src/command_table.rs'])
+
+    def test_every_command_needs_an_explicit_access_and_known_fields(self):
+        for change, message in [
+            (dict(access=None), 'access'),
+            (dict(access='both'), 'access'),
+            (dict(whileReadonly=True), 'unknown registry field'),
+            (dict(duringReset='yes'), 'boolean'),
+        ]:
+            with self.subTest(change=change):
+                root, _ = self.fixture()
+                path = root / 'app/src-tauri/command_registry.json'
+                data = json.loads(path.read_text())
+                data['commands'][0].update(change)
+                data['commands'][0] = {k: v for k, v in data['commands'][0].items() if v is not None}
+                path.write_text(json.dumps(data))
+                with self.assertRaisesRegex(ValueError, message):
+                    contracts.products(root)
+
+    def test_write_commands_are_closed_while_read_only_unless_declared(self):
+        root, _ = self.fixture()
+        path = root / 'app/src-tauri/command_registry.json'
+        data = json.loads(path.read_text())
+        data['commands'][0]['access'] = 'write'
+        path.write_text(json.dumps(data))
+        table = root / 'crates/mon-contracts/src/command_table.rs'
+        self.assertIn('read: false, while_read_only: false,', contracts.products(root)[table])
+        data['commands'][0]['whileReadOnly'] = True
+        path.write_text(json.dumps(data))
+        self.assertIn('read: false, while_read_only: true,', contracts.products(root)[table])
 
     def test_unsupported_syntax_and_wire_aliases_fail_instead_of_guessing(self):
         for source in [

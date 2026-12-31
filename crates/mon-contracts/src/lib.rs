@@ -2,6 +2,26 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+mod command_table;
+pub use command_table::command_policy;
+
+/// command_registry.json の分類。画面ごとの受付と失敗の分類は、ここだけを見る。
+#[derive(Clone, Copy, Debug)]
+pub struct CommandPolicy {
+    pub roles: &'static [&'static str],
+    /// 保存データを変えない呼び出し。失敗は画面がそのまま再試行できる。
+    pub read: bool,
+    /// 保存先の確認が必要で、閲覧だけを許している間も受け付ける。
+    pub while_read_only: bool,
+    pub during_reset: bool,
+    pub during_salvage: bool,
+}
+impl CommandPolicy {
+    pub fn permits(&self, role: &str) -> bool {
+        self.roles.contains(&role)
+    }
+}
+
 macro_rules! wire_enum {
     ($name:ident { $($variant:ident => $wire:literal),+ $(,)? }) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -179,9 +199,7 @@ impl AppError {
         }
     }
     pub fn from_command(command: &str, message: String) -> Self {
-        let read = command.starts_with("get_")
-            || command.starts_with("list_")
-            || command == "capture_available";
+        let read = command_policy(command).is_some_and(|policy| policy.read);
         Self {
             code: if read {
                 "read_failed"
@@ -319,6 +337,18 @@ mod tests {
             assert_eq!(unknown.retry_disposition, RetryDisposition::Reconcile);
             assert_eq!(unknown.code, "operation_result_unknown");
             assert_eq!(unknown.message, engine.to_string());
+        }
+    }
+    #[test]
+    fn a_failed_read_is_retryable_whatever_the_command_is_called() {
+        for (command, disposition) in [
+            ("read_playback_chunk", RetryDisposition::Retry),
+            ("list_meetings", RetryDisposition::Retry),
+            ("save_ui_preferences", RetryDisposition::Reconcile),
+            ("get_something_unregistered", RetryDisposition::Reconcile),
+        ] {
+            let error = AppError::from_command(command, "失敗".into());
+            assert_eq!(error.retry_disposition, disposition, "{command}");
         }
     }
     #[test]

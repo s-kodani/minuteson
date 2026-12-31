@@ -327,61 +327,8 @@ impl Startup {
         if report.phase == Phase::Ready {
             if (report.common_write_hold
                 || report.recovery.as_ref().is_some_and(|r| r.review_required))
-                && !matches!(
-                    command,
-                    "get_internal_logs"
-                        | "get_recording_recovery"
-                        | "recheck_startup_recovery"
-                        | "restart_after_recovery_review"
-                        | "get_storage_bootstrap"
-                        | "list_meetings"
-                        | "get_meeting_list_diagnostics"
-                        | "get_storage_write_state"
-                        | "get_meeting"
-                        | "list_restored_meeting_ids"
-                        | "get_current_analysis"
-                        | "get_transcript_draft"
-                        | "get_minutes_markdown"
-                        | "get_meeting_body_for_review"
-                        | "get_minutes_source"
-                        | "get_meeting_audio_summary"
-                        | "get_data_operation"
-                        | "get_data_operation_availability"
-                        | "get_deletion_items"
-                        | "get_meeting_deletion_availability"
-                        | "get_audio_deletion_items"
-                        | "get_audio_deletion_paths"
-                        | "get_model_deletion_items"
-                        | "get_audio_import"
-                        | "get_recording_snapshot"
-                        | "get_capture_test_snapshot"
-                        | "get_analysis_flow"
-                        | "get_analysis_jobs"
-                        | "get_analysis_notification_jobs"
-                        | "get_analysis_notification_output"
-                        | "get_ready_analysis_flows"
-                        | "get_analysis_preparations"
-                        | "get_meeting_analysis_audio"
-                        | "get_ui_preferences"
-                        | "get_model_download_guidance"
-                        | "list_job_history"
-                        | "get_asr_preferences"
-                        | "get_asr_backends"
-                        | "get_diarization_backends"
-                        | "get_diarization_preferences"
-                        | "get_minutes_preferences"
-                        | "get_minutes_prompt_preferences"
-                        | "get_voice_matching_preferences"
-                        | "get_speaker_completion_preferences"
-                        | "get_voice_people"
-                        | "get_voice_context"
-                        | "get_model_profiles"
-                        | "get_model_placements"
-                        | "get_recording_microphone_selection"
-                        | "get_application_close_activity"
-                        | "finish_main_close"
-                        | "open_main_window"
-                )
+                && !mon_contracts::command_policy(command)
+                    .is_some_and(|policy| policy.while_read_only)
             {
                 return Err("保存先の確認が必要です。現在は会議の閲覧のみ利用できます".into());
             }
@@ -482,6 +429,60 @@ mod tests {
             assert!(startup.admit_command("main", command).is_err());
         }
     }
+    fn held() -> Startup {
+        let startup = Startup::default();
+        startup.set_common_write_hold(true).unwrap();
+        startup.ready().unwrap();
+        startup
+    }
+
+    #[test]
+    fn read_only_review_admits_the_reads_its_screens_use() {
+        let startup = held();
+        for command in [
+            "list_meeting_tags",
+            "get_voice_audio_storage_state",
+            "list_data_jobs",
+            "get_app_update_status",
+            "get_recorder_operation_notices",
+            "get_credits",
+            "read_playback_chunk",
+        ] {
+            assert!(startup.admit_command("main", command).is_ok(), "{command}");
+        }
+    }
+
+    #[test]
+    fn read_only_review_admits_no_registered_write_beyond_leaving_the_screen() {
+        let registry: serde_json::Value =
+            serde_json::from_str(include_str!("../../../app/src-tauri/command_registry.json"))
+                .unwrap();
+        let startup = held();
+        let mut writes = Vec::new();
+        for command in registry["commands"].as_array().unwrap() {
+            let name = command["name"].as_str().unwrap();
+            let role = command["roles"][0].as_str().unwrap();
+            if command["access"] != "read" && startup.admit_command(role, name).is_ok() {
+                writes.push(name);
+            }
+        }
+        writes.sort_unstable();
+        // 保存データを変えない：画面の収納・終了、保存先の再確認と起動し直し、
+        // 診断ログ、利用者が選んだファイルへの入力の退避。
+        assert_eq!(
+            writes,
+            [
+                "export_salvage_edits",
+                "finish_main_close",
+                "hide_main_to_background",
+                "open_main_window",
+                "recheck_startup_recovery",
+                "record_background_read_failure",
+                "restart_after_recovery_review",
+            ]
+        );
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn recovered_pending_startup_allows_reading_but_never_dispatches_mutations() {
