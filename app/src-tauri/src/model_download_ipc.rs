@@ -252,7 +252,7 @@ pub(crate) async fn place_downloaded_model(
 }
 
 #[tauri::command]
-pub(crate) fn get_downloaded_model_placement_result(
+pub(crate) async fn get_downloaded_model_placement_result(
     window: WebviewWindow,
     package_id: String,
     token: Option<String>,
@@ -260,7 +260,7 @@ pub(crate) fn get_downloaded_model_placement_result(
     expected_recipe_hash: String,
     expected_review_hash: String,
 ) -> Result<serde_json::Value, mon_contracts::AppError> {
-    let result: Result<serde_json::Value, String> = (|| {
+    crate::command::blocking("get_downloaded_model_placement_result", move || {
         id(&package_id)?;
         binding(&download_id, &expected_recipe_hash)?;
         if !is_sha256_hex(&expected_review_hash) {
@@ -278,10 +278,8 @@ pub(crate) fn get_downloaded_model_placement_result(
             &expected_review_hash,
         )?;
         Ok(serde_json::json!({"active": active, "cancelled": cancelled, "receipt": receipt}))
-    })();
-    result.map_err(|message| {
-        mon_contracts::AppError::from_command("get_downloaded_model_placement_result", message)
     })
+    .await
 }
 
 #[cfg(test)]

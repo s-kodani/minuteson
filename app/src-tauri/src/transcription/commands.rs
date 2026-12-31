@@ -5,15 +5,16 @@ use crate::internal_logs;
 use crate::speaker_completion;
 use crate::storage::{self, Storage, TranscriptDraft, TranscriptDraftPayload};
 use crate::transcription;
-use tauri::{Emitter, Manager, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 #[tauri::command]
-pub(crate) fn get_asr_preferences(
-    window: WebviewWindow,
+pub(crate) async fn get_asr_preferences(
+    app: AppHandle,
 ) -> Result<storage::PreferencesSnapshot, mon_contracts::AppError> {
-    let result: Result<storage::PreferencesSnapshot, String> =
-        (|| window.state::<Storage>().analysis_preferences())();
-    result.map_err(|message| mon_contracts::AppError::from_command("get_asr_preferences", message))
+    crate::command::blocking("get_asr_preferences", move || {
+        app.state::<Storage>().analysis_preferences()
+    })
+    .await
 }
 
 #[tauri::command]
@@ -129,26 +130,28 @@ pub(crate) async fn get_transcript_draft(
 }
 
 #[tauri::command]
-pub(crate) fn begin_transcript_draft(
-    storage: State<'_, Storage>,
+pub(crate) async fn begin_transcript_draft(
+    app: AppHandle,
     meeting_id: String,
     analysis_id: String,
 ) -> Result<TranscriptDraft, mon_contracts::AppError> {
-    let result: Result<TranscriptDraft, String> =
-        (|| storage.create_transcript_draft(&meeting_id, &analysis_id))();
-    result
-        .map_err(|message| mon_contracts::AppError::from_command("begin_transcript_draft", message))
+    crate::command::blocking("begin_transcript_draft", move || {
+        app.state::<Storage>()
+            .create_transcript_draft(&meeting_id, &analysis_id)
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn save_transcript_draft(
-    storage: State<'_, Storage>,
+pub(crate) async fn save_transcript_draft(
+    app: AppHandle,
     draft_id: String,
     expected_lock_version: i64,
     payload: TranscriptDraftPayload,
 ) -> Result<TranscriptDraft, mon_contracts::AppError> {
-    let result: Result<TranscriptDraft, String> =
-        (|| storage.save_transcript_draft(&draft_id, expected_lock_version, payload))();
-    result
-        .map_err(|message| mon_contracts::AppError::from_command("save_transcript_draft", message))
+    crate::command::blocking("save_transcript_draft", move || {
+        app.state::<Storage>()
+            .save_transcript_draft(&draft_id, expected_lock_version, payload)
+    })
+    .await
 }

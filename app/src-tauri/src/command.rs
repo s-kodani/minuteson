@@ -13,3 +13,32 @@ pub(crate) async fn blocking<T: Send + 'static>(
         .and_then(|result| result)
         .map_err(|message| AppError::from_command(command, message))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        future::Future,
+        pin::pin,
+        sync::{Arc, Mutex},
+        task::{Context, Waker},
+    };
+
+    #[test]
+    fn the_calling_thread_is_not_held_while_the_work_waits_for_a_lock() {
+        // 会議の削除の完了などが持つ DB のロックの代わり。
+        let lock = Arc::new(Mutex::new(()));
+        let held = lock.lock().unwrap();
+        let shared = lock.clone();
+        let mut call = pin!(blocking("get_ui_preferences", move || {
+            drop(shared.lock().map_err(|e| e.to_string())?);
+            Ok(())
+        }));
+        assert!(call
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending());
+        drop(held);
+        tauri::async_runtime::block_on(call).unwrap();
+    }
+}

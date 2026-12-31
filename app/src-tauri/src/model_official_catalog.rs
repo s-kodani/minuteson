@@ -1,21 +1,21 @@
 //! Desktop IPC for the version-fixed download choices. The choices are built in
 //! `mon-model-download`; Windows resolves the app's resource directory here.
-use tauri::{Manager, WebviewWindow};
+use tauri::AppHandle;
+#[cfg(windows)]
+use tauri::Manager;
 
 #[cfg(all(test, windows))]
 pub(crate) use mon_model_download::model_official_catalog::options_windows;
 pub(crate) use mon_model_download::model_official_catalog::OptionView;
 
 #[tauri::command]
-pub(crate) fn get_official_model_options(
-    window: WebviewWindow,
+pub(crate) async fn get_official_model_options(
+    app: AppHandle,
 ) -> Result<serde_json::Value, mon_contracts::AppError> {
-    let result: Result<serde_json::Value, String> =
-        (|| serde_json::to_value(native_options(window.app_handle())?).map_err(|e| e.to_string()))(
-        );
-    result.map_err(|message| {
-        mon_contracts::AppError::from_command("get_official_model_options", message)
+    crate::command::blocking("get_official_model_options", move || {
+        serde_json::to_value(native_options(&app)?).map_err(|e| e.to_string())
     })
+    .await
 }
 
 pub(crate) fn native_options(app: &tauri::AppHandle) -> Result<Vec<OptionView>, String> {

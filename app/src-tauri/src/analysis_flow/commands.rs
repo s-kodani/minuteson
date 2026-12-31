@@ -3,7 +3,7 @@ use crate::analysis_preparation;
 use crate::analysis_worker::AnalysisController;
 use crate::capture_test;
 use crate::storage::{self, AnalysisPresentation, Storage};
-use tauri::{Emitter, Manager, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 #[tauri::command]
 pub(crate) async fn get_analysis_flow(
@@ -18,11 +18,11 @@ pub(crate) async fn get_analysis_flow(
 }
 
 #[tauri::command]
-pub(crate) fn get_analysis_preparations(
-    window: WebviewWindow,
+pub(crate) async fn get_analysis_preparations(
+    app: AppHandle,
 ) -> Result<Vec<analysis_preparation::Progress>, mon_contracts::AppError> {
-    let result: Result<Vec<analysis_preparation::Progress>, String> = (|| {
-        let mut entries = window.state::<Storage>().preparation_progress()?;
+    crate::command::blocking("get_analysis_preparations", move || {
+        let mut entries = app.state::<Storage>().preparation_progress()?;
         for current in analysis_preparation::snapshot() {
             if let Some(saved) = entries
                 .iter_mut()
@@ -40,17 +40,15 @@ pub(crate) fn get_analysis_preparations(
             }
         }
         for p in &mut entries {
-            p.meeting_title = window
+            p.meeting_title = app
                 .state::<Storage>()
                 .get_meeting(&p.meeting_id)?
                 .map(|m| m.title)
                 .unwrap_or_else(|| "会議音声".into());
         }
         Ok(entries)
-    })();
-    result.map_err(|message| {
-        mon_contracts::AppError::from_command("get_analysis_preparations", message)
     })
+    .await
 }
 
 #[tauri::command]

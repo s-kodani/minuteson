@@ -11,7 +11,7 @@ use crate::recording_windows;
 use crate::recording_writes;
 use crate::session::{RecordingSnapshot, SessionStore};
 use crate::storage::Storage;
-use tauri::{Manager, WebviewWindow};
+use tauri::{AppHandle, Manager, WebviewWindow};
 
 #[tauri::command]
 pub(crate) async fn get_recording_levels(
@@ -69,10 +69,11 @@ pub(crate) async fn get_recording_input_history_status(
 }
 
 #[tauri::command]
-pub(crate) fn capture_available(window: WebviewWindow) -> Result<bool, mon_contracts::AppError> {
-    let result: Result<bool, String> =
-        (|| Ok(RecorderController::available(window.app_handle())))();
-    result.map_err(|message| mon_contracts::AppError::from_command("capture_available", message))
+pub(crate) async fn capture_available(app: AppHandle) -> Result<bool, mon_contracts::AppError> {
+    crate::command::blocking("capture_available", move || {
+        Ok(RecorderController::available(&app))
+    })
+    .await
 }
 
 #[tauri::command]

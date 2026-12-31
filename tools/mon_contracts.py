@@ -246,7 +246,7 @@ def command_signatures(source):
 
 
 _FLAGS = ("whileReadOnly", "duringReset", "duringSalvage")
-_FIELDS = {"name", "handler", "roles", "access", "signature", "binaryResponse", *_FLAGS}
+_FIELDS = {"name", "handler", "roles", "access", "signature", "binaryResponse", "mainThread", *_FLAGS}
 
 
 def check_policy(command):
@@ -257,6 +257,16 @@ def check_policy(command):
         raise ValueError(f"command needs access read or write: {command['name']}")
     if any(not isinstance(command.get(flag, False), bool) for flag in _FLAGS):
         raise ValueError(f"command flags must be boolean: {command['name']}")
+
+
+def check_thread(command):
+    """A synchronous command blocks every window while it runs, so it states why it may."""
+    name, asynchronous = command["name"], command["signature"]["async"]
+    reason = command.get("mainThread")
+    if asynchronous and reason is not None:
+        raise ValueError(f"{name} is async; remove mainThread")
+    if not asynchronous and not (isinstance(reason, str) and reason.strip()):
+        raise ValueError(f"{name} runs on the UI thread: make it async, or give the reason in mainThread")
 
 
 def command_table(commands):
@@ -310,6 +320,7 @@ def registry_commands(root=ROOT, synchronize=False):
             command["signature"] = signature
         elif command.get("signature") != signature:
             raise ValueError(f"command signature differs: {command['handler']}; review and run tools/mon_contracts.py --sync-signatures")
+        check_thread(command)
     # Every declared native command needs an explicit role and wire contract.
     for name, (path, _) in declarations.items():
         if name not in names:

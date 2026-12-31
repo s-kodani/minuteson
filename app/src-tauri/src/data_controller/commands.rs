@@ -5,7 +5,7 @@ use crate::data_controller::{self, DataController};
 use crate::import_controller::ImportController;
 use crate::session::SessionStore;
 use crate::storage::{self, Storage};
-use tauri::{Manager, WebviewWindow};
+use tauri::{AppHandle, Manager, WebviewWindow};
 
 #[tauri::command]
 pub(crate) fn get_data_operation(
@@ -81,36 +81,38 @@ pub(crate) async fn get_storage_bootstrap(
 
 #[cfg(any(unix, windows))]
 #[tauri::command]
-pub(crate) fn review_model_body_deletion(
-    window: WebviewWindow,
+pub(crate) async fn review_model_body_deletion(
+    app: AppHandle,
     package_id: String,
     expected_review_hash: String,
 ) -> Result<data_controller::Snapshot, mon_contracts::AppError> {
-    let result: Result<data_controller::Snapshot, mon_contracts::AppError> = (|| {
-        DataController::review_model_deletion(
-            window.app_handle(),
-            data_controller::ModelTarget::Fresh {
-                package: package_id,
-                review: expected_review_hash,
-            },
-        )
-    })();
-    result
+    let target = data_controller::ModelTarget::Fresh {
+        package: package_id,
+        review: expected_review_hash,
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        DataController::review_model_deletion(&app, target)
+    })
+    .await
+    .map_err(|e| {
+        mon_contracts::AppError::from_command("review_model_body_deletion", e.to_string())
+    })?
 }
 
 #[cfg(any(unix, windows))]
 #[tauri::command]
-pub(crate) fn review_pending_model_deletion(
-    window: WebviewWindow,
+pub(crate) async fn review_pending_model_deletion(
+    app: AppHandle,
     operation_id: String,
 ) -> Result<data_controller::Snapshot, mon_contracts::AppError> {
-    let result: Result<data_controller::Snapshot, mon_contracts::AppError> = (|| {
-        DataController::review_model_deletion(
-            window.app_handle(),
-            data_controller::ModelTarget::Pending(operation_id),
-        )
-    })();
-    result
+    let target = data_controller::ModelTarget::Pending(operation_id);
+    tauri::async_runtime::spawn_blocking(move || {
+        DataController::review_model_deletion(&app, target)
+    })
+    .await
+    .map_err(|e| {
+        mon_contracts::AppError::from_command("review_pending_model_deletion", e.to_string())
+    })?
 }
 
 #[cfg(any(unix, windows))]
@@ -251,10 +253,10 @@ pub(crate) async fn get_meeting_deletion_availability(
 }
 
 #[tauri::command]
-pub(crate) fn get_data_operation_availability(
+pub(crate) async fn get_data_operation_availability(
     window: WebviewWindow,
 ) -> Result<DataAvailability, mon_contracts::AppError> {
-    let result: Result<DataAvailability, String> = (|| {
+    crate::command::blocking("get_data_operation_availability", move || {
         let app = window.app_handle().clone();
         let importing = app.state::<ImportController>().snapshot()?;
         let (reason, reason_code) = if app.state::<SessionStore>().snapshot().is_active() {
@@ -297,10 +299,8 @@ pub(crate) fn get_data_operation_availability(
             deletion_reason,
             deletion_reason_code: reason_code,
         })
-    })();
-    result.map_err(|message| {
-        mon_contracts::AppError::from_command("get_data_operation_availability", message)
     })
+    .await
 }
 
 #[tauri::command]

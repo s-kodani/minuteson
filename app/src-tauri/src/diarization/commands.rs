@@ -1,5 +1,5 @@
 use crate::storage::{self, Storage};
-use tauri::{Manager, WebviewWindow};
+use tauri::{AppHandle, Manager};
 
 /// 話者分離のバックエンドごとにできること。画面はモデル名ではなく、この値で表示を決める。
 #[tauri::command]
@@ -13,12 +13,11 @@ pub(crate) fn get_diarization_backends(
 }
 
 #[tauri::command]
-pub(crate) fn get_diarization_preferences(
-    window: WebviewWindow,
+pub(crate) async fn get_diarization_preferences(
+    app: AppHandle,
 ) -> Result<storage::DiarizationPreferencesSnapshot, mon_contracts::AppError> {
-    let result: Result<storage::DiarizationPreferencesSnapshot, String> =
-        (|| window.state::<Storage>().diarization_preferences())();
-    result.map_err(|message| {
-        mon_contracts::AppError::from_command("get_diarization_preferences", message)
+    crate::command::blocking("get_diarization_preferences", move || {
+        app.state::<Storage>().diarization_preferences()
     })
+    .await
 }

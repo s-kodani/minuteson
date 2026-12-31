@@ -185,6 +185,25 @@ class CommandContractTests(unittest.TestCase):
         source.write_text(SOURCE.replace('todo!()', 'blocking("inspect", move || Ok(())).await') + '\nfn helper() { blocking("free", work) }')
         contracts.products(root)
 
+    def test_a_command_on_the_ui_thread_must_say_why(self):
+        root, source = self.fixture()
+        path = root / 'app/src-tauri/command_registry.json'
+        source.write_text(SOURCE.replace('async fn', 'fn'))
+        data = json.loads(path.read_text())
+        data['commands'][0]['signature']['async'] = False
+        path.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, 'inspect runs on the UI thread'):
+            contracts.products(root)
+        data['commands'][0]['mainThread'] = 'メモリの状態だけを読む'
+        path.write_text(json.dumps(data))
+        contracts.products(root)
+
+        source.write_text(SOURCE)
+        data['commands'][0]['signature']['async'] = True
+        path.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, 'inspect is async'):
+            contracts.products(root)
+
     def test_unsupported_syntax_and_wire_aliases_fail_instead_of_guessing(self):
         for source in [
             SOURCE.replace('fn inspect(', 'fn inspect<T>('),

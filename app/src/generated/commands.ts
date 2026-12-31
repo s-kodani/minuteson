@@ -524,7 +524,7 @@ export const commandContracts = {
     }
   },
   "get_salvage_result": {
-    "async": false,
+    "async": true,
     "arguments": [],
     "response": {
       "type": "Result<serde_json::Value,mon_contracts::AppError>",
@@ -583,7 +583,7 @@ export const commandContracts = {
     }
   },
   "get_official_model_options": {
-    "async": false,
+    "async": true,
     "arguments": [],
     "response": {
       "type": "Result<serde_json::Value,mon_contracts::AppError>",
@@ -592,7 +592,7 @@ export const commandContracts = {
     }
   },
   "get_model_license_review": {
-    "async": false,
+    "async": true,
     "arguments": [
       {
         "name": "target",
@@ -748,7 +748,7 @@ export const commandContracts = {
     }
   },
   "get_downloaded_model_placement_result": {
-    "async": false,
+    "async": true,
     "arguments": [
       {
         "name": "package_id",
@@ -804,7 +804,7 @@ export const commandContracts = {
     }
   },
   "get_model_placements": {
-    "async": false,
+    "async": true,
     "arguments": [],
     "response": {
       "type": "Result<Vec<model_placement::CatalogEntry>,mon_contracts::AppError>",
@@ -822,7 +822,7 @@ export const commandContracts = {
     }
   },
   "get_model_profiles": {
-    "async": false,
+    "async": true,
     "arguments": [],
     "response": {
       "type": "Result<Vec<storage::model_profiles::ProfileView>,mon_contracts::AppError>",
@@ -1098,7 +1098,7 @@ export const commandContracts = {
     }
   },
   "review_model_body_deletion": {
-    "async": false,
+    "async": true,
     "arguments": [
       {
         "name": "package_id",
@@ -1120,7 +1120,7 @@ export const commandContracts = {
     }
   },
   "review_pending_model_deletion": {
-    "async": false,
+    "async": true,
     "arguments": [
       {
         "name": "operation_id",
@@ -1208,7 +1208,7 @@ export const commandContracts = {
     }
   },
   "get_data_operation_availability": {
-    "async": false,
+    "async": true,
     "arguments": [],
     "response": {
       "type": "Result<DataAvailability,mon_contracts::AppError>",
@@ -1680,7 +1680,7 @@ export const commandContracts = {
     }
   },
   "capture_available": {
-    "async": false,
+    "async": true,
     "arguments": [],
     "response": {
       "type": "Result<bool,mon_contracts::AppError>",
@@ -1788,7 +1788,7 @@ export const commandContracts = {
     }
   },
   "request_recording_confirmation": {
-    "async": false,
+    "async": true,
     "arguments": [
       {
         "name": "quit",
@@ -1930,7 +1930,7 @@ export const commandContracts = {
     }
   },
   "get_storage_write_state": {
-    "async": false,
+    "async": true,
     "arguments": [],
     "response": {
       "type": "Result<storage::startup_diagnostics::StorageWriteState,mon_contracts::AppError>",
@@ -1939,7 +1939,7 @@ export const commandContracts = {
     }
   },
   "recheck_startup_recovery": {
-    "async": false,
+    "async": true,
     "arguments": [],
     "response": {
       "type": "Result<RecheckRecoveryReviewResult,mon_contracts::AppError>",
@@ -1982,7 +1982,7 @@ export const commandContracts = {
     }
   },
   "rename_meeting": {
-    "async": false,
+    "async": true,
     "arguments": [
       {
         "name": "id",
@@ -2019,7 +2019,7 @@ export const commandContracts = {
     }
   },
   "add_meeting_tag": {
-    "async": false,
+    "async": true,
     "arguments": [
       {
         "name": "meeting_id",
@@ -2041,7 +2041,7 @@ export const commandContracts = {
     }
   },
   "remove_meeting_tag": {
-    "async": false,
+    "async": true,
     "arguments": [
       {
         "name": "meeting_id",
@@ -2095,7 +2095,7 @@ export const commandContracts = {
     }
   },
   "get_voice_matching_preferences": {
-    "async": false,
+    "async": true,
     "arguments": [],
     "response": {
       "type": "Result<storage::voice_preferences::Snapshot,mon_contracts::AppError>",
@@ -2104,7 +2104,7 @@ export const commandContracts = {
     }
   },
   "get_speaker_completion_preferences": {
-    "async": false,
+    "async": true,
     "arguments": [],
     "response": {
       "type": "Result<storage::completion_preferences::Snapshot,mon_contracts::AppError>",
@@ -2113,7 +2113,7 @@ export const commandContracts = {
     }
   },
   "save_speaker_completion_preferences": {
-    "async": false,
+    "async": true,
     "arguments": [
       {
         "name": "expected_lock_version",
@@ -2135,7 +2135,7 @@ export const commandContracts = {
     }
   },
   "save_voice_matching_preferences": {
-    "async": false,
+    "async": true,
     "arguments": [
       {
         "name": "expected_lock_version",
@@ -2173,7 +2173,7 @@ export const commandContracts = {
     }
   },
   "begin_transcript_draft": {
-    "async": false,
+    "async": true,
     "arguments": [
       {
         "name": "meeting_id",
@@ -2195,7 +2195,7 @@ export const commandContracts = {
     }
   },
   "save_transcript_draft": {
-    "async": false,
+    "async": true,
     "arguments": [
       {
         "name": "draft_id",
@@ -2557,7 +2557,7 @@ export const commandContracts = {
     }
   },
   "get_analysis_preparations": {
-    "async": false,
+    "async": true,
     "arguments": [],
     "response": {
       "type": "Result<Vec<analysis_preparation::Progress>,mon_contracts::AppError>",
@@ -2843,7 +2843,7 @@ export const commandContracts = {
     }
   },
   "get_voice_audio_storage_state": {
-    "async": false,
+    "async": true,
     "arguments": [],
     "response": {
       "type": "Result<storage::voice::AudioStorageState,mon_contracts::AppError>",
@@ -2971,7 +2971,7 @@ export const commandContracts = {
     }
   },
   "pause_analysis_job": {
-    "async": false,
+    "async": true,
     "arguments": [
       {
         "name": "job_id",
@@ -2987,7 +2987,7 @@ export const commandContracts = {
     }
   },
   "resume_analysis_job": {
-    "async": false,
+    "async": true,
     "arguments": [
       {
         "name": "job_id",
@@ -3019,7 +3019,7 @@ export const commandContracts = {
     }
   },
   "get_asr_preferences": {
-    "async": false,
+    "async": true,
     "arguments": [],
     "response": {
       "type": "Result<storage::PreferencesSnapshot,mon_contracts::AppError>",
@@ -3037,7 +3037,7 @@ export const commandContracts = {
     }
   },
   "get_ui_preferences": {
-    "async": false,
+    "async": true,
     "arguments": [],
     "response": {
       "type": "Result<storage::UiPreferencesSnapshot,mon_contracts::AppError>",
@@ -3046,7 +3046,7 @@ export const commandContracts = {
     }
   },
   "save_ui_preferences": {
-    "async": false,
+    "async": true,
     "arguments": [
       {
         "name": "expected_lock_version",
@@ -3077,7 +3077,7 @@ export const commandContracts = {
     }
   },
   "get_diarization_preferences": {
-    "async": false,
+    "async": true,
     "arguments": [],
     "response": {
       "type": "Result<storage::DiarizationPreferencesSnapshot,mon_contracts::AppError>",
@@ -3102,7 +3102,7 @@ export const commandContracts = {
     }
   },
   "get_model_download_guidance": {
-    "async": false,
+    "async": true,
     "arguments": [],
     "response": {
       "type": "Result<storage::model_download_guidance::Guidance,mon_contracts::AppError>",
@@ -3111,7 +3111,7 @@ export const commandContracts = {
     }
   },
   "dismiss_model_download_guidance": {
-    "async": false,
+    "async": true,
     "arguments": [],
     "response": {
       "type": "Result<storage::model_download_guidance::Guidance,mon_contracts::AppError>",

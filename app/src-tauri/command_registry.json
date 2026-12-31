@@ -12,6 +12,7 @@
       "access": "read",
       "duringReset": true,
       "duringSalvage": true,
+      "mainThread": "画面の名前と製品の設定を返すだけ",
       "signature": {
         "async": false,
         "arguments": [],
@@ -46,6 +47,7 @@
         "main"
       ],
       "access": "write",
+      "mainThread": "ログは待ち行列へ渡すだけで、書き込みは別のスレッド",
       "signature": {
         "async": false,
         "arguments": [
@@ -84,6 +86,7 @@
       "access": "write",
       "whileReadOnly": true,
       "duringSalvage": true,
+      "mainThread": "ログは待ち行列へ渡すだけで、書き込みは別のスレッド",
       "signature": {
         "async": false,
         "arguments": [
@@ -114,6 +117,7 @@
         "main"
       ],
       "access": "write",
+      "mainThread": "ログは待ち行列へ渡すだけで、書き込みは別のスレッド",
       "signature": {
         "async": false,
         "arguments": [
@@ -186,6 +190,7 @@
         "main"
       ],
       "access": "read",
+      "mainThread": "メモリの状態を読むだけ",
       "signature": {
         "async": false,
         "arguments": [],
@@ -229,6 +234,7 @@
       "access": "read",
       "duringReset": true,
       "duringSalvage": true,
+      "mainThread": "メモリの状態を読むだけ",
       "signature": {
         "async": false,
         "arguments": [],
@@ -295,6 +301,7 @@
       ],
       "access": "write",
       "duringReset": true,
+      "mainThread": "受け付けるだけで、処理は別のスレッド",
       "signature": {
         "async": false,
         "arguments": [
@@ -326,6 +333,7 @@
       ],
       "access": "read",
       "duringReset": true,
+      "mainThread": "メモリの状態を読むだけ",
       "signature": {
         "async": false,
         "arguments": [],
@@ -343,6 +351,7 @@
         "main"
       ],
       "access": "write",
+      "mainThread": "アプリの終了か再起動だけで、DBを読まない",
       "signature": {
         "async": false,
         "arguments": [],
@@ -360,6 +369,7 @@
         "main"
       ],
       "access": "write",
+      "mainThread": "アプリの終了か再起動だけで、DBを読まない",
       "signature": {
         "async": false,
         "arguments": [],
@@ -378,6 +388,7 @@
       ],
       "access": "read",
       "duringSalvage": true,
+      "mainThread": "メモリの状態を読むだけ",
       "signature": {
         "async": false,
         "arguments": [],
@@ -525,6 +536,7 @@
       ],
       "access": "write",
       "duringSalvage": true,
+      "mainThread": "メモリの状態を変えるだけ",
       "signature": {
         "async": false,
         "arguments": [],
@@ -561,7 +573,7 @@
       ],
       "access": "read",
       "signature": {
-        "async": false,
+        "async": true,
         "arguments": [],
         "response": {
           "type": "Result<serde_json::Value,mon_contracts::AppError>",
@@ -626,6 +638,7 @@
       ],
       "access": "read",
       "duringSalvage": true,
+      "mainThread": "ウィンドウと常駐アイコンの操作だけ",
       "signature": {
         "async": false,
         "arguments": [],
@@ -645,6 +658,7 @@
       "access": "write",
       "whileReadOnly": true,
       "duringSalvage": true,
+      "mainThread": "ウィンドウと常駐アイコンの操作だけ",
       "signature": {
         "async": false,
         "arguments": [],
@@ -663,7 +677,7 @@
       ],
       "access": "read",
       "signature": {
-        "async": false,
+        "async": true,
         "arguments": [],
         "response": {
           "type": "Result<serde_json::Value,mon_contracts::AppError>",
@@ -680,7 +694,7 @@
       ],
       "access": "read",
       "signature": {
-        "async": false,
+        "async": true,
         "arguments": [
           {
             "name": "target",
@@ -745,6 +759,7 @@
         "main"
       ],
       "access": "read",
+      "mainThread": "メモリの状態を読むだけ",
       "signature": {
         "async": false,
         "arguments": [
@@ -886,7 +901,7 @@
       ],
       "access": "read",
       "signature": {
-        "async": false,
+        "async": true,
         "arguments": [
           {
             "name": "package_id",
@@ -933,6 +948,7 @@
         "main"
       ],
       "access": "write",
+      "mainThread": "メモリの状態を変えるだけ",
       "signature": {
         "async": false,
         "arguments": [
@@ -958,7 +974,7 @@
       ],
       "access": "read",
       "signature": {
-        "async": false,
+        "async": true,
         "arguments": [],
         "response": {
           "type": "Result<Vec<model_placement::CatalogEntry>,mon_contracts::AppError>",
@@ -974,6 +990,7 @@
         "main"
       ],
       "access": "read",
+      "mainThread": "メモリの状態を読むだけ",
       "signature": {
         "async": false,
         "arguments": [],
@@ -992,7 +1009,7 @@
       ],
       "access": "read",
       "signature": {
-        "async": false,
+        "async": true,
         "arguments": [],
         "response": {
           "type": "Result<Vec<storage::model_profiles::ProfileView>,mon_contracts::AppError>",
@@ -1158,6 +1175,7 @@
         "main"
       ],
       "access": "read",
+      "mainThread": "メモリの状態を読むだけ",
       "signature": {
         "async": false,
         "arguments": [],
@@ -1199,6 +1217,7 @@
         "main"
       ],
       "access": "write",
+      "mainThread": "受け付けるだけで、処理は別のスレッド",
       "signature": {
         "async": false,
         "arguments": [
@@ -1223,6 +1242,7 @@
         "main"
       ],
       "access": "write",
+      "mainThread": "メモリの状態を変えるだけ",
       "signature": {
         "async": false,
         "arguments": [
@@ -1247,6 +1267,7 @@
         "main"
       ],
       "access": "read",
+      "mainThread": "メモリの状態を読むだけ",
       "signature": {
         "async": false,
         "arguments": [],
@@ -1388,7 +1409,7 @@
       ],
       "access": "write",
       "signature": {
-        "async": false,
+        "async": true,
         "arguments": [
           {
             "name": "package_id",
@@ -1418,7 +1439,7 @@
       ],
       "access": "write",
       "signature": {
-        "async": false,
+        "async": true,
         "arguments": [
           {
             "name": "operation_id",
@@ -1506,6 +1527,7 @@
         "main"
       ],
       "access": "read",
+      "mainThread": "メモリの状態を読むだけ",
       "signature": {
         "async": false,
         "arguments": [
@@ -1554,7 +1576,7 @@
       ],
       "access": "read",
       "signature": {
-        "async": false,
+        "async": true,
         "arguments": [],
         "response": {
           "type": "Result<DataAvailability,mon_contracts::AppError>",
@@ -1659,6 +1681,7 @@
         "main"
       ],
       "access": "write",
+      "mainThread": "受け付けるだけで、処理は別のスレッド",
       "signature": {
         "async": false,
         "arguments": [
@@ -1684,6 +1707,7 @@
         "recorder"
       ],
       "access": "read",
+      "mainThread": "メモリの状態を読むだけ",
       "signature": {
         "async": false,
         "arguments": [],
@@ -1805,6 +1829,7 @@
         "recorder"
       ],
       "access": "write",
+      "mainThread": "ログは待ち行列へ渡すだけで、書き込みは別のスレッド",
       "signature": {
         "async": false,
         "arguments": [
@@ -2230,6 +2255,7 @@
         "main"
       ],
       "access": "read",
+      "mainThread": "メモリの状態を読むだけ",
       "signature": {
         "async": false,
         "arguments": [],
@@ -2248,7 +2274,7 @@
       ],
       "access": "read",
       "signature": {
-        "async": false,
+        "async": true,
         "arguments": [],
         "response": {
           "type": "Result<bool,mon_contracts::AppError>",
@@ -2396,6 +2422,7 @@
         "recording-confirmation"
       ],
       "access": "read",
+      "mainThread": "メモリの状態を読むだけ",
       "signature": {
         "async": false,
         "arguments": [],
@@ -2415,7 +2442,7 @@
       ],
       "access": "write",
       "signature": {
-        "async": false,
+        "async": true,
         "arguments": [
           {
             "name": "quit",
@@ -2480,6 +2507,7 @@
         "recorder"
       ],
       "access": "write",
+      "mainThread": "ウィンドウと常駐アイコンの操作だけ",
       "signature": {
         "async": false,
         "arguments": [],
@@ -2498,6 +2526,7 @@
       ],
       "access": "write",
       "whileReadOnly": true,
+      "mainThread": "ウィンドウと常駐アイコンの操作だけ",
       "signature": {
         "async": false,
         "arguments": [],
@@ -2517,6 +2546,7 @@
         "recording-confirmation"
       ],
       "access": "read",
+      "mainThread": "メモリの状態を読むだけ",
       "signature": {
         "async": false,
         "arguments": [],
@@ -2535,6 +2565,7 @@
         "recording-confirmation"
       ],
       "access": "write",
+      "mainThread": "メモリの状態を変えるだけ",
       "signature": {
         "async": false,
         "arguments": [
@@ -2571,6 +2602,7 @@
         "main"
       ],
       "access": "write",
+      "mainThread": "メモリの状態を変えるだけ",
       "signature": {
         "async": false,
         "arguments": [
@@ -2625,7 +2657,7 @@
       ],
       "access": "read",
       "signature": {
-        "async": false,
+        "async": true,
         "arguments": [],
         "response": {
           "type": "Result<storage::startup_diagnostics::StorageWriteState,mon_contracts::AppError>",
@@ -2643,7 +2675,7 @@
       "access": "write",
       "whileReadOnly": true,
       "signature": {
-        "async": false,
+        "async": true,
         "arguments": [],
         "response": {
           "type": "Result<RecheckRecoveryReviewResult,mon_contracts::AppError>",
@@ -2660,6 +2692,7 @@
       ],
       "access": "write",
       "whileReadOnly": true,
+      "mainThread": "アプリの終了か再起動だけで、DBを読まない",
       "signature": {
         "async": false,
         "arguments": [],
@@ -2719,7 +2752,7 @@
       ],
       "access": "write",
       "signature": {
-        "async": false,
+        "async": true,
         "arguments": [
           {
             "name": "id",
@@ -2772,7 +2805,7 @@
       ],
       "access": "write",
       "signature": {
-        "async": false,
+        "async": true,
         "arguments": [
           {
             "name": "meeting_id",
@@ -2802,7 +2835,7 @@
       ],
       "access": "write",
       "signature": {
-        "async": false,
+        "async": true,
         "arguments": [
           {
             "name": "meeting_id",
@@ -2880,7 +2913,7 @@
       ],
       "access": "read",
       "signature": {
-        "async": false,
+        "async": true,
         "arguments": [],
         "response": {
           "type": "Result<storage::voice_preferences::Snapshot,mon_contracts::AppError>",
@@ -2897,7 +2930,7 @@
       ],
       "access": "read",
       "signature": {
-        "async": false,
+        "async": true,
         "arguments": [],
         "response": {
           "type": "Result<storage::completion_preferences::Snapshot,mon_contracts::AppError>",
@@ -2914,7 +2947,7 @@
       ],
       "access": "write",
       "signature": {
-        "async": false,
+        "async": true,
         "arguments": [
           {
             "name": "expected_lock_version",
@@ -2944,7 +2977,7 @@
       ],
       "access": "write",
       "signature": {
-        "async": false,
+        "async": true,
         "arguments": [
           {
             "name": "expected_lock_version",
@@ -2998,7 +3031,7 @@
       ],
       "access": "write",
       "signature": {
-        "async": false,
+        "async": true,
         "arguments": [
           {
             "name": "meeting_id",
@@ -3028,7 +3061,7 @@
       ],
       "access": "write",
       "signature": {
-        "async": false,
+        "async": true,
         "arguments": [
           {
             "name": "draft_id",
@@ -3105,6 +3138,7 @@
         "main"
       ],
       "access": "write",
+      "mainThread": "メモリの状態を変えるだけ",
       "signature": {
         "async": false,
         "arguments": [
@@ -3129,6 +3163,7 @@
         "main"
       ],
       "access": "write",
+      "mainThread": "メモリの状態を変えるだけ",
       "signature": {
         "async": false,
         "arguments": [
@@ -3153,6 +3188,7 @@
         "main"
       ],
       "access": "write",
+      "mainThread": "メモリの状態を変えるだけ",
       "signature": {
         "async": false,
         "arguments": [
@@ -3328,6 +3364,7 @@
         "main"
       ],
       "access": "write",
+      "mainThread": "メモリの状態を変えるだけ",
       "signature": {
         "async": false,
         "arguments": [
@@ -3527,7 +3564,7 @@
       ],
       "access": "read",
       "signature": {
-        "async": false,
+        "async": true,
         "arguments": [],
         "response": {
           "type": "Result<Vec<analysis_preparation::Progress>,mon_contracts::AppError>",
@@ -3949,7 +3986,7 @@
       ],
       "access": "read",
       "signature": {
-        "async": false,
+        "async": true,
         "arguments": [],
         "response": {
           "type": "Result<storage::voice::AudioStorageState,mon_contracts::AppError>",
@@ -4133,7 +4170,7 @@
       ],
       "access": "write",
       "signature": {
-        "async": false,
+        "async": true,
         "arguments": [
           {
             "name": "job_id",
@@ -4157,7 +4194,7 @@
       ],
       "access": "write",
       "signature": {
-        "async": false,
+        "async": true,
         "arguments": [
           {
             "name": "job_id",
@@ -4205,7 +4242,7 @@
       ],
       "access": "read",
       "signature": {
-        "async": false,
+        "async": true,
         "arguments": [],
         "response": {
           "type": "Result<storage::PreferencesSnapshot,mon_contracts::AppError>",
@@ -4221,6 +4258,7 @@
         "main"
       ],
       "access": "read",
+      "mainThread": "組み込みの一覧を返すだけ",
       "signature": {
         "async": false,
         "arguments": [],
@@ -4241,7 +4279,7 @@
       ],
       "access": "read",
       "signature": {
-        "async": false,
+        "async": true,
         "arguments": [],
         "response": {
           "type": "Result<storage::UiPreferencesSnapshot,mon_contracts::AppError>",
@@ -4258,7 +4296,7 @@
       ],
       "access": "write",
       "signature": {
-        "async": false,
+        "async": true,
         "arguments": [
           {
             "name": "expected_lock_version",
@@ -4287,6 +4325,7 @@
         "main"
       ],
       "access": "read",
+      "mainThread": "組み込みの一覧を返すだけ",
       "signature": {
         "async": false,
         "arguments": [],
@@ -4305,7 +4344,7 @@
       ],
       "access": "read",
       "signature": {
-        "async": false,
+        "async": true,
         "arguments": [],
         "response": {
           "type": "Result<storage::DiarizationPreferencesSnapshot,mon_contracts::AppError>",
@@ -4346,7 +4385,7 @@
       ],
       "access": "read",
       "signature": {
-        "async": false,
+        "async": true,
         "arguments": [],
         "response": {
           "type": "Result<storage::model_download_guidance::Guidance,mon_contracts::AppError>",
@@ -4363,7 +4402,7 @@
       ],
       "access": "write",
       "signature": {
-        "async": false,
+        "async": true,
         "arguments": [],
         "response": {
           "type": "Result<storage::model_download_guidance::Guidance,mon_contracts::AppError>",
@@ -4403,6 +4442,7 @@
         "main"
       ],
       "access": "read",
+      "mainThread": "メモリの状態を読むだけ",
       "signature": {
         "async": false,
         "arguments": [],
@@ -4420,6 +4460,7 @@
         "main"
       ],
       "access": "write",
+      "mainThread": "受け付けるだけで、処理は別のスレッド",
       "signature": {
         "async": false,
         "arguments": [],
@@ -4454,6 +4495,7 @@
         "main"
       ],
       "access": "write",
+      "mainThread": "DBを読まない終了の依頼（macOSは配置先の属性を1回読む）",
       "signature": {
         "async": false,
         "arguments": [],

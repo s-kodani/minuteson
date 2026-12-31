@@ -4,15 +4,16 @@ use crate::model_application;
 use crate::model_inspection;
 use crate::storage::{self, Storage};
 use crate::transcription;
-use tauri::{Manager, WebviewWindow};
+use tauri::{AppHandle, Manager, WebviewWindow};
 
 #[tauri::command]
-pub(crate) fn get_model_profiles(
-    window: WebviewWindow,
+pub(crate) async fn get_model_profiles(
+    app: AppHandle,
 ) -> Result<Vec<storage::model_profiles::ProfileView>, mon_contracts::AppError> {
-    let result: Result<Vec<storage::model_profiles::ProfileView>, String> =
-        (|| window.state::<Storage>().model_profiles())();
-    result.map_err(|message| mon_contracts::AppError::from_command("get_model_profiles", message))
+    crate::command::blocking("get_model_profiles", move || {
+        app.state::<Storage>().model_profiles()
+    })
+    .await
 }
 
 #[tauri::command]

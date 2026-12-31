@@ -1,6 +1,6 @@
 use super::AnalysisController;
 use crate::storage::{self, Storage};
-use tauri::{Manager, WebviewWindow};
+use tauri::{AppHandle, Manager, WebviewWindow};
 
 #[tauri::command]
 pub(crate) async fn get_analysis_jobs(
@@ -39,26 +39,27 @@ pub(crate) async fn get_analysis_notification_output(
 }
 
 #[tauri::command]
-pub(crate) fn pause_analysis_job(
-    window: WebviewWindow,
+pub(crate) async fn pause_analysis_job(
+    app: AppHandle,
     job_id: String,
 ) -> Result<storage::JobSnapshot, mon_contracts::AppError> {
-    let result: Result<storage::JobSnapshot, String> =
-        (|| window.state::<Storage>().request_job_pause(&job_id, "user"))();
-    result.map_err(|message| mon_contracts::AppError::from_command("pause_analysis_job", message))
+    crate::command::blocking("pause_analysis_job", move || {
+        app.state::<Storage>().request_job_pause(&job_id, "user")
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn resume_analysis_job(
-    window: WebviewWindow,
+pub(crate) async fn resume_analysis_job(
+    app: AppHandle,
     job_id: String,
 ) -> Result<storage::JobSnapshot, mon_contracts::AppError> {
-    let result: Result<storage::JobSnapshot, String> = (|| {
-        let job = window.state::<Storage>().resume_job(&job_id)?;
-        AnalysisController::kick(window.app_handle())?;
+    crate::command::blocking("resume_analysis_job", move || {
+        let job = app.state::<Storage>().resume_job(&job_id)?;
+        AnalysisController::kick(&app)?;
         Ok(job)
-    })();
-    result.map_err(|message| mon_contracts::AppError::from_command("resume_analysis_job", message))
+    })
+    .await
 }
 
 #[tauri::command]

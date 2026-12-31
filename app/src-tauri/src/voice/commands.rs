@@ -4,7 +4,7 @@ use crate::playback::{PlaybackInfo, PlaybackPreparations, PlaybackStore};
 use crate::speaker_completion;
 use crate::storage::{self, Storage};
 use crate::voice;
-use tauri::{Emitter, Manager, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 #[tauri::command]
 pub(crate) async fn get_voice_people(
@@ -118,16 +118,13 @@ pub(crate) async fn retry_voice_audio_storage(
 }
 
 #[tauri::command]
-pub(crate) fn get_voice_audio_storage_state(
-    window: WebviewWindow,
+pub(crate) async fn get_voice_audio_storage_state(
+    app: AppHandle,
 ) -> Result<storage::voice::AudioStorageState, mon_contracts::AppError> {
-    let result: Result<storage::voice::AudioStorageState, String> = (|| {
-        let app = window.app_handle().clone();
+    crate::command::blocking("get_voice_audio_storage_state", move || {
         app.state::<Storage>().voice_audio_storage_state()
-    })();
-    result.map_err(|message| {
-        mon_contracts::AppError::from_command("get_voice_audio_storage_state", message)
     })
+    .await
 }
 
 #[tauri::command]
@@ -174,28 +171,24 @@ pub(crate) async fn retry_voice_job(
 }
 
 #[tauri::command]
-pub(crate) fn get_voice_matching_preferences(
-    window: WebviewWindow,
+pub(crate) async fn get_voice_matching_preferences(
+    app: AppHandle,
 ) -> Result<storage::voice_preferences::Snapshot, mon_contracts::AppError> {
-    let result: Result<storage::voice_preferences::Snapshot, String> =
-        (|| window.state::<Storage>().voice_matching_preferences())();
-    result.map_err(|message| {
-        mon_contracts::AppError::from_command("get_voice_matching_preferences", message)
+    crate::command::blocking("get_voice_matching_preferences", move || {
+        app.state::<Storage>().voice_matching_preferences()
     })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn save_voice_matching_preferences(
-    window: WebviewWindow,
+pub(crate) async fn save_voice_matching_preferences(
+    app: AppHandle,
     expected_lock_version: i64,
     payload: storage::voice_preferences::VoiceMatchingPreferences,
 ) -> Result<storage::voice_preferences::Snapshot, mon_contracts::AppError> {
-    let result: Result<storage::voice_preferences::Snapshot, String> = (|| {
-        window
-            .state::<Storage>()
+    crate::command::blocking("save_voice_matching_preferences", move || {
+        app.state::<Storage>()
             .save_voice_matching_preferences(expected_lock_version, payload)
-    })();
-    result.map_err(|message| {
-        mon_contracts::AppError::from_command("save_voice_matching_preferences", message)
     })
+    .await
 }

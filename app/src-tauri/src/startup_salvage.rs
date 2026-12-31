@@ -388,10 +388,10 @@ pub(crate) async fn leave_salvage(window: WebviewWindow) -> Result<(), mon_contr
 }
 
 #[tauri::command]
-pub(crate) fn get_salvage_result(
+pub(crate) async fn get_salvage_result(
     window: WebviewWindow,
 ) -> Result<serde_json::Value, mon_contracts::AppError> {
-    let result: Result<serde_json::Value, String> = (|| {
+    crate::command::blocking("get_salvage_result", move || {
         window
             .state::<crate::startup_attention::Startup>()
             .admit_command(window.label(), "get_salvage_result")?;
@@ -402,8 +402,8 @@ pub(crate) fn get_salvage_result(
         }
         #[cfg(not(any(target_os = "macos", windows)))]
         Ok(serde_json::Value::Null)
-    })();
-    result.map_err(|message| mon_contracts::AppError::from_command("get_salvage_result", message))
+    })
+    .await
 }
 
 #[tauri::command]
