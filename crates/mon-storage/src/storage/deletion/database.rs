@@ -282,7 +282,18 @@ fn require_protection(db: &Connection) -> Result<(), String> {
     }
     Ok(())
 }
+#[cfg(test)]
+thread_local! {
+    static INSPECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+/// このスレッドでDB全体の検査（`foreign_key_check`を含む）をした回数。
+#[cfg(test)]
+pub(super) fn inspections() -> usize {
+    INSPECTIONS.get()
+}
 fn inspect_database(db: &Connection) -> Result<&'static KnownSchema, String> {
+    #[cfg(test)]
+    INSPECTIONS.set(INSPECTIONS.get() + 1);
     #[cfg(any(unix, windows))]
     super::startup::verify_temp_schema(db)?;
     #[cfg(not(any(unix, windows)))]

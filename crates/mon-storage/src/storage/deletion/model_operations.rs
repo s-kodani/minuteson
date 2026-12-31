@@ -6,6 +6,7 @@ use super::intent::{
     removal::{self, renewal},
 };
 use super::{Entry, Snapshot};
+use crate::storage::deletion::verification::DatabaseScope;
 use crate::storage::Storage;
 use mon_core::operation::MaintenanceAdmission;
 use rusqlite::params;
@@ -430,6 +431,7 @@ impl Prepared {
         lease: &dyn MaintenanceAdmission,
         check: &impl Fn() -> bool,
     ) -> Result<Self, String> {
+        let _checks = DatabaseScope::enter(storage);
         active(lease, check)?;
         authorize_review(storage, None)?;
         let snapshot = super::capture_directory(storage, root, package, review, &|| {
@@ -455,6 +457,7 @@ impl Prepared {
         lease: &dyn MaintenanceAdmission,
         check: &impl Fn() -> bool,
     ) -> Result<Self, String> {
+        let _checks = DatabaseScope::enter(storage);
         active(lease, check)?;
         authorize_review(storage, None)?;
         let s = capture(storage, root, package, review, &|| {
@@ -485,6 +488,7 @@ impl Prepared {
         lease: &dyn MaintenanceAdmission,
         check: &impl Fn() -> bool,
     ) -> Result<Self, String> {
+        let _checks = DatabaseScope::enter(storage);
         active(lease, check)?;
         authorize_review(storage, Some(operation))?;
         super::require_closed_models(root, None)?;
@@ -513,6 +517,7 @@ impl Prepared {
         lease: &dyn MaintenanceAdmission,
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
+        let _checks = DatabaseScope::enter(storage);
         active(lease, check)?;
         let target = if let Target::Reconfirmation(_) = &self.target {
             Target::Reconfirmation(renewal::review(
@@ -550,6 +555,7 @@ impl Prepared {
         confirmation: &str,
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
+        let _checks = DatabaseScope::enter(storage);
         active(lease, check)?;
         self.confirmation(confirmation)?;
         if !self.preview.reconfirmation_allowed {
@@ -580,6 +586,7 @@ impl Prepared {
         check: &impl Fn() -> bool,
         progress: &impl Fn(&str),
     ) -> Result<Receipt, String> {
+        let _checks = DatabaseScope::enter(storage);
         active(lease, check)?;
         self.confirmation(confirmation)?;
         if !self.preview.execute_allowed {
@@ -702,6 +709,7 @@ impl Prepared {
         confirmation: &str,
         check: &impl Fn() -> bool,
     ) -> Result<Receipt, String> {
+        let _checks = DatabaseScope::enter(storage);
         active(lease, check)?;
         self.confirmation(confirmation)?;
         if !matches!(self.target, Target::Unstarted(_) | Target::Kept(_)) {

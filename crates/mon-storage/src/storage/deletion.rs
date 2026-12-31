@@ -51,6 +51,8 @@ pub(in crate::storage) mod startup;
 pub mod verification;
 
 #[cfg(all(test, any(unix, windows)))]
+mod database_check_tests;
+#[cfg(all(test, any(unix, windows)))]
 mod fence_tests;
 #[cfg(all(test, any(unix, windows)))]
 mod file_tests;
