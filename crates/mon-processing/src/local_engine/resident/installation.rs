@@ -2,13 +2,12 @@
 //! backups and are retained by content hash across app upgrades, as long as a
 //! job that can still run needs them.
 use super::*;
-use mon_models::engine::asr::BuiltIn;
 #[cfg(all(unix, any(test, feature = "test-support")))]
 use std::os::unix::fs::PermissionsExt;
 
 #[cfg(any(test, feature = "test-support"))]
 use mon_models::engine::resident::ensure_directory;
-pub use mon_models::engine::resident::Snapshot;
+pub use mon_models::engine::resident::{RequestKind, Snapshot, WorkerEngine};
 
 pub fn resolve(snapshot: &Snapshot, root: &Path) -> Result<Fingerprint, String> {
     snapshot.resolve_from(root, || Ok(resources()?.join(snapshot.bundled_path())))
@@ -51,13 +50,13 @@ fn resources() -> Result<PathBuf, String> {
         .canonicalize()
         .map_err(|_| "常駐推論ランタイムをビルドしてください".to_string())
 }
-pub fn prepare(root: &Path, engine: &str) -> Result<Option<Snapshot>, String> {
+pub fn prepare(root: &Path, engine: WorkerEngine) -> Result<Option<Snapshot>, String> {
     // Unit fixtures use frozen synthetic engines on every OS. Real bundled
     // runtime tests opt into prepare_installed rather than ambient resources.
     #[cfg(any(test, feature = "test-support"))]
     {
         if let Some(snapshot) = super::ADMISSION.with(|v| v.borrow().clone()) {
-            snapshot.accepts(engine)?;
+            snapshot.accepts(engine.request())?;
             resolve(&snapshot, root)?;
             return Ok(Some(snapshot));
         }
@@ -72,7 +71,7 @@ pub fn prepare(root: &Path, engine: &str) -> Result<Option<Snapshot>, String> {
     }
 }
 
-pub fn prepare_installed(root: &Path, engine: &str) -> Result<Option<Snapshot>, String> {
+pub fn prepare_installed(root: &Path, engine: WorkerEngine) -> Result<Option<Snapshot>, String> {
     #[cfg(windows)]
     {
         let path = resources()?.join("runtime-index.json");
@@ -83,7 +82,7 @@ pub fn prepare_installed(root: &Path, engine: &str) -> Result<Option<Snapshot>, 
         let entries: Vec<Snapshot> = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
         let snapshot = entries
             .into_iter()
-            .find(|s| s.engine == engine)
+            .find(|s| s.engine == engine.id())
             .ok_or("Windows推論エンジンがありません")?;
         resolve(&snapshot, root)?;
         Ok(Some(snapshot))
@@ -99,7 +98,7 @@ pub fn prepare_installed(root: &Path, engine: &str) -> Result<Option<Snapshot>, 
 
 // Windows の製品では使わない（Windows 以外の分岐と試験が使う）。
 #[cfg_attr(windows, allow(dead_code))]
-fn prepare_bundled(root: &Path, engine: &str, bundle: &Path) -> Result<Snapshot, String> {
+fn prepare_bundled(root: &Path, engine: WorkerEngine, bundle: &Path) -> Result<Snapshot, String> {
     let mut bytes = Vec::new();
     File::open(bundle.join("runtime-index.json"))
         .map_err(|e| e.to_string())?
@@ -111,13 +110,10 @@ fn prepare_bundled(root: &Path, engine: &str, bundle: &Path) -> Result<Snapshot,
     }
     let snapshots: Vec<Snapshot> = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     // Validate the complete set of worker engines, independently of model count.
-    let mut engines = ["llama", "sherpa"]
+    let mut engines = WorkerEngine::ALL
         .into_iter()
-        .chain(
-            BuiltIn::ALL
-                .into_iter()
-                .map(|engine| engine.descriptor().worker),
-        )
+        .filter(|engine| engine.bundled())
+        .map(WorkerEngine::id)
         .collect::<std::collections::BTreeSet<_>>();
     if snapshots.len() != engines.len() {
         return Err("推論ランタイムの構成が不正です".into());
@@ -130,7 +126,7 @@ fn prepare_bundled(root: &Path, engine: &str, bundle: &Path) -> Result<Snapshot,
     }
     let snapshot = snapshots
         .into_iter()
-        .find(|s| s.engine == engine)
+        .find(|s| s.engine == engine.id())
         .ok_or("推論ランタイムがありません")?;
     snapshot.resolve_from(root, || Ok(bundle.join(snapshot.bundled_path())))?;
     Ok(snapshot)
@@ -187,7 +183,7 @@ pub fn remove_unused_from(
 
 #[cfg(any(test, feature = "test-support"))]
 pub(super) fn use_test_bundle(root: &Path, bundle: &Path) -> Result<Snapshot, String> {
-    let snapshot = prepare_bundled(root, "llama", bundle)?;
+    let snapshot = prepare_bundled(root, WorkerEngine::Llama, bundle)?;
     if snapshot.gpu.is_some() {
         let accelerated = snapshot.accelerated()?;
         accelerated.resolve_from(root, || Ok(bundle.join(accelerated.bundled_path())))?;
@@ -200,7 +196,7 @@ pub fn prepare_job(
     storage: &crate::storage::Storage,
     meeting: &str,
     operation: &str,
-    engine: &str,
+    engine: WorkerEngine,
 ) -> Result<Option<Snapshot>, String> {
     if let Some(existing) = storage
         .list_jobs(meeting)?
@@ -209,10 +205,10 @@ pub fn prepare_job(
     {
         let (spec, _) = storage.fixed_job_input(&existing.id)?;
         let parameters = match engine {
-            "asr-transducer" => &spec.parameters,
-            "sherpa" => &spec.parameters["diarization"],
-            "llama" => &spec.parameters["generation"],
-            _ => return Err("未知の常駐推論工程です".into()),
+            WorkerEngine::AsrTransducer => &spec.parameters,
+            WorkerEngine::Sherpa => &spec.parameters["diarization"],
+            WorkerEngine::Llama => &spec.parameters["generation"],
+            WorkerEngine::Whisper => return Err("未知の常駐推論工程です".into()),
         };
         let value = parameters
             .get("residentRuntime")
@@ -232,13 +228,11 @@ pub(super) fn is_synthetic(snapshot: &Snapshot) -> bool {
     snapshot.sha256 == mon_core::hash::sha256_hex(SYNTHETIC)
 }
 #[cfg(any(test, feature = "test-support"))]
-fn synthetic(root: &Path, engine: &str) -> Result<Snapshot, String> {
+fn synthetic(root: &Path, engine: WorkerEngine) -> Result<Snapshot, String> {
     let snapshot = Snapshot {
         protocol: 1,
-        engine: engine.into(),
-        name: mon_models::engine::asr::worker_binary(engine)
-            .map(str::to_owned)
-            .unwrap_or_else(|| format!("mon-{engine}-worker")),
+        engine: engine.id().into(),
+        name: engine.binary_name().into(),
         bytes: SYNTHETIC.len() as u64,
         sha256: mon_core::hash::sha256_hex(SYNTHETIC),
         gpu: None,
@@ -267,25 +261,31 @@ fn synthetic(root: &Path, engine: &str) -> Result<Snapshot, String> {
 mod bundled_runtime_tests {
     use super::*;
 
+    const BUNDLED: [WorkerEngine; 3] = [
+        WorkerEngine::Llama,
+        WorkerEngine::Sherpa,
+        WorkerEngine::AsrTransducer,
+    ];
+
     #[test]
     fn unit_preparation_uses_owned_synthetic_workers_without_installed_resources() {
         let root = tempfile::tempdir().unwrap();
         let root = root.path().canonicalize().unwrap();
-        assert!(prepare(&root, "unregistered-unit-test-engine").is_err());
+        assert!(WorkerEngine::from_id("unregistered-unit-test-engine").is_err());
         assert!(!root.join("inference-runtimes").exists());
-        for engine in ["llama", "sherpa", "asr-transducer"] {
+        for engine in BUNDLED {
             let snapshot = prepare(&root, engine).unwrap().unwrap();
             assert!(is_synthetic(&snapshot));
-            assert_eq!(snapshot.engine, engine);
+            assert_eq!(snapshot.engine, engine.id());
             let fingerprint = resolve(&snapshot, &root).unwrap();
             assert!(fingerprint
                 .path
                 .starts_with(root.join("inference-runtimes")));
             assert_eq!(std::fs::read(fingerprint.path).unwrap(), SYNTHETIC);
         }
-        let worker = prepare(&root, "llama").unwrap().unwrap();
+        let worker = prepare(&root, WorkerEngine::Llama).unwrap().unwrap();
         std::fs::write(resolve(&worker, &root).unwrap().path, b"changed").unwrap();
-        assert!(prepare(&root, "llama").is_err());
+        assert!(prepare(&root, WorkerEngine::Llama).is_err());
     }
 
     #[test]
@@ -300,14 +300,16 @@ mod bundled_runtime_tests {
                 assert!(super::super::INSTALLED_ADMISSION.with(|cell| cell.get()));
             }
             assert!(super::super::INSTALLED_ADMISSION.with(|cell| cell.get()));
-            // Installed admission always rejects an unregistered engine,
-            // regardless of whether real application resources are present.
-            assert!(prepare(&root, "unregistered-unit-test-engine").is_err());
+            // Installed admission always rejects an engine that the app does
+            // not carry, regardless of whether real resources are present.
+            assert!(prepare(&root, WorkerEngine::Whisper).is_err());
             panic!("exercise installed-admission unwind");
         });
         assert!(unwind.is_err());
         assert!(!super::super::INSTALLED_ADMISSION.with(|cell| cell.get()));
-        assert!(is_synthetic(&prepare(&root, "llama").unwrap().unwrap()));
+        assert!(is_synthetic(
+            &prepare(&root, WorkerEngine::Llama).unwrap().unwrap()
+        ));
     }
 
     #[test]
@@ -321,19 +323,19 @@ mod bundled_runtime_tests {
         let root = tempfile::tempdir().unwrap();
         let root = root.path().canonicalize().unwrap();
         let (bundle, _) = bundle_fixture(&root);
-        let expected = prepare_bundled(&root, "llama", &bundle).unwrap();
+        let expected = prepare_bundled(&root, WorkerEngine::Llama, &bundle).unwrap();
         let _restore = RestoreAdmission(
             super::super::ADMISSION.with(|cell| cell.replace(Some(expected.clone()))),
         );
         // A frozen admission must keep precedence over ambient app resources,
         // including when a real-runtime integration scope is active.
         let _installed = super::super::InstalledAdmission::enter();
-        let actual = prepare(&root, "llama").unwrap().unwrap();
+        let actual = prepare(&root, WorkerEngine::Llama).unwrap().unwrap();
         assert!(!is_synthetic(&actual));
         assert_eq!(actual.sha256, expected.sha256);
-        assert!(prepare(&root, "unregistered-unit-test-engine").is_err());
+        assert!(prepare(&root, WorkerEngine::Sherpa).is_err());
         std::fs::write(resolve(&actual, &root).unwrap().path, b"changed").unwrap();
-        assert!(prepare(&root, "llama").is_err());
+        assert!(prepare(&root, WorkerEngine::Llama).is_err());
     }
 
     fn bundle_fixture(root: &Path) -> (PathBuf, Vec<Snapshot>) {
@@ -377,7 +379,8 @@ mod bundled_runtime_tests {
         let root = root.path().canonicalize().unwrap();
         let (bundle, snapshots) = bundle_fixture(&root);
         for expected in snapshots {
-            let actual = prepare_bundled(&root, &expected.engine, &bundle).unwrap();
+            let engine = expected.engine_kind().unwrap();
+            let actual = prepare_bundled(&root, engine, &bundle).unwrap();
             assert_eq!(actual, expected);
             resolve(&actual, &root).unwrap().verify(&|| false).unwrap();
         }
@@ -405,7 +408,7 @@ mod bundled_runtime_tests {
             )
             .unwrap();
             assert!(
-                prepare_bundled(&root, "llama", &bundle).is_err(),
+                prepare_bundled(&root, WorkerEngine::Llama, &bundle).is_err(),
                 "{corruption}"
             );
             assert!(!root.join("inference-runtimes").exists());
@@ -416,7 +419,7 @@ mod bundled_runtime_tests {
         )
         .unwrap();
         std::fs::write(bundle.join("mon-llama-worker"), b"tampered").unwrap();
-        assert!(prepare_bundled(&root, "llama", &bundle).is_err());
+        assert!(prepare_bundled(&root, WorkerEngine::Llama, &bundle).is_err());
     }
 
     #[test]
@@ -429,9 +432,9 @@ mod bundled_runtime_tests {
             .unwrap();
         let root = tempfile::tempdir().unwrap();
         let root = root.path().canonicalize().unwrap();
-        for engine in ["llama", "sherpa", "asr-transducer"] {
+        for engine in BUNDLED {
             let snapshot = prepare_bundled(&root, engine, &bundle).unwrap();
-            assert_eq!(snapshot.engine, engine);
+            assert_eq!(snapshot.engine, engine.id());
             resolve(&snapshot, &root)
                 .unwrap()
                 .verify(&|| false)

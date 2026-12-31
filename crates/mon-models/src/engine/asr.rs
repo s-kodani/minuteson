@@ -1,4 +1,5 @@
 //! Built-in adapters' frozen inputs and metadata.
+use super::resident::WorkerEngine;
 use crate::manifest::{
     NEMO_TRANSDUCER, SENSE_VOICE, SENSE_VOICE_SLOTS, TRANSDUCER, TRANSDUCER_SLOTS,
 };
@@ -120,7 +121,7 @@ pub struct BackendBinding {
 pub struct Descriptor {
     pub id: &'static str,
     pub revision: u32,
-    pub worker: &'static str,
+    pub worker: WorkerEngine,
     pub worker_binary: &'static str,
     pub slots: &'static [&'static str],
     pub supports_gpu: bool,
@@ -132,20 +133,16 @@ pub struct Descriptor {
     pub max_input_seconds: u32,
 }
 
-/// The list of built-in models. A model added here does not compile until
-/// [`BuiltIn::model`] says everything that differs between the models.
-macro_rules! built_ins {
-    ($($name:ident),+) => {
-        #[derive(Clone, Copy)]
-        pub enum BuiltIn {
-            $($name),+
-        }
-        impl BuiltIn {
-            pub const ALL: [Self; [$(stringify!($name)),+].len()] = [$(Self::$name),+];
-        }
-    };
-}
-built_ins!(Transducer, SenseVoice, NemoTransducer);
+listed!(
+    /// The list of built-in models. A model added here does not compile until
+    /// [`BuiltIn::model`] says everything that differs between the models.
+    #[derive(Clone, Copy)]
+    BuiltIn {
+        Transducer,
+        SenseVoice,
+        NemoTransducer
+    }
+);
 
 struct Model {
     id: &'static str,
@@ -249,8 +246,8 @@ impl BuiltIn {
         Descriptor {
             id: model.id,
             revision: 1,
-            worker: "asr-transducer",
-            worker_binary: "mon-transducer-worker",
+            worker: WorkerEngine::AsrTransducer,
+            worker_binary: WorkerEngine::AsrTransducer.binary_name(),
             slots: model.slots,
             supports_gpu: false,
             supports_vad: true,
@@ -283,13 +280,4 @@ pub fn engine(config: &AsrConfig) -> Engine {
     } else {
         Engine::Whisper
     }
-}
-
-/// Resolve a fixed built-in worker identity independently of its launcher.
-pub fn worker_binary(worker: &str) -> Option<&'static str> {
-    BuiltIn::ALL
-        .into_iter()
-        .map(BuiltIn::descriptor)
-        .find(|d| d.worker == worker)
-        .map(|d| d.worker_binary)
 }

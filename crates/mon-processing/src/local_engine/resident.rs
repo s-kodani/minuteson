@@ -16,7 +16,8 @@ pub use installation::prepare_installed;
 #[cfg(windows)]
 pub use installation::windows_runtime_resources;
 pub use installation::{
-    prepare, prepare_job, remove_unused, remove_unused_from, resolve, Snapshot,
+    prepare, prepare_job, remove_unused, remove_unused_from, resolve, RequestKind, Snapshot,
+    WorkerEngine,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
@@ -195,7 +196,7 @@ impl Worker {
     }
     fn request(
         &mut self,
-        kind: &str,
+        kind: RequestKind,
         args: Vec<String>,
         directory: &Path,
         stdout: &str,
@@ -207,18 +208,18 @@ impl Worker {
         self.watched.verify()?;
         let id = self.next;
         self.next += 1;
-        self.active_generation = if matches!(kind, "llama" | "llama_prefix") {
+        self.active_generation = if kind.generates() {
             GenerationKey::from_args(&args)
         } else {
             None
         };
-        let mut bytes = serde_json::to_vec(&json!({"protocol":1,"id":id,"op":"infer","kind":kind,"args":args,"directory":directory,"stdout":stdout,"stderr":stderr})).map_err(|e| e.to_string())?;
+        let mut bytes = serde_json::to_vec(&json!({"protocol":1,"id":id,"op":"infer","kind":kind.id(),"args":args,"directory":directory,"stdout":stdout,"stderr":stderr})).map_err(|e| e.to_string())?;
         if bytes.len() as u64 > PROCESS_POLICY.stdout_bytes {
             return Err("推論要求が上限を超えています".into());
         }
         bytes.push(b'\n');
         if !self.initialized {
-            self.requires_pcm_ranges = matches!(kind, "sherpa" | "embedding");
+            self.requires_pcm_ranges = kind.reads_pcm_ranges();
             writeln!(self.input, "{}", json!({"protocol":1,"id":id,"op":"init"}))
                 .map_err(|e| e.to_string())?;
             self.initialized = true;
@@ -433,7 +434,9 @@ impl Estimator {
             .unwrap_or(directory.path().canonicalize().map_err(|e| e.to_string())?);
         let snapshot = match snapshot {
             Some(snapshot) => snapshot.clone(),
-            None => prepare(&root, "llama")?.ok_or("メモリ見積もりワーカーがありません")?,
+            None => {
+                prepare(&root, WorkerEngine::Llama)?.ok_or("メモリ見積もりワーカーがありません")?
+            }
         };
         snapshot.validate()?;
         Ok(Self {
@@ -495,7 +498,7 @@ impl Estimator {
         }
         let worker = self.worker.as_mut().unwrap();
         let id = worker.request(
-            "llama_memory",
+            RequestKind::LlamaMemory,
             args,
             &directory,
             "memory.json",
@@ -542,7 +545,7 @@ pub enum Run {
 impl Run {
     pub fn spawn(
         launch: &mut OwnedCommand,
-        kind: &str,
+        kind: RequestKind,
         directory: &Path,
         stdout: &str,
         stderr: &str,
@@ -572,20 +575,19 @@ impl Run {
             let args = args.into_iter().skip(5).collect();
             #[cfg(windows)]
             let selected = {
-                let gpu = if kind == "llama_tokenize" {
-                    job.worker.as_ref().is_some_and(|worker| {
+                use mon_models::engine::resident::GpuChoice;
+                let gpu = match kind.gpu() {
+                    GpuChoice::AsStartedWorker => job.worker.as_ref().is_some_and(|worker| {
                         job.snapshot
                             .gpu
                             .as_ref()
                             .is_some_and(|gpu| gpu.sha256 == worker.runtime_sha256)
-                    })
-                } else if kind == "llama" || kind == "llama_prefix" {
-                    args.windows(2).any(|v| {
+                    }),
+                    GpuChoice::FromArguments => args.windows(2).any(|v| {
                         matches!(v[0].as_str(), "--n-gpu-layers" | "-ngl" | "--gpu-layers")
                             && v[1].parse::<u32>().is_ok_and(|n| n > 0)
-                    })
-                } else {
-                    false
+                    }),
+                    GpuChoice::Never => false,
                 };
                 if gpu {
                     job.snapshot.accelerated()?

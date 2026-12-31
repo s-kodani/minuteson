@@ -6,6 +6,18 @@ pub(in crate::storage) mod availability;
 
 pub(crate) const POLICY: &str = "meeting_wav_pcm16_16000_v1";
 
+/// 会議の正式な音声（登録された加工済み WAV とその実体）の行。
+const CANONICAL_ROWS: &str = "meeting_audio_commits a
+    JOIN audio_tracks t ON t.id=a.track_id AND t.meeting_id=a.meeting_id AND t.kind='processed' AND t.format='wav'
+    JOIN audio_chunks c ON c.track_id=t.id AND c.meeting_id=t.meeting_id
+    JOIN file_assets f ON f.id=c.file_asset_id AND f.meeting_id=c.meeting_id";
+/// 公開を終えた登録。
+const PUBLISHED: &str = "a.phase IN ('committed','cleaned')";
+/// 実体まで使える状態。
+const READY: &str = "t.state='ready' AND c.state='ready' AND f.state='ready'";
+/// 共通 WAV の形式と、先頭から始まるチャンク。
+const MIX_FORMAT: &str = "t.sample_rate=16000 AND t.channels=1 AND c.sequence=0 AND c.start_us=0 AND c.sample_rate=16000 AND c.channels=1";
+
 /// Historical input bytes intentionally retired after verified publication.
 /// A missing file alone never authorizes this omission.
 pub(in crate::storage) fn superseded_asset(db: &Connection, id: &str) -> Result<bool, String> {
@@ -25,14 +37,8 @@ pub(in crate::storage) fn stored_durations(
     let unreserved = super::meeting_access::unreserved_sql(db, "a.meeting_id")?;
     let mut query = db
         .prepare(&format!(
-            "SELECT a.meeting_id,c.end_us FROM meeting_audio_commits a
-             JOIN audio_tracks t ON t.id=a.track_id AND t.meeting_id=a.meeting_id
-             JOIN audio_chunks c ON c.track_id=t.id AND c.meeting_id=t.meeting_id
-             JOIN file_assets f ON f.id=c.file_asset_id AND f.meeting_id=c.meeting_id
-             WHERE a.phase IN ('committed','cleaned') AND t.kind='processed' AND t.format='wav'
-             AND t.sample_rate=16000 AND t.channels=1 AND t.state='ready'
-             AND c.sequence=0 AND c.start_us=0 AND c.sample_rate=16000 AND c.channels=1
-             AND c.state='ready' AND f.state='ready'
+            "SELECT a.meeting_id,c.end_us FROM {CANONICAL_ROWS}
+             WHERE {PUBLISHED} AND {MIX_FORMAT} AND {READY}
              AND a.frames>0 AND a.frames=c.frame_count AND a.frames*1000000/16000=c.end_us
              AND (SELECT count(*) FROM audio_chunks WHERE track_id=t.id)=1{unreserved}"
         ))
@@ -67,12 +73,9 @@ fn read_metadata(
 ) -> Result<Option<RecordedAudioPlan>, String> {
     type Row = (String, String, String, i64, String, String, i64, i64, i64);
     let row: Option<Row> = db.query_row(
-        "SELECT a.track_id,a.manifest_asset_id,a.manifest_hash,a.frames,f.id,f.content_hash,f.size_bytes,c.end_us,c.frame_count
-         FROM meeting_audio_commits a JOIN audio_tracks t ON t.id=a.track_id AND t.meeting_id=a.meeting_id
-         JOIN audio_chunks c ON c.track_id=t.id AND c.meeting_id=t.meeting_id
-         JOIN file_assets f ON f.id=c.file_asset_id AND f.meeting_id=c.meeting_id
-         WHERE a.meeting_id=?1 AND t.kind='processed' AND t.format='wav' AND t.sample_rate=16000 AND t.channels=1
-         AND c.sequence=0 AND c.start_us=0 AND c.sample_rate=16000 AND c.channels=1",
+        &format!("SELECT a.track_id,a.manifest_asset_id,a.manifest_hash,a.frames,f.id,f.content_hash,f.size_bytes,c.end_us,c.frame_count
+         FROM {CANONICAL_ROWS}
+         WHERE a.meeting_id=?1 AND {MIX_FORMAT}"),
         [meeting], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?))
     ).optional().map_err(|e|e.to_string())?;
     let Some((
@@ -93,13 +96,13 @@ fn read_metadata(
     // manifest must remain consistent, but retired per-lane settings are no
     // longer a dependency of the independently verified canonical WAV.
     let valid: bool = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM meeting_audio_commits a
+        &format!("SELECT EXISTS(SELECT 1 FROM meeting_audio_commits a
          JOIN meetings m ON m.id=a.meeting_id
          JOIN audio_tracks t ON t.id=a.track_id AND t.meeting_id=a.meeting_id
          JOIN audio_chunks c ON c.track_id=t.id AND c.meeting_id=a.meeting_id
          JOIN file_assets f ON f.id=c.file_asset_id AND f.meeting_id=a.meeting_id
          JOIN file_assets manifest ON manifest.id=a.manifest_asset_id AND manifest.meeting_id=a.meeting_id
-         WHERE a.meeting_id=?1 AND a.phase IN ('committed','cleaned')
+         WHERE a.meeting_id=?1 AND {PUBLISHED}
          AND (t.state='ready' OR (?2 AND t.state='failed')) AND (c.state='ready' OR (?2 AND c.state='missing')) AND (f.state='ready' OR (?2 AND f.state='missing'))
          AND manifest.state='ready' AND manifest.media_type='application/json' AND manifest.content_hash=a.manifest_hash
          AND ((m.source_type='recording' AND m.lifecycle='recorded' AND EXISTS(
@@ -108,7 +111,7 @@ fn read_metadata(
                  AND r.duration_us>0 AND r.last_committed_us=r.duration_us AND m.duration_us=r.duration_us))))
            OR (m.source_type='audio_import' AND m.lifecycle='imported' AND EXISTS(
              SELECT 1 FROM audio_imports i JOIN audio_import_commits p ON p.import_id=i.id AND p.meeting_id=i.meeting_id
-             WHERE i.meeting_id=m.id AND i.state='ready' AND p.manifest_asset_id=a.manifest_asset_id AND p.manifest_hash=a.manifest_hash))))",
+             WHERE i.meeting_id=m.id AND i.state='ready' AND p.manifest_asset_id=a.manifest_asset_id AND p.manifest_hash=a.manifest_hash))))"),
         params![meeting, historical],
         |r| r.get(0),
     ).map_err(|e| e.to_string())?;

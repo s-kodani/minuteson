@@ -1,5 +1,6 @@
 //! Persist continuous turns as ordinary utterances in a new immutable revision.
 use super::analysis::AnalysisUtterance;
+use super::work_states::{sql_list, unfinished_jobs};
 use super::*;
 use mon_core::speaker_split::word_edge;
 use rusqlite::{Transaction, TransactionBehavior};
@@ -406,7 +407,7 @@ impl Storage {
                 .map_err(|e| e.to_string())?
         };
         let groups = groups(&working_view.utterances, &gaps);
-        let voice_busy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE meeting_id=?1 AND input_analysis_id=?2 AND kind IN ('voice_registration','voice_matching','speaker_completion') AND state IN ('queued','running','pausing','paused','interrupted'))",params![request.meeting_id,source.id],|r|r.get(0)).map_err(|e|e.to_string())?;
+        let voice_busy:bool=tx.query_row(&format!("SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE meeting_id=?1 AND input_analysis_id=?2 AND kind IN ({}) AND state IN ({}))", sql_list(JobKind::ALL, JobKind::uses_voices), unfinished_jobs()),params![request.meeting_id,source.id],|r|r.get(0)).map_err(|e|e.to_string())?;
         if groups.is_empty() || voice_busy {
             return Ok(Reply {
                 speaker_shares: super::speaker_shares::presentation_shares(&tx, &source)?,

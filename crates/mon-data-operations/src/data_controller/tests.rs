@@ -517,3 +517,24 @@ fn history_takes_batch_identity_and_meeting_counts_from_typed_results() {
         assert_eq!(entry.target, target);
     }
 }
+
+#[test]
+fn every_data_operation_kind_can_be_written_to_the_history() {
+    // 種類を足すと、この `match` がコンパイルで止まる。
+    let next = |kind: Kind| match kind {
+        Kind::Backup => Some(Kind::Restore),
+        Kind::Restore => Some(Kind::Deletion),
+        Kind::Deletion => Some(Kind::AudioDeletion),
+        Kind::AudioDeletion => Some(Kind::ModelDeletion),
+        Kind::ModelDeletion => None,
+    };
+    for kind in std::iter::successors(Some(Kind::Backup), |kind| next(*kind)) {
+        let (history, _) = history_target(Some(kind)).unwrap();
+        assert!(
+            crate::storage::job_history::known_kind(history),
+            "{history}"
+        );
+        assert_eq!(kind.deletes(), history.ends_with("deletion"), "{history}");
+    }
+    assert!(history_target(None).is_none());
+}

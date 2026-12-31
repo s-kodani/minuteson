@@ -34,6 +34,8 @@ pub mod imports;
 #[cfg(test)]
 mod initialization_tests;
 pub mod job_history;
+#[cfg(test)]
+mod job_list_tests;
 mod jobs;
 pub mod markdown_exports;
 pub mod meeting_access;
@@ -67,6 +69,8 @@ mod revisions;
 #[cfg(any(unix, windows))]
 pub mod salvage;
 mod salvage_schema;
+#[cfg(test)]
+mod saved_settings_tests;
 pub(crate) mod speaker_assignment_update;
 pub mod speaker_completion;
 pub mod speaker_shares;
@@ -84,8 +88,11 @@ pub mod voice_preferences;
 #[cfg(all(test, target_os = "windows"))]
 mod windows_tests;
 pub use transcription::known::{KnownInput, Run as KnownRun};
+mod app_settings;
 pub mod model_download_guidance;
 mod ui_preferences;
+mod work_states;
+use work_states::{IMPORT_ACTIVE, RECORDING_ACTIVE};
 pub mod voice;
 pub use analysis::AnalysisPresentation;
 pub use analysis::AnalysisView;
@@ -641,7 +648,7 @@ impl Storage {
             ("SELECT EXISTS(SELECT 1 FROM restore_batches WHERE state='prepared')", "バックアップからの復元が未完了です"),
             (RECORDING_REBINDING_PENDING_SQL, "録音・音声変換の再確認が必要です"),
             ("SELECT EXISTS(SELECT 1 FROM audio_imports WHERE state!='ready')", "音声取り込みの再確認が必要です"),
-            ("SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE state IN ('queued','running','pausing','paused','interrupted'))", "解析処理が未完了です"),
+            (&format!("SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE state IN ({}))", work_states::unfinished_jobs()), "解析処理が未完了です"),
             ("SELECT EXISTS(SELECT 1 FROM model_packages WHERE state='preparing')", "モデル配置が未完了です"),
             ("SELECT EXISTS(SELECT 1 FROM export_records WHERE state='writing')", "書き出しが未完了です"),
             ("SELECT EXISTS(SELECT 1 FROM audio_tracks WHERE state='writing') OR EXISTS(SELECT 1 FROM analysis_revisions WHERE publication_state='building')", "音声・解析結果の作成が未完了です"),
@@ -1254,10 +1261,10 @@ fn normalize_startup_states(
     let recordings = deletion::fence::audio_unreserved(db, "recording_sessions.meeting_id")?;
     let imports = deletion::fence::audio_unreserved(db, "audio_imports.meeting_id")?;
     for sql in [
-        format!("UPDATE processing_jobs SET state='interrupted',updated_at=?1 WHERE state IN ('running','pausing'){selector}{jobs}"),
-        format!("UPDATE recording_sessions SET state='interrupted',updated_at=?1 WHERE state IN ('preparing','recording','stopping'){selector} AND {recordings}"),
+        format!("UPDATE processing_jobs SET state='interrupted',updated_at=?1 WHERE state IN ({}){selector}{jobs}", work_states::executing_jobs()),
+        format!("UPDATE recording_sessions SET state='interrupted',updated_at=?1 WHERE state IN ({RECORDING_ACTIVE}){selector} AND {recordings}"),
         format!("UPDATE export_records SET state='interrupted',error_message='前回の書き出し結果が未確定です。外部ファイルを確認してください',updated_at=?1 WHERE state='writing'{selector}"),
-        format!("UPDATE audio_imports SET state='failed',error_code='interrupted',updated_at=?1 WHERE state IN ('copying','converting'){selector} AND {imports}"),
+        format!("UPDATE audio_imports SET state='failed',error_code='interrupted',updated_at=?1 WHERE state IN ({IMPORT_ACTIVE}){selector} AND {imports}"),
     ] {
         let result = if let Some(meeting) = meeting {
             db.execute(&sql, params![now, meeting])
@@ -1273,14 +1280,22 @@ fn normalize_startup_audio_states(db: &Connection, meeting: &str) -> Result<(), 
     let now = now_ms()?;
     let audio_kinds = jobs::audio_job_kinds();
     for sql in [
-        format!("UPDATE processing_jobs SET state='interrupted',updated_at=?1
-                 WHERE meeting_id=?2 AND state IN ('running','pausing') AND kind IN ({audio_kinds})"),
-        "UPDATE recording_sessions SET state='interrupted',updated_at=?1
-         WHERE meeting_id=?2 AND state IN ('preparing','recording','stopping')".into(),
-        "UPDATE audio_imports SET state='failed',error_code='interrupted',updated_at=?1
-         WHERE meeting_id=?2 AND state IN ('copying','converting')".into(),
+        format!(
+            "UPDATE processing_jobs SET state='interrupted',updated_at=?1
+                 WHERE meeting_id=?2 AND state IN ({}) AND kind IN ({audio_kinds})",
+            work_states::executing_jobs()
+        ),
+        format!(
+            "UPDATE recording_sessions SET state='interrupted',updated_at=?1
+         WHERE meeting_id=?2 AND state IN ({RECORDING_ACTIVE})"
+        ),
+        format!(
+            "UPDATE audio_imports SET state='failed',error_code='interrupted',updated_at=?1
+         WHERE meeting_id=?2 AND state IN ({IMPORT_ACTIVE})"
+        ),
     ] {
-        db.execute(&sql, params![now, meeting]).map_err(|error| error.to_string())?;
+        db.execute(&sql, params![now, meeting])
+            .map_err(|error| error.to_string())?;
     }
     Ok(())
 }

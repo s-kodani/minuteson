@@ -112,7 +112,7 @@ pub(super) fn validate(payload: &DiarizationPreferences) -> Result<(), String> {
     Ok(())
 }
 pub(super) fn load(db: &Connection) -> Result<DiarizationPreferencesSnapshot, String> {
-    let row: Option<(String,String,i64)> = db.query_row("SELECT value_json,content_hash,lock_version FROM app_settings WHERE key='diarization_profiles'",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(|e|e.to_string())?;
+    let row = super::app_settings::read(db, "diarization_profiles")?;
     let (payload, lock_version) = if let Some((text, hash, version)) = row {
         if text.len() > 192 * 1024 || mon_core::hash::sha256_hex(text.as_bytes()) != hash {
             return Err("話者分離設定の容量・内容ハッシュが不正です".into());
@@ -165,11 +165,10 @@ impl Storage {
         if text.len() > 192 * 1024 {
             return Err("話者分離設定が大きすぎます".into());
         }
-        let hash = mon_core::hash::sha256_hex(text.as_bytes());
         let version = expected
             .checked_add(1)
             .ok_or("話者分離設定の版番号が範囲外です")?;
-        tx.execute("INSERT INTO app_settings (key,value_json,content_hash,lock_version,updated_at) VALUES ('diarization_profiles',?1,?2,?3,?4) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,content_hash=excluded.content_hash,lock_version=excluded.lock_version,updated_at=excluded.updated_at",params![text,hash,version,now_ms()?]).map_err(|e|e.to_string())?;
+        super::app_settings::write(&tx, "diarization_profiles", &text, version)?;
         tx.commit().map_err(|e| e.to_string())?;
         Ok(DiarizationPreferencesSnapshot {
             id: current.id,

@@ -573,8 +573,9 @@ impl Storage {
                 }
                 fixed_known = Some((source, known));
             }
+            let revising = super::work_states::sql_list(JobKind::ALL, JobKind::revises_transcript);
             let valid: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE id = ?1 AND meeting_id = ?2 AND kind IN ('transcription','diarization') AND state = 'running' AND completed_units = ?3 AND ((NOT ?6 AND total_units = ?3) OR (?6 AND ?3 = 0 AND total_units IS NULL)) AND input_hash = ?4 AND profile_snapshot_json = ?5 AND output_analysis_id IS NULL)",
+                &format!("SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE id = ?1 AND meeting_id = ?2 AND kind IN ({revising}) AND state = 'running' AND completed_units = ?3 AND ((NOT ?6 AND total_units = ?3) OR (?6 AND ?3 = 0 AND total_units IS NULL)) AND input_hash = ?4 AND profile_snapshot_json = ?5 AND output_analysis_id IS NULL)"),
                 params![job_id, meeting_id, completed_units, if fixed_source.is_some() { &spec.input_hash } else { &input.audio_manifest_hash }, profile, continuous.is_some()], |row| row.get(0),
             ).map_err(|e| e.to_string())?;
             if !valid {

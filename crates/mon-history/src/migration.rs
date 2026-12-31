@@ -32,7 +32,7 @@ fn session(entry: &Entry) -> Result<&str, String> {
 }
 
 fn confirmed(entry: &Entry) -> bool {
-    ["succeeded", "failed", "cancelled"].contains(&entry.state.as_str())
+    mon_storage::storage::job_history::ended(&entry.state)
 }
 
 pub(super) fn initialize(db: &Connection, version: i64) -> Result<(), String> {

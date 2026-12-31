@@ -245,16 +245,7 @@ impl Storage {
                 "起動時の保存領域を検証できません。書込みを停止しました: {error}"
             ));
         }
-        let active: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE state IN ('running','pausing'))
-             OR EXISTS(SELECT 1 FROM recording_sessions WHERE state IN ('preparing','recording','stopping'))
-             OR EXISTS(SELECT 1 FROM audio_imports WHERE state IN ('copying','converting'))
-             OR EXISTS(SELECT 1 FROM model_packages WHERE state='preparing')
-             OR EXISTS(SELECT 1 FROM export_records WHERE state='writing')
-             OR EXISTS(SELECT 1 FROM audio_tracks WHERE state='writing')
-             OR EXISTS(SELECT 1 FROM analysis_revisions WHERE publication_state='building')",
-            [], |r| r.get(0),
-        ).map_err(|e| e.to_string())?;
+        let active = super::work_states::work_in_progress(&db, "model_packages")?;
         let recording_owner = self
             .meeting_owners
             .lock()

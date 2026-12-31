@@ -359,7 +359,7 @@ pub(super) fn run(context: &JobContext<'_>, spec: JobSpec) -> Result<Option<Stri
             return Err("連続 VAD の固定条件が一致しません".into());
         }
         required_vad(&engine)?;
-        resident_runtime.accepts("asr-transducer")?;
+        resident_runtime.accepts(crate::local_engine::resident::RequestKind::AsrTransducer)?;
         let optimization = crate::processing_optimization::Scope::enter(optimization_version)?;
         let verify_source = || {
             if context.audio().recorded_input()? != (source.clone(), Some(known_input.clone())) {

@@ -1,6 +1,8 @@
 //! One native diarization call over the shared, time-aligned meeting WAV.
 use super::*;
+use crate::local_engine::resident::WorkerEngine;
 use crate::storage::KnownInput;
+use mon_models::engine::diarization::DiarizationBackend;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -52,7 +54,7 @@ pub fn enqueue(
             storage,
             &request.meeting_id,
             &request.operation_id,
-            "sherpa",
+            WorkerEngine::Sherpa,
         )?,
         source,
         engine,
@@ -185,7 +187,7 @@ fn validate_result(
         || result.num_speakers != parameters.tracks[run.track_index].num_speakers
         || result.run.as_ref() != Some(run)
         || result.matching != parameters.matching
-        || result.execution.is_some() != parameters.engine.backend.is_some()
+        || result.execution.is_some() != parameters.engine.backend_kind()?.records_execution()
     {
         return Err("保存区間の話者結果・抽出条件の由来が一致しません".into());
     }
@@ -562,7 +564,7 @@ fn build_candidate(
             char_times: None,
         });
     }
-    let (engine, effective) = engine_record(parameters, result);
+    let (engine, effective) = engine_record(parameters.engine.backend_kind()?, parameters, result);
     Ok(AnalysisInput {
         audio_manifest_hash: parameters.source.manifest_hash.clone(),
         profile_snapshot: spec.profile_snapshot.clone(),
@@ -575,19 +577,20 @@ fn build_candidate(
 
 /// The engine and the settings it actually applied, for the analysis record.
 fn engine_record(
+    backend: DiarizationBackend,
     parameters: &Parameters,
     result: &ResultFile,
 ) -> (&'static str, serde_json::Value) {
-    if let Some(execution) = &result.execution {
+    let effective = match backend {
         // The backend, preset and device that ran, including a CPU retry.
-        return ("nemo-speech", serde_json::json!(execution));
-    }
-    let engine = &parameters.engine;
-    let or = |value: u32, default: u32| if value == 0 { default } else { value };
-    (
-        "sherpa-onnx",
-        serde_json::json!({"numClusters":parameters.tracks[0].num_speakers.map_or(-1,|n|n as i32),"clusterThresholdMilli":or(engine.cluster_threshold_milli,500),"minDurationOnMs":or(engine.min_duration_on_ms,300),"minDurationOffMs":or(engine.min_duration_off_ms,500)}),
-    )
+        DiarizationBackend::NemoSpeech => serde_json::json!(result.execution),
+        DiarizationBackend::SherpaOnnx => {
+            let engine = &parameters.engine;
+            let or = |value: u32, default: u32| if value == 0 { default } else { value };
+            serde_json::json!({"numClusters":parameters.tracks[0].num_speakers.map_or(-1,|n|n as i32),"clusterThresholdMilli":or(engine.cluster_threshold_milli,500),"minDurationOnMs":or(engine.min_duration_on_ms,300),"minDurationOffMs":or(engine.min_duration_off_ms,500)})
+        }
+    };
+    (backend.record_name(), effective)
 }
 
 #[cfg(all(test, any(unix, windows)))]

@@ -317,9 +317,9 @@ fn resident_worker(
         engine: worker.into(),
         name: format!(
             "{}{}",
-            mon_models::engine::asr::worker_binary(worker)
-                .map(str::to_owned)
-                .unwrap_or_else(|| format!("mon-{worker}-worker")),
+            mon_models::engine::resident::WorkerEngine::from_id(worker)
+                .unwrap()
+                .binary_name(),
             std::env::consts::EXE_SUFFIX
         ),
         bytes: bytes.len() as u64,

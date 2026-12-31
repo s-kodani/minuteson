@@ -21,9 +21,12 @@ fn windows_real_llama_vulkan_trial_and_cpu_fallback() {
     // The memory check before each run starts a worker of its own; without
     // this it would start the synthetic one of the unit tests.
     let _installed = crate::local_engine::resident::InstalledAdmission::enter();
-    let snapshot = crate::local_engine::resident::prepare_installed(&path, "llama")
-        .unwrap()
-        .unwrap();
+    let snapshot = crate::local_engine::resident::prepare_installed(
+        &path,
+        crate::local_engine::resident::WorkerEngine::Llama,
+    )
+    .unwrap()
+    .unwrap();
     let config = LlamaConfig {
         executable: None,
         model: Fingerprint::capture(Path::new(value["path"].as_str().unwrap()), &|| false).unwrap(),

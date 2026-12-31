@@ -72,7 +72,7 @@ pub(crate) fn manual_assignment_hash(
 pub fn validate(parameters: &Parameters) -> Result<&KnownInput, String> {
     validate_attribution_policy(parameters)?;
     if let Some(runtime) = &parameters.resident_runtime {
-        runtime.accepts("sherpa")?;
+        runtime.accepts(mon_models::engine::resident::RequestKind::Sherpa)?;
     }
     let known = parameters
         .known_input

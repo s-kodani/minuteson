@@ -78,8 +78,6 @@ impl AsrAdapter for BuiltIn {
     }
 }
 
-pub use mon_models::engine::asr::worker_binary;
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -188,8 +186,6 @@ mod tests {
             fn descriptor(&self) -> Descriptor {
                 let mut d = BuiltIn::Transducer.descriptor();
                 d.id = "test-backend";
-                d.worker = "test-worker";
-                d.worker_binary = "test-worker";
                 d
             }
             fn validate(&self, _: &AsrConfig) -> Result<(), String> {

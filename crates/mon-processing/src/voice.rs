@@ -39,7 +39,10 @@ pub fn prepare_execution(
         crate::storage::model_profiles::jobs::Execution::Sherpa(&engine),
         &|| false,
     )?;
-    let runtime = crate::local_engine::resident::prepare(storage.root(), "sherpa")?;
+    let runtime = crate::local_engine::resident::prepare(
+        storage.root(),
+        crate::local_engine::resident::WorkerEngine::Sherpa,
+    )?;
     Ok(crate::storage::post_analysis::Execution {
         engine,
         extractor,

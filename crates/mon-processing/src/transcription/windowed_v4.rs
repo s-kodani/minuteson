@@ -363,7 +363,12 @@ fn decode_parameters(spec: &JobSpec) -> Result<Parameters, String> {
         .resident_runtime
         .as_ref()
         .ok_or(mon_models::engine::resident::MISSING_RUNTIME)?;
-    runtime.accepts(asr::adapter(&parameters.engine)?.descriptor().worker)?;
+    runtime.accepts(
+        asr::adapter(&parameters.engine)?
+            .descriptor()
+            .worker
+            .request(),
+    )?;
     if parameters.optimization_version != Some(crate::current_formats::OPTIMIZATION)
         || parameters.recognition_policy != Some(RecognitionPolicy::AdapterV1)
         || spec.kind != JobKind::Transcription
@@ -688,7 +693,7 @@ pub(super) fn run(
                                 && log.contains(&format!(
                                     "mon_model_load: {}=1",
                                     asr::adapter(&runtime)
-                                        .map(|a| a.descriptor().worker)
+                                        .map(|a| a.descriptor().worker.id())
                                         .unwrap_or("unknown")
                                 ))
                         });

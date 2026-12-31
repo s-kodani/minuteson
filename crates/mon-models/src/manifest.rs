@@ -1,5 +1,5 @@
 //! Validation shared by offline download recipes and package inspection.
-use crate::engine::diarization;
+use crate::engine::diarization::{self, DiarizationBackend};
 use mon_contracts::{Engine, PackageManifest, Role, Target};
 use std::collections::BTreeSet;
 
@@ -109,10 +109,10 @@ impl PackageManifestExt for PackageManifest {
         // executable role names the library that the helper loads. One is still
         // accepted elsewhere so that packages placed before #382 stay valid.
         let loads_own_library = self.engine == Engine::Sherpa
-            && self
-                .backend
-                .as_ref()
-                .is_some_and(|b| b.id == diarization::NEMO_SPEECH);
+            && self.backend.as_ref().is_some_and(|b| {
+                DiarizationBackend::from_saved(Some(&b.id))
+                    .is_ok_and(DiarizationBackend::loads_own_library)
+            });
         if count(Role::Executable) > 1
             || (loads_own_library && count(Role::Executable) != 1)
             || count(Role::RuntimeLibrary) > 16

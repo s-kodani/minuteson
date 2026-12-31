@@ -482,7 +482,7 @@ mod tests {
         use crate::local_engine::Fingerprint;
         let root = tempfile::tempdir().unwrap();
         let path = root.path().canonicalize().unwrap();
-        let mut snapshot = resident::prepare_installed(&path, "llama")
+        let mut snapshot = resident::prepare_installed(&path, resident::WorkerEngine::Llama)
             .unwrap()
             .unwrap();
         // Force GPU unavailability in this isolated job, without changing any
