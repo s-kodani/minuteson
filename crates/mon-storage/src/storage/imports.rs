@@ -493,12 +493,9 @@ impl Storage {
             &self.root,
             &original_path,
             &manifest.original,
-            match manifest.info.detected_format.as_str() {
-                "wav" => "audio/wav",
-                "mp3" => "audio/mpeg",
-                "m4a" => "audio/mp4",
-                _ => "audio/flac",
-            },
+            mon_media::import::import_format(&manifest.info.detected_format)
+                .ok_or("取り込み音声の形式が対応範囲外です")?
+                .media_type,
             now,
         )?;
         let converted = insert_asset(

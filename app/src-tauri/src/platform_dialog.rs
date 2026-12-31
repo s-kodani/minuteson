@@ -55,7 +55,7 @@ pub(crate) async fn open_audio(window: &WebviewWindow) -> Result<Option<PathBuf>
         .file()
         .set_parent(window)
         .set_title("音声を取り込む")
-        .add_filter("音声", &["wav", "mp3", "m4a", "flac"])
+        .add_filter("音声", &mon_media::import::IMPORT_EXTENSIONS)
         .pick_file(move |value| {
             let _ = send.send(value);
         });

@@ -322,17 +322,11 @@ impl Records {
             }
             if p[2] == "imports"
                 && self.imports.contains(p[3])
-                && matches!(
-                    p[4],
-                    "original.wav"
-                        | "original.mp3"
-                        | "original.m4a"
-                        | "original.flac"
-                        | "decoded.caf"
-                        | "decoded-voice.caf"
-                        | "recording.wav"
-                        | "manifest.json"
-                )
+                && (mon_media::import::is_import_original(p[4])
+                    || matches!(
+                        p[4],
+                        "decoded.caf" | "decoded-voice.caf" | "recording.wav" | "manifest.json"
+                    ))
             {
                 return Some("import".into());
             }
