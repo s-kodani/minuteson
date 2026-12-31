@@ -7,13 +7,41 @@ pub use super::imports::tests::pending as pending_audio_import;
 pub use super::recordings::tests::saved_probe_fixture;
 use super::{with_test_database, Storage};
 
-/// Reuse one function item across cancellation-free test calls so generic
-/// storage paths do not specialize for every `|| false` closure.
 /// このスレッドで解析版の内容全体のハッシュを計算した回数。
 pub fn content_hashes() -> usize {
     super::revisions::content_hashes()
 }
 
+/// `action` の間にこの保存先が準備した SQL の数（SELECT・INSERT・UPDATE の認可の回数）。
+/// 行の数だけ準備し直す処理を、件数を変えて比べるために使う。
+pub fn prepared_statements<T>(storage: &Storage, action: impl FnOnce() -> T) -> (T, usize) {
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let count = std::sync::Arc::new(AtomicUsize::new(0));
+    let counting = count.clone();
+    with_test_database(storage, |db| {
+        db.flush_prepared_statement_cache();
+        db.authorizer(Some(move |context: AuthContext<'_>| {
+            if matches!(
+                context.action,
+                AuthAction::Select | AuthAction::Insert { .. } | AuthAction::Update { .. }
+            ) {
+                counting.fetch_add(1, Ordering::Relaxed);
+            }
+            Authorization::Allow
+        }))
+        .unwrap();
+    });
+    let result = action();
+    with_test_database(storage, |db| {
+        db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)
+            .unwrap();
+    });
+    (result, count.load(Ordering::Relaxed))
+}
+
+/// Reuse one function item across cancellation-free test calls so generic
+/// storage paths do not specialize for every `|| false` closure.
 pub fn never_cancelled() -> bool {
     false
 }

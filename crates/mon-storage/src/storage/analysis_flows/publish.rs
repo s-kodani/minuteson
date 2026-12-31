@@ -60,20 +60,28 @@ fn turns(db: &Connection, analysis: &str) -> Result<Vec<Turn>, String> {
     Ok(result)
 }
 
+/// 回復していない欠損（音声・開始・終了）。
+type Gap = (String, i64, i64);
+fn unrecovered_gaps(db: &Connection, meeting: &str) -> Result<Vec<Gap>, String> {
+    let mut query = db
+        .prepare("SELECT g.track_id,g.start_us,g.end_us FROM audio_gaps g JOIN audio_tracks t ON t.id=g.track_id WHERE t.meeting_id=?1 AND g.recovered=0")
+        .map_err(|e| e.to_string())?;
+    let result = query
+        .query_map([meeting], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(result)
+}
+
 /// 話者分離と同じく、発言と同じ音声で正の長さだけ重なる話者を割り当てる。
 /// 回復していない欠損にかかる発言は割り当てない。
-fn overlapping(
-    db: &Connection,
-    turns: &[Turn],
-    track: &str,
-    start: i64,
-    end: i64,
-) -> Result<Vec<String>, String> {
-    let gap: bool = db
-        .query_row("SELECT EXISTS(SELECT 1 FROM audio_gaps WHERE track_id=?1 AND recovered=0 AND start_us<?3 AND end_us>?2)", params![track, start, end], |r| r.get(0))
-        .map_err(|e| e.to_string())?;
-    if gap {
-        return Ok(Vec::new());
+fn overlapping(gaps: &[Gap], turns: &[Turn], track: &str, start: i64, end: i64) -> Vec<String> {
+    if gaps
+        .iter()
+        .any(|(gap, from, to)| gap == track && *from < end && *to > start)
+    {
+        return Vec::new();
     }
     // 話した時間の長い順にし、ごく短い話者は付けない（先頭がメインの話者）。
     let spoken = mon_core::speaker_share::speaking_us(
@@ -84,9 +92,7 @@ fn overlapping(
         start,
         end,
     );
-    Ok(mon_core::speaker_share::assign_by_speaking(
-        spoken.into_iter().collect(),
-    ))
+    mon_core::speaker_share::assign_by_speaking(spoken.into_iter().collect())
 }
 
 fn assign(
@@ -97,17 +103,19 @@ fn assign(
     source: &str,
 ) -> Result<(), String> {
     for (index, speaker) in speakers.iter().enumerate() {
-        db.execute("INSERT INTO utterance_speakers(utterance_id,speaker_id,analysis_revision_id,role,assignment_source) VALUES(?1,?2,?3,?4,?5)", params![utterance, speaker, analysis, if index == 0 { "primary" } else { "overlap" }, source]).map_err(|e| e.to_string())?;
+        db.prepare_cached("INSERT INTO utterance_speakers(utterance_id,speaker_id,analysis_revision_id,role,assignment_source) VALUES(?1,?2,?3,?4,?5)")
+            .and_then(|mut insert| insert.execute(params![utterance, speaker, analysis, if index == 0 { "primary" } else { "overlap" }, source]))
+            .map_err(|e| e.to_string())?;
     }
     let state = match speakers.len() {
         0 => "unknown",
         1 => "assigned",
         _ => "overlap",
     };
-    db.execute(
+    db.prepare_cached(
         "UPDATE utterances SET attribution_state=?1 WHERE id=?2 AND analysis_revision_id=?3",
-        params![state, utterance, analysis],
     )
+    .and_then(|mut update| update.execute(params![state, utterance, analysis]))
     .map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -120,7 +128,9 @@ fn insert_turn(
     track: &str,
     speaker: Option<&String>,
 ) -> Result<(), String> {
-    db.execute("INSERT INTO speaker_segments(id,meeting_id,analysis_revision_id,track_id,speaker_id,start_us,end_us,overlap_group_id,confidence) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)", params![Uuid::new_v4().to_string(), meeting, analysis, track, speaker, turn.start, turn.end, turn.overlap, turn.confidence]).map_err(|e| e.to_string())?;
+    db.prepare_cached("INSERT INTO speaker_segments(id,meeting_id,analysis_revision_id,track_id,speaker_id,start_us,end_us,overlap_group_id,confidence) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)")
+        .and_then(|mut insert| insert.execute(params![Uuid::new_v4().to_string(), meeting, analysis, track, speaker, turn.start, turn.end, turn.overlap, turn.confidence]))
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -251,8 +261,9 @@ pub(super) fn reassign_saved_speakers(
         for turn in &mapped {
             insert_turn(tx, meeting, id, turn, &turn.track, turn.speaker.as_ref())?;
         }
+        let gaps = unrecovered_gaps(tx, meeting)?;
         for (utterance, _, track, start, end) in rows(tx, id)? {
-            let assigned = overlapping(tx, &mapped, &track, start, end)?;
+            let assigned = overlapping(&gaps, &mapped, &track, start, end);
             assign(tx, id, &utterance, &assigned, "inferred")?;
         }
         super::super::speaker_split::apply(tx, id, &BTreeSet::new())?;
@@ -345,6 +356,7 @@ pub(super) fn merge_separated_speakers(
             insert_turn(tx, meeting, id, turn, &turn.track, turn.speaker.as_ref())?;
         }
         let mut replaced = BTreeSet::new();
+        let gaps = unrecovered_gaps(tx, meeting)?;
         for (utterance, lineage, track, start, end) in rows(tx, id)? {
             if manual.contains(&lineage) {
                 continue;
@@ -359,12 +371,12 @@ pub(super) fn merge_separated_speakers(
                     .iter()
                     .filter_map(|id| speakers.get(id).cloned())
                     .collect(),
-                None => overlapping(tx, &mapped, &track, start, end)?,
+                None => overlapping(&gaps, &mapped, &track, start, end),
             };
-            tx.execute(
+            tx.prepare_cached(
                 "DELETE FROM utterance_speakers WHERE utterance_id=?1 AND analysis_revision_id=?2",
-                params![utterance, id],
             )
+            .and_then(|mut delete| delete.execute(params![utterance, id]))
             .map_err(|e| e.to_string())?;
             assign(tx, id, &utterance, &assigned, "inferred")?;
             replaced.insert(lineage);
@@ -433,4 +445,85 @@ pub(super) fn merge_separated_speakers(
     let id = copied.id().to_owned();
     super::super::transcript_consolidation::copy_voice_matches(tx, &base, &id)?;
     Ok(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::analysis::tests::{input_with_utterances, saved_meeting};
+    use super::super::super::test_support::prepared_statements;
+    use super::super::super::with_test_database;
+    use super::*;
+
+    #[test]
+    fn utterances_touching_an_unrecovered_gap_get_no_speaker() {
+        let turns = [Turn {
+            track: "a".into(),
+            speaker: Some("s".into()),
+            start: 0,
+            end: 10_000_000,
+            overlap: None,
+            confidence: None,
+        }];
+        let gaps = [("a".to_string(), 2_000_000, 3_000_000)];
+        let assigned = |start, end| overlapping(&gaps, &turns, "a", start, end);
+        assert_eq!(assigned(0, 2_000_000), ["s"]);
+        assert!(assigned(0, 2_000_001).is_empty());
+        assert!(assigned(2_999_999, 5_000_000).is_empty());
+        assert_eq!(assigned(3_000_000, 5_000_000), ["s"]);
+        let other = [("b".to_string(), 0, 10_000_000)];
+        assert_eq!(overlapping(&other, &turns, "a", 0, 2_000_000), ["s"]);
+    }
+
+    // 話者分離の結果や保存済みの話者を反映した版を作る SQL は、発言の数だけ準備し直さない。
+    #[test]
+    fn publishing_speakers_prepares_each_statement_once() {
+        type Publish = fn(&Transaction<'_>, &str, &str) -> Result<String, String>;
+        // 話者分離の結果は話者を持ち、再生成した文字起こしは持たない。
+        for (publish, speakers) in [
+            (merge_separated_speakers as Publish, true),
+            (reassign_saved_speakers, false),
+        ] {
+            let prepared = |count| {
+                let temp = tempfile::tempdir().unwrap();
+                let storage = Storage::open(temp.path().to_owned()).unwrap();
+                let meeting = saved_meeting(&storage);
+                let base = storage
+                    .create_analysis_candidate(&meeting.id, input_with_utterances(count))
+                    .unwrap();
+                storage
+                    .commit_analysis_candidate(&meeting.id, &base, 0, false)
+                    .unwrap();
+                let mut input = input_with_utterances(count);
+                if !speakers {
+                    input.speakers.clear();
+                    input.segments.clear();
+                    for utterance in &mut input.utterances {
+                        utterance.speaker_keys.clear();
+                    }
+                }
+                let candidate = storage
+                    .create_analysis_candidate(&meeting.id, input)
+                    .unwrap();
+                // 工程の記録を作らずに公開できるよう結果の版も確定し、現在版は元に戻す。
+                storage
+                    .commit_analysis_candidate(&meeting.id, &candidate, 1, false)
+                    .unwrap();
+                with_test_database(&storage, |db| {
+                    db.execute(
+                        "UPDATE meetings SET current_analysis_id=?1 WHERE id=?2",
+                        params![base, meeting.id],
+                    )
+                    .unwrap();
+                });
+                prepared_statements(&storage, || {
+                    with_test_database(&storage, |db| {
+                        let tx = db.transaction().unwrap();
+                        publish(&tx, &meeting.id, &candidate).unwrap();
+                    })
+                })
+                .1
+            };
+            assert_eq!(prepared(40), prepared(2));
+        }
+    }
 }

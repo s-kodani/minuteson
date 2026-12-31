@@ -1400,7 +1400,19 @@ pub(crate) fn verify_database_schema(connection: &Connection) -> Result<(), Box<
     current_schema::current_layout(connection).map(|_| ())
 }
 
+#[cfg(test)]
+thread_local! {
+    static FILE_HASHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+/// このスレッドで `hash_file` がファイル全体を読んだ回数。
+#[cfg(test)]
+fn file_hashes() -> usize {
+    FILE_HASHES.get()
+}
+
 fn hash_file(path: &Path) -> Result<(i64, String), String> {
+    #[cfg(test)]
+    FILE_HASHES.set(FILE_HASHES.get() + 1);
     let mut file = std::fs::File::open(path).map_err(|error| error.to_string())?;
     let mut hasher = Sha256::new();
     let mut size = 0_i64;

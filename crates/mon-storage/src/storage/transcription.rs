@@ -371,18 +371,62 @@ impl Storage {
         if limit == 0 || limit > maximum {
             return Err("解析結果の読出し上限が不正です".into());
         }
-        let relative: String = self.connection.lock().map_err(|_| "DBロックを取得できません")?.query_row("SELECT relative_path FROM file_assets WHERE id = ?1 AND meeting_id = ?2 AND content_hash = ?3 AND state = 'ready' AND media_type = ?4 AND size_bytes <= ?5", params![asset_id, meeting_id, hash, media_type, limit as i64], |row| row.get(0)).map_err(|e| e.to_string())?;
-        self.verify_meeting_asset(meeting_id, asset_id, hash)?;
+        let (relative, size): (String, i64) = self.connection.lock().map_err(|_| "DBロックを取得できません")?.query_row("SELECT relative_path,size_bytes FROM file_assets WHERE id = ?1 AND meeting_id = ?2 AND content_hash = ?3 AND state = 'ready' AND media_type = ?4 AND size_bytes <= ?5", params![asset_id, meeting_id, hash, media_type, limit as i64], |row| Ok((row.get(0)?, row.get(1)?))).map_err(|e| e.to_string())?;
         let path = self.managed_path(Path::new(&relative))?;
+        let root = self.root.canonicalize().map_err(|e| e.to_string())?;
+        let actual = path.canonicalize().map_err(|e| e.to_string())?;
+        if actual != root.join(&relative) {
+            return Err("管理領域から外れるファイルです".into());
+        }
         let mut bytes = Vec::new();
-        std::fs::File::open(path)
+        std::fs::File::open(actual)
             .map_err(|e| e.to_string())?
             .take(limit + 1)
             .read_to_end(&mut bytes)
             .map_err(|e| e.to_string())?;
-        if bytes.len() as u64 > limit || mon_core::hash::sha256_hex(&bytes) != hash {
-            return Err("解析結果が読込中に変更されています".into());
+        // 読んだ内容そのものを、登録した長さとハッシュで照合する。
+        if u64::try_from(size).ok() != Some(bytes.len() as u64)
+            || mon_core::hash::sha256_hex(&bytes) != hash
+        {
+            return Err("解析入力・結果ファイルの参照またはハッシュが一致しません".into());
         }
         Ok(bytes)
+    }
+}
+
+#[cfg(test)]
+mod artifact_tests {
+    use super::*;
+
+    // 途中結果は1回だけ読み、読んだ内容を照合する。
+    #[test]
+    fn an_intermediate_result_is_read_once_and_checked() {
+        let temp = tempfile::tempdir().unwrap();
+        let storage = Storage::open(temp.path().to_owned()).unwrap();
+        let meeting = storage.create_meeting("途中結果").unwrap().id;
+        let directory = temp
+            .path()
+            .canonicalize()
+            .unwrap()
+            .join("meetings")
+            .join(&meeting);
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("result.json");
+        std::fs::write(&path, br#"{"a":1}"#).unwrap();
+        let asset = storage
+            .register_analysis_artifact(&meeting, &path, "application/json")
+            .unwrap();
+        let read = || storage.read_analysis_result(&meeting, &asset.id, &asset.content_hash);
+        let before = super::super::file_hashes();
+        assert_eq!(read().unwrap(), br#"{"a":1}"#);
+        // 読み出しの前に、別に全体を読むことはしない。
+        assert_eq!(super::super::file_hashes(), before);
+        // 同じ長さの書き換え、追記、欠落はどれも拒む。
+        for changed in [&br#"{"a":2}"#[..], br#"{"a":1} "#, br#"{"a":1"#] {
+            std::fs::write(&path, changed).unwrap();
+            assert!(read().is_err());
+        }
+        std::fs::remove_file(&path).unwrap();
+        assert!(read().is_err());
     }
 }

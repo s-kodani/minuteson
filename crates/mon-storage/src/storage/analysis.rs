@@ -773,10 +773,10 @@ impl Storage {
         }
         for segment in &input.segments {
             let speaker_id = segment.speaker_key.as_ref().map(|key| &speaker_ids[key]);
-            transaction.execute(
-                "INSERT INTO speaker_segments (id, meeting_id, analysis_revision_id, track_id, speaker_id, start_us, end_us, overlap_group_id, confidence) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                params![Uuid::new_v4().to_string(), meeting_id, id, segment.track_id, speaker_id, segment.start_us, segment.end_us, segment.overlap_group, segment.confidence],
-            ).map_err(|e| e.to_string())?;
+            transaction
+                .prepare_cached("INSERT INTO speaker_segments (id, meeting_id, analysis_revision_id, track_id, speaker_id, start_us, end_us, overlap_group_id, confidence) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)")
+                .and_then(|mut insert| insert.execute(params![Uuid::new_v4().to_string(), meeting_id, id, segment.track_id, speaker_id, segment.start_us, segment.end_us, segment.overlap_group, segment.confidence]))
+                .map_err(|e| e.to_string())?;
         }
         for (sequence, utterance) in input.utterances.iter().enumerate() {
             let utterance_id = Uuid::new_v4().to_string();
@@ -794,11 +794,11 @@ impl Storage {
             // Its own speaker intervals carry only native values (or NULL).
             let (confidence, char_times) = if let Some(original) = original {
                 transaction
-                    .query_row(
-                        "SELECT confidence,char_times FROM utterances WHERE id=?1 AND analysis_revision_id=?2",
+                    .prepare_cached("SELECT confidence,char_times FROM utterances WHERE id=?1 AND analysis_revision_id=?2")
+                    .and_then(|mut query| query.query_row(
                         params![original.id, fixed_source.as_ref().unwrap().analysis.id],
                         |r| Ok((r.get::<_, Option<f64>>(0)?, r.get::<_, Option<Vec<u8>>>(1)?)),
-                    )
+                    ))
                     .map_err(|e| e.to_string())?
             } else {
                 let times = utterance.char_times.as_ref().map(|times| times.encode());
@@ -820,15 +820,15 @@ impl Storage {
                 1 => "assigned",
                 _ => "overlap",
             };
-            transaction.execute(
-                "INSERT INTO utterances (id, meeting_id, analysis_revision_id, track_id, lineage_id, sequence, start_us, end_us, recognized_text, effective_text, attribution_state, confidence, char_times) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
-                params![utterance_id, meeting_id, id, utterance.track_id, lineage, sequence as i64, utterance.start_us, utterance.end_us, recognized, effective, attribution, confidence, char_times],
-            ).map_err(|e| e.to_string())?;
+            transaction
+                .prepare_cached("INSERT INTO utterances (id, meeting_id, analysis_revision_id, track_id, lineage_id, sequence, start_us, end_us, recognized_text, effective_text, attribution_state, confidence, char_times) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)")
+                .and_then(|mut insert| insert.execute(params![utterance_id, meeting_id, id, utterance.track_id, lineage, sequence as i64, utterance.start_us, utterance.end_us, recognized, effective, attribution, confidence, char_times]))
+                .map_err(|e| e.to_string())?;
             for (index, key) in utterance.speaker_keys.iter().enumerate() {
-                transaction.execute(
-                    "INSERT INTO utterance_speakers (utterance_id, speaker_id, analysis_revision_id, role, assignment_source) VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![utterance_id, speaker_ids[key], id, if index == 0 { "primary" } else { "overlap" }, assignment_source],
-                ).map_err(|e| e.to_string())?;
+                transaction
+                    .prepare_cached("INSERT INTO utterance_speakers (utterance_id, speaker_id, analysis_revision_id, role, assignment_source) VALUES (?1, ?2, ?3, ?4, ?5)")
+                    .and_then(|mut insert| insert.execute(params![utterance_id, speaker_ids[key], id, if index == 0 { "primary" } else { "overlap" }, assignment_source]))
+                    .map_err(|e| e.to_string())?;
             }
         }
         if let Some(source) = &fixed_source {
@@ -1039,6 +1039,40 @@ pub mod tests {
             )
             .unwrap();
         assert_eq!(assignments, 2);
+    }
+
+    /// 同じ発言を `count` 件に増やした入力。
+    #[cfg(test)]
+    pub fn input_with_utterances(count: usize) -> AnalysisInput {
+        let mut input = input();
+        let template = input.utterances[0].clone();
+        input.utterances = (0..count as i64)
+            .map(|index| {
+                let mut utterance = template.clone();
+                utterance.start_us = index * 300;
+                utterance.end_us = index * 300 + 200;
+                utterance.text = format!("報告{index}");
+                utterance
+            })
+            .collect();
+        input
+    }
+
+    // 解析版を作るときの SQL は、発言の数だけ準備し直さない。
+    #[test]
+    fn creating_a_revision_prepares_each_statement_once() {
+        let prepared = |count| {
+            let temp = tempfile::tempdir().unwrap();
+            let storage = Storage::open(temp.path().to_owned()).unwrap();
+            let meeting = saved_meeting(&storage);
+            crate::storage::test_support::prepared_statements(&storage, || {
+                storage
+                    .create_analysis_candidate(&meeting.id, input_with_utterances(count))
+                    .unwrap()
+            })
+            .1
+        };
+        assert_eq!(prepared(40), prepared(2));
     }
 
     #[test]
